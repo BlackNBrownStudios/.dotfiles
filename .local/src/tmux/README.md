@@ -95,7 +95,7 @@ Each world owns a socket, so one `tmux kill-server` takes out exactly one world.
 
 | Keys / command | What |
 |---|---|
-| `Prefix+w` | **the sessions of the current world** - choose-tree, unchanged |
+| `Prefix+w` | **the sessions of the current world** - choose-tree |
 | `Prefix+P` | **every world as a tree**: opens collapsed to the worlds; Enter goes to a world, session or window, Tab folds or unfolds a world (also bare `tmx`) |
 | `Prefix+C-h` | **the other world**: hub goes to lab, anywhere else goes to hub, back on the window you left (`tmx toggle`) |
 | `Prefix+N` | **the hub notes as you left them**, on whatever note was open (`tmx page hub`) |
@@ -227,8 +227,7 @@ fails with "can't find pane", which silently no-ops every startup command.
 renames, moves or kills - so it is both the boot path and the repair path.
 
 `Prefix+w` needs no configuration to respect this: `choose-tree` is server-scoped
-by construction and can only ever list the sessions of the server its client is
-attached to. That is the entire mechanism behind "completely different lists".
+by construction, listing only the sessions of its client's server.
 
 Reaching outside the current world is not lost, it just moves keys: `Prefix+f`
 (`sessionizer.sh`) sees every repo and worktree on the machine, whatever world
