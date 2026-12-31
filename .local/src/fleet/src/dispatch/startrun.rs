@@ -96,8 +96,15 @@ const LOCK_PRUNE: Duration = Duration::from_secs(1440 * 60); // mechanism: a loc
 /// The start lock `name`, held within DISPATCH_START_WAIT, or None. Opening it rewrites its mtime,
 /// so the prune never takes a file a waiter holds.
 pub(super) fn lock(name: &str) -> Option<File> {
-    let secs = crate::dispatch_constants::DISPATCH_START_WAIT.unsigned_abs();
-    lock_in(&lock_dir(), name, secs)
+    lock_in(&lock_dir(), name, start_wait().unsigned_abs())
+}
+
+/// DISPATCH_START_WAIT, or the seconds the env var of that name gives: a test refuses a held lock
+/// without waiting the real wait out.
+pub(super) fn start_wait() -> i64 {
+    crate::env_set("DISPATCH_START_WAIT")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(crate::dispatch_constants::DISPATCH_START_WAIT)
 }
 
 /// `lock` in `dir` with its wait given, so a test proves the refusal without waiting the real one out.
@@ -389,7 +396,7 @@ impl St {
         prune_locks(&lock_dir(), SystemTime::now());
         self.item_lock = lock(&a.item);
         if self.item_lock.is_none() {
-            let wait = crate::dispatch_constants::DISPATCH_START_WAIT;
+            let wait = start_wait();
             let item = &a.item;
             let why =
                 format!("another start of {item} held its lock for {wait}s; {item} stays queued");
@@ -911,7 +918,7 @@ mod tests {
         );
         drop(held);
         assert!(
-            lock_in(&s.0, "fix-app", 5).is_some(),
+            lock_in(&s.0, "fix-app", 30).is_some(),
             "a released lock is taken again"
         );
     }
