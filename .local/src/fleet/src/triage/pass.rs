@@ -16,7 +16,7 @@ use crate::triage_files::tab_read;
 use std::collections::HashSet;
 use std::path::Path;
 
-const USAGE: &str = include_str!("usage.txt");
+const HELP: &str = include_str!("usage.txt");
 const TRIAGE_USAGE: &str = "usage: fleet-triage triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <before epoch> [<watch>]]";
 const BACKS_USAGE: &str =
     "usage: fleet-triage triage --backs <cause> <before epoch> [<watch> | <alert key>]";
@@ -30,11 +30,11 @@ pub fn cli(args: &[String]) -> i32 {
         Some("retro") => super::retro(rest),
         Some("triage") => triage(rest),
         Some("-h" | "--help") => {
-            put(USAGE);
+            put(HELP);
             0
         }
         _ => {
-            eprint!("{USAGE}");
+            eprint!("{HELP}");
             2
         }
     }
@@ -143,33 +143,9 @@ fn run(dry: bool, causes: bool) -> i32 {
         }
     };
     let gone = promote_run::reset_gone(dry);
-    let board = p.set.board.clone();
-    let watch_state = p.set.watch_state.clone();
     let mut s = Snap::new(0);
-    if !causes && Path::new(&watch_state).is_dir() {
-        if let Some(rows) = upsert_run::key_rows(&board, false) {
-            s.board_read = true;
-            s.board = rows.into_iter().map(|r| ("agent".to_string(), r)).collect();
-            // The human sheet too: a row an earlier triage wrote there (a spent cause, a tripped watch)
-            // is closed the same way once its red is gone. An unreadable sheet is skipped.
-            if let Some(h) = upsert_run::key_rows(&board, true) {
-                s.board.extend(h.into_iter().map(|r| ("-".to_string(), r)));
-            }
-            retire::backfill(&board, dry, &mut s.board);
-            let plain: Vec<_> = s.board.iter().map(|(_, r)| r.clone()).collect();
-            match upsert_run::members_of(&plain) {
-                Ok(m) => s.members = retire::members_unowned(&m, &s.board),
-                Err(_) => {
-                    s.members_read = false;
-                    say(
-                        WRITER,
-                        &format!(
-                            "retire: the group members of {board}'s rows are unreadable, so no row retires this pass"
-                        ),
-                    );
-                }
-            }
-        }
+    if !causes && Path::new(&p.set.watch_state).is_dir() {
+        read_board(&p.set.board, dry, &mut s);
     }
     s.t = native::now();
     let t = s.t;
@@ -196,7 +172,34 @@ fn run(dry: bool, causes: bool) -> i32 {
     let red = live::red_cmd(t);
     s.red_read = red.is_some();
     p.snap = Some(log.clone());
-    act(&mut p, &s, dry, causes, &gone, log.as_deref(), Some(red))
+    act(&p, &s, dry, causes, &gone, log.as_deref(), Some(red))
+}
+
+/// The agent board's rows and the human sheet's, with their group members, into the snapshot.
+fn read_board(board: &str, dry: bool, s: &mut Snap) {
+    if let Some(rows) = upsert_run::key_rows(board, false) {
+        s.board_read = true;
+        s.board = rows.into_iter().map(|r| ("agent".to_string(), r)).collect();
+        // The human sheet too: a row an earlier triage wrote there (a spent cause, a tripped watch)
+        // is closed the same way once its red is gone. An unreadable sheet is skipped.
+        if let Some(h) = upsert_run::key_rows(board, true) {
+            s.board.extend(h.into_iter().map(|r| ("-".to_string(), r)));
+        }
+        retire::backfill(board, dry, &mut s.board);
+        let plain: Vec<_> = s.board.iter().map(|(_, r)| r.clone()).collect();
+        match upsert_run::members_of(&plain) {
+            Ok(m) => s.members = retire::members_unowned(&m, &s.board),
+            Err(_) => {
+                s.members_read = false;
+                say(
+                    WRITER,
+                    &format!(
+                        "retire: the group members of {board}'s rows are unreadable, so no row retires this pass"
+                    ),
+                );
+            }
+        }
+    }
 }
 
 /// A hold's row per red that counts against a cleanup merge, naming each merge: none when the queue was
@@ -268,19 +271,16 @@ fn symptoms(more: &str) -> Vec<String> {
         .collect()
 }
 
-/// builds the pass's rows from the snapshot, then lists them (dry), prints their causes, or
-/// files, queues and retires them.
-fn act(
-    p: &mut Pass,
+/// The pass's rows, routed, and their keys one a line: a cause group's first row leads its board row.
+fn build_rows(
+    p: &Pass,
     s: &Snap,
     dry: bool,
-    causes: bool,
     gone: &str,
     log: Option<&str>,
-    red: live::Snap,
-) -> i32 {
+    red: &live::Snap,
+) -> (String, String) {
     let t = s.t;
-    let gone_n = gone.lines().filter(|l| !l.is_empty()).count();
     // A cause group's first row leads its board row: a hold first, as it is its watch's trip with the
     // merges that broke it named, then faults before their symptoms (runners, units, watches, logs, reds).
     let log_snap: live::Snap = Some(log.map(str::to_string));
@@ -288,7 +288,7 @@ fn act(
         hold_rows(s),
         live::triage_rows(t, gone, s.watch.as_ref().ok()),
         String::from_utf8_lossy(&live::log_rows(t, &log_snap)).into_owned(),
-        live::red_rows(t, !dry, &red),
+        live::red_rows(t, !dry, red),
     ];
     let rows: Vec<&str> = chunks
         .iter()
@@ -309,22 +309,62 @@ fn act(
             .trim_end_matches('\n')
             .to_string()
     };
-    if causes {
-        // The tags triage_promote files each red it queues with, once per cause, less its retry: tag.
-        let mut seen = HashSet::new();
-        for l in rows.lines() {
-            let f = tab_read(l, 6);
-            let (key, route, cause, tags) = (&f[0], &f[3], &f[4], &f[5]);
-            if !p.queues(key, route) || !seen.insert(cause.clone()) {
-                continue;
-            }
-            let tags = if tags.is_empty() {
+    (rows, keys)
+}
+
+/// The tags the pass files each red it queues with, once per cause, less its retry: tag.
+fn print_causes(p: &Pass, rows: &str) {
+    let mut seen = HashSet::new();
+    for l in rows.lines() {
+        let f = tab_read(l, 6);
+        let (key, route, cause, tags) = (&f[0], &f[3], &f[4], &f[5]);
+        if !p.queues(key, route) || !seen.insert(cause.clone()) {
+            continue;
+        }
+        let tags = if tags.is_empty() {
+            String::new()
+        } else {
+            format!(" {tags}")
+        };
+        put(&format!("red{} cause:{cause}{tags}\t{key}\n", p.kind(key)));
+    }
+}
+
+/// One line a board row, as board_upsert files it, each further symptom of its cause under it.
+fn list_rows(rows: &str) {
+    if !rows.is_empty() {
+        for l in family::group(rows).lines() {
+            let f = tab_read(l, 5);
+            let route = if f[3] == "-" {
                 String::new()
             } else {
-                format!(" {tags}")
+                format!(" ({})", f[3])
             };
-            put(&format!("red{} cause:{cause}{tags}\t{key}\n", p.kind(key)));
+            put(&format!("{} {}{route}\n", f[1], f[2]));
+            if !f[4].is_empty() {
+                for sy in symptoms(&f[4]) {
+                    put(&format!("{sy}\n"));
+                }
+            }
         }
+    }
+}
+
+/// builds the pass's rows from the snapshot, then lists them (dry), prints their causes, or
+/// files, queues and retires them.
+fn act(
+    p: &Pass,
+    s: &Snap,
+    dry: bool,
+    causes: bool,
+    gone: &str,
+    log: Option<&str>,
+    red: live::Snap,
+) -> i32 {
+    let gone_n = gone.lines().filter(|l| !l.is_empty()).count();
+    let (rows, keys) = build_rows(p, s, dry, gone, log, &red);
+    if causes {
+        print_causes(p, &rows);
         return 0;
     }
     let ctx = retire::Ctx {
@@ -336,23 +376,7 @@ fn act(
         keys: keys.trim_end_matches('\n'),
     };
     if dry {
-        // one line a board row, as board_upsert files it, each further symptom of its cause under it
-        if !rows.is_empty() {
-            for l in family::group(&rows).lines() {
-                let f = tab_read(l, 5);
-                let route = if f[3] == "-" {
-                    String::new()
-                } else {
-                    format!(" ({})", f[3])
-                };
-                put(&format!("{} {}{route}\n", f[1], f[2]));
-                if !f[4].is_empty() {
-                    for sy in symptoms(&f[4]) {
-                        put(&format!("{sy}\n"));
-                    }
-                }
-            }
-        }
+        list_rows(&rows);
         retire::retire(&ctx, s);
         return 0;
     }
