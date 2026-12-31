@@ -13,18 +13,13 @@ pub type Of<'a> = [&'a str; 4];
 
 impl Ctx {
     /// The landing's own PR.
-    fn own(&self) -> Of<'_> {
+    pub(super) fn own(&self) -> Of<'_> {
         [&self.pr, &self.repo, &self.fj, &self.pr_ref].map(String::as_str)
     }
 
     /// READ on the PR OF, with the landing's token; a signal the landing caught ends it after.
     fn read(&self, of: Of, name: &str, words: &[&str], read: impl FnOnce(&Pr, &str) -> Ran) -> Ran {
-        let pr = Pr {
-            n: of[0].into(),
-            repo: of[1].into(),
-            fj: of[2].into(),
-            pr_ref: of[3].into(),
-        };
+        let pr = Pr::new(of);
         let r = scripted(of, name, words).unwrap_or_else(|| read(&pr, &self.token));
         fleet_base::signals::stop_if_caught();
         r
@@ -82,20 +77,12 @@ impl Ctx {
 /// The script's answer to the read NAME, logged as the op's call line was.
 #[cfg(test)]
 fn scripted(of: Of, name: &str, words: &[&str]) -> Option<Ran> {
-    use crate::land::pr::PR_FLAGS;
-    let mut args = vec![name];
-    for (flag, value) in PR_FLAGS.iter().zip(of) {
-        args.extend([*flag, value]);
-    }
-    args.push("--");
-    args.extend(words);
-    fleet_base::test_util::calls::answer("agent-land-store", &fleet_base::call::strs(&args)).map(
-        |r| Ran {
-            rc: r.rc,
-            out: r.out,
-            err: r.err,
-        },
-    )
+    let args = super::writes::line(Some(of), name, &[], words);
+    fleet_base::test_util::calls::answer("agent-land-store", &args).map(|r| Ran {
+        rc: r.rc,
+        out: r.out,
+        err: r.err,
+    })
 }
 
 #[cfg(not(test))]

@@ -141,9 +141,9 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
             write_page(a, w, out);
             0
         }
-        // `--tab 'infra runs'` (and the moved `releases builds`) prints the whole CI runs table.
+        // `--tab 'infra runs'` prints the whole CI runs table.
         (Some(Tab::Infra), Some("runs")) => once_runs(a, w, out),
-        // `--tab jobs` prints the whole jobs table, as the Jobs tab did.
+        // `--tab jobs` prints the whole jobs table.
         (Some(Tab::Infra), Some("jobs")) => once_jobs(a, w, out),
         (Some(Tab::Releases), _) => print_releases(a, owned, w, out),
         (Some(Tab::Settings), _) => settingstab::print(section, a.p, w, out),

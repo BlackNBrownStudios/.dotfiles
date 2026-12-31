@@ -468,7 +468,7 @@ fn a_link_a_key_or_a_section_word_opens_the_inner_tab_holding_it() {
     v.inner = "limits";
     assert_eq!(v.fold(KeyCode::Char('y'), None, None), Some(Some("spend")));
     assert!(v.history_open, "it was open, and the switch keeps it open");
-    // On Spend, where Sections now sits, `e` folds it; from another tab it switches and opens.
+    // On Spend, where Sections sits, `e` folds it; from another tab it switches and opens.
     v.key(KeyCode::Char('e'));
     assert_eq!((v.sections_open, v.inner), (false, "spend"));
     v.inner = "limits";

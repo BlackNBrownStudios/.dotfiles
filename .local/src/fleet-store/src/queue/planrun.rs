@@ -15,6 +15,7 @@ use super::plan::{self, Group};
 use super::planepic;
 use super::planfile;
 use super::planhold::{base, word_in};
+use super::planseq;
 use super::plantakes::{self, Rank, Waits};
 use super::plantick;
 use super::story::Notes;
@@ -156,7 +157,11 @@ pub(super) fn groups(planf: &str) -> R<(Vec<plan::Phase>, Vec<Group>)> {
 
 /// [`groups`] over the plan's phases as `vals` lists them.
 fn groups_of(planf: &str, vals: Vec<Value>) -> R<(Vec<plan::Phase>, Vec<Group>)> {
-    checklist(&vals).map_err(|e| {
+    let seq = std::fs::read_to_string(planf)
+        .map_err(|e| e.to_string())
+        .and_then(|t| planseq::declares_sequence(&t))
+        .map_err(|e| addops::die(format!("--plan {planf}: {e}")))?;
+    checklist(&vals, seq).map_err(|e| {
         addops::die(format!(
             "--plan {planf}: could not read its Phases checklist: {e}"
         ))
@@ -165,8 +170,11 @@ fn groups_of(planf: &str, vals: Vec<Value>) -> R<(Vec<plan::Phase>, Vec<Group>)>
 
 /// The phases `vals` lists and their groups, or why add --plan refuses the checklist (a marker,
 /// two phases with one number); plan-standard holds a plan to it before the human approves it.
-pub fn checklist(vals: &[Value]) -> Result<(Vec<plan::Phase>, Vec<Group>), String> {
-    let list = plan::phases(&Value::Arr(vals.to_vec()).to_json())?;
+pub fn checklist(
+    vals: &[Value],
+    sequential: bool,
+) -> Result<(Vec<plan::Phase>, Vec<Group>), String> {
+    let mut list = plan::phases(&Value::Arr(vals.to_vec()).to_json())?;
     // A line kept on its board row leaves its gate tags to the row (ar-11450).
     let refused = list
         .iter()
@@ -174,6 +182,9 @@ pub fn checklist(vals: &[Value]) -> Result<(Vec<plan::Phase>, Vec<Group>), Strin
         .find_map(|(p, v)| plan::tag_refusal(p, v.at("row").truthy()));
     if let Some(e) = refused {
         return Err(e);
+    }
+    if sequential {
+        planseq::sequence(&mut list);
     }
     let gs = plan::groups(&list)?;
     Ok((list, gs))
@@ -1110,5 +1121,44 @@ mod tests {
         );
         assert_eq!(held_id("inboxed p-p1 -> inbox", "p-p1", "held"), None);
         assert_eq!(held_id("held other -> a:ar-1", "p-p1", "held"), None);
+    }
+
+    #[test]
+    fn a_phases_run_sequential_plan_queues_phases_two_and_three_gated_ar_12691() {
+        let plan = |approach: &str| {
+            format!("# P\n## Approach\n{approach}\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n")
+        };
+        let deps = |text: &str| -> Vec<String> {
+            let (_, gs) = checklist(
+                &plans::phase_list_text(text),
+                planseq::declares_sequence(text).unwrap(),
+            )
+            .unwrap();
+            gs.into_iter().map(|g| g.dep).collect()
+        };
+        assert_eq!(
+            deps(&plan("Easiest first.\nPhases run: sequential")),
+            ["base", "1", "2"]
+        );
+        // A plan that says nothing of order keeps its unmarked phases parallel.
+        assert_eq!(deps(&plan("Easiest first.")), ["base", "base", "base"]);
+    }
+
+    #[test]
+    fn a_sequential_plan_keeps_each_phase_name_so_every_line_takes_its_row_id_ar_12691() {
+        let text = "# P\n## Approach\nPhases run: sequential\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n";
+        let (list, _) = checklist(&plans::phase_list_text(text), true).unwrap();
+        let marks: Vec<plans::Mark> = list
+            .iter()
+            .map(|p| plans::Mark {
+                n: p.n.text(),
+                name: p.name.clone(),
+                id: format!("ar-{}", p.n.text()),
+            })
+            .collect();
+        let out = plans::marked(text, &marks).expect("every line takes its row id");
+        for id in ["ar-1", "ar-2", "ar-3"] {
+            assert!(out.contains(&format!("<!-- row:{id} -->")), "{out}");
+        }
     }
 }

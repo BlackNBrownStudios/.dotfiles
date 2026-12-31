@@ -10,6 +10,7 @@ use super::{fail, Gate, Stop};
 use crate::ancestry::{is_ancestor, merges_clean};
 use crate::dispatch::validate::{validate_slug, verb};
 use crate::judge;
+use crate::land::protected::Ask;
 use crate::land::verdict::{hold, marked, Hold};
 use fleet_base::json::Value;
 use fleet_base::kept::Tool;
@@ -207,9 +208,16 @@ fn passed(c: &Ctx, def: &Factory, facts: &mut Facts) -> Gate {
 pub fn protected(c: &Ctx) -> Gate {
     let list = protected_list(c);
     let project = c.of("project");
-    let mut flags = vec!["--base", &c.base, "--remote", &c.remote];
-    flags.extend(["--item", &c.item, "--project", &project, "--list", &list]);
-    let r = c.op_ran("protected-gate", &flags, &[]);
+    let ask = Ask {
+        pr: &c.pr,
+        pr_ref: &c.pr_ref,
+        base: &c.base,
+        remote: &c.remote,
+        item: &c.item,
+        project: &project,
+        list: &list,
+    };
+    let r = c.protected_gate(c.own(), &ask, &[]);
     // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
     eprint!("{}", r.err);
     let said = r.out.trim_end_matches('\n');

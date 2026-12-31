@@ -694,6 +694,19 @@ rule_built_copy() {
   fi
 }
 
+# RULE 23: a doc names no repo file that is gone. tests/lint-doc-paths.py reads the code spans of every tracked
+# Markdown file but CHANGELOG.md that start with .local/, .config/, ./ or ../ and fails one whose path is neither
+# tracked nor ignored (the private overlay's files and build output stay unread). Its --self-test is the negative
+# control: a planted gone path must fail and a live, ignored or pattern span pass (ar-12779).
+rule_doc_paths() {
+  if ! tests/lint-doc-paths.py --self-test; then
+    echo "house-rules: FAILED - the doc-path check's controls (tests/lint-doc-paths.py is broken)" >&2
+    rc=1
+  elif ! tests/lint-doc-paths.py; then
+    rc=1
+  fi
+}
+
 # RULE 20: Rust test code holds no temp dir guard of its own: an `impl Drop for` in a test whose drop removes a dir or
 # file is a copy of agent_core::scratch::Scratch (fleet-base's test_util re-exports it), which every crate's tests use
 # (P9 of ar-12361 folded about twenty copies). The match is tests/lint-test-copy.awk's `scratch` rule; a guard that owns more than a
@@ -774,7 +787,7 @@ py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
 rules dispatch-dir redirect-order fork-loop built-copy linux-ffi scratch-copy git-fixture
-py_rules dead-code port-ratchet old-names layers helpers
+py_rules dead-code port-ratchet old-names layers doc-paths helpers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }
