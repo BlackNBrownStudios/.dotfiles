@@ -523,7 +523,7 @@ mod tests {
 
     #[test]
     fn a_protected_line_is_a_hunk_line_with_a_listed_start_and_a_header_is_none() {
-        let d = crate::test_util::Scratch::new("protected-lines");
+        let d = fleet_base::test_util::Scratch::new("protected-lines");
         let list = d.0.join("protected-files.md");
         std::fs::write(
             &list,
