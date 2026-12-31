@@ -17,7 +17,7 @@ const shownFull = (x) => (x ? x.full || x.text : "");
 // hub_core::links::WEB_KINDS: the address of each kind a page links to without a server round trip,
 // `{}` where its id goes and `{/}` where a slash in it stays one. Written by agent-web's
 // `the_mirrored_declarations_are_what_hub_core_writes` (AGENT_WEB_REGEN=1 rewrites it).
-const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#flow/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
+const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#flow/{}", "row": "#projects/rows/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
 // hub_core::home::Level::word by tone, in lower case: the word a health pill or chip says (Infra's overall pill,
 // its red CI chip, Alerts' health chips). Written by the same test as LINK_KINDS.
 const TONE_WORD = { "ok": "ok", "warn": "warn", "bad": "red", "neutral": NO_DATA };
@@ -369,7 +369,9 @@ const labelCell = (label, v, cls = "") => `<td data-label="${label}"${cls ? ` cl
 // A tile with an href is a link to that page; the href is passed raw and escaped here.
 // A tone (ok, warn, bad) hues it by verdict in place of c.
 const tile = (l, v, c, sub, href, tone) => {
-  const [open, close] = href ? [`<a class="kb-tile" href="${esc(href)}"`, "</a>"] : ['<div class="kb-tile"', "</div>"];
+  // The kit cuts a linked state tile's reason at two lines, so its title holds the whole of it.
+  const whole = tone && sub ? ` title="${sub.replace(/<[^>]*>/g, "")}"` : "";
+  const [open, close] = href ? [`<a class="kb-tile" href="${esc(href)}"${whole}`, "</a>"] : ['<div class="kb-tile"', "</div>"];
   return `${open} ${tone ? `data-tone="${tone}"` : `style="--c:${c}"`}><span class="tl">${l}</span><span class="tv">${v}</span>${sub ? `<span class="ts1">${sub}</span>` : ""}${close}`;
 };
 
