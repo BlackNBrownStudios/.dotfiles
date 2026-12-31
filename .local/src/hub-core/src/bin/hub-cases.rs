@@ -666,6 +666,17 @@ fn main_green_main(args: &[String]) -> ExitCode {
     ExitCode::from(1)
 }
 
+/// What `hub-cases failed` prints for each failed test, the fields ci-failures.py reads.
+fn failed_json(l: &junit::Loaded) -> Vec<serde_json::Value> {
+    l.failed()
+        .into_iter()
+        .map(|(s, c)| {
+            serde_json::json!({"tier": s.tier, "suite": s.suite, "name": c.test,
+                "fullname": c.fullname, "message": c.failure_log})
+        })
+        .collect()
+}
+
 /// `hub-cases failed`: one attempt's failed tests as JSON; exit 1 when its results could not be read.
 fn failed_main(args: &[String]) -> ExitCode {
     let (mut repo, mut run, mut attempt) = (None, None, None);
@@ -708,15 +719,7 @@ fn failed_main(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
     let ledger = builds::read(&builds::Paths::from_env(), None, hub_core::jobs::now());
-    let applied = hub_core::run_page::applied(&ledger, &repo, &loaded);
-    let failed: Vec<serde_json::Value> = applied
-        .failed()
-        .into_iter()
-        .map(|(s, c)| {
-            serde_json::json!({"tier": s.tier, "suite": s.suite, "name": c.test,
-                "fullname": c.fullname, "message": c.failure_log})
-        })
-        .collect();
+    let failed = failed_json(&hub_core::run_page::applied(&ledger, &repo, &loaded));
     match serde_json::to_string(&failed) {
         Ok(doc) => {
             println!("{doc}");
