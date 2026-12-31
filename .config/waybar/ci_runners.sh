@@ -130,7 +130,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
         elif $g.drain.secs != null then ", drains in ~\($g.drain.secs | dur) at \($g.drain.per_hour) jobs/h" + (if ($g.drain.pool // "") == "" then "" else " (\($g.drain.pool | esc) last)" end)
         else ", drain - (\($g.drain.why | words // "no pace"))" end)
      + (if $g.cpu == null then "" else ", CPU used \($g.cpu.used | round)/\($g.cpu.cores | round) cores (\($g.cpu.used / $g.cpu.cores * 100 | round)%)" end)
-     + (if $g.units == null then "" else ", \($g.units.brief)" end)
+     + (if $g.units == null then "" else ", \($g.units.brief | words | esc)" end)
      + (if $g.done_1h == null then "" else ", \($g.done_1h) done 1h" + ($g.pass_1h | wpass) end)
      + (if $g.done_5h == null then "" else ", \($g.done_5h) done 5h" + ($g.pass_5h | wpass) end)
      + (if $g.done > 0 then ", \($g.done) done 24h"
