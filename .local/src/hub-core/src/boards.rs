@@ -54,7 +54,7 @@ pub fn proposals_dir() -> PathBuf {
 
 /// The outbound ledger, one `<project>/<YYYY-MM>.jsonl` per product and month.
 pub fn outbound_dir() -> PathBuf {
-    agent_core::store::env_dir("MKT_LEDGER_DIR", "outbound")
+    agent_core::store::path("outbound")
 }
 
 /// Whether a changed path is a proposal record in `dir`, not its lock or a half-written temp.

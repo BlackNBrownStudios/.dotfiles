@@ -240,9 +240,8 @@ fn floor(env: &Env, text: &str, file: &Path) -> Option<String> {
 }
 
 /// `agent-ask judge <id>`: what the answer judge would do with this ask, recorded on it. Runs
-/// once per pending ask; an approval is the human's without a model call. `said` is what the
-/// human already said, when a caller has it (the second pass of a human fact).
-pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
+/// once per pending ask; an approval is the human's without a model call.
+pub fn judge(env: &Env, id: &str) -> i32 {
     if id.is_empty() {
         eprintln!("usage: agent-ask judge <id>");
         return 2;
@@ -264,7 +263,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
     if let Some(rc) = settled_without_call(env, &f, &ask, id) {
         return rc;
     }
-    let mut said_in = said.unwrap_or_default();
+    let mut said_in = String::new();
     // An ask once judged with what the human already said is judged with it on every pass, in one call.
     if said_in.is_empty() && !ask.get("judge_human_said").is_empty() {
         said_in = human_said(env, &ask);

@@ -15,7 +15,7 @@ use crate::session_actions::Runner;
 
 /// Where the sources live, by the variables `agentctl-briefing` resolves.
 pub struct Paths {
-    /// comms' state dir: `stats-summary.txt` (`BRIEFING_COMMS_DIR`).
+    /// comms' state dir: `stats-summary.txt`.
     pub comms: PathBuf,
     /// agentctl's runner confs (`AGENTCTL_CONF_DIR`).
     pub confs: PathBuf,
@@ -37,7 +37,7 @@ impl Paths {
                 .map(PathBuf::from)
         };
         Paths {
-            comms: agent_core::paths::home_state_dir("BRIEFING_COMMS_DIR", "notes-comms"),
+            comms: agent_core::paths::home_state("notes-comms"),
             confs: env("AGENTCTL_CONF_DIR").unwrap_or_else(|| home.join(".config/agentctl/agents")),
             agentctl: crate::jobs::Paths::from_env().agentctl,
             holds: crate::holds::dir(),

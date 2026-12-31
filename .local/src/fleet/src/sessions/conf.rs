@@ -328,8 +328,7 @@ impl Conf {
 }
 
 fn browser_root() -> String {
-    env_set("AGENT_BROWSER_ROOT")
-        .or_else(|| env_set("PLAYWRIGHT_BROWSERS_PATH"))
+    env_set("PLAYWRIGHT_BROWSERS_PATH")
         .unwrap_or_else(|| text(agent_core::session::home().join(".cache/ms-playwright")))
 }
 

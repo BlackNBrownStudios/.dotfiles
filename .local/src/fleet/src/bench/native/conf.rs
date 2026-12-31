@@ -39,7 +39,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "BENCH_RUNS_TSV",
         "${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv",
     ),
-    ("BENCH_PRS_QUERY", "is:pr is:open author:@me archived:false"),
     ("BENCH_MERGEABLE_BUDGET_S", "30"),
     ("LEDGER_CONF_DIR", "$HOME/.config/agentctl/agents"),
     ("TRIAGE_SYSTEMCTL", "systemctl"),
@@ -81,7 +80,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The numbers nothing sets: fixed, so the environment never overrides one. Shell code that uses one has it
+/// The values nothing sets: fixed, so the environment never overrides one. Shell code that uses one has it
 /// as a plain `KEY=value` line in the entry, and `the_fixed_values_have_no_switch` holds the two equal.
 pub const FIXED: &[(&str, &str)] = &[
     // the most often sample refreshes the fleet-cost file, a failed run included
@@ -132,6 +131,36 @@ pub const FIXED: &[(&str, &str)] = &[
     ("TRIAGE_WATCH_HIGH_AFTER", "900"),
     // minutes a phase takes before anything is measured
     ("BENCH_DEFAULT_PHASE_MIN", "60"),
+    ("BENCH_PRS_QUERY", "is:pr is:open author:@me archived:false"),
+    ("BENCH_INTAKE_TAIL", "1000"),
+    ("PRIO_SAMPLE", "3"),
+    // a lesson the dream sweep found again this many times must name its enforced_by (lessons seen)
+    ("RULES_LESSON_SEEN", "2"),
+    // a transport failure on a stderr line naming github.com: GitHub did not answer a rule's measure
+    ("RULES_UNANSWERED_RE", "HTTP 5[0-9][0-9]|connection (refused|reset)|i/o timeout|TLS handshake timeout|context deadline exceeded|unexpected EOF"),
+    // the files a session reads as rules (instruction-homes.json kinds global, repo, skill, role,
+    // shared-docs), as repo paths; SKIP names the generated copies that would list a change twice
+    ("RULES_CHANGED_ERE", r#"(^|/)(CLAUDE|AGENTS)\.md$|(^|/)SKILL\.md$|^\.claude/rules/|^\.config/rulesync-global/|^\.local/src/docs/|^\.config/agentctl/(roles|prompts)/|(^|/)docs/([^/]+/)*[^/]*standards\.md$"#),
+    ("RULES_CHANGED_SKIP_ERE", r#"^\.config/opencode/"#),
+    // frontmatter dates, not rule text
+    ("RULES_CHANGED_NOISE_ERE", "^(reviewed|last_reviewed): "),
+    // seconds per gh call; the briefing waits on it
+    ("RULES_CHANGED_GH_TIMEOUT", "60"),
+    ("GATE_HOOKS_DIR", ".claude/hooks"),
+    // a line of its own, bash or Rust
+    ("GATE_MARKER_ERE", "^[[:space:]]*(#|//)[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$"),
+    // a hook file that holds one needs a marker
+    ("GATE_DENY_ERE", r#"permissionDecision.+deny|"?decision"?[: ]+"block"|exit 2"#),
+    // an added line in a tool that holds one needs a marker within GATE_NEAR lines above
+    ("GATE_REFUSE_ERE", "(^|[^[:alnum:]_.-])(die|refuse|deny|denied)[ (]|(^|[^[:alnum:]_.])fail[(]|refuses |refused|permissionDecision|exit 2"),
+    ("GATE_NEAR", "6"),
+    // a roster host whose newest row is older reads dark, a dead runner is not a flat count
+    ("WORKTREE_GC_STALE_H", "48"),
+    // how long a read with no kept result waits on one already running before it runs its own
+    // mechanism: twice the slowest seen, kpi 112 s
+    ("BENCH_KEPT_WAIT_S", "300"),
+    // the verbs answered through kept, which kept-step refreshes, plain and --json
+    ("BENCH_KEPT_VERBS", "kpi ledger rules"),
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
@@ -185,13 +214,11 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
         "timeout 60 $PUB/tests/lint-port-ratchet.py --root $PUB --bash-left origin/main",
     ),
     ("BENCH_STEPS_CMD", "notes log --steps --json"),
-    ("BENCH_INTAKE_TAIL", "1000"),
     // the one denial record every hook appends to (.claude/hooks/hooklib.py record); `guards` reads it
     (
         "BENCH_DENIALS",
         "${XDG_STATE_HOME:-$HOME/.local/state}/guards/denials.jsonl",
     ),
-    ("PRIO_SAMPLE", "3"),
     ("CHAIN_DAYS", "7"),
     ("CHAIN_LOCK_WAIT_S", "600"),
     // minutes an inbox line may wait on intake before `--check inbox-age` names it;
@@ -209,41 +236,19 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("RULES_REGISTER", "$HOME/.config/agentctl/rules.jsonl"),
     // review=N: the most rule rows that may name no check but review; lower it when rows gain one
     ("RULES_PROSE_BASELINE", "$HOME/.config/agentctl/rules-prose-baseline"),
-    // a lesson the dream sweep found again this many times must name its enforced_by (lessons seen)
-    ("RULES_LESSON_SEEN", "2"),
     // seconds one rule's measure may run
     ("RULES_MEASURE_TIMEOUT", "20"),
     // the global rule files: a row sourced here must say where it applies (`layer`)
     ("RULES_GLOBAL_SOURCES", "~/.claude/CLAUDE.md:~/.dotfiles-private/.claude/CLAUDE.md"),
-    // a transport failure on a stderr line naming github.com: GitHub did not answer a rule's measure
-    ("RULES_UNANSWERED_RE", "HTTP 5[0-9][0-9]|connection (refused|reset)|i/o timeout|TLS handshake timeout|context deadline exceeded|unexpected EOF"),
-    // the files a session reads as rules (instruction-homes.json kinds global, repo, skill, role,
-    // shared-docs), as repo paths; SKIP names the generated copies that would list a change twice
-    ("RULES_CHANGED_ERE", r#"(^|/)(CLAUDE|AGENTS)\.md$|(^|/)SKILL\.md$|^\.claude/rules/|^\.config/rulesync-global/|^\.local/src/docs/|^\.config/agentctl/(roles|prompts)/|(^|/)docs/([^/]+/)*[^/]*standards\.md$"#),
-    ("RULES_CHANGED_SKIP_ERE", r#"^\.config/opencode/"#),
-    // frontmatter dates, not rule text
-    ("RULES_CHANGED_NOISE_ERE", "^(reviewed|last_reviewed): "),
     // mechanism: merged PRs one GraphQL read of their files names, kept under its node limit
     ("RULES_CHANGED_BATCH", "50"),
-    // seconds per gh call; the briefing waits on it
-    ("RULES_CHANGED_GH_TIMEOUT", "60"),
     // the code that holds a gate (a refusal, a deny, a block or a route to the human), under GATE_ROOT
     // (rules_gates.rs)
     ("GATE_TOOLS", ".local/bin/agent-propose .local/bin/agent-hold .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate .local/src/fleet/src/land/run"),
-    ("GATE_HOOKS_DIR", ".claude/hooks"),
-    // a line of its own, bash or Rust
-    ("GATE_MARKER_ERE", "^[[:space:]]*(#|//)[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$"),
-    // a hook file that holds one needs a marker
-    ("GATE_DENY_ERE", r#"permissionDecision.+deny|"?decision"?[: ]+"block"|exit 2"#),
-    // an added line in a tool that holds one needs a marker within GATE_NEAR lines above
-    ("GATE_REFUSE_ERE", "(^|[^[:alnum:]_.-])(die|refuse|deny|denied)[ (]|(^|[^[:alnum:]_.])fail[(]|refuses |refused|permissionDecision|exit 2"),
-    ("GATE_NEAR", "6"),
     // a pending ask older than this is stale
     ("ASK_STALE_DAYS", "14"),
     // the registry systems, each with the skill that names it
     ("BENCH_SYSTEMS_CMD", "timeout 60 skill-drift --systems --json"),
-    // a roster host whose newest row is older reads dark, a dead runner is not a flat count
-    ("WORKTREE_GC_STALE_H", "48"),
     // the config repos by HEAD, colon-separated
     ("BENCH_CONFIG_REPOS", "$PUB:$PRIV"),
     ("BENCH_GATES_CMD", "gate-guard"),
@@ -255,9 +260,6 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     // past it the read runs now; 0 keeps nothing (tests)
     // mechanism: a day, past which a count is no answer for a daily read
     ("BENCH_KEPT_MAX_S", "86400"),
-    // how long a read with no kept result waits on one already running before it runs its own
-    // mechanism: twice the slowest seen, kpi 112 s
-    ("BENCH_KEPT_WAIT_S", "300"),
     // <verb>[_json].out a kept read; derived, so host-local and out of the agent store
     (
         "BENCH_KEPT_DIR",
@@ -266,8 +268,6 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     // the kept verbs a machine off the lease holder reads from the holder, whose kept result is the
     // answer (ledger and rules read this machine's own sources)
     ("BENCH_HOP_VERBS", "kpi"),
-    // the verbs answered through kept, which kept-step refreshes, plain and --json
-    ("BENCH_KEPT_VERBS", "kpi ledger rules"),
 ];
 
 /// How old a chain count `chain --kpi` reuses: under the chain-<key> watches' 1h interval.
@@ -486,14 +486,12 @@ pub fn lane_log() -> String {
     in_store("BENCH_LANE_LOG", "model-lane", "runs.jsonl")
 }
 
-/// `BENCH_LANE_VOIDS`: model-lane's voids, beside the run log.
+/// model-lane's voids, beside the run log.
 pub(super) fn lane_voids() -> String {
-    env_or("BENCH_LANE_VOIDS", || {
-        Path::new(&lane_log())
-            .with_file_name("voids.jsonl")
-            .display()
-            .to_string()
-    })
+    Path::new(&lane_log())
+        .with_file_name("voids.jsonl")
+        .display()
+        .to_string()
 }
 
 /// `BENCH_TOKENS_DIR`: the nightly token-usage snapshots.

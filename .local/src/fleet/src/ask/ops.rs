@@ -26,10 +26,7 @@ pub fn table(c: &fleet_base::call::Call) -> Result<Out, String> {
     match c.op.as_str() {
         "judge" => {
             let id = c.word(0, "an id")?;
-            let said = std::env::var("AGENT_ASK_SAID")
-                .ok()
-                .filter(|s| !s.is_empty());
-            Ok((String::new(), judge::judge(&env()?, id, said)))
+            Ok((String::new(), judge::judge(&env()?, id)))
         }
         "precedents" => {
             let before = c.word(0, "a time")?;

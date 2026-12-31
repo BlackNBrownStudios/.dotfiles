@@ -320,15 +320,14 @@ impl Reader<'_> {
             }
         }
         fs::create_dir_all(self.cache()).ok()?;
-        let bound = env_set("CLAUDE_ACCT_AGY_TIMEOUT").unwrap_or_else(|| "30".into()); // mechanism: a guard on a hung agy call
-        let agy = env_set("CLAUDE_ACCT_AGY").unwrap_or_else(|| "agy".into());
+        let bound = "30"; // mechanism: a guard on a hung agy call
         let out = fleet_base::output(
             Command::new("timeout")
                 .args([
                     "-k",
                     "5",
-                    &bound,
-                    &agy,
+                    bound,
+                    "agy",
                     "--output-format",
                     "json",
                     "-p",
