@@ -525,11 +525,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        assert_ne!(
-            Some(bash),
-            None,
-            "fleet-bench has a hash"
-        );
+        assert_ne!(Some(bash), None, "fleet-bench has a hash");
         assert!(
             front::version_line("fleet-dispatch").ends_with(" bash none"),
             "fleet-dispatch is all Rust since P239c"
