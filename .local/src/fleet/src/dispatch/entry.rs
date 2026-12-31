@@ -530,9 +530,6 @@ pub fn trainee_pool_verb(args: &[String]) -> i32 {
     }
 }
 
-/// How old a pass's headroom may be and still answer (kept_read): three passes of the dispatch timer, so one missed
-/// pass is no gap. DISPATCH_KEPT_MIN overrides it; 0 reads now.
-
 stub! {
 /// lib/row-facts.sh:81 `cmd_candidates`, a verb the bash entry runs.
 "P239" cmd_candidates(_pass: &mut Pass) -> Result<i32, String> }
