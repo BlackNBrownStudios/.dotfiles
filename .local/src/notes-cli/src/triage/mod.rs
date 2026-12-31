@@ -5,7 +5,7 @@
 //! `--report`, `--change` and `apply` review the answers a `--dry-run` kept (intake.rs).
 //! Every write is a `notes` verb of this binary, under the runner's name, so the chain event log
 //! names the pass; the model call is `INBOX_TRIAGE_CMD` (agentctl-run) over a rendered template.
-//! How it all fits: notes-cli README, "Intake".
+//! How it all fits: notes-cli docs/intake.md.
 
 mod cache;
 mod intake;

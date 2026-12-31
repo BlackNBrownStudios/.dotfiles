@@ -24,8 +24,8 @@
 //!
 //! Every line waits for FAULT_STREAK passes in a row on the same runner (or fleet-level key) and fault
 //! (Streak); a pass without it clears the count. --peek prints every fault standing now, with no streak, and
-//! counts nothing: the hub and agent-web read it, so only the watch's passes count. A start a runners hold or
-//! its stage's hold skipped (Result=exec-condition) is the hold working, not a fault, while it is held and for
+//! counts nothing: the hub and agent-web read it, so only the watch's passes count. A start a runners hold
+//! skipped (Result=exec-condition) is the hold working, not a fault, while it is held and for
 //! HELD_SKIP_S after the skipped fire; past that the missed run is a fault. A hold's own age is the hold-age
 //! watch's page (agent-hold aged); the runs it held back for SKIP_AGE_S are liveness's. A singleton whose
 //! newest fire was skipped here while another machine held its lease is out of scope (lease_skipped): that
@@ -414,9 +414,7 @@ fn runner(st: &mut Streak, p: &mut Pass, n: &str) {
         }
     }
     let skipped = result(n) == "exec-condition"
-        && (p.stopped
-            || unit::stage_held(env, n).is_some()
-            || fire.fired.is_none_or(|f| st.now - f < HELD_SKIP_S));
+        && (p.stopped || fire.fired.is_none_or(|f| st.now - f < HELD_SKIP_S));
     if a.get("KIND") == "persistent" && auto == "yes" && !up {
         st.fault(
             n,
@@ -583,7 +581,7 @@ fn names_lease(conf: &str, l: &str) -> bool {
 /// The stop hook's state= and detail= for a start a start check skipped, one a line. Nothing for a skip
 /// because another machine holds the lane's lease: the status file is the last run here, and a fresh
 /// `updated` over it made that old content read as current on every machine off the holder (ar-7982). A
-/// skip this machine cannot explain (it holds the lane's lease, the runners holds and its stage are free,
+/// skip this machine cannot explain (it holds the lane's lease, the runners holds are free,
 /// the runner is on) adds to skip_streak, which liveness pages on; any other skip ends the streak. The
 /// first skip since the last start stamps skip_since, whatever skipped it but the lease or the runner's own
 /// switch; a start removes it. Liveness reads its age (ar-11646).
@@ -599,10 +597,6 @@ pub(crate) fn skip_kvs(env: &Env, name: &str) -> Vec<String> {
     if let Hold::Held { name: hold, .. } = unit::runners_held(false) {
         let _ = std::fs::remove_file(&sf);
         return vec!["state=idle".into(), format!("detail=held: {hold}")];
-    }
-    if let Some(h) = unit::stage_held(env, name) {
-        let _ = std::fs::remove_file(&sf);
-        return vec!["state=idle".into(), format!("detail={h}")];
     }
     let (lrc, out) = unit::lease_held(&lease_of(env, name));
     let first = out.lines().next().unwrap_or_default();
