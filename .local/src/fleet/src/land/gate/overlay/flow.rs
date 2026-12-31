@@ -990,7 +990,13 @@ fn both_touch_fleet(f: &Fx) -> (String, String, String, String) {
     core_head(f);
     let public = f.public.clone();
     f.head_has(".local/src/fleet/head.rs", "head\n");
-    let base = main_takes(f, &[(".local/src/fleet/main.rs", "main\n")]);
+    let base = main_takes(
+        f,
+        &[
+            (".local/src/fleet/Cargo.toml", "[package]\n"),
+            (".local/src/fleet/main.rs", "main\n"),
+        ],
+    );
     let head = g(&public, &["rev-parse", "HEAD"]);
     let ids = |rev: &str| g(&public, &["rev-parse", &format!("{rev}:.local/src/fleet")]);
     (ids(&base), ids(&head), base, head)
