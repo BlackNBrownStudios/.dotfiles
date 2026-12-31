@@ -22,6 +22,7 @@ use hub_core::intake_review::{self, Review};
 use hub_core::item_history::History;
 use hub_core::links::Link;
 use hub_core::queue::{Candidate, Candidates, Item, Queue, QueueRow, State};
+use hub_core::table::legend_of;
 use hub_core::tasks::{self, given, Write};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::{Line, Span};
@@ -202,6 +203,11 @@ impl QueueView {
         items::kept(all, &self.table.view)
     }
 
+    /// The shared table's keys over the queue's chips (`f`, past `active`) and columns (`s`).
+    fn table_key(&mut self, code: KeyCode) -> Took {
+        self.table.key_over(code, &items::CHIPS[1..], items::WHOLE)
+    }
+
     pub fn shown<'a>(&self, q: &'a Queue, now: i64) -> Vec<QueueRow<'a>> {
         let kept = self.drawn(&q.rows(at(now))).rows;
         kept.into_iter().map(|(r, _)| r).collect()
@@ -327,8 +333,7 @@ impl QueueView {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         // `/ f s S x`, and every key while a query is being typed, are the shared table's.
         if !ctrl && (self.table.typing.is_some() || DataTable::owns(k.code)) {
-            let chips = &items::CHIPS[1..];
-            if self.table.key_over(k.code, chips, items::WHOLE) == Took::View {
+            if self.table_key(k.code) == Took::View {
                 (self.detail, self.link) = (false, None);
             }
             return Ask::Done;
@@ -648,6 +653,16 @@ fn table(
     Draw::plain(p, w).own_grid(&t)
 }
 
+/// The line under the heading: the chips with their counts, the query and sort, and how many of
+/// the queue's rows the view keeps.
+fn status(v: &QueueView, drawn: &items::Kept, all: usize, p: Palette) -> Line<'static> {
+    let mut chips = v.table.chips_of(&drawn.chips, p);
+    chips.extend(v.table.asked_over(items::WHOLE, p));
+    let n = format!("    {} of {all}", drawn.rows.len());
+    chips.push(Span::styled(n, p.dim()));
+    Line::from(chips)
+}
+
 /// What the rail draws from: the rail, whether Grafana is there for its graph link, and today's
 /// merges by hour for done's detail (None when the kept day record is not today's).
 pub type Flow<'a> = (&'a Rail, bool, Option<&'a hub_core::boards::HourGrid>);
@@ -702,16 +717,9 @@ pub fn page(
     let all = q.rows(at(now));
     let drawn = v.drawn(&all);
     let rows: Vec<QueueRow> = drawn.rows.iter().map(|(r, _)| *r).collect();
-    let mut chips = v.table.chips_of(&drawn.chips, p);
-    chips.extend(v.table.asked_over(items::WHOLE, p));
-    chips.push(Span::styled(
-        format!("    {} of {}", rows.len(), all.len()),
-        p.dim(),
-    ));
-    out.push(clip_line(Line::from(chips), w));
+    out.push(clip_line(status(v, &drawn, all.len(), p), w));
     if v.legend {
-        let legend = hub_core::table::legend_of(items::LEGEND);
-        out.extend(DataTable::legend_lines(legend, p, w));
+        out.extend(DataTable::legend_lines(legend_of(items::LEGEND), p, w));
     }
     let (more, cand_at) = candidates(rows.len(), v, cands, p, w);
     let mut at_line = None;
