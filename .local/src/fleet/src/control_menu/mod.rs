@@ -60,6 +60,7 @@ pub fn cli(args: &[String]) -> i32 {
             let (text, mark_now) =
                 ev.actions(arg(1), &panel::me(TOOL), saved.trim_end_matches('\n'));
             if let Some(m) = mark_now {
+                // lossy: the mark lives only for this menu; losing it drops the remembered pick.
                 let _ = std::fs::write(&mark, m);
             }
             println!("{text}");

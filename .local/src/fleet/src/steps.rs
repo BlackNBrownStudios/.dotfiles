@@ -148,7 +148,8 @@ impl Run<'_> {
         let _ = fs::create_dir_all(&dir);
         proof::streak_carry(&self.env, name);
         let prev = cat(dir.join("bad_streak"));
-        let _ = fs::write(dir.join("last-outcome"), "PENDING");
+        let seed = dir.join("last-outcome");
+        agent_core::files::report_write(&seed, fs::write(&seed, "PENDING"));
         let rc = self.spawn(step, Some(name));
         let by_rc = match rc {
             0 => None,
@@ -169,7 +170,8 @@ impl Run<'_> {
                 None => declared.clone(),
                 Some(w) => {
                     if let Some(p) = prev.filter(|p| !p.is_empty()) {
-                        let _ = fs::write(dir.join("bad_streak"), p);
+                        let streak = dir.join("bad_streak");
+                        agent_core::files::report_write(&streak, fs::write(&streak, p));
                     }
                     let why = format!("declared {declared}, then exited {rc}");
                     proof::outcome(&self.env, name, w, &why, &[]);

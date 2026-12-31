@@ -106,7 +106,7 @@ Write the file with these sections (see the template the skill emits):
 - **⚠️ Before reboot** - dirty/unpushed repos (commit/stash prompt)
 - **🟢 Auto-restarts (enabled --user units)** - do nothing
 - **🟡 Manual restart** - running-but-not-enabled services + dev servers (with exact relaunch cmd + port)
-- **🔴 Dies on reboot** - tmux/Claude sessions table (server | session | dir | branch | project | Claude session id | queue item, if it was working one). A session found only by step 7 is listed too (its row says "from transcript", with no tmux server and the cwd from the transcript). The id is what `restore` resumes; the project comes from `resolve_project_name <dir>` (`~/.config/shared-hooks/project-name.sh`), the item from `agent-queue list --json --state active`, the one whose `session` is `<server>:<session>` (a bare name means `lab`).
+- **🔴 Dies on reboot** - tmux/Claude sessions table (server | session | dir | branch | project | Claude session id | queue item, if it was working one). A session found only by step 7 is listed too (its row says "from transcript", with no tmux server and the cwd from the transcript). The id is what `restore` resumes; the project comes from `agent-core project for-path <dir>`, the item from `agent-queue list --json --state active`, the one whose `session` is `<server>:<session>` (a bare name means `lab`).
 - **Docker** - containers w/ vs w/o restart policy; note `mcp/filesystem` are ephemeral (Claude respawns)
 - **Resume task** - any in-flight task to pick up (e.g. the original reason for rebooting)
 

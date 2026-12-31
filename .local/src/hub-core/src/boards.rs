@@ -120,8 +120,8 @@ pub fn state_with(
     dialogs(&mut state, agent_core::session::jsonl_path);
     // One read of the open asks, split by whether the human parked them (`parked_until` is filled
     // only while parked): a pending ask and a parked one are two lists of one snapshot, so no ask
-    // falls between them as a park expires. The read is in process and cannot fail, so the pass's
-    // own failed read of the asks, which these replace, is no longer one the board shows.
+    // falls between them as a park expires. The read is in process and cannot fail, so the board
+    // shows no failed read of the asks.
     let (parked, pending): (Vec<Ask>, Vec<Ask>) = ask_list(r, AskSet::Open)
         .into_iter()
         .partition(|a| !a.parked_until.is_empty());
@@ -153,10 +153,10 @@ const PLAN_WAITING: &str = "plan awaiting approval";
 /// left what made its row NEEDS ([`answered`]) stops being NEEDS the moment it is answered, and one
 /// at a dialog is NEEDS the moment it opens. Only an open dialog makes a row NEEDS here: an ask held
 /// by a queue item is handed over and stays the pass's call, and so does a row whose every ask the
-/// human parked (agent-core skips a parked ask, ar-7872). A row with no live agent keeps what the
-/// pass said, which is every other machine's: each machine sees only its own agents live, so a
-/// correction is only ever the pass's own read moved forward, never a rule of its own, or the
-/// machines count one state.json differently (ar-12959). A partial read applies to the agents it saw.
+/// human parked (agent-core skips a parked ask). A row with no live agent keeps what the pass said,
+/// which is every other machine's: each machine sees only its own agents live, so a correction is
+/// only ever the pass's own read moved forward, never a rule of its own, or the machines count one
+/// state.json differently. A partial read applies to the agents it saw.
 fn live_waits(state: &mut Value, (agents, gaps): (Vec<Agent>, Gaps)) {
     if !gaps.is_empty() {
         unreadable(state, "agent-panel");
@@ -201,9 +201,8 @@ fn live_waits(state: &mut Value, (agents, gaps): (Vec<Agent>, Gaps)) {
 /// read it `waiting`) and a pending ask are both in the live read, so their end is seen; a row
 /// NEEDS on its own last turn (the fleet crate's `asked_bucket`: idle, no dialog, no ask) waits on
 /// a question only its transcript holds, so only the human's reply, the agent leaving the state the
-/// pass read, ends it. Undoing that row on the idle alone made the machine it runs on count one
-/// less than every other machine for as long as it waited (the bar read 14 on razer, the hub 11 on
-/// the workstation).
+/// pass read, ends it. Undoing that row on the idle alone would make the machine it runs on count
+/// one less than every other machine for as long as it waits.
 fn answered(s: &Value, a: &Agent) -> bool {
     if a.needs_attention() {
         return false;

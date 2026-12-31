@@ -3,13 +3,19 @@
 //! last resort of every driver ([`keep_ours`]), and the queue twins and requeues a merge settles ([`twins`]).
 //!
 //! The engine passes its state in the environment: STORE (the clone), SYNC_DIR (its `.sync`, where `sync.log`
-//! and `lost/` live) and HOST_TAG (the log's host), plus STORE_SYNC_BIN (the engine itself, whose merge-item a
-//! requeue runs). Its lock fds are closed for this process (`rs`), so a git here holds none of them.
+//! and `lost/` live), HOST_TAG (the log's host) and STORE_NAME (`agent` or `notes`). Its lock fds are closed for this process (`rs`), so a git here holds none of them.
 
+pub mod drivers;
+pub mod feed;
 pub mod merge_ask;
 pub mod merge_hold;
+pub mod merge_item;
+pub mod merge_plan;
+pub mod renumber;
+pub mod settle;
 pub mod twins;
 
+use crate::hold::text::field_of as field;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,7 +25,8 @@ pub struct Ctx {
     pub store: PathBuf,
     pub sync_dir: PathBuf,
     pub host: String,
-    pub bin: PathBuf,
+    /// STORE_NAME: `agent` (the default) or `notes`.
+    pub name: String,
 }
 
 impl Ctx {
@@ -32,7 +39,7 @@ impl Ctx {
             store: need("STORE")?.into(),
             sync_dir: need("SYNC_DIR")?.into(),
             host: fleet_base::var("HOST_TAG"),
-            bin: fleet_base::var("STORE_SYNC_BIN").into(),
+            name: crate::env_set("STORE_NAME").unwrap_or_else(|| "agent".into()),
         })
     }
 
@@ -148,30 +155,33 @@ fn hash_file(f: &Path) -> Option<String> {
 
 /// `git merge-file -q -p <ours> <base> <theirs>`: the merged text when it merges clean.
 fn merge_file(base: &Path, ours: &Path, theirs: &Path) -> Option<Vec<u8>> {
+    let (rc, out) = merge_file_rc(&[], base, ours, theirs)?;
+    (rc == 0).then_some(out)
+}
+
+/// `git merge-file -q -p [extra] <ours> <base> <theirs>`: its exit code (255 for a signal) and stdout; None when
+/// git cannot start.
+fn merge_file_rc(
+    extra: &[&str],
+    base: &Path,
+    ours: &Path,
+    theirs: &Path,
+) -> Option<(i32, Vec<u8>)> {
     let mut c = Command::new("git");
     c.args(["merge-file", "-q", "-p"])
+        .args(extra)
         .arg(ours)
         .arg(base)
         .arg(theirs)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     let o = fleet_base::output(&mut c).ok()?;
-    o.status.success().then_some(o.stdout)
-}
-
-/// The value of the first `<key>: ` line of a file, as `sed -n '/^key: /{s///p;q;}'` reads it; empty when
-/// there is none.
-fn field(text: &str, key: &str) -> String {
-    let pre = format!("{key}: ");
-    text.split('\n')
-        .find_map(|l| l.strip_prefix(pre.as_str()))
-        .unwrap_or("")
-        .to_string()
+    Some((o.status.code().unwrap_or(255), o.stdout))
 }
 
 /// A file's text, empty when it cannot be read (a driver's missing base).
 fn read(f: &Path) -> String {
-    String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()).into_owned()
+    crate::read_text(f).unwrap_or_default()
 }
 
 /// Lines as awk prints them: each ends in a newline, a last one without included.
@@ -229,14 +239,6 @@ pub fn keep_ours(ctx: &Ctx, theirs: &Path, path: &str, keys: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_field_is_the_first_key_line_and_empty_when_absent() {
-        let t = "resource: promote\nroster: \nby: a\nby: b\n";
-        assert_eq!(field(t, "by"), "a");
-        assert_eq!(field(t, "roster"), "");
-        assert_eq!(field(t, "until"), "");
-    }
 
     #[test]
     fn lines_end_each_in_a_newline() {

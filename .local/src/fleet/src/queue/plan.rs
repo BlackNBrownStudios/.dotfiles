@@ -98,6 +98,18 @@ impl Label {
             .filter(|l| l.n != u64::MAX)
     }
 
+    /// The bytes of the label `s` starts with, 0 with none.
+    pub fn len_at_start(s: &str) -> usize {
+        label_at(s.as_bytes(), 0).map_or(0, |(e, _)| e)
+    }
+
+    /// The labels of a brief's `2 and 3b`, None when one is no label.
+    pub fn joined(s: &str) -> Option<Vec<&str>> {
+        s.split(" and ")
+            .map(|x| Label::parse(x).map(|_| x))
+            .collect()
+    }
+
     /// The label as plan_phase_list writes its `n`: a number, or a sub-phase's string.
     fn to_value(self) -> Value {
         match self.sub {
@@ -274,7 +286,7 @@ pub fn phase_label(s: &str) -> Option<&str> {
 }
 
 /// The row a close-out phase line takes: `P<n> close out <row>: <title> (takes <row>)`, the line
-/// the store op plan-take-loose writes for a loose row (fleet-dispatch plan_file_loose). Such a phase
+/// planphase::loose_phase_text writes for a loose row (dispatch reapplans.rs plan_file_loose). Such a phase
 /// is the row's own work, so the row's gates are its real ones and a wait on the plan's other phases is plan
 /// order (ar-10491). None for any other line.
 pub fn close_out_row(line: &str) -> Option<&str> {
@@ -545,14 +557,15 @@ impl Group {
         self.names.iter().map(|n| title(n)).collect()
     }
 
-    /// The names, each without a closing `.`, joined by `; `, 100 characters.
+    /// The names whole, each without a closing `.`, joined by `; `: the row's goal, which a cut left ending
+    /// mid-word (ar-12921). The row's title is cut by its own rule (plans::phase_title).
     pub fn full(&self) -> String {
         let all: Vec<&str> = self
             .names
             .iter()
             .map(|n| n.strip_suffix('.').unwrap_or(n))
             .collect();
-        json::head(&all.join("; "), 100).to_string()
+        all.join("; ")
     }
 
     /// The group as plan_groups prints it, one JSON object.
