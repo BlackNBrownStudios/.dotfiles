@@ -9,7 +9,7 @@ load 'fleet_dispatch_run_harness'
 # picks the workstation took. two_workers: razer-laptop runs claude only and comes first in the roster, hp-victus runs codex.
 # state, this machine and the lease holder, is a row too: listed without codex, and `local` so no pick goes to it first.
 two_workers() {
-  worker '0.5 16 1 50' true '[]' '[]' 'claude codex srt'
+  worker '0.5 16 1 50' true '[]' 'claude codex srt'
   printf 'harnesses\ncodex\n' >> "$NOTES_FIXTURE/ssh.probe"
   cat > "$FLEET_INVENTORY" <<INV
 all:
@@ -28,9 +28,9 @@ all:
           - dest: "$SANDBOX/repos/game"
             repo: game
       hosts:
-        razer-laptop: {fleet_first: [], fleet_harnesses: []}
-        hp-victus: {fleet_first: [], fleet_harnesses: $1}
-        state: {fleet_first: [], fleet_harnesses: []}
+        razer-laptop: {fleet_harnesses: []}
+        hp-victus: {fleet_harnesses: $1}
+        state: {fleet_harnesses: []}
 INV
 }
 

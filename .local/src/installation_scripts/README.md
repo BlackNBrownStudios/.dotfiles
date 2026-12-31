@@ -124,7 +124,7 @@ OS-specific scripts        # "Subclasses" that override specific methods
     |-- linux/install_debian.sh
     |-- linux/install_arch.sh
     |-- android/install_android.sh
-    `-- windows/install_windows.ps1   # PowerShell, not Bash - see windows/README.md
+    `-- windows/bootstrap.ps1         # PowerShell, not Bash - see windows/README.md
 ```
 
 ### Key Benefits

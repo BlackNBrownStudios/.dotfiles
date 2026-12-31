@@ -187,11 +187,11 @@ impl Land {
             ),
         }
         if self.c.fj.is_empty() {
-            let (tries, poll) = (dry::MIRROR_TRIES.to_string(), dry::MIRROR_POLL.to_string());
-            let r = self.c.op_live(
-                "mirror-sync",
-                &["--tries", &tries, "--poll", &poll],
-                &[repo, &self.oid, &self.c.base],
+            let r = self.c.mirror_sync(
+                repo,
+                &self.oid,
+                &self.c.base,
+                (dry::MIRROR_TRIES, dry::MIRROR_POLL),
             );
             eprint!("{}", r.err);
         }

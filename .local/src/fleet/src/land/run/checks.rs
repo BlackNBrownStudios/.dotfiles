@@ -203,11 +203,7 @@ impl Land {
             .deadline
             .saturating_sub(self.secs())
             .min(self.k.watch_timeout);
-        let got = self.c.op_shown(
-            "pr-checks-watch",
-            &[],
-            &[&left.to_string(), &self.k.pending_poll.to_string()],
-        );
+        let got = self.c.checks_watch(left, self.k.pending_poll);
         let out = got.out.trim_end_matches('\n').to_string();
         let read = match got.rc {
             0 => return self.after_watch(w),
@@ -327,14 +323,15 @@ impl Land {
     }
 
     /// The verdict of a watch that timed out, e.g. on a check run left IN_PROGRESS with a conclusion set
-    /// (unity-core-playground#3115): each check by its conclusion in the PR's rollup.
+    /// (unity-core-playground#3115), or whose only red was the review status: each check by its conclusion in the
+    /// PR's rollup.
     fn by_conclusion(&mut self) -> Gate<Read> {
         let rollup = loop {
             let got = self.rollup();
             if got.ok {
                 break got.out;
             }
-            self.reread("reading the checks after the watch timed out", &got.err)?;
+            self.reread("reading the rollup after the watch", &got.err)?;
         };
         let ci = Ci::of(&rollup);
         match ci.verdict {
@@ -366,7 +363,7 @@ impl Land {
             // gate: none
             _ => fail(
                 "checks",
-                "reading the checks after the watch timed out: the rollup gave no verdict",
+                "reading the rollup after the watch: it gave no verdict",
             ),
         }
     }
@@ -402,14 +399,24 @@ impl Land {
     }
 
     /// The verdict of a watch that ended non-zero with OUT. One that died on a 403, or a names read that failed, names
-    /// no red check: it stops as a read error, so nobody goes to fix CI that is green.
+    /// no red check: it stops as a read error, so nobody goes to fix CI that is green. A second agent's fail is a
+    /// review status gh lists as a red check, which the rollup's reading drops (`pr_ci`): with no other red the watch
+    /// is read by the rollup, so the validate gate rules on that fail, a body-only one included (ar-12647).
     fn after_red_watch(&mut self, out: &str) -> Gate<Read> {
-        let query =
-            r#"[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")"#;
+        let query = r#"[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name]"#;
         let got = self.pr_checks("name,bucket", query);
-        let failed = got.out;
-        if !failed.is_empty() {
-            return self.failed_or_replaced(&failed);
+        let red = match reds(&got.out, got.ok, Settings::from_env().review.as_deref()) {
+            Ok(red) => red,
+            // gate: none
+            Err(why) => return fail("checks", why),
+        };
+        match red {
+            Reds::Named(failed) => return self.failed_or_replaced(&failed),
+            Reds::Review => {
+                println!("checks: the only red is the review status, which is no check; reading the rollup");
+                return self.by_conclusion();
+            }
+            Reds::Unnamed => {}
         }
         let read_err = if got.ok { "" } else { &got.err };
         if net_error(out) || net_error(read_err) {
@@ -656,6 +663,41 @@ mod handoff;
 mod none;
 #[cfg(test)]
 mod reds;
+
+/// What a watch's red names, from the failed-and-cancelled name list OUT.
+#[derive(Debug, PartialEq)]
+enum Reds {
+    /// These checks, joined.
+    Named(String),
+    /// Only the review status REVIEW_CONTEXT, which is no check.
+    Review,
+    /// None: the read failed or nothing is red.
+    Unnamed,
+}
+
+/// The reds in OUT, a JSON list of names that read OK; a failed read with no list names none, so its error is the
+/// verdict. REVIEW is the review status's context, dropped from the names (ar-12647).
+fn reds(out: &str, ok: bool, review: Option<&str>) -> Result<Reds, String> {
+    let list = match json::parse(out) {
+        Some(Value::Arr(l)) => l,
+        _ if out.is_empty() || !ok => return Ok(Reds::Unnamed),
+        _ => {
+            return Err(format!(
+                "reading the failed checks: not a name list: {}",
+                lastline(out)
+            ))
+        }
+    };
+    let (reviews, named): (Vec<&str>, Vec<&str>) = list
+        .iter()
+        .filter_map(Value::as_str)
+        .partition(|n| Some(*n) == review);
+    Ok(match (named.is_empty(), reviews.is_empty()) {
+        (false, _) => Reds::Named(named.join(", ")),
+        (true, false) => Reds::Review,
+        (true, true) => Reds::Unnamed,
+    })
+}
 
 #[cfg(test)]
 mod tests {

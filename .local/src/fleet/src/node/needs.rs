@@ -447,7 +447,7 @@ fn kube_needs(c: &Ctx) -> Vec<String> {
 /// The board dispatch reads first: a peer whose notes cannot list it fails every dispatch run (hp-victus,
 /// 2026-12-02: no ~/.config/notes/config.toml there, so notes saw no project).
 fn board() -> String {
-    set("FLEET_NODE_BOARD", "agent-runtime")
+    "agent-runtime".into()
 }
 
 /// One line when notes cannot list the board here. A line that starts "notes took" is a slow read, not a

@@ -6,11 +6,10 @@
 
 use std::io::Write;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agent_core::paths::state_dir;
 
@@ -294,8 +293,8 @@ fn home_dir() -> String {
 /// enforces allowedDomains, and [`hold`] is ours: a missing one is a recorded refusal, not a failed
 /// call whose reason only claude's stderr carries.
 pub fn claude_refusal() -> Option<String> {
-    let min = env_set("SANDBOX_CLAUDE_MIN").unwrap_or_else(|| "2.1.314".into());
-    if !version_at_least(&min, "claude") {
+    let min = "2.1.314";
+    if !version_at_least(min, "claude") {
         return Some(format!(
             "claude is older than {min} (or has no readable version), which ignores the key that bounds Edit and Write"
         ));
@@ -363,8 +362,8 @@ pub fn codex_refusal(profile: &Value) -> Option<String> {
 /// Why this codex cannot be given [`codex_flags`]: codex with no sandbox flag would run a writing
 /// role on whatever its config.toml sets.
 pub fn codex_version_refusal(codex: &str) -> Option<String> {
-    let min = env_set("SANDBOX_CODEX_MIN").unwrap_or_else(|| "0.168.0".into());
-    (!version_at_least(&min, codex)).then(|| {
+    let min = "0.168.0";
+    (!version_at_least(min, codex)).then(|| {
         format!("codex is older than {min} (or has no readable version), which has no permission profiles")
     })
 }
@@ -430,17 +429,7 @@ pub fn srt_refusal() -> Option<String> {
 
 /// A private empty dir under the temp dir.
 fn temp_dir() -> std::io::Result<PathBuf> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let mut d = std::fs::DirBuilder::new();
-    d.mode(0o700);
-    loop {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("srt-start.{}.{n}", std::process::id()));
-        match d.create(&dir) {
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            r => return r.map(|()| dir),
-        }
-    }
+    agent_core::files::private_temp_dir("srt-start")
 }
 
 /// [`srt_refusal`], or srt failing to start `true` under the profile, its first line named. A tool
@@ -646,7 +635,8 @@ pub(crate) fn cksum(data: &[u8]) -> u32 {
 /// The lock file every lane in the plain clone at `common` holds shared for as long as it runs,
 /// outside every path a lane may write.
 fn commondir_lock(common: &str) -> PathBuf {
-    state_dir("AGENTCTL_SANDBOX_HOLDS", "agentctl/commondir-holds")
+    agent_core::paths::state_home()
+        .join("agentctl/commondir-holds")
         .join(format!("{}.lock", cksum(common.as_bytes())))
 }
 

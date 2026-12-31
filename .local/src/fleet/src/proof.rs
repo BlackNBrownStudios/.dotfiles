@@ -198,7 +198,7 @@ impl Watch {
     }
 }
 
-/// `whys` with repeats dropped, first seen first: a runner's reasons as proof_why collected them.
+/// `whys` with repeats dropped, first seen first: a runner's reasons as it gave them.
 fn distinct(whys: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for w in whys {

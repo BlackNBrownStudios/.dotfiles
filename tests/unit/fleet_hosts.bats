@@ -55,7 +55,7 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
 @test "the roster is the inventory group, with group, host and all.vars merged and ansible_host from another group" {
   run fleet_hosts
   assert_success
-  assert_line --index 0 "{\"name\":\"razer-laptop\",\"dest\":\"kb@192.0.2.26\",\"port\":22,\"place\":false,\"repos\":[\"$HOME/.dotfiles\",\"/abs/game\",\"$HOME/big\"],\"first\":[],\"harnesses\":[],\"agent_cpus\":\"\",\"local\":false}"
+  assert_line --index 0 "{\"name\":\"razer-laptop\",\"dest\":\"kb@192.0.2.26\",\"port\":22,\"place\":false,\"repos\":[\"$HOME/.dotfiles\",\"/abs/game\",\"$HOME/big\"],\"harnesses\":[],\"agent_cpus\":\"\",\"local\":false}"
   assert_equal "$(fleet_host hp-victus | jq -r '"\(.dest) \(.port) \(.place)"')" 'kb@192.0.2.30 2222 true'
   run fleet_host laptop
   assert_failure
@@ -65,13 +65,6 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
   sed -i 's/^          fleet_place: true$/&\n          ansible_host: i-0123456789abcdef0\n          fleet_ssh_host: hp-victus.tail.example/' "$FLEET_INVENTORY"
   assert_equal "$(fleet_host hp-victus | jq -r .dest)" 'kb@hp-victus.tail.example'
   assert_equal "$(fleet_host razer-laptop | jq -r .dest)" 'kb@192.0.2.26'
-}
-
-@test "a worker's fleet_first is the item classes it takes ahead of the dispatcher; a single class is a one-item list" {
-  sed -i 's/^          fleet_place: true$/&\n          fleet_first: [trainee]/' "$FLEET_INVENTORY"
-  sed -i 's/^          fleet_max_live: 2 .*$/&\n          fleet_first: trainee/' "$FLEET_INVENTORY"
-  assert_equal "$(fleet_host hp-victus | jq -c .first)" '["trainee"]'
-  assert_equal "$(fleet_host razer-laptop | jq -c .first)" '["trainee"]'
 }
 
 @test "a worker's fleet_harnesses is the headless harnesses it runs besides claude; a single one is a one-item list" {
@@ -419,16 +412,16 @@ EOF
 
 @test "wt new --host opens the session on the worker, detached, with the launch command, and prints its name" {
   printf 'fetching\ngame-agent-3\n' > "$NOTES_FIXTURE/ssh.out"
-  WT_NEW_CMD='claude --model opus' run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus --server lab --detach -c /abs/game
+  WT_NEW_CMD='claude --model opus' run "$REPO_ROOT/.local/bin/wt" new --host hp-victus --server lab --detach -c /abs/game
   assert_success
   assert_output 'game-agent-3'
   assert_called "exec env 'WT_NEW_CMD=claude --model opus' 'wt' 'new' '--detach' '-c' '/abs/game' '--server' 'lab'  <<none"
   # A worker cuts a stacked validate item from the PR head too, so the pin rides the ssh call (ar-11821).
-  WT_NEW_CMD= run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus --base abc -c /abs/game
+  WT_NEW_CMD= run "$REPO_ROOT/.local/bin/wt" new --host hp-victus --base abc -c /abs/game
   assert_success
   assert_called "exec env 'WT_NEW_CMD=' 'wt' 'new' '--detach' '-c' '/abs/game' '--base' 'abc'  <<none"
   echo 255 > "$NOTES_FIXTURE/ssh.rc"
-  run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
+  run "$REPO_ROOT/.local/bin/wt" new --host hp-victus -c /abs/game
   assert_failure
   assert_output --partial 'could not open a session on hp-victus'
 }

@@ -233,6 +233,37 @@ pub struct Past {
     pub line: String,
 }
 
+/// The work standing before a targeted version ships: the open version and every later one up
+/// to and including the target, both lanes, as weights. What hub-core's net-rate ETA divides
+/// (`projects::on_time`): open weight over closes minus filings per 28 days.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TargetWork {
+    pub open_weight: u32,
+    pub closed_weight_28d: u32,
+    pub filed_weight_28d: u32,
+}
+
+/// The last cut's window score, the `## Score` line of its `sprints/` file. `line` is the words
+/// as written; a reader that draws them wraps them in its own display type at the edge.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LastWindow {
+    pub version: String,
+    pub line: String,
+}
+
+/// `notes board --json --id <ID>...`: the rows with these ids wherever they sit, with the day
+/// they were read. `R` is the row type of each side (notes-cli's `FeedRow`, hub-core's `Row`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IdFeed<R> {
+    #[serde(default)]
+    pub today: String,
+    #[serde(default = "Vec::new")]
+    pub rows: Vec<R>,
+>>>>>>> origin/main
+}
+
 /// Rows of a real `notes board --json` (an open agent row, a closed one, a Focus row; names and paths replaced), every key the
 /// CLI writes kept, for a test on either side of the feed: `agent-core/board-feed-rows.json`.
 #[cfg(any(test, feature = "fixtures"))]

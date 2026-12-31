@@ -111,14 +111,14 @@ map_set() {
 }
 
 # with_gh_wrapper: the fleet's own gh wrapper (.local/bin/gh, the paced GitHub client) in front of the
-# stub, as on the lease holder, so a transient error meets its retry. A copy, never a link into the
+# stub, as on the lease holder, so a transient error meets its retry. A shared read-only copy (sandbox_share_built), never a link into the
 # repo (sandbox_stubs); a gh-app with no installation keeps every read on the stub's one token.
 with_gh_wrapper() {
   local w="$SANDBOX/wrap"
   mkdir -p "$w"
-  cp "$REPO_ROOT/.local/bin/gh" "$w/gh"
+  sandbox_share_built "$REPO_ROOT/.local/bin/gh" "$w/gh"
   printf '#!/usr/bin/env bash\nexit 2\n' > "$w/gh-app"
-  chmod +x "$w/gh" "$w/gh-app"
+  chmod +x "$w/gh-app"
   export PATH="$w:$PATH" GH_REAL="$SANDBOX/bin/gh" GH_CALLS_DIR="$SANDBOX/gh-calls" GH_RETRY_BASE_S=0
 }
 
@@ -227,6 +227,23 @@ board() {
   assert_failure
   assert_output --partial 'FAILED notes board --json has no .windows'
   assert [ ! -e "$F/dispatched" ]
+}
+
+@test "a project registry that is absent or not valid JSON stalls the pass on that cause and cuts nothing, never failing each project as unmapped (ar-11373)" {
+  board 2026-11-20T21:59 g-1:done
+  # NEGATIVE CONTROL: with the registry readable, the same board cuts.
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_success
+  assert [ -e "$F/dispatched" ]
+  rm -f "$F/dispatched"
+  for bad in truncated absent; do
+    if [ "$bad" = truncated ]; then printf '{"paths": {' > "$F/map.json"; else rm -f "$F/map.json"; fi
+    RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+    assert_failure
+    assert_output --partial "release-cut: the project registry $F/map.json is absent or not valid JSON; nothing done"
+    refute_output --partial 'no GitHub origin'
+    assert [ ! -e "$F/dispatched" ]
+  done
 }
 
 @test "a board whose windows lack closed_uncommitted (a notes binary older than it) fails the pass and cuts nothing, never reading it as 0 (ar-8891)" {

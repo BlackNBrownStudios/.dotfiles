@@ -223,7 +223,9 @@ impl Run<'_> {
             "trainee_run=",
             &note,
         ])) == 0
-            && sys::queue_quiet(sys::queue(&["move", self.slug, "queued"])) == 0;
+            && sys::queue_quiet(sys::queue(&[
+                "move", self.slug, "queued", "--cause", "reject",
+            ])) == 0;
         if !sent {
             say(
                 TOOL,
@@ -321,7 +323,20 @@ impl Run<'_> {
     /// run's outcome by what its .no-diff declared or what ended its session (a provider end holds
     /// the source), and sends the row back on claude; then the worktree back at its base.
     fn reject_empty(&self, it: &Value, nodiff: &str) -> i32 {
-        let rc = super::trainee_verbs::reject_empty(self.slug, it, nodiff);
+        self.rejected(super::trainee_verbs::reject_empty(self.slug, it, nodiff))
+    }
+
+    /// An unproven run whose diff touches a file its sandbox could not build (no cargo or npm
+    /// build; the brief says so before the run): the trainee reject, then the worktree back at
+    /// its base. None for a diff it could build.
+    fn reject_unbuildable(&self) -> Option<i32> {
+        let top = git_out(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
+        let file = super::trainee_verbs::unbuildable(top.trim_end(), &self.base)?;
+        Some(self.rejected(super::trainee_verbs::reject_unbuildable(self.slug, &file)))
+    }
+
+    /// A trainee reject's exit; once the row is back in the queue the worktree goes back to its base.
+    fn rejected(&self, rc: i32) -> i32 {
         if rc == 0 {
             restore("direct-land", &self.base);
         }
@@ -349,6 +364,11 @@ impl Run<'_> {
         }
         if let Some(why) = staged_refusal() {
             return Err(self.back(&why));
+        }
+        if self.unproven {
+            if let Some(rc) = self.reject_unbuildable() {
+                return Err(rc);
+            }
         }
         let title = title_of(&crate::queue::store::headline(it));
         let trailer = format!("Direct: {}", self.drc);
