@@ -594,7 +594,6 @@ impl crate::table::Row for Card {
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["state", "stage", "open"];
     const STATUS: &'static str = "state";
-    const TONES: &'static [(&'static str, Level)] = STATE_TONES;
 
     fn val(&self, col: &str) -> Val {
         let num = |n: Option<u32>| n.map_or(Val::None, |n| Val::Num(f64::from(n)));

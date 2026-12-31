@@ -3,7 +3,7 @@
 //! carried stall and wait runs, appends them to the progress log (progress.rs), adds an estimate for
 //! each new phase count and a score for each finished estimate (sample.rs), then publishes the window
 //! (the pipeline snapshot and the fleet_bench, fleet_projects and fleet_after_merge textfiles), runs one
-//! findings pass, refreshes the fleet-cost file and one kept read. Docs: the fleet-bench skill, "Verbs".
+//! findings pass, refreshes the fleet-cost file and one kept read. Docs: the fleet-bench skill, `references/verbs.md`.
 
 use super::io::{self, Cache, Temp};
 use super::{chain_run, conf, kept_run, kpi_run, reads, verbs};

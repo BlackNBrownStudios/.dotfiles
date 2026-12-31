@@ -353,6 +353,22 @@ pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<Str
         .collect()
 }
 
+/// The rail's queue-state counts ([`stage_counts`]) over the queue's items alone: a queue stage's
+/// rows are its live items, one per board row (`by_row`), whether or not the feed carries the row,
+/// and an inbox line, a candidate or a done item moves none of them. So every surface that holds
+/// the queue (the bar's chain, the hub, agent-web) counts the list agent-web's Flow table shows
+/// (ar-12766).
+pub fn queue_counts(items: &[Item]) -> std::collections::BTreeMap<String, u64> {
+    let rows = all(&Sources {
+        feed: &Feed::default(),
+        items,
+        inbox: &[],
+        candidates: &[],
+        done_since: i64::MAX,
+    });
+    stage_counts(&rows, "")
+}
+
 /// An item row's queue facts, joined on the item's slug: its start place, its minutes in state
 /// and running, what it waits on, its own session's CI word, and the stuck word when it is stuck.
 /// The words are `QueueRow`'s cells, so the two never say it differently.
@@ -439,6 +455,9 @@ mod tests {
             hash: None,
             says: None,
             off: false,
+            writer: None,
+            trace: None,
+            row: None,
         }
     }
 
