@@ -280,6 +280,21 @@ ci_build_alone() {
   assert_equal "$(ls "$BUILD_DIR/ci" | sort)" "$(printf '%s\n' "${CI_BINS_DIR##*/}" used | sort)"
 }
 
+@test "an after crate asks CI again when an earlier crate of its round found no build, a staged one does not (ar-12463)" {
+  inputs
+  setup_gh
+  ! ci_build_alone
+  assert_equal "$CI_BINS_WHY" 'CI has no build of it yet'
+  ci_built agent-queue
+  compiles_here() { :; }
+  log() { :; }
+  after_installed() { :; }
+  local rev=HEAD rel=q crate=q bins=agent-queue BUILD_TREE="$SANDBOX/tree"
+  ! ci_or_kept staged
+  ci_or_kept after
+  assert_equal "$("$BUILD_TREE/target/q/release/agent-queue")" 'CI agent-queue'
+}
+
 @test "the key covers each file a change to which runs the deploy build in a pull request" {
   # shellcheck source=/dev/null
   . "$BATS_TEST_DIRNAME/../../.local/lib/crate-links.sh"
