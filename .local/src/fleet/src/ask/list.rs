@@ -116,12 +116,13 @@ pub fn row(ask: &Ask, f: &Filter, now: u64) -> Option<String> {
 }
 
 /// Whether the daily Decisions batch carries the ask on this `rows` line: one the judge levelled
-/// below critical that is no audit, of any kind (an approval is listed, then answered by name). An
-/// ask that takes something away is not batched at any level: it pages (hub-core `Ask::batchable`).
+/// below critical that is no audit, of any kind and any rule (hub-core `Ask::batchable`). An
+/// approval and one that takes something away are listed, then answered by name (`batch --take`
+/// skips them, ar-12410).
 pub fn batched(row: &str) -> bool {
     let c: Vec<&str> = row.split('\t').collect();
     let col = |i: usize| c.get(i).copied().unwrap_or("");
-    col(32).is_empty() && col(21) != "takes-away" && matches!(col(33), "self" | "repo" | "fleet")
+    col(32).is_empty() && matches!(col(33), "self" | "repo" | "fleet")
 }
 
 /// The rows of every ask in `scope` under `root` that `f` keeps, one per file.

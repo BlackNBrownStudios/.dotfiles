@@ -974,6 +974,97 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     assert_eq!(s.count("run download 11 "), 0);
 }
 
+/// The PR goes onto port/x, a port branch that holds the fleet crate and the suite that runs agent-core (`core_head`),
+/// and the head is one commit on from its tip, which it returns. The first rule added answers, so a test adds the
+/// workflow_dispatch read before the tip's runs (`port_runs`).
+fn onto_port(f: &mut Fx) -> String {
+    core_head(f);
+    g(&f.public, &["push", "-q", "origin", "HEAD:port/x"]);
+    let tip = g(&f.public, &["rev-parse", "HEAD"]);
+    f.head_has("other", "the head moves\n");
+    f.c.base = "port/x".into();
+    tip
+}
+
+/// The port tip's only tests.yml run with a fleet-bin is 21, its own PR's, which built it merged with main (#7745);
+/// the head has none, and a workflow_dispatch the gate starts is answered.
+fn port_runs(s: &Script, tip: &str) {
+    ci_run_on(s, tip, "21", "0".repeat(40));
+    s.ok("tests.yml/dispatches", "");
+    s.ok("actions/workflows/tests.yml", "");
+}
+
+/// The refusal for the port tip TIP, which run 21 does not fit, naming REMEDY.
+fn port_refusal(f: &Fx, tip: &str, remedy: &str) -> String {
+    let fleet = g(
+        &f.public,
+        &["rev-parse", &format!("{tip}:.local/src/fleet")],
+    );
+    format!(
+        "overlay: agent-core at {t} has no CI build of the same inputs (run 21: .local/src/fleet is {fleet} here, CI built {z}), and the gate builds none here, nothing touched: {remedy}",
+        t = short(tip),
+        z = "0".repeat(40)
+    )
+}
+
+#[test]
+fn a_pr_onto_a_port_branch_whose_tip_has_only_its_own_prs_run_starts_tests_yml_on_it_and_names_that_run(
+) {
+    // ar-12663: tests.yml has no push trigger, so port/dispatch-switch's tip had only its PR's run, merged with main,
+    // and every PR onto it was refused with no remedy that could work.
+    let mut f = Fx::new("ov-port");
+    let tip = onto_port(&mut f);
+    let s = script();
+    s.ok("event=workflow_dispatch", "");
+    port_runs(&s, &tip);
+    let remedy = format!("the gate started tests.yml on port/x (workflow_dispatch), which builds its tip {}: re-run agent-land once it is green (`gh run list -R o/r -w tests.yml -b port/x`)", short(&tip));
+    assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));
+    assert_eq!(
+        s.count("api -X POST repos/o/r/actions/workflows/tests.yml/dispatches -f ref=port/x"),
+        1
+    );
+    assert!(f.clones_gone());
+}
+
+#[test]
+fn a_port_tip_whose_dispatched_run_is_building_or_failed_is_named_and_none_is_started_again() {
+    for (answer, remedy) in [
+        ("31 in_progress ", "tests.yml run 31 on port/x is building its tip {t} (in_progress): re-run agent-land once it is green"),
+        ("31 completed failure", "tests.yml run 31 on port/x built its tip {t} and ended failure: fix it or `gh run rerun 31 -R o/r`, then re-run agent-land once it is green"),
+    ] {
+        let mut f = Fx::new("ov-port-run");
+        let tip = onto_port(&mut f);
+        let s = script();
+        s.ok("event=workflow_dispatch", answer);
+        port_runs(&s, &tip);
+        let remedy = remedy.replace("{t}", short(&tip));
+        assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));
+        assert_eq!(s.count("tests.yml/dispatches"), 0);
+    }
+}
+
+#[test]
+fn a_pr_onto_a_port_branch_lands_on_the_dispatched_build_of_its_tip_and_builds_nothing() {
+    // ar-12663: once the run the gate started is green, its build fits the tip and the head that changes no input.
+    let mut f = Fx::new("ov-port-built");
+    let tip = onto_port(&mut f);
+    let s = script();
+    let fleet = g(
+        &f.public,
+        &["rev-parse", &format!("{tip}:.local/src/fleet")],
+    );
+    ci_run_on(&s, &tip, "22", fleet);
+    s.ok("actions/workflows/tests.yml", "");
+    let said = f.passed();
+    assert_eq!(
+        said.matches("is tests.yml run 22's build of the same inputs, so it builds nothing here")
+            .count(),
+        2,
+        "{said}"
+    );
+    assert_eq!(s.count("dispatches"), 0);
+}
+
 #[test]
 fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_main_is_read_after_it()
 {
