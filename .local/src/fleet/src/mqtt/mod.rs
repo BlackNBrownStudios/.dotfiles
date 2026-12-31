@@ -162,30 +162,12 @@ fn ok(cmd: &mut Command) -> bool {
     fleet_base::status(cmd).is_ok_and(|s| s.success())
 }
 
-/// The widget key as curl options (agent-web-key.sh `web_key`, hub-figure's too): curl reads the key
-/// from its file, so it is never in argv. None when the file is missing, empty or not a key, or
-/// there is no curl.
-fn web_key() -> Vec<String> {
-    let base = crate::env_set("XDG_CONFIG_HOME").unwrap_or_else(|| {
-        agent_core::session::home()
-            .join(".config")
-            .display()
-            .to_string()
-    });
-    let f = format!("{base}/agent-web/widget.token");
-    let Some(key) = crate::text::cat(&f) else {
-        return Vec::new();
-    };
-    let keyish = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
-    if key.is_empty() || !key.bytes().all(keyish) || crate::which("curl").is_none() {
+/// The widget key as curl options (`agent_web::key_args`); none when there is no curl.
+fn web_auth() -> Vec<String> {
+    if crate::which("curl").is_none() {
         return Vec::new();
     }
-    vec![
-        "--variable".into(),
-        format!("key@{f}"),
-        "--expand-header".into(),
-        "Authorization: Bearer {{key:trim}}".into(),
-    ]
+    crate::agent_web::key_args().unwrap_or_default()
 }
 
 /// The broker settings file's assignments (`AGENT_MQTT_CONF`), which win over the environment, as
@@ -361,7 +343,7 @@ impl Ctx {
             host_id: slug(&host_name),
             host_name,
             web: crate::var_or("AGENT_WEB_URL", "http://127.0.0.1:8790"),
-            web_auth: web_key(),
+            web_auth: web_auth(),
             held: OnceCell::new(),
         })
     }
