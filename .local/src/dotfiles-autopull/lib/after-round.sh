@@ -28,8 +28,10 @@ after_round() {
 }
 
 # after_head <ref> -> build_at's rev, synced and key (its locals) set anew when <ref> now names another commit: an after
-# build takes the checkout's head as it starts, so a merge a pass pulled while the round built an earlier crate is in it.
-# razer-laptop's 19:54 agent-web build missed #7475, merged 19:34, as its round kept the rev it started with (ar-12217).
+# build reads the checkout's head as its turn starts and again once it holds its build_slot, so a merge a pass pulled
+# while the round built an earlier crate or while this one waited for its slot is in it. razer-laptop's 19:54 agent-web
+# build missed #7475, merged 19:34, as its round kept the rev it started with (ar-12217); its 13:06 build on 2026-12-30
+# missed #7717, pulled 12:55 in a round begun 12:53, as it waited in build_slot after reading HEAD (ar-12618).
 # shellcheck disable=SC2034 # build_at reads synced and key
 after_head() {
   local now
