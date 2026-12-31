@@ -28,6 +28,8 @@ A session asks the human only for what it can neither do nor decide itself. This
 
 - An action (run, click, sign in, label, merge, re-run): `~/.local/src/docs/capabilities.md` decides. Do every action outside its human-only table yourself. An ask for one inside it carries a `capability: <key>` line in `--context`.
 - A decision (taste, a private fact, an approval, anything external): post it. The judge's policy (`policy.md`, "The answer judge" below) decides which ones it answers and which wait for the human.
+- A session's ask with options names its pick, `--recommend <option>` with `--why`, so the judge, the daily batch's `--take` and a reply of "go with your rec" can settle it. Only a choice of the human's taste or a fact only they hold goes without one, said with `--no-recommend taste|knowledge`; `post` refuses any other (`session_recommend` in `.local/src/fleet/src/ask/post.rs`). Why: 33 asks relayed in sessions to 2026-12-31 had no pick, so `batch --take` could not clear them (ar-13076).
+- A session posts `--kind approval` only for an act that is the human's alone, named in `--context` as `capability: <key>`: a key of the human-only table of `capabilities.md`, or a go hard gate (`HARD_GATES` in `.local/src/fleet/src/ask/defaults.conf`: destructive, release, money, secrets, external-send). Anything else is `--kind gate`, which the judge settles or sends on; `post` refuses an unkeyed approval (`session_approval`). The consent gate's own ask, an audit and an approval the human floor raised keep theirs, and a post from no session (dispatch, the sheets) is not checked. Why: 182 of 559 asks in the 7 days to 2026-12-31 were approvals, and the judge sends every approval to the human (ar-13076).
 - A plan phase another PR already landed is not a cancel and needs no ask: tick its box with that PR and stop, and the queue closes the item (`landed_by_other`). Cancelling work the human asked for does need one: an ask with a `cancel` or `drop` option, answered so (`agent-queue` `cancel_guard`, contract.md).
 - To ask, ask in the conversation and run `agent-ask post` in the same turn, then end the turn on the card it prints ("One record" above). The flags and the rules `post` checks: "A question is one line" below and the `fleet-asks` skill.
 
@@ -97,10 +99,11 @@ agent-ask post [opts] "question"          create a pending ask; print its id
   --session S     link to a sessions.jsonl session id
   --agent A       who asked (kb-coordinator, shepherd, ...)
   --task T        link to a Focus task key, tracker ticket or queue item (default: $AGENT_QUEUE_ITEM; ask-resume gives the resume item that item's board row)
-  --kind K        question | gate | approval  (gate/approval default options: approve|hold; a gate is judged, an approval is the human's)
+  --kind K        question | gate | approval  (gate/approval default options: approve|hold; a gate is judged, an approval is the human's and, from a session, names its capability: key, Ask or act)
   --options a=..|b=..  pipe-separated choices, each with its meaning (required; post refuses a bare a|b)
   --context TEXT  why it is asked and what it blocks (the card's why: line)
   --recommend O   the option you would pick; must be one of --options
+  --no-recommend R  taste | knowledge: why a session's question or gate with options names no pick (Ask or act)
   --why TEXT      why you recommend it, one sentence (the card's because: line); needs --recommend
   --check CMD     a command that exits 0 once what the ask waits on is done; refused while it passes, answered with --recommend once it does (An ask with a check)
   --blocker R:C   <owner/repo>:<cause> outside the session; a pending ask on it takes this session instead; with --file-answer, exit 2 while the same question's answered row is open (One ask per blocker)

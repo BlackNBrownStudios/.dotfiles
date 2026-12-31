@@ -10,7 +10,7 @@ load 'common'
 
 blocked() { # <sid> <project> <blocker> [more post flags...]
   local sid="$1" project="$2" key="$3"; shift 3
-  CLAUDE_CODE_SESSION_ID="$sid" "$AGENT_ASK" post --project "$project" --blocker "$key" \
+  CLAUDE_CODE_SESSION_ID="$sid" "$AGENT_ASK" post --no-recommend knowledge --project "$project" --blocker "$key" \
     --options 'fix=fix billing|wait=wait for the runners' "$@" 'GitHub billing blocks the private checks: fix it?'
 }
 
@@ -79,7 +79,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   local first id
   scope() { # <sid> <project> [more post flags...] <question>: the same action, worded two ways
     local sid="$1" project="$2"; shift 2
-    CLAUDE_CODE_SESSION_ID="$sid" "$AGENT_ASK" post --project "$project" --options 'run=you run it|skip=leave it' "$@"
+    CLAUDE_CODE_SESSION_ID="$sid" "$AGENT_ASK" post --no-recommend knowledge --project "$project" --options 'run=you run it|skip=leave it' "$@"
   }
   first="$(scope sid-1 demo 'Run gh auth refresh -s workflow on the workstation so PR 1413 can merge?' 2>/dev/null)"
   run --separate-stderr scope sid-2 other 'Add the workflow scope to the workstation GitHub login?'
@@ -116,7 +116,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   export AQ_SHOW=running AQ_TAGS=tier3
   local bl=kblack0610/fleet:local-auth-state-gh-workflow
   asks() { find "$HOME/.agent/asks" -name '*.md' | wc -l; }
-  wf() { CLAUDE_CODE_SESSION_ATTENDED='' CLAUDE_CODE_SESSION_ID=${SID:-sid-1} AGENT_QUEUE_ITEM=wf-1 "$AGENT_ASK" post --project demo --options 'run=you run it|skip=leave it' "$@"; }
+  wf() { CLAUDE_CODE_SESSION_ATTENDED='' CLAUDE_CODE_SESSION_ID=${SID:-sid-1} AGENT_QUEUE_ITEM=wf-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'run=you run it|skip=leave it' "$@"; }
   run --separate-stderr wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_failure 2
   [[ "$stderr" == *"no ask filed"*"wf-1 is tagged needs:workflow-scope"* ]]
@@ -152,7 +152,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   assert_success
   SID=sid-5 AQ_TAGS=red run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_success
-  CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID=sid-7 AGENT_QUEUE_ITEM=wf-1 run "$AGENT_ASK" post --project demo --options 'run=you run it|skip=leave it' --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID=sid-7 AGENT_QUEUE_ITEM=wf-1 run "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'run=you run it|skip=leave it' --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_success
   SID=sid-8 run wf 'Should I add a lint for the workflow scope of reusable workflows?'
   assert_success
@@ -163,7 +163,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   SID=sid-10 run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_success
   echo '[{"name":"w2","kit":["ghwf"]}]' >"$AGENT_ASK_HOSTS_SNAP"
-  CLAUDE_CODE_SESSION_ATTENDED='' CLAUDE_CODE_SESSION_ID=sid-11 run "$AGENT_ASK" post --project demo --options 'run=you run it|skip=leave it' --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  CLAUDE_CODE_SESSION_ATTENDED='' CLAUDE_CODE_SESSION_ID=sid-11 run "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'run=you run it|skip=leave it' --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_success
   assert_not_called 'agent-queue move'
   assert_not_called 'agent-queue set'

@@ -151,7 +151,7 @@ outcomes_cli() {
     printf '{"session_id":"sid-o","project":"demo","title":"o","updated":"%s","updated_epoch":%d,"observed":"%s","prs":[],"corrections":{"interrupts":3}}\n' "$iso" "$now" "$iso"
   } > "$HOME/.agent/outcomes/demo/2026-11.jsonl"
   outcomes_cli
-  local id; id="$(CLAUDE_CODE_SESSION_ID=sid-s "$AGENT_ASK" post --project demo --session agent-3 --agent runner-x \
+  local id; id="$(CLAUDE_CODE_SESSION_ID=sid-s "$AGENT_ASK" post --no-recommend knowledge --project demo --session agent-3 --agent runner-x \
     --task item-y --options 'keep=keep it|drop=drop it' 'keep the merge queue?')"
   run env COLUMNS=110 "$AGENT_ASK" card "$id"
   assert_success
@@ -172,7 +172,7 @@ outcomes_cli() {
   mkdir -p "$HOME/.agent/sessions/demo"
   printf '{"session_id":"sid-t","title":"only-a-title"}\n' > "$HOME/.agent/sessions/demo/sessions.jsonl"
   # A session with a registry title but no transcript, no live process and no outcome row.
-  local id; id="$(CLAUDE_CODE_SESSION_ID=sid-t "$AGENT_ASK" post --project demo --options 'a=the first|b=the second' 'which?')"
+  local id; id="$(CLAUDE_CODE_SESSION_ID=sid-t "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'a=the first|b=the second' 'which?')"
   run env COLUMNS=80 "$AGENT_ASK" card "$id"
   assert_success
   assert_line 'from      claude sid-t (ended)'

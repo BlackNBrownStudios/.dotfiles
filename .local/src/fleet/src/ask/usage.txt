@@ -6,6 +6,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
     --options a=..|b=..  the fixed answer vocabulary, each option with its meaning (required)
     --recommend b     which of them YOU recommend; shown marked on the card
     --why "reason"    why you recommend it, one sentence; shown under that option
+    --no-recommend r  taste | knowledge: why a session's ask with options names no pick; post
+                      refuses one with neither (README "Ask or act")
     --context "why"   the background the human needs; the question itself stays one line.
                       It opens with one plain-words line defining every session term the
                       question, options and --why use; post warns on a term it never names
@@ -207,4 +209,5 @@ dispatch pass starts the asker first (ar-10567).
 A gate/approval is just an ask with kind=gate or kind=approval (options default approve|hold),
 e.g. "PR #1036 is green, merge it?". A gate is a session's own stop, and the judge rules on it as
 on a question; an approval (a plan, an outbox line's project, the judge's own authority:
-human_floor) is the human's by rule.
+human_floor) is the human's by rule, so a session's approval names its human-only act in
+--context as `capability: <key>` and post refuses one that names none (README "Ask or act").
