@@ -144,3 +144,29 @@ fn a_fresh_push_the_forge_cannot_read_names_the_error_not_an_empty_head() {
     let why = head_failed(l.own_head());
     assert!(why.contains("but the PR still reads nothing (gh: gh: API rate limit exceeded (HTTP 403)) after 2 polls"), "{why}");
 }
+
+/// `--head` pins the landing to the commit the human approved: an open PR at another head stops at head before any
+/// call, the approved one (any case, any prefix of 7 or more) and a merged PR go on (ar-12395).
+#[test]
+fn an_open_pr_pushed_past_the_approved_head_stops_and_the_approved_one_goes_on() {
+    let s = Script::new();
+    let mut l = scripted(&s, "");
+    l.c.head = PR_HEAD.into();
+    l.state = "OPEN".into();
+    l.c.approved_head = "0123456789ab".into();
+    let why = head_failed(l.approved_head());
+    assert_eq!(why, "#42 is at aaaaaaaa now, not 01234567, the commit the human approved (--head): a push after their yes needs a new one, so nothing merged");
+    l.state = "MERGED".into();
+    assert!(l.approved_head().is_ok(), "a merged PR has nothing to pin");
+    l.state = "OPEN".into();
+    for pin in ["aaaaaaab", "aaaaaaaabbbbbbbb", ""] {
+        l.c.approved_head = pin.into();
+        assert!(l.approved_head().is_ok(), "{pin}");
+    }
+    l.c.head = "AAAAAAAABBBBBBBB".into();
+    l.c.approved_head = "aaaaaaaabb".into();
+    assert!(
+        l.approved_head().is_ok(),
+        "the forge's case is not the pin's"
+    );
+}

@@ -2,7 +2,7 @@
 //! resume, and the close of one whose PR has already merged.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR --host-secs S [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits), 6 a run of its own is live, 7 a hold is pending (startrun.rs load_item)
+//! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR --host-secs S [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits) or the human approved its open PR at its head, which lands headless, 6 a run of its own is live, 7 a hold is pending (startrun.rs load_item)
 //! start-merged --watch-wait S [--held WHY] SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy, 4 a headless agent-land records it or it is held unrecorded (landed.rs queued_merged)
 //! pr-owner-drop SLUG [FIELD=]... < item   drop own_parked_pr's stamps and the fields named; exit is agent-queue set's (adopt.sh pr_owner_drop)
 //!
@@ -181,10 +181,32 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<Valu
         let why = format!("{slug} {why}; it stays queued until that run ends");
         return Err(super::claude_start::refuse(LIVE, &why));
     }
-    if let Some(head) = pr_head(&waited(&it), &line) {
+    let head = pr_head(&waited(&it), &line);
+    if let Some(rc) = head.as_deref().and_then(|h| approved_landing(slug, &it, h)) {
+        return Err(rc);
+    }
+    if let Some(head) = head {
         it.put("pr_head", Value::Str(head));
     }
     Ok(it)
+}
+
+/// A yes on the item's merge ask at the head its open PR is at now (brief::merge_approved) is the whole of
+/// what is left: the PR lands by a headless agent-land pinned to that head, and no session starts. Exit 4,
+/// which leaves the item queued for agent-land to record. A head pushed after the yes is not approved, so a
+/// session starts as before, and agent-land refuses one pushed after this read (`--head`). Why: a yes
+/// started a fresh session just to land the PR (ar-12395).
+fn approved_landing(slug: &str, it: &Value, pr_head: &str) -> Option<i32> {
+    let (pr, head) = pr_head.split_once(' ')?;
+    let id = super::brief::merge_approved(it, head)?;
+    let h = super::mergeask::short(head);
+    match headless::headless_land(slug, it, pr, head, &UNGATED) {
+        Land::Taken(_) => Some(super::claude_start::refuse(
+            MERGED,
+            &format!("{slug} not started: the human approved PR {pr} at {h} (ask {id}), so it lands headless"),
+        )),
+        Land::Not => None,
+    }
 }
 
 /// `<pr> <head>`: the head its forge reads now of the one open PR the item waits on, which the brief
@@ -768,6 +790,26 @@ mod tests {
         }
         assert_eq!(pr_head(&v(r#"{"pr":"o/a#1 o/b#2"}"#), line), None);
         assert_eq!(pr_head(&v("{}"), line), None);
+    }
+
+    /// No merge ask, or one at another head (a push after the yes), starts the session as before: neither reads an
+    /// answer or starts a landing (ar-12395).
+    #[test]
+    fn a_merge_ask_at_another_head_lands_nothing_headless() {
+        for it in [
+            r#"{"pr":"o/a#1"}"#,
+            r#"{"pr":"o/a#1","merge_ask":"a1 abc"}"#,
+        ] {
+            assert_eq!(
+                approved_landing("x", &v(it), "o/a#1 f2eda43f"),
+                None,
+                "{it}"
+            );
+        }
+        assert_eq!(
+            approved_landing("x", &v(r#"{"merge_ask":"a1 abc"}"#), "abc"),
+            None
+        );
     }
 
     #[test]

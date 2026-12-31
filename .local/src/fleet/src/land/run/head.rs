@@ -6,6 +6,19 @@ use crate::land::gate::fail;
 use crate::land::plumb::{branch_worktree, lastline};
 
 impl Land {
+    /// `--head` names the commit the human approved: an open PR at any other head is refused before anything is
+    /// touched, so a push after their yes never merges on it (ar-12395). Read once, from the PR, before this run's own
+    /// merge-up moves the head; a merged PR has nothing left to pin.
+    pub(super) fn approved_head(&self) -> Gate {
+        let (pin, head) = (&self.c.approved_head, &self.c.head);
+        if pin.is_empty() || self.state != "OPEN" || head.to_lowercase().starts_with(pin.as_str()) {
+            return Ok(());
+        }
+        let pr = &self.c.pr;
+        // gate: al-approved-head
+        fail("head", format!("#{pr} is at {} now, not {}, the commit the human approved (--head): a push after their yes needs a new one, so nothing merged", cut(head), cut(pin)))
+    }
+
     /// The gates and the merge-up read this checkout's HEAD, so it must be the PR's head. A HEAD the head branch
     /// already has is a push the forge has not caught up with, read again until it has.
     // gate: al-own-head

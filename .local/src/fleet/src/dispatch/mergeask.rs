@@ -41,8 +41,10 @@ const MERGE_OPTS: &str = "approve=a lander merges the PR as it stands at this he
 /// human answered approve on its merge ask at `head` (`approved`, merge_approved), which own_parked_pr
 /// files (merge_ask) instead of leaving it parked with nobody asked (platform#1896 sat 28h green). A red
 /// one still gets fix-ci, which merges nothing. Any other item: a green PR stamped pr_owner human or held
-/// on the human's no (held_prs, agent-ask consent.rs hold), which a fix-ci restamp of pr_owner leaves. The
-/// case table is tests/fixtures/human-merges-pr.tsv.
+/// on the human's no (held_prs, agent-ask consent.rs hold), which a fix-ci restamp of pr_owner leaves,
+/// until the human answers approve on the merge ask the protected-file gate recorded at this head
+/// (consent.rs record): it then lands headless at that head, agent-land's gate still the judge (ar-12395).
+/// The case table is tests/fixtures/human-merges-pr.tsv.
 pub(super) fn human_merges_pr(
     it: &Value,
     owner: &str,
@@ -54,6 +56,7 @@ pub(super) fn human_merges_pr(
     }
     color == "green"
         && (key_text(it, "pr_owner") == "human" || !key_text(it, "held_prs").trim().is_empty())
+        && !approved()
 }
 
 /// Whether the human answered approve on the merge ask the item records for `head`.
