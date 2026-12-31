@@ -167,6 +167,24 @@ fn cause(tags: &str) -> Value {
     Value::Null
 }
 
+/// How long after a fix its alert may be queued again and still be that fix settling: a rule keeps
+/// firing for up to 1h after its cause clears (`keep_firing_for`). measured: in the 7 days to
+/// 2026-12-31 the 7 such alert requeues came 0.5 to 0.8 h after the fix, the next alert one 19 h.
+const ALERT_SETTLE_S: f64 = 3600.0;
+
+/// What a red's title says is red, the same on every trip: an alert with its host or workload, a log
+/// error with its signature, else `label` (a watch, runner or unit by name). Never the `cause:` tag,
+/// which a watch gets anew on each trip (ar-13085).
+fn instance<'a>(title: &'a str, label: &'a str) -> &'a str {
+    if title.starts_with("check(alert): ") {
+        return title.split(" firing").next().unwrap_or(title);
+    }
+    match title.strip_prefix("fix(logs): ") {
+        Some(rest) => rest.split(':').next().unwrap_or(rest),
+        None => label,
+    }
+}
+
 /// `{slug, ...}`: each key's value in the item, null when it has none.
 fn pick(item: &Value, keys: &[&str]) -> Vec<(String, Value)> {
     keys.iter()
@@ -314,6 +332,7 @@ fn red_row(item: &Value, repeat: bool, f: &Facts) -> R<Value> {
     kv.push(("row".into(), rowid(item)?));
     kv.push(("project".into(), item.or("project", &s("")).clone()));
     kv.push(("red".into(), s(&label)));
+    kv.push(("instance".into(), s(instance(&flat, &label))));
     kv.push(("cause".into(), cause));
     kv.extend(pick(
         item,
@@ -370,21 +389,40 @@ fn ep0(row: &Value, k: &str) -> R<f64> {
     Ok(ep(row.at(k))?.unwrap_or(0.0))
 }
 
-/// REDS_CAME_BACK_JQ's `came_back`: a fixed red the same red was queued again after reads came
-/// back, whether or not it is red at this moment (#4907).
+/// A fixed red queued again after the fix finished came back, whether or not it is red at this
+/// moment (#4907), unless the fix was only settling (`settling`): that one lagged.
 fn came_back(reds: &mut [Value]) -> R<()> {
-    let mut back = Vec::with_capacity(reds.len());
+    let mut again = Vec::with_capacity(reds.len());
     for i in reds.iter() {
-        back.push(*i.at("outcome") == s("fixed") && !later(i, reds)?.is_empty());
+        let later = later(i, reds)?;
+        again.push(if *i.at("outcome") != s("fixed") || later.is_empty() {
+            None
+        } else if settling(i, &later, reds)? {
+            Some("lagged")
+        } else {
+            Some("came back")
+        });
     }
-    for (r, again) in reds.iter_mut().zip(back) {
-        if let (true, Value::Obj(kv)) = (again, r) {
+    for (r, word) in reds.iter_mut().zip(again) {
+        if let (Some(word), Value::Obj(kv)) = (word, r) {
             if let Some((_, o)) = kv.iter_mut().find(|(k, _)| k == "outcome") {
-                *o = s("came back");
+                *o = s(word);
             }
         }
     }
     Ok(())
+}
+
+/// Whether alert fix `i` was only settling when it was queued again: every `later` item was queued
+/// within ALERT_SETTLE_S of it and closed with no fix of its own.
+fn settling(i: &Value, later: &[usize], reds: &[Value]) -> R<bool> {
+    let settled = ep0(i, "finished")? + ALERT_SETTLE_S;
+    let mut all = i.at("instance").text().starts_with("check(alert): ");
+    for j in later.iter().map(|n| &reds[*n]) {
+        let empty = [s("cleared"), s("cancelled")].contains(j.at("outcome"));
+        all = all && empty && ep0(j, "queued")? <= settled;
+    }
+    Ok(all)
 }
 
 /// Who owns each miss (a still red or came back row), so reds_unfixed leaves it out (ar-9159):
@@ -417,13 +455,13 @@ fn live_key<'a>(t: &str, f: &'a Facts) -> Option<&'a String> {
     f.live.iter().find(|k| t.starts_with(k.as_str()))
 }
 
-/// The indexes of the items queued for the same red after a finished red fix `i` finished.
+/// The indexes of the items queued for the same red (`instance`) after a finished red fix `i` finished.
 fn later(i: &Value, reds: &[Value]) -> R<Vec<usize>> {
     let fin = ep0(i, "finished")?;
     let mut out = Vec::new();
     if fin > 0.0 {
         for (n, j) in reds.iter().enumerate() {
-            if j.at("red") == i.at("red") && ep0(j, "queued")? > fin {
+            if j.at("instance") == i.at("instance") && ep0(j, "queued")? > fin {
                 out.push(n);
             }
         }
@@ -916,7 +954,7 @@ mod tests {
         );
         assert_eq!(
             got[0],
-            r#"{"slug":"a","row":null,"project":"","red":"gone red","cause":"ci","state":"done","session":null,"queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z","pr":null,"merged":"m","fix_min":60,"outcome":"fixed","owner":null,"due":null}"#
+            r#"{"slug":"a","row":null,"project":"","red":"gone red","instance":"gone red","cause":"ci","state":"done","session":null,"queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z","pr":null,"merged":"m","fix_min":60,"outcome":"fixed","owner":null,"due":null}"#
         );
         assert_eq!(v(&got[3]).at("red"), &s("watch w1"));
         // fix minutes 10, 30, 60, 120: the 90th percentile by nearest rank is 120
@@ -1019,6 +1057,88 @@ not json
         let got = rows(&items, &facts(&[], "{}")).unwrap();
         let outcomes: Vec<String> = got.iter().map(|r| r.at("outcome").text()).collect();
         assert_eq!(outcomes, ["came back", "queued", "fixed"]);
+    }
+
+    // ar-13085: matched by alertname, a frigate fix read came back when jellyfin fired; matched by
+    // cause:, which a watch gets anew each trip, a watch that did return read fixed
+    #[test]
+    fn a_red_comes_back_by_its_instance_never_its_label_or_cause() {
+        let parsed = r#"{"check(alert): Mem frigate firing since 2026-12-08":{"area":"alert","name":"Mem"},
+          "check(alert): Mem jellyfin firing since 2026-12-08":{"area":"alert","name":"Mem"},
+          "check(watch): prs tripped since 2026-12-08":{"area":"watch","name":"prs"},
+          "check(watch): prs errored since 2026-12-09":{"area":"watch","name":"prs"},
+          "fix(logs): run error aa11: x":{"area":"logs","name":"run"},
+          "fix(logs): run error bb22: y":{"area":"logs","name":"run"}}"#;
+        let fix = |slug: &str, title: &str, cause: &str, h: u32| {
+            format!(
+                r#"{{"slug":"{slug}","tags":"red cause:{cause}","title":"{title}","state":"done","merged":"{slug}","queued":"2026-12-08T{h:02}:00:00Z","finished":"2026-12-08T{h:02}:30:00Z"}}"#
+            )
+        };
+        let items = v(&format!(
+            "[{}]",
+            [
+                fix(
+                    "a1",
+                    "check(alert): Mem frigate firing since 2026-12-08",
+                    "c1",
+                    1
+                ),
+                fix(
+                    "a2",
+                    "check(alert): Mem jellyfin firing since 2026-12-08",
+                    "c2",
+                    5
+                ),
+                fix("w1", "check(watch): prs tripped since 2026-12-08", "c3", 1),
+                fix("w2", "check(watch): prs errored since 2026-12-09", "c4", 5),
+                fix("l1", "fix(logs): run error aa11: x", "c5", 1),
+                fix("l2", "fix(logs): run error bb22: y", "c6", 5),
+            ]
+            .join(",")
+        ));
+        let got = rows(&items, &facts(&[], parsed)).unwrap();
+        let outcomes: Vec<String> = got.iter().map(|r| r.at("outcome").text()).collect();
+        assert_eq!(
+            outcomes,
+            ["fixed", "fixed", "came back", "fixed", "fixed", "fixed"]
+        );
+        assert_eq!(got[0].at("red"), got[1].at("red"));
+        assert_eq!(got[0].at("instance"), &s("check(alert): Mem frigate"));
+    }
+
+    #[test]
+    fn an_alert_queued_again_while_its_fix_settles_lagged() {
+        let outcome = |title: &str, queued: &str, rest: &str| {
+            let items = v(&format!(
+                r#"[{{"slug":"a","tags":"red","title":"{title}","state":"done","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"}},
+                {{"slug":"b","tags":"red","title":"{title}","queued":"{queued}",{rest}}}]"#
+            ));
+            let got = rows(&items, &facts(&[], "{}")).unwrap();
+            got[0].at("outcome").text()
+        };
+        let alert = "check(alert): Mem frigate firing since 2026-12-08";
+        let cleared = r#""state":"done","status":"ok""#;
+        assert_eq!(outcome(alert, "2026-12-08T11:40:00Z", cleared), "lagged");
+        let dropped = r#""state":"done","status":"cancelled""#;
+        assert_eq!(outcome(alert, "2026-12-08T11:40:00Z", dropped), "lagged");
+        // NEGATIVE CONTROLS: past the hour, one still in hand, one that took a fix of its own, and a
+        // watch, whose probe reads the fix at once
+        for (title, at, rest) in [
+            (alert, "2026-12-08T12:40:00Z", cleared),
+            (alert, "2026-12-08T11:40:00Z", r#""state":"running""#),
+            (
+                alert,
+                "2026-12-08T11:40:00Z",
+                r#""state":"done","merged":"m2""#,
+            ),
+            (
+                "check(watch): w tripped since x",
+                "2026-12-08T11:40:00Z",
+                cleared,
+            ),
+        ] {
+            assert_eq!(outcome(title, at, rest), "came back", "{title} {at} {rest}");
+        }
     }
 
     // a live miss is owned only by a later item on its own live key still in hand or merged: a
@@ -1130,7 +1250,7 @@ not json
     // ar-9156's read (2026-12-11): 46 misses, 42 with a later item for the same red and the
     // other 4 live with an open board row keyed on their red; nothing is left for a fix-red item.
     #[test]
-    fn ar_9156s_46_misses_each_have_an_owner_so_reds_unfixed_reads_clear() {
+    fn ar_9156s_misses_each_have_an_owner_so_reds_unfixed_reads_clear() {
         let fx = v(include_str!("testdata/ar9156_reds.json"));
         let mut f = facts(
             &[
@@ -1155,7 +1275,8 @@ not json
         let got = rows(fx.at("items"), &f).unwrap();
         let miss = |r: &&Value| [s("still red"), s("came back")].contains(r.at("outcome"));
         let misses: Vec<&Value> = got.iter().filter(miss).collect();
-        assert_eq!(misses.len(), 46);
+        // of the 46 matched by label, 5 were another instance and 1 an alert still settling (ar-13085)
+        assert_eq!(misses.len(), 40);
         assert!(misses.iter().all(|r| r.at("owner").truthy()), "{misses:?}");
         let mut by_row: Vec<String> = misses
             .iter()
