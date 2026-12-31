@@ -107,7 +107,9 @@ pub fn reconcile_plans() {
     // Blind when the board cannot be read: every orphan would look uncarried and be filed twice. A row in a
     // sheet's ## Waiting or aimed at a later release carries its plan too (planlinks::CARRY_FLAGS).
     let Some(board) = Commands
-        .board(&planlinks::CARRY_FLAGS.map(String::from)).filter(|b| !b.is_empty()) else {
+        .board(&planlinks::CARRY_FLAGS.map(String::from))
+        .filter(|b| !b.is_empty())
+    else {
         return;
     };
     let Some(rows) = planlinks::board_rows(&board) else {
@@ -176,11 +178,7 @@ fn tick(unheld: &[Value]) {
 /// plan or a finished one, its chain in flight or not, the newest plan first: a row a plan's epic or items
 /// found is that plan's work until a phase takes it (ar-9122). plans_loose names only plans with a `## Phases`
 /// section to add to. Loose rows that cannot be read file nothing. Answers the plans handed on.
-fn reconcile_loose(
-    unheld: &[Value],
-    ledger: &planlinks::Ledger,
-    home: &str,
-) -> HashSet<String> {
+fn reconcile_loose(unheld: &[Value], ledger: &planlinks::Ledger, home: &str) -> HashSet<String> {
     let mut handed = HashSet::new();
     let Some(loose) = planlinks::loose(Plans::Approved(ledger), &Commands, home) else {
         return handed;
@@ -208,8 +206,12 @@ fn unfiled_mark(plan: &str, why: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let _ = std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(format!("{dir}/{}", basename(plan)), format!("{now}\t{why}\n")));
+    let _ = std::fs::create_dir_all(&dir).and_then(|()| {
+        std::fs::write(
+            format!("{dir}/{}", basename(plan)),
+            format!("{now}\t{why}\n"),
+        )
+    });
 }
 
 /// plan_filed_mark: add reconcile_plans' filing record, `<plan><TAB><n,n>`, the phases open then
