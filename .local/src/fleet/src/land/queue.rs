@@ -39,6 +39,8 @@ const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the
 
 /// A wait that reached its `--handoff` with the PR still queued: agent-land's exit for a handed-off landing.
 const HANDOFF: i32 = 6; // mechanism: agent-land's exit for a landing handed off to review
+/// A PR a person took out of the merge queue: not a timeout or a red, so a retry loop must not enqueue it again.
+const HAND_REMOVED: i32 = 7; // mechanism: agent-land's exit for a removal by hand, as gate/handoff.rs
 
 /// The ops this module answers, each with the words it takes.
 pub(super) const OPS: [(&str, usize); 6] = [
@@ -649,6 +651,8 @@ fn removal_verdict(w: &mut impl World, q: &Q, out: &str, since: &str) -> Option<
     let line = removed(q, &why, &who, &run, &hand, &readerr, &jobs);
     let rc = if why == "merge_conflict" {
         CONFLICT
+    } else if readerr.is_empty() && !hand.is_empty() {
+        HAND_REMOVED
     } else {
         NO_ANSWER
     };
@@ -1159,7 +1163,7 @@ mod tests {
         };
         let mut f = fake(vec![ok(&man), ok(&man)]);
         f.runs.push_back(ok(&run("in_progress", "")));
-        assert_eq!(run_wait(&mut f), (1, "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 48902357635 still in progress): no red to fix; re-run agent-land once main's queue should take it again".into()));
+        assert_eq!(run_wait(&mut f), (7, "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 48902357635 still in progress): no red to fix; re-run agent-land once main's queue should take it again".into()));
         let mut f = fake(vec![ok(&man), ok(&man)]);
         f.runs.push_back(ok(&run("completed", "cancelled")));
         assert!(run_wait(&mut f)

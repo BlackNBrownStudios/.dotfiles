@@ -23,6 +23,8 @@ const PR_QUERY: &str = r#".state + " " + .baseRefName + " " + .url + " " + .head
 const TIER_UNREAD: &str = "3"; // mechanism: fails toward the review
 /// pr-merge's exit for a PR the queue read conflicting with its base.
 const CONFLICTED: i32 = 3; // mechanism: as queue.rs CONFLICT
+/// pr-merge's exit for a PR a person removed from the merge queue.
+const HAND_REMOVED: i32 = 7; // mechanism: as queue.rs HAND_REMOVED
 /// A signal's exit is this and its number.
 const BY_SIGNAL: i32 = 128; // mechanism: the shell's convention
 /// `https://github.com/` for each way a remote names GitHub over ssh: a dispatched session has no ssh-agent key, and
@@ -420,6 +422,7 @@ impl Land {
                 };
                 return handoff::conflicted(&self.c, &why);
             }
+            HAND_REMOVED => return handoff::hand_removed(&self.c, &last(&r)),
             _ => return handoff::failed(&self.c, &last(&r)),
         }
         self.mark_partial()?;

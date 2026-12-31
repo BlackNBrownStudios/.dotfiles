@@ -21,6 +21,14 @@ pub fn conflicted(c: &Ctx, why: &str) -> Gate {
     Err(Stop::Exit(3)) // mechanism: agent-land's merge-conflict exit
 }
 
+/// The merge queue entry was removed by hand (pr-merge status 7). It exits 7, never the 1 of a queue timeout, so a
+/// retry loop does not enqueue the PR again against the person's hold; the re-run is the person's call.
+pub fn hand_removed(c: &Ctx, why: &str) -> Gate {
+    eprintln!("agent-land: {why}");
+    c.land_failed("hand-removed", why);
+    Err(Stop::Exit(7)) // mechanism: agent-land's removed-by-hand exit
+}
+
 /// On a validate pass (`--verdict pass`) whose author item waits on an unrelated ask (queued/ with an `ask:` hold),
 /// dispatch starts nothing on it until the answer, so nobody would re-land the PR (#5930 / ar-9054 idled 24h, ar-10109):
 /// queue a high-priority land-step item (land-<item>-<head8>, admitted by caller_land and land-step, recognized by

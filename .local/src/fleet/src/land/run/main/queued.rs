@@ -67,6 +67,29 @@ fn a_queue_conflict_verdict_exits_3_and_records_the_conflict() {
     assert_eq!(s.count(&format!("--why conflict: {why}")), 1);
 }
 
+/// ar-12804: a removal by hand (pr-merge exit 7) exits 7, never the 1 of a queue timeout, so a retry loop does not enqueue
+/// the PR again against the hold; it fails no relanding.
+#[test]
+fn a_removal_by_hand_exits_7_and_a_queue_timeout_stays_exit_1() {
+    let s = Script::new();
+    let why = "#42 was removed from main's merge queue by hand (manual, by kb; run 9 still queued): no red to fix; re-run agent-land once main's queue should take it again";
+    s.on(PR_MERGE, 7, "", &format!("{why}\n")).ok(RECORD, "");
+    assert_eq!(landing(&s, QUEUE).merge(), Err(Stop::Exit(7)));
+    assert_eq!(s.count(&format!("--why hand-removed: {why}")), 1);
+    let s = Script::new();
+    s.on(
+        PR_MERGE,
+        1,
+        "",
+        "#42 is still in main's merge queue after 3600s: re-run agent-land to wait again\n",
+    )
+    .ok(RECORD, "");
+    assert!(matches!(
+        landing(&s, QUEUE).merge(),
+        Err(Stop::Fail("merge", _))
+    ));
+}
+
 /// ar-12396: a queue conflict verdict names the paths the head conflicts in with the fetched base, so conflicts can
 /// be counted by file; a fetch that fails records the verdict alone.
 #[test]
