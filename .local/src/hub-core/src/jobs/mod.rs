@@ -39,11 +39,7 @@ type Got = (Vec<Job>, Vec<String>);
 
 /// A ledger's text; a file that does not exist yet is empty, anything else unreadable is an error.
 pub(crate) fn read_or_empty(p: &std::path::Path) -> Result<String, String> {
-    match std::fs::read_to_string(p) {
-        Ok(s) => Ok(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(format!("{}: {e}", p.display())),
-    }
+    agent_core::files::read_or_empty(p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 /// How far back finished runs are listed by default. The exporter and journald both hold
