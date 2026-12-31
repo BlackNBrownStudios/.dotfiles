@@ -95,6 +95,20 @@ pub fn deploy_cmd(c: &Ctx) -> Gate {
     if n == 0 {
         return Ok(());
     }
+    let watch =
+        crate::triage_files::setting("TRIAGE_ALERT_WATCH", &crate::triage_files::process_env)
+            .unwrap_or_default();
+    let agg = body::alert_watch_steps(&c.body, &watch);
+    if !watch.is_empty() && !agg.is_empty() {
+        // gate: al-deploy-cmd-gate
+        return fail(
+            "deploy-cmd",
+            format!(
+                "\"After deploy: {}\" reads {watch}, the aggregate alert watch, which trips while any fleet=fix alert fires, so the step fails on other alerts' reds and proves nothing about this change. A red alert item is proven on its own cause: agent-land sets its proves_at and triage reads that cause (fix-red step 5). Drop the line, then edit the PR body (gh pr edit <N> --body-file <file>; no new commit) and re-run agent-land",
+                agg.join("\"; \"After deploy: ")
+            ),
+        );
+    }
     let past = body::past_holds(&c.body, crate::clock::now());
     if !past.is_empty() {
         // gate: al-deploy-cmd-gate

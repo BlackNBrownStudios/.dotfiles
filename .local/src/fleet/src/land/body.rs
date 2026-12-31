@@ -549,6 +549,33 @@ pub fn deploy_cmds(body: &str) -> Result<usize, String> {
     ))
 }
 
+/// Each `After deploy:` step of BODY that resolves or rechecks WATCH, the aggregate alert watch (TRIAGE_ALERT_WATCH),
+/// whose probe trips while any fleet=fix alert fires: its exit says whether every fleet alert is quiet, never whether
+/// this change is live. A red alert item is proven on its own cause (agent-land's proves_at, then triage). Why: home-config#2837
+/// fixed CoreHostRoom and its step `resolve alertmanager-fleet` failed on two other alerts' reds (ar-12714).
+pub fn alert_watch_steps(body: &str, watch: &str) -> Vec<String> {
+    steps(body)
+        .iter()
+        .filter_map(|s| s.rsplit('\x1f').next())
+        .filter(|step| {
+            let words: Vec<String> = bare_words(step)
+                .split_whitespace()
+                .map(String::from)
+                .collect();
+            let at = words
+                .iter()
+                .position(|w| w.rsplit('/').next() == Some("watch-companion-loop"));
+            at.is_some_and(|i| {
+                matches!(
+                    words.get(i + 1).map(String::as_str),
+                    Some("resolve" | "recheck")
+                ) && words[i + 2..].iter().any(|w| w == watch)
+            })
+        })
+        .map(String::from)
+        .collect()
+}
+
 /// STEP parses as bash and FIRST is a program on PATH or a builtin, one bash asked both. A FIRST with a `/` is a script
 /// of the repo's own checkout on the tools host, where deploy-step runs it, so only the parse is asked.
 fn runs(step: &str, first: &str) -> bool {
@@ -951,6 +978,25 @@ mod tests {
         );
         let e = deploy_cmds("After deploy: run `ls`\n").unwrap_err();
         assert!(e.contains("it has a backtick"), "{e}");
+    }
+
+    #[test]
+    fn alert_watch_steps_names_each_resolve_or_recheck_of_the_alert_watch() {
+        let body = "After deploy: watch-companion-loop resolve alertmanager-fleet --pr o/r#2837\n\
+                    After deploy: at:09:30 ~/.local/bin/watch-companion-loop recheck alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve gw-errors --pr o/r#5\n\
+                    After deploy: watch-companion-loop list alertmanager-fleet\n\
+                    After deploy: echo 'watch-companion-loop resolve alertmanager-fleet'\n\
+                    After deploy: watch-companion-loop resolve\n\
+                    ```\nAfter deploy: watch-companion-loop recheck alertmanager-fleet\n```\n";
+        assert_eq!(
+            alert_watch_steps(body, "alertmanager-fleet"),
+            [
+                "watch-companion-loop resolve alertmanager-fleet --pr o/r#2837",
+                "~/.local/bin/watch-companion-loop recheck alertmanager-fleet",
+            ]
+        );
+        assert!(alert_watch_steps(body, "").is_empty());
     }
 
     #[test]
