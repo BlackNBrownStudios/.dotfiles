@@ -24,6 +24,10 @@ const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
 /// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit. measured: a download of the
 /// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
+/// How far back on main's first parent the gate looks for the commit a PR's tests.yml run merged the head with
+/// (`ci_base`). measured: p99 27, max 31 commits landed on main within a p99 PR run (2003 s; 698 windows, 100 runs,
+/// 2026-12-23 to 12-30), with room for the wait after the checks; past it the refusal says to merge up.
+const BUILT_BACK: usize = 40; // mechanism: a bound on a git walk, sized by the measured move
 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
 pub const REPO: &str = "BlackNBrownStudios/.dotfiles";
@@ -448,15 +452,10 @@ impl<'a> Trees<'a> {
         if !kept.is_file() {
             // A refusal, not a fail: the remedy is CI's run or a merge of the base, then a re-run.
             // gate: al-overlay-gate
-            let ci = self.ci_core(rev).or_else(|why| die(format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml on the head has built it; a head behind {} merges it and pushes first, so CI builds the tree that lands", cut(rev), self.c.onto())))?;
-            std::fs::copy(&ci, &kept)
-                // gate: none
-                .or_else(|e| {
-                    fail(
-                        "overlay",
-                        format!("keeping CI's agent-core for {}: {e}", cut(rev)),
-                    )
-                })?;
+            let ci = self
+                .ci_core(rev)
+                .or_else(|why| die(self.no_build(rev, &why)))?;
+            self.keep(&ci, rev)?;
         }
         std::fs::create_dir_all(into.parent().unwrap_or(&bin))
             .and_then(|()| std::fs::copy(&kept, &into).map(|_| ()))
@@ -518,6 +517,18 @@ impl<'a> Trees<'a> {
 
     /// Run ID's agent-core, downloaded once a gate, when its fleet-bin.ids are REV's inputs and it runs here.
     fn fits(&self, rev: &str, id: &str) -> Result<PathBuf, String> {
+        let (got, ids) = self.download(id)?;
+        same_inputs(&self.path("pub"), rev, &ids)?;
+        let core = got.join("agent-core");
+        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("its agent-core: {e}"))?;
+        super::ctx::out_or_why(Command::new(&core).arg("--version"))
+            .map_err(|e| format!("its agent-core --version failed: {e}"))?;
+        Ok(core)
+    }
+
+    /// Run ID's fleet-bin artifact, downloaded once a gate: its directory and its fleet-bin.ids.
+    fn download(&self, id: &str) -> Result<(PathBuf, String), String> {
         let got = self.dir.join(format!("ci.{id}"));
         if !got.join("fleet-bin.ids").is_file() {
             let _ = std::fs::remove_dir_all(&got);
@@ -536,13 +547,105 @@ impl<'a> Trees<'a> {
         }
         let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
             .map_err(|_| "its fleet-bin has no fleet-bin.ids".to_string())?;
-        same_inputs(&self.path("pub"), rev, &ids)?;
-        let core = got.join("agent-core");
-        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("its agent-core: {e}"))?;
-        super::ctx::out_or_why(Command::new(&core).arg("--version"))
-            .map_err(|e| format!("its agent-core --version failed: {e}"))?;
-        Ok(core)
+        Ok((got, ids))
+    }
+
+    /// The pair the gate checks: (BASE, LANDED) when LANDED is the head, builds no agent-core or has a CI build, else the
+    /// head merged with the main commit its own tests.yml run built it with, and that commit (`ci_base`). Why: a PR's run
+    /// builds refs/pull/N/merge, the head merged with main as it was then, and main moves a fleet input during that run
+    /// faster than a merge-up converges, so the merged tree with the tip had no build and #7731 was refused twice
+    /// (ar-12678). What main landed since that commit already passed its own overlay gate, and the merge queue runs the
+    /// public suites on the tree that lands. With neither, the refusal names the remedy and why none fit.
+    fn built(&mut self, (base, landed): (&str, &str)) -> Gate<(String, String)> {
+        let same = || Ok((base.to_string(), landed.to_string()));
+        let at = self.conf.dir.clone();
+        let cargo = format!("{landed}:.local/src/fleet/Cargo.toml");
+        if landed == self.c.head || git(&["-C", &at, "cat-file", "-e", &cargo]).is_err() {
+            return same();
+        }
+        let why = match self.ci_core(landed) {
+            Ok(ci) => {
+                self.keep(&ci, landed)?;
+                return same();
+            }
+            Err(why) => why,
+        };
+        let (b, id) = match self.ci_base(base) {
+            Ok(found) => found,
+            // gate: al-overlay-gate
+            Err(more) => return die(self.no_build(landed, &format!("{why}; {more}"))),
+        };
+        let pr = format!("#{}", self.c.pr);
+        let fix = format!("merge {} and re-run", self.c.onto());
+        let landed = merged(
+            self.conf,
+            &at,
+            (&pr, &self.c.onto(), &fix),
+            &self.c.head,
+            &b,
+        )?;
+        self.changed = calls::changed(&at, &b, &landed)?;
+        self.conf.say(format!(
+            "overlay: no CI build fits {pr} merged with {} ({why}), so the gate checks {pr} merged with {}, the main tests.yml run {id} built it on, against {}",
+            cut(base),
+            cut(&b),
+            cut(&b)
+        ));
+        Ok((b, landed))
+    }
+
+    /// The newest of main's last `BUILT_BACK` first-parent commits before BASE, back to the head's merge base, that the
+    /// head's tests.yml run built the head merged with (its fleet-bin.ids are that merged tree's inputs), with the run's id.
+    fn ci_base(&self, base: &str) -> Result<(String, String), String> {
+        let head = self.c.head.as_str();
+        let id = match ci_run(self.conf, head) {
+            Ok(Some(id)) => id,
+            Ok(None) => {
+                return Err(format!(
+                    "no tests.yml run on the PR's head {} kept a fleet-bin artifact",
+                    cut(head)
+                ))
+            }
+            Err(e) => return Err(format!("reading the tests.yml runs on {}: {e}", cut(head))),
+        };
+        let (_, ids) = self.download(&id).map_err(|e| format!("run {id}: {e}"))?;
+        let at = self.conf.dir.as_str();
+        let n = BUILT_BACK.to_string();
+        let back = git(&["-C", at, "rev-list", "--first-parent", "-n", &n, base])
+            .map_err(|e| format!("listing main before {}: {e}", cut(base)))?;
+        for b in back.lines().skip(1) {
+            let (rc, out, _) =
+                run(Command::new("git").args(["-C", at, "merge-tree", "--write-tree", head, b]));
+            let tree = out.lines().next().unwrap_or_default();
+            if rc == 0 && same_inputs(at, tree, &ids).is_ok() {
+                return Ok((b.to_string(), id));
+            }
+            if git(&["-C", at, "merge-base", "--is-ancestor", b, head]).is_ok() {
+                break;
+            }
+        }
+        Err(format!(
+            "run {id} built the head merged with none of the {BUILT_BACK} main commits before {}",
+            cut(base)
+        ))
+    }
+
+    /// Keeps CI's agent-core CI as REV's, where `core` takes it.
+    fn keep(&self, ci: &Path, rev: &str) -> Gate {
+        std::fs::copy(ci, self.dir.join(format!("core.{rev}")))
+            .map(|_| ())
+            // gate: none
+            .or_else(|e| {
+                fail(
+                    "overlay",
+                    format!("keeping CI's agent-core for {}: {e}", cut(rev)),
+                )
+            })
+    }
+
+    /// The refusal for REV, whose agent-core no CI build fits for WHY.
+    fn no_build(&self, rev: &str, why: &str) -> String {
+        format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml on the head has built it; a head behind {} merges it and pushes first, so CI builds the tree that lands", cut(rev), self.c.onto())
     }
 }
 
@@ -686,6 +789,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         &base,
     )?;
     let mut t = Trees::new(c, conf, &base, suites, calls::changed(at, &base, &landed)?)?;
+    let (base, landed) = t.built((&base, &landed))?;
     // Both cores, and their downloads, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;

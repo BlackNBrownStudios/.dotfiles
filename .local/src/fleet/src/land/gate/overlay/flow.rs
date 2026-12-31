@@ -974,6 +974,94 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     assert_eq!(s.count("run download 11 "), 0);
 }
 
+/// Main gains a fleet input twice after the head was cut: once before the head's tests.yml run merged it (BUILT) and
+/// once during that run (TIP). Gives (built, tip, head, the fleet id of the head merged with BUILT), main's runs 13 on
+/// BUILT and 12 on TIP each built from its own inputs.
+fn main_moves_during_ci(f: &Fx, s: &Script) -> (String, String, String, String) {
+    let public = f.public.clone();
+    g(&public, &["checkout", "-q", "main"]);
+    put(
+        &format!("{public}/.local/src/fleet/Cargo.toml"),
+        "[package]\n",
+    );
+    let mut at = Vec::new();
+    for (file, msg) in [
+        ("a.rs", "main moves before the run"),
+        ("b.rs", "main moves during the run"),
+    ] {
+        put(&format!("{public}/.local/src/fleet/{file}"), "// main\n");
+        g(&public, &["add", "-A"]);
+        g(&public, &["commit", "-qm", msg]);
+        at.push(g(&public, &["rev-parse", "HEAD"]));
+    }
+    g(&public, &["push", "-q", "origin", "main"]);
+    g(&public, &["checkout", "-q", "pr-42"]);
+    g(&public, &["fetch", "-q", "origin"]);
+    let head = g(&public, &["rev-parse", "HEAD"]);
+    let tree = g(&public, &["merge-tree", "--write-tree", &head, &at[0]]);
+    let merged = g(&public, &["rev-parse", &format!("{tree}:.local/src/fleet")]);
+    for (sha, id) in [(&at[0], "13"), (&at[1], "12")] {
+        let fleet = g(&public, &["rev-parse", &format!("{sha}:.local/src/fleet")]);
+        ci_run_on(s, sha, id, fleet);
+    }
+    (at[0].clone(), at[1].clone(), head, merged)
+}
+
+#[test]
+fn a_head_whose_main_moved_a_fleet_input_during_its_ci_run_is_checked_merged_with_the_main_that_run_built_and_lands(
+) {
+    // ar-12678: #7731 was refused twice, main having moved 5 then 6 commits during its tests.yml run, so no CI build
+    // fitted the head merged with the tip and a merge-up never caught up.
+    let mut f = Fx::new("ov-ci-moved");
+    core_head(&f);
+    let s = script();
+    let (built, tip, head, merged) = main_moves_during_ci(&f, &s);
+    ci_run_on(&s, &head, "11", merged);
+    s.ok("actions/workflows/tests.yml", "");
+    let said = f.passed();
+    let line = format!("overlay: no CI build fits #42 merged with {}", short(&tip));
+    assert!(said.contains(&line), "{said}");
+    let line = format!(
+        "so the gate checks #42 merged with {}, the main tests.yml run 11 built it on, against {}",
+        short(&built),
+        short(&built)
+    );
+    assert!(said.contains(&line), "{said}");
+    assert!(
+        said.contains("is tests.yml run 13's build of the same inputs"),
+        "{said}"
+    );
+    assert!(
+        said.contains("is tests.yml run 11's build of the same inputs"),
+        "{said}"
+    );
+    assert!(
+        said.contains("the queue doc suites pass with #42"),
+        "{said}"
+    );
+    assert_eq!(s.count("run download 11 "), 1);
+}
+
+#[test]
+fn a_head_whose_run_built_it_with_no_recent_main_is_refused_naming_both_whys() {
+    // ar-12678: the walk takes only a main the head's run built, never a near fit.
+    let mut f = Fx::new("ov-ci-moved-none");
+    core_head(&f);
+    let s = script();
+    let (_, tip, head, _) = main_moves_during_ci(&f, &s);
+    ci_run_on(&s, &head, "11", "0".repeat(40));
+    s.ok("actions/workflows/tests.yml", "");
+    let why = f.refused();
+    assert!(
+        why.contains(&format!(
+            "run 11 built the head merged with none of the 40 main commits before {}",
+            short(&tip)
+        )),
+        "{why}"
+    );
+    assert!(why.contains("nothing touched: re-run agent-land"), "{why}");
+}
+
 #[test]
 fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_main_is_read_after_it()
 {
