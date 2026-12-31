@@ -55,7 +55,7 @@ fn ejected(at: &[&str]) -> String {
         .map(|t| format!(r#"{{"reason":"failed_checks","createdAt":"{t}"}}"#))
         .collect();
     format!(
-        r#"{{"isInMergeQueue":false,"timelineItems":{{"nodes":[{}]}}}}"#,
+        r#"{{"baseRefName":"main","isInMergeQueue":false,"timelineItems":{{"nodes":[{}]}}}}"#,
         nodes.join(",")
     )
 }
@@ -124,7 +124,7 @@ fn a_pr_the_queue_merged_by_the_first_read_is_a_merge() {
 }
 
 #[test]
-fn a_read_that_fails_is_read_again_and_one_that_keeps_failing_ends_at_exit_1_naming_gh() {
+fn a_read_that_fails_is_read_again_and_one_that_keeps_failing_is_no_failed_landing() {
     let s = Script::new();
     enqueues(&s);
     s.on(
@@ -138,14 +138,8 @@ fn a_read_that_fails_is_read_again_and_one_that_keeps_failing_ends_at_exit_1_nam
     let s = Script::new();
     enqueues(&s);
     s.on(READ, 1, "", "HTTP 401: Bad credentials\n");
-    let (rc, line) = queued();
-    assert_eq!(rc, 1);
-    assert!(
-        line.starts_with(
-            "#42 did not enter main's merge queue in 5 reads (HTTP 401: Bad credentials)"
-        ),
-        "{line}"
-    );
+    // the enqueue took, so a rate limit past it leaves the PR to dispatch's read
+    assert_eq!(queued(), HELD);
     assert_eq!(s.count(READ), 5);
 }
 
@@ -445,7 +439,7 @@ fn a_removal_by_hand_since_the_push_stands_by_hand_naming_who() {
     };
     let out = |events: &[String]| {
         format!(
-            r#"{{"state":"OPEN","isInMergeQueue":false,"timelineItems":{{"nodes":[{}]}}}}"#,
+            r#"{{"state":"OPEN","baseRefName":"main","isInMergeQueue":false,"timelineItems":{{"nodes":[{}]}}}}"#,
             events.join(",")
         )
     };
@@ -495,4 +489,16 @@ fn a_standing_that_cannot_be_read_is_an_error_never_free() {
     let s = Script::new();
     s.ok(PRIOR, "null");
     assert!(standing("o/r#42", HEAD).is_err());
+}
+
+/// A run list gh could not read is no red of the code: dispatch waits a pass, and spends no fix try on it.
+#[test]
+fn a_dropped_head_whose_runs_cannot_be_read_is_an_error_never_red() {
+    let s = Script::new();
+    s.on(RUNS, 1, "", "HTTP 502\n");
+    assert!(stands(&s, &ejected(&["2026-12-15T00:30:00Z"])).is_err());
+    let s = Script::new();
+    s.ok(RUNS, &runs("completed", "failure"));
+    s.on(JOBS, 1, "", "HTTP 502\n");
+    assert!(stands(&s, &ejected(&["2026-12-15T00:30:00Z"])).is_err());
 }

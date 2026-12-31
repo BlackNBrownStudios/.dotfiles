@@ -40,12 +40,13 @@ fn queued(pr: &str, project: &str) -> Result<bool, String> {
 }
 
 /// Where the first GitHub PR of the item's `pr:` that is not free to land stands with its merge queue at HEAD, else Free;
-/// None for a read that failed, logged.
+/// None for a read that failed, logged. A removal by agent-land itself (`dequeued: <head>`) is no person's hold.
 pub(super) fn standing(it: &Value, head: &str) -> Option<Standing> {
     let project = key_text(it, "project");
     for pr in refs(it).iter().filter(|pr| on_github(pr, &project)) {
         match headred::standing(pr, head) {
             Ok(Standing::Free) => {}
+            Ok(Standing::ByHand(_)) if key_text(it, "dequeued") == head => {}
             Ok(at) => return Some(at),
             Err(why) => {
                 logline(&format!(

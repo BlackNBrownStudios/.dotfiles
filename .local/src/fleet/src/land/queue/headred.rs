@@ -57,10 +57,11 @@ pub(crate) fn standing(pr_ref: &str, head: &str) -> Result<Standing, String> {
         return Ok(Standing::ByHand(who));
     }
     let base = p.at("baseRefName").as_str().unwrap_or_default();
-    Ok(match judge(&pr, base, head, &ans) {
-        Judged::Red(line) => Standing::Red(line),
-        Judged::Clear | Judged::Again(_) => Standing::Free,
-    })
+    match judge(&pr, base, head, &ans) {
+        Judged::Red(line) => Ok(Standing::Red(line)),
+        Judged::Unread(line) => Err(line),
+        Judged::Clear | Judged::Again(_) => Ok(Standing::Free),
+    }
 }
 
 /// Who took the PR out, when its last removal since the head's push was by hand.
@@ -91,7 +92,7 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
             emit(line);
             None
         }
-        Judged::Red(line) => Some(line),
+        Judged::Red(line) | Judged::Unread(line) => Some(line),
     }
 }
 
@@ -103,6 +104,8 @@ enum Judged {
     Again(String),
     /// A red of its code: the line that refuses it.
     Red(String),
+    /// Its runs or their jobs could not be read: a landing is refused as on a red, and dispatch waits a pass.
+    Unread(String),
 }
 
 fn judge(pr: &Pr, base: &str, head: &str, ans: &Value) -> Judged {
@@ -114,9 +117,10 @@ fn judge(pr: &Pr, base: &str, head: &str, ans: &Value) -> Judged {
         return Judged::Clear;
     };
     let short: String = head.chars().take(8).collect();
-    let red = |what: String| {
-        Judged::Red(format!("#{n} left {base}'s merge queue on failed checks at this head ({short}, {what}): enqueued again it tests the same code and fails the same way, restarting the entries behind it, so it is not enqueued; fix the red on the PR (fix-ci), or merge {base} in when it clashes with a PR that landed since, push, then re-run"))
+    let line = |what: String| {
+        format!("#{n} left {base}'s merge queue on failed checks at this head ({short}, {what}): enqueued again it tests the same code and fails the same way, restarting the entries behind it, so it is not enqueued; fix the red on the PR (fix-ci), or merge {base} in when it clashes with a PR that landed since, push, then re-run")
     };
+    let red = |what: String| Judged::Red(line(what));
     if reds.len() > 1 {
         return red(format!("removed {} times, last at {last}", reds.len()));
     }
@@ -126,25 +130,33 @@ fn judge(pr: &Pr, base: &str, head: &str, ans: &Value) -> Judged {
         }
         Ok(runs) => runs,
         Err(e) => {
-            return red(format!(
+            return Judged::Unread(line(format!(
                 "removed at {last}, its merge_group runs unread: {}",
                 lastline(&e)
-            ));
+            )));
         }
     };
-    let mut failed = Vec::new();
+    let (mut failed, mut unread) = (Vec::new(), false);
     for run in &runs {
         match run_jobs(pr, run).and_then(|jobs| code_red_jobs(&jobs)) {
             Ok(jobs) if jobs.is_empty() => {}
             Ok(jobs) => failed.push(format!("run {run}, failed: {jobs}")),
-            Err(e) => failed.push(format!("run {run}'s jobs unread: {}", lastline(&e))),
+            Err(e) => {
+                unread = true;
+                failed.push(format!("run {run}'s jobs unread: {}", lastline(&e)));
+            }
         }
     }
     if failed.is_empty() {
         let ids = runs.join(", ");
         return Judged::Again(format!("merge: #{n}'s one queue removal at this head failed no job past checkout in its merge_group runs ({ids}), only cancelled ones or jobs a fetch stall stopped at checkout, so it is enqueued once more"));
     }
-    red(format!("removed at {last}; {}", failed.join("; ")))
+    let what = line(format!("removed at {last}; {}", failed.join("; ")));
+    if unread {
+        Judged::Unread(what)
+    } else {
+        Judged::Red(what)
+    }
 }
 
 /// The repo's merge_group run list, newest first.

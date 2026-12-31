@@ -58,15 +58,18 @@ fn a_dispatched_session_hands_its_item_off_at_once_awaiting_the_pr_and_exits_6()
     assert!(note.contains("\n    agent-land 42 --item ship\n"), "{note}");
 }
 
-/// ar-11411: a PR merged with partial: unset closes an item that still has a PR to land.
+/// The run that records the merge has only the item to read, so the phase this one was given is kept there.
 #[test]
-fn a_partial_landing_records_partial_before_it_hands_off() {
+fn a_landings_plan_and_phase_are_kept_on_the_item_before_it_is_handed_off() {
     let w = world("ship");
-    w.s.ok(PARTIAL, "").ok(HANDOFF, HANDED);
-    assert_eq!(landing(&w.s, true).merge(), Err(Stop::Exit(QUEUED)));
+    let flags = r"agent-queue set ship land_flags=--plan /p/x.md --phase P2\ the\ gate";
+    w.s.ok(flags, "").ok(HANDOFF, HANDED);
+    let mut l = landing(&w.s, false);
+    (l.c.plan, l.c.phase) = ("/p/x.md".into(), "P2 the gate".into());
+    assert_eq!(l.merge(), Err(Stop::Exit(QUEUED)));
     let log = w.s.log();
     let at = |what: &str| log.iter().position(|l| l.contains(what)).unwrap();
-    assert!(at(PARTIAL) < at(HANDOFF), "{log:?}");
+    assert!(at(flags) < at(HANDOFF), "{log:?}");
 }
 
 /// A landing by hand, or by another session, never closes a window: its item waits in review for dispatch, stamped so
@@ -98,12 +101,15 @@ fn a_handoff_agent_queue_refuses_parks_the_item_the_same_way() {
     );
 }
 
-/// The rest of a partial's PRs are its own session's, so the item stays with it.
+/// ar-11411: a PR merged with partial: unset closes an item that still has a PR to land. The rest of its PRs only its own
+/// session knows, so the item stays with it, dispatched or not.
 #[test]
-fn a_partial_landing_by_hand_keeps_its_item_and_stamps_nothing() {
-    let w = world("");
-    w.s.ok(PARTIAL, "");
-    assert_eq!(landing(&w.s, true).merge(), Err(Stop::Exit(QUEUED)));
-    assert_eq!((w.s.count(PARTIAL), w.s.count(STAMP)), (1, 0));
-    assert_eq!(w.s.count("agent-queue move"), 0);
+fn a_partial_landing_records_partial_and_keeps_its_item() {
+    for session in ["", "ship"] {
+        let w = world(session);
+        w.s.ok(PARTIAL, "");
+        assert_eq!(landing(&w.s, true).merge(), Err(Stop::Exit(QUEUED)));
+        assert_eq!((w.s.count(PARTIAL), w.s.count(STAMP)), (1, 0));
+        assert_eq!(w.s.count("agent-queue move") + w.s.count(HANDOFF), 0);
+    }
 }

@@ -527,7 +527,7 @@ fn queue_parked(slug: &str, it: &Value, head: &str) {
     let split = key_text(it, "partial") + &key_text(it, "later_prs");
     if !stamped && split.is_empty() {
         let host = crate::hosts::short_name();
-        set(slug, &[&format!("headless_land={head} {host}")]);
+        set(slug, &[&format!("headless_land={head} {host} queue")]);
     }
     let (pr, h) = (key_text(it, "pr"), short(head));
     logline(&format!("queue item {slug}: PR {pr} at {h} waits in its merge queue: it stays parked, no lander and no land try"));

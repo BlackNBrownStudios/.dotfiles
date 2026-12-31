@@ -92,7 +92,9 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
     if active.ok() {
         return Land::Taken(None);
     }
-    let (at, on) = stamp.split_once(' ').unwrap_or((&stamp, &stamp));
+    let mut words = stamp.split(' ');
+    let at = words.next().unwrap_or("");
+    let on = words.next().unwrap_or(at);
     if at == head {
         ended(slug, pr, h, &unit, on);
         // A stamp with no host word names no other host, so it reads as this one's.
@@ -185,7 +187,7 @@ fn dispatch_land(unit: &str, pr: &str, slug: &str, it: &Value) -> bool {
         "--setenv=PATH={}",
         std::env::var("PATH").unwrap_or_default()
     );
-    let plan = plan_words(&plan_land_args(it));
+    let plan = plan_words(&land_args(it));
     let mut w = vec![
         "systemd-run",
         "--user",
@@ -206,6 +208,17 @@ fn dispatch_land(unit: &str, pr: &str, slug: &str, it: &Value) -> bool {
     ];
     w.extend(plan.iter().map(String::as_str));
     run(&w, &Opt::silent()).ok()
+}
+
+/// The plan and phase the recording run ticks: the item's own, else what its landing was given (`land_flags:`, agent-land
+/// run/handoff.rs), for a phase no item field names.
+fn land_args(it: &Value) -> String {
+    let own = plan_land_args(it);
+    if own.is_empty() {
+        key_text(it, "land_flags")
+    } else {
+        own
+    }
 }
 
 /// plan_land_args' shell words (` --plan F --phase 'line'`, a `'` written `'\''`) split as the shell
@@ -245,7 +258,7 @@ fn plan_words(args: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{one_repo_ref, plan_words};
+    use super::{land_args, one_repo_ref, plan_words};
     use fleet_base::json::Value;
 
     #[test]
@@ -263,5 +276,18 @@ mod tests {
             ["--plan", "/p/x.md", "--phase", "P2 it's done"]
         );
         assert!(plan_words("").is_empty());
+    }
+
+    #[test]
+    fn the_flags_a_landing_was_given_stand_in_for_a_phase_the_item_does_not_name() {
+        let it = Value::obj(vec![(
+            "land_flags",
+            Value::Str(r"--plan /p/x.md --phase P1\ it\'s\ on".into()),
+        )]);
+        assert_eq!(
+            plan_words(&land_args(&it)),
+            ["--plan", "/p/x.md", "--phase", "P1 it's on"]
+        );
+        assert_eq!(land_args(&Value::obj(vec![])), "");
     }
 }

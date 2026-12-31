@@ -112,6 +112,9 @@ pub(super) fn entry(pr: &Pr) -> Result<Entry, String> {
     entry_verdict(&out).ok_or(out)
 }
 
+/// How dequeue's line starts once it took the PR out, which the landing reads to mark the item (run/base.rs).
+pub(super) const TOOK: &str = "fetch: took #";
+
 /// The writes that take a PR out of its queue and clear its auto-merge.
 const DEQUEUE: &str = "dequeuePullRequest(input: {id: $id})";
 const DISARM: &str = "disablePullRequestAutoMerge(input: {pullRequestId: $id})";
@@ -199,7 +202,7 @@ pub(super) fn dequeue(pr: &Pr, base: &str) -> i32 {
     let hand = hand.replace("<node-id>", &id);
     match mutate(pr, &id, DEQUEUE) {
         Ok(_) => {
-            emit(format!("fetch: took #{n} out of {base}'s merge queue, since GitHub refuses a push to a queued PR's head; the landing enqueues it again once its checks pass"));
+            emit(format!("{TOOK}{n} out of {base}'s merge queue, since GitHub refuses a push to a queued PR's head; the landing enqueues it again once its checks pass"));
             0
         }
         // The queue may have merged or removed it since the read: only a PR still queued fails.
@@ -273,10 +276,11 @@ fn merged(out: &str) -> bool {
 /// CONFLICT for a head that conflicts with BASE (GitHub never enqueues one, though its auto-merge stays set: #6146,
 /// ar-10351). isInMergeQueue can lag the enqueue and GitHub sends no event for it, so this reads up to ENTRY_READS
 /// times, a POLL apart; a PR still out of the queue then is no landing, since a run that ends on an armed PR leaves
-/// GitHub to merge a later push no run gated.
+/// GitHub to merge a later push no run gated. One whose last read failed was enqueued all the same, so it is QUEUED and
+/// dispatch reads where it stands: a rate limit is no failed landing.
 fn entered(pr: &Pr, base: &str, poll: u64) -> (i32, String) {
     let n = &pr.n;
-    let mut last = String::new();
+    let mut unread = None;
     for i in 0..ENTRY_READS {
         if i > 0 {
             pause(poll);
@@ -284,7 +288,7 @@ fn entered(pr: &Pr, base: &str, poll: u64) -> (i32, String) {
         let out = match graphql(pr, ENTRY_QUERY) {
             Ok(out) => out,
             Err(e) => {
-                last = lastline(&e).to_string();
+                unread = Some(lastline(&e).to_string());
                 continue;
             }
         };
@@ -301,9 +305,13 @@ fn entered(pr: &Pr, base: &str, poll: u64) -> (i32, String) {
         if p.at("mergeable").as_str() == Some("CONFLICTING") {
             return (CONFLICT, format!("#{n} never entered {base}'s merge queue: its head conflicts with {base} (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR; merge origin/{base} in, resolve, push, then re-run agent-land"));
         }
-        last = "GitHub reads it out of the queue".into();
+        unread = None;
     }
-    (NO_ANSWER, format!("#{n} did not enter {base}'s merge queue in {ENTRY_READS} reads ({last}): it has an unmet requirement or the reads failed; re-run agent-land"))
+    if let Some(why) = unread {
+        emit(format!("merge: #{n} was enqueued, and whether {base}'s merge queue holds it could not be read ({why}): dispatch reads it on its next pass"));
+        return (QUEUED, String::new());
+    }
+    (NO_ANSWER, format!("#{n} did not enter {base}'s merge queue in {ENTRY_READS} reads: GitHub reads it out of the queue, so a requirement is unmet; see gh pr checks {n}, then re-run agent-land"))
 }
 
 /// A merge as the landing asks it.

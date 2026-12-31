@@ -82,8 +82,9 @@ impl Land {
     /// (a landing waited p50 973 s, p99 5263 s on it). Dispatch finishes the item: it records the
     /// merge (merged_handoff, lib/settle.sh) or starts a fix session for a PR the queue drops (dispatch/parked.rs). The
     /// item's own session hands it off; any other landing parks a running item in review and leaves `headless_land:
-    /// <head> <host>`, the stamp that says agent-land records this merge. A partial landing's merge must find `partial:
-    /// yes`, else the reap closes an item with a PR still to land (ar-11411); its session keeps the item for the rest.
+    /// <head> <host> queue`, the stamp that says agent-land records this merge. A partial landing's merge must find
+    /// `partial: yes`, else the reap closes an item with a PR still to land (ar-11411), and its session keeps the item: only
+    /// it knows the PRs that are left.
     pub(super) fn queued(&self) -> Gate {
         self.mark_partial()?;
         let (item, pr, base) = (&self.c.item, &self.c.pr, &self.c.base);
@@ -91,7 +92,8 @@ impl Land {
             "merge: #{pr} is in {base}'s merge queue at {}",
             cut(&self.c.head)
         );
-        if self.c.own_run() {
+        self.keep_flags();
+        if self.c.own_run() && !self.c.partial {
             let note = Note {
                 title: "in its merge queue".into(),
                 why: format!("{base}'s merge queue holds {}, so its session ended (agent-land exit 6) and GitHub merges it with none. This item starts again only when the queue dropped the PR, or its merge is still to be recorded.", self.c.pr_ref),
@@ -105,12 +107,29 @@ impl Land {
             }
         }
         if self.c.partial {
-            eprintln!("agent-land: #{pr} is in {base}'s merge queue: run this command again once it reads MERGED, which records it on {item}, then land the rest");
+            eprintln!("agent-land: #{pr} is in {base}'s merge queue: this session keeps {item}. Run `pr-land {pr} --repo {}` in the background, whose notice says it merged, then this command again, which records it, then land the rest", self.c.pr_ref.rsplit_once('#').map_or("", |(r, _)| r));
         } else {
             self.leave_to_dispatch();
-            eprintln!("agent-land: #{pr} is in {base}'s merge queue and nothing here waits on it: dispatch records its merge on {item}, or starts a fix session if the queue drops it");
+            eprintln!("agent-land: #{pr} is in {base}'s merge queue and nothing here waits on it: dispatch records its merge on {item}; if the queue drops it, a fix session starts once this window closes");
         }
         Err(Stop::Exit(QUEUED))
+    }
+
+    /// The plan and phase this landing was given, kept on the item for the run that records the merge
+    /// (dispatch/headless.rs land_args).
+    fn keep_flags(&self) {
+        let (c, item) = (&self.c, &self.c.item);
+        if c.plan.is_empty() || item.is_empty() {
+            return;
+        }
+        let flags = format!(
+            "land_flags=--plan {} --phase {}",
+            word_of(&c.plan),
+            word_of(&c.phase)
+        );
+        if let Err(why) = c.aq_do(&["set", item, &flags]) {
+            eprintln!("agent-land: {item} does not hold its plan phase ({why}): tick it by hand once #{} merged", c.pr);
+        }
     }
 
     /// The item parked in review with the stamp dispatch records its merge by; a write that fails is said, since the
@@ -118,7 +137,7 @@ impl Land {
     fn leave_to_dispatch(&self) {
         let item = &self.c.item;
         let stamp = format!(
-            "headless_land={} {}",
+            "headless_land={} {} queue",
             self.c.head,
             crate::hosts::short_name()
         );

@@ -406,55 +406,30 @@ land_state() { agent-queue show fix-crash --json | jq -r '[.state, .fix_tries //
   assert_output --partial 'asked about queue item fix-crash'
 }
 
-# Its own checks stay green, so before this a dropped PR got a lander, which agent-land refused the enqueue (ar-12031).
-@test "reap: a green PR its merge queue dropped on failed checks goes to a fix session, not a lander" {
-  local h1=1111111111111111111111111111111111111111
-  pr_item OPEN
-  run cmd_reap
-  queue_gh dropped
-  agent-queue set fix-crash "headless_land=$h1 elsewhere" >/dev/null
-  fix_ended "$h1" PASS
-  run cmd_reap
-  assert_success
-  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red in its merge queue at ${h1:0:12}, try 1 of 2)"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_tries, .pr_owner] | join("|")')" "queued|1 $h1 queue|fix"
-}
-
-# ar-12804: a person took a PR out of the queue and the next landing put it back.
-@test "reap: a green PR a person took out of its merge queue stays parked, with a note, and nothing lands it" {
+# ar-12804: a person took a PR out of the queue and the next landing put it back. ar-12031: a dropped PR's own checks stay
+# green, so it got a lander, which agent-land refused the enqueue.
+@test "reap: a green PR a person took out of its merge queue stays parked with a note, one agent-land took out lands, and one the queue dropped goes to a fix session" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
   run cmd_reap
   queue_gh by-hand
   fix_ended "$h1" PASS
   run cmd_reap
-  assert_success
   run cmd_reap
+  assert_success
   refute_output --partial 'queue item fix-crash (PR'
-  assert_not_called '--unit fleet-land-fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  run bash -c 'agent-queue show fix-crash --json | jq -r .note'
-  assert_output --partial 'PR o/game#12 was taken out of its merge queue by hand by kb'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.note | contains("PR o/game#12 was taken out of its merge queue by hand by kb"))] | join("|")')" 'review|true'
   run grep -c 'was taken out of its merge queue by hand by kb' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
-}
-
-@test "reap: a queued PR's item is finished with the window that landed it still open, and an unstamped one is left to it" {
-  local h1=1111111111111111111111111111111111111111
-  pr_item OPEN
-  stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
+  # NEGATIVE CONTROL: GitHub records agent-land's own dequeue the same way, and that holds nothing.
+  agent-queue set fix-crash "dequeued=$h1" "headless_land=$h1 $(hostname -s)" >/dev/null
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   queue_gh dropped
   fix_ended "$h1" PASS
-  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
-  # NEGATIVE CONTROL: a live session parked on its PR that no landing left in the queue keeps it.
   run cmd_reap
-  assert_success
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  agent-queue set fix-crash "headless_land=$h1 elsewhere" >/dev/null
-  run cmd_reap
-  assert_success
   assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red in its merge queue at ${h1:0:12}, try 1 of 2)"
-  assert_not_called 'tmux-close -L lab session game-agent-1'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_tries, .pr_owner] | join("|")')" "queued|1 $h1 queue|fix"
 }
 
 @test "reap: a merge queue read that fails parks a green PR for that pass, with no lander, no try and no ask" {

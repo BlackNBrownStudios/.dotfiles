@@ -585,7 +585,7 @@ trainee_killed() {
 @test "direct-land: the diff is committed, pushed, opened as a PR and landed by agent-land; a failed run, no diff, a hook or CI path, a leak, or a failed landing sends the row back on claude, and a merged one stays; no hook of the run's tree runs" {
   trainee_start_ready
   local n=9  # one row an item: two at work on one row are refused (ar-11242); d-one's is ar-9
-  for s in d-one d-empty d-rc d-hook d-held d-fail d-merged d-crit d-leak; do
+  for s in d-one d-empty d-rc d-hook d-held d-fail d-merged d-crit d-queued d-leak; do
     agent-queue add --project game --slug "$s" --priority high --tags tier1 "Fix the menu for $s #size/m" >/dev/null
     agent-queue set "$s" agent=paid model=glm direct=paid:glm "row=game:ar-$n" >/dev/null; agent-queue move "$s" running >/dev/null; n=$((n + 1))
   done
@@ -665,6 +665,11 @@ trainee_killed() {
   assert_success; assert_output --partial 'direct-land: #77 waits on a second agent'"'"'s review; d-crit is in review'
   assert_not_called 'gh pr close'
   assert_equal "$(jq -r .state <<<"$(agent-queue show d-crit --json)")" review
+  # A PR agent-land left in its merge queue (exit 6) is dispatch's to finish: never closed, its branch never deleted.
+  w="$SANDBOX/wt5" && git -C "$m" worktree add -q -b game-q "$w" 2>/dev/null; printf 'q\n' > "$w/menu.txt"
+  LAND_RC=6 land d-queued
+  assert_success; assert_output --partial 'agent-land left d-queued to dispatch'
+  assert_not_called 'gh pr close'
   # A row no sandboxed run took, and one not running, are no run's tail.
   land t-one
   assert_failure 2; assert_output --partial 'direct-land: no sandboxed run took t-one'

@@ -30,7 +30,7 @@ Nobody. `kblab land merge` puts the PR in the queue and ends at exit 6 with its 
 | --- | --- |
 | in the queue | nothing |
 | merged | records it with no session: After deploy steps, item, board row, plan phase |
-| dropped on failed checks | starts a `fix-ci` session; this head is never queued again |
+| dropped on failed checks | starts a `fix-ci` session once the window that landed it has closed; this head is never queued again |
 | taken out by a person | leaves it parked, with a note, until a person runs `kblab land merge` |
 
 A queued PR whose item does not close after it merged: `kblab item show <slug>` names the ask or the hold.

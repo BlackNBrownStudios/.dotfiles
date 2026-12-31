@@ -78,6 +78,8 @@ const SETTABLE: &[&str] = &[
     "fix_tries",
     "land_tries",
     "headless_land",
+    "land_flags",
+    "dequeued",
     "land_stop",
     "partial_parked",
     "own_pr",

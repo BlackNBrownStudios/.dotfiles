@@ -457,6 +457,10 @@ pub(super) fn start_merged(
     if key_text(it, "state") != "held" && headless::takes(&pr, it) {
         return landed_merged(slug, it, &pr, &oid, held);
     }
+    // One in review that no headless run can take is its own settle's (lib/settle.sh).
+    if key_text(it, "state") == "review" {
+        return Merged::GoOn;
+    }
     close_merged(slug, it, &pr, &oid, wait)
 }
 
