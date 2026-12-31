@@ -230,14 +230,14 @@ cmd_gc() {
   # reads the servers' branches as they are now. Never through a symlink: gc skips those, so it
   # does not fetch in the repo one points into.
   for path in "${candidates[@]}"; do
-    [ ! -L "$path" ] && [ -f "$path/.git" ] && main=$(main_checkout "$path" 2>/dev/null) || continue
+    [ ! -L "$path" ] && [ -e "$path/.git" ] && main=$(main_checkout "$path" 2>/dev/null) || continue
     [[ " ${fetched[*]-} " == *" $main "* ]] || { wt_fetch_pruned "$main"; fetched+=("$main"); }
   done
 
   # Each tree gets one state (agent-core wt state) and one action. HELD is the tree nobody will come back
   # for: kept for its work (dirty, unlanded) by an owner that is gone, so gc names it every
   # night rather than keeping it silently (2026-11-02: 30 of 70 playground trees, some for weeks).
-  # A symlink, a main checkout or a dir git cannot resolve is NOT-A-WORKTREE and is skipped, so
+  # A symlink or a dir git cannot resolve is NOT-A-WORKTREE and is skipped, so
   # it no longer inflates that count (2026-11-06: 12 of 44 "stranded" were such entries).
   local reaped=0 skipped=0 line state action hue reason ends out states='' w by=''
   local -x WT_SCAN_FILE
@@ -246,9 +246,8 @@ cmd_gc() {
     line=$(agent-core wt state "$path")
     state=${line%%$'\t'*} reason=${line#*$'\t'}
     # The repos whose branches get pruned, taken before the reap (afterwards the tree is gone).
-    # Never through a not-a-worktree entry: a symlink or a plain dir with its own clone is not
-    # a repo gc manages.
-    if [ "$state" != not-a-worktree ] && main=$(main_checkout "$path" 2>/dev/null); then
+    # Never through a not-a-worktree entry, nor a clone's own: gc prunes no branch in either.
+    if [ "$state" != not-a-worktree ] && main=$(main_checkout "$path" 2>/dev/null) && ! [ "$main" -ef "$path" ]; then
       [[ " ${mains[*]-} " == *" $main "* ]] || mains+=("$main")
     fi
     action=kept hue=$C_INP

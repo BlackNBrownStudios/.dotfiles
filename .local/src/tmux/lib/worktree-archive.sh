@@ -60,7 +60,7 @@ cmd_archive() {
   *) panel_fail "kept $name: $work"; return 2 ;;
   esac
   occ=$(agent-core wt occupied-reason "$path") || { panel_fail "kept $name: $occ"; return 1; }
-  ! out=$(agent-core wt submodule-worktrees "$path") || { panel_fail "kept $name: a submodule worktree lives off it: $out"; return 1; }
+  ! out=$(agent-core wt bundle-refusal "$path") || { panel_fail "kept $name: $out"; return 1; }
   # A bundle of the superproject holds none of a submodule's own commits or edits.
   while IFS=$'\t' read -r _ sub; do
     [ -e "$path/$sub/.git" ] || continue

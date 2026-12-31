@@ -6,13 +6,13 @@
 //! - `trunk-remote <repo>`: the remote the repo lands on
 //! - `default-branch <repo>`, `base-ref <repo> <branch>`: the trunk's name and the ref to cut from (1: none)
 //! - `branch-name <repo> <n> [<stamp>]`: a fresh `agent-<n>-<stamp>` branch name (stamp: now, UTC)
-//! - `is-husk <path>`, `submodule-unfilled <dir>`, `submodule-pushed <dir> [<rev>]`, `editor-open <path>`
+//! - `submodule-unfilled <dir>`, `submodule-pushed <dir> [<rev>]`, `editor-open <path>`
 //! - `dirty-count <path>`: the count of uncommitted work; 1 and git's first error line when status fails
 //! - `srt-masks`, `srt-unmask <path>`: srt's mask names; delete a tree's untracked placeholders
 //! - `landed <path> <base>`, `in-merged-pr <dir> <branch> <rev>`, `merged-pr-heads <dir> <branch>`
 //! - `scan-warm <file> [<main>...]`: read the PR store once into the scan file `WT_SCAN_FILE` names
 //! - `submodule-list <path>` (`<name> TAB <path>`), `empty-submodules <path>`,
-//!   `submodule-worktrees <path>` (the first; 1: none), `heal-submodule-urls <path>`
+//!   `heal-submodule-urls <path>`
 //! - `pids-inside <path> [exe]`: pids whose cwd (or executable) is the path or below
 //! - `current-server`, `live-sessions`, `session-server <name>` (1: none), `pane-inside <path>`: tmux on
 //!   every server; wt's own calls go to `WT_SERVER`, else `$TMUX`'s
@@ -20,6 +20,8 @@
 //! - `orphans [-n]`: end every orphan on this node, a Unity daemon with no editor and what a closed pane left ([`crate::wt::orphans`])
 //! - `work-reason <path>` (0 safe, 1 held, 2 no worktree), `occupied-reason <path>`, `reap-reason <path>`
 //!   (1 with the reason), `foreign-lock <path>` (0 with its reason), `idle-prompt <path>` (`<server> <pid>...`)
+//! - `whole-dir <path>`: what a tree git holds no worktree entry for is, a husk or a clone under the root (1: neither);
+//!   `bundle-refusal <path>`: why a bundle would not save it whole (1: it would)
 //! - `state <path>` (`<state> TAB <reason>`), `gc-states`: the gc state words
 //! - `list`, `preview <path>`, `scan-repos`, `worktrees-of <main>` (`<path> TAB <branch>`): the picker
 //! - `lock <path>` (waits `WT_LOCK_WAIT`), `repo-lock <repo>`, `repo-unlock <repo>`,
@@ -60,11 +62,11 @@ fn one(v: Option<String>) -> i32 {
 }
 
 const USAGE: &str =
-    "wt: trunk-remote, default-branch, base-ref, branch-name, is-husk, dirty-count, srt-masks, srt-unmask, \
-     submodule-pushed, submodule-unfilled, submodule-list, empty-submodules, submodule-worktrees, \
+    "wt: trunk-remote, default-branch, base-ref, branch-name, dirty-count, srt-masks, srt-unmask, \
+     submodule-pushed, submodule-unfilled, submodule-list, empty-submodules, \
      heal-submodule-urls, editor-open, pids-inside, landed, in-merged-pr, merged-pr-heads, scan-warm, \
      current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, orphans, end-leftovers, \
-     await-exit, work-reason, occupied-reason, reap-reason, foreign-lock, idle-prompt, state, gc-states, list, \
+     await-exit, work-reason, occupied-reason, reap-reason, whole-dir, bundle-refusal, foreign-lock, idle-prompt, state, gc-states, list, \
      preview, scan-repos, worktrees-of, lock, repo-lock, repo-unlock, slot-take, slot-claim, slot-drop, \
      slot-claimed, slot-candidates, next-slot, recycle, agent-world, focus, pane-cmd, run, new, prepare, prepare-pane, \
      hold or ensure-session, with their arguments";
@@ -77,7 +79,6 @@ pub fn run(args: &[String]) -> i32 {
         ["base-ref", r, b] => one(repo::base_ref(r, b)),
         ["branch-name", r, n] => print_lines([repo::branch_name(r, n, &repo::stamp_now())]),
         ["branch-name", r, n, stamp] => print_lines([repo::branch_name(r, n, stamp)]),
-        ["is-husk", p] => yes(repo::is_husk(p)),
         ["dirty-count", p] => match repo::dirty_count(p, &Masks::default()) {
             Ok(n) => print_lines([n.to_string()]),
             Err(e) => {
@@ -99,7 +100,6 @@ pub fn run(args: &[String]) -> i32 {
                 .map(|(n, s)| format!("{n}\t{s}")),
         ),
         ["empty-submodules", p] => print_lines(repo::empty_submodules(p)),
-        ["submodule-worktrees", p] => one(repo::submodule_worktrees(p)),
         ["heal-submodule-urls", p] => {
             repo::heal_submodule_urls(p);
             0
@@ -178,6 +178,8 @@ fn state_verb(a: &[&str]) -> Option<i32> {
         },
         ["occupied-reason", p] => reason(state::occupied_reason(p)),
         ["reap-reason", p] => reason(state::reap_reason(p)),
+        ["whole-dir", p] => one(state::whole_dir(p)),
+        ["bundle-refusal", p] => one(state::bundle_refusal(p)),
         ["foreign-lock", p] => one(state::foreign_lock(p)),
         ["idle-prompt", p] => one(state::idle_prompt(p).map(|(srv, pids)| {
             std::iter::once(srv)

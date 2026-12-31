@@ -485,7 +485,7 @@ held_slot() {
   make_drifted_submodule
   git -C "$WT/sub" worktree add --quiet "$SANDBOX/sub-wt" -b side
   rm -rf "$SANDBOX/sub-wt"
-  run agent-core wt submodule-worktrees "$WT"
+  run agent-core wt bundle-refusal "$WT"
   assert_failure
   run agent-core wt reap-reason "$WT"
   assert_success
@@ -940,15 +940,85 @@ pushed_candidate() {
   grep -qx 'the train reuses it' "$MAIN/.git/worktrees/repo-train/locked"
 }
 
-@test "gc a main checkout and an unresolvable .git are not-a-worktree, not held" {
-  mkdir -p "$WT_ROOT/clone/.git" "$WT_ROOT/broken"
-  git init --quiet "$WT_ROOT/clone"
+@test "gc an unresolvable .git is not-a-worktree, not held" {
+  mkdir -p "$WT_ROOT/broken"
   printf 'gitdir: %s/no/such/dir\n' "$SANDBOX" > "$WT_ROOT/broken/.git"
   run cmd_gc -n
   assert_success
   assert_line --regexp '^skipped +broken +not-a-worktree'
-  assert_line --regexp '^skipped +clone +not-a-worktree +a main checkout'
-  assert_output --partial 'held 0, not-a-worktree 2'
+  assert_output --partial 'held 0, not-a-worktree 1'
+}
+
+# -- a clone under the root: judged over all its branches, since reaping it removes the whole repo --
+
+# root_clone <name> -- a clone of $ORIGIN directly under $WT_ROOT.
+root_clone() { git clone --quiet "$ORIGIN" "$WT_ROOT/$1"; }
+
+@test "gc reaps a landed clone under the root, a pushed second branch included" {
+  make_repo
+  root_clone clone
+  git -C "$WT_ROOT/clone" checkout --quiet -b feat
+  git -C "$WT_ROOT/clone" commit --quiet --allow-empty -m work
+  git -C "$WT_ROOT/clone" push --quiet origin feat
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^landed\treaped\tclone\t'
+  [ ! -e "$WT_ROOT/clone" ]
+  [ -f "$MAIN/file.txt" ]
+}
+
+@test "gc holds a clone with an edit, a stash, an unpushed branch, a detached commit, a worktree or an ignored .env, and names why" {
+  make_repo
+  local c
+  for c in edit stash branch detached linked env; do root_clone "$c"; done
+  printf 'x\n' > "$WT_ROOT/edit/file.txt"
+  printf 'x\n' > "$WT_ROOT/stash/file.txt"
+  git -C "$WT_ROOT/stash" stash --quiet
+  # HEAD is on main and landed: only the branch beside it holds work.
+  git -C "$WT_ROOT/branch" branch side "$(git -C "$WT_ROOT/branch" commit-tree -p HEAD -m side 'HEAD^{tree}')"
+  git -C "$WT_ROOT/detached" checkout --quiet --detach
+  git -C "$WT_ROOT/detached" commit --quiet --allow-empty -m loose
+  git -C "$WT_ROOT/linked" worktree add --quiet "$SANDBOX/off-linked" -b off
+  printf '.env\n' > "$WT_ROOT/env/.git/info/exclude"
+  printf 'K=v\n' > "$WT_ROOT/env/.env"
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^held\tkept\tedit\t[^\t]+\ta clone: dirty'
+  assert_line --regexp $'^held\tkept\tstash\t[^\t]+\ta clone: it has a stash'
+  assert_line --regexp $'^held\tkept\tbranch\t[^\t]+\ta clone: side is on no remote'
+  assert_line --regexp $'^held\tkept\tdetached\t[^\t]+\ta clone: HEAD is on no remote'
+  assert_line --regexp $'^held\tkept\tlinked\t[^\t]+\ta clone: a worktree lives off it'
+  assert_line --regexp $'^held\tkept\tenv\t[^\t]+\ta clone: it has an ignored .env'
+  for c in edit stash branch detached linked env; do [ -d "$WT_ROOT/$c" ] || fail "gc removed $c"; done
+}
+
+@test "gc holds a clone whose fetch fails" {
+  make_repo
+  root_clone clone
+  git -C "$WT_ROOT/clone" remote set-url origin "$SANDBOX/no-such-origin.git"
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^held\tkept\tclone\t[^\t]+\ta clone: not fetched this run'
+  [ -d "$WT_ROOT/clone" ]
+}
+
+@test "a clone outside the root is a main checkout: reap refuses it, landed or not" {
+  make_repo
+  git clone --quiet "$ORIGIN" "$SANDBOX/elsewhere"
+  run cmd_reap "$SANDBOX/elsewhere"
+  assert_failure
+  assert_output --partial 'a main checkout, not a worktree'
+  [ -d "$SANDBOX/elsewhere" ]
+}
+
+@test "archive keeps a held clone: a bundle would carry only its HEAD" {
+  make_repo
+  root_clone clone
+  printf 'x\n' > "$WT_ROOT/clone/file.txt"
+  run cmd_archive "$WT_ROOT/clone"
+  assert_failure 1
+  assert_output --partial 'a clone'
+  [ -d "$WT_ROOT/clone" ]
 }
 
 # -- an idle prompt is not a claim: gc closes it, then judges the tree --

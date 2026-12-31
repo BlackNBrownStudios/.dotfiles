@@ -58,11 +58,11 @@ cmd_reap() {
   agent-core wt end-leftovers "$path" || return 1
 
   name="$(basename "$path")"
-  # A husk has no worktree for git to remove, and agent-core wt reap-reason has just proved it holds
-  # nothing but tool caches and nobody is in it.
-  if agent-core wt is-husk "$path"; then
+  # A husk or a clone under the root has no worktree for git to remove, and the work and occupied
+  # reasons above have just proved nothing is only there and nobody is in it.
+  if reason=$(agent-core wt whole-dir "$path"); then
     rm -rf -- "$path" || panel_fail "could not remove $path" || return 1
-    printf 'reaped %s (no git, tool caches only)\n' "$name"
+    printf 'reaped %s (%s)\n' "$name" "$reason"
     return 0
   fi
 
