@@ -79,11 +79,12 @@ pub fn answer(h: &Hop, code: i32, out: &str) -> Answer {
 /// Run the hop here and read its answer; a hop that cannot start is [`Answer::Failed`].
 pub fn read(holder: &str, local: &Path) -> (Hop, Answer) {
     let h = hop(holder, local);
-    let out = std::process::Command::new(&h.argv[0])
-        .args(&h.argv[1..])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output();
+    let out = crate::output(
+        std::process::Command::new(&h.argv[0])
+            .args(&h.argv[1..])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    );
     let a = match out {
         Ok(o) => answer(
             &h,
