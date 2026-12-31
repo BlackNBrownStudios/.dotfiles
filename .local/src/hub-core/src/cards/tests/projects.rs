@@ -104,8 +104,7 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
         "#projects/busy"
     );
     assert_eq!(projects(&Default::default()).level, Level::Nodata);
-    // The board's growth is a part only once a day-log record has points: no reading is no
-    // part, never a 0.
+    // No day-log record with points is no Growing part, never a 0.
     assert!(c.parts.iter().all(|p| p.label != "Growing"));
     let grew = |net: i64| crate::projects::Card {
         board_7d: Some(crate::board_flow::BoardFlow {
