@@ -1383,3 +1383,11 @@ bash_entry_calls() {
   run bash_entry_calls "$BATS_TEST_TMPDIR/wf"
   assert_output --partial 'fleet-bench/fleet-bench ledger --check'
 }
+
+# The manifest queue-bin uploads sums the fleet-bin artifact only; test-bin (notes, agent-panel) has none, and a
+# download that demanded it came back "short" on every shard (ar-11786, run 52910890350).
+@test "queue-bin checks the download against the manifest only for fleet-bin" {
+  cd "$BATS_TEST_DIRNAME/../.."
+  run grep -F "manifest: \${{ inputs.name == 'fleet-bin' && 'fleet-bin.sha256'" .github/actions/queue-bin/action.yml
+  assert_success
+}

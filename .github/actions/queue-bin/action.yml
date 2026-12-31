@@ -27,7 +27,7 @@ runs:
       with:
         name: ${{ inputs.name }}
         path: ${{ inputs.path }}
-        manifest: fleet-bin.sha256
+        manifest: ${{ inputs.name == 'fleet-bin' && 'fleet-bin.sha256' || '' }}   # test-bin carries no manifest
         run-id: ${{ inputs.run-id }}
         github-token: ${{ inputs.github-token }}
     - shell: bash
