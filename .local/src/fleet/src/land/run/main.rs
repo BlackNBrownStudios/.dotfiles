@@ -542,11 +542,11 @@ mod tests {
         l.c.dry = true;
         l.c.repo = "o/r".into();
         l.c.fj = "forgejo.example/o/r".into();
-        s.ok("fj-detect", "");
+        s.ok("fj-detect", "")
+            .ok("fj-detect", "origin other.example/o/r")
+            .ok("fj-detect", "forgejo forgejo.example/o/r");
         assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
-        s.ok("fj-detect", "origin other.example/o/r");
         assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
-        s.ok("fj-detect", "forgejo forgejo.example/o/r");
         assert_eq!(l.find_forge(), Ok(()));
         assert_eq!(l.c.fj, "forgejo.example/o/r");
         assert!(
