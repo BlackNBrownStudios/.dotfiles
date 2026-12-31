@@ -263,6 +263,11 @@ path = "src/bin/dirty-park.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "wt"
+path = "src/bin/wt.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "wind-down"
 path = "src/bin/wind-down.rs"
 required-features = ["front"]
@@ -378,6 +383,16 @@ required-features = ["front"]
 [[bin]]
 name = "fleet-checks"
 path = "src/bin/fleet-checks.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "settings"
+path = "src/bin/settings.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "machine-mode"
+path = "src/bin/machine-mode.rs"
 required-features = ["front"]
 
 [[bin]]

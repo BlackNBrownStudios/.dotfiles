@@ -75,8 +75,4 @@
 .local/src/store-sync/fresh.sh
 .local/src/store-sync/join.sh
 .local/src/store-sync/renumber.sh
-.local/src/tmux/lib/worktree-archive.sh
-.local/src/tmux/lib/worktree-done.sh
-.local/src/tmux/lib/worktree-reap.sh
 .local/src/tmux/panel-lib.sh
-.local/src/tmux/worktree.sh
