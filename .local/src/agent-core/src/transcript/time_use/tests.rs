@@ -414,7 +414,7 @@ fn open_job_names_the_strongest_wait_still_running_at_the_last_entry() {
 
 #[test]
 fn open_job_counts_the_shared_ci_waiter_as_a_gate_under_the_shipped_conf() {
-    let conf = include_str!("../../../../../.config/agent-panel/time-use.conf");
+    let conf = include_str!("../../../../../../.config/agent-panel/time-use.conf");
     let open = |cmd: &str| {
         let input = format!(r#"{{"command":"{cmd}","run_in_background":true}}"#);
         walk(
@@ -436,7 +436,7 @@ fn open_job_counts_the_shared_ci_waiter_as_a_gate_under_the_shipped_conf() {
 #[test]
 fn open_job_reads_what_a_session_written_wrapper_runs() {
     // agent-11, 2026-11-05: `bash Logs/gate-land.sh` ran scripts/test/suite.sh on the pool and read as a plain job.
-    let conf = include_str!("../../../../../.config/agent-panel/time-use.conf");
+    let conf = include_str!("../../../../../../.config/agent-panel/time-use.conf");
     let dir = std::env::temp_dir().join(format!("agent-core-wrapper-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir); // a failed run leaves it behind
     fs::create_dir_all(dir.join("Logs")).unwrap();
@@ -485,8 +485,8 @@ fn open_job_reads_what_a_session_written_wrapper_runs() {
 
 #[test]
 fn time_use_classes_follow_the_shared_golden() {
-    let conf = include_str!("../../../../../.config/agent-panel/time-use.conf");
-    let golden = include_str!("../../../../../tests/fixtures/time-use-commands.tsv");
+    let conf = include_str!("../../../../../../.config/agent-panel/time-use.conf");
+    let golden = include_str!("../../../../../../tests/fixtures/time-use-commands.tsv");
     let mut n = 0;
     for l in golden
         .lines()
