@@ -178,10 +178,7 @@ fn record_silenced(am: &Am) {
         let _ = std::fs::remove_file(&file);
         return;
     }
-    let tmp = sdir.join("alertmanager-fleet.silenced.tmp");
-    if std::fs::write(&tmp, format!("{names}\n")).is_ok() {
-        let _ = std::fs::rename(&tmp, &file);
-    }
+    let _ = agent_core::files::replace(&file, format!("{names}\n"));
 }
 
 /// jq's `.[] | select((.status.silencedBy // []) | length > 0) | .labels.alertname`, raw: the names

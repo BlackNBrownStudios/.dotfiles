@@ -285,9 +285,10 @@ fn take(d: &mut Drill, t0: i64, lease_wait: i64) -> Result<(), i32> {
 
 /// Opt with the child's stdout dropped.
 fn muted() -> Opt<'static> {
-    let mut o = Opt::default();
-    o.mute = true;
-    o
+    Opt {
+        mute: true,
+        ..Opt::default()
+    }
 }
 
 /// Wait for a dispatch pass on the taker: its hosts.json written since the pin.

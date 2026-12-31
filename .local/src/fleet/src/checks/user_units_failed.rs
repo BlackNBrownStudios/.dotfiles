@@ -83,7 +83,7 @@ fn is_transient(unit: &str) -> bool {
 /// `$(cmd 2>&1)`: the exit code and stdout then stderr, trailing newlines cut; a command that
 /// cannot start is bash's 127 (or 126) with the error as its text.
 fn both_streams(c: &mut Command) -> (i32, String) {
-    match c.stdin(Stdio::null()).output() {
+    match fleet_base::output(c.stdin(Stdio::null())) {
         Ok(o) => {
             let text = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
             (

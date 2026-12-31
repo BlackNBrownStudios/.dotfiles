@@ -284,7 +284,7 @@ fn drill(r: &mut Run, me: &str) -> Result<(), i32> {
     Ok(())
 }
 
-/// 2. The holder takes the lease, and origin must name it live before anything waits on its lapse;
+/// Step 2: the holder takes the lease, and origin must name it live before anything waits on its lapse;
 /// Ok is when it renewed.
 fn holder_takes(r: &Run, start: i64) -> Result<i64, i32> {
     let lease = &r.lease;
@@ -304,7 +304,7 @@ fn holder_takes(r: &Run, start: i64) -> Result<i64, i32> {
     Ok(agent_core::now())
 }
 
-/// 3. This machine renews on the timer's cadence until it pages; Ok is the seconds that took.
+/// Step 3: this machine renews on the timer's cadence until it pages; Ok is the seconds that took.
 fn wait_page(r: &mut Run, renewed: i64) -> Result<i64, i32> {
     let renew_s = crate::env_i64("DRILL_RENEW_S", RENEW_S);
     let max_renews = crate::env_i64("DRILL_MAX_RENEWS", BUDGET_S / renew_s.max(1));
