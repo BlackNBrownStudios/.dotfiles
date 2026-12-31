@@ -412,7 +412,7 @@ fn point(from: &impl AsRawFd, to: i32) -> io::Result<()> {
     }
 }
 
-#[cfg(any(test, feature = "fixtures"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
