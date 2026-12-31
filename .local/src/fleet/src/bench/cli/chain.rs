@@ -27,7 +27,7 @@
 //!   FILE] (--wait SECS --count | --reds BOUND)`: with `--count` the ready_unstarted_h line, keeping
 //!   the sightings in `DIR/chain.ready.tsv` under their lock; with `--reds` the RED lines of the ready
 //!   rows past BOUND hours (bench/ready.rs). `--state` is fleet-dispatch's row-state.json, `--room`
-//!   its room.jsonl (the last line is read), `--candidates` its candidates.jsonl; a source with no
+//!   its room.jsonl (its newest read, ready.rs last_room), `--candidates` its candidates.jsonl; a source with no
 //!   flag or no readable file is one that could not be read.
 
 use super::{flags_only, need, print, stdin_values, text_of, whole, Fail};
