@@ -9,9 +9,10 @@ use super::state;
 use agent_core::forge::remote::main_checkout;
 use std::path::Path;
 
-/// The worktree root: `WT_ROOT`, which worktree.sh sets from project-name.sh's `wt_root`.
+/// The worktree root: `WT_ROOT`, else `$HOME/.worktrees` (project-name.sh's `wt_root`).
 pub(crate) fn root() -> String {
-    fleet_base::var("WT_ROOT")
+    fleet_base::env_set("WT_ROOT")
+        .unwrap_or_else(|| format!("{}/.worktrees", fleet_base::var("HOME")))
 }
 
 /// Every main repo worth listing, one path each, sorted and unique: the main checkout of each

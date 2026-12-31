@@ -91,6 +91,12 @@ pub fn warn(panel: &str, msg: &str) {
     let _ = fleet_base::status(&mut cmd);
 }
 
+/// [`warn`], then the exit code 1, for a verb that stops on it.
+pub fn fail(panel: &str, msg: &str) -> i32 {
+    warn(panel, msg);
+    1
+}
+
 /// The preview scroll keys every panel gets (panel-lib.sh PANEL_SCROLL_BINDS).
 pub const SCROLL_BINDS: &str = "ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up,page-down:preview-page-down,page-up:preview-page-up";
 

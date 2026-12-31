@@ -42,13 +42,8 @@ pub fn cli(args: &[String]) -> i32 {
             fleet_base::out(USAGE);
             0
         }
-        v => fail(&format!("unknown verb: {v} (try --help)")),
+        v => panel::fail(PANEL, &format!("unknown verb: {v} (try --help)")),
     }
-}
-
-fn fail(msg: &str) -> i32 {
-    panel::warn(PANEL, msg);
-    1
 }
 
 fn hint(msg: &str) {
@@ -97,7 +92,7 @@ fn list() -> i32 {
             fleet_base::out(&r);
             0
         }
-        Err(e) => fail(&e),
+        Err(e) => panel::fail(PANEL, &e),
     }
 }
 
@@ -250,12 +245,12 @@ fn show(repo: &str, number: &str) -> i32 {
 
 fn pick() -> i32 {
     if fleet_base::which("fzf").is_none() {
-        return fail("fzf is not on PATH");
+        return panel::fail(PANEL, "fzf is not on PATH");
     }
     let me = panel::me(PANEL);
     let layout = match panel::layout_args(PANEL, "stacked", &format!("{me} layout")) {
         Ok(l) => l,
-        Err(e) => return fail(&e),
+        Err(e) => return panel::fail(PANEL, &e),
     };
     let mut args: Vec<String> = panel::FZF_BASE.iter().map(|s| s.to_string()).collect();
     args.extend([
@@ -272,12 +267,12 @@ fn pick() -> i32 {
     args.push(format!("--preview={me} --show {{1}} {{2}}"));
     let rows = match rows() {
         Ok(r) => r,
-        Err(e) => return fail(&e),
+        Err(e) => return panel::fail(PANEL, &e),
     };
     let mut fzf = Command::new("fzf");
     fzf.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped());
     let Ok(mut child) = fleet_base::spawn(&mut fzf) else {
-        return fail("fzf would not start");
+        return panel::fail(PANEL, "fzf would not start");
     };
     if let Some(mut w) = child.stdin.take() {
         let _ = std::io::Write::write_all(&mut w, rows.as_bytes());
