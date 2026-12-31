@@ -75,7 +75,7 @@ fn a_removal_by_hand_exits_7_and_a_queue_timeout_stays_exit_1() {
     let why = "#42 was removed from main's merge queue by hand (manual, by kb; run 9 still queued): no red to fix; re-run agent-land once main's queue should take it again";
     s.on(PR_MERGE, 7, "", &format!("{why}\n")).ok(RECORD, "");
     assert_eq!(landing(&s, QUEUE).merge(), Err(Stop::Exit(7)));
-    assert_eq!(s.count(&format!("--why hand-removed: {why}")), 1);
+    assert_eq!(s.count(&format!("--why merge: {why}")), 1);
     let s = Script::new();
     s.on(
         PR_MERGE,
