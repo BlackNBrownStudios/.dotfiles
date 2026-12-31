@@ -685,3 +685,34 @@ fn every_table_with_no_view_has_a_lead_so_a_phone_draws_it_as_cards() {
         );
     }
 }
+
+#[test]
+fn an_intake_steps_id_and_the_row_it_became_open_the_task_page() {
+    let filed = Step {
+        verb: "filed".into(),
+        text: Shown::note("fix the thing"),
+        id: Some("ar-9".into()),
+        row: Some(Shown::name("fix the thing on the hub")),
+        ..Default::default()
+    };
+    let r = step_row(&filed, NOW);
+    let href = |run: &Run| run.href.clone();
+    assert_eq!(
+        href(&r.cells[1].more[0]).as_deref(),
+        Some("#projects/rows/ar-9")
+    );
+    assert_eq!(
+        href(&r.cells[3].more[0]).as_deref(),
+        Some("#projects/rows/ar-9")
+    );
+    let left = Step {
+        verb: "left".into(),
+        text: Shown::note("a line"),
+        row: Some(Shown::name("a row")),
+        ..Default::default()
+    };
+    assert!(
+        step_row(&left, NOW).cells[3].more[0].href.is_none(),
+        "no id links nothing"
+    );
+}

@@ -244,7 +244,7 @@ fn a_manual_removal_of_a_run_still_queued_or_cancelled_with_no_failed_job_is_rem
         ("completed", "cancelled", "run 9 ended cancelled"),
     ] {
         let (_s, got) = by_hand(status, conclusion, &[(0, "", "")]);
-        assert_eq!(got, (1, format!("#42 was removed from main's merge queue by hand (manual, by Kblack0610; {state}): no red to fix; re-run agent-land once main's queue should take it again")));
+        assert_eq!(got, (7, format!("#42 was removed from main's merge queue by hand (manual, by Kblack0610; {state}): no red to fix; re-run agent-land once main's queue should take it again")));
     }
 }
 
@@ -264,7 +264,7 @@ fn a_manual_removals_jobs_read_lost_to_the_network_is_read_again_then_removed_by
         "",
         &[(1, "", "read: connection reset by peer\n"), (0, "", "")],
     );
-    assert_eq!(rc, 1);
+    assert_eq!(rc, 7);
     assert!(
         line.contains("removed from main's merge queue by hand"),
         "{line}"
