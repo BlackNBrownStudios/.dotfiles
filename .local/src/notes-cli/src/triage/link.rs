@@ -23,7 +23,9 @@ pub(super) struct Epic {
 pub(super) fn epics_open(board: &Value) -> Vec<Epic> {
     let rows = board["rows"].as_array().into_iter().flatten();
     let open = |r: &&Value| {
-        field(r, "type") == "epic" && field(r, "state") != "done" && !field(r, "id").is_empty()
+        agent_core::rows::is_epic(Some(field(r, "type")))
+            && field(r, "state") != "done"
+            && !field(r, "id").is_empty()
     };
     let line = |r: &Value| {
         format!(
@@ -303,7 +305,8 @@ impl Pass {
         let rows = board["rows"].as_array().into_iter().flatten();
         rows.filter(live)
             .filter(|r| {
-                field(r, "type") != "epic" && !field(r, "raw").starts_with(char::is_whitespace)
+                !agent_core::rows::is_epic(Some(field(r, "type")))
+                    && !field(r, "raw").starts_with(char::is_whitespace)
             })
             .filter(|r| self.only.is_empty() || field(r, "project") == self.only)
             .cloned()

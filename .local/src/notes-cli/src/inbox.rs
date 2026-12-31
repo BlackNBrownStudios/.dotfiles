@@ -98,14 +98,7 @@ fn extract_title(content: &str) -> String {
 }
 
 fn truncate(s: &str) -> String {
-    const MAX: usize = 60;
-    if s.chars().count() > MAX {
-        let mut t: String = s.chars().take(MAX - 1).collect();
-        t.push('…');
-        t
-    } else {
-        s.to_string()
-    }
+    agent_core::lines::clip(s, 60)
 }
 
 /// Files in the captures folder top level that count as captures: `*.md`, excluding the
@@ -597,6 +590,6 @@ mod tests {
         let long = "x".repeat(80);
         let t = extract_title(&long);
         assert_eq!(t.chars().count(), 60);
-        assert!(t.ends_with('…'));
+        assert!(t.ends_with("..."));
     }
 }

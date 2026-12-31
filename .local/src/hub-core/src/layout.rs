@@ -364,8 +364,8 @@ pub const TABS: [Tab; 16] = [
     },
     // The scorecard described once (`scorecard::page`): the vitals, every other KPI past its
     // limit, bottlenecks, the queue and the model lanes. `hub scorecard --md` prints the same page
-    // for the briefing. The bash scorecard's other sections (ETA accuracy, rule numbers, release
-    // windows, where the time went, agent depth, session time) are still `fleet-bench scorecard`.
+    // for the briefing. The bash scorecard is gone: its other sections are their own verbs (`fleet-bench report`,
+    // `rules`, `ledger`) or were deleted (ar-12277).
     Tab {
         id: "scorecard",
         site: "agents",

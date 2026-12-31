@@ -21,13 +21,6 @@ const DEFAULT_CALLS_HOUR: &str = "120"; // tuning: ar-4732
 /// The reason a budget stop holds its name with (agent-proof's held_why); a call let through ends it.
 const HELD_WHY: &str = "at its budget cap";
 
-/// `$X`, else `default`.
-fn env_or_default(k: &str, default: &str) -> String {
-    Some(var(k))
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| default.to_string())
-}
-
 fn state(env: &Env, name: &str) -> PathBuf {
     env.state_dir.join(name)
 }
@@ -101,7 +94,7 @@ pub(crate) fn awk_num(s: &str) -> f64 {
 
 /// awk's `print` of a number: whole as an integer, else `%.6g` (six significant digits, exponent
 /// form below 1e-4 or from 1e6, trailing zeros dropped).
-fn awk_print(n: f64) -> String {
+pub(crate) fn awk_print(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e16 {
         return format!("{}", n as i64);
     }
@@ -126,10 +119,32 @@ fn awk_print(n: f64) -> String {
 /// `(<day cap>, <hour cap>)`: BUDGET_DAY_USD and MAX_CALLS_HOUR (or the defaults) plus today's
 /// raise.
 pub fn caps(env: &Env, name: &str) -> (String, String) {
+    caps_of(env, name, &var("BUDGET_DAY_USD"), &var("MAX_CALLS_HOUR"))
+}
+
+/// [`caps`] from a day and hour cap given (a conf's lines, as `agentctl budget` reads them), each
+/// empty for the default.
+pub fn caps_of(env: &Env, name: &str, day: &str, hour: &str) -> (String, String) {
+    let or = |v: &str, d: &str| {
+        if v.is_empty() {
+            d.to_string()
+        } else {
+            v.to_string()
+        }
+    };
     let (usd, calls) = raise(env, name);
-    let day = awk_num(&env_or_default("BUDGET_DAY_USD", DEFAULT_DAY_USD)) + awk_num(&usd);
-    let hour = awk_num(&env_or_default("MAX_CALLS_HOUR", DEFAULT_CALLS_HOUR)) + awk_num(&calls);
+    let day = awk_num(&or(day, DEFAULT_DAY_USD)) + awk_num(&usd);
+    let hour = awk_num(&or(hour, DEFAULT_CALLS_HOUR)) + awk_num(&calls);
     (awk_print(day), awk_print(hour))
+}
+
+/// A named call's per-call cap from its conf's BUDGET_CALL_USD line, the default when it sets none.
+pub fn call_cap(conf: &str) -> String {
+    if conf.is_empty() {
+        DEFAULT_CALL_USD.into()
+    } else {
+        conf.into()
+    }
 }
 
 /// `(<dollars today>, <calls in the last hour>)` for `name` from the ledger. `at` is local ISO
@@ -264,7 +279,7 @@ pub fn call_usd() -> String {
     if crate::calls::name().is_empty() {
         return String::new();
     }
-    env_or_default("BUDGET_CALL_USD", DEFAULT_CALL_USD)
+    call_cap(&var("BUDGET_CALL_USD"))
 }
 
 /// The one line agentctl-run's explain prints.

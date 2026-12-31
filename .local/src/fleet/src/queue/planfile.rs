@@ -1,7 +1,7 @@
 //! The store ops of a plan file's own lines (plans.rs: its epic and rows),
-//! what plan-phases.sh's wrappers call (add --plan reads phase titles and taken rows from plans.rs in
+//! what bash callers call (add --plan reads phase titles and taken rows from plans.rs in
 //! process).
-//! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-open,
+//! The checklist reads: plan-phases, plan-left, plan-superseded, plan-pointer, plan-open
 //! and plan-phase-list.
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (a plan-epic-propose that filed nothing: its sentence on stdout
@@ -15,7 +15,7 @@ use crate::json::{self, Value};
 use crate::plans;
 use agent_core::files::{flock_within, Mode};
 
-pub(crate) const OPS: [(&str, &[&str]); 11] = [
+pub(crate) const OPS: [(&str, &[&str]); 14] = [
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
     ("plan-row-follow", &["--epics", "--ours", "--theirs"]),
@@ -27,6 +27,9 @@ pub(crate) const OPS: [(&str, &[&str]); 11] = [
     ("plan-pointer", &[]),
     ("plan-open", &[]),
     ("plan-phase-list", &[]),
+    ("plan-left", &[]),
+    ("plan-epic-line", &["--key"]),
+    ("plan-take-loose", &[]),
 ];
 
 /// A file's text as `cat` gives it: nothing for one that cannot be read. Not plans::read, which takes
@@ -162,7 +165,7 @@ fn filed_id(out: &str) -> Option<&str> {
 }
 
 /// plan_epic_propose: files the plan's `epic: new` proposal `title` on `board` through notes' one
-/// intake path (plan-approved.sh at an approval, plan-epic-answer when the human approves an ask) and
+/// intake path (agent-queue plan-approved at an approval, plan-epic-answer when the human approves an ask) and
 /// says in one sentence what happened: filed (the plan's line now reads `epic: <id>`) or sent to the
 /// outbox (add --plan holds the phases until inbox-triage's verdict), both exit 0; else why it was not
 /// filed, exit 1, so a caller never queues a plan whose epic is not there.
@@ -198,12 +201,87 @@ fn lines(out: impl IntoIterator<Item = String>) -> i32 {
     0
 }
 
-/// The checklist reads plan-phases.sh wraps (module header), each the answer its bash function gave.
+/// How many phases are not done yet (0 once all are, and for a superseded plan), or `-` with no
+/// checklist: the one "all phases done" test.
+fn left(counts: &[String; 3]) -> String {
+    match (counts[0].parse::<usize>(), counts[1].parse::<usize>()) {
+        (Ok(d), Ok(t)) => t.saturating_sub(d).to_string(),
+        _ => "-".into(),
+    }
+}
+
+/// The phase a loose row gets on the plan whose epic or items found it, numbered `n`.
+fn loose_phase(row: &Value, n: u64) -> String {
+    let (id, title) = (
+        json::truthy_text(row.at("row")),
+        json::truthy_text(row.at("title")),
+    );
+    format!("- [ ] P{n} close out {id}: {title} (takes {id}) (independent)")
+}
+
+/// plan-take-loose: one open phase per loose row on stdin (`{row, title}` JSON a line) after the last
+/// line of the plan's `## Phases`, each numbered past the highest the checklist holds, all under the
+/// plan's lock so a box ticked meanwhile is not written back open (ar-9122). Prints `P<n>\t<row>` per
+/// phase; exit 1 for a plan with no `## Phases` or one it could not write.
+fn take_loose(plan: &str, rows: &str) -> i32 {
+    let rows: Vec<Value> = rows.lines().filter_map(json::parse).collect();
+    let mut said = Vec::new();
+    let wrote = rewrite(plan, false, |t| {
+        let ls: Vec<&str> = t.lines().collect();
+        let head = ls
+            .iter()
+            .position(|l| crate::ere::Ere::new("^## Phases([[:space:]]|$)").is_match(l))?;
+        let end = ls[head + 1..]
+            .iter()
+            .position(|l| l.starts_with("## "))
+            .map_or(ls.len(), |e| head + 1 + e);
+        let at = (head + 1..end)
+            .rev()
+            .find(|i| !ls[*i].trim().is_empty())
+            .unwrap_or(head);
+        let top = plans::phase_list_text(t)
+            .iter()
+            .filter_map(|p| {
+                let n = json::truthy_text(p.at("n"));
+                n[..n.bytes().take_while(u8::is_ascii_digit).count()]
+                    .parse::<u64>()
+                    .ok()
+            })
+            .max()
+            .unwrap_or(0);
+        let added: Vec<String> = rows
+            .iter()
+            .zip(top + 1..)
+            .map(|(r, n)| {
+                said.push(format!("P{n}\t{}", json::truthy_text(r.at("row"))));
+                loose_phase(r, n)
+            })
+            .collect();
+        let mut out: Vec<&str> = ls[..=at].to_vec();
+        out.extend(added.iter().map(String::as_str));
+        out.extend(&ls[at + 1..]);
+        Some(out.join("\n") + "\n")
+    });
+    match wrote {
+        Ok(true) => lines(said),
+        Ok(false) => {
+            emit(format!("{plan} has no ## Phases section to add a phase to"));
+            EX_NO
+        }
+        Err(e) => {
+            emit(format!("could not add the phases to {plan}: {e}"));
+            EX_NO
+        }
+    }
+}
+
+/// The checklist reads (module header).
 fn checklist(c: &Call) -> Result<i32, String> {
     let w = |i: usize, what: &str| c.word(i, what);
     let home = || crate::env_set("HOME").unwrap_or_default();
     Ok(match c.op.as_str() {
         "plan-phases" => lines([plans::counts(w(0, "a plan file")?).join("\t")]),
+        "plan-left" => lines([left(&plans::counts(w(0, "a plan file")?))]),
         "plan-superseded" => i32::from(!plans::superseded(w(0, "a plan file")?)),
         "plan-pointer" => lines(
             plans::pointer(w(0, "a plan file")?, &home()).map(|(plan, n)| format!("{plan}\t{n}")),
@@ -236,9 +314,13 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "plan-rows" => {
             lines(plans::read(w(0, "a plan file")?).map_or(Vec::new(), |t| plans::rows(&t)))
         }
-        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-phase-list" => {
-            checklist(c)?
+        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-phase-list"
+        | "plan-left" => checklist(c)?,
+        "plan-epic-line" => {
+            let key = c.flag("--key").unwrap_or("epic");
+            lines(plans::read(w(0, "a plan file")?).and_then(|t| plans::key_id(&t, key)))
         }
+        "plan-take-loose" => take_loose(w(0, "a plan file")?, &stdin_text(&c.op)?),
         "epic-plans" => lines(
             super::epicplans::read(n, c.need("--dirs")?)
                 .iter()

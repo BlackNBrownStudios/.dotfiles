@@ -7,45 +7,12 @@
 use super::ladder::harness_map;
 use super::op::{text_out, Ops};
 use super::pace::other_room;
-use super::verbs::held_line;
-use crate::ask::sys::{run, Opt};
 use crate::call::{need, Call};
 use crate::json;
 
-/// The `by <who>: <reason>` of a hold line `held: <resource> since <time> <who>`, empty for a line of
-/// another shape.
-fn hold_who(out: &str) -> &str {
-    let line = out.lines().next().unwrap_or_default();
-    line.strip_prefix("held: ")
-        .and_then(|r| r.split_once(' '))
-        .and_then(|(_, r)| r.strip_prefix("since "))
-        .and_then(|r| r.split_once(' '))
-        .map_or("", |(_, who)| who)
-}
-
-/// One property of a user unit, empty when systemd does not answer.
-pub(super) fn unit_property(unit: &str, name: &str) -> String {
-    let words = ["systemctl", "--user", "show", unit, "-p", name, "--value"];
-    let r = run(&words, &Opt::quiet());
-    r.out.trim_end_matches('\n').to_string()
-}
-
-/// The dispatch stage's hold names who set it and why, which the Stopped line shows. A restore walk
-/// (fleet-restore.service, a oneshot: activating until it exits, or a start of it queued) is reopening
-/// sessions: like a hold, nothing else matters until it ends. It is read from systemd, so a walk that
-/// dies holds nothing. session-snapshot up releases its dispatch hold once it hands the walk over, so
-/// the two keep this order.
+/// [`dispatch_hold`](crate::stage_hold::dispatch_hold) read by the dispatcher's own hold tool.
 pub(super) fn hold_why() -> String {
-    if let Some(held) = held_line("dispatch") {
-        let who = hold_who(&held);
-        let sp = if who.is_empty() { "" } else { " " };
-        return format!("held (agent-hold dispatch){sp}{who}");
-    }
-    let restore = |name| unit_property("fleet-restore.service", name);
-    if restore("ActiveState") == "activating" || !restore("Job").is_empty() {
-        return "a restore walk is reopening sessions (fleet-restore.service; systemctl --user stop fleet-restore.service ends it)".to_string();
-    }
-    String::new()
+    crate::stage_hold::dispatch_hold(&crate::stage_hold::hold_bin(), &[])
 }
 
 /// Every closed gate, each named: naming the first only hid a load hold behind an account hold for a
@@ -98,15 +65,6 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_hold_line_gives_who_and_why() {
-        assert_eq!(
-            hold_who("held: dispatch since 2026-12-22T01:00:00-0800 by hub: load\nmore"),
-            "by hub: load"
-        );
-        assert_eq!(hold_who("something else"), "");
-    }
 
     #[test]
     fn every_closed_gate_is_named() {

@@ -6,7 +6,7 @@ use super::{Bottlenecks, Queue, Scorecard};
 use crate::agent_lanes::Lanes;
 use crate::display::Shown;
 use crate::table::Row as _;
-use crate::view::{Col, Head, Part, Row, Section, Table, Tone};
+use crate::view::{Col, Head, Part, Row, Section, Table, Tile, Tone};
 
 /// Every section in the layout's order.
 pub fn page(s: &Scorecard) -> Vec<Section> {
@@ -75,14 +75,23 @@ fn front(s: &Scorecard) -> (Head, Vec<Part>) {
         Err(e) => return unread(NAME, e),
     };
     let tone = if v.all_ok { Tone::Ok } else { Tone::Warn };
-    let parts = v
+    let tiles = v
         .rows
         .iter()
         .map(|r| {
-            let label = format!("{}:", r.question.full());
-            Part::labelled(&label, &r.text(), Tone::level(r.level.into()))
+            let tone = Tone::level(r.level.into());
+            let mut parts = r.parts.iter();
+            let first = parts.next().map_or("", Shown::full);
+            let rest = Shown::joined(&parts.cloned().collect::<Vec<_>>(), "; ");
+            let tile = Tile::figure(r.question.full(), first, tone);
+            if rest.is_empty() {
+                tile
+            } else {
+                tile.noted(&rest)
+            }
         })
         .collect();
+    let parts = vec![Part::Tiles { tiles }];
     (head(NAME, None, tone, v.head.full()), parts)
 }
 
@@ -177,13 +186,12 @@ fn queue(s: &Scorecard) -> (Head, Vec<Part>) {
         Err(e) => return unread(NAME, e),
     };
     let active = if q.active.is_empty() {
-        "none".to_string()
+        vec![Tile::figure("Active now", "none", Tone::Plain)]
     } else {
         q.active
             .iter()
-            .map(|(k, n)| format!("{k} {n}"))
-            .collect::<Vec<_>>()
-            .join(", ")
+            .map(|(k, n)| Tile::figure(k, &n.to_string(), Tone::Plain))
+            .collect()
     };
     let rows = q
         .projects
@@ -202,7 +210,7 @@ fn queue(s: &Scorecard) -> (Head, Vec<Part>) {
         })
         .collect();
     let parts = vec![
-        Part::labelled("Active now:", &active, Tone::Plain),
+        Part::Tiles { tiles: active },
         Part::table(Table {
             id: "scorecard-queue",
             cols: vec![

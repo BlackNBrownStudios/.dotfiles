@@ -33,7 +33,7 @@ jammed the dotfiles queue on 2026-12-12, ar-9238).
 Readers: this guard (a `deny` row is refused, naming `use` and the skill), claude-recall's
 `bypass` stats kind (every matching call that ran, counted per skill from the commit that gave the
 row's match its current form), and skill-drift's BYPASSED and RETIRE findings built on that count. 2026-11-09: 700 playground sessions in 30 days
-typed the gate-and-land block by hand while the skill that covers it ran in 110; a report alone
+typed the landing block by hand while the skill that covers it ran in 110; a report alone
 had not moved that (skill-refine's propose-only run, retired 2026-11-05), so a form with a script
 is denied, not reported.
 
