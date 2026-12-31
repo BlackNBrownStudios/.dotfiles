@@ -427,18 +427,9 @@ struct RawProfile {
     /// Dirs `notes find` searches. Optional: when empty, resolve() searches the whole vault.
     #[serde(default)]
     search_dirs: Vec<String>,
-    /// Other orgs this profile rolls up (`rollup = ["acmecorp"]`). Empty = own only. Read here
-    /// only as the fallback for `index-orgs`.
+    /// Other orgs this profile rolls up (`rollup = ["acmecorp"]`). Empty = own only.
     #[serde(default)]
     rollup: Vec<String>,
-    /// Orgs this profile's project INDEX rolls up. Unset falls back to `rollup`.
-    ///
-    /// Separate from `rollup` because the two answer different questions and one list
-    /// cannot answer both: the daily note wants every org whose work you might touch
-    /// today, while the index is a page about what you are building. A job belongs on the
-    /// first and not the second, and it keeps its own index either way.
-    #[serde(default, rename = "index-orgs")]
-    index_orgs: Vec<String>,
 }
 
 fn default_profile_name() -> String {
@@ -562,8 +553,6 @@ pub struct Profile {
     /// recurse forever on a config cycle (personal -> job -> personal). Consumers resolve
     /// each name lazily instead, and tolerate one that does not resolve.
     pub rollup: Vec<String>,
-    /// Orgs this profile's project index rolls up; falls back to `rollup` when unset.
-    pub index_orgs: Vec<String>,
     pub summaries: PathBuf,
     pub continuous: PathBuf,
     pub monthly: PathBuf,
@@ -718,7 +707,6 @@ fn builtin_default() -> RawConfig {
             tag_dirs: Vec::new(),
             search_dirs: Vec::new(),
             rollup: Vec::new(),
-            index_orgs: Vec::new(),
         },
     );
     RawConfig {
@@ -911,7 +899,6 @@ fn build_profile(raw: &RawConfig, rp: &RawProfile, name: String, source: String)
         backlog,
         schedule,
         rollup: rp.rollup.clone(),
-        index_orgs: rp.index_orgs.clone(),
         continuous: summaries.join("continuous"),
         monthly: summaries.join("monthly"),
         summaries,
@@ -1218,7 +1205,6 @@ pub(crate) fn test_profile(root: &str) -> Profile {
         watches: None,
         watches_state: r.join("state/watch-companion"),
         rollup: Vec::new(),
-        index_orgs: Vec::new(),
         summaries: r.join("journal/summaries"),
         continuous: r.join("journal/summaries/continuous"),
         monthly: r.join("journal/summaries/monthly"),
@@ -1278,17 +1264,6 @@ pub fn print(p: &Profile) {
             "(off)".to_string()
         } else {
             p.rollup.join(", ")
-        }
-    );
-    // Prints `(rollup)` rather than the fallback's contents, so the reader can tell a
-    // profile that CHOSE its index orgs from one that inherits them. The shell applies the
-    // fallback itself; a placeholder here would look like an org named `(rollup)`.
-    println!(
-        "index-orgs  {}",
-        if p.index_orgs.is_empty() {
-            "(rollup)".to_string()
-        } else {
-            p.index_orgs.join(", ")
         }
     );
     // Cross-org, so identical on every profile - printed here because the board is not the
