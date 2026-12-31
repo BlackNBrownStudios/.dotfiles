@@ -4,7 +4,9 @@
 
 use crate::planrules as rules;
 
-use super::plan::{after_at, after_marker, first, indep_at, n_label, with_at, Label, Phase};
+use super::plan::{
+    after_at, after_marker, first, indep_at, n_label, urgent_at, with_at, Label, Phase,
+};
 
 /// Whether the plan's `## Approach` carries `Phases run: sequential` (planning.md, "Chain"), so a
 /// line with no marker is a chain link, not a parallel phase. `Phases run: parallel` or no label keeps the
@@ -38,7 +40,7 @@ pub fn declares_sequence(text: &str) -> Result<bool, String> {
 }
 
 /// `list` for a plan that declares its phases sequential: each open numbered line with no
-/// `(with)`, `(independent)` or `(after)` marker waits on the open phase above it. A line is settled
+/// `(with)`, `(independent)`, `(urgent)` or `(after)` marker waits on the open phase above it. A line is settled
 /// when it is closed, or open and every phase it names is settled; only a settled line may be the next
 /// line's link, so the chain never closes a circle the plan never wrote.
 pub fn sequence(list: &mut [Phase]) {
@@ -51,9 +53,9 @@ pub fn sequence(list: &mut [Phase]) {
             continue;
         };
         let with = first(&p.name, with_at).map(|(_, w)| w);
-        let marked = with.is_some()
-            || first(&p.name, indep_at).is_some()
-            || first(&p.name, after_at).is_some();
+        // An (urgent) fix phase never waits (planning.md, "Phases"), so it is off the chain too.
+        let off = first(&p.name, indep_at).is_some() || first(&p.name, urgent_at).is_some();
+        let marked = with.is_some() || off || first(&p.name, after_at).is_some();
         p.chain = prev.filter(|_| !marked);
         let names: Vec<Label> = with
             .into_iter()
@@ -61,8 +63,8 @@ pub fn sequence(list: &mut [Phase]) {
             .collect();
         if names.iter().all(|l| settled.contains(l)) {
             settled.push(n);
-            // An (independent) line is off the chain: the next line waits on the phase before it.
-            if first(&p.name, indep_at).is_none() {
+            // An (independent) or (urgent) line is off the chain: the next line waits on the phase before it.
+            if !off {
                 prev = Some(n);
             }
         }
@@ -126,6 +128,18 @@ mod tests {
         assert_eq!(l[1].chain, None);
         assert_eq!(l[2].chain, Some(Label::num(1)));
         assert!(groups(&l).is_ok());
+    }
+
+    #[test]
+    fn an_urgent_fix_phase_is_off_the_chain() {
+        let mut l = list(&[
+            ("open", "P1 a"),
+            ("open", "P2 fix (urgent)"),
+            ("open", "P3 c"),
+        ]);
+        sequence(&mut l);
+        assert_eq!(l[1].chain, None, "the urgent fix never waits");
+        assert_eq!(l[2].chain, Some(Label::num(1)), "the next line skips it");
     }
 
     #[test]

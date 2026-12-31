@@ -227,7 +227,7 @@ fn at_at(b: &[u8], i: usize) -> Option<(usize, String)> {
 }
 
 /// `\(urgent([;,][^)]*)?\)` at `i`, outside a code span (a line may name the marker): its end.
-fn urgent_at(b: &[u8], i: usize) -> Option<usize> {
+pub(super) fn urgent_at(b: &[u8], i: usize) -> Option<usize> {
     let end = bare_at(b, i, "(urgent")?;
     (b[..i].iter().filter(|&&c| c == b'`').count() % 2 == 0).then_some(end)
 }
