@@ -401,9 +401,12 @@ merged_handoff() { local apr fj; apr=$(jq -r 'if (.awaiting // "") != "" then .a
   headless_land "$1" "$3" "$apr" "$5" || reap_stuck "$1" "$3" "reaped $2: queue item $1 held, not closed: PR $4 merged and $MERGE_UNRECORDED" "chore(land): PR $4 merged and $MERGE_UNRECORDED, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land ${4##*#} --repo ${4%#*} --item $1 to record them, or close the item" stay; }
 MERGE_UNRECORDED='agent-land never recorded its merge'
 
-# queue_landed <slug> -- exit 0 for a review item whose landing left its PR in a merge queue: its `headless_land:` names the
-# head its PR reads now, or its merge commit (pr_snap_line). A head pushed since is its session's again.
-queue_landed() { local at; at=$(reap_item "$1" | jq -r '[.pr // "", (.headless_land // "" | split(" ")[0] // "")] | select(all(. != "")) | join("\u001f")') && [ -n "$at" ] && [[ " $(pr_snap_line "${at%$'\x1f'*}") " == *" ${at#*$'\x1f'} "* ]]; }
+# queue_landed <slug> <state> <host> <live> <session> -- settles an item in review here whose landing left its PR in a merge
+# queue with its window still open, 1 for any other: its `headless_land:` names the head its PR reads now, or its merge
+# commit (pr_snap_line). A head pushed since is its session's again, and a hand-off's window is handoff_ended's to close.
+queue_landed() { local at; [ "$2$3$4" = review0 ] || return 1
+  at=$(reap_item "$1" | jq -r 'select(.end_reason != "handoff") | [.pr // "", (.headless_land // "" | split(" ")[0] // "")] | select(all(. != "")) | join("\u001f")') && [ -n "$at" ] || return 1
+  [[ " $(pr_snap_line "${at%$'\x1f'*}") " == *" ${at#*$'\x1f'} "* ]] || return 1; settle_item "$1" "$5" '' '' "$(reap_item "$1")" || :; }
 
 # handoff_ended <slug> <state> <server> <session> <host> <live> <started> <claude sessions> -- exit 0 for an item in
 # review on this host whose run handed it off awaiting its PR's checks (awaits_checks): that run has ended whatever its pane does. Told to wind down,
@@ -789,10 +792,8 @@ reap_once() {
     # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
     # record (ar-2140). One whose tmux session is back is read as usual.
     gone='' lost='' live=0; [ -z "$sess" ] || if session_reused "$state" "$server" "$sess" "$host" "$started" "$sids"; then live=1; else host_session_live "$slug" "$sess" "$server" "$host"; live=$?; fi
-    # A landing that left its PR in a merge queue left the item to dispatch, so its window, open or not, holds nothing back.
-    if [ "$live" = 0 ] && [ "$state" = review ] && [ -z "$host" ] && queue_landed "$slug"; then settle_item "$slug" "${sess:-${sids##* }}" '' '' "$(reap_item "$slug")"; reap_seen "$slug"; continue; fi
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live" "$started" "$sids"; then gone=1
-    elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
+    elif queue_landed "$slug" "$state" "$host" "$live" "${sess:-${sids##* }}" || { [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; }; then reap_seen "$slug"; continue
     # Gone: its tmux session is. Or a headless run whose replay opened: the run and its tail ended, and the replay
     # is a viewer, not an owner. Running, the tail did not move the item, as a closed window used to say (gateway.rs). In
     # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:

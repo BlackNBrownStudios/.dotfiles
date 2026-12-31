@@ -200,15 +200,7 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
         return None;
     }
     if green {
-        match super::queued::standing(it, head)? {
-            Standing::Queued => return queue_parked(slug, it, head),
-            Standing::ByHand(who) => return taken_out(slug, it, head, &who),
-            Standing::Red(why) => {
-                logline(&format!("queue item {slug}: {why}"));
-                o = DROPPED;
-            }
-            Standing::Free => {}
-        }
+        o = queue_owner(slug, it, head, o)?;
     }
     if o.cause == "fix-ci" && stack_held(slug, it) {
         return None;
@@ -511,11 +503,26 @@ pub(super) fn fix_human_escalated(stamp: &str, owner: &str, head: &str) -> (Stri
     (o.to_string(), o.split_whitespace().any(|w| w == owner))
 }
 
+/// The owner of a green PR once its merge queue is read: LANDER when it is free to land, DROPPED for one the queue
+/// dropped, None for one parked (queued, taken out by hand, or not read).
+fn queue_owner(slug: &str, it: &Value, head: &str, lander: Owner) -> Option<Owner> {
+    match super::queued::standing(it, head)? {
+        Standing::Free => return Some(lander),
+        Standing::Red(why) => {
+            logline(&format!("queue item {slug}: {why}"));
+            return Some(DROPPED);
+        }
+        Standing::Queued => queue_parked(slug, it, head),
+        Standing::ByHand(who) => taken_out(slug, it, head, &who),
+    }
+    None
+}
+
 /// A green PR in its merge queue: no lander, no land try and no ask, however far the base moves (ar-11441: #6735, 96 deep
 /// at 7 merges an hour, spent both tries and was asked about). `headless_land:` names the head, so its merge goes to a
 /// headless agent-land, which files its After deploy: steps (merged_handoff, lib/settle.sh), whoever enqueued it. A split
 /// item's merge is its next run's to record.
-fn queue_parked(slug: &str, it: &Value, head: &str) -> Option<String> {
+fn queue_parked(slug: &str, it: &Value, head: &str) {
     let stamped = key_text(it, "headless_land").split_whitespace().next() == Some(head);
     let split = key_text(it, "partial") + &key_text(it, "later_prs");
     if !stamped && split.is_empty() {
@@ -524,12 +531,11 @@ fn queue_parked(slug: &str, it: &Value, head: &str) -> Option<String> {
     }
     let (pr, h) = (key_text(it, "pr"), short(head));
     logline(&format!("queue item {slug}: PR {pr} at {h} waits in its merge queue: it stays parked, no lander and no land try"));
-    None
 }
 
 /// A green PR a person took out of its merge queue at this head: a hold, so dispatch enqueues it no more (ar-12804), said
 /// once in its note.
-fn taken_out(slug: &str, it: &Value, head: &str, who: &str) -> Option<String> {
+fn taken_out(slug: &str, it: &Value, head: &str, who: &str) {
     let by = if who.is_empty() {
         String::new()
     } else {
@@ -541,7 +547,6 @@ fn taken_out(slug: &str, it: &Value, head: &str, who: &str) -> Option<String> {
     if key_text(it, "note") != said && set(slug, &[&format!("note={said}")]) {
         logline(&format!("queue item {slug}: {said}"));
     }
-    None
 }
 
 /// parked_twin: another live item outranks this one on its PR (pr_twin_owner), which then stays in review,
