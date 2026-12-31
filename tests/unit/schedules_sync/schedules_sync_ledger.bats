@@ -793,6 +793,42 @@ lrow() {
   assert_output --partial 'work: unknown option'
 }
 
+@test "work holds the job archive packed: its peak memory grows by less than half the archive's size, not the 3x a parsed archive takes (ar-12946)" {
+  mkdir -p "$(dirname "$LEDGER")"
+  echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
+  # 2,000 finished runs, each with a complete record of 6 jobs of 20 steps, about 20 MB: the shape of the live archive.
+  seed() {
+    python3 -I - "$1" "$LEDGER" "$JOBS" <<'PY'
+import json, sys
+n, ledger, jobs = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+step = lambda i: {"number": i, "name": f"Run step {i}", "conclusion": "success", "started_at": "2025-11-06T09:00:00Z", "completed_at": "2025-11-06T09:01:00Z"}
+job = lambda i: {"id": i, "name": f"job {i}", "conclusion": "success", "labels": ["self-hosted"], "created_at": "2025-11-06T09:00:00Z",
+                 "started_at": "2025-11-06T09:00:00Z", "completed_at": "2025-11-06T09:20:00Z", "steps": [step(s) for s in range(20)]}
+with open(ledger, "w") as lf, open(jobs, "w") as jf:
+    for r in range(n):
+        print(json.dumps({"forge": "github", "repo": "o/game", "id": 1000 + r, "attempt": 1, "branch": "main", "status": "completed",
+                          "conclusion": "success", "created_at": "2025-11-06T09:00:00Z"}, separators=(",", ":")), file=lf)
+        print(json.dumps({"forge": "github", "repo": "o/game", "run_id": 1000 + r, "attempt": 1, "complete": True,
+                          "jobs": [job(j) for j in range(6)]}, separators=(",", ":")), file=jf)
+PY
+  }
+  peak_kb() {
+    python3 -I -c 'import resource, subprocess, sys; subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL, check=True); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$SUBJECT" work o/game
+  }
+  seed 1
+  base=$(peak_kb)
+  seed 2000
+  size_kb=$(( $(stat -c %s "$JOBS") / 1024 ))
+  [ "$size_kb" -gt 15000 ]
+  full=$(peak_kb)
+  echo "archive ${size_kb} KB, peak ${base} -> ${full} KB" >&3
+  [ $(( full - base )) -lt $(( size_kb / 2 )) ]
+  # negative control: every run still gets its chain from the packed jobs
+  run "$SUBJECT" work o/game
+  run jq -c '[length, (map(.work_s) | unique)]' <<<"$output"
+  assert_output '[2000,[1200]]'
+}
+
 @test "work: a job cancelled while still queued waited until its cancel, and did no work (ar-11260)" {
   mkdir -p "$(dirname "$LEDGER")"
   echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
