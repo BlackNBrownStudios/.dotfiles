@@ -176,7 +176,7 @@ fn run(args: &[String]) -> R<i32> {
 
 /// The empty dir a predicate runs from when the project has no folder here, made on first use and
 /// removed when the run ends.
-struct Scratch(std::cell::RefCell<Option<PathBuf>>);
+struct Scratch(std::cell::RefCell<Option<RunDir>>);
 
 impl Scratch {
     fn new() -> Self {
@@ -186,23 +186,9 @@ impl Scratch {
     fn path(&self) -> String {
         let mut slot = self.0.borrow_mut();
         let p = slot.get_or_insert_with(|| {
-            let p = std::env::temp_dir().join(format!(
-                "project-stage-check.{}.{}",
-                std::process::id(),
-                fleet_base::clock::now_f64().to_bits()
-            ));
-            let _ = std::fs::create_dir_all(&p);
-            p
+            RunDir::new("project-stage-check").unwrap_or_else(|e| die(&format!("scratch dir: {e}")))
         });
         p.to_string_lossy().into_owned()
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if let Some(p) = self.0.get_mut() {
-            let _ = std::fs::remove_dir(p);
-        }
     }
 }
 

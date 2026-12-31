@@ -343,8 +343,9 @@ fn item_slug(ctx: &Ctx, spec: &str) -> String {
 /// The merge commit of HEAD and `rf` with `tree` less the `twins` paths: the close or the kept copy wins, as
 /// settle_closes keeps a close on a conflict.
 fn drop_twins(ctx: &Ctx, rf: &str, tree: &str, twins: &[String], msg: &str) -> Option<String> {
-    let idx = ctx.scratch(false)?;
-    let i = Some(idx.0.as_path());
+    let idx = ctx.scratch()?;
+    let idx_file = idx.join("index");
+    let i = Some(idx_file.as_path());
     ctx.run(&["read-tree", tree], i)?;
     let mut rm = vec!["update-index", "--force-remove", "--"];
     rm.extend(twins.iter().map(String::as_str));
@@ -441,7 +442,7 @@ fn from_body(b: &[u8]) -> Vec<u8> {
 /// the headers a requeue drops. With no copy in the base, the body lines both hold are the base. Bodies that
 /// conflict keep the queued one, and merge-item saves the running copy under lost/.
 fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<String> {
-    let d = ctx.scratch(true)?;
+    let d = ctx.scratch()?;
     let (q, r) = (ctx.cat(q)?, ctx.cat(r)?);
     let mut b = Vec::new();
     for st in ["queued", "running"] {
@@ -449,7 +450,7 @@ fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<Strin
             b = ctx.cat(&format!("{mb}:queue/{st}/{n}")).unwrap_or_default();
         }
     }
-    let f = |name: &str| d.0.join(name);
+    let f = |name: &str| d.join(name);
     let write = |name: &str, data: &[u8]| std::fs::write(f(name), data).ok();
     if b.is_empty() {
         write("qb", &from_body(&q))?;
@@ -543,8 +544,9 @@ fn keep_requeues(
     mb: &str,
     runs: &[(String, String)],
 ) -> Option<String> {
-    let idx = ctx.scratch(false)?;
-    let i = Some(idx.0.as_path());
+    let idx = ctx.scratch()?;
+    let idx_file = idx.join("index");
+    let i = Some(idx_file.as_path());
     ctx.run(&["read-tree", tree], i)?;
     for (side, n) in runs {
         let other = if side == "HEAD" { rf } else { "HEAD" };

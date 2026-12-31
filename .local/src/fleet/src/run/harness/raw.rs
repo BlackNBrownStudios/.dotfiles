@@ -17,8 +17,8 @@
 //! It always supports a role (contract rule 3): it grants no tools at all, so every denial a role
 //! could express already holds.
 
+use agent_core::scratch::RunDir;
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use super::{named, recorded, replace};
@@ -95,33 +95,18 @@ fn print(input: String) -> i32 {
     rc
 }
 
-/// A dir removed when the call ends.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    /// A fresh 0700 dir holding `body` at 0600, as mktemp -d made it: the prompt is no one else's to read.
-    fn with_body(body: &str) -> std::io::Result<Scratch> {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        let dir = Scratch(std::env::temp_dir().join(format!(
-            "agentctl-raw.{}.{}",
-            std::process::id(),
-            fleet_base::clock::nanos()
-        )));
-        std::fs::DirBuilder::new().mode(0o700).create(&dir.0)?;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(dir.0.join("body"))?
-            .write_all(body.as_bytes())?;
-        Ok(dir)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// A fresh 0700 dir, removed when the call ends, holding `body` at 0600, as mktemp -d made it: the prompt
+/// is no one else's to read.
+fn dir_with_body(body: &str) -> std::io::Result<RunDir> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = RunDir::new("agentctl-raw")?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dir.join("body"))?
+        .write_all(body.as_bytes())?;
+    Ok(dir)
 }
 
 /// The request body, or None when RAW_MESSAGES or RAW_RESPONSE_FORMAT is not JSON.
@@ -166,11 +151,11 @@ fn chat(input: &str) -> (i32, String) {
         Ok(r) => r,
         Err(rc) => return (rc, String::new()),
     };
-    let Ok(dir) = Scratch::with_body(&body) else {
+    let Ok(dir) = dir_with_body(&body) else {
         return (1, String::new());
     };
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
-    let (rc, code, err) = post(&url, &key, &dir.0);
+    let (rc, code, err) = post(&url, &key, &dir);
     let code = if code.is_empty() {
         "000".to_string()
     } else {
@@ -187,7 +172,7 @@ fn chat(input: &str) -> (i32, String) {
         );
         return (rc.max(1), String::new());
     }
-    let resp = std::fs::read_to_string(dir.0.join("out")).unwrap_or_default();
+    let resp = std::fs::read_to_string(dir.join("out")).unwrap_or_default();
     reply(&code, resp.trim_end_matches('\n'), &key)
 }
 
@@ -339,14 +324,11 @@ mod tests {
 
     #[test]
     fn the_scratch_dir_and_body_are_owner_only() {
-        let dir = Scratch::with_body("secret").unwrap();
+        let dir = dir_with_body("secret").unwrap();
         let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&dir.0), 0o700);
-        assert_eq!(mode(&dir.0.join("body")), 0o600);
-        assert_eq!(
-            std::fs::read_to_string(dir.0.join("body")).unwrap(),
-            "secret"
-        );
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join("body")), 0o600);
+        assert_eq!(std::fs::read_to_string(dir.join("body")).unwrap(), "secret");
     }
 
     #[test]
