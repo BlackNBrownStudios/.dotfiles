@@ -195,6 +195,51 @@ work_role() {
   [ -z "$(git -C "$PUB" status --porcelain)" ] || fail "the checkout changed: $(git -C "$PUB" status --short)"
 }
 
+@test "a folded parent link into the private checkout is left alone too" {
+  work_role
+  mkrepo "$PRIV" .config/nvim/init.lua && ln -s "$PUB/.zshrc" "$PRIV/.config/nvim/tracked-link" && commit "$PRIV"
+  mkdir -p "$HOME/.config" && ln -s "$PRIV/.config/nvim" "$HOME/.config/nvim"
+  run "$WD" --apply
+  assert_failure 1
+  assert_output --partial 'CONFLICT ~/.config/nvim/init.lua'
+  [ -z "$(git -C "$PRIV" status --porcelain)" ] || fail "the private checkout changed: $(git -C "$PRIV" status --short)"
+}
+
+@test "the first run leaves a link of the user's own outside the tracked directories" {
+  work_role
+  mkdir -p "$HOME/work/r" && ln -s "$PUB/.zshrc" "$HOME/work/r/rc"
+  run "$WD" --apply
+  [ -L "$HOME/work/r/rc" ]
+}
+
+@test "a run whose output cannot be written changes nothing without --apply" {
+  [ -e /dev/full ] || skip "no /dev/full on this system"
+  work_role
+  "$WD" >/dev/full 2>/dev/null || true
+  [ ! -e "$HOME/.zshrc" ] && [ ! -L "$HOME/.zshrc" ]
+}
+
+@test "a link that cannot be made is reported as failed, and the run exits 1" {
+  work_role
+  mkdir -p "$HOME/.config" && echo mine >"$HOME/.config/nvim"
+  run "$WD" --apply
+  assert_failure 1
+  assert_output --partial 'FAILED to link ~/.config/nvim/init.lua'
+  refute_output --partial ' linked ~/.config/nvim'
+}
+
+@test "git variables of another repo do not reach the pull or the row list" {
+  work_role
+  mkrepo "$HOME/job" a.txt
+  "$WD" --apply
+  echo y >"$UP/.zshrc" && commit "$UP"
+  GIT_INDEX_FILE="$HOME/job/.git/index" GIT_DIR="$HOME/job/.git" run "$WD" --apply
+  assert_success
+  [ -L "$HOME/.config/nvim/init.lua" ]
+  [ -z "$(git -C "$HOME/job" status --porcelain)" ] || fail "the other repo changed"
+  [ -z "$(git -C "$PUB" status --porcelain)" ] || fail "the checkout changed"
+}
+
 @test "every row of the real work-machine/manifest names a path in the checkout" {
   local line src bad=''
   while read -r line || [ -n "$line" ]; do

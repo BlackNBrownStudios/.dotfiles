@@ -18,6 +18,8 @@
 
 # It cannot source lib/dotfiles-repos.sh: work-deploy stands alone, with no lib behind it.
 set -fuo pipefail
+# An editor under `git commit` hands its shell GIT_INDEX_FILE and the like, which name another repo.
+unset $(git rev-parse --local-env-vars)
 PUB="$HOME/.dotfiles" REC="$HOME/.config/dotfiles/work-links" STAMP="$HOME/.cache/work-deploy-pulled"
 apply='' quiet='' mode=' pending' changed=0 conflicts=0 want=''
 for a; do
@@ -47,27 +49,46 @@ done <"$PUB/work-machine/manifest"
 dests=$(printf '%s' "$want" | cut -f1)
 # An unreadable manifest would read as every row dropped: stop before any link or the record goes.
 [ -n "$dests" ] || { echo "work-deploy: no rows read from $PUB/work-machine/manifest, nothing changed" >&2; exit 2; }
-tell_change() { changed=$((changed + 1)); if [ -n "$apply" ]; then echo "  ${1%e}ed ~/$2"; else echo "  would $1 ~/$2"; fi; }
-# A parent that is a folded link into the checkout makes $1 the tracked file itself: never remove or relink it.
-in_repo() { case "$(cd "${1%/*}" 2>/dev/null && pwd -P)/" in "$(cd "$PUB" && pwd -P)"/*) return 0 ;; esac; return 1; }
+# act <verb> <dest> <command>...: runs the command under --apply, else only says it would.
+act() {
+  local v="$1" d="$2" && shift 2
+  if [ -z "$apply" ]; then echo "  would $v ~/$d"
+  elif "$@"; then echo "  ${v%e}ed ~/$d"
+  else conflicts=$((conflicts + 1)) && echo "  FAILED to $v ~/$d"; return; fi
+  changed=$((changed + 1))
+}
+drop_link() { rm -f "$1" && { rmdir -p "${1%/*}" 2>/dev/null || true; }; }
+make_link() { mkdir -p "${2%/*}" && ln -s "$1" "$2"; }
+# A parent that is a folded link into a checkout, the private one too, makes $1 the tracked file itself: never remove or relink it.
+# A parent that does not exist yet is judged by the nearest one that does, where mkdir -p would make it.
+in_repo() {
+  local p="${1%/*}"
+  while [ ! -d "$p" ] && [ -n "$p" ]; do p="${p%/*}"; done
+  case "$(cd "$p/" && pwd -P)/" in "$(cd "$PUB" && pwd -P)"/* | */.dotfiles*/*) return 0 ;; esac
+  return 1
+}
 points_home() { case "$(readlink "$1")" in "$PUB"/* | */.dotfiles*/* | .dotfiles*/*) return 0 ;; esac; return 1; }
 
 # Dropped rows first, so a row that changes form (a dir/ row become one link) finds its path free. With no
-# record yet (the first run), the links into the checkout an earlier work-deploy wrote, absolute, are the record.
-old=$(cat "$REC" 2>/dev/null || find "$HOME" \( -path "$HOME/Library" -o -path "$PUB" \) -prune -o -type l -lname "$PUB/*" -print 2>/dev/null | sed "s|^$HOME/||")
+# record yet (the first run), the links into the checkout an earlier work-deploy wrote, absolute, are the record:
+# those in $HOME itself and under the top directories the checkout tracks, the only places it linked.
+old=$(cat "$REC" 2>/dev/null || {
+  find "$HOME" -maxdepth 1 -type l -lname "$PUB/*" -print
+  for top in $(git -C "$PUB" ls-files -- '*/*' | cut -d/ -f1 | sort -u); do find "$HOME/$top" -type l -lname "$PUB/*" -print 2>/dev/null; done
+} | sed "s|^$HOME/||")
 while IFS= read -r d && t="$HOME/$d"; do
   [ -n "$d" ] && [ -L "$t" ] && ! in_repo "$t" && points_home "$t" && ! grep -qxF -- "$d" <<<"$dests" || continue
-  tell_change remove "$d" && [ -z "$apply" ] || { rm -f "$t"; rmdir -p "${t%/*}" 2>/dev/null; }
+  act remove "$d" drop_link "$t"
 done <<<"$old"
 
 while IFS='	' read -r d s && t="$HOME/$d"; do
   if [ -z "$d" ] || { { [ -L "$t" ] || in_repo "$t"; } && [ "$(readlink -f "$t")" = "$(readlink -f "$s")" ]; }; then continue
   elif ! in_repo "$t" && { { [ -L "$t" ] && points_home "$t"; } || { [ -f "$t" ] && [ ! -L "$t" ] && cmp -s "$t" "$s"; }; }; then
-    tell_change relink "$d" && [ -z "$apply" ] || ln -sfn "$s" "$t"
+    act relink "$d" ln -sfn "$s" "$t"
   elif [ -e "$t" ] || [ -L "$t" ] || in_repo "$t"; then
     conflicts=$((conflicts + 1)) && echo "  CONFLICT ~/$d: not a dotfiles link, left alone"
   else
-    tell_change link "$d" && [ -z "$apply" ] || { mkdir -p "${t%/*}" && ln -s "$s" "$t"; }
+    act link "$d" make_link "$s" "$t"
   fi
 done <<<"$want"
 
