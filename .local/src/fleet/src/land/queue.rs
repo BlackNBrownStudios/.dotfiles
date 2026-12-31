@@ -426,10 +426,9 @@ enum Hand {
 /// The failed-or-timed-out jobs of a run, as `gh run view -q` joins them.
 const RED_JOBS: &str = r#"[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")"#;
 
-/// The failed jobs of a removed run. A queue run cancels its other shards at the first red one (tests.yml
-/// `fail-fast`), so cancelled jobs are named only when nothing but the aggregate `gate` failed: a job cut at
-/// its timeout ends cancelled too.
-const FAILED_JOBS: &str = r#"[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] as $red | (if ($red - ["gate"]) == [] then [.jobs[] | select(.conclusion == "cancelled") | .name] else [] end) as $cut | $cut + $red | join(", ")"#;
+/// The failed jobs of a removed run, cancelled ones too, since a job cut at its timeout ends cancelled. Not a
+/// `fast` shard cancelled beside a red one: tests.yml's `fail-fast` stops those, and only those.
+const FAILED_JOBS: &str = r#"def red: .conclusion == "failure" or .conclusion == "timed_out"; def shard: .name | startswith("fast tier ("); any(.jobs[]; red and shard) as $stopped | [.jobs[] | select(red or (.conclusion == "cancelled" and (($stopped and shard) | not))) | .name] | join(", ")"#;
 
 /// Whether a removal by hand of RUN (its STATUS and CONCLUSION) left no red.
 fn by_hand(w: &mut impl World, run: &str, status: &str, concl: &str) -> Hand {
@@ -1144,20 +1143,27 @@ mod tests {
 
     #[test]
     fn shards_cancelled_by_the_first_red_one_are_not_named_as_failed() {
-        let run = [
-            ("unit 1/24", "cancelled"),
-            ("unit 2/24", "failure"),
-            ("lint", "success"),
-            ("gate", "failure"),
-        ];
-        assert_eq!(failed_jobs(&run), "unit 2/24, gate");
-        // a shard cut at its timeout ends cancelled, and is still named when no other job failed
-        let run = [
-            ("unit 1/24", "cancelled"),
-            ("lint", "success"),
-            ("gate", "failure"),
-        ];
-        assert_eq!(failed_jobs(&run), "unit 1/24, gate");
+        let (cut, red) = ("cancelled", "failure");
+        let run = |shard: &str, rust: &str, lint: &str| {
+            failed_jobs(&[
+                ("fast tier (unit 1/24)", cut),
+                ("fast tier (unit 2/24)", shard),
+                ("rust crates (tests)", rust),
+                ("lint", lint),
+                ("gate", red),
+            ])
+        };
+        let ok = "success";
+        assert_eq!(run(red, ok, ok), "fast tier (unit 2/24), gate");
+        // a job cut at its timeout ends cancelled, and is named beside another job's red
+        assert_eq!(
+            run(red, cut, ok),
+            "fast tier (unit 2/24), rust crates (tests), gate"
+        );
+        assert_eq!(
+            run(ok, cut, red),
+            "fast tier (unit 1/24), rust crates (tests), lint, gate"
+        );
     }
 
     #[test]
