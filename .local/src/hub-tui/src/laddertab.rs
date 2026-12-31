@@ -86,23 +86,26 @@ const TITLE: &str = "Projects by stage";
 /// The head's words before the first read; the blank under it keeps Coverage a table below.
 const READING: &str = "  reading the nightly stage pass";
 
+/// A part of the page: its lines, and the line its selected row is on.
+type Part = (Vec<Line<'static>>, Option<usize>);
+
 /// The Ladder: Projects by stage's head, its three lines and the doc, its table, then the
 /// Requirements; and the line the selected row is on.
-pub fn page(
-    l: Option<&Ladder>,
-    pv: &ProjView,
-    p: Palette,
-    w: usize,
-) -> (Vec<Line<'static>>, Option<usize>) {
+pub fn page(l: Option<&Ladder>, pv: &ProjView, p: Palette, w: usize) -> Part {
     let Some(l) = l else {
         return (vec![head(TITLE, READING, p, w), Line::raw("")], None);
     };
     let mut out = head_lines(l, pv, p, w);
     let mut at = None;
-    projects_section(&mut out, &mut at, l, pv, p, w);
-    out.push(Line::raw(""));
-    requirements_section(&mut out, &mut at, l, pv, p, w);
-    out.push(Line::raw(""));
+    for (lines, found) in [
+        projects_section(l, pv, p, w),
+        requirements_section(l, pv, p, w),
+    ] {
+        let top = out.len();
+        out.extend(lines);
+        at = at.or(found.map(|a| a + top));
+        out.push(Line::raw(""));
+    }
     (out, at)
 }
 
@@ -137,14 +140,8 @@ fn head_lines(l: &Ladder, pv: &ProjView, p: Palette, w: usize) -> Vec<Line<'stat
 }
 
 /// The projects table under the head, the selected row marked.
-fn projects_section(
-    out: &mut Vec<Line<'static>>,
-    at: &mut Option<usize>,
-    l: &Ladder,
-    pv: &ProjView,
-    p: Palette,
-    w: usize,
-) {
+fn projects_section(l: &Ladder, pv: &ProjView, p: Palette, w: usize) -> Part {
+    let (mut out, mut at) = (Vec::new(), None);
     let rows: Vec<Vec<Cell>> = pv
         .lv
         .view
@@ -168,8 +165,8 @@ fn projects_section(
         ..Default::default()
     };
     section(
-        out,
-        at,
+        &mut out,
+        &mut at,
         &pv.lv,
         pv.lv.status(&l.projects, p),
         rows,
@@ -179,17 +176,12 @@ fn projects_section(
         p,
         w,
     );
+    (out, at)
 }
 
 /// The Requirements head and its table.
-fn requirements_section(
-    out: &mut Vec<Line<'static>>,
-    at: &mut Option<usize>,
-    l: &Ladder,
-    pv: &ProjView,
-    p: Palette,
-    w: usize,
-) {
+fn requirements_section(l: &Ladder, pv: &ProjView, p: Palette, w: usize) -> Part {
+    let (mut out, mut at) = (Vec::new(), None);
     out.push(head(
         "Requirements",
         &format!(
@@ -226,8 +218,8 @@ fn requirements_section(
         ..Default::default()
     };
     section(
-        out,
-        at,
+        &mut out,
+        &mut at,
         &pv.rv,
         pv.rv.status(&l.requirements, p),
         rows,
@@ -237,6 +229,7 @@ fn requirements_section(
         p,
         w,
     );
+    (out, at)
 }
 
 /// `n` or `n of total`, the way every head counts what the view keeps.

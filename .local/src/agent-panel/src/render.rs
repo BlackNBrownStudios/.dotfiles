@@ -201,15 +201,14 @@ fn row_text(a: &Agent, sort: Sort, now: u64, flat: bool, vocab: &Vocab) -> Strin
         format!(" {ORANGE}[{}]{RESET}", a.tags.replace(' ', ","))
     };
     let tags = format!("{}{tags}{}", stage(&a.stage, vocab), labels(&a.labels));
-    let display = if a.summary.is_empty() {
+    if a.summary.is_empty() {
         format!(" {g} {mode}{ask} {open} {target}{tags}")
     } else {
         format!(
             " {g} {mode}{ask} {open} {target}{tags} {DIM}{}{RESET}",
             a.summary
         )
-    };
-    display
+    }
 }
 
 /// What the preview needs of a row, written to the map file when the panel opens so the preview
