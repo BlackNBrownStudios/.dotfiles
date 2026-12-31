@@ -765,6 +765,18 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_filer_files_a_row_only_behind_an_ask_where_its_item_has_no_other_home() {
+        for from in ["auto:adopt", "auto:validate", "auto:epics"] {
+            assert!(
+                hold::files_row_kind(from, true) && !hold::files_row_kind(from, false),
+                "{from}"
+            );
+        }
+        assert!(!hold::files_row_kind("auto:red", true));
+        assert!(hold::files_row_kind("session", false));
+    }
+
+    #[test]
     fn a_pending_ask_is_held_only_where_the_row_can_carry_it() {
         let ask = "ask:k=a+b (pending)";
         let items = [

@@ -1043,18 +1043,6 @@ pub(super) mod tests {
     use crate::test_util::{write, Scratch};
     use std::os::unix::fs::PermissionsExt;
 
-    #[test]
-    fn a_machine_filer_files_a_row_only_behind_an_ask_where_its_item_has_no_other_home() {
-        for from in ["auto:adopt", "auto:validate", "auto:epics"] {
-            assert!(
-                files_row_kind(from, true) && !files_row_kind(from, false),
-                "{from}"
-            );
-        }
-        assert!(!files_row_kind("auto:red", true));
-        assert!(files_row_kind("session", false));
-    }
-
     /// A program at `p` that runs `body` under sh.
     pub(in crate::queue) fn script(p: &Path, body: &str) -> String {
         write(p, &format!("#!/bin/sh\n{body}\n"));
