@@ -224,9 +224,9 @@ const bigReleases = {
   line_text: shown("sub", "line from v0.4.0"), legacy_says: shown("note", "60 versions, 4 apps from before the release line"), elsewhere: [], errors: [],
 };
 const bigPage = {
-  project: BIG_PROJECT.name, flow_line: "plan 12, building 30, landed 37, verified 4",
+  project: BIG_PROJECT.name, flow: { ideas: 41, briefs: 9, plans: 12, epics: 30, rows: 412, landed: 37, verified: 4 },
   releases: { level: "ok", says: shown("note", "0.4.0 prod ok") }, alerts: { level: "warn", says: shown("note", "1 firing of 9 watches") },
-  gate: { stage: "beta", fail: 4, human: 2 }, next_says: "beta: 9 of 29 met, 4 failing", errors: [],
+  gate: { stage: "beta", met: 9, total: 29, fail: 4, human: 2 }, next_says: "beta: 9 of 29 met, 4 failing", errors: [],
   need_count: 1000,
   need_groups: [needs("verify", 600, "epics landed with no live proof"), needs("ask", 250, "asks waiting on you"), needs("red", 150, "red watches on this project")],
   next_rows: rows(29, (i) => ({ result: pick(["FAIL", "HUMAN", "PASS", "PASS", "PASS"], i), requirement: TEXT[i % TEXT.length], stage: "beta" })),
