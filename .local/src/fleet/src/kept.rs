@@ -11,20 +11,26 @@
 //! environment or makes one: the command-line tools, never hub-core's threads, whose reads are kept
 //! by queue/hub.rs.
 
-use std::ffi::{c_char, CStr, OsString};
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::Command;
 
 extern "C" {
     fn dup2(from: i32, to: i32) -> i32;
-    fn memfd_create(name: *const c_char, flags: u32) -> i32;
+}
+
+// memfd is Linux's: macOS has no such symbol, so an ungated declaration fails the crate's link there (hc-2515).
+#[cfg(target_os = "linux")]
+extern "C" {
+    fn memfd_create(name: *const std::ffi::c_char, flags: u32) -> i32;
 }
 
 /// A program the verb runs does not inherit the file.
+#[cfg(target_os = "linux")]
 const MFD_CLOEXEC: u32 = 1; // mechanism: the kernel's flag bit, linux/memfd.h
 
 /// A tool of this crate: its program's name and the `main` its front runs.
@@ -209,7 +215,10 @@ pub(crate) fn stub(name: &str) -> Option<PathBuf> {
 
 /// An open file in memory, only this process's to read. No directory has to exist or have room for
 /// it: a pass can outlive its TMPDIR, and a call that cannot start reads as a queue with no such item.
+#[cfg(target_os = "linux")]
 fn scratch() -> io::Result<File> {
+    use std::ffi::CStr;
+    use std::os::fd::FromRawFd;
     const NAME: &CStr = c"fleet-kept";
     // SAFETY: NAME is a C string for the whole program, and the call keeps no pointer to it.
     match unsafe { memfd_create(NAME.as_ptr(), MFD_CLOEXEC) } {
@@ -217,6 +226,24 @@ fn scratch() -> io::Result<File> {
         // SAFETY: the kernel just opened it for this call, so nothing else owns it.
         fd => Ok(unsafe { File::from_raw_fd(fd) }),
     }
+}
+
+/// Where there is no memfd (macOS): a file in the temp dir, unlinked as soon as it opens, so it is
+/// still only this process's and leaves nothing behind; here the temp dir must exist and have room.
+#[cfg(not(target_os = "linux"))]
+fn scratch() -> io::Result<File> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("fleet-kept.{}.{n}", std::process::id()));
+    // std opens it close-on-exec, as MFD_CLOEXEC does the memfd.
+    let f = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    std::fs::remove_file(&path)?;
+    Ok(f)
 }
 
 fn text(mut f: File) -> io::Result<String> {

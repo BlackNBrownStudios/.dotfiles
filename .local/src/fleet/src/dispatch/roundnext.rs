@@ -6,6 +6,9 @@
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
 //! round-next --of SHELL --wake FILE --served MTIME PID...   block until a child of the shell SHELL has ended or FILE's mtime is not MTIME (as `stat -c %y` prints it, empty for no file), and print `wake` and each ended PID, one a line; nothing when SHELL itself ended (queue.sh round_next)
+//!
+//! Linux only: pidfd and inotify have no macOS symbol, so the module is not built there (hc-2515).
+#![cfg(target_os = "linux")]
 
 use super::op::{text_out, Ops};
 use crate::call::{need, say, Call};

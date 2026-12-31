@@ -591,6 +591,33 @@ rule_layers() {
   fi
 }
 
+# RULE 19: an extern "C" declaration of a Linux-only symbol (memfd_create, inotify, pidfd, epoll...) carries a Linux
+# cfg. macOS has no such symbol, so one ungated line fails the whole crate's link there: the mac-mini built no fleet
+# tool from 2026-12-28, and its git-credential-forgejo answered nothing (hc-2515). CI builds only Linux, so this is
+# the check that holds the mac build; tests/lint-linux-ffi.awk is the match. The planted files are the controls.
+rule_linux_ffi() {
+  lf_plant=$(mktemp -d "$T/plant.XXXXXX")
+  printf '%s\n' 'extern "C" {' '    fn dup2(from: i32, to: i32) -> i32;' '    fn memfd_create(name: *const c_char, flags: u32) -> i32;' '}' >"$lf_plant/bad.rs"
+  printf '%s\n' '#[cfg(target_os = "linux")]' 'extern "C" {' '    fn inotify_init1(flags: i32) -> i32;' '}' \
+    '#[cfg(not(target_os = "linux"))]' 'extern "C" {' '    fn dup2(from: i32, to: i32) -> i32;' '}' >"$lf_plant/good.rs"
+  printf '%s\n' '//! doc' '#![cfg(target_os = "linux")]' 'extern "C" {' '    fn pidfd_open(pid: i32, flags: u32) -> i32;' '}' >"$lf_plant/module.rs"
+  printf '%s\n' '#[cfg(not(target_os = "linux"))]' 'extern "C" {' '    fn epoll_create1(flags: i32) -> i32;' '}' >"$lf_plant/negated.rs"
+  if [ "$(awk -f tests/lint-linux-ffi.awk "$lf_plant/bad.rs" "$lf_plant/negated.rs" | wc -l)" -ne 2 ]; then
+    echo "house-rules: FAILED - the Linux-FFI match missed a planted ungated declaration (tests/lint-linux-ffi.awk is broken)" >&2
+    rc=1
+  elif [ -n "$(awk -f tests/lint-linux-ffi.awk "$lf_plant/good.rs" "$lf_plant/module.rs")" ]; then
+    echo "house-rules: FAILED - the Linux-FFI match took a planted gated declaration (tests/lint-linux-ffi.awk is broken)" >&2
+    rc=1
+  elif lf_hits=$(git grep -lz 'extern "C"' -- '*.rs' ':!tests/vendor' | xargs -0 -r awk -f tests/lint-linux-ffi.awk) && [ -n "$lf_hits" ]; then
+    echo "house-rules: FAILED - a Linux-only symbol is declared with no Linux cfg, so the crate cannot link on macOS:" >&2
+    printf '%s\n' "$lf_hits" | sed 's/^/  /' >&2
+    echo '  Put #[cfg(target_os = "linux")] on its extern "C" block (or #![cfg(target_os = "linux")] on its module) and give macOS its own path. See tests/lint.sh rule 19.' >&2
+    rc=1
+  else
+    echo "house-rules: every Linux-only extern symbol is behind a Linux cfg"
+  fi
+}
+
 # ── shellcheck ───────────────────────────────────────────────────────────────
 # One batch, named by the index of its first file. With LINT_DEADLINE (epoch seconds; tests.yml's lint job sets it under
 # its timeout) a batch gets only the time left, and one that meets the deadline leaves a .stopped file: a stall then
@@ -639,7 +666,7 @@ rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
-rules dispatch-dir redirect-order fork-loop
+rules dispatch-dir redirect-order fork-loop linux-ffi
 py_rules dead-code port-ratchet old-names layers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
