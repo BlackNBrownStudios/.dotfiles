@@ -142,7 +142,7 @@ load 'fleet_dispatch_reap_ended'
   agent-queue move fix-crash done --status ok >/dev/null
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   sed -i 's|^merged: .*|merged: o/game#12|' "$f"   # as the item held it, written before the check
-  run close_row fix-crash
+  run row_close fix-crash
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
   assert_equal "$(qfield "$f" merged)" "$OID"
 }
