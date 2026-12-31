@@ -417,11 +417,7 @@ fn runner_with(
         return Err(format!("{name:?} is not a runner name"));
     }
     let home = std::env::var("HOME").unwrap_or_default();
-    let path = paths.agents.join(format!("{name}.conf"));
-    let text = std::fs::read_to_string(&path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => format!("no runner named {name}"),
-        _ => format!("{}: {e}", path.display()),
-    })?;
+    let text = conf_text(paths, name)?;
     let state = &paths.jobs.agentctl;
     let c = parse_conf(name, &text, &home, state, is_on(paths, name, &path));
     let keys = kv(&text, &["SENTINEL_WATCHES", "SENTINEL_STATE"], &home);
@@ -443,34 +439,19 @@ fn runner_with(
 
     let (prompt_md, e) = instructions(paths, &c);
     errors.extend(e);
-    let next = timers
-        .get(&format!("{AGENTCTL_PREFIX}{name}.service"))
-        .copied()
-        .filter(|&n| n > 0)
-        .or_else(|| own_next(&status));
+    let next = next_run(timers, name, &status);
     Ok(Runner {
         at,
         runner: name.to_string(),
         errors: Shown::notes(errors),
-        state: match (running_since, c.enabled) {
-            (Some(_), _) => "running",
-            (None, true) => "idle",
-            (None, false) => "off",
-        }
-        .into(),
+        state: state_word(running_since, c.enabled).into(),
         lane: c.lane,
         description: c.description,
         enabled: c.enabled,
         running_since,
         next,
         registry,
-        conf: assignments(&text, &home)
-            .into_iter()
-            .map(|(key, value)| ConfLine {
-                setting: if secret(&key) { "(set)".into() } else { value },
-                key,
-            })
-            .collect(),
+        conf: conf_lines(&text, &home),
         status,
         activity,
         runs,
@@ -482,6 +463,48 @@ fn runner_with(
         extras,
         prompt_md,
     })
+}
+
+/// The runner's conf file as text; a missing one says no runner has that name.
+fn conf_text(paths: &Paths, name: &str) -> Result<String, String> {
+    let path = paths.agents.join(format!("{name}.conf"));
+    std::fs::read_to_string(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("no runner named {name}"),
+        _ => format!("{}: {e}", path.display()),
+    })
+}
+
+/// The next run: the runner's systemd timer when it has one, else what its own status says.
+fn next_run(
+    timers: &HashMap<String, i64>,
+    name: &str,
+    status: &BTreeMap<String, String>,
+) -> Option<i64> {
+    timers
+        .get(&format!("{AGENTCTL_PREFIX}{name}.service"))
+        .copied()
+        .filter(|&n| n > 0)
+        .or_else(|| own_next(status))
+}
+
+/// The runner's state word: a run in flight wins, then whether its conf enables it.
+fn state_word(running_since: Option<i64>, enabled: bool) -> &'static str {
+    match (running_since, enabled) {
+        (Some(_), _) => "running",
+        (None, true) => "idle",
+        (None, false) => "off",
+    }
+}
+
+/// Every assignment in the conf, with a secret's value shown only as set.
+fn conf_lines(text: &str, home: &str) -> Vec<ConfLine> {
+    assignments(text, home)
+        .into_iter()
+        .map(|(key, value)| ConfLine {
+            setting: if secret(&key) { "(set)".into() } else { value },
+            key,
+        })
+        .collect()
 }
 
 /// A lane's `judge-eval prompts` text (`Conf::instructed`) and each problem as an `instructions:`

@@ -50,14 +50,12 @@ pub struct Paths {
 
 impl Paths {
     /// The stores' homes, each movable by the env its writer reads (`AGENTCTL_INBOX` for the
-    /// project-index runner, `DISPATCH_KINDS` for fleet-dispatch).
+    /// project-index runner; kinds.json where fleet-dispatch reads it, `fleet::kinds::path`).
     pub fn from_env() -> Paths {
-        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
         Paths {
             stages: agent_core::paths::home_state_dir("AGENTCTL_INBOX", "agentctl/project-index")
                 .join("stages.json"),
-            kinds: agent_core::paths::env_path("DISPATCH_KINDS")
-                .unwrap_or_else(|| home.join(".config/fleet-dispatch/kinds.json")),
+            kinds: fleet_tools::kinds::path(),
         }
     }
 }

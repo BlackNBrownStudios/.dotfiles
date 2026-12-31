@@ -11,13 +11,16 @@
 //! hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]
 //! hub-cases check false-red|stale
 //! hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]
+//!                  [--tip REF]
 //! hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...
 //! ```
 //!
 //! `red-main` prints each test red on the base (main by default) that none of `--files` (one changed
 //! path a line, `-` for stdin) fixes and no passing pull_request run of the PR branch `--head` since
 //! the red began clears, one a line, and exits 1; with none it exits 0, and 2 when the
-//! ledger cannot be read (`hub_core::red_main`). agent-land asks it before a merge-queue enqueue.
+//! ledger cannot be read (`hub_core::red_main`). `--tip` (`origin/main`) lets git in the checkout it
+//! runs in say which test files the base deleted or renamed since a red's base sha. agent-land asks
+//! it before a merge-queue enqueue.
 //!
 //! `main-green` answers whether each test file named passes on the base's own runs since its red was
 //! filed, some time from `--from` (`--by` when not given) to `--by`: it prints the runs that say so and
@@ -454,15 +457,17 @@ struct RedMainArgs {
     hours: i64,
     files: Option<String>,
     head: String,
+    tip: String,
 }
 
 /// Parses `hub-cases red-main`'s flags; Err is the message to print before USAGE.
 fn red_main_args(args: &[String]) -> Result<RedMainArgs, String> {
-    let (mut repo, mut base, mut hours, mut files, mut head) = (
+    let (mut repo, mut base, mut hours, mut files, mut head, mut tip) = (
         None,
         "main".to_string(),
         red_main::WINDOW_HOURS,
         None,
+        String::new(),
         String::new(),
     );
     let mut it = args.iter();
@@ -474,6 +479,7 @@ fn red_main_args(args: &[String]) -> Result<RedMainArgs, String> {
             "--hours" => hours = v.parse().map_err(|e| format!("--hours: {e}"))?,
             "--files" => files = Some(v.clone()),
             "--head" => head = v.clone(),
+            "--tip" => tip = v.clone(),
             _ => return Err(format!("unknown argument {a}")),
         }
     }
@@ -484,6 +490,7 @@ fn red_main_args(args: &[String]) -> Result<RedMainArgs, String> {
         hours,
         files,
         head,
+        tip,
     })
 }
 
@@ -526,7 +533,15 @@ fn red_main_main(args: &[String]) -> ExitCode {
         }
     };
     let since = hub_core::jobs::now() - a.hours * 3600;
-    let held = red_main::held(&rows, &a.base, since, &changed, &a.head);
+    // With no --tip, git is not asked and no file reads deleted.
+    let gone = |sha: &str| {
+        if a.tip.is_empty() {
+            Default::default()
+        } else {
+            red_main::gone_since(std::path::Path::new("."), &a.tip, sha)
+        }
+    };
+    let held = red_main::held(&rows, &a.base, since, &changed, &a.head, &gone);
     for red in &held {
         println!("{}", red.line());
     }
