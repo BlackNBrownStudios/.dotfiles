@@ -16,7 +16,7 @@ fn each_item_row_runs_its_agent_queue_verb_after_a_confirm() {
         (
             "item-return",
             &[("target", "a-1"), ("why", "not now")],
-            "agent-queue return a-1 --why not now",
+            "agent-queue return a-1 --class hand --why not now",
         ),
         (
             "item-requeue",
