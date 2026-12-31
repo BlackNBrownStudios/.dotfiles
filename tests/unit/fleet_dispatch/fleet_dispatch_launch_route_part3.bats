@@ -103,10 +103,10 @@ load 'main'
   assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'r1 h1 u1 p1 c1 '
   # Negative control: behind an after: the same phase is a chain item and goes ahead of the short one.
   assert_equal "$(pass_order "$(jq -c 'if .slug == "p1" then .after = "x" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 h1 p1 u1 c1 '
-  # Input the store op cannot read is named and passed on in queue order, never dropped.
+  # P239d: items the order cannot read start in queue order, said, never dropped: kickcycle.rs
+  # items_the_order_cannot_read_start_in_queue_order_and_none_is_dropped; the op's refusal is runnow.rs's.
   run pass_order 'not json'
-  assert_output --partial 'pass_order: the queue items could not be read'
-  assert_output --partial 'not json'
+  assert_failure
 }
 
 

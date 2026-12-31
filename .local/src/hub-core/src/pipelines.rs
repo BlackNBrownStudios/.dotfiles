@@ -1318,17 +1318,6 @@ mod tests {
         assert_eq!(row(&pipelines(&at, &r), "Tests (all)").state, "red");
     }
 
-    /// This account's pipelines as JSON: `cargo test real_pipelines -- --ignored --nocapture`;
-    /// `SCHEDULES_STATE` and `PROJECT_MAP_FILE` point it at another state.json and registry.
-    #[test]
-    #[ignore = "reads this account's state and timers; a proof run by hand"]
-    fn real_pipelines() {
-        let b = builds::read(&builds::Paths::from_env(), None, crate::jobs::now());
-        let s = super::sources(&crate::session_actions::System);
-        let p = pipelines(&s, &b.rows);
-        println!("{}", serde_json::to_string(&p).unwrap());
-    }
-
     #[test]
     fn an_opened_pipeline_has_its_purpose_crons_jobs_and_its_own_runs() {
         let (s, r) = (sources(NOW - 14 * H), runs(14 * H - 60));

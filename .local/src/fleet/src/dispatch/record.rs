@@ -51,18 +51,23 @@ fn record_here_op(_: &Call) -> Result<i32, String> {
     Ok(i32::from(!record_here()))
 }
 
-fn on_workers_op(c: &Call) -> Result<i32, String> {
-    let verb = c.word(0, "a verb")?;
+/// `fleet-dispatch <verb> --here <rest>` on every fleet worker (restore.sh `on_workers`): one roster read.
+pub(super) fn on_each_worker(verb: &str, rest: &[String]) -> i32 {
     let fleet = Fleet::read(verb);
     let env = [("FLEET_HOSTS_JSON", fleet.json.as_str())];
-    Ok(on_workers(false, &fleet.names, verb, &c.words[1..], &env))
+    on_workers(false, &fleet.names, verb, rest, &env)
+}
+
+fn on_workers_op(c: &Call) -> Result<i32, String> {
+    let verb = c.word(0, "a verb")?;
+    Ok(on_each_worker(verb, &c.words[1..]))
 }
 
 pub fn verb(args: &[String]) -> i32 {
     let here = args.first().is_some_and(|a| a == "--here");
-    if !here {
-        cpu_sample(); // the lease holder's tick; a worker's pace reads load average
-    }
+    // On a worker too: its cpu-read (load.rs), which the dispatching machine's probe asks for, has
+    // nothing to read against without it, and the pace falls back to the 1-min load average.
+    cpu_sample();
     if !record_here() {
         return 1;
     }
@@ -96,7 +101,7 @@ pub fn verb(args: &[String]) -> i32 {
 
 /// A new private directory of this run's, as fleet_ssh_bound's `mktemp -d` makes one: a name another
 /// user cannot guess, and never one already there. A run killed by a signal leaves it in TMPDIR.
-fn wedged_dir() -> Option<String> {
+pub(super) fn wedged_dir() -> Option<String> {
     let random = RandomState::new().build_hasher().finish();
     let dir = std::env::temp_dir().join(format!("fleet-ssh-wedged.{random:016x}"));
     fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
@@ -152,7 +157,7 @@ impl Fleet {
 /// The pane record of every world a manifest declares, under record's lock. false: no lock.
 /// agent-panel lists every harness, and the record's `claude` field is a Claude conversation restore
 /// reopens, so only harness claude rows are joined.
-fn record_here() -> bool {
+pub(super) fn record_here() -> bool {
     let panes = agent_core::store::dispatch_dir().join("panes");
     let lock = fs::create_dir_all(&panes).and_then(|()| File::create(panes.join(".lock")));
     let Ok(lock) = lock.and_then(|f| f.lock().map(|()| f)) else {

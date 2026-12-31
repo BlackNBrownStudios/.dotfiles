@@ -99,13 +99,10 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
   [[ "$stderr" == "fleet-hosts: agent-core is not on PATH; build it: cargo build"* ]]
 }
 
-@test "with no agent-core a roster list is not cached as empty, and an ssh failure still reads as a line" {
+@test "with no agent-core a roster list is not cached as empty" {
   unset FLEET_HOSTS_JSON
   PATH="$SANDBOX/nowhere:/usr/bin:/bin" fleet_hosts 2>/dev/null
   [ -z "${FLEET_HOSTS_JSON+x}" ]
-  PATH="$SANDBOX/nowhere:/usr/bin:/bin" run -127 --separate-stderr fleet_ssh_why h 'Connection refused'
-  assert_failure 127
-  assert_output 'h failed over ssh, and with no agent-core here nothing read why'
 }
 
 @test "sourced from a shell that is not bash, the library refuses to load and names fleet-host-run (ar-7882)" {
@@ -467,7 +464,7 @@ roster_lists() {
   run fleet_roster_fetch
   assert_success
   assert_equal "$(fleet_host razer-laptop | jq -r '"\(.dest) \(.place)"')" '192.0.2.26 true'
-  assert_equal "$(fleet_inventory)" "$HC forgejo/master:ansible/inventory.yml"
+  assert_equal "$(_fh_core inventory)" "$HC forgejo/master:ansible/inventory.yml"
   grep -q 'hosts: {}' "$HC/ansible/inventory.yml"
 }
 
@@ -492,7 +489,7 @@ roster_lists() {
   git -C "$HC" remote set-url forgejo https://forge.test/o/home-config.git
   export SO_FORGEJO_HOSTS=forge.test FORGE_STATE_DIR="$SANDBOX/forge-state"
   touch "$(_fh_core stamp "$HC")"   # fetched just now, so the read does not fetch
-  assert_equal "$(fleet_inventory)" "$HC forgejo/master:ansible/inventory.yml"
+  assert_equal "$(_fh_core inventory)" "$HC forgejo/master:ansible/inventory.yml"
   assert_equal "$(fleet_host razer-laptop | jq -r .dest)" '192.0.2.26'
 }
 
@@ -820,65 +817,51 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_output 'hi'
 }
 
-@test "fleet_lease_here is false only when another machine holds the lease (fleet-lease held exit 1), and passes --lease on" {
-  local rc
-  for rc in 0 1 2; do
-    stub_bin fleet-lease "echo \"\$*\" >> \"\$NOTES_FIXTURE/lease.calls\"; echo noise; exit $rc"
-    run fleet_lease_here --lease tools
-    if [ "$rc" = 1 ]; then assert_failure 1; else assert_success; fi
-    assert_output ''
-  done
-  assert_equal "$(sort -u "$NOTES_FIXTURE/lease.calls")" 'held --lease tools'
-  # FLEET_LEASE names the command, as a test's stub does.
-  FLEET_LEASE=false run fleet_lease_here
-  assert_failure 1
-}
-
-@test "fleet_ssh_why names a refused login, an unknown host key or an unresolved address with rc 0, and a host down, slow or off the roster with rc 1" {
+@test "agent-core hosts ssh-why names a refused login, an unknown host key or an unresolved address with rc 0, and a host down, slow or off the roster with rc 1" {
   # A refused login with no ssh-agent (ssh-add -l rc 2) or an empty one (rc 1) names the agent first, which a
   # passphrase-protected key needs (ar-10105); with a key in the agent (rc 0) it says to authorize the key.
   stub_bin ssh-add 'exit 2'
-  run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
+  run _fh_core ssh-why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
   assert_output "hp-victus refuses this machine's ssh login, and this shell reaches no ssh-agent (SSH_AUTH_SOCK), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
   stub_bin ssh-add 'exit 1'
-  run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
+  run _fh_core ssh-why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
   assert_output "hp-victus refuses this machine's ssh login, and this shell's ssh-agent holds no key (ssh-add), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
   stub_bin ssh-add 'exit 0'
-  run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
+  run _fh_core ssh-why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
   assert_output "hp-victus refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
-  run fleet_ssh_why hp-victus 'Host key verification failed.'
+  run _fh_core ssh-why hp-victus 'Host key verification failed.'
   assert_success
   assert_output "hp-victus's ssh host key is not the one this machine knows (home-config docs/host-access.md)"
   # A house-only name a lease home off the house cannot resolve is that home's fault, not the worker's (ctl-hel1, 2026-12-17).
-  run fleet_ssh_why cachyos-x8664-main 'ssh: Could not resolve hostname pc-home-cachy-main.lan: Name or service not known'
+  run _fh_core ssh-why cachyos-x8664-main 'ssh: Could not resolve hostname pc-home-cachy-main.lan: Name or service not known'
   assert_success
   assert_output "cachyos-x8664-main's roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host)"
   # A resolver blip is no roster fault: the same name may resolve on the next pass.
-  run fleet_ssh_why cachyos-x8664-main 'ssh: Could not resolve hostname pc-home-cachy-main.lan: Temporary failure in name resolution'
+  run _fh_core ssh-why cachyos-x8664-main 'ssh: Could not resolve hostname pc-home-cachy-main.lan: Temporary failure in name resolution'
   assert_failure 1
   assert_output 'cachyos-x8664-main did not answer ssh'
-  run fleet_ssh_why hp-victus 'fleet-hosts: kb@192.0.2.30 did not finish in 1s'
+  run _fh_core ssh-why hp-victus 'fleet-hosts: kb@192.0.2.30 did not finish in 1s'
   assert_failure 1
   assert_output 'hp-victus did not finish within the ssh deadline (FLEET_SSH_DEADLINE)'
-  run fleet_ssh_why hp-victus 'fleet-hosts: hp-victus skipped: a call to it ran past 1s earlier in this run'
+  run _fh_core ssh-why hp-victus 'fleet-hosts: hp-victus skipped: a call to it ran past 1s earlier in this run'
   assert_failure 1
   assert_output --partial 'did not finish within the ssh deadline'
   # The remote command's own "ran past" or "did not finish in" text is no ssh deadline: only fleet-hosts' line is.
-  run fleet_ssh_why hp-victus 'step 3 ran past its budget; build did not finish in 60s'
+  run _fh_core ssh-why hp-victus 'step 3 ran past its budget; build did not finish in 60s'
   assert_failure 1
   assert_output 'hp-victus failed over ssh, and no ssh line says why'
-  run fleet_ssh_why nobox "fleet-hosts: nobox is not in $FLEET_HOSTS_GROUP"
+  run _fh_core ssh-why nobox "fleet-hosts: nobox is not in $FLEET_HOSTS_GROUP"
   assert_failure 1
   assert_output "nobox is not on the fleet roster ($FLEET_HOSTS_GROUP)"
   # A local file's "Permission denied;" is no login refusal (the negative control).
-  run fleet_ssh_why hp-victus 'open ~/.ssh/config: Permission denied; connect to host 192.0.2.30 port 22: Connection timed out'
+  run _fh_core ssh-why hp-victus 'open ~/.ssh/config: Permission denied; connect to host 192.0.2.30 port 22: Connection timed out'
   assert_failure 1
   assert_output 'hp-victus did not answer ssh'
   # No ssh line: the command it ran may have exited 255 itself, so ssh is not blamed.
-  run fleet_ssh_why hp-victus ''
+  run _fh_core ssh-why hp-victus ''
   assert_failure 1
   assert_output 'hp-victus failed over ssh, and no ssh line says why'
 }

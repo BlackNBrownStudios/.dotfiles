@@ -802,11 +802,12 @@ mod tests {
             &reading(40, 10, NOW + 7200.0),
             NOW - 60.0,
         );
+        let was = fs::metadata(&d).unwrap().permissions();
         fs::set_permissions(&d, fs::Permissions::from_mode(0o000)).unwrap();
         // root lists any dir, so the check holds only where the mode is enforced
         let enforced = fs::read_dir(&d).is_err();
         let out = read(&s.0);
-        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&d, was).unwrap();
         if enforced {
             assert_eq!(out.unwrap_err(), format!("cannot list {}", s.0.display()));
         }

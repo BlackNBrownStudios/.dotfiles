@@ -251,7 +251,7 @@ load 'fleet_dispatch_run_harness_part2'
 
 
 # ar-8162 review: two parallel hand starts both read the worker's count before either recorded its session.
-@test "a hand start --host waits on the worker's start lock and refuses when another hand start holds it (ar-8162)" {
+@test "a hand start --host takes the worker's start lock and refuses when another hand start holds it (ar-8162)" {
   game_ready
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
@@ -259,11 +259,10 @@ load 'fleet_dispatch_run_harness_part2'
   mkdir -p "$FLEET_DISPATCH_DIR/.start"
   exec 9>"$FLEET_DISPATCH_DIR/.start/host-razer-laptop.lock"
   flock -n 9
-  start_locks_now
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
+  DISPATCH_START_LOCK_WAIT=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
   exec 9>&-
   assert_failure
-  assert_output --partial 'start: another hand start on razer-laptop held its lock for 120s; fix-menu stays queued'
+  assert_output --partial 'start: another hand start on razer-laptop held its lock for 1s; fix-menu stays queued'
   assert_not_called 'wt new'
   [ -n "$(qitem queued fix-menu)" ] || fail "the refused hand start moved the item: $output"
 }

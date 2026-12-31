@@ -267,7 +267,7 @@ def check_pins(doc):
     tests = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(ROOT, "tests")) for f in fs]
     bats = "\n".join(read(f) for f in tests if f.endswith(".bats"))
     rs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(ROOT, ".local/src")) for f in fs if f.endswith(".rs")]
-    rs_text = None
+    rs_fns = None
     for r in rows_of(doc):
         for name in spans(r["pinned"]):
             if name.startswith("private:"):
@@ -281,8 +281,9 @@ def check_pins(doc):
             if f'@test "{name}"' in bats:
                 continue
             if re.fullmatch(r"[a-z0-9_]+", name):
-                rs_text = rs_text if rs_text is not None else "\n".join(read(f) for f in rs)
-                if re.search(r"^\s*fn " + name + r"\(\)", rs_text, re.M):
+                if rs_fns is None:
+                    rs_fns = set(re.findall(r"^[ \t]*fn ([a-z0-9_]+)\(\)", "\n".join(read(f) for f in rs), re.M))
+                if name in rs_fns:
                     continue
             bad.append(f'{r["fact"]}: no @test "{name}"')
     return bad

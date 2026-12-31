@@ -10,7 +10,7 @@ load 'common'
   run cmd_reap
   agent-queue set fix-crash agent=codex tags=tier3 >/dev/null
   fix_ended 1111111111111111111111111111111111111111 PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial 'land queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .agent)" claude
 }
@@ -21,7 +21,7 @@ load 'common'
   run cmd_reap
   fix_ended 1111111111111111111111111111111111111111 PASS
   agent-queue set fix-crash lane_run=r-green >/dev/null
-  run cmd_reap
+  reap_to_lander
   assert_output --partial 'land queue item fix-crash'
   agent-queue move fix-crash running >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 lane_run=r-red >/dev/null

@@ -11,7 +11,7 @@
 Who may take a row is `~/.config/fleet-dispatch/workers.json`, walked in file order; no worker lists projects. The `board` worker takes rows of either owner on the project's sheet, up to tier 2; the judge reads the tier, so no tag is needed.
 
 - A human-lane row the judge picks starts as an agent row does, and promote gives the row to the agent in place (`kblab board owner <p> <id> agent`, id kept). One it skips stays the human's, and that skip never expires.
-- An open human row the human approved (an `#ask/<id>/<option>` gate answered that option, every gate clear) goes to the agent each pass (`take_approved_rows`). A bare `#ask/<id>` approves nothing.
+- An open human row the human approved (an `#ask/<id>/<option>` gate answered that option, every gate clear) goes to the agent each pass (`take_approved_rows`). A bare `#ask/<id>` approves nothing. A row on the human-merge list (`DISPATCH_T3_SKIP`) stays the human's unless its answer is `start`, which takes that hold tag off before the retag.
 - An epic and a parent row (an open row names it in `#of/`) are never judged.
 
 ## Tiers
@@ -50,7 +50,7 @@ What kind of work a row is comes from its type prefix (`fix(area):`). `~/.config
 
 ## The decision sheet
 
-Every agent row only the human can decide (a route `sheet` move, held failed runs, an ask answered another way) is one line ` - <id> (<rec>): <why>` on its board's one open sheet: an approval ask whose question opens `Decision sheet:` (`sheet_join`; `agent-ask line` appends to the open one). The row is gated `#ask/<sheet>/line`, which no answer clears.
+Every agent row only the human can decide (a route `sheet` move, held failed runs, an ask answered another way) is one line ` - <id> (<rec>): <why>` on its board's one open sheet: an approval ask whose question opens `Decision sheet:` (`agent-ask line` appends to the open one). The row is gated `#ask/<sheet>/line`, which no answer clears.
 
 - Options are `recs`, `start-all` and `sheet-all`, never drop. The human may name rows first (`gm-4 sheet, gm-9 start, rest recs`); only a per-row `<id> drop` drops one.
 - Reap settles each line (`settle_sheet_line`): start retags the row `#ask/<sheet>`, which the answer clears, so it is gated work; sheet moves it to the human lane, keeping its `capability:` or taking the key the answer names (`gm-4 sheet physical`). A line notes refuses for want of a capability key joins the next sheet as a `(key)` line that only its own `<id> sheet <key>` or `<id> start` settles.
