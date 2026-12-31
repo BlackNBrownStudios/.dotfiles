@@ -7,7 +7,11 @@
 //! later run on the base branch (a queue run, a push or the schedule) passed it, or when two later
 //! runs ran its file in its tier with no failure and no result of that name: the fix renamed,
 //! deleted or skipped it, so no run can ever pass it (2026-12-30: #7767 renamed the test it fixed,
-//! and the old name held every PR). Two, as for a red: one run may have cut the test short. Any
+//! and the old name held every PR). Two, as for a red: one run may have cut the test short. A red
+//! whose file the fix deleted or renamed clears on one later run of its tier that ran no file of that
+//! name, once git shows the base deleted or renamed it since the red's base sha (`Gone`): with no
+//! file left, no run can ever show the file clean, and the ledger alone cannot tell a deleted file
+//! from one a run skipped. Any
 //! later run, not only one on a newer base: the fix PR's own queue run sits on the red base, and
 //! nothing else enqueues meanwhile; the schedule's full suite, every three hours, passes a test no
 //! queue run picks. A queue entry is built on the group ahead of it, so the entries a broken head
@@ -92,11 +96,52 @@ pub(crate) fn on_main(r: &Row, base: &str) -> bool {
     matches!(r.event.as_str(), "push" | "schedule" | "workflow_dispatch") && r.branch == base
 }
 
+/// The test files' names the base deleted or renamed since a sha (`gone_since`); empty when unknown.
+pub type Gone<'a> = &'a dyn Fn(&str) -> BTreeSet<String>;
+
+/// The names of the files `git diff --name-status -M --diff-filter=DR` deleted or renamed away:
+/// `D\tpath` and `R<score>\told\tnew`, each its old path's name.
+pub fn gone_files(name_status: &str) -> BTreeSet<String> {
+    name_status
+        .lines()
+        .filter_map(|l| {
+            let mut cols = l.split('\t');
+            let status = cols.next()?;
+            (status == "D" || status.starts_with('R')).then_some(())?;
+            let old = cols.next()?;
+            Some(old.rsplit('/').next().unwrap_or(old).to_string())
+        })
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+/// The files the base `tip` (`origin/main`) deleted or renamed since `sha`, by git in the checkout
+/// hub-cases runs in; empty when git cannot say (a sha this clone lacks), so the red stays.
+pub fn gone_since(tip: &str, sha: &str) -> BTreeSet<String> {
+    std::process::Command::new("git")
+        .args([
+            "diff",
+            "--name-status",
+            "-M",
+            "--diff-filter=DR",
+            sha,
+            tip,
+            "--",
+        ])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| gone_files(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
+}
+
 /// One test's failures on one base sha: PR -> its first and last failing start.
 type Failures = BTreeMap<u64, (i64, i64)>;
 
-/// The tests red on `base` in `rows` started at or after `since`.
-pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
+/// The tests red on `base` in `rows` started at or after `since`; `gone` names the files deleted or
+/// renamed since a red's base sha.
+pub fn reds(rows: &[Row], base: &str, since: i64, gone: Gone) -> Vec<Red> {
     let mut failed: BTreeMap<(String, String, String), Failures> = BTreeMap::new();
     for r in rows
         .iter()
@@ -133,7 +178,7 @@ pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
             test: name,
             base: sha,
         })
-        .filter(|red| !cleared(rows, red, base))
+        .filter(|red| !cleared(rows, red, base, gone))
         .collect();
     // one red a test: the newest base's
     out.sort_by(|a, b| (&a.file, &a.test, b.at).cmp(&(&b.file, &b.test, a.at)));
@@ -147,16 +192,22 @@ const GONE_RUNS: usize = 2; // mechanism: the two runs a red takes, not a tuning
 /// Whether runs on `base` started after the red's last failure show it over: one passed the test, or
 /// `GONE_RUNS` ran the file in the red's tier with no failure, all of them after the test last failed
 /// on any base. The ledger keeps no skipped or cut case, so a clean run without a row of the test
-/// means it is gone, or that run lost it.
-fn cleared(rows: &[Row], red: &Red, base: &str) -> bool {
+/// means it is gone, or that run lost it. Or one later run of the red's tier ran no file of its name
+/// and `gone` says the base deleted or renamed that file since the red's base sha.
+fn cleared(rows: &[Row], red: &Red, base: &str, gone: Gone) -> bool {
     // each later run of the file in that tier: its start, and whether all of it passed
     let mut runs: BTreeMap<u64, (i64, bool)> = BTreeMap::new();
+    // each later run of the red's tier: its start, and whether it ran a file of the red's name
+    let mut tier_runs: BTreeMap<u64, (i64, bool)> = BTreeMap::new();
     let mut failed_at = red.at;
     for r in rows {
         if r.started <= red.at || !on_base(r, base) {
             continue;
         }
         let (file, name) = test_of(r);
+        if red.tiers.contains(&r.tier) {
+            tier_runs.entry(r.run).or_insert((r.started, false)).1 |= file == red.file;
+        }
         if file != red.file {
             continue;
         }
@@ -171,8 +222,14 @@ fn cleared(rows: &[Row], red: &Red, base: &str) -> bool {
             runs.entry(r.run).or_insert((r.started, true)).1 &= passed;
         }
     }
-    let gone = |&(at, clean): &(i64, bool)| clean && at > failed_at;
-    runs.into_values().filter(gone).count() >= GONE_RUNS
+    let renamed = |&(at, clean): &(i64, bool)| clean && at > failed_at;
+    if runs.into_values().filter(renamed).count() >= GONE_RUNS {
+        return true;
+    }
+    tier_runs
+        .into_values()
+        .any(|(at, ran)| !ran && at > failed_at)
+        && gone(&red.base).contains(&red.file)
 }
 
 fn stem(file: &str) -> String {
@@ -231,8 +288,9 @@ pub fn held(
     since: i64,
     files: &BTreeSet<String>,
     head: &str,
+    gone: Gone,
 ) -> Vec<Red> {
-    reds(rows, base, since)
+    reds(rows, base, since, gone)
         .into_iter()
         .filter(|red| !files.iter().any(|p| fixes(red, p)) && !passed_since(rows, red, head))
         .collect()
@@ -245,6 +303,11 @@ mod tests {
     const BASE: &str = "d72bc04c8e9d8f960d77018ed9896c1abae34750";
     const NEWER: &str = "5e0ca85605181871e7c8ba7b42dfff1e1f196b34";
     const KPI: &str = "kpi: a dark host leaves worktrees_held unreadable";
+
+    /// A base that deleted or renamed no file.
+    fn none(_: &str) -> BTreeSet<String> {
+        BTreeSet::new()
+    }
 
     /// A queue run's row of PR `pr` on base `sha`, started at `t`, the class given as `class`.
     fn queue(pr: u64, sha: &str, t: i64, class: &str, name: &str, result: &str) -> Row {
@@ -278,7 +341,7 @@ mod tests {
             ),
             kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
         ];
-        let red = reds(&rows, "main", 0);
+        let red = reds(&rows, "main", 0, &none);
         assert_eq!(red.len(), 1, "{red:?}");
         assert_eq!(red[0].file, "fleet_bench_kpi.bats");
         assert_eq!(red[0].test, KPI);
@@ -291,12 +354,12 @@ mod tests {
     #[test]
     fn a_single_failure_or_one_pr_failing_twice_does_not_read_red() {
         let one = [kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed")];
-        assert!(reds(&one, "main", 0).is_empty());
+        assert!(reds(&one, "main", 0, &none).is_empty());
         let same_pr = [
             kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
             kpi(6060, BASE, 300, "fleet_bench_kpi.bats", "failed"),
         ];
-        assert!(reds(&same_pr, "main", 0).is_empty());
+        assert!(reds(&same_pr, "main", 0, &none).is_empty());
     }
 
     #[test]
@@ -305,23 +368,25 @@ mod tests {
             kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
             kpi(5930, NEWER, 200, "fleet_bench_kpi.bats", "failed"),
         ];
-        assert!(reds(&bases, "main", 0).is_empty());
+        assert!(reds(&bases, "main", 0, &none).is_empty());
         assert!(reds(
             &[bases[0].clone(), kpi(5930, BASE, 200, "x.bats", "failed")],
             "main",
-            0
+            0,
+            &none
         )
         .is_empty());
         let mut pr_run = kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed");
         pr_run.event = "pull_request".into();
-        assert!(reds(&[bases[0].clone(), pr_run], "main", 0).is_empty());
+        assert!(reds(&[bases[0].clone(), pr_run], "main", 0, &none).is_empty());
         assert!(reds(
             &[
                 bases[0].clone(),
                 kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed")
             ],
             "release",
-            0
+            0,
+            &none
         )
         .is_empty());
     }
@@ -337,7 +402,7 @@ mod tests {
             tier: "ui".into(),
             ..queue(t as u64, BASE, t, file, KPI, "failed")
         });
-        let with = |more: &[Row]| reds(&[&red[..], more].concat(), "main", 0).len();
+        let with = |more: &[Row]| reds(&[&red[..], more].concat(), "main", 0, &none).len();
         let new = |t, result| row(6070, t, "its new name", result, "ui");
         let clean = [new(300, "passed"), new(400, "passed")];
         assert_eq!(with(&clean), 0, "the fix renamed the test");
@@ -375,7 +440,7 @@ mod tests {
             kpi(6020, BASE, 50, "fleet_bench_kpi.bats", "passed"),
         ];
         assert_eq!(
-            reds(&rows, "main", 0).len(),
+            reds(&rows, "main", 0, &none).len(),
             1,
             "a pass before the failures is no clear"
         );
@@ -387,19 +452,19 @@ mod tests {
             "passed",
         ));
         assert!(
-            reds(&rows, "main", 0).is_empty(),
+            reds(&rows, "main", 0, &none).is_empty(),
             "a pass on a newer base clears it"
         );
         // the fix PR's own queue run, on the red base, clears it too
         rows.pop();
         rows.push(kpi(6057, BASE, 300, "fleet_bench_kpi.bats", "passed"));
-        assert!(reds(&rows, "main", 0).is_empty());
+        assert!(reds(&rows, "main", 0, &none).is_empty());
         // a pull_request run's pass is not main's
         rows.pop();
         let mut pr_run = kpi(6057, BASE, 300, "fleet_bench_kpi.bats", "passed");
         pr_run.event = "pull_request".into();
         rows.push(pr_run);
-        assert_eq!(reds(&rows, "main", 0).len(), 1);
+        assert_eq!(reds(&rows, "main", 0, &none).len(), 1);
     }
 
     #[test]
@@ -408,7 +473,7 @@ mod tests {
             kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
             kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
         ];
-        assert!(reds(&rows, "main", 150).is_empty());
+        assert!(reds(&rows, "main", 150, &none).is_empty());
     }
 
     #[test]
@@ -424,7 +489,8 @@ mod tests {
                 "main",
                 0,
                 &set(&["docs/x.md", ".local/bin/agent-land"]),
-                ""
+                "",
+                &none
             )
             .len(),
             1
@@ -434,7 +500,8 @@ mod tests {
             "main",
             0,
             &set(&["tests/unit/fleet_bench/fleet_bench_kpi.bats"]),
-            ""
+            "",
+            &none
         )
         .is_empty());
         assert!(held(
@@ -442,15 +509,32 @@ mod tests {
             "main",
             0,
             &set(&[".local/src/fleet-bench/fleet-bench"]),
-            ""
+            "",
+            &none
         )
         .is_empty());
         assert_eq!(
-            held(&rows, "main", 0, &set(&[".local/src/fleet/src/lib.rs"]), "").len(),
+            held(
+                &rows,
+                "main",
+                0,
+                &set(&[".local/src/fleet/src/lib.rs"]),
+                "",
+                &none
+            )
+            .len(),
             1
         );
         assert_eq!(
-            held(&rows, "main", 0, &set(&[".local/bin/fleet-benchmark"]), "").len(),
+            held(
+                &rows,
+                "main",
+                0,
+                &set(&[".local/bin/fleet-benchmark"]),
+                "",
+                &none
+            )
+            .len(),
             1
         );
         let named = Red {
@@ -475,7 +559,7 @@ mod tests {
             ..kpi(0, BASE, t, "/work/tests/unit/fleet_bench_kpi.bats", result)
         };
         let fix = ".local/src/fleet/src/lib.rs";
-        let none = BTreeSet::new();
+        let no_files = BTreeSet::new();
         let red = vec![
             kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
             kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
@@ -483,7 +567,7 @@ mod tests {
         // the reds still held with one pull_request run on BRANCH at T, asked for HEAD
         let n = |branch: &str, t: i64, result: &str, head: &str| {
             let rows = [red.clone(), vec![pr_run(branch, t, result)]].concat();
-            held(&rows, "main", 0, &none, head).len()
+            held(&rows, "main", 0, &no_files, head, &none).len()
         };
         // the fix lives in a file no name matches; its own run on the red main passed the test
         assert_eq!(n("agent-3-fix", 150, "passed", "agent-3-fix"), 0);
@@ -492,7 +576,76 @@ mod tests {
         assert_eq!(n("agent-9-x", 150, "passed", "agent-3-fix"), 1);
         assert_eq!(n("agent-3-fix", 150, "failed", "agent-3-fix"), 1);
         assert_eq!(n("", 150, "passed", ""), 1);
-        assert!(!fixes(&reds(&red, "main", 0)[0], fix));
+        assert!(!fixes(&reds(&red, "main", 0, &none)[0], fix));
+    }
+
+    #[test]
+    fn a_red_whose_file_the_fix_deleted_or_renamed_clears_on_a_later_run_of_its_tier() {
+        let file = "artifact_download_action.bats";
+        let red = [100, 200].map(|t| Row {
+            tier: "ui".into(),
+            ..queue(t as u64, BASE, t, file, KPI, "failed")
+        });
+        // a later run of the tier that ran other files and none named `file`
+        let other = |t, tier: &str| Row {
+            tier: tier.into(),
+            ..queue(6070, NEWER, t, "notes_find.bats", "x", "passed")
+        };
+        let later = [other(300, "ui")];
+        let n = |more: &[Row], gone: &dyn Fn(&str) -> BTreeSet<String>| {
+            reds(&[&red[..], more].concat(), "main", 0, gone).len()
+        };
+        let deleted =
+            gone_files("M\ttests/unit/lint.sh\nD\ttests/unit/ci/artifact_download_action.bats\n");
+        let renamed = gone_files("R087\ttests/unit/ci/artifact_download_action.bats\ttests/unit/ci/artifact_fetch.bats\n");
+        let by = |names: &BTreeSet<String>| {
+            let names = names.clone();
+            move |sha: &str| {
+                if sha == BASE {
+                    names.clone()
+                } else {
+                    BTreeSet::new()
+                }
+            }
+        };
+        assert_eq!(n(&later, &by(&deleted)), 0, "the fix deleted the file");
+        assert_eq!(n(&later, &by(&renamed)), 0, "the fix renamed the file");
+        assert_eq!(
+            n(&later, &none),
+            1,
+            "skipped, with no delete or rename in the fix"
+        );
+        assert_eq!(
+            n(&[], &by(&deleted)),
+            1,
+            "no later run shows the file gone from main"
+        );
+        assert_eq!(
+            n(&[other(300, "integ")], &by(&deleted)),
+            1,
+            "another tier says nothing"
+        );
+        let early = [other(150, "ui")];
+        assert_eq!(n(&early, &by(&deleted)), 1, "an earlier run says nothing");
+        let twin = [
+            other(300, "ui"),
+            Row {
+                tier: "ui".into(),
+                ..queue(6070, NEWER, 300, file, "y", "passed")
+            },
+        ];
+        assert_eq!(
+            n(&twin, &by(&deleted)),
+            1,
+            "a file of that name still ran in the tier"
+        );
+        let pr_runs = later.clone().map(|r| Row {
+            event: "pull_request".into(),
+            ..r
+        });
+        assert_eq!(n(&pr_runs, &by(&deleted)), 1, "a PR's own run is not main");
+        let moved = gone_files("M\ta.bats\nA\tb.bats\n");
+        assert!(moved.is_empty(), "{moved:?}");
     }
 
     #[test]
