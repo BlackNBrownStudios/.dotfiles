@@ -48,6 +48,7 @@ setup() {
   ss_stub # the PR store answers nothing (no merged PR) unless a test writes one with merged_in_store
   sandbox_split_tool wt shared # the binary under test, run as `wt <verb>`
   # The bash helpers some tests pin beside it: PANEL_TAB and panel_session_name, main_checkout and host_creds.
+  SELF="$REPO_ROOT/.local/src/tmux/panel-lib.sh" # panel-lib reads its caller's path; no tmux script is the caller now
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/src/tmux/panel-lib.sh"
   # shellcheck source=/dev/null

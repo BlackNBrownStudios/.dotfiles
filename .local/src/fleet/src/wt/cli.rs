@@ -36,7 +36,7 @@ Verbs:
                     uncommitted work back in the files. The bundle stays.
   archive <path|name>
                     save a HELD tree (nobody in it, work on no remote) to a verified bundle
-                    under ~/.agent/archive/worktrees/<repo>/, uncommitted work included, then
+                    in the archive store (worktrees/<repo>/), uncommitted work included, then
                     remove it. Refuses a landed or claimed tree. rc 1 kept, 2 failed.
   bundle-state <file.bundle>
                     whether the commits a bundle holds have landed: `landed`,
@@ -74,6 +74,7 @@ pub fn run(args: &[String]) -> i32 {
             rest.first().copied().unwrap_or(""),
             rest.get(1).copied().unwrap_or(""),
         ),
+        ["_recycle", p, n, base] => super::recycle::run(p, n, base),
         ["done", rest @ ..] => done::done(rest),
         ["reap", rest @ ..] => reap::reap(rest),
         ["revive", rest @ ..] => reap::revive(rest),

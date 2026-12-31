@@ -204,15 +204,7 @@ fn rows_verb(a: &[&str]) -> Option<i32> {
                 if recycle { "recycle" } else { "fresh" }
             )])
         }
-        ["recycle", p, n, base] => match recycle::recycle(p, n, base) {
-            Ok(()) => 0,
-            Err(e) => {
-                if !e.is_empty() {
-                    recycle::warn(&e);
-                }
-                1
-            }
-        },
+        ["recycle", p, n, base] => recycle::run(p, n, base),
         ["agent-world"] => one(pane::agent_world("")),
         ["agent-world", s] => one(pane::agent_world(s)),
         ["focus", s] => pane::focus(s),
