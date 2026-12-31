@@ -314,7 +314,7 @@ fn staged(
         "stuck": stuck,
         "only": only,
         "needs_you": needs_you,
-        "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
+        "sel": sel_row.map(|x| detail(r, x, now)),
     });
     if stage == "inbox" {
         v["page"] = json!([inbox_section(r, &kept, table, now.timestamp())]);
@@ -456,6 +456,14 @@ fn paged(
     table::page(kept, table, page, per);
 }
 
+/// An item's opened view: its queue view and the rows it offers (`flow::items::actions`), which
+/// `queue.js` draws as they come.
+fn detail(r: &Read, x: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> Value {
+    let mut v = crate::queue::row_view(x, now);
+    v["actions"] = json!(items::actions(r.actions, x.item));
+    v
+}
+
 /// Each shown row as Flow draws it: the list's json plus `held` and `detail`, the record its opened
 /// view draws (the item's queue view, or the inbox line with its kept answer).
 fn rows_out(
@@ -471,7 +479,7 @@ fn rows_out(
             v["held"] = json!(t.held());
             let item = t.queue_item.as_deref().and_then(|s| by_slug.get(s));
             if let Some(&(_, x)) = item {
-                v["detail"] = crate::queue::row_view(x, now);
+                v["detail"] = detail(r, x, now);
             } else if t.stage == "inbox" {
                 let from = t.project.as_deref().unwrap_or("outbox");
                 if let Some(l) = lines.get(&(
@@ -711,8 +719,7 @@ mod tests {
             errors(json!({"why": "the record is 70 minutes old"})),
             json!(["the groups are not counted: the record is 70 minutes old"])
         );
-        let sorted =
-            json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0});
+        let sorted = json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0, "off": 0});
         assert_eq!(errors(json!({ "sorted": sorted })), json!([]));
         assert_eq!(
             errors(json!({"sorted": {"working": 1}}))
@@ -860,7 +867,8 @@ mod tests {
         };
         let qrows = queue.rows(now);
         let inbox = [thought()];
-        let actions = BTreeMap::new();
+        let names = |n: &[&str]| n.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let actions = BTreeMap::from([("done".into(), names(&["item-reopen", "item-link"]))]);
         let r = Read {
             feed: &feed,
             items: &today,
@@ -907,6 +915,11 @@ mod tests {
         let done = staged_answer("done", &[]);
         assert_eq!(done["preset"], "stage:done closed:2026-12-07");
         assert_eq!(items(&done), ["d1"], "done lists what closed today");
+        assert_eq!(
+            done["rows"][0]["detail"]["actions"],
+            json!(["item-link"]),
+            "the opened item offers what flow::items::actions keeps: no reopen on an ok close"
+        );
     }
 
     #[test]
@@ -1056,7 +1069,10 @@ mod tests {
             parts.into_iter().find(|p| p["kind"] == "table").unwrap()
         };
         let b = staged_answer("backlog", &[("cq", "ar-2")]);
-        assert_eq!(b["preset"], "stage:backlog owner:agent -state:started");
+        assert_eq!(
+            b["preset"],
+            "stage:backlog owner:agent -state:started -state:off"
+        );
         assert!(
             table(&b)["rows"].as_array().unwrap().is_empty(),
             "the human row is not the agent board"
