@@ -941,14 +941,24 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   assert_line --partial 'a reap holds '
   assert_line --partial ' game:gs-1 game:gs-2'
   refute_output --partial 'route: settled'
-  # with .reap free, route itself runs the settle move (entry.rs route_settle_verb, in process): reap's sweeps, here
-  run cmd_route
-  assert_success
-  refute_output --partial 'a reap holds '
-  assert_line --partial 'route: settled '
   # NEGATIVE CONTROL: an open row with no live item is no settle; a started row a live item names is owned.
   run moves_of gm-1
   assert_output 'gm-1 ready true -'
+}
+
+# P239a review: route ran its settle through the bash entry's route-settle arm, which went native, so the
+# settle failed unseen. With .reap free, route itself takes reap's lock (route_settle, in process).
+@test "route: with .reap free, route itself runs the settle move under reap's lock, in process" {
+  route_board
+  row game agent gs-1 "- [/] fix(game): its item was cancelled $T <!-- id:gs-1 -->"
+  row game agent gs-2 "- [/] fix(game): its item landed $T <!-- id:gs-2 -->"
+  rm -f "$FLEET_DISPATCH_DIR/.reap"
+  run cmd_route
+  assert_success
+  assert_line 'fleet-dispatch: routed 3 unowned row(s) to their owner'
+  refute_output --partial 'a reap holds '
+  refute_output --partial 'usage'
+  [ -e "$FLEET_DISPATCH_DIR/.reap" ] || fail "route ran no settle: .reap never opened"
 }
 
 @test "row-state: a started plan row an item or a gated phase row owns (row_owned) reads that owner, not settle; with the gated row's owner gone it is unowned with no move, the streak's (ar-9104)" {
