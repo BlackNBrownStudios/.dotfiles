@@ -442,7 +442,9 @@ struct Facts {
     unpassed: Vec<String>,
     /// The first file its head changes that tests every PR, read at the first look.
     ci: Option<String>,
-    /// When its checks began, the earliest start among them: they built the base as it stood then.
+    /// When its head was committed, read at the first look: its checks built the base as it stood at the push that
+    /// started them, which is no earlier. A start time is no such bound, since a re-run builds the merge ref it was
+    /// first given.
     began: Option<String>,
     /// The files its head changes, one a line, read at the first look.
     files: String,
@@ -465,9 +467,10 @@ impl Facts {
             f.lacks.push("it has no review status and is not in the queue, so no landing has settled whether it needs a review".into());
         }
         let path = format!("repos/{}/pulls/{n}/commits?per_page=100", at.repo);
-        let each = ".[] | {sha, parents: [.parents[].sha]}";
+        let each = ".[] | {sha, parents: [.parents[].sha], date: .commit.committer.date}";
         let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
         f.never.extend(unsquashable(&f.head, &ans, &at.base));
+        f.began = committed(&f.head, &ans);
         let path = format!("repos/{}/pulls/{n}/files?per_page=100", at.repo);
         let each = ".[] | .filename, (.previous_filename // empty)";
         f.files = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
@@ -487,7 +490,7 @@ impl Facts {
         Ok(())
     }
 
-    /// Hold a PR when a commit the base took after its checks began changes a file it changes too: the two merge clean
+    /// Hold a PR when a commit the base took after its head was committed changes a file it changes too: the two merge clean
     /// and were never built together. #7645's checks ran at 11:47, #7589 changed planfile.rs at 12:15, and the forced
     /// merge at 12:43 left main unable to compile for 28 minutes (ar-13043). The base's moves come from the activity
     /// API, by when they landed: a queued commit carries the time the queue built it, not when it reached the base.
@@ -513,7 +516,7 @@ impl Facts {
         let rebuild = format!("merge {} into its branch so its checks build both", at.base);
         if since.len() >= LISTED_MOVES {
             self.lacks.push(format!(
-                "{} moved more than {LISTED_MOVES} times since its checks began at {began}: {rebuild}",
+                "{} moved more than {LISTED_MOVES} times since its head was committed at {began}: {rebuild}",
                 at.base
             ));
             return Ok(());
@@ -532,7 +535,7 @@ impl Facts {
             None => return Ok(()),
         };
         self.lacks.push(format!(
-            "{} changed {what} after its checks began at {began} ({}..{}): {rebuild}",
+            "{} changed {what} after its head was committed at {began} ({}..{}): {rebuild}",
             at.base,
             &from[..from.len().min(8)],
             &to[..to.len().min(8)]
@@ -572,7 +575,6 @@ impl Facts {
             title: text("title"),
             state: text("state"),
             head: text("headRefOid"),
-            began: began(&v),
             ..Facts::default()
         };
         if f.head.is_empty() {
@@ -633,14 +635,11 @@ impl Facts {
     }
 }
 
-/// When the head's checks began: the earliest start among them. GitHub writes year 1 for a check not started yet.
-fn began(pr: &Value) -> Option<String> {
-    let starts = pr.at("statusCheckRollup").items().iter();
-    let starts = starts.filter_map(|c| c.at("startedAt").as_str());
-    starts
-        .filter(|t| !t.starts_with("0001"))
-        .min()
-        .map(String::from)
+/// When HEAD was committed, from the PR's own commits (one JSON object a line); None when they do not list it.
+fn committed(head: &str, commits: &str) -> Option<String> {
+    let rows = json::values(commits);
+    let row = rows.iter().find(|c| c.at("sha").as_str() == Some(head))?;
+    row.at("date").as_str().map(String::from)
 }
 
 /// Whether the head has a passed check NAME. A skipped one is no pass: GitHub takes it, but it tested nothing.
@@ -802,6 +801,7 @@ impl Force<'_> {
             let pr = self.at.pr(&shown.n);
             now.read_ci(self.at, &pr, shown.ci.clone())?;
             now.files.clone_from(&shown.files);
+            now.began.clone_from(&shown.began);
             now.read_base(self.at, &pr)?;
             if let Some(stop) = now.stop(self.anyway.contains(&shown.n)) {
                 return Err(stop);

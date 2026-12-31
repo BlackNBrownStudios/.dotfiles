@@ -54,8 +54,6 @@ struct Pr {
     status: &'static str,
     conclusion: &'static str,
     review: Option<&'static str>,
-    /// When its gate check began, None for a rollup that says no start.
-    began: Option<&'static str>,
 }
 
 impl Pr {
@@ -69,7 +67,6 @@ impl Pr {
             status: "COMPLETED",
             conclusion: "SUCCESS",
             review: Some("SUCCESS"),
-            began: None,
         }
     }
 
@@ -78,11 +75,8 @@ impl Pr {
         let status = self.review.map_or(String::new(), |s| {
             format!(r#",{{"context":"{review}","state":"{s}"}}"#)
         });
-        let began = self
-            .began
-            .map_or(String::new(), |t| format!(r#","startedAt":"{t}""#));
         format!(
-            r#"{{"number":{n},"title":"pr {n}","state":"{}","isDraft":{},"mergeable":"{}","headRefOid":"{}","baseRefName":"main","statusCheckRollup":[{{"name":"{}","workflowName":"tests","status":"{}","conclusion":"{}","detailsUrl":"https://x/actions/runs/1/job/2"{began}}}{status}]}}"#,
+            r#"{{"number":{n},"title":"pr {n}","state":"{}","isDraft":{},"mergeable":"{}","headRefOid":"{}","baseRefName":"main","statusCheckRollup":[{{"name":"{}","workflowName":"tests","status":"{}","conclusion":"{}","detailsUrl":"https://x/actions/runs/1/job/2"}}{status}]}}"#,
             self.state,
             self.draft,
             self.mergeable,
@@ -753,17 +747,14 @@ fn a_bypass_that_does_not_close_is_said_loudly_with_the_command_that_closes_it()
 }
 
 #[test]
-fn a_pr_whose_checks_began_before_the_base_changed_a_file_it_changes_is_skipped_and_anyway_lets_it_past(
-) {
+fn a_pr_committed_before_the_base_changed_a_file_it_changes_is_skipped_and_anyway_lets_it_past() {
     // #7645 (ar-13043): green at 11:47, #7589 changed planfile.rs at 12:15, forced in at 12:43, main stopped compiling
     let r = |compared: &'static str| {
-        let mut r = Repo::new().pr(
+        let mut r = Repo::new();
+        r.commits = vec![(
             "7",
-            vec![Pr {
-                began: Some("2026-12-31T19:47:44Z"),
-                ..Pr::of("7")
-            }],
-        );
+            r#"{"sha":"head7","parents":["base1"],"date":"2026-12-31T19:47:04Z"}"#,
+        )];
         r.files = vec![("7", "fleet/src/queue/planfile.rs\nfleet/src/sync.rs")];
         r.moves = concat!(
             r#"{"timestamp":"2026-12-31T20:15:50Z","before":"base2","after":"base3"}"#,
@@ -778,9 +769,9 @@ fn a_pr_whose_checks_began_before_the_base_changed_a_file_it_changes_is_skipped_
         assert_eq!(unjam(&["7"]), 1);
         assert!(said(
             &s,
-            "#7 pr 7: skipped, main changed fleet/src/queue/planfile.rs, which it changes too, after its checks began at 2026-12-31T19:47:44Z (base2..base3): merge main into its branch so its checks build both (to merge it all the same: --anyway 7)"
+            "#7 pr 7: skipped, main changed fleet/src/queue/planfile.rs, which it changes too, after its head was committed at 2026-12-31T19:47:04Z (base2..base3): merge main into its branch so its checks build both (to merge it all the same: --anyway 7)"
         ), "{:?}", s.said());
-        // only the move after its checks began is compared
+        // only the move after its head was committed is compared
         assert_eq!(s.count("/compare/base2...base3"), 1);
         assert!(steps(&s).is_empty());
     }
