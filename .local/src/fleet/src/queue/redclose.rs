@@ -5,7 +5,9 @@
 //! The watch check: a red item for a Sentinel watch (item_watch) closes ok only while the watch reads OK on a
 //! recheck (watch_probe), not known here, quarantined under an owner, or routed to `alert` or `owned:<row>`
 //! (watch_route_owned: such an item's job is the ask or the owner, not the red). Its fix lands with agent-land,
-//! which resolves the watch with the PR.
+//! which resolves the watch with the PR. An `errored since` item (errored) is the probe's fault, not the watched
+//! system's, so it closes once the probe reads again, TRIP included: triage retires its row then and files the trip
+//! as a row of its own (ar-11580, ar-12843).
 //!
 //! The cause check: a red item with a cause: and no watch (a runner, unit, alert, log or hold red) closes ok while
 //! triage still lists that cause (`fleet-triage triage --causes`) only once it holds its proof: merged:, which
@@ -556,6 +558,12 @@ fn watch_check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
         }
         return 0;
     }
+    if errored(&i.title) {
+        if let Some(st) = recheck_state(&out, &w).filter(|s| s.starts_with("TRIP")) {
+            said.push(format!("agent-queue: watch {w} reads again ({st}), so its errored-since red is gone; the trip is a row of its own"));
+            return 0;
+        }
+    }
     let slug = i.slug;
     said.push(format!("agent-queue: {slug} is a red item for watch {w}, and done ok would say that red is gone: {out}. Land its fix with agent-land <N>, which resolves the watch with the PR and closes the item once it reads OK; a PR that fixed one KPI of a many-KPI watch leaves the item in review (agent-queue move {slug} review) until the watch reads OK"));
     // gate: aq-watch-close
@@ -603,6 +611,23 @@ fn item_watch(tags: &str, title: &str) -> Option<String> {
     key_watch(&Ere::new(WATCH_KEY_ERE), title).filter(|w| !w.is_empty())
 }
 
+/// errored: whether a red item's title is a watch's ERROR row (routes::watch_error_title), `check(watch): <w> errored
+/// since <day>`: its probe could not run, and a probe that runs again clears it, whatever it reads.
+fn errored(title: &str) -> bool {
+    crate::bench::routes::is_error_key(title)
+}
+
+/// json_errored: errored of a queue item's JSON title, for watch_close_held.
+pub(crate) fn json_errored(item: &Value) -> bool {
+    errored(&json_red(item).1)
+}
+
+/// The state a recheck refusal (probe) ends with, the loop's `<w> <state>` line, else none.
+fn recheck_state<'a>(out: &'a str, w: &str) -> Option<&'a str> {
+    let mut f = out.rsplit_once(": ")?.1.split_whitespace();
+    (f.next()? == w).then(|| f.next()).flatten()
+}
+
 /// json_watch: item_watch of a queue item's JSON: its tags, and its title or else its task's first line.
 pub(crate) fn json_watch(item: &Value) -> Option<String> {
     let (tags, title) = json_red(item);
@@ -640,13 +665,24 @@ pub(crate) fn sentinel_state() -> PathBuf {
 }
 
 /// watch_close_held: true while watch `w` would refuse its red item's close: its state reads TRIP or ERROR (a probe
-/// that errors refuses it too), from a run at or after `epoch` when one is given, and triage routes it to neither
+/// that errors refuses it too; only ERROR for an `errored` item, whose probe reading again clears it), from a run at or after `epoch` when one is given, and triage routes it to neither
 /// `alert` nor `owned:` and no owner holds it in quarantine. A trip older than `epoch` is the one a fix already
 /// answered.
-pub(crate) fn watch_close_held(p: &dyn Progs, st: &Path, w: &str, epoch: &str) -> bool {
+pub(crate) fn watch_close_held(
+    p: &dyn Progs,
+    st: &Path,
+    w: &str,
+    errored: bool,
+    epoch: &str,
+) -> bool {
     let read =
         |ext: &str| std::fs::read_to_string(st.join(format!("{w}.{ext}"))).unwrap_or_default();
-    if !matches!(read("state").trim_end_matches('\n'), "TRIP" | "ERROR") {
+    let held: &[&str] = if errored {
+        &["ERROR"]
+    } else {
+        &["TRIP", "ERROR"]
+    };
+    if !held.contains(&read("state").trim_end_matches('\n')) {
         return false;
     }
     if !epoch.is_empty() {
@@ -864,6 +900,39 @@ mod tests {
             "{said:?}"
         );
         assert!(said[0].starts_with("agent-queue: fix-w is a red item for watch gw-errors"));
+    }
+
+    #[test]
+    fn an_errored_item_closes_once_its_probe_reads_again_even_as_a_trip() {
+        const ERRORED: &str = "check(watch): pr-blocked errored since 2026-12-31";
+        let trip = fake(
+            &["watch-companion-loop"],
+            &[("recheck pr-blocked", 1, "pr-blocked                   TRIP")],
+        );
+        let (rc, said) = check(&red("red watch", ERRORED), &trip, &no_file());
+        assert_eq!(rc, 0, "{said:?}");
+        assert!(
+            said[0].contains("watch pr-blocked reads again (TRIP)"),
+            "{said:?}"
+        );
+        let error = fake(
+            &["watch-companion-loop"],
+            &[(
+                "recheck pr-blocked",
+                1,
+                "pr-blocked                   ERROR",
+            )],
+        );
+        assert_eq!(
+            check(&red("red watch", ERRORED), &error, &no_file()).0,
+            EX_WATCH_OPEN
+        );
+        // A tripped item still waits for OK: its trip is the red.
+        let tripped = "check(watch): pr-blocked tripped since 2026-12-31";
+        assert_eq!(
+            check(&red("red watch", tripped), &trip, &no_file()).0,
+            EX_WATCH_OPEN
+        );
     }
 
     #[test]
@@ -1338,26 +1407,38 @@ mod tests {
     fn a_tripped_or_erroring_watch_holds_the_close_unless_routed_or_quarantined() {
         let none = fake(&[], &[]);
         let trip = state_dir("trip", "TRIP", None);
-        assert!(watch_close_held(&none, &trip, "qa", ""));
+        assert!(watch_close_held(&none, &trip, "qa", false, ""));
         let error = state_dir("error", "ERROR", None);
-        assert!(watch_close_held(&none, &error, "qa", ""));
+        assert!(watch_close_held(&none, &error, "qa", false, ""));
         let ok = state_dir("ok", "OK", None);
         let quiet = fake(&[], &[]);
-        assert!(!watch_close_held(&quiet, &ok, "qa", ""));
+        assert!(!watch_close_held(&quiet, &ok, "qa", false, ""));
         assert!(quiet.calls.borrow().is_empty(), "an OK state costs no call");
-        assert!(!watch_close_held(&none, &trip, "other", ""));
+        assert!(!watch_close_held(&none, &trip, "other", false, ""));
         let routed = fake(&[], &[("--route", 0, "watch qa\talert")]);
-        assert!(!watch_close_held(&routed, &trip, "qa", ""));
+        assert!(!watch_close_held(&routed, &trip, "qa", false, ""));
         let unrouted = fake(&[], &[("--route", 0, "watch qa\tqueue")]);
-        assert!(watch_close_held(&unrouted, &trip, "qa", ""));
+        assert!(watch_close_held(&unrouted, &trip, "qa", false, ""));
         let held = fake(&[], &[("quarantined", 0, "qa\t2026-12-30\tagent-3\twhy")]);
-        assert!(!watch_close_held(&held, &trip, "qa", ""));
+        assert!(!watch_close_held(&held, &trip, "qa", false, ""));
         let ownerless = fake(&[], &[("quarantined", 0, "qa\t2026-12-30\t-\twhy")]);
-        assert!(watch_close_held(&ownerless, &trip, "qa", ""));
+        assert!(watch_close_held(&ownerless, &trip, "qa", false, ""));
         // A quarantine list the loop could not read holds nothing back: the close stays held.
         let unread = fake(&[], &[("quarantined", 1, "qa\t2026-12-30\tagent-3\twhy")]);
-        assert!(watch_close_held(&unread, &trip, "qa", ""));
+        assert!(watch_close_held(&unread, &trip, "qa", false, ""));
         for d in [trip, error, ok] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_errored_item_is_held_by_an_error_only() {
+        let none = fake(&[], &[]);
+        let trip = state_dir("errored-trip", "TRIP", None);
+        assert!(!watch_close_held(&none, &trip, "qa", true, ""));
+        let error = state_dir("errored-error", "ERROR", None);
+        assert!(watch_close_held(&none, &error, "qa", true, ""));
+        for d in [trip, error] {
             std::fs::remove_dir_all(d).unwrap();
         }
     }
@@ -1366,12 +1447,12 @@ mod tests {
     fn with_an_epoch_only_a_reading_at_or_after_it_holds() {
         let none = fake(&[], &[]);
         let d = state_dir("epoch", "TRIP", Some("200"));
-        assert!(watch_close_held(&none, &d, "qa", "200"));
-        assert!(watch_close_held(&none, &d, "qa", "150"));
-        assert!(!watch_close_held(&none, &d, "qa", "201"));
-        assert!(!watch_close_held(&none, &d, "qa", "x1"));
+        assert!(watch_close_held(&none, &d, "qa", false, "200"));
+        assert!(watch_close_held(&none, &d, "qa", false, "150"));
+        assert!(!watch_close_held(&none, &d, "qa", false, "201"));
+        assert!(!watch_close_held(&none, &d, "qa", false, "x1"));
         let unread = state_dir("unread", "TRIP", None);
-        assert!(!watch_close_held(&none, &unread, "qa", "1"));
+        assert!(!watch_close_held(&none, &unread, "qa", false, "1"));
         for d in [d, unread] {
             std::fs::remove_dir_all(d).unwrap();
         }
