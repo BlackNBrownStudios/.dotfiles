@@ -325,7 +325,7 @@ fn no_yes_no_change_an_n_and_a_closed_stdin() {
     }
 }
 
-/// The asks under a scratch root, and queue item x, which #7's body names and whose merge ask holds the human's yes.
+/// The asks under a scratch root, and queue item x, which #7's body names and whose force ask holds the human's yes.
 struct Asks(fleet_base::test_util::Scratch);
 
 impl Asks {
@@ -340,10 +340,15 @@ impl Asks {
         fleet_base::test_util::write(&self.0 .0.join(format!("agent-runtime/{id}.md")), &body);
     }
 
-    /// Point S at these asks, item x recording MERGE_ASK, and a post that files ask B2.
-    fn hold(&self, s: &Script, merge_ask: &str) {
+    /// Point S at these asks, item x recording FORCE_ASK, and a post that files ask B2.
+    fn hold(&self, s: &Script, force_ask: &str) {
+        self.hold_with(s, force_ask, "");
+    }
+
+    /// hold, with item x also recording the lander's MERGE_ASK.
+    fn hold_with(&self, s: &Script, force_ask: &str, merge_ask: &str) {
         let item = format!(
-            r#"{{"slug":"x","project":"agent-runtime","title":"t","merge_ask":"{merge_ask}"}}"#
+            r#"{{"slug":"x","project":"agent-runtime","title":"t","force_ask":"{force_ask}","merge_ask":"{merge_ask}"}}"#
         );
         s.env("AGENT_ASK_ROOT", &self.0 .0.to_string_lossy())
             .env("AGENT_ASK", "agent-ask")
@@ -403,7 +408,7 @@ fn the_humans_yes_lets_past_what_the_pr_lacks_and_says_so() {
 #[test]
 fn no_yes_a_pending_ask_a_judges_yes_a_hold_and_a_yes_at_an_older_head_merge_nothing_and_open_no_bypass(
 ) {
-    // (merge_ask, A1's state, what it says, whether it posts a new ask)
+    // (force_ask, A1's state, what it says, whether it posts a new ask)
     let cases = [
         ("", "", "asked them in ask B2", true),
         (
@@ -432,7 +437,7 @@ fn no_yes_a_pending_ask_a_judges_yes_a_hold_and_a_yes_at_an_older_head_merge_not
             true,
         ),
     ];
-    for (merge_ask, state, says_, posts) in cases {
+    for (force_ask, state, says_, posts) in cases {
         let mut r = Repo::new();
         r.caller = AGENT;
         let s = r.script();
@@ -440,26 +445,44 @@ fn no_yes_a_pending_ask_a_judges_yes_a_hold_and_a_yes_at_an_older_head_merge_not
         if !state.is_empty() {
             asks.ask("A1", state);
         }
-        asks.hold(&s, merge_ask);
-        assert_eq!(unjam(&["7"]), 1, "{merge_ask} {state}");
-        assert!(says(&s, says_), "{merge_ask} {state}: {:?}", s.said());
+        asks.hold(&s, force_ask);
+        assert_eq!(unjam(&["7"]), 1, "{force_ask} {state}");
+        assert!(says(&s, says_), "{force_ask} {state}: {:?}", s.said());
         assert_eq!(
             s.count("agent-ask post"),
             usize::from(posts),
-            "{merge_ask} {state}"
+            "{force_ask} {state}"
         );
         if posts {
-            assert_eq!(s.count("agent-queue set x merge_ask=B2 head7"), 1);
+            assert_eq!(s.count("agent-queue set x force_ask=B2 head7"), 1);
             assert!(s
                 .log()
                 .iter()
                 .any(|l| l.contains("Merge PR o/r#7 at head7 now, past the queue?")));
         }
-        assert!(steps(&s).is_empty(), "{merge_ask} {state}");
+        assert!(steps(&s).is_empty(), "{force_ask} {state}");
         // the first look's read alone: the bypass is never read again, let alone opened
         assert_eq!(s.count("bypassActors"), 1);
         assert_eq!(s.count("tty "), 0);
     }
+}
+
+/// The human's yes to the lander's own merge ask (merge it in turn) is no yes to force it past the queue:
+/// it posts the force ask and leaves the merge ask alone.
+#[test]
+fn a_yes_to_the_landers_merge_ask_at_this_head_forces_nothing_and_that_ask_is_kept() {
+    let mut r = Repo::new();
+    r.caller = AGENT;
+    let s = r.script();
+    let asks = Asks::new();
+    asks.ask("M1", APPROVED);
+    asks.hold_with(&s, "", "M1 head7");
+    assert_eq!(unjam(&["7"]), 1, "{:?}", s.said());
+    assert!(says(&s, "asked them in ask B2"), "{:?}", s.said());
+    assert_eq!(s.count("agent-queue set x force_ask=B2 head7"), 1);
+    assert_eq!(s.count("merge_ask="), 0);
+    assert_eq!(s.count("agent-ask drop"), 0);
+    assert!(steps(&s).is_empty());
 }
 
 #[test]
@@ -490,7 +513,7 @@ fn an_agent_names_one_pr_with_an_item_and_never_empties_the_bypass_list() {
     r.caller = AGENT;
     let s = r.script();
     assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
-    assert!(says(&s, "an agent forces one PR a run, on the human's yes on its merge ask; a batch is the human's, from their own terminal: kblab land unjam 7 --anyway 8 --repo o/r"), "{:?}", s.said());
+    assert!(says(&s, "an agent forces one PR a run, on the human's yes on its force ask; a batch is the human's, from their own terminal: kblab land unjam 7 --anyway 8 --repo o/r"), "{:?}", s.said());
     assert_eq!(unjam(&["--close"]), 1);
     assert!(says(&s, "an agent never empties the bypass list"));
     assert_eq!(unjam(&["9"]), 1);

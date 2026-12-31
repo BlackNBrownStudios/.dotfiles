@@ -408,7 +408,7 @@ impl Queue {
             let mut c = l.splitn(4, '\t');
             let mut next = || c.next().unwrap_or("").to_string();
             let (slug, ask, opts, kind) = (next(), next(), next(), next());
-            if kind == "merge_ask" {
+            if kind == "merge_ask" || kind == "force_ask" {
                 carries.push((slug, ask));
             } else {
                 holds.push((slug, ask, opts));

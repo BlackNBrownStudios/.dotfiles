@@ -1,6 +1,7 @@
-//! An agent's forced merge (ar-13048): it runs on the human's yes on the PR's merge ask at its head, the
-//! approval merge_approved reads (dispatch/brief.rs), never on a judge's or another agent's answer. With
-//! no yes it posts that ask, saying what the PR lacks, and merges nothing. The human's own terminal keeps
+//! An agent's forced merge (ar-13048): it runs on the human's yes on the PR's force ask at its head (the
+//! item's `force_ask`, read by merge_approved_in, dispatch/brief.rs), never on a judge's or another
+//! agent's answer, nor on the yes to the lander's merge ask, which approves a merge in its turn. With no
+//! yes it posts that ask, saying what the PR lacks, and merges nothing. The human's own terminal keeps
 //! its y/N and its batches.
 
 use std::path::PathBuf;
@@ -25,14 +26,14 @@ fn ask_root() -> PathBuf {
 pub(super) fn human_yes(f: &Facts, repo: &str) -> Result<String, String> {
     let n = &f.n;
     if f.item.is_empty() {
-        return Err(format!("#{n} names no queue item (no Item: line in its body), so no merge ask can hold the human's yes for it: give it one, or the human runs this from their own terminal"));
+        return Err(format!("#{n} names no queue item (no Item: line in its body), so no ask can hold the human's yes for it: give it one, or the human runs this from their own terminal"));
     }
     let it = sys::show(&f.item).ok_or(format!("queue item {} was not read", f.item))?;
     let root = ask_root();
-    if let Some(id) = merge_approved_in(&root, &it, &f.head) {
+    if let Some(id) = merge_approved_in(&root, &it, "force_ask", &f.head) {
         return Ok(id);
     }
-    let ask = key_text(&it, "merge_ask");
+    let ask = key_text(&it, "force_ask");
     let mut w = ask.split_whitespace();
     if let (Some(id), Some(at)) = (w.next(), w.next()) {
         let read = asks::read(&root, id).filter(|_| at == f.head);

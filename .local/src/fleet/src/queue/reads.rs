@@ -91,9 +91,9 @@ fn item_holds(slug: &str, tags: &str, id: &str) -> Vec<String> {
 /// ask-holds' line for an item whose `merge_ask: <id> <head>` names an ask (dispatch's approval ask for
 /// its PR, mergeask.rs): `<slug>\t<ask id>\t\tmerge_ask`. The item carries that ask's answer (dispatch
 /// reads the approve from the ask) without being held on it, so the fourth column keeps it apart.
-fn item_carries(slug: &str, merge_ask: &str, id: &str) -> Option<String> {
-    let ask = merge_ask.split_whitespace().next()?;
-    (id.is_empty() || ask == id).then(|| format!("{slug}\t{ask}\t\tmerge_ask"))
+fn item_carries(slug: &str, key: &str, value: &str, id: &str) -> Option<String> {
+    let ask = value.split_whitespace().next()?;
+    (id.is_empty() || ask == id).then(|| format!("{slug}\t{ask}\t\t{key}"))
 }
 
 /// `agent-queue ask-holds [<id>]`: each open board row gated #ask/<id>[/<option>...] and each active
@@ -117,7 +117,9 @@ pub fn ask_holds(args: &[String]) -> i32 {
                 let slug = store::field(&f, "slug");
                 if !slug.is_empty() {
                     out.extend(item_holds(&slug, &store::field(&f, "tags"), id));
-                    out.extend(item_carries(&slug, &store::field(&f, "merge_ask"), id));
+                    for key in ["merge_ask", "force_ask"] {
+                        out.extend(item_carries(&slug, key, &store::field(&f, key), id));
+                    }
                 }
             }
         }
@@ -361,13 +363,13 @@ mod tests {
     #[test]
     fn item_carries_reads_the_merge_ask_id_alone() {
         assert_eq!(
-            item_carries("s", "lJByYs 4324825", "").as_deref(),
+            item_carries("s", "merge_ask", "lJByYs 4324825", "").as_deref(),
             Some("s\tlJByYs\t\tmerge_ask")
         );
-        assert!(item_carries("s", "lJByYs 4324825", "lJByYs").is_some());
+        assert!(item_carries("s", "merge_ask", "lJByYs 4324825", "lJByYs").is_some());
         // NEGATIVE CONTROL: another ask's id, or no merge ask, carries nothing.
-        assert!(item_carries("s", "lJByYs 4324825", "other").is_none());
-        assert!(item_carries("s", "", "").is_none());
+        assert!(item_carries("s", "merge_ask", "lJByYs 4324825", "other").is_none());
+        assert!(item_carries("s", "merge_ask", "", "").is_none());
     }
 
     #[test]

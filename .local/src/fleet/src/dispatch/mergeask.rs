@@ -150,9 +150,10 @@ fn post(slug: &str, it: &Value, pr: &str, h: &str) -> Option<String> {
 const FORCE_OPTS: &str = "approve=an agent merges the PR now, past the merge queue, at this head|hold=it waits its turn in the queue";
 
 /// force_ask: the approval ask for an agent's forced merge of PR `pr` at `head` past the merge queue
-/// (land/unjam/yes.rs), posted to the asks under `root` and recorded as the item's merge_ask, so
-/// merge_approved reads its answer. `lacks` is what the PR lacks at that head, which a yes lets past.
-/// The ask it replaces, at an older head, is cancelled. Err says why no ask was recorded.
+/// (land/unjam/yes.rs), posted to the asks under `root` and recorded as the item's force_ask, apart from
+/// the lander's merge_ask, so a yes to one never answers the other. `lacks` is what the PR lacks at that
+/// head, which a yes lets past. The force ask it replaces, at an older head, is cancelled. Err says why
+/// no ask was recorded.
 pub(crate) fn force_ask(
     root: &std::path::Path,
     slug: &str,
@@ -183,14 +184,14 @@ pub(crate) fn force_ask(
     })
     .map_err(|why| format!("no ask took it ({why})"))?;
     let noted = format!("note=PR {pr} at {h} merges past the queue once you approve ask {id}");
-    if !set(slug, &[&format!("merge_ask={id} {head}"), &noted]) {
+    if !set(slug, &[&format!("force_ask={id} {head}"), &noted]) {
         drop_ask(&id, &format!("not recorded on queue item {slug}"));
         return Err(format!(
             "ask {id} was not recorded on queue item {slug}, so it is cancelled"
         ));
     }
     // the old head's ask, still pending, asks about a head nobody merges now
-    let old = key_text(it, "merge_ask");
+    let old = key_text(it, "force_ask");
     let old = old.split_whitespace().next().unwrap_or("");
     if !old.is_empty() && asks::read(root, old).is_some_and(|a| a.get("status") == "pending") {
         drop_ask(old, &format!("PR {pr} is asked at {h} now: ask {id}"));
@@ -202,6 +203,14 @@ pub(crate) fn force_ask(
 /// head (merge_ask), or merged or closed without it. Nothing for an item with none or an ask settled.
 pub(super) fn merge_ask_drop(it: &Value, why: &str) {
     let ask = key_text(it, "merge_ask");
+    ask_drop(ask.split_whitespace().next().unwrap_or(""), why);
+}
+
+/// item_asks_drop: merge_ask_drop, then the same for the item's force ask (force_ask), once its PR
+/// merged or closed or the item closed: neither asks about anything now.
+pub(super) fn item_asks_drop(it: &Value, why: &str) {
+    merge_ask_drop(it, why);
+    let ask = key_text(it, "force_ask");
     ask_drop(ask.split_whitespace().next().unwrap_or(""), why);
 }
 

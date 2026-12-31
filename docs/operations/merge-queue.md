@@ -2,14 +2,14 @@
 
 To see the queue: Flow > on a PR, on agent-web and the hub, lists each PR in merge order with its state, wait and GitHub's estimate (synced every 10 minutes, its age on the line). GitHub's own page is live.
 
-What to do when PRs stop merging into `main` of a GitHub repo with a merge queue (here, dotfiles). One command does both halves: `kblab land unjam` reads what holds the queue, and with PR numbers it force-merges them on the human's yes: the y/N at their own terminal, or, for an agent naming one PR, their approve on that PR's merge ask at its head.
+What to do when PRs stop merging into `main` of a GitHub repo with a merge queue (here, dotfiles). One command does both halves: `kblab land unjam` reads what holds the queue, and with PR numbers it force-merges them on the human's yes: the y/N at their own terminal, or, for an agent naming one PR, their approve on that PR's force ask at its head.
 
 ## Steps
 
 1. Settle which session leads. Look for a running `queue-unjam` item: `kblab item list --state active | grep queue-unjam`. If one runs, send its session what you know and stop there. Else take the lead: `kblab item add --running --priority urgent --project agent-runtime --slug queue-unjam "Unjam the dotfiles merge queue"`. Only the lead asks the human for a yes. Why: on 2026-12-22 about eight sessions each gave the human a different list.
 2. `kblab land unjam --repo BlackNBrownStudios/.dotfiles` prints the queue's length, the last merge, the front build's jobs by what they wait on, and whether the bypass is on. Any session may run it.
 3. Name the cause from the table below. Most causes are fixed without a forced merge, so take the third column first.
-4. Pick the fewest PRs that clear it, usually the one that fixes the cause. Every forced merge moves `main`, so the queue starts its builds again. Force each with `kblab land unjam <pr>`, one PR a run. With no yes it posts the PR's merge ask, saying what the PR lacks, and merges nothing; tell the human what the PR fixes. Once they approve it (phone, hub, or words in the chat relayed with `agent-ask answer --by human --quote`), run it again and it merges. A new push asks again.
+4. Pick the fewest PRs that clear it, usually the one that fixes the cause. Every forced merge moves `main`, so the queue starts its builds again. Force each with `kblab land unjam <pr>`, one PR a run. With no yes it posts the PR's force ask, saying what the PR lacks, and merges nothing; tell the human what the PR fixes. Once they approve it (phone, hub, or words in the chat relayed with `agent-ask answer --by human --quote`), run it again and it merges. A new push asks again.
 5. Confirm it is over: a PR that nobody forced has merged through the queue, and the read says `bypass: off`. Until both hold, it is not fixed.
 6. Close out: each forced PR's own session runs `kblab land merge <pr>`, which records the merge on its item. File the cause as a row if its fix has not landed, then close `queue-unjam`.
 
@@ -36,7 +36,7 @@ For when the human sits down to force-merge a batch (`/fix merge`). Steps 1, 5 a
 
 ## What the forced merge does
 
-`kblab land unjam <pr>... --repo <owner>/<repo>` shows each PR and asks y/N once at the human's terminal. An agent's run names one PR and has no y/N: its yes is the human's approve on the merge ask of the queue item the PR's `Item:` line names, at the PR's current head, which also lets past what `--anyway` would. A judge's or another agent's answer is no yes. On a yes it opens the ruleset's bypass, takes each PR out of the queue (GitHub refuses to merge a queued PR), squash merges it at the head it showed, and closes the bypass. It closes it after a failure, Ctrl-C or a closed terminal too, and reads it back. It exits 0 only when every PR named was merged.
+`kblab land unjam <pr>... --repo <owner>/<repo>` shows each PR and asks y/N once at the human's terminal. An agent's run names one PR and has no y/N: its yes is the human's approve on the force ask (an approval ask of its own, so a yes to the lander's merge ask, which merges in turn, never counts) of the queue item the PR's `Item:` line names, at the PR's current head, which also lets past what `--anyway` would. A judge's or another agent's answer is no yes. On a yes it opens the ruleset's bypass, takes each PR out of the queue (GitHub refuses to merge a queued PR), squash merges it at the head it showed, and closes the bypass. It closes it after a failure, Ctrl-C or a closed terminal too, and reads it back. It exits 0 only when every PR named was merged.
 
 - A PR is skipped unless it is named as `--anyway <pr>` when its checks are red or unfinished, a check `main` requires has not passed, or its review failed. The same goes for a PR with no review status that is not in the queue: a landing queues a PR only after it has settled whether the PR needs a review.
 - A PR that changes `.github/workflows`, `.github/actions` or `tests/` is always skipped, `--anyway` or not, until its own `tests.yml` run has passed the required check; a run by hand never counts for or against that. When CI itself is broken, revert the change that broke it: the revert runs the old CI, so its own check can pass. Why: #7129 was merged red on 2026-12-28 and no PR could merge for 96 minutes.
@@ -55,7 +55,7 @@ Why a yes for each PR at its head: every session uses the human's GitHub login, 
 | `THE BYPASS MAY STILL BE ON` | GitHub refused the close or the read of it; run the `--close` line it prints |
 | `NOT merged ... it is out of the queue now` | the PR left the queue and its merge failed; its session runs `kblab land merge <pr>` to put it back |
 | `the bypass is already on` | another forced merge is running, or one was killed; if none is running, run the `--close` line it prints and start again |
-| `waits on the human's yes on ask <id>` | the merge ask is posted and unanswered; run it again once the human approves it |
-| `names no queue item` | the PR's body has no `Item:` line, so no merge ask can hold the yes; give it one, or the human runs it from their own terminal |
+| `waits on the human's yes on ask <id>` | the force ask is posted and unanswered; run it again once the human approves it |
+| `names no queue item` | the PR's body has no `Item:` line, so no force ask can hold the yes; give it one, or the human runs it from their own terminal |
 | `bypass: not read` | GitHub's answer left out who may bypass the ruleset, so look at the repo's Settings, Rules |
 | watch `dotfiles-bypass-open` is red | the ruleset has had a bypass on two probes running: run the `--close` line unless someone is merging now |

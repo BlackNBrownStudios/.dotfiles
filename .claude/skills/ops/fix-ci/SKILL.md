@@ -51,7 +51,7 @@ The repo's runbook owns the steps only it has: reading the run, naming the merge
 
 ## Stuck merge queue
 
-Nothing merges into a GitHub `main` that has a merge queue, or the human says "unjam the queue": follow the runbook, dotfiles `docs/operations/merge-queue.md`, in its order. One session leads (item `queue-unjam`) and the rest report to it; `kblab land unjam --repo <owner>/<repo>` reads what holds the queue; an agent forces one PR with `kblab land unjam <pr>` on the human's yes on its merge ask, never a hand-written `gh api` call.
+Nothing merges into a GitHub `main` that has a merge queue, or the human says "unjam the queue": follow the runbook, dotfiles `docs/operations/merge-queue.md`, in its order. One session leads (item `queue-unjam`) and the rest report to it; `kblab land unjam --repo <owner>/<repo>` reads what holds the queue; an agent forces one PR with `kblab land unjam <pr>` on the human's yes on its force ask, never a hand-written `gh api` call.
 
 ## Do NOT, to get green
 

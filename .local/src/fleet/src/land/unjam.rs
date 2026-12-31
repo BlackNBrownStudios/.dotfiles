@@ -3,7 +3,7 @@
 //! With no PR it only reads: the queue, what its front build waits on, whether the bypass is on. With PRs it reads
 //! each one too, then, after one yes, it opens the ruleset's bypass, takes each PR out of the queue, squash merges it at
 //! the head it showed, and closes the bypass however the run ends. The yes is the y/N at the human's own terminal, or,
-//! for an agent naming one PR, the human's approve on that PR's merge ask at its head (yes.rs). The procedure around
+//! for an agent naming one PR, the human's approve on that PR's force ask at its head (yes.rs). The procedure around
 //! it: docs/operations/merge-queue.md.
 
 use std::io::Write;
@@ -432,7 +432,7 @@ struct Facts {
     title: String,
     state: String,
     head: String,
-    /// The queue item its body's first Item: line names, whose merge ask holds an agent's yes.
+    /// The queue item its body's first Item: line names, whose force ask holds an agent's yes.
     item: String,
     /// Why it cannot be merged, whatever the human says.
     never: Vec<String>,
@@ -474,7 +474,7 @@ impl Facts {
     }
 
     /// Keep what the head changes in CI and, when it does, what its runs of the suite say. A check can be re-run on the
-    /// same head, so the re-read before the merge asks this again.
+    /// same head, so the re-read before the force asks this again.
     fn read_ci(&mut self, at: &Place, pr: &Pr, ci: Option<String>) -> Result<(), String> {
         let suite = match ci {
             Some(_) => suite_runs(at, pr, &self.head)?,
@@ -913,7 +913,7 @@ fn at_terminal(c: &Caller) -> bool {
     c.human() && !c.in_session()
 }
 
-/// An agent's run: one PR, merged on the human's yes on its merge ask at its head, which also lets past what it lacks.
+/// An agent's run: one PR, merged on the human's yes on its force ask at its head, which also lets past what it lacks.
 /// A batch and the bypass list stay the human's own terminal's.
 fn agent(a: &Args, mut at: Place) -> Result<i32, String> {
     if a.close {
@@ -922,7 +922,7 @@ fn agent(a: &Args, mut at: Place) -> Result<i32, String> {
     at.read_required()?;
     let [n] = &a.prs[..] else {
         named_prs(&at, a);
-        return Err(format!("an agent forces one PR a run, on the human's yes on its merge ask; a batch is the human's, from their own terminal: {}", at.cmd(&again(a))));
+        return Err(format!("an agent forces one PR a run, on the human's yes on its force ask; a batch is the human's, from their own terminal: {}", at.cmd(&again(a))));
     };
     let f = Facts::first_look(&at, n).map_err(|e| format!("#{n}: not read: {e}"))?;
     out(f.line_by(true, "the human's yes"));
