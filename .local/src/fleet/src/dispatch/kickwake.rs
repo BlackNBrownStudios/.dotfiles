@@ -747,7 +747,7 @@ mod tests {
     #[test]
     fn a_noted_wake_reads_unread_only_once_it_moves_and_only_for_the_run_that_noted_it() {
         let d = dir("note");
-        let p = &*d;
+        let p = &d;
         // The note names this run, `-` by hand or a systemd unit's id.
         let id = invocation();
         // No note is no unread wake.
@@ -776,9 +776,9 @@ mod tests {
         let d = dir("words");
         let long = "x".repeat(200);
         fs::write(d.join(".wake"), format!("{long}\nsecond\n")).unwrap();
-        assert_eq!(wake_words(&*d).len(), WAKE_WORDS);
+        assert_eq!(wake_words(&d).len(), WAKE_WORDS);
         fs::remove_file(d.join(".wake")).unwrap();
-        assert_eq!(wake_words(&*d), "");
+        assert_eq!(wake_words(&d), "");
     }
 
     /// A fake /proc: one process `pid` with its cmdline and a start `ticks` after boot at `btime`.
@@ -799,25 +799,25 @@ mod tests {
     fn a_pass_waits_only_when_its_mark_names_a_fleet_dispatch_started_before_it() {
         let (d, proc) = (dir("wait"), dir("proc"));
         let mark = d.join(".pass-wait");
-        assert!(!waiting_in(&*d, &*proc), "no mark");
+        assert!(!waiting_in(&d, &proc), "no mark");
         let now = agent_core::now_secs();
         // Started 100 s before now, the mark written now: the pass that wrote it.
-        proc_with(&*proc, 42, "bash /x/fleet-dispatch run", now - 1000, 90_000);
+        proc_with(&proc, 42, "bash /x/fleet-dispatch run", now - 1000, 90_000);
         fs::write(&mark, "42\n").unwrap();
-        assert!(waiting_in(&*d, &*proc));
+        assert!(waiting_in(&d, &proc));
         // A pid that is no fleet-dispatch.
-        proc_with(&*proc, 43, "sleep 9", now - 1000, 90_000);
+        proc_with(&proc, 43, "sleep 9", now - 1000, 90_000);
         fs::write(&mark, "43\n").unwrap();
-        assert!(!waiting_in(&*d, &*proc));
+        assert!(!waiting_in(&d, &proc));
         // A dead pid, and a mark that is no pid.
         fs::write(&mark, "44\n").unwrap();
-        assert!(!waiting_in(&*d, &*proc));
+        assert!(!waiting_in(&d, &proc));
         fs::write(&mark, "4x2\n").unwrap();
-        assert!(!waiting_in(&*d, &*proc));
+        assert!(!waiting_in(&d, &proc));
         // NEGATIVE CONTROL: a fleet-dispatch that took the pid after the mark was written is not the waiting pass.
-        proc_with(&*proc, 45, "fleet-dispatch kick", now + 1000, 0);
+        proc_with(&proc, 45, "fleet-dispatch kick", now + 1000, 0);
         fs::write(&mark, "45\n").unwrap();
-        assert!(!waiting_in(&*d, &*proc));
+        assert!(!waiting_in(&d, &proc));
     }
 
     #[test]
