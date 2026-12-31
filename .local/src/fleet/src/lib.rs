@@ -76,7 +76,6 @@ pub mod planrules;
 pub mod plans;
 pub mod pmap;
 pub mod pr_ci;
-pub mod pr_ci_jobs;
 pub mod pr_viewer;
 pub mod presence;
 pub mod procs;

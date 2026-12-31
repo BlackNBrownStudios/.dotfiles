@@ -1,14 +1,19 @@
 #!/usr/bin/env bats
-# .local/lib/pr-ci.sh: pr_ci's infra and red runs, over a PR's statusCheckRollup as gh returns it.
+# agent-core pr-ci: its infra and red runs over a PR's statusCheckRollup as gh returns it (the cases of its gh-reading verbs steps
+# and regate are the Rust tests of fleet src/pr_ci/jobs.rs).
 # 2026-11-25: #3516, #3538 and #3576 read red with every job cancelled at ~617s on starved runners and
 # the aggregate `gate` failing on its cancelled needs; fleet-dispatch spent two fix-ci tries on each.
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  # shellcheck source=../../.local/lib/pr-ci.sh
-  . "$BATS_TEST_DIRNAME/../../.local/lib/pr-ci.sh"
+  load '../helpers/gh_annotations'
+  ANN_DIR=$BATS_TEST_TMPDIR
+  CONF=$BATS_TEST_DIRNAME/../../.local/src/fleet/src/pr_ci/defaults.conf
+  REVIEW_CONTEXT=$(sed -n 's/^REVIEW_CONTEXT=//p' "$CONF")
 }
+
+pr_ci() { agent-core pr-ci "$@"; }
 
 # job <name> <conclusion> <run> <started> <completed> -> one check run of the rollup
 job() {
@@ -78,6 +83,7 @@ reading() {
   assert_output 'PASS false -'
 }
 
+
 # ar-8164: a job GitHub failed having run no step (its runner lost before it began) read as a code red,
 # so fleet-dispatch spent a fix-ci try on it; the `gate` aggregate fails beside it on its needs.
 @test "infra: a job that failed having run no step is the runners' red, and so is the gate after it" {
@@ -98,11 +104,14 @@ reading() {
   assert_output 'FAIL false 7'
 }
 
+
 # The cut line is the runner's for a test step of tests.yml's fast job, or the build, upload or save step of a
 # binary job, at its guard, and no other step's (ar-10263, ar-11427, ar-11447). The names come from the workflow, so a renamed step reds here.
 # A continue-on-error step is left out: its cut never reds the job (the JUnit upload, ar-11057).
 @test "PR_CI_PULL_CUT names the test, build, upload and save steps cut at their own timeout-minutes, and no other step" {
-  local lines line
+  local lines line ere
+  ere=$(sed -n 's/^PR_CI_PULL_CUT=//p' "$CONF")
+  [ -n "$ere" ]
   lines=$(python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fast", "queue-bin", "queue-bin-base"):
@@ -113,28 +122,50 @@ for j in ("fast", "queue-bin", "queue-bin-base"):
             # the runner names no step when the cut lands inside a composite action (CompositeActionHandler.cs)
             print("The action has timed out." if s.get("uses", "").startswith("./") else "The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
   assert_equal "$(wc -l <<<"$lines")" 6   # queue-bin's notes build and uploads: its fronts build has the job's guard, hosted (ar-11145)
+  # grep -E is POSIX ERE, as agent-core's regexec reads it
   while IFS= read -r line; do
-    run jq -rn --arg m "$line" '$m | test($ENV.PR_CI_PULL_CUT)'
-    assert_output true
+    grep -Eq -- "$ere" <<<"$line" || fail "not a cut: $line"
   done <<<"$lines"
   # NEGATIVE CONTROL: a checkout stall's timeout, kept beside a bats red that adds no line, is not a cut
-  run jq -rn --arg m "The action 'Run actions/checkout@v4' has timed out after 2 minutes." '$m | test($ENV.PR_CI_PULL_CUT)'
-  assert_output false
+  ! grep -Eq -- "$ere" <<<"The action 'Run actions/checkout@v4' has timed out after 2 minutes."
+}
+
+# gh on PATH answers a check run's annotations from $ANN_DIR/ann.<id> (gh_annotations' ann) and logs each call.
+gh_stub() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  cat >"$BATS_TEST_TMPDIR/bin/gh" <<STUB
+#!/usr/bin/env bash
+echo "gh \$*" >>"$BATS_TEST_TMPDIR/calls.log"
+id=\${2#*check-runs/}; id=\${id%%/*}
+[ -f "$ANN_DIR/ann.\$id" ] || exit 1
+cat "$ANN_DIR/ann.\$id"
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+  PATH=$BATS_TEST_TMPDIR/bin:$PATH
+}
+
+@test "pr-ci steps: a Forgejo job passes through with no gh read, and stdin that is no PR's JSON is no verdict" {
+  bats_require_minimum_version 1.5.0
+  gh_stub
+  local fj='{"statusCheckRollup": [{"name": "test", "context": "test", "state": "FAILURE", "conclusion": "FAILURE", "detailsUrl": "https://git.example.test/o/r/actions/runs/7/jobs/0"}]}'
+  run pr_ci steps o/r <<<"$fj"
+  assert_success
+  assert_equal "$(jq -c . <<<"$output")" "$(jq -c . <<<"$fj")"
+  run --separate-stderr pr_ci steps o/r <<<'OPEN - abc FAIL'
+  assert_equal "$status:$output" '2:'
+  [ ! -s "$BATS_TEST_TMPDIR/calls.log" ] || fail "gh was read: $(cat "$BATS_TEST_TMPDIR/calls.log")"
 }
 
 # A reader must never take a reading that did not run for a verdict: the bash can deploy before the binary that has it.
-@test "pr_ci: no agent-core, one with no such reading, or stdin that is no PR's JSON is no verdict" {
+@test "pr_ci: a verb with no such reading, or stdin that is no PR's JSON, is no verdict" {
   bats_require_minimum_version 1.5.0
   local verb
-  bare() { PATH=/nonexistent pr_ci "$@"; }
   for verb in ci red red-runs red-list line list infra; do
     run --separate-stderr pr_ci "$verb" <<<''
     assert_equal "$status:$output" '2:'
   done
   run --separate-stderr pr_ci verdict <<<'{}'
   assert_equal "$status:$output" '64:'
-  run -127 --separate-stderr bare infra <<<'{"statusCheckRollup": []}'
-  assert_equal "$status:$output" '127:'
 }
 
 # #6713: a push and a body edit in one second, and concurrency cancelled the run with the HIGHER id (ar-11108)

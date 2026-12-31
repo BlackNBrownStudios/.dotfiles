@@ -71,8 +71,8 @@ load 'common'
   [ "$(jq -r .weight <<<"$("$AQ" show old --json)")" = heavy ]
 }
 
-@test "list and show read a hand-edited header the way fm_get does" {
-  # The listing reads headers in the items engine (src/queue/items.rs), the verbs in fm_get: a hold and a
+@test "list and show read a hand-edited header by its first line of a key" {
+  # The listing reads headers in the items engine (src/queue/items.rs), the verbs in queue/store.rs: a hold and a
   # weight take a key's first line, with or without a space after the colon.
   mkdir -p "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/done/2026-11-07"
   printf 'slug: a\nproject: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\nafter:gone\nafter: b\n:odd\n::x\n---\ntask a\n\nmore\n\n' \
