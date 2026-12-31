@@ -189,7 +189,7 @@ impl Causes {
 }
 
 /// What a score reads: a window, a case filter, and the cause table.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Opts {
     /// Executions started at or after this, unix seconds.
     pub since: Option<i64>,
@@ -745,6 +745,45 @@ pub fn score_repo(
     Ok(s.finish(repo, causes, now))
 }
 
+/// `hub-cases score --if-stale` rescores no sooner than this after the last write, whatever moved
+/// (the unit runs every 10 min and a whole score is minutes of CPU; readers allow `FLAKE_STALE_SECS`).
+pub const SCORE_MIN_SECS: i64 = 3600; // mechanism: a CPU floor 36x under the 36 h staleness bound readers enforce, not an operator choice
+/// Nor sooner than this when the ledger and the cause tables are the ones the last score read (only
+/// the rolling false-red window has moved).
+pub const SCORE_IDLE_SECS: i64 = 6 * 3600; // mechanism: the false-red window is days, so hours of drift change no verdict
+
+/// Whether the score on disk, `age_secs` old, still stands: young, or older but over the same
+/// inputs and not yet idle-old.
+pub fn score_current(age_secs: i64, same_inputs: bool) -> bool {
+    age_secs < SCORE_MIN_SECS || (same_inputs && age_secs < SCORE_IDLE_SECS)
+}
+
+/// A fingerprint of what a whole score reads: each ledger file's name, size and mtime, and each
+/// repo's cause table. Equal keys mean the same rows and causes (`DefaultHasher`'s output is not
+/// promised across toolchains: a rebuild that changes it just rescores once).
+pub fn inputs_key(root: &Path, scored: &[(String, Option<&Causes>)]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (repo, causes) in scored {
+        repo.hash(&mut h);
+        format!("{causes:?}").hash(&mut h);
+        for f in cases::files(root, repo) {
+            let m = std::fs::metadata(&f).ok();
+            f.hash(&mut h);
+            m.as_ref().map(|m| m.len()).hash(&mut h);
+            m.and_then(|m| m.modified().ok()).hash(&mut h);
+        }
+    }
+    format!("{:016x}", h.finish())
+}
+
+/// The sidecar that holds the inputs key of the score in `flake_json`.
+pub fn key_path(flake_json: &Path) -> PathBuf {
+    let mut n = flake_json.file_name().unwrap_or_default().to_os_string();
+    n.push(".key");
+    flake_json.with_file_name(n)
+}
+
 /// Where `flake.json` is: `$HUB_FLAKE_JSON`, else `<state>/ci/flake.json`.
 pub fn flake_json() -> PathBuf {
     agent_core::paths::env_path("HUB_FLAKE_JSON")
@@ -857,6 +896,41 @@ pub fn summary(s: &Score) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_young_score_stands_and_an_old_one_stands_only_over_the_same_inputs() {
+        assert!(score_current(60, false));
+        assert!(!score_current(SCORE_MIN_SECS, false));
+        assert!(score_current(SCORE_MIN_SECS, true));
+        assert!(score_current(SCORE_IDLE_SECS - 1, true));
+        assert!(!score_current(SCORE_IDLE_SECS, true));
+    }
+
+    #[test]
+    fn the_inputs_key_moves_with_a_ledger_file_and_with_the_causes() {
+        let d = std::env::temp_dir().join(format!("flake-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let dir = d.join("o_r");
+        std::fs::create_dir_all(&dir).unwrap();
+        let repos = [("o/r".to_string(), None)];
+        let empty = inputs_key(&d, &repos);
+        assert_eq!(empty, inputs_key(&d, &repos));
+        std::fs::write(dir.join("1.gz"), b"x").unwrap();
+        let one = inputs_key(&d, &repos);
+        assert_ne!(empty, one);
+        std::fs::write(dir.join("1.gz"), b"xy").unwrap();
+        assert_ne!(one, inputs_key(&d, &repos));
+        let c = Causes {
+            path: "p".into(),
+            causes: vec![],
+            lift_bound: Some(0.1),
+            false_red_budget: None,
+            false_red_days: None,
+        };
+        let with = [("o/r".to_string(), Some(&c))];
+        assert_ne!(inputs_key(&d, &repos), inputs_key(&d, &with));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// A row of one execution; `at` is the start and also the run id.
     fn row(case: &str, sha: &str, at: i64, pass: bool) -> Row {

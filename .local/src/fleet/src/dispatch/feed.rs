@@ -10,7 +10,6 @@ use super::rowfacts::askers;
 use super::sys;
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub(super) const OPS: &Ops = &[("promote-feed", &[], 0, |_| {
@@ -151,11 +150,7 @@ fn drop_in(file: &Path, project: &str, lane: &str, key: &str) -> std::io::Result
         return Ok(());
     }
     let at = std::fs::metadata(file)?.modified()?;
-    let tmp = PathBuf::from(format!("{}.{}", file.display(), std::process::id()));
-    let mut f = std::fs::File::create(&tmp)?;
-    f.write_all(kept.as_bytes())?;
-    f.set_modified(at)?;
-    std::fs::rename(&tmp, file)
+    agent_core::files::replace_stamped(file, kept.as_bytes(), at)
 }
 
 /// The `id:` notes prints for a row its `start` claimed.

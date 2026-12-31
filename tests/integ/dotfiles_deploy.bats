@@ -421,6 +421,29 @@ world_wt_private() {
   done < <(git -C "$REPO_ROOT" ls-files -t -- .config/hypr | sed -n 's/^[^S] //p')
 }
 
+@test "a MISLINKED settings.json relinked by --apply --missing leaves every account home on the new file (ar-12446)" {
+  world
+  printf '%s\n' '^/\.claude/settings\.json$' '^/\.claude/fleet$' >>"$PUB/.stow-local-ignore"
+  radd "$PUB" .claude/settings.json 'core'
+  radd "$PUB" .claude/fleet/settings.json 'fleet'
+  echo '.claude/settings.json -> .claude/fleet/settings.json' >"$PUB/.stow-local-links"
+  link .claude/settings.json "$PUB"
+  # claude-acct link shared it one hop to the file main resolved to then
+  mkdir -p "$HOME/.claude-alt" "$XDG_CONFIG_HOME/claude-acct"
+  printf 'main -\nalt %s\n' "$HOME/.claude-alt" >"$XDG_CONFIG_HOME/claude-acct/accounts"
+  ln -s "$(readlink -f "$PUB/.claude/settings.json")" "$HOME/.claude-alt/settings.json"
+  run "$DEPLOY" --apply --missing
+  assert_success
+  assert_output --partial 'relinked  ~/.claude/settings.json'
+  assert_output --partial 'shared    ~/.claude again with every account home'
+  local fleet; fleet=$(readlink -f "$PUB/.claude/fleet/settings.json")
+  assert_equal "$(readlink -f "$HOME/.claude/settings.json")" "$fleet"
+  assert_equal "$(readlink "$HOME/.claude-alt/settings.json")" "$fleet"
+  run "$DEPLOY" --apply --missing
+  assert_success
+  refute_output --partial 'shared    ~/.claude'
+}
+
 @test "--missing: --check sees only MISSING, --apply links it and leaves a physical copy alone" {
   world
   radd "$PUB"  .local/bin/new-tool 'v1'

@@ -28,7 +28,7 @@ use super::key_text;
 use super::marks::set;
 use super::mergeask::{approved_at, human_merges_pr, merge_ask, pr_open_at_filing, short};
 use super::op::{item, line, Ops};
-use super::prreds::{infra_rerun, pr_event, regate_wait, stack_held, unstarted_cut};
+use super::prreds::{infra_rerun, pr_event, stack_held, unstarted_cut};
 use super::stuck::{ask_stuck, park_on_ask, Stuck};
 use super::sys::{self, logline};
 use crate::call::{need, Call};
@@ -177,7 +177,7 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     if (green && !r.validating.is_empty()) || head.is_empty() || unrecorded {
         return None;
     }
-    if o.cause == "fix-ci" && (stack_held(slug, it) || regate_wait(slug, it, head, p.jobs)) {
+    if o.cause == "fix-ci" && stack_held(slug, it) {
         return None;
     }
     let fix = fix_tries("own-parked-pr")?;
@@ -223,7 +223,7 @@ fn tag_held(it: &Value) -> Option<String> {
     {
         return None;
     }
-    crate::queue::hold::resource_held(&super::verbs::hold_bin(), &tags, &key_text(it, "file"))
+    crate::queue::hold::resource_held(&crate::stage_hold::hold_bin(), &tags, &key_text(it, "file"))
 }
 
 /// INFRA (a pr-ci line, or a FAIL of jobs that ran no step or stopped at the image pull): the runners'

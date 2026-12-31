@@ -3,8 +3,8 @@
 //! KPI limits, the off and Forgejo repos, and each unread PR's own read of `mergeable`). Each prints
 //! what the jq it replaced printed, byte for byte.
 
-use super::lane;
 use super::review::{epoch, number, split};
+use super::rollup;
 use super::vals::n;
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
@@ -380,7 +380,7 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
         .prs
         .iter()
         .map(|p| {
-            let p = lane::settle(&reread(p, &r.mergeable), t, &b, r)?;
+            let p = rollup::settle(&reread(p, &r.mergeable));
             queued(class_pr(&p, t, &b, &own, r)?, t, &b)
         })
         .collect::<Result<Vec<_>, _>>()?;

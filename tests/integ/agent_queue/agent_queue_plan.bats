@@ -552,6 +552,10 @@ EOF2
   run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
   assert_success
   assert_line --regexp '^would queue m-p4	phases 4	after -$'
+  # A run of one phase's sub-phases is read as those phases (ar-12455), not left to make the plan unreadable.
+  printf '## Phases\n\n- [ ] 1. One\n- [ ] 1a. A\n- [ ] 1b. B\n- [ ] 1c. C\n- [ ] 2. Two (after 1a-1c; needs their output)\n' > "$SANDBOX/m.md"
+  run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
+  assert_success
   printf '## Phases\n\n- [ ] 1. One\n- [ ] 1b. Tidy (after the release)\n- [ ] 2. Two\n' > "$SANDBOX/m.md"
   run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
   assert_success
@@ -568,6 +572,7 @@ EOF2
   bad "Four (after 2; needs the same file as 2)" "2; needs the same file as 2) waits on a shared file"
   bad "Four (after 2; needs foo() helper)" "2; needs foo() has a parenthesis inside the marker"
   bad "Four (after 2 and 3)" "2 and 3) does not parse"
+  bad "Four (after 3-1; needs x)" "3-1; needs x) holds a range this cannot read"
   # A wait on another plan's phase, a PR or a row names no phase of this one, and is no prose either (ar-11241).
   bad "Four (after outreach Phase 2)" "(after outreach Phase 2) names no phase number"
   bad "Four (after #6784; needs its build_run)" "(after #6784; needs its build_run) names no phase number"

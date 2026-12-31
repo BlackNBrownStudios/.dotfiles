@@ -44,4 +44,5 @@ pub(super) use io::time_arg;
 pub use io::{json_lines, now, words};
 pub use kpi_run::kpi_now;
 pub use ops::answer;
+pub(crate) use review::outcome;
 pub use verbs::VERBS;

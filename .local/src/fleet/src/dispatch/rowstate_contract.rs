@@ -354,7 +354,9 @@ impl<'a> Row<'a> {
         let keyed = on.keys.keyed(raw);
         let mut out = Row {
             open,
-            movable: json::field(row, "type") != "epic" && !keyed && area != "check(epics)",
+            movable: !agent_core::rows::is_epic(Some(json::field(row, "type")))
+                && !keyed
+                && area != "check(epics)",
             shape: shape_needs(row, listed, &tags),
             off: field("off"),
             nobody: field("nobody"),
@@ -844,7 +846,7 @@ fn shape_needs(row: &Value, listed: Option<&Value>, tags: &[&str]) -> Vec<String
     if planned || tags.contains(&"plan") {
         out.push("#plan".to_string());
     }
-    if json::field(row, "type") == "epic" {
+    if agent_core::rows::is_epic(Some(json::field(row, "type"))) {
         return out;
     }
     let size = json::field(row, "size").to_ascii_uppercase();

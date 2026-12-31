@@ -219,6 +219,10 @@ impl Janitor {
         Some(self.age(t))
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn moved(&mut self, from: &Path, to: &Path) -> bool {
         match fs::rename(from, to) {
             Ok(()) => {
@@ -323,6 +327,10 @@ impl Janitor {
 
     /// The links to a plan `name` just moved into `dest_dir` (`_archive/_live`): a project dir's link
     /// goes, an archived dir's is re-pointed, and an alias in `_live` moves along with it.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn follow_links(&self, name: &str, dest_dir: &Path, aliases: &[(PathBuf, String)]) {
         // Links match by exact target, never a pattern, so a name's glob characters match only themselves.
         for d in entries(&self.root) {
@@ -353,6 +361,10 @@ impl Janitor {
     }
 
     /// Step 3: loose `*.md` at the root go to `_archive/_root/`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn loose(&mut self) {
         let loose: Vec<PathBuf> = entries(&self.root)
             .into_iter()
@@ -375,6 +387,10 @@ impl Janitor {
     }
 
     /// Step 4: a `.dotfiles/` dir merges into `dotfiles/`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn dotfiles(&mut self) {
         let from = self.root.join(".dotfiles");
         if !from.is_dir() {
@@ -406,9 +422,7 @@ impl Janitor {
             let Some(age) = self.mtime_age(&f).filter(|a| *a > live) else {
                 continue;
             };
-            let has_phases =
-                fs::read_to_string(&f).is_ok_and(|t| t.lines().any(|l| l.starts_with("## Phases")));
-            let Some(n) = left(&f).filter(|n| has_phases && n != "-" && n != "0") else {
+            let Some(n) = left(&f).filter(|n| n != "-" && n != "0") else {
                 continue;
             };
             idle += 1;
