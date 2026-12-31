@@ -26,7 +26,7 @@ pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
 use agent_core::board_count::{
-    unstarted, GROUPS, NEXT, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK,
+    unstarted, GROUPS, NEXT, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK, UNSORTED,
 };
 
 pub use agent_core::board_count::RowGroup;
@@ -502,14 +502,14 @@ impl crate::table::Row for Row {
     // The human's open tasks (the view Board opens on); every open agent task, then the groups
     // that add up to it; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
-        "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, STARTED, "epics", TREE,
-        "done",
+        "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, UNSORTED, STARTED, "epics",
+        TREE, "done",
     ];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("mine", "your open tasks"),
         (
             OPEN_ROWS,
-            "every agent task nobody has started: the next five add up to it",
+            "every agent task nobody has started: the following open groups add up to it",
         ),
         (
             NEXT,
@@ -525,6 +525,7 @@ impl crate::table::Row for Row {
             "only you move it: your answer, a secret, or a project you switched off",
         ),
         (STUCK, "nothing will move it until an agent repairs it"),
+        (UNSORTED, "filed since dispatch last looked"),
         (STARTED, "a session is on it, or its PR is open"),
         ("epics", "the open epics, each with its open and done tasks"),
         (

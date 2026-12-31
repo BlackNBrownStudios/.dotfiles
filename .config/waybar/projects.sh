@@ -108,6 +108,7 @@ boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
       def why($g): $s.reasons // [] | .[] | select(.group == $g) | sub(.n; .says);
     "<tt>" + ([
       line("next"; $s.next),
+      (select(($s.unsorted // 0) > 0) | line("unsorted"; $s.unsorted)),
       line("planned"; $s.planned),
       why("planned"),
       ((($s.ends_on_you // 0) - ($s.human // 0)) | select(. > 0) | sub(.; "of these end at a row that waits on you")),
