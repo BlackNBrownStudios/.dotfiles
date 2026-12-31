@@ -63,7 +63,7 @@ pub fn hex(data: &[u8]) -> String {
 
 /// The Merkle-Damgard frame SHA-1 and SHA-256 share: `data` padded to 64-byte blocks with its bit
 /// length last (big-endian), each block folded into the state `h` by `block`, the state as hex words.
-pub(crate) fn digest_hex<const N: usize>(
+pub fn digest_hex<const N: usize>(
     data: &[u8],
     mut h: [u32; N],
     block: fn(&mut [u32; N], &[u8; 64]),

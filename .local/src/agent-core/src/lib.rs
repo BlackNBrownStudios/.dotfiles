@@ -31,6 +31,8 @@ pub mod files;
 pub mod fleet_state;
 pub mod fmt;
 pub mod forge;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod git_fixture;
 pub mod heap;
 pub mod launch_ready;
 pub mod lines;
@@ -99,7 +101,7 @@ pub fn now_secs() -> u64 {
 }
 
 /// Epoch seconds now as the signed count (`now_secs` is the raw read, this its signed view) the fleet and hub code carry, 0 before 1970: the one
-/// clock `fleet::clock::now` and `hub_core::jobs::now` re-export.
+/// clock `fleet_base::clock::now` and `hub_core::jobs::now` re-export.
 pub fn now() -> i64 {
     now_secs() as i64
 }

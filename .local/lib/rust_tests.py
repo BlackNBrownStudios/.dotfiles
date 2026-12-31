@@ -8,18 +8,20 @@ import re
 # An inline module (`mod tests {`, or its `{` on the next line); `mod tests;` is out of line, a file
 # of its own, and the code below it is still this file's.
 _MOD = re.compile(r'(pub(\([^)]*\))? )?mod \w+\s*(\{|$)')
-_CFG_TEST = '#[cfg(test)]'
+# The `fixtures` feature is how a crate lends its test helpers to a dependent crate's tests: no shipped build sets it.
+CFG_TEST = ('#[cfg(test)]', '#[cfg(any(test, feature = "fixtures"))]')
 
 
 def heads_test_module(lines, i):
-    """Whether `lines[i]` is the `#[cfg(test)]` that heads a `mod` at the top level: the module a
+    """Whether `lines[i]` is the `#[cfg(test)]` (or its `fixtures` form) that heads a `mod` at the top level: the module a
     Rust file ends in (attributes, comments and blank lines may sit between the two). A
     `#[cfg(test)]` on a fn, use or const (a test helper among the code) is not it: the code
     below that helper is still the file's code."""
     ln = lines[i]
-    if not ln.startswith(_CFG_TEST):
+    cfg = next((c for c in CFG_TEST if ln.startswith(c)), None)
+    if cfg is None:
         return False
-    rest = ln[len(_CFG_TEST):].strip()
+    rest = ln[len(cfg):].strip()
     if rest:
         return bool(_MOD.match(rest))
     for j in range(i + 1, len(lines)):

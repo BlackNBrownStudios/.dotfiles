@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# projects.sh: the waybar projects chip. The bar is the icon and the agent rows not started by group, next, planned
-# and scheduled, with stuck as xN (hub's `board`), never a count of rows waiting on the human; the hover is a Sprint block when one runs, one row per project in flight (or with a
+# projects.sh: the waybar projects chip. The bar is the icon, every open agent row, how many are worked on and how many wait
+# on the human (hub's `board`); the hover is a Sprint block when one runs, one row per project in flight (or with a
 # window) with its running work by category under it, one line naming the rest, and the Board block:
 # the six groups that add up to the total, why rows wait, agent and human rows per org, the 7d flow and each project's rows. What these pin:
 # the chip prints hub's numbers and computes none; it reads the retained agents/+/summary/projects (the
@@ -62,16 +62,16 @@ feed() {
         reasons: [], dates: []}},
       board_human: 0, board_profiles: [], board_epics: 0}
     | .figures = (if $e == [] then {projects_in_flight: ([.cards[] | select(.in_flight)] | length),
-        projects_headline: (.cards | length), projects_sprints: ([.cards[] | select(.sprint_says != null)] | length)}
+        projects_lab_projects: (.cards | length), projects_sprints: ([.cards[] | select(.sprint_says != null)] | length)}
       else {} end)' > "$FX/projects.json"
 }
 
 text() { jq -r .text <<< "$output"; }
-# The bar's counts: N:<next> P:<planned> S:<scheduled> (never H:, the Needs you chip is the number about the human), the letters in the label colour ($L, grey unless a test sets a palette).
+# The bar's counts: N:<next> P:<planned> S:<scheduled> H:<human> (the human asked for H back after #7773 dropped it: never remove it without their word), the letters in the label colour ($L, grey unless a test sets a palette).
 L="#7f7f7f"
 counts() {
   local out="" l
-  for l in N: P: S:; do
+  for l in N: P: S: H:; do
     out+="${out:+ }<span color='$L'>$l</span>$1"
     shift
   done
@@ -90,7 +90,7 @@ class() { jq -r .class <<< "$output"; }
     "$(card ship beta - 2 0 0 late bad)"
   run "$MODULE"
   assert_success
-  assert_equal "$(text)" "$ICON $(counts 0 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
   assert_equal "$(class)" ok
   local want
   want="<b>Board</b>  0 open agent rows
@@ -135,7 +135,7 @@ Not running: done, base</tt>"
 # figures that differ from the cards print as sent.
 @test "the counts are the Projects card figures, never a count of the cards" {
   feed '[]' "$(card web alpha 21/60 5 2 1)" "$(card shop prod 13/25 4 0 0)"
-  jq '.figures = {projects_in_flight: 7, projects_headline: 30, projects_sprints: 0}' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
+  jq '.figures = {projects_in_flight: 7, projects_lab_projects: 30, projects_sprints: 0}' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Projects</b>  7 in flight, 30 total"
@@ -149,7 +149,7 @@ Not running: done, base</tt>"
   run "$MODULE"
   assert_equal "$(class)" warn
   L="#123456"
-  assert_equal "$(text)" "$ICON $(counts 0 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Projects</b>  - in flight, - total"
   assert_line "  shop  v1 4/15  <span color=\"$D\">-</span>"
@@ -176,7 +176,7 @@ Not running: done, base</tt>"
   # NEGATIVE CONTROL: 15 minutes old is still read.
   jq '.as_of = 99160' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 0 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
 }
 
 @test "the newest as_of wins over another host's document, and a broken payload hides neither" {
@@ -185,12 +185,12 @@ Not running: done, base</tt>"
   printf '{"topic":"agents/razer/summary/projects","doc":%s}\n' "$(cat "$FX/old")" > "$FX/more"
   echo '{"topic":"agents/hp/summary/projects","doc":not json}' >> "$FX/more"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 0 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
   # NEGATIVE CONTROL: the other host's newer document wins.
   jq -c '.as_of = 100050' "$FX/old" > "$FX/f"
   printf '{"topic":"agents/razer/summary/projects","doc":%s}\n' "$(cat "$FX/f")" > "$FX/more"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 7 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 7 0 0 0)"
 }
 
 @test "no broker set reads ? and names the env file" {
@@ -214,7 +214,7 @@ Not running: done, base</tt>"
   sprint() { jq -c --arg v "$1" '.sprint_says = "\($v) 4/15 due 11-22, locked 18:05" | .window = {version: $v, delivered: 4, committed: 15}'; }
   feed '[]' "$(card game beta 4/15 9 1 0 | sprint v0.5.4)" "$(card shop prod 13/25 4 0 0)"
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 0 0 0)"
+  assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Sprint</b>"
   assert_line "  game  v0.5.4 4/15 due 11-22, locked 18:05  <span color=\"$G\">on track</span>"
@@ -228,7 +228,7 @@ Not running: done, base</tt>"
 # the org table `board_profiles`, and each project row a card's `agent_tiers.board` with its `net7d_cell`, amber when hub says it
 # grew; the flow is hub's `board_7d` in points. Negative control for a chip that recounts: a total
 # that differs from the rows and orgs prints as sent.
-@test "the board: the bar's next, planned, scheduled and stuck are hub's counts, they add up to the hover's open total, which leaves out the rows worked on now; it has each reason, the next dates, each org, the 7d flow and one row per project, the most first" {
+@test "the board: the bar's next, planned, scheduled, human and stuck are hub's counts, they add up to the hover's open total, which leaves out the rows worked on now; it has each reason, the next dates, each org, the 7d flow and one row per project, the most first" {
   rows() { jq -c --argjson b "$1" --arg n "$2" --argjson g "$3" '.agent_tiers = {board: $b} | .net7d_cell = $n | .growing = $g'; }
   set_doc() { jq "$1" "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"; }
   feed '[]' "$(card web alpha - 5 1 0 | rows 12 -30 false)" "$(card a\&b dev - 2 0 0 | rows 140 +7 true)" \
@@ -240,7 +240,7 @@ Not running: done, base</tt>"
     | .board_profiles = [{profile: "bnb", agent: 100, human: 40}, {profile: "personal", agent: 60, human: 50}]
     | .board_7d = {in: 40, done: 50, dropped: 10, net: -20}'
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 2 20 18) <span color='$Y'>x6</span>"
+  assert_equal "$(text)" "$ICON $(counts 2 20 18 53) <span color='$Y'>x6</span>"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   # The dropdown opens on the counts the bar shows, above the fold; the open rows close it.
   assert_line --index 0 "<b>Board</b>  99 open agent rows"
@@ -282,7 +282,7 @@ Not running: done, base</tt>"
   feed '[]' "$(card web alpha - 5 1 0)"
   set_doc '.board_human = 90 | .board = {open: 182, sorted: null, why: "dispatch last sorted the rows 3h ago"}'
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q")"
+  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q" "$q")"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Board</b>  182 open agent rows"
   assert_line "<tt>  next$(sp 15)?"
@@ -290,12 +290,12 @@ Not running: done, base</tt>"
   # A hub that predates the count sends no `board`.
   set_doc 'del(.board) | .board_backlog = 82'
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q")"
+  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q" "$q")"
   refute_output --partial 82
   # An unread board feed: every count is ?, with no org table and no flow.
   set_doc 'del(.board_human, .board_profiles, .board_epics, .board_7d)'
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q")"
+  assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q" "$q")"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Board</b>  ? open agent rows"
   assert_line "Your own rows: ?, epics: ?"

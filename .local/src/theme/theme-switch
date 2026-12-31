@@ -95,8 +95,6 @@ link_generated() {
     [[ -e "$dst" && "$(readlink -f "$dst")" == "$(readlink -f "${PUB}/$rel")" ]] && return 0
     [[ -e "$dst" && ! -f "$dst" ]] && return 0
     [[ -d "$HOME/$tool_dir" ]] || return 0
-    # shellcheck source=../../lib/stow-link.sh
-    . "$SCRIPT_DIR/../../lib/stow-link.sh"
     mkdir -p "$(dirname "$dst")"
     # A replaced plain file is kept, in case it was a hand edit and not a stale render.
     if [[ -f "$dst" ]]; then
@@ -105,7 +103,7 @@ link_generated() {
         info "kept the replaced ~/$rel as ${bak/#"$HOME"/\~}"
     fi
     # ${PUB}: a link in $HOME, not a write into the repo (theme_generated.bats greps those).
-    stow_link "$dst" "${PUB}/$rel"
+    "$SCRIPT_DIR/../../bin/dotfiles-deploy" link "$dst" "${PUB}/$rel" || return 0
     info "linked ~/$rel"
 }
 

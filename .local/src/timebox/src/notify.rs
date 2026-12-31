@@ -6,14 +6,15 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// Fire a notification through `~/.local/bin/agent-notify` (on PATH). `urgency` is one
-/// of `low|normal|high`.
+/// Fire a notification through `~/.local/bin/agent-notify` (on PATH), detached: the caller holds
+/// the snapshot lock, so a slow notifier must not hold every other run. `urgency` is one of
+/// `low|normal|high`.
 pub fn notify(title: &str, urgency: &str, msg: &str) {
     let _ = Command::new("agent-notify")
         .args(["-t", title, "-p", urgency, msg])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .spawn();
 }
 
 /// Play a sound file with whichever PipeWire/Pulse player is available. Detached; errors

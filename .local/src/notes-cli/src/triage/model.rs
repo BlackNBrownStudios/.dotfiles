@@ -155,7 +155,7 @@ impl Pass {
                     &format!("{label}: the call stopped at its per-call cap"),
                 ))
             }
-            fleet::EX_TEMPFAIL => {
+            fleet_base::EX_TEMPFAIL => {
                 self.budget_stop = true;
                 self.fail_why(
                     &format!("{label}: stopped at its budget"),

@@ -18,16 +18,16 @@ static GROUP: AtomicI32 = AtomicI32::new(0);
 
 /// One descriptor poll(2) waits on.
 #[repr(C)]
-pub(crate) struct PollFd {
-    pub(crate) fd: i32,
-    pub(crate) events: i16,
-    pub(crate) revents: i16,
+pub struct PollFd {
+    pub fd: i32,
+    pub events: i16,
+    pub revents: i16,
 }
 
 extern "C" {
     fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
     fn kill(pid: i32, sig: i32) -> i32;
-    pub(crate) fn poll(fds: *mut PollFd, count: u64, timeout: i32) -> i32;
+    pub fn poll(fds: *mut PollFd, count: u64, timeout: i32) -> i32;
 }
 
 /// End the group with TERM, not KILL, so a git in it removes its lock files.

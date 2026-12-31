@@ -7,7 +7,7 @@
 use super::{conf, io};
 use crate::bench::scorecard::{self, stats};
 use crate::bench::{board, items, progress, sample};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::path::Path;
 
@@ -210,7 +210,7 @@ pub(super) fn stats_verb(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn args(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
