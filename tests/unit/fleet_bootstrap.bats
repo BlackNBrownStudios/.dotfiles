@@ -32,7 +32,7 @@ autopull --now $R"
   chmod +x "$R/.local/src/target/release/agent-core"
   PATH="$STUBS:$PATH" run "$BOOT" "$R"
   assert_success
-  assert_line --index 1 "cargo build --release -p fleet --features front --bin agent-core"
+  assert_equal "$(sed -n 2p "$LOG")" "cargo build --release -p fleet --features front --bin agent-core"
   assert_equal "$(tail -n1 "$LOG")" "autopull --now $R"
 }
 
@@ -52,10 +52,10 @@ autopull --now $R"
 
 @test "no cargo says to install rustup, and a non-checkout is refused" {
   rm "$STUBS/cargo"
-  PATH="$STUBS" run "$BOOT"
+  PATH="$STUBS" run "$BASH" "$BOOT"
   assert_failure
   assert_output --partial "install rustup"
-  PATH="$STUBS" run "$BOOT" "$BATS_TEST_TMPDIR"
+  PATH="$STUBS" run "$BASH" "$BOOT" "$BATS_TEST_TMPDIR"
   assert_failure
   assert_output --partial "not a dotfiles checkout"
 }
