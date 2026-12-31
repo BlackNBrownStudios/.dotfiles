@@ -12,6 +12,7 @@
 
 use crate::panel::{self, Palette, G_ATTN as ATTN, G_BUSY as BUSY, G_IDLE as IDLE, G_OK as OK};
 use agent_core::lines::clip;
+use fleet_base::systemd::{self, Props};
 use fleet_base::{clock, field};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -159,15 +160,14 @@ impl View {
         let names = conf_names(&self.conf_dir, "conf");
         for name in &names {
             let svc = format!("agentctl@{name}.service");
-            let u = units(&svc, &format!("agentctl-{name}.timer"));
-            let get = |k: &str| u.get(k).map_or("", String::as_str);
-            let state = Some(get("ActiveState"))
+            let (u, t) = units(&svc, &format!("agentctl-{name}.timer"));
+            let state = Some(u.get("ActiveState"))
                 .filter(|s| !s.is_empty())
                 .unwrap_or("unknown");
             let (rc, started, next) = (
-                get("ExecMainStatus"),
-                get("ActiveEnterTimestamp"),
-                get("NextElapseUSecRealtime"),
+                u.get("ExecMainStatus"),
+                u.get("ActiveEnterTimestamp"),
+                t.get("NextElapseUSecRealtime"),
             );
             let status = std::fs::read_to_string(self.state_dir.join(name).join("status"))
                 .unwrap_or_default();
@@ -177,12 +177,16 @@ impl View {
             let mut detail = if state == "active" && !started.is_empty() {
                 format!(
                     "up {}",
-                    self.age(&unix(started).map(|t| t.to_string()).unwrap_or_default())
+                    self.age(
+                        &systemd::unix(started)
+                            .map(|t| t.to_string())
+                            .unwrap_or_default()
+                    )
                 )
             } else if !next.is_empty() {
                 format!(
                     "next {}",
-                    unix(next).map(clock::local_hm).unwrap_or_default()
+                    systemd::unix(next).map(clock::local_hm).unwrap_or_default()
                 )
             } else {
                 String::new()
@@ -428,7 +432,7 @@ fn conf_names(dir: &Path, ext: &str) -> Vec<String> {
 }
 
 /// The service's and the timer's properties from one `systemctl --user show`, timestamps as `@epoch`.
-fn units(svc: &str, timer: &str) -> HashMap<String, String> {
+fn units(svc: &str, timer: &str) -> (Props, Props) {
     let mut cmd = Command::new("systemctl");
     cmd.args(["--user", "show", "--timestamp=unix", svc, timer]);
     for p in [
@@ -439,25 +443,11 @@ fn units(svc: &str, timer: &str) -> HashMap<String, String> {
     ] {
         cmd.args(["-p", p]);
     }
-    let text = stdout(&mut cmd);
-    let mut blocks = text.split("\n\n");
-    let mut m = HashMap::new();
-    for (block, keys) in [blocks.next(), blocks.next()].into_iter().zip([
-        &["ActiveState", "ExecMainStatus", "ActiveEnterTimestamp"][..],
-        &["NextElapseUSecRealtime"][..],
-    ]) {
-        for l in block.unwrap_or("").lines() {
-            if let Some((k, v)) = l.split_once('=').filter(|(k, _)| keys.contains(k)) {
-                m.insert(k.to_string(), v.to_string());
-            }
-        }
-    }
-    m
-}
-
-/// A `--timestamp=unix` value (`@1767100000`) as an epoch; None for `n/a` or empty.
-fn unix(v: &str) -> Option<i64> {
-    v.strip_prefix('@')?.parse().ok()
+    let mut blocks = systemd::show(&stdout(&mut cmd)).into_iter();
+    (
+        blocks.next().unwrap_or_default(),
+        blocks.next().unwrap_or_default(),
+    )
 }
 
 /// The first `key=value` of a runner's status file.
@@ -775,8 +765,6 @@ mod tests {
             "ran the roll"
         );
         assert_eq!(strip_stamp("no stamp here"), "no stamp here");
-        assert_eq!(unix("@1767100000"), Some(1_767_100_000));
-        assert_eq!(unix("n/a"), None);
     }
 
     #[test]
