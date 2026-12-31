@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
 # work-deploy and the work-machine role (docs/operations/work-machine.md): on a machine whose
-# ~/.config/dotfiles/machine.env says DOTFILES_ROLE=work, only work-machine/manifest is linked, every
-# other link into either checkout goes, the fleet deployers refuse, and claude/cl start only on the
-# CLAUDE_ORG login. With no role file nothing changes (the negative controls).
+# ~/.config/dotfiles/machine.env says DOTFILES_ROLE=work, work-deploy pulls the checkout, links
+# work-machine/manifest and removes the links it recorded for rows since dropped, the fleet deployers
+# refuse, and claude/cl start only on the CLAUDE_ORG login. With no role file nothing changes (the
+# negative controls).
 
 setup() {
   load '../vendor/bats-support/load'
@@ -11,12 +12,13 @@ setup() {
   WD="$REPO_ROOT/.local/bin/work-deploy"
   export HOME="$BATS_TEST_TMPDIR/h ome"
   unset DOTFILES DOTFILES_PRIVATE DOTFILES_MACHINE_ENV
-  PUB="$HOME/.dotfiles" PRIV="$HOME/.dotfiles-private"
-  mkrepo "$PUB" .zshrc .config/nvim/init.lua .config/nvim/lua/a.lua work-machine/CLAUDE.md \
+  PUB="$HOME/.dotfiles" PRIV="$HOME/.dotfiles-private" UP="$BATS_TEST_TMPDIR/upstream"
+  mkdir -p "$UP/work-machine"
+  printf '%s\n' '# rows' .zshrc '.config/nvim/  # a comment after a row' 'work-machine/CLAUDE.md -> .claude/CLAUDE.md' \
+    '.claude/skills/ops/debug -> .claude/skills/debug' >"$UP/work-machine/manifest"
+  mkrepo "$UP" .zshrc .config/nvim/init.lua .config/nvim/lua/a.lua work-machine/CLAUDE.md \
     .claude/skills/ops/debug/SKILL.md .local/bin/fleet-tool
-  mkdir -p "$PUB/work-machine"
-  printf '%s\n' '# rows' .zshrc .config/nvim/ 'work-machine/CLAUDE.md -> .claude/CLAUDE.md' \
-    '.claude/skills/ops/debug -> .claude/skills/debug' >"$PUB/work-machine/manifest"
+  git clone -q "$UP" "$PUB"
   mkrepo "$PRIV" .claude/settings-extra.json
   # What a personal deploy left behind: a fleet tool, a private file, a private skill, and a link
   # that is not ours.
@@ -32,8 +34,10 @@ mkrepo() {
   shift
   mkdir -p "$r"
   for f in "$@"; do mkdir -p "$r/$(dirname "$f")" && echo x >"$r/$f"; done
-  git -C "$r" init -q && git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm init
+  git -C "$r" init -q && commit "$r"
 }
+
+commit() { git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@t commit -qm change; }
 
 work_role() {
   mkdir -p "$HOME/.config/dotfiles"
@@ -50,15 +54,18 @@ work_role() {
 
 @test "the default run only reports, and exits 1 while anything is pending" {
   work_role
+  ln -s "$PUB/.local/bin/fleet-tool" "$HOME/.local/bin/fleet-tool2"
+  echo .local/bin/fleet-tool2 >"$HOME/.config/dotfiles/work-links"
   run "$WD"
   assert_failure 1
   assert_output --partial 'would link ~/.zshrc'
-  assert_output --partial 'would remove ~/.local/bin/fleet-tool'
-  [ -L "$HOME/.local/bin/fleet-tool" ]
+  assert_output --partial 'would remove ~/.local/bin/fleet-tool2'
+  assert_output --partial 'pending'
+  [ -L "$HOME/.local/bin/fleet-tool2" ]
   [ ! -e "$HOME/.zshrc" ]
 }
 
-@test "--apply links the manifest and removes every other dotfiles link" {
+@test "--apply links each row form and records the links; a link it did not make is left alone" {
   work_role
   run "$WD" --apply
   assert_success
@@ -66,32 +73,69 @@ work_role() {
   [ "$(readlink "$HOME/.config/nvim/lua/a.lua")" = "$PUB/.config/nvim/lua/a.lua" ]
   [ "$(readlink "$HOME/.claude/CLAUDE.md")" = "$PUB/work-machine/CLAUDE.md" ]
   [ "$(readlink "$HOME/.claude/skills/debug")" = "$PUB/.claude/skills/ops/debug" ]
-  [ ! -L "$HOME/.local/bin/fleet-tool" ]
-  [ ! -L "$HOME/.claude/settings-extra.json" ]
-  [ ! -L "$HOME/.claude/skills/secret-skill" ]
-  [ -L "$HOME/.local/bin/mine" ] # not a dotfiles link: left alone
-  [ -f "$PUB/.local/bin/fleet-tool" ] # the checkout itself is untouched
+  assert_equal "$(sort "$HOME/.config/dotfiles/work-links")" "$(printf '%s\n' .claude/CLAUDE.md .claude/skills/debug .config/nvim/init.lua .config/nvim/lua/a.lua .zshrc)"
+  # Links no record names: work-deploy never scans $HOME for them.
+  [ -L "$HOME/.local/bin/fleet-tool" ] && [ -L "$HOME/.claude/settings-extra.json" ] && [ -L "$HOME/.local/bin/mine" ]
 }
 
-@test "--apply removes a private link no tracked path names and a dangling link, and keeps a theme render" {
+@test "a dropped row's recorded link goes on the next run, and a dir/ row less a :!<path> pathspec leaves it out" {
   work_role
-  mkdir -p "$PRIV/.local/src/tool/target" "$HOME/.local/src/tool/target" "$HOME/.claude/commands" "$HOME/.config"
-  echo bin >"$PRIV/.local/src/tool/target/out" # untracked build output of the private repo
-  echo theme >"$PUB/.config/starship.toml"     # an ignored theme-switch render
-  ln -s ../../../../.dotfiles-private/.local/src/tool/target/out "$HOME/.local/src/tool/target/out"
-  ln -s ../../.dotfiles-private/.claude/commands/gone.md "$HOME/.claude/commands/gone.md" # deleted there
-  ln -s .dotfiles/.gone-rc "$HOME/.gone-rc"                                               # dangling
-  ln -s ../.dotfiles/.config/starship.toml "$HOME/.config/starship.toml"
+  mkdir -p "$UP/.claude/hooks/stop-post.d"
+  echo x >"$UP/.claude/hooks/a.py" && echo x >"$UP/.claude/hooks/stop-post.d/95.sh" && echo x >"$UP/.claude/hooks/stop-post.d/80.sh"
+  echo '.claude/hooks/ :!.claude/hooks/stop-post.d/95.sh' >>"$UP/work-machine/manifest" && commit "$UP"
   run "$WD" --apply
   assert_success
-  assert_output --partial 'removed ~/.local/src/tool/target/out'
-  assert_output --partial 'removed ~/.claude/commands/gone.md'
-  assert_output --partial 'removed ~/.gone-rc'
-  refute_output --partial 'starship.toml'
-  [ ! -L "$HOME/.local/src/tool/target/out" ] && [ ! -L "$HOME/.claude/commands/gone.md" ] && [ ! -L "$HOME/.gone-rc" ]
-  [ -f "$PRIV/.local/src/tool/target/out" ] # the checkout keeps the file
-  [ -L "$HOME/.config/starship.toml" ]      # a live link to a public render stays
-  [ -L "$HOME/.local/bin/mine" ]            # not a dotfiles link: left alone
+  [ -L "$HOME/.claude/hooks/a.py" ] && [ -L "$HOME/.claude/hooks/stop-post.d/80.sh" ]
+  [ ! -e "$HOME/.claude/hooks/stop-post.d/95.sh" ]
+  sed -i '$d' "$UP/work-machine/manifest" && echo '.claude/hooks/ :!.claude/hooks/stop-post.d/' >>"$UP/work-machine/manifest" && commit "$UP"
+  run "$WD" --apply
+  assert_success
+  assert_output --partial 'removed ~/.claude/hooks/stop-post.d/80.sh'
+  [ ! -e "$HOME/.claude/hooks/stop-post.d" ] && [ -L "$HOME/.claude/hooks/a.py" ]
+  [ -f "$PUB/.claude/hooks/stop-post.d/80.sh" ] # the checkout itself is untouched
+}
+
+@test "the first run, with no record, takes the absolute links into the checkout as the record" {
+  work_role
+  ln -s "$PUB/.local/bin/fleet-tool" "$HOME/.local/bin/old-row" # an earlier work-deploy's link, its row since dropped
+  run "$WD" --apply
+  assert_success
+  assert_output --partial 'removed ~/.local/bin/old-row'
+  [ ! -L "$HOME/.local/bin/old-row" ]
+  [ -L "$HOME/.local/bin/fleet-tool" ] # relative, so no earlier work-deploy made it: left alone
+}
+
+@test "--apply pulls; under --quiet it pulls at most every 6h" {
+  work_role
+  "$WD" --apply >/dev/null
+  echo .local/bin/fleet-tool >>"$UP/work-machine/manifest" && commit "$UP"
+  run "$WD" --apply --quiet
+  assert_success
+  [ "$(git -C "$PUB" rev-parse HEAD)" != "$(git -C "$UP" rev-parse HEAD)" ] # pulled under 6h ago: no pull
+  rm "$HOME/.local/bin/fleet-tool"                                              # setup's stow-style link, so the row links anew
+  run "$WD" --apply
+  assert_success
+  assert_output --partial 'linked ~/.local/bin/fleet-tool'
+  [ "$(git -C "$PUB" rev-parse HEAD)" = "$(git -C "$UP" rev-parse HEAD)" ]
+}
+
+@test "a pull that cannot fast-forward is reported, and the checkout as it is still deploys" {
+  work_role
+  git -C "$PUB" remote set-url origin "$BATS_TEST_TMPDIR/no-such-remote"
+  run "$WD" --apply
+  assert_success
+  assert_output --partial 'pull failed, deploying the checkout as it is'
+  [ -L "$HOME/.zshrc" ]
+}
+
+@test "a manifest that cannot be read changes no link and keeps the record" {
+  work_role
+  "$WD" --apply >/dev/null
+  rm "$PUB/work-machine/manifest"
+  run "$WD" --apply --quiet
+  assert_failure 2
+  assert_output --partial 'no rows read'
+  [ -L "$HOME/.zshrc" ] && grep -qx .zshrc "$HOME/.config/dotfiles/work-links"
 }
 
 @test "a second --apply --quiet is silent and clean" {
@@ -132,6 +176,31 @@ work_role() {
   refute_output --partial 'nvim/init.lua'
   [ "$(readlink "$HOME/.zshrc")" = "$PUB/.zshrc" ]
   [ "$(readlink "$HOME/.config/nvim/init.lua")" = ../../.dotfiles/.config/nvim/init.lua ]
+}
+
+# work-deploy does not check its rows at run time; this does, on the real manifest.
+@test "every row of the real work-machine/manifest names a path the checkout tracks" {
+  local line src bad=''
+  while read -r line || [ -n "$line" ]; do
+    line="${line%%#*}" && line="${line%"${line##*[! ]}"}"
+    [ -n "$line" ] || continue
+    src="${line%% -> *}"
+    # shellcheck disable=SC2086 # a dir/ row's pathspec excludes are separate words
+    [ -n "$(git -C "$REPO_ROOT" ls-files -- ${src%% :!*})" ] || bad+="$line"$'\n'
+  done <"$REPO_ROOT/work-machine/manifest"
+  assert_equal "$bad" ''
+}
+
+@test "dotfiles-autopull on a work machine hands over to work-deploy" {
+  work_role
+  printf '#!/bin/sh\necho "handed over: $*"\n' >"$PUB/.local/bin/work-deploy" && chmod +x "$PUB/.local/bin/work-deploy"
+  run "$REPO_ROOT/.local/bin/dotfiles-autopull"
+  assert_success
+  assert_output 'handed over: --apply --quiet'
+  printf '#!/bin/sh\necho conflict; exit 1\n' >"$PUB/.local/bin/work-deploy"
+  run "$REPO_ROOT/.local/bin/dotfiles-autopull"
+  assert_success # fail-soft: the report shows, the exit stays 0
+  assert_output conflict
 }
 
 @test "dotfiles-deploy and skill-deploy refuse on a work machine" {
@@ -176,20 +245,4 @@ org_check() {
 @test "no role file: claude starts on any login (negative control)" {
   run org_check 'Personal Org'
   assert_success
-}
-
-@test "a dir/ row less a :!<path> pathspec links the rest, a file or a sub dir/ left out" {
-  work_role
-  mkdir -p "$PUB/.claude/hooks/stop-post.d"
-  echo x >"$PUB/.claude/hooks/a.py" && echo x >"$PUB/.claude/hooks/stop-post.d/95.sh" && echo x >"$PUB/.claude/hooks/stop-post.d/80.sh"
-  git -C "$PUB" add -A && git -C "$PUB" -c user.name=t -c user.email=t@t commit -qm hooks
-  echo '.claude/hooks/ :!.claude/hooks/stop-post.d/95.sh' >>"$PUB/work-machine/manifest"
-  run "$WD" --apply
-  assert_success
-  [ -L "$HOME/.claude/hooks/a.py" ] && [ -L "$HOME/.claude/hooks/stop-post.d/80.sh" ]
-  [ ! -e "$HOME/.claude/hooks/stop-post.d/95.sh" ]
-  sed -i '$d' "$PUB/work-machine/manifest" && echo '.claude/hooks/ :!.claude/hooks/stop-post.d/' >>"$PUB/work-machine/manifest"
-  run "$WD" --apply
-  assert_success
-  [ ! -e "$HOME/.claude/hooks/stop-post.d/80.sh" ] && [ -L "$HOME/.claude/hooks/a.py" ]
 }
