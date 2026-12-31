@@ -151,9 +151,9 @@ fn cache_names(text: &str) -> Vec<String> {
     out
 }
 
-/// Stack's tab (#2455) shipped with a cache `warm::rest` did not fill: 3.6 to 6.7 s on the first open
-/// after each restart, and agent-web restarts on every landing. A new cache now lands in one of
-/// the lists above, so whoever adds it decides.
+/// A cache `warm::rest` does not fill costs 3.6 to 6.7 s on the first open after each restart (as
+/// Stack's tab did), and agent-web restarts on every landing. A new cache lands in one of the
+/// lists above, so whoever adds it decides.
 #[test]
 fn every_cache_is_warmed_or_says_why_it_reads_on_open() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
@@ -196,7 +196,7 @@ fn every_cache_is_warmed_or_says_why_it_reads_on_open() {
 
 /// A kept read the warm does not read stays unsettled after a lease lapse until a page opens it,
 /// so the next stop does not write it and the start after drops it: Releases' flags then read
-/// cold for 13 s (ar-11317).
+/// cold for 13 s.
 #[test]
 fn every_kept_read_is_warmed() {
     // Keyed by the candidates file's mtime and size, and one local file read when its key is new.

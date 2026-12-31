@@ -1,41 +1,45 @@
 //! agent-land's command line: `store <op> ...`, `unjam` (a stuck merge queue), else a landing (`run`).
 //!
-//! An op is one read or write of the forge. A landing calls it in its own process (`gate::ctx`), a fleet worker
-//! runs `store outage-worker` over ssh, and a test puts a stub in its place. Not a user verb. Exit 1 is an op's own
-//! "no" or "no answer"; EX_USAGE is a call the op does not know.
-//! - The PR writes of the forge adapter (fj-detect, pr-edit-body,
-//!   pr-post-status, branch-policy, mirror-sync):
-//!   `pr`, whose doc lists each; its reads (view, files, statuses, head_checks) are functions of `gate::facts`.
-//! - The merge queue ops (pr-merge, pr-queue-wait, pr-dequeue, pr-disarm, pr-queued-id,
-//!   queue-stall-stamp): `queue`, whose doc lists each.
-//! - The gh calls and check reads (gh, pr-checks-watch, pr-reopen):
-//!   `checks`, whose doc lists each.
-//! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
-//! - The human's yes on a protected file (protected-gate): `protected`.
+//! The store ops are what runs outside a landing's process: a landing reads and writes the forge through functions
+//! (`gate::facts`, `gate::writes`). Not a user verb. Exit 1 is an op's own "no" or "no answer"; EX_USAGE is a call the
+//! op does not know.
+//! - The outage worker's probe and run (outage-probe, outage-worker), which a landing runs over ssh: `outage`.
+//! - The human's yes on a protected file (protected-gate), for the tests: `protected`.
 //! - `gate -- NAME [WORD...]`: one gate on its own over a landing on stdin, for the tests: `run::one`.
 
-use super::checks;
 use super::outage;
-use super::pr;
 use super::protected;
-use super::queue;
 pub(super) use fleet_base::call::takes_words as words;
-use fleet_base::call::{front, Call};
+use fleet_base::call::{emit, front, Call};
 
 /// The op's answer is "no".
 pub(super) const NO_ANSWER: i32 = 1; // mechanism: the exit code a caller reads as "no"
 
+/// An answer on stdout, or the line saying why not with exit NO_ANSWER: what `gate::ctx::told` reads back.
+pub(super) fn answer(got: Result<String, String>) -> i32 {
+    match got {
+        Ok(text) => {
+            emit(text);
+            0
+        }
+        Err(why) => {
+            emit(why);
+            NO_ANSWER
+        }
+    }
+}
+
 /// The words OP takes when OPS, one module's ops with their words, holds it.
-pub(super) fn arity(ops: &[(&str, usize)], op: &str) -> Option<usize> {
+fn arity(ops: &[(&str, usize)], op: &str) -> Option<usize> {
     ops.iter().find(|(o, _)| *o == op).map(|(_, n)| *n)
 }
 
 /// The flags OP takes.
-pub(super) fn takes(op: &str, k: &str) -> bool {
+fn takes(op: &str, k: &str) -> bool {
     match op {
         _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
         "protected-gate" => protected::takes(k),
-        _ => pr::takes(op, k) || queue::takes(op, k) || checks::takes(op, k),
+        _ => false,
     }
 }
 
@@ -45,12 +49,7 @@ type Family = (
     fn(&Call) -> Result<i32, String>,
 );
 
-const FAMILIES: &[Family] = &[
-    (&pr::OPS, pr::dispatch),
-    (&queue::OPS, queue::dispatch),
-    (&checks::OPS, checks::dispatch),
-    (&outage::OPS, outage::dispatch),
-];
+const FAMILIES: &[Family] = &[(&outage::OPS, outage::dispatch)];
 
 fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|k| takes(&c.op, k))?;
@@ -64,8 +63,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     }
 }
 
-/// The flags that take no value.
-const SWITCHES: &[&str] = &["--queue", "--cross", "--admin"];
+/// The flags that take no value: none of the ops has one.
+const SWITCHES: &[&str] = &[];
 
 /// `agent-land <args>`.
 pub fn main(args: &[String]) -> i32 {
@@ -94,10 +93,7 @@ mod tests {
 
     #[test]
     fn a_call_the_op_does_not_know_is_refused() {
-        assert!(dispatch(&call(&[
-            "pr-view", "--forge", "gl", "--", "state", ".state"
-        ]))
-        .is_err());
+        assert!(dispatch(&call(&["outage-probe", "--forge", "gl", "--", "o/r"])).is_err());
         assert!(dispatch(&call(&["bogus"])).is_err());
     }
 }

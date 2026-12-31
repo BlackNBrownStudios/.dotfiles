@@ -171,7 +171,7 @@ impl Settings {
         format!("{}{name}", c.map_or("", |c| c.prefix.as_str()))
     }
 
-    /// The default as the old bash reader printed it: a plain conf line's value ends in a newline.
+    /// The default as the bash reader prints it: a plain conf line's value ends in a newline.
     pub fn default_text(&self, key: &str) -> String {
         let plain = self
             .rows
