@@ -28,6 +28,10 @@ const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
 pub const REPO: &str = "BlackNBrownStudios/.dotfiles";
 
+/// The one base whose tip the merge queue builds, so a tests.yml run of its own fits it; any other base gets one
+/// (`Trees::base_run`).
+const QUEUED: &str = "main";
+
 /// The search for the open private PR whose first Item: line names the landing's item, under the owner given.
 pub type Search = Box<dyn Fn(&Ctx, &str) -> Result<Option<String>, String>>;
 
@@ -448,7 +452,7 @@ impl<'a> Trees<'a> {
         if !kept.is_file() {
             // A refusal, not a fail: the remedy is CI's run or a merge of the base, then a re-run.
             // gate: al-overlay-gate
-            let ci = self.ci_core(rev).or_else(|why| die(format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml on the head has built it; a head behind {} merges it and pushes first, so CI builds the tree that lands", cut(rev), self.c.onto())))?;
+            let ci = self.ci_core(rev).or_else(|why| die(format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: {}", cut(rev), self.remedy(rev))))?;
             std::fs::copy(&ci, &kept)
                 // gate: none
                 .or_else(|e| {
@@ -514,6 +518,37 @@ impl<'a> Trees<'a> {
             }
         }
         Err(whys.join("; "))
+    }
+
+    /// What a refusal for REV, which no CI build fits, asks for. A base tip other than main's has no run of its own:
+    /// tests.yml has no push trigger and only main has a merge queue, so its tip's runs are its own PR's, which built it
+    /// merged with main and never fit (#7745 onto port/dispatch-switch at 4b3e8018, ar-12663). For it the gate gets a
+    /// run (`base_run`); any other tree's run is the head's, or comes once a head behind its base merges it.
+    fn remedy(&self, rev: &str) -> String {
+        if rev != self.base || self.c.base == QUEUED {
+            return format!("re-run agent-land once tests.yml on the head has built it; a head behind {} merges it and pushes first, so CI builds the tree that lands", self.c.onto());
+        }
+        self.base_run()
+    }
+
+    /// A tests.yml run on the base branch, which builds its tip: the newest workflow_dispatch run on the tip while it
+    /// is building or after it failed (one failed build is never started again unread), else one the gate starts.
+    fn base_run(&self) -> String {
+        let (repo, branch, tip) = (&self.conf.repo, &self.c.base, cut(&self.base));
+        let start = format!("gh workflow run tests.yml -R {repo} --ref {branch}");
+        let runs = format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={}&event=workflow_dispatch&per_page=1", self.base);
+        let newest = match gh(&["api", &runs, "--jq", r#".workflow_runs[] | "\(.id) \(.status) \(.conclusion // "")""#]) {
+            Ok(out) => out,
+            Err(e) => return format!("reading the workflow_dispatch runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
+        };
+        match newest.split_whitespace().collect::<Vec<_>>()[..] {
+            [id, status, ..] if status != "completed" => format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green"),
+            [id, _, conclusion] if conclusion != "success" => format!("tests.yml run {id} on {branch} built its tip {tip} and ended {conclusion}: fix it or `gh run rerun {id} -R {repo}`, then re-run agent-land once it is green"),
+            _ => match gh(&["api", "-X", "POST", &format!("repos/{repo}/actions/workflows/tests.yml/dispatches"), "-f", &format!("ref={branch}")]) {
+                Ok(_) => format!("the gate started tests.yml on {branch} (workflow_dispatch), which builds its tip {tip}: re-run agent-land once it is green (`gh run list -R {repo} -w tests.yml -b {branch}`)"),
+                Err(e) => format!("starting tests.yml on {branch} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
+            },
+        }
     }
 
     /// Run ID's agent-core, downloaded once a gate, when its fleet-bin.ids are REV's inputs and it runs here.
