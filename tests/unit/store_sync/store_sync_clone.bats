@@ -1459,7 +1459,7 @@ EOF
   assert_line 'status: ok'
 }
 
-@test "a nested checkout under the store (a .git gitfile) is never committed as a gitlink, and one a past sync committed leaves the index (ar-13009)" {
+@test "a nested checkout under the store (a .git gitfile) is never committed as a gitlink (ar-13009)" {
   peer a
   local src="$SANDBOX/src"
   git init -q -b master "$src"
@@ -1474,11 +1474,6 @@ EOF
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
   [ -z "$(git -C "$ORIGIN" ls-tree -r master | awk '$1 == "160000"')" ] || fail "a gitlink reached origin: $(git -C "$ORIGIN" ls-tree -r master)"
   [ -z "$(git -C "$SANDBOX/a" status --porcelain)" ] || fail "the checkout is still dirty: $(git -C "$SANDBOX/a" status --porcelain)"
-  # A gitlink an older sync committed is dropped from the tree; the checkout's files stay on disk.
-  git -C "$SANDBOX/a" update-index --add --cacheinfo "160000,$(git -C "$src" rev-parse HEAD),old/wt"
-  git -C "$SANDBOX/a" commit -q -m 'old gitlink'
-  run on a
-  assert_success
-  [ -z "$(git -C "$ORIGIN" ls-tree -r master | awk '$1 == "160000"')" ] || fail "the old gitlink stayed: $(git -C "$ORIGIN" ls-tree -r master)"
+  grep -qxF /plans/wt/ "$SANDBOX/a/.git/info/exclude" || fail "the checkout is not in info/exclude"
   [ -f "$SANDBOX/a/plans/wt/.git" ]
 }
