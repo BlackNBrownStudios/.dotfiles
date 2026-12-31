@@ -96,15 +96,19 @@ const LOCK_PRUNE: Duration = Duration::from_secs(1440 * 60); // mechanism: a loc
 /// The start lock `name`, held within DISPATCH_START_WAIT, or None. Opening it rewrites its mtime,
 /// so the prune never takes a file a waiter holds.
 pub(super) fn lock(name: &str) -> Option<File> {
-    let dir = lock_dir();
-    fs::create_dir_all(&dir).ok()?;
+    let secs = crate::dispatch_constants::DISPATCH_START_WAIT.unsigned_abs();
+    lock_in(&lock_dir(), name, secs)
+}
+
+/// `lock` in `dir` with its wait given, so a test proves the refusal without waiting the real one out.
+fn lock_in(dir: &Path, name: &str, secs: u64) -> Option<File> {
+    fs::create_dir_all(dir).ok()?;
     let f = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .open(dir.join(format!("{}.lock", name.replace('/', "_"))))
         .ok()?;
-    let secs = crate::dispatch_constants::DISPATCH_START_WAIT.unsigned_abs();
     flock_within(f, Mode::Exclusive, secs).ok().flatten()
 }
 
@@ -892,6 +896,25 @@ fn row_lane(prof: &str, project: &str, lane: &str, key: &str) -> Result<String, 
 mod tests {
     use super::*;
     use fleet_base::test_util::Scratch;
+
+    #[test]
+    fn a_held_start_lock_is_refused_past_the_wait_and_another_item_is_not_blocked() {
+        let s = Scratch::new("start-lock-wait");
+        let held = lock_in(&s.0, "fix-app", 5).expect("a free lock is taken");
+        assert!(
+            lock_in(&s.0, "fix-app", 0).is_none(),
+            "the same item is refused once the wait is out"
+        );
+        assert!(
+            lock_in(&s.0, "fix-game", 5).is_some(),
+            "another item's lock is its own"
+        );
+        drop(held);
+        assert!(
+            lock_in(&s.0, "fix-app", 5).is_some(),
+            "a released lock is taken again"
+        );
+    }
 
     #[test]
     fn a_lock_a_day_old_is_pruned_and_a_fresh_one_or_other_file_kept() {

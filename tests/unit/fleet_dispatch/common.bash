@@ -1478,11 +1478,3 @@ trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
 
 # gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
 gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"status\":\"healthy\",\"db\":\"connected\"}"'; }
-
-# Use real lock contention without spending the production wait in a test.
-start_locks_now() {
-  local real_flock
-  printf -v real_flock '%q' "$(command -v flock)"
-  stub flock 'if [ "${1-}" = -w ]; then shift 2; set -- -n "$@"; fi
-exec '"$real_flock"' "$@"'
-}
