@@ -9,6 +9,7 @@
 
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::rows::{owner_words, OWNER};
 use anyhow::Result;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,20 +53,6 @@ impl Lane {
     }
 }
 
-/// The namespace of the row's owner tag, `#owner/human` or `#owner/agent`: who does the row
-/// (plan ar-7683). A row with none is the human's ([`owner`]).
-pub(crate) const OWNER: &str = "owner/";
-
-/// The values of every `#owner/` tag before the row's marker, lower-cased, valid or not: a tag
-/// inside a proof stamp is record, not routing.
-pub(crate) fn owner_words(line: &str) -> Vec<String> {
-    let head = line.find("<!--").map_or(line, |i| &line[..i]);
-    md::find_hashtags(head)
-        .into_iter()
-        .filter_map(|t| t.strip_prefix(OWNER).map(str::to_string))
-        .collect()
-}
-
 /// `text` with its `#owner/` tags off, for a view that shows the owner its own way or not at all.
 pub(crate) fn without_owner(text: &str) -> String {
     owner_words(text).iter().fold(text.to_string(), |t, w| {
@@ -74,9 +61,10 @@ pub(crate) fn without_owner(text: &str) -> String {
 }
 
 /// The owner a row's `#owner/` tag names, or None when it has none or its value is no lane
-/// (`notes doctor --projects` lists that one). The first tag wins, as fleet's row_tags::owner reads it.
+/// (`notes doctor --projects` lists that one): [`agent_core::rows::owner_of`], so the first tag
+/// wins for fleet's readers too.
 pub(crate) fn owner_of(line: &str) -> Option<Lane> {
-    owner_words(line).first().and_then(|w| Lane::parse(w))
+    agent_core::rows::owner_of(line).and_then(Lane::parse)
 }
 
 /// `out`, the retext of `old` to `new`, plus `old`'s owner tag when `new` types none and `old`'s

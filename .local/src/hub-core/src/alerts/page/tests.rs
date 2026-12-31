@@ -340,11 +340,31 @@ fn chips(cs: &[(&str, Level)]) -> Vec<crate::home::Chip> {
         .collect()
 }
 
+/// Health's count, its head's tone, and what it says: each tile as `label value sub`, then its lines.
 fn health_of(a: &Alerts, o: &Opts) -> (Option<String>, Tone, Vec<String>) {
     let p = page(a, o);
     let s = section(&p, "health");
     let h = s.head.as_ref().unwrap();
-    (h.count.clone(), h.tone, texts(s))
+    let mut said: Vec<String> = tiles(s)
+        .iter()
+        .map(|t| {
+            let sub = t.sub.iter().map(|r| r.text.full());
+            [t.label.full(), t.value.full()]
+                .into_iter()
+                .chain(sub)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    said.extend(texts(s));
+    (h.count.clone(), h.tone, said)
+}
+
+fn tiles(s: &Section) -> &[Tile] {
+    let Some(Part::Tiles { tiles }) = s.parts.first() else {
+        panic!("no tiles lead the section: {s:?}")
+    };
+    tiles
 }
 
 #[test]
@@ -363,15 +383,37 @@ fn health_names_every_domain_the_red_first_and_ends_on_when_it_was_read() {
         (Some("5"), Tone::Bad),
         "a red domain tones the head"
     );
-    // The pulse lines (agents, ci; no ntfy where the spool is unread), then the other chips.
+    // The pulse tiles (agents, ci; no ntfy where the spool is unread), then the other chips.
     assert!(said[0].starts_with("agents ok "), "{said:?}");
     assert!(said[1].starts_with("ci ok "), "{said:?}");
     assert_eq!(
-        said[2], "disk red mem warn k3s ok",
-        "the not-green first, no pulse domain twice"
+        said[2..5],
+        ["disk red", "mem warn", "others ok 1 k3s"],
+        "the not-green first, no pulse domain twice, the green rest counted and named"
     );
-    assert!(said[3].starts_with("read "), "{said:?}");
-    assert_eq!(said.len(), 4);
+    assert!(said[5].starts_with("Read "), "{said:?}");
+    assert_eq!(said.len(), 6, "every figure and state is a tile: {said:?}");
+    let p = page(&a, &opts(NOW));
+    let t = tiles(section(&p, "health"));
+    assert_eq!(
+        t.iter().map(|t| t.tone).collect::<Vec<_>>(),
+        [Tone::Ok, Tone::Ok, Tone::Bad, Tone::Warn, Tone::Ok],
+        "each tile wears its own state"
+    );
+    assert_eq!(explains("ci").as_deref(), Some("#ci"));
+    assert_eq!(explains("k3s").as_deref(), Some("#infra"));
+    for d in ["projects", "home", "prod", "ntfy"] {
+        assert_eq!(
+            explains(d),
+            None,
+            "no page shows why {d} is red but this one"
+        );
+    }
+    assert_eq!(t[0].href.as_deref(), Some("#sessions"));
+    assert_eq!(
+        t[4].href, None,
+        "the green rest are many systems, no one page"
+    );
     a.health = chips(&[("ci", Level::Ok), ("agents", Level::Ok)]);
     assert_eq!(
         health_of(&a, &opts(NOW)).1,
@@ -405,7 +447,7 @@ fn health_with_no_prometheus_says_so_and_a_no_data_line_never_raises_the_head() 
     assert!(said[2].starts_with("ci no data "), "{said:?}");
     assert_eq!(said[3], "No health: Prometheus did not answer.");
     assert!(
-        said[4].starts_with("read "),
+        said[4].starts_with("Read "),
         "the read time stays with no health: {said:?}"
     );
 }

@@ -28,7 +28,7 @@ use serde_json::Value;
 /// the caller, which records it under the person who asked. A grandchild never matches.
 pub const AUDITED_ENV: &str = "AGENT_AUDITED";
 
-/// A target, or a string in `from` or `to`, longer than this is cut: the log names a change, it
+/// A target, or a string in `from` or `to`, longer than this is clipped to it: the log names a change, it
 /// does not keep a copy of a note or a row.
 pub const TEXT_MAX: usize = 200; // mechanism: a log row names a change; it is not a copy of the text
 
@@ -115,10 +115,7 @@ pub fn failed(why: &str) -> String {
 }
 
 fn cut(s: &str) -> String {
-    match s.char_indices().nth(TEXT_MAX) {
-        Some((i, _)) => format!("{}...", &s[..i]),
-        None => s.to_string(),
-    }
+    crate::lines::clip(s, TEXT_MAX)
 }
 
 /// `v` with every string longer than TEXT_MAX cut.
@@ -225,21 +222,14 @@ mod tests {
             .collect();
         assert_eq!(back.len(), 2);
         assert_eq!(back[0].result, "failed: agent-queue: no such item");
-        assert_eq!(
-            back[0].to["text"].as_str().unwrap().len(),
-            TEXT_MAX + "...".len()
-        );
+        assert_eq!(back[0].to["text"].as_str().unwrap().len(), TEXT_MAX);
         assert!(back[1].ok());
         assert!(!text.lines().nth(1).unwrap().contains("\"from\""));
         use std::os::unix::fs::PermissionsExt as _;
         let mode = std::fs::metadata(&p).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "the log is its owner's only");
         let e = Entry::new("ken", "board.edited", &long, "hub");
-        assert_eq!(
-            e.target.len(),
-            TEXT_MAX + "...".len(),
-            "a long target is cut"
-        );
+        assert_eq!(e.target.len(), TEXT_MAX, "a long target is cut");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

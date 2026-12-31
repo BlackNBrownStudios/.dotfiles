@@ -126,7 +126,7 @@ STUB
   AGENT_QUEUE_ITEM=two AGENT_QUEUE_SID=new-sid run agent-queue show two --json --sid new-sid
   [ "$status" -eq 3 ]
   assert_output --partial 'its start has not reached this clone'
-  # It still prints the earlier copy, for the keys a run keeps (91-item-open's auto:train exemption).
+  # It still prints the earlier copy.
   rc=0; out=$(AGENT_QUEUE_ITEM=two AGENT_QUEUE_SID=new-sid agent-queue show two --json --sid new-sid 2>/dev/null) || rc=$?
   [ "$rc" -eq 3 ]
   [ "$(jq -r '.state + " " + .sessions' <<<"$out")" = "done old-sid" ]
