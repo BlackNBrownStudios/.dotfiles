@@ -105,6 +105,13 @@ fn workers_at(rows: Value, age: i64) -> Workers {
     w
 }
 
+/// A running high item that carries `headers`, as agent-queue lists it.
+fn running_with(slug: &str, headers: &[(&str, &str)]) -> queue::Item {
+    listed(slug, State::Running, "high", "fix(x): a thing")
+        .headers(headers)
+        .parsed()
+}
+
 #[test]
 fn a_session_carries_its_host_harness_model_and_trainee() {
     let mut here = sess("lab/a:1", "WORKING", 1, "");
@@ -121,19 +128,16 @@ fn a_session_carries_its_host_harness_model_and_trainee() {
     let mut st = state(json!([here, codex, trn, ran, fresh]));
     st["host"] = json!("workstation");
     let items = vec![
-        listed("cx", State::Running, "high", "fix(x): a thing")
-            .headers(&[("agent", "codex"), ("model", "sol")])
-            .parsed(),
-        listed("tr", State::Running, "high", "fix(x): a thing")
-            .headers(&[
+        running_with("cx", &[("agent", "codex"), ("model", "sol")]),
+        running_with(
+            "tr",
+            &[
                 ("agent", "opencode-go"),
                 ("model", "qwen"),
                 ("trainee", "opencode-go:qwen"),
-            ])
-            .parsed(),
-        listed("op", State::Running, "high", "fix(x): a thing")
-            .headers(&[("model", "opus")])
-            .parsed(),
+            ],
+        ),
+        running_with("op", &[("model", "opus")]),
     ];
     let bar = build(
         &st,
