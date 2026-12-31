@@ -387,6 +387,20 @@ fn pointed(rest: &str) -> Option<&str> {
     rest[1..run].rfind(".md").map(|i| &rest[..i + 4])
 }
 
+/// A pointer stub's shape, whether or not the plan it names is still there: at most 40 lines, the
+/// first 8 holding `Phase N of <path>.md`; `(N, path)` as written.
+pub fn stub_line(text: &str) -> Option<(u64, &str)> {
+    if text.matches('\n').count() > 40 {
+        return None;
+    }
+    records(text).take(8).find_map(|l| {
+        let rest = l.strip_prefix("Phase ")?;
+        let d = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let path = pointed(rest[d..].strip_prefix(" of ").filter(|_| d > 0)?)?;
+        Some((rest[..d].parse::<u64>().ok()?, path))
+    })
+}
+
 /// `(canonical plan, N)` when `file` is a pointer stub, a file of at most 40 lines
 /// whose first 8 hold a line `Phase N of <path>.md` (agent-queue writes one into ~/.claude*/plans/)
 /// whose plan exists (`~` read as `home`); else None. The queue items name the canonical plan and
@@ -394,15 +408,7 @@ fn pointed(rest: &str) -> Option<&str> {
 /// sessions with a stub read LANDED, next phase, while their phases were queue items.
 pub fn pointer(file: &str, home: &str) -> Option<(String, u64)> {
     let text = read(file)?;
-    if text.matches('\n').count() > 40 {
-        return None;
-    }
-    let (n, path) = records(&text).take(8).find_map(|l| {
-        let rest = l.strip_prefix("Phase ")?;
-        let d = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let path = pointed(rest[d..].strip_prefix(" of ").filter(|_| d > 0)?)?;
-        Some((rest[..d].parse::<u64>().ok()?, path))
-    })?;
+    let (n, path) = stub_line(&text)?;
     let path = match path.strip_prefix('~') {
         Some(r) => format!("{home}{r}"),
         None => path.to_string(),
@@ -881,12 +887,37 @@ pub fn open(file: &str, home: &str) -> bool {
     }
     let [done, total, _] = counts(&f);
     if total == "-" {
-        return !text.lines().any(|l| {
-            l.get(..10)
-                .is_some_and(|h| h.eq_ignore_ascii_case("## results"))
-        });
+        return !has_results(&text);
     }
     matches!((done.parse::<usize>(), total.parse::<usize>()), (Ok(d), Ok(t)) if d < t)
+}
+
+/// The plan has a `## Results` heading, in any case: what it did is on record.
+pub fn has_results(text: &str) -> bool {
+    text.lines().any(|l| {
+        l.get(..10)
+            .is_some_and(|h| h.eq_ignore_ascii_case("## results"))
+    })
+}
+
+/// The plan's `## Changes` section says nothing changes: it has a line, and every line of it, its
+/// list mark off, starts `none`, `nothing`, `no change` or `n/a` (a plan that answered a question).
+pub fn changes_none(text: &str) -> bool {
+    let mut inside = false;
+    let mut lines = Vec::new();
+    for l in records(text) {
+        if let Some(h) = l.strip_prefix("## ") {
+            inside = h.trim_end().eq_ignore_ascii_case("changes");
+        } else if inside && !l.chars().all(space) {
+            lines.push(l.trim_start_matches(['-', '*', ' ']).to_lowercase());
+        }
+    }
+    !lines.is_empty()
+        && lines.iter().all(|l| {
+            ["none", "nothing", "no change", "n/a"]
+                .iter()
+                .any(|w| l.starts_with(w))
+        })
 }
 
 #[cfg(test)]
@@ -1422,5 +1453,21 @@ mod tests {
         assert!(o("d.md", "# D\n\nno checklist yet\n"));
         assert!(!o("e.md", "# E\n\n## Results\nlanded\n"));
         assert!(!open(&s.0.join("none.md").to_string_lossy(), "/nohome"));
+    }
+
+    #[test]
+    fn changes_none_is_a_changes_section_that_names_no_change() {
+        assert!(changes_none(
+            "# Q\n\n## Changes\n\nNone: this answers a question.\n\n## Context\n- a fix\n"
+        ));
+        assert!(changes_none(
+            "## Changes\n- Nothing changes.\n- n/a: a decision\n"
+        ));
+        // NEGATIVE CONTROL: a change named beside a none, an empty section, no section
+        assert!(!changes_none(
+            "## Changes\n- Adds: a count\n- Removes: none: new\n"
+        ));
+        assert!(!changes_none("## Changes\n\n## Context\nnone\n"));
+        assert!(!changes_none("# P\n\nnone\n"));
     }
 }

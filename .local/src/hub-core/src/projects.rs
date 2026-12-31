@@ -1394,7 +1394,6 @@ pub fn to_json(p: &Projects) -> Value {
             j["window_share"] = window_share(c).into();
             j["due_cell"] = due_cell(c).into();
             j["counts"] = counts(c).into();
-            j["version_lines"] = c.versions.iter().map(version_words).collect();
             j["in_flight"] = c.in_flight().into();
             j["net7d_cell"] = net_cell(c).into();
             j["growing"] = c.growing().into();

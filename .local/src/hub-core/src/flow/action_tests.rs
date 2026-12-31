@@ -29,7 +29,7 @@ fn each_state_carries_the_registrys_row_actions() {
         ]
     );
     // Every state `agent-queue drop` takes (the `cancelled` exit) is cancelled from its opened
-    // row (P6, ar-7774).
+    // row.
     let reg = agent_core::stages::fixture();
     let exit = reg.exits.iter().find(|e| e.id == "cancelled").unwrap();
     for st in &exit.from {
@@ -40,7 +40,7 @@ fn each_state_carries_the_registrys_row_actions() {
     }
 }
 
-// One rule for what an opened item offers, read by both hubs (ar-12637): Reopen only on a failed
+// One rule for what an opened item offers, read by both hubs: Reopen only on a failed
 // close, and Wire to task only on an item with no board row, which agent-queue link refuses.
 #[test]
 fn an_item_offers_reopen_only_when_failed_and_wiring_only_without_a_row() {
