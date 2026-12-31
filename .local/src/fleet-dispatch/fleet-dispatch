@@ -308,8 +308,6 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # shellcheck source=../lib/origin-repo.sh
 . "$HERE/../lib/origin-repo.sh"   # forge_canonical, so_forgejo_*
-# shellcheck source=../lib/agent-merge-proof.sh
-. "${MERGE_PROOF_LIB:-$HERE/../lib/agent-merge-proof.sh}"
 # shellcheck source=../lib/pr-ci.sh
 . "$HERE/../lib/pr-ci.sh"
 # shellcheck source=../lib/chain-event.sh
