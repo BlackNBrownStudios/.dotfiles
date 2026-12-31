@@ -172,7 +172,7 @@ fn start(
     was: &Stop,
     retry: bool,
 ) -> Land {
-    let (h, host) = (short(head), crate::hosts::short_name());
+    let (h, host) = (short(head), fleet_store::hosts::short_name());
     let mut fields = vec![
         format!("headless_land={head} {host}"),
         format!("note=PR {pr} green at {h}; landing headless (unit {unit} on {host})"),
@@ -582,7 +582,7 @@ mod tests {
     fn here(extra: &str) -> String {
         format!(
             r#","headless_land":"{HEAD} {}"{extra}"#,
-            crate::hosts::short_name()
+            fleet_store::hosts::short_name()
         )
     }
 

@@ -102,7 +102,7 @@ pub(super) fn lock(name: &str) -> Option<File> {
 /// DISPATCH_START_WAIT, or the seconds DISPATCH_START_LOCK_WAIT gives (the bash entry exports every constant, so the constant's own name cannot be the override): a test refuses a held lock
 /// without waiting the real wait out.
 pub(super) fn start_wait() -> i64 {
-    crate::env_set("DISPATCH_START_LOCK_WAIT")
+    fleet_base::env_set("DISPATCH_START_LOCK_WAIT")
         .and_then(|v| v.parse().ok())
         .unwrap_or(crate::dispatch_constants::DISPATCH_START_WAIT)
 }
