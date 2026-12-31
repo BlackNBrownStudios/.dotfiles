@@ -65,7 +65,43 @@ fn each_section_described_is_one_the_layout_names() {
     let s = page_of(&infra(), &Opts::default(), 0, layout.sections);
     let ids: Vec<&str> = s.iter().map(|x| x.id).collect();
     assert_eq!(ids, SECTIONS, "{:?}", layout.sections);
-    assert!(page_of(&infra(), &Opts::default(), 0, &["local", "runs"]).is_empty());
+    assert!(page_of(&infra(), &Opts::default(), 0, &["runs", "jobs"]).is_empty());
+}
+
+/// Local Unity is one tile, its failed gates' count linking to the Jobs view of them, and a ledger
+/// not read yet is a dash in the colour of a failed read, never 0.
+#[test]
+fn local_unity_is_one_tile_linking_its_failures_and_an_unread_ledger_never_zero() {
+    let local = |i: &Infra| {
+        let s = page_of(i, &Opts::default(), 0, &["local"]);
+        assert!(s[0].head.is_none(), "the tile names it, no head repeats it");
+        let [p] = &s[0].parts[..] else {
+            panic!("one part: {:?}", s[0].parts)
+        };
+        tiles_of(p).expect("a tile row")
+    };
+    let href = Link::to(Kind::JobsView, crate::jobs::UNITY_FAILED).href();
+    let mut i = infra();
+    i.ci.local = Some(crate::count_line::CountLine::new(
+        "Local Unity",
+        3,
+        "failed in 24h",
+        crate::vocab::Level::Bad,
+        Link::to(Kind::JobsView, crate::jobs::UNITY_FAILED),
+    ));
+    assert_eq!(
+        local(&i),
+        [(
+            "Local Unity".into(),
+            "3".into(),
+            Tone::Bad,
+            Some(href.clone())
+        )]
+    );
+    assert_eq!(
+        local(&infra()),
+        [("Local Unity".into(), "-".into(), Tone::Warn, Some(href))]
+    );
 }
 
 /// A machine row: its name links to its page, what is booked has its meter and its pods off, a

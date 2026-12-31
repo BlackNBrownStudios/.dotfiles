@@ -35,7 +35,7 @@ const ist = run("ist");
 // One shared-table read (hub_core::table Summary) and its rows, as a described table's view.
 const col = (key) => ({ key, sort: "", next_sort: key, next_dir: "desc" });
 const tbl = (rows, keys) => ({ table: { q: "", state: "", sort: "", dir: "", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }], columns: keys.map(col), facets: [] }, rows });
-// Local Unity is one served count line (hub_core::jobs::unity_failed_line) linking to Jobs, never a table.
+// Local Unity's count (hub_core::jobs::unity_failed_line) as /api/infra sends it under ci.local.
 const LOCAL_OK = { says: { role: "note", text: "Local Unity: 0 failed in 24h" }, n: 0, level: "ok", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };
 // A table of the page hub_core::infra::page describes, as /api/infra sends it under page: its head,
 // its view (the shared table's summary), its columns and its rows of cells.
@@ -63,6 +63,10 @@ const line = (...runs) => ({ kind: "line", runs });
 const RUN_KEYS = ["slot", "state", "pool", "ran", "usual", "job", "ref"];
 // A figure tile as hub_core::view::Tile::figure serializes it: a tone only when judged.
 const fig = (label, value, tone, sub, href) => ({ label: sh(label), value: sh(value), hue: "c-other", ...(tone ? { tone } : {}), sub: sub ? [{ text: sh(sub), tone: "dim" }] : [], ...(href ? { href } : {}) });
+// Local Unity (hub_core::infra::page `local`): one tile, the count's CountLine::tile, a dash when
+// the ledger was not read.
+const LOCAL_HREF = "#infra/jobs?q=source%3Aunity%20result%3Afail";
+const localPart = (l) => ({ id: "local", parts: [{ kind: "tiles", tiles: [l ? fig("Local Unity", String(l.n), l.n ? "bad" : "ok", "failed in 24h", l.href) : { ...fig("Local Unity", "-", "warn", "", LOCAL_HREF), sub: [{ text: sh("not read"), tone: "warn" }] }] }] });
 // The CI runners section (hub_core::infra::page ci.rs): its head, the failed-24h tile, a red line
 // per job nobody can take, and the runners table in the `e` fold under their count, a late run marked.
 const RCOLS = ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"].map((k) => pcol(k, k, k === "ran" || k === "usual"));
@@ -84,13 +88,14 @@ const pageOf = (tiles = [], machines = [], pools = [], c = { rows: [], queue: []
   { id: "pools", parts: [ptable("p", "Job kinds", [pcol("pool", "kind"), pcol("waiting", "waiting", true)], pools)] },
   ciSection(c),
   { id: "waiting", parts: [waitingPart(c.queue)] },
+  localPart(c.local),
 ];
 const pageFor = (c) => pageOf([], [], [], c);
 // Runners' three sections as drawInfra stacks them.
 const section = (c) => {
   ist.data = { ok: true, page: pageFor(c) };
   run("viewTables(ist.data.page).forEach((x) => infraPageTable(x))");
-  return run(`viewPage("infra", ist.data.page.filter((s) => s.id === "ci" || s.id === "waiting"), ist.open) + localSection(${JSON.stringify({ day: { read: false }, ...c })})`);
+  return run(`viewPage("infra", ist.data.page.filter((s) => ["ci", "waiting", "local"].includes(s.id)), ist.open) + doneTodayFold(${JSON.stringify({ day: { read: false }, ...c })})`);
 };
 
 test("the Runners inner tab lists no runs and no finished table: they are Runs and Pipelines (ci.js)", () => {
@@ -99,7 +104,7 @@ test("the Runners inner tab lists no runs and no finished table: they are Runs a
   assert.ok(!h.includes("Recent runs"), "the runs are ci.js's");
   assert.doesNotMatch(h, /Finished 24h|Failed, last 24h/, "the finished table is Pipelines', the failed list Runs' red chip");
   assert.doesNotMatch(h, /releases\/builds/, "no link to the retired Releases Builds section");
-  assert.match(h, /<h3 class="sec" id="sec-local">Local Unity <span class="n">0<\/span><\/h3>/, "none failed: the head's count, no line");
+  assert.match(h, /<div id="sec-local"><div class="kb-tiles roomy"><a class="kb-tile" href="#infra\/jobs[^"]*" data-tone="ok"><span class="tl">Local Unity<\/span><span class="tv">0<\/span>/, "none failed: a green 0 tile");
 });
 
 test("Runners' head draws the served failed-24h tile as a link to Runs' red runs", () => {
@@ -110,20 +115,18 @@ test("Runners' head draws the served failed-24h tile as a link to Runs' red runs
   assert.match(section(c), /No runner is running a job\./);
 });
 
-test("Local Unity is a count linking to the Jobs view of its failures, and an unread ledger says so, never 0", () => {
+test("Local Unity is hub_core's one tile linking to the Jobs view of its failures, and an unread ledger is a dash, never 0", () => {
   Object.assign(ist, { open: {} });
-  const local = { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };
+  const local = { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: LOCAL_HREF };
   const base = { hosts: 0, slots: 0, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [] };
   const h = section({ ...base, local });
-  assert.match(h, /id="sec-local">Local Unity <span class="n">3<\/span><\/h3><div class="cline"><a class="bad" href="#infra\/jobs\?q=source%3Aunity%20result%3Afail">Local Unity: 3 failed in 24h<\/a><\/div>/);
+  assert.match(h, /<div id="sec-local"><div class="kb-tiles roomy"><a class="kb-tile" href="#infra\/jobs\?q=source%3Aunity%20result%3Afail" data-tone="bad"><span class="tl">Local Unity<\/span><span class="tv">3<\/span>/);
+  assert.match(h, /failed in 24h/);
+  assert.doesNotMatch(h, /id="sec-local">Local Unity|<div class="cline"><a class="bad"/, "no hand-drawn head or count line beside the tile");
   assert.doesNotMatch(h, /feat\/yard|<td class="bad">failure/, "no table of failed gates here: the ledger's rows are Jobs'");
   const unread = section({ ...base, local: undefined });
-  assert.match(unread, new RegExp(`Local Unity: ${run("NOT_READ")}`));
+  assert.match(unread, /data-tone="warn"><span class="tl">Local Unity<\/span><span class="tv">-<\/span>/);
   assert.doesNotMatch(unread, /0 failed/);
-  // None failed: the head's 0 says it once, with no line repeating it.
-  const ok = section({ ...base, local: LOCAL_OK });
-  assert.match(ok, /id="sec-local">Local Unity <span class="n">0<\/span><\/h3>/);
-  assert.doesNotMatch(ok, /0 failed in 24h/);
 });
 
 const slot = (o) => ({ host: "razer", slot: "1", state: "busy", pool: "unity", job: "PlayMode", repo: "unity", pr: "412", branch: "feat", ran: 7000, usual: 600, late: true, note: "", ...o });
@@ -189,7 +192,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   assert.match(main, /<div data-in="machines"><div id="sec-machines"><div class="kb-tiles roomy">[\s\S]*<h3 class="sec">Machines <span class="n">0<\/span><\/h3>/);
   assert.match(main, /<div data-in="runners" hidden><h2 class="sec bad" id="sec-ci">CI runners<\/h2>/);
   assert.match(main, /<div data-in="runners" hidden><div id="sec-waiting"><h3 class="sec">Waiting for a runner <span class="n">1 workflow, 1 job<\/span>/, "the head counts workflows and the jobs in them");
-  assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-local">/);
+  assert.match(main, /<div data-in="runners" hidden><div id="sec-local"><div class="kb-tiles/);
   // The old Governor and Cloud sections are Machines now (layout::MOVED); Job kinds join Machines.
   for (const gone of ['id="sec-governor"', 'id="sec-cloud"']) assert.equal(at(gone), -1, `${gone} folded into Machines`);
   assert.match(main, /<div data-in="machines"><div id="sec-pools"><h3 class="sec">Job kinds <span class="n">0<\/span><\/h3>/);
@@ -537,7 +540,8 @@ test("Machines draws hub_core's page: one tile row, each table under its head, i
   page[0].parts[1].view.states = [{ name: "all", n: 1 }, { name: "no data", n: 0 }];
   ist.data = { ok: true, page };
   run(`viewTables(ist.data.page).forEach(infraPageTable)`);
-  const h = run(`viewPage("infra", ist.data.page, {})`);
+  // The Machines inner tab's sections: CI runners' are their own tests'.
+  const h = run(`viewPage("infra", ist.data.page.filter((s) => s.id === "machines" || s.id === "pools"), {})`);
   assert.equal(h.match(/kb-tiles/g).length, 1, "one tile row");
   assert.match(h, /--c:var\(--b-done\)"><span class="tl">NODES<\/span><span class="tv">13\/14</);
   assert.match(h, /--c:var\(--b-working\)"><span class="tl">CORES</, "a count with no verdict is blue");

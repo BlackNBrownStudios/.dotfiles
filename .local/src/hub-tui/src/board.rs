@@ -54,16 +54,14 @@ pub fn infra(
             ],
         )];
     }
-    let mut sections = page_sections(tables, inner, infra, now, p, w, failed);
-    sections.push(("local", local_line(infra, p)));
-    sections
+    page_sections(tables, inner, infra, now, p, w, failed)
         .into_iter()
         .map(|(n, ls)| (n, ls.into_iter().map(|l| clip_line(l, w)).collect()))
         .collect()
 }
 
-/// The sections `hub_core::infra::page` describes (Machines, Job kinds, CI runners and Waiting),
-/// each table under its own view, the one with the table keys marked with its query and its picked
+/// The sections `hub_core::infra::page` describes (Machines, Job kinds, CI runners, Waiting and
+/// Local Unity), each table under its own view, the one with the table keys marked with its query and its picked
 /// row. The runner rows' fold opens on `e` (`InfraTables::pods`).
 fn page_sections(
     tables: &InfraTables,
@@ -150,27 +148,6 @@ pub fn providers(
         out.pop();
     }
     out
-}
-
-/// Runners' Local Unity: one count line served by `hub_core::jobs::unity_failed_line`, whose
-/// table is Jobs' `hub_core::jobs::UNITY_FAILED` view (`hub --tab infra --q 'jobs <that>'`). A read that has not landed says so, never zero.
-fn local_line(infra: &Infra, p: Palette) -> Vec<Line<'static>> {
-    let line = infra.ci.local.clone().unwrap_or_else(|| {
-        hub_core::count_line::CountLine::unread(
-            "Local Unity",
-            hub_core::links::Link::to(
-                hub_core::links::Kind::JobsView,
-                hub_core::jobs::UNITY_FAILED,
-            ),
-        )
-    });
-    let to = line.link.tab_args().map_or(String::new(), |(t, a)| {
-        format!("  (hub --tab {t} --q '{a}')")
-    });
-    vec![Line::from(vec![
-        Span::styled(line.says().to_string(), p.hue(line.level)),
-        Span::styled(to, p.dim()),
-    ])]
 }
 
 /// The CI runners section and the waiting queue by workflow, plain: what `hub ci` prints. `pods`
@@ -698,9 +675,9 @@ pub(crate) mod tests {
         let ci = tab(&i, "ci", 160);
         assert!(ci.starts_with("CI RUNNERS  3 running, 4 queued"), "{ci}");
         assert_line(&ci, "failed 24h 2");
-        // The queue is its own section after the slots; Local Unity is a count line, never a table.
+        // The queue is its own section after the slots; Local Unity is a tile, never a table.
         assert!(tab(&i, "waiting", 160).starts_with("WAITING FOR A RUNNER ("));
-        assert!(tab(&i, "local", 160).starts_with("Local Unity: not read"));
+        assert_line(&tab(&i, "local", 160), "Local Unity - not read");
     }
 
     #[test]
@@ -976,20 +953,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn local_unity_is_one_count_line_linking_to_the_jobs_view_never_a_table() {
+    fn local_unity_is_hub_cores_one_tile_never_a_table() {
         let mut i = fixture();
         i.ci.local = Some(no_local_failures());
         let out = tab(&i, "local", 160);
-        assert!(out.starts_with("Local Unity: 0 failed in 24h"), "{out}");
-        assert!(
-            out.contains(
-                "hub --tab infra --q 'jobs source:unity result:fail result:timeout result:error'"
-            ),
-            "{out}"
-        );
+        assert_line(&out, "Local Unity 0 failed in 24h");
         assert_eq!(out.lines().count(), 1, "{out}");
-        let unread = tab(&fixture(), "local", 160);
-        assert!(unread.starts_with("Local Unity: not read"), "{unread}");
+        assert_line(&tab(&fixture(), "local", 160), "Local Unity - not read");
     }
 
     #[test]

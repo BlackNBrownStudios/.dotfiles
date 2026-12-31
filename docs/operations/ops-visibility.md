@@ -41,7 +41,7 @@ Layout tab `infra` (`layout.rs:444`): sections machines, pools, ci, waiting, loc
 | CI day tiles (runs, pass, failed, cancelled, local) | `hub-core/src/ci.rs:201` | `infra/ci` | - | `web/infra.js:239`, `:257` | web only |
 | Waiting jobs: job, pool, ref, n, wait, needs, can | `hub-core/src/ci.rs:115-152`; `hub-core/src/ci/rows.rs:89` | `infra/waiting` | `tui/infratables.rs:672`, `:685` | `web/infra.js:185-197`, `:279` | both |
 | Waiting STARTS column | `hub-core/src/ci.rs:115-152` | `infra/waiting` | `tui/infratables.rs:680` | - (`QUEUED_CELLS.starts`, `web/infra.js:195`, is never drawn) | TUI only |
-| Local Unity gate failures | `hub-core/src/ci.rs:173-194` | `infra/local` | `tui/board.rs:306` | `web/infra.js:283` | both |
+| Local Unity gate failures (one tile) | `hub-core/src/jobs/mod.rs` `unity_failed_line`; `hub-core/src/infra/page.rs` `local` | `infra/local` | `tui/pagedraw.rs` | `web/page.js` | both |
 | Run row: started, state, repo, workflow, class, branch, took, owner, usual, p90, ETA, tag | `hub-core/src/builds.rs:100`, `:154`, `:159` | `infra/runs` | `tui/builds.rs:607` | `web/ci.js:48` | both |
 | 30-day run counts line | `hub-core/src/builds.rs:334`, `:362` | `infra/runs` | `tui/builds.rs:70` | - | TUI only |
 | Class totals (minutes and cost by class) | `hub-core/src/builds/totals.rs:21`, `:71` | `infra/runs` | `tui/builds.rs:101` | `web/ci.js:39` | both |

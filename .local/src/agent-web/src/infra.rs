@@ -1,6 +1,6 @@
 //! The Infra tab: the hub board's infra pages (`hub`, Prefix i) for the browser. The questions
 //! and the judging of the answer are hub-core's `infra::gather`, shared with the TUI, and so are
-//! its tables (machines, pools, CI slots, queued jobs) and the local Unity count line; this module caches the
+//! its tables (machines, pools, CI slots, queued jobs) and the local Unity tile; this module caches the
 //! answer and applies each table's view from the page's URL.
 
 use std::collections::HashMap;
