@@ -1,10 +1,10 @@
 //! One version's cut: the tag read, the commit to cut at, the dispatch and the wait on its run, the
-//! owner-tagged project's ship and prepare rows, and the promotion of a cut that reached beta.
+//! prepare row of a version main lacks, and the promotion of a cut that reached beta.
 
 use super::forge::{budget_secs, fj, gh, RAW};
 use super::{json, run, say, step_timeout, trim, Cut, Opt};
 use super::{
-    CUT_HEADROOM, CUT_QUEUED_PASSES, CUT_RESENDS, CUT_WAIT_FACTOR, OWNER_BRANCH, QUEUE_FLOOR,
+    CUT_HEADROOM, CUT_QUEUED_PASSES, CUT_RESENDS, CUT_WAIT_FACTOR, QUEUE_FLOOR, RELEASE_BRANCH,
 };
 use crate::ask::answer::key_value;
 use crate::release_state::tags::sort_v;
@@ -58,7 +58,7 @@ fn wait(repo: &str, secs: Option<i64>, args: &[&str]) -> i32 {
 }
 
 /// The ids of NEED's `id=commit` rows whose commit is among UNPROMOTED's shas (one a line), each after
-/// a space: the rows a cut before its time is made for that OWNER_BRANCH does not hold yet.
+/// a space: the rows a cut before its time is made for that RELEASE_BRANCH does not hold yet.
 fn lacking(need: &str, unpromoted: &str) -> String {
     let have = format!("\n{unpromoted}");
     need.split_whitespace()
@@ -86,7 +86,7 @@ impl Cut {
             tests.or("title", tests.at("workflow")).text(),
         );
         let tag = format!("{}{}", self.prefix, self.ver);
-        if !self.tag_missing(&tag, why) || self.owner_waits(why, "", "") {
+        if !self.tag_missing(&tag, why) {
             return;
         }
         let Some(sha) = self.cut_at(why, &tt) else {
@@ -104,9 +104,6 @@ impl Cut {
         let Some(last) = self.last_run(&d) else {
             return;
         };
-        if self.owner_waits(why, &last.id, &last.end) {
-            return;
-        }
         let Some(resends) = self.resends(&d, &last) else {
             return;
         };
@@ -115,11 +112,14 @@ impl Cut {
         }
     }
 
-    /// True when TAG is not on origin yet, so the cut goes on. A tag found is reported (tag_found); a
+    /// True when TAG is not on origin yet, so the cut goes on. A tag found is said; a
     /// forge that cannot say fails or defers the cut.
     fn tag_missing(&mut self, tag: &str, why: &str) -> bool {
         match self.tag_on_origin(tag) {
-            0 => self.tag_found(why),
+            0 => say(&format!(
+                "{}: tag already on origin, nothing to cut ({why})",
+                self.nv()
+            )),
             rc @ (2 | 75) => {
                 let msg = format!(
                     "{}: cannot ask {} whether tag {tag} exists{}",
@@ -210,7 +210,7 @@ impl Cut {
             ));
             let mut msg = format!("{wf} for {nv} at {at} ended {end} and made no tag; the next green {}, or a fix on {br} to what the cut reads, retries it.", d.tt);
             if !self.unpromoted.is_empty() {
-                msg += &format!(" A run at a commit {OWNER_BRANCH} lacks does not: once the cause is fixed, gh run rerun {} -R {}.", last.id, self.repo);
+                msg += &format!(" A run at a commit {RELEASE_BRANCH} lacks does not: once the cause is fixed, gh run rerun {} -R {}.", last.id, self.repo);
             }
             let key = format!("cutfailed-{}@{}", self.name, self.ver);
             self.notify(&key, &format!("release cut failed: {nv}"), &msg);
@@ -358,7 +358,7 @@ impl Cut {
         }
     }
 
-    /// The cut run ID's end, as gh-run-wait's exit RC says it: tagged, the owner's ship row, or failed.
+    /// The cut run ID's end, as gh-run-wait's exit RC says it: tagged or failed.
     fn cut_ended(&mut self, wf: &str, id: &str, why: &str, rc: i32) {
         let (nv, cw) = (self.nv(), self.cutwait.unwrap_or(0));
         let tag = format!("{}{}", self.prefix, self.ver);
@@ -372,7 +372,6 @@ impl Cut {
                     let msg = format!("{nv}: the {wf} run {id} succeeded; its {tag} tag is read next pass ({why}){}", self.forge_said());
                     self.fail_rc(75, &msg);
                 }
-                1 if self.owner => self.ship_row(&format!("the {wf} run {id} passed"), why),
                 1 => self.fail(&format!("{nv}: the {wf} run {id} succeeded, but no {tag} tag is on origin ({why})")),
                 _ => {
                     let msg = format!("{nv}: the {wf} run {id} succeeded, but whether its {tag} tag is on origin cannot be read ({why}){}", self.forge_said());
@@ -413,86 +412,7 @@ impl Cut {
         }
     }
 
-    /// An owner-tagged project (`tags_by: "owner"`: its cut workflow is a dry run and the owner pushes
-    /// the tag) whose cut run passed (RAN) with no tag yet: file one human-sheet row naming its
-    /// `ship_command`, once per version (cut_state reads `passed`), with no fail and no page, and wait
-    /// on the owner's tag; the pass that finds the tag reports it tagged (cut_release). Why: a project
-    /// whose tag ruleset only the owner passes had a passing cut with no tag fail every pass (pmp-497).
-    fn ship_row(&mut self, ran: &str, why: &str) {
-        let (nv, name, ver) = (self.nv(), self.name.clone(), self.ver.clone());
-        if self.cut_state() == "passed" {
-            return say(&format!(
-                "{nv}: {ran}; its ship row is filed, waiting on the owner's {}{ver} tag ({why})",
-                self.prefix
-            ));
-        } else if self.ship_cmd.is_empty() {
-            return self.fail(&format!("{nv}: {ran}, but its config has tags_by owner and no ship_command, so no ship row is filed ({why})"));
-        }
-        let text = format!("ship {nv}: {}", self.ship_cmd);
-        if self.dry {
-            self.log(&format!("would file for {name}: {text} ({ran}; {why})"));
-            return self.actions.push(format!("would file {nv} ship row"));
-        }
-        if let Err(rc) = self.cut_row(&format!("release-cut:ship:{name}@{ver}"), &text, &[]) {
-            return self.fail(&format!(
-                "{nv}: {ran}, but notes ptask add of its ship row failed (exit {rc}) ({why})"
-            ));
-        } else if !self.set_cut_state("passed") {
-            return self.fail(&format!("{nv}: {ran} and its ship row is filed, but its cuts mark could not record it, so the next pass files it again ({why})"));
-        }
-        self.filed += 1;
-        self.actions.push(format!("filed {nv} ship row"));
-        self.log(&format!(
-            "{nv}: {ran} and the owner pushes the tag; filed the ship row: {text} ({why})"
-        ));
-    }
-
-    /// Field 5 of the version's cuts mark (sha, time, resends, run id, state), the lane's durable
-    /// record of an owner-tagged cut that passed: `passed` once its ship row is filed, `tagged` once the
-    /// owner's tag is seen, empty otherwise. Kept for good, since release-state provenance reads a tag of
-    /// that x.y.z as flow by it (docs/operations/release-state.md, Provenance): the owner's lightweight
-    /// tag names no tagger (ar-11970).
-    fn cut_state(&self) -> String {
-        self.cut_f(&format!("cuts/{}@{}", self.name, self.ver), 5)
-    }
-
-    /// Write S as field 5 of the version's cuts mark, which the passed run's dispatch wrote.
-    fn set_cut_state(&self, s: &str) -> bool {
-        let p = self.state.join(format!("cuts/{}@{}", self.name, self.ver));
-        let Ok(text) = std::fs::read_to_string(&p) else {
-            return false;
-        };
-        let lines = text.lines().map(|l| {
-            let mut f: Vec<&str> = l.split('\t').collect();
-            f.resize(f.len().max(5), "");
-            f[4] = s;
-            f.join("\t") + "\n"
-        });
-        agent_core::files::replace(&p, lines.collect::<String>()).is_ok()
-    }
-
-    /// True when an owner-tagged version's cut passed, so the ship row is the lane's whole job until
-    /// the owner's tag: the row is filed already (cut_state reads `passed`), or ID, the newest cut run,
-    /// is the run this lane dispatched for the version (field 4 of its cuts mark) and LAST says it
-    /// succeeded, and ship_row files it. False otherwise, so the cut goes on as for any project: a
-    /// passed version is never cut again at a newer green sha, a failed one is, and a new version cuts
-    /// as usual.
-    fn owner_waits(&mut self, why: &str, id: &str, last: &str) -> bool {
-        if !self.owner {
-            return false;
-        } else if self.cut_state() == "passed" {
-            self.ship_row("its cut run passed", why);
-            return true;
-        }
-        let mark = format!("cuts/{}@{}", self.name, self.ver);
-        if id.is_empty() || last != "success" || self.cut_f(&mark, 4) != id {
-            return false;
-        }
-        self.ship_row(&format!("its cut run {id} passed"), why);
-        true
-    }
-
-    /// The cut waits on a release PR to OWNER_BRANCH, for REASON. No dispatch and no fail: said and
+    /// The cut waits on a release PR to RELEASE_BRANCH, for REASON. No dispatch and no fail: said and
     /// named in the outcome every pass, and filed once per REASON as an agent row, since nothing else
     /// asks for that PR. A cut sent before the hold is forgotten: its failure is no news, and its sha
     /// can be cut again.
@@ -512,7 +432,9 @@ impl Cut {
         if self.dry || held.is_some_and(|h| trim(&h) == reason) {
             return;
         }
-        let text = format!("prepare {nv}: open and land its release PR from {br} to {OWNER_BRANCH}, up to the owner's ship command; {reason}");
+        let text = format!(
+            "prepare {nv}: open and land its release PR from {br} to {RELEASE_BRANCH}; {reason}"
+        );
         if let Err(rc) = self.cut_row(
             &format!("release-cut:prepare:{name}@{ver}"),
             &text,
@@ -530,28 +452,24 @@ impl Cut {
         ));
     }
 
-    /// An owner-tagged project released from another branch ships what its release PR put on
-    /// OWNER_BRANCH, so its cut waits (hold) until the config's `version_file` there reads the version
-    /// and it has every commit of `need`. True sets `unpromoted`, the BRANCH commits OWNER_BRANCH lacks:
+    /// A project with a `version_file` ships what its release PR put on
+    /// RELEASE_BRANCH, so its cut waits (hold) until that file there reads the version
+    /// and it has every commit of `need`. True sets `unpromoted`, the BRANCH commits RELEASE_BRANCH lacks:
     /// green_sha passes over them, since BRANCH moves on after the PR. False: a hold, a read failed, or
-    /// OWNER_BRANCH is past the version, which no wait mends. Why: the lane cut v1.21.1 with main at
+    /// RELEASE_BRANCH is past the version, which no wait mends. Why: the lane cut v1.21.1 with main at
     /// 1.21.0, a dry run that could only fail, every pass (2026-12-22, ar-11373).
     fn on_main(&mut self, why: &str) -> bool {
         self.unpromoted.clear();
-        if !self.owner || self.branch == OWNER_BRANCH {
+        if self.version_file.is_empty() || self.branch == RELEASE_BRANCH {
             return true;
         }
         let (nv, repo, br) = (self.nv(), self.repo.clone(), self.branch.clone());
-        let file = json::text_at(&self.cfg, "version_file");
-        if file.is_empty() {
-            self.fail(&format!("{nv}: its config has tags_by owner and releases from {br}, but no version_file, so whether {OWNER_BRANCH} holds it is unknown ({why})"));
-            return false;
-        }
-        let have = match self.owner_version(&file) {
+        let file = self.version_file.clone();
+        let have = match self.main_version(&file) {
             Ok(h) => h,
             Err(rc) => {
                 let msg = format!(
-                    "{nv}: cannot read the version in {file} on {repo} {OWNER_BRANCH} ({why})"
+                    "{nv}: cannot read the version in {file} on {repo} {RELEASE_BRANCH} ({why})"
                 );
                 self.fail_rc(rc, &msg);
                 return false;
@@ -563,9 +481,9 @@ impl Cut {
         );
         if h != v {
             if sort_v(h, v).then_with(|| h.cmp(v)) == Ordering::Greater {
-                self.fail(&format!("{nv}: {OWNER_BRANCH} is already at {h}, past the open version, so it can never be cut ({why})"));
+                self.fail(&format!("{nv}: {RELEASE_BRANCH} is already at {h}, past the open version, so it can never be cut ({why})"));
             } else {
-                self.hold(&format!("{OWNER_BRANCH} is at {h}"), why);
+                self.hold(&format!("{RELEASE_BRANCH} is at {h}"), why);
             }
             return false;
         }
@@ -573,7 +491,7 @@ impl Cut {
             Ok(s) => self.unpromoted = s,
             Err(rc) => {
                 let msg = format!(
-                    "{nv}: cannot list the {br} commits {OWNER_BRANCH} lacks on {repo} ({why})"
+                    "{nv}: cannot list the {br} commits {RELEASE_BRANCH} lacks on {repo} ({why})"
                 );
                 self.fail_rc(rc, &msg);
                 return false;
@@ -581,7 +499,7 @@ impl Cut {
         }
         let lacks = lacking(&self.need, &self.unpromoted);
         if !lacks.is_empty() {
-            self.hold(&format!("{OWNER_BRANCH} lacks{lacks}"), why);
+            self.hold(&format!("{RELEASE_BRANCH} lacks{lacks}"), why);
             return false;
         } else if !self.dry {
             self.rm(&format!("unpromoted/{}@{}", self.name, self.ver));
@@ -589,14 +507,14 @@ impl Cut {
         true
     }
 
-    /// The `version` the JSON FILE on OWNER_BRANCH holds; Err is the forge's exit, 1 when it answered
+    /// The `version` the JSON FILE on RELEASE_BRANCH holds; Err is the forge's exit, 1 when it answered
     /// with no version.
-    fn owner_version(&mut self, file: &str) -> Result<String, i32> {
+    fn main_version(&mut self, file: &str) -> Result<String, i32> {
         let repo = self.repo.clone();
         let (rc, body) = if fj(&repo) {
-            self.fget(&format!("raw/{file}?ref={OWNER_BRANCH}"), &[], false)
+            self.fget(&format!("raw/{file}?ref={RELEASE_BRANCH}"), &[], false)
         } else {
-            let path = format!("repos/{repo}/contents/{file}?ref={OWNER_BRANCH}");
+            let path = format!("repos/{repo}/contents/{file}?ref={RELEASE_BRANCH}");
             let r = gh(&["api", &path, "-H", RAW], &Opt::default());
             (r.code, r.out)
         };
@@ -611,12 +529,12 @@ impl Cut {
         }
     }
 
-    /// The BRANCH commits OWNER_BRANCH lacks, a sha a line; Err is the forge's exit, 2 for an answer
+    /// The BRANCH commits RELEASE_BRANCH lacks, a sha a line; Err is the forge's exit, 2 for an answer
     /// that does not parse.
     fn unpromoted_shas(&mut self) -> Result<String, i32> {
         let (repo, br) = (self.repo.clone(), self.branch.clone());
         if fj(&repo) {
-            let (rc, body) = self.fget(&format!("compare/{OWNER_BRANCH}...{br}"), &[], false);
+            let (rc, body) = self.fget(&format!("compare/{RELEASE_BRANCH}...{br}"), &[], false);
             let v = json::parse(&body).filter(|_| rc == 0);
             let commits = v.as_ref().map(|v| {
                 json::index(v, "commits").map(|c| {
@@ -631,7 +549,7 @@ impl Cut {
                 _ => Err(if rc == 0 { 2 } else { rc }),
             };
         }
-        let path = format!("repos/{repo}/compare/{OWNER_BRANCH}...{br}?per_page=100");
+        let path = format!("repos/{repo}/compare/{RELEASE_BRANCH}...{br}?per_page=100");
         let r = gh(
             &["api", "--paginate", &path, "--jq", ".commits[].sha"],
             &Opt::default(),
@@ -659,7 +577,7 @@ impl Cut {
         let among = if self.unpromoted.is_empty() {
             String::new()
         } else {
-            format!(" among the commits {OWNER_BRANCH} has")
+            format!(" among the commits {RELEASE_BRANCH} has")
         };
         if self.fail_rc(rc, &format!("{nv}: {none} to cut at{among} ({why})")) {
             let more = if among.is_empty() {
@@ -675,24 +593,6 @@ impl Cut {
             );
         }
         None
-    }
-
-    /// The version's tag is on origin. The owner's tag for a ship row this lane filed is reported once
-    /// as tagged (its cut_state moves from `passed` to `tagged`, the record kept), else the tag is a
-    /// plain no-op.
-    fn tag_found(&mut self, why: &str) {
-        let nv = self.nv();
-        if self.cut_state() != "passed" || self.dry {
-            return say(&format!(
-                "{nv}: tag already on origin, nothing to cut ({why})"
-            ));
-        }
-        self.set_cut_state("tagged");
-        self.actions.push(format!("{nv} tagged"));
-        self.log(&format!(
-            "{nv}: the owner pushed its {}{} tag; the roll follows it ({why})",
-            self.prefix, self.ver
-        ));
     }
 
     /// True when the newest green full run on BRANCH contains every FIXES `id=commit` (closed #urgent

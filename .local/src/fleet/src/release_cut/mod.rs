@@ -48,16 +48,16 @@ const CUT_HEADROOM: i64 = 300; // mechanism: timeout's kill grace plus promote a
 /// Re-sends of one version's failed cut at the same commit after a main-side change (cut_inputs);
 /// past this the lane pages and waits for a newer green run, since an unrelated change also counts.
 const CUT_RESENDS: i64 = 2; // mechanism: a retry bound; past it a newer green run is the fix, not another re-send
-/// The branch whose tip an owner-tagged project's owner tags (`on_main`).
-const OWNER_BRANCH: &str = "main";
+/// The branch whose tip a project with a `version_file` is tagged at (`on_main`).
+const RELEASE_BRANCH: &str = "main";
 /// Seconds one artifact-store lister call may take before green_sha calls the store unreadable.
 const STORE_SECS: &str = "60";
 
 /// One pass: its counters, and the project in hand (the loop's globals in the bash it replaced).
 struct Cut {
     dry: bool,
-    /// $RELEASE_CUT_STATE, else the runner's INBOX, else release-window's, the dir release-state
-    /// provenance reads the cuts marks from (scope.rs cut_state), so a hand run shares the lane's marks.
+    /// $RELEASE_CUT_STATE, else the runner's INBOX, else release-window's, so a hand run shares
+    /// the lane's marks.
     state: PathBuf,
     /// The local minute, in the `cut=` stamp's own format, so the two compare as strings.
     now: String,
@@ -84,14 +84,14 @@ struct Cut {
     branch: String,
     /// Its tag prefix: the tag of version v1.2.0 is <tag_prefix>v1.2.0 (binks: binks-v1.2.0).
     prefix: String,
-    /// `tags_by: "owner"`: the cut workflow is a dry run and a passing one files the `ship_command` row.
-    owner: bool,
-    ship_cmd: String,
+    /// The JSON file whose `version` on RELEASE_BRANCH must read the version before it is cut
+    /// (on_main); empty for a project tagged on its own branch.
+    version_file: String,
     /// The Forgejo client, for a repo that lands on Forgejo.
     fj: Option<Client<Curl>>,
-    /// The rows a cut before its time is made for, which on_main wants on OWNER_BRANCH.
+    /// The rows a cut before its time is made for, which on_main wants on RELEASE_BRANCH.
     need: String,
-    /// The BRANCH commits OWNER_BRANCH lacks (on_main), which green_sha passes over.
+    /// The BRANCH commits RELEASE_BRANCH lacks (on_main), which green_sha passes over.
     unpromoted: String,
     note: String,
     /// The seconds to wait on one cut run (bound_wait).
@@ -161,8 +161,7 @@ impl Cut {
             profile: String::new(),
             branch: String::new(),
             prefix: String::new(),
-            owner: false,
-            ship_cmd: String::new(),
+            version_file: String::new(),
             fj: None,
             need: String::new(),
             unpromoted: String::new(),
@@ -221,13 +220,17 @@ impl Cut {
             .filter(|b| !b.is_empty())
             .unwrap_or_else(|| "main".into());
         self.prefix = json::text_at(&self.cfg, "tag_prefix");
-        self.ship_cmd = json::text_at(&self.cfg, "ship_command");
-        let tags_by = json::text_at(&self.cfg, "tags_by");
-        if !tags_by.is_empty() && tags_by != "owner" {
-            self.fail(&format!("{name}: tags_by '{tags_by}' is not \"owner\" (absent: the cut workflow pushes the tag)"));
-            return false;
+        self.version_file = json::text_at(&self.cfg, "version_file");
+        // A person never tags or ships a release (2026-12-31, pmp-547): a row that says one does is
+        // refused, so no pass can file them a row again.
+        for key in ["tags_by", "ship_command"] {
+            if !json::text_at(&self.cfg, key).is_empty() {
+                self.fail(&format!(
+                    "{name}: its config has {key}, which is gone: the cut workflow pushes every tag"
+                ));
+                return false;
+            }
         }
-        self.owner = tags_by == "owner";
         self.fj = None;
         match self.repo_of(name) {
             Ok(r) => self.repo = r,

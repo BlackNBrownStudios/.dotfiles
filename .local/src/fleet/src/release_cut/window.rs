@@ -214,7 +214,7 @@ impl Cut {
                 return false;
             }
         };
-        // The rows a cut before its time is made for, which on_main wants on OWNER_BRANCH. At its time none hold it.
+        // The rows a cut before its time is made for, which on_main wants on RELEASE_BRANCH. At its time none hold it.
         self.need.clear();
         self.decide(&sp, &t, &unverified, &at);
         true
