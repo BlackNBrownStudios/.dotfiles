@@ -288,6 +288,7 @@ fn the_bootstrap_bash_libs_answer_as_stow_rs_does() {
     );
     w(".local/rust/Cargo.toml", "[package]\nname = \"old\"\n");
     let bin = co.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
     let links = [
         ("agent-queue", "../src/target/release/agent-queue"),
         ("hub", "../src/target/release/hub"),
