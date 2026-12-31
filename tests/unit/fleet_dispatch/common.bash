@@ -111,7 +111,6 @@ while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
 [ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
 while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
-  export PLAN_CUTOVER_EPOCH=0   # every approval is after the cutover unless a test is about it, so no test reads the wall clock against the shipped moment (merry-wondering-gizmo P9)
   sandbox_worlds
   export DISPATCH_PROFILES=bnb
   # The tuning these cases are written against: the code defaults of the keys the agentctl conf sets
@@ -848,7 +847,7 @@ approved_plan() {
 # plans_loose [plan] -- the loose rows of one plan, or of every unheld plan of the ledger, as fleet-dispatch's reconcile_loose reads them.
 plans_loose() {
   if [ $# -gt 0 ]; then agent-queue store plans-loose -- "$1"
-  else agent-queue store plans-loose --ledger "$PLAN_LEDGER" --days "${PLAN_LEDGER_DAYS:-30}" --cut "$PLAN_CUTOVER_EPOCH"; fi
+  else agent-queue store plans-loose --ledger "$PLAN_LEDGER"; fi
 }
 # plan_open_loose_rows <plan> -- the ids of its loose rows; fails when the board or the chain log cannot be read.
 plan_open_loose_rows() {
@@ -857,7 +856,7 @@ plan_open_loose_rows() {
   [ -z "$out" ] || jq -r .row <<<"$out"
 }
 # plans_unheld / plans_orphaned -- the ledger's plans no session holds, and those with open phases nothing carries, with fleet-dispatch's flags.
-plans_unheld() { agent-queue store plan-unheld --ledger "$PLAN_LEDGER" --days "${PLAN_LEDGER_DAYS:-30}" --quiet-min "${PLAN_QUIET_MIN:-60}"; }
+plans_unheld() { agent-queue store plan-unheld --ledger "$PLAN_LEDGER" --quiet-min "${PLAN_QUIET_MIN:-60}"; }
 plans_orphaned() { local u; u=$(plans_unheld) || return $?; agent-queue store plan-orphaned <<<"$u"; }
 
 plan_row_task() {
