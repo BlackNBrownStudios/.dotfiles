@@ -30,6 +30,12 @@ pub(crate) fn kinds() -> &'static serde_json::Map<String, serde_json::Value> {
     KINDS.get_or_init(|| serde_json::from_str(KINDS_JSON).expect("kinds.json is a JSON object"))
 }
 
+/// The kinds kinds.json marks `human_only`, by fleet's rule (`fleet::kinds::human_only_kinds`).
+pub(crate) fn human_only_kinds() -> &'static [String] {
+    static HUMAN: OnceLock<Vec<String>> = OnceLock::new();
+    HUMAN.get_or_init(|| fleet_tools::kinds::human_only_kinds(KINDS_JSON))
+}
+
 /// A word a bare `type: ` prefix names: a row kind (a `kinds.json` key) or a commit type.
 fn is_kind(word: &str) -> bool {
     COMMIT_TYPES.contains(&word) || kinds().contains_key(word)

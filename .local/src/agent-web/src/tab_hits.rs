@@ -15,7 +15,7 @@ use axum::extract::Query;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
 use axum::Router;
-use hub_core::layout::TABS;
+use hub_core::layout::web_tabs;
 use serde::Deserialize;
 
 use crate::Shared;
@@ -34,7 +34,7 @@ fn counter_file() -> PathBuf {
 
 /// True when `tab` is a layout tab and `inner` is empty or one of its inner tabs.
 fn known(tab: &str, inner: &str) -> bool {
-    TABS.iter()
+    web_tabs()
         .find(|t| t.id == tab)
         .is_some_and(|t| inner.is_empty() || t.inner.iter().any(|i| i.id == inner))
 }
@@ -95,11 +95,13 @@ mod tests {
 
     #[test]
     fn only_a_layout_tab_and_its_own_inner_tabs_are_kept() {
-        let with_inner = TABS.iter().find(|t| !t.inner.is_empty()).unwrap();
-        let other = TABS.iter().find(|t| t.inner.is_empty()).unwrap();
+        let with_inner = web_tabs().find(|t| !t.inner.is_empty()).unwrap();
+        let other = web_tabs().find(|t| t.inner.is_empty()).unwrap();
         assert!(known(with_inner.id, ""));
         assert!(known(with_inner.id, with_inner.inner[0].id));
         assert!(known(other.id, ""));
+        assert!(known("agents", "") && known("ops", ""));
+        assert!(!known("agents", "stats") && !known("ops", "providers"));
         // Negative controls: an unknown tab, an inner tab of no tab, another tab's inner tab.
         assert!(!known("nope", ""));
         assert!(!known(with_inner.id, "nope"));

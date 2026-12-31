@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, empty-var, gh-login, host-power, remote-build, ansible-play,
+# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, empty-var, gh-login, host-power, remote-build, unity-batch, ansible-play,
 # shared-state, block-pip, block-poll, python-write-guard, skip) run in one process, each still refusing what it refused as its own hook. Each guard's
 # own cases are in its <name>_guard.bats; this checks the dispatch. The repos, the gh dir and the
 # cache are fixtures under the test dir; the other session is a real process holding a fixture id,
@@ -72,6 +72,8 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   chmod +x "$T/bin/agent-core"
   PATH="$T/bin:$PATH" run at /tmp 'ssh w1 cargo test'
   denied_by remote-build-guard
+  UNITY_BATCH_GUARD_HOST=cachyos-x8664-main run at /tmp 'Unity -batchmode'
+  denied_by unity-batch-guard
   mkdir -p "$T/hc/ansible" && : >"$T/hc/ansible/play"
   run at "$T/hc" 'ansible-playbook site.yml'
   denied_by ansible-play-guard
