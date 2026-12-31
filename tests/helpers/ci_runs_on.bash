@@ -10,8 +10,8 @@ runs_on() {
 }
 
 # the runs-on the rust job must carry: the image job's rust-pod (its 4-core set, set only with its
-# container's image, ar-11381), else hosted, never the 1-core pool
-RUST_RUNNER='${{ fromJSON(needs.image.outputs.rust-pod || '\''"ubuntu-24.04"'\'') }}'
+# container's image, ar-11381), else hosted, never the 1-core pool; its lint part is always hosted (ar-12683)
+RUST_RUNNER='${{ fromJSON(matrix.part != '\''lint'\'' && needs.image.outputs.rust-pod || '\''"ubuntu-24.04"'\'') }}'
 
 # off_pool <wf>: jobs whose runner is not the pool or job-pod anchor, one a line (a literal label, a
 # second definition of an anchor, a pasted expression); the rust job may carry RUST_RUNNER
