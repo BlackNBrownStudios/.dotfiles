@@ -2,7 +2,7 @@
 //! until the verbs that call them are ported.
 
 pub mod board;
-mod causes;
+pub(crate) mod causes;
 pub mod chain;
 pub mod chain_local;
 pub mod chain_view;
@@ -25,7 +25,6 @@ pub mod kpi_logs;
 pub mod kpi_why;
 pub mod landed;
 pub mod landed_named;
-pub mod lane;
 pub mod lead;
 pub mod ledger;
 pub mod live;
@@ -48,6 +47,7 @@ pub mod ready;
 pub mod reds;
 pub mod reds_ops;
 pub mod review;
+pub mod rollup;
 pub mod routes;
 pub mod rules;
 pub mod rules_source;

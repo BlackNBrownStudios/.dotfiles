@@ -5,7 +5,7 @@ use super::conf;
 use super::io::{self, Cache};
 use crate::bench::board;
 use crate::bench::vals::round1;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// The active profile's agent boards: `open` counts the open and started agent rows, `days` is their

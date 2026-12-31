@@ -60,6 +60,12 @@ pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
         .with_context(|| format!("atomically writing {}", path.display()))
 }
 
+/// The file's text, empty only when there is no file ([`agent_core::files::read_or_empty`]); the
+/// error names the path.
+pub fn read_or_empty(path: &Path) -> Result<String> {
+    agent_core::files::read_or_empty(path).with_context(|| format!("reading {}", path.display()))
+}
+
 /// An exclusive `flock` on a lock file, released when dropped (the descriptor closes).
 pub(crate) struct FileLock(#[allow(dead_code)] std::fs::File);
 
@@ -70,25 +76,9 @@ pub(crate) fn lock_file(path: &Path) -> Result<FileLock> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let f = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-        .with_context(|| format!("opening lock {}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        // SAFETY: flock on a descriptor this function owns; the lock ends when `f` closes.
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            anyhow::bail!(
-                "locking {}: {}",
-                path.display(),
-                std::io::Error::last_os_error()
-            );
-        }
-    }
-    Ok(FileLock(f))
+    agent_core::files::flock(path)
+        .map(FileLock)
+        .with_context(|| format!("locking {}", path.display()))
 }
 
 /// Marks the start of a generated rollup block inside a section (today: only `## Focus`).
@@ -820,8 +810,8 @@ pub fn version_tag(line: &str) -> Option<String> {
     split_version(line).1
 }
 
-/// What a tag is for: `Task` tags are row state the system reads (the row grammar in the README,
-/// "The task row"), `Topic` tags say what something is about. One `#` syntax, so the kind comes
+/// What a tag is for: `Task` tags are row state the system reads (the row grammar in notes-cli
+/// docs/board.md, "The task row"), `Topic` tags say what something is about. One `#` syntax, so the kind comes
 /// from the name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum)]
 pub enum TagKind {

@@ -3,7 +3,7 @@
 //! each session its `sessions:` lists, set only where a value changed.
 
 use super::Tally;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
 pub fn push(items: Option<&[Value]>, newest: &Result<Vec<Value>, String>) -> String {

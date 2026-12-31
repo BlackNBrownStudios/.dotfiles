@@ -9,7 +9,7 @@ use super::catchup::{
     behind, files, land, landing, own_lines_move, recorded, repo, LOOSE, MB, MERGE, PUSH, TRIAL,
 };
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 /// One file both sides change, with the head's hunks HEAD and the base's BASE (`git diff -U0` lines).
 fn hunks(s: &Script, file: &str, head: &str, base: &str) {
@@ -164,7 +164,7 @@ fn the_base_moves_on_again_on_the_heads_files_and_the_re_checked_head_goes_red_i
         .ok(WATCH, "")
         .on(WATCH, 1, "Checks\tfail\t1m\n", "");
     s.ok("completedAt,link", "[]")
-        .ok("--json name,bucket -q", "Checks");
+        .ok("--json name,bucket -q", r#"["Checks"]"#);
     s.ok("event,createdAt,startedAt", "[]")
         .ok("statusCheckRollup", r#"{"statusCheckRollup":[]}"#);
     s.ok("ci-lost-runner", "");

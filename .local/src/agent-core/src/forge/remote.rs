@@ -93,8 +93,8 @@ pub fn conf_value(conf: &str, key: &str) -> Option<String> {
 }
 
 /// `git -C dir args`; an empty `dir` is the current directory, so no `-C` (a scripted test's call
-/// log reads `git <args>`).
-fn git_cmd(dir: &str, args: &[&str]) -> Command {
+/// log reads `git <args>`). A caller that pipes or streams the call builds on this one.
+pub fn git_cmd(dir: &str, args: &[&str]) -> Command {
     let mut c = Command::new("git");
     if !dir.is_empty() {
         c.arg("-C").arg(dir);
@@ -388,8 +388,7 @@ pub fn store_key(key: &str, store: &str, hosts: &Hosts) -> String {
     format!("{store}/{}/{}", parts[1], parts[2])
 }
 
-/// The PR-store key of the repo `dir` lands on (origin-repo.sh so_checkout_store_key, a
-/// wrapper over `fleet-forge checkout-key`): its Forgejo repo ([`forge_remote`]) under the store's
+/// The PR-store key of the repo `dir` lands on: its Forgejo repo ([`forge_remote`]) under the store's
 /// host ([`store_key`] over `map`'s [`store_host`]), else [`name_remote`]'s ([`store_name`]). None for
 /// no `dir`, no such remote, or a Forgejo-canonical clone with no remote on a listed host (a mirror-only
 /// clone, whose PRs the store does not hold).
@@ -619,15 +618,8 @@ mod tests {
 
     #[test]
     fn a_store_host_read_tells_a_broken_map_from_one_naming_none() {
-        struct Dir(std::path::PathBuf);
-        impl Drop for Dir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let dir = Dir(std::env::temp_dir().join(format!("store-host-{}", std::process::id())));
+        let dir = crate::scratch::Scratch::new("store-host");
         let root = &dir.0;
-        std::fs::create_dir_all(root).unwrap();
         let map = root.join("map.json");
         std::fs::write(&map, r#"{"forges":{"forgejo":"store.example"}}"#).unwrap();
         assert_eq!(store_host_read(&map).as_deref(), Some("store.example"));
@@ -681,7 +673,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // fleet_sessions_prs.bats "so_checkout_store_key" cases, which now run through this function.
     #[test]
     fn a_checkout_store_key_is_the_stores_host_for_an_alias_and_owner_repo_for_github() {
         let root = std::env::temp_dir().join(format!("store-key-{}", std::process::id()));

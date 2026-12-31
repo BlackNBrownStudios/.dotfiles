@@ -10,9 +10,9 @@ mod free;
 #[cfg(test)]
 mod tests;
 
-use crate::json::{self, Value};
 use crate::text::say;
-use crate::{spawn, var};
+use fleet_base::json::{self, Value};
+use fleet_base::{spawn, var};
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
 use std::path::PathBuf;
@@ -382,9 +382,7 @@ impl Session<'_> {
         // the reply cap over-estimates prose and holds for most input; the gateway route still
         // refuses a real overrun.
         let need = messages_json(msgs).len() as u64 / 2 + self.o.max_tokens;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
+        let now = fleet_base::clock::now();
         if let Err(why) = free::admit(&free::ledger_path(), now, need) {
             eprintln!("ask-local: --free skipped, {why}");
             return Err(Stop::Failed(String::new()));

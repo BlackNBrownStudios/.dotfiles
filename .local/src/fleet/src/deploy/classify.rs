@@ -775,11 +775,10 @@ fn add_deleted_dirs(r: &str, range: &str, mine: &mut HashSet<String>) -> bool {
 
 /// `%Y%m%dT%H%M%S` in the local zone, once a run: every backup of a run sits under one stamp.
 fn stamp() -> String {
-    crate::clock::local_stamp(crate::clock::now_f64() as i64).replacen('-', "T", 1)
+    fleet_base::clock::local_stamp(fleet_base::clock::now_f64() as i64).replacen('-', "T", 1)
 }
 
 fn write_memo(root: &str, memo: &str, head: &str, mine: &HashSet<String>) {
-    let tmp = format!("{memo}.{}", std::process::id());
     let mut body = Vec::new();
     body.extend_from_slice(head.as_bytes());
     body.push(0);
@@ -787,12 +786,8 @@ fn write_memo(root: &str, memo: &str, head: &str, mine: &HashSet<String>) {
         body.extend_from_slice(d.as_bytes());
         body.push(0);
     }
-    let ok = std::fs::create_dir_all(root).is_ok()
-        && std::fs::write(&tmp, &body).is_ok()
-        && std::fs::rename(&tmp, memo).is_ok();
-    if !ok {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let _ = std::fs::create_dir_all(root)
+        .and_then(|()| agent_core::files::replace(std::path::Path::new(memo), &body));
 }
 
 /// The untracked entries under `d` in `repo`, a directory git does not track whole as one.
@@ -998,9 +993,11 @@ mod tests {
             .map(|f| (f.status, f.path.clone()))
             .collect();
         assert_eq!(found, vec![("MISLINKED", path.clone())]);
-        assert!(
+        let core = repo.join(".claude/settings.json").canonicalize().unwrap();
+        assert_eq!(
             s.apply_all(),
-            "a moved settings.json asks for the account homes to re-share"
+            Some(vec![core]),
+            "a moved settings.json asks for the account homes to re-share and names the file it left"
         );
         assert_eq!(std::fs::read_to_string(&at).unwrap(), "fleet");
         assert_eq!(

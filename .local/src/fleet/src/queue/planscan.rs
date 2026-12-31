@@ -3,8 +3,8 @@
 //! (`plan_phase_rows`), and the boxes one close lands, which its tick writes (`landed_by`).
 
 use super::{closerows, owners, plan, store, story};
-use crate::json::Value;
 use crate::plans;
+use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -50,7 +50,7 @@ pub(crate) fn realpath_m(p: &str) -> String {
 /// A path with a leading `~` made the home directory.
 pub(crate) fn expand_home(p: &str) -> String {
     match p.strip_prefix('~') {
-        Some(rest) => format!("{}{rest}", std::env::var("HOME").unwrap_or_default()),
+        Some(rest) => format!("{}{rest}", agent_core::paths::home_or_empty_string()),
         None => p.to_string(),
     }
 }
@@ -231,7 +231,7 @@ fn rows_of(rec: &Rec, lists: &mut Lists) -> Vec<Landed> {
 /// The boxes one done item's close landed, the ones plantick::tick writes. A pointer stub is one phase
 /// of its canonical plan, whatever number named the stub.
 pub(super) fn landed_by(text: &str) -> Vec<Landed> {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     record(text)
         .filter(|_| mentions_phase(text))
         .map_or_else(Vec::new, |r| rows_of(&r, &mut Lists::new()))
@@ -574,8 +574,8 @@ fn rows_for<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::json;
+    use fleet_base::test_util::{write, Scratch};
 
     fn lines(names: &[&str]) -> Vec<plan::Phase> {
         let line = |(i, name): (usize, &&str)| {

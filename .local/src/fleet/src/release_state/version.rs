@@ -1,10 +1,10 @@
 //! What a project shipped and what owns its version number: project-name.sh's
-//! `project_release_version`, `project_version_owner` and `project_checkout_missing`. The shell keeps
-//! its own for agentctl-wave-roll and fleet-node: a change to one rule there changes it
-//! here in the same PR (tests/unit/project_name.bats pins the shell's).
+//! `project_release_version`, `project_release_tags_since`, `project_version_owner` and
+//! `project_checkout_missing`. The shell keeps its own for fleet-node: a change to one rule there
+//! changes it here in the same PR (tests/unit/project_name.bats pins the shell's).
 
 use super::{scope, tags};
-use crate::json::Value;
+use fleet_base::json::Value;
 use project_map::Registry;
 use std::path::Path;
 
@@ -34,6 +34,21 @@ pub fn shipped(reg: &Registry, proj: &str) -> String {
     }
 }
 
+/// `project_release_tags_since`: `v<version>` of each release tag (vX.Y.Z) of the project created on
+/// `RELEASE_NOTES_SINCE` or after, lowest first; none with no checkout here.
+pub fn tags_since(reg: &Registry, proj: &str) -> Vec<String> {
+    let Some(s) = scope::tag_scope(reg, proj) else {
+        return Vec::new();
+    };
+    let since = crate::env_set("RELEASE_NOTES_SINCE")
+        .unwrap_or_else(|| env!("FLEET_RELEASE_NOTES_SINCE").to_string());
+    tags::tags_since(&s.repo, proj, s.scoped, &s.glob, &since)
+        .iter()
+        .map(|t| format!("v{}", tags::tag_version(t)))
+        .filter(|v| tags::release(v))
+        .collect()
+}
+
 /// `project_version_owner`: `shipped` is [`shipped`]'s answer, `parented` whether the
 /// project has a `version_parent`, `cuts` the release-cut registry ([`scope::cut_rows`]).
 pub fn owner(reg: &Registry, cuts: &Value, proj: &str, shipped: &str, parented: bool) -> Owner {
@@ -61,7 +76,7 @@ mod tests {
 
     #[test]
     fn the_owner_is_the_tag_then_the_parent_then_a_cut_with_no_checkout() {
-        let s = crate::test_util::Scratch::new("version-owner");
+        let s = fleet_base::test_util::Scratch::new("version-owner");
         let here = s.0.join("here");
         std::fs::create_dir_all(&here).unwrap();
         std::fs::write(here.join(".git"), "gitdir: x\n").unwrap();
@@ -71,7 +86,7 @@ mod tests {
             s.0.join("gone").display()
         ))
         .unwrap();
-        let cuts = crate::json::parse(r#"{"here": {}, "gone": {}, "unmapped": {}}"#).unwrap();
+        let cuts = fleet_base::json::parse(r#"{"here": {}, "gone": {}, "unmapped": {}}"#).unwrap();
         let own = |p: &str, shipped: &str, parented: bool| owner(&reg, &cuts, p, shipped, parented);
         assert_eq!(own("gone", "v1.0.0", true), Owner::Tag);
         assert_eq!(own("gone", "", true), Owner::Parent);

@@ -492,11 +492,9 @@ impl Builds {
         }
         let c = self.counts_in(Scope::Release);
         crate::count_line::CountLine::new(
-            format!(
-                "Release runs: {} in {KEEP_DAYS}d, {} failed",
-                c.total, c.red
-            ),
+            "Release runs",
             c.total,
+            format!("in {KEEP_DAYS}d, {} failed", c.red),
             c.level(),
             link,
         )
@@ -515,7 +513,9 @@ fn state_of(status: &str, conclusion: Option<&str>) -> &'static str {
     match (status, conclusion.unwrap_or_default()) {
         ("in_progress" | "running", _) => "running",
         ("completed", "success") => "green",
-        ("completed", "failure" | "timed_out" | "startup_failure" | "action_required") => "red",
+        ("completed", c) if agent_core::ci::failed(c) => "red",
+        // waiting on an approval is waiting, never red
+        ("completed", "action_required") => "queued",
         ("completed", _) => "other",
         _ => "queued",
     }
@@ -650,10 +650,30 @@ pub fn read_text(p: &Path) -> Result<String, String> {
 }
 
 /// What a read joins its runs to beyond its own files: the queue's items (a run's PR -> item ->
-/// session) and the runner `release-state show` is asked through (run -> release).
+/// session) and the `release-state show` read (run -> release), which a page that also draws the
+/// releases reads once and hands to both ([`crate::releases::from`]).
 pub struct Join<'a> {
-    pub runner: &'a dyn crate::session_actions::Runner,
+    pub snapshot: Result<crate::releases::Snapshot, String>,
     pub items: &'a [crate::queue::Item],
+}
+
+/// The channels and tag histories the join's snapshot holds, none without one. A failed read says
+/// why in `errors`, except on a host release-state never refreshed on: there no run has a release.
+fn joined_facts(
+    join: Option<&Join>,
+    errors: &mut Vec<Shown>,
+) -> (
+    Vec<crate::releases::Release>,
+    HashMap<String, crate::release_graph::Line>,
+) {
+    match join.map(|j| &j.snapshot) {
+        Some(Ok(s)) => (s.rows.clone(), s.releases.clone()),
+        Some(Err(e)) if !crate::releases::unrefreshed(e) => {
+            errors.note(format!("run release: {e}"));
+            Default::default()
+        }
+        _ => Default::default(),
+    }
 }
 
 /// The section: every run in the window, or what stopped the read. The rows that did read are
@@ -694,18 +714,7 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     };
     let (prs, errors) = crate::release_graph::read_prs(&paths.prs);
     out.errors.extend(Shown::notes(errors));
-    let (channels, lines) = match &join {
-        Some(j) => match crate::releases::snapshot(j.runner) {
-            Ok(s) => (s.rows, s.releases),
-            // No snapshot yet is a host release-state never refreshed on: no run has a release.
-            Err(e) if e.contains("no snapshot yet") => (vec![], HashMap::new()),
-            Err(e) => {
-                out.errors.note(format!("run release: {e}"));
-                (vec![], HashMap::new())
-            }
-        },
-        None => (vec![], HashMap::new()),
-    };
+    let (channels, lines) = joined_facts(join.as_ref(), &mut out.errors);
     let registry = project_map::cached();
     let (run_tags, errors) = crate::release_graph::read_run_tags(&paths.run_tags);
     out.errors.extend(Shown::notes(errors));
@@ -803,21 +812,8 @@ fn without_args(workflow: &str) -> String {
     )
 }
 
-/// The one CI pass rate's verdict on a run: `Some(true)` it succeeded, `Some(false)` it failed
-/// (failure, timeout, startup failure), `None` it is left out: still running, or cancelled,
-/// skipped, abandoned (a Forgejo job no runner took), neutral, stale or waiting on approval,
-/// which stopped before saying pass or fail.
-/// Each attempt is a run, so a red re-run to green is one red and one green. Pipelines' PASS
-/// and `hub ci pass` (day-log's CI numbers) count with this and nothing else.
-pub fn verdict(conclusion: Option<&str>) -> Option<bool> {
-    match conclusion? {
-        "success" => Some(true),
-        "failure" | "timed_out" | "startup_failure" => Some(false),
-        _ => None,
-    }
-}
-
-/// Runs counted by `verdict` and how many of them succeeded; `pass` is their share, 0..1 to four
+/// Runs counted by `agent_core::ci::verdict`, the one CI pass rate (each attempt is a run, so a red
+/// re-run to green is one red and one green; Pipelines' PASS and `hub ci pass` count with it) and how many of them succeeded; `pass` is their share, 0..1 to four
 /// places, none when no run counted.
 #[derive(Serialize, Default, Debug, Clone, PartialEq)]
 pub struct Pass {
@@ -828,7 +824,7 @@ pub struct Pass {
 
 impl Pass {
     fn add(&mut self, conclusion: Option<&str>) {
-        if let Some(green) = verdict(conclusion) {
+        if let Some(green) = agent_core::ci::verdict(conclusion) {
             self.count(green);
         }
     }
@@ -959,7 +955,7 @@ pub fn pass_by_runner(
         else {
             continue;
         };
-        let Some(green) = verdict(j.result.as_deref()) else {
+        let Some(green) = agent_core::ci::verdict(j.result.as_deref()) else {
             continue;
         };
         let Some(done) = run_detail::ts(&j.completed_at).filter(|&t| t < until) else {

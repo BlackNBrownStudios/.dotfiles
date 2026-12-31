@@ -109,7 +109,6 @@ mod take_epic;
 mod takeover;
 pub mod trainee;
 pub mod trainee_gate;
-pub mod trainee_pool;
 pub mod trainee_verbs;
 pub mod validate;
 pub mod verbs;
@@ -134,7 +133,7 @@ pub mod routing;
 pub mod snap;
 pub mod source_gate;
 
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// A value as `$(jq -r ...)` hands it to bash: a string raw, anything else as compact JSON, with
 /// the trailing newlines command substitution strips.

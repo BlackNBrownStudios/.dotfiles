@@ -183,7 +183,7 @@ pub fn ask_row_id(notes: &Path, id: &str) -> Option<String> {
     })
 }
 
-/// A row's id, the `id:<code>-<n>` token in its marker comment (notes README "The task row"), e.g.
+/// A row's id, the `id:<code>-<n>` token in its marker comment (notes-cli docs/board.md, "The task row"), e.g.
 /// `ar-142`. None when the row has no id yet.
 pub fn row_id(line: &str) -> Option<String> {
     marker_token(line, "id:")

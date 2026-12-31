@@ -1,6 +1,6 @@
 //! `wt new` puts an idle worktree on a new branch: [`recycle`]. Ported from worktree-rows.sh's
 //! wt_recycle and wt_fill_unfilled (P7c, ar-12271). Network git calls run over the caller's
-//! credentials: worktree-new.sh runs this verb under `host_creds`, which sets the git config env.
+//! credentials: [`super::new::prepare`] runs this verb under `forge-pr creds` (host_creds), which sets the git config env.
 
 use super::repo::{self, stamp_now};
 use super::state::{self, PANEL};
@@ -11,7 +11,8 @@ use std::process::{Command, Stdio};
 /// What panel_warn did: say it on stderr and on the tmux status line.
 pub fn warn(msg: &str) {
     eprintln!("{PANEL}: {msg}");
-    let _ = crate::status(state::tmux(None).args(["display-message", &format!("{PANEL}: {msg}")]));
+    let _ =
+        fleet_base::status(state::tmux(None).args(["display-message", &format!("{PANEL}: {msg}")]));
 }
 
 /// A git call in `dir` with `env`, its stdout sent to stderr (the verb's stdout is its answer).
@@ -22,7 +23,7 @@ fn git_loud(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
     if let Ok(fd) = std::io::stderr().as_fd().try_clone_to_owned() {
         c.stdout(Stdio::from(fd));
     }
-    crate::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 
 const NO_SMUDGE: [(&str, &str); 1] = [("GIT_LFS_SKIP_SMUDGE", "1")];
@@ -58,7 +59,7 @@ fn fill_unfilled(path: &str, heads: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Take each new submodule commit from the MAIN checkout's copy first. `wt_prepare`'s fetch already
+/// Take each new submodule commit from the MAIN checkout's copy first. `new::prepare`'s fetch already
 /// brought it there (git fetches submodules on demand when a pointer moves), but every worktree has its
 /// own submodule store, so `update` went back to the network for it: ~1s of ssh to github for
 /// unity-core, against 8ms locally. Anything the main copy lacks is left to `update`.

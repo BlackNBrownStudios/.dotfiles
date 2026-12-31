@@ -9,13 +9,13 @@ use super::rows::{self, Doc};
 use super::screen::idle_prompt;
 use super::sys;
 use super::Ctx;
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// The head of every nudge, its typed-prefixes.conf line: without it the nudge reads as the human,
 /// and agent-ask settle-session took one for the human's answer and dropped the session from its
 /// ask (ar-6756).
 const NUDGE: &str = "Shepherd nudge: ";
-use crate::call::EX_TEMPFAIL;
+use fleet_base::call::EX_TEMPFAIL;
 const USAGE: &str =
     r#"usage: fleet-shepherd say <host>@<server>/%<pane>|<target> [--fact <fact>] "<text>""#;
 
@@ -159,12 +159,7 @@ fn locked_send(ctx: &Ctx, row: &Row, text: &str) -> i32 {
     if std::fs::create_dir_all(&ctx.ledger).is_err() {
         return die(&format!("cannot create {}", ctx.ledger.display()));
     }
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(ctx.ledger.join("say.lock"));
-    let Ok(lock) = lock.and_then(|f| f.lock().map(|()| f)) else {
+    let Ok(lock) = agent_core::files::flock(&ctx.ledger.join("say.lock")) else {
         return die(&format!("cannot lock {}/say.lock", ctx.ledger.display()));
     };
     let rc = send(ctx, row, text);
@@ -247,7 +242,7 @@ mod tests {
 
     fn doc(sessions: &str) -> Doc {
         Doc {
-            doc: crate::json::parse(&format!(r#"{{"sessions":[{sessions}]}}"#)).unwrap(),
+            doc: fleet_base::json::parse(&format!(r#"{{"sessions":[{sessions}]}}"#)).unwrap(),
             fin: vec![],
         }
     }

@@ -36,12 +36,10 @@ pub const DOMAINS: [&str; 12] = [
     "home", "other",
 ];
 /// Is `kind` a row type only the human can do: its `human_only` in fleet-dispatch's kinds.json,
-/// the home of the row kinds (notes-cli README, "The task row"). A human-sheet row of another type
+/// the home of the row kinds (notes-cli docs/board.md, "The task row"). A human-sheet row of another type
 /// is work an agent can take, so it never needs the human.
 pub fn human_only(kind: &str) -> bool {
-    crate::text::kinds()
-        .get(kind)
-        .is_some_and(|v| v["human_only"] == Value::Bool(true))
+    crate::text::human_only_kinds().iter().any(|k| k == kind)
 }
 
 /// The priorities a human-sheet row needs before it joins NEEDS YOU; a `#normal`, untagged
@@ -350,25 +348,33 @@ impl Need {
     }
 
     /// Whether the daily Decisions batch lists it, and Needs you and the needs pager leave it
-    /// out: an ask the judge levelled below critical (`Ask::batchable`) that holds no idle epic, or a
+    /// out: a levelled ask (`levelled`) that holds no board row (`Score::rows`, ar-12598), or a
     /// session waiting on a plan approval. What is not a decision waits on the human today.
     pub fn is_decision(&self) -> bool {
         match self.kind {
-            Kind::Ask => {
-                self.ask.as_ref().is_some_and(boards::Ask::batchable)
-                    && self.score.as_ref().is_none_or(|s| s.epic.is_none())
-            }
+            Kind::Ask => self.levelled() && self.rows() == 0,
             Kind::Session => self.need == NeedKind::Plan,
             _ => false,
         }
     }
 
-    /// Whether the needs pager may page it: an ask that is not a decision and holds a session,
-    /// a queue item, an idle epic or later work, or any other row that is not a decision (a session at a
-    /// dialog, a queue item). A decision waits for the briefing's daily batch.
+    /// An ask the judge levelled below critical (`Ask::batchable`) that holds no idle epic.
+    fn levelled(&self) -> bool {
+        self.ask.as_ref().is_some_and(boards::Ask::batchable)
+            && self.score.as_ref().is_none_or(|s| s.epic.is_none())
+    }
+
+    fn rows(&self) -> u64 {
+        self.score.as_ref().map_or(0, |s| s.rows)
+    }
+
+    /// Whether the needs pager may page it: an ask that is not levelled and holds a session, a
+    /// queue item, an idle epic or later work, or any other row that is not a decision (a session at a
+    /// dialog, a queue item). A decision waits for the briefing's daily batch. The board rows an
+    /// ask holds count in Needs you but page nothing, so neither test here reads them.
     pub fn pages(&self) -> bool {
         match self.kind {
-            Kind::Ask => !self.is_decision() && !self.holds().is_empty(),
+            Kind::Ask => !self.levelled() && !self.held().is_empty(),
             _ => !self.is_decision(),
         }
     }
@@ -379,8 +385,8 @@ impl Need {
         format!("{}:{}", kind.as_str().unwrap_or_default(), self.id)
     }
 
-    /// Why it sits where it does: what it holds, or a sheet row's `#priority`.
-    pub fn holds(&self) -> String {
+    /// What the score holds without the board rows, or a sheet row's `#priority`.
+    fn held(&self) -> String {
         match &self.score {
             Some(s) if !s.holds.is_empty() => s.holds.full().to_string(),
             Some(Score {
@@ -390,11 +396,27 @@ impl Need {
         }
     }
 
+    /// The board rows an ask holds in words, after what else it holds: "session, 2 rows".
+    fn with_rows(&self, held: String) -> String {
+        match self.rows() {
+            0 => held,
+            n if held.is_empty() => agent_core::fmt::counted(n as usize, "row"),
+            n => format!("{held}, {}", agent_core::fmt::counted(n as usize, "row")),
+        }
+    }
+
+    /// Why it sits where it does: what it holds, board rows last, or a sheet row's `#priority`.
+    pub fn holds(&self) -> String {
+        self.with_rows(self.held())
+    }
+
     /// `holds` as a card's band says it, with no column header to name it: "holds session, 2 phases"
     /// for what a row holds, a sheet row's `#priority` as it is.
     pub fn holds_line(&self) -> String {
         match &self.score {
-            Some(s) if !s.holds.is_empty() => format!("holds {}", s.holds),
+            Some(s) if !s.holds.is_empty() || s.rows > 0 => {
+                format!("holds {}", self.with_rows(s.holds.to_string()))
+            }
             _ => self.holds(),
         }
     }
@@ -1035,7 +1057,7 @@ pub fn needs(
     infra: Option<&Infra>,
 ) -> Vec<Need> {
     let items: Vec<&Item> = queue.map(|q| q.items.iter().collect()).unwrap_or_default();
-    let ctx = gather_needs::Ctx::new(state, items);
+    let ctx = gather_needs::Ctx::new(state, items, board);
     let mut claimed = gather_needs::Claimed::new(ctx.items());
     let mut out = hold_needs(state); // the first conditions: the sort keeps their push order
     out.extend(gather_needs::stopped_needs(state));

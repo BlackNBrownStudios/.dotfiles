@@ -1,6 +1,6 @@
 //! The Infra tab: the hub board's infra pages (`hub`, Prefix i) for the browser. The questions
 //! and the judging of the answer are hub-core's `infra::gather`, shared with the TUI, and so are
-//! its tables (machines, pools, CI slots, queued jobs) and the local Unity count line; this module caches the
+//! its tables (machines, pools, CI slots, queued jobs) and the local Unity tile; this module caches the
 //! answer and applies each table's view from the page's URL.
 
 use std::collections::HashMap;
@@ -12,7 +12,7 @@ use hub_core::infra::Infra;
 use hub_core::machine_page::{self, MachinePage};
 use hub_core::pool_page::{self, PoolPage};
 use hub_core::providers::Providers;
-use hub_core::table::{Keys, Row};
+use hub_core::table::Keys;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -42,16 +42,18 @@ fn providers_doc(p: &Providers, q: &ViewQuery) -> Value {
 /// section saying so, and the read goes on in its own task and fills the cache for the next poll.
 const PROVIDERS_WAIT: std::time::Duration = std::time::Duration::from_secs(2); // mechanism: a page answers in about this
 
+/// The shared kept answer, with no page-specific wait bound.
+pub(crate) async fn providers_read() -> Arc<Providers> {
+    let read = off(hub_core::kept::read::<hub_core::providers::Providers>);
+    match PROVIDERS.get_if((), read, |p| p.error.is_none()).await {
+        Ok(p) => p,
+        Err(e) => Arc::new(Providers::failed(e)),
+    }
+}
+
 pub(crate) async fn providers() -> Arc<Providers> {
-    let fill = async {
-        let read = off(hub_core::kept::read::<hub_core::providers::Providers>);
-        match PROVIDERS.get_if((), read, |p| p.error.is_none()).await {
-            Ok(p) => p,
-            Err(e) => Arc::new(Providers::failed(e)),
-        }
-    };
     // The page polls, so a late read needs no announcing.
-    match within(PROVIDERS_WAIT, fill, |_| ()).await {
+    match within(PROVIDERS_WAIT, providers_read(), |_| ()).await {
         Some(Ok(p)) => p,
         Some(Err(e)) => Arc::new(Providers::failed(format!("the read failed: {e}"))),
         None => Arc::new(Providers::failed("still reading; the next poll shows it")),
@@ -69,13 +71,6 @@ impl Default for Cache {
     fn default() -> Self {
         Self(ReadCache::new("infra"))
     }
-}
-
-/// One list of a record page under the view its `pre` keys ask for, cut to their page of `per`
-/// rows: its rows and the controls that drew them.
-pub(crate) fn paged<R: Row + Serialize>(rows: &[R], q: &ViewQuery, pre: &str, per: usize) -> Value {
-    let (rows, t) = Keys::of(q, pre).shown_page(rows, per);
-    json!({ "rows": rows, "table": t })
 }
 
 /// The answer as JSON less the CI lists, which ride only in `tables`: once per cache fill.
@@ -193,29 +188,6 @@ fn page_json(p: &MachinePage, q: &ViewQuery) -> String {
         // The page's parts say everything a live reading holds; the lists are in `page`.
         o.remove("live");
         o.insert("page".into(), json!(page));
-    }
-    v.to_string()
-}
-
-/// A page as JSON with each of `tables` in place of its own field of that name, and `also`
-/// for any other field a table replaces.
-pub(crate) fn with_tables<const N: usize>(
-    p: &impl Serialize,
-    tables: [(&str, Value); N],
-    also: impl FnOnce(&mut Map<String, Value>),
-) -> String {
-    let mut v = match serde_json::to_value(p) {
-        Ok(v) => v,
-        Err(e) => return json!({"error": e.to_string()}).to_string(),
-    };
-    if let Some(o) = v.as_object_mut() {
-        also(o);
-        let mut t = Map::new();
-        for (k, rows) in tables {
-            o.remove(k);
-            t.insert(k.into(), rows);
-        }
-        o.insert("tables".into(), Value::Object(t));
     }
     v.to_string()
 }
@@ -531,7 +503,9 @@ mod tests {
             .iter()
             .find(|s| s["id"] == "ci")
             .unwrap();
-        assert!(ci.to_string().contains("2 failed in 24h"), "{ci}");
+        // The failed tile, opening Runs on its red chip.
+        let ci = ci.to_string();
+        assert!(ci.contains("failed 24h") && ci.contains("bs=red"), "{ci}");
     }
 
     fn view_query(pairs: &[(&str, &str)]) -> ViewQuery {

@@ -19,9 +19,9 @@
 //! What it leaves out is set in `.local/lib/pr-ci.sh`, which says why:
 //! `PR_CI_NO_VERDICT` (workflows with no say on the PR) and `REVIEW_CONTEXT` (a review, not CI).
 
-use crate::clock::jq_epoch;
-use crate::ere::{re_quote, Ere};
-use crate::json::{self, field, Value};
+use fleet_base::clock::jq_epoch;
+use fleet_base::ere::{re_quote, Ere};
+use fleet_base::json::{self, field, Value};
 
 /// The words of a finished check that is red.
 const RED: [&str; 5] = ["FAIL", "ERROR", "CANCEL", "TIMED_OUT", "ACTION_REQUIRED"];
@@ -296,8 +296,7 @@ impl<'a> Checks<'a> {
         !self.checks.is_empty() && self.reds().next().is_none()
     }
 
-    /// The red checks' Actions job ids, comma-separated, `-` for one that is not a job
-    /// (fleet-sessions' gate_ci reads their steps for a gate-line-only red); `-` for no red.
+    /// The red checks' Actions job ids, comma-separated, `-` for one that is not a job; `-` for no red.
     pub fn red(&self) -> String {
         dash(self.reds().map(|c| url_id(c, "/job/").unwrap_or("-")))
     }

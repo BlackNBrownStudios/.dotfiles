@@ -22,12 +22,12 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use super::{named, recorded, replace};
-use crate::json::{self, Value};
 use crate::run::Call;
+use fleet_base::json::{self, Value};
 
 pub(super) fn exec(call: &Call) -> i32 {
     let args = &call.args;
-    let llm = |k: &str| crate::var(k);
+    let llm = |k: &str| fleet_base::var(k);
     if args.first().map(String::as_str) == Some("--print-env") {
         // The key is emitted even when empty: a consumer holding a stale one must have it cleared.
         for k in ["LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY"] {
@@ -59,7 +59,7 @@ pub(super) fn exec(call: &Call) -> i32 {
         Some("-p" | "--print") => print(args.get(1).cloned().unwrap_or_default()),
         None => {
             eprintln!("agentctl-run: raw: nothing to run. Pass a command, or --print-env.");
-            crate::EX_USAGE
+            fleet_base::EX_USAGE
         }
         Some(program) => {
             let mut cmd = Command::new(program);
@@ -80,7 +80,7 @@ fn print(input: String) -> i32 {
         return recorded("raw", || chat(&input));
     }
     let (rc, resp) = chat(&input);
-    if crate::var("RAW_REPLY") == "json" {
+    if fleet_base::var("RAW_REPLY") == "json" {
         print!("{resp}");
     } else if let Some(v) = json::parse(&resp) {
         let c = v
@@ -105,7 +105,7 @@ impl Scratch {
         let dir = Scratch(std::env::temp_dir().join(format!(
             "agentctl-raw.{}.{}",
             std::process::id(),
-            crate::clock::nanos()
+            fleet_base::clock::nanos()
         )));
         std::fs::DirBuilder::new().mode(0o700).create(&dir.0)?;
         std::fs::OpenOptions::new()
@@ -128,7 +128,7 @@ impl Drop for Scratch {
 fn body(input: &str, system: &str) -> Option<String> {
     let num = |k: &str, d: &str| json::tonumber(&crate::var_or(k, d));
     let mut b = Value::obj(vec![
-        ("model", Value::Str(crate::var("LLM_MODEL"))),
+        ("model", Value::Str(fleet_base::var("LLM_MODEL"))),
         ("temperature", num("AGENT_TEMPERATURE", "0")?),
         ("max_tokens", num("AGENT_MAX_TOKENS", "1024")?),
         ("stream", Value::Bool(false)),
@@ -190,31 +190,34 @@ fn chat(input: &str) -> (i32, String) {
     reply(&code, resp.trim_end_matches('\n'), &key)
 }
 
+/// The refusal for route `route` setting no base URL.
+fn refusal_no_base_url(route: &str) -> String {
+    format!("agentctl-run: raw: route '{route}' set no LLM_BASE_URL")
+}
+
 /// The route's base URL, its key and the request body, or the exit a refusal takes.
 fn request(input: &str) -> Result<(String, String, String), i32> {
-    let base = crate::var("LLM_BASE_URL");
+    let base = fleet_base::var("LLM_BASE_URL");
     if base.is_empty() {
-        eprintln!(
-            "agentctl-run: raw: route '{}' set no LLM_BASE_URL",
-            crate::var("ROUTE_NAME")
-        );
+        // Route::apply leaves the resolved route name in ROUTE_NAME.
+        eprintln!("{}", refusal_no_base_url(&fleet_base::var("ROUTE_NAME")));
         return Err(69);
     }
-    let key = crate::var("LLM_API_KEY");
+    let key = fleet_base::var("LLM_API_KEY");
     // In a curl config line a quote or backslash would be parsed, and a newline would end the line.
     if key.contains(['"', '\\', '\n']) {
         eprintln!("agentctl-run: raw: the key has a quote, backslash or newline");
         return Err(78);
     }
-    let messages = crate::var("RAW_MESSAGES");
+    let messages = fleet_base::var("RAW_MESSAGES");
     if !messages.is_empty() && std::fs::File::open(&messages).is_err() {
         eprintln!("agentctl-run: raw: cannot read RAW_MESSAGES {messages}");
         return Err(78);
     }
     // The PROMPT file is the system message, unless its caller rendered it into the input.
     let mut system = String::new();
-    let prompt = crate::var("AGENT_PROMPT");
-    if !prompt.is_empty() && crate::var("AGENT_PROMPT_RENDERED").is_empty() {
+    let prompt = fleet_base::var("AGENT_PROMPT");
+    if !prompt.is_empty() && fleet_base::var("AGENT_PROMPT_RENDERED").is_empty() {
         let b = crate::run::agent::expanded(&prompt).map_err(|e| {
             eprintln!("agentctl-run: {e}");
             78
@@ -253,7 +256,7 @@ fn post(url: &str, key: &str, dir: &std::path::Path) -> (i32, String, String) {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = match crate::spawn(&mut cmd) {
+    let mut child = match fleet_base::spawn(&mut cmd) {
         Ok(c) => c,
         Err(e) => return (127, String::new(), e.to_string()),
     };
@@ -305,7 +308,7 @@ fn reply(code: &str, resp: &str, key: &str) -> (i32, String) {
         return (1, printed);
     }
     // RAW_REPLY=json hands the whole response over, an empty answer included.
-    if crate::var("RAW_REPLY") == "json" {
+    if fleet_base::var("RAW_REPLY") == "json" {
         return (0, printed);
     }
     let choice = v
@@ -321,7 +324,7 @@ fn reply(code: &str, resp: &str, key: &str) -> (i32, String) {
             .to_string();
         eprintln!(
             "agentctl-run: raw: the reply has no content ({}, finish_reason {finish})",
-            crate::var("LLM_MODEL")
+            fleet_base::var("LLM_MODEL")
         );
         return (1, printed);
     }
@@ -343,6 +346,12 @@ mod tests {
             std::fs::read_to_string(dir.0.join("body")).unwrap(),
             "secret"
         );
+    }
+
+    #[test]
+    fn the_no_base_url_refusal_names_the_route() {
+        let m = refusal_no_base_url("no-url-route");
+        assert!(m.contains("route 'no-url-route'"), "{m}");
     }
 
     #[test]

@@ -113,7 +113,7 @@ pub struct Alert {
 impl Alert {
     /// A state word's hue where `vocab::tone` has none or another: no owner and unfixed are
     /// broken, a fix in hand needs a look.
-    const TONES: &'static [(&'static str, Tone)] = &[
+    const STATE_TONES: &'static [(&'static str, Tone)] = &[
         ("no owner", Tone::Bad),
         ("unfixed", Tone::Bad),
         ("fixing", Tone::Warn),
@@ -127,7 +127,7 @@ impl Alert {
             Level::Warn => Tone::Warn,
             _ => Tone::Neutral,
         };
-        self.state_level = vocab::tone(Self::TONES, &self.state).unwrap_or(Tone::Ok);
+        self.state_level = vocab::tone(Self::STATE_TONES, &self.state).unwrap_or(Tone::Ok);
         self.pages.iter_mut().for_each(Alert::settle);
     }
 
@@ -163,7 +163,6 @@ impl Row for Alert {
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["sev", "since", "state"];
     const STATUS: &'static str = "state";
-    const TONES: &'static [(&'static str, Tone)] = Alert::TONES;
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| match s {
@@ -223,6 +222,10 @@ impl Row for Alert {
         .join("\n")
         .to_lowercase()
     }
+
+    fn tone(&self, chip: &str) -> Option<Tone> {
+        vocab::tone(Alert::STATE_TONES, chip)
+    }
 }
 
 /// Watches, the Alerts tab's table of every one, the paused too (Settings' Watches until
@@ -244,8 +247,6 @@ impl Row for Watch {
     // trip and error red, ok green, new plain (`vocab::tone`); paused and quarantined warn.
     const STATES: &'static [&'static str] =
         &["all", "trip", "error", "new", "ok", "quarantined", "paused"];
-    const TONES: &'static [(&'static str, Tone)] =
-        &[("quarantined", Tone::Warn), ("paused", Tone::Warn)];
     const FACETS: &'static [&'static str] = &["severity", "project", "system"];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "since"];
@@ -303,6 +304,10 @@ impl Row for Watch {
         ]
         .join("\n")
         .to_lowercase()
+    }
+
+    fn tone(&self, chip: &str) -> Option<Tone> {
+        matches!(chip, "quarantined" | "paused").then_some(Tone::Warn)
     }
 }
 
@@ -522,8 +527,8 @@ fn chip_line(a: &Alerts, name: &'static str, why: Option<String>) -> PulseLine {
 }
 
 /// The ci chip's level, raised to red by a machinery red (a runner down, a job no runner takes,
-/// a stuck run: `machinery`, which turns the CI card red too), the first named and the rest
-/// counted; with none, a chip that is not green names its rollup.
+/// a stuck run: `machinery`, which turns the CI card red too), the first named after
+/// their count, so a cut keeps it; with none, a chip that is not green names its rollup.
 fn ci_line(a: &Alerts) -> PulseLine {
     let reds: Vec<&Alert> = a.firing.iter().filter(|r| r.source == "infra").collect();
     let mut l = chip_line(a, "ci", None);
@@ -537,7 +542,7 @@ fn ci_line(a: &Alerts) -> PulseLine {
             l.level.word().to_lowercase()
         ),
         [r] => r.what.full().to_string(),
-        [r, rest @ ..] => format!("{}, +{} more", r.what.full(), rest.len()),
+        [r, ..] => format!("1 of {}: {}", reds.len(), r.what.full()),
     };
     if !reds.is_empty() {
         l.level = Level::Red;
@@ -1106,27 +1111,8 @@ pub fn join(
         .ok();
     let fixes = fixes.map_err(|e| errors.push(e)).ok();
     let open = fixes.as_ref().map(|r| r.open.as_slice());
-
-    let mut firing = sentinel_rows(watches.as_deref(), open, now);
-    if infra_ok {
-        red_rows(infra, &mut firing, open, now);
-    }
-    match &infra.alertmanager {
-        Some(Ok(list)) => firing.extend(am_rows(list)),
-        Some(Err(e)) => errors.push(format!("alertmanager: {e}")),
-        None => {}
-    }
-    if let Err(e) = add_holds(&mut firing, holds, open, now) {
-        errors.push(format!("holds: {e}"));
-    }
-    firing.sort_by_cached_key(order);
-    firing.iter_mut().for_each(Alert::settle);
-
-    let mut history = ledger_rows(notify, now, &mut errors);
-    history.sort_by_key(|a| std::cmp::Reverse(a.at));
-    let history_older = history.len().saturating_sub(FOLD_ROWS);
-    history.truncate(FOLD_ROWS);
-
+    let firing = firing_rows(infra, watches.as_deref(), open, holds, now, &mut errors);
+    let (history, history_older) = history_rows(notify, now, &mut errors);
     let watches = watches.unwrap_or_default();
     let counts = Counts {
         history: history.len(),
@@ -1149,6 +1135,46 @@ pub fn join(
         errors: Shown::notes(errors),
         sessions: infra.sessions.clone(),
     }
+}
+
+/// Every firing row, from the sentinel watches, the red series, Alertmanager and the holds,
+/// in display order; a source that did not answer becomes an error.
+fn firing_rows(
+    infra: &Infra,
+    watches: Option<&[Watch]>,
+    open: Option<&[Red]>,
+    holds: Result<Vec<Hold>, String>,
+    now: i64,
+    errors: &mut Vec<String>,
+) -> Vec<Alert> {
+    let mut firing = sentinel_rows(watches, open, now);
+    if infra.ok {
+        red_rows(infra, &mut firing, open, now);
+    }
+    match &infra.alertmanager {
+        Some(Ok(list)) => firing.extend(am_rows(list)),
+        Some(Err(e)) => errors.push(format!("alertmanager: {e}")),
+        None => {}
+    }
+    if let Err(e) = add_holds(&mut firing, holds, open, now) {
+        errors.push(format!("holds: {e}"));
+    }
+    firing.sort_by_cached_key(order);
+    firing.iter_mut().for_each(Alert::settle);
+    firing
+}
+
+/// The notify ledger's rows, newest first, folded to `FOLD_ROWS`, with the count folded away.
+fn history_rows(
+    notify: Result<String, String>,
+    now: i64,
+    errors: &mut Vec<String>,
+) -> (Vec<Action>, usize) {
+    let mut history = ledger_rows(notify, now, errors);
+    history.sort_by_key(|a| std::cmp::Reverse(a.at));
+    let older = history.len().saturating_sub(FOLD_ROWS);
+    history.truncate(FOLD_ROWS);
+    (history, older)
 }
 
 /// Each inner tab's count needing a look, for its label.
@@ -1270,7 +1296,7 @@ pub fn head_word(level: Level) -> String {
 
 /// Sentinel's watch and state directories as this process's environment says.
 pub fn watch_dirs() -> (std::path::PathBuf, std::path::PathBuf) {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::plans::home();
     runner::watch_dirs(&home, |k| std::env::var(k).unwrap_or_default())
 }
 

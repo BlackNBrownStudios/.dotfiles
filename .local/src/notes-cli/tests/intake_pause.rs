@@ -1,8 +1,8 @@
 //! `notes projects --intake`: a paused project takes no new agent row but the person's own words,
 //! and one flip reopens it. Run as the real binary against a throwaway HOME.
 
+use agent_core::scratch::Scratch;
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
 
 #[path = "support/caller.rs"]
@@ -11,22 +11,12 @@ use caller::as_writer;
 #[path = "support/exec_stub.rs"]
 mod exec_stub;
 
-struct Home(PathBuf);
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+struct Home(Scratch);
 
 impl Home {
     /// A HOME holding one profile with one project, `demo`.
     fn new() -> Home {
-        // One dir per Home: the tests of this file share a process and run in parallel threads.
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("intake-pause-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = Scratch::new("intake-pause");
         let proj = root.join("notes/projects/current/demo");
         fs::create_dir_all(&proj).unwrap();
         fs::write(
@@ -63,7 +53,7 @@ impl Home {
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
         let mut c = Command::new(env!("CARGO_BIN_EXE_notes"));
         c.args(args)
-            .env("HOME", &self.0)
+            .env("HOME", self.0.as_os_str())
             .env("NOTES_CONFIG", self.0.join("config.toml"))
             .env("NOTES_PROFILE", "personal")
             .env("PROJECT_MAP_FILE", self.0.join("map.json"))
@@ -86,7 +76,7 @@ impl Home {
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("AGENTCTL_NAME");
         as_writer(&mut c, env);
-        c.output().unwrap()
+        fleet_base::output(&mut c).unwrap()
     }
 
     /// `ptask demo --owner agent add` of a ready row: its brief passes the agent rows' door, so only the
@@ -625,7 +615,7 @@ fn a_split_with_its_admission_row_off_waits_on_the_pause_like_any_new_row() {
     let mut table = table;
     let rows = table["exemptions"].as_array_mut().expect("admission rows");
     for r in rows.iter_mut() {
-        if r["id"] == "notes-pause-split" {
+        if r["id"] == "notes-continue" {
             r["active"] = serde_json::Value::Bool(false);
         }
     }
@@ -646,4 +636,73 @@ fn a_split_with_its_admission_row_off_waits_on_the_pause_like_any_new_row() {
         "{}",
         h.tasks()
     );
+}
+
+/// Plants queue item `slug` in the test HOME's queue under `state` (`done/<day>` for a finished one),
+/// as agent-queue files it: `<stamp>-<slug>.md` with its `slug:` header.
+fn plant_item(h: &Home, state: &str, slug: &str) {
+    let dir = h.0.join(".agent/queue").join(state);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join(format!("20261201-100000-{slug}.md")),
+        format!("slug: {slug}\nstatus: ok\n---\nbody\n"),
+    )
+    .unwrap();
+}
+
+/// Six unrelated faults at high, so no row twins another and the evidence gate passes each: only the
+/// pause decides them.
+const FAULTS: [&str; 6] = [
+    "fix(a1): the export drops its last page #high #why/runtime-fault #size/s",
+    "fix(a2): the lobby timer skips a second #high #why/runtime-fault #size/s",
+    "fix(a3): a reaped item restarts twice #high #why/runtime-fault #size/s",
+    "fix(a4): the sync log grows unbounded #high #why/runtime-fault #size/s",
+    "fix(a5): the theme switch loses its accent #high #why/runtime-fault #size/s",
+    "fix(a6): the dock badge never clears #high #why/runtime-fault #size/s",
+];
+
+/// `row`'s title as the board shows it.
+fn title(row: &str) -> &str {
+    row.split(": ")
+        .nth(1)
+        .and_then(|t| t.split(" #").next())
+        .unwrap()
+}
+
+#[test]
+fn on_a_paused_board_a_live_items_follow_up_files_and_a_new_want_still_waits() {
+    let h = Home::new();
+    h.pause();
+    let done_today = format!("done/{}", chrono::Local::now().format("%Y-%m-%d"));
+    let items = [
+        ("running", "dm-10"),
+        ("review", "dm-11"),
+        (done_today.as_str(), "dm-12"),
+        ("done/2020-01-01", "dm-13"),
+    ];
+    for (state, slug) in items {
+        plant_item(&h, state, slug);
+    }
+    let queue = h.0.join(".agent/queue").to_string_lossy().to_string();
+    let q = ("AGENT_QUEUE_DIR", queue.as_str());
+    // A follow-up of an item running, in review or landed today continues work under way:
+    // `notes-continue` passes it, the item read off the writer.
+    for (row, item) in FAULTS.iter().zip(["dm-10", "dm-11", "dm-12"]) {
+        ok(&h.add(&[("AGENT_QUEUE_ITEM", item), q, TRIAGE_OFF], &[], row));
+        assert!(h.tasks().contains(title(row)), "{item}: {}", h.tasks());
+    }
+    // NEGATIVE CONTROLS: an item done before today, an item the queue does not hold, and a session
+    // with no item each file a new want, which the pause still holds.
+    let writers = [
+        [("AGENT_QUEUE_ITEM", "dm-13"), q, TRIAGE_OFF],
+        [("AGENT_QUEUE_ITEM", "dm-99"), q, TRIAGE_OFF],
+        [SESSION[0], q, TRIAGE_OFF],
+    ];
+    for (row, env) in FAULTS[3..].iter().zip(writers) {
+        let o = h.add(&env, &[], row);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(6), "{row}: {err}");
+        assert!(err.contains("paused for intake"), "{err}");
+        assert!(!h.tasks().contains(title(row)), "{}", h.tasks());
+    }
 }

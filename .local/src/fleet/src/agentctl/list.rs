@@ -54,7 +54,7 @@ fn hold_lead(confs: &[(String, Result<Agent, String>)]) -> Vec<String> {
 }
 
 /// A call's `exit` as jq's `\(.exit // "?")` prints it.
-fn exit_text(v: Option<&crate::json::Value>) -> String {
+fn exit_text(v: Option<&fleet_base::json::Value>) -> String {
     match v {
         None => "?".into(),
         Some(v) if !v.truthy() => "?".into(),
@@ -73,7 +73,7 @@ fn exit_text(v: Option<&crate::json::Value>) -> String {
 fn call_last(text: &str) -> HashMap<String, (String, String)> {
     let mut out: HashMap<String, (String, String)> = HashMap::new();
     for line in text.lines() {
-        let Some(c) = crate::json::parse(line) else {
+        let Some(c) = fleet_base::json::parse(line) else {
             continue;
         };
         let (Some(agent), Some(at)) = (
@@ -87,7 +87,7 @@ fn call_last(text: &str) -> HashMap<String, (String, String)> {
         }
         let exit = c.get("exit");
         let zero = exit.and_then(|v| v.as_f64()) == Some(0.0);
-        let err = matches!(c.get("is_error"), Some(crate::json::Value::Bool(true)));
+        let err = matches!(c.get("is_error"), Some(fleet_base::json::Value::Bool(true)));
         let verdict = match (zero, err) {
             (true, false) => "OK".to_string(),
             (true, true) => "ERROR".to_string(),
@@ -124,7 +124,7 @@ fn last(
         let Some((at, verdict)) = calls.get(name) else {
             return "-".into();
         };
-        return match crate::clock::epoch_of(at) {
+        return match fleet_base::clock::epoch_of(at) {
             Some(t) => format!("{verdict} {}", fmt_dur(now - t.min(now))),
             None => verdict.clone(),
         };
@@ -208,7 +208,7 @@ fn holder_of(l: &str) -> (i32, String) {
     if rc != 1 {
         return (rc, String::new());
     }
-    let (hrc, out) = crate::code_and_out(
+    let (hrc, out) = fleet_base::code_and_out(
         Command::new("fleet-lease")
             .args(["holder", "--lease", l])
             .stdin(Stdio::null())
@@ -226,7 +226,7 @@ fn holder_of(l: &str) -> (i32, String) {
 
 /// `agentctl list --rows` on `holder`, None when it gives no rows.
 fn ask_holder(holder: &str) -> Option<String> {
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new("timeout")
             .args([
                 "-k",
@@ -468,7 +468,7 @@ fn harness_sources() -> HashMap<String, String> {
         std::path::PathBuf::from,
     );
     let text = std::fs::read_to_string(config.join("agentctl/harnesses.json")).unwrap_or_default();
-    let Some(v) = crate::json::parse(&text) else {
+    let Some(v) = fleet_base::json::parse(&text) else {
         return HashMap::new();
     };
     v.at("harnesses")
@@ -480,18 +480,53 @@ fn harness_sources() -> HashMap<String, String> {
 }
 
 /// What `agentctl-run resolve HARNESS ROLE MODEL ROUTE` says the run takes: one object of seven short
-/// fields; `{}` when it fails.
-fn resolve(harness: &str, role: &str, model: &str, route: &str) -> crate::json::Value {
-    let (rc, out) = crate::code_and_out(
+/// fields, or why it could not tell (its exit and stderr), so "could not resolve" reads apart from
+/// "nothing set".
+fn resolve(
+    harness: &str,
+    role: &str,
+    model: &str,
+    route: &str,
+) -> Result<fleet_base::json::Value, String> {
+    let o = fleet_base::output(
         Command::new("agentctl-run")
             .args(["resolve", harness, role, model, route])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    );
-    (rc == 0)
-        .then(|| crate::json::parse(&out))
-        .flatten()
-        .unwrap_or(crate::json::Value::Obj(vec![]))
+            .stdin(Stdio::null()),
+    )
+    .map_err(|e| format!("agentctl-run resolve did not start: {e}"))?;
+    let rc = o.status.code().unwrap_or(1);
+    let err = String::from_utf8_lossy(&o.stderr);
+    let err: String = err
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(400)
+        .collect();
+    let why = |what: String| match err.as_str() {
+        "" => what,
+        e => format!("{what}: {e}"),
+    };
+    if rc != 0 {
+        return Err(why(format!("agentctl-run resolve exited {rc}")));
+    }
+    fleet_base::json::parse(&String::from_utf8_lossy(&o.stdout))
+        .ok_or_else(|| why("agentctl-run resolve printed no JSON".into()))
+}
+
+/// [`resolve`] as `list --json` carries it: the run object, `{}` when resolve failed, and its
+/// resolve_error, null when it ran.
+fn resolved(
+    harness: &str,
+    role: &str,
+    model: &str,
+    route: &str,
+) -> (fleet_base::json::Value, fleet_base::json::Value) {
+    use fleet_base::json::Value;
+    match resolve(harness, role, model, route) {
+        Ok(v) => (v, Value::Null),
+        Err(e) => (Value::Obj(vec![]), Value::Str(e)),
+    }
 }
 
 /// One runner's `list --json` object; `{name, invalid: true}` for a conf that does not load.
@@ -500,8 +535,8 @@ fn json_row(
     n: &str,
     a: &Result<Agent, String>,
     sources: &HashMap<String, String>,
-) -> crate::json::Value {
-    use crate::json::Value;
+) -> fleet_base::json::Value {
+    use fleet_base::json::{str_or_null, Value};
     let Ok(a) = a else {
         return Value::obj(vec![
             ("name", Value::Str(n.into())),
@@ -526,31 +561,25 @@ fn json_row(
     if src.is_empty() && harness == "codex" {
         src = "codex".into();
     }
-    let run = resolve(&harness, &get("ROLE"), &get("MODEL"), &get("ROUTE"));
-    let n_ = |s: String| {
-        if s.is_empty() {
-            Value::Null
-        } else {
-            Value::Str(s)
-        }
-    };
+    let (run, resolve_error) = resolved(&harness, &get("ROLE"), &get("MODEL"), &get("ROUTE"));
     let r = |k: &str| run.at(k).clone();
     Value::obj(vec![
         ("name", Value::Str(n.into())),
         // the live switch the unit starts on (settings), not the conf's default line
         ("enabled", Value::Bool(a.get("ENABLED") == "yes")),
-        ("role", n_(get("ROLE"))),
-        ("priority", n_(a.get("PRIORITY").to_string())),
+        ("role", str_or_null(&get("ROLE"))),
+        ("priority", str_or_null(a.get("PRIORITY"))),
         ("harness", Value::Str(harness)),
         ("model", r("model")),
         ("route", r("route")),
-        ("source", n_(src)),
+        ("source", str_or_null(&src)),
         ("description", Value::Str(get("DESCRIPTION"))),
         ("route_transport", r("route_transport")),
         ("route_model", r("route_model")),
         ("route_key", r("route_key")),
         ("route_payer", r("route_payer")),
         ("role_error", r("role_error")),
+        ("resolve_error", resolve_error),
     ])
 }
 
@@ -558,14 +587,14 @@ fn json_row(
 /// gateway.rs): enabled, role, priority, harness, description, the claude-acct source it spends from
 /// (SOURCE, else its harness's in harnesses.json, else codex for the codex harness), and what
 /// `agentctl-run resolve` says the run takes: model, route with its transport, model, key source and
-/// payer, and role_error when the role does not load.
+/// payer, role_error when the role does not load, and resolve_error when resolve itself failed.
 pub(crate) fn json(env: &Env) -> String {
     let sources = harness_sources();
     let rows = load_all(env)
         .iter()
         .map(|(n, a)| json_row(env, n, a, &sources))
         .collect();
-    crate::json::Value::Arr(rows).to_pretty()
+    fleet_base::json::Value::Arr(rows).to_pretty()
 }
 
 #[cfg(test)]
@@ -595,6 +624,35 @@ mod tests {
         assert_eq!(c["m"].1, "EXIT 2");
         assert_eq!(c["n"].1, "EXIT ?");
         assert_eq!(c.len(), 4);
+    }
+
+    #[test]
+    fn a_failed_resolve_names_its_exit_and_stderr_and_a_good_one_is_its_object() {
+        use fleet_base::test_util::calls::Script;
+        let sc = Script::new();
+        sc.on("resolve claude writer", 3, "", "route table\nunreadable\n");
+        sc.on("resolve claude quiet", 2, "", "");
+        sc.on("resolve claude torn", 0, "{torn", "");
+        sc.on("resolve claude reader", 0, r#"{"model":"m1"}"#, "");
+        assert_eq!(
+            resolve("claude", "writer", "", "").unwrap_err(),
+            "agentctl-run resolve exited 3: route table unreadable"
+        );
+        assert_eq!(
+            resolve("claude", "quiet", "", "").unwrap_err(),
+            "agentctl-run resolve exited 2"
+        );
+        assert_eq!(
+            resolve("claude", "torn", "", "").unwrap_err(),
+            "agentctl-run resolve printed no JSON"
+        );
+        assert_eq!(
+            resolve("claude", "reader", "", "")
+                .unwrap()
+                .at("model")
+                .as_str(),
+            Some("m1")
+        );
     }
 
     #[test]

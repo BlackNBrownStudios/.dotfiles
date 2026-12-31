@@ -11,7 +11,7 @@ NOTE='PR o/r#42 landed part of this; check the goal'
 # board calls (return un-starts the row) cleared from the log so each test reads only the landing's.
 returned_phase() {
   item "$1" "board:dotfiles:$2" agent personal
-  agent-queue return "$1" --why "session dotfiles-agent-9 ended on ask hSxXoj: its board row waits on that ask" >/dev/null
+  agent-queue return "$1" --class hand --why "session dotfiles-agent-9 ended on ask hSxXoj: its board row waits on that ask" >/dev/null
   run agent-queue show "$1" --json
   assert_output --partial '"end_reason":"returned"'
   : >"$LOG"

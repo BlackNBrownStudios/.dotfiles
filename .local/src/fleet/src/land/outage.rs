@@ -36,9 +36,9 @@ use super::cli::NO_ANSWER;
 use super::gate::ctx::{git, run};
 use super::plumb::{lastline, push_why};
 use super::pr::{body_of, gh, gh_text, pr_args, Pr, PR_FLAGS};
-use crate::call::{emit, need, strs, Call};
-use crate::json::{self, Value};
-use crate::signals::{self, SIGHUP, SIGINT, SIGTERM};
+use fleet_base::call::{emit, need, strs, Call};
+use fleet_base::json::{self, Value};
+use fleet_base::signals::{self, SIGHUP, SIGINT, SIGTERM};
 
 /// The provider-status components whose open incident is a GitHub Actions outage.
 const COMPONENTS: [&str; 2] = ["Actions", "Webhooks"]; // mechanism: the status page's own component names
@@ -91,12 +91,14 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
     }
 }
 
-fn env_secs(key: &str, default: u64) -> u64 {
-    crate::var(key).parse().unwrap_or(default)
+/// The quiet time `AGENT_LAND_OUTAGE_QUIET` asks for, never under QUIET_S: the override can only wait
+/// longer, so no environment lands a head GitHub may still be about to run.
+fn quiet_secs(given: &str) -> u64 {
+    given.trim().parse().unwrap_or(QUIET_S).max(QUIET_S)
 }
 
 fn cut(sha: &str) -> &str {
-    sha.get(..12).unwrap_or(sha)
+    crate::text::prefix(sha, 12)
 }
 
 /// The open incidents in provider-status's `--json GitHub` output; None when it holds no ok or
@@ -125,8 +127,7 @@ fn incidents(status: &str) -> Option<String> {
 }
 
 fn read_incidents() -> Option<String> {
-    let bin = crate::var_or("PROVIDER_STATUS_BIN", "provider-status");
-    let (_, out, _) = run(Command::new(bin)
+    let (_, out, _) = run(Command::new("provider-status")
         .args(["--json", "GitHub"])
         .stdin(Stdio::null()));
     incidents(&out)
@@ -218,7 +219,7 @@ fn quiet(pr: &Pr, remote: &str, head_ref: &str, open_runs: &str) -> Result<(), S
             "{open_runs} runs are open on the head {short}, so the gate judges it: agent-land {n} without --outage"
         ));
     }
-    let window = env_secs("AGENT_LAND_OUTAGE_QUIET", QUIET_S);
+    let window = quiet_secs(&fleet_base::var("AGENT_LAND_OUTAGE_QUIET"));
     let head = git(&["rev-parse", "HEAD"])?;
     let tracking = format!("refs/remotes/{remote}/{head_ref}");
     let log = git(&["reflog", "--date=unix", "--format=%H %gd", &tracking]).unwrap_or_default();
@@ -328,14 +329,11 @@ fn pick(pr: &Pr, remote: &str, base: &str) -> Result<String, String> {
     let top = git(&["rev-parse", "--show-toplevel"])
         .map_err(|e| format!("git rev-parse --show-toplevel: {e}"))?;
     let upstream = format!("{remote}/{base}");
-    let pick = match std::env::var("AGENT_LAND_OUTAGE_PICK") {
-        Ok(p) if !p.is_empty() => p,
-        _ => repo_steps(&top, &upstream)?
-            .iter()
-            .find(|l| l.verb == "pick")
-            .map(|l| format!("{top}/{}", l.words[0]))
-            .unwrap_or_default(),
-    };
+    let pick = repo_steps(&top, &upstream)?
+        .iter()
+        .find(|l| l.verb == "pick")
+        .map(|l| format!("{top}/{}", l.words[0]))
+        .unwrap_or_default();
     if !std::fs::metadata(&pick).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
         return Err(format!(
             "{top} has no test pick ({REPO_FILE} on {upstream}), so no outage run can stand in for its CI"
@@ -377,29 +375,35 @@ fn gate(c: &Call, pr: &Pr) -> Result<(String, String), String> {
     Ok((pick(pr, remote, base)?, inc))
 }
 
-/// The workers to try, and each one's checkouts: `AGENT_LAND_OUTAGE_WORKERS`, else the roster's peers.
-/// Never a `local` row, the workstation, where no test suite runs.
-fn workers(roster: &[Value], given: &str, me: &str) -> Vec<(String, Vec<String>)> {
-    let names: Vec<String> = if given.trim().is_empty() {
-        roster
-            .iter()
-            .filter(|h| h.at("name").text() != me && !h.at("local").truthy())
-            .map(|h| h.at("name").text())
-            .collect()
+/// The workers to try, and each one's checkouts: the roster's peers, or the ones of them
+/// `AGENT_LAND_OUTAGE_WORKERS` names. Never this host or a `local` row (the workstation, where no test
+/// suite runs), and never a name the roster lacks: a given name that is one refuses.
+fn workers(roster: &[Value], given: &str, me: &str) -> Result<Vec<(String, Vec<String>)>, String> {
+    let peers: Vec<&Value> = roster
+        .iter()
+        .filter(|h| h.at("name").text() != me && !h.at("local").truthy())
+        .collect();
+    let picked: Vec<&Value> = if given.trim().is_empty() {
+        peers
     } else {
-        given.split_whitespace().map(String::from).collect()
+        given
+            .split_whitespace()
+            .map(|w| {
+                peers.iter().copied().find(|h| h.at("name").text() == w).ok_or_else(|| {
+                    format!("AGENT_LAND_OUTAGE_WORKERS names {w}, which is not a roster peer (this host, a local row and a name the roster lacks never run the outage run)")
+                })
+            })
+            .collect::<Result<_, _>>()?
     };
-    names
+    Ok(picked
         .into_iter()
-        .map(|w| {
-            let repos = roster
-                .iter()
-                .find(|h| h.at("name").text() == w)
-                .map(|h| h.at("repos").items().iter().map(Value::text).collect())
-                .unwrap_or_default();
-            (w, repos)
+        .map(|h| {
+            (
+                h.at("name").text(),
+                h.at("repos").items().iter().map(Value::text).collect(),
+            )
         })
-        .collect()
+        .collect())
 }
 
 /// The test count on the run's last `outage-run: N tests` line.
@@ -416,9 +420,9 @@ fn counted(out: &str) -> Option<&str> {
 fn first_worker(ssh: &str, slug: &str) -> Result<(String, Vec<String>), String> {
     let found = workers(
         &crate::hosts::roster(),
-        &crate::var("AGENT_LAND_OUTAGE_WORKERS"),
+        &fleet_base::var("AGENT_LAND_OUTAGE_WORKERS"),
         &crate::hosts::this_host(),
-    );
+    )?;
     first_of(&found, ssh, slug)
 }
 
@@ -560,7 +564,7 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
     let short = repo.rsplit_once('/').map_or(repo, |(_, r)| r);
     let slug = format!("outage-ci-{}-{short}", pr.n);
     // Local time, as agent-queue reads an at: tag (ar-9207).
-    let at = crate::clock::local_minute(now + RECHECK_S);
+    let at = fleet_base::clock::local_minute(now + RECHECK_S);
     let pr_ref = &pr.pr_ref;
     let detail = format!(
         "{pr_ref} merged at {} by agent-land --outage ({line}). No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R {repo} --ref {base} and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set {slug} tags=at:<an hour on> and stop.",
@@ -577,9 +581,9 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
 
 /// The `--dry-run` line.
 pub(super) fn plan(pr: &str) -> String {
-    let quiet = env_secs("AGENT_LAND_OUTAGE_QUIET", QUIET_S);
+    let quiet = quiet_secs(&fleet_base::var("AGENT_LAND_OUTAGE_QUIET"));
     let limit = RUN_TIMEOUT_S;
-    let given = crate::var("AGENT_LAND_OUTAGE_WORKERS");
+    let given = fleet_base::var("AGENT_LAND_OUTAGE_WORKERS");
     let workers = if given.is_empty() {
         "the roster peers but the workstation"
     } else {
@@ -606,7 +610,7 @@ fn step(cmd: &mut Command) -> bool {
         cmd.stderr(Stdio::from(out));
     }
     signals::caught().is_none()
-        && crate::status(cmd.stdin(Stdio::null())).is_ok_and(|s| s.success())
+        && fleet_base::status(cmd.stdin(Stdio::null())).is_ok_and(|s| s.success())
 }
 
 /// The run's worktree and private refs, removed on drop.
@@ -624,7 +628,7 @@ impl Scratch {
     }
 
     fn remove_worktree(&self) {
-        let _ = crate::output(
+        let _ = fleet_base::output(
             self.git()
                 .args(["worktree", "remove", "--force"])
                 .arg(&self.dir)
@@ -637,7 +641,7 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         self.remove_worktree();
         for r in &self.refs {
-            let _ = crate::output(
+            let _ = fleet_base::output(
                 self.git()
                     .args(["update-ref", "-d", r])
                     .stdin(Stdio::null()),
@@ -783,7 +787,7 @@ fn probe(c: &Call) -> Result<i32, String> {
         emit(why);
         return Ok(NOT_STARTED);
     }
-    let docker = crate::status(
+    let docker = fleet_base::status(
         Command::new("docker")
             .args(["info", "--format", "{{.ServerVersion}}"])
             .stdin(Stdio::null()),
@@ -799,7 +803,7 @@ fn worker(c: &Call) -> Result<i32, String> {
         files: c.flag("--files").unwrap_or(""),
     };
     let cache = agent_core::paths::env_path("XDG_CACHE_HOME")
-        .unwrap_or_else(|| PathBuf::from(crate::var("HOME")).join(".cache"));
+        .unwrap_or_else(|| PathBuf::from(fleet_base::var("HOME")).join(".cache"));
     signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
     let got = checkout(need(c, "--slug")?, &c.words)
         .map_err(|why| (NOT_STARTED, why))

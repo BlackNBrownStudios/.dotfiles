@@ -64,7 +64,7 @@ writer() {
   printf '. "%s"\nstore_dir holds --write\n' "$LIB" >"$BATS_TEST_TMPDIR/sneaky.sh"
   run bash "$BATS_TEST_TMPDIR/sneaky.sh"
   assert_failure 3
-  assert_output --partial "its writer is .local/bin/agent-hold"
+  assert_output --partial "its writer is .local/src/fleet/src/hold/mod.rs"
 }
 
 @test "agent-store-check passes the fixture: one file spells the home, pinned 1" {
@@ -363,7 +363,7 @@ sync_commit() {
 }
 
 @test "agent-store.sh loads even when _AGENT_STORE_LIB is inherited with no functions behind it (ar-8600)" {
-  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$REPO_ROOT/.local/lib/ask-store.sh' && declare -F store_dir _as_real"
+  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$REPO_ROOT/.local/lib/runners-hold.sh' && declare -F store_dir _as_real"
   assert_success
 }
 

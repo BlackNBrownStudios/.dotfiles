@@ -146,13 +146,6 @@ test("Focus: Take all picks and the editor's Save spin", async () => {
   assert.match(h.p.run("fcs.edit.err"), /refused/, "the refusal is said in the editor");
 });
 
-test("Alerts: a row's control spins until it answers", async () => {
-  await midWrite({
-    id: "al:recheck:w1", setup: `AB.rows = [{ name: "recheck", label: "Recheck", describe: "d", confirm: "no" }]`,
-    start: `alActGo("recheck", "w1")`, draw: `alActButton("recheck", "w1")`,
-  });
-});
-
 // A dialog's submit is drawn once (kb-ui dialogHtml, data-pending="<dialog id>"), outside the body a
 // redraw replaces, so the layer marks it in place: busy through the write, free after.
 async function dialogWrite(c) {

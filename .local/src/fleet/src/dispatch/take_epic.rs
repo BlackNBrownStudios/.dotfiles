@@ -4,13 +4,13 @@
 use super::covered;
 use super::promote::{skip, Row, Rules};
 use super::sys;
-use crate::call::say;
-use crate::json::{self, field, Value};
 use crate::links_rules::gated_rows;
 use crate::planlinks::{self, BOARD_GATED_RE};
 use crate::queue::owners::Item;
 use crate::queue::{admit, epicplans, story};
 use agent_core::caller::base;
+use fleet_base::call::say;
+use fleet_base::json::{self, field, Value};
 use std::path::Path;
 
 /// Take the epic `r` names on, the first path that fits:
@@ -143,7 +143,7 @@ fn chains(project: &str, id: &str, board: &Value) -> Chains {
         }
     }
     if !wait.is_empty() {
-        return no(&format!(" waits on the human: its plan {} has no approval in the last {} days (agent-queue plan-approved), or the session that approved it is still live", wait.join(" "), planlinks::LEDGER_DAYS));
+        return no(&format!(" waits on the human: its plan {} has no approval on record (agent-queue plan-approved), or the session that approved it is still live", wait.join(" ")));
     }
     let queued = queue.into_iter().filter(|f| queue_chain(project, id, f));
     flight.extend(queued.map(|f| base(f).to_string()));

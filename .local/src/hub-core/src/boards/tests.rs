@@ -1,3 +1,4 @@
+use super::asks::trace_of;
 use super::*;
 
 #[test]
@@ -380,7 +381,7 @@ fn state_reads_asks_live_and_drops_the_snapshots_unreadable_flag() {
         janitor_topic: Some("http://ntfy.test/janitor/json".into()),
     };
     let state = |f: &Path, r: &Fixed| state_with(f, r, &signals, 0, (vec![], vec![]));
-    let store = TestAsks::new("state", tsv);
+    let store = test_asks("state", tsv);
     let s = state(&f, &Fixed(Some(store.0.clone())));
     assert_eq!(s["asks"].as_array().unwrap().len(), 1);
     assert_eq!(s["asks"][0]["id"], "new");
@@ -427,7 +428,7 @@ fn state_splits_one_open_read_into_pending_and_parked() {
         "{ruled}\n{}\t2099-01-01T00:00:00Z\n",
         ruled.replacen("R1", "R2", 1)
     );
-    let store = TestAsks::new("split", &tsv);
+    let store = test_asks("split", &tsv);
     let s = state_with(
         &f,
         &Fixed(Some(store.0.clone())),
@@ -654,13 +655,18 @@ fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
     }
     assert!(!ask("critical", "").batchable());
     assert!(!ask("", "").batchable());
-    // One that takes something away pages at any level; another human rule still waits a day.
-    let ruled = |rule: &str| Ask {
+    // One that takes something away waits a day like another human rule (ar-12410), but Take
+    // all picks never answers it, nor an approval.
+    let ruled = |rule: &str, kind: &str| Ask {
         judge_rule: rule.into(),
+        kind: kind.into(),
         ..ask("fleet", "")
     };
-    assert!(!ruled("takes-away").batchable());
-    assert!(ruled("fleet-scope").batchable());
+    assert!(ruled("takes-away", "question").batchable());
+    assert!(ruled("fleet-scope", "question").batchable());
+    assert!(!ruled("takes-away", "question").bulk_takes());
+    assert!(!ruled("fleet-scope", "approval").bulk_takes());
+    assert!(ruled("fleet-scope", "question").bulk_takes());
 }
 
 #[test]
@@ -839,7 +845,7 @@ fn a_read_takes_the_set_it_wants_from_the_store_and_none_without_one() {
         row("E", "cancelled", "", ""),
     ]
     .join("\n");
-    let store = TestAsks::new("sets", &tsv);
+    let store = test_asks("sets", &tsv);
     let r = Fixed(Some(store.0.clone()));
     let ids = |set| {
         let mut v: Vec<String> = ask_list(&r, set).into_iter().map(|a| a.id).collect();

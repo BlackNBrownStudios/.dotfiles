@@ -52,6 +52,7 @@
 //!
 //! Exit: 0 done; 64 a call.
 
+use super::cli::QueueCall;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
@@ -65,10 +66,10 @@ use super::gatetag::Gate;
 use super::hold::{self, Eval};
 use super::owners::{self, skip_unslugged};
 use super::store::{self, ACTIVE};
-use crate::call::Call;
-use crate::clock;
-use crate::ere::word_char;
-use crate::json::Value;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::ere::word_char;
+use fleet_base::json::Value;
 use project_map::Registry;
 
 /// The ops, each with whether it reads the hold world, and its own flags.
@@ -566,7 +567,7 @@ fn strip_stamp(b: &str) -> &str {
 /// A done name's slug without its trailing `-<digits>`.
 fn strip_count(b: &str) -> &str {
     match b.rfind('-') {
-        Some(i) if crate::ere::digits(&b[i + 1..]) => &b[..i],
+        Some(i) if fleet_base::ere::digits(&b[i + 1..]) => &b[..i],
         _ => b,
     }
 }
@@ -979,8 +980,8 @@ mod tests {
 
     #[test]
     fn a_queued_land_step_names_the_prs_it_awaits() {
-        let s = crate::test_util::Scratch::new("items-awaits");
-        crate::test_util::write(
+        let s = fleet_base::test_util::Scratch::new("items-awaits");
+        fleet_base::test_util::write(
             &s.0.join("done/2026-12-01/1-v.md"),
             "slug: v\ntags: validate\nreview_pr: o/r#7\nstatus: ok\n---\nt\n",
         );

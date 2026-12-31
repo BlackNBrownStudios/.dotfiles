@@ -10,7 +10,7 @@ pub mod ledger;
 use super::env::Env;
 use super::{index, queue};
 use crate::ask::sys::{run, Opt};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// Every queue item active or finished inside the observation band; none when the queue cannot be read.
 pub fn items(env: &Env) -> Option<Vec<Value>> {

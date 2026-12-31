@@ -17,7 +17,7 @@ ask_stuck() { dispatch_store ask-stuck --cause "$3" --question "$4" --context "$
 # again, so a queued item's oom: loses this machine at once and the ask's hold keeps it off until then (ar-11286).
 oom_ask() {
   local name it a slug; slug=$(jq -r .slug <<<"$1")
-  [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
+  [ "$DRY" = 0 ] || return 0   # mechanism: a dry run's own marks
   # Read again: a later round of this pass still holds the item as it was before an earlier one parked it.
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ "$(item_state "$slug" "$it")" = queued ] && oom_here "$it" || return 0
   while read -r name; do [[ " $(jq -r .oom <<<"$it") " == *" $name "* ]] || return 0; done < <(host_takers "$it" may)

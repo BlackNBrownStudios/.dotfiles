@@ -3,9 +3,9 @@
 //! under the scratch root.
 
 use super::*;
-use crate::clock::utc_iso;
-use crate::test_util::calls::Script;
-use crate::test_util::{write, Scratch};
+use fleet_base::clock::utc_iso;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::{write, Scratch};
 
 struct Fx {
     s: Scratch,
@@ -51,12 +51,13 @@ impl Fx {
             c.anchors = root.join("anchors");
             c.compact = root.join("compact");
             c.holds = root.join("holds");
+            c.orders = root.join("orders.md");
             c.daylog = root.join("daylog");
             c.hooks = root.join("hooks");
             c.build_scope = root.join("build-scope");
             c.gh = true;
             c.item = String::new();
-            c.now = crate::clock::now();
+            c.now = fleet_base::clock::now();
         });
         Fx { s, script, c }
     }
@@ -307,6 +308,72 @@ fn a_large_anchor_stays_under_the_budget_and_the_lessons_digest_is_named_not_log
         "{ctx}"
     );
     assert_eq!(fx.script.count("lessons log"), 0);
+}
+
+// -- fleet orders ---------------------------------------------------------------------------
+
+#[test]
+fn an_order_shows_until_its_end_and_a_policy_line_never() {
+    let fx = Fx::new("pf-orders");
+    let at = |s: i64| utc_iso(fx.c.now + s);
+    write(
+        &fx.p("orders.md"),
+        &format!(
+            "- 2026-11-02 human: a policy line\n- until {} | human: over\n- until {} | human: use the budget\n- until whenever | human: odd end\n",
+            at(-60),
+            at(3600)
+        ),
+    );
+    let ctx = fx.start();
+    assert!(ctx.contains("Fleet orders in force now"), "{ctx}");
+    assert!(
+        ctx.contains(&format!("  until {}: human: use the budget", at(3600))),
+        "{ctx}"
+    );
+    assert!(
+        ctx.contains("  (unreadable end time 'whenever') human: odd end"),
+        "{ctx}"
+    );
+    assert!(
+        !ctx.contains("human: over") && !ctx.contains("a policy line"),
+        "{ctx}"
+    );
+}
+
+#[test]
+fn an_end_read_against_the_clock_is_unreadable_and_a_long_order_says_it_was_cut() {
+    let fx = Fx::new("pf-orderforms");
+    let end = utc_iso(fx.c.now + 3600);
+    let whole = format!("human: {}. Do not release.", "a".repeat(230));
+    let long = "b".repeat(400);
+    write(
+        &fx.p("orders.md"),
+        &format!("- until 12 hours | x\n- until 20:00 | y\n- until 2099-01-01T20:00:00 | z\n- until {end} | {whole}\n- until {end} | {long}\n"),
+    );
+    let ctx = fx.start();
+    assert!(ctx.contains("(unreadable end time '12 hours') x"), "{ctx}");
+    assert!(ctx.contains("(unreadable end time '20:00') y"), "{ctx}");
+    assert!(
+        ctx.contains("(unreadable end time '2099-01-01T20:00:00') z"),
+        "{ctx}"
+    );
+    assert!(ctx.contains(&whole), "{ctx}");
+    assert!(
+        ctx.contains("b... (cut: read the rest in the file)"),
+        "{ctx}"
+    );
+}
+
+#[test]
+fn no_order_in_force_prints_no_block() {
+    let fx = Fx::new("pf-noorders");
+    assert!(!fx.start().contains("Fleet orders"));
+    let ended = utc_iso(fx.c.now - 1);
+    write(
+        &fx.p("orders.md"),
+        &format!("- until {ended} | human: over\n"),
+    );
+    assert!(!fx.start().contains("Fleet orders"));
 }
 
 // -- holds ----------------------------------------------------------------------------------

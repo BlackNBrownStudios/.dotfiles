@@ -511,7 +511,7 @@ impl App {
             let pipes = self.tab == Tab::Infra;
             std::thread::spawn(move || {
                 let join = builds::Join {
-                    runner: runner.as_ref(),
+                    snapshot: hub_core::releases::snapshot(runner.as_ref()),
                     items: &items,
                 };
                 let b = builds::read(&paths, Some(join), jobs::now());
@@ -1034,26 +1034,10 @@ impl App {
         )));
     }
 
-    /// Run the action-table row a stopped timer's part offers (its Reload), confirmed; the
-    /// re-read shows the timer on.
-    pub(super) fn start_timer(&mut self, name: String) {
-        self.controls.running = Some(name.clone());
-        self.controls.said = None;
-        let tx = self.tx.clone();
-        let (runner, gather) = (self.runner.clone(), self.seams.gather);
-        std::thread::spawn(move || {
-            let actor = hub_core::audit::local_actor();
-            let ctx = table_ctx(runner.as_ref(), gather, &actor);
-            let r = action_table::run_named(&name, &action_table::Args::new(), true, &ctx)
-                .map_err(String::from);
-            let _ = tx.send(Msg::Acted(said(&name, r)));
-        });
-    }
-
-    /// Run a confirmed action in a worker: re-read the sessions, so the target and account are
-    /// checked against now and not the list on screen, then plan and execute through hub-core.
-    pub(super) fn act(&mut self, target: String, a: Action, account: Option<String>) {
-        let label = format!("{} {target}", a.name());
+    /// Run a confirmed action-table row (a session's action, a stopped timer's Reload) in a
+    /// worker: hub-core re-reads the sessions, so the target and account are checked against now
+    /// and not the list on screen, then plans and executes it.
+    pub(super) fn act(&mut self, label: String, name: &'static str, args: action_table::Args) {
         self.controls.running = Some(label.clone());
         self.controls.said = None;
         let tx = self.tx.clone();
@@ -1061,13 +1045,9 @@ impl App {
         std::thread::spawn(move || {
             let actor = hub_core::audit::local_actor();
             let ctx = table_ctx(runner.as_ref(), gather, &actor);
-            let mut args = action_table::Args::new();
-            args.insert("target".into(), target.clone());
-            args.extend(account.clone().map(|a| ("account".to_string(), a)));
-            let r = action_table::run_named(a.name(), &args, true, &ctx).map_err(String::from);
+            let r = action_table::run_named(name, &args, true, &ctx).map_err(String::from);
             queuedue::forget_memo(runner.as_ref());
-            let r = said(&label, r);
-            let _ = tx.send(Msg::Acted(r));
+            let _ = tx.send(Msg::Acted(said(&label, r)));
         });
     }
 
@@ -1085,13 +1065,16 @@ impl App {
         }
     }
 
-    /// The candidates are fleet-dispatch's snapshot, read in a worker on entering the Flow tab,
-    /// on `r` there and after a queue action (a promote takes its row out of the file).
+    /// The candidates are fleet-dispatch's snapshot on the lease holder, read in a worker on
+    /// entering the Flow tab, on `r` there and after a queue action (a promote takes its row out
+    /// of the file).
     pub fn read_candidates(&mut self) {
         if self.candidates_read.want() {
             let (tx, path) = (self.tx.clone(), self.files.candidates.clone());
+            let runner = self.runner.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Candidates(hub_core::queue::candidates(&path)));
+                let c = hub_core::queue::candidates(runner.as_ref(), &path);
+                let _ = tx.send(Msg::Candidates(c));
             });
         }
     }

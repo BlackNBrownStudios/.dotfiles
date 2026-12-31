@@ -3,14 +3,15 @@
 //! KPI limits, the off and Forgejo repos, and each unread PR's own read of `mergeable`). Each prints
 //! what the jq it replaced printed, byte for byte.
 
-use super::lane;
 use super::review::{epoch, number, split};
+use super::rollup;
 use super::vals::n;
-use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
+use crate::queue::returned::returned;
 use crate::queue::store::headline;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A PR's repo name as adopt-prs resolves it: `.ref | split("#")[0] | split("/") | last`; none
 /// where jq's is null.
@@ -92,23 +93,14 @@ fn live(i: &Value) -> bool {
     matches!(i.at("state").as_str(), Some("running" | "queued"))
 }
 
-/// A done item dispatch handed back to its board row (cancelled, `end_reason: returned`): the row waits
-/// on its gate (an ask, a hold) and its promote reopens this item with its PR (addrun returned_work), so
-/// it still owns that PR while the row is open (native/prs.rs returned_items reads the row). Read as no owner, #7086 (ar-11496, waiting on the human's ask XIurjr) went
-/// stranded and adopt-prs would have started a second lander on it (ar-12038).
-pub(crate) fn returned(i: &Value) -> bool {
-    i.at("state").as_str() == Some("done")
-        && i.at("status").as_str() == Some("cancelled")
-        && i.at("end_reason").as_str() == Some("returned")
-}
-
 /// The refs of the open PRs whose body names the live item `i` on an `Item:` line. An item records its
 /// PR only once agent-land starts on it, so between the PR's opening and its landing the body is the only
 /// tie: ar-11238 ran, waiting on a CI rerun of .dotfiles#6858, while its `pr:` held only the PR it had
 /// landed, and adopt-prs gave #6858 a second session whose push cancelled the rerun (ar-11358). An item
 /// in any other state has no session to work it, so it owns only the PRs it records.
 fn body_refs<'a>(i: &Value, prs: &'a [Value]) -> impl Iterator<Item = &'a str> {
-    let slug = Some(crate::json::field(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
+    let slug =
+        Some(fleet_base::json::field(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
     prs.iter()
         .filter(move |p| {
             slug.as_deref()
@@ -129,12 +121,12 @@ fn item_refs(i: &Value) -> Vec<String> {
     };
     let mut refs: Vec<String> = fields
         .iter()
-        .flat_map(|f| crate::json::field(i, f).split([' ', ',']))
+        .flat_map(|f| fleet_base::json::field(i, f).split([' ', ',']))
         .filter(|r| !r.is_empty())
         .map(str::to_owned)
         .collect();
     let head = headline(i);
-    let waits = crate::json::field(i, "awaits").to_ascii_lowercase();
+    let waits = fleet_base::json::field(i, "awaits").to_ascii_lowercase();
     refs.extend(
         land_step_refs(&head, &head, "")
             .into_iter()
@@ -152,6 +144,11 @@ fn owners(
     forgejo: &[String],
 ) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
+    let back: HashSet<&str> = items
+        .iter()
+        .filter(|i| returned(i))
+        .filter_map(|i| i.at("slug").as_str())
+        .collect();
     for i in items
         .iter()
         .filter(|i| i.at("state").as_str() != Some("done") || returned(i))
@@ -186,7 +183,7 @@ fn owners(
         if human_merges(i) {
             who.put("human_merges", Value::Bool(true));
         }
-        waits_on(i, &mut who);
+        waits_on(i, &back, &mut who);
         for r in refs {
             if own.get(&r).is_none_or(|(k, _)| rank < *k) {
                 own.insert(r, (rank, who.clone()));
@@ -200,17 +197,21 @@ fn owners(
 /// restamp of pr_owner leaves), or a legal-pr or auth-pr item whatever its pr_owner, as fleet-dispatch's
 /// human_merges_pr (dispatch/mergeask.rs) reads it, so no watch asks an agent to land it.
 fn human_merges(i: &Value) -> bool {
-    crate::json::field(i, "pr_owner") == "human"
-        || !crate::json::field(i, "held_prs").trim().is_empty()
-        || crate::row_tags::human_approves(crate::json::field(i, "tags"))
+    fleet_base::json::field(i, "pr_owner") == "human"
+        || !fleet_base::json::field(i, "held_prs").trim().is_empty()
+        || crate::row_tags::human_approves(fleet_base::json::field(i, "tags"))
 }
 
 /// What a parked item waits on besides an agent, onto its owner: the approval ask dispatch files for it
 /// (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`), the pending approval ask filed for a review
-/// item (native/prs.rs asked), and the agent-hold in force a hold: tag of one names (native/prs.rs held).
-fn waits_on(i: &Value, who: &mut Value) {
-    if !crate::json::field(i, "merge_ask").is_empty() {
+/// item (native/prs.rs asked), the agent-hold in force a hold: tag of one names (native/prs.rs held), and
+/// the returned item a keeper keeps the PR mergeable for (`keeps`, fleet-dispatch adopt.rs).
+fn waits_on(i: &Value, back: &HashSet<&str>, who: &mut Value) {
+    if !fleet_base::json::field(i, "merge_ask").is_empty() {
         who.put("merge_ask", i.at("merge_ask").clone());
+    }
+    if back.contains(fleet_base::json::field(i, "keeps")) {
+        who.put("keeps", i.at("keeps").clone());
     }
     for k in ["asked", "held"] {
         if let Value::Str(_) = i.at(k) {
@@ -246,11 +247,15 @@ fn ran_h(p: &Value, t: i64) -> Value {
 /// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded. So does a
 /// review item a pending approval ask was filed for (`asked`, as agent-land's protected-file gate files one: ar-11823,
 /// home-config#2736 waiting on ask HXlnO2). So does a review item a hold: tag holds (`held`): dispatch
-/// leaves its PR parked until the hold frees (ar-12197).
+/// leaves its PR parked until the hold frees (ar-12197). So does a keeper (`keeps`): its green PR waits
+/// for the returned item it keeps to land it from its row (ar-12812).
 fn orphan(p: &Value) -> bool {
     let o = p.at("owner");
     let merges = *o.at("human_merges") == Value::Bool(true) && *o.at("merge_ask") != Value::Null;
-    let asked = merges || *o.at("asked") != Value::Null || *o.at("held") != Value::Null;
+    let asked = merges
+        || ["asked", "held", "keeps"]
+            .iter()
+            .any(|k| *o.at(k) != Value::Null);
     *o == Value::Null || o.at("state").as_str() == Some("review") && !asked
 }
 
@@ -380,7 +385,7 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
         .prs
         .iter()
         .map(|p| {
-            let p = lane::settle(&reread(p, &r.mergeable), t, &b, r)?;
+            let p = rollup::settle(&reread(p, &r.mergeable));
             queued(class_pr(&p, t, &b, &own, r)?, t, &b)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -595,24 +600,26 @@ mod tests {
         assert_eq!(p.at("owner").at("slug"), &Value::Str("q".into()));
     }
 
+    /// The class of green PR o/a#1, idle 48h at as_of (past idle_h), under these items.
+    fn green_class(items: &str) -> Value {
+        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let r = PrsIn {
+            prs: vals(pr),
+            items: vals(items),
+            branches: Vec::new(),
+            lim: one("{}"),
+            off: Vec::new(),
+            forgejo: Vec::new(),
+            mergeable: Vec::new(),
+        };
+        prs(1_796_688_000, &r).unwrap().at("prs").items()[0]
+            .at("class")
+            .clone()
+    }
+
     #[test]
     fn a_review_item_strands_its_pr_unless_the_human_merges_it() {
-        // idle 48h at as_of, green: past idle_h
-        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
-        let class = |items: &str| {
-            let r = PrsIn {
-                prs: vals(pr),
-                items: vals(items),
-                branches: Vec::new(),
-                lim: one("{}"),
-                off: Vec::new(),
-                forgejo: Vec::new(),
-                mergeable: Vec::new(),
-            };
-            prs(1_796_688_000, &r).unwrap().at("prs").items()[0]
-                .at("class")
-                .clone()
-        };
+        let class = green_class;
         assert_eq!(
             class(r#"{"slug":"i","state":"review","pr":"o/a#1"}"#),
             Value::Str("stranded".into())
@@ -648,6 +655,23 @@ mod tests {
                 r#"{"slug":"i","state":"review","pr":"o/a#1","held":"hold:rewrites (since x by human: paused)"}"#
             ),
             Value::Str("none".into())
+        );
+    }
+
+    #[test]
+    fn a_keeper_waits_on_the_item_it_keeps_only_while_that_item_owns_the_pr() {
+        // a keeper waits on the returned item it keeps, which lands the PR from its row (ar-12812)
+        assert_eq!(
+            green_class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","keeps":"ar-1"}
+{"slug":"ar-1","state":"done","status":"cancelled","end_reason":"returned","pr":"o/a#1","row":"x:1"}"#
+            ),
+            Value::Str("none".into())
+        );
+        // but not once that item is no returned owner (its row closed, so returned_items left it out)
+        assert_eq!(
+            green_class(r#"{"slug":"i","state":"review","pr":"o/a#1","keeps":"ar-1"}"#),
+            Value::Str("stranded".into())
         );
     }
 

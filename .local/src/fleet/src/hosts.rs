@@ -8,10 +8,10 @@
 //! two other bash tools read (FLEET_HOSTS_GROUP, FLEET_FETCH_SECS); `agent-core hosts default NAME`
 //! is what tests/unit/fleet_hosts.bats holds them to.
 
-use crate::json::Value;
 use agent_core::files::{flock_within, Mode};
 use agent_core::files::{touch, with_suffix};
 use agent_core::forge::remote::{forge_remote, git, state_dir, Hosts};
+use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -52,7 +52,7 @@ pub fn this_host() -> String {
 /// Another machine holds the fleet lease: `fleet-lease held` says 1 only then, 2 with no holder known.
 pub fn lease_elsewhere() -> bool {
     const HELD_ELSEWHERE: i32 = 1; // mechanism: fleet-lease held's exit code
-    let held = crate::status(
+    let held = fleet_base::status(
         Command::new(lease_tool())
             .arg("held")
             .stdin(Stdio::null())
@@ -67,7 +67,7 @@ pub fn lease_elsewhere() -> bool {
 /// is its own lapsed record). Both reads are local, no network.
 pub fn lease_holder(lease: &str) -> Option<String> {
     let ask = |verb: &str| {
-        crate::output(
+        fleet_base::output(
             Command::new(lease_tool())
                 .args([verb, "--lease", lease])
                 .stdin(Stdio::null())
@@ -87,7 +87,7 @@ pub fn lease_holder(lease: &str) -> Option<String> {
 pub fn lease_held() -> bool {
     let mut held = Command::new(lease_tool());
     held.arg("held").stdin(Stdio::null()).stderr(Stdio::null());
-    crate::output(&mut held).is_ok_and(|o| o.status.success())
+    fleet_base::output(&mut held).is_ok_and(|o| o.status.success())
 }
 
 /// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
@@ -229,7 +229,7 @@ fn older(p: &Path, secs: u64, now: i64) -> bool {
 
 /// A fetch is due: the last good one is `max_secs` old, and the last failed one `retry_secs`.
 fn due(stamp: &Path, t: &Timing) -> bool {
-    let now = crate::clock::now() as i64;
+    let now = fleet_base::clock::now() as i64;
     older(stamp, t.max_secs, now) && older(&with_suffix(stamp, ".failed"), t.retry_secs, now)
 }
 
@@ -238,7 +238,7 @@ fn due(stamp: &Path, t: &Timing) -> bool {
 pub fn fetch_into(hc: &str, rf: &str, secs: u64) -> bool {
     let st = stamp(hc);
     let (remote, branch) = rf.split_once('/').unwrap_or((rf, rf));
-    let ok = crate::status(
+    let ok = fleet_base::status(
         Command::new("timeout")
             .arg(secs.to_string())
             .args([
@@ -345,7 +345,7 @@ pub fn text(cfg: &Cfg) -> Option<String> {
             return None;
         }
     }
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("git")
             .args(["-C", &hc, "show", &format!("{rf}:ansible/inventory.yml")])
             .stdin(Stdio::null())
@@ -527,7 +527,7 @@ fn aslist(y: Option<&Yaml>) -> Vec<Value> {
 
 /// `~` and `~/...` under HOME, as `os.path.expanduser` reads them; `~user` is kept as written.
 fn expand_home(p: &str) -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     match p.strip_prefix('~') {
         Some("") => home,
         Some(r) if r.starts_with('/') => format!("{home}{r}"),
@@ -560,11 +560,11 @@ fn list_field<'a>(v: &'a Vars, k: &str, host: &str) -> Result<&'a [Yaml], String
 }
 
 /// Every host in `group`, in inventory order, one JSON object each:
-/// `{name, dest, port, place, repos, first, harnesses, agent_cpus, local}`. `dest` is
+/// `{name, dest, port, place, repos, harnesses, agent_cpus, local}`. `dest` is
 /// `[fleet_ssh_user or ansible_user @] fleet_ssh_host or ansible_host or name`, `port` fleet_ssh_port or
 /// ansible_port or 22, `place` fleet_place (default true: false keeps placement off it), `repos` the
 /// `dest` of each fleet_repos then fleet_repos_extra entry (or the entry itself) with `~` expanded,
-/// `first` and `harnesses` fleet_first and fleet_harnesses as lists, `agent_cpus` its cpuset or "", and
+/// `harnesses` fleet_harnesses as a list, `agent_cpus` its cpuset or "", and
 /// `local` ansible_connection == local. A host's vars merge like ansible's: all's vars, then each group's
 /// on the way down, the last group to list it winning, then its host vars. Err when the text is not
 /// YAML or a field cannot be read.
@@ -612,7 +612,6 @@ pub fn parse(text: &str, group: &str) -> Result<Vec<Value>, String> {
                 ("port", Value::Num(p as f64)),
                 ("place", Value::Bool(v.get("fleet_place").is_none_or(truthy))),
                 ("repos", Value::Arr(repos)),
-                ("first", Value::Arr(aslist(v.get("fleet_first")))),
                 ("harnesses", Value::Arr(aslist(v.get("fleet_harnesses")))),
                 ("agent_cpus", Value::Str(v.get("agent_cpus").filter(|y| truthy(y)).map_or_else(String::new, py_str))),
                 ("local", Value::Bool(matches!(v.get("ansible_connection"), Some(Yaml::String(s)) if s == "local"))),
@@ -650,7 +649,7 @@ pub fn roster_text() -> String {
 
 /// [`roster_text`], parsed.
 pub fn roster() -> Vec<Value> {
-    crate::json::values(&roster_text())
+    fleet_base::json::values(&roster_text())
 }
 
 /// ssh's own exit, which `fleet-host-run` passes on, for a host that did not answer.
@@ -658,7 +657,7 @@ pub const SSH_LOST: i32 = 255; // mechanism: ssh(1), EXIT STATUS
 
 /// `fleet-host-run`, the one ssh path to a worker: the checkout's own, else the one on PATH.
 pub fn host_run() -> String {
-    crate::front::local()
+    fleet_base::checkout::local()
         .map(|l| l.join("bin/fleet-host-run").display().to_string())
         .unwrap_or_else(|_| "fleet-host-run".to_string())
 }
@@ -788,7 +787,7 @@ pub fn ssh_why(host: &str, err: &str, group: &str, agent: impl FnOnce() -> i32) 
 
 /// `ssh-add -l`'s exit status; 2 (no agent) when it cannot run.
 pub fn agent_state() -> i32 {
-    crate::status(
+    fleet_base::status(
         Command::new("ssh-add")
             .arg("-l")
             .stdin(Stdio::null())
@@ -812,9 +811,10 @@ pub fn panel_file() -> PathBuf {
 /// The panel document: `{at, ttl, rows, silent}`, each row with its `wait` dropped. Err when `ttl` or
 /// a row is not JSON.
 pub fn panel_doc(ttl: &str, rows_text: &str, silent: &[String], at: i64) -> Result<String, String> {
-    let ttl = crate::json::parse(ttl).ok_or_else(|| format!("the panel ttl {ttl} is not JSON"))?;
+    let ttl =
+        fleet_base::json::parse(ttl).ok_or_else(|| format!("the panel ttl {ttl} is not JSON"))?;
     let mut rows = Vec::new();
-    for r in crate::json::stream(rows_text) {
+    for r in fleet_base::json::stream(rows_text) {
         let (mut v, _) = r.map_err(|at| format!("panel row text is not JSON at byte {at}"))?;
         if let Value::Obj(kv) = &mut v {
             kv.retain(|(k, _)| k != "wait");
@@ -836,22 +836,16 @@ pub fn panel_doc(ttl: &str, rows_text: &str, silent: &[String], at: i64) -> Resu
 /// Write the panel file whole (a temp file renamed over it), so a reader never sees half of one.
 pub fn panel_publish(ttl: &str, rows_text: &str, silent: &[String]) -> Result<(), String> {
     let f = panel_file();
-    let doc = panel_doc(ttl, rows_text, silent, crate::clock::now())?;
+    let doc = panel_doc(ttl, rows_text, silent, fleet_base::clock::now())?;
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
-    let tmp = with_suffix(&f, &format!(".tmp.{}", std::process::id()));
-    std::fs::write(&tmp, format!("{doc}\n"))
-        .and_then(|()| std::fs::rename(&tmp, &f))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("{}: {e}", f.display())
-        })
+    agent_core::files::replace(&f, format!("{doc}\n")).map_err(|e| format!("{}: {e}", f.display()))
 }
 
 /// Each panel document in `text` still within its ttl at `now`, compact.
 pub fn panel_fresh(text: &str, now: f64) -> Vec<String> {
-    crate::json::values(text)
+    fleet_base::json::values(text)
         .into_iter()
         .filter(|d| matches!((d.at("at").as_f64(), d.at("ttl").as_f64()), (Some(at), Some(ttl)) if now - at <= ttl))
         .map(|d| d.to_json())
@@ -860,14 +854,16 @@ pub fn panel_fresh(text: &str, now: f64) -> Vec<String> {
 
 /// The panel file's document while it is within its ttl.
 pub fn panel_snapshot() -> Vec<String> {
-    std::fs::read_to_string(panel_file())
-        .map_or_else(|_| Vec::new(), |t| panel_fresh(&t, crate::clock::now_f64()))
+    std::fs::read_to_string(panel_file()).map_or_else(
+        |_| Vec::new(),
+        |t| panel_fresh(&t, fleet_base::clock::now_f64()),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_roster_that_does_not_read_says_so_to_an_in_process_caller_not_to_stderr() {
@@ -882,7 +878,7 @@ mod tests {
 
     #[test]
     fn host_name_is_what_uname_prints() {
-        let out = crate::output(Command::new("uname").arg("-n")).unwrap();
+        let out = fleet_base::output(Command::new("uname").arg("-n")).unwrap();
         let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
         assert!(!name.is_empty());
         assert_eq!(host_name(), name);
@@ -907,7 +903,6 @@ all:
           fleet_ssh_host: mini.tail
           fleet_ssh_user: agent
           fleet_ssh_port: "2222"
-          fleet_first: claude
           fleet_harnesses: [claude, codex]
         here:
           ansible_connection: local
@@ -925,18 +920,17 @@ all:
 
     #[test]
     fn a_worker_reads_its_merged_vars_in_inventory_order() {
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = agent_core::paths::home_or_empty_string();
         let hs = parse(INV, "fleet_workers").unwrap();
         assert_eq!(names(&hs), ["razer-laptop", "mini", "here"]);
         assert_eq!(
             hs[0].to_json(),
             format!(
-                r#"{{"name":"razer-laptop","dest":"kb@192.0.2.26","port":22,"place":false,"repos":["{home}/.dotfiles","/abs/game","{home}/big"],"first":[],"harnesses":[],"agent_cpus":"","local":false}}"#
+                r#"{{"name":"razer-laptop","dest":"kb@192.0.2.26","port":22,"place":false,"repos":["{home}/.dotfiles","/abs/game","{home}/big"],"harnesses":[],"agent_cpus":"","local":false}}"#
             )
         );
         assert_eq!(hs[1].at("dest").text(), "agent@mini.tail");
         assert_eq!(hs[1].at("port").to_json(), "2222");
-        assert_eq!(hs[1].at("first").to_json(), r#"["claude"]"#);
         assert_eq!(hs[1].at("harnesses").to_json(), r#"["claude","codex"]"#);
         assert_eq!(hs[1].at("place").to_json(), "true");
         assert_eq!(hs[2].at("dest").text(), "kb@here");
@@ -946,11 +940,11 @@ all:
 
     #[test]
     fn the_last_group_to_list_a_host_wins_and_host_vars_win_over_both() {
-        let inv = "all:\n  children:\n    a:\n      vars: {ansible_user: one, fleet_first: x}\n      hosts: {h: }\n    b:\n      vars: {ansible_user: two}\n      hosts: {h: {fleet_first: y}}\n";
+        let inv = "all:\n  children:\n    a:\n      vars: {ansible_user: one, fleet_harnesses: x}\n      hosts: {h: }\n    b:\n      vars: {ansible_user: two}\n      hosts: {h: {fleet_harnesses: y}}\n";
         let hs = parse(inv, "all").unwrap();
         assert_eq!(names(&hs), ["h"]);
         assert_eq!(hs[0].at("dest").text(), "two@h");
-        assert_eq!(hs[0].at("first").to_json(), r#"["y"]"#);
+        assert_eq!(hs[0].at("harnesses").to_json(), r#"["y"]"#);
     }
 
     #[test]
@@ -989,12 +983,12 @@ all:
 
     #[test]
     fn yaml_1_1_bool_words_and_merge_keys_read_as_python_read_them() {
-        let inv = "all:\n  children:\n    w:\n      vars:\n        base: &b {ansible_user: one, fleet_place: no}\n      hosts:\n        h:\n          <<: *b\n          ansible_user: two\n        g:\n          <<: [{fleet_first: x}, {fleet_first: y, ansible_port: 2200}]\n          fleet_place: on\n";
+        let inv = "all:\n  children:\n    w:\n      vars:\n        base: &b {ansible_user: one, fleet_place: no}\n      hosts:\n        h:\n          <<: *b\n          ansible_user: two\n        g:\n          <<: [{fleet_harnesses: x}, {fleet_harnesses: y, ansible_port: 2200}]\n          fleet_place: on\n";
         let hs = parse(inv, "w").unwrap();
         assert_eq!(names(&hs), ["h", "g"]);
         assert_eq!(hs[0].at("dest").text(), "two@h");
         assert_eq!(hs[0].at("place").to_json(), "false");
-        assert_eq!(hs[1].at("first").to_json(), r#"["x"]"#);
+        assert_eq!(hs[1].at("harnesses").to_json(), r#"["x"]"#);
         assert_eq!(hs[1].at("port").to_json(), "2200");
         assert_eq!(hs[1].at("place").to_json(), "true");
         assert_eq!(yaml11(Yaml::String("NO".into())), Yaml::Boolean(false));
@@ -1080,7 +1074,7 @@ all:
         assert!(due(&st, &t), "never fetched");
         touch(&st);
         assert!(!due(&st, &t), "just fetched");
-        let now = crate::clock::now() as i64;
+        let now = fleet_base::clock::now() as i64;
         assert!(older(&st, 900, now + 900));
         assert!(!older(&st, 900, now + 899));
         std::fs::remove_file(&st).unwrap();

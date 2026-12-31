@@ -41,14 +41,19 @@ const PILL_LEVEL = { ok: "ok", warn: "warn", bad: "bad" };
 // sole). A column that wraps may break a dotted name after each dot.
 function viewCell(c, col) {
   // A state word (hub_core::view::Col::pill) is ui.md rule 4's soft pill in its tone's hue.
-  if (col.pill) return `<td>${c.v && c.v !== "-" ? statePill(c.v, PILL_LEVEL[c.tone] || "") : esc(c.v)}</td>`;
+  // A pill with an href opens its page (a Coverage cell, its department's tab).
+  if (col.pill) {
+    const p = c.v && c.v !== "-" ? statePill(c.v, PILL_LEVEL[c.tone] || "") : esc(c.v);
+    return `<td>${c.href ? `<a class="tl" href="${esc(c.href)}">${p}</a>` : p}</td>`;
+  }
   // A column that takes the room left (hub_core::view::Col::flex) wraps; the rest stay on one line.
   // A clamped one (Col::clamp) wraps to two lines and keeps the whole of it in the tip.
   const cls = [col.num ? "n" : "", col.flex || col.clamp ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
-  const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : col.clamp && c.v && c.v !== "-" ? clamp2(esc(c.v), c.v) : col.flex ? dotted(c.v) : esc(c.v);
-  const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : text;
+  const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : col.flex ? dotted(c.v) : esc(c.v);
+  // A clamped column (hub_core::view::Col::clamp) shows two lines, the whole on hover; a bare dash stays plain.
+  const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : col.clamp && c.v && c.v !== "-" ? clamp2(text, c.v) : text;
   const more = c.more?.length ? ` ${viewRuns(c.more)}` : "";
   const ctl = c.ctl ? viewCtl(c.ctl, true) : "";
   // A sole control (a setting's editor) shows the value itself; a lead one goes before it.
@@ -89,7 +94,7 @@ function viewRows(t, under = () => "") {
   if (!t.rows.length) return "";
   const has = t.view ? new Map(t.view.columns.map((c) => [c.key, c])) : null;
   const order = t.cols.map((c, i) => (!has || has.has(c.key) ? i : -1)).filter((i) => i >= 0);
-  const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols.map((c) => ({ ...c, role: c.lead ? "lead" : "" })) };
+  const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols.map((c) => ({ ...c, role: c.role || (c.lead ? "lead" : "") })) };
   return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order) + under(r, order.length)), "", { tail: more, id: has ? "" : t.id });
 }
 
@@ -109,12 +114,15 @@ function viewSummary(t) {
   const columns = (t.view.columns || []).filter((c) => name.has(c.key)).map((c) => ({ ...c, label: name.get(c.key) }));
   return { ...t.view, columns };
 }
+// A table's own head and says line, or nothing; a tab that draws the table through its own tblTab
+// draws this over it (fleet.js).
+const viewTableHead = (t) => (t.head ? secHead("", shownFull(t.head.name), t.head.count, viewLevel(t.head), "h3") + viewSays(t.head) : "");
 // A table under its own head when it has one: a tab's tblTab for it draws the rest; else, with a
 // view and a search, its own bar and pager (its prefix routes their events); with a view and no
 // search, a sortable head alone; with no view, a fixed list. The tab's own table (prefix "") is
 // the tab's tblTab, drawn by viewPart's `own`.
 function viewTable(t) {
-  const head = t.head ? secHead("", shownFull(t.head.name), t.head.count, viewLevel(t.head), "h3") + viewSays(t.head) : "";
+  const head = viewTableHead(t);
   const own = VIEW_TABS.get(t.id);
   if (own) return head + own.html();
   if (!t.view) return head + viewRows(t);
@@ -242,6 +250,8 @@ const VIEW_PART = {
   field: (p) => kvLine(esc(p.label), viewRuns(p.runs)),
   fold: (p, open) => cfold(p.fold.key, esc(shownFull(p.name)), viewParts(p.parts, open), open),
   ctl: (p) => viewCtl(p),
+  // Text kept as its author wrote it (a runner's prompt files).
+  pre: (p) => `<pre class="instr">${esc(p.text)}</pre>`,
   // The head's button and the dialog are the tab's (viewFormButton, viewFormSync).
   form: () => "",
   // What each mark's hue stands for, the key to a lanes part.
@@ -282,6 +292,21 @@ function viewLead(s, open) {
 // The sections of a page, each in its inner tab's group.
 const viewPage = (tab, sections, open) => sections.map((s) => innerWrap(tab, s.id, viewSection(s, open))).join("");
 
+// A one-section page split at its first table: the parts over it (its tiles, its lines) and the
+// table, which a tab draws through its own tblTab (fleet.js Runners, ladder.js, departments.js).
+function viewFirst(d) {
+  const parts = d?.page?.[0]?.parts || [], i = parts.findIndex((p) => p.kind === "table");
+  return i < 0 ? { lead: parts, table: null } : { lead: parts.slice(0, i), table: parts[i] };
+}
+
+// A tblTab's drawers for a page answer's first table: `head`, the parts over the table and its
+// head, then its summary and rows (fleet.js Runners, ladder.js and departments.js).
+const viewFirstTab = (head = "") => ({
+  table: (t) => { const x = viewFirst(t.data).table; return x && viewSummary(x); },
+  head: (t) => { const s = viewFirst(t.data); return head + viewParts(s.lead) + (s.table ? viewTableHead(s.table) : ""); },
+  body: (t) => { const x = viewFirst(t.data).table; return x ? viewRows(x) : ""; },
+});
+
 // The page split around the tab's own table (prefix ""), in the section `id`: the sections before
 // it, that section's parts over the bar (its switches), the table, the parts under its rows, and
 // the rest. A tab draws the table through its tblTab and the rest through viewPage and viewParts.
@@ -296,10 +321,11 @@ function viewSplit(d, id = "table") {
 // A page's table `x` as its tab's tblTab, made the first time a read holds it: its bar with its
 // state chips, its legend and its repaint; `find(id)` finds it in the newest read.
 // `under(row, n)` draws a row of its own under a row (a refused action's words), as viewRows does.
-function pageTable(x, tab, el, find, refresh, render, under) {
+// `on`: the element its events are heard on when `el` is redrawn whole (a tab rebuilt on return).
+function pageTable(x, tab, el, find, refresh, render, under, on) {
   if (VIEW_TABS.has(x.id)) return;
   VIEW_TABS.set(x.id, tblTab({
-    chips: true, tab, id: x.id, el, pre: x.pre, hint: x.hint, state: { id: x.id }, refresh, render,
+    chips: true, tab, id: x.id, el, on, pre: x.pre, hint: x.hint, state: { id: x.id }, refresh, render,
     table: () => { const f = find(x.id); return f && viewSummary(f); },
     wrap: (h) => `<div data-tbl="${x.pre}">${h}</div>`,
     body: () => { const f = find(x.id); return f ? viewRows(f, under) : ""; },

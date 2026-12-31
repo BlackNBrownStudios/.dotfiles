@@ -11,6 +11,11 @@ pub(super) const WANT_TAG: &str = "#requested";
 /// a written row (0) or a twin (3).
 pub const EXIT_INBOXED: i32 = 4;
 
+/// What `ptask file` and the `inbox` verbs exit with when no Inbox line matches the query: the line left the Inbox
+/// (filed, dropped or edited) after the caller read it, so a planner whose model call outlived
+/// it skips the line instead of failing (ar-12303).
+pub const EXIT_NO_LINE: i32 = 5; // mechanism: an exit code callers branch on, no operator choice
+
 /// The `--origin` of a plan's phases: a row its plan already approved (`agent-queue add --plan`).
 pub(crate) const ORIGIN_PLAN: &str = "plan";
 
@@ -30,16 +35,6 @@ pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
     CARRIED_ORIGINS
         .into_iter()
         .find(|o| tags.iter().any(|t| t.strip_prefix("origin/") == Some(*o)))
-}
-
-/// Whether a carried origin's row passes a paused board, as work already on it: agent-queue's story
-/// row of an item already started (`notes-pause-story`) and a plan's phase (`notes-pause-plan`).
-fn carried_unpaused(origin: Option<&str>) -> bool {
-    match origin {
-        Some(ORIGIN_PLAN) => admission::exempt(admission::PAUSE_PLAN),
-        Some(crate::ingest::ORIGIN_STORY) => admission::exempt(admission::PAUSE_STORY),
-        _ => false,
-    }
 }
 
 /// Refuse a caller's `#origin/plan` or `#origin/agent-queue`: only [`inbox_followup`] writes the
@@ -146,16 +141,6 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// The one word a `## Dropped` stamp names this writer by: `human` at a terminal, else the
-    /// vouched runner, else `agent`.
-    pub(crate) fn stamp_name(self) -> String {
-        if self.person {
-            "human".into()
-        } else {
-            self.name.unwrap_or_else(|| "agent".into())
-        }
-    }
-
     /// This process's writer, from its environment and its parent's argv.
     pub fn from_env(origin: Option<&str>) -> Writer {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
@@ -360,13 +345,12 @@ impl Writer {
 
     /// Whether a paused board refuses this writer's agent-lane row: every writer of new work. Work
     /// already on the board passes, each by its row of admission.json: the person at a terminal
-    /// (`notes-pause-person`), agent-queue's story row of an item already started
-    /// (`notes-pause-story`, `ingest::ORIGIN_STORY`) and a plan's phase (`notes-pause-plan`,
-    /// [`ORIGIN_PLAN`]), whose plan is already approved. agent-land's record row of a merged PR is
-    /// no work at all ([`Writer::landed_row`]).
+    /// (`notes-pause-person`) and a row that continues work under way (`notes-continue`,
+    /// [`continues`]: a plan's phase, a story row, a live item's follow-up). agent-land's record row
+    /// of a merged PR is no work at all ([`Writer::landed_row`]).
     pub(super) fn held_by_pause(&self) -> bool {
         let skipped = (self.person && admission::exempt(admission::PAUSE_PERSON))
-            || carried_unpaused(self.name.as_deref())
+            || continues(self.name.as_deref(), self.from.as_deref())
             || self.landed_row();
         !skipped
     }
@@ -389,18 +373,21 @@ pub(super) fn parent_argv() -> Vec<String> {
             .map(|a| String::from_utf8_lossy(a).into_owned())
             .collect();
     }
-    std::process::Command::new("ps")
-        .args(["-o", "args=", "-p", &ppid.to_string()])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .split_whitespace()
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+    fleet_base::output(std::process::Command::new("ps").args([
+        "-o",
+        "args=",
+        "-p",
+        &ppid.to_string(),
+    ]))
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// The basename of the script a parent argv runs: its first word for a script run by its own
@@ -509,12 +496,13 @@ pub(super) fn followup_refusal(
     if lane != Lane::Agent || !session_line(&line.text) {
         return Ok(None);
     }
-    // A plan's phase or a story row waited in the outbox for triage: it passes the gate and the
-    // pause by the same rows as when its writer files it while triage is off (`Writer::gated`,
-    // `Writer::held_by_pause`).
+    // A plan's phase, a story row or a live item's follow-up waited in the outbox for triage: it
+    // passes the gate and the pause by the same rows as when its writer files it while triage is
+    // off (`Writer::gated`, `Writer::held_by_pause`).
     let carried = carried_origin(&line.text);
+    let from = origin_item(&line.text);
     let ungated = carried.is_some() && admission::exempt(admission::GATE_HAND_TOOL);
-    let unpaused = carried_unpaused(carried);
+    let unpaused = continues(carried, from.as_deref());
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows: Vec<&String> = block.iter().filter(|l| md::is_open_task(l)).collect();
     // The rows are judged as `notes improve` judges the line triage hands it (improve.rs
@@ -531,7 +519,7 @@ pub(super) fn followup_refusal(
         if let Some(why) =
             crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated && !health)
         {
-            if !crate::gate::pass_admits(p, origin_item(&line.text).as_deref(), row) {
+            if !crate::gate::pass_admits(p, from.as_deref(), row) {
                 return Ok(Some(why));
             }
         }
@@ -580,7 +568,7 @@ pub(super) fn filing_texts(
         })
         .collect();
     if let Some(bad) = texts.iter().find(|t| !projects::is_typed(t)) {
-        bail!("'{bad}' is not `type(area): title` (README \"The task row\"), so nothing was filed");
+        bail!("'{bad}' is not `type(area): title` (notes-cli docs/board.md, \"The task row\"), so nothing was filed");
     }
     Ok(texts)
 }
@@ -953,7 +941,7 @@ pub(super) fn file_via(
     let at = picked_line(pick, &sheet::inbox_lines(&content))?;
     let Some((rest, line)) = at.and_then(|n| sheet::take_inbox(&content, |l| l.line == n)) else {
         eprintln!("no inbox line matches '{pick}' in {name}");
-        return Ok(1);
+        return Ok(EXIT_NO_LINE);
     };
     let as_is = files_as_written(&how.how);
     let details = filing_details(&line, as_is);

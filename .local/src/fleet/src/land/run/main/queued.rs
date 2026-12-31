@@ -7,7 +7,7 @@ use super::super::tests::{scripted, PR_MERGE};
 use super::super::Land;
 use crate::land::gate::Stop;
 use crate::land::queue::waits::HEAD;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const DEQUEUE: &str = "agent-land-store pr-dequeue";
 const DISARM: &str = "agent-land-store pr-disarm";
@@ -65,6 +65,29 @@ fn a_queue_conflict_verdict_exits_3_and_records_the_conflict() {
         .ok(MERGE_TREE, "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n");
     assert_eq!(landing(&s, QUEUE).merge(), Err(Stop::Exit(3)));
     assert_eq!(s.count(&format!("--why conflict: {why}")), 1);
+}
+
+/// ar-12804: a removal by hand (pr-merge exit 7) exits 7, never the 1 of a queue timeout, so a retry loop does not enqueue
+/// the PR again against the hold; it fails no relanding.
+#[test]
+fn a_removal_by_hand_exits_7_and_a_queue_timeout_stays_exit_1() {
+    let s = Script::new();
+    let why = "#42 was removed from main's merge queue by hand (manual, by kb; run 9 still queued): no red to fix; re-run agent-land once main's queue should take it again";
+    s.on(PR_MERGE, 7, "", &format!("{why}\n")).ok(RECORD, "");
+    assert_eq!(landing(&s, QUEUE).merge(), Err(Stop::Exit(7)));
+    assert_eq!(s.count(&format!("--why merge: {why}")), 1);
+    let s = Script::new();
+    s.on(
+        PR_MERGE,
+        1,
+        "",
+        "#42 is still in main's merge queue after 3600s: re-run agent-land to wait again\n",
+    )
+    .ok(RECORD, "");
+    assert!(matches!(
+        landing(&s, QUEUE).merge(),
+        Err(Stop::Fail("merge", _))
+    ));
 }
 
 /// ar-12396: a queue conflict verdict names the paths the head conflicts in with the fetched base, so conflicts can

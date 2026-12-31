@@ -89,44 +89,17 @@ gh() {
   cat "$BATS_TEST_TMPDIR/ann.$id"
 }
 
-# 2026-11-29: 21 of the last 40 playground heads fleet-dispatch gave a fix-ci try were red only on the merge
-# gate's "re-gate: main changed" line, which the train's next gate clears and no fix can (ar-6427).
-@test "pr_ci_regate: a job red only on the merge gate's re-gate line is a re-gate" {
-  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
-  run pr_ci_regate o/r 51
-  assert_success
-  # read across pages: a page of notices first, the gate line on the next
+@test "pr_ci_failures: a job's failure messages read across pages, less the runner's exit line; an unreadable job is rc 1" {
+  ann 51 'Expected 3 but was 4'
+  # read across pages: a page of notices first, the failure on the next
   { jq -cn '[range(100) | {annotation_level: "notice", message: "warm cache"}]'; cat "$BATS_TEST_TMPDIR/ann.51"; } > "$BATS_TEST_TMPDIR/ann.52"
-  run pr_ci_regate o/r 52
+  run pr_ci_failures o/r 52
   assert_success
-  run grep -c '^gh api repos/o/r/check-runs/51/annotations?per_page=100 --paginate$' "$BATS_TEST_TMPDIR/calls.log"
+  assert_output '["Expected 3 but was 4"]'
+  run grep -c '^gh api repos/o/r/check-runs/52/annotations?per_page=100 --paginate$' "$BATS_TEST_TMPDIR/calls.log"
   assert_output 1
-}
-
-@test "pr_ci_regate: a re-gate beside a real failure, a check that is no job, or an unreadable job is no re-gate" {
-  # NEGATIVE CONTROL: a test job red too, and the gate's aggregate line naming it
-  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123' 'a Checks job ended failure'
-  run pr_ci_regate o/r 51
-  assert_failure 1
-  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
-  ann 52 'Expected 3 but was 4'
-  run pr_ci_regate o/r 51,52
-  assert_failure 1
-  # a real failure on the second page, behind a page of re-gate lines
-  { jq -cn '[range(100) | {annotation_level: "failure", message: "re-gate: main changed Assets/A.cs"}]'; jq -cn '[{annotation_level: "failure", message: "Expected 3 but was 4"}]'; } > "$BATS_TEST_TMPDIR/ann.54"
-  run pr_ci_regate o/r 54
-  assert_failure 1
-  # a job with only the runner's line names no gate problem
-  ann 53
-  run pr_ci_regate o/r 53
-  assert_failure 1
-  run pr_ci_regate o/r 51,-
-  assert_failure 1
-  run pr_ci_regate o/r -
-  assert_failure 1
-  run pr_ci_regate o/r 99
-  assert_failure 2
-  PR_CI_REGATE='' run pr_ci_regate o/r 51
+  # NEGATIVE CONTROL: a job gh cannot read is no list
+  run pr_ci_failures o/r 99
   assert_failure 1
 }
 
@@ -305,6 +278,28 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 3'
 }
 
+# ar-12680: run 52892898593 job 163750429854 (2026-12-31): the job container left its pod under the checkout-again step, so the
+# step's script never started and no step of the job could run again. Its annotations are the real ones, three times over.
+@test "pr_ci_steps: a job whose container vanished from its pod (container not found) is a rerunnable infra cut" {
+  local pr gone hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
+  gone='Error: failed to run script step: Internal error occurred: unable to upgrade connection: container not found ("job")'
+  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'notes bats (real notes binary, triage)' FAILURE 7 16 2026-12-31T03:23:46Z 2026-12-31T03:23:57Z)")
+  steps 16 skipped failure skipped skipped skipped skipped failure
+  ann 16 "$hook" "$gone" "$hook" "$gone" "$hook" "$gone"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 7'
+  # NEGATIVE CONTROL: with the reading off, the job reads as a code red
+  PR_CI_EXEC_CUT='' run stepped <<<"$pr"
+  assert_output 'FAIL false 7'
+  # NEGATIVE CONTROL: another container, or a test's failure beside the cut, is the code's
+  ann 16 "$hook" 'Error: failed to run script step: Internal error occurred: unable to upgrade connection: container not found ("sidecar")'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 7'
+  ann 16 "$hook" "$gone" 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 7'
+}
+
 # ar-11188: a step with its own timeout-minutes cut in a short pool job ends with the hook's line alone too (the
 # ContainerHookManager wraps the timeout, no "has timed out" line), so the failed step's run of whole minutes is the cut.
 @test "pr_ci_steps: a hook-only job under the shard guard whose failed step ran its whole timeout is a cut" {
@@ -338,21 +333,21 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 2'
 }
 
-# The cut line is the runner's for a test step of tests.yml's fast and notes jobs, or the build, upload or save step of a
+# The cut line is the runner's for a test step of tests.yml's fast job, or the build, upload or save step of a
 # binary job, at its guard, and no other step's (ar-10263, ar-11427, ar-11447). The names come from the workflow, so a renamed step reds here.
 # A continue-on-error step is left out: its cut never reds the job (the JUnit upload, ar-11057).
 @test "PR_CI_PULL_CUT names the test, build, upload and save steps cut at their own timeout-minutes, and no other step" {
   local lines line
   lines=$(python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-for j in ("fast", "notes", "queue-bin", "queue-bin-base", "notes-bin"):
+for j in ("fast", "queue-bin", "queue-bin-base"):
     for s in jobs[j]["steps"]:
         does = s.get("run", "") + s.get("uses", "")
         saves = s.get("with", {}).get("mode") == "save"
-        if (saves or any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact"))) and "timeout-minutes" in s and not s.get("continue-on-error"):
+        if (saves or any(w in does for w in ("test-files", "cargo build", "upload-artifact"))) and "timeout-minutes" in s and not s.get("continue-on-error"):
             # the runner names no step when the cut lands inside a composite action (CompositeActionHandler.cs)
             print("The action has timed out." if s.get("uses", "").startswith("./") else "The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
-  assert_equal "$(wc -l <<<"$lines")" 8   # queue-bin's upload alone: its build has the job's guard, hosted (ar-11145)
+  assert_equal "$(wc -l <<<"$lines")" 6   # queue-bin's notes build and uploads: its fronts build has the job's guard, hosted (ar-11145)
   while IFS= read -r line; do
     run jq -rn --arg m "$line" '$m | test($ENV.PR_CI_PULL_CUT)'
     assert_output true

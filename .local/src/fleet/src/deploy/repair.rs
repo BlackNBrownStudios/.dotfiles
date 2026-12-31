@@ -11,13 +11,13 @@ use super::{
 use agent_core::paths::tilde;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `cp -p from to`.
 fn cp_p(from: &str, to: &str) -> bool {
     let mut cmd = std::process::Command::new("cp");
     cmd.args(["-p", "--", from, to]);
-    crate::status(&mut cmd).is_ok_and(|s| s.success())
+    fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
 }
 
 /// `ln -sfn target at`, the link text as given.
@@ -70,6 +70,10 @@ impl State {
     }
 
     /// A stow-unfolded submodule dir becomes one directory link; the per-file links go.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a deployed path aside and swaps the built one in"
+    )]
     fn collapse_unfold(&mut self, d: &str, src: &str, path: &str) -> bool {
         if !stow_unfold(d, src) {
             eprintln!(
@@ -158,6 +162,10 @@ impl State {
 
     /// FOLDED: the directory link at ~/<lp> becomes a directory of per-file links; runtime
     /// entries move out of the checkout, a build cache stays, twins of the other repo go.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a deployed path aside and swaps the built one in"
+    )]
     fn unfold(&mut self, lp: &str, repo: &str) -> bool {
         let h = home();
         let new = format!("{h}/{lp}.unfold-{}", self.stamp);
@@ -254,7 +262,7 @@ impl State {
         if !is_link(l) || Path::new(l).exists() {
             return true;
         }
-        stop_gone_unit(path);
+        stop_gone_unit(path, "  ");
         if fs::remove_file(l).is_ok() || !present(l) {
             println!("  pruned    ~/{path} (dangling)");
             return self.ok();
@@ -263,6 +271,10 @@ impl State {
     }
 
     /// RUNTIME: a directory link to an untracked checkout dir; the dir moves to where the link stood.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a deployed path aside and swaps the built one in"
+    )]
     fn move_runtime(&mut self, lp: &str, repo: &str) -> bool {
         let rd = format!("{repo}/{lp}");
         let spec = format!(":(literal){lp}");
@@ -308,14 +320,16 @@ impl State {
         self.fail()
     }
 
-    /// The repair of every finding, in order. True when one moved a SHARED entry of `~/.claude`
-    /// (a link row relinking settings.json): the account homes link one hop to the file main
-    /// resolved to when they were shared, so the caller re-shares them (ar-12446).
-    pub fn apply_all(&mut self) -> bool {
-        let mut reshare = false;
+    /// The repair of every finding, in order. Some when one moved a SHARED entry of `~/.claude`
+    /// (a link row relinking settings.json), listing each file a moved one resolved to before:
+    /// the account homes link one hop to the file main resolved to when they were shared, so the
+    /// caller re-shares them (ar-12446), then wakes each old file's watchers (ar-12459).
+    pub fn apply_all(&mut self) -> Option<Vec<PathBuf>> {
+        let mut shared: Option<Vec<PathBuf>> = None;
         for f in self.findings.clone() {
             let dir = self.dir_of(&f.owner);
             let src = self.src_of(&dir, &f.path);
+            let was = crate::acct::link::readlink_f(Path::new(&f.phys));
             let moved = match f.status {
                 "FOLDED" => {
                     let repo = self.fold_repo.get(&f.path).cloned().unwrap_or_default();
@@ -335,14 +349,20 @@ impl State {
                 }
                 _ => false,
             };
-            reshare |= moved && crate::acct::link::shares(&f.path);
+            if moved && crate::acct::link::shares(&f.path) {
+                shared.get_or_insert_with(Vec::new).extend(was);
+            }
         }
-        reshare
+        shared
     }
 }
 
 /// `mv from to` onto nothing; a relative link that would break on the move is pointed at its
 /// target absolutely.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves a deployed path aside and swaps the built one in"
+)]
 fn move_entry(from: &str, to: &str) -> bool {
     if present(to) || !mkdir_parent(to) {
         return false;
@@ -361,9 +381,13 @@ fn move_entry(from: &str, to: &str) -> bool {
     true
 }
 
-/// A systemd user timer or path unit whose file the prune removes is stopped while it still runs,
-/// and noted so autopull starts it when the file is back (gone-units.sh).
-fn stop_gone_unit(path: &str) {
+/// A systemd user timer or path unit whose file is gone (`path` relative to $HOME) is stopped while it
+/// still runs, before a daemon-reload fails it (`Unit to trigger vanished`, ar-11101), and noted in the
+/// runtime dir's gone-units/ so autopull starts it when the file is back (autopull units.rs back_units).
+/// Left alone: a service, a unit whose file resolves, one not active, and one this user's manager loaded
+/// from another path, so a scratch $HOME never stops a live unit. Says a failed stop; never fails.
+/// The prune calls it, and the post-merge hook through `dotfiles-deploy stop-gone`.
+pub fn stop_gone_unit(path: &str, indent: &str) {
     let unit = basename(path);
     if path != format!(".config/systemd/user/{unit}")
         || !(unit.ends_with(".timer") || unit.ends_with(".path"))
@@ -378,7 +402,7 @@ fn stop_gone_unit(path: &str) {
         let mut cmd = std::process::Command::new("systemctl");
         cmd.args(["--user", "show", &unit, "-p", prop, "--value"])
             .stderr(std::process::Stdio::null());
-        crate::code_and_out(&mut cmd)
+        fleet_base::code_and_out(&mut cmd)
             .1
             .trim_end_matches('\n')
             .to_string()
@@ -389,12 +413,12 @@ fn stop_gone_unit(path: &str) {
     let mut stop = std::process::Command::new("systemctl");
     stop.args(["--user", "stop", &unit])
         .stderr(std::process::Stdio::null());
-    if crate::status(&mut stop).is_ok_and(|s| s.success()) {
+    if fleet_base::status(&mut stop).is_ok_and(|s| s.success()) {
         let dir = crate::runtime_dir().join("gone-units");
         if fs::create_dir_all(&dir).is_ok() {
             let _ = fs::write(dir.join(&unit), "");
         }
-        println!("  stopped {unit}, its unit file is gone");
+        println!("{indent}stopped {unit}, its unit file is gone");
     } else {
         eprintln!(
             "{unit} lost its unit file and could not be stopped: systemctl --user stop {unit}"
@@ -543,6 +567,10 @@ fn build_unfolded(
 }
 
 /// The built directory replaces the directory link at `at`; the link is restored on failure.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves a deployed path aside and swaps the built one in"
+)]
 fn swap_in(at: &str, old: &str, new: &str) -> bool {
     if fs::rename(at, old).is_err() {
         return false;

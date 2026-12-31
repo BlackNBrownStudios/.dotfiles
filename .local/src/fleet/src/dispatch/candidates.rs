@@ -16,12 +16,12 @@ use super::rollup::or_text;
 use super::rowfacts::{self, cleanup_of, scope_off, t3_skips, Holds};
 use super::walkload::{row_kinds, Kinds};
 use super::{board, covered, sys, verbs, walk};
-use crate::call::{need, say, Call};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::switches::off_why;
-use crate::var;
 use agent_core::sheet_rows::row_id;
+use fleet_base::call::{need, say, Call};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
+use fleet_base::var;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -60,14 +60,6 @@ fn walk_op(c: &Call) -> Result<i32, String> {
 /// suggest's walk: the open rows of every lane, no row held or passed on a verdict.
 pub(super) fn listing(input: Input) -> Result<(i32, Vec<Value>), String> {
     let (rc, rows) = input.walk(&[Mode::Open], true)?;
-    Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
-}
-
-/// The trainee floor's walk (trainee_pool.rs): a project's tier-3 rows, then its open ones.
-pub(super) fn t3_open(input: &str) -> Result<(i32, Vec<Value>), String> {
-    let suggest = var("SUGGEST") == "1";
-    let modes = [Mode::T3, Mode::Open];
-    let (rc, rows) = Input::parse(input).walk(&modes, suggest)?;
     Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
 }
 
@@ -1037,10 +1029,7 @@ fn committed_today(repo: &str) -> bool {
 
 /// The kind registry; the Err is the exit for one that does not parse.
 pub(super) fn load_kinds() -> Result<Kinds, i32> {
-    let file = PathBuf::from(sys::or_home(
-        "DISPATCH_KINDS",
-        ".config/fleet-dispatch/kinds.json",
-    ));
+    let file = crate::kinds::path();
     if std::fs::File::open(&file).is_err() {
         say(
             sys::TOOL,
@@ -1253,11 +1242,11 @@ mod tests {
 
     #[test]
     fn only_a_named_option_or_a_human_sheet_answer_signs() {
-        let scratch = crate::test_util::Scratch::new("signed");
+        let scratch = fleet_base::test_util::Scratch::new("signed");
         let root = scratch.0.as_path();
         for (id, question) in [("bare", "q?"), ("sheet", "Decision sheet: rows")] {
             let body = format!("id: {id}\nstatus: answered\nanswered_by: human\nkind: question\nanswer: a\nquestion: {question}\noptions: a|b\n");
-            crate::test_util::write(&root.join(format!("game/{id}.md")), &body);
+            fleet_base::test_util::write(&root.join(format!("game/{id}.md")), &body);
         }
         assert!(signed("ask/a1/yes", root));
         assert!(signed("at/2026 ask/sheet", root));

@@ -112,7 +112,17 @@ fn exceptions_lead_worst_first_and_the_summary_counts_every_status() {
     let ids: Vec<&str> = r.rows.iter().map(|x| x.id.as_str()).collect();
     assert_eq!(ids, ["d-prod", "e-prod", "c-prod", "a-prod", "b-prod"]);
     assert_eq!(
-        r.summary,
+        tally(r.apps.iter().map(|a| a.status.as_str())),
+        [
+            ("drift", 1, Level::Bad),
+            ("not read", 1, Level::Warn),
+            ("floating", 1, Level::Warn),
+            ("ok", 1, Level::Ok),
+            ("unreleased", 1, Level::Ok)
+        ]
+    );
+    assert_eq!(
+        r.says(),
         "5 apps: 1 drift, 1 not read, 1 floating, 1 ok, 1 unreleased"
     );
     let apps: Vec<&str> = r.apps.iter().map(|x| x.project.as_str()).collect();
@@ -417,7 +427,10 @@ fn an_app_with_nothing_read_is_amber_and_leads() {
         ("not read", Level::Warn)
     );
     assert_eq!((game.live_text.full(), game.unread), ("not read", 2));
-    assert_eq!(r.summary, "2 apps: 1 not read, 1 ok");
+    assert_eq!(
+        tally(r.apps.iter().map(|a| a.status.as_str())),
+        [("not read", 1, Level::Warn), ("ok", 1, Level::Ok)]
+    );
 }
 
 #[test]
@@ -781,7 +794,7 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
             {"tag": "v0.5.0-game7", "version": "0.5.0-game7", "at": 1793990000}]}}}"#;
     let fake = Fake(Ok(raw.into()));
     let join = || builds::Join {
-        runner: &fake,
+        snapshot: super::snapshot(&fake),
         items: &[],
     };
     let b = builds::read(&paths, Some(join()), now.timestamp());
@@ -838,6 +851,95 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
     r.with_builds(&b.rows);
     assert_eq!(r.apps[0].builds.len(), 0);
     assert!(!r.apps[0].released_text.full().contains("building"));
+}
+
+/// Answers `release-state show` with `.1` and counts it; refuses every other call (git, gh).
+struct Counted(std::cell::Cell<usize>, String);
+impl Runner for Counted {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        if argv.first().map(String::as_str) != Some("release-state") {
+            return Err(format!("no io in this test: {}", argv.join(" ")));
+        }
+        self.0.set(self.0.get() + 1);
+        Ok(self.1.clone())
+    }
+}
+
+/// A ledger in `dir` of one Acme/game release run, #10, tagged `v0.5.0-game7`.
+fn one_release_run(dir: &std::path::Path) -> builds::Paths {
+    std::fs::create_dir_all(dir).unwrap();
+    let paths = builds::Paths {
+        ledger: dir.join("runs.jsonl"),
+        sync: dir.join("sync.json"),
+        fleet: dir.join("state.json"),
+        prs: dir.join("prs"),
+        jobs: dir.join("jobs.jsonl"),
+        quarantine: dir.join("quarantine.json"),
+        run_tags: dir.join("run-tags.jsonl"),
+    };
+    let now = chrono::Utc::now();
+    let iso = |ago: i64| (now - chrono::Duration::seconds(ago)).to_rfc3339();
+    let run = serde_json::json!({"forge": "github", "repo": "Acme/game", "id": 10, "attempt": 1,
+        "workflow": "Release builds", "path": ".github/workflows/release.yml",
+        "title": "Release builds", "branch": "main", "event": "workflow_dispatch",
+        "status": "completed", "conclusion": "success", "created_at": iso(900),
+        "started_at": iso(900), "ended_at": iso(800),
+        "url": "https://github.com/Acme/game/actions/runs/10"});
+    std::fs::write(&paths.ledger, run.to_string()).unwrap();
+    std::fs::write(
+        &paths.run_tags,
+        "{\"repo\":\"Acme/game\",\"id\":10,\"tag\":\"v0.5.0-game7\"}\n",
+    )
+    .unwrap();
+    paths
+}
+
+#[test]
+fn a_page_of_releases_and_runs_reads_release_state_once() {
+    let dir = std::env::temp_dir().join(format!("hub-rel-once-{}", std::process::id()));
+    let paths = one_release_run(&dir);
+    let now = chrono::Utc::now();
+    let raw = r#"{"generated_epoch": 7, "rows": [{"project": "game", "id": "game-steam",
+          "channel": "prod", "status": "ok", "live": {"value": "v0.5.0-game7"}}],
+          "releases": {"game": {"line": "build", "repo": "Acme/game", "tags": [
+            {"tag": "v0.5.0-game7", "version": "0.5.0-game7", "at": 1793990000}]}}}"#;
+    let count = Counted(Default::default(), raw.into());
+    let snap = super::snapshot(&count);
+    let mut r = from(&snap, &[]);
+    let join = |snapshot| builds::Join {
+        snapshot,
+        items: &[],
+    };
+    let b = builds::read(&paths, Some(join(snap)), now.timestamp());
+    r.with_builds(&b.rows);
+    // One read: the releases and the runs' join are both drawn from it.
+    assert_eq!(count.0.get(), 1);
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    // The fixture has no sync, fleet or PR files; only the release join's own error counts here.
+    assert!(
+        b.errors.iter().all(|e| !e.full().contains("run release")),
+        "{:?}",
+        b.errors
+    );
+    assert_eq!(
+        b.rows[0].release.as_ref().map(|x| x.tag.as_str()),
+        Some("v0.5.0-game7")
+    );
+    assert_eq!(r.apps[0].builds.len(), 1);
+    // negative control: the join reads the snapshot it is handed, so a failed one ties no run
+    // to a release and says why, asking nothing again.
+    let b = builds::read(
+        &paths,
+        Some(join(Err("release-state show: boom".into()))),
+        now.timestamp(),
+    );
+    assert_eq!(b.rows[0].release, None);
+    assert!(b
+        .errors
+        .iter()
+        .any(|e| e.full().contains("run release: release-state show: boom")));
+    assert_eq!(count.0.get(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

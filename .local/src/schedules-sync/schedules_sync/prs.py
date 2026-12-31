@@ -50,6 +50,11 @@ def pr_name(forge, repo, host):
     return f"{host}/{repo}" if forge == "forgejo" else repo
 
 
+def store_forge(name):
+    """The forge of a store name (pr_name): host/owner/repo is Forgejo, owner/repo GitHub."""
+    return "forgejo" if name.count("/") == 2 else "github"
+
+
 def pr_file(name):
     return os.path.join(PRS_DIR, name.replace("/", "__") + ".jsonl")
 
@@ -326,16 +331,18 @@ def pr_stale(forge, repo, host, t):
 
 def prune_prs(repos, t):
     """Drop sync.json entries of repos the list no longer names, so a retired repo is not read as a
-    stale store forever; its row file stays as history. An empty list prunes nothing: it is a feed
-    that named no repo, not a list that retired them all."""
+    stale store forever; its row file stays as history. Per forge, as prune_sync: a forge the list
+    names no repo of prunes none of its entries, a feed page without them or a map with no Forgejo
+    host (ar-12844), not a list that retired them all."""
     listed = {pr_name(f, r, h).lower() for f, r, _, h in repos if has_prs(f, r)}
-    if not listed:
+    forges = {store_forge(k) for k in listed}
+    if not forges:
         return
     os.makedirs(PRS_DIR, exist_ok=True)
     with open(os.path.join(PRS_DIR, ".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = read_sync(path=PRS_SYNC)
-        kept = {k: v for k, v in state.items() if k.lower() in listed}
+        kept = {k: v for k, v in state.items() if k.lower() in listed or store_forge(k) not in forges}
         if kept != state:
             for k in state.keys() - kept.keys():
                 print(f"schedules-sync: PR store: {k} left the list, entry dropped", file=sys.stderr)
@@ -395,7 +402,7 @@ def gives_way(r, twin):
 def pr_checks_all(groups):
     """Each PR's CI on its head commit, from the run ledger, for every (forge, repo, rows) of `groups`:
     `ci` NONE, PENDING, FAIL or PASS (the newest run of each workflow file, a workflow_dispatch run aside:
-    a PR's checks never hold one, fleet-sessions' gate_ci folds those in; so is one no_verdict names), and `red`, the failed runs'
+    a PR's checks never hold one; so is one no_verdict names), and `red`, the failed runs'
     failed job ids from the job archive, comma-separated, `-` for a run the archive has no jobs of yet.
     The run ledger is read once for every group's head shas and the job archive once for every failed run
     id, parsing only the lines that name one (read_ledger's pick): a read of each file per repo was 11.8 of

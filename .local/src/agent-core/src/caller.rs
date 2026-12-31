@@ -142,6 +142,29 @@ pub fn who() -> String {
         .unwrap_or_default()
 }
 
+/// The one word a drop is stamped by (an ask's `closed_by:`, a notes line store's `## Dropped`
+/// stamp), for this process: [`stamp_of`] its derived caller and its `AGENTCTL_NAME`.
+pub fn stamp() -> String {
+    stamp_of(&current(), std::env::var("AGENTCTL_NAME").ok().as_deref())
+}
+
+/// The one word a drop is stamped by: `human` at a terminal with no agent ancestor, else the queue
+/// item the caller works, else `agent` under an agent CLI, else the runner's `runner` name
+/// (`AGENTCTL_NAME`, honoured only with no agent ancestor so a session never claims a runner's
+/// name), else its service unit, else `agent`.
+pub fn stamp_of(c: &Caller, runner: Option<&str>) -> String {
+    let named = |v: &str| Some(v.trim().to_string()).filter(|v| !v.is_empty());
+    match c.kind {
+        Kind::Human if !c.claude => "human".into(),
+        _ if !c.item.is_empty() => c.item.clone(),
+        _ if c.claude => "agent".into(),
+        _ => runner
+            .and_then(named)
+            .or_else(|| named(&c.unit))
+            .unwrap_or_else(|| "agent".into()),
+    }
+}
+
 /// The last `/` part of a path, as jq's `split("/") | last` (its null for "" compares and joins as
 /// "" does here).
 pub fn base(arg: &str) -> &str {
@@ -436,42 +459,48 @@ pub fn current() -> Caller {
 mod tests {
     use super::*;
 
-    struct Fx {
-        dir: tempdir::Dir,
+    #[test]
+    fn a_drop_is_stamped_human_item_runner_or_agent() {
+        let c = |kind, item: &str, claude, unit: &str| Caller {
+            kind,
+            item: item.into(),
+            session: String::new(),
+            claude,
+            headless: false,
+            tool: String::new(),
+            unit: unit.into(),
+            origin: String::new(),
+        };
+        let run = Some("inbox-triage");
+        let svc = "agentctl@inbox-triage.service";
+        assert_eq!(stamp_of(&c(Kind::Human, "", false, ""), run), "human");
+        // The human's own claude session is an agent, never the human.
+        assert_eq!(stamp_of(&c(Kind::Human, "", true, ""), None), "agent");
+        assert_eq!(stamp_of(&c(Kind::Session, "ar-1", true, ""), run), "ar-1");
+        assert_eq!(stamp_of(&c(Kind::Session, "", true, svc), run), "agent");
+        assert_eq!(
+            stamp_of(&c(Kind::Machine, "", false, svc), run),
+            "inbox-triage"
+        );
+        assert_eq!(stamp_of(&c(Kind::Machine, "", false, svc), Some(" ")), svc);
+        assert_eq!(stamp_of(&c(Kind::Unknown, "", false, ""), None), "agent");
     }
 
-    mod tempdir {
-        use std::path::{Path, PathBuf};
-        pub struct Dir(PathBuf);
-        impl Dir {
-            pub fn new(tag: &str) -> Dir {
-                let p = std::env::temp_dir().join(format!("caller-{tag}-{}", std::process::id()));
-                let _ = std::fs::remove_dir_all(&p);
-                std::fs::create_dir_all(&p).unwrap();
-                Dir(p)
-            }
-            pub fn path(&self) -> &Path {
-                &self.0
-            }
-        }
-        impl Drop for Dir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
+    struct Fx {
+        dir: crate::scratch::Scratch,
     }
 
     impl Fx {
         fn new(tag: &str) -> Fx {
             Fx {
-                dir: tempdir::Dir::new(tag),
+                dir: crate::scratch::Scratch::new(&format!("caller-{tag}")),
             }
         }
         fn proc(&self) -> PathBuf {
-            self.dir.path().join("proc")
+            self.dir.0.as_path().join("proc")
         }
         fn queue(&self) -> PathBuf {
-            crate::store::under(self.dir.path(), "queue")
+            crate::store::under(self.dir.0.as_path(), "queue")
         }
         /// One process: its comm, parent, argv, cgroup and environment.
         fn add(&self, pid: u32, comm: &str, ppid: u32, argv: &[&str], cgroup: &str, env: &[&str]) {
@@ -503,7 +532,7 @@ mod tests {
             derive(
                 &self.proc(),
                 start,
-                self.dir.path(),
+                self.dir.0.as_path(),
                 HUMAN_UNITS,
                 HOST_PID_NS,
             )
@@ -664,7 +693,7 @@ mod tests {
             &["AGENT_QUEUE_ITEM=ar-1"],
         );
         f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
-        let sd = f.dir.path().join(".claude").join("sessions");
+        let sd = f.dir.0.as_path().join(".claude").join("sessions");
         fs::create_dir_all(&sd).unwrap();
         fs::write(
             sd.join("5.json"),

@@ -1349,11 +1349,11 @@ mod hosts {
         )
         .await
         .2;
-        // The Overview's one tab is the switcher's marked link, so its button is not listed twice.
+        // The site switcher names Overview; its opening page has a Home button.
         assert!(front.contains(
             r#"<a class="kb-site" href="https://kblab.example" aria-current="true">Overview</a>"#
         ));
-        assert!(front.contains(r#"id="tab-kblab" hidden>"#));
+        assert!(front.contains(r#"id="tab-kblab">Home</button>"#));
     }
 
     #[tokio::test]
@@ -1476,6 +1476,7 @@ mod action_audit;
 mod handoff;
 mod health;
 mod kept_probe;
+mod opening;
 mod refusals;
 mod viewers;
 mod warm_list;

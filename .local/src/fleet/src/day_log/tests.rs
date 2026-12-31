@@ -1,9 +1,9 @@
 //! The gather's rules on hand-written input; tests/unit/day_log.bats runs the ops on stub sources.
 
 use super::{agents, board, ci, credits, epoch, filled, local, run_json, run_lines};
-use crate::call::strs;
-use crate::json::{self, Value};
 use agent_core::fmt::round_to;
+use fleet_base::call::strs;
+use fleet_base::json::{self, Value};
 
 fn v(text: &str) -> Value {
     json::parse(text).unwrap_or_else(|| panic!("not JSON: {text}"))
@@ -267,10 +267,28 @@ fn ask_ages_are_a_median_and_a_most_in_hours() {
 }
 
 #[test]
-fn a_conf_is_its_key_lines_with_the_quotes_off() {
-    let got = agents::conf_keys("# X=1\n  CALLER='a b'\nEFFECT=\"x=y\"\nlower=1\nA B=2\n");
-    let got: Vec<_> = got.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    assert_eq!(got, [("CALLER", "a b"), ("EFFECT", "x=y")]);
+fn a_conf_is_read_as_the_shell_sources_it() {
+    let s = fleet_base::test_util::Scratch::new("daylog-confs");
+    let conf = "# EFFECT=1\n  CALLER='a b'\nEFFECT=\"x=y\" # was read\nEFFECT=none # wins\n";
+    fleet_base::test_util::write(&s.0.join("r.conf"), conf);
+    fleet_base::test_util::write(&s.0.join("e.conf"), "export CALLER=c\n");
+    fleet_base::test_util::write(&s.0.join("notes.txt"), "EFFECT=x\n");
+    let got = agents::confs(&s.0.to_string_lossy()).unwrap();
+    let got: Vec<_> = got
+        .iter()
+        .flat_map(|(n, kv)| {
+            kv.iter()
+                .map(move |(k, v)| (n.as_str(), k.as_str(), v.as_str()))
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("e", "CALLER", "c"),
+            ("r", "CALLER", "a b"),
+            ("r", "EFFECT", "none")
+        ]
+    );
 }
 
 #[test]

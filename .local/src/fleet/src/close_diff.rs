@@ -6,8 +6,8 @@
 //! built as it is on disk. Each side is compiled (cargo), so a run takes about a minute.
 //! Why: bats feeds hand-made rows; this is the same change read over the real fleet.
 
-use crate::json::{self, Value};
-use crate::signals;
+use fleet_base::json::{self, Value};
+use fleet_base::signals;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -74,10 +74,7 @@ impl Drop for Tmp {
 impl Tmp {
     fn new() -> Result<Tmp, String> {
         let base = agent_core::paths::cache_home().join("fleet-close-diff");
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .subsec_nanos();
+        let stamp = fleet_base::clock::since_epoch().subsec_nanos();
         let dir = base.join(format!("{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("fleet-close-diff: cannot make {}: {e}", dir.display()))?;
@@ -109,7 +106,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             live.display()
         ));
     };
-    let local = crate::front::local()?;
+    let local = fleet_base::checkout::local()?;
     let repo = local.parent().map(Path::to_path_buf).unwrap_or_default();
     let tmp = Tmp::new()?;
     // One copy for both sides: a pass rewrites the document while a side builds, and two reads
@@ -189,7 +186,7 @@ impl Run {
         if dir.is_dir() {
             return dir.join(DEFAULTS).is_file();
         }
-        crate::status(
+        fleet_base::status(
             Command::new("git")
                 .arg("-C")
                 .arg(&self.repo)
@@ -218,7 +215,7 @@ impl Run {
         let target = tree.join(".local/src/target");
         let cargo = crate::var_or("CARGO", "cargo");
         // in its turn and a memory-capped scope, as every build on a shared host runs
-        let built = crate::status(
+        let built = fleet_base::status(
             Command::new(local.join("bin/build-run"))
                 .arg(&cargo)
                 .args(["build", "--quiet", "--locked", "--manifest-path"])
@@ -239,7 +236,7 @@ impl Run {
 
     /// `git -C repo archive rev | tar -x -C tree`.
     fn extract(&self, rev: &str, tree: &Path) -> Result<(), ()> {
-        let mut git = crate::spawn(
+        let mut git = fleet_base::spawn(
             Command::new("git")
                 .arg("-C")
                 .arg(&self.repo)
@@ -249,7 +246,7 @@ impl Run {
         )
         .map_err(|_| ())?;
         let out = git.stdout.take().ok_or(())?;
-        let tar = crate::status(Command::new("tar").arg("-x").arg("-C").arg(tree).stdin(out));
+        let tar = fleet_base::status(Command::new("tar").arg("-x").arg("-C").arg(tree).stdin(out));
         let git = git.wait();
         match (tar, git) {
             (Ok(t), Ok(g)) if t.success() && g.success() => Ok(()),
@@ -306,7 +303,7 @@ fn judge(bin: &Path, sid: Option<&str>, input: &str, side: &str) -> Result<Vec<V
     if let Some(sid) = sid {
         cmd.arg(sid);
     }
-    let mut child = crate::spawn(cmd.stdin(Stdio::piped()).stdout(Stdio::piped()))
+    let mut child = fleet_base::spawn(cmd.stdin(Stdio::piped()).stdout(Stdio::piped()))
         .map_err(|e| failed(e.to_string()))?;
     if let Some(mut stdin) = child.stdin.take() {
         let body = input.to_string();
