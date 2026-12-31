@@ -384,7 +384,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
                 details: detail,
             },
         },
-        gated: ctx.writer.automated,
+        gated: ctx.writer.is_automated(),
     };
     project_tasks::file(ctx.prof, ctx.log, ctx.name, &inbox_pick(ctx, &query)?, &how)
 }
