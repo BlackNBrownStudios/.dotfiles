@@ -429,4 +429,62 @@ mod tests {
         s.members_read = false;
         assert!(group_live(&s, "r2", &HashSet::new()));
     }
+
+    #[test]
+    fn a_recovered_logs_row_stays_while_the_log_is_unread_or_names_it() {
+        let s = Snap::new(0);
+        let none = Reads {
+            live: HashSet::new(),
+            all_held: false,
+            recent: None,
+            units_read: true,
+            verdicts: String::new(),
+            slugs: HashSet::new(),
+        };
+        assert!(none.kind_holds(&s, "fix(logs): r1 failed", ""));
+        let seen = Reads {
+            recent: Some(["runner r1".to_string(), "fix(logs): r1 failed".to_string()].into()),
+            ..none
+        };
+        assert!(seen.kind_holds(&s, "fix(logs): r1 failed", ""));
+        let gone = Reads {
+            recent: Some(["runner r1".to_string()].into()),
+            ..seen
+        };
+        assert!(!gone.kind_holds(&s, "fix(logs): r1 failed", ""));
+    }
+
+    #[test]
+    fn unit_and_red_rows_stay_when_their_read_failed() {
+        let mut s = Snap::new(0);
+        s.red_read = false;
+        let rd = Reads {
+            live: HashSet::new(),
+            all_held: false,
+            recent: None,
+            units_read: false,
+            verdicts: String::new(),
+            slugs: HashSet::new(),
+        };
+        assert!(rd.kind_holds(&s, "fix(unit): u.service failed", ""));
+        assert!(rd.kind_holds(&s, "check(red): x", ""));
+        s.red_read = true;
+        assert!(!rd.kind_holds(&s, "check(red): x", ""));
+    }
+
+    #[test]
+    fn a_runner_row_stays_until_its_verdict_clears() {
+        let s = Snap::new(0);
+        let mut rd = Reads {
+            live: HashSet::new(),
+            all_held: false,
+            recent: None,
+            units_read: true,
+            verdicts: "r1\tFAILED\n".into(),
+            slugs: HashSet::new(),
+        };
+        assert!(rd.kind_holds(&s, "fix(runner): r1 is failing", ""));
+        rd.verdicts = "r1\tOK\n".into();
+        assert!(!rd.kind_holds(&s, "fix(runner): r1 is failing", ""));
+    }
 }

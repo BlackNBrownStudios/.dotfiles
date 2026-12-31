@@ -16,7 +16,7 @@ use crate::triage_files::tab_read;
 use std::collections::HashSet;
 use std::path::Path;
 
-const TRIAGE_USAGE: &str = "usage: fleet-triage triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <before epoch> [<watch>]]";
+const TRIAGE_USAGE: &str = "usage: fleet-triage triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <before epoch> [<watch> | <alert key>]]";
 const BACKS_USAGE: &str =
     "usage: fleet-triage triage --backs <cause> <before epoch> [<watch> | <alert key>]";
 
@@ -150,7 +150,10 @@ fn run(dry: bool, causes: bool) -> i32 {
     let t = s.t;
     match reds::queue(t) {
         Ok(v) => s.items = Value::Arr(v),
-        Err(_) => s.items_read = false,
+        Err(e) => {
+            s.items_read = false;
+            say(WRITER, &format!("triage: the queue is unreadable: {e}"));
+        }
     }
     s.watch = live::watch_reds();
     if let Err(e) = &s.watch {
@@ -171,7 +174,7 @@ fn run(dry: bool, causes: bool) -> i32 {
     let red = live::red_cmd(t);
     s.red_read = red.is_some();
     p.snap = Some(log.clone());
-    act(&p, &s, dry, causes, &gone, log.as_deref(), Some(red))
+    act(&mut p, &s, dry, causes, &gone, log.as_deref(), Some(red))
 }
 
 /// The agent board's rows and the human sheet's, with their group members, into the snapshot.
@@ -272,7 +275,7 @@ fn symptoms(more: &str) -> Vec<String> {
 
 /// The pass's rows, routed, and their keys one a line: a cause group's first row leads its board row.
 fn build_rows(
-    p: &Pass,
+    p: &mut Pass,
     s: &Snap,
     dry: bool,
     gone: &str,
@@ -352,7 +355,7 @@ fn list_rows(rows: &str) {
 /// builds the pass's rows from the snapshot, then lists them (dry), prints their causes, or
 /// files, queues and retires them.
 fn act(
-    p: &Pass,
+    p: &mut Pass,
     s: &Snap,
     dry: bool,
     causes: bool,
