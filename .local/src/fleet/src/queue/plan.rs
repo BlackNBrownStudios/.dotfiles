@@ -418,7 +418,7 @@ fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
     }
     let n = n_text(&p.n);
     if let Some(body) = unread_after(&p.name) {
-        return Err(format!("phase {n}: (after {body}) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P{n} --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"));
+        return Err(format!("phase {n}: (after {body}) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P{n} --after <its row id or item slug>, or --tags pr/<owner>/<repo>/<N>"));
     }
     let m = match found.as_slice() {
         [] => return Ok(Vec::new()),
@@ -1054,7 +1054,7 @@ mod tests {
         // The line that started while #6784 was still open (ar-11241).
         assert_eq!(
             one("P1 build-run (after #6784; needs its `build_run`)").unwrap_err(),
-            "phase 1: (after #6784; needs its `build_run`) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P1 --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"
+            "phase 1: (after #6784; needs its `build_run`) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P1 --after <its row id or item slug>, or --tags pr/<owner>/<repo>/<N>"
         );
         assert_eq!(
             one("P1 a (after the session line)"),
