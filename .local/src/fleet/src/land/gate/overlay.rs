@@ -601,15 +601,22 @@ impl<'a> Trees<'a> {
         self.base_run()
     }
 
-    /// A tests.yml run on the base branch, which builds its tip: the newest workflow_dispatch run on the tip while it
-    /// is building or after it failed (one failed build is never started again unread), else one the gate starts.
+    /// A tests.yml run on the base branch, which builds its tip: the newest run on the branch at the tip that is not a
+    /// pull request's (those build a merge with main) while it is building or after it failed (one failed build is never
+    /// started again unread), else one the gate starts. Any event counts, so a schedule run or main-fronts.yml's dispatch
+    /// already building main's tip is named, never doubled (ar-12958 review); a merge_group run is never on main's tip
+    /// until it passed.
     fn base_run(&self) -> String {
         let (repo, branch, tip) = (&self.conf.repo, &self.c.base, cut(&self.base));
         let start = format!("gh workflow run tests.yml -R {repo} --ref {branch}");
-        let runs = format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={}&event=workflow_dispatch&per_page=1", self.base);
-        let newest = match gh(&["api", &runs, "--jq", r#".workflow_runs[] | "\(.id) \(.status) \(.conclusion // "")""#]) {
+        let runs = format!(
+            "repos/{repo}/actions/workflows/tests.yml/runs?branch={branch}&head_sha={}&per_page=10",
+            self.base
+        );
+        let jq = r#"[.workflow_runs[] | select(.event != "pull_request")][0] // empty | "\(.id) \(.status) \(.conclusion // "")""#;
+        let newest = match gh(&["api", &runs, "--jq", jq]) {
             Ok(out) => out,
-            Err(e) => return format!("reading the workflow_dispatch runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
+            Err(e) => return format!("reading the tests.yml runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
         };
         match newest.split_whitespace().collect::<Vec<_>>()[..] {
             [id, status, ..] if status != "completed" => format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green"),

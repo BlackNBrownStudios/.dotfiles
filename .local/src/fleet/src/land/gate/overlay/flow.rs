@@ -1198,7 +1198,7 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
             ],
         );
         let s = script();
-        s.ok("event=workflow_dispatch", answer);
+        s.ok("runs?branch=", answer);
         s.ok("tests.yml/dispatches", "");
         no_ci(&s);
         let t = short(&base);
@@ -1218,7 +1218,7 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
 
 /// The PR goes onto port/x, a port branch that holds the fleet crate and the suite that runs agent-core (`core_head`),
 /// and the head is one commit on from its tip, which it returns. The first rule added answers, so a test adds the
-/// workflow_dispatch read before the tip's runs (`port_runs`).
+/// branch's run read before the tip's runs (`port_runs`).
 fn onto_port(f: &mut Fx) -> String {
     core_head(f);
     g(&f.public, &["push", "-q", "origin", "HEAD:port/x"]);
@@ -1257,7 +1257,7 @@ fn a_pr_onto_a_port_branch_whose_tip_has_only_its_own_prs_run_starts_tests_yml_o
     let mut f = Fx::new("ov-port");
     let tip = onto_port(&mut f);
     let s = script();
-    s.ok("event=workflow_dispatch", "");
+    s.ok("runs?branch=", "");
     port_runs(&s, &tip);
     let remedy = format!("the gate started tests.yml on port/x (workflow_dispatch), which builds its tip {}: re-run agent-land once it is green (`gh run list -R o/r -w tests.yml -b port/x`)", short(&tip));
     assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));
@@ -1277,7 +1277,7 @@ fn a_port_tip_whose_dispatched_run_is_building_or_failed_is_named_and_none_is_st
         let mut f = Fx::new("ov-port-run");
         let tip = onto_port(&mut f);
         let s = script();
-        s.ok("event=workflow_dispatch", answer);
+        s.ok("runs?branch=", answer);
         port_runs(&s, &tip);
         let remedy = remedy.replace("{t}", short(&tip));
         assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));
