@@ -335,7 +335,7 @@ test("Sentinel's and the pager's controls draw where the page marks them, each a
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (o?.method === "POST" ? { output: "spend OK" } : page) };
   };
   let h = show(page);
-  assert.match(h, /data-abar="alert:disk"><button class="btn sm" data-abn="recheck"[^>]*>Recheck<\/button> <button class="btn sm" data-abn="resolve"/, "each watch has its Recheck and Resolve");
+  assert.match(h, /data-abar="alert:w:disk"><button class="btn sm" data-abn="recheck"[^>]*>Recheck<\/button> <button class="btn sm" data-abn="resolve"/, "each watch has its Recheck and Resolve");
   assert.match(h, /data-abar="alerts:sentinel"><button class="btn sm" data-abn="recheck"[^>]*>Recheck tripped<\/button> <button class="btn sm" data-abn="sentinel-run"/);
   assert.match(h, /1 page waiting for ntfy<\/span><\/div><div class="set-row"><span class="abar" data-abar="alerts:flush"><button class="btn sm" data-abn="flush"/);
   assert.match(h, /Sentinel: spend/);
@@ -343,7 +343,7 @@ test("Sentinel's and the pager's controls draw where the page marks them, each a
 
   // Recheck asks nothing: one press posts it.
   show(page);
-  abPress("alert:disk", { abn: "recheck" });
+  abPress("alert:w:disk", { abn: "recheck" });
   await tick();
   assert.deepEqual(posted.shift(), ["/api/action/recheck", { target: "disk", confirm: true }]);
 
@@ -358,12 +358,12 @@ test("Sentinel's and the pager's controls draw where the page marks them, each a
   // A firing watch's Resolve fills the fix PR the page names; the Yes posts the PR typed or kept,
   // and the Watches table, which names none, does not take the draft away.
   show(data({ pending: 1, open: opened }));
-  abPress("alert:playground-nightly", { abn: "resolve" });
-  assert.equal(run('AB.vals["alert:playground-nightly"].pr'), "Kblack0610-lab/.dotfiles#1170");
-  abPress("alert:playground-nightly", { abgo: "" });
+  abPress("alert:f:playground-nightly", { abn: "resolve" });
+  assert.equal(run('AB.vals["alert:f:playground-nightly"].pr'), "Kblack0610-lab/.dotfiles#1170");
+  abPress("alert:f:playground-nightly", { abgo: "" });
   await tick();
   assert.deepEqual(posted.shift(), ["/api/action/resolve", { target: "playground-nightly", pr: "Kblack0610-lab/.dotfiles#1170", confirm: true }]);
-  assert.equal(run('AB.armed["alert:playground-nightly"]'), undefined, "a sent Resolve closes its form");
+  assert.equal(run('AB.armed["alert:f:playground-nightly"]'), undefined, "a sent Resolve closes its form");
   run("AB.rows = null");
 });
 
@@ -373,10 +373,10 @@ test("a refused action shows the server's words under its control, and Cancel dr
     ? { ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "watch-companion-loop: no watch named gone" }
     : { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data() });
   show(data());
-  abPress("alert:disk", { abn: "recheck" });
+  abPress("alert:w:disk", { abn: "recheck" });
   await tick();
-  assert.match(run('AB.msg["alert:disk"].text'), /no watch named gone/);
-  assert.equal(run('AB.msg["alert:disk"].err'), true);
+  assert.match(run('AB.msg["alert:w:disk"].text'), /no watch named gone/);
+  assert.equal(run('AB.msg["alert:w:disk"].err'), true);
   abPress("alerts:sentinel", { abn: "sentinel-run" });
   assert.equal(run('AB.armed["alerts:sentinel"].name'), "sentinel-run");
   abPress("alerts:sentinel", { abno: "" });
@@ -394,15 +394,15 @@ test("Resolve with no PR typed does not post: it says what to type and keeps the
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data() };
   };
   show(data());
-  abPress("alert:disk", { abn: "resolve" });
-  abPress("alert:disk", { abgo: "" });
+  abPress("alert:w:disk", { abn: "resolve" });
+  abPress("alert:w:disk", { abgo: "" });
   await tick();
   assert.deepEqual(posted, [], "nothing is posted");
-  assert.equal(run('AB.armed["alert:disk"].name'), "resolve", "the confirm stays open");
-  assert.match(run('AB.msg["alert:disk"].text'), /Type pr first/);
+  assert.equal(run('AB.armed["alert:w:disk"].name'), "resolve", "the confirm stays open");
+  assert.match(run('AB.msg["alert:w:disk"].text'), /Type pr first/);
   // NEGATIVE CONTROL: a typed PR posts.
-  run('AB.vals["alert:disk"] = { pr: "o/r#7" }');
-  abPress("alert:disk", { abgo: "" });
+  run('AB.vals["alert:w:disk"] = { pr: "o/r#7" }');
+  abPress("alert:w:disk", { abgo: "" });
   await tick();
   assert.deepEqual(posted, [["/api/action/resolve", { target: "disk", pr: "o/r#7", confirm: true }]]);
   run("AB.rows = null");

@@ -12,8 +12,8 @@
 // "Stop and cancel" }); opts.on keeps only the rows on that record (a page that names a state's
 // rows before they are read); opts.pick a param's choices, drawn as a select in place of its input
 // (a move's accounts); opts.draw the page's own redraw of the part holding the bar, run in place of
-// redrawing the bar alone (a part drawn differently while armed); opts.draft the typed params a row
-// starts armed with (Resolve's PR); opts.invalidates the reads its run drops (mutate's). A row's other params are inputs
+// redrawing the bar alone (a part drawn differently while armed); opts.draft the params a row starts
+// armed with, typed already; opts.invalidates the reads its run drops (mutate's). A row's other params are inputs
 // while it is armed, and its Yes stays disabled until every required one is typed. The bar keeps
 // its state by key (a stable id of the record, never its changing text), so a page that redraws it
 // mid-confirm keeps the confirm, and a refused run keeps it too, with what was typed.

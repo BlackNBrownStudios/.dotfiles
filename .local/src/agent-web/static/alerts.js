@@ -80,12 +80,19 @@ function alertsHead(d) {
 // fix PR to fill Resolve in `pr`), its pause and quarantine (`hold`), a standing hold's Release,
 // Sentinel's own, and Resend now (`count` waiting pages; with none, nothing).
 Object.assign(VIEW_CTL, {
-  watch: (c) => alWatchActs(c.target, c.pr || ""),
+  watch: (c, cell) => alWatchActs(c.target, c.pr || "", cell),
   "watch-hold": (c) => alWatchHold(c.target, c.hold, alst.data?.quarantine_hours || []),
   "hold-release": (c) => holdRelease(c.target),
   sentinel: () => alertsSentinel(),
-  flush: (c) => (c.count ? `<div class="set-row">${alBar("alerts:flush", ["flush"], {}, alAfter, { invalidates: ["/api/alerts"] })}</div>` : ""),
+  flush: (c) => alFlush(c.count),
 });
+
+// Resend now while pages wait; once none do, only what its last run said stays.
+function alFlush(count) {
+  if (count) return `<div class="set-row">${alBar("alerts:flush", ["flush"], {}, alAfter, { invalidates: ["/api/alerts"] })}</div>`;
+  const m = AB.msg["alerts:flush"];
+  return m ? (m.err ? errPanel(m.text, { cls: "msg" }) : `<div class="msg">${esc(m.text)}</div>`) : "";
+}
 
 // A standing hold's one control (hub_core::action_table `hold-release`), on its opened row.
 function holdRelease(r) {
@@ -107,10 +114,10 @@ function holdGo(btn) {
 // ---- Sentinel's and the pager's controls: hub_core::action_table rows, each the CLI the human would run ----
 
 // Each watch's Recheck and Resolve, over its own bar (actbar.js): Resolve asks for the merged fix PR
-// in place, drafted from the one the page names (the Watches table names none, so it keeps the one
-// Firing drew). A watch drawn in Firing and in Watches shares its bar by key, so one confirm is open.
-function alWatchActs(name, pr) {
-  return ` <span class="set-row">${alBar(`alert:${name}`, ["recheck", "resolve"], { target: name }, alAfter, { draft: { pr: pr || AB.bars[`alert:${name}`]?.opts.draft?.pr || "" }, invalidates: ["/api/alerts"] })}</span>`;
+// in place, drafted from the one the page names. Firing's row and the Watches table each have their
+// own bar (`f`, `w`), so typing in one never half-fills the other.
+function alWatchActs(name, pr, inTable = false) {
+  return ` <span class="set-row">${alBar(`alert:${inTable ? "w" : "f"}:${name}`, ["recheck", "resolve"], { target: name }, alAfter, { draft: { pr }, invalidates: ["/api/alerts"] })}</span>`;
 }
 
 // Sentinel as a whole, over the Watches table: its rows take no target.
