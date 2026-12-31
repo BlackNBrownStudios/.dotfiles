@@ -189,23 +189,16 @@ pub(super) fn reap_close_ok(
     if rc != EX_WATCH_OPEN {
         return (Shut::Not, None);
     }
-    still_red(dir, slug, it, sess, st, what)
+    if let Some(line) = red_retry(dir, slug, it, st, what) {
+        return (Shut::Not, Some(line));
+    }
+    still_red(slug, it, sess, st, what)
 }
 
-/// A close refused because the item is still red: it moves to review, noted, and reap_stuck's line for it.
-fn still_red(
-    dir: &Path,
-    slug: &str,
-    it: &Value,
-    sess: &str,
-    st: &str,
-    what: &str,
-) -> (Shut, Option<String>) {
-    // A watch that still trips, or for a red item with no watch its cause triage still lists (red-close-check).
-    let still = match json_watch(it).filter(|w| !w.is_empty()) {
-        Some(_) => "its watch still trips",
-        None => "its cause is still red",
-    };
+/// A close refused because the item is still red and not due a retry (red_retry): it moves to review, noted, and
+/// reap_stuck's line for it.
+fn still_red(slug: &str, it: &Value, sess: &str, st: &str, what: &str) -> (Shut, Option<String>) {
+    let (still, title) = red_hold(slug, it, what);
     if st != "review" {
         if sys::queue_quiet(reap_move(&[slug, "review", "--if", st])) != 0 {
             return (Shut::Not, None);
@@ -218,12 +211,6 @@ fn still_red(
             ),
         );
     }
-    let title = format!("fix(red): {what} but red item {slug} is still red after {DISPATCH_ORPHAN_HOURS}h ({still}); fix what is still red or close the item failed");
-    if retry_due(dir, slug, it, st, &title) {
-        if let Some(line) = red_retry(dir, slug, it, what, still) {
-            return (Shut::Not, Some(line));
-        }
-    }
     let said = reap_stuck(
         slug,
         it,
@@ -234,14 +221,29 @@ fn still_red(
     (Shut::Not, said)
 }
 
+/// What still holds the red item after `what`, and the title reap holds it under (reap_stuck).
+fn red_hold(slug: &str, it: &Value, what: &str) -> (&'static str, String) {
+    // A watch that still trips, or for a red item with no watch its cause triage still lists (red-close-check).
+    let still = match json_watch(it).filter(|w| !w.is_empty()) {
+        Some(_) => "its watch still trips",
+        None => "its cause is still red",
+    };
+    (still, format!("fix(red): {what} but red item {slug} is still red after {DISPATCH_ORPHAN_HOURS}h ({still}); fix what is still red or close the item failed"))
+}
+
 /// red_retry: a red item whose merged fix reap has held in review DISPATCH_ORPHAN_HOURS with the red still there
 /// goes back to queued/ for a fresh session, stamped `red_retry: <pr> <merged>` (retry_of) so it goes once per merge:
 /// the fix did not hold, and that is work a session can do, where an ask sat unanswered (ar-6520 in review 19 days,
 /// ar-13024). A second hold on the same merge asks the human as before (reap_stuck). The stamp goes on before the
 /// move, so no start reads the requeued item without it: start_merged would hand its merged PR to agent-land again
 /// (red_retried). Its brief says the merged PR did not clear the red (brief.rs pr_line). None when the stamp or the
-/// move did not go (moved meanwhile): the hold goes on, the stamp put back. `dir` is the dispatch dir.
-fn red_retry(dir: &Path, slug: &str, it: &Value, what: &str, still: &str) -> Option<String> {
+/// move did not go (moved meanwhile): the hold goes on, the stamp put back; None too for an item not due (retry_due).
+/// `dir` is the dispatch dir, `st` the item's state.
+fn red_retry(dir: &Path, slug: &str, it: &Value, st: &str, what: &str) -> Option<String> {
+    let (still, title) = red_hold(slug, it, what);
+    if !retry_due(dir, slug, it, st, &title) {
+        return None;
+    }
     let set = |v: &str| sys::queue_quiet(sys::queue(&["set", slug, &format!("red_retry={v}")]));
     if set(&retry_of(it)) != 0 {
         return None;
