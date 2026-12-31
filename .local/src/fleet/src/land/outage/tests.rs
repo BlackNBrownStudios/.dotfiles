@@ -154,7 +154,8 @@ fn sh(dir: &Path, args: &[&str]) -> String {
 }
 
 fn write(path: &Path, text: &str) {
-    agent_core::exec_stub::write_exec(path, text);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
 }
 
 /// An origin with main and refs/pull/42/head, a checkout of it on the "worker" (w1), and a
@@ -167,8 +168,8 @@ fn worker_repos(root: &Path) -> (String, String) {
     }
     sh(&origin, &["init", "-q", "--bare", "-b", "main"]);
     sh(&src, &["init", "-q", "-b", "main"]);
-    write(&src.join("tests/bootstrap.sh"), "#!/bin/sh\nexit 0\n");
-    write(
+    agent_core::exec_stub::write_exec(&src.join("tests/bootstrap.sh"), "#!/bin/sh\nexit 0\n");
+    agent_core::exec_stub::write_exec(
         &src.join("tests/docker.sh"),
         &format!(
             "#!/bin/sh\necho \"$TEST_IMAGE_KIND $* $(git rev-parse HEAD^1 HEAD^2 | paste -sd' ')\" >>'{}'\n[ ! -f '{}' ]\n",

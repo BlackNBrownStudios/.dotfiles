@@ -203,8 +203,11 @@ impl Fx {
     fn head_deletes(&self, file: &str, body: &str) {
         let (p, bin) = (&self.public, file);
         g(p, &["checkout", "-q", "main"]);
-        exe(&format!("{p}/{bin}"), body);
+        // git sets the exec bit (the index, then the checkout from it); the file is never run, and BODY may be data (canary.py)
+        put(&format!("{p}/{bin}"), body);
         g(p, &["add", "-A"]);
+        g(p, &["update-index", "--chmod=+x", bin]);
+        g(p, &["checkout", "--", bin]);
         g(p, &["commit", "-qm", "the tool"]);
         g(p, &["push", "-q", "origin", "HEAD:main"]);
         g(p, &["checkout", "-q", "pr-42"]);
