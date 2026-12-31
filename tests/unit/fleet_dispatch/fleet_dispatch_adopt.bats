@@ -109,12 +109,14 @@ gh_head() {
   assert_equal "$(agent-queue show pr-o-game-22 --json | jq -r .tags)" "adopt"
   assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
   # --lines reads the same diff with each file's count of lines added and deleted (fleet-dispatch's file locks)
+  . "$REPO_ROOT/.local/lib/forge-pr.sh"
   run so_gh_pr_files --lines o/game 23 "$SANDBOX/repos/game"
   assert_success
   assert_output "$(printf '0\t.github/workflows/ci.yml')"
 }
 
 @test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
+  . "$REPO_ROOT/.local/lib/forge-pr.sh"
   git -c init.defaultBranch=main init -q "$SANDBOX/empty"
   stub gh 'case "$*" in "api repos/o/game/pulls/30/files "*|"api repos/o/game/pulls/31/files "*|"api repos/o/game/pulls/32/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
     "api repos/o/game/pulls/33/files "*) echo "{\"message\":\"Not Found\"}"; exit 1 ;; "api repos/o/game/pulls/34/files "*) exit 1 ;;
@@ -323,24 +325,6 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
   assert_output --partial 'PR o/game#53 is stranded, but taken-by-hand owns it since the report'
 }
 
-@test "adopt-prs: due once for each probe while the stranded-PR watch reads TRIP" {
-  export ADOPT_WATCH_DIR="$SANDBOX/watch"
-  mkdir -p "$ADOPT_WATCH_DIR" "$FLEET_DISPATCH_DIR"
-  echo OK > "$ADOPT_WATCH_DIR/pr-stranded.state"; touch "$ADOPT_WATCH_DIR/pr-stranded.lastrun"
-  run adopt_due
-  assert_failure
-  echo TRIP > "$ADOPT_WATCH_DIR/pr-stranded.state"
-  run adopt_due
-  assert_success
-  : > "$SANDBOX/prs.jsonl"; gh_head
-  adopt_prs >/dev/null
-  run adopt_due
-  assert_failure
-  touch -d '+1 min' "$ADOPT_WATCH_DIR/pr-stranded.lastrun"
-  run adopt_due
-  assert_success
-}
-
 @test "adopt-prs: once it queues an owner it rechecks each adopt watch in its own unit, outside the pass, and that recheck is no new probe for adopt_due; with none queued it rechecks nothing (ar-10386)" {
   export ADOPT_WATCH_DIR="$SANDBOX/watch"
   mkdir -p "$ADOPT_WATCH_DIR" "$FLEET_DISPATCH_DIR"
@@ -361,20 +345,15 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
   # The stub runs the unit's command in place; the pass itself only starts the unit, by its one name.
   run grep -c -- '--unit=fleet-dispatch-adopt-recheck' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  run adopt_due
-  assert_failure
+  # The recheck's probe is no newer than the adoption, so the next pass's adopt is not due (passentry.rs watch_tripped).
+  [ ! "$ADOPT_WATCH_DIR/pr-stranded.lastrun" -nt "$FLEET_DISPATCH_DIR/adopt-prs" ] || fail "the recheck read as a new probe"
 }
 
-@test "adopt-prs: due on a probe of the blocked-PR watch too, and it adopts a blocked PR nobody owns, never a blocked PR with an item or one only aged (ar-9893)" {
+@test "adopt-prs: it adopts a blocked PR nobody owns, never a blocked PR with an item or one only aged (ar-9893)" {
   export ADOPT_WATCH_DIR="$SANDBOX/watch"
   mkdir -p "$ADOPT_WATCH_DIR" "$FLEET_DISPATCH_DIR"
   echo OK > "$ADOPT_WATCH_DIR/pr-stranded.state"; touch "$ADOPT_WATCH_DIR/pr-stranded.lastrun"
-  echo OK > "$ADOPT_WATCH_DIR/pr-blocked.state"; touch "$ADOPT_WATCH_DIR/pr-blocked.lastrun"
-  run adopt_due
-  assert_failure
-  echo TRIP > "$ADOPT_WATCH_DIR/pr-blocked.state"
-  run adopt_due
-  assert_success
+  echo TRIP > "$ADOPT_WATCH_DIR/pr-blocked.state"; touch "$ADOPT_WATCH_DIR/pr-blocked.lastrun"
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
   stranded o/game#31 SUCCESS CONFLICTING '' blocked
@@ -388,9 +367,8 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
   assert_equal "$(agent-queue show pr-o-game-31 --json | jq -r '[.state, .pr_owner, .land_tries] | join("|")')" "queued|land|1 0123456789abcdef0123456789abcdef01234567 conflict"
   run agent-queue show pr-o-game-31 --json
   assert_output --partial 'PR o/game#31 blocked with no item'
-  # Adopted once a probe: the same TRIP with no newer probe is not due again.
-  run adopt_due
-  assert_failure
+  # Adopted once a probe: the same TRIP with no newer probe is not due again (passentry.rs watch_tripped).
+  [ ! "$ADOPT_WATCH_DIR/pr-blocked.lastrun" -nt "$FLEET_DISPATCH_DIR/adopt-prs" ] || fail "the adoption left the probe due"
 }
 
 @test "adopt-prs: a blocked PR whose body names a running item stays that item's, though the item has not recorded it; one whose named item is gone is adopted (ar-11358)" {
