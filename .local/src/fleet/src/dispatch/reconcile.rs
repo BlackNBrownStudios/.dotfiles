@@ -530,26 +530,12 @@ impl Gates<'_> {
     /// the work not done: a routed ask settles as routed, any other as a cancel.
     fn cancelled(&mut self, l: &Line, sheet: bool) -> Settled {
         let rsn = plain(field(l.ask, "closed_reason"), 160);
-        let joined = Ere::new("^(joined|duplicate of) ([A-Za-z0-9_-]+):");
-        // An ask for one protected change cancelled as superseded (its PR moved) goes to the ask for the content the
-        // PR has now (agent-ask successor, ar-12346); a human's or a moot cancel of one goes on below.
-        let (how, to) = if joined.is_match(&rsn) {
-            let how = joined.group(&rsn, 1);
-            let how = if how == "joined" {
-                how
-            } else {
-                "was cancelled as a duplicate of".to_string()
-            };
-            (how, joined.group(&rsn, 2))
-        } else if rsn.starts_with("superseded:") {
-            let to = ask_read(self.pass, &["successor", l.aid]).unwrap_or_else(|why| {
+        let (how, to) = follows(&rsn, || {
+            ask_read(self.pass, &["successor", l.aid]).unwrap_or_else(|why| {
                 say(TOOL, &format!("settle_answered_gates: {why}"));
                 String::new()
-            });
-            ("was superseded by".to_string(), to)
-        } else {
-            (String::new(), String::new())
-        };
+            })
+        });
         if !to.is_empty() && ask_show(self.pass, &to).is_ok() {
             if l.retag(&l.moved(&to)) {
                 sys::logline(&format!(
@@ -1054,6 +1040,27 @@ pub fn follow_moved_gates(pass: &mut Pass) -> Result<i32, String> {
     Ok(0)
 }
 
+/// The ask a cancelled ask's gate follows and how to say it, from its closed_reason: the older ask join_ask moved
+/// it to, the answer expire cancelled it as a duplicate of (ar-4703), or for an ask for one protected change cancelled
+/// as superseded (its PR moved) the ask for the content the PR has now (`successor`, agent-ask successor, ar-12346).
+/// Any other cancel, a human's or a moot one included, follows none: an empty target.
+fn follows(rsn: &str, successor: impl FnOnce() -> String) -> (String, String) {
+    let joined = Ere::new("^(joined|duplicate of) ([A-Za-z0-9_-]+):");
+    if joined.is_match(rsn) {
+        let how = joined.group(rsn, 1);
+        let how = if how == "joined" {
+            how
+        } else {
+            "was cancelled as a duplicate of".to_string()
+        };
+        (how, joined.group(rsn, 2))
+    } else if rsn.starts_with("superseded:") {
+        ("was superseded by".to_string(), successor())
+    } else {
+        (String::new(), String::new())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1178,5 +1185,34 @@ mod tests {
     fn a_why_is_plain_ascii_with_no_tag_or_marker_end() {
         assert_eq!(plain("a #tag <b> \u{2014}c", 160), "a tag b c");
         assert_eq!(plain("abcdef", 3), "abc");
+    }
+    #[test]
+    fn a_superseded_protected_ask_follows_its_successor_and_no_other_cancel_does() {
+        let none = || -> String { panic!("only a superseded ask reads its successor") };
+        assert_eq!(
+            follows("superseded: the PR changed", || "pc2".into()),
+            ("was superseded by".into(), "pc2".into())
+        );
+        // No newer ask yet: nothing to follow, so the row goes to the sheet.
+        assert_eq!(
+            follows("superseded: the PR changed", String::new),
+            ("was superseded by".into(), String::new())
+        );
+        assert_eq!(
+            follows("joined hold1: the same question", none),
+            ("joined".into(), "hold1".into())
+        );
+        assert_eq!(
+            follows("duplicate of hold1: the human answered", none),
+            ("was cancelled as a duplicate of".into(), "hold1".into())
+        );
+        // NEGATIVE CONTROL: a moot or a human's cancel of an ask for one protected change follows no newer ask.
+        for rsn in [
+            "moot: the PR changes no protected file now",
+            "the human: skip it",
+            "stale",
+        ] {
+            assert_eq!(follows(rsn, none), (String::new(), String::new()), "{rsn}");
+        }
     }
 }
