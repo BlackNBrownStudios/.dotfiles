@@ -177,7 +177,7 @@ exec "$@"'
 [ ! -e "$NOTES_FIXTURE/hub.rc" ] || { echo "hub booked: http://prom.test did not answer (curl exit status: 7)" >&2; exit "$(cat "$NOTES_FIXTURE/hub.rc")"; }
 cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub fleet-triage 'exit 0'
-  stub fleet-shepherd 'exit 1'
+  k3s_prom   # the cluster reads green; cluster_red and k3s_nodes turn it red
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
   acct main:ok   # main account with room; a test that wants the alt one restubs it
   stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
@@ -206,25 +206,19 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   LAUNCH_ENV=$("$REPO_ROOT/.local/bin/agent-core" telemetry launch-env "$PWD" 2>/dev/null)
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
-  source_untraced "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"
-  # capabilities.md's reader (capability_keys), which the entry no longer sources
+  # capabilities.md's reader (capability_keys)
   source_untraced "$REPO_ROOT/.local/lib/capabilities.sh"
+  source_untraced "$REPO_ROOT/.local/lib/agent-store.sh"
+  fd_entry_env
   # A sandboxed launch line runs claude under the built agent-core, named by its real path.
   AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")
 }
 
-# The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs, routerows.rs, judging.rs), by the name a case calls: each
-# runs the binary, so a stub it should meet is one on PATH and a setting it should read is exported.
-dispatch_stats() { "$REPO_ROOT/.local/bin/fleet-dispatch" stats "$@"; }
-cmd_promote() { "$REPO_ROOT/.local/bin/fleet-dispatch" promote "$@"; }
-cmd_covered() { "$REPO_ROOT/.local/bin/fleet-dispatch" covered; }
-cmd_route() { "$REPO_ROOT/.local/bin/fleet-dispatch" route "$@"; }
-# latest_verdicts -> the verdict in force on each row, a JSON line each (records.rs, the `verdicts` read).
-latest_verdicts() { "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts; }
+
 # policy_sig -> the sig a verdict made now carries; judge <rows> -- the judge's calls for those rows (judging.rs).
 policy_sig() { dispatch_store policy-sig; }
 judge() { (walk_env; dispatch_store judge ${JUDGE_NOWAIT:+--nowait 1} <<<"$1"); }
-lock_holders() { dispatch_store runnable --want holders --active <(active_items) </dev/null; }
+lock_holders() { dispatch_store runnable --want holders --active <(dispatch_store active-items --scratch "${SCRATCH:-}") </dev/null; }
 # item_brief <item json> [harness] -> the start's whole brief for the item, by the store's item-brief op (brief.rs, the builder startrun.rs St::brief calls).
 item_brief() { route_store item-brief --harness "${2:-claude}" --tries "$DISPATCH_FIX_TRIES" --codex-sessions "$CODEX_SESSIONS" <<<"$1"; }
 
@@ -241,14 +235,9 @@ class_floors() {
     {name: "rest", share: 30, default: true}]}' > "$AGENT_QUEUE_CLASSES"
 }
 
-# store_fails <op> <command>... -- the command with that one store op failing, every other op real. Call it under
-# `run`, whose subshell ends the fake.
-store_fails() {
-  FAIL_OP=$1; shift
-  eval "real_$(declare -f dispatch_store)"
-  dispatch_store() { [ "$1" != "$FAIL_OP" ] || return "${FAIL_RC:-1}"; real_dispatch_store "$@"; }
-  "$@"
-}
+source "${BASH_SOURCE[0]%/*}/entry_env.bash"   # the entry's env and the binary's verbs and store ops
+source "${BASH_SOURCE[0]%/*}/reap_steps.bash"   # the reap's steps one at a time, by their store ops
+source "${BASH_SOURCE[0]%/*}/ladder_ops.bash"   # the trainee ladder's store ops, as lib/trainee.sh called them
 
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
 LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
@@ -552,7 +541,8 @@ trainee_repo() {
 # sheet_asks -- agent-ask as the decision sheet and repose_ask use it, over $HOME/.agent/asks/game (plan naur P4): show
 # prints an ask; post writes a pending ask from its flags, a "Decision sheet:" question as sheet<N> and any other as
 # rep<N>, and prints its id (line and drop run agent-ask's code in process, sheet.rs, over the same files); answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
-# the human's answer alone. Every call but show, answer-names and decision is logged.
+# the human's answer alone; successor fails for an ask with no protected change's token and prints its successor_fixture:.
+# Every call but show, successor, answer-names and decision is logged.
 sheet_asks() {
   mkdir -p "$HOME/.agent/asks/game"
   stub agent-ask "$(cat <<'STUB'
@@ -560,6 +550,9 @@ d="$HOME/.agent/asks/game" L="$NOTES_FIXTURE/calls.log"
 case $1 in
 show) cat "$HOME"/.agent/asks/*/"$2".md 2>/dev/null ;;
 list) for f in "$d"/*.md; do grep -qx 'status: pending' "$f" 2>/dev/null && tr '\n' '\t' < "$f" && echo; done; exit 0 ;;
+successor) f=$(compgen -G "$HOME/.agent/asks/*/$2.md" | head -n 1)
+  [ -n "$f" ] && grep -Eq '^context: .*\(change [0-9a-f]{12} of [^ ]+\)$' "$f" || exit 1
+  sed -n 's/^successor_fixture: //p' "$f" ;;
 answer-names) sed -n "/^answer: /{s///;s/[ :].*//;s/.*/\L&/;p;q;}" "$HOME"/.agent/asks/*/"$2".md ;;
 decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
     grep -qx 'status: answered' "$f" 2>/dev/null && grep -qx 'answered_by: human' "$f" &&
@@ -750,7 +743,7 @@ two_items() {
 # (the hold scoped to a project).
 cluster_red() {
   export DISPATCH_CLUSTER_PROJECTS="$1"
-  stub fleet-shepherd 'echo "infra: k3s nodes red"'
+  k3s_nodes 1
 }
 
 # held_game_app_row: a game queue item a red cluster holds, and an app board row it does not
@@ -888,7 +881,11 @@ codex_run() {
 # --- tier 3 behind the red-fix gate (dispatch/picks.rs) ---
 
 # t3_taken -> the tier-3 rows a session may take, a JSON line each, in rank order.
-t3_taken() { picks_store day-ranked '' | jq -c '.[]'; }
+t3_taken() {
+  local out
+  out=$(dispatch_store gates --hold "${DISPATCH_AGENT_HOLD:-$REPO_ROOT/.local/bin/agent-hold}") || out=''
+  printf '%s\x1d\x1d\x1d' "$out" | (export TRIAGE_ROUTES; dispatch_store day-ranked) | jq -c '.[]'
+}
 
 # picks <candidates> <room> -> the day rows a session may take, one an area, at most <room>, in rank order.
 picks() {
@@ -896,8 +893,9 @@ picks() {
   (walk_env; export TRIAGE_ROUTES; dispatch_store picks --room "$2" <<<"$1")
 }
 
-# all_open -> candidates without the judged filter: every open, eligible row.
-all_open() { VERDICTS=/dev/null cmd_candidates; }
+# all_open -> candidates without the judged filter: every open, eligible row. The verb's head pins VERDICTS, so this
+# drives its walk (boardreads.rs candidates) with an empty judged part instead.
+all_open() { load_pool_idle; (export OFF_SAY=1; walk_store open ''); }
 
 # unjudged_rows -> the rows the judge has yet to read, a JSON line each, as a dry fill lists them.
 unjudged_rows() { cmd_fill --dry-run --json | jq -c 'select(.state == "unjudged")'; }
@@ -1041,7 +1039,7 @@ codex_end_item() {
   cp "$REPO_ROOT/.local/lib/codex-rollout.jq" "$HOME/.local/lib/codex-rollout.jq"
   CODEX_SESSIONS="$HOME/.codex/sessions"; CODEX_ROLLOUT_JQ="$HOME/.local/lib/codex-rollout.jq"
   jq -n '{harnesses: {codex: {source: "codex", end_classifier: "codex", headless: true, resume: true, timeout_min: 120, models: {sol: "gpt-6.1-sol"}}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   # bounded: a test fixture value
   jq -cn --argjson e "$2" --arg first "$(date -u -d @1794200000 +%FT%T.000Z)" --arg last "$(date -u -d "@$((1794200000 + ${3:-60}))" +%FT%T.000Z)" \
     '{timestamp: $first, type: "event_msg", payload: {type: "task_started"}},
@@ -1074,7 +1072,7 @@ oc_session() {
 oc_end_item() {
   oc_session "$@"
   jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", max_tier: 1, headless: true, timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
   project game beta "$SANDBOX/repos/game"
   started_item oc lab:game-agent-1 run
@@ -1427,9 +1425,6 @@ memory_moves() {
 awk -v n="$1" "/^MemAvailable/ {\$2 += n * 1048576} 1" "$DISPATCH_MEMINFO" > "$DISPATCH_MEMINFO.moved" && mv "$DISPATCH_MEMINFO.moved" "$DISPATCH_MEMINFO"'
 }
 
-# live_units -> the run units this machine's live runner sessions hold.
-live_units() { live_runs | units_on ''; }
-
 # mem_slots <n> -> a `mem` section with room for n sessions of the 1 GiB guess (none settled to measure): 10 GiB, the
 # 20% floor's 2 GiB, then n GiB and a half free.
 mem_slots() { echo "mem 10485760 $(( 2097152 + $1 * 1048576 + 524288 )) - - - 0"; }
@@ -1480,7 +1475,7 @@ provider_hold_why() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fle
 
 # trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests,
 # and with a harness, a ladder slot open on it (`store trainee-why`, trainee_gate.rs).
-trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
+trainee_why() { trainee_load; route_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
 
 # gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
-gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"status\":\"healthy\",\"db\":\"connected\"}"'; }
+gateway_up() { echo '{"status":"healthy","db":"connected"}' > "$NOTES_FIXTURE/gateway"; }

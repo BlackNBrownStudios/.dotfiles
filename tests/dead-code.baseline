@@ -2,7 +2,6 @@
 # shrinks: an item that loses its last caller is deleted, never added here, unless its caller lives where this lint
 # cannot read (the private repo, a dynamic name) or it is a tool someone runs by hand.
 sh-fn caller_pull  # ar-8003: the admission parity gate (agent_queue_admission.bats) compares it with the Rust port
-sh-fn dispatch_rewake  # private: .config/systemd/user/agentctl@fleet-dispatch-kick.service.d/rewake.conf
 sh-fn dispatch_events_mark  # private: .config/systemd/user/agentctl@fleet-dispatch-events.service.d/rewake.conf, its ExecStartPre
 sh-fn lab_feed_fields  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 sh-fn lab_head_tag  # private: .claude/skills/memory/lab-status/regen-project-index.sh

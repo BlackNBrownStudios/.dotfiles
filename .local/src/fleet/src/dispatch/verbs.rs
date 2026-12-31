@@ -1,4 +1,5 @@
-//! fleet-dispatch's native verbs. The front (bin/fleet-dispatch.rs) runs one after its skew check.
+//! fleet-dispatch's verbs, every one native: the front (bin/fleet-dispatch.rs) runs [`main`], which routes a
+//! call to `store` (cli.rs) or to one of [`VERBS`].
 //! The read verbs (P222: `verdicts`, `report`, `item-tier` and `stopped`) live here:
 //! each loads the dispatch conf (dispatch_conf.rs), reads the files its bash did, and prints what reads.rs
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
@@ -25,8 +26,8 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("stopped", stopped),
     ("adopt-prs", crate::dispatch::adopt::verb),
     ("validate", crate::dispatch::validate::verb),
-    // kit, which a fleet worker answers for the dispatching machine (worker), and hosts, whose
-    // read of the last probe's snapshot is native and whose live read is the bash entry's.
+    // kit, which a fleet worker answers for the dispatching machine (worker), and hosts, which
+    // reads the last probe's snapshot, or every worker now (entry.rs hosts_live_verb).
     ("kit", crate::dispatch::worker::kit),
     // This machine's memory as a start reads it, which the probe asks each worker for (mem).
     ("mem", crate::dispatch::mem::verb),
@@ -50,6 +51,30 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("direct-land", crate::dispatch::direct::direct_land_verb),
     ("promote", crate::dispatch::promote::verb),
     ("route", crate::dispatch::routerows::verb),
+    // The bash entry's verbs P239a moved, each after the entry's head (entry.rs).
+    ("reap", crate::dispatch::entry::reap_verb),
+    ("pull-after", crate::dispatch::entry::pull_after_verb),
+    ("restore", crate::dispatch::entry::restore_verb),
+    ("route-settle", crate::dispatch::entry::route_settle_verb),
+    // P239c: the board and machine reads and a hand start.
+    ("candidates", crate::dispatch::entry::candidates_verb),
+    ("suggest", crate::dispatch::entry::suggest_verb),
+    (
+        "sprint-stalled",
+        crate::dispatch::entry::sprint_stalled_verb,
+    ),
+    (
+        "requested-stalled",
+        crate::dispatch::entry::requested_stalled_verb,
+    ),
+    ("row-state", crate::dispatch::entry::row_state_verb),
+    ("starved", crate::dispatch::entry::starved_verb),
+    ("start", crate::dispatch::entry::start_verb),
+    // P239b: the pass verbs, after the head's lease and forge checks.
+    ("run", crate::dispatch::entry::run_verb),
+    ("kick", crate::dispatch::entry::kick_verb),
+    ("fill", crate::dispatch::entry::fill_verb),
+    ("headroom", crate::dispatch::entry::headroom_verb),
     (
         "trainee-reject",
         crate::dispatch::trainee_verbs::reject_verb,
@@ -76,11 +101,19 @@ pub fn verdicts() -> Result<Vec<String>, i32> {
     Ok(reads::verdict_lines(&latest(None)?, &plan_rules()?))
 }
 
-/// The bash entry of the checkout this binary runs from, for the verbs still bash: a tool of this
-/// crate runs one through it, never through whatever `fleet-dispatch` its PATH names.
-pub fn bash_entry() -> Result<PathBuf, String> {
-    let exe = fleet_base::checkout::own_path().map_err(|e| e.to_string())?;
-    Ok(crate::front::bash_dir(&exe, "fleet-dispatch")?.join("fleet-dispatch"))
+/// fleet-dispatch's front: `store <op>` (cli.rs), a verb of [`VERBS`], or the usage (`-h`, `--help`; anything else
+/// is a bad call, rc 2).
+pub fn main(args: &[String]) -> i32 {
+    let Some((verb, rest)) = args.split_first() else {
+        return super::entry::usage(true);
+    };
+    if verb == "store" {
+        return super::cli::run(rest);
+    }
+    if let Some((_, run)) = VERBS.iter().find(|(name, _)| name == verb) {
+        return run(rest);
+    }
+    super::entry::usage(!matches!(verb.as_str(), "-h" | "--help"))
 }
 
 /// `latest_verdicts`: each row's latest verdict of `file` (none: the store's) as a JSON line;

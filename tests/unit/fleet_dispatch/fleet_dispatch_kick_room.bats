@@ -7,11 +7,3 @@
 load 'main'
 bats_require_minimum_version 1.5.0
 
-@test "kick_cache: a path in the kick's scratch, none outside a kick or with no scratch" {
-  KICK=1 SCRATCH=/s run kick_cache live
-  assert_output /s/kick-live
-  KICK='' SCRATCH=/s run kick_cache live
-  assert_output ''
-  KICK=1 SCRATCH='' run kick_cache live
-  assert_output ''
-}

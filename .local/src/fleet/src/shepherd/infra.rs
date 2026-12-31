@@ -15,7 +15,7 @@ use std::collections::HashSet;
 /// turned the domain red and held cluster work while every node answered (ar-1608). A k3s watch
 /// trip is owned by its red item (fix-red); a high or urgent one reaches the shepherd as its own
 /// `watch:` line (infra_sample).
-fn infra_now() -> Option<String> {
+pub(crate) fn infra_now() -> Option<String> {
     let json = match prom::q(r#"cc:component_status{domain="k3s"}"#, None) {
         Ok(j) => j,
         Err(prom::Unread::NoEndpoint) => {
