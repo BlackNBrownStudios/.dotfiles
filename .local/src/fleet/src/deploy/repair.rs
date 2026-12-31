@@ -400,7 +400,7 @@ pub fn stop_gone_unit(path: &str, indent: &str) {
     }
     let show = |prop: &str| {
         let mut cmd = std::process::Command::new("systemctl");
-        cmd.args(["--user", "show", &unit, "-p", prop, "--value"])
+        cmd.args(["--user", "show", unit, "-p", prop, "--value"])
             .stderr(std::process::Stdio::null());
         fleet_base::code_and_out(&mut cmd)
             .1
@@ -411,12 +411,12 @@ pub fn stop_gone_unit(path: &str, indent: &str) {
         return;
     }
     let mut stop = std::process::Command::new("systemctl");
-    stop.args(["--user", "stop", &unit])
+    stop.args(["--user", "stop", unit])
         .stderr(std::process::Stdio::null());
     if fleet_base::status(&mut stop).is_ok_and(|s| s.success()) {
         let dir = crate::runtime_dir().join("gone-units");
         if fs::create_dir_all(&dir).is_ok() {
-            let _ = fs::write(dir.join(&unit), "");
+            let _ = fs::write(dir.join(unit), "");
         }
         println!("{indent}stopped {unit}, its unit file is gone");
     } else {

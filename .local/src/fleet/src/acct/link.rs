@@ -561,7 +561,7 @@ mod tests {
             s.0.join("elsewhere"),
             "parked, never overwritten"
         );
-        assert!(!present(&bk.join("settings.json")), "replaced in place");
+        assert!(!present(bk.join("settings.json")), "replaced in place");
         // an account with no config yet gets one with first-run done
         assert_eq!(
             fs::read_to_string(alt.join(".claude.json")).unwrap(),
