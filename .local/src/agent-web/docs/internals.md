@@ -9,7 +9,7 @@ A tab's server half is the route and its `src/` module, usually a thin wrapper o
 | Piece | Source |
 |---|---|
 | Overview, Agents and Ops openings | `/api/opening?site=<id>`, `hub_core::opening::page`, drawn by `static/opening.js`; the nine-number strip is `cards::strip`, the widget Bar's values |
-| Home | `/api/home` (`main.rs` `home_board`) is `hub_core::home::build` over `state.json`, agent-queue and Infra's Prometheus read; `static/home.js` |
+| Home | `/api/home` (`home.rs` `home_board`) is `hub_core::home::build` over `state.json`, agent-queue and Infra's Prometheus read; `static/home.js` |
 | Asks and answer cards | Home's Needs you rows open an answer card (`static/waiting.js`) read from the end of the transcript (`transcript::pending_question`); answers go through the `ask-answer` action. Parked asks: `/api/asks/parked` (`boards::ask_list`) |
 | Daily | `/api/focus?t=<target>` (`src/focus.rs`), `hub_core::focus::read` over `notes show --json`; `static/focus.js` |
 | Daily's outbox | `/api/outbox` (`src/outbox.rs`), hub-core `outbox` over `notes outbox show --json`; `static/outbox.js`, its Intake panel `static/triage.js` |
@@ -45,11 +45,11 @@ A tab's server half is the route and its `src/` module, usually a thin wrapper o
 
 `src/index.html` is markup only. Every other file is under `static/`, compiled in with `include_bytes!` and served at `/static/<name>` with no sign-in (`src/assets.rs`): they are public code and carry no data. The scripts share one global scope and load in order without `defer`: `ui.js` (shared helpers and `mutate`), `query.js` (reads), `md.js` (markdown: escapes first, http(s) links only), `charts.js`, `app.js` (tab switch and event stream), `waiting.js`, then one file per tab. Each tab registers `TABS.<name> = { show(), onEvent(ev) }`; a tab opens by its name as the hash.
 
-Assets are linked as `?v=<hash of every asset>` and cached `immutable`; the page is `no-cache`. A CSP allows no inline script and nothing from another origin. Fonts and the shared shell come from `../web-kit/`. Responses but SSE, images and fonts are compressed (`main.rs` `compression`). While the tab is hidden, events only mark the page behind, and it reads once when it comes back.
+Assets are linked as `?v=<hash of every asset>` and cached `immutable`; the page is `no-cache`. A CSP allows no inline script and nothing from another origin. Fonts and the shared shell come from `../web-kit/`. Responses but SSE, images and fonts are compressed (`routes.rs` `compression`). While the tab is hidden, events only mark the page behind, and it reads once when it comes back.
 
 ## Server reads
 
-Every slow source (agent-queue, fleet-bench, Prometheus, the board feed, the session gather) goes through `src/cache.rs`, so a request is answered from memory. A kept read goes stale on its TTL or on one of its event kinds; a stale read is answered at once and one refresh runs behind it, after which the server sends `{"kind":"ready","of":"<cache>"}` and the open tab reads again. A write through this server outdates the caches it changes (`main.rs` `wrote`), so no read waits on a write. File events arrive once per burst (`watcher.rs` `Burst`).
+Every slow source (agent-queue, fleet-bench, Prometheus, the board feed, the session gather) goes through `src/cache.rs`, so a request is answered from memory. A kept read goes stale on its TTL or on one of its event kinds; a stale read is answered at once and one refresh runs behind it, after which the server sends `{"kind":"ready","of":"<cache>"}` and the open tab reads again. A write through this server outdates the caches it changes (`access.rs` `wrote`), so no read waits on a write. File events arrive once per burst (`watcher.rs` `Burst`).
 
 - Not kept, on purpose: `/api/focus` and `/api/outbox` are an editor's base hash, and a stale copy would merge back as a deletion.
 - Kept across restarts: the caches `warm.rs` `kept` lists write `~/.cache/agent-web/kept/<cache>.json` and load it at start (`src/cache/kept.rs`: `RESTART_GAP`, `LOADED_FOR`, `MAX_AGE`). A file that does not read back as this build's type is deleted. A type is listed only when it reads back the same (hub-core `assert_reads_back`).
