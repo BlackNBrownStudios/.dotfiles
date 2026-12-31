@@ -199,6 +199,11 @@ fn action_routable(env: &Env, ask: &Ask) -> bool {
 /// own words) is joined instead (`join_row`): the ask is cancelled naming that row's ask and no
 /// second row is filed. A row `notes ptask add` refuses as an open twin (exit 3) is joined too.
 pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
+    route_physical_as(env, file, when, routed_capability(env, &env.ask(file)))
+}
+
+/// `route_physical` with the capability key the row carries given, for a route that knows its own.
+fn route_physical_as(env: &Env, file: &Path, when: &str, capability: Option<String>) -> bool {
     let ask = env.ask(file);
     let id = ask.get("id");
     let board = board_of(&ask);
@@ -208,7 +213,7 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     if let Some(open) = agent_core::sheet_rows::open_row_ask(&notes, &lead).filter(|o| o != id) {
         return join_row(env, file, when, &board, &open);
     }
-    let row = add_sheet_row(&ask, &board, &q, routed_capability(env, &ask).as_deref());
+    let row = add_sheet_row(&ask, &board, &q, capability.as_deref());
     // An open row of the sheet already names the action: the ask joins its ask. The row an earlier
     // pass of this ask filed is no other's: the ask is closed on it.
     let row = match row {
@@ -428,6 +433,139 @@ pub fn route_knowledge(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
     } else {
         1
     }
+}
+
+/// A hold the human set (`agent-hold`, one `key: value` file per resource): the resource, when it
+/// was set, the human's words, and whether a name already has a GO.
+#[derive(Debug, PartialEq)]
+pub struct Hold {
+    pub resource: String,
+    pub since: String,
+    pub said: String,
+    pub granted: bool,
+    /// Past its `until:`: an until no date reads has passed, as `agent-hold check` reads it.
+    pub over: bool,
+}
+
+/// The holds under `dir` a human set as a `kind: resource` hold, `by: human`, and not past its
+/// `until:`. A load hold is the fleet pacing itself and an agent's carries its own `until`, so neither
+/// is the human's stop. Dot files are `agent-hold`'s temp files mid-rename.
+pub fn human_holds(dir: &Path, now: i64) -> Vec<Hold> {
+    let mut out: Vec<Hold> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .filter_map(|e| {
+            let a = Ask::read(&e.path())?;
+            let until = a.get("until");
+            let over = !until.is_empty()
+                && crate::clock::stamp_epoch(until)
+                    .or_else(|| crate::clock::epoch_of(until))
+                    .is_none_or(|u| now >= u);
+            (a.get("by") == "human" && a.get("kind") == "resource" && !over).then(|| Hold {
+                resource: e.file_name().to_string_lossy().into_owned(),
+                since: a.get("since").to_string(),
+                said: [a.get("quote"), a.get("reason")]
+                    .into_iter()
+                    .find(|w| !w.is_empty())
+                    .unwrap_or_default()
+                    .to_string(),
+                granted: !a.get("granted").is_empty(),
+                over,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.resource.cmp(&b.resource));
+    out
+}
+
+/// The words that ask to undo a stop.
+const RESUME_WORDS: [&str; 10] = [
+    "lift",
+    "resume",
+    "release",
+    "restart",
+    "unpause",
+    "re-enable",
+    "enable",
+    "continue",
+    "go on",
+    "turn back on",
+];
+
+/// The words that say the work was stopped, so a resume word alone (a release, a continue option)
+/// is no ask to lift a stop.
+const STOP_WORDS: [&str; 7] = [
+    "hold", "holds", "held", "stop", "stopped", "paused", "pause",
+];
+
+/// The human hold a resume ask runs against: `text` asks to lift or go on a stop it names, and names
+/// the hold's resource as a word. A hold already granted a GO is left to the judge.
+pub fn resume_against<'a>(holds: &'a [Hold], text: &str) -> Option<&'a Hold> {
+    let any = |words: &[&str]| words.iter().any(|w| has_word(text, w));
+    (any(&RESUME_WORDS) && any(&STOP_WORDS))
+        .then(|| {
+            holds
+                .iter()
+                .find(|h| !h.granted && has_word(text, &h.resource))
+        })
+        .flatten()
+}
+
+/// The words that mark a question as about legal text a page publishes.
+const LEGAL_WORDS: [&str; 5] = [
+    "legal text",
+    "legal pages",
+    "legal page",
+    "privacy policy",
+    "terms of service",
+];
+
+/// The words that make legal text an act of the human's: it is merged, published or shipped.
+const PUBLISH_WORDS: [&str; 7] = [
+    "merge", "publish", "ship", "release", "approve", "live", "pr",
+];
+
+/// The human-only key a legal-text ask is filed under (capabilities.md).
+const LEGAL_KEY: &str = "legal-term";
+
+/// Whether `text` asks to merge or publish legal text. The human's rule is that it needs their yes, so it is no
+/// question for a judge to weigh.
+pub fn legal_text(text: &str) -> bool {
+    let any = |words: &[&str]| words.iter().any(|w| has_word(text, w));
+    any(&LEGAL_WORDS) && any(&PUBLISH_WORDS)
+}
+
+/// The routes that need no judge, run before it: a resume against a hold the human set is refused
+/// with the hold's words (only they lift it), and a question about legal text is the human's
+/// action, a sheet row. 2 when the ask was settled, 1 when it goes on to the judge. As in
+/// `route_knowledge`, only a question that is no audit, blocker or resume.
+pub fn route_unjudged(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
+    let ask = env.ask(file);
+    if kind != "question" || !extra.is_empty() || !ask.get("audit_of").is_empty() {
+        return 1;
+    }
+    let text = format!("{} {}", ask.get("question"), ask.get("options"));
+    let holds = human_holds(
+        &agent_core::store::env_dir("AGENT_HOLD_DIR", "holds"),
+        env.now(),
+    );
+    if let Some(h) = resume_against(&holds, &text) {
+        let why = format!(
+            "refused at post: the human's hold on {} (since {}: {}) stands, and only they lift it",
+            h.resource, h.since, h.said
+        );
+        if !env.closed("cancelled", ask.get("id"), &why) {
+            return 1;
+        }
+        eprintln!("agent-ask post: no ask filed: the human set a hold on {} ({}). It stands until they say so: leave that work stopped.", h.resource, h.said);
+        return 2;
+    }
+    if legal_text(&text) && route_physical_as(env, file, "post", Some(LEGAL_KEY.to_string())) {
+        return 2;
+    }
+    1
 }
 
 /// Refuse at post an ask for a capability the human-only table does not hold: the ask is closed
@@ -749,6 +887,99 @@ pub fn settle_by_verdict(env: &Env, file: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hold(resource: &str, granted: bool) -> Hold {
+        Hold {
+            resource: resource.into(),
+            since: "2026-12-23".into(),
+            said: "until you confirm".into(),
+            granted,
+            over: false,
+        }
+    }
+
+    #[test]
+    fn a_resume_names_the_human_hold_it_runs_against() {
+        let holds = [
+            hold("dispatch", false),
+            hold("runners", false),
+            hold("ci", false),
+        ];
+        // eTDGym
+        let e = "Your holds on dispatch, promote and runners are still on. Lift them to use it?";
+        assert_eq!(
+            resume_against(&holds, e).map(|h| h.resource.as_str()),
+            Some("dispatch")
+        );
+        // xOnC6c
+        let x = "Should I go on with the CI cleanup work you stopped?";
+        // A resume word beside a hold name is no ask to lift it.
+        assert!(resume_against(
+            &holds,
+            "Continue with the release notes, or fix the ci config first?"
+        )
+        .is_none());
+        assert_eq!(
+            resume_against(&holds, x).map(|h| h.resource.as_str()),
+            Some("ci")
+        );
+        // No resume word, no hold named, or a hold already granted a GO: the judge's.
+        assert!(resume_against(&holds, "Is dispatch healthy?").is_none());
+        assert!(resume_against(&holds, "Lift the cache limit?").is_none());
+        assert!(resume_against(&[hold("ci", true)], x).is_none());
+    }
+
+    #[test]
+    fn only_a_human_resource_hold_stands_against_a_resume() {
+        use crate::test_util::{write, Scratch};
+        let s = Scratch::new("human-holds");
+        let put = |name: &str, kind: &str, by: &str, extra: &str| {
+            write(
+                &s.0.join(name),
+                &format!("kind: {kind}\nsince: 2026-12-30\nby: {by}\nquote: stay off\n{extra}"),
+            )
+        };
+        put("inbox", "resource", "human", "");
+        put("cpu", "load", "human", "");
+        put("runners", "resource", "claude", "");
+        put("ci", "resource", "human", "granted: abc\n");
+        put(
+            "old",
+            "resource",
+            "human",
+            "until: 2026-12-01T00:00:00-0800\n",
+        );
+        put(
+            "soon",
+            "resource",
+            "human",
+            "until: 2999-01-01T00:00:00+0000\n",
+        );
+        put(".inbox.tmp1", "resource", "human", "");
+        let got = human_holds(&s.0, 1_798_000_000);
+        assert_eq!(
+            got.iter()
+                .map(|h| (h.resource.as_str(), h.granted))
+                .collect::<Vec<_>>(),
+            [("ci", true), ("inbox", false), ("soon", false)]
+        );
+        assert_eq!(got[1].said, "stay off");
+        assert!(human_holds(&s.0.join("none"), 0).is_empty());
+    }
+
+    #[test]
+    fn legal_text_is_named_by_its_words() {
+        // wLoit5
+        assert!(legal_text(
+            "Merge PR #1985, which names the company on the legal pages?"
+        ));
+        assert!(legal_text("Publish the new Privacy Policy?"));
+        assert!(!legal_text(
+            "Does the vendor's terms of service permit scraping?"
+        ));
+        assert!(!legal_text("Merge the legally-minded refactor?"));
+        assert!(!legal_text("Rename the legal_entity field?"));
+    }
 
     #[test]
     fn a_word_match_is_whole_and_blind_to_case() {

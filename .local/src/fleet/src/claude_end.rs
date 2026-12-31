@@ -7,14 +7,20 @@
 use crate::ere::Ere;
 use crate::json::{self, Value};
 
-/// How a transcript says its session ended: `provider` (an `API Error: <code>` line) or `limit`
-/// (the plan's usage limit), the code (empty for a limit) and the minute it said so.
+/// How a transcript says its session ended: `provider` (an `API Error:` line with a leading HTTP
+/// code, a parenthesised status or errno, or the NETWORK wording) or `limit` (the plan's usage
+/// limit), the code (the leading number, else the `(429)` or `(EAI_AGAIN)` it names, else empty) and
+/// the minute it said so.
 #[derive(Debug, PartialEq)]
 pub struct End {
     pub reason: &'static str,
     pub code: String,
     pub at: String,
 }
+
+/// The CLI's wording for a network fault with no code: such a line ends the turn as a provider stop,
+/// where any other code-less `API Error:` (an output token limit, a safeguard) is neither end.
+const NETWORK: &str = "API Error: (Can.t reach|Connection |The response stopped arriving)";
 
 /// Whether a transcript record is the CLI's own error line. The session outcomes' `api_error` counts
 /// the same records.
@@ -51,12 +57,16 @@ pub fn claude_end(tx: &str) -> Option<End> {
         .collect::<Vec<_>>()
         .join(" ");
     let code = Ere::new("API Error: ([0-9]+)").group(&text, 1);
-    let reason = if !code.is_empty() {
-        "provider"
+    let (reason, code) = if !code.is_empty() {
+        ("provider", code)
     } else if Ere::icase("weekly limit|usage limit|hit your .*limit").is_match(&text) {
-        "limit"
+        ("limit", code)
     } else {
-        return None;
+        let code = Ere::new(r"API Error: [^(]*\(([0-9]{3}|E[A-Z_]+)\)").group(&text, 1);
+        if code.is_empty() && !Ere::new(NETWORK).is_match(&text) {
+            return None;
+        }
+        ("provider", code)
     };
     let stamp = last.at("timestamp");
     let stamp = if stamp.truthy() {
