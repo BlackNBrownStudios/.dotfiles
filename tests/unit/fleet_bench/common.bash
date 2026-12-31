@@ -194,6 +194,11 @@ case "$4" in
             !gone' "$B" > "$B.new" && mv "$B.new" "$B" ;;
   done) [ "$6" = --proof ] || exit 8
         [ ! -e "$B.done-fails" ] || exit 1
+        # $B.kids is `<row> <its open children>`: notes refuses that row's close unless --children says where they go
+        if read -r kr kc < "$B.kids" 2>/dev/null && [ "$kr" = "$5" ] && [[ " $* " != *" --children "* ]]; then
+          echo "Error: $5 has 1 open child row(s) ($kc); pass --children drop to close them with it, or --children <id> to move them under another row" >&2
+          exit 1
+        fi
         awk -F'\t' -v q="$5" '(q ~ /^[a-z]+-[0-9]+$/ ? index($4, "<!-- id:" q " ") : index($3, q) == 1) == 0' "$B" > "$B.new" && mv "$B.new" "$B" ;;
 esac
 NS
