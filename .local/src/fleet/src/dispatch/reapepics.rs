@@ -342,10 +342,12 @@ fn row_of(board: &Value, id: &str) -> bool {
     board
         .at("rows")
         .items()
+        .iter()
         .filter(|r| text_at(r, "state") != "done" && !text_at(r, "text").starts_with(VERIFY_TITLE))
         .any(|r| {
             r.at("tags")
                 .items()
+                .iter()
                 .any(|t| t.as_str() == Some(tag.as_str()))
         })
 }
