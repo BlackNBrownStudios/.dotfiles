@@ -249,7 +249,7 @@ fn pass_steps(c: &Call) -> Result<i32, String> {
         ),
     ]);
     let file = Path::new(need(c, "--file")?);
-    let Some(old) = crate::store::read_back(file) else {
+    let Some(old) = crate::store::read_or_set_aside(file) else {
         return Ok(1);
     };
     let log = newest(&old, &line.to_json(), STEPS_KEEP);

@@ -100,7 +100,7 @@ fn stores() -> Stores {
 /// Keep the damaged list current: `repo` off it when `ok`, on it otherwise.
 fn remember(repo: &str, ok: bool) {
     let file = damaged_file();
-    let Some(text) = crate::store::read_back(&file) else {
+    let Some(text) = crate::store::read_or_set_aside(&file) else {
         return;
     };
     let mut lines: Vec<String> = text

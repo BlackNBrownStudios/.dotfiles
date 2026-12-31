@@ -473,7 +473,7 @@ pub fn tree_fold(key: &str) -> String {
         return String::new();
     }
     let f = dir.join("open");
-    let Some(text) = crate::store::read_back(&f) else {
+    let Some(text) = crate::store::read_or_set_aside(&f) else {
         return String::new();
     };
     let open: Vec<String> = text.lines().map(String::from).collect();

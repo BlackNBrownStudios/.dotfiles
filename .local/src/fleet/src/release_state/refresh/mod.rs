@@ -174,8 +174,8 @@ fn refresh(only: &[String]) -> Result<String, String> {
         return Err(format!("another refresh holds {}", lock.display()));
     };
     let state = dir.join("state.json");
-    let prev = agent_core::files::read_or_empty(&state)
-        .map_err(|e| format!("cannot read {}, left as it is: {e}", state.display()))?;
+    let prev = crate::store::read_or_set_aside(&state)
+        .ok_or_else(|| format!("cannot read {}, left as it is", state.display()))?;
     let prev = json::parse(&prev).unwrap_or(Value::Obj(Vec::new()));
     let (reg, targets) = targets(&project_map::map_path(), only)?;
     let projects: BTreeSet<&str> = targets.iter().map(|(p, _)| p.as_str()).collect();

@@ -34,7 +34,10 @@ pub(super) fn run(stop: &mut Stop) -> Verdict {
     if crate::mtime(&f).zip(recent).is_some_and(|(t, r)| t > r) {
         return None;
     }
-    let had: u64 = crate::store::read_back(&f)?.trim().parse().unwrap_or(0);
+    let had: u64 = crate::store::read_or_set_aside(&f)?
+        .trim()
+        .parse()
+        .unwrap_or(0);
     let _ = fs::write(&f, format!("{had}\n"));
     let q = format!("sum(increase(claude_code_cost_usage_USD_total{{session_id=\"{sid}\"}}[7d]))");
     let body = agent_core::prom::q_for(&q, None, "3").ok()?;

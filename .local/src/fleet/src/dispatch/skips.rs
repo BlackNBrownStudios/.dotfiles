@@ -75,7 +75,7 @@ fn put(path: &Path, slug: &str, gate: Option<&str>, now: i64) {
         );
         return;
     };
-    let Some(text) = crate::store::read_back(path) else {
+    let Some(text) = crate::store::read_or_set_aside(path) else {
         return;
     };
     let _ = agent_core::files::replace(path, kept(&text, slug, gate, now));
@@ -116,16 +116,23 @@ mod tests {
     }
 
     #[test]
-    fn put_leaves_a_file_it_cannot_read_as_it_is() {
+    fn put_sets_a_file_it_cannot_read_aside_whole_before_it_writes() {
         let s = Scratch::new("skips-bad");
         let path = s.0.join("item-skips.tsv");
         let bad = b"a\tg\t7\n\xff\n";
         fs::write(&path, bad).unwrap();
         put(&path, "b", Some("h"), 7);
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            bad,
-            "not replaced by b's stamp alone"
-        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "b\th\t7\n");
+        let aside: Vec<_> = fs::read_dir(&s.0)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".item-skips.tsv.unreadable-")
+            })
+            .collect();
+        assert_eq!(aside.len(), 1, "the unread stamps are kept beside it");
+        assert_eq!(fs::read(aside[0].path()).unwrap(), bad);
     }
 }

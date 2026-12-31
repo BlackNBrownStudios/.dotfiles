@@ -302,7 +302,8 @@ fn sprint_stalled(input: &str) -> Result<i32, String> {
         return Err("notes board --json failed or has no sprints".into());
     }
     let open = sprint_open(&reads.board_text, input)?;
-    let before = agent_core::files::read_or_empty(&seen_file).map_err(cannot)?;
+    let before = crate::store::read_or_set_aside(&seen_file)
+        .ok_or_else(|| format!("{}: unreadable, left as it is", seen_file.display()))?;
     let s = sight(
         &open,
         &reads.linked,
