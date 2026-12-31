@@ -686,7 +686,7 @@ start_item_done() {
     # before it). Another session holds it, as another start would: no launch failed.
     live_held=$((live_held + 1)); item_skip "$PICKED" live "$slug"; return 4
   elif [ "$rc" -eq 7 ] || [ "$rc" -eq 4 ]; then
-    # rc 4: the start found the item's PR merged (startload.rs MERGED) or approved at its head (approved_landing), landing or closing with no session:
+    # rc 4: the start found the item's PR merged (startload.rs MERGED) or approved at its head, which lands headless (approved_landing): no session
     # starts on it and no launch failed. FAILED here ended every kick of 2026-12-30 (ar-12558).
     # the start refused it: its hold:<resource> went pending after the pick (runnable leaves out one held before it).
     # A planned wait, not a failed launch: FAILED here paged fleet-liveness on hold:ar-8003-landings (ar-8741).
