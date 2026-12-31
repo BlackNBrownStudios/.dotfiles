@@ -341,7 +341,7 @@ propose() {
   sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
   sheet '- [ ] #agent #from/ab12cd34 #want/human fix(ui): the lobby timer skips a second #owner/agent\n- [ ] #agent #from/ab12cd34 #want/human chore(ui): drop the unused lobby banner #owner/agent\n- [ ] #agent #from/ab12cd34 fix(ui): the pause menu ignores a gamepad #owner/agent\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(ui): the lobby timer skips a second #normal #why/fault #size/s"], "lane": "agent"}' \
-    '{"n": 2, "action": "improvement", "project": "scratch", "why": "not critical"}' \
+    '{"n": 2, "action": "improvement", "project": "scratch", "why": "not critical", "goal": "the lobby shows no banner", "check": "the lobby page is read"}' \
     '{"n": 3, "action": "file", "rows": ["fix(ui): the pause menu ignores a gamepad #normal #why/fault #size/s"], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
