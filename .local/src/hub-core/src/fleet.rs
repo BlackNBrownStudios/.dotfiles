@@ -951,9 +951,14 @@ pub(crate) fn layer() -> settings::Paths {
     ))
 }
 
-/// Whether runner `name`, whose conf is `conf`, is on.
-fn is_on(paths: &Paths, name: &str, conf: &Path) -> bool {
-    Settings::load_or_empty(paths.settings.clone()).runner_on(name, conf)
+/// Runner `name`'s conf.
+fn conf_path(paths: &Paths, name: &str) -> PathBuf {
+    paths.agents.join(format!("{name}.conf"))
+}
+
+/// Whether runner `name` is on.
+fn is_on(paths: &Paths, name: &str) -> bool {
+    Settings::load_or_empty(paths.settings.clone()).runner_on(name, &conf_path(paths, name))
 }
 
 /// One activity.log line, `[<iso time>] outcome=<WORD> <detail>` (agent-proof.sh).
