@@ -532,9 +532,8 @@ def self_test():
     deleted fails where the same Rust with bash deleted, Rust under the floor, test code and a lowered
     ratio pass; over the bar, a change porting over it fails though the ratio falls; a change writing a
     bad conf line fails, and a bad or missing conf at the base skips. Rule 6: a path added to the allowed
-    list or a listed file with more code lines than at the base fails, a dropped path, a cut file, a grown
-    file the list does not name and a deleted listed file pass, a new file at a listed path the base has
-    no file for fails, and no list at the base skips."""
+    list, a listed file grown since the base or a new file at a listed path the base lacks fails; a dropped
+    path, a cut file, an unlisted grown file and a deleted listed file pass; no list at the base skips."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
