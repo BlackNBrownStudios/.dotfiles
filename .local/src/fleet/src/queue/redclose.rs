@@ -1238,7 +1238,7 @@ mod tests {
             &[("resolve gw-errors --pr o/r#5", 0, "")],
         );
         assert_eq!(
-            probe(&p, "resolve", "gw-errors", "o/r#5"),
+            probe(&p, "resolve", "gw-errors", "o/r#5", false),
             (0, "watch: gw-errors OK".to_string())
         );
         assert_eq!(
@@ -1246,7 +1246,7 @@ mod tests {
             ["watch-companion-loop resolve gw-errors --pr o/r#5"]
         );
         let bare = fake(&["watch-companion-loop"], &[("recheck gw-errors", 0, "")]);
-        probe(&bare, "recheck", "gw-errors", "");
+        probe(&bare, "recheck", "gw-errors", "", false);
         assert_eq!(
             bare.calls.borrow().as_slice(),
             ["watch-companion-loop recheck gw-errors"]
