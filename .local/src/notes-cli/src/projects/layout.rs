@@ -183,6 +183,10 @@ pub(super) fn is_loose_plan(fname: &str, open: Option<(u32, u32, u32)>) -> bool 
 ///    already exists - two records of the same version is the ambiguity being removed,
 ///    so a collision is an error rather than a silent pick.
 /// 3. An emptied `changelog/` or `ai/` is removed.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: a frozen version into its new place"
+)]
 pub fn migrate(p: &Profile, log: &Logger, name: &str) -> Result<()> {
     let dir = migrate_dir(p, name)?;
     let versions = dir.join("versions");
@@ -211,10 +215,6 @@ pub fn migrate(p: &Profile, log: &Logger, name: &str) -> Result<()> {
                     dest.display()
                 );
             }
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "a real move: a frozen version into its new place"
-            )]
             fs::rename(&src, &dest)?;
             moved += 1;
         }

@@ -38,21 +38,19 @@ fn the_default_scope_is_the_whole_vault() {
     )
     .unwrap();
 
-    let out = fleet_base::output(
-        Command::new(env!("CARGO_BIN_EXE_notes"))
-            .args(["find", "--", "kt gift"])
-            .env("HOME", &root)
-            .env("NOTES_CONFIG", &config)
-            .env("NOTES_PROFILE", "personal")
-            .env(
-                "AGENT_ADMISSION_FILE",
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../../tests/fixtures/admission/admission.json"
-                ),
+    let mut find = Command::new(env!("CARGO_BIN_EXE_notes"));
+    find.args(["find", "--", "kt gift"])
+        .env("HOME", &root)
+        .env("NOTES_CONFIG", &config)
+        .env("NOTES_PROFILE", "personal")
+        .env(
+            "AGENT_ADMISSION_FILE",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../tests/fixtures/admission/admission.json"
             ),
-    )
-    .unwrap();
+        );
+    let out = fleet_base::output(&mut find).unwrap();
     let _ = fs::remove_dir_all(&root);
     assert!(
         out.status.success(),

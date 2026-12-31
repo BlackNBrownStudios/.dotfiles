@@ -91,6 +91,10 @@ pub fn move_to_profile(p: &Profile, log: &Logger, name: &str, dest: &str) -> Res
 /// [`move_to_profile`] with the profile lookup injected, so the refusals are testable
 /// without a config file. Every check runs before the first write: a refused move leaves
 /// both trees and both indexes exactly as they were.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: the project dir to its new lane's root"
+)]
 pub(super) fn move_with(
     src: &Profile,
     log: &Logger,
@@ -142,10 +146,6 @@ pub(super) fn move_with(
     });
 
     fs::create_dir_all(&dest_root)?;
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a real move: the project dir to its new lane's root"
-    )]
     fs::rename(&from, &to)?;
     for (idx, content) in src_index.iter().chain(dest_index.iter()) {
         md::write_atomic(idx, content)?;
