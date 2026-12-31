@@ -977,6 +977,7 @@ impl<'a> Run<'a> {
         let queued = self.queue();
         self.stamp();
         queued?;
+        self.gate_split_waiters();
         self.start()
     }
 }
