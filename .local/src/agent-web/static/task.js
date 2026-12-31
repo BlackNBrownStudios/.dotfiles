@@ -50,10 +50,12 @@ function taskActions(d) {
 }
 
 // A move goes to a project the board feed lists (/api/board's `projects`, the read Board's own
-// dialogs used), read for the row's project; a read that fails is said on the line.
+// dialogs used), read for the row's project; a read that fails is said on the line. It reads past
+// the query cache (apiRead): that holds one /api/board answer, Board's view, which this read must
+// not replace.
 async function taskMove(id, r, say) {
   let feed;
-  try { feed = await query("/api/board?" + new URLSearchParams({ scope: r.profile + "/" + r.project })); } catch (e) { say(`Could not read the projects to move to: ${e.message}`, true); return; }
+  try { feed = await apiRead("/api/board?" + new URLSearchParams({ scope: r.profile + "/" + r.project })); } catch (e) { say(`Could not read the projects to move to: ${e.message}`, true); return; }
   if (taskId() === id) bFormOpen("move", r, say, feed?.projects || []);
 }
 

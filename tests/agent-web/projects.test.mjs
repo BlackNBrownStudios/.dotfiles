@@ -1567,7 +1567,7 @@ test("a refused task edit keeps its dialog open with what was typed; a done one 
 // opens Board's own (b-<kind>), with the row's text in it; nothing is typed on the page.
 test("the task head's done, drop, move, edit, priority and tags open Board's dialog with the row's text", async () => {
   await taskWithActions(ALL_ACTIONS);
-  vm.runInContext(`bst.feed = null`, ctx);
+  vm.runInContext(`bst.feed = null; QUERY.delete("/api/board"); globalThis.boardKept = { rows: [] }; queryEntry("/api/board").path = "/api/board?q=menu&scope=bnb%2Fdemo"; queryEntry("/api/board").data = boardKept`, ctx);
   for (const [verb, dlg, field] of [["done", "b-done", "b-done-in"], ["drop", "b-drop", "b-drop-in"], ["move", "b-move", "b-move-dest"],
     ["edit", "b-edit", "b-edit-in"], ["prio", "b-priority", "b-priority-prio"], ["tag", "b-tag", "b-tag-in"]]) {
     vm.runInContext(`bst.form = null`, ctx);
@@ -1582,6 +1582,7 @@ test("the task head's done, drop, move, edit, priority and tags open Board's dia
   assert.ok(ctx.sent.some((s) => s.u === "/api/board?scope=bnb%2Fdemo"), "the move read the board feed");
   assert.match(box("b-move-body").innerHTML, /<option value="garden">garden<\/option>/);
   assert.doesNotMatch(box("b-move-body").innerHTML, /<option value="demo">/, "never the row's own project");
+  assert.equal(vm.runInContext(`queryPeek("/api/board").data === boardKept && queryPeek("/api/board").path`, ctx), "/api/board?q=menu&scope=bnb%2Fdemo", "Board's kept view is not replaced by the move's read");
 });
 
 test("a move whose project read fails says so on the page and opens no dialog", async () => {
@@ -1589,7 +1590,7 @@ test("a move whose project read fails says so on the page and opens no dialog", 
   const was = ctx.fetch;
   ctx.fetch = async (u, o) => (u.startsWith("/api/board") ? { ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "notes projects failed" } : was(u, o));
   try {
-    vm.runInContext(`bst.form = null; QUERY.delete("/api/board")`, ctx);
+    vm.runInContext(`bst.form = null`, ctx);
     taskClick("move");
     await settle(); await settle();
     assert.equal(vm.runInContext("bst.form", ctx), null);
