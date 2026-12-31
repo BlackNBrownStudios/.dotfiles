@@ -143,11 +143,8 @@ pub fn alerts_held(watches: &str, now: i64, keep: bool) -> Result<String, String
         secs("TRIAGE_CLEAR_HOLD")?,
     );
     let file = set("TRIAGE_ALERT_SEEN_FILE");
-    let prior = match std::fs::read_to_string(&file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("alerts-held: cannot read {file}: {e}")),
-    };
+    let prior = agent_core::files::read_or_empty(std::path::Path::new(&file))
+        .map_err(|e| format!("alerts-held: cannot read {file}: {e}"))?;
     let (text, keys) = held(&prior, listed(watches, now), now, settle, hold, clear);
     if keep {
         reds_ops::keep_since(&file, &text)
