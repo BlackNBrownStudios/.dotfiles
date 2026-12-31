@@ -2,7 +2,8 @@
 //! board row can carry goes back to that row with the gate. This is the one home of what a row can
 //! carry: the reap step that returns those items, the starved branch that names one still queued,
 //! and `fleet-bench pipeline --check held` all read `Queue`. The watch counts every queued item with a
-//! hold, so an exception in what the reap moves reads as red, not clean (ar-12145). An item with a
+//! hold, so an exception in what the reap moves reads as red, not clean (ar-12145); it lets be a wait the
+//! queue is the one home of by its writer's contract (Queue::queue_home, ar-13003). An item with a
 //! PR, a pushed branch, a salvage or a command goes back too: the row's next promote reopens that
 //! item with its work instead of filing a new one (reopen_promoted, ar-11992); a job with no row
 //! gets one filed, gated on its date.
@@ -33,6 +34,16 @@ const PAUSE: &str = "^hold[:/][A-Za-z0-9._-]+ \\(since ";
 /// The hold of an item a pr gate holds on a PR still open, as hold.rs tag_hold prints it (in either
 /// spelling, `pr/o/r/N` or `pr:o/r#N`): the row carries it as `#pr/`. Not a validate's "which <slug> reviewed", nor a PR closed unmerged.
 const OPEN_PR: &str = "^pr(:[^ ]+#|/[^ ]+/)[0-9]+ not merged$";
+
+/// The hold of a land step on the PR its pair's validate reviewed, as hold.rs after_hold prints it: the
+/// add queues it held by design (addsteps admit `queue_holds`) and that PR's merge releases it.
+const REVIEWED_PR: &str = "^pr(:[^ ]+#|/[^ ]+/)[0-9]+ not merged, which [^ ]+ reviewed$";
+
+/// Whether a hold never clears by itself (hold.rs after_hold `never releases`, taken_wait `never
+/// clears`): it needs a person, wherever the item waits.
+fn dead(hold: &str) -> bool {
+    hold.contains(" never releases") || hold.contains(" never clears")
+}
 
 /// Whether the item's `after:` names the slug.
 pub(super) fn follows(it: &Value, slug: &str) -> bool {
@@ -136,6 +147,8 @@ pub struct Queue<'a> {
     rbw: Ere,
     pause: Ere,
     pr: Ere,
+    reviewed: Ere,
+    asked: Ere,
     file: Ere,
     /// The projects of the queued items whose rows go on a lab sheet (row_home).
     boarded: HashSet<String>,
@@ -170,6 +183,8 @@ impl<'a> Queue<'a> {
             rbw: Ere::new("^rbw[:/ ][^ ]+ \\(not in rbw yet\\)$"),
             pause: Ere::new(PAUSE),
             pr: Ere::new(OPEN_PR),
+            reviewed: Ere::new(REVIEWED_PR),
+            asked: Ere::new(PENDING_ASK),
             file: Ere::new(FILE_HOLD),
             boarded: active
                 .iter()
@@ -379,16 +394,32 @@ impl<'a> Queue<'a> {
 
     /// Every queued item with a hold, whatever its kind and whether or not a step moves it: the queue
     /// holds only work that can start now, so one that stays held is the fault the check names. Not a
-    /// desk wait (hold.rs desk_wait: behind a turn, or the human away), which clears by its own path, and not an item with
-    /// no hold shown.
+    /// desk wait (hold.rs desk_wait: behind a turn, or the human away), which clears by its own path, not
+    /// a wait the queue is the one home of (queue_home), and not an item with no hold shown.
     pub fn held(&self) -> Vec<&'a Value> {
         let held = |it: &&&Value| {
             let why = why(it);
             !why.is_empty()
                 && !(gatetag::leads_with(&why, "hold")
                     && [" (behind ", " (desk:"].iter().any(|d| why.contains(d)))
+                && (dead(&why) || !self.queue_home(it, &why))
         };
         self.queued.iter().filter(held).copied().collect()
+    }
+
+    /// A wait whose one home is the queue by its writer's own contract, so no step should move it
+    /// (ar-13003: queue-held came back after three reap fixes on these two):
+    /// - a land step on the PR its pair's validate reviewed (REVIEWED_PR): admit queues it held
+    ///   (`queue_holds`), the reap leaves it (OPEN_PR), and that PR's merge starts it;
+    /// - a machine filer's item with no row that no return files one for (hold::files_row_kind, behind
+    ///   a pending ask on a boarded project only): its filer files it again when due, so a return
+    ///   would drop the gate it waits on.
+    fn queue_home(&self, it: &Value, why: &str) -> bool {
+        let from = key_text(it, "from");
+        let files_row = hold::files_row_kind(&from, self.asked.is_match(why))
+            && self.boarded.contains(&key_text(it, "project"));
+        self.reviewed.is_match(why)
+            || (key_text(it, "row").is_empty() && from.starts_with("auto:") && !files_row)
     }
 
     /// A line an item of `held` queued before `cut`: a reap step that failed (its log says why), a
@@ -862,11 +893,16 @@ mod tests {
         assert_eq!(q.overdue(cut + 1).len(), 2);
     }
 
-    /// The check counts what no step moves, whatever its kind, and only a desk turn is let be (ar-12146).
+    /// The check counts what no step moves, whatever its kind, and lets be only a desk turn (ar-12146)
+    /// and a wait the queue is the one home of (ar-13003).
     #[test]
     fn the_check_counts_every_queued_hold_but_a_desk_turn() {
         let items = [
-            it("nosheet", "at:20:00", r#"{"row":""}"#),
+            it(
+                "nosheet",
+                "at:20:00",
+                r#"{"row":"","from":"session","project":"nosheet"}"#,
+            ),
             it(
                 "red",
                 "file a/b.rs, which hc-2271 changes",
@@ -884,6 +920,40 @@ mod tests {
             .map(|it| key_text(it, "slug"))
             .collect();
         assert_eq!(held, ["nosheet", "red", "outside"]);
+    }
+
+    /// ar-13003: queue-held came back on land steps waiting on their pair's reviewed PR and on a rowless
+    /// epic verify held to a date, each queued by its writer's own contract.
+    #[test]
+    fn the_check_lets_be_a_wait_the_queue_is_the_one_home_of_unless_it_never_clears() {
+        let reviewed = "pr:o/r#7915 not merged, which validate-ar-1 reviewed";
+        let epic = r#"{"row":"","from":"auto:epics","tags":"verify at/2026-12-31/2100"}"#;
+        let items = [
+            it("land", reviewed, r#"{"row":"","from":"item:ar-1","after":"validate-ar-1"}"#),
+            it("landrow", &reviewed.replace("7915", "7996"), r#"{"after":"validate-ar-1"}"#),
+            it("verify", "at/2026-12-31/2100", epic),
+            // a red triage files again: no return files it a row
+            it("open", "pr:o/r#9 not merged", r#"{"row":"","from":"auto:red"}"#),
+            // these count: a PR its validate reviewed closed unmerged, a machine filer's item whose hold
+            // never clears, one behind an ask whose return files it a row
+            it(
+                "closed",
+                "after v closed ok, but o/r#8, the PR it reviewed, closed unmerged, dead: it never releases; settle-after --all sends it back to its row",
+                r#"{"row":""}"#,
+            ),
+            it(
+                "deadauto",
+                "after x closed cancelled, dead: it never releases (queue x again, or set after= without it)",
+                epic,
+            ),
+            it("askepic", "ask:k=a+b (pending)", epic),
+        ];
+        let held: Vec<String> = q(&items)
+            .held()
+            .iter()
+            .map(|it| key_text(it, "slug"))
+            .collect();
+        assert_eq!(held, ["closed", "deadauto", "askepic"]);
     }
 
     #[test]
