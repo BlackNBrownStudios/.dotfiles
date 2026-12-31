@@ -19,8 +19,8 @@ import subprocess
 
 import hooklib
 
-# merge_proof_branch: the one reader of a repo's default branch (fleet-states.md Owners).
-MERGE_PROOF_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".local", "lib", "agent-merge-proof.sh")
+# `agent-core merge-proof`: the one reader of a repo's default branch (fleet-states.md Owners).
+AGENT_CORE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".local", "bin", "agent-core")
 NEW_BRANCH_SHORT = set("bBcCd")  # also inside a cluster: -qb
 NEW_BRANCH_LONG = ("--orphan", "--detach")
 
@@ -47,15 +47,17 @@ def deployed(d):
 
 
 def default_ref(top):
-    """origin's default branch as <remote>/<branch>, as merge_proof_ref reads it (home-config:
+    """origin's default branch as <remote>/<branch>, as `agent-core merge-proof ref` reads it (home-config:
     forgejo/master); "" when it cannot tell."""
-    r = subprocess.run(["bash", "-c", '. "$1" && merge_proof_ref "$2"', "checkout-guard", MERGE_PROOF_LIB, top],
-                       capture_output=True, text=True, timeout=3)
+    try:
+        r = subprocess.run([AGENT_CORE, "merge-proof", "ref", top], capture_output=True, text=True, timeout=3)
+    except OSError:
+        return ""
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def default_branch(top):
-    """origin's default branch name, as merge_proof_branch reads it; "" when it cannot tell."""
+    """origin's default branch name, as `agent-core merge-proof branch` reads it; "" when it cannot tell."""
     return default_ref(top).partition("/")[2]
 
 
