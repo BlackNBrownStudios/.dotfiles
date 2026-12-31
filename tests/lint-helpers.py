@@ -58,7 +58,7 @@ def scan(root):
     return hits
 
 
-def self_test():
+def run_controls():
     """A clean tree passes, and each planted copy outside its home fails by name."""
     plants = {
         'clock': 'fn f() -> u64 { std::time::SystemTime::now()\n    .duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) }\n',
@@ -89,7 +89,7 @@ def self_test():
 
 def main(argv):
     if argv == ['--self-test']:
-        return 0 if self_test() else 1
+        return 0 if run_controls() else 1
     hits = scan(ROOT)
     print('\n'.join(hits))
     return 1 if hits else 0

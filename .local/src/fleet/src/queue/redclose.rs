@@ -635,9 +635,7 @@ fn text(item: &Value, k: &str) -> String {
 pub(crate) fn sentinel_state() -> PathBuf {
     match std::env::var_os("SENTINEL_STATE").filter(|v| !v.is_empty()) {
         Some(d) => PathBuf::from(d),
-        None => {
-            agent_core::paths::home_or_empty().join(".local/state/watch-companion")
-        }
+        None => agent_core::paths::home_or_empty().join(".local/state/watch-companion"),
     }
 }
 
