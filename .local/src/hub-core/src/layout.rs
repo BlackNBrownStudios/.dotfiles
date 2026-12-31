@@ -1,6 +1,5 @@
-//! The hub's tabs, in order, for both surfaces: the `hub` TUI's tab bar and agent-web's. Each
-//! surface lists its tabs from here and a test on each side fails when they drift, so the two
-//! cannot name or order a tab differently. The layout and its rules: `docs/dashboards.md`.
+//! Canonical tabs for the terminal and web. Web-only openings wrap the same site groups without
+//! changing terminal digits; each surface's tests pin its projection (docs/dashboards.md).
 
 /// One inner tab: a strip entry inside one tab that shows a named group of that tab's sections.
 /// Its id is the `#tab/id` URL word; a section id names it too, for the inner tab holding it.
@@ -37,6 +36,8 @@ pub struct Tab {
 /// (this source is public): home-config's `config/sites.yaml` maps each id to its host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Site {
+    /// The web opening tab; terminal tabs and their digits remain in TABS.
+    pub opening: &'static str,
     pub id: &'static str,
     /// The site's name: its link in agent-web's site switcher, and its heading on the bare page
     /// (no site list), which has no switcher.
@@ -50,18 +51,22 @@ pub const BRAND: &str = "kblab";
 /// the agents, and ops. Every tab is on exactly one (`every_tab_is_on_one_site` checks).
 pub const SITES: [Site; 4] = [
     Site {
+        opening: "kblab",
         id: "kblab",
         title: "Overview",
     },
     Site {
+        opening: "home",
         id: "work",
         title: "Work",
     },
     Site {
+        opening: "agents",
         id: "agents",
         title: "Agents",
     },
     Site {
+        opening: "ops",
         id: "ops",
         title: "Ops",
     },
@@ -75,6 +80,33 @@ pub fn site(id: &str) -> Option<&'static Site> {
 /// The tabs one site shows, in order.
 pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
     TABS.iter().filter(move |t| t.site == id)
+}
+
+/// Web tabs insert each site's Home without changing the terminal's tab bar.
+pub fn web_tabs() -> impl Iterator<Item = Tab> {
+    SITES.iter().flat_map(|s| {
+        let opening = (!site_tabs(s.id).any(|t| t.id == s.opening)).then_some(Tab {
+            id: s.opening,
+            site: s.id,
+            group: "",
+            title: "Home",
+            question: "Is everything OK?",
+            sections: if s.id == "agents" {
+                &["vitals", "agents"]
+            } else {
+                &["ops"]
+            },
+            inner: &[],
+        });
+        opening
+            .into_iter()
+            .chain(site_tabs(s.id).copied().map(move |mut t| {
+                if t.id == s.opening {
+                    t.title = "Home";
+                }
+                t
+            }))
+    })
 }
 
 // Flow's sections, each listed once: the first `FLOW_WORK` are its Work inner tab's, the rest its
@@ -92,12 +124,7 @@ const FLOW_SECTIONS: &[&str] = &[
 const FLOW_WORK: usize = 7; // mechanism: where Work's sections end in FLOW_SECTIONS, layout and no operator choice
 
 pub const TABS: [Tab; 16] = [
-    // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
-    // (`cards::overview`), each opening its tab on its own site's host, each section under a
-    // heading that opens its site, the vitals (fleet-bench's KPIs against their targets) leading
-    // the Agents section. The agents and ops sites have no root of their own: `#agents` and `#ops`
-    // land on their section here (`RETIRED`). Then the Directory, every system the site list names
-    // in one table, its section a facet (`sites::List::directory`).
+    // The terminal Overview keeps its sections and aliases. Web openings are inserted by web_tabs.
     Tab {
         id: "kblab",
         site: "kblab",
@@ -403,7 +430,7 @@ pub const TABS: [Tab; 16] = [
             },
         ],
     },
-    // Alerts leads the ops site, so its host opens on what is firing (a site opens on its first tab).
+    // Alerts leads the terminal Ops tabs; the web Home is inserted before it.
     Tab {
         id: "alerts",
         site: "ops",
@@ -623,7 +650,7 @@ pub const RETIRED: &[(&str, &str)] = &[
     ("stack", "flow"),
     // The Agents and Ops roots: their cards were the Overview's Agents and Ops sections, so an old
     // `#agents` or `#ops` opens that section (`section`), the vitals leading Agents (2026-12-18,
-    // P4 of after-teh-kblab-refafotdc-cached-teacup.md). Each site's host opens on its first tab.
+    // P4 of after-teh-kblab-refafotdc-cached-teacup.md). The terminal keeps these aliases; the web has Home.
     ("agents", "kblab"),
     ("ops", "kblab"),
 ];
@@ -720,7 +747,7 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("kblab", "vitals", "kblab", "agents"),
     ("agents", "vitals", "kblab", "agents"),
     // The Agents and Ops roots themselves (`RETIRED`): each opens its Overview section, as the
-    // TUI's Today opens Log's Day, so agent-web's MOVED scrolls there on a hash change too.
+    // TUI's Today opens Log's Day. Web Home tabs take precedence over these empty aliases.
     ("agents", "", "kblab", "agents"),
     ("ops", "", "kblab", "ops"),
     // Settings' Apps inner tab (its `set-apps` section) is Releases' Flags, beside the apps whose

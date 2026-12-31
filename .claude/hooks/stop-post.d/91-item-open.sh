@@ -9,8 +9,7 @@
 #
 # Fires in an attended session (fleet-dispatch starts a Claude run in a tmux window, attended; a headless
 # harness runs no Claude Stop hook) whose item names this session on `sessions:` (a claude started from
-# that pane inherits the env, and the item is not its to close) and is running, was not filed by the landing train (auto:train,
-# whose failed close records stopped on purpose, ar-8501), records no PR, open PR or report (reap settles
+# that pane inherits the env, and the item is not its to close) and is running, records no PR, open PR or report (reap settles
 # those by the PR), is held by no open or parked ask of this session or naming the item (ask_held), and
 # whose session has no background run still going (hook_inflight: a Bash or Monitor run holds its
 # tasks/<id>.output open; a background subagent's output is a link to its transcript, held by nothing, and a
@@ -36,16 +35,13 @@ case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 
 # --sid: a copy not naming this session is read again from origin, then a done copy naming it answers
 # (its run landed, the item promoted again: ar-10353), and exit 3 (SHOW_UNSEEN) is this run's
-# own start, recorded by dispatch but not yet on this clone or origin: running with no PR yet (ar-9389). It
-# still prints an earlier copy when there is one, whose from: and tags: are this run's too.
+# own start, recorded by dispatch but not yet on this clone or origin: running with no PR yet (ar-9389).
 rc=0
 show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json --sid "$SID" 2>/dev/null) || rc=$?
-train='(.from // "") == "auto:train" or ((.tags // "") | test("(^|[ ,])auto:train([ ,]|$)"))'
 case "$rc" in
   0) jq -e --arg s "$SID" '.state == "running" and ((.sessions // "") | split(" ") | index($s)) != null
-       and (('"$train"') | not)
        and ((.pr // "") + (.open_pr // "") + (.report // "")) == ""' <<<"$show" >/dev/null 2>&1 || exit 0 ;;
-  3) [ -n "$show" ] && jq -e "$train" <<<"$show" >/dev/null 2>&1 && exit 0 ;;
+  3) ;;
   *) exit 0 ;;
 esac
 
