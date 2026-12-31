@@ -4,7 +4,7 @@
 use super::*;
 
 /// Waiting runs the glance lists, oldest first; the rest are a count (`Glance::waiting_more`).
-const WAIT_RUNS: usize = 8;
+pub(super) const WAIT_RUNS: usize = 8;
 
 /// A window an hour long, in seconds: `done_1h` is jobs per this.
 const HOUR_SECS: f64 = 3600.0;
