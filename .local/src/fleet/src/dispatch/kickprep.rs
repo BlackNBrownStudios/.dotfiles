@@ -349,7 +349,7 @@ fn prep_floor(
     } else if direct(it, harness, model, verdict) {
         format!(" on {harness} ({model}), a direct run (model-lane promoted it for the class) it lands on CI with no review")
     } else {
-        format!(" on {harness} ({model}), a trainee run (lanes.yaml trainee:) a batch review lands or sends back")
+        format!(" on {harness} ({model}), a trainee run (lanes.yaml trainee:) whose PR is reviewed before it lands")
     };
     if pass.round.acct_rc != 0 {
         floor += &format!(" while {}", pass.pace.acct_why);
