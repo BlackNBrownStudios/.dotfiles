@@ -574,12 +574,16 @@ def cmd_parts():
 
 
 def managed_tools():
-    """Names of the tools the dotfiles and the private overlay put in ~/.local/bin."""
+    """Names of the tools the dotfiles and the private overlay put in ~/.local/bin.
+
+    A link counts unresolved: a Rust tool's link points at its release build, which a checkout with no
+    build lacks, and it is still a tool the machine must have.
+    """
     priv = os.environ.get("DOTFILES_PRIVATE") or os.path.expanduser("~/.dotfiles-private")
     names = set()
     for d in (BIN_DIR, os.path.join(priv, ".local", "bin")):
         try:
-            names |= {n for n in os.listdir(d) if os.path.isfile(os.path.join(d, n))}
+            names |= {n for n in os.listdir(d) if os.path.islink(os.path.join(d, n)) or os.path.isfile(os.path.join(d, n))}
         except OSError:
             pass
     return names

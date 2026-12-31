@@ -26,6 +26,7 @@ tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_f
 .config/machine-mode/  @notes
 .config/priority/  @notes
 .local/lib/agent-proof.sh  @notes
+.local/lib/agent-units.sh  @notes
 .local/lib/board-keys.sh  @notes
 .local/lib/chain-kpis.conf  @notes
 .local/lib/cpu-temp.sh  @notes
