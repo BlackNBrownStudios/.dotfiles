@@ -110,9 +110,10 @@ pub(super) fn boards() -> impl Fn(&str) -> bool {
 
 /// A queued item a board row can stand in for: no validate or shaping tag (their own paths settle
 /// them, ar-10196). A red goes back too: no red path clears a gate, so a red gated on another PR sat
-/// queued and tripped the check (ar-11963 on pr 6928, ar-12801), and a return closes it cancelled,
-/// which fleet-bench reds counts as no fix. Its PR, branch or salvage, and the fields an item filed by
-/// another item carries (`run` included), stay on the returned item, which the row's promote reopens.
+/// queued and tripped the check (ar-11963 on pr 6928, ar-12801). A return closes it cancelled, which
+/// fleet-bench reds reads as cancelled, never a close ok, so it adds no came-back count. Its PR, branch
+/// or salvage, and the fields an item filed by another item carries (`run` included), stay on the
+/// returned item, which the row's promote reopens.
 fn may_stand_in(it: &Value) -> bool {
     !key_text(it, "tags")
         .split(' ')
