@@ -145,7 +145,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
 }
 
 /// Touch `$DIR/adopt-prs` before the read, so a read that fails waits for the next probe too, never
-/// every pass (adopt_due reads its time). A dir it cannot make or a stamp it cannot write is the
+/// every pass (passentry.rs adopt_due reads its time). A dir it cannot make or a stamp it cannot write is the
 /// next pass's adoption again, as the bash's `mkdir -p && touch` under `|| :` was.
 fn stamp_probe() {
     let dir = sys::dir();

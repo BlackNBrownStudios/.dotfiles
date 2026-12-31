@@ -225,14 +225,29 @@ pub fn candidates_end_write(pass: &mut Pass) -> Result<i32, String> {
     let file = crate::env_set("CANDIDATES")
         .unwrap_or_else(|| format!("{}/candidates.jsonl", super::sys::state()));
     let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    if let Some(at) = mtime(std::path::Path::new(&file)) {
-        let verdicts_newer = mtime(&crate::dispatch_conf::verdicts_file()).is_some_and(|v| v > at);
-        let age = at.elapsed().map_or(0, |d| d.as_secs());
-        if !verdicts_newer && age <= pass.run.secs() {
-            return Ok(0);
-        }
+    let snap = mtime(std::path::Path::new(&file));
+    let verdicts = mtime(&crate::dispatch_conf::verdicts_file());
+    if !candidates_due(
+        snap,
+        verdicts,
+        std::time::SystemTime::now(),
+        pass.run.secs(),
+    ) {
+        return Ok(0);
     }
     candidates_write(pass)
+}
+
+/// The end write is due with no snapshot, one older than the pass's `secs`, or verdicts written since it.
+fn candidates_due(
+    snap: Option<std::time::SystemTime>,
+    verdicts: Option<std::time::SystemTime>,
+    now: std::time::SystemTime,
+    secs: u64,
+) -> bool {
+    let Some(at) = snap else { return true };
+    let age = now.duration_since(at).map_or(0, |d| d.as_secs());
+    verdicts.is_some_and(|v| v > at) || age > secs
 }
 
 /// lib/hosts.sh:181 `hosts_end_write`: the hosts snapshot at a pass's end, on the starts' slots taken. Left when a
@@ -243,20 +258,28 @@ pub fn hosts_end_write(pass: &mut Pass) -> Result<i32, String> {
         .unwrap_or_else(|| format!("{}/hosts.json", super::sys::state()));
     let at_file = format!("{snap}.pass");
     let at = std::fs::read_to_string(&at_file).unwrap_or_default();
-    let at = at.trim();
     let _ = std::fs::remove_file(&at_file);
-    if at.is_empty() {
-        return super::kickhosts::hosts_write(pass, "");
-    }
     let now = std::fs::metadata(&snap)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| format!("{}.{:09}", d.as_secs(), d.subsec_nanos()));
-    if now.as_deref() != Some(at) {
-        return Ok(0);
+    match hosts_end_mode(at.trim(), now.as_deref()) {
+        Some(mode) => super::kickhosts::hosts_write(pass, mode),
+        None => Ok(0),
     }
-    super::kickhosts::hosts_write(pass, "--kick")
+}
+
+/// The hosts end write's flags: whole ("") with no probe mark `at`, `--kick` (the probe's rates) on a snapshot
+/// still at that mark, none when a kick wrote since (`now` differs).
+fn hosts_end_mode(at: &str, now: Option<&str>) -> Option<&'static str> {
+    if at.is_empty() {
+        Some("")
+    } else if now == Some(at) {
+        Some("--kick")
+    } else {
+        None
+    }
 }
 
 /// lib/core.sh:107 `head_skip` <gate> [queue]: the head of the runnable queue marked held on `gate` (item_skip).
@@ -489,5 +512,41 @@ mod tests {
         assert_eq!(pass.host_room.get("razer").map(String::as_str), Some("2 4"));
         assert_eq!(pass.host_taken.get("razer"), Some(&1));
         assert_eq!(pass.place.booked, "b");
+    }
+
+    #[test]
+    fn the_candidates_end_write_runs_only_on_a_stale_or_judged_snapshot() {
+        use std::time::{Duration, SystemTime};
+        let now = SystemTime::now();
+        let ago = |s: u64| Some(now - Duration::from_secs(s));
+        assert!(
+            !candidates_due(ago(10), ago(60), now, 30),
+            "a quiet pass writes once"
+        );
+        assert!(
+            candidates_due(ago(10), ago(5), now, 30),
+            "a verdict since reads the board again"
+        );
+        // NEGATIVE CONTROLS: a snapshot older than the pass, none at all, no verdicts file
+        assert!(candidates_due(ago(60), ago(90), now, 30));
+        assert!(candidates_due(None, ago(5), now, 30));
+        assert!(!candidates_due(ago(10), None, now, 30));
+    }
+
+    #[test]
+    fn the_hosts_end_write_reuses_the_probe_rates_and_leaves_a_kick_snapshot() {
+        assert_eq!(
+            hosts_end_mode("12.000000001", Some("12.000000001")),
+            Some("--kick")
+        );
+        assert_eq!(
+            hosts_end_mode("12.000000001", Some("13.000000000")),
+            None,
+            "a kick wrote since"
+        );
+        // NEGATIVE CONTROLS: no probe mark writes it whole, snapshot or not
+        assert_eq!(hosts_end_mode("", Some("12.000000001")), Some(""));
+        assert_eq!(hosts_end_mode("", None), Some(""));
+        assert_eq!(hosts_end_mode("12.000000001", None), None);
     }
 }

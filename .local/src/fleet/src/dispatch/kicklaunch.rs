@@ -513,7 +513,7 @@ fn start_item_launch(
         return l;
     }
     let p = &pass.round.picks[i];
-    let mut cmd = Command::new(sys::TOOL);
+    let mut cmd = Command::new(sys::own_tool()); // this binary, as every store call runs it: no PATH lookup
     cmd.arg("store")
         .args(start_words(false, &launch_args(p)))
         .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
