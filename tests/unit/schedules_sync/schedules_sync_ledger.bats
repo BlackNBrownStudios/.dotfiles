@@ -874,6 +874,39 @@ lrow() {
   assert_output '[105,105,210,180]'
 }
 
+@test "work: keeps two numbers per run, never the parsed job archive, so its peak stays under the archive's size (ar-12506)" {
+  mkdir -p "$(dirname "$LEDGER")"
+  echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
+  # 1500 finished runs with 200 jobs each: a 50 MB archive that parsed and held whole is several times
+  # its size in Python objects. The live one reached 2 GB and work took 4 GiB, the kernel killing the
+  # sentinel probes that call it (NodeOomKillStorm, razer-laptop 2026-12-31).
+  python3 - "$LEDGER" "$JOBS" <<'PY'
+import json, sys
+d = lambda o: json.dumps(o, separators=(",", ":"))
+runs, jobs = open(sys.argv[1], "w"), open(sys.argv[2], "w")
+for i in range(1, 1501):
+    runs.write(d({"forge": "github", "repo": "o/game", "id": i, "attempt": 1, "workflow": "T", "branch": "main",
+                           "status": "completed", "conclusion": "success", "created_at": "2025-11-06T10:00:00Z"}) + "\n")
+    js = [{"name": f"job-{n}", "labels": ["self-hosted"], "created_at": "2025-11-06T10:00:00Z",
+           "started_at": "2025-11-06T10:00:05Z", "completed_at": "2025-11-06T10:01:00Z", "conclusion": "success"}
+          for n in range(200)]
+    jobs.write(d({"forge": "github", "repo": "o/game", "run_id": i, "attempt": 1, "complete": True, "jobs": js}) + "\n")
+PY
+  run python3 -c '
+import resource, subprocess, sys
+with open(sys.argv[2], "w") as out:
+    rc = subprocess.run([sys.argv[1], "work", "o/game"], stdout=out).returncode
+print(rc, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024)' "$SUBJECT" "$BATS_TEST_TMPDIR/work.json"
+  assert_success
+  read -r rc peak <<<"$output"
+  [ "$rc" = 0 ]
+  run jq -c '[length, (map(select(.work_s == 55 and (.pool_queue_s | length) == 200)) | length)]' "$BATS_TEST_TMPDIR/work.json"
+  assert_output '[1500,1500]'
+  size=$(stat -c %s "$JOBS")
+  echo "peak ${peak} B, archive ${size} B"
+  [ "$peak" -lt "$size" ]
+}
+
 @test "runs fails closed: 3 for a repo it does not sync, 1 when stale, 4 for a window past the sync, 2 for bad usage" {
   mkdir -p "$(dirname "$LEDGER")"
   echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"},"github:o/old":{"synced_at":"2025-11-06T11:00:00Z","error":"HTTP 502"}}}' > "$XDG_STATE_HOME/ci/sync.json"

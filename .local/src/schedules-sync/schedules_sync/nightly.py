@@ -164,6 +164,9 @@ def chain_s(jobs, graph=()):
     return round(max(end for _, end, _ in done))
 
 
+NO_COST = {"work_s": None, "pool_queue_s": None}  # a run attempt the job archive holds no complete record of
+
+
 def work(argv, t):
     """`work <repo> [--branch B] [--since T] [--until T]` -> (exit code, JSON or a reason): `runs`'
     finished runs, each with work_s (chain_s of its attempt's jobs) and pool_queue_s (each job on a
@@ -180,18 +183,26 @@ def work(argv, t):
     # Only the lines of these runs are parsed: a repo's job lines are 8 KB each, so parsing all 30 days
     # cost seconds whatever --since said, and timed out the gate p90 rule's measure (ar-8488).
     ids = {str(r["id"]) for r in rows}
-    jl, _, _ = read_ledger(f'"repo":"{name.lower()}"', JOBS_LEDGER, job_key,
-                           pick=run_id_pick(ids)) if rows else ({}, 0, False)
-    jl = jl or {}
     graphs = job_graphs(name) if (forge or "github") == "github" else {}
-    for r in rows:
-        rec = jl.get((forge or "github", name.lower(), r["id"], r["attempt"])) or {}
+    path_of = {(r["id"], r["attempt"]): r.get("path") for r in rows}
+
+    def cost(rec):
+        """One job record -> its attempt's work_s and pool_queue_s, worked out as the line is read so
+        only those two numbers are kept: holding every parsed record of the window took 4 GiB at a
+        2 GB archive, and the kernel killed the probes that read it (ar-12506)."""
         jobs = [{**j, "started_at": j.get("completed_at")} if run_classes().never_ran(j, forge or "github") else j
                 for j in rec.get("jobs") or []] if rec.get("complete") else None
-        r["work_s"] = chain_s(jobs, graphs.get(r.get("path"), ())) if jobs else None
-        r["pool_queue_s"] = None if not jobs else [
-            w for j in jobs if "self-hosted" in (j.get("labels") or []) and j.get("conclusion") != "skipped"
-            for w in [wait_s(j.get("created_at"), j.get("started_at"))] if w is not None and w >= 0]
+        if not jobs:
+            return NO_COST
+        return {"work_s": chain_s(jobs, graphs.get(path_of.get((rec.get("run_id"), rec.get("attempt"))), ())),
+                "pool_queue_s": [
+                    w for j in jobs if "self-hosted" in (j.get("labels") or []) and j.get("conclusion") != "skipped"
+                    for w in [wait_s(j.get("created_at"), j.get("started_at"))] if w is not None and w >= 0]}
+
+    jl, _, _ = read_ledger(f'"repo":"{name.lower()}"', JOBS_LEDGER, job_key,
+                           pick=run_id_pick(ids), prep=cost) if rows else ({}, 0, False)
+    for r in rows:
+        r.update((jl or {}).get((forge or "github", name.lower(), r["id"], r["attempt"])) or NO_COST)
     return 0, json.dumps(rows, separators=(",", ":"))
 
 
