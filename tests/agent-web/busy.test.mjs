@@ -105,7 +105,7 @@ test("Settings: a project's switch spins and locks the project's others; a setti
     id: "set:pace.X:end:", start: `settingsAct("pace.X", "setting-end", { target: "pace.X", from: "" }, null, "set:pace.X:end:")`,
     draw: `setrowEnd({ key: "pace.X", source: "override", schedule: [{ value: "4", from: "", until: "", by: "", state: "In force", can_end: true }] })`,
   });
-  await midWrite({ id: "live:renew", start: `settingsRenew()`, draw: `settingsLeaseRow()` });
+  await midWrite({ id: "live:renew", start: `settingsRenew()`, draw: `VIEW_CTL["live-lease"]()` });
   await midWrite({ id: "live:mode:calm", start: `settingsLiveAct("mode", "calm")`, draw: `liveButton("mode", "calm", "calm")` });
 });
 
@@ -126,14 +126,14 @@ test("Projects: a card's control spins and locks the card's others", async () =>
 });
 
 test("Triage: the clicked action spins and every other control of the inbox is locked", async () => {
-  await midWrite({ id: "tri:propose", lock: "tri:apply", setup: `tri.approved.add("h1")`, start: `triRun("intake-propose", {}, null, "tri:propose")`, draw: `triHead({ runner_on: true })` });
+  await midWrite({ id: "tri:propose", lock: "tri:apply", setup: `tri.approved.add("h1")`, start: `triRun("intake-propose", {}, null, "tri:propose")`, draw: `viewCtl({ ctl: "inbox-review", target: "" })` });
 });
 
 test("Releases: a flag's flip spins and locks every flip", async () => {
-  const row = (name, on) => `{ app: "a", name: "${name}", on: ${on}, value: "${on}", gates: "", confirm: false }`;
+  const sw = (name, to) => `VIEW_CTL["rel-flip"]({ ctl: "rel-flip", target: "a/${name}", flip: { to: ${to}, confirm: false } })`;
   await midWrite({
-    id: "flip:a/X", lock: "flip:a/Y", setup: `flst.data = { apps: [{ app: "a", path: "f" }], links: [], tables: { flags: { rows: [${row("X", true)}, ${row("Y", false)}] } } }`, start: `flagsFlip("a/X", "false")`,
-    draw: `flst.data.tables.flags.rows.map(REL_FLAG_CELLS.value).join("")`,
+    id: "flip:a/X", lock: "flip:a/Y", setup: `flst.data = { page: [] }`, start: `flagsFlip("a/X", "false", false)`,
+    draw: `${sw("X", false)} + ${sw("Y", true)}`,
   });
 });
 
@@ -145,13 +145,6 @@ test("Focus: Take all picks and the editor's Save spin", async () => {
     start: `saveEdit("h0")`, draw: `editBody()`,
   });
   assert.match(h.p.run("fcs.edit.err"), /refused/, "the refusal is said in the editor");
-});
-
-test("Alerts: a row's control spins until it answers", async () => {
-  await midWrite({
-    id: "al:recheck:w1", setup: `AB.rows = [{ name: "recheck", label: "Recheck", describe: "d", confirm: "no" }]`,
-    start: `alActGo("recheck", "w1")`, draw: `alActButton("recheck", "w1")`,
-  });
 });
 
 // A dialog's submit is drawn once (kb-ui dialogHtml, data-pending="<dialog id>"), outside the body a
@@ -182,7 +175,7 @@ test("Board, Queue, Projects' focus and Releases' build: a dialog's submit is bu
   });
   await dialogWrite({ id: "p-focus", setup: `pst.pfocus = { key: "personal/demo", hours: "" }`, start: `pFocusGo()` });
   await dialogWrite({
-    id: "rel-new", setup: `Object.assign(relBuild, { action: "cut", version: "1.2.3", sha: "", when: "now" })`, start: `relBuildQueue()`,
-    redraw: `$(REL_DLG + "-body").innerHTML = relBuildFields()`,
+    id: "rel-new", setup: `Object.assign(viewFormOf("rel-new"), { vals: { version: "1.2.3" }, f: { id: "rel-new", action: "build-queue", done: "Queued", notes: [], rows: [[{ key: "version", label: "Version", entry: { kind: "text", ph: "", list: [] } }]] } })`, start: `viewFormQueue(viewFormOf("rel-new"))`,
+    redraw: `viewFormDraw(viewFormOf("rel-new"))`,
   });
 });

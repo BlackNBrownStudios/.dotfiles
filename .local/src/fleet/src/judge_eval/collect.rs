@@ -6,8 +6,8 @@
 
 use super::score::Sources;
 use super::{calls_of, calls_where_here, every_node, lane_shas, Confs, TOOL};
-use crate::call::say;
-use crate::json::{tsv_escape, Value};
+use crate::said::say;
+use fleet_base::json::{tsv_escape, Value};
 use std::collections::{HashMap, HashSet};
 use std::process::{Command, Stdio};
 
@@ -38,7 +38,7 @@ fn hop_cmd() -> Vec<String> {
 /// arguments goes in a wrapper script.
 fn review_cmd() -> String {
     crate::env_set("JUDGE_EVAL_REVIEW_CMD").unwrap_or_else(|| {
-        crate::front::local()
+        fleet_base::checkout::local()
             .map(|l| l.join("bin/review-findings").display().to_string())
             .unwrap_or_else(|_| "review-findings".into())
     })
@@ -58,7 +58,7 @@ fn run(words: &[String], env: &[(&str, &str)]) -> Ran {
     c.args(words.iter().skip(1))
         .envs(env.iter().copied())
         .stdin(Stdio::null());
-    let (rc, out, err) = match crate::output(&mut c) {
+    let (rc, out, err) = match fleet_base::output(&mut c) {
         Ok(o) => (o.status.code(), lossy(&o.stdout), lossy(&o.stderr)),
         Err(e) => (None, String::new(), format!("{}: {e}", words.join(" "))),
     };
@@ -73,7 +73,7 @@ fn first(text: &str) -> String {
 /// Every value of a JSON text, the objects kept: jq's `-s '[.[] | objects]'`. Err when the text does
 /// not parse whole.
 fn objects(text: &str, what: &str) -> Result<Vec<Value>, String> {
-    Ok(crate::json::slurp(text, what)?
+    Ok(fleet_base::json::slurp(text, what)?
         .into_iter()
         .filter(|v| matches!(v, Value::Obj(_)))
         .collect())
@@ -131,7 +131,7 @@ fn hop_calls(host: &str, lanes: &[String]) -> Result<Vec<Value>, String> {
     ]
     .concat();
     let r = run(&words, &[("FLEET_SSH_DEADLINE", HOST_READ_S)]);
-    match crate::json::parse(r.out.trim()) {
+    match fleet_base::json::parse(r.out.trim()) {
         Some(Value::Arr(a)) => Ok(a),
         _ => Err(hop_why(host, &r)),
     }
@@ -189,7 +189,7 @@ fn peer_calls(every: &[String]) -> (Value, Vec<Value>) {
             }
             Err(why) => {
                 say(TOOL, &format!("the calls of {lanes} on {h} could not be read ({why}), so the verdicts judged there read as under no prompt"));
-                crate::json::put_key(&mut unread, &h, Value::Str(why));
+                fleet_base::json::put_key(&mut unread, &h, Value::Str(why));
             }
         }
     }
@@ -202,11 +202,19 @@ fn peer_calls(every: &[String]) -> (Value, Vec<Value>) {
     )
 }
 
+/// `f` on its own thread in `s`, saying through the caller's sink (`crate::said`).
+fn go<'scope, T: Send + 'scope>(
+    s: &'scope std::thread::Scope<'scope, '_>,
+    f: impl FnOnce() -> T + Send + 'scope,
+) -> std::thread::ScopedJoinHandle<'scope, T> {
+    s.spawn(crate::said::carried(f))
+}
+
 /// `f` of each item, each on its own thread, in the items' order.
 fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     std::thread::scope(|s| {
         let f = &f;
-        let hops: Vec<_> = items.iter().map(|x| s.spawn(move || f(x))).collect();
+        let hops: Vec<_> = items.iter().map(|x| go(s, move || f(x))).collect();
         hops.into_iter()
             .map(|t| t.join().expect("a read does not panic"))
             .collect()
@@ -323,7 +331,7 @@ fn review_labels() -> Option<Vec<Value>> {
         "label",
     ];
     let r = run(&words.map(str::to_string), &[]);
-    match (r.rc, crate::json::parse(r.out.trim())) {
+    match (r.rc, fleet_base::json::parse(r.out.trim())) {
         (Some(0), Some(Value::Arr(a))) => Some(a),
         _ => None,
     }
@@ -367,31 +375,31 @@ fn reads(confs: &Confs, want: &[String], src: &[(String, String)]) -> Result<Rea
         .any(|w| src.iter().any(|(l, s)| l == w && s == "review-fixed"));
     std::thread::scope(|s| {
         let judged = |a: &Value| a.at("judge").truthy() && a.at("judge").as_str() != Some("");
-        let asks = s.spawn(move || {
+        let asks = go(s, move || {
             crate::judge::ask_docs(&agent_core::asks::root())
                 .into_iter()
                 .filter(judged)
                 .collect::<Vec<_>>()
         });
-        let holds = s.spawn(|| {
+        let holds = go(s, || {
             in_parallel(&held, |(h, l, ls)| {
                 (h.clone(), l.clone(), ls.clone(), hop_calls(h, ls))
             })
         });
-        let mine = s.spawn(|| my_calls(&here));
-        let peers = s.spawn(|| peer_calls(&every));
-        let verdicts = s.spawn(read_verdicts);
-        let queue = s.spawn(read_queue);
+        let mine = go(s, || my_calls(&here));
+        let peers = go(s, || peer_calls(&every));
+        let verdicts = go(s, read_verdicts);
+        let queue = go(s, read_queue);
         // The notes ingest record: what became of each row a runner wrote (its 7 days are all it
         // keeps, KEEP_DAYS in notes-cli ingest.rs).
-        let chain = s.spawn(|| {
+        let chain = go(s, || {
             let (ok, out) = ok_run("JUDGE_EVAL_INGEST_CMD", "notes log --json --days 7");
             (ok, ingest(&out))
         });
-        let reviews = reviewed.then(|| s.spawn(review_labels));
+        let reviews = reviewed.then(|| go(s, review_labels));
         // {lane: [each sha its PROMPT files have now]}, of the lanes this run scores: another lane's
         // conf that cannot be read costs it nothing.
-        let shas = s.spawn(|| lane_shas(confs, want));
+        let shas = go(s, || lane_shas(confs, want));
         Ok(Reads {
             reviews: reviews.map(|t| joined(t, "review")).transpose()?,
             asks: joined(asks, "ask")?,

@@ -30,7 +30,7 @@ setup() {
   unset CLAUDE_CODE_SESSION_ID TMUX_PANE # run from inside a Claude session, `wt done` would arm its sentinel
   mkdir -p "$WT_ROOT"
 
-  # The stub answers has-session with EXISTS by default (wind-down.sh needs that shape).
+  # The stub answers has-session with EXISTS by default (wind-down needs that shape).
   # For a worktree nobody is sitting in, "gone" is the honest answer.
   : > "$NOTES_FIXTURE/tmux.no-session"
 }
@@ -210,7 +210,7 @@ declare_game_in_hub() {
   assert_success
   assert_equal "${lines[-1]}" game-agent-1
   assert_called 'tmux -L lab new-session -ds game-agent-1'
-  assert_called 'tmx goto lab game-agent-1'
+  assert_called 'land lab game-agent-1'
   assert_not_called 'switch-client'
   assert_not_called 'tmux -L hub new-session'
 }
@@ -403,36 +403,36 @@ EOS
   WT_NEW_CMD='touch ran-here' run "$WT" new --detach -c "$MAIN"
   assert_success
   assert_called '_prepare'
-  assert_called '_run'
+  assert_called 'wt\ run'
   assert_equal "$(cat "$HOME"/.local/state/wt/cmd/cmd.*)" 'touch ran-here'
 
-  # The pane's _prepare gets the `_run` of the staged file, and becomes it in the worktree.
+  # The pane's _prepare gets the `wt run` of the staged file, and becomes it in the worktree.
   f=$(ls "$HOME"/.local/state/wt/cmd/cmd.*)
-  WT_NEW_CMD='' SHELL="$(type -P bash)" run "$WT" _prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh "$(printf '%q ' "$WT" _run "$f")"
+  WT_NEW_CMD='' SHELL="$(type -P bash)" run "$WT" _prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh "$(printf '%q ' agent-core wt run "$f")"
   assert_success
   [ -e "$WT_ROOT/repo-agent-1/ran-here" ] || fail "the pane did not run the command in the worktree"
-  [ ! -e "$f" ] || fail "_run left the command's file behind"
+  [ ! -e "$f" ] || fail "wt run left the command's file behind"
 }
 
 # ar-6527: a dispatch start's command carries the item's whole brief, and tmux refuses a command
 # over about 16 KB ("command too long"): one 15 KB brief failed every kick on 2026-11-29 and held
-# the queue behind it. The command goes to the pane through a file, so tmux sees a short `_run`.
+# the queue behind it. The command goes to the pane through a file, so tmux sees a short `wt run`.
 @test "new hands a command past tmux's limit to the pane whole, through a file" {
   make_repo
   long="printf %s $(head -c 20000 /dev/zero | tr '\0' x) > ran-long"
   WT_NEW_CMD="$long" run "$WT" new --server lab --detach -c "$MAIN"
   assert_success
   assert_called 'tmux -L lab new-session -ds repo-agent-1'
-  assert_called '_run'
+  assert_called 'wt run'
   [ "$(wc -c < "$NOTES_FIXTURE/calls.log")" -lt 4000 ] || fail "the command rode on the tmux command line"
   f=$(ls "$HOME"/.local/state/wt/cmd/cmd.*)
   assert_equal "$(stat -c %a "$f")" 600
   assert_equal "$(cat "$f")" "$long"
   cd "$WT_ROOT/repo-agent-1"
-  SHELL="$(type -P bash)" run "$WT" _run "$f"
+  SHELL="$(type -P bash)" run agent-core wt run "$f"
   assert_success
   assert_equal "$(wc -c < ran-long)" 20000
-  [ ! -e "$f" ] || fail "_run left the command's file behind"
+  [ ! -e "$f" ] || fail "wt run left the command's file behind"
 }
 
 @test "new --claude starts Claude in the pane through claude-acct run, the launcher cl uses" {
@@ -814,7 +814,7 @@ EOS
   assert_failure
   assert_output --partial 'dirty'
   [ -d "$WT_ROOT/repo-agent-1" ] || fail "refused and deleted it anyway"
-  assert_not_called 'close.sh session'
+  assert_not_called 'tmux-close session'
   assert_not_called 'run-shell'
 }
 
@@ -828,7 +828,7 @@ EOS
   run "$WT" done "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'unpushed'
-  assert_not_called 'close.sh session'
+  assert_not_called 'tmux-close session'
 }
 
 @test "done schedules the kill and THEN the reap, backgrounded on the server" {
@@ -843,11 +843,11 @@ EOS
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   assert_success
   assert_output --partial 'run-shell -b'
-  assert_output --partial "close.sh session 'repo-agent-1'"
+  assert_output --partial "tmux-close session 'repo-agent-1'"
   assert_output --partial 'reap'
 
   local chain="$output"
-  case "${chain%%close.sh session*}" in
+  case "${chain%%tmux-close session*}" in
   *reap*) fail "the reap is scheduled BEFORE the kill -- it would refuse every time" ;;
   esac
 }
@@ -863,7 +863,7 @@ EOS
   run "$WT" done "$WT_ROOT/repo-agent-1/tests"
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh session 'repo-agent-1'"
+  assert_output --partial "tmux-close session 'repo-agent-1'"
   refute_output --partial "session 'tests'"
 }
 
@@ -874,7 +874,7 @@ EOS
   run "$WT" done repo-agent-1
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh session 'repo-agent-1'"
+  assert_output --partial "tmux-close session 'repo-agent-1'"
 }
 
 @test "done outside tmux with no session reaps directly instead of deferring" {
@@ -923,7 +923,7 @@ EOS
   [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "the worktree should still have been removed"
 }
 
-@test "new --base hands the commit to the pane's _prepare, and refuses --host with it (ar-3852)" {
+@test "new --base hands the commit to the pane's _prepare, and to the worker's new with --host (ar-3852, ar-11821)" {
   make_repo
   export TMUX=/tmp/tmux-stub/default,1,0
   run "$WT" new --detach --base 0123456789abcdef0123456789abcdef01234567 -c "$MAIN"
@@ -933,7 +933,17 @@ EOS
   run "$WT" new --base
   assert_failure
   assert_output --partial '--base needs a commit'
-  run "$WT" new --host w1 --base abc -c "$MAIN"
-  assert_failure
-  assert_output --partial '--base does not go with --host'
+  # A worker cuts a stacked validate item from the PR head too, so the pin rides the ssh call.
+  printf '%s\n' 'fleet_host_run() { printf "%s\n" "$*" > "$BATS_TEST_TMPDIR/host.call"; echo w1-agent-1; }' \
+    > "$BATS_TEST_TMPDIR/fleet-hosts.sh"
+  FLEET_HOSTS_LIB="$BATS_TEST_TMPDIR/fleet-hosts.sh" run "$WT" new --host w1 --base abc -c /w/repo
+  assert_success
+  assert_equal "${lines[-1]}" w1-agent-1
+  run cat "$BATS_TEST_TMPDIR/host.call"
+  assert_output --regexp '^w1 WT_NEW_CMD= wt new --detach -c /w/repo( --server [^ ]+)? --base abc$'
+  # NEGATIVE CONTROL: no --base, none forwarded.
+  FLEET_HOSTS_LIB="$BATS_TEST_TMPDIR/fleet-hosts.sh" run "$WT" new --host w1 -c /w/repo
+  assert_success
+  run cat "$BATS_TEST_TMPDIR/host.call"
+  refute_output --partial -- '--base'
 }

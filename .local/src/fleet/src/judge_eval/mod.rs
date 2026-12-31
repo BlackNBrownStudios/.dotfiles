@@ -1,10 +1,11 @@
-//! judge-eval's reads, ported from its bash entry (`.local/src/judge-eval/judge-eval`): the runner
-//! confs a lane is read from, where a lane's calls are made (its lease) and this machine's calls of
-//! some lanes, and each lane's prompt files with their includes in place and their sha. `prompts`
-//! prints what each lane is told and held to; the scoring (collect.rs reads the truth sources,
-//! score.rs scores them, text.rs and kpi.rs print them) is native, and log, cells and promote stay bash.
+//! judge-eval, every verb in process (cli.rs): the runner confs a lane is read from, where a lane's
+//! calls are made (its lease) and this machine's calls of some lanes, and each lane's prompt files
+//! with their includes in place and their sha. `prompts` prints what each lane is told and held to;
+//! the scoring (collect.rs reads the truth sources, score.rs scores them, text.rs and kpi.rs print
+//! them), and the answer judge's log, cells and promote (ask.rs) over the same report.
 //! The standard, each lane's truth and the formulas: ~/.local/src/docs/judges.md.
 
+mod ask;
 pub mod cli;
 mod collect;
 mod kpi;
@@ -12,11 +13,11 @@ mod prompts;
 mod score;
 mod text;
 
-use crate::ere::Ere;
 use crate::hosts::lease_holder;
-use crate::json::Value;
 use crate::prompt;
 use agent_core::conf::{Assigned, Conf};
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 pub const TOOL: &str = "judge-eval";
@@ -30,8 +31,13 @@ pub(crate) struct Confs {
 
 impl Confs {
     pub fn from_env() -> Confs {
+        Confs::at(&agent_core::conf::runner_dir())
+    }
+
+    /// The confs in `dir`: hub-core's own runner dir, so its page and the scoring read one set.
+    pub fn at(dir: &Path) -> Confs {
         Confs {
-            dir: agent_core::conf::runner_dir(),
+            dir: dir.to_path_buf(),
             home: agent_core::session::home().to_string_lossy().into_owned(),
         }
     }
@@ -140,7 +146,7 @@ impl Confs {
                     .collect()
             })
             .unwrap_or_default();
-        out.sort_by(|a, b| crate::ere::collate(&format!("{a}.conf"), &format!("{b}.conf")));
+        out.sort_by(|a, b| fleet_base::ere::collate(&format!("{a}.conf"), &format!("{b}.conf")));
         out
     }
 
@@ -224,7 +230,7 @@ pub(crate) fn calls_where(
 /// `calls_where` against the lease record this machine holds.
 pub(crate) fn calls_where_here(confs: &Confs, lanes: &[String]) -> Result<Vec<Held>, String> {
     calls_where(confs, lanes, lease_holder, &mut |m| {
-        crate::call::say(TOOL, &m)
+        crate::said::say(TOOL, &m)
     })
 }
 
@@ -246,7 +252,7 @@ pub(crate) fn calls_of(text: &str, lanes: &[String]) -> (Value, usize) {
     let mut bad = 0;
     let mut out = Vec::new();
     for l in text.lines().filter(|l| !l.trim().is_empty()) {
-        let Some(v @ Value::Obj(_)) = crate::json::parse(l) else {
+        let Some(v @ Value::Obj(_)) = fleet_base::json::parse(l) else {
             bad += 1;
             continue;
         };
@@ -285,7 +291,7 @@ pub(crate) fn calls_json(lanes: &[String]) -> Result<String, String> {
     }
     let (v, bad) = calls_of(&text, lanes);
     if bad > 0 {
-        crate::call::say(
+        crate::said::say(
             TOOL,
             &format!(
                 "{bad} lines of {}* are not JSON objects, so they were skipped",
@@ -316,7 +322,7 @@ pub(crate) fn lane_shas(confs: &Confs, lanes: &[String]) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn confs(dir: &Path) -> Confs {
         Confs {

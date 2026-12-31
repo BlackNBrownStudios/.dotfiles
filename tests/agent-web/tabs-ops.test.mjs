@@ -28,7 +28,7 @@ for (const [tab, arg, path, extra, reads] of [
   ["releases", "flags", "/api/releases", {}, ["/api/releases", "/api/settings/apps"]],
 ]) {
   // Every other read the show sent answers as its source serves it empty.
-  const others = { "/api/action": [], "/api/releases/lanes": {}, "/api/settings/apps": { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] } };
+  const others = { "/api/action": [], "/api/releases/lanes": {}, "/api/settings/apps": { page: [] } };
   test(`${tab}${arg ? "/" + arg : ""} draws the kept answer at once and reads ${reads.join(" and ")} once`, async () => {
     const want = `KEPT-${tab.toUpperCase()}`;
     await keptAndOnce({ tab, arg, kept: { [path]: keptTable(want, extra) }, shows: tab, want, reads, fresh: { ...others, [path]: keptTable("fresh", extra) } });

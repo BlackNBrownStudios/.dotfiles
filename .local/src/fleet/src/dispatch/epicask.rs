@@ -11,12 +11,13 @@
 
 use super::key_text;
 use super::op::{item, text_out, Ops};
+use super::stuck::ask_post;
 use super::sys::{self, TOOL};
-use crate::call::{need, say, Call};
-use crate::json::Value;
 use crate::queue::asktool::Post;
 use crate::queue::story::project_board;
 use agent_core::asks::{files, root, Ask, Scope};
+use fleet_base::call::{need, say, Call};
+use fleet_base::json::Value;
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[("epic-spent-ask", FLAGS, 0, op)];
@@ -66,9 +67,7 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
     let (context, resume) = texts(e, &key_text(last, "slug"), &note);
     let (recommend, why) = recommend(&note, key_text(last, "status") == "ok");
     let question = format!("{key} and no gap open: close it, refile its gaps, or drop it?");
-    let posted = (crate::ask::forqueue::TOOL.post)(&Post {
-        root: &asks,
-        map: &map,
+    let posted = ask_post(&Post {
         project: &board,
         profile: e.profile,
         kind: "question",
@@ -77,9 +76,8 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
         why: &why,
         context: &context,
         resume: &resume,
-        task: "",
-        blocker: "",
         question: &question,
+        ..Post::to(&asks, &map)
     });
     match posted {
         Ok(id) => {
@@ -182,7 +180,7 @@ fn texts(e: &Epic, last: &str, note: &str) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn v(text: &str) -> Value {
         json::parse(text).unwrap()

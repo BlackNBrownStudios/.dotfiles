@@ -119,3 +119,29 @@ EOS
   run so_pr_files --lines other/game 12 "$BATS_TEST_TMPDIR"
   assert_output "gh --lines other/game 12 $BATS_TEST_TMPDIR"
 }
+
+# ar-12289: a lib sourced alone had no project_map_file, so so_map_forgejo read no map and a ref with no
+# checkout fell to gh: a pr: hold on a private-forge PR read the GitHub mirror's PR of that number.
+@test "so_ref_forgejo: a ref with no checkout is read on the forge the project map names, with only forge-pr.sh sourced" {
+  export PROJECT_MAP_FILE="$BATS_TEST_TMPDIR/map.json" SO_FORGEJO_HOSTS
+  jq -n '{forges: {forgejo: "git.example.test"}, trackers: {priv: {github: "Own/priv", forgejo: "own/priv"}}}' >"$PROJECT_MAP_FILE"
+  run bash -c '. "$1/.local/lib/forge-pr.sh"; so_ref_forgejo own/priv#801 ""' _ "$REPO_ROOT"
+  assert_success
+  assert_output git.example.test/own/priv
+  run bash -c '. "$1/.local/lib/forge-pr.sh"; so_ref_forgejo Own/priv#801 ""' _ "$REPO_ROOT"
+  assert_failure 1
+}
+
+@test "so_pr_view: a gh read that fails is rc 1 with gh's reason on stderr, not a bare failure" {
+  so_ref_forgejo() { return 1; }
+  gh() { echo "gh: the GitHub App's budget for o is rate limited, backing off until 20:18:43" >&2; return 75; }
+  run --separate-stderr so_pr_view o/r#7 "" state .state
+  assert_failure 1
+  assert_output ''
+  [[ "$stderr" == *"rate limited, backing off until 20:18:43"* ]]
+  # NEGATIVE CONTROL: gh's "no such PR" stays rc 3 and says nothing, as callers treat it as closed
+  gh() { echo "GraphQL: Could not resolve to a PullRequest with the number of 7." >&2; return 1; }
+  run --separate-stderr so_pr_view o/r#7 "" state .state
+  assert_failure 3
+  assert_equal "$stderr" ''
+}

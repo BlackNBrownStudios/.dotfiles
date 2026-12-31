@@ -2,7 +2,7 @@
 //! builds, the locks and the build-slot warm-ups stay in the bash (`.local/bin/dotfiles-autopull`): they
 //! are what repairs a host whose binaries a bad merge broke, this binary included. Every verb is
 //! fail-soft: it says what it did or could not do on stdout (each line also in the pass's log) and
-//! exits 0; only a bad call exits [`crate::EX_USAGE`].
+//! exits 0; only a bad call exits [`fleet_base::EX_USAGE`].
 //!
 //! - `attach <step>...`: the steps in order, each one line when it changed something or failed:
 //!   `missing` (dotfiles-deploy --apply --missing, then the user manager reload and the units whose
@@ -10,8 +10,10 @@
 //!   (skill-deploy), `runners` (a persistent agentctl runner older than its script), `timers`
 //!   (agentctl reload --if-stale). A work machine's work-deploy stays in the bash: it builds no Rust.
 //! - `restart`: the binary paths on stdin, as the build rounds list them: a running unit older than its
-//!   binary is restarted and its crate's deploy-check run, and a tmux pane whose own process runs a
+//!   binary is restarted and its .local/bin/<unit>-deploy-check run, and a tmux pane whose own process runs a
 //!   replaced binary is respawned.
+//! - `pane-bins`: the name of each binary a tmux pane's root process runs from a build of the public
+//!   checkout, one a line: the after round builds those first (ar-12390).
 //! - `relink`: "<name><TAB><built path>" lines on stdin, the installer's tools with no home link, each
 //!   linked once built; then each home link into a workspace member's old target moved to the
 //!   workspace's build, and those old targets deleted once nothing points into them.
@@ -59,7 +61,8 @@ impl Ctx {
 
     /// One `[YYYY-MM-DD HH:MM:SS] <line>` in the log; a log that cannot be written loses the line.
     fn log(&self, line: &str) {
-        let stamp = crate::clock::local_is(crate::clock::now_f64() as i64).replacen('T', " ", 1);
+        let stamp =
+            fleet_base::clock::local_is(fleet_base::clock::now_f64() as i64).replacen('T', " ", 1);
         let stamp = stamp.get(..19).unwrap_or(&stamp);
         self.append(&format!("[{stamp}] {line}\n"));
     }
@@ -129,7 +132,7 @@ fn merged(cmd: &mut Command) -> (i32, String) {
         return (127, String::new());
     };
     cmd.stdin(Stdio::null()).stdout(w).stderr(w2);
-    let child = crate::spawn(cmd);
+    let child = fleet_base::spawn(cmd);
     // The writers go with the command, so the read below ends when the child and its children exit.
     *cmd = Command::new("true");
     let Ok(mut child) = child else {
@@ -145,7 +148,7 @@ fn merged(cmd: &mut Command) -> (i32, String) {
 /// Run `cmd` with stdin closed and stderr dropped: whether it exited 0, and its stdout.
 fn quiet(cmd: &mut Command) -> (bool, String) {
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    match crate::output(cmd) {
+    match fleet_base::output(cmd) {
         Ok(o) => (
             o.status.success(),
             String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -159,7 +162,7 @@ fn last_line(out: &str) -> &str {
     out.lines().last().unwrap_or("")
 }
 
-use crate::acct::park::unpark::base_name as base;
+use agent_core::paths::base_name as base;
 
 /// The entries of `dir`, sorted, as a glob `dir/*` lists them (dot files included only when `dots`).
 fn entries(dir: &Path, dots: bool) -> Vec<PathBuf> {
@@ -180,7 +183,7 @@ pub fn run(args: &[String]) -> i32 {
     let ctx = || {
         Ctx::from_env().map_err(|e| {
             eprintln!("agent-core: autopull: {e}");
-            crate::EX_USAGE
+            fleet_base::EX_USAGE
         })
     };
     match a.as_slice() {
@@ -213,8 +216,17 @@ pub fn run(args: &[String]) -> i32 {
                 0
             },
         ),
+        ["pane-bins"] => ctx().map_or_else(
+            |rc| rc,
+            |c| {
+                for b in restart::pane_bins(&c) {
+                    println!("{b}");
+                }
+                0
+            },
+        ),
         [] => usage("autopull: no verb"),
-        _ => usage("autopull: attach STEP... | restart | relink"),
+        _ => usage("autopull: attach STEP... | restart | relink | pane-bins"),
     }
 }
 
@@ -238,9 +250,9 @@ mod tests {
     #[test]
     fn a_bad_call_is_the_usage_error() {
         let code = |a: &[&str]| run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["attach"]), crate::EX_USAGE);
-        assert_eq!(code(&["attach", "nope"]), crate::EX_USAGE);
-        assert_eq!(code(&["pull"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["attach"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["attach", "nope"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["pull"]), fleet_base::EX_USAGE);
     }
 }

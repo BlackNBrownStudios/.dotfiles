@@ -200,15 +200,27 @@ aged() {
   [ ! -e "$HOME/trust.calls" ] || fail "trust ran with no ready to wait for: $(cat "$HOME/trust.calls")"
 }
 
-@test "a run while another holds the run lock starts nothing and touches no tmux; with the lock free it starts a pass" {
-  doc "[$(row a STALLED false false)]"
+@test "a run or a close while another holds the run lock starts nothing, types nothing and touches no tmux; with the lock free each does its work" {
+  doc "[$(row a STALLED false false), $(crow 1 DONE now)]"
   # flock holds the lock while the run inside it runs, so that run is the second one.
   run flock -n "$FLEET_SHEPHERD_DIR/.run.lock" "$SH" run
   assert_success
   assert_output --partial 'a run or a check holds the run lock now: no second pass'
   [ ! -e "$HOME/tmux.calls" ]
   [ ! -e "$FLEET_SHEPHERD_DIR/.pass" ]
-  # Negative control: the lock free, the same run starts one.
+  # A close (fleet-shepherd-close.service, each tick) stands down with exit 0 rather than wait, and
+  # claims and types nothing: the run or check holding the lock closes at its own check (ar-12664).
+  STUB_PANE="$IDLE" run flock -n "$FLEET_SHEPHERD_DIR/.run.lock" "$SH" close
+  assert_success
+  assert_output 'shepherd-test: a run or a check holds the run lock: it closes what is closable'
+  assert_equal "$(typed)" ''
+  assert_equal "$(claims)" ''
+  [ ! -e "$FLEET_SHEPHERD_DIR/.closed/1" ]
+  # Negative control: the lock free, the same close types /wind-down auto, and the same run starts one.
+  STUB_PANE="$IDLE" run "$SH" close
+  assert_success
+  assert_equal "$(typed)" 'send --wait 0 --pane lab/%1 /wind-down auto'
+  assert_equal "$(claims)" 'close 1'
   run "$SH" run
   assert_success
   assert_output --partial 'started pass'
@@ -686,26 +698,27 @@ aged() {
   done
 }
 
-@test "a pass runs agentctl-run under claude-telemetry.sh's environment, and without it where the file is not deployed" {
+@test "a pass exports claude-telemetry.sh's variables before agentctl-run, and starts without them where the file is missing or fails" {
   doc "[$(row a STALLED false false)]"
   run "$SH" run
   run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
   assert_output --regexp '^exec agentctl-run '
   mkdir -p "$HOME/.config/shared-hooks"
-  printf 'echo "$1" > "$HOME/telemetry.verb"; exec "${@:2}"\n' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
+  printf 'export ENABLE_CLAUDEAI_MCP_SERVERS=sourced\n' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
   idle_pass; doc "[$(row b STALLED false false)]"
   run "$SH" run
-  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
-  assert_output --regexp '^exec bash .*/claude-telemetry\.sh exec agentctl-run '
+  run tail -n 2 "$FLEET_SHEPHERD_DIR/.pass.sh"
+  assert_line --index 0 'export ENABLE_CLAUDEAI_MCP_SERVERS=sourced'
+  assert_line --index 1 --regexp '^exec agentctl-run '
   prompt >/dev/null
-  assert_equal "$(cat "$HOME/telemetry.verb")" exec
   assert_equal "$(grep -c 'holder=runner' "$HOME/run.env")" 1
-  # A file older than its verbs exits 0 having run nothing: the pass still starts, without it.
-  echo 'export A=1' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
+  # One that fails to source: the pass still starts, without it.
+  echo 'if then' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
   idle_pass; doc "[$(row c STALLED false false)]"
   run "$SH" run
-  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
-  assert_output --regexp '^exec agentctl-run '
+  run tail -n 2 "$FLEET_SHEPHERD_DIR/.pass.sh"
+  refute_output --partial 'ENABLE_CLAUDEAI_MCP_SERVERS'
+  assert_line --index 1 --regexp '^exec agentctl-run '
 }
 
 @test "a pass starts on the account claude-acct room names; with none it starts on the best one and pages once, at normal, naming it" {

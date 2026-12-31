@@ -30,6 +30,7 @@ use crate::md;
 use crate::project_sweep;
 use crate::project_tasks;
 use crate::sheet::{self, V};
+use agent_core::board_feed::tiers;
 use agent_core::board_feed::{self, ProfileTotal, Totals};
 use agent_core::cli::Logger;
 use anyhow::{Context, Result};
@@ -144,27 +145,8 @@ fn counts(open: &[String], lane: Lane, name: &str, dir: &std::path::Path) -> Str
     }
 }
 
-/// `Sprint O/C | Open N | Release epics E | Epic backlog B`, as every surface shows it: the
-/// release windows' rows still open of the rows they hold ([`crate::window::Sprint`], left out
-/// when none counts: no window recorded, or in the totals no project that runs sprints), the agent board's rows
-/// ([`FeedRow::on_agent_board`]), and the human sheet's feature epics aimed at a release and not
-/// ([`crate::epics::strip_counts`]). The one formatter: the feed carries its words (`tiers`, on
-/// the feed and on each project), so hub-core and agent-web show them and format none.
-pub(crate) fn tiers(
-    sprint: crate::window::Sprint,
-    open: usize,
-    (epics, epic_backlog): (usize, usize),
-) -> String {
-    let head = if sprint.committed > 0 {
-        format!("Sprint {}/{} | ", sprint.open, sprint.committed)
-    } else {
-        String::new()
-    };
-    format!("{head}Open {open} | Release epics {epics} | Epic backlog {epic_backlog}")
-}
-
 /// The feed totals of `p`'s projects in [`tiers`]'s words: what `notes doctor` and each
-/// profile's heading on `agent-board.md` show.
+/// profile's heading on `agent-board.md` show. Counted by dispatch's groups, as the feed is, so Open is the bar's.
 pub(crate) fn agent_tiers(p: &config::Profile) -> String {
     let today = chrono::Local::now().date_naive();
     let (mut projects, mut rows) = (Vec::new(), Vec::new());
@@ -176,7 +158,7 @@ pub(crate) fn agent_tiers(p: &config::Profile) -> String {
         projects.push(proj);
         rows.extend(r);
     }
-    totals_tiers(&totals_of(&rows, &projects))
+    totals_tiers(&agent_board::totals(&mut rows, &mut projects))
 }
 
 /// More open `#urgent` rows than this on one agent board, and urgent says nothing about what
@@ -194,7 +176,7 @@ fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
     let mut by_board: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
     for r in rows {
         if r.owner != Some("agent")
-            || r.r#type.as_deref() == Some("epic")
+            || agent_core::rows::is_epic(r.r#type.as_deref())
             || r.priority != "urgent"
             || r.untriaged
         {
@@ -466,7 +448,7 @@ struct FeedRow {
     profile: String,
     /// None for a Focus row: the daily cockpit belongs to the profile, not a project.
     project: Option<String>,
-    /// Who does the row, `human` or `agent`: its `#owner/` tag, else the human (README "The task
+    /// Who does the row, `human` or `agent`: its `#owner/` tag, else the human (notes-cli docs/board.md, "The task
     /// row", owner). `None` on a Focus row, which belongs to the profile's day, not a sheet.
     owner: Option<&'static str>,
     version: Option<String>,
@@ -527,7 +509,7 @@ struct FeedRow {
     /// `notes inbox-triage --priority` gives it a real one. Never an epic, whose
     /// priority is derived ([`epic_ranked`]).
     untriaged: bool,
-    /// An open agent-board row with no brief (README "The brief"): no `goal:` plus `check:`
+    /// An open agent-board row with no brief (notes-cli docs/board.md, "The brief"): no `goal:` plus `check:`
     /// detail line, and not exempt ([`crate::projects::needs_brief`], doctor's `no brief`).
     /// False on every other lane and on a closed row.
     unbriefed: bool,
@@ -607,10 +589,10 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
     let mut t = Totals {
         epic_open: projects.iter().map(|p| p.wire.epic_open).sum(),
         epic_backlog: projects.iter().map(|p| p.wire.epic_backlog).sum(),
-        agent: board().filter(|r| r.on_agent_board()).count(),
+        agent: board().filter(|r| r.unstarted()).count(),
         ..Totals::default()
     };
-    for r in board().filter(|r| r.on_agent_board()) {
+    for r in board().filter(|r| r.unstarted()) {
         profile_total(&mut t, &r.profile).agent += 1;
     }
     for s in projects
@@ -620,7 +602,7 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
     {
         t.sprint += s;
     }
-    // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a human row held to a
+    // `open` is every task, the agent rows started included ([`FeedRow::on_board`]): a human row held to a
     // future `#at/` date and an epic are in the feed (their chips list them) and in no count.
     for r in board().filter(|r| r.on_board()) {
         if r.owner == Some("human") {
@@ -930,7 +912,7 @@ fn is_field_tag(t: &str) -> bool {
         || md::is_done_tag(t)
         || md::is_backlog_tag(t)
         || md::looks_like_tier(t)
-        || ["size/", crate::reasons::TAG, crate::agent_sheet::OWNER]
+        || ["size/", crate::reasons::TAG, agent_core::rows::OWNER]
             .iter()
             .any(|p| t.starts_with(p))
         || t == "requested"
@@ -1133,12 +1115,12 @@ fn open_rows_for_dir(
         };
         let lifts = crate::rank::Lifts::of(w.rows.iter().map(|r| r.text.as_str()));
         for r in w.rows {
-            if epics_only && !is_epic(&r.text) {
+            if epics_only && !crate::epics::is_epic(&r.text) {
                 continue;
             }
             let o = o.owned(&r.text);
             let row = feed_row(&o, (r.line, &r.text), r.details, today);
-            if row.r#type.as_deref() != Some("epic") {
+            if !agent_core::rows::is_epic(row.r#type.as_deref()) {
                 out.rows.push(lifted(row, &lifts, today, o.aim));
                 continue;
             }
@@ -1148,11 +1130,6 @@ fn open_rows_for_dir(
         }
     }
     out
-}
-
-/// Is task `line` an epic row, by the type [`feed_row`] reads?
-fn is_epic(line: &str) -> bool {
-    crate::projects::row_type_area(line).is_some_and(|(t, _)| t == "epic")
 }
 
 /// Every open row of one project dir ([`open_rows_for_dir`]) and its project entry, which holds
@@ -1176,7 +1153,7 @@ fn feed_for_dir(
     let sprint = window.as_ref().map(|w| crate::window::sprint_of(&w.tasks));
     let waiting = waiting_rows(profile, project, dir, today);
     let agent_open = (rows.iter().chain(&waiting))
-        .filter(|r| r.on_agent_board())
+        .filter(|r| r.unstarted())
         .count();
     let tiers_line = tiers(
         sprint.unwrap_or_default(),
@@ -1256,7 +1233,7 @@ impl Closed {
     fn keeps(self, line: &str, today: chrono::NaiveDate) -> bool {
         match self {
             Closed::Sheet | Closed::Rolled => true,
-            Closed::SheetEpics => is_epic(line),
+            Closed::SheetEpics => crate::epics::is_epic(line),
             Closed::Last(n) => project_tasks::done_on(line)
                 .is_some_and(|d| (0..n).contains(&(today - d).num_days())),
         }

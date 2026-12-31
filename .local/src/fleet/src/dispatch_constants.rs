@@ -23,8 +23,6 @@ pub const DISPATCH_PROVIDER_HOLD_MIN: i64 = 60;
 pub const DISPATCH_STARVED_MIN: i64 = 60;
 // mechanism: fixed repeat-move count that identifies a flapping item.
 pub const DISPATCH_FLAP_MOVES: i64 = 3;
-// mechanism: fixed grace for a PR waiting only on its re-gate.
-pub const DISPATCH_REGATE_HOURS: i64 = 12;
 // mechanism: fixed lookback for landed items shown to the judge.
 pub const DISPATCH_TWIN_DAYS: i64 = 14;
 // mechanism: fixed title-word overlap for a near-item candidate.
@@ -47,7 +45,7 @@ pub const DISPATCH_HOST_DEAD: i64 = 1800;
 pub const DISPATCH_ASK_FRESH_H: i64 = 24;
 pub const DISPATCH_LANE_FLOOR: &str = "sonnet";
 // The bound on each of a start's two store syncs (the push here, the pull on the worker), its wait on the
-// sync lock included, so a slow remote holds a pass about two minutes at most (worker_store_pull).
+// sync lock included, so a slow remote holds a pass about two minutes at most (startfresh.rs worker_pull).
 // measured: a full sync 8 to 16 s on the busy fleet home (2026-12-02), p99 16s
 // mechanism: a bound on one sync, near four times its measured p99
 pub const WORKER_PULL_SECS: i64 = 60;
@@ -75,10 +73,13 @@ pub const SETTINGS: &[(&str, &str)] = &[
     // gate held every start, Unity included.
     ("DISPATCH_CLUSTER_PROJECTS", "home-config"),
     // ERE, case-blind: an item whose title or task names one needs the cluster login (rbw lives only
-    // where the login is) with no needs:cluster tag (lease.rs).
+    // where the login is) with no needs:cluster tag (lease.rs). sops and ansible-playbook are here as
+    // rbw is: a worker keeps no age key, so a row rotating a secret into a *.sops.yaml started on
+    // hp-victus and could not decrypt (ar-8848). The word "sops" alone in prose does not match: only a
+    // sops command or a *.sops.yaml file does (a prose mention of the file is held too).
     (
         "DISPATCH_CLUSTER_WORDS",
-        "kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)",
+        r"kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)|sops (-[a-z]|--[a-z-]+|set|edit|decrypt|encrypt|updatekeys|rotate|exec-env|exec-file|publish)|\.sops\.ya?ml|ansible-playbook",
     ),
     // ERE, case-blind: an item whose title or task names one needs a host that trusts only
     // fleet_clients (a run on the Android emulator too, not a CI row about its job: no fleet worker has
@@ -142,7 +143,6 @@ const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
     ),
     (stringify!(DISPATCH_STARVED_MIN), &DISPATCH_STARVED_MIN),
     (stringify!(DISPATCH_FLAP_MOVES), &DISPATCH_FLAP_MOVES),
-    (stringify!(DISPATCH_REGATE_HOURS), &DISPATCH_REGATE_HOURS),
     (stringify!(DISPATCH_TWIN_DAYS), &DISPATCH_TWIN_DAYS),
     (stringify!(DISPATCH_TWIN_MIN), &DISPATCH_TWIN_MIN),
     (stringify!(DISPATCH_TWIN_TOP), &DISPATCH_TWIN_TOP),
@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn a_setting_is_the_environment_else_its_default() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.env("DISPATCH_FORGE_BOT", "bot-x")
             .env("DISPATCH_START_WT_S", "");
         assert_eq!(setting("DISPATCH_FORGE_BOT"), "bot-x");

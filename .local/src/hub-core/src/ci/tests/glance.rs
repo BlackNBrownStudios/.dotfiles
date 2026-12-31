@@ -10,7 +10,6 @@ const GLANCE_KEYS: &[&str] = &[
     "done_5h",
     "down",
     "drain",
-    "drain_line",
     "expected",
     "feed",
     "head",
@@ -18,7 +17,6 @@ const GLANCE_KEYS: &[&str] = &[
     "idle",
     "kinds",
     "level",
-    "line",
     "long",
     "machines",
     "next",
@@ -354,10 +352,12 @@ fn the_drain_is_the_queue_over_the_hours_pace_and_says_why_when_it_has_none() {
     let d = i.ci.glance.drain.clone().unwrap();
     // 2 waiting at 4 an hour: half an hour.
     assert_eq!((d.secs, d.per_hour, d.why), (Some(1800), 4, None));
-    let line = i.ci.glance.drain_line.clone().unwrap();
-    assert_eq!(line, "drains in ~30m at 4 jobs/h (unity last)");
     let head = &i.ci.glance.head;
-    assert!(head.full().contains(line.full()), "{head}");
+    assert!(
+        head.full()
+            .contains(", drains in ~30m at 4 jobs/h (unity last)"),
+        "{head}"
+    );
     // Negative controls: a zero hour, and an unread one, are no ETA.
     let mut z = crate::machines::tests::fleet();
     z.instant
@@ -371,8 +371,11 @@ fn the_drain_is_the_queue_over_the_hours_pace_and_says_why_when_it_has_none() {
         d.why.as_ref().map(Shown::full),
         Some("no unity job done in 1h")
     );
-    let line = z.ci.glance.drain_line.clone().unwrap();
-    assert_eq!(line, "drain - (no unity job done in 1h)");
+    let head = &z.ci.glance.head;
+    assert!(
+        head.full().contains(", drain - (no unity job done in 1h)"),
+        "{head}"
+    );
     let mut u = crate::machines::tests::fleet();
     u.derive();
     let d = u.ci.glance.drain.clone().unwrap();
@@ -387,7 +390,12 @@ fn the_drain_is_the_queue_over_the_hours_pace_and_says_why_when_it_has_none() {
         .unwrap()
         .retain(|s| !(s.label("__name__") == "cc:pool_waiting" && s.label("pool") == "unity"));
     n.derive();
-    assert_eq!((n.ci.glance.drain, n.ci.glance.drain_line), (None, None));
+    assert_eq!(n.ci.glance.drain, None);
+    assert!(
+        !n.ci.glance.head.full().contains("drain"),
+        "{}",
+        n.ci.glance.head
+    );
 }
 
 /// ar-7062: a pool switched off never drains, so its waiting jobs give the head no ETA or reason.

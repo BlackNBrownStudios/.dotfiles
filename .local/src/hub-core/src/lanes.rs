@@ -25,6 +25,7 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::pipeline::dated;
 use crate::releases::{App, Releases};
+use crate::view::{Mark, Tone};
 
 /// The windows a Flow can be drawn over, as the picker names them, and their length in seconds.
 pub const WINDOWS: [(&str, i64); 3] = [("24h", 86_400), ("7d", 7 * 86_400), ("30d", 30 * 86_400)];
@@ -40,24 +41,40 @@ pub const MAX_CI_LANES: usize = 10;
 /// chart cannot draw them apart, and a week of a busy repo (6000 runs) stays a small answer.
 const MERGE_PARTS: i64 = 600;
 
-/// Each key a segment can carry and what it means, in the order a cell picks the one it shows
-/// (`cells`): what both surfaces' legends list.
-pub const KEYS: [(&str, &str); 7] = [
-    ("red", "failed"),
-    ("running", "running"),
-    ("queued", "queued"),
-    ("reached", "reached the channel"),
-    ("tag", "tagged"),
-    ("green", "passed"),
-    ("other", "cancelled or skipped"),
+/// Each key a segment can carry, what it means and how each hub draws it, in the order a cell
+/// picks the one it shows (`cells`): what both surfaces' legends list.
+pub const MARKS: [Mark; 7] = [
+    mark("red", "failed", "wait", 'X', Tone::Bad),
+    mark("running", "running", "accent", '>', Tone::Warn),
+    mark("queued", "queued", "busy", '~', Tone::Warn),
+    mark("reached", "reached the channel", "c6", '^', Tone::Head),
+    mark("tag", "tagged", "c5", 'T', Tone::Head),
+    mark("green", "passed", "idle", '=', Tone::Ok),
+    mark("other", "cancelled or skipped", "c-other", '-', Tone::Dim),
 ];
+
+const fn mark(
+    key: &'static str,
+    name: &'static str,
+    hue: &'static str,
+    ch: char,
+    tone: Tone,
+) -> Mark {
+    Mark {
+        key,
+        name,
+        hue,
+        ch,
+        tone,
+    }
+}
 
 /// One run, or several merged runs of one state, or one tag or reach (`a == b`), unix seconds.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Seg {
     pub a: i64,
     pub b: i64,
-    /// One of `KEYS`.
+    /// One of `MARKS`' keys.
     pub key: &'static str,
     pub title: Shown,
     /// The web address it opens (`Link::href`): the run's record, or the app's page.
@@ -76,7 +93,7 @@ pub struct Lane {
 }
 
 /// The tab's one read: the lanes of `project` over `[t0, t1]`, and the pickers' choices.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Flow {
     pub project: String,
     /// A `WINDOWS` name, or the day pair drawn (`2026-11-10..2026-11-15`).
@@ -91,7 +108,6 @@ pub struct Flow {
     /// Every project with a run in the window or an app: the picker, sorted.
     pub projects: Vec<String>,
     pub windows: Vec<&'static str>,
-    pub keys: Vec<(&'static str, &'static str)>,
     pub ci: Vec<Lane>,
     pub release: Vec<Lane>,
     /// Why the CI lanes are empty (`no CI runs in 7d`); empty when there are lanes.
@@ -193,8 +209,9 @@ fn span(r: &Run) -> (i64, i64) {
 }
 
 fn state_key(state: &str) -> &'static str {
-    KEYS.iter()
-        .map(|k| k.0)
+    MARKS
+        .iter()
+        .map(|m| m.key)
         .find(|k| *k == state && !matches!(*k, "tag" | "reached"))
         .unwrap_or("other")
 }
@@ -394,41 +411,9 @@ pub fn build(b: &Builds, rel: &Releases, project: &str, window_name: &str, now: 
         .collect();
     projects.sort();
     projects.dedup();
-    // Asked for none, the busiest in the window, else the first.
-    let project = match project.trim() {
-        "" => busy
-            .iter()
-            .max_by_key(|(p, n)| (**n, std::cmp::Reverse(**p)))
-            .map(|(p, _)| p.to_string())
-            .or_else(|| projects.first().cloned())
-            .unwrap_or_default(),
-        // Another spelling (`unity-playground`) is its key, so its stages and apps are found.
-        p => project_map::canonical(p),
-    };
+    let project = pick_project(project, &busy, &projects);
     let apps: Vec<&App> = rel.apps.iter().filter(|a| a.owner() == project).collect();
-    let is_app = |name: &str| apps.iter().any(|a| a.project == name);
-    let mut ci: BTreeMap<String, Vec<Seg>> = BTreeMap::new();
-    // App -> tag -> its build runs.
-    let mut built: BTreeMap<String, BTreeMap<String, Vec<Seg>>> = BTreeMap::new();
-    for (r, rp) in &runs {
-        match &r.release {
-            Some(x) if *rp == project || is_app(&x.project) => {
-                let what = format!("{} {}", x.tag, r.workflow);
-                built
-                    .entry(x.project.clone())
-                    .or_default()
-                    .entry(x.tag.clone())
-                    .or_default()
-                    .push(run_seg(r, rp, &what));
-            }
-            None if *rp == project => {
-                let wf = timed_as(&r.workflow, &r.path);
-                let seg = run_seg(r, rp, &wf);
-                ci.entry(wf).or_default().push(seg);
-            }
-            _ => {}
-        }
-    }
+    let (ci, mut built) = sort_runs(&runs, &project, &apps);
     let stages = project_map::cached().map_or_else(Vec::new, |g| g.ci_stages(&project));
     let ci = ci_lanes(ci, &stages, tol);
     // Per app, the project's own first.
@@ -443,25 +428,8 @@ pub fn build(b: &Builds, rel: &Releases, project: &str, window_name: &str, now: 
             app_lanes(name, app, built.remove(name), (t0, t1), tol)
         })
         .collect();
-    let ci_empty = if ci.is_empty() {
-        Shown::note(&format!("no CI runs in {window}"))
-    } else {
-        Shown::default()
-    };
-    let release_empty = if !release.is_empty() {
-        Shown::default()
-    } else if names.is_empty() {
-        Shown::note("no release joins")
-    } else {
-        Shown::note(&format!("nothing tagged, built or deployed in {window}"))
-    };
-    // Both reads carry the queue's error when the queue would not read: say it once.
-    let mut errors = b.errors.clone();
-    for e in &rel.errors {
-        if !errors.contains(e) {
-            errors.push(e.clone());
-        }
-    }
+    let (ci_empty, release_empty) =
+        empty_notes(&window, ci.is_empty(), release.is_empty(), names.is_empty());
     Flow {
         project,
         window,
@@ -471,16 +439,96 @@ pub fn build(b: &Builds, rel: &Releases, project: &str, window_name: &str, now: 
         t1,
         projects,
         windows: WINDOWS.iter().map(|w| w.0).collect(),
-        keys: KEYS.to_vec(),
         ci,
         release,
         ci_empty,
         release_empty,
-        errors,
+        errors: merged_errors(b, rel),
     }
 }
 
-/// A lane as `width` cells over `[t0, t1]`: each cell the first `KEYS` key among the segments
+/// The project asked for, as its key; asked for none, the busiest in the window, else the first.
+fn pick_project(asked: &str, busy: &BTreeMap<&str, usize>, projects: &[String]) -> String {
+    match asked.trim() {
+        "" => busy
+            .iter()
+            .max_by_key(|(p, n)| (**n, std::cmp::Reverse(**p)))
+            .map(|(p, _)| p.to_string())
+            .or_else(|| projects.first().cloned())
+            .unwrap_or_default(),
+        // Another spelling (`unity-playground`) is its key, so its stages and apps are found.
+        p => project_map::canonical(p),
+    }
+}
+
+/// App -> tag -> its build runs.
+type Built = BTreeMap<String, BTreeMap<String, Vec<Seg>>>;
+
+/// The project's runs as CI segments by timed workflow, and its apps' release runs as [`Built`].
+fn sort_runs(
+    runs: &[(&Run, String)],
+    project: &str,
+    apps: &[&App],
+) -> (BTreeMap<String, Vec<Seg>>, Built) {
+    let is_app = |name: &str| apps.iter().any(|a| a.project == name);
+    let mut ci: BTreeMap<String, Vec<Seg>> = BTreeMap::new();
+    let mut built = Built::new();
+    for (r, rp) in runs {
+        match &r.release {
+            Some(x) if rp == project || is_app(&x.project) => {
+                let what = format!("{} {}", x.tag, r.workflow);
+                built
+                    .entry(x.project.clone())
+                    .or_default()
+                    .entry(x.tag.clone())
+                    .or_default()
+                    .push(run_seg(r, rp, &what));
+            }
+            None if rp == project => {
+                let wf = timed_as(&r.workflow, &r.path);
+                let seg = run_seg(r, rp, &wf);
+                ci.entry(wf).or_default().push(seg);
+            }
+            _ => {}
+        }
+    }
+    (ci, built)
+}
+
+/// The notes an empty CI table and an empty release table show.
+fn empty_notes(
+    window: &str,
+    ci_empty: bool,
+    release_empty: bool,
+    no_names: bool,
+) -> (Shown, Shown) {
+    let ci = if ci_empty {
+        Shown::note(&format!("no CI runs in {window}"))
+    } else {
+        Shown::default()
+    };
+    let release = if !release_empty {
+        Shown::default()
+    } else if no_names {
+        Shown::note("no release joins")
+    } else {
+        Shown::note(&format!("nothing tagged, built or deployed in {window}"))
+    };
+    (ci, release)
+}
+
+/// Both reads carry the queue's error when the queue would not read: say it once.
+fn merged_errors(b: &Builds, rel: &Releases) -> Vec<Shown> {
+    let mut errors = b.errors.clone();
+    for e in &rel.errors {
+        if !errors.contains(e) {
+            errors.push(e.clone());
+        }
+    }
+    errors
+}
+
+/// A lane as `width` cells over `[t0, t1]`: each cell the first `MARKS` key among the segments
 /// that touch it, None where nothing ran. A mark or a short run still takes the cell it falls in.
 pub fn cells(lane: &Lane, t0: i64, t1: i64, width: usize) -> Vec<Option<&'static str>> {
     let mut out: Vec<Option<&'static str>> = vec![None; width];
@@ -489,7 +537,7 @@ pub fn cells(lane: &Lane, t0: i64, t1: i64, width: usize) -> Vec<Option<&'static
     }
     let span = (t1 - t0) as f64;
     let cell = |t: i64| ((((t - t0) as f64) / span * width as f64) as usize).min(width - 1);
-    let rank = |k: &str| KEYS.iter().position(|x| x.0 == k).unwrap_or(KEYS.len());
+    let rank = |k: &str| MARKS.iter().position(|m| m.key == k).unwrap_or(MARKS.len());
     for s in &lane.segs {
         if s.b < t0 || s.a > t1 {
             continue;

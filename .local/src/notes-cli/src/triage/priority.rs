@@ -110,7 +110,7 @@ impl Pass {
                 (!no_id(r) || twins[&key(r)] == 1) && r.get("owner").is_some_and(|v| !v.is_null())
             })
             .filter(|r| {
-                field(r, "type") != "epic"
+                !agent_core::rows::is_epic(Some(field(r, "type")))
                     && (self.only.is_empty() || field(r, "project") == self.only)
                     && want(r)
             })
@@ -199,7 +199,7 @@ impl Pass {
         // Only a budget stop carries up, so the walk stops there.
         let again_batch: Vec<Value> = redo.iter().map(|i| batch[*i].clone()).collect();
         match self.priority_batch(p, lane, &again_batch, true) {
-            Err(r) if r == fleet::EX_TEMPFAIL || r == READ_RC => Err(r),
+            Err(r) if r == fleet_base::EX_TEMPFAIL || r == READ_RC => Err(r),
             _ => Ok(()),
         }
     }

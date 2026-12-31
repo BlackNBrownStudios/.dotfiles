@@ -136,9 +136,6 @@ pub trait Row {
     /// What a state word the rows show means, one `(word, meaning)` per state (`hub_core::vocab`):
     /// a line under the TUI chips, a tile's hover on the web (`Chip::means`). Empty draws none.
     const LEGEND: &'static [(&'static str, &'static str)] = &[];
-    /// A state word whose hue on this table differs from `vocab::tone`'s, one `(word, level)` each,
-    /// for a table whose rows carry no `tone` of their own.
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[];
     /// A chip that opens in a `rank` key's order, ascending, instead of the table's own: one
     /// `(chip, key)` each (Board's `tree`); the key need not be a column. A sort the human picks
     /// still wins.
@@ -160,10 +157,10 @@ pub trait Row {
     fn in_default(&self) -> bool {
         true
     }
-    /// The row's state hue and the chip that names its state (`held`, `needs you`): that chip
-    /// reads its rows' hue (`View::states`), and a chip that groups rows (all, a lane) its word's.
-    /// None leaves every chip to `TONES` and `vocab::tone`.
-    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
+    /// The row's hue on `chip`, one of `STATES`, asked only of the rows under it: a chip takes
+    /// the worst its rows give (`View::states`), so a state chip (`held`, `needs you`) reads its
+    /// rows' hue. None leaves the chip to `vocab::tone` of its word.
+    fn tone(&self, _chip: &str) -> Option<crate::vocab::Level> {
         None
     }
     /// What a bare word searches: every text column unless the table says otherwise.
@@ -210,7 +207,6 @@ impl<T: Row> Row for &T {
     const GLANCE: &'static [&'static str] = T::GLANCE;
     const STATUS: &'static str = T::STATUS;
     const LEGEND: &'static [(&'static str, &'static str)] = T::LEGEND;
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = T::TONES;
     const CHIP_ORDER: &'static [(&'static str, &'static str)] = T::CHIP_ORDER;
 
     fn val(&self, col: &str) -> Val {
@@ -225,8 +221,8 @@ impl<T: Row> Row for &T {
     fn in_default(&self) -> bool {
         (*self).in_default()
     }
-    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
-        (*self).tone()
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        (*self).tone(chip)
     }
     fn text(&self) -> String {
         (*self).text()
@@ -416,13 +412,9 @@ pub struct Chip {
     pub means: Option<crate::display::Shown>,
 }
 
-/// The worst hue of the rows whose state `chip` names; None when no row names it.
+/// The worst hue the rows give `chip`; None when none gives one.
 fn rows_tone<R: Row>(rows: &[&&R], chip: &str) -> Option<crate::vocab::Level> {
-    rows.iter()
-        .filter_map(|r| r.tone())
-        .filter(|(s, _)| s.eq_ignore_ascii_case(chip))
-        .map(|(_, l)| l)
-        .min()
+    rows.iter().filter_map(|r| r.tone(chip)).min()
 }
 
 /// A column header: whether it is the sort, and the sort a click on it gives.
@@ -491,6 +483,16 @@ pub struct Summary {
     pub pager: Option<Pager>,
 }
 
+impl Summary {
+    /// A table head's count: all its rows, or how many of them its view keeps (`3 of 12`).
+    pub fn count(&self) -> String {
+        match self.shown == self.total {
+            true => self.total.to_string(),
+            false => format!("{} of {}", self.shown, self.total),
+        }
+    }
+}
+
 /// A paged table's place: page `page` (from 1) of `pages`, `per` rows a page. The web draws one
 /// pager from it under every paged table (static/table.js `tblPager`); `shown` counts the rows
 /// over every page.
@@ -517,6 +519,15 @@ pub fn detail_json<D: Serialize, R: Row + Serialize>(
     v[key] = serde_json::json!(kept);
     v[format!("{key}_table").as_str()] = serde_json::json!(t);
     serde_json::to_string(&v).map_err(|e| e.to_string())
+}
+
+/// List `name`'s place in a page's roster of `(name, view-key prefix)` lists, the first when
+/// none is named so.
+pub fn place(roster: &[(&str, &str)], name: &str) -> usize {
+    roster
+        .iter()
+        .position(|(n, _)| *n == name)
+        .unwrap_or_default()
 }
 
 /// Keeps page `page` (from 1; past the last reads the last) of `per` rows of a view and lays the
@@ -569,7 +580,12 @@ pub fn legend_pairs(l: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 pub fn legend<R: Row>() -> Option<String> {
-    let parts: Vec<String> = R::LEGEND.iter().map(|(w, m)| format!("{w}: {m}")).collect();
+    legend_of(R::LEGEND)
+}
+
+/// [`legend`] of a table whose words are not a `Row`'s (the hub TUI's Flow chips).
+pub fn legend_of(l: &[(&str, &str)]) -> Option<String> {
+    let parts: Vec<String> = l.iter().map(|(w, m)| format!("{w}: {m}")).collect();
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
@@ -631,19 +647,22 @@ impl<'a> Keys<'a> {
         View::new::<R>(self.q, self.s, self.sort, self.dir)
     }
 
-    /// The page of `rows` these keys ask for, `per` a page, with its summary: the cut a board
-    /// holding a second table makes of a list it already has.
+    /// The page of `rows` these keys ask for, `per` a page, with its summary: the rows a described
+    /// table draws and the view it carries.
+    pub fn shown_page<'r, R: Row>(&self, rows: &'r [R], per: usize) -> (Vec<&'r R>, Summary) {
+        self.view::<R>().shown_page(rows, self.page(), per)
+    }
+
+    /// [`Keys::shown_page`] owned: the cut a board holding a second table makes of a list it already has.
     pub fn cut<R: Row + Clone>(&self, rows: &[R], per: usize) -> (Vec<R>, Summary) {
-        let (mut kept, mut table) = self.view::<R>().summary(rows);
-        page(&mut kept, &mut table, self.page(), per);
+        let (kept, table) = self.shown_page(rows, per);
         (kept.into_iter().cloned().collect(), table)
     }
 
-    /// The page of `rows` these keys ask for, `per` a page, as a surface answers it: the rows it
-    /// keeps and the controls that drew them, `{rows, table}`.
+    /// [`Keys::shown_page`] as a surface answers it: the rows it keeps and the controls that drew
+    /// them, `{rows, table}`.
     pub fn page_json<R: Row + Serialize>(&self, rows: &[R], per: usize) -> serde_json::Value {
-        let (mut kept, mut table) = self.view::<R>().summary(rows);
-        page(&mut kept, &mut table, self.page(), per);
+        let (kept, table) = self.shown_page(rows, per);
         serde_json::json!({ "rows": kept, "table": table })
     }
 }
@@ -737,7 +756,7 @@ impl View {
                     state: Cow::Borrowed(*s),
                     n,
                     tone: if n > 0 {
-                        rows_tone(&under, s).or_else(|| crate::vocab::tone(R::TONES, s))
+                        rows_tone(&under, s).or_else(|| crate::vocab::tone(&[], s))
                     } else {
                         None
                     },
@@ -848,15 +867,11 @@ impl View {
         }
     }
 
-    /// The TUI's `f`: the next state chip, back to every row after the last. A table that hides
-    /// its empty chips steps with `cycle_shown`, which has the rows.
-    pub fn cycle_state<R: Row>(&mut self) {
-        debug_assert!(
-            !R::HIDE_EMPTY,
-            "{} hides empty chips: use cycle_shown",
-            R::COLUMNS[0]
-        );
-        self.state = next_of(&R::STATES[1.min(R::STATES.len())..], &self.state);
+    /// The TUI's `f`: the next of `chips` (a table's state chips, the first, every row, left
+    /// out), back to every row after the last. A table that hides its empty chips steps with
+    /// `cycle_shown`, which has the rows.
+    pub fn cycle_state(&mut self, chips: &[&str]) {
+        self.state = next_of(chips, &self.state);
     }
 
     /// `f` over the chips `states` draws for these rows, so a hidden empty chip is never stepped on.
@@ -866,9 +881,10 @@ impl View {
         self.state = next_of(&shown, &self.state);
     }
 
-    /// The TUI's `s`: sort by the next column, descending, back to the table's order after the last.
-    pub fn cycle_sort<R: Row>(&mut self) {
-        self.sort = next_of(R::COLUMNS, &self.sort);
+    /// The TUI's `s`: sort by the next of `cols`, descending, back to the table's order after the
+    /// last.
+    pub fn cycle_sort(&mut self, cols: &[&str]) {
+        self.sort = next_of(cols, &self.sort);
         self.dir = Dir::Desc;
     }
 
@@ -880,6 +896,18 @@ impl View {
                 Dir::Asc => Dir::Desc,
             };
         }
+    }
+
+    /// Page `pg` of the rows the view keeps, `per` a page, with the controls that drew them.
+    pub fn shown_page<'a, R: Row>(
+        &self,
+        rows: &'a [R],
+        pg: usize,
+        per: usize,
+    ) -> (Vec<&'a R>, Summary) {
+        let (mut kept, mut table) = self.summary(rows);
+        page(&mut kept, &mut table, pg, per);
+        (kept, table)
     }
 
     /// The rows the view keeps and the controls that drew them.
@@ -1208,20 +1236,20 @@ mod tests {
     #[test]
     fn the_tui_keys_cycle_and_come_back_to_the_start() {
         let mut v = View::default();
-        v.cycle_state::<T>();
+        v.cycle_state(&T::STATES[1..]);
         assert_eq!(v.state, "live");
-        v.cycle_state::<T>();
-        v.cycle_state::<T>();
+        v.cycle_state(&T::STATES[1..]);
+        v.cycle_state(&T::STATES[1..]);
         assert!(v.state.is_empty());
         v.flip();
         assert!(v.is_default(), "no sort, nothing to flip");
         for c in T::COLUMNS {
-            v.cycle_sort::<T>();
+            v.cycle_sort(T::COLUMNS);
             assert_eq!(v.sort, *c);
         }
         v.flip();
         assert_eq!(v.dir, Dir::Asc);
-        v.cycle_sort::<T>();
+        v.cycle_sort(T::COLUMNS);
         assert!(v.is_default());
     }
 

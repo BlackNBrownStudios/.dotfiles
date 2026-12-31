@@ -6,8 +6,8 @@
 //! A policy defines its rules as bullets that open with the id in parentheses, `- (gate) ...`,
 //! and lists floor names under a `### <heading>` as `- \`name\`` bullets.
 
-use crate::json::{self, Value};
 use agent_core::shlib;
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 fn words(key: &str) -> Vec<String> {
@@ -72,7 +72,7 @@ pub fn floor_hit(policy: &str, text: &str, headings: &[&str]) -> Option<String> 
 pub fn conf(key: &str, default: &str) -> String {
     let var = |k: &str| {
         #[cfg(test)]
-        if let Some(v) = crate::test_util::calls::var(k) {
+        if let Some(v) = fleet_base::test_util::calls::var(k) {
             return Some(v);
         }
         std::env::var(k).ok()
@@ -123,22 +123,11 @@ fn item_asks(item: &str) -> Vec<String> {
         .strip_prefix("ask:")
         .map(str::to_string)
         .into_iter()
-        .chain(tags.split(' ').filter_map(|t| {
-            let id = t.strip_prefix("ask:")?;
-            Some(id.split('=').next().unwrap_or("").to_string())
-        }))
+        .chain(tags.split(' ').filter_map(crate::queue::gatetag::ask_id))
         .collect();
     ids.sort();
     ids.dedup();
     ids
-}
-
-/// An ask file's `<key>: ` line's value, the first such line.
-fn field(text: &str, key: &str) -> Option<String> {
-    let lead = format!("{key}: ");
-    text.lines()
-        .find_map(|l| l.strip_prefix(lead.as_str()))
-        .map(str::to_string)
 }
 
 /// A queue item's work, its PR's changed `paths`, rated on the ask levels: `(level, evidence)`.
@@ -173,7 +162,7 @@ pub fn work_level(policy: &str, asks: &Path, item: &str, paths: &str) -> Option<
             if !text.lines().any(|l| l == "judge_human_only: true") {
                 continue;
             }
-            let why = field(&text, "judge_human_only_evidence").unwrap_or_default();
+            let why = agent_core::line_value(&text, "judge_human_only_evidence").to_string();
             let ev = format!("it carries out ask {id}, which the judge flagged human-only: {why}");
             return pick("critical", ev);
         }
@@ -474,7 +463,7 @@ pub fn langfuse_events(
     verdicts
         .iter()
         .filter_map(|v| {
-            let e = v.at("at").as_str().and_then(crate::clock::epoch)?;
+            let e = v.at("at").as_str().and_then(fleet_base::clock::epoch)?;
             let call = v.at("judge_call").text();
             let session = sid.iter().find(|(k, _)| *k == call).map(|(_, s)| s)?;
             if e <= mark || e < since {
@@ -487,7 +476,7 @@ pub fn langfuse_events(
                 Value::obj(vec![
                     ("id", s(format!("jv:{call}:{subject}:{e}"))),
                     ("type", s("score-create".into())),
-                    ("timestamp", s(crate::clock::utc_z(e))),
+                    ("timestamp", s(fleet_base::clock::utc_z(e))),
                     (
                         "body",
                         Value::obj(vec![

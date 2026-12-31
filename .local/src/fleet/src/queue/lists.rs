@@ -18,9 +18,9 @@ use super::add::{self, Setting};
 use super::addops::die;
 use super::reads::setting;
 use super::{cli, items, phaseresolve, store};
-use crate::call::Call;
-use crate::json::{self, Value};
-use crate::{clock, output, status};
+use fleet_base::call::Call;
+use fleet_base::json::{self, Value};
+use fleet_base::{clock, output, status};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, Write};
@@ -45,7 +45,7 @@ pub(super) fn env() -> Result<Env, i32> {
         .ok()
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "120".into());
-    if !crate::ere::digits(&step) {
+    if !fleet_base::ere::digits(&step) {
         return Err(die(format!(
             "AGENT_QUEUE_AGE_STEP must be whole minutes (0 turns aging off): {step}"
         )));
@@ -103,7 +103,7 @@ pub(super) fn since_day(v: &str) -> Result<String, i32> {
         return Ok(v.to_string());
     }
     let digits = v.strip_suffix('d').unwrap_or(v);
-    if (1..=4).contains(&digits.len()) && crate::ere::digits(digits) {
+    if (1..=4).contains(&digits.len()) && fleet_base::ere::digits(digits) {
         if let (Ok(n), Some(today)) = (
             digits.parse::<i64>(),
             clock::day_num(&clock::local_day(clock::now())),
@@ -830,10 +830,7 @@ fn resolve_phases(
     };
     let wrote = match cli::find_item(ch, dir, slug, false, None)? {
         Ok(Some(f)) => {
-            let mut more = vec![f.to_string_lossy().into_owned(), "--held".into()];
-            if std::env::var("AQ_RESOLVE_QUIET").is_ok_and(|v| !v.is_empty()) {
-                more.push("--quiet".into());
-            }
+            let more = vec![f.to_string_lossy().into_owned(), "--held".into()];
             phaseresolve::run(&add::call("phases-resolve", world, more)?)? == 0
         }
         _ => false,

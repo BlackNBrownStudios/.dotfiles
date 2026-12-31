@@ -61,7 +61,7 @@ setup() {
   run "$LINT_FILES"
   assert_success
 
-  local selected="$output" bins=0 missing=()
+  local selected="$output" bins=0 seen="" missing=()
   local f first t
   while IFS= read -r f; do
     [ -f "$REPO_ROOT/$f" ] || continue
@@ -74,10 +74,11 @@ setup() {
       git -C "$REPO_ROOT" ls-files --error-unmatch -- "${t#"$(cd "$REPO_ROOT" && pwd -P)"/}" >/dev/null 2>&1 || continue
     fi
     bins=$((bins + 1))
+    seen+="$f"$'\n'
     grep -qxF -- "$f" <<< "$selected" || missing+=("$f")
   done < <(git -C "$REPO_ROOT" ls-files .local/bin)
 
-  [ "$bins" -ge 40 ] || { echo "only $bins shell bins found - the enumeration broke" >&2; return 1; }
+  grep -qxF .local/bin/build-run <<<"$seen" || { echo "build-run is not among the $bins shell bins found - the enumeration broke" >&2; return 1; }
   [ "${#missing[@]}" -eq 0 ] || { printf 'unlinted: %s\n' "${missing[@]}" >&2; return 1; }
 }
 
@@ -112,12 +113,13 @@ setup() {
 # lives in the file, so a port that deletes a file deletes its verdict and edits no shared doc.
 # It also prints each file over GLUE_MAX code lines (no blank or comment line) whose verdict is not
 # `Bash: bootstrap, <why>` or `Bash: not agent system`, unless <root>/tests/bash-oversize.baseline,
-# the shrink-only list of today's long files, names it with a count it does not pass; and each listed
-# file now at GLUE_MAX or under, whose line is stale (ar-11685).
+# the shrink-only list of today's long files, names it; and each listed file now at GLUE_MAX or under,
+# whose line is stale (ar-11685). The list holds paths, no counts: that a listed file does not grow is
+# tests/lint-port-ratchet.py rule 6, against the base, so a merge on main moves no queued PR's bar (ar-12511).
 GLUE_MAX=40
 rust_or_bash_gaps() {
-  local root=$1 f n cap listed
-  listed=$(grep -v '^#' "$root/tests/bash-oversize.baseline" 2>/dev/null || true)
+  local root=$1 f n listed
+  listed=$(grep -v '^#' "$root/tests/bash-oversize.baseline" 2>/dev/null | awk 'NF { print $1 }' || true)
   # Symlinks (mode 120000) point at a file listed under its own path; a submodule (160000, gungan)
   # has its own repo.
   git -C "$root" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
@@ -134,12 +136,9 @@ rust_or_bash_gaps() {
         echo "malformed verdict line (Rust|Bash ... | carried by: ... | system: ...): $f"
       elif ! grep -qE '^# Rust or bash: Bash: (bootstrap, |not agent system)' "$root/$f"; then
         n=$(grep -cvE '^[[:space:]]*(#|$)' "$root/$f" || true)
-        cap=$(awk -v f="$f" '$1 == f { print $2; exit }' <<<"$listed")
-        if [ -n "$cap" ] && [ "$n" -le "$GLUE_MAX" ]; then
-          echo "listed in tests/bash-oversize.baseline but now $n code lines, drop its line: $f"
-        elif [ -n "$cap" ] && [ "$n" -gt "$cap" ]; then
-          echo "bash of $n code lines, over its listed $cap: $f"
-        elif [ -z "$cap" ] && [ "$n" -gt "$GLUE_MAX" ]; then
+        if grep -qxF -- "$f" <<<"$listed"; then
+          [ "$n" -gt "$GLUE_MAX" ] || echo "listed in tests/bash-oversize.baseline but now $n code lines, drop its line: $f"
+        elif [ "$n" -gt "$GLUE_MAX" ]; then
           echo "bash of $n code lines, over $GLUE_MAX and not bootstrap: $f"
         fi
       fi
@@ -149,8 +148,14 @@ rust_or_bash_gaps() {
 @test "Rust or bash: every agent-system bash file carries one well-formed verdict line" {
   run rust_or_bash_gaps "$REPO_ROOT"
   assert_success
-  # An empty scan is a broken read, not a clean tree.
-  [ "$(grep -c '^file:' <<<"$output")" -gt 300 ] || fail "git ls-files found $(grep -c '^file:' <<<"$output") bash files in the scanned dirs"
+  # A scan that misses a dir is a broken read, not a clean tree: it reaches every tracked file that carries
+  # the line, wherever that is. No count, which the Rust port shrinks with every PR; build-run stays bash,
+  # so a listing without it read nothing.
+  local carriers missed
+  carriers=$(git -C "$REPO_ROOT" grep -lE '^# Rust or bash: (Rust|Bash)[,:]' | sed 's/^/file:/')
+  grep -qxF file:.local/bin/build-run <<<"$carriers" || fail "git grep found no verdict line in .local/bin/build-run"
+  missed=$(grep -vxF -f <(printf '%s\n' "$output") <<<"$carriers" || true)
+  [ -z "$missed" ] || fail "the scan did not reach: $missed"
   local gaps
   gaps=$(grep -v '^file:' <<<"$output" || true)
   [ -z "$gaps" ] || fail "give each file one last line '# Rust or bash: <verdict> | carried by: <owner> | system: <system>', and write code over $GLUE_MAX lines in Rust unless it is bootstrap (docs/architecture.md \"Rust or bash\"):"$'\n'"$gaps"
@@ -181,7 +186,7 @@ rust_or_bash_gaps() {
 
 # The negative control: bash one code line over the limit fails, whatever its verdict says; at the
 # limit (comments and blanks free), bootstrap, a tool outside the agent system and a file the baseline
-# names at its count pass; a listed file over its count, or cut to the limit, fails.
+# names pass, however long; a listed file cut to the limit fails (drop its line).
 @test "the Rust or bash check fails bash over 40 code lines unless it is bootstrap or on the baseline (ar-11685)" {
   local fix="$BATS_TEST_TMPDIR/repo" d=.local/src/t/lib end='| carried by: stays | system: dispatch' f40 f41
   mkdir -p "$fix/$d" "$fix/tests"
@@ -192,17 +197,50 @@ rust_or_bash_gaps() {
   printf '%s\n' "$f41" "# Rust or bash: Bash: bootstrap, runs before any binary $end" >"$fix/$d/boot.sh"
   printf '%s\n' "$f41" "# Rust or bash: Bash: not agent system (desktop) $end" >"$fix/$d/mine.sh"
   printf '%s\n' "$f41" "# Rust or bash: Bash: glue $end" >"$fix/$d/listed.sh"
-  printf '%s\n' "$f41" 'x=42' "# Rust or bash: Bash: glue $end" >"$fix/$d/grown.sh"
+  printf '%s\n' "$f41" 'x=42' "# Rust or bash: Bash: glue $end" >"$fix/$d/long.sh"
   printf '%s\n' "$f40" "# Rust or bash: Bash: glue $end" >"$fix/$d/cut.sh"
-  printf '%s\n' '# a comment' "$d/listed.sh 41" "$d/grown.sh 41" "$d/cut.sh 41" "$d/gone.sh 50" >"$fix/tests/bash-oversize.baseline"
+  printf '%s\n' '# a comment' "$d/listed.sh" "$d/long.sh" "$d/cut.sh" "$d/gone.sh" >"$fix/tests/bash-oversize.baseline"
   git -C "$fix" init -q -b main
   git -C "$fix" add -A
   run rust_or_bash_gaps "$fix"
   assert_success
   assert_equal "$(grep -v '^file:' <<<"$output")" "listed in tests/bash-oversize.baseline but now 40 code lines, drop its line: $d/cut.sh
-bash of 42 code lines, over its listed 41: $d/grown.sh
 bash of 41 code lines, over 40 and not bootstrap: $d/over.sh
 bash of 41 code lines, over 40 and not bootstrap: $d/owed.sh"
+}
+
+# The list holds one path a line and no count (ar-12511): a count pinned there is a bar a merge on main can lower
+# under every queued PR, and the scan above reads only the path, so a count put back would pass unseen.
+@test "the oversize list names paths only, no count a merge on main could lower (ar-12511)" {
+  local bad
+  bad=$(grep -v '^#' "$REPO_ROOT/tests/bash-oversize.baseline" | awk 'NF != 1' || true)
+  [ -z "$bad" ] || fail "tests/bash-oversize.baseline lines carry more than a path (rule 6 of tests/lint-port-ratchet.py reads the counts from git):"$'\n'"$bad"
+}
+
+# The queue's case (ar-12511): a branch adds two lines to a listed file of 58 code lines, main then cuts the same
+# file by five under it, and the merged tree, at 55, stays green. With a count per line (60, then main's 53) the
+# merge failed every queued PR stacked on it, as #7361's did. A listed file growing against its own base is rule 6
+# of tests/lint-port-ratchet.py, on the PR's run, where the base is the one the branch grew from.
+@test "the oversize list stays green on a branch after main cuts a listed file under it (ar-12511)" {
+  local fix="$BATS_TEST_TMPDIR/repo" d=.local/src/t/lib end='| carried by: stays | system: dispatch' g=(-c user.name=t -c user.email=t@t)
+  mkdir -p "$fix/$d" "$fix/tests"
+  printf '%s\n' "$(printf 'x=%s\n' {1..58})" "# Rust or bash: Bash: glue $end" >"$fix/$d/long.sh"
+  printf '%s\n' "$d/long.sh" >"$fix/tests/bash-oversize.baseline"
+  git -C "$fix" init -q -b main
+  git -C "$fix" add -A
+  git -C "$fix" "${g[@]}" commit -qm base
+  git -C "$fix" checkout -qb branch
+  sed -i 's/^x=58$/x=58\ny=1\ny=2/' "$fix/$d/long.sh"
+  git -C "$fix" "${g[@]}" commit -qam 'branch adds two lines'
+  git -C "$fix" checkout -q main
+  sed -i '/^x=[1-5]$/d' "$fix/$d/long.sh"
+  git -C "$fix" "${g[@]}" commit -qam 'main cuts five'
+  git -C "$fix" checkout -q branch
+  git -C "$fix" "${g[@]}" merge -q --no-edit main
+  [ "$(grep -cvE '^[[:space:]]*(#|$)' "$fix/$d/long.sh")" = 55 ] || fail "the merge is not main's cut plus the branch's lines"
+  run rust_or_bash_gaps "$fix"
+  assert_success
+  assert_output "file:$d/long.sh"
 }
 
 # rust_inputs_missing <root>: prints each outside path a crate source under <root> names that

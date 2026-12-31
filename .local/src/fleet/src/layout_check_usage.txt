@@ -1,0 +1,19 @@
+repo-layout-check - does a repo's tracked tree meet ~/.local/src/docs/layout.md?
+
+  repo-layout-check [--ref <rev>] <repo>
+
+Reads the files git tracks in <repo> (at <rev> when given, else the index and working tree)
+and prints one line per gap, then exits 1; exits 0 with no output when there is none. It
+fails on:
+  - a tracked top-level entry with no row in the `## Layout` table of docs/architecture.md
+    (rule 1; no table at all is one gap, rule 8)
+  - a loose file at the top of scripts/ or tools/ (rule 2)
+  - a config-shaped file (json, yaml, yml, toml, txt, conf) at the top of scripts/ or tools/,
+    or anywhere under docs/ (rule 4)
+  - a scripts/ or tools/ subsystem folder with no row (rule 8)
+  - a row whose path matches nothing git tracks (rule 8)
+A loose README or dotfile (.gitkeep) at the top of scripts/ or tools/ is not a gap.
+A row's first cell holds one or more backticked paths; a trailing / is ignored and a shell glob
+matches a path at its own depth: `*.md` is the root's, never docs/a.md.
+Exit 2 on usage or a path that is not a git repo. Called by the `docs` row of systems.md
+and by the layout_check test in the rust job.

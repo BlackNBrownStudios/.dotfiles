@@ -11,10 +11,10 @@
 //! lane-cache SLUG 0|1 < verdict          cache the verdict of an item no source could take for the rest of the day, 1 marking one claude alone could try (queue.sh start_item_prep)
 
 use super::op::{int, line, lines, Ops};
-use crate::call::{need, Call};
-use crate::clock;
-use crate::json::{self, Value};
 use agent_core::sha256;
+use fleet_base::call::{need, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 
 /// `pass_held`: the last record of each runnable item in PASS_HELD (`<slug>\t<gate id>[\t<cause>]`
 /// lines, `rec`), counted by gate id and cause as `[{kind, cause, n}]` in jq's order of
@@ -76,8 +76,8 @@ const KEY_LINE: &str = "#key\t";
 /// What the verdicts depend on: a hash of the contents of lanes.yaml (MODEL_LANE_YAML) and harnesses.json
 /// (DISPATCH_HARNESSES); a missing file hashes as empty. A new fit (codex:astra) is in one of them.
 fn config_key() -> String {
-    let home = crate::var("HOME");
-    let path = |k: &str, rest: &str| match crate::var(k) {
+    let home = fleet_base::var("HOME");
+    let path = |k: &str, rest: &str| match fleet_base::var(k) {
         p if p.is_empty() => format!("{home}/{rest}"),
         p => p,
     };
@@ -155,12 +155,10 @@ fn lane_cache_op(c: &Call) -> Result<i32, String> {
         verdict,
         (&clock::local_day(now), now, claude_only),
     );
-    let tmp = format!("{path}.tmp");
-    std::path::Path::new(&path)
-        .parent()
+    let at = std::path::Path::new(&path);
+    at.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&tmp, put))
-        .and_then(|()| std::fs::rename(&tmp, &path))
+        .and_then(|()| agent_core::files::replace(at, put))
         .map_err(|e| format!("lane-cache: {path}: {e}"))?;
     Ok(0)
 }
@@ -170,10 +168,10 @@ pub(crate) fn lanes() -> impl Fn(&str) -> Value {
     let cache = std::fs::read(super::sys::lane_cache()).unwrap_or_default();
     let cache = lane_body(&String::from_utf8_lossy(&cache), &config_key()).to_string();
     let (now, ttl) = (
-        crate::clock::now(),
+        fleet_base::clock::now(),
         super::pace::num(&crate::dispatch_constants::setting("LANE_FALLBACK_TTL")),
     );
-    let day = crate::clock::local_day(now);
+    let day = fleet_base::clock::local_day(now);
     move |slug| lane_cached(&cache, slug, (&day, now as f64, ttl))
 }
 

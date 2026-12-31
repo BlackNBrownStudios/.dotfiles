@@ -2,8 +2,8 @@
 
 use super::story::{board_all, board_feed, call, feed_row, Notes};
 use super::{hold, store};
-use crate::json;
 use agent_core::priority;
+use fleet_base::json;
 use std::path::Path;
 
 // ---------------------------------------------------------------------------------------------
@@ -226,7 +226,7 @@ pub fn takes_warn(n: &dyn Notes, a: &Names) -> Vec<String> {
             feed.at("rows").items().iter().any(|r| {
                 r.at("id").as_str() == Some(id)
                     && r.at("state").as_str() == Some("open")
-                    && r.at("type").as_str() != Some("epic")
+                    && !agent_core::rows::is_epic(r.at("type").as_str())
             })
         })
         .map(|id| {
@@ -242,7 +242,7 @@ mod tests {
     use super::*;
     use crate::queue::storytest::Fake;
     use crate::queue::writers::fixture::{done, item, world};
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_rows_priority_is_the_feeds_when_it_is_a_word() {

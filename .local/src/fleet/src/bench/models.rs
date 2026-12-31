@@ -1,24 +1,24 @@
 //! fleet-bench models (native/models_run.rs models_json): the queue items finished in the window, the
 //! model-lane runs and (split by role) the sessions' subagent runs and the runner calls, joined to the
-//! sessions' outcomes, as one row per model, run type and (by --by) class, role or lane; and the tables
-//! the scorecard cuts from those rows (models_section,
-//! trainee_section). Each prints what the jq it replaced printed, byte for byte.
+//! sessions' outcomes, as one row per model, run type and (by --by) class, role or lane, and the
+//! tables cut from those rows. Each prints what the jq it replaced printed, byte for byte.
 //!
 //! The run-type profiles (run-types.json) provide the harness keys and lists used here.
 //! A mode's `item_match` is a jq filter, so bash (models_items) tags each item with `canary` first.
-//! `lane_runs` (crate::lane_runs) is the fold lib/lane-runs.jq holds, shared with fleet-dispatch's rollup.
+//! `lane_runs` (crate::lane_runs) is the run-log fold, shared with fleet-dispatch's rollup.
 
 use super::board;
 use super::items::{landed as is_landed, sids};
 use super::kpi::{round_to, Obj};
-use crate::clock::epoch;
-use crate::json::put_key as put;
-use crate::json::{self, count, text, Value};
 use crate::lane_runs::lane_runs;
 use agent_core::transcript::model_alias as alias;
+use fleet_base::clock::epoch;
+use fleet_base::json::put_key as put;
+use fleet_base::json::{self, count, text, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+pub mod scorecard;
 mod subagents;
 use subagents::subagent_pairs;
 pub use subagents::{subagent_runs, subagents_since};
@@ -107,6 +107,14 @@ impl RunTypes {
     /// `run_type`: a record's own key, from `.harness` or else `.agent`.
     fn row(&self, v: &Value) -> &str {
         self.of(v.or("harness", v.at("agent")))
+    }
+
+    /// A record's own harness, `.harness` or else `.agent`, the default type's name when it names none.
+    fn harness<'v>(&'v self, v: &'v Value) -> &'v str {
+        match v.or("harness", v.at("agent")) {
+            Value::Str(s) if !s.is_empty() => s,
+            _ => &self.default,
+        }
     }
 
     /// `run_type_harnesses[$h] // []`.
@@ -228,15 +236,18 @@ fn finished_since(v: &Value, t: i64) -> bool {
     }
 }
 
-/// A row's key: model, run type, then the class, role, lane and factory hash `--by` splits by.
-type Pair = (
-    Option<String>,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
+/// A row's key: the model and run type, and each `--by` cut the report was asked for (none when not).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Pair {
+    model: Option<String>,
+    run_type: String,
+    class: Option<String>,
+    role: Option<String>,
+    lane: Option<String>,
+    harness: Option<String>,
+    account: Option<String>,
+    factory: Option<String>,
+}
 
 /// A queue item and the cell it counts in.
 struct It<'a> {
@@ -252,6 +263,8 @@ struct Run<'a> {
     ran: Option<String>,
     lane: String,
     r: String,
+    harness: String,
+    account: String,
 }
 
 struct Ctx<'a> {
@@ -264,6 +277,8 @@ struct Ctx<'a> {
     cl: bool,
     ln: bool,
     rl: bool,
+    hn: bool,
+    ac: bool,
     fy: bool,
 }
 
@@ -389,6 +404,31 @@ impl<'a> Ctx<'a> {
         sys.or(logged).unwrap_or("_unscoped").to_string()
     }
 
+    /// The account the item's own sessions spent the most tokens on (the first named on a tie), as
+    /// `spent_most` picks its model: an item moved to a second account by a limit is filed under the
+    /// one that did its work. `unrecorded` when no session names one.
+    fn account(&self, h: &str, ids: &[&str]) -> String {
+        let mut by: Vec<(&str, f64)> = Vec::new();
+        for s in self.own(h, ids) {
+            let r = self.orow(s);
+            let Some(a) = r.at("account").as_str().filter(|a| !a.is_empty()) else {
+                continue;
+            };
+            let t = r.at("tokens_total").as_f64().unwrap_or(0.0);
+            match by.iter_mut().find(|(k, _)| *k == a) {
+                Some(e) => e.1 += t,
+                None => by.push((a, t)),
+            }
+        }
+        let best = by
+            .iter()
+            .fold(None, |b: Option<(&str, f64)>, &(a, t)| match b {
+                Some((_, bt)) if bt >= t => b,
+                _ => Some((a, t)),
+            });
+        best.map_or("unrecorded", |(a, _)| a).to_string()
+    }
+
     fn annotate(&self, v: &'a Value) -> It<'a> {
         let ids = sids(v);
         let m = v
@@ -397,13 +437,12 @@ impl<'a> Ctx<'a> {
             .filter(|s| !s.is_empty())
             .map(String::from)
             .or_else(|| self.spent_most(&ids));
-        let m = model_cell(m);
-        let key = (
-            Some(m),
-            self.rt.row(v).to_string(),
-            self.cl.then(|| self.cls(v, &ids)),
-            self.rl.then(|| self.role(v, &ids)),
-            self.ln.then(|| {
+        let run_type = self.rt.row(v).to_string();
+        let key = Pair {
+            model: Some(model_cell(m)),
+            class: self.cl.then(|| self.cls(v, &ids)),
+            role: self.rl.then(|| self.role(v, &ids)),
+            lane: self.ln.then(|| {
                 let l = self.lane_run(v).at("lane");
                 if l.truthy() {
                     l.text()
@@ -411,7 +450,9 @@ impl<'a> Ctx<'a> {
                     "unrouted".into()
                 }
             }),
-            self.fy.then(|| {
+            harness: self.hn.then(|| self.rt.harness(v).to_string()),
+            account: self.ac.then(|| self.account(&run_type, &ids)),
+            factory: self.fy.then(|| {
                 let f = v.at("factory");
                 if f.truthy() && f.as_str() != Some("") {
                     f.text()
@@ -419,7 +460,8 @@ impl<'a> Ctx<'a> {
                     "unstamped".into()
                 }
             }),
-        );
+            run_type,
+        };
         It { v, sids: ids, key }
     }
 
@@ -517,6 +559,7 @@ fn run_rows<'a>(
     runs: &'a [Value],
     vix: &HashSet<String>,
     irole: &HashMap<String, &str>,
+    iacct: &HashMap<String, &str>,
     since: i64,
 ) -> Vec<Run<'a>> {
     let unrouted = text("unrouted");
@@ -541,6 +584,12 @@ fn run_rows<'a>(
                 ran: r.at("ran").truthy().then(|| alias(&r.at("ran").text())),
                 lane: r.or("lane", &unrouted).text(),
                 r: role,
+                harness: i.rt.harness(r).to_string(),
+                account: iacct
+                    .get(&item)
+                    .copied()
+                    .unwrap_or("unrecorded")
+                    .to_string(),
             }
         })
         .collect()
@@ -568,14 +617,16 @@ fn runner_calls(ctx: &Ctx, i: &Inputs, since: i64) -> BTreeMap<Pair, Runner> {
         if v.at(at).as_str().and_then(epoch).is_none_or(|e| e < since) {
             return;
         }
-        let key = (
-            Some(model_cell(model)),
-            ctx.rt.of(v.at("harness")).to_string(),
-            None,
-            Some(agent.to_string()),
-            ctx.ln.then(|| "unrouted".to_string()),
-            None,
-        );
+        let key = Pair {
+            model: Some(model_cell(model)),
+            run_type: ctx.rt.of(v.at("harness")).to_string(),
+            class: None,
+            role: Some(agent.to_string()),
+            lane: ctx.ln.then(|| "unrouted".to_string()),
+            harness: ctx.hn.then(|| text_or(v.at("harness"), &ctx.rt.default)),
+            account: ctx.ac.then(|| text_or(v.at("account"), "unrecorded")),
+            factory: None,
+        };
         let r = out.entry(key).or_default();
         r.runs += 1;
         if let Some(u) = v.at("cost_usd").as_f64() {
@@ -628,7 +679,7 @@ fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
     firsts
 }
 
-/// Every pair that has an item, a subagent run or a runner call, and with no class or factory split every pair that has a run.
+/// Every pair that has an item, a subagent run or a runner call, and with no class split every pair that has a run.
 fn pair_set(
     ctx: &Ctx,
     items: &[&It],
@@ -639,15 +690,15 @@ fn pair_set(
     let mut pairs: BTreeSet<Pair> = items.iter().map(|x| x.key.clone()).collect();
     pairs.extend(subagents.keys().cloned());
     if !ctx.item_only() {
-        pairs.extend(rs.iter().map(|x| {
-            (
-                x.ran.clone(),
-                x.h.clone(),
-                None,
-                ctx.rl.then(|| x.r.clone()),
-                ctx.ln.then(|| x.lane.clone()),
-                None,
-            )
+        pairs.extend(rs.iter().map(|x| Pair {
+            model: x.ran.clone(),
+            run_type: x.h.clone(),
+            class: None,
+            role: ctx.rl.then(|| x.r.clone()),
+            lane: ctx.ln.then(|| x.lane.clone()),
+            harness: ctx.hn.then(|| x.harness.clone()),
+            account: ctx.ac.then(|| x.account.clone()),
+            factory: None,
         }));
     }
     pairs.extend(runners.keys().cloned());
@@ -656,12 +707,20 @@ fn pair_set(
 
 /// The items a model ran: a start stamped its model, a session worked it, or the gateway metered
 /// it. One none of these marks (returned before it started, dropped as done by another PR, worked
-/// by a script such as a merge train) ran on no model, so it is in no pairing, where `unrecorded`
+/// by a script) ran on no model, so it is in no pairing, where `unrecorded`
 /// would read it as a model the record lost.
 fn ran(items: &[Value]) -> impl Iterator<Item = &Value> {
     items.iter().filter(|v| {
         v.at("model").as_str().is_some_and(|m| !m.is_empty()) || !sids(v).is_empty() || metered(v)
     })
+}
+
+/// A string cell, `none` when it is null, empty or not a string.
+fn text_or(v: &Value, none: &str) -> String {
+    v.as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(none)
+        .to_string()
 }
 
 fn model_cell(model: Option<String>) -> String {
@@ -688,6 +747,8 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         cl: bys.contains(&"class"),
         ln: bys.contains(&"lane"),
         rl: bys.contains(&"role"),
+        hn: bys.contains(&"harness"),
+        ac: bys.contains(&"account"),
         fy: bys.contains(&"factory"),
     };
     let every: Vec<It> = ran(i.items).map(|v| ctx.annotate(v)).collect();
@@ -706,12 +767,9 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         .filter(|x| cancelled(x) && x.v.at("end_reason").as_str() == Some("returned"))
         .copied()
         .collect();
-    let irole: HashMap<String, &str> = every
-        .iter()
-        .filter(|x| x.v.at("slug").truthy())
-        .filter_map(|x| Some((x.v.at("slug").text(), x.key.3.as_deref()?)))
-        .collect();
-    let rs = run_rows(i, &runs, &voided(i.voids), &irole, since);
+    let irole = slug_map(&every, |k| k.role.as_deref());
+    let iacct = slug_map(&every, |k| k.account.as_deref());
+    let rs = run_rows(i, &runs, &voided(i.voids), &irole, &iacct, since);
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
     let subagents = subagent_pairs(&ctx, i);
@@ -734,6 +792,18 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
     ]))
 }
 
+/// Each item's slug to the `--by` cut `cell` reads off its key, for the items that have one.
+fn slug_map<'a>(
+    every: &'a [It],
+    cell: impl Fn(&'a Pair) -> Option<&'a str>,
+) -> HashMap<String, &'a str> {
+    every
+        .iter()
+        .filter(|x| x.v.at("slug").truthy())
+        .filter_map(|x| Some((x.v.at("slug").text(), cell(&x.key)?)))
+        .collect()
+}
+
 struct Cells<'a, 'b> {
     done: &'b [&'a It<'a>],
     ret: &'b [&'a It<'a>],
@@ -750,7 +820,7 @@ fn nf(x: usize) -> f64 {
 
 /// One pair's row of the models table.
 fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
-    let h = p.1.as_str();
+    let h = p.run_type.as_str();
     let ia: Vec<&It> = c.done.iter().filter(|x| x.key == *p).copied().collect();
     let it: Vec<&It> = ia.iter().filter(|x| !canary(x.v)).copied().collect();
     let li: Vec<&It> = it.iter().filter(|x| is_landed(x.v)).copied().collect();
@@ -767,6 +837,7 @@ fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
     )?);
     o.extend(ci_fields(ctx, &li));
     o.extend(points_fields(ctx, h, &li));
+    o.extend(scorecard::session_fields(ctx, h, &it));
     escape_fields(&mut o, ctx, p, c);
     shape_fields(&mut o, ctx, p);
     Ok(Value::Obj(o))
@@ -789,9 +860,9 @@ fn item_fields(ctx: &Ctx, p: &Pair, c: &Cells, ia: &[&It], it: &[&It], li: &[&It
             .count()
     };
     vec![
-        ("model".into(), opt(&p.0)),
-        ("run_type".into(), text(&p.1)),
-        ("harnesses".into(), ctx.rt.harnesses(&p.1)),
+        ("model".into(), opt(&p.model)),
+        ("run_type".into(), text(&p.run_type)),
+        ("harnesses".into(), ctx.rt.harnesses(&p.run_type)),
         ("done".into(), count(it.len())),
         ("canary".into(), count(ia.len() - it.len())),
         ("returned".into(), count(returned)),
@@ -811,10 +882,12 @@ fn item_fields(ctx: &Ctx, p: &Pair, c: &Cells, ia: &[&It], it: &[&It], li: &[&It
 fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     let mine = |x: &&Run| {
         !ctx.item_only()
-            && x.ran == p.0
-            && x.h == p.1
-            && (!ctx.rl || p.3.as_deref() == Some(x.r.as_str()))
-            && (!ctx.ln || p.4.as_deref() == Some(x.lane.as_str()))
+            && x.ran == p.model
+            && x.h == p.run_type
+            && (!ctx.rl || p.role.as_deref() == Some(x.r.as_str()))
+            && (!ctx.ln || p.lane.as_deref() == Some(x.lane.as_str()))
+            && (!ctx.hn || p.harness.as_deref() == Some(x.harness.as_str()))
+            && (!ctx.ac || p.account.as_deref() == Some(x.account.as_str()))
     };
     let r: Vec<&Run> = c.rs.iter().filter(mine).collect();
     // on a pair with transcribed subagent runs, a log line naming an agent type only rates one
@@ -1035,11 +1108,10 @@ fn escape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair, c: &Cells) {
     }
 }
 
-/// The class, role, lane and factory keys of a split row, and the run cells a class or factory split
-/// has none of.
+/// The [`DIMS`] keys of a split row, and the run cells a class or factory split has none of.
 fn shape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair) {
     if ctx.cl {
-        put(o, "class", opt(&p.2));
+        put(o, "class", opt(&p.class));
     }
     if ctx.item_only() {
         for k in ["runs", "approved", "rated", "redo", "redo_rate"] {
@@ -1047,13 +1119,19 @@ fn shape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair) {
         }
     }
     if ctx.rl {
-        put(o, "role", opt(&p.3));
+        put(o, "role", opt(&p.role));
     }
     if ctx.ln {
-        put(o, "lane", opt(&p.4));
+        put(o, "lane", opt(&p.lane));
+    }
+    if ctx.hn {
+        put(o, "harness", opt(&p.harness));
+    }
+    if ctx.ac {
+        put(o, "account", opt(&p.account));
     }
     if ctx.fy {
-        put(o, "factory", opt(&p.5));
+        put(o, "factory", opt(&p.factory));
     }
 }
 
@@ -1104,9 +1182,12 @@ fn sorted(
     Ok(rows.into_iter().map(|(_, r)| r).collect())
 }
 
-/// models_section's rows, one a line: `by` (a comma list) adds the class, role, lane and factory
-/// cells in that order; role adds Runs, and class or factory drops it and Redo, which are counted per
-/// model-lane run, not per item.
+/// The cuts `--by` takes, in the one order their cells take.
+pub const DIMS: [&str; 6] = ["class", "role", "lane", "harness", "account", "factory"];
+
+/// models_section's rows, one a line: `by` (a comma list) adds the [`DIMS`] cells in that order;
+/// role adds Runs, and class or factory drops it and Redo, which are counted per model-lane run, not
+/// per item.
 pub fn table(j: &Value, by: &str) -> Result<String, String> {
     let bys: Vec<&str> = by.split(',').collect();
     let mut out = String::new();
@@ -1114,17 +1195,18 @@ pub fn table(j: &Value, by: &str) -> Result<String, String> {
         j,
         |_| true,
         |r| {
-            Ok(vec![
-                r.at("class").clone(),
-                r.at("role").clone(),
-                r.at("lane").clone(),
-                r.at("factory").clone(),
-                neg(r.at("done"))?,
-            ])
+            let mut k: Vec<Value> = DIMS.iter().map(|d| r.at(d).clone()).collect();
+            k.push(neg(r.at("done"))?);
+            Ok(k)
         },
     )?;
     for r in rows {
-        out += &table_row(r, &bys);
+        let mut line = table_row(r, &bys);
+        if scorecard::split(by) {
+            line.pop();
+            line += &scorecard::cells(r);
+        }
+        out += &line;
     }
     Ok(out)
 }
@@ -1133,7 +1215,7 @@ pub fn table(j: &Value, by: &str) -> Result<String, String> {
 fn table_row(r: &Value, bys: &[&str]) -> String {
     let mut out = String::new();
     out += "| ";
-    for dim in ["class", "role", "lane", "factory"] {
+    for dim in DIMS {
         if bys.contains(&dim) {
             out += &format!("{} | ", r.at(dim).text());
         }
@@ -1182,66 +1264,6 @@ fn table_row(r: &Value, bys: &[&str]) -> String {
         dash(r.at("points_per_pr")),
     );
     out
-}
-
-/// trainee_section's pool and floor lines, from `fleet-dispatch trainee-pool`; none when it has no floor.
-pub fn trainee_pool(p: &Value) -> Option<String> {
-    let floor = p.at("floor");
-    if !floor.truthy() {
-        return None;
-    }
-    let mut s = format!(
-        "- Pool: {} of {} open agent-board rows",
-        p.at("eligible").text(),
-        p.at("rows").text()
-    );
-    if let Some(top) = p.at("refused").items().first() {
-        s += &format!(
-            ", most turned away: {} ({})",
-            top.at("why").text(),
-            top.at("count").text()
-        );
-    }
-    s += &format!("\n- Floor now: {}", floor.at("state").text());
-    if floor.at("why") != &text("") {
-        s += &format!(", {}", floor.at("why").text());
-    }
-    Some(s + "\n")
-}
-
-/// trainee_section's pair rows, from models `--by lane`; none when no pair ran in lane trainee.
-pub fn trainee_pairs(j: &Value) -> Result<Option<String>, String> {
-    let rows = sorted(
-        j,
-        |r| r.at("lane").as_str() == Some("trainee"),
-        |r| {
-            Ok(vec![
-                neg(r.at("runs"))?,
-                r.at("run_type").clone(),
-                r.at("model").clone(),
-            ])
-        },
-    )?;
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(
-        rows.iter()
-            .map(|r| {
-                format!(
-                    "| {}:{} | {} | {} | {} | {} | {} | {} |\n",
-                    r.at("run_type").text(),
-                    r.at("model").text(),
-                    r.at("runs").text(),
-                    r.at("approved").text(),
-                    r.at("redo").text(),
-                    r.at("landed").text(),
-                    r.at("fix_none").text(),
-                    r.at("fix_small").text(),
-                )
-            })
-            .collect(),
-    ))
 }
 
 #[cfg(test)]

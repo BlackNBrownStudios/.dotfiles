@@ -376,7 +376,7 @@ drop_items() {
   grep -qx 'status: pending' "$(ask_file "$output")"
 }
 
-# validate-settings-page-p10-94b9ecf7: a refused call (agentctl-run's EX_OFF) dropped the verdict the ask had.
+# validate-settings-page-p10-94b9ecf7: a refused call (agentctl-run's exit 75 for an off runner) dropped the verdict the ask had.
 @test "a switched-off judge keeps the verdict the ask had, and a sweep acts on no verdict" {
   fake_judge "$(score ship_deploy "" "landing is standing authorization")"
   local id; id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'open the PR?')"

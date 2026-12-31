@@ -131,7 +131,7 @@ test("only the Actions table's own keys reach its read, since Work shares Log's 
 
 test("the server's page is drawn whole under its pager, and a page pick asks for that page", async () => {
   fresh();
-  const many = Array.from({ length: run("LOG_ROWS") + 3 }, (_, i) => act(i));
+  const many = Array.from({ length: 53 }, (_, i) => act(i));
   const paged = { ...table, shown: many.length + 7, pager: { page: 1, pages: 2, per: many.length } };
   ast.data = answer(many, { table: paged });
   run("ast.render()");

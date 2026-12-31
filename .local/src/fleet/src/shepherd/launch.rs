@@ -3,17 +3,18 @@
 //! the pane taken or opened, and the one pass left on the pass server.
 
 use super::{ledger, routes, sys, Ctx};
-use crate::json::Value;
+use crate::core_cli::telemetry;
 use crate::{acct, env_set, which};
 use agent_core::conf::shell_quote;
 use agent_core::session::home;
+use fleet_base::json::Value;
 use std::collections::HashSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// The runner's environment a pass pane carries, since a tmux pane gets the server's, not the
 /// caller's. That includes the conf's caps: agentctl-run checks them again in the pane, and
-/// without them it holds the pass to lib/budget.sh's defaults, not the caps the run read.
+/// without them it holds the pass to budget.rs's defaults, not the caps the run read.
 const CARRIED: [&str; 14] = [
     "PATH",
     "AGENTCTL_NAME",
@@ -125,10 +126,10 @@ fn deployed() -> Vec<String> {
         })
         .unwrap_or_default();
     names.retain(|n| !n.starts_with('.') && skills.join(n).join("SKILL.md").exists());
-    names.sort_by(|a, b| crate::ere::collate(a, b));
+    names.sort_by(|a, b| fleet_base::ere::collate(a, b));
     let mut cmds = Vec::new();
     md_files(&home().join(".claude/commands"), "", 0, &mut cmds);
-    cmds.sort_by(|a, b| crate::ere::collate(a, b));
+    cmds.sort_by(|a, b| fleet_base::ere::collate(a, b));
     names.extend(cmds.into_iter().map(|c| c.replace('/', ":")));
     names
 }
@@ -170,10 +171,10 @@ fn lean_flags(ctx: &Ctx) -> String {
 
 /// The script the pass pane runs: the runner's environment, its live ssh agent (a worker takes
 /// only an agent key over BatchMode ssh, and a hub pane holds whatever the last client to attach
-/// brought, ar-5878), the conf's MODEL, the account, then `tail`, the agentctl-run command line, under
-/// claude-telemetry.sh's environment.
+/// brought, ar-5878), the conf's MODEL, the account, claude-telemetry.sh's exports, then `tail`,
+/// the agentctl-run command line.
 fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String {
-    let z = crate::clock::utc_z(sys::now());
+    let z = fleet_base::clock::utc_z(sys::now());
     let mut s = format!(
         "#!/usr/bin/env bash\n# fleet-shepherd pass {id}, {} {} UTC. The tmux pane runs this.\n",
         &z[..10],
@@ -205,14 +206,12 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
     let acct = if acct.is_empty() { "default" } else { acct };
     s += &format!("export AGENTCTL_ACCOUNT={}\n", shell_quote(acct));
     let home = home();
-    // Tried here first: a telemetry file that runs nothing would end the pane with no pass started.
-    let telemetry = if acct::launch::telemetry_env(&home, "exec").is_empty() {
-        String::new()
-    } else {
-        let f = acct::launch::telemetry(&home);
-        format!("bash {} exec ", shell_quote(&f.to_string_lossy()))
-    };
-    s + "exec " + &telemetry + tail
+    // Sourced here, in the runner's own environment: a pass starts without a telemetry file that is
+    // missing or fails to source.
+    if let Ok(tel) = telemetry::sourced(&home) {
+        s += &tel.exports();
+    }
+    s + "exec " + tail
 }
 
 /// The pass session, made from its world's manifest as tmx makes every world. With no server, one
@@ -222,7 +221,7 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
 /// shepherd (2026-11-20). A value systemd prints escaped (`$'...'`) is left out. False only when
 /// there is no user manager to read.
 fn ensure_session(ctx: &Ctx) -> bool {
-    if agent_core::tmux::has_session(&ctx.server, &ctx.session, crate::status) {
+    if agent_core::tmux::has_session(&ctx.server, &ctx.session, fleet_base::status) {
         return true;
     }
     let ensure = ["ensure", ctx.server.as_str(), ctx.session.as_str()];
@@ -334,7 +333,7 @@ fn open_pane(ctx: &Ctx, pane: &str, cmd: &str) -> String {
     };
     if !pane.is_empty() {
         let mut c = tmux(ctx, &["respawn-pane", "-k", "-t", &pane, "-c", &cwd, cmd]);
-        let ok = crate::status(c.stdin(Stdio::null())).is_ok_and(|s| s.success());
+        let ok = fleet_base::status(c.stdin(Stdio::null())).is_ok_and(|s| s.success());
         return if ok { pane } else { String::new() };
     }
     let at = format!("={}:", ctx.session);
@@ -356,7 +355,7 @@ fn open_pane(ctx: &Ctx, pane: &str, cmd: &str) -> String {
             cmd,
         ],
     );
-    match crate::output(c.stdin(Stdio::null()).stderr(Stdio::inherit())) {
+    match fleet_base::output(c.stdin(Stdio::null()).stderr(Stdio::inherit())) {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
             .trim_end_matches('\n')
             .to_string(),

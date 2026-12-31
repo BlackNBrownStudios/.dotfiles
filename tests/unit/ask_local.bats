@@ -25,7 +25,8 @@ setup() {
   sandbox_init basic
   STUB_DIR="$BATS_FILE_TMPDIR/stub"
   ASK_LOCAL="$REPO_ROOT/.local/bin/ask-local"
-  export AGENTCTL_RUN="$REPO_ROOT/.local/src/agent-run/agentctl-run"
+  sandbox_agentctl_run
+  export AGENTCTL_RUN="$SANDBOX/bin/agentctl-run"
   export AGENTCTL_ROLES="$SANDBOX/roles" AGENTCTL_ROUTES="$SANDBOX/routes"
   mkdir -p "$AGENTCTL_ROLES" "$AGENTCTL_ROUTES"
   printf '%s\n' 'ROLE_DESC="test observe"' ROLE_WRITE=no ROLE_TASK=no ROLE_BASH=no ROLE_MCP=none \

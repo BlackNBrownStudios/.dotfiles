@@ -23,7 +23,7 @@ Cleanly wrap up and spin down the current Claude session - write a short status 
 ## How it works
 
 1. Claude writes a wrap-up note to `~/.agent/sessions/{project}/`.
-2. Claude runs `wind-down.sh arm` to drop a sentinel recording this window's tmux target (a background session: its daemon job).
+2. Claude runs `wind-down arm` to drop a sentinel recording this window's tmux target (a background session: its daemon job).
 3. Claude stops normally. The Stop coordinator runs its checks, spawns the (detached) eval
  judge, then `stop-post.d/95-wind-down.sh` reads the sentinel and - if checks passed - 
    captures the scrollback and schedules a detached `tmux kill-window`. The window (and Claude
@@ -33,7 +33,7 @@ Cleanly wrap up and spin down the current Claude session - write a short status 
 The kill is **gated on the Stop checks**: if content checks are FAILING, the teardown is
 deferred (the sentinel stays armed) and fires on the next clean Stop instead. So `/wind-down`
 never closes the window over broken or unpushed work. A new prompt, typed or a cross-session
-message, disarms it (`wind-down.sh disarm`, a UserPromptSubmit hook): new work means the session
+message, disarms it (`wind-down disarm`, a UserPromptSubmit hook): new work means the session
 is not done, so re-run `/wind-down` when that work is finished. Trust the hook's line over your
 own memory: a session resumed within a day of its teardown is told "wind-down is not armed"
 (the `.fired` marker that says so is reaped after a day).
@@ -56,7 +56,7 @@ On a work machine (`machine-role` prints `work`), steps 0 to 1c run as `referenc
    kblab session verdicts --self
    ```
 
-   It collects fresh facts and prints `<verdict>: <why>`, then one `blocker: <reason>` line per blocker; exit 0 only on `now`. It reads your row as at the end of this turn: mid-turn you always read WORKING, so that keep is not asked, and nor is the quiet timer (the shepherd's nudge came after it); every other step of the close flow (`~/.local/src/docs/fleet-states.md`, "Close verdict") is. On a fleet worker it reads the lease holder's row for you (up to a few minutes old, plus your checkout's files as they are now) in place of a fresh collect; `after: the lease holder ...` there is a wait, so run it again in a minute rather than looking for a step to do. `now`: carry on to step 2; an `open ask <id>` blocker needs nothing from you, since the teardown sets each pending ask of yours to reopen this conversation on the answer (`agent-ask reopen-on-answer`, run by `wind-down.sh fire`). `after: <step>`: do that step (close your item), then run it again. Open plan phases are not a step: once you are gone, fleet-dispatch reap files the open phases of an approved plan. `keep: <why>`: you are not finished; deal with each blocker (land what is left, or ask the human in this conversation and file it with `kblab ask add`) instead of closing. A plan with no checklist, or no plan file, counts as one phase, finished once its PR merged with the tree clean. An open ask that is really a human-only action you will not wait on belongs on the human sheet: add the row (`kblab board add <project>`), `kblab ask drop <id> "on the human sheet"`, and run it again.
+   It collects fresh facts and prints `<verdict>: <why>`, then one `blocker: <reason>` line per blocker; exit 0 only on `now`. It reads your row as at the end of this turn: mid-turn you always read WORKING, so that keep is not asked, and nor is the quiet timer (the shepherd's nudge came after it); every other step of the close flow (`~/.local/src/docs/fleet-states.md`, "Close verdict") is. On a fleet worker it reads the lease holder's row for you (up to a few minutes old, plus your checkout's files as they are now) in place of a fresh collect; `after: the lease holder ...` there is a wait, so run it again in a minute rather than looking for a step to do. `now`: carry on to step 2; an `open ask <id>` blocker needs nothing from you, since the teardown sets each pending ask of yours to reopen this conversation on the answer (`agent-ask reopen-on-answer`, run by `wind-down fire`). `after: <step>`: do that step (close your item), then run it again. Open plan phases are not a step: once you are gone, fleet-dispatch reap files the open phases of an approved plan. `keep: <why>`: you are not finished; deal with each blocker (land what is left, or ask the human in this conversation and file it with `kblab ask add`) instead of closing. A plan with no checklist, or no plan file, counts as one phase, finished once its PR merged with the tree clean. An open ask that is really a human-only action you will not wait on belongs on the human sheet: add the row (`kblab board add <project>`), `kblab ask drop <id> "on the human sheet"`, and run it again.
 2. Your last message to the human (the final report, when you run this yourself) did not end with a question, an offer or a step for them that they have not answered ("want me to...", "should I...", "run this, then I..."). If it did, it should already be a pending ask (the Stop check `88-ask-filed.sh` makes you file it), and step 1 has read it. If it is not filed, file it now with `kblab ask add`, reply to the shepherd in one line, `waiting on the human: <what you asked>`, and stop without arming.
 3. The human has not told you in this conversation to keep this window open. Critical work is not a reason to stay: close, and fleet-dispatch files an approved plan's open phases as board rows (a plan never approved is not work, and nothing files it). An order to stay and see work through ("stay coordinator", "remain open until this all lands", `/coordinate`) runs the `coordinate` skill from its step 1 (hold, ledger, armed watch), and you stop without arming the teardown; that session keeps the label until every ledger line is merged and live; then `coordinate` step 6 drops it, reports and closes, and that /wind-down closes like any other (the order is met). Any other order to stay open (no work to follow): run `fleet-sessions label self +stay`, reply in one line, `kept open by the human: <their order>`, and stop without arming. That label is the close flow's `stay` keep (`manual` is the human's own, which never expires, and `label self` refuses it), so no close nudge, escalation or overdue line reaches this session until it has been quiet `FLEET_CHAT_CLOSE_H` (24h), when the shepherd closes it like any quiet session; set it only on such an order, never to dodge a close. Once the order is met, `fleet-sessions label self -stay`, then run /wind-down auto. Why: 2026-11-13 to 11-17 the games-intake coordinator answered every typed close with "I'm staying open, as you ordered", nothing recorded it, and the next pass sent it again (ar-1871); 2026-11-19 an order to "stay coordinator" got the bare label and no watch, and the release coordinator missed P1 failing three times in two hours.
 
@@ -70,7 +70,7 @@ note in your scratchpad, lint it, then append it with the executor, which resolv
 way the hook does and prints the path:
 
 ```bash
-~/.dotfiles/.local/src/tmux/wind-down.sh note <draft>
+~/.dotfiles/.local/bin/wind-down note <draft>
 ```
 
 Draft it in the status shape from the `comms-standard` skill (no frontmatter, plain markdown like the lessons and eval files):
@@ -241,8 +241,8 @@ If the session produced nothing to commit (pure Q&A / read-only), say so and ski
 ### 3. Arm the teardown
 
 ```bash
-~/.dotfiles/.local/src/tmux/wind-down.sh arm            # close just Claude's window (default)
-~/.dotfiles/.local/src/tmux/wind-down.sh arm --session  # close the whole tmux session (a world session: this window only)
+~/.dotfiles/.local/bin/wind-down arm            # close just Claude's window (default)
+~/.dotfiles/.local/bin/wind-down arm --session  # close the whole tmux session (a world session: this window only)
 ```
 
 Use `--session` only when the user said "session" / "close everything" or Claude clearly owns
@@ -270,7 +270,7 @@ thing shown before the window closes.
   per project, so several armed sessions in the same repo do not clobber each other, and the
   directory `arm` runs from does not matter. A sentinel
   left armed by a deferred run is intentional - it fires on the next clean Stop, unless a new
-  prompt or cross-session message arrives first, which disarms it. To cancel by hand, `wind-down.sh disarm` (it reads
+  prompt or cross-session message arrives first, which disarms it. To cancel by hand, `wind-down disarm` (it reads
   `$CLAUDE_CODE_SESSION_ID`) removes this session's sentinel.
 - Closing the window leaves the rest of the tmux session intact (`detach-on-destroy off`).
   `--session` detaches the client; the terminal itself stays open.

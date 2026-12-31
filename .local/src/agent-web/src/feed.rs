@@ -9,7 +9,7 @@ use axum::Json;
 use hub_core::actions::{self, Action, Gathered};
 use hub_core::layout;
 use hub_core::reds::Red;
-use hub_core::table::{self, View};
+use hub_core::table::View;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -50,9 +50,11 @@ fn window(hours: Option<i64>) -> i64 {
 /// `layout::page_rows` a page), and the table's summary; `counts` still covers the whole window.
 fn shown(g: &Gathered, q: &Q, now: i64) -> Value {
     let view = View::new::<Action>(&q.q, &q.s, &q.sort, &q.dir);
-    let (mut rows, mut table) = view.summary(&g.actions);
-    let page = q.pg.parse().unwrap_or(1);
-    table::page(&mut rows, &mut table, page, layout::page_rows("actions"));
+    let (rows, table) = view.shown_page(
+        &g.actions,
+        q.pg.parse().unwrap_or(1),
+        layout::page_rows("actions"),
+    );
     let hours = window(q.hours) / 3600;
     let page = [actions::page::page(g, &rows, table.clone(), hours, now)];
     json!({ "page": page, "counts": g.counts, "table": table })

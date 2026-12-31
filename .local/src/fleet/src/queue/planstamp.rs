@@ -14,7 +14,7 @@ use std::io;
 impl Run<'_> {
     /// The id of the board row that stands for the phases filed under `slug`: the one this add filed or
     /// kept, else its item's, else the open or started row the scan found.
-    fn phase_row(&self, slug: &str) -> Option<String> {
+    pub(super) fn phase_row(&self, slug: &str) -> Option<String> {
         let held = || self.holder.get(slug).and_then(|by| self.item_row_id(by));
         let found = || {
             self.rowof
@@ -74,7 +74,7 @@ impl Run<'_> {
 }
 
 /// Puts `marks` on the lines of `plan` as they read now; whether any line changed. The file keeps its
-/// time, which says when its author last wrote it (own_plan_pointer, archive-stale-plans.sh).
+/// time, which says when its author last wrote it (own_plan_pointer, agent-core plans archive).
 fn write(plan: &str, marks: &[Mark]) -> io::Result<bool> {
     planfile::rewrite(plan, true, |t| plans::marked(t, marks))
 }
@@ -124,7 +124,7 @@ mod tests {
 
     #[test]
     fn an_item_holds_the_lines_that_carry_its_row_not_its_old_number() {
-        let s = crate::test_util::Scratch::new("planstamp-item");
+        let s = fleet_base::test_util::Scratch::new("planstamp-item");
         let f = s.0.join("p.md").display().to_string();
         // filed as phase 1; the plan gained a line above it, so it is phase 2 now
         let bare = "## Phases\n\n- [ ] port the reader\n- [ ] port the writer, reworded <!-- row:ab-2 -->\n";
@@ -147,10 +147,10 @@ mod tests {
 
     #[test]
     fn an_item_of_a_same_named_plan_elsewhere_holds_nothing() {
-        let s = crate::test_util::Scratch::new("planstamp-twin");
+        let s = fleet_base::test_util::Scratch::new("planstamp-twin");
         let [ours, theirs] = ["a", "b"].map(|d| {
             let f = s.0.join(d).join("next.md");
-            crate::test_util::write(&f, PLAN);
+            fleet_base::test_util::write(&f, PLAN);
             f.display().to_string()
         });
         let q = s.0.join("item.q");

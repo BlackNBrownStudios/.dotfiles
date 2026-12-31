@@ -16,9 +16,9 @@ use super::startrows::start_harness;
 use super::suggest::{self, Facts};
 use super::trainee_gate::Gate;
 use super::{board, candidates, sys};
-use crate::call::{emit, need, say, Call};
-use crate::ere::Ere;
-use crate::json::{self, field, Value};
+use fleet_base::call::{emit, need, say, Call};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, field, Value};
 use std::collections::HashMap;
 use std::io::Write;
 
@@ -290,7 +290,7 @@ fn reason_key(why: &str) -> String {
 }
 
 /// Each row's take, the rows split over up to 8 threads: each runs git on its own, and 1,298 rows
-/// one at a time took 100 s in bash, past fleet-bench's BENCH_TRAINEE_CMD timeout (2026-11-19).
+/// one at a time took 100 s in bash, past the timeout fleet-bench's trainee section gave it (2026-11-19).
 fn takes(gate: &Gate, rows: &[Value], hs: &[String]) -> Vec<Take> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let size = rows.len().div_ceil(threads).max(1);

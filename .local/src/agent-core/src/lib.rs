@@ -20,6 +20,7 @@ pub mod board_count;
 pub mod board_feed;
 pub mod caller;
 pub mod capabilities;
+pub mod ci;
 #[cfg(feature = "cli")]
 pub mod cli;
 pub mod cmd;
@@ -30,6 +31,8 @@ pub mod files;
 pub mod fleet_state;
 pub mod fmt;
 pub mod forge;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod git_fixture;
 pub mod heap;
 pub mod launch_ready;
 pub mod lines;
@@ -43,6 +46,7 @@ pub mod prefixes;
 pub mod priority;
 pub mod procmap;
 pub mod prom;
+pub mod rows;
 pub mod send;
 pub mod session;
 pub mod settings;
@@ -60,6 +64,15 @@ pub mod wake;
 /// Whether `s` is a non-empty run of ASCII digits, as a bash `[[ $s =~ ^[0-9]+$ ]]` reads it.
 pub fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The value of the first `<key>: ` line of `text`, "" when it has none: a marker or an ask file's
+/// header, `agent-ask show`'s output.
+pub fn line_value<'a>(text: &'a str, key: &str) -> &'a str {
+    let pre = format!("{key}: ");
+    text.lines()
+        .find_map(|l| l.strip_prefix(&pre))
+        .unwrap_or("")
 }
 
 /// A whole number written as digits alone, as `^[0-9]+$` reads one.
@@ -89,7 +102,7 @@ pub fn now_secs() -> u64 {
 }
 
 /// Epoch seconds now as the signed count (`now_secs` is the raw read, this its signed view) the fleet and hub code carry, 0 before 1970: the one
-/// clock `fleet::clock::now` and `hub_core::jobs::now` re-export.
+/// clock `fleet_base::clock::now` and `hub_core::jobs::now` re-export.
 pub fn now() -> i64 {
     now_secs() as i64
 }
@@ -126,6 +139,14 @@ pub fn percentile<T>(sorted: &[T], pct: usize) -> Option<&T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_value_is_its_first_line_and_empty_when_missing() {
+        let t = "since: 2026-12-30T09:00:00-08:00\nreason: kernel upgrade\nset: \n";
+        assert_eq!(line_value(t, "reason"), "kernel upgrade");
+        assert_eq!(line_value(t, "set"), "");
+        assert_eq!(line_value(t, "gone"), "");
+    }
 
     #[test]
     fn median_follows_jq() {

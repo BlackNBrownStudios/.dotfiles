@@ -3,20 +3,20 @@
 What a ROLE means, independent of which harness runs it.
 
 Mirrors the `ticket` CLI's `docs/contract.md`: the contract is the abstraction, the
-harness adapters under `harnesses/` are implementations. `agentctl` has always
+harness adapters in `.local/src/fleet/src/run/harness/` are implementations. `agentctl` has always
 described itself as harness-agnostic (claude / codex / opencode / binks); this
 makes capability agnostic too, instead of burying it in each runner's `COMMAND`.
 
 ## One call, step by step
 
-The path every headless call takes, from a runner's conf to the call log; paths are under `.local/src/agent-run/` unless named.
+The path every headless call takes, from a runner's conf to the call log; code paths are under `.local/src/fleet/src/run/` unless named.
 
 1. A runner's conf names `COMMAND`, `ROLE`, `ROUTE` and `DATA_CLASS`. `agentctl@.service` loads the conf as environment and runs the command.
-2. The command calls `agentctl-run` (`.local/src/agent-run/agentctl-run`). With `--agent <name>` it reads the agent's conf first (`lib/agent.sh`), whose role, model, route, data class and harness replace what a parent left in the environment.
-3. It scrubs transport variables before the role loads (`lib/scrub.sh`), so an ambient model id cannot satisfy the model-family check.
-4. `lib/role.sh` loads the role (`ROLE_WRITE`, `ROLE_TASK`, `ROLE_BASH`, `ROLE_MCP`, `ROLE_APPROVE`). A missing key, an unknown role or a harness that cannot enforce the denials is a refusal, never a default.
-5. `lib/route.sh` resolves the route (`routes/` for the public one, the overlay for the rest) and `lib/budget.sh` checks the caps against `calls.jsonl`.
-6. A harness adapter (`harnesses/claude.sh`, `codex.sh`, `agy.sh`, `opencode.sh`, `raw.sh`; `binks.sh` is a stub that refuses) execs the model; codex and agy read the prompt and its headless rule through `lib/harness.sh`. `lib/calls.sh` appends one line to `calls.jsonl`.
+2. The command calls `agentctl-run` (`mod.rs`). With `--agent <name>` it reads the agent's conf first (`agent.rs`), whose role, model, route, data class and harness replace what a parent left in the environment.
+3. It scrubs transport variables before the role loads (`scrub` in `mod.rs`, the list in `.local/src/agent-run/lib/scrub.list`), so an ambient model id cannot satisfy the model-family check.
+4. `role.rs` loads the role (`ROLE_WRITE`, `ROLE_TASK`, `ROLE_BASH`, `ROLE_MCP`, `ROLE_APPROVE`). A missing key, an unknown role or a harness that cannot enforce the denials is a refusal, never a default.
+5. `route.rs` resolves the route (`.local/src/agent-run/routes/` for the public one, the overlay for the rest) and `fleet/src/budget.rs` checks the caps against `calls.jsonl`.
+6. A harness adapter (`harness/claude.rs`, `codex.rs`, `agy.rs`, `opencode.rs`, `raw.rs`; binks refuses in `harness/mod.rs`) runs the model; codex and agy read the prompt and its headless rule through `harness/mod.rs`. `fleet/src/calls.rs` appends one line to `calls.jsonl`.
 
 ## The capability vocabulary
 
@@ -76,7 +76,7 @@ Four rules, no exceptions:
    `ROLE_FAMILY_EXCLUDE` never launches on a family it must not share, and never
    launches when either side cannot be classified.
 
-Rule 3 is why `binks.sh` ships as a stub that refuses. A stub that
+Rule 3 is why binks ships as a stub that refuses. A stub that
 refuses is worth more than an adapter that pretends.
 
 ## Rule 4: model-family independence
@@ -200,8 +200,7 @@ A run type (claude, codex, opencode, canary, trainee, raw) is a data profile tha
 
 ## Adding a harness
 
-1. Write `harnesses/<name>.sh` exposing `harness_supports` and `harness_exec`.
-2. `harness_supports` returns non-zero for any contract it cannot enforce. Be
-   honest here; rule 3 depends on it.
-3. Document the mapping in `docs/harnesses/<name>.md`.
+1. Write `.local/src/fleet/src/run/harness/<name>.rs` with a `supports` and an `exec`, and add the name to `NAMES` and the dispatch in `harness/mod.rs`.
+2. `supports` returns an error for any contract it cannot enforce. Be honest here; rule 3 depends on it.
+3. Document the mapping in this file.
 4. Never add a fallback that runs unrestricted.

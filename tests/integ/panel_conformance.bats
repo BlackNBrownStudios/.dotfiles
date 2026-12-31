@@ -43,7 +43,7 @@ setup() {
 
 @test "panel_field addresses columns by name, not position" {
   # If this breaks, every column-based assertion silently reads the wrong field.
-  assert_equal "$(panel_field root:C-g path)" ".local/src/tmux/fleet.sh"
+  assert_equal "$(panel_field root:C-g path)" ".local/src/fleet"
   assert_equal "$(panel_field root:C-g geometry)" "FULL"
   assert_equal "$(panel_field tags:l kind)" "bin-symlink"
   run panel_field root:NOPE path
@@ -255,7 +255,7 @@ setup() {
   #
   # RATCHET: 0 -- every panel conforms.
   # tags.sh:56 conforms via the explicit absolutize branch this assertion accepts.
-  # sessionizer.sh, favourites.sh, pr-viewer.sh and servers.sh migrated onto panel-lib.sh.
+  # sessionizer.sh, favourites.sh, pr-viewer.sh and tmx migrated onto panel-lib.sh.
   panel_ratchet 0 "absolute \$SELF" panel_assert_self_absolute
 }
 
@@ -269,7 +269,7 @@ setup() {
 }
 
 @test "no fzf action hardcodes the script's own name" {
-  # A bare `fleet.sh --list` inside an action depends on PATH, which display-popup does not
+  # A bare `tags.sh --list` inside an action depends on PATH, which display-popup does not
   # guarantee. No legacy: 0.
   panel_ratchet 0 "no bare script name in an fzf action" panel_assert_no_bare_script_name
 }

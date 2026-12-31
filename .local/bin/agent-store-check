@@ -29,7 +29,7 @@ agent-core's `store` module resolve a name against it. `check` runs every part u
               the pin), so both only fall
   --paths     the files that spell the store's home outside the helpers number exactly
               `paths_pinned`: a new one fails (resolve the store with store_dir), and so does one
-              fewer (lower the pin), so the count only falls; LITERAL (settings.json) is not counted
+              fewer (lower the pin), so the count only falls; LITERAL (the fleet settings.json) is not counted
   --dirs      every top-level entry of the live store (--store, $AGENT_STORE_DIR, else ~/.agent)
               is in the registry, and every entry exists unless it is `lazy`; skipped with no store
   --merges    each file of the live store that two or more machines modified in the last MERGE_DAYS
@@ -56,7 +56,7 @@ REGISTRY_REL = ".config/agent-stores/stores.json"
 HELPERS = {".local/lib/agent-store.sh", ".local/lib/agent_store.py", ".local/src/agent-core/src/store.rs", ".local/bin/agent-store-check"}
 # Data the harness matches literally, so it cannot call a helper: a Claude Code permission rule is a
 # path glob. Its store names still count for --names; only the --paths count skips it.
-LITERAL = {".claude/settings.json"}
+LITERAL = {".claude/fleet/settings.json"}
 PARTS = ["registry", "names", "writes", "writers", "paths", "dirs", "merges"]
 # The ratchets: each is a count in the registry that must equal what it counts, so it only falls.
 PINS = ["extra_writers_pinned", "no_writer_pinned", "paths_pinned"]

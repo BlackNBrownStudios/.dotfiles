@@ -690,7 +690,7 @@ fn the_pass_rate_counts_each_finished_attempt_and_leaves_out_runs_that_said_neit
     assert_eq!(tests.pass, 28);
     // The startup failure counts as red but is not timed: 6 of the 7 have a time.
     assert_eq!(tests.runs, 6);
-    assert_eq!(verdict(None), None);
+    assert_eq!(agent_core::ci::verdict(None), None);
 }
 
 #[test]
@@ -1034,4 +1034,73 @@ fn the_read_totals_each_class_and_the_opened_run_names_its_class_and_cost() {
         "{}",
         got.header
     );
+}
+
+#[test]
+fn the_runs_table_draws_the_columns_the_view_sorts_and_filters() {
+    // The page's columns are `Run::COLUMNS` less the five a query alone names: `forge` and
+    // `event` are dropdowns, `id`, `pr` and `cost` a search's (a run's record `id:=`, a PR's runs `pr:=`).
+    let all = <Run as Row>::COLUMNS;
+    let keys: Vec<&str> = page::cols().iter().map(|c| c.key).collect();
+    assert_eq!(keys, all[..all.len() - 5]);
+    assert_eq!(all[all.len() - 5..], ["forge", "event", "id", "pr", "cost"]);
+}
+
+#[test]
+fn the_runs_page_is_one_section_holding_the_own_table_with_a_key_per_run() {
+    use crate::table::View;
+    use crate::view::{Part, Tone};
+    let text = [
+        line(1, "completed", Some("failure"), 600, "feat/a"),
+        line(2, "completed", Some("success"), 300, "feat/b"),
+    ]
+    .join("\n");
+    let (rows, _) = parse(&text, NOW);
+    let b = Builds {
+        at: NOW,
+        rows: rows.clone(),
+        ..Builds::default()
+    };
+    let (kept, table) = View::new::<Run>("state:red", "", "", "").summary(&b.rows);
+    let sections = runs_page(&b, Scope::All, &kept, table, 0, "Runs", NOW);
+    assert_eq!(sections.len(), 1);
+    let s = &sections[0];
+    assert_eq!(s.id, "runs");
+    assert_eq!(s.head.as_ref().unwrap().count.as_deref(), Some("1 of 2"));
+    let Some(Part::Table(t)) = s
+        .parts
+        .iter()
+        .find(|p| matches!(p, Part::Table(t) if t.pre.is_empty()))
+    else {
+        panic!("no own table");
+    };
+    assert_eq!((t.id, t.hint), (page::ID, page::HINT));
+    assert_eq!(t.rows.len(), 1);
+    assert_eq!(t.rows[0].key.as_deref(), Some("github|Org/app|1|1"));
+    assert_eq!(t.rows[0].cells[1].value, "red");
+    assert_eq!(t.rows[0].cells[1].tone, Tone::Bad);
+    assert_eq!(t.cols.len(), t.rows[0].cells.len());
+}
+
+#[test]
+fn an_opened_run_is_summary_then_jobs_and_a_run_with_no_page_has_no_other_section() {
+    let (rows, _) = parse(&line(5, "completed", Some("failure"), 600, "feat/a"), NOW);
+    let d = run_detail::build(&rows[0], None, vec![1, 2], NOW);
+    let sections = run_sections(&rows[0], &d, &[], None);
+    let ids: Vec<&str> = sections.iter().map(|s| s.id).collect();
+    assert_eq!(ids, ["summary", "jobs"]);
+}
+
+#[test]
+fn a_past_eta_reads_how_far_over_it_is() {
+    assert_eq!(eta_text(None, NOW), "-");
+    assert_eq!(eta_text(Some(NOW - 720), NOW), "+12m");
+}
+
+#[test]
+fn a_run_waiting_on_approval_is_queued_never_red() {
+    assert_eq!(state_of("completed", Some("action_required")), "queued");
+    assert_eq!(state_of("completed", Some("startup_failure")), "red");
+    // NEGATIVE CONTROL: a cancel is neither red nor waiting.
+    assert_eq!(state_of("completed", Some("cancelled")), "other");
 }

@@ -12,7 +12,7 @@ pub(super) struct Row {
     pub state: String,
     /// The title as `notes row parse` reads it.
     pub title: String,
-    /// The row's owner (`row_tags::owner`), as `notes board --json` reads it.
+    /// The row's owner (`agent_core::rows::owner`), as `notes board --json` reads it.
     pub lane: String,
     pub id: String,
     /// `todo`, `doing` (`[/]`) or `done`.
@@ -209,7 +209,7 @@ fn from_line(line: &str) -> Option<&str> {
 /// `cut -f3`: field 3 of a tab-separated line, the whole line when it has no tab.
 fn cut3(line: &str) -> &str {
     if line.contains('\t') {
-        crate::field(line, 2)
+        fleet_base::field(line, 2)
     } else {
         line
     }
@@ -219,7 +219,7 @@ fn cut3(line: &str) -> &str {
 fn row_titles(lines: &[String]) -> Option<Vec<String>> {
     let mut input = lines.join("\n");
     input.push('\n');
-    let mut child = crate::spawn(
+    let mut child = fleet_base::spawn(
         Command::new("notes")
             .args(["row", "parse"])
             .stdin(Stdio::piped())
@@ -276,7 +276,7 @@ pub(super) fn sheet_rows(file_lab: &str) -> R<Vec<Row>> {
             };
             Row {
                 title,
-                lane: crate::row_tags::owner(&r.text, lane),
+                lane: agent_core::rows::owner(&r.text, lane).to_string(),
                 was,
                 ..r.row
             }

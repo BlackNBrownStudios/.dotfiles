@@ -1,6 +1,5 @@
-//! The hub's tabs, in order, for both surfaces: the `hub` TUI's tab bar and agent-web's. Each
-//! surface lists its tabs from here and a test on each side fails when they drift, so the two
-//! cannot name or order a tab differently. The layout and its rules: `docs/dashboards.md`.
+//! Canonical tabs for the terminal and web. Web-only openings wrap the same site groups without
+//! changing terminal digits; each surface's tests pin its projection (docs/dashboards.md).
 
 /// One inner tab: a strip entry inside one tab that shows a named group of that tab's sections.
 /// Its id is the `#tab/id` URL word; a section id names it too, for the inner tab holding it.
@@ -12,9 +11,9 @@ pub struct Inner {
 }
 
 /// One tab: its id (the `#name` URL and `hub --tab name`), title, the question it answers, and
-/// its section ids in order. A tab with inner tabs lists each inner tab's sections in turn, so
-/// `sections` is those, concatenated: the section ids never change when a tab gains a strip, and
-/// every old link still lands.
+/// its section ids in order. A tab with inner tabs is written with [`grouped!`], which lists each
+/// inner tab's sections once and makes `sections` those, concatenated: the section ids never
+/// change when a tab gains a strip, and every old link still lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tab {
     pub id: &'static str,
@@ -37,6 +36,8 @@ pub struct Tab {
 /// (this source is public): home-config's `config/sites.yaml` maps each id to its host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Site {
+    /// The web opening tab; terminal tabs and their digits remain in TABS.
+    pub opening: &'static str,
     pub id: &'static str,
     /// The site's name: its link in agent-web's site switcher, and its heading on the bare page
     /// (no site list), which has no switcher.
@@ -50,18 +51,22 @@ pub const BRAND: &str = "kblab";
 /// the agents, and ops. Every tab is on exactly one (`every_tab_is_on_one_site` checks).
 pub const SITES: [Site; 4] = [
     Site {
+        opening: "kblab",
         id: "kblab",
         title: "Overview",
     },
     Site {
+        opening: "home",
         id: "work",
         title: "Work",
     },
     Site {
+        opening: "agents",
         id: "agents",
         title: "Agents",
     },
     Site {
+        opening: "ops",
         id: "ops",
         title: "Ops",
     },
@@ -77,29 +82,63 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
     TABS.iter().filter(move |t| t.site == id)
 }
 
-// Flow's sections, each listed once: the first `FLOW_WORK` are its Work inner tab's, those to
-// `FLOW_STATS` its Stats', the rest its Factory's.
-const FLOW_SECTIONS: &[&str] = &[
-    "flow",
-    "state",
-    "inbox",
-    "candidates",
-    "gates",
-    "intake",
-    "controls",
-    "stats",
-    "factory",
-];
-const FLOW_WORK: usize = 7; // mechanism: where Work's sections end in FLOW_SECTIONS, layout and no operator choice
-const FLOW_STATS: usize = 8; // mechanism: where Stats' sections end in FLOW_SECTIONS, layout and no operator choice
+/// Web tabs insert each site's Home without changing the terminal's tab bar.
+pub fn web_tabs() -> impl Iterator<Item = Tab> {
+    SITES.iter().flat_map(|s| {
+        let opening = (!site_tabs(s.id).any(|t| t.id == s.opening)).then_some(Tab {
+            id: s.opening,
+            site: s.id,
+            group: "",
+            title: "Home",
+            question: "Is everything OK?",
+            sections: if s.id == "agents" {
+                &["vitals", "agents"]
+            } else {
+                &["ops"]
+            },
+            inner: &[],
+        });
+        opening
+            .into_iter()
+            .chain(site_tabs(s.id).copied().map(move |mut t| {
+                if t.id == s.opening {
+                    t.title = "Home";
+                }
+                t
+            }))
+    })
+}
+
+/// A [`Tab`] with inner tabs, each written `id, title => [sections]`: its `sections` are the inner
+/// tabs', in order, so each section is written in one place and the two lists cannot disagree. An
+/// inner tab holds at least one section.
+macro_rules! grouped {
+    (
+        id: $id:literal,
+        site: $site:literal,
+        group: $group:literal,
+        title: $title:literal,
+        question: $question:literal,
+        inner: [$($iid:literal, $ititle:literal => [$($s:literal),+ $(,)?]),+ $(,)?] $(,)?
+    ) => {
+        Tab {
+            id: $id,
+            site: $site,
+            group: $group,
+            title: $title,
+            question: $question,
+            sections: &[$($($s),+),+],
+            inner: &[$(Inner {
+                id: $iid,
+                title: $ititle,
+                sections: &[$($s),+],
+            }),+],
+        }
+    };
+}
 
 pub const TABS: [Tab; 16] = [
-    // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
-    // (`cards::overview`), each opening its tab on its own site's host, each section under a
-    // heading that opens its site, the vitals (fleet-bench's KPIs against their targets) leading
-    // the Agents section. The agents and ops sites have no root of their own: `#agents` and `#ops`
-    // land on their section here (`RETIRED`). Then the Directory, every system the site list names
-    // in one table, its section a facet (`sites::List::directory`).
+    // The terminal Overview keeps its sections and aliases. Web openings are inserted by web_tabs.
     Tab {
         id: "kblab",
         site: "kblab",
@@ -136,73 +175,36 @@ pub const TABS: [Tab; 16] = [
     // day's digests and the human's own captures (its state chips pick one); Archive is every
     // other report, a table of its own with a `day:` filter. Rundowns are the shepherd's sum-ups
     // (`fleet-shepherd log --rundown`): a report to the human too.
-    Tab {
+    grouped! {
         id: "reports",
         site: "work",
         group: "Today",
         title: "Reports",
         question: "What did agents report to me?",
-        sections: &["reports", "archive", "rundowns"],
-        inner: &[
-            Inner {
-                id: "today",
-                title: "Today",
-                sections: &["reports"],
-            },
-            Inner {
-                id: "archive",
-                title: "Archive",
-                sections: &["archive"],
-            },
-            Inner {
-                id: "rundowns",
-                title: "Rundowns",
-                sections: &["rundowns"],
-            },
+        inner: [
+            "today", "Today" => ["reports"],
+            "archive", "Archive" => ["archive"],
+            "rundowns", "Rundowns" => ["rundowns"],
         ],
     },
-    Tab {
+    grouped! {
         id: "projects",
         site: "work",
         group: "Plan",
         title: "Projects",
         question: "Where is each project, and its tasks?",
-        sections: &[
-            "cards",
-            "sprints",
-            "deliverables",
-            "stages",
-            "requirements",
-            "coverage",
-        ],
         // The project list (every project's rows are the Tasks tab, Board until 2026-12-18),
         // every project's open and queued sprints with its last score (once Board's table,
         // `hub_core::tasks::SprintRow`), the deliverables, every product's departments (`hub_core::departments`), and the stage
         // ladder (`hub_core::stages`). A bare inner id or section after `#projects/` is the inner tab;
         // anything else is a project, and a project with such a name opens as `<profile>/<name>`.
-        inner: &[
-            Inner {
-                id: "list",
-                title: "Projects",
-                sections: &["cards"],
-            },
-            Inner {
-                id: "sprints",
-                title: "Sprints",
-                sections: &["sprints"],
-            },
-            Inner {
-                id: "deliverables",
-                title: "Deliverables",
-                sections: &["deliverables"],
-            },
+        inner: [
+            "list", "Projects" => ["cards"],
+            "sprints", "Sprints" => ["sprints"],
+            "deliverables", "Deliverables" => ["deliverables"],
             // The stage ladder, then Coverage: every product's departments against what its stage
             // requires (Coverage's own inner tab until 2026-12-18).
-            Inner {
-                id: "ladder",
-                title: "Ladder",
-                sections: &["stages", "requirements", "coverage"],
-            },
+            "ladder", "Ladder" => ["stages", "requirements", "coverage"],
         ],
     },
     // Every task at every stage as one list (`hub_core::tasks::all`, agent-web `/api/tasks`): the
@@ -217,7 +219,7 @@ pub const TABS: [Tab; 16] = [
         sections: &["table"],
         inner: &[],
     },
-    Tab {
+    grouped! {
         id: "flow",
         site: "agents",
         group: "Live",
@@ -234,23 +236,12 @@ pub const TABS: [Tab; 16] = [
         // Both draw the rail, since picking a node is how either moves between stages. Factory
         // (`factory`, `hub_core::factory`) is the definition each project runs on: its hash, what
         // it changes from the base, its stages, workers and gates.
-        sections: FLOW_SECTIONS,
-        inner: &[
-            Inner {
-                id: "work",
-                title: "Work",
-                sections: FLOW_SECTIONS.split_at(FLOW_WORK).0,
-            },
-            Inner {
-                id: "stats",
-                title: "Stats",
-                sections: FLOW_SECTIONS.split_at(FLOW_STATS).0.split_at(FLOW_WORK).1,
-            },
-            Inner {
-                id: "factory",
-                title: "Factory",
-                sections: FLOW_SECTIONS.split_at(FLOW_STATS).1,
-            },
+        inner: [
+            "work", "Work" => [
+                "flow", "state", "inbox", "candidates", "gates", "intake", "controls",
+            ],
+            "stats", "Stats" => ["stats"],
+            "factory", "Factory" => ["factory"],
         ],
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
@@ -259,122 +250,59 @@ pub const TABS: [Tab; 16] = [
     // here, never a tab of its own: the human, 2026-12-20). Runners keeps the `fleet` section id
     // (Fleet was its own tab until 2026-11-12), so `#fleet` and `hub --tab fleet` land on it, as
     // `ci` does on Infra's CI runners.
-    Tab {
+    grouped! {
         id: "sessions",
         site: "agents",
         group: "Live",
         title: "Sessions",
         question: "What is each agent doing, and who is working?",
-        sections: &["sessions", "detail", "fleet", "shepherd", "lanes"],
-        inner: &[
-            Inner {
-                id: "sessions",
-                title: "Sessions",
-                sections: &["sessions", "detail"],
-            },
-            Inner {
-                id: "runners",
-                title: "Runners",
-                sections: &["fleet"],
-            },
-            Inner {
-                id: "shepherd",
-                title: "Shepherd",
-                sections: &["shepherd"],
-            },
-            Inner {
-                id: "lanes",
-                title: "Lanes",
-                sections: &["lanes"],
-            },
+        inner: [
+            "sessions", "Sessions" => ["sessions", "detail"],
+            "runners", "Runners" => ["fleet"],
+            "shepherd", "Shepherd" => ["shepherd"],
+            "lanes", "Lanes" => ["lanes"],
         ],
     },
-    Tab {
+    grouped! {
         id: "log",
         site: "agents",
         group: "Record",
         title: "Log",
         question: "What happened?",
-        sections: &["work", "day", "history", "actions", "changes"],
         // One inner tab per record. The day's history is its day picker, so it rides with Day.
         // Intake went to Flow's intake panel and Rundowns to Reports; Judges and Ranked were
         // removed (their CLIs stay: `agentctl-session-outcomes worst`, `fleet-bench`).
-        inner: &[
-            Inner {
-                id: "work",
-                title: "Work",
-                sections: &["work"],
-            },
-            Inner {
-                id: "day",
-                title: "Day",
-                sections: &["day", "history"],
-            },
-            Inner {
-                id: "actions",
-                title: "Actions",
-                sections: &["actions"],
-            },
-            Inner {
-                id: "changes",
-                title: "Changes",
-                sections: &["changes"],
-            },
+        inner: [
+            "work", "Work" => ["work"],
+            "day", "Day" => ["day", "history"],
+            "actions", "Actions" => ["actions"],
+            "changes", "Changes" => ["changes"],
         ],
     },
     // Every dollar figure the other tabs showed is here, cut nine ways; they keep a one-line
     // badge that links in.
-    Tab {
+    grouped! {
         id: "costs",
         site: "agents",
         group: "Record",
         title: "Costs",
         question:
             "How fast are the limits burning, what does the fleet cost, and is each model worth it?",
-        sections: &[
-            "totals",
-            "sessions",
-            "spend",
-            "table",
-            "sections",
-            "burn",
-            "consumers",
-            "cpu",
-            "tokens",
-            "langfuse",
-            "budget",
-        ],
         // The strip splits the four questions; Spend opens first: its tiles (the 24h fleet figure
         // among them), then the one spend table (who, project, harness, account or session, with a
         // total row), the chart and period rows ($/session among them), and the outcomes cut table
         // (human, 2026-11-12). Budget is cash (the bills we pay); the rest of the tab is list price.
-        inner: &[
-            Inner {
-                id: "spend",
-                title: "Spend",
-                sections: &["totals", "sessions", "spend", "table", "sections"],
-            },
-            Inner {
-                id: "limits",
-                title: "Limits",
-                sections: &["burn", "consumers", "cpu"],
-            },
-            Inner {
-                id: "tokens",
-                title: "Tokens",
-                sections: &["tokens", "langfuse"],
-            },
-            Inner {
-                id: "budget",
-                title: "Budget",
-                sections: &["budget"],
-            },
+        inner: [
+            "spend", "Spend" => ["totals", "sessions", "spend", "table", "sections"],
+            "limits", "Limits" => ["burn", "consumers", "cpu"],
+            "tokens", "Tokens" => ["tokens", "langfuse"],
+            "budget", "Budget" => ["budget"],
         ],
     },
     // The scorecard described once (`scorecard::page`): the vitals, every other KPI past its
     // limit, bottlenecks, the queue and the model lanes. `hub scorecard --md` prints the same page
-    // for the briefing. The bash scorecard's other sections (ETA accuracy, rule numbers, release
-    // windows, where the time went, agent depth, session time) are still `fleet-bench scorecard`.
+    // for the briefing. The bash scorecard is gone: its other sections are their own verbs (`fleet-bench report`,
+    // `rules`, `ledger`) or were deleted (ar-12277).
     Tab {
         id: "scorecard",
         site: "agents",
@@ -392,28 +320,19 @@ pub const TABS: [Tab; 16] = [
     // the live state that has a writer of its own (holds, the machine mode:
     // `hub_core::settings_live`), which the page reads and calls; a Sentinel watch's pause and
     // quarantine are on Alerts' Watches.
-    Tab {
+    grouped! {
         id: "settings",
         site: "agents",
         group: "Setup",
         title: "Settings",
         question: "What can I change on the fleet, and what is changed from its default?",
-        sections: &["settings", "switches"],
-        inner: &[
-            Inner {
-                id: "fleet",
-                title: "Fleet",
-                sections: &["settings"],
-            },
-            Inner {
-                id: "switches",
-                title: "Switches",
-                sections: &["switches"],
-            },
+        inner: [
+            "fleet", "Fleet" => ["settings"],
+            "switches", "Switches" => ["switches"],
         ],
     },
-    // Alerts leads the ops site, so its host opens on what is firing (a site opens on its first tab).
-    Tab {
+    // Alerts leads the terminal Ops tabs; the web Home is inserted before it.
+    grouped! {
         id: "alerts",
         site: "ops",
         group: "Health",
@@ -421,124 +340,53 @@ pub const TABS: [Tab; 16] = [
         question: "What is firing, who owns it, and what fired lately?",
         // hub_core::alerts: one inner tab a question: the health chips and what fires with its
         // fix's owner, the fixes, every watch, the week's pages.
-        sections: &["health", "firing", "fixes", "watches", "history"],
-        inner: &[
-            Inner {
-                id: "firing",
-                title: "Firing",
-                sections: &["health", "firing"],
-            },
-            Inner {
-                id: "fixes",
-                title: "Fixes",
-                sections: &["fixes"],
-            },
-            Inner {
-                id: "watches",
-                title: "Watches",
-                sections: &["watches"],
-            },
-            Inner {
-                id: "history",
-                title: "History",
-                sections: &["history"],
-            },
+        inner: [
+            "firing", "Firing" => ["health", "firing"],
+            "fixes", "Fixes" => ["fixes"],
+            "watches", "Watches" => ["watches"],
+            "history", "History" => ["history"],
         ],
     },
-    Tab {
+    grouped! {
         id: "infra",
         site: "ops",
         group: "Health",
         title: "Infra",
         question: "Is the machinery healthy?",
-        sections: &[
-            "machines",
-            "pools",
-            "ci",
-            "waiting",
-            "local",
-            "runs",
-            "pipelines",
-            "tests",
-            "quarantine",
-            "jobs",
-            "providers",
-        ],
         // What is red and its fixes moved to Alerts (MOVED). Runners keeps the `ci` section id
         // (the CI head), so `#ci`, `#infra/ci` and `hub --tab ci` still land on it; then the
         // jobs waiting for a runner and the local Unity gate's failures. Runs is every run of 30
         // days (`hub_core::builds`), Pipelines each repo's workflows (`hub_core::pipelines`),
         // Tests the declared test workflows' suites (`hub_core::junit`) and the quarantine.
         // Providers is the third-party services we depend on (`hub_core::providers`).
-        inner: &[
-            Inner {
-                id: "machines",
-                title: "Machines",
-                sections: &["machines", "pools"],
-            },
-            Inner {
-                id: "runners",
-                title: "CI runners",
-                sections: &["ci", "waiting", "local"],
-            },
-            Inner {
-                id: "runs",
-                title: "Runs",
-                sections: &["runs"],
-            },
-            Inner {
-                id: "pipelines",
-                title: "Pipelines",
-                sections: &["pipelines"],
-            },
-            Inner {
-                id: "tests",
-                title: "Tests",
-                sections: &["tests", "quarantine"],
-            },
-            Inner {
-                id: "jobs",
-                title: "Jobs",
-                sections: &["jobs"],
-            },
-            Inner {
-                id: "providers",
-                title: "Providers",
-                sections: &["providers"],
-            },
+        inner: [
+            "machines", "Machines" => ["machines", "pools"],
+            "runners", "CI runners" => ["ci", "waiting", "local"],
+            "runs", "Runs" => ["runs"],
+            "pipelines", "Pipelines" => ["pipelines"],
+            "tests", "Tests" => ["tests", "quarantine"],
+            "jobs", "Jobs" => ["jobs"],
+            "providers", "Providers" => ["providers"],
         ],
     },
     // The channels (`hub_core::releases`) and each opened row, then Timeline: one project's CI and
     // release runs as swimlanes over a window (`hub_core::lanes`). Every CI run, the ones tied to a
     // release included, is Infra's Runs (`release:*`); the Apps page ends in a linked count of them.
-    Tab {
+    grouped! {
         id: "releases",
         site: "ops",
         group: "Delivery",
         title: "Releases",
         question: "What is deployed where, and which builds made it?",
-        sections: &["table", "detail", "swimlanes", "flags"],
         // Three questions: what is deployed where (the apps and an opened one), how a project's
         // CI and releases moved over a window, and which flags each app runs with.
-        inner: &[
-            Inner {
-                id: "apps",
-                title: "Apps",
-                sections: &["table", "detail"],
-            },
-            Inner {
-                id: "flow",
-                title: "Timeline",
-                sections: &["swimlanes"],
-            },
+        inner: [
+            "apps", "Apps" => ["table", "detail"],
+            "flow", "Timeline" => ["swimlanes"],
             // home-config's app flags (`hub_core::app_flags`): what each app's flag file says on
             // master and where the rollout is, with the switches. Read only on this inner tab:
             // Forgejo and the cluster are the slowest reads. Settings' Apps until 2026-12-02.
-            Inner {
-                id: "flags",
-                title: "Flags",
-                sections: &["flags"],
-            },
+            "flags", "Flags" => ["flags"],
         ],
     },
     Tab {
@@ -552,9 +400,8 @@ pub const TABS: [Tab; 16] = [
     },
 ];
 
-/// The rows a page of agent-web lists when its section has no `PAGE_ROWS` entry, and the TUI's
-/// folded Log sections before "+N older". agent-web's `LOG_ROWS` (static/ui.js) is this number;
-/// its assets test checks.
+/// The rows a page of agent-web lists when its section has no `PAGE_ROWS` entry, and a folded Log
+/// section's rows on both hubs before "+N older" (`changes::feed`).
 pub const FOLD_ROWS: usize = 50;
 
 /// The sections whose page size comes from their data, read with `page_rows`; every other section
@@ -633,7 +480,7 @@ pub const RETIRED: &[(&str, &str)] = &[
     ("stack", "flow"),
     // The Agents and Ops roots: their cards were the Overview's Agents and Ops sections, so an old
     // `#agents` or `#ops` opens that section (`section`), the vitals leading Agents (2026-12-18,
-    // P4 of after-teh-kblab-refafotdc-cached-teacup.md). Each site's host opens on its first tab.
+    // P4 of after-teh-kblab-refafotdc-cached-teacup.md). The terminal keeps these aliases; the web has Home.
     ("agents", "kblab"),
     ("ops", "kblab"),
 ];
@@ -730,7 +577,7 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("kblab", "vitals", "kblab", "agents"),
     ("agents", "vitals", "kblab", "agents"),
     // The Agents and Ops roots themselves (`RETIRED`): each opens its Overview section, as the
-    // TUI's Today opens Log's Day, so agent-web's MOVED scrolls there on a hash change too.
+    // TUI's Today opens Log's Day. Web Home tabs take precedence over these empty aliases.
     ("agents", "", "kblab", "agents"),
     ("ops", "", "kblab", "ops"),
     // Settings' Apps inner tab (its `set-apps` section) is Releases' Flags, beside the apps whose
@@ -1156,45 +1003,6 @@ pub fn inner_count(inner: &Inner, flagged: &[&str]) -> usize {
         .iter()
         .filter(|s| flagged.contains(s))
         .count()
-}
-
-/// Why a tab's groups are not sound: `sections` must be each inner tab's, in that order, which
-/// puts every section in exactly one place. The layout tests hold every tab to it.
-#[cfg(test)]
-fn groups_check(tab: &Tab) -> Result<(), String> {
-    if tab.inner.is_empty() {
-        return Ok(());
-    }
-    let grouped: Vec<&str> = tab
-        .inner
-        .iter()
-        .flat_map(|i| i.sections.iter().copied())
-        .collect();
-    if grouped != tab.sections {
-        return Err(format!(
-            "{}: inner sections {grouped:?} are not its sections {:?}",
-            tab.id, tab.sections
-        ));
-    }
-    for i in tab.inner {
-        if i.sections.is_empty() {
-            return Err(format!("{}: inner tab {} is empty", tab.id, i.id));
-        }
-        // An id that is also a section must name the inner tab holding that section.
-        if tab.sections.contains(&i.id) && !i.sections.contains(&i.id) {
-            return Err(format!(
-                "{}: {} names a section of another inner tab",
-                tab.id, i.id
-            ));
-        }
-    }
-    let mut ids: Vec<&str> = tab.inner.iter().map(|i| i.id).collect();
-    ids.sort();
-    ids.dedup();
-    if ids.len() != tab.inner.len() {
-        return Err(format!("{}: inner tab ids repeat", tab.id));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

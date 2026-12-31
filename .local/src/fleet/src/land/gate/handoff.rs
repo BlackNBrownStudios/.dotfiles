@@ -35,7 +35,9 @@ fn reland(c: &Ctx, why: &str) {
         eprintln!("validate: could not read {item}'s state after merge failed, so no re-land item was queued");
         return;
     };
-    if text(&cur, "state") != "queued" || !text(&cur, "hold").starts_with("ask:") {
+    if text(&cur, "state") != "queued"
+        || !crate::queue::gatetag::leads_with(&text(&cur, "hold"), "ask")
+    {
         return;
     }
     let project = text(&cur, "project");
@@ -92,7 +94,7 @@ fn brief(c: &Ctx, slug: &str, why: &str) -> String {
         let of = c.repo_named();
         format!("from a checkout of {of}: git fetch {} pull/{pr}/head && git checkout --detach FETCH_HEAD", c.remote)
     };
-    let me = crate::var("AGENT_QUEUE_ITEM");
+    let me = fleet_base::var("AGENT_QUEUE_ITEM");
     let me = if me.is_empty() {
         "validate"
     } else {

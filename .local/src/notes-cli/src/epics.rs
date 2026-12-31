@@ -219,9 +219,11 @@ fn names_plan(t: &str) -> bool {
 /// ([`Index::epic_priority`]); it ranks as `#low`, the last level.
 pub(crate) const EMPTY: &str = "empty";
 
-/// Is this row an epic: typed `epic(area): <outcome>`.
+/// Is this row an epic: typed `epic(area): <outcome>` ([`agent_core::rows::is_epic`] on its type).
+/// The `epic(` test only skips the parse for a row that cannot be one.
 pub(crate) fn is_epic(line: &str) -> bool {
-    line.contains("epic(") && projects::row_type_area(line).is_some_and(|(t, _)| t == "epic")
+    line.contains("epic(")
+        && agent_core::rows::is_epic(projects::row_type_area(line).map(|(t, _)| t).as_deref())
 }
 
 /// Is this row an epic's verify, `check(epics): verify <id> ...` (fleet-dispatch reconcile_epics).

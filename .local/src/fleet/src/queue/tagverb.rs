@@ -6,6 +6,7 @@
 
 use super::add::Setting;
 use super::addops::die;
+use super::gatetag::item_form;
 use super::hold;
 use super::setlink::{set_run, target_item, SetCall};
 use super::setverbs::synced;
@@ -44,8 +45,10 @@ fn tag_call(args: &[String]) -> Result<SetCall, String> {
     })
 }
 
-/// The tag string `old` with each +tag added after the rest (once) and each -tag taken off, in order.
+/// The tag string `old` with each +tag added after the rest (once) and each -tag taken off, in order,
+/// gates compared in the board spelling the queue writes (so `-ask:A1` takes off an `ask/A1`).
 fn edit_tags(old: &str, edits: &[String]) -> String {
+    let old = item_form(old);
     let mut tags: Vec<&str> = old.split_whitespace().collect();
     for e in edits {
         let (op, t) = e.split_at(1);
@@ -56,6 +59,32 @@ fn edit_tags(old: &str, edits: &[String]) -> String {
         }
     }
     tags.join(" ")
+}
+
+/// The call with its gates in the board spelling the queue writes: each `tags=` value and each edit's
+/// tag (`gatetag::item_form`), so a caller that still spells a gate `ask:<id>` writes `ask/<id>`.
+pub(super) fn board_spelled(c: &SetCall) -> SetCall {
+    let kvs = c
+        .kvs
+        .iter()
+        .map(|kv| match kv.strip_prefix("tags=") {
+            Some(v) => format!("tags={}", item_form(v)),
+            None => kv.clone(),
+        })
+        .collect();
+    let edits = c
+        .edits
+        .iter()
+        .map(|e| {
+            let (op, t) = e.split_at(1);
+            format!("{op}{}", item_form(t))
+        })
+        .collect();
+    SetCall {
+        kvs,
+        edits,
+        ..c.clone()
+    }
 }
 
 /// The call set writes to the item file `f`: a tag call becomes one tags= of `f`'s tags with its edits
@@ -114,5 +143,26 @@ mod tests {
         for bad in ["ar-1", "ar-1 cause:b", "ar-1 +", "ar-1 tags=x"] {
             assert!(tag_call(&words(bad)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn set_and_tag_write_gates_in_the_board_spelling_and_take_off_either() {
+        let c = SetCall {
+            slug: "ar-1".into(),
+            file: String::new(),
+            kvs: vec![
+                "tags=size/s ask:A1=go hold:gpu".into(),
+                "priority=high".into(),
+            ],
+            edits: words("+at:09:30 -hold:gpu"),
+        };
+        let b = board_spelled(&c);
+        assert_eq!(
+            b.kvs,
+            vec!["tags=size/s ask/A1/go hold/gpu", "priority=high"]
+        );
+        assert_eq!(b.edits, words("+at/0930 -hold/gpu"));
+        // An item written before P4 keeps its colon tags until an edit, which takes either off.
+        assert_eq!(edit_tags("x hold:gpu ask:A1", &b.edits), "x ask/A1 at/0930");
     }
 }

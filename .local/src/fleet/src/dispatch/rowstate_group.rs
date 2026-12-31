@@ -3,12 +3,14 @@
 //! rowstate_contract.rs decides the state; this names what is left. The words a surface shows for a
 //! key are the surface's.
 
-use agent_core::board_count::{NEXT, ON_DATE, ON_WORK, ON_YOU, QUEUED, STUCK, WORKING};
+use agent_core::board_count::{group_of, DEAD_GATE, NEXT, QUEUED, STARTED};
 
 /// What stands between a row and its start.
 #[derive(Default)]
 pub(super) struct Facts<'a> {
     pub(super) state: &'a str,
+    /// Its project is off or a draft, which outranks every gate: clearing one would start nothing.
+    pub(super) off: bool,
     /// The queue holds its item and no session has started it.
     pub(super) queued: bool,
     /// Its gates that are not clear: the tag, and whether it never clears, so only a person's word
@@ -35,9 +37,12 @@ pub(super) struct Group {
 
 /// The gate kinds, the one that says most about a row first: a person's answer, then what clears by
 /// itself. A date is no kind here, since it says least: any other thing in the way comes before it.
-const KINDS: [(&str, &str); 7] = [
+const KINDS: [(&str, &str); 9] = [
     ("ask/", "ask"),
     ("rbw/", "secret"),
+    // the two holds only the human lifts (Contract::gated)
+    ("hold/row-", "held"),
+    ("hold/human-", "held"),
     ("hold/", "hold"),
     ("after/", "row"),
     ("pr/", "pr"),
@@ -46,14 +51,11 @@ const KINDS: [(&str, &str); 7] = [
 ];
 
 fn waits(reason: &'static str, on: impl Into<String>) -> Group {
-    let group = match reason {
-        "ask" | "secret" | "yours" => ON_YOU,
-        "gate" => STUCK,
-        "date" => ON_DATE,
-        _ => ON_WORK,
-    };
-    let on = on.into();
-    Group { group, reason, on }
+    Group {
+        group: group_of(reason),
+        reason,
+        on: on.into(),
+    }
 }
 
 /// What a gate names once its kind is off: an ask by its id alone, without its `/line`.
@@ -82,13 +84,14 @@ pub(super) fn of(f: &Facts) -> Group {
     match f.state {
         "started" if f.queued => return plain(NEXT, QUEUED),
         // a story row's work is an item in the queue already
-        "started" | "story" => return plain(WORKING, ""),
+        "started" | "story" => return plain(STARTED, ""),
+        _ if f.off => return waits("off", ""),
         "ready" => return plain(NEXT, ""),
         "parent" => return waits("child", ""),
         _ => {}
     }
     if let Some((tag, _)) = f.open.iter().find(|(_, dead)| *dead) {
-        return waits("gate", *tag);
+        return waits(DEAD_GATE, *tag);
     }
     let tags = f.open.iter().map(|(t, _)| *t);
     // the last of its dates is when it starts
@@ -107,12 +110,14 @@ pub(super) fn of(f: &Facts) -> Group {
         .unwrap_or_else(|| waits("unlisted", ""))
 }
 
-/// The group of a row held in `## Waiting` by the gates `open`, or free to start with none.
-pub(super) fn held(open: Vec<(&str, bool)>) -> Group {
+/// The group of a row held in `## Waiting` by the gates `open`, or free to start with none; `off` when
+/// no agent may start its project's rows.
+pub(super) fn held(open: Vec<(&str, bool)>, off: bool) -> Group {
     let state = if open.is_empty() { "ready" } else { "waits" };
     of(&Facts {
         state,
         open,
+        off,
         ..Facts::default()
     })
 }
@@ -120,6 +125,7 @@ pub(super) fn held(open: Vec<(&str, bool)>) -> Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::board_count::{ON_HUMAN, PLANNED, SCHEDULED, STUCK};
 
     type Said = (&'static str, &'static str, String);
 
@@ -145,11 +151,11 @@ mod tests {
         let at = "at/2026-12-31/0900";
         assert_eq!(
             read("waits", &[at, "at/2027-01-02/0900"]),
-            is(ON_DATE, "date", "2027-01-02/0900")
+            is(SCHEDULED, "date", "2027-01-02/0900")
         );
         assert_eq!(
             read("waits", &[at, "after/gm-1", "after/gm-2"]),
-            is(ON_WORK, "row", "gm-1, gm-2")
+            is(PLANNED, "row", "gm-1, gm-2")
         );
         let planned = Facts {
             state: "waits",
@@ -157,12 +163,45 @@ mod tests {
             besides: Some(("plan", "")),
             ..Facts::default()
         };
-        assert_eq!(said(&planned), is(ON_WORK, "plan", ""));
-        assert_eq!(read("human", &["ask/a1/line", at]), is(ON_YOU, "ask", "a1"));
+        assert_eq!(said(&planned), is(PLANNED, "plan", ""));
+        assert_eq!(
+            read("human", &["ask/a1/line", at]),
+            is(ON_HUMAN, "ask", "a1")
+        );
     }
 
     #[test]
-    fn a_gate_that_never_clears_is_stuck_whatever_else_it_waits_on() {
+    fn a_row_of_an_off_project_is_off_whatever_gates_it_and_a_started_one_stays_started() {
+        use agent_core::board_count::OFF_BOARD;
+        let off = |state, open: &[&'static str]| {
+            said(&Facts {
+                state,
+                off: true,
+                open: open.iter().map(|t| (*t, *t == "ask/dead")).collect(),
+                ..Facts::default()
+            })
+        };
+        for gates in [&["after/gm-1"][..], &["ask/a1"], &["ask/dead"], &[]] {
+            assert_eq!(off("waits", gates), is(OFF_BOARD, "off", ""), "{gates:?}");
+        }
+        assert_eq!(off("started", &["after/gm-1"]), is(STARTED, "", ""));
+    }
+
+    #[test]
+    fn a_hold_only_the_human_lifts_is_theirs_and_any_other_is_planned() {
+        assert_eq!(
+            read("human", &["hold/row-gm-1"]),
+            is(ON_HUMAN, "held", "gm-1")
+        );
+        assert_eq!(read("human", &["hold/human-x"]), is(ON_HUMAN, "held", "x"));
+        assert_eq!(
+            read("waits", &["hold/deploy"]),
+            is(PLANNED, "hold", "deploy")
+        );
+    }
+
+    #[test]
+    fn a_gate_that_never_clears_is_the_reason_whatever_else_it_waits_on() {
         let dead = |tag, more: &[&'static str]| {
             let mut open = vec![(tag, true)];
             open.extend(more.iter().map(|t| (*t, false)));
@@ -184,7 +223,7 @@ mod tests {
 
     #[test]
     fn a_row_worked_or_ready_waits_on_nothing_whatever_its_gates() {
-        for (state, group) in [("started", WORKING), ("story", WORKING), ("ready", NEXT)] {
+        for (state, group) in [("started", STARTED), ("story", STARTED), ("ready", NEXT)] {
             assert_eq!(read(state, &["after/gm-1"]), is(group, "", ""));
         }
         assert_eq!(read("parent", &[]).1, "child");

@@ -59,8 +59,6 @@ _fa_lib="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib"
 . "$_fa_lib/agent-store.sh"
 # shellcheck source=../lib/fleet-hosts.sh
 . "$_fa_lib/fleet-hosts.sh"
-# shellcheck source=../lib/agent-merge-proof.sh
-. "$_fa_lib/agent-merge-proof.sh"   # merge_proof_ref, the base branch_merged reads
 # shellcheck source=../lib/origin-repo.sh
 . "$_fa_lib/origin-repo.sh"         # so_forge_remote, the remote branch_merged proves on
 # shellcheck source=../lib/cpu-temp.sh
@@ -444,7 +442,7 @@ branch_merged() {
   [ -d "$dir" ] || return 0
   r="$(so_forge_remote "$dir")" || rc=$?
   case $rc in 0) MERGE_PROOF_REMOTE=${r%% *} ;; 1 | 2) ;; *) return 0 ;; esac   # unread forge: no claim, its message on stderr
-  base="$(merge_proof_ref "$dir")" || return 0
+  base="$(MERGE_PROOF_REMOTE=$MERGE_PROOF_REMOTE "$_fa_lib/../bin/agent-core" merge-proof ref "$dir")" || return 0   # the base branch_merged reads
   git -C "$dir" rev-parse -q --verify "$2^{commit}" >/dev/null 2>&1 || return 0
   git -C "$dir" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 || return 0
   tree="$(git -C "$dir" merge-tree --write-tree "$base" "$2" 2>/dev/null | awk 'NR==1')" || return 1

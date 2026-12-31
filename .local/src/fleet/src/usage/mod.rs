@@ -176,7 +176,7 @@ fn jsonl_under(
 fn projects_root() -> PathBuf {
     std::env::var_os("PROJECTS_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(crate::var("HOME")).join(".claude/projects"))
+        .unwrap_or_else(|| PathBuf::from(fleet_base::var("HOME")).join(".claude/projects"))
 }
 
 /// A verb called without its positional: its usage line, exit 2.

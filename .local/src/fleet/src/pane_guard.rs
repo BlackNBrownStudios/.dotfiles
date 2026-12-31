@@ -1,8 +1,8 @@
 //! The guard in front of a scripted line typed into a Claude pane by target: typing itself is
 //! `agent-panel send`'s alone, this only decides whether there is exactly one pane to type into.
-//! agent-voice reads it; the bash `.local/lib/agent-pane.sh` is the same guard for agent-request.
+//! agent-voice and agent-request (`send --session`) read it.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// The one pane among `rows` (the `agent-panel list --json` rows that match one target; `where_`
 /// names that target for the human). Err `(why, candidates)` otherwise: none, several (each

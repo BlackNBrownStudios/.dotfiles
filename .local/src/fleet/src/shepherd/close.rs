@@ -11,7 +11,7 @@
 //!   close (a red stopped it), it is quiet again with nothing to land: close it.
 //!
 //! A window closes only unshown, with Claude in front (an editor's buffer is not in the scrollback)
-//! and no turn running in its footer, by wind-down.sh close (scrollback, window, a reap that refuses
+//! and no turn running in its footer, by wind-down close (scrollback, window, a reap that refuses
 //! a dirty tree), its own open asks set to reopen it first (logged once in .reopen-failed when one
 //! cannot be). A failed close is recorded in .close-failed (not tried again) and paged once
 //! (close_page). A worker's pane goes over ssh (pane_run). Having acted, it refreshes the document
@@ -22,14 +22,14 @@ use super::rows::{self, clean, Doc};
 use super::screen::{idle_prompt, working_footer};
 use super::sys::{self, now};
 use super::Ctx;
-use crate::json::Value;
 use crate::kept::Call;
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// The closes the shepherd types, each a mode the wind-down skill names (typed_prefixes.bats).
 const CLOSE_AUTO: &str = "/wind-down auto";
 const CLOSE_QUIET: &str = "/wind-down quiet";
-use crate::call::EX_TEMPFAIL;
+use fleet_base::call::EX_TEMPFAIL;
 
 fn has_line(p: &Path, line: &str) -> bool {
     sys::slurp(p).lines().any(|l| l == line)
@@ -202,7 +202,7 @@ fn close_page(ctx: &Ctx, sid: &str, target: &str, fact: &str) {
 /// When agent-panel's list shows the pane's session went idle: its first entry for the pane that
 /// carries one.
 fn idle_since(list: &str, pane: &str) -> Option<i64> {
-    for v in crate::json::stream(list) {
+    for v in fleet_base::json::stream(list) {
         let Ok((v, _)) = v else {
             return None;
         };
@@ -239,7 +239,7 @@ fn still_quiet(ctx: &Ctx, host: &str, at: &str, target: &str, quiet_from: Option
     if quiet_still(now(), since, ctx.idle_close_min, quiet_from) {
         return true;
     }
-    let hm = crate::clock::utc_z(since);
+    let hm = fleet_base::clock::utc_z(since);
     note(
         ctx,
         &format!(
@@ -412,7 +412,7 @@ fn close_how(ctx: &Ctx, row: &Row, start: i64, in_mode: bool, screen: &str) -> O
     })
 }
 
-/// Close the row's window by wind-down.sh close. True when it closed.
+/// Close the row's window by wind-down close. True when it closed.
 fn close_window(
     ctx: &Ctx,
     row: &Row,
@@ -535,7 +535,7 @@ mod tests {
 
     fn doc(sessions: &str) -> Doc {
         Doc {
-            doc: crate::json::parse(&format!(r#"{{"sessions":[{sessions}]}}"#)).unwrap(),
+            doc: fleet_base::json::parse(&format!(r#"{{"sessions":[{sessions}]}}"#)).unwrap(),
             fin: vec![],
         }
     }
@@ -577,7 +577,7 @@ mod tests {
     fn a_done_row_whose_item_is_requeued_is_typed_its_close_before_the_timer() {
         // ar-10637: dotfiles-agent-5, its validate failed and requeued p122, quiet 41m, verdict now.
         let d = Doc {
-            doc: crate::json::parse(
+            doc: fleet_base::json::parse(
                 r#"{"generated_epoch":100000,"sessions":[{"session_id":"a","target":"razer@hub/d:5","pane":"%5","bucket":"DONE","idle_min":41.7,"item":{"slug":"p122","is":"moved","at":"queued"},"close":{"verdict":"now"}}]}"#,
             )
             .unwrap(),

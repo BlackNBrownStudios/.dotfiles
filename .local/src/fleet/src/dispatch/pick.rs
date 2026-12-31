@@ -28,9 +28,9 @@ use super::pace::cluster_item;
 use super::route::Placer;
 use super::runnow::{runs_now, runs_now_label};
 use super::startrows::item_units;
-use crate::call::{need, Call};
 use crate::dispatch_constants::setting;
-use crate::json::{self, Value};
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, Value};
 use std::io::Write;
 
 /// What holds one item, as item_skip and the held line name it.
@@ -129,8 +129,8 @@ fn holds(p: &Placer, host: &str, r: &Reads, chit: &mut i64) -> Option<Hold> {
         return None;
     }
     if let Some(mut why) = p.own_checkout_why() {
-        // A stacked item is never placed (host_agent), so no worker could take it.
-        if key_text(&p.it, "stacked_on").is_empty() {
+        // A stack on another repo's PR is never placed (host_agent), so no worker could take it.
+        if !p.stacked_elsewhere() {
             why += ", and no fleet worker with one takes it now";
         }
         return Some(Hold::new(why, "no checkout here", "checkout"));

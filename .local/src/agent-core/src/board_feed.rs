@@ -37,8 +37,8 @@ pub struct Project {
     /// `draft` out, whose rows dispatch never starts (stages.md).
     pub stage: Option<String>,
     pub open: usize,
-    /// The agent rows on the board (notes-cli `board::FeedRow::on_agent_board`): the OPEN
-    /// tile's count, the tiers line's Open.
+    /// The agent rows nobody has started ([`crate::board_count::unstarted`]): the OPEN tile's
+    /// count, the tiers line's Open.
     pub agent_open: usize,
     /// Open feature epics on the human sheet aimed at a release (`#vX.Y.Z`), and the untagged
     /// ones aimed at none (notes-cli `epics::strip_counts`); standing `<system> to standard`
@@ -47,7 +47,7 @@ pub struct Project {
     pub epic_backlog: usize,
     /// Lines waiting in the project's `## Inbox` sections, both lanes, for the triager.
     pub inbox: usize,
-    /// Its window, agent board and feature epics in the CLI's words (notes-cli `board::tiers`),
+    /// Its window, agent board and feature epics in the CLI's words ([`tiers`]),
     /// so no surface formats them. `None` from a notes that predates it: then no line.
     pub tiers: Option<String>,
     /// The open version's release window counted (notes-cli `window::sprint_of`), `None` with
@@ -57,7 +57,8 @@ pub struct Project {
 
 /// The board's one count, the feed's `totals`: every open row, open or doing, on the human and
 /// agent sheets of every profile, never a Focus or closed row, an epic, nor a human row held to a
-/// later date or in Waiting: `open == agent + human`. An agent row that cannot start yet is counted,
+/// later date or in Waiting. `agent` holds the agent rows nobody has started, so `open` is `agent + human` and the
+/// agent rows started. An agent row that cannot start yet is counted,
 /// one held in its sheet's `## Waiting` too, and `board` says why it cannot.
 /// The Overview's Tasks card and the waybar hover's `all lanes` line show `open`; the tiers line's Open,
 /// the bar and the hub and agent-web Projects strip show `agent`, the agent board dispatch
@@ -76,7 +77,7 @@ pub struct Totals {
     pub queued: usize,
     pub human: usize,
     pub agent: usize,
-    /// `agent` split into the six groups of [`crate::board_count::count`]: `board.open == agent`.
+    /// `agent` split into the groups of [`crate::board_count::count`]: `board.open == agent`.
     /// The Flow rail's Board node and the bar draw it.
     /// None from a notes that predates it, which a reader draws as unread, never 0.
     pub board: Option<BoardCount>,
@@ -86,6 +87,19 @@ pub struct Totals {
     /// `agent` and `human` per profile (org), by the same rules, in feed order: the Projects
     /// dropdown's per-org split. Empty from a notes that predates it.
     pub profiles: Vec<ProfileTotal>,
+}
+
+/// `Sprint O/C | Open N | Release epics E | Epic backlog B`, as every surface shows it: the
+/// release windows' rows still open of the rows they hold ([`Sprint`], left out when none counts: no window
+/// recorded, or in the totals no project that runs sprints), the agent rows nobody has started, and the human
+/// sheet's feature epics aimed at a release and not. The one formatter: notes-cli writes its words into the feed.
+pub fn tiers(sprint: Sprint, open: usize, (epics, epic_backlog): (usize, usize)) -> String {
+    let head = if sprint.committed > 0 {
+        format!("Sprint {}/{} | ", sprint.open, sprint.committed)
+    } else {
+        String::new()
+    };
+    format!("{head}Open {open} | Release epics {epics} | Epic backlog {epic_backlog}")
 }
 
 /// One profile's share of [`Totals`]' `agent` and `human`.

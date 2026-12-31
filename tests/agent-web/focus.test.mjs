@@ -23,7 +23,7 @@ const ctx = vm.createContext({
   URLSearchParams,
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "outbox.js", "triage.js", "focus.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "outbox.js", "page.js", "triage.js", "focus.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // `line` is the note line of the lane's heading and `lines` the note line of each markdown line
 // (hub-core focus); a fixture without them draws no live rows.
@@ -142,6 +142,8 @@ test("a hash routes to its tab and the note it opens, decoded", () => {
   assert.deepEqual(r("#projects/all"), { name: "projects", tab: "tasks", arg: "", query: "", section: "table" });
   assert.deepEqual(r("#projects/all?q=id:=ar-455"), { name: "projects", tab: "tasks", arg: "", query: "q=id:=ar-455", section: "table" });
   assert.deepEqual(r("#projects/Deliverables?dq=x"), { name: "projects", tab: "projects", arg: "deliverables", query: "dq=x" });
+  assert.deepEqual(r("#projects/rows/ar-455"), { name: "projects", tab: "projects", arg: "list", query: "", page: "rows/ar-455" }, "a row's page opens on Projects' list, where task.js draws it");
+  assert.deepEqual(r("#projects/rows/a%26q%3Dx"), { name: "projects", tab: "projects", arg: "list", query: "", page: "rows/a&q=x" }, "the id is decoded once");
   assert.deepEqual(r("#projects/board"), { name: "projects", tab: "tasks", arg: "", query: "", section: "table" }, "the old section lands on the Tasks table");
   assert.deepEqual(r("#stack"), { name: "stack", tab: "flow", arg: "", query: "" }, "the retired Stack tab opens Flow");
   assert.deepEqual(r(""), { name: "", tab: "kblab", arg: "", query: "" }, "the landing tab is the first, the Overview");
@@ -161,7 +163,7 @@ test("Daily writes nothing to the outbox; #daily/outbox shows the outbox view in
   run(`st.tab = "daily"; st.arg = "outbox"; TABS.daily.show()`);
   assert.equal(box("d-note").hidden, true);
   assert.equal(box("outbox").hidden, false);
-  assert.match(box("outbox").innerHTML, /^<div class="kb-phead"><h2 class="sec" id="sec-outbox">Outbox<\/h2><div class="kb-pact"><button type="button" class="btn primary" id="o-send">Send<\/button><\/div><\/div><div class="cline muted" id="o-said"><\/div><textarea/, "the page head: the name and its one action, Send; the save's state under it");
+  assert.match(box("outbox").innerHTML, /^<div class="kb-phead"><h2 class="sec" id="sec-outbox">Outbox<\/h2><div class="kb-pact"><button type="button" class="btn primary" id="o-send">Send<\/button><\/div><\/div><div id="o-said"><\/div><textarea/, "the page head: the name and its one action, Send; the save's state under it");
   run(`st.arg = ""; TABS.daily.show()`);
   assert.equal(box("d-note").hidden, false);
   assert.equal(box("outbox").hidden, true);

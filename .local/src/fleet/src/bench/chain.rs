@@ -2,8 +2,9 @@
 //! supply the ownership and landed-epic answers. A source with no input reads `?`.
 
 use super::items::{landed, prkeys};
-use crate::clock;
-use crate::json::{self, Value};
+use super::oldest_request;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 /// A KPI the source of which could not be read (a `None` input) prints `?`.
@@ -218,15 +219,13 @@ fn open_reads<'a>(items: &Value, feed: &'a Value) -> Result<Option<Open<'a>>, St
 /// Whether the landed item that finished at `f` left its row `key` open by a lost close. An epic
 /// row never is: notes refuses a PR as an epic's proof (settle.rs check_epic_proof), so its close is
 /// the outcome check landed_unverified counts (ar-9890: #6297 and #6407 named epic ar-10441). The
-/// test is notes' own epics::is_epic: type epic and an `epic(` in the text, so a bare `epic:` row,
-/// which a PR does close, still counts.
+/// test is agent_core::rows::is_epic on the feed's `type`, which notes reads only from a typed
+/// `epic(<area>): ` prefix, so a bare `epic:` row, which a PR does close, still counts.
 fn lost_close(o: &Open, l: &Links, key: &str, f: Option<i64>) -> bool {
     let Some(row) = o.open.get(key) else {
         return false;
     };
-    if row.at("type").as_str() == Some("epic")
-        && row.at("text").as_str().is_some_and(|t| t.contains("epic("))
-    {
+    if agent_core::rows::is_epic(row.at("type").as_str()) {
         return false;
     }
     let id = key.rsplit(':').next().unwrap_or("").to_ascii_lowercase();
@@ -273,43 +272,13 @@ fn merged_open(l: &Links) -> Result<Option<usize>, String> {
     Ok(Some(n))
 }
 
-/// requested_unstarted_h: the hours the oldest open `#requested` agent row has waited (0 for none).
+/// requested_unstarted_h: the hours the oldest open `#requested` agent row has waited (0 for none),
+/// by the rule that names that row ([`oldest_request::oldest`]).
 fn requested_h(l: &Links) -> Result<Option<String>, String> {
     let Some(feed) = &l.feed else { return Ok(None) };
-    let dated = |s: &str| {
-        s.len() == 10
-            && s.bytes().enumerate().all(|(i, c)| {
-                if i == 4 || i == 7 {
-                    c == b'-'
-                } else {
-                    c.is_ascii_digit()
-                }
-            })
-    };
-    let oldest = feed
-        .at("rows")
-        .items()
-        .iter()
-        .filter(|r| {
-            r.at("owner").as_str() == Some("agent")
-                && r.at("requested").truthy()
-                && r.at("state").as_str() == Some("open")
-        })
-        .filter(|r| r.at("since").as_str().is_some_and(dated))
-        .min_by(|a, b| {
-            ["since", "project", "id"]
-                .iter()
-                .map(|k| json::cmp(a.at(k), b.at(k)))
-                .find(|o| o.is_ne())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-    let Some(r) = oldest else {
-        return Ok(Some("0".into()));
-    };
-    let since = r.at("since").text();
-    let e = fromdate(&format!("{since}T00:00:00Z"))
-        .ok_or(format!("chain-links: {since} is no date"))?;
-    Ok(Some(json::num(((l.t - e) as f64 / 3600.0).floor())))
+    let rows = oldest_request::oldest(std::slice::from_ref(feed), l.t)
+        .map_err(|e| format!("chain-links: {e}"))?;
+    Ok(Some(rows.first().map_or("0".into(), |r| r.at("h").text())))
 }
 
 /// A cost field as jq's `tonumber?` reads it: a number, or a string in the plain decimal form a
@@ -537,9 +506,10 @@ mod tests {
             r#"{"rows":[{"project":"p","id":"e1","owner":"agent","state":"open","type":"epic","text":"epic(ci): one goal"},{"project":"p","id":"r1","owner":"agent","state":"open","type":"fix","text":"fix(ci): a bug"}],"open_of":{},"done":[]}"#,
         ));
         assert_eq!(at(&l, "merged_open_rows"), "1");
-        // a bare `epic:` row is no epic to notes, so a PR closes it and a lost close counts
+        // a bare `epic:` row has no type in the feed (row_type_area wants `type(area): `), so it is no
+        // epic: a PR closes it and a lost close counts
         l.feed = Some(v(
-            r#"{"rows":[{"project":"p","id":"e1","owner":"agent","state":"open","type":"epic","text":"epic: one goal"},{"project":"p","id":"r1","owner":"agent","state":"open","type":"fix","text":"fix(ci): a bug"}],"open_of":{},"done":[]}"#,
+            r#"{"rows":[{"project":"p","id":"e1","owner":"agent","state":"open","text":"epic: one goal"},{"project":"p","id":"r1","owner":"agent","state":"open","type":"fix","text":"fix(ci): a bug"}],"open_of":{},"done":[]}"#,
         ));
         assert_eq!(at(&l, "merged_open_rows"), "2");
     }

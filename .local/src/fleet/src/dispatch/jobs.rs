@@ -3,7 +3,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! start-jobs [--dry 1]                 start every queued job item no hold stops, unless dispatch is held (pass.sh)
-//! start-job-item [--dry 1] SLUG FLAGS   `start --item` on a job item; FLAGS are the session flags it was given, refused: exit 2, 1 not queued, 7 held (start.sh cmd_start)
+//! start-job-item [--dry 1] SLUG FLAGS   `start --item` on a job item; FLAGS are the session flags it was given, refused: exit 2, 1 not queued, 7 held (startrun.rs)
 //! reap-jobs --grace S < active items    close each running job item whose runner has a finished run since its start (settle.sh)
 
 use super::op::{int, Ops};
@@ -11,12 +11,12 @@ use super::startrows::{job_fail_item, JobFix};
 use super::sys::{self, TOOL};
 use super::{key_text, shell_text, verbs};
 use crate::ask::sys::{run, Opt};
-use crate::call::{say, Call};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::proof;
 use crate::queue::admitops::conf_dir;
 use crate::queue::settleafter::job_fix;
+use fleet_base::call::{say, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -76,7 +76,7 @@ fn unit_live(name: &str) -> bool {
 }
 
 /// The systemd unit agentctl runs runner `name` in.
-fn runner_unit(name: &str) -> String {
+pub(crate) fn runner_unit(name: &str) -> String {
     format!("agentctl@{name}.service")
 }
 
@@ -177,7 +177,7 @@ fn claim_and_start(it: &Value, slug: &str, name: &str, args: &[String]) {
 
 /// `start --item` on a job item, the hand path of start-jobs under the same holds. A job item runs an
 /// agentctl runner, no session: no lane pick, worktree or harness, so a flag that picks one is refused.
-fn start_job_item(slug: &str, flagged: bool, dry: bool) -> i32 {
+pub(super) fn start_job_item(slug: &str, flagged: bool, dry: bool) -> i32 {
     let refuse = |rc: i32, why: String| {
         say(TOOL, &format!("start: {why}"));
         rc
@@ -194,7 +194,7 @@ fn start_job_item(slug: &str, flagged: bool, dry: bool) -> i32 {
     }
     let hold = key_text(&it, "hold");
     if !hold.is_empty() {
-        // 7, as a session item's hold (start_load_item).
+        // 7, as a session item's hold (startrun.rs load_item).
         return refuse(
             7,
             format!("{slug} waits on {hold}; it starts once that clears"),
@@ -444,7 +444,7 @@ fn reap_job(it: &Value, grace: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn ran_after_sees_only_a_later_start_of_the_same_runner() {

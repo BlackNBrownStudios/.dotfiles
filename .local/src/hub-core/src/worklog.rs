@@ -1,6 +1,7 @@
 //! Log's Work table: the finished agent tasks on the one task list (`tasks::finished`, ar-8180),
 //! narrowed by a day [`Window`], failed first and then the newest. A live task is Flow's, so none
-//! is a row here. [`page`] describes the section both hubs draw. This module stores nothing.
+//! is a row here. The terminal's list adds the PRs no task claims ([`prs`]). [`page`] describes the
+//! section both hubs draw. This module stores nothing.
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,7 @@ use crate::session_actions::Runner;
 use crate::tasks::{self, Row};
 
 pub mod page;
+pub mod prs;
 
 /// The finished tasks and what could not be read, the superset a surface narrows.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -18,34 +20,58 @@ pub struct Gathered {
     pub rows: Vec<Row>,
     #[serde(deserialize_with = "crate::display::read::notes")]
     pub errors: Vec<Shown>,
+    /// How far back each source goes, when the read says ([`prs::read`]).
+    #[serde(
+        default,
+        deserialize_with = "crate::display::read::note_kept_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reach: Option<Shown>,
+}
+
+/// Before the first queue item: `list_since` from here is every one.
+const FIRST_DAY: &str = "2000-01-01";
+
+/// A read that failed: no rows, and why.
+fn unread(why: &str) -> Gathered {
+    Gathered {
+        errors: vec![Shown::note(why)],
+        ..Gathered::default()
+    }
 }
 
 /// The one superset read: every queue item, kept as the finished ones.
 pub fn read(runner: &dyn Runner) -> Gathered {
-    match queue::list_since(runner, "all", "2000-01-01") {
+    match queue::list_since(runner, "all", FIRST_DAY) {
         Ok(items) => Gathered {
             rows: tasks::finished(&items),
-            errors: vec![],
+            ..Gathered::default()
         },
-        Err(e) => Gathered {
-            rows: vec![],
-            errors: vec![Shown::note(&e)],
-        },
+        Err(e) => unread(&e),
     }
 }
 
-/// The rows `window` keeps, failed first, then the newest: the order a view draws until a header
-/// says otherwise.
+/// When a row finished, or when an open PR was opened.
+pub fn at(r: &Row) -> Option<&str> {
+    r.done_at().or(r.since.as_deref())
+}
+
+/// The rows `window` keeps, failed first, then the open PRs, then the newest: the order a view
+/// draws until a header says otherwise.
 pub fn within<'a>(rows: &'a [Row], window: &Window) -> Vec<&'a Row> {
     let mut kept: Vec<&Row> = rows
         .iter()
-        .filter(|r| window.keeps_at(true, r.done_at()))
+        .filter(|r| window.keeps_at(r.stage == "done", at(r)))
         .collect();
-    let failed = |r: &Row| r.status.as_deref() != Some("failed");
+    let attention = |r: &Row| match r.status.as_deref() {
+        Some("failed") => 0,
+        Some("open") => 1,
+        _ => 2,
+    };
     kept.sort_by(|a, b| {
-        failed(a)
-            .cmp(&failed(b))
-            .then_with(|| b.done_at().cmp(&a.done_at()))
+        attention(a)
+            .cmp(&attention(b))
+            .then_with(|| at(b).cmp(&at(a)))
     });
     kept
 }

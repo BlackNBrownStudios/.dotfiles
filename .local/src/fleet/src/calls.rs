@@ -1,15 +1,17 @@
-//! The call ledger, `calls.jsonl`: one line per registered agent call (agent-run's calls.sh, the
-//! port). agentctl-run's harnesses run the call in bash (its traps and fds are process glue) and
-//! hand the reply to `agent-core calls record`; the shepherd's passes, which run as interactive
+//! The call ledger, `calls.jsonl`: one line per registered agent call. agentctl-run's harnesses
+//! (run/harness) hand each print call's reply to [`record`]; the shepherd's passes, which run as interactive
 //! sessions, write theirs with [`session`]. budget.rs sums these lines. Field names follow the
 //! OTel GenAI conventions where one exists (gen_ai.*); `raw` keeps only the model's final text,
-//! capped at calls.sh's CALLS_RAW_MAX.
+//! capped at RAW_MAX.
 
-use crate::json::{self, Value};
-use crate::var;
+use fleet_base::json::{self, Value};
+use fleet_base::var;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// The most characters of a reply a call line keeps.
+const RAW_MAX: usize = 4096; // limit(size): a call line stays one short jsonl row; no work waits on it
 
 /// `AGENTCTL_CALLS`, else `${XDG_STATE_HOME:-~/.local/state}/agentctl/calls.jsonl`.
 pub fn path() -> PathBuf {
@@ -65,7 +67,7 @@ pub fn text(calls: &Path) -> (String, Option<String>) {
         .arg("--")
         .args(&files)
         .stdin(std::process::Stdio::null());
-    match crate::output(&mut cmd) {
+    match fleet_base::output(&mut cmd) {
         Ok(o) => {
             let said = String::from_utf8_lossy(&o.stderr);
             let why = said.lines().find(|l| !l.trim().is_empty());
@@ -197,7 +199,10 @@ pub fn print_line(harness: &str, id: &str, ms: i64, rc: i32, r: &Value, text: &s
         ("harness", s(harness.into())),
         ("account", s(var("ROUTE_ACCOUNT"))),
         ("sandbox", s(sandbox)),
-        ("at", s(crate::clock::local_is(crate::clock::now()))),
+        (
+            "at",
+            s(fleet_base::clock::local_is(fleet_base::clock::now())),
+        ),
         ("duration_ms", Value::Num(ms as f64)),
         ("exit", Value::Num(rc as f64)),
         ("gen_ai.request.model", s(model)),
@@ -226,7 +231,7 @@ pub fn print_line(harness: &str, id: &str, ms: i64, rc: i32, r: &Value, text: &s
             usage.at("cache_creation_input_tokens").clone(),
         ),
         ("cost_usd", r.at("total_cost_usd").clone()),
-        ("raw", s(chars(text, agent_core::shlib::calls_raw_max()))),
+        ("raw", s(chars(text, RAW_MAX))),
     ])
     .to_json()
 }
@@ -255,8 +260,8 @@ fn is_error(r: &Value) -> Value {
     }
 }
 
-/// `agent-core calls record`: the reply printed, its line appended, and the exit the call ends
-/// with: calls.sh's CALLS_RC_CAPPED for one that stopped at its per-call cap, else `rc`.
+/// A print call's reply printed, its line appended, and the exit the call ends
+/// with: exit-codes.sh's EX_CAPPED for one that stopped at its per-call cap, else `rc`.
 pub fn record(harness: &str, id: &str, ms: i64, rc: i32, out: &str) -> (String, i32) {
     let id = if id.is_empty() {
         new_id()
@@ -267,7 +272,7 @@ pub fn record(harness: &str, id: &str, ms: i64, rc: i32, out: &str) -> (String, 
     append(&print_line(harness, &id, ms, rc, &r, &text));
     let capped = r.at("subtype") == &Value::Str("error_max_budget_usd".into());
     let rc = if capped {
-        agent_core::shlib::calls_rc_capped()
+        agent_core::shlib::exit_code("EX_CAPPED")
     } else {
         rc
     };
@@ -302,7 +307,7 @@ pub fn session_line(name: &str, at: i64, ms: i64, usage: &Value) -> Option<Strin
             ("role", s(var("ROLE_NAME"))),
             ("harness", s("claude".into())),
             ("account", s(var("ROUTE_ACCOUNT"))),
-            ("at", s(crate::clock::local_is(at))),
+            ("at", s(fleet_base::clock::local_is(at))),
             ("duration_ms", Value::Num(ms as f64)),
             ("exit", Value::Num(0.0)),
             ("gen_ai.request.model", model.clone()),
@@ -321,7 +326,7 @@ pub fn session_line(name: &str, at: i64, ms: i64, usage: &Value) -> Option<Strin
     )
 }
 
-/// A session's line appended (calls.sh's calls_session); nothing for one [`session_line`] skips.
+/// A session's line appended ; nothing for one [`session_line`] skips.
 pub fn session(name: &str, at: i64, ms: i64, usage: &Value) {
     if let Some(line) = session_line(name, at, ms, usage) {
         append(&line);
@@ -413,12 +418,12 @@ mod tests {
 
     #[test]
     fn a_log_that_does_not_read_whole_says_why_with_what_it_has() {
-        let t = crate::test_util::Scratch::new("calls-text");
+        let t = fleet_base::test_util::Scratch::new("calls-text");
         let log = t.0.join("calls.jsonl");
         // negative control: no log, no directory and a plain log are each whole
         assert_eq!(text(&log), (String::new(), None));
         assert_eq!(text(&t.0.join("gone/calls.jsonl")), (String::new(), None));
-        crate::test_util::write(&log, "{\"id\":\"a\"}\n");
+        fleet_base::test_util::write(&log, "{\"id\":\"a\"}\n");
         assert_eq!(text(&log), ("{\"id\":\"a\"}\n".into(), None));
         // a rotation cut off inside its gzip header
         std::fs::write(t.0.join("calls.jsonl.2.gz"), [0x1f, 0x8b, 8, 0, 0]).unwrap();

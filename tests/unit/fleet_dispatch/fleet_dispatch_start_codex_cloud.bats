@@ -332,25 +332,25 @@ load 'common'
 @test "start --host refuses what a worker cannot run" {
   project game beta "$SANDBOX/repos/game"
   worker '2.0 16 1 50' true '[]' '[codex]'
-  run cmd_start --host razer-laptop --project game --brief "$SANDBOX/b.md"
+  run start_session --host razer-laptop --project game --brief "$SANDBOX/b.md"
   assert_failure 2
   assert_output --partial 'starts a queued --item'
   agent-queue add --project game --slug x "x" >/dev/null
-  run cmd_start --host nope --item x
+  run start_session --host nope --item x
   assert_failure 2
   assert_output --partial 'nope is not in the fleet roster'
   assert_not_called 'wt new'
   # A harness the worker does not list in fleet_harnesses; claude needs no listing.
   harness_ready; HARNESSES=$DISPATCH_HARNESSES
   agent-queue set x agent=paid model=glm >/dev/null
-  run cmd_start --host razer-laptop --item x --harness paid --model glm
+  run start_session --host razer-laptop --item x --harness paid --model glm
   assert_failure 2
   assert_output --partial 'x would run on paid, which razer-laptop does not list in fleet_harnesses'
   assert_not_called 'wt new'
   # A codex item that resumes a thread this machine's ~/.codex holds, though the worker lists codex.
   agent-queue add --project game --slug cx "cx" >/dev/null
   codex_ran cx 019a-thread
-  run cmd_start --host razer-laptop --item cx
+  run start_session --host razer-laptop --item cx
   assert_failure 2
   assert_output --partial 'cx resumes its last codex thread, which is on this machine; start it here, without --host'
   assert_not_called 'wt new'

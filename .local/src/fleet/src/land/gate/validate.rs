@@ -9,10 +9,10 @@ use super::review::{self, covers, head_of, live, own_validate, reread, worked_it
 use super::{fail, Gate, Stop};
 use crate::ancestry::{is_ancestor, merges_clean};
 use crate::dispatch::validate::{validate_slug, verb};
-use crate::json::Value;
 use crate::judge;
 use crate::kept::Tool;
 use crate::land::verdict::{hold, marked, Hold};
+use fleet_base::json::Value;
 
 /// `fleet-dispatch validate`, which files the validate item and starts its session.
 const FILE: Tool = Tool::new("fleet-dispatch validate", verb);
@@ -21,7 +21,7 @@ const FILE: Tool = Tool::new("fleet-dispatch validate", verb);
 const VALIDATE_WAIT: i32 = 5; // mechanism: agent-land's own exit, read by one-shot and the validate item's session
 
 /// The protected-gate op's exit when the human has not said yes (land/protected.rs): no fault, so none is recorded.
-const HUMANS_TURN: i32 = 3; // mechanism: that op's own exit
+pub const HUMANS_TURN: i32 = 3; // mechanism: that op's own exit
 
 pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
     let (why, mut facts) = why(c, def)?;
@@ -205,11 +205,13 @@ fn passed(c: &Ctx, def: &Factory, facts: &mut Facts) -> Gate {
 /// A PR that changes a file `.config/agent-ask/protected-files.md` names merges only on the human's own yes, whatever
 /// else holds it (`land/protected.rs`, which posts the ask).
 pub fn protected(c: &Ctx) -> Gate {
-    let list = format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin);
+    let list = protected_list(c);
     let project = c.of("project");
     let mut flags = vec!["--base", &c.base, "--remote", &c.remote];
     flags.extend(["--item", &c.item, "--project", &project, "--list", &list]);
     let r = c.op_ran("protected-gate", &flags, &[]);
+    // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
+    eprint!("{}", r.err);
     let said = r.out.trim_end_matches('\n');
     let why = if said.is_empty() {
         last(&r)
@@ -227,16 +229,21 @@ pub fn protected(c: &Ctx) -> Gate {
     }
 }
 
+/// The list of protected files: the running agent-land's, for either repo's PR.
+pub fn protected_list(c: &Ctx) -> String {
+    format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin)
+}
+
 /// This session is the validate item's.
 fn reviewing(c: &Ctx) -> bool {
-    crate::var("AGENT_QUEUE_ITEM").starts_with(&validate_slug(&c.item, ""))
+    fleet_base::var("AGENT_QUEUE_ITEM").starts_with(&validate_slug(&c.item, ""))
 }
 
 /// This session is the author's unless it is the validate item's: on the item now, so a later verdict from it reads as
 /// the author's (a hand start may not have claimed it yet). A lander that is not the item's worker is not the author
 /// (ar-8585).
 fn claim(c: &mut Ctx) -> Gate {
-    if crate::var("CLAUDE_CODE_SESSION_ID").is_empty() || reviewing(c) || c.other_session() {
+    if fleet_base::var("CLAUDE_CODE_SESSION_ID").is_empty() || reviewing(c) || c.other_session() {
         return Ok(());
     }
     if c.aq(&["claim", &c.item]).rc != 0 {

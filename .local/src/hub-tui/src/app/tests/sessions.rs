@@ -423,6 +423,36 @@ fn a_session_link_opens_by_its_target_or_its_queue_item() {
 }
 
 #[test]
+fn a_session_key_opens_its_menu_at_the_confirm_the_action_table_asks() {
+    let mut a = app(Tab::Sessions);
+    a.controls.set(crate::controls::tests::fixture());
+    a.handle(key('x'));
+    let s = screen(&mut a, 140, 30);
+    assert!(
+        s.contains("session lab/dotfiles-agent-3:2")
+            && s.contains("Stop session? This will type /exit and close its tmux window."),
+        "{s}"
+    );
+    assert!(
+        s.lines().last().unwrap().contains(crate::actmenu::HINT),
+        "{s}"
+    );
+    // One y runs nothing: the action table says a stop asks twice.
+    a.handle(key('y'));
+    assert!(a.controls.running.is_none());
+    assert!(screen(&mut a, 140, 30).contains("Sure? Stop session?"));
+    // Tab is the menu's while it is open, not the next page.
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Tab))));
+    assert_eq!(a.tab, Tab::Sessions);
+    for _ in 0..2 {
+        a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
+    }
+    assert!(a.controls.menu.is_none());
+    assert!(a.controls.running.is_none());
+    assert!(!screen(&mut a, 140, 30).contains("Stop session?"));
+}
+
+#[test]
 fn the_sessions_tab_is_one_row_per_session_with_a_confirm() {
     let mut a = app(Tab::Sessions);
     a.controls.set(crate::controls::tests::fixture());
@@ -480,27 +510,10 @@ fn the_sessions_tab_is_one_row_per_session_with_a_confirm() {
     assert!(!s.contains("CHANGES"), "the changes are Log's: {s}");
     assert!(!s.contains("ASKS ("), "the asks are Home's: {s}");
 
-    a.handle(key('x'));
-    let s = screen(&mut a, 140, 30);
-    assert!(
-        s.contains("Stop lab/dotfiles-agent-3:2? It will type /exit and close its tmux window."),
-        "{s}"
-    );
-    assert!(
-        s.lines().last().unwrap().contains("y/Enter yes  n/Esc no"),
-        "{s}"
-    );
-    // Tab is the confirm's while one is armed, not the next page.
-    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Tab))));
-    assert_eq!(a.tab, Tab::Sessions);
-    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
-    assert!(a.controls.confirm.is_none());
-    assert!(!screen(&mut a, 140, 30).contains("Stop lab/"));
-
     // A row fleet-sessions has but no live session here offers nothing.
     a.handle(key('j'));
     a.handle(key('x'));
-    assert!(a.controls.confirm.is_none());
+    assert!(a.controls.menu.is_none());
     assert!(
         screen(&mut a, 160, 30).contains("is not a live or parked session on this machine"),
         "{s}"
@@ -566,7 +579,9 @@ fn a_scrolled_detail_stays_put_until_a_confirm_is_armed_and_a_close_drops_the_se
     screen(&mut a, 140, 7);
     assert_eq!(a.scroll, read_to, "a sort is not a move");
     a.handle(key('x'));
-    assert!(screen(&mut a, 140, 7).contains("It will"));
+    assert!(screen(&mut a, 140, 7).contains("This will"));
+    // Esc leaves the confirm for the menu's list, a second Esc closes the menu.
+    a.handle(k(KeyCode::Esc));
     a.handle(k(KeyCode::Esc));
     a.handle(k(KeyCode::Enter));
     assert!(!a.controls.open);
@@ -584,7 +599,7 @@ fn the_status_line_stays_above_the_detail_so_a_confirm_is_on_screen() {
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
     a.handle(key('x'));
     let s = screen(&mut a, 140, 7);
-    assert!(s.contains("It will") && s.contains("DETAIL"), "{s}");
+    assert!(s.contains("This will") && s.contains("DETAIL"), "{s}");
 }
 
 #[test]
@@ -658,10 +673,18 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
     a.runner = Arc::new(Fake::default());
     // Each inner tab in strip order, the headings it draws, and one it must not.
     let pages: [(&str, &[&str], &str); 4] = [
-        ("[Work]", &["WORK ("], "HISTORY ("),
-        ("[Day]", &["HISTORY (0)  h lists the days"], "WORK ("),
-        ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES ("),
-        ("[Changes]", &["CHANGES ("], "ACTIONS"),
+        ("[Work]", &["WORK ("], "No day record yet"),
+        (
+            "[Day]",
+            &["No day record yet", "HISTORY (0)  h lists the days"],
+            "WORK (",
+        ),
+        ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES"),
+        (
+            "[Changes]",
+            &["CHANGES (", "show: [stage changes]"],
+            "ACTIONS",
+        ),
     ];
     for (open, heads, not) in pages {
         let s = screen(&mut a, 160, 200);
@@ -683,11 +706,6 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
     assert_eq!(a.log_inner, "work", "Right wraps from Changes to Work");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Left))));
     assert_eq!(a.log_inner, "changes", "Left wraps back");
-    // h opens the day list on Day, Esc brings the day back.
-    a.handle(key('h'));
-    assert!(a.log_days && a.log_inner == "day");
-    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
-    assert!(!a.log_days);
     // c opens Changes at the section.
     a.handle(key('c'));
     assert_eq!(a.log_inner, "changes");
@@ -740,7 +758,7 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     a.runner = Arc::new(Fake::default());
     a.handle(key('A'));
     assert!(
-        a.log_inner == "actions" && a.log_actions,
+        a.log_inner == "actions" && a.log.actions,
         "A opens Actions and gives it the keys"
     );
     a.handle(key('f'));
@@ -759,7 +777,7 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     assert_eq!(a.log_inner, "changes", "the keys went back to Log");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
     assert!(
-        a.log_inner == "changes" && !a.log_actions && !a.log_work,
+        a.log_inner == "changes" && !a.log.actions && !a.log.work,
         "Enter on Changes is no table's"
     );
     a.handle(key('A'));
@@ -784,16 +802,16 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     assert_eq!(a.log_inner, "changes", "leaving the tab left the table");
     a.handle(key('a'));
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
-    assert!(a.log_actions, "Enter on Actions gives its table the keys");
+    assert!(a.log.actions, "Enter on Actions gives its table the keys");
 }
 
 #[test]
 fn work_keeps_its_keys_and_d_leaves_a_past_day() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = log_app(tx);
-    a.log_work = true;
+    a.log.work = true;
     a.log_key(KeyEvent::from(KeyCode::Enter));
-    assert!(a.log_work && !a.log_actions, "Enter stays in Work");
+    assert!(a.log.work && !a.log.actions, "Enter stays in Work");
     a.day = Some("2026-11-01".into());
     a.log_key(KeyEvent::from(KeyCode::Char('d')));
     assert_eq!((a.day.as_deref(), a.work_window), (None, 0));
@@ -829,7 +847,7 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
     assert!(s.contains("WORK (7d)  W filters it"), "{s}");
     assert!(s.contains("row broke") && !s.contains("row ancient"), "{s}");
     assert!(
-        s.find("[Work]").unwrap() < s.find("WORK (7d)").unwrap() && !s.contains("HISTORY ("),
+        s.find("[Work]").unwrap() < s.find("WORK (7d)").unwrap() && !s.contains("HISTORY"),
         "Work leads the tab, under the strip, on a page of its own: {s}"
     );
     a.handle(key('W'));
@@ -873,10 +891,10 @@ fn hub_tab_actions_opens_logs_actions_inner_tab() {
     let s = screen(&mut a, 160, 60);
     assert!(s.contains("ACTIONS (0)  Enter filters"), "{s}");
     assert!(s.contains("Nothing recorded in the last 24h."), "{s}");
-    // A retired day-list name opens the list itself, on Day.
+    // The history's name opens the day list itself, on Day.
     let (t, q) = crate::tabreq::parse("history").unwrap();
     a.handle(Msg::Tab(t, q));
-    assert!(a.log_days && a.log_inner == "day");
+    assert!(a.log.days && a.log_inner == "day");
     // What left Log opens its new home: Rundowns on Reports, Intake on Flow, the judges'
     // verdicts on their runner pages, Ranked on the Day.
     for (req, tab) in [
@@ -907,10 +925,12 @@ fn a_confirmed_move_runs_claude_acct_through_hub_core() {
     a.handle(key('m'));
     assert!(fake.0.lock().unwrap().is_empty(), "nothing runs before y");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
+    assert!(fake.0.lock().unwrap().is_empty(), "nothing runs before y");
     a.handle(key('y'));
     assert_eq!(
         a.controls.running.as_deref(),
-        Some("move lab/dotfiles-agent-3:2")
+        Some("move to account lab/dotfiles-agent-3:2")
     );
     // The worker sends Acted when the action ends: wait for that message, not a timer.
     loop {
@@ -924,7 +944,7 @@ fn a_confirmed_move_runs_claude_acct_through_hub_core() {
     }
     assert_eq!(
         a.controls.said,
-        Some(Ok("move lab/dotfiles-agent-3:2: done".into()))
+        Some(Ok("move to account lab/dotfiles-agent-3:2: done".into()))
     );
     let ran = fake.0.lock().unwrap().clone();
     assert!(
@@ -946,12 +966,9 @@ fn hub_cards_is_the_widget_document_over_every_card_in_order() {
         .iter()
         .map(|s| s["id"].as_str().unwrap().to_string())
         .collect();
-    let mut want: Vec<_> = ["needs", "red"].map(String::from).to_vec();
-    want.extend(
-        hub_core::cards::grid(&Default::default())
-            .iter()
-            .map(|c| c.tab.to_string()),
-    );
+    // Every card but the Bar composite, which agent-web alone serves.
+    let mut want = hub_core::cards::ORDER.to_vec();
+    want.retain(|c| *c != "bar");
     assert_eq!(ids, want);
     // The queue read is in the document with the Queue card's unit.
     let queue = v["sections"]
@@ -1299,4 +1316,28 @@ fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_t
     };
     a.handle(Msg::Shepherd(d));
     assert_eq!(stats(), 3);
+}
+
+/// `hub --once --tab log` prints the Work it read in line, never "Reading the work...".
+#[test]
+fn work_read_in_line_draws_its_rows() {
+    struct Done;
+    impl Runner for Done {
+        fn run(&self, _: &[String]) -> Result<String, String> {
+            let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
+            Ok(format!(
+                r#"{{"slug":"d","project":"notes","state":"done","status":"ok","finished":"{at}","task":"row shipped"}}"#
+            ))
+        }
+    }
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = log_app(tx);
+    a.runner = Arc::new(Done);
+    a.files.daylog = "/nonexistent".into();
+    a.read_work_now();
+    let s = screen(&mut a, 160, 60);
+    assert!(
+        s.contains("row shipped") && !s.contains("Reading the work"),
+        "{s}"
+    );
 }

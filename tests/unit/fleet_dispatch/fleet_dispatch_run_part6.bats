@@ -4,7 +4,7 @@
 load 'run'
 
 
-@test "run names the cmd_start cause in the FAILED reason and the activity log, not only exit 1 (ar-3995)" {
+@test "run names the start_session cause in the FAILED reason and the activity log, not only exit 1 (ar-3995)" {
   game_ready
   stub wt 'echo "wt: disk full" >&2; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

@@ -4,9 +4,9 @@
 
 use super::locks::{in_flight, merge_keys, partial_rest, words};
 use super::sys;
-use crate::clock;
-use crate::json::{self, Value};
 use crate::queue::asks::{self, item_asks};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -73,7 +73,9 @@ impl Marks {
         Self::partial(it)
             && match it.at("state").as_str() {
                 Some("review") => self.on(it, Mark::Land),
-                Some("queued") => words(it, "tags").iter().any(|t| t.starts_with("ask:")),
+                Some("queued") => words(it, "tags")
+                    .iter()
+                    .any(|t| crate::queue::gatetag::ask_id(t).is_some()),
                 _ => false,
             }
     }

@@ -296,7 +296,7 @@ impl Row for AppRelease {
             "state" => Val::word(&self.state),
             "reached" => Val::word(self.reached_text.full()),
             "fixing" => Val::word(&self.fixers),
-            "cuts" => Val::Num(self.page.as_ref().map_or(0, |p| p.cuts.len()) as f64),
+            "cuts" => Val::Num(self.cuts() as f64),
             _ => Val::None,
         }
     }
@@ -328,11 +328,6 @@ impl Row for Incident {
             "fails" => Val::Num(self.fails as f64),
             _ => Val::None,
         }
-    }
-
-    /// A bare word searches the check and what the incident says.
-    fn text(&self) -> String {
-        format!("{}\n{}", self.check_name, self.text.full()).to_lowercase()
     }
 
     fn in_state(&self, state: &str) -> bool {
@@ -477,14 +472,14 @@ mod tests {
         assert_eq!(kept(&rows, "", "red"), 1);
         assert_eq!(kept(&rows, "app:site", ""), 1);
         let v = View::new::<Cut>("", "", "wall", "asc");
-        assert_eq!(v.summary(&rows).0[0].app, "site", "shortest wall first");
+        assert_eq!(v.summary(&rows).0[0].tag, "site-v1", "shortest wall first");
         let mut waits = rows.clone();
         waits[0].wait = Some(180);
         waits[1].wait = Some(720);
         let v = View::new::<Cut>("", "", "wait", "asc");
         assert_eq!(
-            v.summary(&waits).0[0].app,
-            "game",
+            v.summary(&waits).0[0].tag,
+            "game-v1",
             "3m before 12m, by seconds"
         );
     }
@@ -514,17 +509,16 @@ mod tests {
     }
 
     #[test]
-    fn incidents_chip_on_ongoing_and_search_what_they_say() {
+    fn incidents_chip_on_ongoing_and_search_their_check() {
         let inc = |check: &str, to: Option<i64>| Incident {
             check_name: check.into(),
             from: 10,
             to,
             fails: 3,
-            text: crate::display::Shown::note("503 from the edge"),
         };
         let rows = vec![inc("home", None), inc("api", Some(20))];
         assert_eq!(kept(&rows, "", "ongoing"), 1);
         assert_eq!(kept(&rows, "check:api", ""), 1);
-        assert_eq!(kept(&rows, "edge", ""), 2);
+        assert_eq!(kept(&rows, "hom", ""), 1);
     }
 }

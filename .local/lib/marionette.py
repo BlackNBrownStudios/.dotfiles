@@ -75,7 +75,7 @@ def firefox_bin(tool):
         return exe
     exe = shutil.which("firefox") or shutil.which("firefox-esr")
     if not exe:
-        raise SystemExit(f"{tool}: no firefox or firefox-esr on PATH: install the fleet module (fleet-node install)"
+        raise SystemExit(f"{tool}: no firefox or firefox-esr on PATH: install the fleet module (fleet-node install, or node-install where fleet-node is not built yet)"
                          " or set FIREFOX_BIN")
     return exe
 

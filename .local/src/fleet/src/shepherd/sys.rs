@@ -30,7 +30,7 @@ pub fn cmd(argv: &[&str]) -> Command {
 /// Its stdout, stderr dropped: `$(cmd 2>/dev/null)`.
 pub fn run(mut c: Command) -> Out {
     c.stdin(Stdio::null()).stderr(Stdio::null());
-    match crate::output(&mut c) {
+    match fleet_base::output(&mut c) {
         Ok(o) => Out {
             rc: crate::rc_of(o.status),
             out: text(&o.stdout),
@@ -45,7 +45,7 @@ pub fn run(mut c: Command) -> Out {
 /// Its stderr alone, stdout dropped: `$(cmd 2>&1 >/dev/null)`, how a gh call's refusal is read.
 pub fn run_err(mut c: Command) -> Out {
     c.stdin(Stdio::null()).stdout(Stdio::null());
-    match crate::output(&mut c) {
+    match fleet_base::output(&mut c) {
         Ok(o) => Out {
             rc: crate::rc_of(o.status),
             out: text(&o.stderr),
@@ -70,7 +70,7 @@ pub fn run_both(mut c: Command) -> Out {
         return fail();
     };
     c.stdin(Stdio::null()).stdout(wr).stderr(wr2);
-    let spawned = crate::spawn(&mut c);
+    let spawned = fleet_base::spawn(&mut c);
     // The command holds the pipe's write ends: dropped, the read below ends when the child exits.
     drop(c);
     let Ok(mut child) = spawned else {
@@ -109,7 +109,7 @@ pub fn quiet(mut c: Command) -> i32 {
     c.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::status(&mut c).map_or(127, crate::rc_of)
+    fleet_base::status(&mut c).map_or(127, crate::rc_of)
 }
 
 /// `-` for this machine, else the worker the row's target names (`<host>@<server>/...`).
@@ -210,15 +210,11 @@ pub fn leave_mode(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool {
     mode.rc == 0 && mode.out.trim() == "0"
 }
 
-/// wind-down.sh's `close` of the pane: this checkout's, or on a worker its own stowed one (not
+/// wind-down's `close` of the pane: this checkout's, or on a worker its own stowed one (not
 /// on PATH there either).
 pub fn wind_down_close(ctx: &Ctx, host: &str, server: &str, pane: &str, sid: &str) -> Command {
-    let local = env_set("FLEET_WIND_DOWN").unwrap_or_else(|| {
-        ctx.bin
-            .join("../src/tmux/wind-down.sh")
-            .to_string_lossy()
-            .into_owned()
-    });
+    let local = env_set("FLEET_WIND_DOWN")
+        .unwrap_or_else(|| ctx.bin.join("wind-down").to_string_lossy().into_owned());
     let tail = ["close", "--server", server, "--pane", pane, "--sid", sid];
     let mut argv: Vec<&str> = if host == "-" {
         vec![local.as_str()]
@@ -226,7 +222,7 @@ pub fn wind_down_close(ctx: &Ctx, host: &str, server: &str, pane: &str, sid: &st
         vec![
             "sh",
             "-c",
-            r#"exec "$HOME/.local/src/tmux/wind-down.sh" "$@""#,
+            r#"exec "$HOME/.local/bin/wind-down" "$@""#,
             "wind-down",
         ]
     };
@@ -252,7 +248,7 @@ pub fn page(args: &[&str]) -> bool {
 pub fn now() -> i64 {
     env_set("FLEET_SHEPHERD_NOW")
         .and_then(|t| t.parse().ok())
-        .unwrap_or_else(crate::clock::now)
+        .unwrap_or_else(fleet_base::clock::now)
 }
 
 /// Seconds since the file was last written, `None` when it cannot be read.

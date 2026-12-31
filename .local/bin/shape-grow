@@ -3,7 +3,7 @@
 
 Usage: shape-grow [-C <dir>] [--body <file>] [--conf <file>] <base> <head>
        shape-grow --stock [--conf <file>] [--name <repo>] [--ref <ref>] [--check [--baseline <file>]] [<dir>...]
-       shape-grow --long|--bodies [--ref <ref>] [<dir>]
+       shape-grow --long|--bodies|--docs [--ref <ref>] [<dir>]
        shape-grow --coupling [-C <dir>] [<ref>]
 
 Grow: for each Python, shell or Rust file the change touches, measures every function at <base> and
@@ -53,34 +53,31 @@ T n`) and its bash code lines (`bash T n`) at <ref> (HEAD): the debt that only s
 the queue both ways, and fleet-dispatch's functions pass state in global writes, so a change to one
 runs code nobody reviewed with it (plan pasted-content-id-e0d8-92-plan-cheerful-stardust, P1).
 
+Docs: only in a repo whose <base> has DOCS_CONF (.local/lib/shape_docs.py), over the Markdown files the change touches. A doc
+over its word cap that got longer, or whose words in paragraphs past the paragraph cap grew, is listed; --docs lists every doc
+over a cap at <ref> as `<words> <words past the paragraph cap> <path>`, longest first, and --stock counts them (`<repo>_docs_over_cap=N`).
+
 Escape: only a copy and grown fleet bash have one. --body names a file, or - for stdin (the PR body; pre-push passes the open PR's, or the pushed
 commit messages before one is open), whose lines "Dup: <row id> <name or path>..." cover the copies they list (a copy's name is
 the function, the constant, or for a block the path it copies), and "Bash: <row id> <tool>..." the tools
 whose bash it grows (the row is the one that carries the tool to Rust, which then owes the lines). A `Bash:` line
 that names a tool whose `.local/bin` entry at <base> is a Rust front (a link into a cargo target dir) fails, grown
-or not: that tool's logic already runs in Rust, so the fix goes there. A grown function, file or call site has no
+or not: that tool's logic already runs in Rust, so the fix goes there. A grown function, file, doc or call site has no
 escape: the epic's allowance for one ("Split:") ended with its last phase (ar-6688 P11), so the fix is the
 split. A covered line is printed with its escape and does not fail. That the row is open on a board and
 names each one is checked by agent-land, the only reader of the boards.
 
 Exit 0 when nothing uncovered is listed, 1 when something is, 2 on a usage, conf or git error.
 
-The rules it backs, run by the dotfiles CI lint job (under `gate`) and pre-push, and by agent-land
-in a repo whose CI does not run it: a function or file over its cap does not get longer, and a
-change does not add a second copy. A file at its cap grows by a new file: in a tool's own folder
+Run by the dotfiles CI lint job (under `gate`) and pre-push, and by agent-land
+in a repo whose CI does not run it. A file at its cap grows by a new file: in a tool's own folder
 under .local/src (~/.local/src/docs/layout.md), or .local/lib for code two tools share. Extract
 the new logic as a pure function (inputs in, result out) and call it: a helper that mutates
 shared state only moves the length, and makes the caller order-dependent. Use or extend the
 existing copy instead of adding one. A function moved to another file (gone from a file the change
 touches, one that becomes a link too) is measured against its length there, so a move that does not lengthen it is clean; a
 function or block moved is no copy, unless the move rewrites a Rust one into a copy of a third. The block each tool entry sources its libs in (`# >>> tool libs` to
-`# <<< tool libs`) is no constant or block copy. Measured
-2026-11-04..18: 291 of 1660 dotfiles merges and 22 of 789 home-config merges would have tripped the
-grow check, 85% of the dotfiles ones on 10 functions. Why: 2026-11-18 ci-runner-governor's decide()
-grew from 34 to 269 lines across 35 sessions, each PR adding a few lines to one function, and no
-review read the whole function; the 11-18 re-review found 9 new copies hours after a 15-phase
-cleanup. The file cap, 2026-11-29: the function cap never stopped a file, so fleet-dispatch grew from
-6,353 to 11,016 lines in the 11 days after it shipped, each PR adding small functions.
+`# <<< tool libs`) is no constant or block copy.
 
 Stock: --stock counts the copies already in each repo's HEAD tree (default: the current directory), with
 the same indexes the copy check uses, never a second checker. It prints `<repo>_functions=N`,
@@ -116,6 +113,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
 from rust_tests import heads_import, heads_test_module, is_rust_test_file  # noqa: E402
 from same_body import alike, body_keys, renamed_copies, same_bodies  # noqa: E402
+from shape_docs import doc_hits, over_docs  # noqa: E402
 from shape_conf import COPY_CONF, COUPLING_CONF, SIZE_CONF, cap_for, parse_copy_conf, parse_coupling_conf, parse_size_conf, read_baseline  # noqa: E402
 
 # Every git call below reads the local object store only: in a blob:none partial clone git would otherwise fetch
@@ -1346,6 +1344,10 @@ def group_lines(cwd, ref):
     return [' = '.join(f'{path}:{line} {name}' for path, line, name in g) for g in same_bodies(key_index(*stock_tree(cwd, None, ref)))]
 
 
+def doc_lines(cwd, ref):
+    return [f'{words} {past} {path}' for words, past, path in over_docs(ref, cwd, git, blob)]
+
+
 def list_main(argv, lines_of):
     ref, dirs = 'HEAD', []
     while argv:
@@ -1410,6 +1412,7 @@ def stock_main(argv):
     for d in dirs:
         counts += stock_counts(d, name or repo_name(d), conf, ref)
         over_cap.append((f'{name or repo_name(d)}_fn_over_cap', len(long_functions(d, ref))))
+        over_cap.append((f'{name or repo_name(d)}_docs_over_cap', len(over_docs(ref, d, git, blob))))
     for key, n in counts + over_cap:
         print(f'{key}={n}')
     if not check:
@@ -1440,8 +1443,9 @@ def escapes(body):
 def main(argv):
     if argv and argv[0] == '--stock':
         return stock_main(argv[1:])
-    if argv and argv[0] in ('--long', '--bodies'):
-        return list_main(argv[1:], long_lines if argv[0] == '--long' else group_lines)
+    lists = {'--long': long_lines, '--bodies': group_lines, '--docs': doc_lines}
+    if argv and argv[0] in lists:
+        return list_main(argv[1:], lists[argv[0]])
     if argv and argv[0] == '--coupling':
         return coupling_main(argv[1:])
     cwd, body, conf = '.', '', None
@@ -1469,7 +1473,7 @@ def main(argv):
     fronts = rust_fronts(base, cwd) & set(esc['Bash']) if esc['Bash'] else set()
     failed = 0
     for kind_, key, line in (grow_hits(files, base, head, cwd) + copy_hits(files, base, head, cwd, conf)
-                             + coupling_hits(files, base, head, cwd)):
+                             + coupling_hits(files, base, head, cwd) + doc_hits(files, base, head, cwd, blob)):
         row = None if kind_ == 'Bash' and key in fronts else esc.get(kind_, {}).get(key)
         print(f'{line} [{kind_}: {row}]' if row else line)
         failed += not row

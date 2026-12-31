@@ -100,7 +100,7 @@ setup() {
 
 # A live Unity editor rewrites assets in the checkout it has open (the playground main is the
 # human's editor checkout), so while one holds the checkout its tree changes are an info line.
-# The editor check is wt_editor_open's: a `ps` stub stands in for the running editor, and an
+# The editor check is `agent-core wt editor-open`'s: a `ps` stub stands in for the running editor, and an
 # empty proc root keeps real processes out.
 unity_on() {
   export WT_PROC_ROOT="$SANDBOX/proc"

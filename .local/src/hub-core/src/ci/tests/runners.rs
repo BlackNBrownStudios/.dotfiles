@@ -509,9 +509,10 @@ fn each_ci_node_reads_what_its_job_pods_book_and_the_slots_jobs_share_the_rows()
     let u = g.units.as_ref().unwrap();
     assert_eq!((format!("{:.2}", u.taken), u.total), ("4.38".into(), 64.0));
     // Real use sums each CI node's busy cores beside what its pods take.
+    let [_, taken, free, real] = u.figures();
     assert_eq!(
-        u.line,
-        "taken 4.4 of 64 (7%), free 59.6, real use 9.6 (15%)"
+        [taken, free, real].map(|(_, v, s)| format!("{v} {s}")),
+        ["4.4 7%", "59.6 93%", "9.6 15%"]
     );
     assert_eq!(
         g.pending_line().as_deref(),
@@ -685,12 +686,4 @@ fn the_glance_serves_its_head_and_waiting_lines_as_strings() {
     );
     let json = serde_json::to_value(g).unwrap();
     assert_eq!(json["head"]["text"], g.head.text());
-    // agent-web's one row: the jobs and the runners, nothing the page's tables repeat (ar-11133).
-    assert_eq!(
-        json["line"]["text"],
-        format!(
-            "1 running, 2 waiting (oldest 15m), {} runners up",
-            g.up_line()
-        )
-    );
 }

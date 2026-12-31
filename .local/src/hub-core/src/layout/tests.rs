@@ -191,7 +191,7 @@ fn a_moved_section_lands_on_its_new_tab_and_is_gone_from_the_old() {
         assert!(MOVED.iter().any(|m| m.1 == *old && m.3 == *table), "{old}");
         let states = match *table {
             "machines" => <crate::machines::Machine as crate::table::Row>::STATES,
-            "state" => <crate::queue::QueueRow as crate::table::Row>::STATES,
+            "state" => crate::flow::items::CHIPS,
             t => panic!("{old}: no table {t}"),
         };
         assert!(states.contains(chip), "{old}: {chip}");
@@ -398,8 +398,25 @@ fn a_retired_name_that_became_a_section_opens_that_section() {
 
 #[test]
 fn every_section_is_in_exactly_one_inner_tab() {
+    // `grouped!` makes a tab's sections its inner tabs', so what is left to hold is that none
+    // repeats and that an inner tab's id never names another one's section.
     for t in &TABS {
-        assert_eq!(groups_check(t), Ok(()), "{}", t.id);
+        let one =
+            |v: Vec<&str>| v.iter().collect::<std::collections::HashSet<_>>().len() == v.len();
+        assert!(one(t.sections.to_vec()), "{}: a section repeats", t.id);
+        assert!(
+            one(t.inner.iter().map(|i| i.id).collect()),
+            "{}: inner tab ids repeat",
+            t.id
+        );
+        for i in t.inner {
+            assert!(
+                !t.sections.contains(&i.id) || i.sections.contains(&i.id),
+                "{}: {} names a section of another inner tab",
+                t.id,
+                i.id
+            );
+        }
     }
     assert_eq!(resolve("costs").unwrap().inner.len(), 4);
     assert_eq!(resolve("infra").unwrap().inner.len(), 7);
@@ -607,74 +624,6 @@ fn infra_old_links_open_their_inner_tab() {
     // a retired tab name that became a section lands on the inner tab holding it
     assert_eq!(at(section("ci")), Some("runners"));
     assert_eq!(at(section("machines")), Some("machines"));
-}
-
-#[test]
-fn an_unknown_section_in_a_group_fails_the_check() {
-    // The negative control: the check is not vacuous.
-    let costs = *resolve("costs").unwrap();
-    const BAD: &[Inner] = &[Inner {
-        id: "limits",
-        title: "Limits",
-        sections: &["burn", "nope"],
-    }];
-    assert!(groups_check(&Tab {
-        inner: BAD,
-        ..costs
-    })
-    .is_err());
-    const DUP: &[Inner] = &[
-        Inner {
-            id: "a",
-            title: "A",
-            sections: &["totals", "sessions", "spend", "table"],
-        },
-        Inner {
-            id: "a",
-            title: "A",
-            sections: &[
-                "burn",
-                "consumers",
-                "tokens",
-                "langfuse",
-                "sections",
-                "budget",
-            ],
-        },
-    ];
-    assert!(groups_check(&Tab {
-        inner: DUP,
-        ..costs
-    })
-    .is_err());
-    // Out of order is not sound either: Limits before Spend, which `sections` lists first.
-    const ORDER: &[Inner] = &[
-        Inner {
-            id: "limits",
-            title: "Limits",
-            sections: &["burn", "consumers"],
-        },
-        Inner {
-            id: "spend",
-            title: "Spend",
-            sections: &["totals", "sessions", "spend", "table", "sections"],
-        },
-        Inner {
-            id: "tokens",
-            title: "Tokens",
-            sections: &["tokens", "langfuse"],
-        },
-        Inner {
-            id: "budget",
-            title: "Budget",
-            sections: &["budget"],
-        },
-    ];
-    assert!(groups_check(&Tab {
-        inner: ORDER,
-        ..costs
-    })
-    .is_err());
 }
 
 #[test]
@@ -893,4 +842,17 @@ fn a_count_shows_only_for_flagged_sections_of_that_inner_tab() {
     assert_eq!(n("limits", &["burn", "consumers"]), 2);
     assert_eq!(n("tokens", &["tokens", "langfuse", "burn"]), 2);
     assert_eq!(n("spend", &["burn"]), 0);
+}
+
+#[test]
+fn web_sites_open_on_home_without_moving_terminal_tabs_or_digits() {
+    let tabs: Vec<_> = web_tabs().collect();
+    for site in SITES {
+        let first = tabs.iter().find(|t| t.site == site.id).unwrap();
+        assert_eq!(first.id, site.opening);
+        assert_eq!(first.title, "Home");
+    }
+    assert_eq!(tabs.len(), TABS.len() + 2);
+    assert_eq!(site_tabs("agents").next().unwrap().id, "flow");
+    assert_eq!(site_tabs("ops").next().unwrap().id, "alerts");
 }

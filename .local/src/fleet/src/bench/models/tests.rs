@@ -39,18 +39,6 @@ fn a_pr_key_is_canon_under_the_slug_its_repo_moved_to() {
 }
 
 #[test]
-fn a_refused_that_is_no_array_leaves_the_pool_line_without_its_clause() {
-    let p = json::parse(
-        r#"{"floor":{"state":"open","why":""},"eligible":1,"rows":2,"refused":{"why":"x","count":3}}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        trainee_pool(&p).as_deref(),
-        Some("- Pool: 1 of 2 open agent-board rows\n- Floor now: open\n")
-    );
-}
-
-#[test]
 fn a_wilson_interval_is_two_places_and_none_without_trials() {
     // jq -nc 'wilson(3; 10), wilson(0; 5), wilson(5; 5), wilson(1; 0), wilson(6; 5)'
     assert_eq!(wilson(3.0, 10.0).to_json(), r#"{"lo":0.11,"hi":0.6}"#);
@@ -88,8 +76,8 @@ pub(super) fn rt() -> RunTypes {
         "claude":{"kind":"harness","harnesses":["claude","lazer"],"default":true},
         "codex":{"kind":"harness","harnesses":["codex"],"default":false},
         "canary":{"kind":"mode","harnesses":[],"default":false}}}"#;
-    let d = crate::test_util::Scratch::new("bench-models-rt");
-    crate::test_util::write(&d.0.join("rt.json"), j);
+    let d = fleet_base::test_util::Scratch::new("bench-models-rt");
+    fleet_base::test_util::write(&d.0.join("rt.json"), j);
     RunTypes::load(&d.0.join("rt.json")).unwrap()
 }
 
@@ -157,8 +145,8 @@ fn a_pair_counts_its_items_runs_and_costs() {
         j.to_json(),
         concat!(
             r#"{"days":28,"escape_days":28,"models":["#,
-            r#"{"model":"gpt","run_type":"codex","harnesses":["codex"],"done":1,"canary":1,"returned":1,"landed":0,"no_pr":1,"landed_rate":0,"landed_n":1,"landed_ci":{"lo":0,"hi":0.79},"failed":0,"unrated":0,"fix_none":0,"fix_small":0,"runs":0,"approved":0,"rated":0,"redo":0,"redo_rate":null,"first_attempt_ok":0,"first_attempt_n":0,"first_attempt_rate":null,"first_attempt_ci":null,"cost_usd":1,"work_usd":null,"priced":0,"cost_per_pr":null,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0},"#,
-            r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":5.25,"work_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
+            r#"{"model":"gpt","run_type":"codex","harnesses":["codex"],"done":1,"canary":1,"returned":1,"landed":0,"no_pr":1,"landed_rate":0,"landed_n":1,"landed_ci":{"lo":0,"hi":0.79},"failed":0,"unrated":0,"fix_none":0,"fix_small":0,"runs":0,"approved":0,"rated":0,"redo":0,"redo_rate":null,"first_attempt_ok":0,"first_attempt_n":0,"first_attempt_rate":null,"first_attempt_ci":null,"cost_usd":1,"work_usd":null,"priced":0,"cost_per_pr":null,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"ends":{},"tokens_per_item":null,"tokens_n":0,"errors_per_item":null,"errors_n":0,"tested_share":null,"tested_n":0,"tested_ci":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0},"#,
+            r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":5.25,"work_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"ends":{},"tokens_per_item":null,"tokens_n":0,"errors_per_item":null,"errors_n":0,"tested_share":null,"tested_n":0,"tested_ci":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
         )
     );
 }
@@ -277,4 +265,5 @@ fn a_factory_split_is_a_row_per_definition_hash_with_no_run_cells() {
     );
 }
 
+mod harness_split;
 mod outcomes;

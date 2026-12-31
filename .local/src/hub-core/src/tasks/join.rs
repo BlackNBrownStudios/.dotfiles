@@ -19,7 +19,7 @@ use super::{Feed, Row};
 use crate::display::Shown;
 use crate::intake_review::Line;
 use crate::queue::{Candidate, Item, State};
-use agent_core::board_count::{row_key, WORKING};
+use agent_core::board_count::{row_key, OFF_BOARD, STARTED};
 
 /// The label vocabulary of a task, one name each, as a query key (`stage:running`): the columns
 /// `tasks::Row` answers that name a label. Any other tag stays `tag:<x>`.
@@ -92,6 +92,10 @@ fn by_row(items: &[Item]) -> HashMap<(String, String), &Item> {
 
 fn put_item(r: &mut Row, i: &Item) {
     r.queue_item = Some(i.slug.clone());
+    if r.tags.is_empty() {
+        // An item with no board row keeps its tags on the item (`tags:night`), not on a line.
+        r.tags = i.tag_list().map(str::to_string).collect();
+    }
     r.session = i.session.clone().filter(|s| !s.is_empty());
     r.pr = i.pr.clone().filter(|s| !s.is_empty());
     r.started = i.started.clone().filter(|s| !s.is_empty());
@@ -328,7 +332,7 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
     Some(match stage {
         // The agent rows with no queue item, one that cannot start yet included; never one its
         // sheet marks as worked with no live item behind it.
-        "backlog" => format!("stage:backlog owner:agent -state:{WORKING}"),
+        "backlog" => format!("stage:backlog owner:agent -state:{STARTED} -state:{OFF_BOARD}"),
         "done" => format!("stage:done closed:{today}"),
         "active" => ACTIVE.map(|s| format!("stage:{s}")).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
@@ -353,24 +357,55 @@ pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<Str
         .collect()
 }
 
+/// The rail's queue-state counts ([`stage_counts`]) over the queue's items alone: a queue stage's
+/// rows are its live items, one per board row (`by_row`), whether or not the feed carries the row,
+/// and an inbox line, a candidate or a done item moves none of them. So every surface that holds
+/// the queue (the bar's chain, the hub, agent-web) counts the list agent-web's Flow table shows
+/// (ar-12766).
+pub fn queue_counts(items: &[Item]) -> std::collections::BTreeMap<String, u64> {
+    let rows = all(&Sources {
+        feed: &Feed::default(),
+        items,
+        inbox: &[],
+        candidates: &[],
+        done_since: i64::MAX,
+    });
+    stage_counts(&rows, "")
+}
+
 /// An item row's queue facts, joined on the item's slug: its start place, its minutes in state
 /// and running, what it waits on, its own session's CI word, and the stuck word when it is stuck.
-/// The words are `QueueRow`'s cells, so the two never say it differently.
+/// The words are `QueueRow`'s own, so the two never say it differently.
 pub fn with_queue(rows: &mut [Row], queue: &[crate::queue::QueueRow]) {
-    use crate::table::Row as _;
     let by: HashMap<&str, &crate::queue::QueueRow> =
         queue.iter().map(|q| (q.item.slug.as_str(), q)).collect();
     for r in rows {
-        let Some(q) = r.queue_item.as_deref().and_then(|s| by.get(s)) else {
-            continue;
-        };
-        r.order = q.start.map(|n| n as u64);
-        r.r#in = q.timing.in_state;
-        r.run = q.timing.run;
-        r.hold = q.val("hold").shown().map(|h| Shown::note(&h));
-        r.ci = q.val("ci").shown();
-        r.stuck = q.stuck().then(|| q.state_word().to_string());
+        if let Some(q) = r.queue_item.as_deref().and_then(|s| by.get(s)) {
+            put_queue(r, q);
+        }
     }
+}
+
+/// A queue row as its task row, for a reader that has the queue and no board feed (the hub TUI's
+/// items table, `flow::items`).
+pub fn queue_row(q: &crate::queue::QueueRow) -> Row {
+    let mut r = item_row(q.item, &HashMap::new());
+    put_queue(&mut r, q);
+    r
+}
+
+fn put_queue(r: &mut Row, q: &crate::queue::QueueRow) {
+    r.order = q.start.map(|n| n as u64);
+    r.r#in = q.timing.in_state;
+    r.run = q.timing.run;
+    r.hold = q.hold().map(|h| Shown::note(&h));
+    r.ci = q.ci();
+    r.stuck = q.stuck().then(|| q.state_word().to_string());
+    r.stuck_why = q
+        .stuck()
+        .then(|| q.state_why())
+        .flatten()
+        .map(|w| Shown::note(&w));
 }
 
 #[cfg(test)]
@@ -423,6 +458,9 @@ mod tests {
             hash: None,
             says: None,
             off: false,
+            writer: None,
+            trace: None,
+            row: None,
         }
     }
 

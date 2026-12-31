@@ -10,7 +10,7 @@ import { keptAndOnce, page } from "./tabkit.mjs";
 const table = { q: "", state: "", sort: "", dir: "", total: 0, shown: 0, states: [{ name: "all", n: 0 }], facets: [], columns: [] };
 
 // Overview's sections (overview.rs as served): one per site, its title only the kept copy has.
-const secs = (word) => ["agents", "ops", "kblab"].map((site) => ({ site, title: `${word}-${site}`, cards: [] }));
+const secs = (word) => ({strip: [], sections: ["agents", "ops", "kblab"].map((site) => ({ site, title: `${word}-${site}`, cards: [] }))});
 const vitals = { error: null, rows: [] };
 
 // Settings (settings_page) and its live switches (settings_live): an error only the kept copy has.
@@ -19,7 +19,9 @@ const settingsPage = (error) => ({
   groups: [], projects: { error: null, rows: [] },
 });
 const live = (error) => ({
-  holds: { error, hours: [1, 4], rows: [], held: [], on_flow: [], table },
+  holds: { error, hours: [1, 4], held: [], on_flow: [] },
+  // settings_view::switches: an unread holds store is its section's one line.
+  page: [{ id: "settings-holds", head: { name: { role: "title", text: "Holds" }, tone: "bad" }, parts: [{ kind: "line", runs: [{ text: { role: "note", text: `Holds: ${error}` }, tone: "bad" }] }] }],
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }] },
 });
 
@@ -27,15 +29,18 @@ const live = (error) => ({
 const sessTable = (word) => ({ rows: [], errors: [word], table });
 const cap = { parts: [], unlinked: 0, errors: [] };
 const watch = (word) => ({ state: { sessions: [] }, transitions: [{ ts: new Date().toISOString(), kind: "note", target: "hub/a:1", text: word, fields: [] }], lanes: { t0: 0, until: 1, lanes: [] } });
-// The fleet (fleet.rs) and the shepherd (shepherd.rs) as Runners, Shepherd and Rundowns read them.
-const fleet = (word) => ({ at: 1793942659, errors: [word], judge: null, workers: [], dispatch: { counts_24h: {}, counts_7d: {}, log_24h: {}, recent: [], partial: false, table } });
+// Log's Changes (hub_core::changes::feed as /api/log/changes serves it): one line holding the word.
+const changes = (word) => ({ page: [{ id: "changes", parts: [{ kind: "line", runs: [{ text: { role: "note", text: word }, tone: "plain" }] }] }] });
+// The fleet (hub_core::fleet::page as fleet.rs serves it: an error line over the table) and the shepherd (shepherd.rs) as Runners, Shepherd and Rundowns read them.
+const fleet = (word) => ({ page: [{ id: "runners", parts: [{ kind: "line", runs: [{ text: { role: "note", text: word }, tone: "warn" }] },
+  { kind: "table", pre: "r", id: "runners", hint: "", cols: [{ key: "who", name: "who" }], rows: [], view: table }] }] });
 const shep = (word) => ({
   target: word, status: "idle", pass: null, stats: null, ledger: { due: [] },
   rundowns: [{ file: "r1.md", title: { role: "title", text: word }, stamp: "2026-11-12 12:00 UTC", body: "a sum-up" }], rundowns_table: { shown: 1, pager: { page: 1, pages: 1, per: 30 } },
 });
 
 const CASES = [
-  { tab: "kblab", shows: "kblab", key: "/api/overview", kept: secs, reads: ["/api/vitals", "/api/overview", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { rows: [], skipped: [], unlisted: [], table } } },
+  { tab: "kblab", shows: "kblab", key: "/api/opening", kept: (word) => ({path: "/api/opening?site=kblab", v: secs(word)}), reads: ["/api/opening", "/api/vitals", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { rows: [], skipped: [], unlisted: [], table } } },
   { tab: "settings", arg: "fleet", shows: "settings", key: "/api/settings", kept: settingsPage, reads: ["/api/settings"] },
   { tab: "settings", arg: "switches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
   { tab: "sessions", arg: "sessions", shows: "ov-sessions", key: "/api/sessions/table", kept: sessTable,
@@ -44,17 +49,17 @@ const CASES = [
   { tab: "sessions", arg: "runners", shows: "ov-runners", key: "/api/fleet", kept: fleet, reads: ["/api/fleet"] },
   { tab: "sessions", arg: "shepherd", shows: "ov-shepherd", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd"] },
   { tab: "sessions", arg: "lanes", shows: "ov-lanes", key: "/api/lanes", kept: (word) => ({ rows: [], errors: [word], work_days: 7, table }), reads: ["/api/lanes"] },
-  { tab: "log", arg: "changes", shows: "log-changes", key: "/api/watch", kept: watch, reads: ["/api/watch"] },
+  { tab: "log", arg: "changes", shows: "log-changes", key: "/api/log/changes", kept: changes, reads: ["/api/log/changes"] },
   // Reports draws its inner tabs once its head is kept (the load's read, the test below).
   { tab: "reports", arg: "rundowns", shows: "reports", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd", "/api/reports/today", "/api/reports/archive"],
-    also: { "/api/reports": { today: "2026-11-12", moved: null, unread: 0 } } },
+    also: { "/api/reports": { today: "2026-11-12", moved: 0, unread: 0 } } },
 ];
 
 for (const c of CASES) {
   const name = c.tab + (c.arg ? "/" + c.arg : "");
   test(`${name} draws the kept answer at once and reads ${c.reads.join(" and ")} once`, async () => {
     const want = `KEPT-${name.replace("/", "-").toUpperCase()}`;
-    await keptAndOnce({ tab: c.tab, arg: c.arg, kept: { ...c.also, [c.key]: c.kept(want) }, shows: c.shows, want, reads: c.reads, fresh: { ...c.fresh, [c.key]: c.kept("fresh") } });
+    await keptAndOnce({ tab: c.tab, arg: c.arg, kept: { ...c.also, [c.key]: c.kept(want) }, shows: c.shows, want, reads: c.reads, fresh: { ...c.fresh, [c.key]: c.key === "/api/opening" ? secs("fresh") : c.kept("fresh") } });
   });
 }
 
@@ -62,16 +67,18 @@ for (const c of CASES) {
 // page reads /api/reports once in all, and the kept copy draws the tab and the badge before it
 // lands. The two tables are the show's own reads.
 test("reports draws the kept answer and badge at once and the load's read is the show's", async () => {
-  const day = (word, unread) => ({ today: "2026-11-24", moved: { role: "note", text: word }, unread });
-  const p = page({ kept: { "/api/reports": day("KEPT-REPORTS", 3) } });
+  // The kept copy's moved count (7) is its mark on the page: the fresh answer moved none.
+  const day = (moved, unread) => ({ today: "2026-11-24", moved, unread });
+  const kept = /<span class="tv">7<\/span>/;
+  const p = page({ kept: { "/api/reports": day(7, 3) } });
   assert.match(p.el("reports-badge").innerHTML, /kb-badge">3</, "the badge draws from the kept copy at load");
   const from = p.sent.length;
   await p.show("reports");
-  assert.match(p.el("reports").innerHTML, /KEPT-REPORTS/, "the kept answer draws at once");
+  assert.match(p.el("reports").innerHTML, kept, "the kept answer draws at once");
   assert.deepEqual(p.reads(0).filter((x) => x === "/api/reports"), ["/api/reports"], "one head read in all, the load's");
   assert.deepEqual(p.reads(from).map((x) => x.split("?")[0]).sort(), ["/api/reports/archive", "/api/reports/today"], "the show sends the two tables' reads");
-  await p.answer({ "/api/reports": day("fresh", 0) });
-  assert.doesNotMatch(p.el("reports").innerHTML, /KEPT-REPORTS/, "the answer redraws the tab");
+  await p.answer({ "/api/reports": day(0, 0) });
+  assert.doesNotMatch(p.el("reports").innerHTML, kept, "the answer redraws the tab");
   assert.equal(p.el("reports-badge").innerHTML, "", "and the badge");
   await p.show("schedules");
   await p.answer({});

@@ -398,7 +398,7 @@ fi
 # The anchor is what the session preflight injects first. A key with none starts every
 # session with no key facts, plans or lessons digest. One past the budget overflows Claude
 # Code's ~10 KB hook-output cap with the rest of the preflight, which then reaches the model
-# as a 2 KB preview. The budget counts what is injected: anchor-lib.sh swaps the decisions
+# as a 2 KB preview. The budget counts what is injected: the preflight (sessions preflight) swaps the decisions
 # log for a pointer line, so it is left out. Only the projects this machine lists need one: a
 # work project's anchor lives on its work machine.
 ANCHOR_MAX=6144 FACTS_MAX=2048

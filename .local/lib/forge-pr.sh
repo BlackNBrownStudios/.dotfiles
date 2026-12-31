@@ -3,7 +3,7 @@
 #
 # forge-pr.sh - read one PR from the forge its repo lives on: so_pr_view (gh for a GitHub repo, Forgejo's
 # API in gh's shape for a Forgejo one), so_branch_prs, so_pr_dir and the so_forgejo_* calls under them.
-# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo, project-name.sh.
+# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo and so_pr_dir, project-name.sh.
 
 _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
 # shellcheck source=origin-repo.sh
@@ -99,12 +99,12 @@ so_ref_forgejo() {
 }
 
 # so_map_forgejo <owner/repo> -> HOST/OWNER/REPO when a tracker of the project map (project_map_file, from
-# project-name.sh, which so_pr_dir's callers source) has that `forgejo` slug exactly, on its forges.forgejo
+# project-name.sh, which this function sources when the caller has not) has that `forgejo` slug exactly, on its forges.forgejo
 # host and that host is on so_forgejo_hosts; rc 1 otherwise (gh). Exact, and listed hosts only, as
 # so_ref_forgejo matches remotes: case is the forge's mark.
 so_map_forgejo() {
-  local map out hosts
-  declare -F project_map_file >/dev/null && map=$(project_map_file) && [ -f "$map" ] || return 1
+  declare -F project_map_file >/dev/null || . "${PROJECT_NAME_LIB:-$_FORGE_PR_LIB/../../.config/shared-hooks/project-name.sh}" 2>/dev/null || return 1   # alone, a lib has no map: gh read the mirror's PR (ar-12289)
+  local map out hosts; map=$(project_map_file) && [ -f "$map" ] || return 1
   out=$(jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
     | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null) || return 1
   hosts=$(so_forgejo_hosts) || return 3
@@ -179,14 +179,15 @@ so_branch_prs() {
 # the PR does not exist, so a caller does not wait on it as on a forge that did not answer: ar-77's pr:
 # named kblack0610/dotfiles#802, and land_orphan waited on it silently on every pass (ar-4702). A repo gh
 # cannot resolve is missing only when <known> is empty (so_repo_here): for a repo the fleet works in,
-# GitHub says the same to a token that cannot see it. Else 1.
+# GitHub says the same to a token that cannot see it. Else 1, gh's reason on stderr: kept, a rate-limit back-off
+# failed watch-companion-loop resolve with "reading <ref> failed: " and nothing after it (the step #7754 left, 2026-12-30).
 so_gh_pr_view() {
   local known=$1 err
   shift
   { err=$(gh pr view "$1" "${@:4}" --json "$2" -q "$3" 2>&1 >&3); } 3>&1 && return 0
   [[ "$err" != *"Could not resolve to a PullRequest"* ]] || return 3
   [ -n "$known" ] || [[ "$err" != *"Could not resolve to a Repository"* ]] || return 3
-  return 1
+  printf '%s\n' "$err" >&2; return 1
 }
 
 # so_repo_remote <checkout> <owner/repo> -> the name of the remote of <checkout> that is that repo, on any host, in any case; rc 1 for none.

@@ -11,8 +11,12 @@
 ^/\.local/src/installation_scripts$
 # The work-machine kit: work-deploy reads it from the checkout (docs/operations/work-machine.md).
 ^/work-machine$
-# The work machine's Claude config: work-deploy links it to ~/.claude, stow never does.
-^/\.claude/core$
+# This repo's Claude project file, the work-safe core that work-deploy links to ~/.claude on a work
+# machine. A personal machine's ~/.claude/settings.json is the fleet file, linked by .stow-local-links.
+^/\.claude/settings\.json$
+^/\.claude/fleet$
+# dotfiles-deploy reads it from the checkout.
+^/\.stow-local-links$
 
 # Nothing untracked belongs in $HOME. stow cannot read .gitignore, so every ignored
 # thing that physically lands in this working tree has to be named here or the
@@ -48,8 +52,8 @@ __pycache__
 # the categorised layout .claude/skills/<category>/<name>/ would deploy as a
 # NESTED directory - and Claude Code reads personal skills one level down only,
 # at ~/.claude/skills/<name>/SKILL.md, so every skill would silently vanish.
-# skill-deploy flattens category -> name while linking. It is called from
-# apply_dotfiles (base_functions.sh) and dotfiles-autopull, so removing this line
+# skill-deploy (Rust, fleet crate) flattens category -> name while linking. It is called from
+# apply_dotfiles (base_functions.sh; first-link.sh before it is built) and dotfiles-autopull, so removing this line
 # does not "restore" deployment, it creates a second, broken one.
 ^/\.claude/skills$
 ^/\.claude/projects$
@@ -86,7 +90,7 @@ __pycache__
 # .config/hypr, waybar, wofi and kitty are deliberately NOT listed: stow and
 # dotfiles-deploy --missing are their one deploy path. A directory listed here gets no
 # link for a new file under it, so it ends up linked by hand. On macOS the Wayland ones
-# land in ~/.config inert. tests/unit/dotfiles_deploy_ignore.bats pins this.
+# land in ~/.config inert. fleet/src/deploy/tests.rs pins this.
 ^/\.config/keyd$
 ^/\.config/karabiner$
 ^/\.config/aerospace$

@@ -127,7 +127,7 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 }
 
 # -- answering is starting --
-# agent-web, fleet.sh and the CLI all answer through `agent-ask answer`, so the resume has to
+# agent-web, fleet-view and the CLI all answer through `agent-ask answer`, so the resume has to
 # follow from it (its queued delivery, `deliver`) or an answer given on one of them goes nowhere.
 
 @test "answering a gate runs its resume, once, with no separate ask-resume call" {

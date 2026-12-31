@@ -2,19 +2,20 @@
 # control-menu: every waybar chip's hover from the keyboard (leader Space). What these pin: the
 # rows are modules.registry and nothing else; what a chip runs and what a click does come from the
 # waybar config, so a hidden chip still lists and previews; a registry row the config lacks is
-# shown, never dropped; a failing chip shows why; Pango becomes terminal text; the window rows are
+# shown, never dropped; a failing chip shows why; the window rows are
 # the described exec binds with the chord that reaches each. The real-config test parses
-# config.base and config.pin-full, so a comment added mid-line fails here first.
+# config.base and config.pin-full, so a comment added mid-line fails here first. The event state
+# table, the in-place test and Pango's reading are the crate's tests (fleet/src/control_menu).
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  MENU="$REPO_ROOT/.local/bin/control-menu"
+  # The Rust front by its resolved path, which is the path it prints into its fzf actions.
+  MENU="$(cd "$REPO_ROOT/.local/src/target/release" && pwd -P)/control-menu"
   W="$XDG_CONFIG_HOME/waybar"
   mkdir -p "$W" "$XDG_STATE_HOME/waybar"
-  cp "$REPO_ROOT/.config/waybar/pango.sh" "$W/"
   export FX="$BATS_TEST_TMPDIR"
   cat > "$W/modules.registry" <<'EOF'
 # key|label|ids
@@ -241,49 +242,6 @@ EOF
   assert_line "ctrl-r:transform($MENU on ctrl-r)"
 }
 
-# fzf can drop a read's final result when a search is asked for during the read, and a `wait` on it
-# never ends (ar-11540). The race needs both in one matcher pickup, which no test can force, so
-# these pin what rules it out: no wait and no search while a read is in flight.
-@test "an Enter during a read only marks the prompt; the load runs it, and no key waits on a read" {
-  local p k
-  export CONTROL_MENU_MARK="$FX/mark" FZF_POS=1 FZF_QUERY=
-  for p in 'control opening' 'control loading'; do
-    for k in enter alt-enter; do
-      FZF_PROMPT="$p> " run "$MENU" on "$k"
-      assert_output "change-prompt($p, then $k> )"
-    done
-    # The last key pressed wins; ctrl-r starts no second read during one.
-    FZF_PROMPT="$p, then enter> " run "$MENU" on alt-enter
-    assert_output "change-prompt($p, then alt-enter> )"
-    FZF_PROMPT="$p> " run "$MENU" on ctrl-r
-    assert_output refresh-preview
-  done
-
-  # The first list's load starts the live read and keeps the mark.
-  FZF_PROMPT='control opening, then enter> ' run "$MENU" on load
-  assert_output "change-prompt(control loading, then enter> )+reload-sync($MENU rows --live)"
-  # The live load searches again, then runs the marked key, or none.
-  local idle='change-prompt(control> )+toggle-sort+toggle-sort'
-  FZF_PROMPT='control loading> ' run "$MENU" on load
-  assert_output "$idle"
-  FZF_PROMPT='control loading, then enter> ' run "$MENU" on load
-  assert_output "$idle+wait+transform($MENU action {1} left {3})"
-  FZF_PROMPT='control loading, then alt-enter> ' run "$MENU" on load
-  assert_output "$idle+wait+transform($MENU action {1} right {3})"
-
-  # A cursor move or an edit after the Enter drops it: the click never runs on another row.
-  FZF_POS=2 FZF_PROMPT='control loading, then enter> ' run "$MENU" on load
-  assert_output "$idle"
-  FZF_QUERY=x FZF_PROMPT='control loading, then enter> ' run "$MENU" on load
-  assert_output "$idle"
-
-  # Negative control: with no read in flight the keys act at once.
-  FZF_PROMPT='control> ' run "$MENU" on enter
-  assert_output "$idle+wait+transform($MENU action {1} left {3})"
-  FZF_PROMPT='control> ' run "$MENU" on ctrl-r
-  assert_output "change-prompt(control loading> )+reload-sync($MENU rows --live)+refresh-preview"
-}
-
 @test "the menu opens in the reading state, and no key bind waits by itself" {
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$FX/args"\n' > "$SANDBOX/bin/fzf"
   chmod +x "$SANDBOX/bin/fzf"
@@ -293,14 +251,6 @@ EOF
   assert_line '--prompt=control opening> '
   for k in load ctrl-r enter alt-enter; do assert_line "--bind=$k:transform($MENU on $k)"; done
   refute_output --regexp '--bind=.*wait'
-}
-
-@test "pango_ansi: a close restores the tag still open; NO_COLOR strips; entities decode" {
-  . "$W/pango.sh"
-  run pango_ansi <<< "<b>a <span alpha='60%'>b</span> c</b> &lt;x&gt;"
-  assert_output $'\e[1ma \e[2mb\e[0m\e[1m c\e[0m <x>'
-  NO_COLOR=1 run pango_ansi <<< "<tt><b>a</b> <span color='#a6e34a'>b</span></tt>"
-  assert_output "a b"
 }
 
 @test "the real waybar config parses, and every registry chip has an exec in it" {

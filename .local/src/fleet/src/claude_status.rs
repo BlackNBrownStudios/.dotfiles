@@ -14,15 +14,11 @@
 //! of another tmux server is not counted. The Needs you count is `$QUESTIONS_NEEDS needs_headline`
 //! (hub-figure, cached), so the bar, the hub, agent-web and the phone read one count.
 
+use crate::panel::{G_ATTN, G_BUSY, G_IDLE, G_OK};
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 
 const USAGE: &str = "usage: claude-status [--session S | --current | --format S]";
-/// The glyphs `agent-panel list` writes (panel-palette.sh G_*).
-const G_ATTN: &str = "!";
-const G_BUSY: &str = "~";
-const G_OK: &str = "\u{2713}";
-const G_IDLE: &str = "\u{b7}";
 
 pub fn cli(args: &[String]) -> i32 {
     // tmux runs the bar with its server's PATH, which may lack ~/.local/bin (hub-figure, agent-panel).
@@ -70,7 +66,7 @@ pub fn cli(args: &[String]) -> i32 {
 fn agents() -> (bool, String) {
     let mut cmd = Command::new("agent-panel");
     cmd.arg("list").stderr(Stdio::null());
-    match crate::code_and_out(&mut cmd) {
+    match fleet_base::code_and_out(&mut cmd) {
         (0, out) => (true, out),
         (_, out) => (false, out),
     }
@@ -79,7 +75,7 @@ fn agents() -> (bool, String) {
 fn tmux_out(args: &[&str]) -> String {
     let mut cmd = Command::new("tmux");
     cmd.args(args).stderr(Stdio::null());
-    let (_, out) = crate::code_and_out(&mut cmd);
+    let (_, out) = fleet_base::code_and_out(&mut cmd);
     out.trim_end_matches('\n').to_string()
 }
 
@@ -103,7 +99,7 @@ fn needs() -> Option<u64> {
     let tool = crate::var_or("QUESTIONS_NEEDS", "hub-figure");
     let mut cmd = Command::new(tool);
     cmd.arg("needs_headline").stderr(Stdio::null());
-    let (_, out) = crate::code_and_out(&mut cmd);
+    let (_, out) = fleet_base::code_and_out(&mut cmd);
     let n = out.trim_end_matches('\n');
     if n.is_empty() || n == "?" {
         return None;
@@ -134,7 +130,7 @@ fn other_server(srv: &str, tsrv: &str) -> bool {
 fn tally(list: &str, srv: &str, want: &str) -> (u64, u64, u64) {
     let (mut total, mut working, mut idle) = (0, 0, 0);
     for row in list.lines() {
-        let (tsrv, rest) = split_target(crate::field(row, 0));
+        let (tsrv, rest) = split_target(fleet_base::field(row, 0));
         if other_server(srv, tsrv) {
             continue;
         }
@@ -143,7 +139,7 @@ fn tally(list: &str, srv: &str, want: &str) -> (u64, u64, u64) {
             continue;
         }
         total += 1;
-        match crate::field(row, 1) {
+        match fleet_base::field(row, 1) {
             G_BUSY => working += 1,
             G_OK => idle += 1,
             _ => {}
@@ -212,7 +208,7 @@ fn project_glyphs(list: &str) {
     }
     let mut cmd = Command::new("tmux");
     cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::null());
-    let _ = crate::status(&mut cmd);
+    let _ = fleet_base::status(&mut cmd);
 }
 
 /// The tmux commands that bring the windows' glyphs (`have`, list-windows rows) to the agents'
@@ -226,7 +222,7 @@ fn glyph_ops(have: &str, list: &str, srv: &str) -> Vec<Vec<String>> {
         .collect();
     let mut want: BTreeMap<&str, &str> = BTreeMap::new();
     for row in list.lines() {
-        let t = crate::field(row, 0);
+        let t = fleet_base::field(row, 0);
         if t.is_empty() {
             continue;
         }
@@ -234,7 +230,7 @@ fn glyph_ops(have: &str, list: &str, srv: &str) -> Vec<Vec<String>> {
         if other_server(srv, tsrv) {
             continue;
         }
-        let g = crate::field(row, 1);
+        let g = fleet_base::field(row, 1);
         if want.get(rest).is_none_or(|w| rank(g) > rank(w)) {
             want.insert(rest, g);
         }

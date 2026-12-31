@@ -373,7 +373,6 @@ mod tests {
     /// pod it could not place (`infra::ephemeral_host`); neither is an empty state. Any other
     /// file writing one by hand fails this test (dashboards.md rule 6).
     const HAND_WRITTEN: &[(&str, usize)] = &[
-        ("agent-web/static/infra.js", 1),
         ("agent-web/static/ui.js", 2),
         ("hub-core/src/host_history.rs", 1),
         ("hub-core/src/infra.rs", 1),

@@ -3,19 +3,19 @@
 //! them out. A source that could not be read is `None`; each says what it
 //! skips and what it prints in its place.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 pub struct Notes<'a> {
     /// board_orphan_started's rows, one a line; None when the board or the queue cannot be read
     pub orphans: Option<&'a str>,
     /// the store sync probe's red line, when it ran and said one
     pub behind: &'a str,
-    /// oldest_requested's `{project, id, since, h}`
+    /// oldest_requested's `{project, id, since, h}`, and `via` for a split request
     pub oldest: Option<Value>,
     /// board_links' `{orphans, blocked}`
     pub links: Option<Value>,
-    /// the line naming the old plans that wait on the human, passed through; "" for none
-    pub plans_old: &'a str,
+    /// a line per unqueued plan with why its filing failed (plan_links.rs), passed through; "" for none
+    pub plans_unqueued: &'a str,
     /// the line naming each landed_unverified epic with its check and ask (landed.rs), "" for none
     pub landed: &'a str,
     /// planlinks::loose's rows
@@ -56,8 +56,11 @@ pub fn lines(n: &Notes) -> String {
     };
     orphans(n, &mut put);
     if let Some(r) = n.oldest.as_ref().filter(|r| matches!(r, Value::Obj(_))) {
+        let via = (r.at("via").as_str())
+            .map(|v| format!(" via its open child {v}"))
+            .unwrap_or_default();
         put(format!(
-            "requested_unstarted_h: oldest is {}:{}, open since {} ({}h)",
+            "requested_unstarted_h: oldest is {}:{}{via}, open since {} ({}h)",
             field(r, "project"),
             field(r, "id"),
             field(r, "since"),
@@ -67,8 +70,8 @@ pub fn lines(n: &Notes) -> String {
     if let Some(l) = &n.links {
         links(l, &mut put);
     }
-    if !n.plans_old.is_empty() {
-        put(n.plans_old.trim_end_matches('\n').to_string());
+    if !n.plans_unqueued.is_empty() {
+        put(n.plans_unqueued.trim_end_matches('\n').to_string());
     }
     if !n.landed.is_empty() {
         put(n.landed.trim_end_matches('\n').to_string());
@@ -242,7 +245,7 @@ mod tests {
             behind: "",
             oldest: None,
             links: None,
-            plans_old: "",
+            plans_unqueued: "",
             landed: "",
             loose: Vec::new(),
             prio: None,
@@ -300,10 +303,24 @@ mod tests {
     }
 
     #[test]
+    fn a_split_request_names_the_open_child_it_ages_by() {
+        let mut n = base();
+        n.oldest =
+            j(r#"{"project":"binks","id":"ar-3014","since":"2026-12-05","h":600,"via":"bk-315"}"#);
+        assert!(
+            lines(&n).starts_with(
+                "requested_unstarted_h: oldest is binks:ar-3014 via its open child bk-315, open since 2026-12-05 (600h)\n"
+            ),
+            "{}",
+            lines(&n)
+        );
+    }
+
+    #[test]
     fn the_rest_reads_as_the_jq_printed_it() {
         let mut n = base();
         n.oldest = j(r#"{"project":"game","id":"ga-3","since":"2026-12-01","h":50.5}"#);
-        n.plans_old = "plans_old: one\n";
+        n.plans_unqueued = "plans_unqueued: one\n";
         n.loose = vec![j(r#"{"project":"p","row":"r-1","plan":"/a/b/plan.md"}"#).unwrap()];
         n.prio = j(r#"{"total":3,"origins":[{"origin":"human","n":2},{"origin":"dream","n":1}]}"#);
         n.release = j(
@@ -315,7 +332,7 @@ mod tests {
         assert_eq!(
             lines(&n),
             "requested_unstarted_h: oldest is game:ga-3, open since 2026-12-01 (50.5h)\n\
-             plans_old: one\n\
+             plans_unqueued: one\n\
              plan_rows_loose: no phase takes p:r-1 (plan.md)\n\
              prio_default: 3 open rows with no priority or no #why that the last priority pass missed, by filer: human 2, dream 1\n\
              release_overdue: a/b v1 untagged, due since 2026-12-01, c v2 due since 2026-12-02\n\

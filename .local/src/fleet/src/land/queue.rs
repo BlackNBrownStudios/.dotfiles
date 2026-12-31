@@ -8,7 +8,7 @@
 //!   landing's branch policy says) it enqueues the PR (`gh pr merge --auto`, pinned the same way) and
 //!   returns once the queue merged it (pr-queue-wait); a human's `--admin` landing bypasses the queue,
 //!   as GitHub lets it, so a landing never passes `--queue` with it. A fork head is never enqueued, nor
-//!   a `--merge` (gate_op merge-method's, or a train's): the queue squashes by its rule and would flatten the
+//!   a `--merge` (gate_op merge-method's): the queue squashes by its rule and would flatten the
 //!   parent that `--merge` keeps, nor a head the queue already removed on failed checks since its push (`headred`;
 //!   one removal whose runs failed or timed out no job gets one more enqueue). A failed enqueue is 1 whatever gh exits; only the wait's conflict is 3.
 //!   `--handoff S`, from a dispatched session's landing: the wait exits 6 at S seconds with the PR
@@ -30,9 +30,9 @@ use std::time::Instant;
 use super::cli::{words, NO_ANSWER};
 use super::plumb::{lastline, net_error};
 use super::pr::{fj_send, gh, pause, Pr, PR_FLAGS};
-use crate::call::strs;
-use crate::call::{emit, need, whole, Call};
-use crate::json::{self, Value};
+use fleet_base::call::strs;
+use fleet_base::call::{emit, need, whole, Call};
+use fleet_base::json::{self, Value};
 
 /// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (gate_op merge-conflicted).
 const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the base
@@ -371,32 +371,40 @@ fn removal(ans: &Value, since: &str) -> (String, String) {
     )
 }
 
-/// The newest merge_group run of the PR's queue entry since the enqueue (`gh-readonly-queue/BASE/pr-N-`):
-/// its id, status and conclusion; None for none, Err for an answer that is not a list of runs.
-fn queue_run(runs: &str, base: &str, n: &str, since: &str) -> Result<Option<[String; 3]>, String> {
+/// The merge_group runs of the PR's newest queue entry since the enqueue (`gh-readonly-queue/BASE/pr-N-`,
+/// the head branch of the newest such run), one per workflow, newest first: each one's id, status and
+/// conclusion; empty for none, Err for an answer that is not a list of runs. Every workflow, not the
+/// newest run alone: #7658's newest was a green deploy binaries run and its red was shell tests (ar-12631).
+fn queue_runs(runs: &str, base: &str, n: &str, since: &str) -> Result<Vec<[String; 3]>, String> {
     let ans = json::parse(runs).ok_or("the run list is not JSON")?;
     let Value::Arr(list) = &ans else {
         return Err("the run list is not a list".into());
     };
     let prefix = format!("gh-readonly-queue/{base}/pr-{n}-");
+    let mut entry: Option<&str> = None;
+    let mut out = Vec::new();
     for r in list {
         let Value::Str(branch) = r.at("headBranch") else {
             return Err("a run's headBranch is not a string".into());
         };
-        if branch.starts_with(&prefix) && since_enqueue(r.at("createdAt"), since) {
-            let or_empty = |v: &Value| if v.truthy() { v.text() } else { String::new() };
-            return Ok(Some([
-                r.at("databaseId").text(),
-                or_empty(r.at("status")),
-                or_empty(r.at("conclusion")),
-            ]));
+        if !branch.starts_with(&prefix) || !since_enqueue(r.at("createdAt"), since) {
+            continue;
         }
+        if *entry.get_or_insert(branch.as_str()) != branch.as_str() {
+            continue;
+        }
+        let or_empty = |v: &Value| if v.truthy() { v.text() } else { String::new() };
+        out.push([
+            r.at("databaseId").text(),
+            or_empty(r.at("status")),
+            or_empty(r.at("conclusion")),
+        ]);
     }
-    Ok(None)
+    Ok(out)
 }
 
 /// What the lander does about a PR the queue removed unmerged, one line. WHY is the removal event's
-/// reason ("" with none since the enqueue), RUN the newest merge_group run since the enqueue, HAND
+/// reason ("" with none since the enqueue), RUN the newest merge_group run of the entry ("" for none), HAND
 /// by_hand's no-red state, READERR a failed run read, JOBS the run's failed jobs.
 fn removed(
     q: &Q,
@@ -506,7 +514,7 @@ trait World {
 /// (exit 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub
 /// clears auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and exit 1
 /// with the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an
-/// earlier entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red
+/// earlier entry's) and the failed jobs of every merge_group run of the PR's entry, so the lander fixes that red
 /// (`removed` words it). With no such event and no merge_group run since SINCE it says the PR never
 /// entered the queue, and a removal for a conflict (reason merge_conflict) reads no run and says to
 /// merge the base in. A PR whose mergeable reads CONFLICTING is never enqueued (`state`): with no
@@ -613,46 +621,85 @@ fn removal_verdict(w: &mut impl World, q: &Q, out: &str, since: &str) -> Option<
         return Some((CONFLICT, format!("#{n} never entered {base}'s merge queue: its head conflicts with {base} (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR; merge origin/{base} in, resolve, push, then re-run agent-land")));
     }
     let mut jobs = "its merge_group run is not found".to_string();
-    let (mut run, mut rstatus, mut rconc) = (String::new(), String::new(), String::new());
+    let mut entry: Vec<[String; 3]> = Vec::new();
     let (mut hand, mut readerr) = (String::new(), String::new());
     if why != "merge_conflict" {
         match w.runs() {
             Err(e) if net_error(&e) => return None,
             Err(e) => readerr = lastline(&e).to_string(),
-            Ok(runs) => match queue_run(&runs, base, n, since) {
+            Ok(runs) => match queue_runs(&runs, base, n, since) {
                 Err(e) => readerr = format!("unreadable answer: {e}"),
-                Ok(Some([id, s, c])) => (run, rstatus, rconc) = (id, s, c),
-                Ok(None) if why == "manual" => hand = "no merge_group run since the enqueue".into(),
-                Ok(None) => {}
+                Ok(rs) if rs.is_empty() && why == "manual" => {
+                    hand = "no merge_group run since the enqueue".into()
+                }
+                Ok(rs) => entry = rs,
             },
         }
     }
-    if !run.is_empty() {
+    if !entry.is_empty() {
+        // A removal by hand is no red only when no run of the entry is red.
         if why == "manual" {
-            match by_hand(w, &run, &rstatus, &rconc) {
-                Hand::NoRed(line) => hand = line,
-                Hand::Red => {}
-                Hand::Again => return None,
-                Hand::Unread(line) => readerr = line,
+            // A run that could not be read hides no red one after it: a red anywhere wins.
+            let (mut clean, mut unread, mut red) = (Vec::new(), String::new(), false);
+            for [run, status, concl] in &entry {
+                match by_hand(w, run, status, concl) {
+                    Hand::NoRed(line) => clean.push(line),
+                    Hand::Red => {
+                        red = true;
+                        break;
+                    }
+                    Hand::Again => return None,
+                    Hand::Unread(line) if unread.is_empty() => unread = line,
+                    Hand::Unread(_) => {}
+                }
+            }
+            if !red && unread.is_empty() {
+                hand = clean.join("; ");
+            } else if !red {
+                readerr = unread;
             }
         }
         if hand.is_empty() && readerr.is_empty() {
-            let failed = w.jobs(&run, FAILED_JOBS).unwrap_or_default();
-            let failed = if failed.is_empty() {
-                "none listed"
-            } else {
-                &failed
-            };
-            jobs = format!("run {run}, failed: {failed}");
+            jobs = red_runs(w, &entry);
         }
     }
-    let line = removed(q, &why, &who, &run, &hand, &readerr, &jobs);
+    let run = entry.first().map_or("", |r| r[0].as_str());
+    let line = removed(q, &why, &who, run, &hand, &readerr, &jobs);
     let rc = if why == "merge_conflict" {
         CONFLICT
     } else {
         NO_ANSWER
     };
     Some((rc, line))
+}
+
+/// Each run of the removed entry with failed jobs, as "run ID, failed: JOBS" joined by "; "; with none,
+/// the entry's runs and "failed: none listed". Only the runs that ended failure or timed_out are read
+/// when there are any: the queue cancels an entry's other runs as it drops it, and their cancelled jobs
+/// are no red. With none, every run that did not pass is read (a cancelled run can hold a failed job).
+fn red_runs(w: &mut impl World, entry: &[[String; 3]]) -> String {
+    let red_end = |c: &str| c == "failure" || c == "timed_out";
+    let any_red = entry.iter().any(|r| red_end(r[2].as_str()));
+    let red: Vec<String> = entry
+        .iter()
+        .filter(|[_, _, concl]| {
+            if any_red {
+                red_end(concl.as_str())
+            } else {
+                concl != "success"
+            }
+        })
+        .filter_map(|[run, _, _]| {
+            let failed = w.jobs(run, FAILED_JOBS).unwrap_or_default();
+            (!failed.is_empty()).then(|| format!("run {run}, failed: {failed}"))
+        })
+        .collect();
+    if !red.is_empty() {
+        return red.join("; ");
+    }
+    let ids: Vec<&str> = entry.iter().map(|r| r[0].as_str()).collect();
+    let runs = if ids.len() == 1 { "run" } else { "runs" };
+    format!("{runs} {}, failed: none listed", ids.join(", "))
 }
 
 /// The item's stamp settings.
@@ -829,9 +876,9 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<(i32, String), String> {
         // queued, exit 0.
         let first = match c.flag("--since") {
             Some(_) => whole::<i64>(c, "--since")?,
-            None => crate::clock::now_f64() as i64,
+            None => fleet_base::clock::now_f64() as i64,
         };
-        let since = crate::clock::utc_z(first - 120);
+        let since = fleet_base::clock::utc_z(first - 120);
         if let Some(line) = headred::refusal(pr, base, head) {
             return Ok((NO_ANSWER, line));
         }
@@ -986,6 +1033,8 @@ mod tests {
         reads: VecDeque<Result<String, String>>,
         runs: VecDeque<Result<String, String>>,
         jobs: VecDeque<Result<String, String>>,
+        /// The runs whose jobs were read, in order.
+        viewed: Vec<String>,
         sleeps: usize,
         stamps: Vec<String>,
         said: Vec<String>,
@@ -1010,7 +1059,8 @@ mod tests {
         fn runs(&mut self) -> Result<String, String> {
             self.runs.pop_front().unwrap_or_else(|| ok("[]"))
         }
-        fn jobs(&mut self, _run: &str, _q: &str) -> Result<String, String> {
+        fn jobs(&mut self, run: &str, _q: &str) -> Result<String, String> {
+            self.viewed.push(run.into());
             self.jobs.pop_front().unwrap_or_else(|| ok(""))
         }
         fn sleep(&mut self, _s: u64) {
@@ -1098,6 +1148,82 @@ mod tests {
             .contains("(failed status checks; run 9, failed: none listed)"));
     }
 
+    /// #7658: its entry ran one merge_group run per workflow, the newest a green deploy binaries run
+    /// (52863758835) and the red one shell tests (52863758831); the line named the green run (ar-12631).
+    const ENTRY: &str = r#"[{"databaseId":52863758835,"headBranch":"gh-readonly-queue/main/pr-42-bbb","status":"completed","conclusion":"success","createdAt":"2026-12-15T00:01:05Z"},{"databaseId":52863758831,"headBranch":"gh-readonly-queue/main/pr-42-bbb","status":"completed","conclusion":"failure","createdAt":"2026-12-15T00:01:04Z"},{"databaseId":52863758800,"headBranch":"gh-readonly-queue/main/pr-42-aaa","status":"completed","conclusion":"failure","createdAt":"2026-12-15T00:01:00Z"}]"#;
+
+    #[test]
+    fn a_red_removal_names_the_red_run_of_every_workflow_of_the_entry_not_the_newest_green_one() {
+        let r = answer(&removed_by(r#""failed_checks""#, ""));
+        let mut f = fake(vec![ok(&r), ok(&r)]);
+        f.runs.push_back(ok(ENTRY));
+        f.jobs.push_back(ok("shell tests (fast, 2)"));
+        let (rc, line) = run_wait(&mut f);
+        assert_eq!(rc, 1);
+        assert_eq!(line, "#42 left main's merge queue unmerged (failed_checks; run 52863758831, failed: shell tests (fast, 2)): fix the red on the PR (fix-ci), push, then re-run");
+        // the green run has no failed job to read, and an older entry's run is not this entry's
+        assert_eq!(f.viewed, ["52863758831"]);
+        // two red workflows are both named
+        let mut f = fake(vec![ok(&r), ok(&r)]);
+        f.runs.push_back(ok(
+            &ENTRY.replace(r#""conclusion":"success""#, r#""conclusion":"failure""#)
+        ));
+        f.jobs.push_back(ok("deploy"));
+        f.jobs.push_back(ok("unit"));
+        assert!(run_wait(&mut f).1.contains(
+            "(failed_checks; run 52863758835, failed: deploy; run 52863758831, failed: unit)"
+        ));
+        // NEGATIVE CONTROL: no run with a failed job lists every run of the entry
+        let mut f = fake(vec![ok(&r), ok(&r)]);
+        f.runs.push_back(ok(ENTRY));
+        assert!(run_wait(&mut f)
+            .1
+            .contains("(failed_checks; runs 52863758835, 52863758831, failed: none listed)"));
+    }
+
+    #[test]
+    fn a_removal_by_hand_is_red_when_any_workflow_run_of_the_entry_is() {
+        let man = answer(&removed_by(r#""manual""#, ""));
+        let mut f = fake(vec![ok(&man), ok(&man)]);
+        f.runs.push_back(ok(ENTRY));
+        // by_hand reads the green run's red jobs (none), then the red run is red by its conclusion
+        f.jobs.push_back(ok(""));
+        f.jobs.push_back(ok("shell tests"));
+        let (rc, line) = run_wait(&mut f);
+        assert_eq!(rc, 1);
+        assert!(
+            line.contains("(manual; run 52863758831, failed: shell tests): fix the red"),
+            "{line}"
+        );
+        // a green run whose jobs read failed hides no red run after it
+        let mut f = fake(vec![ok(&man), ok(&man)]);
+        f.runs.push_back(ok(ENTRY));
+        f.jobs
+            .push_back(err("HTTP 403: Resource not accessible by integration"));
+        f.jobs.push_back(ok("shell tests"));
+        let line = run_wait(&mut f).1;
+        assert!(
+            line.contains("(manual; run 52863758831, failed: shell tests): fix the red"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn the_runs_the_queue_cancelled_as_it_dropped_the_entry_are_not_named_beside_its_red() {
+        let r = answer(&removed_by(r#""failed_checks""#, ""));
+        let mut f = fake(vec![ok(&r), ok(&r)]);
+        f.runs.push_back(ok(
+            &ENTRY.replace(r#""conclusion":"success""#, r#""conclusion":"cancelled""#)
+        ));
+        f.jobs.push_back(ok("shell tests"));
+        let line = run_wait(&mut f).1;
+        assert!(
+            line.contains("(failed_checks; run 52863758831, failed: shell tests)"),
+            "{line}"
+        );
+        assert_eq!(f.viewed, ["52863758831"]);
+    }
+
     #[test]
     fn one_removed_read_is_read_again_before_a_verdict() {
         let r = answer(&removed_by(r#""failed status checks""#, ""));
@@ -1146,7 +1272,7 @@ mod tests {
         f.runs.push_back(err("read: connection reset by peer"));
         assert_eq!(run_wait(&mut f).0, 0);
         // an answer that is not a list of runs is unreadable
-        assert!(queue_run(r#"{"x":1}"#, "main", "42", SINCE).is_err());
+        assert!(queue_runs(r#"{"x":1}"#, "main", "42", SINCE).is_err());
     }
 
     #[test]

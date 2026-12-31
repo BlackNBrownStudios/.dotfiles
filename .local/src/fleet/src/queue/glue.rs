@@ -25,7 +25,7 @@ use super::add::{self, Setting};
 use super::addops::die;
 use super::reads::own_session;
 use crate::hosts::{lease_holder, this_host};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -97,7 +97,7 @@ struct Ran {
 
 fn ran(cmd: &mut Command) -> Ran {
     use std::os::unix::process::ExitStatusExt;
-    match crate::output(cmd) {
+    match fleet_base::output(cmd) {
         Ok(o) => Ran {
             code: o
                 .status
@@ -225,12 +225,16 @@ fn listed_open(s: &Setting, r: &str, dir: &str) -> Option<PathBuf> {
 
 /// Rewrite the repo's open-PR list from gh. A failed read caches "unread"; with `keep` and a list
 /// already there, it keeps that list for another TTL instead. False when no list could be written.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "commits the list gh wrote into the temp"
+)]
 fn refresh(repo: &str, list: &Path, keep: bool) -> bool {
     let tmp = agent_core::files::temp_beside(list);
     let Ok(out) = File::create(&tmp) else {
         return false;
     };
-    let read = crate::status(
+    let read = fleet_base::status(
         Command::new("gh")
             .args(["pr", "list", "-R", repo, "--state", "open", "--limit"])
             .args([PR_LIST_LIMIT, "--json", "number", "-q", ".[].number"])
@@ -246,11 +250,8 @@ fn refresh(repo: &str, list: &Path, keep: bool) -> bool {
         let _ = fs::remove_file(&tmp);
         return agent_core::files::touch(list);
     }
-    let ok = fs::write(&tmp, UNREAD).and_then(|()| fs::rename(&tmp, list));
-    if ok.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    ok.is_ok()
+    let _ = fs::remove_file(&tmp);
+    agent_core::files::replace(list, UNREAD).is_ok()
 }
 
 /// `refresh` keeping the last good list, one at a time per list: a refresh already running for it
@@ -266,7 +267,7 @@ fn refresh_once(repo: &str, list: &Path) {
 /// `refresh_once` in a detached child, its stdio closed, so a caller reading this one's stdout
 /// through a pipe never waits on gh.
 fn refresh_bg(s: &Setting, repo: &str, list: &Path) {
-    let child = crate::spawn(
+    let child = fleet_base::spawn(
         Command::new(s.entry())
             .args(["glue", "pr-list-refresh", repo])
             .arg(list)
@@ -281,7 +282,7 @@ fn refresh_bg(s: &Setting, repo: &str, list: &Path) {
 /// rbw-listing: "listed" then rbw's folder and name list, or why it could not be read
 /// (hold.rs rbw_pending). Read-only: only `rbw unlocked` and `rbw list --fields folder,name`, never
 /// get, unlock or sync (Auth-State Safety). It reads where the vault is, the tools lease holder
-/// (fleet_tools_host): here when this machine holds that lease, else over the one ssh path to it
+/// ([`crate::hosts::lease_holder`]): here when this machine holds that lease, else over the one ssh path to it
 /// (fleet_host_run), one call for both reads. The fleet lease holder that runs dispatch may have
 /// no rbw at all: razer-laptop read every rbw gate as locked, so none could clear (ar-7769).
 fn rbw_listing(s: &Setting) -> i32 {

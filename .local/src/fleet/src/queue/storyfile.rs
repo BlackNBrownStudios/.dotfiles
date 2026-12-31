@@ -7,8 +7,8 @@ use super::story::{
 };
 use super::writers::row_shaped;
 use super::{hold, store};
-use crate::json::Value;
 use agent_core::priority;
+use fleet_base::json::Value;
 use project_map::Registry;
 use std::path::Path;
 
@@ -224,13 +224,13 @@ fn gate_list(f: &Filing) -> (String, Vec<String>) {
 pub const PHASE_PASS: &str = "epic-turn";
 
 /// Whether an add is the timed remainder of the caller's own plan phase: the calling item has a
-/// plan (`plan`), the add waits on a time (an `at:` tag) and its text names that plan's file. That
+/// plan (`plan`), the add waits on a time (an at gate) and its text names that plan's file. That
 /// is the one-shot "Work that can only run later" add, a phase's part sent to run later (P1b of a
 /// P1): with no reason the gate refused its outbox line and triage dropped it (ar-11894).
 pub fn phase_remainder(plan: &str, tags: &str, text: &str) -> bool {
     let file = plan.rsplit('/').next().unwrap_or_default();
     file.ends_with(".md")
-        && tags.split_whitespace().any(|t| t.starts_with("at:"))
+        && tags.split_whitespace().any(super::gatetag::is_time)
         && text.contains(file)
 }
 
@@ -633,12 +633,12 @@ pub fn link_row(
 /// on its own `start` as before.
 pub fn is_epic_row(n: &dyn Notes, project: &str, id: &str) -> bool {
     board_feed(n, id)
-        .and_then(|f| crate::json::parse(&f))
+        .and_then(|f| fleet_base::json::parse(&f))
         .is_some_and(|v| {
             v.at("rows").items().iter().any(|r| {
                 r.at("project").as_str() == Some(project)
                     && r.at("id").as_str() == Some(id)
-                    && r.at("type").as_str() == Some("epic")
+                    && agent_core::rows::is_epic(r.at("type").as_str())
                     && matches!(r.at("state").as_str(), Some("open" | "doing"))
             })
         })
@@ -715,7 +715,7 @@ mod tests {
     use super::*;
     use crate::queue::storytest::{reg, Fake};
     use crate::queue::writers::fixture::{done, world};
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn filing<'a>() -> Filing<'a> {
         Filing {

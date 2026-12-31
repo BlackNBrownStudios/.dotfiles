@@ -333,15 +333,19 @@ const needsHead = (t) => secHead("needs", "Needs you", tblCount(t)) +
   (hst.gone ? `<div class="capline muted">Ask ${esc(hst.gone)} no longer waits on you: it was answered or withdrawn.</div>` : "");
 
 // Since last night: the briefing's areas that are not ok, each linking to the tab that owns
-// its fact, a bad one with Queue a fix; the ok ones are one line (dashboards rule 4). An area's line
-// and details are display::Shown notes, each cut at the cap and a feed row (app.css .pr), whole on hover.
+// its fact, a bad one with Queue a fix; the ok ones are one line (dashboards rule 4). The areas are a
+// table whose roles hub_core::briefing::NightRow names, so a phone draws each as a row card (tblStamp):
+// the area its title, the level its pill, the line and a fix's outcome its facts line (the button its
+// foot), the details on a tap. An area's line and details are display::Shown notes, each cut at the
+// cap, whole on hover.
+const NIGHT_COLS = { area: ["area"], state: ["state"], what: ["what"], fix: ["fix"], details: ["details"] };
 function nightRow(r) {
-  const f = hst.fix[r.name], said = (s) => `<span class="pt" title="${esc(shownFull(s))}">${esc(s.text)}</span>`;
+  const f = hst.fix[r.name], said = (s) => clamp1(esc(s.text), shownFull(s));
   const act = !r.fix ? "" : !f && r.fix.queued ? `<span class="muted">queued ${esc(r.fix.queued)}</span>`
     : f ? `<span class="${f.ok ? "muted" : "warn"}">${esc(f.text)}</span>`
     : `<button class="btn sm" data-fix="${esc(r.name)}"${pendingAttrs(`fix:${r.name}`)}>Queue a fix</button>`;
-  const det = r.details.map((d) => `<div class="pr">${said(d)}</div>`).join("");
-  return `<div class="pr"><a href="${esc(r.link)}">${esc(r.name)}</a> ${cchip(r.level, r.level)} ${said(r.line)} ${act}</div>${det}`;
+  const det = r.details.map(said).join("");
+  return `<tr><td><a href="${esc(r.link)}">${esc(r.name)}</a></td><td>${cchip(r.level, r.level)}</td><td>${said(r.line)}</td><td>${act}</td><td>${det}</td></tr>`;
 }
 
 // A bad area or a read error hues the title; the window's start is the last line.
@@ -353,7 +357,9 @@ function nightSection() {
   const okLine = shownFull(n.ok_line);
   const ok = okLine ? `<div class="cline muted">${esc(okLine)}</div>` : "";
   const level = n.rows.some((r) => r.level === "bad") ? "bad" : errs || n.rows.length ? "warn" : null;
-  return head(level) + errs + n.rows.map(nightRow).join("") + ok + `<div class="cline muted"><b>Since</b> ${esc(n.since_label.text)}</div>`;
+  // An answer kept across the restart that shipped the table head (warm::kept) has none until its refresh lands.
+  const rows = n.rows.length ? tblPanel(n.table ? tblHead(n.table, NIGHT_COLS, true) : "", n.rows.map(nightRow), "", { id: "home-night" }) : "";
+  return head(level) + errs + rows + ok +`<div class="cline muted"><b>Since</b> ${esc(n.since_label.text)}</div>`;
 }
 
 // Queue a fix: the area's task, worded by hub-core, through the Flow tab's own row (item-add).

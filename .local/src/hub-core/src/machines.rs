@@ -168,7 +168,7 @@ impl Machine {
     /// The share of its CI units taken: a CI node's fuller of CPU and memory (`Booked::share`), a
     /// slot machine's busy slots (`slot_units`), 0 for neither. The CI MACHINES table sorts on it
     /// and marks TAKEN amber at 1.
-    pub fn ci_share(&self) -> f64 {
+    pub(crate) fn ci_share(&self) -> f64 {
         match self.booked.filter(|b| b.on_ci()) {
             Some(b) => b.share(),
             None => self.slot_units().map_or(0.0, |s| s.share),
@@ -266,6 +266,22 @@ impl Pool {
         self.slots == Some(0.0) && self.running == Some(0.0)
     }
 
+    /// The kind's state word, its phone card's pill: off when switched off, waiting while a job
+    /// waits, running while one runs, no data with neither read, else idle.
+    pub fn state(&self) -> &'static str {
+        if self.off() {
+            OFF
+        } else if self.waiting.is_some_and(|w| w > 0.0) {
+            "waiting"
+        } else if self.running.is_some_and(|r| r > 0.0) {
+            "running"
+        } else if self.running.is_none() && self.waiting.is_none() {
+            NO_DATA
+        } else {
+            "idle"
+        }
+    }
+
     /// `off`, or `off, its 19 waiting jobs never start`: what the row says of a pool switched off.
     pub fn off_line(&self) -> Option<String> {
         self.off().then(|| match self.waiting.filter(|w| *w > 0.0) {
@@ -308,7 +324,8 @@ impl Row for Machine {
     const FACETS: &'static [&'static str] = &["state"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "machine";
-    const GLANCE: &'static [&'static str] = &["booked", "cpu", "temp"];
+    const GLANCE: &'static [&'static str] = &["state", "booked", "cpu"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -362,14 +379,15 @@ impl Row for Machine {
 /// running, queue and last day, and the machines that take it.
 impl Row for Pool {
     const COLUMNS: &'static [&'static str] = &[
-        "pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass",
-        "machines",
+        "pool", "state", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual",
+        "pass", "machines",
     ];
     const STATES: &'static [&'static str] = &["all", "waiting"];
     const FACETS: &'static [&'static str] = &[];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "pool";
-    const GLANCE: &'static [&'static str] = &["waiting", "oldest", "pass"];
+    const GLANCE: &'static [&'static str] = &["state", "waiting", "pass"];
+    const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = &[(
         "usual",
         "how long a finished job of the kind usually runs, the median over the last 24h",
@@ -378,6 +396,7 @@ impl Row for Pool {
     fn val(&self, col: &str) -> Val {
         match col {
             "pool" => Val::word(&self.pool),
+            "state" => Val::word(self.state()),
             "running" if self.off() => Val::word(OFF),
             "running" => self.running.into(),
             "waiting" => self.waiting.into(),
@@ -428,26 +447,39 @@ fn core_key(cpu: &str) -> Vec<u32> {
 /// longest queue first.
 pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
     let alias = infra.aliases();
-    let host = |s: &Series| infra::host(&alias, s.label("host"));
     let cc = infra.cc_values();
-    let get = |rule: &str, h: &str| cc.get(&format!("{rule}/{h}")).copied();
-    let keyed = |rule: &str| -> Vec<String> {
-        let pre = format!("{rule}/");
-        cc.keys()
-            .filter_map(|k| k.strip_prefix(&pre).map(String::from))
-            .collect()
-    };
+    let pools = pools(infra, &cc, &alias);
+    let by = seated(infra, &cc, &alias);
+    let mut out = read_machines(infra, &cc, &alias, by);
+    out.sort_by(|a, b| {
+        b.carries_ci()
+            .cmp(&a.carries_ci())
+            .then_with(|| b.cpu.unwrap_or(-1.0).total_cmp(&a.cpu.unwrap_or(-1.0)))
+            .then_with(|| a.host.cmp(&b.host))
+    });
+    (out, pools)
+}
+
+/// Every machine a series or runner names, with its CI seats: runners, off, slots, booked pods,
+/// busy and running jobs, and the next job.
+fn seated(
+    infra: &Infra,
+    cc: &HashMap<String, f64>,
+    alias: &HashMap<String, String>,
+) -> BTreeMap<String, Machine> {
     let mut by: BTreeMap<String, Machine> = BTreeMap::new();
-    for h in keyed("cc:host_cores") {
+    for h in cc
+        .keys()
+        .filter_map(|k| k.strip_prefix("cc:host_cores/").map(String::from))
+    {
         at(&mut by, h);
     }
-    let pools = pools(infra, &cc, &alias);
     let gone = crate::ci::gone_runners(infra);
     for s in infra.get("runners") {
         if gone.contains(s.label("name")) {
             continue;
         }
-        let mm = at(&mut by, infra.runner_host(&alias, s));
+        let mm = at(&mut by, infra.runner_host(alias, s));
         if s.label("site") == "cloud" {
             mm.site = "cloud".into();
         }
@@ -455,7 +487,7 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
     // Off is the Down list's count here, so a stale runner the Down list leaves out never reads
     // `+N off` on its machine.
     for s in &infra.down {
-        at(&mut by, host(s)).off += 1;
+        at(&mut by, infra::host(alias, s.label("host"))).off += 1;
     }
     for (h, (b, n)) in crate::ci::slots_by_host(infra) {
         let mm = at(&mut by, h);
@@ -475,13 +507,25 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
     {
         at(&mut by, p.node.clone()).busy += 1;
     }
-    let node_state = crate::jobpods::node_states(infra);
     for (h, jobs) in crate::ci::running_by_host(infra) {
         at(&mut by, h).running = jobs.iter().map(|j| Shown::sub(j)).collect();
     }
     for (h, n) in crate::ci::next_by_host(infra) {
         at(&mut by, h).next = Some(n);
     }
+    by
+}
+
+/// Each machine with its readings, state, levels and reboot note, then GitHub's own runners as
+/// one more.
+fn read_machines(
+    infra: &Infra,
+    cc: &HashMap<String, f64>,
+    alias: &HashMap<String, String>,
+    by: BTreeMap<String, Machine>,
+) -> Vec<Machine> {
+    let host = |s: &Series| infra::host(alias, s.label("host"));
+    let get = |rule: &str, h: &str| cc.get(&format!("{rule}/{h}")).copied();
     let mut cores: HashMap<String, Vec<(Vec<u32>, f64)>> = HashMap::new();
     for s in infra.get("cores") {
         cores
@@ -497,8 +541,8 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
             .collect()
     };
     let (disk, boot) = (one("disk"), one("boot"));
-    let mut out: Vec<Machine> = by
-        .into_values()
+    let node_state = crate::jobpods::node_states(infra);
+    by.into_values()
         .map(|mut mm| {
             let h = mm.host.clone();
             mm.cpu = get("cc:host_cpu_busy_ratio", &h);
@@ -522,14 +566,7 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
             mm
         })
         .chain(hosted_machine(infra))
-        .collect();
-    out.sort_by(|a, b| {
-        b.carries_ci()
-            .cmp(&a.carries_ci())
-            .then_with(|| b.cpu.unwrap_or(-1.0).total_cmp(&a.cpu.unwrap_or(-1.0)))
-            .then_with(|| a.host.cmp(&b.host))
-    });
-    (out, pools)
+        .collect()
 }
 
 /// `rebooted 41m ago` when a CI machine booted at most `REBOOTED_WITHIN` before `now`. A boot
@@ -659,24 +696,11 @@ fn pool_names(cc: &HashMap<String, f64>) -> BTreeSet<String> {
 /// Every pool a `cc:pool_*` series names, then the local gates as one pool over the machines
 /// that run them; the longest queue first.
 fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, String>) -> Vec<Pool> {
-    let mut names = pool_names(cc);
     // A kind with a job running is a row, named by the series or not (`other`).
     let running = running_by_kind(infra);
-    names.extend(running.keys().cloned());
-    if crate::ci::forgejo_running(infra).is_some_and(|n| n > 0) {
-        names.insert(crate::ci::FORGEJO_POOL.to_string());
-    }
-    // Prometheus carries the local gates as pool="gates" too (home-config ar-5599); the row below
-    // is the one the table shows, so the series must not name a second.
-    names.remove(LOCAL_POOL);
-    // A running pod's kind comes from `job_kind`: with pods running and no kind read, a count of
-    // 0 would be a guess, so the kinds read nothing. So too with GitHub's own runners' jobs unread.
-    let pods_running = infra.pods.iter().any(|p| p.running && !p.reserved);
-    let read = (!infra.pods.is_empty() || !infra.get("runners").is_empty())
-        && (!pods_running || !infra.get("job_kind").is_empty())
-        && !crate::ci::hosted_unread(infra);
+    let read = kinds_read(infra);
     let get = |rule: &str, k: &str| cc.get(&format!("{rule}/{k}")).copied();
-    let mut out: Vec<Pool> = names
+    let mut out: Vec<Pool> = kind_names(infra, cc, &running)
         .into_iter()
         .map(|p| Pool {
             running: match (p.as_str(), crate::ci::forgejo_running(infra)) {
@@ -709,49 +733,7 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
             pool: p,
         })
         .collect();
-    // The machines running local gates: the ledger's `cc:host_local_done_24h`, or a gate running now.
-    let mut local: BTreeSet<String> = cc
-        .keys()
-        .filter_map(|k| k.strip_prefix("cc:host_local_done_24h/").map(String::from))
-        .collect();
-    local.extend(
-        infra
-            .get("gates")
-            .iter()
-            .map(|g| infra::host(alias, g.label("host"))),
-    );
-    if !local.is_empty() {
-        let sum = |rule: &str| -> Option<f64> {
-            let v: Vec<f64> = local.iter().filter_map(|h| get(rule, h)).collect();
-            (!v.is_empty()).then(|| v.iter().sum())
-        };
-        // The day's pass rate over every machine's runs, each weighed by how many it ran.
-        let (mut passed, mut ran) = (0.0, 0.0);
-        for h in &local {
-            if let (Some(p), Some(d)) = (
-                get("cc:host_local_pass_ratio_24h", h),
-                get("cc:host_local_done_24h", h),
-            ) {
-                passed += p * d;
-                ran += d;
-            }
-        }
-        // Running is the gates running now, on each machine; no series says how many wait.
-        let mut gates: BTreeMap<String, u32> = BTreeMap::new();
-        for g in infra.get("gates") {
-            *gates
-                .entry(infra::host(alias, g.label("host")))
-                .or_default() += 1;
-        }
-        out.push(Pool {
-            pool: LOCAL_POOL.into(),
-            running: Some(infra.get("gates").len() as f64),
-            done: sum("cc:host_local_done_24h"),
-            pass: (ran > 0.0).then(|| passed / ran),
-            machines: seats(gates.iter().map(|(h, n)| (h, *n))),
-            ..Default::default()
-        });
-    }
+    out.extend(local_pool(infra, cc, alias));
     for p in &mut out {
         p.pass_level = pass_level(p.pass);
     }
@@ -769,6 +751,87 @@ fn pools(infra: &Infra, cc: &HashMap<String, f64>, alias: &HashMap<String, Strin
             .then_with(|| a.pool.cmp(&b.pool))
     });
     out
+}
+
+/// The kinds that are a row: every one the series or a running job names, Forgejo's while it
+/// runs a job, and never the local gates, which `local_pool` shows.
+fn kind_names(
+    infra: &Infra,
+    cc: &HashMap<String, f64>,
+    running: &BTreeMap<String, BTreeMap<String, u32>>,
+) -> BTreeSet<String> {
+    let mut names = pool_names(cc);
+    names.extend(running.keys().cloned());
+    if crate::ci::forgejo_running(infra).is_some_and(|n| n > 0) {
+        names.insert(crate::ci::FORGEJO_POOL.to_string());
+    }
+    // Prometheus carries the local gates as pool="gates" too (home-config ar-5599); the row
+    // `local_pool` adds is the one the table shows, so the series must not name a second.
+    names.remove(LOCAL_POOL);
+    names
+}
+
+/// Whether each kind's running count can be read. A running pod's kind comes from `job_kind`:
+/// with pods running and no kind read, a count of 0 would be a guess, so the kinds read nothing.
+/// So too with GitHub's own runners' jobs unread.
+fn kinds_read(infra: &Infra) -> bool {
+    let pods_running = infra.pods.iter().any(|p| p.running && !p.reserved);
+    (!infra.pods.is_empty() || !infra.get("runners").is_empty())
+        && (!pods_running || !infra.get("job_kind").is_empty())
+        && !crate::ci::hosted_unread(infra)
+}
+
+/// The local gates as one pool over the machines running them: the ledger's
+/// `cc:host_local_done_24h`, or a gate running now. None when no machine has run one.
+fn local_pool(
+    infra: &Infra,
+    cc: &HashMap<String, f64>,
+    alias: &HashMap<String, String>,
+) -> Option<Pool> {
+    let get = |rule: &str, k: &str| cc.get(&format!("{rule}/{k}")).copied();
+    let mut local: BTreeSet<String> = cc
+        .keys()
+        .filter_map(|k| k.strip_prefix("cc:host_local_done_24h/").map(String::from))
+        .collect();
+    local.extend(
+        infra
+            .get("gates")
+            .iter()
+            .map(|g| infra::host(alias, g.label("host"))),
+    );
+    if local.is_empty() {
+        return None;
+    }
+    let sum = |rule: &str| -> Option<f64> {
+        let v: Vec<f64> = local.iter().filter_map(|h| get(rule, h)).collect();
+        (!v.is_empty()).then(|| v.iter().sum())
+    };
+    // The day's pass rate over every machine's runs, each weighed by how many it ran.
+    let (mut passed, mut ran) = (0.0, 0.0);
+    for h in &local {
+        if let (Some(p), Some(d)) = (
+            get("cc:host_local_pass_ratio_24h", h),
+            get("cc:host_local_done_24h", h),
+        ) {
+            passed += p * d;
+            ran += d;
+        }
+    }
+    // Running is the gates running now, on each machine; no series says how many wait.
+    let mut gates: BTreeMap<String, u32> = BTreeMap::new();
+    for g in infra.get("gates") {
+        *gates
+            .entry(infra::host(alias, g.label("host")))
+            .or_default() += 1;
+    }
+    Some(Pool {
+        pool: LOCAL_POOL.into(),
+        running: Some(infra.get("gates").len() as f64),
+        done: sum("cc:host_local_done_24h"),
+        pass: (ran > 0.0).then(|| passed / ran),
+        machines: seats(gates.iter().map(|(h, n)| (h, *n))),
+        ..Default::default()
+    })
 }
 
 /// Each machine's jobs of one kind running now, the most first, then by name.
@@ -1254,6 +1317,23 @@ pub(crate) mod tests {
             ..Default::default()
         };
         assert_eq!(idle.off_line().as_deref(), Some("off"));
+    }
+
+    /// A kind's state word, its phone card's pill: off first, then waiting, then running.
+    #[test]
+    fn a_kind_says_one_state_word() {
+        let p = |slots, running, waiting| Pool {
+            slots,
+            running,
+            waiting,
+            ..Default::default()
+        };
+        assert_eq!(p(Some(0.0), Some(0.0), Some(4.0)).state(), "off");
+        assert_eq!(p(Some(2.0), Some(1.0), Some(4.0)).state(), "waiting");
+        assert_eq!(p(Some(2.0), Some(1.0), Some(0.0)).state(), "running");
+        assert_eq!(p(Some(2.0), Some(0.0), None).state(), "idle");
+        assert_eq!(p(None, None, None).state(), NO_DATA);
+        assert_eq!(p(None, None, None).val("state"), Val::word(NO_DATA));
     }
 
     /// A kind's running and machines are its own jobs now: job pods by the kind their runner

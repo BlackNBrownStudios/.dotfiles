@@ -139,7 +139,7 @@ rows() { env "$@" "$Q" rows | tr '\n\0' '~\n' | sed 's/\x1b\[[0-9;]*m//g'; }
 
 # The selected row is drawn on colour 8, the grey of the dim colour (and of some themes'
 # magenta): a coloured name or age vanished there (human, 2026-11-05). Bold and faint take fzf's
-# own selected-row white. Only the tag carries a palette colour, fleet.sh's (human, 2026-11-06:
+# own selected-row white. Only the tag carries a palette colour, fleet-view's (human, 2026-11-06:
 # "questions dont seem to follow our theme format"): yellow LIVE, never grey, magenta or blue.
 @test "rows colour the tag from the panel palette and the name and age only bold and faint" {
   mkdir -p "$HOME/.claude/sessions"

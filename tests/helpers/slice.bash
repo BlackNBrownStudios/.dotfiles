@@ -17,3 +17,13 @@ slice_fixture() {
   printf 'anon 1\ninactive_file %d\nactive_file %d\nslab_reclaimable 0\n' $((1000 * mib)) $((500 * mib)) | tee "$slice/memory.stat" >"$user/memory.stat"
   printf 'anon 1\ninactive_file 0\nactive_file %d\n' $((200 * mib)) >"$live/memory.stat"
 }
+
+# hold_build <build dir> [jobs] [promise MiB]: a running build's ticket in <build dir>/runs, held by this shell on fd
+# $HELD as build_slot holds its own, so build_admit counts it: all the host's build jobs and no memory by default. Run
+# a child that must not keep it with {HELD}>&-; it goes when the test closes the fd (exec {HELD}>&-) or ends.
+hold_build() {
+  mkdir -p "$1/runs"
+  printf 'run 0 %s %s %s - 0\n' "$(date +%s)" "${3:-0}" "${2:-9999}" >"$1/runs/held"
+  exec {HELD}>>"$1/runs/held"
+  flock "$HELD"
+}

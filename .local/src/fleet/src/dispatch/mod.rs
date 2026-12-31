@@ -61,6 +61,7 @@ mod pick;
 pub mod picks;
 pub(crate) mod place;
 pub mod probe;
+pub mod profiles;
 pub mod promote;
 mod promote_tags;
 mod provscan;
@@ -87,11 +88,15 @@ pub mod runend;
 pub mod runnow;
 pub mod scope;
 mod sheet;
+pub mod skips;
 pub mod stack;
 pub mod stalled;
 pub mod start;
+mod startargs;
+mod startfresh;
 pub mod startload;
 pub mod startrows;
+pub mod startrun;
 pub mod starve;
 pub mod starved;
 pub mod stats;
@@ -129,7 +134,7 @@ pub mod routing;
 pub mod snap;
 pub mod source_gate;
 
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// A value as `$(jq -r ...)` hands it to bash: a string raw, anything else as compact JSON, with
 /// the trailing newlines command substitution strips.

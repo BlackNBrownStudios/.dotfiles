@@ -2,8 +2,6 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
-pub use agent_core::fmt::pct;
-
 /// A bar's two runs, `width` cells in all: `#` for `percent` (rounded up, so any use shows), then
 /// `.`. `mark` puts a `|` in the cell that percent falls in. The caller adds brackets and styles.
 pub fn bar(percent: Option<u32>, mark: Option<u32>, width: usize) -> (String, String) {
@@ -88,19 +86,6 @@ impl Palette {
 pub fn older(total: usize, shown: usize, p: Palette) -> Option<ratatui::text::Line<'static>> {
     (total > shown)
         .then(|| ratatui::text::Line::styled(format!("  +{} older", total - shown), p.dim()))
-}
-
-/// A reader's `unread:` warn line, None when it read everything.
-pub fn unread(
-    errors: &[hub_core::display::Shown],
-    p: Palette,
-) -> Option<ratatui::text::Line<'static>> {
-    (!errors.is_empty()).then(|| {
-        ratatui::text::Line::styled(
-            format!("unread: {}", hub_core::display::Shown::joined(errors, "; ")),
-            p.warn(),
-        )
-    })
 }
 
 /// The string at `v[k]`, "" when it is missing or not a string.

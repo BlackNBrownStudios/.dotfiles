@@ -16,6 +16,9 @@
 //! it). A session reap cannot witness (`unrecorded`, a cloud run) is never read as gone here.
 //! An item a hold:<resource> tag holds (an agent-hold in force that grants it nothing) stays parked
 //! whole until that frees: no rerun, lander, headless land or ask (ar-12197).
+//! A keeper adopt-prs filed for an item returned to its row (`keeps:`, adopt.rs) lands nothing while that
+//! item is still returned: its conflict is fix-ci's, and once green it stays parked for that item's row
+//! (ar-12812).
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
 //! own-parked-pr --fields F [--snap LINE] [--validating V] [--held WHY [--remote 1]] -- SLUG SESSION HEAD CI [MERGEABLE] [RUNS] [JOBS] < item
@@ -28,11 +31,11 @@ use super::key_text;
 use super::marks::set;
 use super::mergeask::{approved_at, human_merges_pr, merge_ask, pr_open_at_filing, short};
 use super::op::{item, line, Ops};
-use super::prreds::{infra_rerun, pr_event, regate_wait, stack_held, unstarted_cut};
+use super::prreds::{infra_rerun, pr_event, stack_held, unstarted_cut};
 use super::stuck::{ask_stuck, park_on_ask, Stuck};
 use super::sys::{self, logline};
-use crate::call::{need, Call};
-use crate::json::Value;
+use fleet_base::call::{need, Call};
+use fleet_base::json::Value;
 use std::cell::RefCell;
 
 const FLAGS: &[&str] = &["--fields", "--snap", "--validating", "--held", "--remote"];
@@ -126,7 +129,7 @@ struct Owner {
     cause: &'static str,
 }
 
-fn owner_of(mergeable: &str, ci: &str, it: &Value) -> Option<Owner> {
+fn owner_of(mergeable: &str, ci: &str, it: &Value, keeper: bool) -> Option<Owner> {
     let o = |owner, verb, color, why, cause| Owner {
         owner,
         verb,
@@ -136,7 +139,8 @@ fn owner_of(mergeable: &str, ci: &str, it: &Value) -> Option<Owner> {
     };
     Some(match (mergeable, ci) {
         // a legal-pr or auth-pr item's conflict is fix-ci's: it lands nothing, and the human cannot merge a conflict either (ar-9893)
-        ("CONFLICTING", _) if human_merges_pr(it, "land", "", || false) => o(
+        // and so is a keeper's, which lands nothing (ar-12812)
+        ("CONFLICTING", _) if keeper || human_merges_pr(it, "land", "", || false) => o(
             "fix",
             "fix-ci",
             "in conflict with its base",
@@ -167,7 +171,12 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
         Ok(ci) => ci,
         Err(out) => return out,
     };
-    let o = owner_of(p.mergeable, ci, it)?;
+    let kept = kept_returned(it);
+    let o = owner_of(p.mergeable, ci, it, kept.is_some())?;
+    if let (Some(k), "land") = (&kept, o.owner) {
+        logline(&format!("queue item {slug}: keeps PR {} {} for {k}, returned to its row: it stays parked, and {k} lands it once that row's gate clears", key_text(it, "pr"), o.color));
+        return None;
+    }
     // A green PR the human merges gets a merge ask (ar-10621); a red one still gets fix-ci.
     if human_merges_pr(it, o.owner, o.color, || approved_at(it, head)) {
         return merge_ask(slug, it, head, o.color, r);
@@ -177,7 +186,7 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     if (green && !r.validating.is_empty()) || head.is_empty() || unrecorded {
         return None;
     }
-    if o.cause == "fix-ci" && (stack_held(slug, it) || regate_wait(slug, it, head, p.jobs)) {
+    if o.cause == "fix-ci" && stack_held(slug, it) {
         return None;
     }
     let fix = fix_tries("own-parked-pr")?;
@@ -212,15 +221,33 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     ask_human(p, it, &o, r, &asked)
 }
 
-/// The hold:<resource> tag holding the item now (queue::hold::resource_held), None for none. Judged
+/// The item a keeper's `keeps:` names, while that item is still returned to its board row (queue::owners
+/// returned); None for an item that keeps none, or once that item runs again (parked_twin then drops the
+/// keeper as its duplicate), closed for good, or once its board row closed and can never reopen it (the
+/// keeper is then a plain adopted PR, landed as any). An item the queue
+/// cannot show reads None: a keeper whose kept item vanished owns its PR as any adopted one.
+fn kept_returned(it: &Value) -> Option<String> {
+    let k = key_text(it, "keeps");
+    if k.is_empty() {
+        return None;
+    }
+    sys::show(&k)
+        .filter(crate::queue::returned::waits)
+        .map(|_| k)
+}
+
+/// The hold/<resource> tag holding the item now (queue::hold::resource_held), None for none. Judged
 /// before any rerun, lander, headless land or ask: a land try on a paused item spent its tries and moved
 /// it to queued/, and a green PR landed past the pause (ar-12197: #7178, hold ar-8003-rewrites).
 fn tag_held(it: &Value) -> Option<String> {
     let tags = key_text(it, "tags");
-    if !tags.contains("hold:") {
+    if !tags
+        .split_whitespace()
+        .any(|t| crate::queue::gatetag::hold_res(t).is_some())
+    {
         return None;
     }
-    crate::queue::hold::resource_held(&super::verbs::hold_bin(), &tags, &key_text(it, "file"))
+    crate::queue::hold::resource_held(&crate::stage_hold::hold_bin(), &tags, &key_text(it, "file"))
 }
 
 /// INFRA (a pr-ci line, or a FAIL of jobs that ran no step or stopped at the image pull): the runners'

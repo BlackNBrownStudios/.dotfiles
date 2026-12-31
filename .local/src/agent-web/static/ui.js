@@ -17,13 +17,13 @@ const shownFull = (x) => (x ? x.full || x.text : "");
 // hub_core::links::WEB_KINDS: the address of each kind a page links to without a server round trip,
 // `{}` where its id goes and `{/}` where a slash in it stays one. Written by agent-web's
 // `the_mirrored_declarations_are_what_hub_core_writes` (AGENT_WEB_REGEN=1 rewrites it).
-const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#flow/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
+const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#flow/{}", "row": "#projects/rows/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
 // hub_core::home::Level::word by tone, in lower case: the word a health pill or chip says (Infra's overall pill,
 // its red CI chip, Alerts' health chips). Written by the same test as LINK_KINDS.
 const TONE_WORD = { "ok": "ok", "warn": "warn", "bad": "red", "neutral": NO_DATA };
 // hub_core::vocab::TILES in lower case: a KPI tile's label by key, which `.kb-tile .tl` uppercases
 // (ui.md rule 6); a page types none (text.test.mjs). Written by the same test as LINK_KINDS.
-const TILE_WORD = { "started": "started", "reaped": "reaped", "filled": "filled", "agree": "agree", "disagree": "disagree", "deferred": "deferred", "pending": "pending", "unscored": "unscored", "state": "state", "next": "next", "runs_14d": "runs 14d", "calls_24h": "calls 24h", "ci_runs": "ci runs", "failed_main": "failed on main", "failed_branch": "failed on branches", "cancelled": "cancelled", "local_gates": "local gates", "merged": "merged", "open": "open", "waiting": "waiting", "sessions": "sessions", "spend": "spend", "fleet_24h": "fleet 24h", "lazer_direct": "lazer direct", "tests": "tests", "all": "all", "stuck": "stuck" };
+const TILE_WORD = { "started": "started", "reaped": "reaped", "filled": "filled", "agree": "agree", "disagree": "disagree", "deferred": "deferred", "pending": "pending", "unscored": "unscored", "state": "state", "next": "next", "runs_14d": "runs 14d", "calls_24h": "calls 24h", "ci_runs": "ci runs", "failed_main": "failed on main", "failed_branch": "failed on branches", "cancelled": "cancelled", "local_gates": "local gates", "merged": "merged", "open": "open", "waiting": "waiting", "sessions": "sessions", "spend": "spend", "fleet_24h": "fleet 24h", "lazer_direct": "lazer direct", "tests": "tests", "all": "all", "stuck": "stuck", "moved": "moved to archive", "gate": "gate", "filer": "filer", "kinds": "kinds", "tripped": "tripped" };
 // A record's address (rule 8), as Link::href draws it: `hrefTo("runner", name)`. No page spells a
 // `#tab/...` string for a record; tests/agent-web/links.test.mjs fails on one.
 const hrefTo = (kind, id) => {
@@ -130,8 +130,6 @@ function missingParams(name, params) {
   return blank.length ? `${row.label} needs ${blank.join(" and ")}.` : "";
 }
 
-// A row's `confirm` (hub-core's action table, read by actbar.js abLoad) as the number of asks.
-const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // The one write layer, TanStack Query's useMutation in plain JS: every POST, PUT and DELETE in
 // static/ goes through mutate (text.test.mjs refuses one anywhere else). o:
 //   action       an action-table row (POST /api/action/<name>, hub_core::action_table), or
@@ -367,9 +365,12 @@ const kvLine = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
 const labelCell = (label, v, cls = "") => `<td data-label="${label}"${cls ? ` class="${cls}"` : ""}>${v}</td>`;
 // A headline number with its label, coloured by --c.
 // A tile with an href is a link to that page; the href is passed raw and escaped here.
-const tile = (l, v, c, sub, href) => {
-  const [open, close] = href ? [`<a class="kb-tile" href="${esc(href)}"`, "</a>"] : ['<div class="kb-tile"', "</div>"];
-  return `${open} style="--c:${c}"><span class="tl">${l}</span><span class="tv">${v}</span>${sub ? `<span class="ts1">${sub}</span>` : ""}${close}`;
+// A tone (ok, warn, bad) hues it by verdict in place of c.
+const tile = (l, v, c, sub, href, tone) => {
+  // The kit cuts a linked state tile's reason at two lines, so its title holds the whole of it.
+  const whole = tone && sub ? ` title="${sub.replace(/<[^>]*>/g, "")}"` : "";
+  const [open, close] = href ? [`<a class="kb-tile" href="${esc(href)}"${whole}`, "</a>"] : ['<div class="kb-tile"', "</div>"];
+  return `${open} ${tone ? `data-tone="${tone}"` : `style="--c:${c}"`}><span class="tl">${l}</span><span class="tv">${v}</span>${sub ? `<span class="ts1">${sub}</span>` : ""}${close}`;
 };
 
 // A tile's colour by tone (hub_core Level's ok, warn, bad, neutral); a count with no verdict is blue.
@@ -385,10 +386,10 @@ const statePill = (word, level) => {
   const w = word == null ? "" : String(word);
   return w ? cchip(`state${level ? ` ${level}` : ""}`, esc(w[0].toUpperCase() + w.slice(1))) : "-";
 };
-// A forge run or job conclusion's pill level, as hub_core::builds state_of reads one: a failure is
-// bad, a cancel or a stale run warn, success ok, and none (still running) or a skip grey.
+// A forge run or job conclusion's pill level: a failure (agent_core::ci::failed) is bad, a cancel or
+// a stale run warn, success ok, and none (still running), a skip or one waiting on approval grey.
 const conclusionLevel = (c) =>
-  c === "failure" || c === "timed_out" || c === "startup_failure" || c === "action_required" ? "bad"
+  c === "failure" || c === "timed_out" || c === "startup_failure" ? "bad"
     : c === "success" ? "ok" : c === "cancelled" || c === "stale" ? "warn" : "neutral";
 // A word in a status pill (ui.md rule 6): sentence case, whatever case the vocabulary sends it in.
 const pillWord = (w) => { const t = String(w ?? "").toLowerCase(); return t[0] ? t[0].toUpperCase() + t.slice(1) : t; };
@@ -539,6 +540,5 @@ function stripInView(el) {
   }
 }
 
-// A folded Log section lists at most this many rows, then says how many older ones it left out.
-const LOG_ROWS = 50;
+// How many older rows a list left out, under it.
 const older = (n) => (n > 0 ? `<div class="muted more">+${n} older</div>` : "");

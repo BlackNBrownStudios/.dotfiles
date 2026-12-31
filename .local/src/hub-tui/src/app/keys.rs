@@ -7,9 +7,9 @@ impl App {
         self.tab = t;
         self.scroll = 0;
         self.infra_open = None;
-        self.log_days = false;
-        self.log_actions = false;
-        self.log_work = false;
+        self.log.days = false;
+        self.log.actions = false;
+        self.log.work = false;
         self.seek = None;
         self.run_want = None;
         self.session_want = None;
@@ -68,53 +68,63 @@ impl App {
             }
         }
         if !self.pv.open {
-            let cards = self.cards().cards;
-            if self.project_write_key(k, &cards) {
+            return self.projects_list_key(k);
+        }
+        self.project_open_key(k)
+    }
+
+    /// The project list: its write keys, then whichever focused panel (Ladder, Coverage, Deliverables, Sprints) has the keys.
+    fn projects_list_key(&mut self, k: KeyEvent) -> bool {
+        let cards = self.cards().cards;
+        if self.project_write_key(k, &cards) {
+            return true;
+        }
+        // The Ladder's Coverage table (`t` moved the keys there) before its read says it is reading; Esc goes back.
+        if self.pv.lfocus && self.pv.cfocus {
+            if let Some(c) = &self.coverage {
+                return self.pv.ckey(&mut self.tv, k, &cards, c, self.page);
+            }
+            if k.code == KeyCode::Esc {
+                (self.pv.lfocus, self.pv.cfocus) = (false, false);
                 return true;
             }
-            // The Ladder's Coverage table (`t` moved the keys there) before its read says it is reading; Esc goes back.
-            if self.pv.lfocus && self.pv.cfocus {
-                if let Some(c) = &self.coverage {
-                    return self.pv.ckey(&mut self.tv, k, &cards, c, self.page);
-                }
-                if k.code == KeyCode::Esc {
-                    (self.pv.lfocus, self.pv.cfocus) = (false, false);
-                    return true;
-                }
-                return false;
-            }
-            // The Ladder before its read says it is reading; Esc goes back.
-            if self.pv.lfocus {
-                if let Some(l) = &self.ladder {
-                    return self.pv.lkey(&mut self.tv, k, &cards, l, self.page);
-                }
-                if k.code == KeyCode::Esc {
-                    self.pv.lfocus = false;
-                    return true;
-                }
-                return false;
-            }
-            // Deliverables before its read says it is reading, or why it failed; d/Esc go back.
-            if self.pv.dfocus {
-                if let Some(Ok(d)) = &self.deliverables {
-                    return self.pv.dkey(&mut self.tv, k, &cards, d, self.page);
-                }
-                if let KeyCode::Esc | KeyCode::Char('d') = k.code {
-                    self.pv.dfocus = false;
-                    return true;
-                }
-                return false;
-            }
-            // Sprints takes no key of its own: Esc goes back to the list.
-            if self.pv.sfocus {
-                if k.code == KeyCode::Esc {
-                    self.pv.sfocus = false;
-                    return true;
-                }
-                return false;
-            }
-            return self.pv.key(&mut self.tv, k, &cards, self.page);
+            return false;
         }
+        // The Ladder before its read says it is reading; Esc goes back.
+        if self.pv.lfocus {
+            if let Some(l) = &self.ladder {
+                return self.pv.lkey(&mut self.tv, k, &cards, l, self.page);
+            }
+            if k.code == KeyCode::Esc {
+                self.pv.lfocus = false;
+                return true;
+            }
+            return false;
+        }
+        // Deliverables before its read says it is reading, or why it failed; d/Esc go back.
+        if self.pv.dfocus {
+            if let Some(Ok(d)) = &self.deliverables {
+                return self.pv.dkey(&mut self.tv, k, &cards, d, self.page);
+            }
+            if let KeyCode::Esc | KeyCode::Char('d') = k.code {
+                self.pv.dfocus = false;
+                return true;
+            }
+            return false;
+        }
+        // Sprints takes no key of its own: Esc goes back to the list.
+        if self.pv.sfocus {
+            if k.code == KeyCode::Esc {
+                self.pv.sfocus = false;
+                return true;
+            }
+            return false;
+        }
+        self.pv.key(&mut self.tv, k, &cards, self.page)
+    }
+
+    /// An opened project: its inner tabs, then the row keys, and the keys that close it.
+    fn project_open_key(&mut self, k: KeyEvent) -> bool {
         // An opened project's inner tabs: Left/Right switch them, and every inner tab but Rows
         // takes its own keys (projtab.rs `page_key`); the row keys are Rows' alone.
         if !self.tv.typing() && self.tv.project.is_some() {
@@ -258,7 +268,7 @@ impl App {
         let m = if let Some(r) = inbox.filter(|_| arm.is_none() && (line.is_some() || on_inbox)) {
             Ok(queuetab::acts::inbox(r, line, &self.qv.approved))
         } else if let Some(i) = self.qv.selected(q, now) {
-            let acts = queuetab::acts::actions_of(&rail, i);
+            let acts = hub_core::flow::items::actions(&rail.actions, i);
             match arm {
                 Some(_) => queuetab::acts::cancel(i, &acts),
                 None => Ok(queuetab::acts::item(i, &acts)),
@@ -343,9 +353,9 @@ impl App {
     /// detail and goes to it. The page scrolls with PgUp/PgDn, space and g/G, and keeps
     /// the selected row in view while no detail is open.
     pub(super) fn sessions_key(&mut self, k: KeyEvent) -> bool {
-        let armed = |c: &Controls| c.confirm.is_some() || c.starting.is_some();
-        // Left/Right step the inner tabs from a list only: not while a query is typed, a confirm
-        // wants an account, or a session's detail or a runner's page is open.
+        let armed = |c: &Controls| c.menu.is_some();
+        // Left/Right step the inner tabs from a list only: not while a query is typed, the action
+        // menu is open, or a session's detail or a runner's page is open.
         let typing = self.controls.table.typing.is_some()
             || self.fleet_table.typing.is_some()
             || self.polls.lanes_table.typing.is_some();
@@ -373,12 +383,11 @@ impl App {
         match self.controls.key(k) {
             Ask::Pass => return false,
             Ask::Done => {}
-            Ask::Run(t, a, acct) => self.act(t, a, acct),
-            Ask::Start(name) => self.start_timer(name),
+            Ask::Run(label, name, args) => self.act(label, name, args),
         }
         self.read_page();
         // The detail draws under the whole table, so the view goes to it when it opens, changes
-        // row or a confirm is armed, and otherwise stays where the reader scrolled it.
+        // row or the action menu opens, and otherwise stays where the reader scrolled it.
         if self.controls.open {
             let now_armed = armed(&self.controls);
             if !was.0 || was.1 != self.controls.table.sel || (now_armed && !was.2) {
@@ -402,21 +411,21 @@ impl App {
     /// or h go back. Otherwise Left/Right step the inner tabs, h opens the day list, a `FOLDS`
     /// key opens the inner tab holding its section, and the day's keys.
     pub(super) fn log_key(&mut self, k: KeyEvent) -> bool {
-        if self.log_days {
+        if self.log.days {
             if matches!(
                 k.code,
                 KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('h')
             ) {
-                self.log_days = false;
+                self.log.days = false;
                 self.scroll = 0;
                 return true;
             }
             return self.history_key(k);
         }
-        if self.log_work && self.work_key(k) {
+        if self.log.work && self.work_key(k) {
             return true;
         }
-        if self.log_actions && self.actions_key(k) {
+        if self.log.actions && self.actions_key(k) {
             return true;
         }
         match k.code {
@@ -427,28 +436,22 @@ impl App {
             // `W` and `A` open Work's or Actions' inner tab and give its table the keys.
             KeyCode::Char('W') => {
                 self.log_go("work");
-                self.log_work = true;
+                self.log.work = true;
             }
             KeyCode::Char('A') => {
                 self.log_go("actions");
-                self.log_actions = true;
-            }
-            // Enter and `/` are the table of the inner tab shown, Work's or Actions'.
-            KeyCode::Enter | KeyCode::Char('/')
-                if !self.log_actions && !self.log_work && self.log_shows("work") =>
-            {
-                self.log_work = true;
-                return k.code == KeyCode::Enter || self.work_key(k);
+                self.log.actions = true;
             }
             KeyCode::Enter | KeyCode::Char('/')
-                if !self.log_actions && !self.log_work && self.log_shows("actions") =>
+                if self.log_shows("work") || self.log_shows("actions") =>
             {
-                self.log_actions = true;
-                return k.code == KeyCode::Enter || self.actions_key(k);
+                return self.log_enter(k)
             }
+            // `s` is the Changes switch: sync- and tree-only changes shown or hidden.
+            KeyCode::Char('s') if self.log_shows("changes") => self.log.noisy = !self.log.noisy,
             KeyCode::Char('h') => {
                 self.log_go("day");
-                self.log_days = true;
+                self.log.days = true;
                 self.scroll = 0;
             }
             KeyCode::Char(c) if FOLDS.iter().any(|f| f.1 == c) => {
@@ -467,10 +470,24 @@ impl App {
         true
     }
 
+    /// Enter and `/` are the table of the inner tab shown, Work's or Actions' (a table that has
+    /// the keys passed them on, so they are the day's).
+    fn log_enter(&mut self, k: KeyEvent) -> bool {
+        if self.log.work || self.log.actions {
+            return self.today_key(k);
+        }
+        if self.log_shows("work") {
+            self.log.work = true;
+            return k.code == KeyCode::Enter || self.work_key(k);
+        }
+        self.log.actions = true;
+        k.code == KeyCode::Enter || self.actions_key(k)
+    }
+
     pub(super) fn actions_key(&mut self, k: KeyEvent) -> bool {
         log_table_key::<hub_core::actions::Action>(
             &mut self.actions_table,
-            &mut self.log_actions,
+            &mut self.log.actions,
             k,
         )
     }
@@ -490,7 +507,7 @@ impl App {
             }
             return true;
         }
-        log_table_key::<hub_core::tasks::Row>(&mut self.work_table, &mut self.log_work, k)
+        log_table_key::<hub_core::tasks::Row>(&mut self.work_table, &mut self.log.work, k)
     }
 
     /// The day's keys on Log: `[` and `]` step a day, n and N jump between sections.
@@ -627,35 +644,38 @@ impl App {
     }
 
     /// Log's day list's keys: j/k pick a day, Enter opens it.
-    pub(super) fn history_key(&mut self, k: KeyEvent) -> bool {
+    fn history_key(&mut self, k: KeyEvent) -> bool {
         let n = self.boards.as_ref().map_or(0, |b| b.hist.len());
         let last = n.saturating_sub(1);
         let page = self.page.max(1);
         match k.code {
-            KeyCode::Char('j') | KeyCode::Down => self.hist_sel = (self.hist_sel + 1).min(last),
-            KeyCode::Char('k') | KeyCode::Up => self.hist_sel = self.hist_sel.saturating_sub(1),
-            KeyCode::PageDown | KeyCode::Char(' ') => {
-                self.hist_sel = (self.hist_sel + page).min(last)
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.log.day_sel = (self.log.day_sel + 1).min(last)
             }
-            KeyCode::PageUp => self.hist_sel = self.hist_sel.saturating_sub(page),
-            KeyCode::Char('g') | KeyCode::Home => self.hist_sel = 0,
-            KeyCode::Char('G') | KeyCode::End => self.hist_sel = last,
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.log.day_sel = self.log.day_sel.saturating_sub(1)
+            }
+            KeyCode::PageDown | KeyCode::Char(' ') => {
+                self.log.day_sel = (self.log.day_sel + page).min(last)
+            }
+            KeyCode::PageUp => self.log.day_sel = self.log.day_sel.saturating_sub(page),
+            KeyCode::Char('g') | KeyCode::Home => self.log.day_sel = 0,
+            KeyCode::Char('G') | KeyCode::End => self.log.day_sel = last,
             KeyCode::Enter => {
                 let Some(b) = &self.boards else { return true };
                 // Rows are newest first; the newest is the live day.
-                let Some(row) = b.hist.iter().rev().nth(self.hist_sel) else {
+                let Some(row) = b.hist.iter().rev().nth(self.log.day_sel) else {
                     return true;
                 };
-                let d = (self.hist_sel > 0 || !row.live).then(|| row.date.clone());
+                let d = (self.log.day_sel > 0 || !row.live).then(|| row.date.clone());
                 self.open_day(d);
-                self.log_days = false;
+                self.log.days = false;
             }
             _ => return false,
         }
         true
     }
 
-    /// The Jobs page's own keys; false hands the key to the global ones.
     /// n and N jump to the next or the previous section heading (Log, Infra).
     pub(super) fn next_section(&mut self, forward: bool) {
         let at = self.sections.iter().map(|s| s.1);
@@ -709,6 +729,7 @@ impl App {
             pipeline: self.line.pipeline.as_ref(),
             alerts: self.alerts.as_ref().map(Ok),
             infra: infra.map(Ok),
+            providers: self.polls.providers.data.as_ref().map(Ok),
             fleet: Some(&fleet),
             costs: self.costs.as_ref().map(Ok),
             releases: self.releases.as_ref().map(Ok),
@@ -720,8 +741,8 @@ impl App {
         })
     }
 
-    /// Every card a widget can name, in `cards::ORDER`: Needs you and Main red from Home's own
-    /// read, then the grid (what agent-web's `/widget.json` serves, and `hub cards --json` prints).
+    /// The cards a widget can name, in `cards::ORDER`: Needs you and Main red from Home's own
+    /// read, with the grid (what agent-web's `/widget.json` serves, and `hub cards --json` prints).
     pub fn widget_cards(&self) -> Vec<hub_core::cards::Card> {
         let mut home = self.home_build();
         match &self.proposals {
@@ -733,7 +754,7 @@ impl App {
             hub_core::cards::main_red(&home),
         ];
         all.extend(self.grid_cards(&home, self.infra.as_ref()));
-        all
+        hub_core::cards::ordered(all)
     }
 
     /// On entering `t` and on `r`: what Home reads, and on the page that draws the cards every
@@ -1334,7 +1355,7 @@ impl App {
 
     pub(super) fn open_log(&mut self) {
         let Some(j) = self.selected() else { return };
-        let title = format!("{} {}", j.source.name(), j.job);
+        let title = hub_core::jobs::page::log_title(j, jobs::now());
         let r = j.log.clone();
         let has_url = j.url.is_some();
         self.log_gen += 1;

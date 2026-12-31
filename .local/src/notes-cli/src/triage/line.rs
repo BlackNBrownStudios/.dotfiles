@@ -5,7 +5,7 @@
 
 use super::model::clean;
 use super::{field, run_cmd, Out, Pass, EX_NO_PROJECT};
-use fleet::ere::Ere;
+use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::process::Command;
 
@@ -494,7 +494,7 @@ impl Pass {
         ];
         let out = match self.call_model("ask.md", &vars, 1, look, Some(cmd.as_slice())) {
             Ok(o) => o,
-            Err(rc) if rc == super::CALLS_RC_CAPPED => {
+            Err(rc) if rc == super::capped() => {
                 self.refuse_look("the answer call stopped at the per-call cap", text);
                 return rc;
             }

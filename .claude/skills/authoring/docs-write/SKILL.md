@@ -33,6 +33,7 @@ Not for auditing whether existing docs match the code (`docs-cleanup`, Repo), or
 6. **Check it.**
    - The `de-ai-writing` check (`scripts/check.py`) on each changed doc, and plain ASCII.
    - The repo's doc check: `python3 ci/check-docs.py` in unity-core, `python3 External/unity-core/ci/check-docs.py` in a game repo, or the repo's own test (the playground's `scripts/test/tests/test_one_home.py`).
+   - The dotfiles repos: `shape-grow origin/main HEAD` (pre-push and CI run it) holds each doc to `.config/shape-grow/docs.conf`; `shape-grow --docs` lists the docs over a cap.
    - Over a cap: trim the doc, or split it by topic and leave the parent as a short index. After a cut, `--tighten` lowers its budget line.
 7. **Land it** the repo's way for a docs-only change (in the playground: Checks, no Unity gate). Put the before and after word counts in the PR body when you cut.
 

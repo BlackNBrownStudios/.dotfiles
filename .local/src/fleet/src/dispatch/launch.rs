@@ -7,7 +7,7 @@
 
 use super::key_text;
 use super::op::{item, text_out, Ops};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// ` --effort <level>` for an item that carries an effort (`agent-queue set effort=`), or nothing. A level
 /// claude does not take is the refusal's text, so a typo never runs, and scores, at the default
@@ -55,7 +55,7 @@ pub fn context(it: &Value, sandbox: &str) -> Result<String, String> {
 /// The model a claude item names before any start ran it (set when it was queued): a pin like
 /// --model, so the lane is the model it says. Once a start ran it (the
 /// item has sessions), `model:` is what that start recorded: a pin still when the start ran the pin
-/// (`pin:`, start_claude_cmd), so a requeue after an oom or a validate fail restarts on it (ar-10913),
+/// (`pin:`, startfresh.rs claude_cmd), so a requeue after an oom or a validate fail restarts on it (ar-10913),
 /// and a lane's pick otherwise, so a requeued item is picked afresh.
 pub fn pin(it: &Value) -> String {
     let agent = it.at("agent");
@@ -121,7 +121,7 @@ pub(crate) const OPS: &Ops = &[("claude-pin", &[], 0, |c| Ok(text_out(&pin(&item
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

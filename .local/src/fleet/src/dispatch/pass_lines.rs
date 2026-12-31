@@ -12,13 +12,13 @@ use super::op::{int, Ops};
 use super::rowstate::append;
 use super::{pass_log, sys};
 use crate::ask::sys::{run, Opt};
-use crate::call::{need, say, Call};
 use crate::calls::append_locked;
-use crate::clock;
 use crate::hosts::lease_tool;
-use crate::json::{self, text, Value};
 use crate::stopped_line::held_short;
 use agent_core::files;
+use fleet_base::call::{need, say, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, text, Value};
 use std::path::{Path, PathBuf};
 
 /// The lines `room.jsonl` keeps: 28 days of kick rounds and passes at up to 2000 a day.
@@ -136,6 +136,7 @@ const HOLDS: &[(&str, &str)] = &[
     ("machine pace", "pace"),
     ("a hold set after the pick", "late"),
     ("another start took", "taken"),
+    ("still live in a run of their own", "live"),
 ];
 
 /// The word for what held a read (`HOLDS`): the kind whose words come first in `why`, `other` for a
@@ -158,8 +159,9 @@ fn hold_word(why: &str) -> Option<&'static str> {
 /// readied. "null" caps nothing: a read a fault or a yield stopped owes what fit. "none" is a kick
 /// serve's read that readied nothing beside its round's launches: room above 0 is null there, as a 0
 /// would end the closes the round's own read still owes (close_start). `held` names what held the
-/// picks (`hold_word`) on a line whose room fit a start the cap took to 0, and is null on any other,
-/// so close_start counts a close such a line ends as held, not unserved (ar-10368).
+/// read (`hold_word`) on a line whose room is 0 while an item is runnable, whether the cap took a room
+/// that fit a start to 0 (ar-10368) or none fit (`units` with free 0, else `route`, ar-12441), and is
+/// null on any other, so close_start counts a close such a line ends as held, not unserved.
 fn room_line(read: &str, picks: &str, why: &str) -> Option<Value> {
     let f: Vec<&str> = read.split_whitespace().collect();
     let num = |i: usize| f.get(i)?.parse::<u32>().ok().map(f64::from);
@@ -170,25 +172,31 @@ fn room_line(read: &str, picks: &str, why: &str) -> Option<Value> {
     } else {
         Value::Num(free)
     };
-    let mut held = None;
+    let runnable = num(1)?;
     let room = match *f.get(2)? {
         "null" => Value::Null,
         _ => match (num(2)?, picks) {
             (fits, "null") => Value::Num(fits),
             (fits, "none") if fits > 0.0 => Value::Null,
             (_, "none") => Value::Num(0.0),
-            (fits, n) => {
-                let capped = fits.min(f64::from(n.parse::<u32>().ok()?));
-                if fits > 0.0 && capped == 0.0 {
-                    held = hold_word(why);
-                }
-                Value::Num(capped)
-            }
+            (fits, n) => Value::Num(fits.min(f64::from(n.parse::<u32>().ok()?))),
         },
+    };
+    // none fit: no run units free (free 0, as room_record writes no account room too), else no source takes them
+    let none_fit = || {
+        (*f.get(2)? == "0").then_some(if matches!(free, Value::Num(u) if u == 0.0) {
+            "units"
+        } else {
+            "route"
+        })
+    };
+    let held = match room {
+        Value::Num(r) if r == 0.0 && runnable > 0.0 => hold_word(why).or_else(none_fit),
+        _ => None,
     };
     Some(Value::obj(vec![
         ("ts", text(&clock::local_iso(f.first()?.parse().ok()?))),
-        ("runnable", Value::Num(num(1)?)),
+        ("runnable", Value::Num(runnable)),
         ("room", room),
         ("live", Value::Num(num(3)?)),
         ("free", free),
@@ -246,7 +254,9 @@ fn pass_steps(c: &Call) -> Result<i32, String> {
     let rc = said(c, file, files::replace(file, &log));
     // the second in a row only, once a streak: the third and later page nothing
     if rc == 0 && stopped && pass_log::steps_cut(&log) == 2 {
-        cut_page(host, &log, &pass_log::slowest(steps, open), secs);
+        let slow = pass_log::slowest(steps, Some(open.max(0) as u64));
+        let slow = slow.map_or(String::new(), |s| format!("{} {}s", s.name, s.secs));
+        cut_page(host, &log, &slow, secs);
     }
     Ok(rc)
 }
@@ -355,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_its_picks_capped_to_0_names_the_hold_and_no_other_read_does() {
+    fn a_read_with_room_0_and_work_names_the_hold_and_no_other_read_does() {
         let held =
             |read: &str, picks, why| room_line(read, picks, why).unwrap().at("held").to_json();
         let route = "claude: no account has room, so no source with room takes a-1 (claude: no account); and machine pace: x";
@@ -380,15 +390,23 @@ mod tests {
             ),
             r#""slot""#
         );
+        let live = "1 queue item(s) this pass picked are still live in a run of their own, and another start took 1";
+        assert_eq!(held("1000 4 3 7 9", "0", live), r#""live""#);
         assert_eq!(held("1000 4 3 7 9", "0", "something new"), r#""other""#);
         let gate = "gate: held (agent-hold dispatch); a reboot";
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""hold""#);
         let gate = "gate: account usage unreadable (x)";
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""usage""#);
-        // NEGATIVE CONTROL: no reason, real room, no room to cap, a fault's or a serve's read: none
+        // a read none fit names units with none free, else route, a fault's or a serve's too; a pick's
+        // own why wins (ar-12441)
+        assert_eq!(held("1000 4 0 7 0", "0", ""), r#""units""#);
+        assert_eq!(held("1000 4 0 7 0", "null", ""), r#""units""#);
+        assert_eq!(held("1000 4 0 7 9", "none", ""), r#""route""#);
+        assert_eq!(held("1000 4 0 7 0", "0", route), r#""route""#);
+        // NEGATIVE CONTROL: no reason, real room, no runnable item, a fault's or a serve's read with room: none
         assert_eq!(held("1000 4 3 7 9", "0", ""), "null");
         assert_eq!(held("1000 4 3 7 9", "1", route), "null");
-        assert_eq!(held("1000 4 0 7 9", "0", route), "null");
+        assert_eq!(held("1000 0 0 7 0", "0", ""), "null");
         assert_eq!(held("1000 4 3 7 9", "null", route), "null");
         assert_eq!(held("1000 4 3 7 9", "none", route), "null");
         assert_eq!(held("1000 4 null 7 9", "0", route), "null");

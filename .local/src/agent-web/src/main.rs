@@ -69,6 +69,7 @@ mod sprints;
 mod stages;
 mod suites;
 mod tab_hits;
+mod task_page;
 mod tasks;
 mod widget;
 mod worklog;
@@ -361,8 +362,10 @@ fn log_routes() -> Router<Shared> {
     Router::new()
         .route("/api/log/intake", get(intake::get))
         .route("/api/intake/dropped", get(intake_dropped::get))
+        .route("/api/intake/twins", get(intake::twins))
         .route("/api/log/intake/hours", get(intake::hours))
         .route("/api/log/bench", get(logbench::get))
+        .route("/api/log/changes", get(log_changes))
         .route("/api/outbox/handled", get(outbox::handled))
 }
 
@@ -382,7 +385,6 @@ fn router(state: Shared) -> Router {
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
         .route("/api/watch", get(watch_board))
         .route("/api/log", get(log_day))
-        .route("/api/log/history", get(log_history))
         .route("/api/home", get(home_board))
         .route("/api/home/waiting", get(home_waiting))
         .route("/api/home/proposals", get(proposals::list))
@@ -419,7 +421,7 @@ fn router(state: Shared) -> Router {
         .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
-        .merge(project_lists::routes())
+        .merge(project_lists::routes().merge(task_page::routes()))
         .route("/api/projects/{name}/departments", get(project_departments))
         .route("/api/coverage", get(departments::get))
         .route("/api/focus", get(focus::get).put(focus::save))
@@ -617,6 +619,7 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         projects::written();
         board::clear();
         sprints::clear();
+        task_page::PAGE.clear();
     }
     res
 }
@@ -879,13 +882,43 @@ struct LogQuery {
     date: Option<String>,
 }
 
+/// Log's Day: `hub_core::day`'s sections for the URL's day (or the latest) and the history
+/// charts, as `page`, with the days either side of it and the latest, so the stepper asks for
+/// nothing else.
 async fn log_day(Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>> {
     if q.date.as_deref().is_some_and(|d| !boards::is_day(d)) {
         return Err(bad(StatusCode::BAD_REQUEST, "date is YYYY-MM-DD"));
     }
     tokio::task::spawn_blocking(move || {
-        boards::record(&boards::daylog_dir(), q.date.as_deref())
-            .map(|r| boards::log_view(r, &chrono::Local))
+        let dir = boards::daylog_dir();
+        let rec = boards::record(&dir, q.date.as_deref());
+        if q.date.is_some() && rec.is_none() {
+            return None;
+        }
+        let days = boards::days(&dir);
+        let date = rec
+            .as_ref()
+            .and_then(|r| r["date"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let at = days.iter().position(|d| *d == date);
+        let near = |i: Option<usize>| i.and_then(|i| days.get(i)).cloned();
+        let grid = boards::merges_by_hour(
+            rec.as_ref().unwrap_or(&serde_json::Value::Null),
+            &chrono::Local,
+        );
+        let mut page = hub_core::day::day(rec.as_ref(), &grid, chrono::Local::now().timestamp());
+        page.extend(hub_core::day::history(
+            &boards::history(&dir, hub_core::day::CHART_DAYS),
+            &date,
+        ));
+        Some(serde_json::json!({
+            "date": date,
+            "prev": near(at.and_then(|i| i.checked_sub(1))),
+            "next": near(at.map(|i| i + 1)),
+            "latest": days.last(),
+            "page": page,
+        }))
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
@@ -894,16 +927,26 @@ async fn log_day(Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>
 }
 
 #[derive(Deserialize)]
-struct HistoryQuery {
-    days: Option<usize>,
+struct ChangesQuery {
+    #[serde(default)]
+    noisy: String,
 }
 
-async fn log_history(Query(q): Query<HistoryQuery>) -> ApiResult<Json<Vec<boards::DayRow>>> {
-    let n = q.days.unwrap_or(30);
-    tokio::task::spawn_blocking(move || boards::history(&boards::daylog_dir(), n))
-        .await
-        .map(Json)
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+/// Log's Changes: `hub_core::changes::feed` over watch.log's last lines, as `page`.
+async fn log_changes(Query(q): Query<ChangesQuery>) -> ApiResult<Json<serde_json::Value>> {
+    let noisy = q.noisy == "1";
+    tokio::task::spawn_blocking(move || {
+        let all = boards::transitions(&boards::shepherd_dir().join("watch.log"));
+        let now = chrono::Local::now().naive_local();
+        let kept = hub_core::changes::kept(&all, noisy, now);
+        let today = now.date().to_string();
+        let vocab = hub_core::vocab::Vocab::read();
+        let sec = hub_core::changes::feed(&kept, noisy, &today, &vocab);
+        serde_json::json!({ "page": [sec] })
+    })
+    .await
+    .map(Json)
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 /// `/api/home`'s view keys, the ones the page keeps in its URL. Two tables share Home, so Needs
@@ -1123,9 +1166,14 @@ async fn briefing_night(State(s): State<Shared>) -> Response {
 }
 
 async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
+    // The CI runs that failed in 24h, the CI section's warn line: the same count Runs shows.
+    let failed = async {
+        let b = builds::current(s.queue.items().await).await.ok()?;
+        Some(b.counts.recent_red)
+    };
     (
         [(header::CONTENT_TYPE, "application/json")],
-        s.infra.get(q).await,
+        s.infra.get(q, failed).await,
     )
         .into_response()
 }
@@ -1133,7 +1181,7 @@ async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>)
 #[derive(Deserialize)]
 struct MachineQuery {
     host: String,
-    /// Its tables' view keys (`infra::MACHINE_TABLES`).
+    /// Its tables' view keys (`hub_core::infra::page::MACHINE_TABLES`).
     #[serde(flatten)]
     view: infra::ViewQuery,
 }
@@ -1164,7 +1212,7 @@ async fn releases_app(
 #[derive(Deserialize)]
 struct PoolQuery {
     name: String,
-    /// Its tables' view keys (`infra::POOL_TABLES`).
+    /// Its tables' view keys (`hub_core::infra::page::POOL_TABLES`).
     #[serde(flatten)]
     view: infra::ViewQuery,
 }
@@ -1179,7 +1227,7 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
 fn head_routes() -> Router<Shared> {
     Router::new()
         .route("/api/vitals", get(vitals_board))
-        .route("/api/overview", get(cards::overview))
+        .route("/api/opening", get(cards::opening))
         .route("/api/directory", get(directory))
 }
 

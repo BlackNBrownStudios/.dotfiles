@@ -41,7 +41,7 @@ use shipped::*;
 /// (`channels.toml [channel.briefing]`).
 pub const NEEDS_SHOWN: usize = 5;
 /// Decisions names at most this many, then a "more" line, then the one-reply line
-/// (`channels.toml [channel.briefing]` caps the section at 13, with the day's 5 plans).
+/// (`channels.toml [channel.briefing]` caps the section at 8).
 pub const DECISIONS_SHOWN: usize = 6;
 /// How long one line of Landed, Builds, Overnight and Money may be (the same channel's cap). A
 /// Needs you item takes the `next` role's cap instead.
@@ -120,7 +120,7 @@ pub struct Briefing {
     /// One `next` per line of Needs you.
     pub needs: Vec<Shown>,
     /// The daily batch: each ask below critical (an approval too) and each plan approval, with its pick, then the
-    /// one-reply line, then the day's unqueued plans. Empty when none waits. The overview only (`markdown`).
+    /// one-reply line. Empty when none waits. The overview only (`markdown`).
     pub decisions: Vec<Shown>,
     /// Overview sections, one note per markdown bullet body.
     pub landed: Vec<Shown>,
@@ -171,9 +171,6 @@ pub struct Inputs {
     pub sources: Option<Vec<Account>>,
     /// comms' one-line inbox summary.
     pub mail_stats: Option<Shown>,
-    /// The unqueued plans today's Decisions batch lists, one line each with its verbs; empty for a
-    /// caller that renders no Decisions section.
-    pub plans: Vec<String>,
     /// What the app stores and Steam made yesterday (`store-sales`); None when it could not run, or for
     /// a caller that renders no Money section.
     pub sales: Option<Vec<crate::money::Source>>,
@@ -333,7 +330,8 @@ fn pick(n: &Need) -> Option<String> {
         .map(|r| cap(r.full(), 40))
 }
 
-/// One Decisions line: the pick first, then the question and where it is answered.
+/// One Decisions line: the pick first, then the question and where it is answered. One Take all
+/// picks skips (`Ask::bulk_takes`) says to answer it by name.
 fn decision_line(n: &Need, now: i64) -> String {
     let text = n.text.full().trim_end_matches('.');
     if n.kind == Kind::Session {
@@ -345,7 +343,9 @@ fn decision_line(n: &Need, now: i64) -> String {
     meta.extend(n.since.map(|s| age(now - s)));
     meta.push(format!("ask {}", n.id));
     let tail = format!(" ({})", meta.join(", "));
+    let by_name = n.ask.as_ref().is_some_and(|a| !a.bulk_takes());
     match pick(n) {
+        Some(r) if by_name => next_line(&format!("Answer by name ({r} picked): {text}"), &tail),
         Some(r) => next_line(&format!("Take {r} on: {text}"), &tail),
         None => next_line(&format!("No pick; choose on: {text}"), &tail),
     }
@@ -932,9 +932,7 @@ pub fn build(i: &Inputs) -> Briefing {
     let waits: Vec<Need> = rows.iter().filter(|r| !r.is_decision()).cloned().collect();
     let n = waits.len();
     let needs = needs(&waits, i.now);
-    let mut decisions = decisions(&rows, i.now);
-    // After the one-reply line: taking every pick files no plan.
-    decisions.extend(i.plans.iter().cloned());
+    let decisions = decisions(&rows, i.now);
     let areas = vec![
         infra(i),
         sessions(i),
@@ -1096,6 +1094,61 @@ pub struct Night {
     pub errors: Vec<Shown>,
 }
 
+/// The areas as a table, so the web draws each as a row card on a phone like every list of
+/// records (ui.md rule 9): the area is the title, its level the pill, its line and a queued fix
+/// the facts, the details on a tap.
+impl crate::table::Row for NightRow {
+    const COLUMNS: &'static [&'static str] = &["area", "state", "what", "fix", "details"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &[];
+    const LEAD: &'static str = "area";
+    const GLANCE: &'static [&'static str] = &["state", "what", "fix"];
+    const STATUS: &'static str = "state";
+
+    fn val(&self, col: &str) -> crate::table::Val {
+        use crate::table::Val;
+        match col {
+            "area" => Val::word(self.area.name),
+            "state" => Val::word(self.area.level.word()),
+            "what" => Val::word(self.area.line.full()),
+            "fix" => Val::word(
+                self.fix
+                    .as_ref()
+                    .and_then(|f| f.queue_item.as_deref())
+                    .unwrap_or(""),
+            ),
+            "details" => Val::word(
+                &self
+                    .area
+                    .details
+                    .iter()
+                    .map(Shown::full)
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ),
+            _ => Val::None,
+        }
+    }
+    fn in_state(&self, _: &str) -> bool {
+        true
+    }
+}
+
+/// What `/api/briefing` sends: the night, and the head of its areas' table.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NightPage {
+    #[serde(flatten)]
+    pub night: Night,
+    pub table: crate::table::Summary,
+}
+
+impl From<Night> for NightPage {
+    fn from(night: Night) -> Self {
+        let (_, table) = crate::table::View::default().summary(&night.rows);
+        Self { night, table }
+    }
+}
+
 /// The task a bad area queues: what it says, its detail and the tab that has the facts.
 pub fn fix_task(a: &Area, since: i64) -> String {
     let mut s = format!("{} {}.", fix_head(a.name, since), a.line.full());
@@ -1249,10 +1302,6 @@ pub fn gather(since: i64, now: i64) -> Inputs {
         );
         (state, queue, home)
     });
-    match fleet_tools::ask::hub::batch_plans() {
-        Ok(p) => i.plans = p,
-        Err(e) => i.errors.note(&e),
-    }
     match money.join() {
         Ok(m) => {
             i.errors.extend(Shown::notes(m.unread()));
@@ -1381,7 +1430,6 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         drill: drill_links(&home_dir),
         sources,
         mail_stats: mail_stats(&crate::signals::Paths::from_env().comms),
-        plans: vec![],
         sales: None,
         trader: None,
         errors: Shown::notes(errors),

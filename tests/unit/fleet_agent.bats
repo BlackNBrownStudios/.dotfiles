@@ -152,7 +152,8 @@ STUB
 }
 
 # push_plan <outcome>... -- a docker stub whose Nth push answers the Nth outcome: ok, 503 (ghcr's
-# blob upload answer in run 48602282987), closed (the dropped upload in run 49039819659), pipe or denied.
+# blob upload answer in run 48602282987), closed (the dropped upload in run 49039819659), pipe, blob
+# (the manifest ghcr refused in run 52905677782) or denied.
 push_plan() {
   export PUSH_PLAN="$SANDBOX/push.plan"
   printf '%s\n' "$@" >"$PUSH_PLAN"
@@ -166,6 +167,7 @@ case $(sed -n "${n}p" "$PUSH_PLAN") in
   503) echo 'unknown: failed to copy: unexpected status from PUT request to https://ghcr.io/v2/o/fleet-agent/blobs/upload/1: 503 '; exit 1 ;;
   closed) echo 'failed to copy: failed to do request: Put "https://ghcr.io/v2/o/fleet-agent/blobs/upload/1": write tcp 10.0.0.1:47664->172.0.0.1:443: use of closed network connection'; exit 1 ;;
   pipe) echo 'failed to copy: failed to do request: Put "https://ghcr.io/v2/o/fleet-agent/blobs/upload/1": write tcp 10.0.0.1:47664->172.0.0.1:443: write: broken pipe'; exit 1 ;;
+  blob) printf 'errors:\nmanifest blob unknown: blob unknown to registry\n'; exit 1 ;;
   *) echo 'denied: installation does not exist'; exit 1 ;;
 esac
 STUB
@@ -200,6 +202,10 @@ push_retries() {
 
 @test "the image push retries an upload ghcr dropped: broken pipe (ar-9378)" {
   push_retries pipe
+}
+
+@test "the image push retries a manifest ghcr refused with blob unknown (ar-12711)" {
+  push_retries blob
 }
 
 @test "the image push fails at once on a denied push and never moves latest" {
@@ -435,7 +441,7 @@ collect_tree() {
 
 @test "collect-tools copies every tool the installer builds to its path under .local/src, and fails naming one with no build (ar-10569)" {
   collect_tree target/release/agent-panel target/release/agent-web target/release/hub \
-    target/release/hub-cases target/release/kblab timebox/target/release/timebox
+    target/release/hub-cases target/release/kblab target/release/timebox
   run "$REPO_ROOT/containers/fleet-agent/collect-tools.sh" "$DOT" "$BATS_TEST_TMPDIR/out"
   assert_failure 1
   assert_output --partial 'collect-tools: no build of .local/src/target/release/agent-queue'
@@ -444,7 +450,7 @@ collect_tree() {
   assert_success
   [ -x "$BATS_TEST_TMPDIR/out/target/release/agent-panel" ]
   [ -x "$BATS_TEST_TMPDIR/out/target/release/agent-queue" ]
-  [ -x "$BATS_TEST_TMPDIR/out/timebox/target/release/timebox" ]
+  [ -x "$BATS_TEST_TMPDIR/out/target/release/timebox" ]
 }
 
 @test "the Containerfile's stages are the ones build.sh builds and pulls, and its fleet steps are ones the installer has (ar-10569)" {

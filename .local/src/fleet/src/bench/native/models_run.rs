@@ -1,9 +1,5 @@
-//! `fleet-bench models [--by class,role,lane,factory] [--json]` and `fleet-bench effect <T | owner/repo#N>
-//! [--days N] [--compare C] [--json]`, with the gathers they and the scorecard share:
-//!
-//! - `models-read --now T [--by LIST] [--read-cache DIR]`: models_json's object, one line; exit 1
-//!   when the queue, the outcomes or the run-type profiles cannot be read (lib/trainee.sh's pairs).
-//! - `models-section --now T [--by LIST] [--read-cache DIR]`: the scorecard's "## Models" section.
+//! `fleet-bench models [--by class,role,lane,harness,account,factory] [--json]` and `fleet-bench effect <T | owner/repo#N>
+//! [--days N] [--compare C] [--json]`, with the gathers they share.
 //!
 //! The counting is `bench::models` (store `models-json`, `unrecorded-kpi`); this is
 //! what feeds it: the done items cut to what the report reads, the newest outcome rows, the CI rows,
@@ -14,9 +10,9 @@ use super::io::{self, Cache, Temp};
 use super::{conf, models_text, reads, review};
 use crate::ask::sys::{run, Opt};
 use crate::bench::models;
-use crate::call::{strs, Call};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::call::strs;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::Path;
 
@@ -43,21 +39,21 @@ fn has_role(by: &str) -> bool {
     by.split(',').any(|d| d == "role")
 }
 
-/// The dimensions `--by` splits rows by, in the order the table's columns take.
-const BY_DIMS: [&str; 4] = ["class", "role", "lane", "factory"];
-
-/// `--by`'s comma list as the one order the table's columns take ([`BY_DIMS`]); None for an
+/// `--by`'s comma list as the one order the table's columns take ([`models::DIMS`]); None for an
 /// empty list, an unknown word or a repeat.
 fn by_dims(list: &str) -> Option<String> {
     let words: Vec<&str> = list.split(',').collect();
-    if list.is_empty() || words.iter().any(|w| !BY_DIMS.contains(w)) {
+    if list.is_empty() || words.iter().any(|w| !models::DIMS.contains(w)) {
         return None;
     }
     let mut seen = std::collections::HashSet::new();
     if !words.iter().all(|w| seen.insert(*w)) {
         return None;
     }
-    let ordered: Vec<&str> = BY_DIMS.into_iter().filter(|d| words.contains(d)).collect();
+    let ordered: Vec<&str> = models::DIMS
+        .into_iter()
+        .filter(|d| words.contains(d))
+        .collect();
     Some(ordered.join(","))
 }
 
@@ -132,7 +128,7 @@ fn outcomes_latest() -> Result<String, String> {
 }
 
 /// The newest outcome row of each session, whole (core.sh outcomes_newest).
-fn outcomes_newest() -> String {
+pub(crate) fn outcomes_newest() -> String {
     let Ok(dir) = conf::outcomes_dir() else {
         return String::new();
     };
@@ -321,10 +317,22 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
         o.push_str(&format!("{}\n\n", models_text::lane_note()));
         cols.push_str("Lane | ");
     }
+    if split("harness") {
+        cols.push_str("Harness | ");
+    }
+    if split("account") {
+        cols.push_str("Account | ");
+    }
     if split("factory") {
         o.push_str(&format!("{}\n\n", models_text::factory_note()));
         cols.push_str("Factory | ");
     }
+    let scorecard = if models::scorecard::split(by) {
+        o.push_str(&format!("{}\n\n", models_text::scorecard_note()));
+        " | Ends | Tokens per item | Errors per item | Tested"
+    } else {
+        ""
+    };
     let unrated = unrated_ends().join(", ");
     o.push_str(&format!("{}\n\n", models_text::unrated_note(&unrated)));
     o.push_str(&format!("{}\n\n", models_text::interval_note()));
@@ -336,7 +344,7 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
     } else {
         ("Redo | ", "")
     };
-    let hdr = format!("{cols}Model | Run type | {runs_h}Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | {redo_h}First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR");
+    let hdr = format!("{cols}Model | Run type | {runs_h}Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | {redo_h}First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR{scorecard}");
     let cells = hdr.split('|').count();
     o.push_str(&format!("| {hdr} |\n|{}|\n", vec!["---"; cells].join("|")));
     match json::parse(&j).map(|v| models::table(&v, by)) {
@@ -353,7 +361,7 @@ fn unrated_ends() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `fleet-bench models [--by class,role,lane,factory] [--json]`.
+/// `fleet-bench models [--by class,role,lane,harness,account,factory] [--json]`.
 pub fn models_verb(args: &[String]) -> i32 {
     let (mut by, mut json) = (String::new(), false);
     let mut it = args.iter();
@@ -363,12 +371,14 @@ pub fn models_verb(args: &[String]) -> i32 {
             "--by" => match by_dims(it.next().map_or("", String::as_str)) {
                 Some(b) => by = b,
                 None => {
-                    io::say("models: --by takes class, role, lane, factory or a comma list of them, each once");
+                    io::say("models: --by takes class, role, lane, harness, account, factory or a comma list of them, each once");
                     return 2;
                 }
             },
             _ => {
-                io::say("usage: fleet-bench models [--by class,role,lane,factory] [--json]");
+                io::say(
+                    "usage: fleet-bench models [--by class,role,lane,harness,account,factory] [--json]",
+                );
                 return 2;
             }
         }
@@ -630,28 +640,6 @@ pub(super) fn kpi_rows() -> Option<KpiRows> {
         args,
         _files: (outcomes, ci),
     })
-}
-
-pub(super) fn op(c: &Call) -> Option<i32> {
-    ["models-read", "models-section"]
-        .contains(&c.op.as_str())
-        .then(|| {
-            let r = (|| -> Result<i32, String> {
-                let now = crate::call::whole(c, "--now")?;
-                let cache = super::ops::cache(c)?;
-                let by = c.flag("--by").unwrap_or("");
-                if c.op == "models-read" {
-                    io::out(&models_json(now, days(), by, Some(&cache), &cache)?);
-                } else {
-                    io::out(&section(now, by, &cache).0);
-                }
-                Ok(0)
-            })();
-            r.unwrap_or_else(|e| {
-                eprintln!("fleet-bench: store: {e}");
-                1
-            })
-        })
 }
 
 #[cfg(test)]

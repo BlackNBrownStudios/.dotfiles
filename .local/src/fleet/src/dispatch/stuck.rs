@@ -15,15 +15,15 @@ use super::closers::unstuck;
 use super::key_text;
 use super::op::{item, text_out, Ops};
 use super::sys::{self, TOOL};
-use crate::call::{need, say};
-use crate::clock;
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
-use crate::json::Value;
 use crate::queue::asks;
 use crate::queue::asktool::Post;
 use crate::queue::story::project_board;
 use agent_core::asks::root;
 use agent_core::lines::one_line;
+use fleet_base::call::{need, say};
+use fleet_base::clock;
+use fleet_base::json::Value;
 
 pub(crate) const OPS: &Ops = &[
     ("reap-stuck", &["--reason", "--title"], 2, |c| {
@@ -297,21 +297,7 @@ pub(super) fn posting() -> Post<'static> {
     use std::sync::OnceLock;
     static PATHS: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
     let (root, map) = PATHS.get_or_init(|| (root(), sys::map_path()));
-    Post {
-        root,
-        map,
-        project: "",
-        profile: "",
-        kind: "",
-        options: "",
-        recommend: "",
-        why: "",
-        context: "",
-        resume: "",
-        task: "",
-        blocker: "",
-        question: "",
-    }
+    Post::to(root, map)
 }
 
 /// ask_post: the id of the ask one headless `agent-ask post` took (ask/forqueue.rs, an action included: the
@@ -325,8 +311,17 @@ pub(super) fn ask_post(p: &Post) -> Result<String, String> {
     }
 }
 
+/// The ask's question and context for a refusal: the question is fixed so it never passes agent-ask's
+/// limit, and the refusal's text, of any length, goes in the context only (ar-12287).
+fn refusal_text(slug: &str, why: &str) -> (String, String) {
+    (
+        format!("No agent may take queue item {slug}. Retry it once fixed, or close it?"),
+        format!("every agent it may run on refuses it for what it is: {why}. Retry starts it again after you fix its agent pin or brief; close drops it."),
+    )
+}
+
 /// refused_ask: a queued item whose own harness refuses it for what the item is (route_place's rc 3) can
-/// never start, so one approval ask (the judge answers a gate ask unseen) names the refusal and the item
+/// never start, so one approval ask (the judge answers a gate ask unseen) carries the refusal in its context and the item
 /// goes back to its board row behind it, where the answer starts it again (ar-12201: agy-dispatch-live-check
 /// was skipped no-route on every pass for three hours). The cause names the item: a shared one would join a
 /// second item's ask to the first's question. None when the item is not queued or no ask took it.
@@ -334,13 +329,17 @@ pub(super) fn refused_ask(slug: &str, why: &str) -> Option<String> {
     let it = sys::show(slug).filter(|it| key_text(it, "state") == "queued")?;
     let open = crate::ask::cli::list_open().ok()?;
     if item_ask(slug, &it, &open).is_empty() {
+        let (question, context) = refusal_text(slug, why);
         let ask = Stuck {
             cause: &format!("no agent takes {slug}"),
-            question: &format!("No agent may take queue item {slug}: {why}. Retry it once its agent or brief is fixed, or close it?"),
-            context: &format!("every agent it may run on refuses it for what it is: {why}. Retry starts it again after you fix its agent pin or brief; close drops it."),
+            question: &question,
+            context: &context,
             kind: "approval",
         };
-        ask_stuck(slug, &it, &ask).ok()?;
+        if let Err(why) = ask_stuck(slug, &it, &ask) {
+            sys::logline(&format!("queue item {slug}: refused ask not filed: {why}"));
+            return None;
+        }
     }
     let did = park_on_ask(slug, &format!("no agent may take it: {why}"), &["queued"])?;
     sys::logline(&format!("queue item {slug}: {did}"));
@@ -424,6 +423,16 @@ mod tests {
     use super::*;
 
     const T: &str = "chore(review): probe";
+
+    #[test]
+    fn a_long_refusal_stays_out_of_the_question_and_in_the_context() {
+        let why = "x".repeat(300);
+        let (q, c) = refusal_text("ar-1", &why);
+        assert!(q.ends_with('?'));
+        assert!(q.chars().count() <= crate::ask::post::QUESTION_MAX);
+        assert!(!q.contains(&why));
+        assert!(c.contains(&why));
+    }
 
     #[test]
     fn a_marker_under_the_same_title_keeps_its_first_epoch_and_its_asked_bit_while_the_item_records_an_ask(

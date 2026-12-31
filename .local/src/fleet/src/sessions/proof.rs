@@ -5,40 +5,24 @@
 use super::git::{self, Base};
 use super::prs_store::{each, field, values};
 use crate::ancestry::adds_only_merges;
-use crate::ere::re_quote;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::plans;
+use fleet_base::ere::re_quote;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::io::{BufRead, BufReader};
 
-/// The lines of each `## Phases` section, its closing `## ` heading included (sed's
-/// `/^## Phases/,/^## /p`).
-fn phases_lines(text: &str) -> Vec<&str> {
-    let (mut out, mut inside) = (Vec::new(), false);
-    for line in text.lines() {
-        if inside {
-            out.push(line);
-            inside = !line.starts_with("## ");
-        } else if line.starts_with("## Phases") {
-            out.push(line);
-            inside = true;
-        }
-    }
-    out
-}
-
-/// The `## Phases` lines of the plan file, none for `-` or a file it cannot read.
+/// The `## Phases` lines of the plan file (`plans::section_lines`), none for `-` or a file it
+/// cannot read.
 fn plan_phases(plan: &str) -> Vec<String> {
-    if plan == "-" {
-        return Vec::new();
-    }
-    let Ok(b) = std::fs::read(plan) else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(&b);
-    phases_lines(&text)
-        .into_iter()
-        .map(str::to_string)
-        .collect()
+    (plan != "-")
+        .then(|| plans::read(plan))
+        .flatten()
+        .map_or_else(Vec::new, |t| {
+            plans::section_lines(&t)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        })
 }
 
 /// The regex of `#n` named bare (not `<repo>#n`).
@@ -313,7 +297,9 @@ fn head_covers(h: &Head, sha: &str) -> bool {
 /// PRs of two sessions share commits, so a HEAD on the shared part is held by both, and only this
 /// says whose it is: pr_of_head reads a PR from these first (ar-10315: dotfiles-agent-20 at
 /// 52577d3b, under its own #6164 and agent-31's older #6145, read #6145's red and conflicts and
-/// was nudged for them).
+/// was nudged for them). A PR only the transcript names, and a live item of another session records,
+/// is that session's: a session that left a shared branch kept it by transcript and read it as work
+/// left here, so its close verdict stayed keep (ar-12712: agent-8 P239 on #7589, agent-33's).
 pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
     let (own, repo) = (format!(",{own},"), repo.to_lowercase());
     let mut refs: Vec<String> = Vec::new();
@@ -328,9 +314,29 @@ pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
             }
         }
     }
+    let live_elsewhere: Vec<String> = super::facts::values(q)
+        .into_iter()
+        .filter(|v| {
+            let slug = v.at("slug").as_str().unwrap_or("");
+            !slug.starts_with("validate-")
+                && !own.contains(&format!(",{slug},"))
+                && v.at("state")
+                    .as_str()
+                    .is_some_and(|s| crate::queue::store::ACTIVE.contains(&s))
+        })
+        .flat_map(|v| {
+            let both = format!("{} {}", v.at("open_pr").text(), v.at("pr").text());
+            both.split(' ').map(str::to_lowercase).collect::<Vec<_>>()
+        })
+        .collect();
     for v in super::facts::values(session_prs) {
         for p in v.items() {
-            refs.push(format!("{}#{}", p.at("repo").text(), p.at("number").text()));
+            let r = format!("{}#{}", p.at("repo").text(), p.at("number").text());
+            if refs.iter().any(|o| o.eq_ignore_ascii_case(&r))
+                || !live_elsewhere.contains(&r.to_lowercase())
+            {
+                refs.push(r);
+            }
         }
     }
     let mut out: Vec<u64> = refs
@@ -373,9 +379,9 @@ mod tests {
             Some("validate-a-abc, a second agent's review")
         );
     }
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
-    const PLAN: &str = "# p\n## Goal\n#7 here is not phases\n## Phases\n- [x] P1 #12 landed\n- [ ] other/repo#30\n## Results\n#40 heading line\n#41 after\n";
+    const PLAN: &str = "# p\n## Goal\n#7 here is not phases\n## Phases\n- [x] P1 #12 landed\n- [ ] other/repo#30\n## Results (#40)\n#41 after\n";
 
     #[test]
     fn a_plan_names_a_pr_bare_in_its_phases_only() {
@@ -387,6 +393,7 @@ mod tests {
         assert!(!phases_name(&p, "1"), "a prefix of a number");
         assert!(!phases_name(&p, "7"), "outside the section");
         assert!(!phases_name(&p, "30"), "repo#30 is another repo's");
+        assert!(!phases_name(&p, "40"), "the heading that ends the section");
         assert!(!phases_name(&p, "41"));
         assert!(!phases_name("-", "12") && !phases_name("/nonexistent", "12"));
         assert_eq!(landed_named("#7,#12", std::slice::from_ref(&p)), "#12");
@@ -564,6 +571,33 @@ mod tests {
         assert!(
             own_prs(q, "s1", "[]", "").is_empty(),
             "no origin repo owns nothing"
+        );
+    }
+
+    /// ar-12712: a PR the transcript names and a live item of another session records is not this
+    /// session's; one its own item records, or no live item records, stays.
+    #[test]
+    fn own_prs_drops_a_transcript_pr_another_sessions_live_item_holds() {
+        let q = concat!(
+            r#"{"slug":"s8","state":"done","pr":"o/c#20"}"#,
+            "\n",
+            r#"{"slug":"s33","state":"running","open_pr":"O/C#7589"}"#,
+            "\n",
+            r#"{"slug":"old","state":"done","pr":"o/c#21"}"#,
+            "\n",
+            r#"{"slug":"validate-s8-abc","state":"queued","pr":"o/c#22"}"#,
+            "\n",
+        );
+        let t = r#"[{"repo":"o/c","number":22},{"repo":"o/c","number":7589},{"repo":"o/c","number":20},{"repo":"o/c","number":21}]"#;
+        assert_eq!(
+            own_prs(q, "s8", t, "o/c"),
+            [20, 21, 22],
+            "a validate helper item holding a PR is no other session"
+        );
+        assert_eq!(
+            own_prs(q, "s8,s33", t, "o/c"),
+            [20, 21, 22, 7589],
+            "negative control: its own live item keeps it"
         );
     }
 

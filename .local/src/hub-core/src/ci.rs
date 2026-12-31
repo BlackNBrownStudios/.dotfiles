@@ -206,8 +206,8 @@ pub struct Day {
     pub failed_branch: u32,
     pub cancelled: u32,
     /// `cancelled` of `runs` (here `runs` counts the cancels), to four places like `hub ci pass`,
-    /// shown beside `pass`, which leaves a cancel out: None with no run. The hourly series has no
-    /// startup failure, so a day's `bad` is `failure` and `timed_out` only.
+    /// shown beside `pass`, which leaves a cancel out: None with no run. A day's `bad` is what
+    /// `agent_core::ci::failed` calls a failure.
     pub cancelled_share: Option<f64>,
     pub local: u32,
     pub local_pass: Option<f64>,
@@ -237,7 +237,7 @@ pub fn day(infra: &Infra, midnight: i64) -> Day {
     let ok = sum(&ci, &conc("success"));
     let bad_of = |scope: Option<&str>| {
         sum(&ci, &|s| {
-            matches!(s.label("conclusion"), "failure" | "timed_out")
+            agent_core::ci::failed(s.label("conclusion"))
                 && scope.is_none_or(|sc| s.label("scope") == sc)
         })
     };
@@ -680,8 +680,6 @@ pub struct Glance {
     pub runs: Option<Runs>,
     /// When the queue drains at the last hour's pace (`drain`); None with nothing waiting.
     pub drain: Option<Drain>,
-    /// `drain` in words, a clause of `head` and a row of its own on agent-web.
-    pub drain_line: Option<Shown>,
     /// Cores the CI nodes use of the cores they have: the real CPU beside `units`' booked.
     pub cpu: Option<Cpu>,
     /// Forgejo pods polling for a job (`idle`): booked, running no job, and no `starting` pod.
@@ -696,8 +694,6 @@ pub struct Glance {
     /// The head line and the waiting line, worded once (`head`, `pending_line`) for the
     /// surfaces that only draw them: agent-web reads these, never rebuilds them.
     pub head: Shown,
-    /// The head's first figures (`line`), short enough for one row of a phone.
-    pub line: Shown,
     pub pending_line: Option<Shown>,
 }
 

@@ -4,6 +4,7 @@
 //! read of the world comes in through `Asks`, so each rule is tested on strings.
 
 use super::asks;
+use super::gatetag::{self, Gate};
 use super::glob::matches as glob;
 
 /// requested: the tags of a row the human asked for (#requested).
@@ -219,8 +220,18 @@ pub fn check(tags: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         .try_for_each(|t| check_one(t, ctx, asks))
 }
 
-/// One tag's refusal, if the queue could not read it.
+/// One tag's refusal, if the queue could not read it. A gate in the board spelling is judged as its
+/// colon twin and refused in its own words.
 fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
+    if let Some(g) = Gate::parse(tag).filter(|g| g.board() == tag) {
+        let twin = g.colon();
+        return colon_one(&twin, ctx, asks).map_err(|m| m.replace(&twin, tag));
+    }
+    colon_one(tag, ctx, asks)
+}
+
+/// One colon-spelled tag's refusal (P5 of ar-12172 folds it into check_one in the board spelling).
+fn colon_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     let refuse = |ok: bool, msg: &str| {
         if ok {
             Ok(())
@@ -231,21 +242,21 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     if tag.starts_with("at:") {
         refuse(
             time_tag(tag),
-            "a time tag is at:HH:MM or at:YYYY-MM-DDTHH:MM, not {tag}",
+            "a time tag is at/HHMM or at/YYYY-MM-DD/HHMM, not {tag}",
         )
     } else if tag.starts_with("pr:") {
         check_pr(tag, ctx)
     } else if tag.starts_with("nightly:") {
         refuse(
             name(after(tag, "nightly:"), b"_.-"),
-            "a nightly tag is nightly:<repo>, the repo's name, not {tag}",
+            "a nightly tag is nightly/<repo>, the repo's name, not {tag}",
         )
     } else if tag.starts_with("ask:") {
         check_ask(tag, ctx, asks)
     } else if tag.starts_with("hold:") {
         refuse(
             resource(after(tag, "hold:")),
-            "a hold tag is hold:<resource>, an agent-hold name (letters, digits, . _ -), not {tag}",
+            "a hold tag is hold/<resource>, an agent-hold name (letters, digits, . _ -), not {tag}",
         )
     } else if tag.starts_with("desk:") {
         check_desk(tag, ctx)
@@ -259,14 +270,14 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     } else if tag.starts_with("rbw:") {
         refuse(
             rbw_tag(tag),
-            "an rbw tag is rbw:<folder>/<name>: a top-level folder (empty for an entry in no folder: rbw:/<name>), then the entry name after the first /, no spaces in either, not {tag}",
+            "an rbw tag is rbw/<folder>/<name>: a top-level folder (empty for an entry in no folder: rbw//<name>), then the entry name after the first /, no spaces in either, not {tag}",
         )
     } else if BOARD_FORMS.iter().any(|p| tag.starts_with(p)) {
-        // The board form of a gate is the row's, and nothing reads it on an item.
+        // A row gate no item tag spells (a dated nightly/, after/, a misshapen one).
         Err(match queue_tag(tag, asks.options) {
             Some(q) => format!(
-                "{tag} is a board row's gate, and an item's hold is read in the queue form: use {}",
-                q.replace(' ', ",")
+                "{tag} is a board row's gate, which an item carries as {}",
+                gatetag::item_form(&q).replace(' ', ",")
             ),
             None => format!("{tag} is a board row's gate form, which an item does not read"),
         })
@@ -301,7 +312,7 @@ const BOARD_FORMS: [&str; 7] = ["at/", "rbw/", "ask/", "pr/", "hold/", "nightly/
 /// A pr: tag's shape, and that it is not the item's own PR (a gate on it never releases).
 fn check_pr(tag: &str, ctx: &Ctx) -> Result<(), String> {
     if !pr_tag(tag) {
-        return Err(format!("a PR tag is pr:<owner>/<repo>#<N>, not {tag}"));
+        return Err(format!("a PR tag is pr/<owner>/<repo>/<N>, not {tag}"));
     }
     let pr = after(tag, "pr:").to_lowercase();
     match &ctx.slug {
@@ -347,7 +358,7 @@ fn ask_standing(tag: &str, why: &str) -> Result<bool, String> {
 fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     if !ask_tag(tag) {
         return Err(format!(
-            "an ask tag is ask:<id>[=<option>[+<option>]], not {tag}"
+            "an ask tag is ask/<id>[/<option>[/<option>]], not {tag}"
         ));
     }
     let spec = after(tag, "ask:");
@@ -369,8 +380,9 @@ fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
             Ok(())
         } else {
             Err(format!(
-            "{tag}: that ask offers {}; name the answers that release the item: {tag}=<option>[+<option>]",
-            join_lines(&opts)
+            "{tag}: that ask offers {}; name the answers that release the item: {}/<option>[/<option>]",
+            join_lines(&opts),
+            Gate::parse(tag).map_or_else(|| tag.to_string(), |g| g.board())
         ))
         };
     };
@@ -399,10 +411,6 @@ mod tests {
             "BLANK" => vec![String::new()],
             _ => Vec::new(),
         }
-    }
-
-    fn none(_: &str) -> Vec<String> {
-        Vec::new()
     }
 
     fn q(t: &str) -> Option<String> {
@@ -595,7 +603,7 @@ mod tests {
         ] {
             assert_eq!(
                 refuse(t),
-                format!("a time tag is at:HH:MM or at:YYYY-MM-DDTHH:MM, not {t}"),
+                format!("a time tag is at/HHMM or at/YYYY-MM-DD/HHMM, not {t}"),
                 "{t}"
             );
         }
@@ -603,7 +611,7 @@ mod tests {
 
     #[test]
     fn pr_nightly_hold_needs_and_rbw_tags_refuse_the_wrong_shape() {
-        assert!(refuse("pr:o/r").starts_with("a PR tag is pr:<owner>/<repo>#<N>"));
+        assert!(refuse("pr:o/r").starts_with("a PR tag is pr/<owner>/<repo>/<N>"));
         assert!(refuse("pr:o/r#x").starts_with("a PR tag"));
         assert!(refuse("pr:o#1").starts_with("a PR tag"));
         assert!(refuse("nightly:").starts_with("a nightly tag"));
@@ -650,8 +658,8 @@ mod tests {
 
     #[test]
     fn an_ask_tag_refuses_an_ask_that_can_never_release_it() {
-        assert!(refuse("ask:a!b").starts_with("an ask tag is ask:<id>"));
-        assert!(refuse("ask:Zz=").starts_with("an ask tag is ask:<id>"));
+        assert!(refuse("ask:a!b").starts_with("an ask tag is ask/<id>"));
+        assert!(refuse("ask:Zz=").starts_with("an ask tag is ask/<id>"));
         assert_eq!(
             refuse("ask:Gone"),
             "ask:Gone: no agent-ask has that id; post the ask first"
@@ -684,7 +692,7 @@ mod tests {
     fn an_ask_that_offers_options_wants_them_named_and_only_the_ones_it_offers() {
         assert_eq!(
             refuse("ask:A1"),
-            "ask:A1: that ask offers go. now,stop; name the answers that release the item: ask:A1=<option>[+<option>]"
+            "ask:A1: that ask offers go. now,stop; name the answers that release the item: ask/A1/<option>[/<option>]"
         );
         check_with("ask:A1=go", &Ctx::default()).unwrap();
         check_with("ask:A1=STOP+go", &Ctx::default()).unwrap();
@@ -710,20 +718,40 @@ mod tests {
     }
 
     #[test]
-    fn a_board_form_tag_on_an_item_names_the_queue_form_to_use() {
+    fn a_gate_reads_in_either_spelling_and_a_row_only_form_names_the_item_tags() {
         let (p, _) = ask_world();
         let a = Asks {
             pending: &p,
-            options: &none,
+            options: &opts_of,
         };
         let ctx = Ctx::default();
+        for ok in [
+            "at/0900",
+            "at/2026-12-05/0930",
+            "pr/o/r/7",
+            "rbw/infra/key",
+            "hold/gpu",
+            "nightly/ci",
+            "ask/A1/go",
+        ] {
+            check(ok, &ctx, &a).unwrap_or_else(|e| panic!("{ok}: {e}"));
+        }
+        // A board-spelled gate is refused as its colon twin is, in its own words.
         assert_eq!(
-            check("at/0900", &ctx, &a).unwrap_err(),
-            "at/0900 is a board row's gate, and an item's hold is read in the queue form: use at:09:00"
+            check("ask/A1", &ctx, &a).unwrap_err(),
+            "ask/A1: that ask offers go. now,stop; name the answers that release the item: ask/A1/<option>[/<option>]"
+        );
+        assert_eq!(
+            check("ask/A1/wait", &ctx, &a).unwrap_err(),
+            "ask/A1/wait: that ask offers go. now,stop, and those are what an answer can match"
+        );
+        assert_eq!(
+            check("at/2599", &ctx, &a).unwrap_err(),
+            "a time tag is at/HHMM or at/YYYY-MM-DD/HHMM, not at/2599"
         );
         assert_eq!(
             check("nightly/ci/2026-12-05", &ctx, &a).unwrap_err(),
-            "nightly/ci/2026-12-05 is a board row's gate, and an item's hold is read in the queue form: use at:2026-12-05T00:00,nightly:ci"
+            "nightly/ci/2026-12-05 is a board row's gate, which an item carries as at/2026-12-05/0000,nightly/ci"
         );
         assert_eq!(
             check("after/ar-1", &ctx, &a).unwrap_err(),

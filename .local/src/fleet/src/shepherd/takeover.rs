@@ -1,5 +1,5 @@
 //! The takeover step (ar-3741). A STALLED row (`takeover_row`) whose nudge is `--takeover-min`
-//! old and which has been quiet that long has its window closed through wind-down.sh close, the one
+//! old and which has been quiet that long has its window closed through wind-down close, the one
 //! closer close_sample's WINDOW path uses, once its work is safe: a clean tree, commits on a
 //! remote, a branch off the trunk and a queue item of its own. fleet-dispatch reap then gives the
 //! step to a fresh agent (own_parked_pr, takeover_branch); the shepherd starts nothing. Only a pane
@@ -8,7 +8,7 @@
 //! STALLED row no longer escalates, that page is the only one it gets until the session works again
 //! (unpage). The tries are counted on the branch in `.takeover`, since a taker is a new session. A
 //! fleet worker's row is read and closed on its machine over the one ssh path (pane_run), by its
-//! own stowed wind-down.sh as close_sample does; a worker that does not answer (ssh's 255) is
+//! own stowed wind-down as close_sample does; a worker that does not answer (ssh's 255) is
 //! neither closed nor paged, and the next check tries again.
 //! A headless run (`gateway_run`: an opencode eval, stdin /dev/null) is never nudged, since nothing
 //! reaches it, so it needs no nudge mark: quiet `--takeover-min` is enough, and it is closed with
@@ -20,7 +20,7 @@ use super::rows::{self, clean, gateway_run, Doc};
 use super::say::pane_takes_keys;
 use super::sys::{self, now};
 use super::Ctx;
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// The worker did not answer over ssh: no verdict, the next check tries again.
@@ -240,7 +240,7 @@ fn past_nudge(ctx: &Ctx, row: &Row, start: i64) -> Option<&'static str> {
     let when = mark
         .lines()
         .find_map(|l| l.strip_prefix("at: "))
-        .and_then(crate::clock::iso_epoch)?;
+        .and_then(fleet_base::clock::iso_epoch)?;
     (start - when >= ctx.takeover_min * 60).then_some("past its nudge")
 }
 
@@ -347,7 +347,7 @@ mod tests {
 
     fn doc(sessions: &str) -> Doc {
         Doc {
-            doc: crate::json::parse(&format!(
+            doc: fleet_base::json::parse(&format!(
                 r#"{{"generated_epoch":1000,"sessions":[{sessions}]}}"#
             ))
             .unwrap(),

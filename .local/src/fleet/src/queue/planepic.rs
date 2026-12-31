@@ -60,7 +60,7 @@ fn open_ask(root: &Path, plan: &str) -> Option<String> {
     plan_ask(root, plan, |a| a.get("status") != "cancelled")
 }
 
-/// An approval reached the epic another way (ExitPlanMode, then plan-approved.sh proposed it): the ask
+/// An approval reached the epic another way (ExitPlanMode, then agent-queue plan-approved proposed it): the ask
 /// still pending for this plan asks the human for an approval already given, so it is closed (ar-11557).
 /// `state` says how far the epic got. An answered ask is left alone: its answer is the human's.
 fn close_moot_ask(g: &Gate, plan: &str, state: &str) {
@@ -98,19 +98,15 @@ fn plan_epic_ask(g: &Gate, plan: &str, state: &str) -> String {
         title.chars().take(50).collect::<String>()
     );
     asktool::post(&asktool::Post {
-        root: g.asks,
-        map: g.map,
         project: g.project,
-        profile: "",
         kind: "approval",
         options: "approve=file the epic and queue the plan's phases|drop=leave the plan unqueued",
         recommend: "approve",
         why: "its open phases are work nobody queued",
         context: &context,
         resume: &resume,
-        task: "",
-        blocker: "",
         question: &question,
+        ..asktool::Post::to(g.asks, g.map)
     })
     .unwrap_or_else(|why| {
         eprintln!("agent-queue: no ask was filed for the epic of {plan}: {why}");
@@ -118,7 +114,7 @@ fn plan_epic_ask(g: &Gate, plan: &str, state: &str) -> String {
     })
 }
 
-/// An approval whose epic never reached notes: plan-approved.sh writes the ledger line first and proposes
+/// An approval whose epic never reached notes: agent-queue plan-approved writes the ledger line first and proposes
 /// after, so a hook killed in between (the human interrupted the turn) left the chain refused on every pass
 /// (ar-11552). Proposes it as the hook would have: Ok(true) filed, its id now on the plan; Ok(false) sent to
 /// triage; Err why it was not proposed. `project` is the approval's own: the add may run from another's checkout.
@@ -139,7 +135,9 @@ fn propose_approved(n: &dyn Notes, g: &Gate, plan: &str, project: &str) -> Resul
 /// stands for the plan decides it, answered `drop` included, so nothing is proposed over one.
 fn unproposed(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     let mut state = "no approval of it in the last week is on record".to_string();
-    let approved = planlinks::approvals(PROPOSED_SEEN_DAYS).approved_for(plan);
+    let approved = planlinks::approvals()
+        .within(PROPOSED_SEEN_DAYS)
+        .approved_for(plan);
     let asked = open_ask(g.asks, plan).is_some();
     if asked {
         state = "the ask that stands for it decides".to_string();
@@ -187,11 +185,11 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     match line {
         "pending" => {
             close_moot_ask(g, plan, "waits in inbox-triage");
-            eprintln!("agent-queue: {plan} waits on its epic: new proposal in inbox-triage (notes log --trace '{}'); nothing filed", plans::epic_tag(plan));
+            eprintln!("agent-queue: {plan} waits on its epic: new proposal in inbox-triage (notes log --trace '{}'); its chain is not queued", plans::epic_tag(plan));
             Err(EX_HELD)
         }
         "unknown" => {
-            eprintln!("agent-queue: {plan}: the verdict on its epic: new proposal could not be read (notes log --trace failed); nothing filed");
+            eprintln!("agent-queue: {plan}: the verdict on its epic: new proposal could not be read (notes log --trace failed); its chain is not queued");
             Err(EX_HELD)
         }
         "none" => unproposed(n, g, plan),

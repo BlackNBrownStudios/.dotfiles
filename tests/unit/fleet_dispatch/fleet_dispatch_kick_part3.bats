@@ -79,9 +79,11 @@ echo \"game-agent-\$k\""
   release
   wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
   # The round's own read owed 3 starts (room 3); the serve's read, with them all launching, owes none and ends nothing.
+  # ar-12677: the serve writes its own line as it returns, and the round's lands once its launches settle, after it: the
+  # serve no longer flushes the round's line before a hold could take a pick off it (room_pick_back).
   run jq -c '[.room, .runnable]' "$f"
-  assert_line --index 0 '[3,5]'
-  assert_line --index 1 '[null,5]'
+  assert_line --index 0 '[null,5]'
+  assert_line --index 1 '[3,5]'
   # NEGATIVE CONTROL: only the serve's read is null: the round's own read and the rounds after it record a number.
   assert_equal "$(jq -c 'select(.room == null)' "$f" | wc -l)" 1
 }
@@ -117,8 +119,9 @@ echo \"game-agent-\$k\""
   assert_output --regexp "kick: run units: h3 \(heavy needs 2 run units, 0 free\).* beside the 2 launching, the next round reads it with them done"
   # Round one's two started, each named once: the serve started none of its own.
   assert_equal "$(grep -c 'kick: started queue item h[12]' <<<"$output")" 2
-  # ar-11042: it had room and readied nothing beside them, so its read is room null, never a 0 that ends round one's closes.
-  assert_equal "$(jq -sc '[.[0:2][].room]' "$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl")" '[2,null]'
+  # ar-11042: it had room and readied nothing beside them, so its read is room null, never a 0 that ends round one's closes;
+  # written as the serve returns, before round one's own line, which waits for its launches (ar-12677).
+  assert_equal "$(jq -sc '[.[0:2][].room]' "$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl")" '[null,2]'
 }
 
 
@@ -199,7 +202,7 @@ echo \"game-agent-\$k\""
 @test "a kick notes the wake it read, and its stop starts the next kick only for a wake it never read (ar-7894)" {
   game_ready
   mkdir -p "$FLEET_DISPATCH_DIR"; echo "1 item-moved first" > "$FLEET_DISPATCH_DIR/.wake"
-  # Under INVOCATION_ID a start's wt new runs through systemd-run (no_inherit): setup's stub, never the host's real one.
+  # Under INVOCATION_ID a start's wt new runs through systemd-run (sys.rs no_inherit): setup's stub, never the host's real one.
   INVOCATION_ID=run1 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial '[wake 1 item-moved first]'

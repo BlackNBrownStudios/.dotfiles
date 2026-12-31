@@ -20,8 +20,6 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-use agent_core::paths::env_path as env;
-
 /// `fleet-sessions`' state document, by the same variables it resolves.
 pub fn fleet_state() -> PathBuf {
     agent_core::vocab::fleet_state_file()
@@ -283,14 +281,19 @@ pub struct Ask {
 
 impl Ask {
     /// Whether the daily Decisions batch lists it: an ask the judge levelled below critical. An
-    /// approval is batched like any other kind (the judge scores its level and never answers it).
-    /// An ask with no level and a critical one are not, since nothing shows they can wait a day,
-    /// and the needs pager pages them (`agent-ask batch`). Nor is one that takes something away
-    /// from other work, at any level: p11Rae waited 4 hours in the batch with no page.
+    /// approval is batched like any other kind (the judge scores its level and never answers it),
+    /// and so is one that takes something away (ar-12410): its `judge_human_only` keeps any wait
+    /// from answering it, and [`Ask::bulk_takes`] keeps Take all picks off it. An ask with no
+    /// level and a critical one are not, since nothing shows they can wait a day, and the needs
+    /// pager pages them (`agent-ask batch`).
     pub fn batchable(&self) -> bool {
-        self.audit_of.is_empty()
-            && self.judge_rule != "takes-away"
-            && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+        self.audit_of.is_empty() && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+    }
+
+    /// Whether Take all picks (`agent-ask batch --take`, fleet `ask/due.rs batch_take`) answers it
+    /// with its pick: not an approval, nor one that takes something away, each answered by name.
+    pub fn bulk_takes(&self) -> bool {
+        self.kind != "approval" && self.judge_rule != "takes-away"
     }
 
     /// The judge's verdict as one line, in the words agent-ask's judge_line puts on the CLI card:
@@ -612,15 +615,9 @@ pub fn releases_dir() -> PathBuf {
     agent_core::store::env_dir("RELEASE_STATE_DIR", "releases")
 }
 
-/// `claude-acct gateway`'s snapshot (the Costs tab's Consumers): CLAUDE_ACCT_GATEWAY, else the
-/// file in claude-acct's cache dir, resolved as claude-acct resolves it.
+/// `claude-acct gateway`'s snapshot (the Costs tab's Consumers), where claude-acct writes it.
 pub fn gateway_snapshot() -> PathBuf {
-    env("CLAUDE_ACCT_GATEWAY").unwrap_or_else(|| {
-        env("CLAUDE_ACCT_CACHE")
-            .or_else(|| env("XDG_CACHE_HOME").map(|c| c.join("claude-acct")))
-            .unwrap_or_else(|| home().join(".cache/claude-acct"))
-            .join("gateway.json")
-    })
+    fleet_tools::acct::cli::gateway_snapshot(&home())
 }
 
 /// `agent-usage tokens snapshot`'s records, one `<YYYY-MM-DD>.json` per day (its `TOKENS_DIR`).
@@ -723,6 +720,12 @@ fn ci_day(rec: &Value) -> Option<CiDay> {
     })
 }
 
+/// The day's sessions: its `usage` `TOTAL` row's, None when the record has none.
+pub fn total_sessions(rec: &Value) -> Option<u64> {
+    let u = rec["usage"].as_array()?;
+    u.iter().find(|r| r["project"] == "TOTAL")?["sessions"].as_u64()
+}
+
 pub fn day_row(date: &str, rec: &Value) -> DayRow {
     let merged = rec["merged"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let mut areas = std::collections::BTreeMap::new();
@@ -735,16 +738,13 @@ pub fn day_row(date: &str, rec: &Value) -> DayRow {
             repos.insert(r);
         }
     }
-    let total = rec["usage"]
-        .as_array()
-        .and_then(|u| u.iter().find(|r| r["project"] == "TOTAL"));
     DayRow {
         date: date.into(),
         live: rec["live"].as_bool().unwrap_or(false),
         merged: merged.len(),
         areas,
         repos: repos.len(),
-        sessions: total.and_then(|t| t["sessions"].as_u64()),
+        sessions: total_sessions(rec),
         ci: ci_day(rec),
     }
 }
@@ -762,7 +762,7 @@ pub fn pr_project(pr: &Value) -> String {
 }
 
 /// A day's merges per project per local hour, the one grid the Log tabs of both surfaces draw.
-#[derive(Serialize, Debug, PartialEq, Default)]
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
 pub struct HourGrid {
     /// Local hours of the day, first to last hour with a merge; empty when nothing merged.
     pub hours: Vec<u32>,
@@ -772,7 +772,7 @@ pub struct HourGrid {
     pub total: Vec<usize>,
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct HourRow {
     pub project: String,
     /// Merges per hour, in `hours` order.
@@ -851,25 +851,8 @@ pub fn project_hours(grid: &HourGrid, project: &str) -> ProjectHours {
         .unwrap_or_default()
 }
 
-/// The order the Log tabs list projects in: the hour grid's (most merges first), then the
-/// projects with only open PRs, most open first, then by name.
-pub fn project_order(rec: &Value, grid: &HourGrid) -> Vec<String> {
-    let mut order: Vec<String> = grid.rows.iter().map(|r| r.project.clone()).collect();
-    let mut rest: std::collections::BTreeMap<String, usize> = Default::default();
-    for pr in rec["open"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
-        let p = pr_project(pr);
-        if !order.contains(&p) {
-            *rest.entry(p).or_insert(0) += 1;
-        }
-    }
-    let mut rest: Vec<(String, usize)> = rest.into_iter().collect();
-    rest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    order.extend(rest.into_iter().map(|(p, _)| p));
-    order
-}
-
 /// How many lines a day record's `waiting` holds (nightly reds, needs, asks): the one count the
-/// web's WAITING tile and the TUI's day line both show, as a link to Home.
+/// Day page's waiting tile shows in both hubs; Home is where they are answered.
 pub fn waiting_total(rec: &Value) -> usize {
     ["main", "needs", "asks"]
         .iter()
@@ -879,7 +862,7 @@ pub fn waiting_total(rec: &Value) -> usize {
 
 /// The counts a day record's tiles and head line show, so no surface counts the arrays itself:
 /// merged PRs, the repos they landed in, open PRs, and the `waiting` split (nightly reds, asks).
-#[derive(Debug, Default, PartialEq, serde::Serialize)]
+#[derive(Debug, Default, PartialEq)]
 pub struct DayCounts {
     pub merged: usize,
     pub repos: usize,
@@ -903,45 +886,6 @@ pub fn day_counts(rec: &Value) -> DayCounts {
         nightly: len(&rec["waiting"]["main"]),
         asks: len(&rec["waiting"]["asks"]),
     }
-}
-
-/// A day's record as the web Log reads it: every merged and open PR carries its `project`
-/// (`pr_project`, so an older record reads the same), plus `hours` (merges_by_hour) and
-/// `projects` (project_order), so the browser draws the grid and computes neither, and its
-/// `waiting_total` (the count of `waiting`). The bench's sessions are left out: they are
-/// `log_bench`'s table.
-pub fn log_view<Tz: chrono::TimeZone>(mut rec: Value, tz: &Tz) -> Value {
-    // The sessions are the bench table's own read (`log_bench::sessions`), not part of the day.
-    if let Some(o) = rec.get_mut("bench").and_then(Value::as_object_mut) {
-        o.remove("sessions");
-    }
-    for k in ["merged", "open"] {
-        if let Some(a) = rec[k].as_array_mut() {
-            for pr in a {
-                let p = pr_project(pr);
-                if let Some(o) = pr.as_object_mut() {
-                    o.insert("project".into(), p.into());
-                }
-            }
-        }
-    }
-    let grid = merges_by_hour(&rec, tz);
-    let order = project_order(&rec, &grid);
-    let waiting = waiting_total(&rec);
-    let counts = day_counts(&rec);
-    if let Some(o) = rec.as_object_mut() {
-        o.insert("waiting_total".into(), waiting.into());
-        o.insert(
-            "counts".into(),
-            serde_json::to_value(counts).unwrap_or_default(),
-        );
-        o.insert(
-            "hours".into(),
-            serde_json::to_value(&grid).unwrap_or_default(),
-        );
-        o.insert("projects".into(), order.into());
-    }
-    rec
 }
 
 /// History charts span at most this many days; a record is about 130 KB.
@@ -1065,19 +1009,24 @@ pub struct Watch {
     pub lanes: Lanes,
 }
 
-pub fn watch(state: &Path, log: &Path, r: &dyn Runner) -> Watch {
-    let state = self::state(state, r);
-    // Only the end is read: the log only grows (4.8 MB by 2026-11), and a line averages under
-    // 100 bytes, so a kilobyte per line kept covers the last `WATCH_LOG_LINES` with room.
+/// The last `WATCH_LOG_LINES` of watch.log, oldest first. Only the end is read: the log only
+/// grows (4.8 MB by 2026-11), and a line averages under 100 bytes, so a kilobyte per line kept
+/// covers them with room.
+pub fn transitions(log: &Path) -> Vec<Transition> {
     let log = crate::fleet::tail(log, WATCH_LOG_LINES as u64 * 1024)
         .map(|(t, _)| t)
         .unwrap_or_default();
     let lines: Vec<&str> = log.lines().collect();
     let skip = lines.len().saturating_sub(WATCH_LOG_LINES);
-    let transitions: Vec<Transition> = lines[skip..]
+    lines[skip..]
         .iter()
         .filter_map(|l| parse_transition(l))
-        .collect();
+        .collect()
+}
+
+pub fn watch(state: &Path, log: &Path, r: &dyn Runner) -> Watch {
+    let state = self::state(state, r);
+    let transitions = self::transitions(log);
     let lanes = lanes(
         &state,
         &transitions,
@@ -1128,34 +1077,98 @@ struct Building {
     gone_at: Option<i64>,
 }
 
-/// One lane per session: its bucket over the last day, from the transitions, ending in the bucket
-/// `state.json` shows now. A session whose first change in the window is a stage change was in
-/// that change's `from` bucket before it. `now` is epoch ms and `tz` the zone watch.log's local
-/// times were written in.
-pub fn lanes<Tz: chrono::TimeZone>(
-    state: &Value,
-    transitions: &[Transition],
-    now: i64,
-    tz: &Tz,
-) -> Lanes {
-    use chrono::{NaiveDateTime, Timelike};
-    let t0 = now - LANE_HOURS * 3_600_000;
-    let clock = |ms: i64| {
-        tz.timestamp_millis_opt(ms)
-            .single()
-            .map(|d| format!("{:02}:{:02}", d.hour(), d.minute()))
-            .unwrap_or_default()
-    };
-    let at_of = |ts: &str| {
-        NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M")
-            .ok()
-            .and_then(|n| tz.from_local_datetime(&n).earliest())
-            .map(|d| d.timestamp_millis())
-    };
-    let mut all: Vec<Building> = vec![];
-    let mut index = std::collections::HashMap::<String, usize>::new();
-    let mut lane = |all: &mut Vec<Building>, t: &str| -> usize {
-        *index.entry(t.to_string()).or_insert_with(|| {
+/// `ms` (epoch ms) as `HH:MM` in `tz`.
+fn lane_clock<Tz: chrono::TimeZone>(tz: &Tz, ms: i64) -> String {
+    use chrono::Timelike;
+    tz.timestamp_millis_opt(ms)
+        .single()
+        .map(|d| format!("{:02}:{:02}", d.hour(), d.minute()))
+        .unwrap_or_default()
+}
+
+/// A watch.log local time (`%Y-%m-%d %H:%M` in `tz`) as epoch ms.
+fn lane_at<Tz: chrono::TimeZone>(tz: &Tz, ts: &str) -> Option<i64> {
+    chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M")
+        .ok()
+        .and_then(|n| tz.from_local_datetime(&n).earliest())
+        .map(|d| d.timestamp_millis())
+}
+
+impl Building {
+    /// Ends the open bucket, if any, at `at` as a segment.
+    fn close<Tz: chrono::TimeZone>(&mut self, at: i64, tz: &Tz) {
+        if let Some(key) = self.cur.take() {
+            self.lane.segs.push(LaneSeg {
+                a: self.since,
+                b: at,
+                key,
+                clock_range: format!("{}-{}", lane_clock(tz, self.since), lane_clock(tz, at)),
+            });
+        }
+    }
+
+    /// Applies one transition at `at`; a first stage change opens its `from` bucket at `t0`.
+    fn apply<Tz: chrono::TimeZone>(&mut self, tr: &Transition, at: i64, t0: i64, tz: &Tz) {
+        match tr.kind {
+            "new" => {
+                self.close(at, tz);
+                self.cur = tr.to.clone();
+                self.since = at;
+            }
+            "gone" => {
+                self.close(at, tz);
+                self.gone_at = Some(at);
+            }
+            _ => {
+                if let Some(to) = &tr.to {
+                    if self.cur.is_none() && self.lane.segs.is_empty() {
+                        self.cur = tr.from.clone();
+                        self.since = t0;
+                    }
+                    self.close(at, tz);
+                    self.cur = Some(to.clone());
+                    self.since = at;
+                }
+            }
+        }
+    }
+
+    /// Ends the lane in the bucket `state.json` shows now for session `s`.
+    fn close_live<Tz: chrono::TimeZone>(
+        &mut self,
+        s: &Value,
+        bucket: &str,
+        t0: i64,
+        now: i64,
+        tz: &Tz,
+    ) {
+        self.gone_at = None;
+        if self.cur.is_none() {
+            // Its first bucket starts where its age says; one after earlier segments, where the last ended.
+            self.since = match self.lane.segs.last() {
+                None => {
+                    let age = (s["age_min"].as_f64().unwrap_or(0.0) * 60_000.0) as i64;
+                    t0.max(now - age)
+                }
+                Some(g) => g.b,
+            };
+        }
+        self.cur = Some(bucket.to_string());
+        self.close(now, tz);
+    }
+}
+
+/// The lanes being built, in first-seen order, found by target.
+#[derive(Default)]
+struct LaneBook {
+    all: Vec<Building>,
+    index: std::collections::HashMap<String, usize>,
+}
+
+impl LaneBook {
+    fn get(&mut self, t: &str) -> &mut Building {
+        let all = &mut self.all;
+        let i = *self.index.entry(t.to_string()).or_insert_with(|| {
             all.push(Building {
                 lane: Lane {
                     target: t.to_string(),
@@ -1167,48 +1180,38 @@ pub fn lanes<Tz: chrono::TimeZone>(
                 gone_at: None,
             });
             all.len() - 1
-        })
-    };
-    let close = |l: &mut Building, at: i64| {
-        if let Some(key) = l.cur.take() {
-            l.lane.segs.push(LaneSeg {
-                a: l.since,
-                b: at,
-                key,
-                clock_range: format!("{}-{}", clock(l.since), clock(at)),
-            });
-        }
-    };
+        });
+        &mut self.all[i]
+    }
+
+    fn into_lanes(self) -> Vec<Lane> {
+        self.all
+            .into_iter()
+            .map(|mut l| {
+                l.lane.gone = l.gone_at.is_some();
+                l.lane
+            })
+            .collect()
+    }
+}
+
+/// One lane per session: its bucket over the last day, from the transitions, ending in the bucket
+/// `state.json` shows now. A session whose first change in the window is a stage change was in
+/// that change's `from` bucket before it. `now` is epoch ms and `tz` the zone watch.log's local
+/// times were written in.
+pub fn lanes<Tz: chrono::TimeZone>(
+    state: &Value,
+    transitions: &[Transition],
+    now: i64,
+    tz: &Tz,
+) -> Lanes {
+    let t0 = now - LANE_HOURS * 3_600_000;
+    let mut book = LaneBook::default();
     for tr in transitions {
-        let Some(at) = at_of(&tr.ts).filter(|at| *at >= t0) else {
-            continue;
-        };
-        let i = lane(&mut all, &tr.target);
-        let l = &mut all[i];
-        match tr.kind {
-            "new" => {
-                close(l, at);
-                l.cur = tr.to.clone();
-                l.since = at;
-            }
-            "gone" => {
-                close(l, at);
-                l.gone_at = Some(at);
-            }
-            _ => {
-                if let Some(to) = &tr.to {
-                    if l.cur.is_none() && l.lane.segs.is_empty() {
-                        l.cur = tr.from.clone();
-                        l.since = t0;
-                    }
-                    close(l, at);
-                    l.cur = Some(to.clone());
-                    l.since = at;
-                }
-            }
+        if let Some(at) = lane_at(tz, &tr.ts).filter(|at| *at >= t0) {
+            book.get(&tr.target).apply(tr, at, t0, tz);
         }
     }
-    let vocab = agent_core::vocab::Vocab::from_state(state);
     let mut live = std::collections::HashMap::<&str, &str>::new();
     for s in state["sessions"].as_array().into_iter().flatten() {
         let (Some(t), Some(b)) = (s["target"].as_str(), s["bucket"].as_str()) else {
@@ -1216,33 +1219,14 @@ pub fn lanes<Tz: chrono::TimeZone>(
         };
         let t = agent_core::caller::base(t);
         live.insert(t, b);
-        let i = lane(&mut all, t);
-        let l = &mut all[i];
-        l.gone_at = None;
-        if l.cur.is_none() {
-            // Its first bucket starts where its age says; one after earlier segments, where the last ended.
-            l.since = match l.lane.segs.last() {
-                None => {
-                    let age = (s["age_min"].as_f64().unwrap_or(0.0) * 60_000.0) as i64;
-                    t0.max(now - age)
-                }
-                Some(g) => g.b,
-            };
-        }
-        l.cur = Some(b.to_string());
-        close(l, now);
+        book.get(t).close_live(s, b, t0, now, tz);
     }
-    let mut out: Vec<Lane> = all
-        .into_iter()
-        .map(|mut l| {
-            l.lane.gone = l.gone_at.is_some();
-            l.lane
-        })
-        .collect();
+    let vocab = agent_core::vocab::Vocab::from_state(state);
     let key = |l: &Lane| {
         live.get(l.target.as_str())
             .map_or(usize::MAX, |b| vocab.rank(b))
     };
+    let mut out = book.into_lanes();
     out.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target)));
     Lanes {
         t0,

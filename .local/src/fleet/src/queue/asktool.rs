@@ -25,7 +25,32 @@ pub struct Post<'a> {
     pub task: &'a str,
     /// Empty: no `--blocker`; else the key a second post on the same blocker joins.
     pub blocker: &'a str,
+    /// Empty: no `--agent`, so agent-ask names none; else the tool the ask is filed for.
+    pub agent: &'a str,
     pub question: &'a str,
+}
+
+impl<'a> Post<'a> {
+    /// A post to this ask root and project map, every other field empty: each caller fills in its own
+    /// with `..Post::to(root, map)`, so no caller spells out the fields it leaves unset.
+    pub fn to(root: &'a Path, map: &'a Path) -> Self {
+        Post {
+            root,
+            map,
+            project: "",
+            profile: "",
+            kind: "",
+            options: "",
+            recommend: "",
+            why: "",
+            context: "",
+            resume: "",
+            task: "",
+            blocker: "",
+            agent: "",
+            question: "",
+        }
+    }
 }
 
 /// The ask tool's side.

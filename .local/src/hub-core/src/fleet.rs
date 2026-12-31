@@ -11,7 +11,7 @@
 //! | legend       | `~/.config/agentctl/lanes.tsv`, each row kind (lead, a lane) to what it means (`who::legend`) |
 //! | registry     | each conf's KIND, ROLE, MODEL, PROMPT and EFFECT, its role's `roles/<role>.role`, the tail of agentctl-run's `calls.jsonl`, and nightly-measure.conf's Langfuse project for the call links |
 //! | dispatch     | the tail of fleet-dispatch's `verdicts.jsonl`, and its day on the chain record (`ingest.jsonl`) |
-//! | judges       | `judge-eval --all --json`, the one scorer (`~/.local/src/docs/judges.md`): the answer judge's tiles and each judge's per-rule table |
+//! | judges       | `judge-eval --all --json` in process (fleet's `judge_eval::cli::report_json`), the one scorer (`~/.local/src/docs/judges.md`): the answer judge's tiles and each judge's per-rule table |
 //!
 //! One runner's page (`#sessions/runners/<name>`, read only when opened) is `runner::read`.
 //!
@@ -33,6 +33,7 @@ use crate::jobs::{self, Job, State};
 use crate::table::{Row, Summary, Val, View};
 
 mod lists;
+pub mod page;
 pub mod runner;
 pub mod who;
 
@@ -59,8 +60,6 @@ pub struct Paths {
     pub roles: PathBuf,
     /// agentctl-run's one line per model call (`AGENTCTL_CALLS` overrides it, as agentctl-run's).
     pub calls: PathBuf,
-    /// The judge scorer; `JUDGE_EVAL` overrides it (tests, a checkout).
-    pub judge_eval: String,
     /// The notes CLI's state dir, which holds the chain event log (`ingest.jsonl`).
     pub notes_state: PathBuf,
     /// fleet-sessions' `state.json`: the live sessions a lead row counts.
@@ -84,7 +83,6 @@ impl Paths {
                 .unwrap_or_else(|| jobs.agentctl.join("calls.jsonl")),
             jobs,
             dispatch: agent_core::store::dispatch_dir(),
-            judge_eval: std::env::var("JUDGE_EVAL").unwrap_or_else(|_| "judge-eval".into()),
             notes_state: agent_core::paths::home_state("notes"),
             state: crate::boards::fleet_state(),
             lanes: home.join(".config/agentctl/lanes.tsv"),
@@ -312,10 +310,6 @@ impl Row for Verdict {
         ("skip", "the row was left for a later pass"),
         ("failed", "the judge's call failed"),
     ];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
-        ("dispatch", crate::vocab::Level::Ok),
-        ("skip", crate::vocab::Level::Neutral),
-    ];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -335,6 +329,14 @@ impl Row for Verdict {
 
     fn in_state(&self, state: &str) -> bool {
         self.verdict == state
+    }
+
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        match chip {
+            "dispatch" => Some(crate::vocab::Level::Ok),
+            "skip" => Some(crate::vocab::Level::Neutral),
+            _ => None,
+        }
     }
 }
 
@@ -504,8 +506,6 @@ impl Row for AskVerdict {
         ("passed", "it left the ask to you"),
         ("wrong", "your answer was not the judge's"),
     ];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] =
-        &[("wrong", crate::vocab::Level::Bad)];
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| Val::Text(s.to_string());
@@ -531,6 +531,10 @@ impl Row for AskVerdict {
     fn in_state(&self, state: &str) -> bool {
         self.shown(state)
     }
+
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        (chip == "wrong").then_some(crate::vocab::Level::Bad)
+    }
 }
 
 /// Every part, read fresh.
@@ -538,41 +542,18 @@ pub fn files(paths: &Paths) -> Fleet {
     files_with(paths, judge_eval(paths))
 }
 
-/// `judge-eval --all --json`, the slow part (seconds): agent-web keeps it and hands it to
-/// `files_with` and `runner::read_with`, so only the files are read per request.
+/// `judge-eval --all --json` in process over the confs this reader reads, so both see the same
+/// lanes: the slow part (seconds), which agent-web keeps and hands to `files_with` and
+/// `runner::read_with`, so only the files are read per request.
 pub fn judge_eval(paths: &Paths) -> Result<String, String> {
-    let out = run_judge_eval(paths, &["--all", "--json"])?;
-    if !out.status.success() {
-        return Err(format!("{} exited {}", paths.judge_eval, out.status));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    fleet_tools::judge_eval::cli::report_json(&paths.agents)
 }
 
-/// `judge-eval prompts <lane>`, about 0.3 s (measured at load 28, 2026-11-23): the lane's full instruction set, and each
-/// problem judge-eval names on stderr when it fails (a PROMPT file it cannot read). The text it
-/// could read still shows beside them.
+/// `judge-eval prompts <lane>` in process over the confs this reader reads, about 0.3 s (measured
+/// at load 28, 2026-11-23): the lane's full instruction set, and each problem it met (a PROMPT file
+/// it cannot read). The text it could read still shows beside them.
 pub fn judge_prompts(paths: &Paths, lane: &str) -> (String, Vec<String>) {
-    let out = match run_judge_eval(paths, &["prompts", lane]) {
-        Ok(out) => out,
-        Err(e) => return (String::new(), vec![e]),
-    };
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    if out.status.success() {
-        return (text, vec![]);
-    }
-    let mut errors: Vec<String> = String::from_utf8_lossy(&out.stderr)
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect();
-    if errors.is_empty() {
-        errors.push(format!(
-            "{} prompts {lane} exited {}",
-            paths.judge_eval, out.status
-        ));
-    }
-    (text, errors)
+    fleet_tools::judge_eval::cli::prompts_page(&paths.agents, lane)
 }
 
 /// Every part but judge-eval's, read fresh, with judge-eval's answer given.
@@ -593,14 +574,7 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         .filter_map(|c| Some((c.runner.clone(), read_held(&c.inbox)?)))
         .collect();
     let roles = read_roles(&paths.roles, &confs);
-    let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
-    let calls = match tail(&paths.calls, CALLS_TAIL) {
-        Ok((text, _)) => calls(&text, &lf, at),
-        Err(e) => {
-            errors.push(format!("calls: {e}"));
-            HashMap::new()
-        }
-    };
+    let calls = read_calls(paths, at, &mut errors);
     let (judge, evals, scores) = match judge_eval.and_then(|t| judges(&t)) {
         Ok(x) => x,
         Err(e) => {
@@ -612,49 +586,12 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         .iter()
         .map(|c| (c.runner.clone(), registry(c, &roles, &calls, &evals)))
         .collect();
-    // The file Costs' fleet figure reads, so a runner's dollars match there.
-    let spent = crate::fleet_cost::load(&paths.fleet_cost)
-        .inspect(|f| {
-            if f.stale(at) {
-                errors.push(format!(
-                    "cost 24h: stale, the figures are {}h old",
-                    (at - f.as_of_epoch) / 3600
-                ));
-            }
-        })
-        .map(|f| f.by_runner)
-        .unwrap_or_else(|e| {
-            errors.push(format!("cost 24h: {e}"));
-            Default::default()
-        });
+    let spent = spent_24h(paths, at, &mut errors);
     let mut workers = workers(confs, &runs, &activity, &timers, at);
     for w in &mut workers {
-        if let Some(c) = spent.get(&w.runner) {
-            w.cost_24h = c.priced();
-            w.cost_estimated = c.estimated >= 0.005;
-        }
-        // A runner no timer starts can name its own next try (inbox-triage's retry).
-        w.next = w
-            .next
-            .or_else(|| runner::status_next(&paths.jobs.agentctl, &w.runner));
-        w.registry = regs.get(&w.runner).cloned().unwrap_or_default();
-        w.score = scores.get(&w.runner).cloned();
-        if let Some((since, why)) = held.get(&w.runner) {
-            w.held_since = Some(*since);
-            w.held_why = Shown::note(why);
-        }
+        dress(w, paths, &spent, &regs, &scores, &held);
     }
-
-    let sessions = match std::fs::read_to_string(&paths.state) {
-        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-            errors.push(format!("sessions: {e}"));
-            serde_json::Value::Null
-        }),
-        Err(e) => {
-            errors.push(format!("sessions: {}: {e}", paths.state.display()));
-            serde_json::Value::Null
-        }
-    };
+    let sessions = read_sessions(paths, &mut errors);
     let who = who::build(&workers, &sessions, at);
     let unled = who::unled(&workers, &sessions);
     let mut legend = who::legend(&paths.lanes);
@@ -669,6 +606,80 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         legend,
         dispatch,
         judge,
+    }
+}
+
+/// Each runner's recent model calls from the tail of the calls log, with its Langfuse sessions.
+fn read_calls(paths: &Paths, at: i64, errors: &mut Vec<String>) -> HashMap<String, Calls> {
+    let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
+    match tail(&paths.calls, CALLS_TAIL) {
+        Ok((text, _)) => calls(&text, &lf, at),
+        Err(e) => {
+            errors.push(format!("calls: {e}"));
+            HashMap::new()
+        }
+    }
+}
+
+/// Each runner's last-24h cost from the file Costs' fleet figure reads, so a runner's dollars
+/// match there. A stale file still counts, with a note saying how old.
+fn spent_24h(
+    paths: &Paths,
+    at: i64,
+    errors: &mut Vec<String>,
+) -> BTreeMap<String, crate::fleet_cost::Cut> {
+    crate::fleet_cost::load(&paths.fleet_cost)
+        .inspect(|f| {
+            if f.stale(at) {
+                errors.push(format!(
+                    "cost 24h: stale, the figures are {}h old",
+                    (at - f.as_of_epoch) / 3600
+                ));
+            }
+        })
+        .map(|f| f.by_runner)
+        .unwrap_or_else(|e| {
+            errors.push(format!("cost 24h: {e}"));
+            Default::default()
+        })
+}
+
+/// A worker with its cost, next try, registry, judge score and hold.
+fn dress(
+    w: &mut Worker,
+    paths: &Paths,
+    spent: &BTreeMap<String, crate::fleet_cost::Cut>,
+    regs: &HashMap<String, Registry>,
+    scores: &HashMap<String, RunnerScore>,
+    held: &HashMap<String, (i64, String)>,
+) {
+    if let Some(c) = spent.get(&w.runner) {
+        w.cost_24h = c.priced();
+        w.cost_estimated = c.estimated >= 0.005;
+    }
+    // A runner no timer starts can name its own next try (inbox-triage's retry).
+    w.next = w
+        .next
+        .or_else(|| runner::status_next(&paths.jobs.agentctl, &w.runner));
+    w.registry = regs.get(&w.runner).cloned().unwrap_or_default();
+    w.score = scores.get(&w.runner).cloned();
+    if let Some((since, why)) = held.get(&w.runner) {
+        w.held_since = Some(*since);
+        w.held_why = Shown::note(why);
+    }
+}
+
+/// The sessions state file as JSON, or null with what went wrong.
+fn read_sessions(paths: &Paths, errors: &mut Vec<String>) -> serde_json::Value {
+    match std::fs::read_to_string(&paths.state) {
+        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
+            errors.push(format!("sessions: {e}"));
+            serde_json::Value::Null
+        }),
+        Err(e) => {
+            errors.push(format!("sessions: {}: {e}", paths.state.display()));
+            serde_json::Value::Null
+        }
     }
 }
 
@@ -1238,16 +1249,6 @@ pub(crate) fn local_minute(t: i64) -> String {
         .single()
         .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_default()
-}
-
-/// judge-eval run on the confs this reader reads, so both see the same lanes.
-fn run_judge_eval(paths: &Paths, args: &[&str]) -> Result<std::process::Output, String> {
-    std::process::Command::new(&paths.judge_eval)
-        .args(args)
-        .env("AGENTCTL_CONF_DIR", &paths.agents)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("{}: {e}", paths.judge_eval))
 }
 
 /// The answer judge's tiles, each lane's per-rule table and each lane's score, by agent name.

@@ -13,12 +13,12 @@ use super::load::{cpu_set, CPU_SPAN_MAX};
 use super::op::Ops;
 use super::sys::{logline, TOOL};
 use crate::ask::sys::{run, Opt, Ran};
-use crate::call::{say, Call};
-use crate::clock;
 use crate::hosts;
-use crate::json::{self, Value};
 use agent_core::files::replace;
 use agent_core::paths;
+use fleet_base::call::{say, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -26,7 +26,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// A start of dotfiles-autopull that fails on a host that answers is a fault to say, not a minute retry.
 const PULL_TRIES: u32 = 3; // mechanism: tries before the pair is dropped, said with the command to run
@@ -402,7 +402,7 @@ fn on_workers(quiet: bool, names: &[String], verb: &str, rest: &[String], env: &
     let mut rc = 0;
     for (name, ran) in names.iter().zip(outs) {
         for line in ran.out.lines() {
-            crate::call::emit(format!("{name}: {line}"));
+            fleet_base::call::emit(format!("{name}: {line}"));
         }
         match ran.code {
             0 => {}
@@ -505,7 +505,7 @@ fn worker_wake(name: &str, lines: &str) {
     let Some((ns, ts)) = newest_event(lines) else {
         return;
     };
-    let Ok(local) = crate::front::local() else {
+    let Ok(local) = fleet_base::checkout::local() else {
         return;
     };
     let lib = local.join("lib").join(crate::queue::itemevent::WAKE_LIB);
@@ -627,6 +627,10 @@ fn checkout(key: &str) -> String {
 /// Take the record's rewind mark into `<dir>/pull.rewound`, keeping the lowest byte of both. Taken
 /// by a rename before the size is read (an import that rewrites after it marks again for the next
 /// read); pull.rewound goes once the offset is written, so a read killed in between leaves it.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "takes the rewind mark by moving it to a name of its own"
+)]
 fn take_rewind(ingest: &str, rewound: &Path) {
     let mark = format!(
         "{}.rewound",
@@ -787,47 +791,19 @@ fn pull_one(pair: &Pair, here: bool, env: &Env) -> i32 {
     .code
 }
 
-/// This machine's pull, detached as core.sh's no_inherit does it. A oneshot unit's cgroup is killed
-/// when it stops, so under systemd the pass starts in a scope of its own, with --collect: a stop
-/// that kills systemd-run before the manager attaches it fails that scope, and the next read pulls
-/// again (ar-6516). It keeps no TMPDIR inside the unit's RuntimeDirectory, which goes with the unit
-/// (ar-8416), and none of the ssh bound.
+/// This machine's pull, detached by sys::no_inherit: a stop that kills systemd-run before the
+/// manager attaches it fails that scope, and the next read pulls again (ar-6516).
 fn pull_here(dir: &str) -> i32 {
     let autopull = crate::env_set("DOTFILES_AUTOPULL").unwrap_or_else(|| {
-        crate::front::local()
+        fleet_base::checkout::local()
             .map(|l| l.join("bin/dotfiles-autopull").display().to_string())
             .unwrap_or_else(|_| "dotfiles-autopull".to_string())
     });
-    let mut cmd = match crate::env_set("INVOCATION_ID") {
-        Some(_) => {
-            let mut c = Command::new("systemd-run");
-            c.args([
-                "--user",
-                "--scope",
-                "--expand-environment=no",
-                "--quiet",
-                "--collect",
-                &autopull,
-            ]);
-            c
-        }
-        None => Command::new(&autopull),
-    };
-    cmd.args(["--now", dir, "--bg"])
-        .stdin(Stdio::null())
+    let mut cmd = super::sys::no_inherit(&[&autopull, "--now", dir, "--bg"]);
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .env_remove("FLEET_SSH_DEADLINE")
-        .env_remove("FLEET_SSH_WEDGED_DIR");
-    if let Some(runtime) = crate::env_set("RUNTIME_DIRECTORY") {
-        let tmp = crate::env_set("TMPDIR").unwrap_or_default();
-        let inside = |d: &str| !d.is_empty() && Path::new(&tmp).starts_with(d);
-        if runtime.split(':').any(inside) {
-            cmd.env_remove("TMPDIR");
-        }
-        cmd.env_remove("RUNTIME_DIRECTORY");
-    }
-    crate::spawn(&mut cmd)
+        .stderr(Stdio::null());
+    fleet_base::spawn(&mut cmd)
         .and_then(|mut c| c.wait())
         .map(|s| s.code().unwrap_or(1))
         .unwrap_or(127)
@@ -836,7 +812,7 @@ fn pull_here(dir: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_world_joins_its_claude_panes_and_lists_the_rest_empty() {

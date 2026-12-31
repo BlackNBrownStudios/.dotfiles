@@ -1,20 +1,15 @@
 //! The Jobs page: every job `hub_core::jobs::collect` finds (agentctl, timers, Unity gates,
-//! local test runs, k8s; CI runs are one count line, their rows are the Releases page's Builds section) on the shared data table (`datatable`: `/` query, `f` state, `s`/`S` sort, `x`
-//! clear), with a log pane under the list.
+//! local test runs, k8s; CI runs are one count line, their rows are Infra's Runs), as
+//! `hub_core::jobs::page` describes them (the page agent-web draws too), on the shared data table
+//! (`datatable`: `/` query, `f` state, `s`/`S` sort, `x` clear), with a log pane under the list.
 
-use hub_core::jobs::{Job, Jobs, Source, State};
+use hub_core::jobs::{page, Job, Jobs};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
-use crate::fit::{cell, Cell, Table};
-use crate::fmt::{clock, Palette};
-use agent_core::fmt::dur_secs;
-
-/// `Job::COLUMNS` in capitals, in its order: the sort mark is placed by that index.
-const HEADER: [&str; 9] = [
-    "STATE", "SOURCE", "NAME", "RUNS", "STARTED", "TOOK", "RESULT", "HOST", "DETAIL",
-];
+use crate::fmt::Palette;
+use crate::pagedraw::{Draw, Drawn};
 
 /// The log of one row, read in a worker. `back` counts lines up from the end: 0 follows the tail.
 pub struct LogPane {
@@ -53,124 +48,46 @@ pub struct JobsView {
     pub history: Option<String>,
 }
 
-/// The row a selection stands for, so a refresh keeps the same job selected.
-pub type RowId = (Source, String, Option<i64>);
-
-pub fn row_id(j: &Job) -> RowId {
-    (j.source, j.job.clone(), j.started.or(j.finished))
-}
-
 impl JobsView {
     /// The rows the view keeps, in its sort or the collector's order.
     pub fn shown<'a>(&self, jobs: &'a Jobs) -> Vec<&'a Job> {
         self.table.view.apply(&jobs.jobs)
     }
 
-    /// Move the selection to the row with this id after a refresh, or keep the index in range.
-    pub fn reselect(&mut self, jobs: &Jobs, id: Option<RowId>) {
+    /// Move the selection to the row with this key (`page::key`) after a refresh, or keep the
+    /// index in range.
+    pub fn reselect(&mut self, jobs: &Jobs, id: Option<String>) {
         let rows = self.shown(jobs);
-        self.table.reselect(&rows, id, |j, id| row_id(j) == *id);
+        self.table.reselect(&rows, id, |j, id| page::key(j) == *id);
     }
 
-    /// One status line: the view on the left, how many it keeps of the window on the right.
-    pub fn status(&self, jobs: &Jobs, p: Palette) -> Vec<Line<'static>> {
-        let mut spans = self.table.status(&jobs.jobs, p);
-        if let Some(h) = &self.history {
-            spans.push(Span::styled(
-                format!(" | history of {h} (h back)"),
-                p.head(),
-            ));
+    /// The page in `w` columns: the head, what leads the list and the view's chips over it, and
+    /// the list; `sel` marks the selected row.
+    pub fn drawn(&self, jobs: &Jobs, p: Palette, w: usize, sel: bool) -> Drawn {
+        let (rows, summary) = self.table.view.summary(&jobs.jobs);
+        let shown = rows.len();
+        let d = Draw::plain(p, w);
+        let mut out = Drawn {
+            top: vec![],
+            list: vec![],
+        };
+        for sec in page::jobs_page(jobs, self.history.as_deref(), &rows, summary) {
+            if let Some(t) = d.around(&sec, &mut out.top) {
+                out.list = d.own_grid(t);
+            }
         }
-        spans.push(Span::styled(
-            format!(
-                "    {} of {} (last {})",
-                self.shown(jobs).len(),
-                jobs.jobs.len(),
-                dur_secs(jobs.window_secs as f64)
-            ),
-            p.dim(),
-        ));
-        let mut out = vec![Line::from(spans)];
-        out.extend(DataTable::legend::<Job>(p, 0));
-        out.extend(crate::fmt::unread(&jobs.errors, p));
-        out
-    }
-
-    /// The table: a header line, then one line per shown row. `sel` marks the selected row.
-    pub fn table(&self, jobs: &Jobs, p: Palette, w: usize, sel: bool) -> Vec<Line<'static>> {
-        let now = jobs.at;
-        let rows = self.shown(jobs);
-        if rows.is_empty() {
-            return vec![Line::styled(
-                if jobs.jobs.is_empty() {
-                    "no jobs in the window"
-                } else {
-                    "no job matches (/ query, f state, x clears)"
-                },
-                p.dim(),
-            )];
+        out.top.push(Line::from(self.table.status(&jobs.jobs, p)));
+        out.top.extend(DataTable::legend::<Job>(p, 0));
+        // A view that hides every row says which keys bring them back.
+        if let (0, false, Some(l)) = (shown, jobs.jobs.is_empty(), out.list.first_mut()) {
+            l.spans
+                .push(Span::styled("  (/ query, f state, x clears)", p.dim()));
         }
-        let cells: Vec<Vec<Cell>> = rows.iter().map(|j| job_row(j, p, now)).collect();
-        let mut out = Table {
-            header: HEADER.to_vec(),
-            rows: cells,
-            keep: vec![0, 2, 4, 5, 6, 1, 3, 7],
-            flex: Some(8),
-            flexmin: 10,
-            right: vec![3, 5],
-            cap: vec![(2, 40), (6, 12), (7, 16)],
-            mark: self.table.mark::<Job>(),
-            ..Default::default()
-        }
-        .fit(w, p.head());
-        if sel {
-            self.table.style(&mut out, p);
+        if sel && shown > 0 {
+            self.table.style(&mut out.list, p);
         }
         out
     }
-}
-
-fn job_row(j: &Job, p: Palette, now: i64) -> Vec<Cell> {
-    let state = match j.state {
-        State::Running => cell("run", p.good()),
-        State::Queued => cell("waiting", p.warn()),
-        State::Done => "done".into(),
-    };
-    let took = match j.state {
-        State::Queued => j
-            .secs
-            .map_or("-".into(), |s| format!("wait {}", dur_secs(s as f64))),
-        State::Running => j
-            .started
-            .map(|s| now - s)
-            .or(j.secs)
-            .map_or("-".into(), |s| dur_secs(s as f64)),
-        State::Done => j.secs.map_or("-".into(), |s| dur_secs(s as f64)),
-    };
-    let result = match j.ok {
-        Some(false) => cell(j.result.clone(), p.bad()),
-        _ if j.result.is_empty() => "-".into(),
-        _ => j.result.clone().into(),
-    };
-    vec![
-        state,
-        j.source.name().into(),
-        j.job.clone().into(),
-        j.runs.to_string().into(),
-        j.started.map_or("-".into(), |t| clock(t, now)).into(),
-        took.into(),
-        result,
-        if j.host.is_empty() {
-            "-".into()
-        } else {
-            j.host.clone().into()
-        },
-        if j.detail.is_empty() {
-            "-".into()
-        } else {
-            j.detail.full().to_string().into()
-        },
-    ]
 }
 
 /// A log pane: a rule titled `title`, then the tail of the log that fits `h` lines, `back` lines
@@ -228,6 +145,7 @@ pub fn clean(text: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::fit::plain;
+    use hub_core::jobs::{Source, State};
     use hub_core::table::Dir;
 
     fn job(src: Source, name: &str, state: State, ok: Option<bool>) -> Job {
@@ -262,28 +180,26 @@ mod tests {
     }
 
     fn lines(v: &JobsView, j: &Jobs) -> Vec<String> {
-        v.table(j, Palette { no_color: true }, 120, false)
+        v.drawn(j, Palette { no_color: true }, 120, false)
+            .list
             .iter()
             .map(plain)
             .collect()
     }
 
     #[test]
-    fn a_row_shows_state_source_name_runs_duration_and_result() {
+    fn the_list_is_hub_cores_description() {
         let j = fixture();
-        let out = lines(&JobsView::default(), &j);
-        assert!(out[0].starts_with("STATE"));
-        let sq = |s: &String| agent_core::lines::one_line(s);
-        let rows: Vec<String> = out.iter().map(sq).collect();
-        // Running counts from its start to the collection time, not the collector's secs.
+        let rows: Vec<String> = lines(&JobsView::default(), &j)
+            .iter()
+            .map(|s| agent_core::lines::one_line(s))
+            .collect();
+        assert!(rows[0].starts_with("state source name"), "{rows:?}");
         assert!(
             rows.iter()
-                .any(|r| r.starts_with("run unity playground / gate") && r.contains(" 5m ")),
+                .any(|r| r.starts_with("running unity playground / gate") && r.contains(" 5m ")),
             "{rows:?}"
         );
-        assert!(rows
-            .iter()
-            .any(|r| r.contains("waiting unity platform / e2e") && r.contains("wait 1m")));
         assert!(rows
             .iter()
             .any(|r| r.contains("agentctl dream 3 ") && r.contains("1m success")));
@@ -300,16 +216,16 @@ mod tests {
         v.table.view.state.clear();
         v.table.view.q = "source:agentctl".into();
         assert_eq!(v.shown(&j).len(), 1);
-        v.table.view.q = "E2E".into();
-        assert_eq!(v.shown(&j)[0].job, "platform / e2e");
         v.table.view.q = "nothing-like-it".into();
-        assert!(lines(&v, &j)[0].contains("no job matches"));
+        let out = lines(&v, &j);
+        assert!(out[0].contains("No job matches."), "{out:?}");
+        assert!(out[0].contains("x clears"), "{out:?}");
         v.table.view.q.clear();
         v.table.view.sort = "name".into();
         v.table.view.dir = Dir::Asc;
         let out = lines(&v, &j);
         assert!(
-            out[0].contains("NAME ^"),
+            out[0].contains("name ^"),
             "the sorted header carries its mark: {}",
             out[0]
         );
@@ -322,12 +238,12 @@ mod tests {
         let p = Palette::default();
         let mut v = JobsView::default();
         v.table.sel = 1;
-        let out = v.table(&j, p, 120, true);
+        let out = v.drawn(&j, p, 120, true).list;
         assert_eq!(out[2].style, p.sel());
         let fail = out
             .iter()
             .flat_map(|l| &l.spans)
-            .find(|s| s.content == "failure")
+            .find(|s| s.content.trim() == "failure")
             .unwrap();
         assert_eq!(fail.style, p.bad());
     }
@@ -337,7 +253,7 @@ mod tests {
         let mut j = fixture();
         let mut v = JobsView::default();
         v.table.sel = 2;
-        let id = Some(row_id(v.shown(&j)[v.table.sel]));
+        let id = Some(page::key(v.shown(&j)[v.table.sel]));
         j.jobs
             .insert(0, job(Source::Timer, "new-task", State::Running, None));
         v.reselect(&j, id);
@@ -345,30 +261,42 @@ mod tests {
     }
 
     #[test]
-    fn source_errors_are_said_not_hidden() {
+    fn the_head_counts_and_source_errors_are_said_not_hidden() {
         let j = fixture();
-        let st: Vec<String> = JobsView::default()
-            .status(&j, Palette::default())
+        let v = JobsView {
+            history: Some("dream".into()),
+            ..JobsView::default()
+        };
+        let top: Vec<String> = v
+            .drawn(&j, Palette::default(), 120, false)
+            .top
             .iter()
             .map(plain)
             .collect();
+        assert!(top[0].starts_with("JOBS (4)"), "{top:?}");
         assert!(
-            st[0].starts_with("all 4  running 1  waiting 1  done 2  failed 1"),
-            "{st:?}"
+            top.iter().any(|l| l == "Every run of dream All jobs"),
+            "{top:?}"
         );
-        assert!(st[0].ends_with("4 of 4 (last 1d0h)"), "{st:?}");
         assert!(
-            st[1].starts_with("waiting: the job has not started"),
-            "{st:?}"
+            top.iter().any(|l| l == "unread: k8s: prometheus down"),
+            "{top:?}"
         );
-        assert_eq!(st[2], "unread: k8s: prometheus down");
-    }
-
-    #[test]
-    fn the_header_is_hub_cores_columns() {
-        use hub_core::table::Row;
-        let lower: Vec<String> = HEADER.iter().map(|h| h.to_lowercase()).collect();
-        assert_eq!(lower, Job::COLUMNS);
+        assert!(
+            top.iter()
+                .any(|l| l.starts_with("Read ") && l.ends_with("over the last 1d0h.")),
+            "{top:?}"
+        );
+        assert!(
+            top.iter()
+                .any(|l| l.starts_with("all 4  running 1  waiting 1  done 2  failed 1")),
+            "{top:?}"
+        );
+        assert!(
+            top.iter()
+                .any(|l| l.starts_with("waiting: the job has not started")),
+            "{top:?}"
+        );
     }
 
     #[test]

@@ -2,9 +2,9 @@
 # ci-lost-runner: of a PR's red jobs, the ones GitHub cut because it lost their runner, with the machine
 # and its boot. gh and curl are stubs read from $FIX, so the annotations, the job and every Prometheus
 # answer are fixed: a reboot while the job ran (also behind a later one), a machine that stayed up, a boot
-# after the job ended, a code red (the negative control: no line), a runner no series names, a missing
-# boot, an unnamed runner, an unread job, and Prometheus down. boots.last answers the last-boot query and
-# boots.first the first-boot-since-the-start one.
+# after the job ended (its machine down before the end, after it, or not read), a code red (the negative control: no line), a runner no series names, a missing
+# boot, an unnamed runner, an unread job, and Prometheus down. boots.last answers the last-boot query,
+# boots.first the first-boot-since-the-start one and boots.down the last scrape of the old boot.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -30,11 +30,14 @@ case $q in
   *"kube_pod_info{pod=\"arc-a\"}"*) row "{\"metric\":{\"node\":\"deskslim-1\"},\"value\":[0,\"1\"]}" ;;
   *"github_runner_state{name=\"ws-unity-2\"}"*) row "{\"metric\":{\"host\":\"workstation\"},\"value\":[0,\"1\"]}" ;;
   *min_over_time*node_boot_time_seconds*) cat "$FIX/boots.first" ;;
+  *timestamp*node_boot_time_seconds*) cat "$FIX/boots.down" ;;
   *node_boot_time_seconds*) cat "$FIX/boots.last" ;;
   *) row "" ;;
 esac' >"$BIN/curl"
   chmod +x "$BIN"/*
   export FIX PATH="$BIN:$PATH" HOME="$BATS_TEST_TMPDIR/home" TZ=UTC
+  # The endpoint has no default: with none set the tool asks nothing and every line reads "did not answer".
+  export CC_PROM_URL=http://prom.invalid
   # deskslim-1 booted at Dec 2 09:04, the workstation (node name ws) at Dec 1 00:00.
   boots last deskslim-1:deskslim-1:1796202240 workstation:ws:1796083200
   boots first deskslim-1:deskslim-1:1796202240
@@ -96,11 +99,27 @@ lost() {
   assert_output --regexp '^rust: lost its runner arc-a on deskslim-1, which rebooted at Dec 2 09:04 \([0-9dhm]+ ago\) while the job ran$'
 }
 
-@test "a first boot after the job ended says no boot cut it" {
+@test "a first boot after the job ended, the machine down after the end too, says no boot cut it" {
+  lost 15 rust arc-a 2026-12-02T08:50:00Z 2026-12-02T09:00:00Z 'The self-hosted runner: arc-a lost communication with the server.'
+  boots down deskslim-1:deskslim-1:1796202120
+  run "$CLR" o/r 15
+  assert_success
+  assert_output --regexp '^rust: lost its runner arc-a on deskslim-1, which went down after the job ended and booted at Dec 2 09:04 \([0-9dhm]+ ago\): no boot cut it$'
+}
+
+@test "a first boot after the job ended cut it when the machine went down before the end (GitHub ends a lost job late)" {
+  lost 15 rust arc-a 2026-12-02T08:50:00Z 2026-12-02T09:00:00Z 'The self-hosted runner: arc-a lost communication with the server.'
+  boots down deskslim-1:deskslim-1:1796201700
+  run "$CLR" o/r 15
+  assert_success
+  assert_output --regexp '^rust: lost its runner arc-a on deskslim-1, which went down at Dec 2 08:55 \([0-9dhm]+ ago\) while the job ran and booted again at Dec 2 09:04 \([0-9dhm]+ ago\): that outage cut it$'
+}
+
+@test "a first boot after the job ended with its down minute not read never says no boot cut it" {
   lost 15 rust arc-a 2026-12-02T08:50:00Z 2026-12-02T09:00:00Z 'The self-hosted runner: arc-a lost communication with the server.'
   run "$CLR" o/r 15
   assert_success
-  assert_output --regexp '^rust: lost its runner arc-a on deskslim-1, which first booted after the job ended, at Dec 2 09:04 \([0-9dhm]+ ago\): no boot cut it$'
+  assert_output --regexp '^rust: lost its runner arc-a on deskslim-1, which first booted after the job ended, at Dec 2 09:04 \([0-9dhm]+ ago\); when it went down was not read$'
 }
 
 @test "a machine with no boot row, a runner GitHub did not name and a job not read each say so" {

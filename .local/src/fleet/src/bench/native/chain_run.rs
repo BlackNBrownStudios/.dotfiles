@@ -11,10 +11,10 @@ use super::conf;
 use super::io::{self, Cache, Temp};
 use super::reads;
 use crate::bench::{chain_local, routes, sources_read};
-use crate::call::strs;
-use crate::call::Call;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::call::strs;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -28,7 +28,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
     }
     let result = (|| -> Result<i32, String> {
         let cache = super::ops::cache(c)?;
-        let t = crate::call::whole(c, "--now")?;
+        let t = fleet_base::call::whole(c, "--now")?;
         let (rc, out) = match c.op.as_str() {
             "chain-counts" => (0, counts_now(t, &cache)),
             "pipeline-read" => pipeline_read(t, &cache),
@@ -181,7 +181,7 @@ fn counts(r: &Run, fix_only: bool) -> String {
                 let wait = conf::get("CHAIN_LOCK_WAIT_S");
                 ready_unstarted(r.t, &["--wait", &wait, "--count"]).1
             }),
-            sec("bash", bash_left),
+            sec("bash", port_figures),
         ]);
     }
     let done = run_all(sections);
@@ -522,11 +522,12 @@ fn local(r: &Run) -> String {
     .1
 }
 
-/// bash_left, the port's one progress figure: agent-system bash code lines left on origin/main, counted
-/// by BENCH_BASH_LEFT_CMD (`lint-port-ratchet.py --bash-left`); measured, never a bar.
-fn bash_left() -> String {
+/// The port's figures, counted on origin/main by BENCH_BASH_LEFT_CMD (`lint-port-ratchet.py --bash-left`):
+/// bash_left, its progress (agent-system bash code lines left), and code_total, the code lines of every
+/// bash, Python and Rust file, which a translation cannot lower; measured, never a bar.
+fn port_figures() -> String {
     let cmd = conf::get("BENCH_BASH_LEFT_CMD");
-    chain_local::bash_left_lines(chain_local::command_text(&cmd).as_deref())
+    chain_local::port_figure_lines(chain_local::command_text(&cmd).as_deref())
 }
 
 /// `date +%z`: the local zone's offset now.
@@ -721,7 +722,7 @@ fn fresh(f: &Path) -> bool {
 }
 
 /// core.sh bench_profile: BENCH_PROFILE, else the `profile` notes config names.
-pub(super) fn profile() -> String {
+pub fn profile() -> String {
     if let Some(p) = std::env::var("BENCH_PROFILE")
         .ok()
         .filter(|p| !p.is_empty())

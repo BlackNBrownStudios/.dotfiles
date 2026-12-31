@@ -83,7 +83,7 @@ EOF" 'cat'; do
 }
 
 @test "settings.json wires the guard on Read and Bash, and the old hint is gone" {
-  local settings="$BATS_TEST_DIRNAME/../../.claude/settings.json"
+  local settings="$BATS_TEST_DIRNAME/../../.claude/fleet/settings.json"
   run jq -r '.hooks.PreToolUse[] | select(.hooks[].command | test("large-read-guard")) | .matcher' "$settings"
   assert_output 'Read|Bash'
   run grep -c 'large-file-warning' "$settings"

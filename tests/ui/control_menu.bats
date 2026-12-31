@@ -17,7 +17,6 @@ setup() {
   ln -sf "${REAL_FZF:?no real fzf}" "$SANDBOX/bin/fzf"
   W="$XDG_CONFIG_HOME/waybar"
   mkdir -p "$W"
-  cp "$REPO_ROOT/.config/waybar/pango.sh" "$W/"
   export FX="$BATS_TEST_TMPDIR"
   printf 'ok|A good chip|custom/ok\nbad|A failing chip|custom/bad\nterm|A dropdown chip|custom/term\n' > "$W/modules.registry"
   cat > "$FX/ok.sh" <<'EOF'

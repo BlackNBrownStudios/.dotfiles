@@ -555,7 +555,7 @@ tags: validate" --project game --from shepherd "validate a"
   [ -n "$(item queued wb)" ]
 }
 
-@test "the reap guard settles an item already in a dead hold in one pass, and a second pass changes nothing (ar-6144)" {
+@test "the reap guard settles an item already in a dead hold in one pass, failed or cancelled, and a second pass changes nothing (ar-6144, ar-12293)" {
   export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug da "a"
   "$AQ" set da row=game:gm-1
@@ -582,6 +582,59 @@ tags: validate" --project game --from shepherd "validate a"
   assert_output ""
   assert_not_called "ptask"
   [ -z "$(asks)" ]
+  # ar-12293: where-is-our-rust-cozy-penguin-p2 and ar-12237 sat held on ar-11715, closed cancelled by a return,
+  # their after: set by hand while it was open and they were not queued, so the return took neither along.
+  "$AQ" add --project game --from shepherd --slug ca "a"
+  "$AQ" set ca row=game:gm-11
+  "$AQ" return ca --why "back to its row" >/dev/null
+  legacy cb "after: ca" --project game --from shepherd "b"
+  "$AQ" set cb row=game:gm-12; "$AQ" set cb open_pr=o/game#9
+  run bash -c "'$AQ' show cb --json | jq -r .hold"
+  assert_output --partial "after ca closed cancelled, dead"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  assert_equal "$("$AQ" show cb --json | jq -r .state)" done
+  f="$(done_item cb)"
+  [ "$(field "$f" end_reason)" = returned ]
+  [ "$(field "$f" cancel_cause)" = "returned with ca, which closed cancelled (end returned)" ]
+  assert_called "ptask game --owner agent tag --add after/gm-11 gm-12"
+  assert_called "ptask game --owner agent wait --unstart gm-12"
+  [ -z "$(asks)" ]
+  # A second pass finds nothing.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  assert_output ""
+  assert_not_called "ptask"
+  # NEGATIVE CONTROL: after a drop its row never runs again, so the item stays for the cleanup loop, untouched.
+  "$AQ" add --project game --from shepherd --slug ya "a"
+  "$AQ" set ya row=game:gm-14
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop ya --as moot --why "set aside" >/dev/null
+  legacy yb "after: ya" --project game --from shepherd "b"
+  "$AQ" set yb row=game:gm-15
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  assert_output ""
+  assert_not_called "ptask"
+  [ -n "$(item queued yb)" ]
+  [ -z "$(asks)" ]
+  # One with no row to go back to is asked about once, drop recommended: a returned item runs again from its row.
+  "$AQ" add --project game --from shepherd --slug xa "a"
+  "$AQ" set xa row=game:gm-13
+  "$AQ" return xa --why "back to its row" >/dev/null
+  legacy xn "after: xa" --project game --from shepherd "has no row"
+  run "$AQ" settle-after --all
+  assert_success
+  a="$(asks)"
+  [ "$(wc -l <<<"$a")" -eq 1 ]
+  grep -q "^recommend: drop" "$a"
+  grep -qx "options: retry|drop" "$a"
+  [ -n "$(field "$(item queued xn)" dead_ask)" ]
+  run "$AQ" settle-after --all
+  assert_success
+  [ "$(asks | wc -l)" -eq 1 ]
 }
 
 # ar-10810: set after= takes a board row's id, so a row dropped later is a hold that never releases.

@@ -2,10 +2,10 @@
 //! and compact (a long lesson swapped for its short text). Each reads the file once, writes the kept
 //! lines only if the file still holds what it read, and appends what left to `_archive/`.
 
-use super::{blank, chains, find, first_date, key_of, nonblank, parse, Doc, SHOWN};
-use crate::clock;
+use super::{c_space, chains, find, first_date, key_of, nonblank, parse, Doc, SHOWN};
 use crate::text::say;
 use agent_core::files;
+use fleet_base::clock;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -171,7 +171,7 @@ fn hits(outcomes: &Path, cutoff: &str) -> HashSet<Vec<u8>> {
     dirs.sort();
     for f in dirs.iter().flat_map(|d| month_files(d, "jsonl")) {
         for line in String::from_utf8_lossy(&fs::read(f).unwrap_or_default()).lines() {
-            let Some(v) = crate::json::parse(line) else {
+            let Some(v) = fleet_base::json::parse(line) else {
                 continue;
             };
             if v.get("updated")
@@ -360,7 +360,7 @@ fn replaced_by(first: &[u8]) -> Vec<u8> {
     if let Some(i) = find(&by, b"<!--") {
         by.truncate(i);
     }
-    while by.last().is_some_and(|&b| blank(b)) {
+    while by.last().is_some_and(|&b| c_space(b)) {
         by.pop();
     }
     by
@@ -395,6 +395,10 @@ fn retired(
 
 /// Append `arch` to the project's superseded archive and swap `keep` into `f`. Ok(true) when both
 /// landed, Ok(false) when the file changed while reading, Err(1) when a write failed.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "commits the staged archive once the lesson file has swapped"
+)]
 fn stage_superseded(
     dir: &Path,
     proj: &str,
@@ -535,7 +539,7 @@ pub(crate) fn dump(c: &Compact) -> i32 {
 /// then one pointer to its evidence.
 fn with_pointer(text: &[u8], ptr: &[u8], key: &str) -> Vec<u8> {
     let mut t = text.to_vec();
-    while t.last().is_some_and(|&b| blank(b)) {
+    while t.last().is_some_and(|&b| c_space(b)) {
         t.pop();
     }
     const OLD: &[u8] = b"\n  Evidence: `_archive/";

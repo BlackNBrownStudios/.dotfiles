@@ -40,7 +40,7 @@ load 'common'
 
 # 2026-11-20: about 800 of a week's 1715 from: human items were sessions' own --running records, so
 # `human` did not mean the human asked (ar-4154).
-@test "add --running is from session in a Claude session, item:<slug> in a queue item's, human only at a terminal or with --want; an ask: item files no story row" {
+@test "add --running is from session in a Claude session, item:<slug> in a queue item's, over fleet-host-run too, human only at a terminal or with --want; an ask: item files no story row" {
   story_notes
   CLAUDE_CODE_SESSION_ID=s1 "$AQ" add --project level --running --slug hand-own "chore(x): its own work" >/dev/null
   [ "$(field "$(item running hand-own)" from)" = session ]
@@ -64,6 +64,18 @@ load 'common'
   [ -n "$(field "$(item running hand-own)" row)" ]
   run "$AQ" add --project level --from ask: --slug bad "x"
   assert_failure; assert_output --partial "--from is human, session,"
+  # Through fleet-host-run (ar-11257): the worker finds no claude above sshd, only the forwarded ids.
+  export FLEET_HOST=workstation FLEET_HOSTS_JSON='{"name":"hp-victus","dest":"u@hp","port":22}'
+  # the worker: sshd drops the caller's env, and agent-panel there finds no claude above the call, so its kind is the human's
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  export AGENT_CALLER_FAKE='{"kind":"human"}'
+  CLAUDE_CODE_SESSION_ID=s1 AGENT_QUEUE_ITEM=its-item fleet-host-run hp-victus "$AQ" add --project level --running --slug remote-item "chore(x): run on a worker" >/dev/null
+  [ "$(field "$(item running remote-item)" from)" = item:its-item ]
+  CLAUDE_CODE_SESSION_ID=s1 fleet-host-run hp-victus "$AQ" add --project level --running --slug remote-session "chore(x): a session on a worker" >/dev/null
+  [ "$(field "$(item running remote-session)" from)" = session ]
+  # negative control: with no id to forward it is the human's, as a terminal on the worker is
+  fleet-host-run hp-victus "$AQ" add --project level --running --slug remote-typed "chore(x): typed on a worker" >/dev/null
+  [ "$(field "$(item running remote-typed)" from)" = human ]
 }
 
 @test "--running records <server>:<session> on any world; only a worktree session (<repo>-agent-N) records; a checkout session, declared or not, or no tmux, records none" {
@@ -390,6 +402,15 @@ load 'common'
   assert_output --partial 'so held stays queued for the next dispatch pass'
   refute_asked 'start held'
   [ -f "$(item queued held)" ]
+  # ar-12399: a restore walk holds an add as it holds a pass (fleet-dispatch's dispatch_hold), with no hold set.
+  AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by human >/dev/null
+  echo activating > "$NOTES_FIXTURE/systemctl.show.fleet-restore.service.ActiveState"
+  run "$AQ" add --project game --mode plan --priority urgent --slug restoring "plan, restoring"
+  assert_success
+  assert_output --partial 'a restore walk is reopening sessions'
+  assert_output --partial 'so restoring stays queued for the next dispatch pass'
+  refute_asked 'start restoring'
+  [ -f "$(item queued restoring)" ]
 }
 
 @test "an urgent oneshot from the human starts at add; high, a machine filer's urgent, a dispatched session's urgent and a held urgent do not (ar-2944)" {
@@ -463,7 +484,13 @@ load 'common'
 @test "a headless Claude run with no queue item is not the human: its add goes to the board, its urgent never starts, its --want is refused (ar-3887)" {
   story_notes
   unset AGENT_QUEUE_ITEM
+  # ar-12286: a --running add is refused with 2 when no claude session resolves, and written when one does.
   export AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}'
+  run "$AQ" add --project game --running --slug hn "a runner with no session"
+  assert_failure 2
+  assert_output --partial "needs the calling agent's session"
+  [ -z "$(item running hn)" ]
+  export AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true,"session":"hs1"}'
   run "$AQ" add --project game --want human --slug hw "a runner claims the human's want"
   assert_failure
   assert_output --partial 'a headless Claude run has no human at hand'
@@ -541,7 +568,7 @@ load 'common'
 }
 
 @test "a start at add sets, moves, claims and records its run on one file in running, the new session's show between (plan cheerful-stardust P12)" {
-  # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, store log-lane's
+  # fleet-dispatch start's queue writes in its order (startfresh.rs record: the set and move, the claim, store log-lane's
   # lane_run), the launched session's preflight show first, as wt new starts it before the record.
   run "$AQ" add --project game --mode plan --slug p1 "plan this"
   assert_success

@@ -35,7 +35,7 @@ fn answer(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<Vec<Strin
 }
 
 /// The project `path` belongs to: the registry's answer, else its last path segment.
-pub(super) fn for_path(reg: Option<&Registry>, path: &str) -> String {
+pub(crate) fn for_path(reg: Option<&Registry>, path: &str) -> String {
     reg.map_or_else(
         || project_map::bare_name(path),
         |r| r.project_for_path(&absolute(path)),
@@ -76,7 +76,7 @@ fn timeline(args: &[String]) -> i32 {
             "project timeline [--days N] <project>: N is 1 to 30, the project a plain name",
         );
     };
-    let sync = match crate::var("SCHEDULES_SYNC") {
+    let sync = match fleet_base::var("SCHEDULES_SYNC") {
         s if s.is_empty() => "schedules-sync".to_string(),
         s => s,
     };

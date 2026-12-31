@@ -3,6 +3,15 @@
 //! `2h28m` read the same everywhere. It lives in agent-core, the crate every one of them already
 //! builds from, so a surface reaches it with no new dependency; the page's `ui.js` cannot call it, so `fmt-vectors.json` is the one reading both are tested against; a copy elsewhere fails the `number-formatters` Owners row (`fact-owners check`, run by `tests/unit/fleet_states_doc.bats`).
 
+/// The string, or `-` for an empty one.
+pub fn dash(s: &str) -> &str {
+    if s.is_empty() {
+        "-"
+    } else {
+        s
+    }
+}
+
 /// Dollars as the views show them: cents under $100, whole dollars above. [`usd_est`] is the
 /// second form, for an estimate, not a measured price.
 pub fn usd(c: f64) -> String {
@@ -124,6 +133,15 @@ pub fn age(secs: i64) -> String {
     }
 }
 
+/// Idle minutes as tmux rows show them: minutes, then hours, then whole days from a day up.
+pub fn idle_min(min: i64) -> String {
+    match min {
+        m if m < 60 => format!("{m}m"),
+        m if m < 1440 => format!("{}h", m / 60),
+        m => format!("{}d", m / 1440),
+    }
+}
+
 /// An age that names under a minute and counts weeks past a week: `now`, `9m`, `3h`, `2d`, `5w`,
 /// as the sessions tables print it.
 pub fn age_weeks(secs: i64) -> String {
@@ -205,6 +223,9 @@ mod tests {
         assert_eq!(age(300), "5m");
         assert_eq!(age(7200), "2h");
         assert_eq!(age(3 * 86400), "3d");
+        assert_eq!(idle_min(59), "59m");
+        assert_eq!(idle_min(1439), "23h");
+        assert_eq!(idle_min(1440), "1d");
         assert_eq!(tenth_hours(5400.0), "1.5h");
         assert_eq!(tenth_hours(7200.0), "2h");
         assert_eq!(tenth_hours(2670.0), "45m");

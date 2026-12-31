@@ -5,9 +5,9 @@
 //! checkout lands on, or the mirror's ref), else the working tree. REPO, DOC_REF and DOC_SUB come in
 //! the environment, as the predicate has them.
 
-use crate::call::put;
 use crate::registry;
 use crate::release_state::{scope, version};
+use fleet_base::call::put;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -34,9 +34,9 @@ pub(super) fn run(args: &[String]) -> i32 {
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     let one = rest.first().copied().unwrap_or("");
     let t = Tree {
-        repo: crate::var("REPO"),
-        doc_ref: crate::var("DOC_REF"),
-        doc_sub: crate::var("DOC_SUB"),
+        repo: fleet_base::var("REPO"),
+        doc_ref: fleet_base::var("DOC_REF"),
+        doc_sub: fleet_base::var("DOC_SUB"),
     };
     match name.as_str() {
         "doc" => t.doc(&rest),
@@ -128,7 +128,7 @@ impl Tree {
         if !self.doc_sub.is_empty() {
             c.arg(&self.doc_sub);
         }
-        let (_, out) = crate::code_and_out(&mut c);
+        let (_, out) = fleet_base::code_and_out(&mut c);
         let pre = format!("{}/", self.doc_sub);
         let text: String = out
             .lines()
@@ -213,7 +213,7 @@ impl Tree {
 
 /// A command's exit code, 1 when it could not start (a missing folder as its cwd, as a failed `cd`).
 fn rc(c: &mut Command) -> i32 {
-    crate::status(c).map_or(1, crate::rc_of)
+    fleet_base::status(c).map_or(1, crate::rc_of)
 }
 
 /// `cat <path>`: 1 when it cannot be read, said on stderr when `say`.
@@ -240,7 +240,7 @@ fn listed(dir: &Path) -> i32 {
         .current_dir(dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let (code, out) = crate::code_and_out(&mut git);
+    let (code, out) = fleet_base::code_and_out(&mut git);
     if code == 0 {
         put(&out);
         return 0;
@@ -253,23 +253,30 @@ fn listed(dir: &Path) -> i32 {
         .stdin(Stdio::null()))
 }
 
-/// `budget <global|repo|memory>`: the context budget in bytes, from the file the guard reads
-/// (`.config/context-budget/budget.conf` of this binary's checkout), the one home of those numbers.
+/// `budget <global|repo|memory>`: the context budget in bytes ([`context_budget`]).
 fn budget(kind: &str) -> i32 {
-    let conf = crate::front::local()
-        .map(|l| l.join("../.config/context-budget/budget.conf"))
-        .unwrap_or_default();
-    let Ok(text) = std::fs::read_to_string(conf) else {
+    let Some(vals) = context_budget(kind) else {
         return 2;
     };
-    let key = format!("CONTEXT_BUDGET_{}=", kind.to_uppercase());
-    let vals: String = text
-        .lines()
-        .filter_map(|l| l.strip_prefix(key.as_str()))
-        .map(|v| format!("{v}\n"))
-        .collect();
-    put(&vals);
+    put(&vals.iter().map(|v| format!("{v}\n")).collect::<String>());
     0
+}
+
+/// Each `CONTEXT_BUDGET_<KIND>=` value in `.config/context-budget/budget.conf` of this binary's
+/// checkout, the one home of those numbers (read here and by `agent-core context-guard`); None when
+/// the file cannot be read.
+pub fn context_budget(kind: &str) -> Option<Vec<String>> {
+    let conf = fleet_base::checkout::local()
+        .map(|l| l.join("../.config/context-budget/budget.conf"))
+        .ok()?;
+    let text = std::fs::read_to_string(conf).ok()?;
+    let key = format!("CONTEXT_BUDGET_{}=", kind.to_uppercase());
+    Some(
+        text.lines()
+            .filter_map(|l| l.strip_prefix(key.as_str()))
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 /// `project_release_version <project>`: `v<version>` of its newest shipped tag, else nothing.

@@ -421,6 +421,51 @@ world_wt_private() {
   done < <(git -C "$REPO_ROOT" ls-files -t -- .config/hypr | sed -n 's/^[^S] //p')
 }
 
+@test "a MISLINKED settings.json relinked by --apply --missing leaves every account home on the new file (ar-12446)" {
+  world
+  printf '%s\n' '^/\.claude/settings\.json$' '^/\.claude/fleet$' >>"$PUB/.stow-local-ignore"
+  radd "$PUB" .claude/settings.json 'core'
+  radd "$PUB" .claude/fleet/settings.json 'fleet'
+  echo '.claude/settings.json -> .claude/fleet/settings.json' >"$PUB/.stow-local-links"
+  link .claude/settings.json "$PUB"
+  # claude-acct link shared it one hop to the file main resolved to then
+  mkdir -p "$HOME/.claude-alt" "$XDG_CONFIG_HOME/claude-acct"
+  printf 'main -\nalt %s\n' "$HOME/.claude-alt" >"$XDG_CONFIG_HOME/claude-acct/accounts"
+  ln -s "$(readlink -f "$PUB/.claude/settings.json")" "$HOME/.claude-alt/settings.json"
+  run "$DEPLOY" --apply --missing
+  assert_success
+  assert_output --partial 'relinked  ~/.claude/settings.json'
+  assert_output --partial 'shared    ~/.claude again with every account home'
+  local fleet; fleet=$(readlink -f "$PUB/.claude/fleet/settings.json")
+  assert_equal "$(readlink -f "$HOME/.claude/settings.json")" "$fleet"
+  assert_equal "$(readlink "$HOME/.claude-alt/settings.json")" "$fleet"
+  run "$DEPLOY" --apply --missing
+  assert_success
+  refute_output --partial 'shared    ~/.claude'
+}
+
+@test "a relinked settings.json wakes the sessions watching the file it left: new inode, same bytes (ar-12459)" {
+  # e7eeffde9e's layout: ~/.claude/settings.json still points at the repo's settings.json, which
+  # the pull already turned into the hook-less core. Claude Code watches that file, not the link.
+  world
+  printf '%s\n' '^/\.claude/settings\.json$' '^/\.claude/fleet$' >>"$PUB/.stow-local-ignore"
+  radd "$PUB" .claude/settings.json 'core'
+  radd "$PUB" .claude/fleet/settings.json 'fleet'
+  echo '.claude/settings.json -> .claude/fleet/settings.json' >"$PUB/.stow-local-links"
+  link .claude/settings.json "$PUB"
+  local core ino
+  core=$(readlink -f "$PUB/.claude/settings.json")
+  ino=$(stat -c %i "$core")
+  run "$DEPLOY" --apply --missing
+  assert_success
+  assert_output --partial "woke      the sessions watching $core"
+  [ "$(stat -c %i "$core")" != "$ino" ] || fail 'the old settings file kept its inode: no running session re-reads its hooks'
+  assert_equal "$(cat "$core")" 'core'
+  assert_equal "$(readlink -f "$HOME/.claude/settings.json")" "$(readlink -f "$PUB/.claude/fleet/settings.json")"
+  run git -C "$PUB" diff --stat -- .claude/settings.json
+  assert_output ''
+}
+
 @test "--missing: --check sees only MISSING, --apply links it and leaves a physical copy alone" {
   world
   radd "$PUB"  .local/bin/new-tool 'v1'
@@ -442,23 +487,6 @@ world_wt_private() {
   run "$DEPLOY" --check
   assert_failure
   assert_output --regexp 'MIRROR +private +\.local/bin/svc'
-}
-
-@test "--missing costs no readlink per deployed path: the copy checks it drops are never run (hc-2234)" {
-  # A readlink stub counts the calls. Every pass of autopull runs --missing, and the per-path
-  # readlink forks of the copy checks cost ctl-hel1 about 35s a pass, all of it dropped after.
-  local real; real=$(command -v readlink)
-  printf '#!/bin/sh\necho x >>"%s/readlink.calls"\nexec %s "$@"\n' "$SANDBOX" "$real" >"$SANDBOX/bin/readlink"
-  chmod +x "$SANDBOX/bin/readlink"
-  world
-  calls() { : >"$SANDBOX/readlink.calls"; run "$DEPLOY" "$@"; assert_success; wc -l <"$SANDBOX/readlink.calls"; }
-  local few_m few_c many_m many_c i
-  few_m=$(calls --check --missing) few_c=$(calls --check)
-  for i in 1 2 3 4 5 6 7 8 9 10; do radd "$PUB" ".local/bin/t$i" "t$i" && link ".local/bin/t$i" "$PUB"; done
-  many_m=$(calls --check --missing) many_c=$(calls --check)
-  assert_equal "$many_m" "$few_m"
-  # Negative control: the full check does read every path, so the stub sees the ten new ones.
-  [ "$many_c" -ge $((few_c + 10)) ] || fail "--check made $few_c then $many_c readlink calls; the stub counts nothing"
 }
 
 @test "--missing --apply with nothing missing does nothing and says so" {

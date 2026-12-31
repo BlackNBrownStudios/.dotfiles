@@ -12,15 +12,15 @@ mod ran;
 mod tests;
 mod worst;
 
-use crate::call;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::call;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::path::PathBuf;
 
 /// The name the tool's notes go by, on stderr and in the run's line.
 pub const NAME: &str = "session-outcomes";
 
-pub(crate) const DAY: i64 = 86_400; // mechanism: seconds in a day
+pub(crate) use fleet_base::clock::DAY;
 
 /// What the readers read, and the time their windows end at. `SO_OUT`, `SO_SESSIONS` and `SO_NOW`
 /// name others, as they do for the bash entry.
@@ -38,7 +38,7 @@ impl Stores {
             now: std::env::var("SO_NOW")
                 .ok()
                 .and_then(|t| t.parse().ok())
-                .unwrap_or_else(crate::clock::now),
+                .unwrap_or_else(fleet_base::clock::now),
         }
     }
 
@@ -125,7 +125,7 @@ pub fn verb(name: &str, args: &[String]) -> i32 {
             eprintln!("{}", r.text);
             r.code
         }
-        None => crate::EX_USAGE,
+        None => fleet_base::EX_USAGE,
     }
 }
 

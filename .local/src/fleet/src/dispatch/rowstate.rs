@@ -17,13 +17,13 @@ use super::op::Ops;
 use super::rowstate_facts::{over, report, Report};
 use super::stalled::answer;
 use super::{status, sys, verbs};
-use crate::call::{emit, say};
-use crate::clock;
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
-use crate::json::{self, field, Value};
 use crate::queue::itemevent::chain_event;
-use crate::var;
 use agent_core::files;
+use fleet_base::call::{emit, say};
+use fleet_base::clock;
+use fleet_base::json::{self, field, Value};
+use fleet_base::var;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -125,17 +125,13 @@ fn keep(file: &Path, prev: &Path, report: &Value) -> Result<(), String> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(cannot)?;
     }
-    let tmp = files::temp_beside(file);
-    let r = std::fs::write(&tmp, report.to_json() + "\n")
-        .map_err(cannot)
-        .and_then(|()| link(file, prev))
-        .and_then(|()| std::fs::rename(&tmp, file).map_err(cannot));
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    r
+    link(file, prev).and_then(|()| files::replace(file, report.to_json() + "\n").map_err(cannot))
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "commits a hard link of the record as prev"
+)]
 fn link(file: &Path, prev: &Path) -> Result<(), String> {
     if !file.is_file() {
         return Ok(());
@@ -322,7 +318,7 @@ pub(super) fn append(file: &Path, line: &str, keep: usize) -> std::io::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn one(text: &str) -> Value {
         json::parse(text).unwrap()

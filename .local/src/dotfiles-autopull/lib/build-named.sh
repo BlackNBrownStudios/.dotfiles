@@ -7,14 +7,14 @@
 # AUTOPULL_SELF to its own path for the --staged-round child.
 
 # installer_tools -> "<name><TAB><its built binary path in the public checkout>" per tool the installer builds
-# (its local_rust_tools, the list fleet-node ready reads).
+# (installation_scripts/local-rust-tools.list, the list fleet-node ready reads).
 installer_tools() {
-  local f="${REPOS[0]}/.local/src/installation_scripts/base_functions.sh" entry name
+  local f="${REPOS[0]}/.local/src/installation_scripts/local-rust-tools.list" entry name
   [ -r "$f" ] || return 0
-  bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$f" | while IFS= read -r entry; do
+  while IFS= read -r entry; do
     name=${entry%%:*}
     printf '%s\t%s\n' "$name" "$(bin_path "${REPOS[0]}" "${entry#*:}" "$name")"
-  done
+  done <"$f"
 }
 
 # staged_round -> attach_rust for BUILD_NAMES on one pass's budget, as build_named runs it under the pass

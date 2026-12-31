@@ -2,27 +2,22 @@
 //! `answer-names`, `resumable`, `dropped`) run here on agent-core's `Ask`, the one reader of an ask file; every
 //! other verb is a `store` op of the same name (`STORE_VERBS`), so a verb and its op are one code
 //! path. `--help` prints `usage.txt`; the design behind the verbs is `.config/agent-ask/README.md`.
-//! `store` is also callable by name (`agent-ask store <op> [-- words]`, what judge-eval and the
-//! tests read); its ops beyond the verbs (a bare `--` before the words ends the flags):
+//! `store` is also callable by name (`agent-ask store <op> [-- words]`, what the tests read); its
+//! ops beyond the verbs (a bare `--` before the words ends the flags):
 //! - `parked FILE`: exit 0 when FILE's `parked_until` is still ahead, else 1.
 //! - `named-options OPTIONS TEXT`: each option of `a|b|c` the text names, one a line.
-//! - `picks`: `id TAB options TAB answer` rows on stdin -> `id TAB option` for each answer that
-//!   names exactly one option (the judge's scoring reads them in one call, not one per ask).
 //! - `unset [--held] FILE KEY...`: remove those keys' lines in one locked rewrite; `--held`: the
 //!   caller holds the project's lock already.
 //! - `queue-changed`: touch the store's `.changed` marker.
-//! - `live-rules`: the live judge cells (ops.rs).
-//! - `setting KEY...`: each `AGENT_ASK_*` setting's value, one a line (`sys::Ctx`, their one home),
-//!   for a bash reader of the same numbers (judge-eval's live bar and demote list).
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2 (EX_BAD_CALL).
 
 use super::{list, state, EX_BAD_CALL, EX_MISSING};
-use crate::call::{Call, EX_USAGE};
-use crate::clock;
 use crate::store::drop;
 use agent_core::asks::{self, find, named_options, Ask, Scope};
 use agent_core::now_secs;
+use fleet_base::call::{Call, EX_USAGE};
+use fleet_base::clock;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -129,7 +124,7 @@ fn pending_count(root: &Path, key: &str, now: u64) -> usize {
 
 /// Home's Question count, the one every surface shows, `?` when it cannot be read (ar-4395).
 fn fleet_figure() -> String {
-    crate::output(
+    fleet_base::output(
         std::process::Command::new("hub-figure")
             .arg("needs_question")
             .stderr(std::process::Stdio::null()),
@@ -461,23 +456,9 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                 i32::from(!ask.is_some_and(|a| a.parked(now_secs()))),
             ))
         }
-        "setting" => {
-            let ctx = super::sys::Ctx::load(&[])?;
-            Ok((
-                lines(c.words.iter().map(|k| ctx.s(k).to_string()).collect()),
-                0,
-            ))
-        }
         "named-options" => {
             let (options, text) = (c.word(0, "options")?, c.word(1, "text")?);
             Ok((lines(named_options(options, text)), 0))
-        }
-        "picks" => {
-            let mut rows = String::new();
-            std::io::stdin()
-                .read_to_string(&mut rows)
-                .map_err(|e| format!("picks: stdin: {e}"))?;
-            Ok((picks(&rows), 0))
         }
         "unset" => {
             let file = c.word(0, "a file")?;
@@ -685,7 +666,7 @@ pub fn store(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()

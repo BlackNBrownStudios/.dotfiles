@@ -1,1 +1,1 @@
-../src/tmux/servers.sh
+../src/target/release/tmx

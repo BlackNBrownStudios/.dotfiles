@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use hub_core::action_table::{self, Args, Confirm, Record};
-use hub_core::flow::{Link, Rail, Toggle};
+use hub_core::flow::{Link, Toggle};
 use hub_core::intake_review::{Line, Review};
 use hub_core::queue::{Candidate, Item, State};
 use hub_core::session_actions::Snapshot;
@@ -32,15 +32,6 @@ fn row(name: &str, kv: &[(&str, &str)]) -> Option<Entry> {
     action_table::find(name).map(|d| Entry::row(&d, args(kv)))
 }
 
-/// The rows the pipeline lists for a row in `i`'s state: the rail's `actions` for that state id.
-pub fn actions_of(rail: &Rail, i: &Item) -> Vec<String> {
-    let key = serde_json::to_value(i.state)
-        .ok()
-        .and_then(|v| v.as_str().map(String::from))
-        .unwrap_or_default();
-    rail.actions.get(&key).cloned().unwrap_or_default()
-}
-
 /// The live session a session row on item `slug` acts on: the one unparked pane whose queue
 /// items hold the slug, read when the row runs, as the Sessions tab's actions re-read theirs.
 pub fn session_of(s: &Snapshot, slug: &str) -> Result<String, String> {
@@ -52,16 +43,12 @@ pub fn session_of(s: &Snapshot, slug: &str) -> Result<String, String> {
         .ok_or_else(|| format!("no live session holds {slug}"))
 }
 
-/// An item's menu: each row the pipeline lists for its state, on the record it acts on. An item row
-/// acts on the slug, a repo hold on the repo its PR is in for `HOLD_HOURS`, a session row on the
-/// live session holding the slug (found when it runs). A done item reopens only from a failed
-/// close, as on the web.
+/// An item's menu: each row it offers (`hub_core::flow::items::actions`, as on the web), on the
+/// record it acts on. An item row acts on the slug, a repo hold on the repo its PR is in for
+/// `HOLD_HOURS`, a session row on the live session holding the slug (found when it runs).
 pub fn item(i: &Item, actions: &[String]) -> Menu {
     let mut out = vec![];
     for name in actions {
-        if name == "item-reopen" && i.status.as_deref() != Some("failed") {
-            continue;
-        }
         let Some(def) = action_table::find(name) else {
             continue;
         };
@@ -123,6 +110,7 @@ fn plain(label: &str, describe: &str, run: Run) -> Entry {
         label: label.into(),
         describe: describe.into(),
         confirm: Confirm::No,
+        ask: None,
         danger: false,
         fields: vec![],
         run,
@@ -194,18 +182,7 @@ fn outbox(l: &Line) -> bool {
     l.owner.is_none()
 }
 
-/// Why a kept answer cannot be changed on `l`: no sweep reads it, or no dry run kept one yet.
-pub fn unkept(l: &Line) -> Option<String> {
-    if l.off {
-        return Some(format!(
-            "{}: no sweep reads it",
-            l.held.as_ref().map_or("inbox off", |h| h.full())
-        ));
-    }
-    l.hash
-        .is_none()
-        .then(|| "no kept answer yet: Propose keeps one".into())
-}
+pub use hub_core::flow::inbox::unkept;
 
 /// An inbox line's triage, then the inbox's own Propose, Apply and switches. The line's File
 /// as, Dup of, Skip and To sheet change its kept answer (`intake-change`), Move routes an outbox
@@ -252,63 +229,69 @@ pub fn inbox(r: &Review, l: Option<&Line>, approved: &BTreeSet<String>) -> Menu 
 }
 
 fn line(r: &Review, l: &Line) -> Vec<Entry> {
-    let hash = l.hash.as_deref().unwrap_or_default();
-    let change = |label: &str, kv: &[(&str, &str)], fields: Vec<Field>| {
-        let mut a = vec![("target", hash)];
-        a.extend_from_slice(kv);
-        row("intake-change", &a).map(|mut e| {
-            e.label = label.into();
-            e.fields = fields;
-            match unkept(l) {
-                Some(why) => e.off(why),
-                None => e,
-            }
+    hub_core::flow::inbox::controls(l)
+        .into_iter()
+        .filter_map(|v| {
+            let mut e = line_entry(r, l, v.key)?;
+            e.label = v.label.into();
+            e.off = v.off.map(|w| w.full().to_string());
+            Some(e)
         })
-    };
-    let rows = Field {
-        value: l.written().to_string(),
-        ..Field::new("rows", "rows to file", true)
-    };
-    let mut out: Vec<Entry> = [
-        change("File as", &[("action", "file")], vec![rows]),
-        change(
-            "Dup of",
-            &[("action", "dup")],
-            vec![Field::new("id", "the row it duplicates", true)],
+        .collect()
+}
+
+fn line_entry(r: &Review, l: &Line, verb: &str) -> Option<Entry> {
+    let hash = l.hash.as_deref().unwrap_or_default();
+    let (action, fields) = match verb {
+        "file" => (
+            "file",
+            vec![Field {
+                value: l.written().into(),
+                ..Field::new("rows", "rows to file", true)
+            }],
         ),
-        change(
-            "Skip",
-            &[("action", "skip")],
-            vec![Field::new("why", "why", true)],
-        ),
-        change("To sheet", &[("action", "file"), ("lane", "human")], vec![]),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    if outbox(l) {
-        out.extend(row("outbox-move", &[("target", &l.raw_line)]).map(|mut e| {
+        "dup" => ("dup", vec![Field::new("id", "the row it duplicates", true)]),
+        "skip" => ("skip", vec![Field::new("why", "why", true)]),
+        "sheet" => ("file", vec![]),
+        "move" => {
+            let mut e = row("outbox-move", &[("target", &l.raw_line)])?;
             e.fields = vec![Field::new(
                 "project",
                 format!("project ({})", r.projects.join(" ")),
                 true,
             )];
-            if l.off {
-                e = e.off(l.held.as_ref().map_or("inbox off", |h| h.full()));
-            }
-            e
-        }));
-        out.extend(row("outbox-drop", &[("target", &l.raw_line)]));
-    } else {
-        let owner = l.owner.as_deref().unwrap_or_default();
-        let at = [
-            ("target", l.raw_line.as_str()),
-            ("project", &l.from),
-            ("owner", owner),
-        ];
-        out.extend(row("inbox-drop", &at));
+            return Some(e);
+        }
+        "edit" | "drop" => return line_write(l, verb),
+        _ => return None,
+    };
+    let mut kv = vec![("target", hash), ("action", action)];
+    if verb == "sheet" {
+        kv.push(("lane", "human"));
     }
-    out
+    let mut e = row("intake-change", &kv)?;
+    e.fields = fields;
+    Some(e)
+}
+
+fn line_write(l: &Line, verb: &str) -> Option<Entry> {
+    let store = if outbox(l) { "outbox" } else { "inbox" };
+    let mut kv = vec![("target", l.raw_line.as_str())];
+    if !outbox(l) {
+        kv.extend([
+            ("project", l.from.as_str()),
+            ("owner", l.owner.as_deref().unwrap_or_default()),
+            ("profile", l.profile.as_str()),
+        ]);
+    }
+    let mut e = row(&format!("{store}-{verb}"), &kv)?;
+    if verb == "edit" {
+        e.fields = vec![Field {
+            value: l.written().into(),
+            ..Field::new("to", "line", true)
+        }];
+    }
+    Some(e)
 }
 
 /// A rail stage's switch, as agent-web's rail flips it: a running or gate-paused one holds for
@@ -420,15 +403,12 @@ mod tests {
             &acts(&["interrupt", "item-cancel"]),
         );
         assert_eq!(names(&run)[1], "Stop and cancel");
-        let ok = item(
-            &item_in(State::Done, Some("ok"), None),
-            &acts(&["item-reopen"]),
-        );
+        // What the item offers is hub-core's, the web's own rule: the menu lists what it keeps.
+        let by = std::collections::BTreeMap::from([("done".to_string(), acts(&["item-reopen"]))]);
+        let offered = |i: &Item| item(i, &hub_core::flow::items::actions(&by, i));
+        let ok = offered(&item_in(State::Done, Some("ok"), None));
         assert!(ok.entries.is_empty());
-        let failed = item(
-            &item_in(State::Done, Some("failed"), None),
-            &acts(&["item-reopen"]),
-        );
+        let failed = offered(&item_in(State::Done, Some("failed"), None));
         assert_eq!(names(&failed), ["Reopen"]);
         assert_eq!(
             failed.entries[0]
@@ -486,6 +466,9 @@ mod tests {
             hash: hash.map(Into::into),
             says: None,
             off,
+            writer: None,
+            trace: None,
+            row: None,
         }
     }
 
@@ -521,11 +504,12 @@ mod tests {
         assert_eq!(
             names(&m),
             [
-                "File as",
-                "Dup of",
-                "Skip",
+                "File as...",
+                "Dup of...",
+                "Skip: why",
                 "To sheet",
-                "Move",
+                "Move to...",
+                "Edit",
                 "Drop",
                 "Propose",
                 "Apply 0 approved",
@@ -537,7 +521,7 @@ mod tests {
             "File as starts from the line"
         );
         assert!(
-            m.entries[7].off.is_some(),
+            m.entries[8].off.is_some(),
             "nothing approved, nothing to apply"
         );
         let unread = waiting("lab", Some("human"), None, false);

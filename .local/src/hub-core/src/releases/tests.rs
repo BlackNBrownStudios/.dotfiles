@@ -112,7 +112,17 @@ fn exceptions_lead_worst_first_and_the_summary_counts_every_status() {
     let ids: Vec<&str> = r.rows.iter().map(|x| x.id.as_str()).collect();
     assert_eq!(ids, ["d-prod", "e-prod", "c-prod", "a-prod", "b-prod"]);
     assert_eq!(
-        r.summary,
+        tally(r.apps.iter().map(|a| a.status.as_str())),
+        [
+            ("drift", 1, Level::Bad),
+            ("not read", 1, Level::Warn),
+            ("floating", 1, Level::Warn),
+            ("ok", 1, Level::Ok),
+            ("unreleased", 1, Level::Ok)
+        ]
+    );
+    assert_eq!(
+        r.says(),
         "5 apps: 1 drift, 1 not read, 1 floating, 1 ok, 1 unreleased"
     );
     let apps: Vec<&str> = r.apps.iter().map(|x| x.project.as_str()).collect();
@@ -417,7 +427,10 @@ fn an_app_with_nothing_read_is_amber_and_leads() {
         ("not read", Level::Warn)
     );
     assert_eq!((game.live_text.full(), game.unread), ("not read", 2));
-    assert_eq!(r.summary, "2 apps: 1 not read, 1 ok");
+    assert_eq!(
+        tally(r.apps.iter().map(|a| a.status.as_str())),
+        [("not read", 1, Level::Warn), ("ok", 1, Level::Ok)]
+    );
 }
 
 #[test]
@@ -962,4 +975,24 @@ fn deploys_today_counts_the_ok_ones_since_midnight_per_app_busiest_first() {
         [("a".to_string(), 2), ("b".to_string(), 1)]
     );
     assert!(Releases::default().deploys_today(0).is_empty());
+}
+
+#[test]
+fn a_whole_commit_hash_is_said_short_and_a_tag_whole() {
+    let sha = "62a8865007df8fa75e07d00ce3315ea5e7a4554b";
+    assert_eq!(short_version(sha), "62a8865");
+    assert_eq!(short_version("v0.6.3-apociseum1"), "v0.6.3-apociseum1");
+    assert_eq!(short_version("sha256:f6140a7b8e4f"), "sha256:f6140a7b8e4f");
+    let side = Side {
+        version: Some(sha.into()),
+        ..Side::default()
+    };
+    assert_eq!(side.text("none"), "62a8865");
+}
+
+#[test]
+fn a_status_word_has_one_level_whatever_sits_beside_it() {
+    assert_eq!(word_level("ok"), Level::Ok);
+    assert_eq!(word_level("drift"), Level::Bad);
+    assert_eq!(word_level("brand-new"), Level::Warn);
 }

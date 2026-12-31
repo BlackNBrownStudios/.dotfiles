@@ -1,7 +1,7 @@
 //! Thin wrappers over the `tmux` CLI: list-panes, capture-pane, and the jump.
 //!
 //! Sessions live on several tmux SERVERS, one per socket (`hub`, `lab`, ... see
-//! `.local/src/tmux/servers.sh`). A bare `tmux` only reaches `$TMUX`'s server, or the
+//! `.local/src/fleet/src/tmx/`). A bare `tmux` only reaches `$TMUX`'s server, or the
 //! `default` socket from outside tmux, which does not exist here. So every call names
 //! its server with `-L`, and a target is `<server>/<session>:<window>`.
 
@@ -101,9 +101,9 @@ fn answers(server: &str) -> Result<bool, String> {
 
 /// Does `server` (`$TMUX`'s own, or the default socket, when empty) have a session named exactly
 /// `session` (`has-session -t =<session>`, so `d` does not match `dev`)? False too when `run` could
-/// not run tmux. `run` runs the command, so a caller keeps its own spawn policy (fleet's
-/// `crate::status` retries ETXTBSY, ar-10332). The one copy: claude-acct's park and the shepherd's
-/// pass session call it.
+/// not run tmux. `run` runs the command, so a caller keeps its own spawn policy (the
+/// fleet's `fleet_base::status` retries ETXTBSY, ar-10332). The one copy: claude-acct's park and the
+/// shepherd's pass session call it.
 pub fn has_session(
     server: &str,
     session: &str,

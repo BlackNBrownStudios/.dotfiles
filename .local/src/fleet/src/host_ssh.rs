@@ -10,8 +10,9 @@
 //!   skipped by every later call of the run (hp-victus, out of memory, kept the link up while its
 //!   command never returned, and held calls 2 to 50 min, 2026-12-10, ar-646)
 
-use crate::json::Value;
-use crate::{hosts, rc_of, status, var};
+use crate::{hosts, rc_of};
+use fleet_base::json::Value;
+use fleet_base::{status, var};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -116,22 +117,30 @@ fn bare_assignment(w: &str) -> bool {
         && !value.contains(|b: char| b.is_whitespace() || ";&|".contains(b))
 }
 
-fn is_queue(cmd: &str) -> bool {
-    cmd.rsplit('/').next() == Some("agent-queue")
+/// True when any word names agent-queue or kblab, by name or path: behind a NAME=VALUE word, env or
+/// timeout, or inside a bash -c string (ar-11225). A word that only mentions one matches too, and is
+/// harmless: that command gets an item it does not read. Gates only AGENT_QUEUE_ITEM (`identity`).
+fn is_queue(cmd: &[String]) -> bool {
+    let joined = cmd.join(" ");
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
+    ["agent-queue", "kblab"].iter().any(|tool| {
+        joined.match_indices(tool).any(|(i, _)| {
+            !part(joined[..i].chars().next_back()) && !part(joined[i + tool.len()..].chars().next())
+        })
+    })
 }
 
-/// The caller's queue identity as quoted env assignments, for an agent-queue command only, so a worker
-/// add files as this session's and its cancel is not refused as the human's (ar-5070). Any other command
-/// gets none: a forwarded AGENT_QUEUE_ITEM would make a hand `fleet-dispatch start` a dispatch pull.
-pub fn identity(cmd: &str, e: &Env) -> String {
-    if !is_queue(cmd) {
-        return String::new();
-    }
+/// The caller's queue identity as quoted env assignments, so a worker add lists this session and its own
+/// cancel there is not refused as the human's (ar-5070). The session goes with every call: a script file,
+/// a script on stdin or agent-land reaches agent-queue without naming it, and read as the human (ar-11256).
+/// The item goes only with a call that names the queue (`is_queue`): a process that holds it reads as that
+/// item's worker (dispatch closers, agent-land's implied item). A tmux server a call boots drops both (.tmux.conf).
+pub fn identity(cmd: &[String], e: &Env) -> String {
     let mut ids = vec![];
     if !e.queue_session.is_empty() {
         ids.push(format!("CLAUDE_CODE_SESSION_ID={}", e.queue_session));
     }
-    if !e.queue_item.is_empty() {
+    if !e.queue_item.is_empty() && is_queue(cmd) {
         ids.push(format!("AGENT_QUEUE_ITEM={}", e.queue_item));
     }
     quoted(&ids)
@@ -165,23 +174,19 @@ pub fn ssh_argv(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> Vec<Str
     v.extend(opts.iter().cloned());
     v.push(dest.into());
     v.push(REMOTE_ENV.into());
-    v.push(format!(
-        "{}{}",
-        identity(cmd.first().map_or("", String::as_str), e),
-        quoted(cmd)
-    ));
+    v.push(format!("{}{}", identity(cmd, e), quoted(cmd)));
     v
 }
 
 /// The call on this machine, as ssh runs it on a worker: ~/.local/bin first on PATH, a UTF-8 LANG when none
-/// is set, outside the caller's tmux client (a login over ssh is in none), and the queue identity only for
-/// an agent-queue command.
+/// is set, outside the caller's tmux client (a login over ssh is in none), and the queue identity as
+/// `identity` sends it: the session always, the item only for a call that names the queue.
 pub fn here_argv(cmd: &[String], e: &Env) -> Vec<String> {
     let mut v: Vec<String> = ["env", "-u", "TMUX", "-u", "TMUX_PANE"]
         .map(String::from)
         .into();
-    if !is_queue(cmd.first().map_or("", String::as_str)) {
-        v.extend(["-u", "AGENT_QUEUE_ITEM", "-u", "CLAUDE_CODE_SESSION_ID"].map(String::from));
+    if !is_queue(cmd) {
+        v.extend(["-u", "AGENT_QUEUE_ITEM"].map(String::from));
     }
     let lang = if e.lang.is_empty() {
         "C.UTF-8"
@@ -217,7 +222,7 @@ fn spawn(argv: &[String], e: &Env) -> i32 {
 /// `cmd` with `text` on its stdin, closed once written: a command that exits before reading all of it
 /// still reports its own exit.
 fn fed(cmd: &mut Command, text: &str) -> std::io::Result<i32> {
-    let mut child = crate::spawn(cmd.stdin(Stdio::piped()))?;
+    let mut child = fleet_base::spawn(cmd.stdin(Stdio::piped()))?;
     if let Some(mut w) = child.stdin.take() {
         let _ = std::io::Write::write_all(&mut w, text.as_bytes());
     }
@@ -259,13 +264,37 @@ pub fn run(worker: &str, cmd: Vec<String>, e: &Env) -> i32 {
 
 /// [`run`] against `roster`, read from FLEET_HOSTS_JSON or the inventory when none is given.
 fn run_in(worker: &str, cmd: Vec<String>, e: &Env, roster: Option<&[Value]>) -> i32 {
+    match route(worker, cmd, roster) {
+        Ok((cmd, None)) => spawn(&here_argv(&cmd, e), e),
+        Ok((cmd, Some((dest, opts)))) => ssh(&dest, &opts, &cmd, e),
+        Err(rc) => rc,
+    }
+}
+
+/// The argv [`run`] starts for `worker`, with no deadline: for a caller that runs it itself (tmx
+/// attaches over it, and reads a reply back). The exit when there is none to start.
+pub fn argv(worker: &str, cmd: Vec<String>, e: &Env) -> Result<Vec<String>, i32> {
+    Ok(match route(worker, cmd, None)? {
+        (cmd, None) => here_argv(&cmd, e),
+        (cmd, Some((dest, opts))) => ssh_argv(&dest, &opts, &cmd, e),
+    })
+}
+
+/// The command as it runs, and the worker's ssh dest and options (None: this machine); the exit when
+/// there is no command or no such worker.
+#[allow(clippy::type_complexity)]
+fn route(
+    worker: &str,
+    cmd: Vec<String>,
+    roster: Option<&[Value]>,
+) -> Result<(Vec<String>, Option<(String, Vec<String>)>), i32> {
     let cmd = legacy(cmd);
     if !has_command(&cmd) {
         eprintln!("{NO_COMMAND}");
-        return 2;
+        return Err(2);
     }
     if worker == hosts::this_host() {
-        return spawn(&here_argv(&cmd, e), e);
+        return Ok((cmd, None));
     }
     let read;
     let roster = match roster {
@@ -278,10 +307,10 @@ fn run_in(worker: &str, cmd: Vec<String>, e: &Env, roster: Option<&[Value]>) -> 
     let Some(row) = roster.iter().find(|r| r.str_at("name") == worker) else {
         let group = hosts::Cfg::from_env().group;
         eprintln!("fleet-hosts: {worker} is not in {group}");
-        return hosts::SSH_LOST;
+        return Err(hosts::SSH_LOST);
     };
-    let opts = ["-p".to_string(), row.at("port").text()];
-    ssh(row.str_at("dest"), &opts, &cmd, e)
+    let opts = vec!["-p".to_string(), row.at("port").text()];
+    Ok((cmd, Some((row.str_at("dest").to_string(), opts))))
 }
 
 /// The worker side of [`put`]: stdin to `<root>/<path>.tmp`, renamed over `<root>/<path>` only when it
@@ -307,7 +336,7 @@ pub fn put(worker: &str, path: &str, stale: &[&str], text: &str, roster: &str) -
         feed: Some(text.into()),
         ..Env::from_env()
     };
-    run_in(worker, cmd, &e, Some(&crate::json::values(roster))) == 0
+    run_in(worker, cmd, &e, Some(&fleet_base::json::values(roster))) == 0
 }
 
 #[cfg(test)]
@@ -387,19 +416,57 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_identity_goes_to_agent_queue_alone() {
+    fn the_session_goes_with_every_call_and_the_item_with_a_queue_call_alone() {
         let e = Env {
             queue_session: "s1".into(),
             queue_item: "it's".into(),
             ..env()
         };
         assert_eq!(
-            identity("/x/agent-queue", &e),
+            identity(&w(&["/x/agent-queue"]), &e),
             r"'CLAUDE_CODE_SESSION_ID=s1' 'AGENT_QUEUE_ITEM=it'\''s' "
         );
-        // NEGATIVE CONTROL: any other command, and a caller with none
-        assert_eq!(identity("fleet-dispatch", &e), "");
-        assert_eq!(identity("agent-queue", &env()), "");
+        // A script, bash -s or agent-land reaches agent-queue unnamed: the session still goes (ar-11256).
+        for cmd in [
+            &["bash", "/tmp/x.sh"][..],
+            &["bash", "-s"],
+            &["agent-land", "7"],
+        ] {
+            assert_eq!(
+                identity(&w(cmd), &e),
+                "'CLAUDE_CODE_SESSION_ID=s1' ",
+                "{cmd:?}"
+            );
+        }
+        // NEGATIVE CONTROL: the item never goes to a command that names no queue tool, nor any id from a caller with none
+        assert_eq!(
+            identity(&w(&["fleet-dispatch"]), &e),
+            "'CLAUDE_CODE_SESSION_ID=s1' "
+        );
+        assert_eq!(identity(&w(&["agent-queue"]), &env()), "");
+    }
+
+    #[test]
+    fn a_queue_tool_behind_another_first_word_is_still_a_queue_call() {
+        for cmd in [
+            w(&["kblab", "item", "drop", "x"]),
+            w(&["X=1", "agent-queue", "drop", "x"]),
+            w(&["env", "X=1", "/h/.local/bin/kblab", "item"]),
+            w(&["timeout", "20", "agent-queue", "drop", "x"]),
+            w(&["bash", "-c", "cd / && agent-queue drop \"$1\"", "_", "x"]),
+            w(&["X=1; agent-queue drop x"]),
+        ] {
+            assert!(is_queue(&cmd), "{cmd:?}");
+        }
+        // NEGATIVE CONTROL: a longer name that holds one is another program.
+        assert!(!is_queue(&w(&[
+            "sh",
+            "-c",
+            "true",
+            "dotfiles-agent-queue-x",
+            "kblab-menu",
+            "my.kblab"
+        ])));
     }
 
     #[test]
@@ -432,14 +499,14 @@ mod tests {
     }
 
     #[test]
-    fn the_call_here_drops_tmux_and_the_queue_identity_unless_it_is_agent_queue() {
+    fn the_call_here_drops_tmux_and_the_item_unless_it_is_agent_queue() {
         let e = Env {
             lang: "en_US.UTF-8".into(),
             ..env()
         };
         assert_eq!(
             here_argv(&w(&["true"]), &e).join(" "),
-            "env -u TMUX -u TMUX_PANE -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID PATH=/h/.local/bin:/bin LANG=en_US.UTF-8 true"
+            "env -u TMUX -u TMUX_PANE -u AGENT_QUEUE_ITEM PATH=/h/.local/bin:/bin LANG=en_US.UTF-8 true"
         );
         let q = here_argv(&w(&["agent-queue", "show"]), &env());
         assert_eq!(

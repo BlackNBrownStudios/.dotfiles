@@ -84,12 +84,12 @@ const SETTABLE: &[&str] = &[
     "provider_tries",
     "ladder_provider_end",
     "rerun_tries",
-    "regate_wait",
     "queue_stall",
     "queue_stall_given",
     "steps_read",
     "pr_owner",
     "held_prs",
+    "keeps",
     "fix_human",
     "merge_ask",
     "cost_usd",
@@ -512,8 +512,7 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
             "tags" if !v.trim().is_empty() => {
                 let w = world(s)?;
                 let own = gate::own_prs(&s.dir, &c.slug, &own_set).map_err(die)?;
-                let board = !env("AQ_BOARD_GATE").is_empty();
-                gate::check_tags(&w, v, Some(&c.slug), &own, board).map_err(die)?;
+                gate::check_tags(&w, v, Some(&c.slug), &own, false).map_err(die)?;
             }
             "takes" if !v.is_empty() => {
                 let r = takes::takes_resolve(&story::Real, v, false);
@@ -869,7 +868,7 @@ fn row_op(s: &Setting, op: &str, more: Vec<String>) -> Result<i32, i32> {
 /// the row's priority, a moved row and the rows taken or let go. Its exit.
 pub(super) fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
     let ends = Ends::read(s)?;
-    let c = &tagverb::early(s, c)?;
+    let c = &tagverb::early(s, &tagverb::board_spelled(c))?;
     let p = pre(s, c, &ends)?;
     let (mut f, before) = set_locked(s, c, &p, &ends)?;
     if c.file.is_empty() {
@@ -1091,7 +1090,7 @@ mod tests {
     use super::super::hold::tests::{item as item_file, pr_glue, world as hold_world};
     use super::super::moveverbs::owned;
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn words(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
@@ -1429,6 +1428,34 @@ mod tests {
         assert!(!plain.iter().any(|(k, _)| k == "after_by_hand"));
         assert!(pairs.contains(&pair("takes", "ar:ar-1")));
         assert!(pairs.contains(&pair("phases", "3 4")));
+    }
+
+    // ar-12698: ar-12683's after: hold was empty once its session set pr=. A set writes the keys it names and drops
+    // only merged:, so the header it rewrites keeps every other line, after: and its hand mark included.
+    #[test]
+    fn a_set_pr_keeps_the_items_after_hold() {
+        let s = Scratch::new("set-pr-after");
+        let f = s.0.join("ar-2.md");
+        let head = "slug: ar-2\nafter: ar-1 base-p1\nafter_by_hand: yes\nplan: /p.md\nopen_pr: o/r#7\n---\nthe task\n";
+        for set in [
+            "pr=o/r#7",
+            "pr=o/r#7 open_pr=o/r#7",
+            "pr=https://github.com/o/r/pull/7 session=x",
+        ] {
+            std::fs::write(&f, head).unwrap();
+            let pairs = writes(&words(set), "", &["x".to_string()], "o/r#7", true);
+            write_header(&f, &pairs, &[]).unwrap();
+            let text = std::fs::read_to_string(&f).unwrap();
+            assert!(text.contains("\nafter: ar-1 base-p1\n"), "{set}: {text}");
+            assert!(text.contains("\nafter_by_hand: yes\n"), "{set}: {text}");
+            assert!(text.contains("\npr: o/r#7\n"), "{set}: {text}");
+        }
+        // NEGATIVE CONTROL: a set that names after= changes the hold, so the asserts above read the field.
+        std::fs::write(&f, head).unwrap();
+        let pairs = writes(&words("after=ar-9"), "", &[], "", false);
+        write_header(&f, &pairs, &[]).unwrap();
+        let text = std::fs::read_to_string(&f).unwrap();
+        assert!(text.contains("\nafter: ar-9\n") && !text.contains("ar-1 base-p1"));
     }
 
     #[test]

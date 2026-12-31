@@ -17,13 +17,14 @@ pub(crate) fn stages() -> Stages {
     Stages::of(Ok(agent_core::stages::fixture()), &Holds::default())
 }
 
-/// An agent board of `open` rows: 70 working, 5 next, the rest under a hold.
+/// An agent board of `open` rows, 5 next and the rest under a hold, with 70 more started.
 pub(crate) fn agents(open: usize) -> BoardCount {
-    let on_work = open - 75;
+    let planned = open - 5;
     serde_json::from_value(serde_json::json!({
         "open": open,
-        "sorted": {"as_of": 1, "working": 70, "next": 5, "on_work": on_work,
-            "reasons": [{"reason": "hold", "says": "under a hold", "n": on_work}]},
+        "sorted": {"as_of": 1, "started": 70, "next": 5, "planned": planned, "scheduled": 0,
+            "human": 0, "stuck": 0, "off": 0,
+            "reasons": [{"group": "planned", "reason": "hold", "says": "under a hold", "n": planned}]},
     }))
     .unwrap()
 }
@@ -1416,9 +1417,6 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
     use crate::tasks::{self, Row};
     let today = "2026-12-07";
     let (rows, items) = listed_tasks(today);
-    let mut counts = tasks::stage_counts(&rows, today);
-    // Done's list (217 closes on 2026-12-08) is not its count: the bar's 127 shipped is (ar-8396).
-    counts.insert("done".into(), 217);
     let q = shipped(
         Queue {
             items,
@@ -1426,7 +1424,8 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
         },
         0,
     );
-    let rail = Rail::build_counted(Some(&q), None, fed(), &stages(), 0, Some(&counts));
+    // The rail counts the queue's items alone; the list it opens also reads the feed (ar-12766).
+    let rail = Rail::build(Some(&q), None, fed(), &stages(), 0);
     let listed = |s: &str| {
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
@@ -1439,12 +1438,37 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
     }
     let shipped_today = q.done_today(0).unwrap().shipped.to_string();
     assert_eq!(shipped_today, "1", "the fixture ships one item");
-    assert_eq!(
-        node_at(&rail, "done").count,
-        Some(shipped_today),
-        "the bar's shipped count, not the 217 its table lists"
-    );
-    // The control: with the queue unread, done says it does not know, never the list's 217.
-    let unread = Rail::build_counted(None, None, fed(), &stages(), 0, Some(&counts));
+    assert_eq!(node_at(&rail, "done").count, Some(shipped_today));
+    // The control: with the queue unread, done and the queue states say they do not know, never 0.
+    let unread = Rail::build(None, None, fed(), &stages(), 0);
     assert_eq!(node_at(&unread, "done").count, None);
+    let failed = Queue {
+        errors: vec![Shown::note(&format!("{LIST_FAILED}: down"))],
+        ..Queue::default()
+    };
+    let failed = Rail::build(Some(&failed), None, fed(), &stages(), 0);
+    for k in ["queued", "running", "review"] {
+        assert_eq!(node_at(&failed, k).count, None, "{k}");
+    }
+}
+
+/// Two live items on one board row are one task: the rail says 1 running, as agent-web's Flow
+/// table for running lists, where the queue's own per-item count says 2 (ar-12766). Before it, the
+/// bar's chain and the hub counted the queue's items and agent-web counted the list.
+#[test]
+fn two_items_on_one_board_row_count_once_on_every_rail() {
+    let item = |slug: &str| Item {
+        slug: slug.into(),
+        state: State::Running,
+        project: "dotfiles".into(),
+        row_id: Some("dotfiles:ar-1".into()),
+        ..Item::default()
+    };
+    let q = Queue {
+        items: vec![item("a"), item("b")],
+        ..Queue::default()
+    };
+    assert_eq!(q.count(State::Running), 2, "the queue counts each item");
+    let rail = Rail::build(Some(&q), None, fed(), &stages(), 0);
+    assert_eq!(node_at(&rail, "running").count.as_deref(), Some("1"));
 }

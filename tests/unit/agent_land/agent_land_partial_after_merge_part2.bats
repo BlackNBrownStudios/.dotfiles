@@ -221,7 +221,7 @@ load 'common'
   assert_output --partial 'ship is requeued behind hold forgejo with me/.dotfiles-private#42 in open_pr:'
   assert_output --partial '(/wind-down, not auto)'
   run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
-  assert_line 'tags: hold:forgejo'
+  assert_line 'tags: hold/forgejo'
   assert_line 'open_pr: me/.dotfiles-private#42'
   run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
   assert_failure

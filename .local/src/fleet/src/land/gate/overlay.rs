@@ -7,12 +7,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::process::Command;
 
 use super::ctx::{cut, git, run, Ctx};
-use super::{die, fail, handoff, hold, split, Gate};
+use super::{die, fail, hold, split, Gate};
 use crate::land::outage;
 use crate::land::plumb::{lastline, origin_owner, Forge};
 
@@ -23,27 +21,29 @@ const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (`private_main`) at
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
-/// A guard on one agent-core build, counted from when it holds the host's build slot. The wait for the slot has no limit:
-/// it ends when the holder exits, and a limit on it failed a passed PR behind another session's 27 minute job (ar-11171).
-/// The wait for room in the user slice is build-scope.sh's, and the landing is then refused, to be re-run (ar-11029).
-/// measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
-const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 27x the cold build
-/// A guard on one GitHub call for a CI build of agent-core: past it the gate builds here. measured: a download of the
+/// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit. measured: a download of the
 /// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
-
-/// How often the PR is read for a conflict with the base while the build waits for its slot or runs.
-/// No event says the base moved: a push to the forge reaches this host through no hook, so the one loop samples it.
-const WATCH_SECS: u64 = 30; // mechanism: one fetch and a local merge-tree, about the pace of build-scope's own waiting line
-
-/// The wait for a build's processes to exit after TERM, before KILL.
-const END_SECS: u64 = 10; // mechanism: a guard on a build that ignores TERM
 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
 pub const REPO: &str = "BlackNBrownStudios/.dotfiles";
 
+/// The one base whose tip the merge queue builds, so a tests.yml run of its own fits it; any other base gets one
+/// (`Trees::base_run`).
+const QUEUED: &str = "main";
+
 /// The search for the open private PR whose first Item: line names the landing's item, under the owner given.
 pub type Search = Box<dyn Fn(&Ctx, &str) -> Result<Option<String>, String>>;
+
+/// Whether the PR is the public repo's, the one this gate checks.
+fn ours(c: &Ctx, conf: &Conf) -> bool {
+    c.pr_ref
+        .rsplit_once('#')
+        .is_some_and(|(me, _)| me.eq_ignore_ascii_case(&conf.repo))
+}
+
+/// Whether the PR waits in its base's merge queue; Err is a failed read.
+pub type Queued = Box<dyn Fn(&Ctx) -> Result<bool, String>>;
 
 /// What one gate reads from where it runs: its checkout, the environment and the forge. Read once a landing
 /// (`Conf::from_env`), so a test gives each gate its own and runs them side by side.
@@ -60,31 +60,28 @@ pub struct Conf {
     pub vendor: String,
     pub fetch_timeout: String,
     pub suite_timeout: String,
-    pub build_timeout: String,
-    /// build-scope's wait for room in the user slice, "" for its own.
-    pub room: String,
-    /// How often the PR is read for a conflict while a build runs.
-    pub watch: Duration,
     pub search: Search,
+    pub queued: Queued,
     /// Every line the gate printed, in order.
     said: RefCell<Vec<String>>,
 }
 
 impl Conf {
     pub fn from_env(c: &Ctx) -> Conf {
-        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", crate::var("HOME")));
+        let cache = crate::var_or(
+            "XDG_CACHE_HOME",
+            &format!("{}/.cache", fleet_base::var("HOME")),
+        );
         Conf {
             repo: crate::var_or("AGENT_LAND_OVERLAY_REPO", REPO),
             private: crate::var_or("AGENT_LAND_OVERLAY_PRIVATE", &c.priv_dir),
             dir: ".".into(),
             root: PathBuf::from(cache).join("agent-land"),
-            vendor: crate::var("AGENT_LAND_OVERLAY_VENDOR"),
+            vendor: fleet_base::var("AGENT_LAND_OVERLAY_VENDOR"),
             fetch_timeout: FETCH_TIMEOUT.into(),
             suite_timeout: SUITE_TIMEOUT.into(),
-            build_timeout: BUILD_TIMEOUT.into(),
-            room: String::new(),
-            watch: watch_tick(),
             search: Box::new(split::item_pr),
+            queued: Box::new(|c| crate::land::queue::in_queue(&c.pr_ref)),
             said: RefCell::default(),
         }
     }
@@ -199,12 +196,16 @@ fn new_reds(base: &BTreeSet<String>, head: &BTreeSet<String>) -> Vec<String> {
 struct Trees<'a> {
     c: &'a Ctx,
     conf: &'a Conf,
+    /// The public base tip, whose CI build may be the landed tree's too (`ci_core`).
+    base: String,
     dir: PathBuf,
     vendor: PathBuf,
     suites: BTreeSet<String>,
-    /// The `.local/bin` names the landing adds or deletes (`calls::changed`), read for private callers at every pair.
+    /// The command paths the landing adds or deletes (`calls::changed`), read for private callers at every pair.
     changed: Vec<String>,
     seen: HashMap<(String, String), BTreeSet<String>>,
+    /// Set once a CI build of the base tip's own inputs fit it (`ci_core`), the proof `behind` asks for.
+    base_fit: std::cell::Cell<bool>,
 }
 
 impl Drop for Trees<'_> {
@@ -223,7 +224,7 @@ fn sweep(root: &Path) {
             continue;
         };
         let pid = rest.strip_prefix('.').and_then(|p| p.parse().ok());
-        if !pid.is_some_and(crate::signals::running) {
+        if !pid.is_some_and(fleet_base::signals::running) {
             // What cannot be removed is tried again by the next gate.
             let _ = std::fs::remove_dir_all(e.path()).or_else(|_| std::fs::remove_file(e.path()));
         }
@@ -244,6 +245,7 @@ impl<'a> Trees<'a> {
     fn new(
         c: &'a Ctx,
         conf: &'a Conf,
+        base: &str,
         suites: BTreeSet<String>,
         changed: Vec<String>,
     ) -> Gate<Trees<'a>> {
@@ -258,11 +260,13 @@ impl<'a> Trees<'a> {
         let mut t = Trees {
             c,
             conf,
+            base: base.to_string(),
             dir,
             vendor: PathBuf::new(),
             suites,
             changed,
             seen: HashMap::new(),
+            base_fit: std::cell::Cell::new(false),
         };
         let clone = |from: &str, to: &str| {
             git(&[
@@ -296,6 +300,10 @@ impl<'a> Trees<'a> {
 
     /// The vendored bats of this checkout or the stowed one, else the ones the head's own setup steps vendor.
     // gate: none
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves the vendored tests and a built binary into the overlay"
+    )]
     fn bats(&self) -> Gate<PathBuf> {
         let top = git(&["-C", &self.conf.dir, "rev-parse", "--show-toplevel"]).unwrap_or_default();
         let known = [
@@ -435,11 +443,11 @@ impl<'a> Trees<'a> {
         cases(suite, &format!("{out}{err}"))
     }
 
-    /// The public clone checked out at REV, with REV's agent-core where its .local/bin/agent-core link points, built in
-    /// the dev profile as queue-doc.yml builds it. Why: the tests' sandbox runs that link, the clone has no build, and
-    /// every `agent-core settings` call there exited 127, so settings_registry.bats read red on both sides (ar-10754).
-    /// Each REV builds once per gate, in the clones' own target: cargo hashes the clone's absolute path, so a target kept
-    /// across landings was never reused and left about 1G each, 80G on hp-victus in two days (ar-10933).
+    /// The public clone checked out at REV, with CI's agent-core for REV (`ci_core`) where its .local/bin/agent-core
+    /// link points. Why: the tests' sandbox runs that link, the clone has no build, and every `agent-core settings` call
+    /// there exited 127, so settings_registry.bats read red on both sides (ar-10754). No CI build that fits fails the
+    /// gate: it never compiles here, since a landing's cargo build held the host's build slot and CPU for what CI builds
+    /// anyway (ar-12458).
     fn core(&self, rev: &str) -> Gate {
         let public = self.path("pub");
         git(&["-C", &public, "checkout", "-qf", "--detach", rev])
@@ -460,33 +468,17 @@ impl<'a> Trees<'a> {
         }
         let kept = self.dir.join(format!("core.{rev}"));
         if !kept.is_file() {
-            match self.ci_core(rev) {
-                Ok(ci) => {
-                    std::fs::copy(&ci, &kept)
-                        // gate: none
-                        .or_else(|e| {
-                            fail(
-                                "overlay",
-                                format!("keeping CI's agent-core for {}: {e}", cut(rev)),
-                            )
-                        })?;
-                }
-                Err(why) => {
-                    self.conf.say(format!(
-                        "overlay: agent-core at {} builds here: {why}",
-                        cut(rev)
-                    ));
-                    self.build(rev, &manifest)?;
-                    std::fs::rename(self.dir.join("target/debug/agent-core"), &kept)
-                        // gate: none
-                        .or_else(|e| {
-                            fail(
-                                "overlay",
-                                format!("building agent-core at {}: {e}", cut(rev)),
-                            )
-                        })?;
-                }
-            }
+            // A refusal, not a fail: the remedy is CI's run or a merge of the base, then a re-run.
+            // gate: al-overlay-gate
+            let ci = self.ci_core(rev).or_else(|why| die(format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: {}", cut(rev), self.remedy(rev))))?;
+            std::fs::copy(&ci, &kept)
+                // gate: none
+                .or_else(|e| {
+                    fail(
+                        "overlay",
+                        format!("keeping CI's agent-core for {}: {e}", cut(rev)),
+                    )
+                })?;
         }
         std::fs::create_dir_all(into.parent().unwrap_or(&bin))
             .and_then(|()| std::fs::copy(&kept, &into).map(|_| ()))
@@ -499,28 +491,145 @@ impl<'a> Trees<'a> {
             })
     }
 
-    /// The agent-core a tests.yml run on REV or on the PR's head built (queue-bin's `fleet-bin` artifact) from the inputs
-    /// REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and each must
-    /// be REV's (`same_inputs`), so a CI build of other inputs is never taken. Why: the overlay gate waited 5 to 34 minutes
-    /// for the host's one build slot after green checks (#6887, #7164) to build what CI had built (ar-11875). Err says
-    /// why none fits, and the gate builds as before. CI's is a release build and this gate's a dev one: the suites read
-    /// only what its verbs print, which the profile does not change.
+    /// The agent-core a tests.yml run on REV, the base tip or the PR's head built (queue-bin's `fleet-bin` artifact) from
+    /// the inputs REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and
+    /// each must be REV's (`same_inputs`), so a CI build of other inputs is never taken. Every run is tried in that order
+    /// and the first that fits is taken; with none, a landed tree behind a base tip whose own build fit takes the head's
+    /// run (`behind`). Why: the overlay gate waited 5 to 34 minutes for the host's build slot after
+    /// green checks (#6887, #7164) to build what CI had built (ar-11875); and the landed tree `merged` writes has no run
+    /// of its own, the head's run built the head with an older base, so it missed on the first input the base had moved
+    /// since, while the base tip's merge-queue run fits it whenever the PR changes no input (#7631, #7639, #7644,
+    /// ar-12467). Err says why none fits. CI's is a release build: the suites read only what its verbs print, which the
+    /// profile does not change.
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
-        let mut shas = vec![rev, self.c.head.as_str()];
-        shas.dedup();
-        let Some(id) = shas.into_iter().find_map(|sha| ci_run(self.conf, sha)) else {
-            return Err(format!(
-                "no tests.yml run on {} or the PR's head kept a fleet-bin artifact",
-                cut(rev)
-            ));
+        let (mut shas, mut ids, mut whys) = (Vec::new(), Vec::new(), Vec::new());
+        let mut head_run = None;
+        for sha in [rev, self.base.as_str(), self.c.head.as_str()] {
+            if shas.contains(&sha) {
+                continue;
+            }
+            shas.push(sha);
+            match ci_run(self.conf, sha) {
+                Ok(Some(id)) => {
+                    if sha == self.c.head {
+                        head_run = Some(id.clone());
+                    }
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+                Ok(None) => {}
+                // A failed read is said as such, never as a run CI did not make.
+                Err(e) => whys.push(format!("reading the tests.yml runs on {}: {e}", cut(sha))),
+            }
+        }
+        if ids.is_empty() {
+            whys.insert(
+                0,
+                format!(
+                    "no tests.yml run on {}, the base tip or the PR's head kept a fleet-bin artifact",
+                    cut(rev)
+                ),
+            );
+        }
+        let mut stand_in = None;
+        for id in &ids {
+            match self.fit(rev, id) {
+                Ok(core) => return Ok(core),
+                Err((e, core)) => {
+                    whys.push(format!("run {id}: {e}"));
+                    if head_run.as_ref() == Some(id) {
+                        stand_in = core.map(|core| (id, core));
+                    }
+                }
+            }
+        }
+        match stand_in.filter(|_| self.behind(rev)) {
+            Some((id, core)) => self.stand_in(rev, id, core),
+            None => Err(whys.join("; ")),
+        }
+    }
+
+    /// Run ID's agent-core when its fleet-bin.ids are REV's inputs; Err says why not, with the build when it fetched and
+    /// runs here but was built from other inputs (the head's may stand in, `behind`).
+    fn fit(&self, rev: &str, id: &str) -> Result<PathBuf, (String, Option<PathBuf>)> {
+        let (core, built) = self.fetched(id).map_err(|e| (e, None))?;
+        same_inputs(&self.path("pub"), rev, &built).map_err(|e| (e, Some(core.clone())))?;
+        self.conf.say(format!(
+            "overlay: agent-core at {} is tests.yml run {id}'s build of the same inputs, so it builds nothing here",
+            cut(rev)
+        ));
+        if rev == self.base {
+            self.base_fit.set(true);
+        }
+        Ok(core)
+    }
+
+    /// Whether REV is the head merged with a base tip whose own CI build fit (`base_fit`), so the head's run may stand
+    /// for it. Why: a PR run builds the head merged with the main of its moment, and an input both sides touch (the one
+    /// `.local/src/fleet` tree) gets a new id in each merge-up, so on a main that keeps touching fleet the merge-up was
+    /// stale again by the time CI built it and #7854 failed 3 runs (ar-12798). What that build lacks is main's newer
+    /// commits, and each of those passed the merge queue, whose build of the base tip fit; the queue's own run then tests
+    /// the head and main together. The base is read first (`checked`), so with it unread this is false and the gate
+    /// refuses.
+    fn behind(&self, rev: &str) -> bool {
+        rev != self.c.head && rev != self.base && self.base_fit.get()
+    }
+
+    /// The head's run ID's CORE for REV (`behind`), kept for the base tip too, so both sides of the comparison run one
+    /// build and a red that only main's newer agent-core clears reads on both, never as the head's.
+    fn stand_in(&self, rev: &str, id: &str, core: PathBuf) -> Result<PathBuf, String> {
+        let base = self.dir.join(format!("core.{}", self.base));
+        std::fs::copy(&core, &base)
+            .map_err(|e| format!("keeping the head's run {id} for the base tip: {e}"))?;
+        self.conf.say(format!(
+            "overlay: agent-core at {} and at the base tip {} is the head's tests.yml run {id}, built before main's newest commits, which the tip's own build covers, so it builds nothing here",
+            cut(rev),
+            cut(&self.base)
+        ));
+        Ok(core)
+    }
+
+    /// What a refusal for REV, which no CI build fits, asks for. A base tip other than main's has no run of its own:
+    /// tests.yml has no push trigger and only main has a merge queue, so its tip's runs are its own PR's, which built it
+    /// merged with main and never fit (#7745 onto port/dispatch-switch at 4b3e8018, ar-12663). For it the gate gets a
+    /// run (`base_run`); any other tree's run is the head's, or comes once a head behind its base merges it.
+    fn remedy(&self, rev: &str) -> String {
+        if rev != self.base || self.c.base == QUEUED {
+            return format!("re-run agent-land once tests.yml has built the head and, for a head behind {}, the merge queue has built its tip", self.c.onto());
+        }
+        self.base_run()
+    }
+
+    /// A tests.yml run on the base branch, which builds its tip: the newest workflow_dispatch run on the tip while it
+    /// is building or after it failed (one failed build is never started again unread), else one the gate starts.
+    fn base_run(&self) -> String {
+        let (repo, branch, tip) = (&self.conf.repo, &self.c.base, cut(&self.base));
+        let start = format!("gh workflow run tests.yml -R {repo} --ref {branch}");
+        let runs = format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={}&event=workflow_dispatch&per_page=1", self.base);
+        let newest = match gh(&["api", &runs, "--jq", r#".workflow_runs[] | "\(.id) \(.status) \(.conclusion // "")""#]) {
+            Ok(out) => out,
+            Err(e) => return format!("reading the workflow_dispatch runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
         };
+        match newest.split_whitespace().collect::<Vec<_>>()[..] {
+            [id, status, ..] if status != "completed" => format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green"),
+            [id, _, conclusion] if conclusion != "success" => format!("tests.yml run {id} on {branch} built its tip {tip} and ended {conclusion}: fix it or `gh run rerun {id} -R {repo}`, then re-run agent-land once it is green"),
+            _ => match gh(&["api", "-X", "POST", &format!("repos/{repo}/actions/workflows/tests.yml/dispatches"), "-f", &format!("ref={branch}")]) {
+                Ok(_) => format!("the gate started tests.yml on {branch} (workflow_dispatch), which builds its tip {tip}: re-run agent-land once it is green (`gh run list -R {repo} -w tests.yml -b {branch}`)"),
+                Err(e) => format!("starting tests.yml on {branch} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
+            },
+        }
+    }
+
+    /// Run ID's agent-core, downloaded once a gate, and its fleet-bin.ids, when it was built for this machine and runs.
+    fn fetched(&self, id: &str) -> Result<(PathBuf, String), String> {
         let got = self.dir.join(format!("ci.{id}"));
         if !got.join("fleet-bin.ids").is_file() {
             let _ = std::fs::remove_dir_all(&got);
             gh(&[
                 "run",
                 "download",
-                &id,
+                id,
                 "-R",
                 &self.conf.repo,
                 "-n",
@@ -528,185 +637,31 @@ impl<'a> Trees<'a> {
                 "-D",
                 &got.display().to_string(),
             ])
-            .map_err(|e| format!("downloading run {id}'s fleet-bin: {e}"))?;
+            .map_err(|e| format!("downloading its fleet-bin: {e}"))?;
         }
         let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
-            .map_err(|_| format!("run {id}'s fleet-bin has no fleet-bin.ids"))?;
-        same_inputs(&self.path("pub"), rev, &ids).map_err(|e| format!("run {id}: {e}"))?;
+            .map_err(|_| "its fleet-bin has no fleet-bin.ids".to_string())?;
+        let arch = ids
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or_default()
+            .trim();
+        if arch != std::env::consts::ARCH {
+            return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
+        }
         let core = got.join("agent-core");
         std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("run {id}'s agent-core: {e}"))?;
+            .map_err(|e| format!("its agent-core: {e}"))?;
         super::ctx::out_or_why(Command::new(&core).arg("--version"))
-            .map_err(|e| format!("run {id}'s agent-core --version failed: {e}"))?;
-        self.conf.say(format!(
-            "overlay: agent-core at {} is tests.yml run {id}'s build of the same inputs, so it builds nothing here",
-            cut(rev)
-        ));
-        Ok(core)
+            .map_err(|e| format!("its agent-core --version failed: {e}"))?;
+        Ok((core, ids))
     }
-
-    /// The build, in the host's one build slot and scope (`build-scope`), whose waiting line shows as it waits; cargo's
-    /// own output is kept for the failure.
-    fn build(&self, rev: &str, manifest: &str) -> Gate {
-        let limit = &self.conf.build_timeout;
-        let mut cmd = Command::new(format!("{}/build-scope", self.c.land_bin));
-        cmd.args([
-            &self.conf.room,
-            limit,
-            "sh",
-            "-c",
-            "exec \"$@\" 2>&1",
-            "sh",
-            "cargo",
-            "build",
-            "--profile",
-            "dev",
-            "--locked",
-            "--quiet",
-        ]);
-        cmd.args(["--manifest-path", manifest, "--bin", "agent-core"]);
-        cmd.env("CARGO_TARGET_DIR", self.dir.join("target"))
-            .stdin(Stdio::null())
-            .stderr(Stdio::inherit());
-        let (rc, out) = match watched(self.c, &self.conf.dir, self.conf.watch, &mut cmd)? {
-            Ok(o) => (
-                crate::rc_of(o.status),
-                String::from_utf8_lossy(&o.stdout).into_owned(),
-            ),
-            Err(e) => (127, e.to_string()), // mechanism: the shell's exit for a command that did not start
-        };
-        crate::signals::stop_if_caught();
-        let why = match rc {
-            0 => return Ok(()),
-            // build-scope's two: the slot or the room never came, so cargo did not run.
-            // gate: al-overlay-gate
-            75 | 76 => {
-                return die(format!(
-                    "overlay: {}, so agent-core at {} was not built, nothing touched; re-run",
-                    lastline(&out),
-                    cut(rev)
-                ))
-            }
-            124 => format!("timed out after {limit}s"),
-            _ if out.trim().is_empty() => format!("exit {rc}"),
-            _ => lastline(&out).to_string(),
-        };
-        // gate: none
-        fail(
-            "overlay",
-            format!("building agent-core at {}: {why}", cut(rev)),
-        )
-    }
-}
-
-/// The processes under PID, found by walking `pgrep -P`: a `timeout` or a scope in the build's chain has a group of its
-/// own, so ending the build's group alone left cargo running (ar-11882 review).
-fn tree(pid: u32) -> Vec<String> {
-    let mut all = vec![pid.to_string()];
-    let mut at = 0;
-    while at < all.len() {
-        let (_, kids, _) = run(Command::new("pgrep").args(["-P", &all[at]]));
-        all.extend(kids.lines().map(str::to_string));
-        at += 1;
-    }
-    all
-}
-
-/// Ends the build under GROUP with TERM, then KILL when `ended` has no answer in `END_SECS`; said on stderr when `kill`
-/// itself fails. The wait is the reader thread's, whose pipe closes when the last process of the tree exits.
-fn end_tree(group: u32, ended: &mpsc::Receiver<std::io::Result<std::process::Output>>) {
-    let pids = tree(group);
-    for sig in ["-TERM", "-KILL"] {
-        let mut kill = Command::new("kill");
-        kill.arg(sig).arg("--").args(&pids).stderr(Stdio::null());
-        if !matches!(crate::status(&mut kill), Ok(s) if s.success()) {
-            eprintln!("overlay: kill {sig} of the build's processes failed");
-        }
-        if ended.recv_timeout(Duration::from_secs(END_SECS)).is_ok() {
-            return;
-        }
-    }
-}
-
-/// The seconds between reads of the PR for a conflict with the base, `AGENT_LAND_OVERLAY_WATCH` or `WATCH_SECS`.
-fn watch_tick() -> Duration {
-    Duration::from_secs(
-        crate::var("AGENT_LAND_OVERLAY_WATCH")
-            .parse()
-            .ok()
-            .filter(|s| *s > 0)
-            .unwrap_or(WATCH_SECS),
-    )
-}
-
-/// CMD to its end, in a process group of its own, while the PR (the checkout DIR) is read for a conflict with the base
-/// every TICK: a PR that conflicts meanwhile ends the command and the landing exits 3 at once, not after a wait for the
-/// build slot that ran 87 minutes behind other builds (#7182, ar-11882). The inner Err is a command that did not start.
-fn watched(
-    c: &Ctx,
-    dir: &str,
-    tick: Duration,
-    cmd: &mut Command,
-) -> Gate<std::io::Result<std::process::Output>> {
-    use std::os::unix::process::CommandExt;
-    cmd.stdout(Stdio::piped()).process_group(0);
-    let child = match crate::spawn(cmd) {
-        Ok(child) => child,
-        Err(e) => return Ok(Err(e)),
-    };
-    let group = child.id();
-    crate::signals::end_on_signal(group as i32);
-    let (done, ended) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = done.send(child.wait_with_output());
-    });
-    let out = loop {
-        match ended.recv_timeout(tick) {
-            Ok(out) => break out,
-            Err(RecvTimeoutError::Disconnected) => {
-                break Err(std::io::Error::other(
-                    "the build's wait ended without an answer",
-                ))
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                let Some(why) = conflict(c, dir) else {
-                    continue;
-                };
-                end_tree(group, &ended);
-                crate::signals::release_group();
-                return handoff::conflicted(c, &why).map(|()| Err(std::io::Error::other(why)));
-            }
-        }
-    };
-    crate::signals::release_group();
-    Ok(out)
-}
-
-/// Why the head no longer merges with the base as it stands now, None while it does (or the base cannot be read: the
-/// checks after the build say so then).
-fn conflict(c: &Ctx, dir: &str) -> Option<String> {
-    let onto = c.onto();
-    c.fetch(dir, &[&c.remote, &c.base]).ok()?;
-    let tip = git(&[
-        "-C",
-        dir,
-        "rev-parse",
-        "--verify",
-        &format!("{onto}^{{commit}}"),
-    ])
-    .ok()?;
-    if git(&["-C", dir, "merge-base", "--is-ancestor", &tip, &c.head]).is_ok() {
-        return None;
-    }
-    let (rc, _, _) =
-        run(Command::new("git").args(["-C", dir, "merge-tree", "--write-tree", &c.head, &tip]));
-    (rc == 1).then(|| format!("#{} conflicts with {onto} at {} while the overlay gate's build waited or ran, so the build was ended; merge {onto}, resolve, push, then re-run agent-land", c.pr, cut(&tip)))
 }
 
 /// `gh ARGS` under the guard, its stdout or why it failed.
 fn gh(args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer("gh", &crate::call::strs(args)) {
+    if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
         return if r.rc == 0 {
             Ok(r.out)
         } else {
@@ -717,15 +672,11 @@ fn gh(args: &[&str]) -> Result<String, String> {
     super::ctx::out_or_why(cmd.arg(CI_TIMEOUT).arg("gh").args(args))
 }
 
-/// Whether IDS (`fleet-bin.sh ids`: the machine, then "<input> <git id>" a line, the first the script that lists the
-/// inputs, so a list REV has that the run did not is never passed unchecked) are REV's in the repo at DIR, on this
-/// machine: Err names the first that is not.
+/// Whether IDS (`fleet-bin.sh ids`: the machine, which `fetched` checks, then "<input> <git id>" a line, the first the
+/// script that lists the inputs, so a list REV has that the run did not is never passed unchecked) are REV's in the repo
+/// at DIR: Err names the first that is not.
 fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
-    let mut lines = ids.lines().filter(|l| !l.trim().is_empty());
-    let arch = lines.next().unwrap_or_default().trim();
-    if arch != std::env::consts::ARCH {
-        return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
-    }
+    let lines = ids.lines().filter(|l| !l.trim().is_empty()).skip(1);
     let mut pairs = Vec::new();
     for l in lines {
         match l.trim().rsplit_once(' ') {
@@ -764,17 +715,18 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact.
-fn ci_run(conf: &Conf, sha: &str) -> Option<String> {
+/// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact, None when none did; Err when the runs
+/// could not be read.
+fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
     let repo = &conf.repo;
     let runs = gh(&[
         "api",
         &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
         "--jq",
         ".workflow_runs[].id",
-    ])
-    .ok()?;
-    runs.lines()
+    ])?;
+    Ok(runs
+        .lines()
         .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
         .find(|id| {
             gh(&[
@@ -785,13 +737,13 @@ fn ci_run(conf: &Conf, sha: &str) -> Option<String> {
             ])
             .is_ok_and(|a| !a.trim().is_empty())
         })
-        .map(str::to_string)
+        .map(str::to_string))
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
 /// main, with each private caller of a `.local/bin` command the tree adds or deletes that the pair lacks (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
 /// both ways (the private PR is red against the base too, and the head is green against it) cannot land private first, so
-/// the two land back to back and the line says so. A gate that cannot run (no private checkout, no cached main, a clone or
+/// the two land back to back and the line says so, and only while the private PR can land at once (`ready`). A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
 pub fn gate(c: &Ctx) -> Gate {
     checked(c, &Conf::from_env(c))
@@ -799,11 +751,7 @@ pub fn gate(c: &Ctx) -> Gate {
 
 /// [`gate`] with what it reads from where it runs in CONF.
 fn checked(c: &Ctx, conf: &Conf) -> Gate {
-    if !c
-        .pr_ref
-        .rsplit_once('#')
-        .is_some_and(|(me, _)| me.eq_ignore_ascii_case(&conf.repo))
-    {
+    if !ours(c, conf) || queued(c, conf) {
         return Ok(());
     }
     let (pr, private, at) = (&c.pr, &conf.private, conf.dir.as_str());
@@ -841,8 +789,8 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         &c.head,
         &base,
     )?;
-    let mut t = Trees::new(c, conf, suites, calls::changed(at, &base, &landed)?)?;
-    // Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
+    let mut t = Trees::new(c, conf, &base, suites, calls::changed(at, &base, &landed)?)?;
+    // Both cores, and their downloads, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;
     let main = t.private_main()?;
@@ -855,6 +803,27 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         return Ok(());
     }
     private_first(&mut t, (&base, &landed), &main, &new)
+}
+
+/// Whether the PR waits in its base's merge queue, said either way it matters. A queued head passed this gate in the run
+/// that enqueued it, GitHub refuses a push to its branch, and the queue builds it merged with the base itself, so a
+/// re-run that waits on the queue is not refused on a check the queue already covers (dotfiles#7884, ar-12802). A
+/// failed read runs the gate.
+fn queued(c: &Ctx, conf: &Conf) -> bool {
+    let pr = &c.pr;
+    match (conf.queued)(c) {
+        Ok(true) => {
+            conf.say(format!("overlay: #{pr} is in the merge queue, which a run gated at this head and which builds it merged with {} itself, so it is not checked again", c.onto()));
+            true
+        }
+        Ok(false) => false,
+        Err(why) => {
+            conf.say(format!(
+                "overlay: whether #{pr} is in the merge queue could not be read ({why}), so the gate runs"
+            ));
+            false
+        }
+    }
 }
 
 /// The tree that lands: the head when it already holds BASE (the base tip), else the head merged with BASE, in the repo
@@ -940,7 +909,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
         return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing, one it drops is still listed, or a private file still calls a command it deletes: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row or call, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
     };
     let (of, n) = ppr.rsplit_once('#').unwrap_or((&ppr, ""));
-    let theirs = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
+    let own = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
         hold::pair_held(c, &format!("fetching {ppr}'s head"), "")?;
         // gate: al-overlay-gate
         die(format!(
@@ -953,7 +922,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
         conf,
         &t.path("priv"),
         (ppr.as_str(), "private main", &fix),
-        &theirs,
+        &own,
         main,
     )?;
     let still = t.new_in((base, main), (head, &theirs))?;
@@ -962,6 +931,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
         return die(format!("overlay: #{pr} is red against private main {at} and still red with {ppr} applied: {}; fix {ppr} or this head so the two pass together, then re-run", still.join("; ")));
     }
     if !t.new_in((base, main), (base, &theirs))?.is_empty() {
+        ready::ready(t, pr, &ppr, (&own, main))?;
         conf.say(format!("overlay: #{pr} and {ppr} each need the other (a fact checked both ways), so private main is red from this merge until {ppr} lands: land it next (agent-land {n} --repo {of} --item {item}), once its queue doc check has run again against the new public main (dotfiles-land: sync the mirror, push a new head)"));
         return Ok(());
     }
@@ -970,6 +940,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 }
 
 mod calls;
+mod ready;
 
 #[cfg(test)]
 mod flow;
@@ -977,7 +948,6 @@ mod flow;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::land::gate::Stop;
 
     fn set(lines: &[&str]) -> BTreeSet<String> {
         lines.iter().map(|l| l.to_string()).collect()
@@ -1049,9 +1019,9 @@ mod tests {
     }
 
     /// An origin, a clone of it on a PR branch that rewrites the file main has, and a forge-pr that fetches.
-    fn waiting(name: &str) -> (crate::test_util::Scratch, String, Ctx) {
+    fn waiting(name: &str) -> (fleet_base::test_util::Scratch, String, Ctx) {
         use std::os::unix::fs::PermissionsExt;
-        let s = crate::test_util::Scratch::new(name);
+        let s = fleet_base::test_util::Scratch::new(name);
         let top = s.0.to_string_lossy().to_string();
         let (origin, work) = (format!("{top}/origin"), format!("{top}/work"));
         git(&["init", "-q", "--bare", "-b", "main", &origin]).unwrap();
@@ -1079,42 +1049,13 @@ mod tests {
     }
 
     /// Main takes another line for the file, pushed from a second clone, as a landing ahead of the PR does.
-    fn main_moves(s: &crate::test_util::Scratch) {
+    fn main_moves(s: &fleet_base::test_util::Scratch) {
         let top = s.0.to_string_lossy().to_string();
         let other = format!("{top}/other");
         git(&["clone", "-q", &format!("{top}/origin"), &other]).unwrap();
         std::fs::write(format!("{other}/f"), "x\n").unwrap();
         sh(&other, &["commit", "-qam", "main moves"]);
         sh(&other, &["push", "-q", "origin", "HEAD:main"]);
-    }
-
-    const TICK: Duration = Duration::from_millis(50); // mechanism: the test's own cadence, a few ticks inside the first one
-
-    #[test]
-    fn a_pr_that_conflicts_while_its_build_waits_ends_the_wait_with_exit_3() {
-        let (s, work, c) = waiting("overlay-watch-conflict");
-        main_moves(&s);
-        // A build that never gets its slot: the watch is the only thing that ends it.
-        let mut hang = Command::new("sh");
-        hang.args(["-c", "exec tail -f /dev/null"]);
-        let got = watched(&c, &work, TICK, &mut hang);
-        assert_eq!(got.err(), Some(Stop::Exit(3)));
-    }
-
-    #[test]
-    fn a_pr_whose_base_moved_clear_of_it_waits_on_and_gets_its_output() {
-        let (s, work, c) = waiting("overlay-watch-clear");
-        let other = format!("{}/other", s.0.display());
-        git(&["clone", "-q", &format!("{}/origin", s.0.display()), &other]).unwrap();
-        std::fs::write(format!("{other}/g"), "x\n").unwrap();
-        sh(&other, &["add", "g"]);
-        sh(&other, &["commit", "-qm", "an unrelated file"]);
-        sh(&other, &["push", "-q", "origin", "HEAD:main"]);
-        assert_eq!(conflict(&c, &work), None);
-        let mut quick = Command::new("echo");
-        quick.arg("built");
-        let out = watched(&c, &work, TICK, &mut quick).unwrap().unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "built\n");
     }
 
     #[test]

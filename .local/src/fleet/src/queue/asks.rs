@@ -3,8 +3,8 @@
 //! [`Ask`], the one reader of an ask file, so the queue reads an ask as agent-ask does. The decision
 //! is a pure function of the ask.
 
-use crate::json::Value;
 use agent_core::asks::{find, Ask};
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// Strip one trailing sentence mark, as `${s%[.,;:!]}` does.
@@ -20,14 +20,12 @@ pub fn is_id(s: &str) -> bool {
 }
 
 /// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
-/// agent-land waits on) and each `ask:<id>` or `ask:<id>=...` tag.
+/// agent-land waits on) and each ask gate tag, `ask/<id>[/...]` or `ask:<id>[=...]`.
 pub fn item_asks(i: &Value) -> Vec<String> {
-    let tags = i
+    let mut v: Vec<String> = i
         .str_at("tags")
         .split(' ')
-        .filter_map(|t| t.strip_prefix("ask:"));
-    let mut v: Vec<String> = tags
-        .map(|t| t.split('=').next().unwrap_or("").into())
+        .filter_map(super::gatetag::ask_id)
         .collect();
     v.extend(
         i.str_at("merge_ask")
@@ -222,7 +220,7 @@ pub fn dead(why: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn ask(status: &str, answer: Option<&str>, options: Option<&str>) -> String {
         let mut t = format!("---\nid: X1\nstatus: {status}\n");
@@ -487,7 +485,7 @@ mod tests {
 
     #[test]
     fn item_asks_reads_the_field_then_each_tag_then_the_merge_ask() {
-        let i = crate::json::parse(
+        let i = fleet_base::json::parse(
             r#"{"ask":"a1","tags":"x ask:b2=yes ask:c3","merge_ask":"d4 1ef8"}"#,
         )
         .unwrap();

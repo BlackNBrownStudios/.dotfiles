@@ -3,19 +3,22 @@
 //! and posting reads the asker from the environment: the child's has no session, item or window.
 
 use super::relay::human_words;
-use crate::clock;
 use crate::queue::asks::is_id;
 use crate::queue::asktool::{AskTool, Post};
 use crate::store::caller::Caller;
 use crate::store::text::oneline;
+use fleet_base::clock;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 pub const TOOL: AskTool = AskTool { said, post, close };
 
-/// What names the asker in a session's environment.
-const ASKER: [&str; 5] = [
+/// What names the asker in a session's environment. The asker is the queue, never the session that
+/// ran the verb, so its attended flag goes too: an attended asker would print the card for that
+/// session to end its turn on, and post would never route a scope question to a worker (post.rs).
+const ASKER: [&str; 6] = [
     "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ATTENDED",
     "AGENT_QUEUE_ITEM",
     "TMUX",
     "TMUX_PANE",
@@ -37,9 +40,10 @@ fn close(root: &Path, id: &str, why: &str) -> Result<(), String> {
 
 /// agent-ask: `$AGENT_ASK`, else this checkout's.
 fn program() -> Result<String, String> {
-    match crate::var("AGENT_ASK") {
+    match fleet_base::var("AGENT_ASK") {
         a if !a.is_empty() => Ok(a),
-        _ => crate::front::local().map(|l| l.join("bin/agent-ask").to_string_lossy().into_owned()),
+        _ => fleet_base::checkout::local()
+            .map(|l| l.join("bin/agent-ask").to_string_lossy().into_owned()),
     }
 }
 
@@ -58,6 +62,7 @@ fn post(p: &Post) -> Result<String, String> {
         ("--resume", p.resume),
         ("--task", p.task),
         ("--blocker", p.blocker),
+        ("--agent", p.agent),
     ] {
         if !val.is_empty() {
             cmd.args([flag, val]);
@@ -70,7 +75,7 @@ fn post(p: &Post) -> Result<String, String> {
     for k in ASKER {
         cmd.env_remove(k);
     }
-    let out = crate::output(&mut cmd).map_err(|e| format!("{program}: {e}"))?;
+    let out = fleet_base::output(&mut cmd).map_err(|e| format!("{program}: {e}"))?;
     posted(out.status.code().unwrap_or(-1), &out.stdout, &out.stderr)
 }
 

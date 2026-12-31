@@ -8,9 +8,9 @@
 
 use axum::extract::State;
 use axum::Json;
-use hub_core::dispatch_now::{self, DispatchNow};
-use hub_core::pass_health;
-use serde_json::Value;
+use hub_core::dispatch_now::{self, projects_source, queue_source};
+use hub_core::flow::controls;
+use serde_json::{json, Value};
 
 use crate::cache::off;
 use crate::{ApiResult, Shared};
@@ -25,32 +25,27 @@ fn headroom_error(errors: &[hub_core::display::Shown]) -> String {
         .unwrap_or_else(|| "headroom.json: not read".into())
 }
 
-pub async fn get(State(s): State<Shared>) -> ApiResult<Json<DispatchNow>> {
+/// The block as hub-core describes it (`flow::controls::now`), one section in `page`.
+pub async fn get(State(s): State<Shared>) -> ApiResult<Json<Value>> {
+    let at = chrono::Utc::now().timestamp();
     let (cap, queue, page, pass) = tokio::join!(
         s.session_table.capacity(),
         s.queue.queue(),
         crate::settings::read(),
-        off(|| pass_health::read(&pass_health::path(), chrono::Utc::now().timestamp())),
+        off(move || dispatch_now::read_pass(at)),
     );
-    let pass = pass.and_then(|r| r).map_err(|e| format!("last pass: {e}"));
+    let pass = pass.and_then(|r| r);
     // Each source fails on its own: a failed capacity read is the limits' error alone.
     let cap = cap.map_err(|e| format!("capacity: {e}"));
     let headroom: Result<&Value, String> = match &cap {
         Ok(c) => c.headroom.as_ref().ok_or_else(|| headroom_error(&c.errors)),
         Err(e) => Err(e.clone()),
     };
-    let queue_read = if queue.stats.is_none() && !queue.errors.is_empty() {
-        Err(hub_core::display::Shown::joined(&queue.errors, "; "))
-    } else {
-        Ok(&queue)
-    };
     // The projects come from the same page the switch table below it draws.
     let rows = match &page {
-        Ok(p) => match p.error.as_ref().or(p.projects.error.as_ref()) {
-            Some(e) => Err(e.full().to_string()),
-            None => Ok(p.projects.rows.as_slice()),
-        },
+        Ok(p) => projects_source(p),
         Err(e) => Err(format!("projects: {e}")),
     };
-    Ok(Json(dispatch_now::build(pass, headroom, queue_read, rows)))
+    let d = dispatch_now::build(pass, headroom, queue_source(&queue), rows);
+    Ok(Json(json!({ "page": [controls::now(&d, at)] })))
 }

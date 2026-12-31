@@ -2,28 +2,48 @@
 //! charts and folds) as terminal lines: the drawer agent-web's `static/page.js` is on the web.
 //! A page's words and figures come from its description; this file only lays them out.
 
-use hub_core::view::{Chart, Head, Kind, Part, Run, Section, Table, Tone};
+use hub_core::boards::HourGrid;
+use hub_core::view::{
+    Bar, Chart, Head, Kind, Lanes, Mark, Part, Run, Section, Table, Tile, Tone, Unit,
+};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::fit::{self, cell, clip_line, Cell};
-use crate::fmt::{bar, older, Palette};
+use crate::fmt::{bar, Palette};
 use crate::machinetab::BLOCKS;
 
 /// The width of a field's label column, as the longest label.
 // mechanism: a display width the field labels line up on, not an operator choice.
 const LABEL: usize = 14;
+
+/// The hour grid's project column: its floor, and the width it never passes.
+// mechanism: a display width, the names cut before the hours, not an operator choice.
+const GRID_NAME: (usize, usize) = (8, 24);
+
 /// The terminal width a column's cap is set for; a wider one grows a growing cap by half of each
 /// column it adds.
 // mechanism: the narrowest terminal the hub is laid out for.
 const BASE_W: usize = 80;
 
+/// A swimlane label column's least and most width.
+// mechanism: a display width, a third of the line kept readable, not an operator choice.
+const LANE_LABEL: (usize, usize) = (16, 40);
+
 /// Cells of a meter, brackets apart.
 // mechanism: a display width, the meter column of a page table, not an operator choice.
 const METER_CELLS: usize = 10;
 
+/// A page with a tab's own table, drawn for the terminal: the lines over the list (the head, what
+/// leads the table, the view's chips) and the list (its header, then a line per row), which the
+/// tab windows under its cursor.
+pub struct Drawn {
+    pub top: Vec<Line<'static>>,
+    pub list: Vec<Line<'static>>,
+}
+
 /// How a page draws here: the palette and width, which keyed folds are open, the query being
-/// typed into the tab's own table (pre ""), the rows a table draws before its `+N older` line
+/// typed into the tab's own table (pre ""), the rows a table draws before its `+N more` line
 /// (`fold`), the row a cursor sits on (a table id and the index among its rows that click, or
 /// among all its rows when its table has none that clicks), and the table that holds the
 /// table keys on a page of several. The cursor's table draws every row, since the cursor reaches
@@ -87,6 +107,23 @@ impl Draw<'_> {
                 out.push(Span::raw(" "));
             }
             out.push(Span::styled(r.text.full().to_string(), self.style(r.tone)));
+        }
+        out
+    }
+
+    /// A tile's words: its label, its figure in its verdict's hue, and what is under it.
+    fn tile(&self, t: &Tile) -> Vec<Span<'static>> {
+        let hue = match t.tone {
+            Tone::Plain => self.p.head(),
+            tone => self.style(tone),
+        };
+        let mut out = vec![
+            Span::styled(format!("{} ", t.label.full()), self.p.dim()),
+            Span::styled(t.value.full().to_string(), hue),
+        ];
+        if !t.sub.is_empty() {
+            out.push(Span::raw(" "));
+            out.extend(self.runs(&t.sub));
         }
         out
     }
@@ -166,6 +203,18 @@ impl Draw<'_> {
         out.push(Line::raw(""));
     }
 
+    /// Sections drawn as one block, with no blank line after the last.
+    pub fn block(&self, sections: &[Section]) -> Vec<Line<'static>> {
+        let mut out = vec![];
+        for s in sections {
+            self.section(s, &mut out);
+        }
+        if out.last().is_some_and(|l| l.width() == 0) {
+            out.pop();
+        }
+        out
+    }
+
     /// A whole page, each section's id at the line it starts on (the `n`/`N` anchors).
     pub fn page(&self, page: &[Section]) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let (mut out, mut at) = (vec![], vec![]);
@@ -195,19 +244,14 @@ impl Draw<'_> {
             Part::Keys { keys } => out.push(self.line(vec![Span::styled(*keys, self.p.dim())])),
             Part::Field { label, runs } => out.extend(self.field(label, runs)),
             // A control the web wires; the terminal reaches it by the keys its Keys part names.
-            Part::Ctl(_) => {}
+            Part::Ctl(_) | Part::Form(_) => {}
+            Part::Legend { marks } => out.push(self.legend(marks)),
+            Part::Lanes(l) => self.lanes(l, out),
             Part::Tiles { tiles } => {
                 // Tiles fill a line, and one that would pass the pane starts the next.
                 let mut s: Vec<Span<'static>> = vec![];
                 for t in tiles {
-                    let mut tile = vec![
-                        Span::styled(format!("{} ", t.label.full()), self.p.dim()),
-                        Span::styled(t.value.full().to_string(), self.p.head()),
-                    ];
-                    if !t.sub.is_empty() {
-                        tile.push(Span::raw(" "));
-                        tile.extend(self.runs(&t.sub));
-                    }
+                    let tile = self.tile(t);
                     let width = |v: &[Span]| v.iter().map(|x| fit::len(&x.content)).sum::<usize>();
                     if !s.is_empty() && self.w > 0 && width(&s) + 3 + width(&tile) > self.w {
                         out.push(self.line(std::mem::take(&mut s)));
@@ -232,6 +276,8 @@ impl Draw<'_> {
             }
             Part::Table(t) => self.table(t, out),
             Part::Chart(c) => self.chart(c, out),
+            // Kept as written: each line on its own, wrapped to the pane, never clipped.
+            Part::Pre { text } => self.pre(text, out),
             Part::Fold { fold, name, parts } => {
                 let (mark, keys) = self.fold_keys(Some(fold));
                 out.push(self.line(vec![
@@ -247,6 +293,18 @@ impl Draw<'_> {
 
     /// The state chips (the one in force in the head style) and the typed or standing query of
     /// the tab's own table, on a line over it.
+    fn pre(&self, text: &str, out: &mut Vec<Line<'static>>) {
+        for l in text.lines() {
+            out.extend(crate::projtab::wrapped(
+                "  ",
+                l,
+                Style::default(),
+                self.p,
+                self.w,
+            ));
+        }
+    }
+
     fn query(&self, t: &Table) -> Option<Line<'static>> {
         if !t.pre.is_empty() {
             return None;
@@ -256,10 +314,11 @@ impl Draw<'_> {
         (!s.is_empty()).then(|| self.line(s))
     }
 
-    /// A view's state chips (when it has more than one) then its typed or standing query.
+    /// A view's state chips (when it has more than one and any row to split) then its typed or
+    /// standing query.
     fn chips(&self, v: &hub_core::table::Summary, typing: Option<&str>) -> Vec<Span<'static>> {
         let mut s: Vec<Span<'static>> = vec![];
-        if v.states.len() > 1 {
+        if v.states.len() > 1 && v.total > 0 {
             for (i, c) in v.states.iter().enumerate() {
                 let hue = c
                     .tone
@@ -346,18 +405,26 @@ impl Draw<'_> {
             self.at.set(Some(out.len() + 1 + i));
         }
         out.extend(grid);
-        out.extend(older(t.rows.len(), shown, self.p));
+        // A described table keeps its own sort, so the rows past the fold are more, not older.
+        if t.rows.len() > shown {
+            out.push(self.line(vec![Span::styled(
+                format!("  +{} more", t.rows.len() - shown),
+                self.p.dim(),
+            )]));
+        }
         if let Some(m) = &t.more {
             out.push(self.line(vec![Span::styled(m.full().to_string(), self.p.dim())]));
         }
     }
 
-    /// A label with its runs' words wrapped beside it. A link has no click target here: the tab's
-    /// own key opens it.
+    /// A label with its runs' words wrapped beside it. A link beside other words is an action
+    /// with no click target here (the tab's own key opens it), so it is left out; a field whose
+    /// every run links keeps their words, since they are its value.
     fn field(&self, label: &str, runs: &[hub_core::view::Run]) -> Vec<Line<'static>> {
+        let all_linked = runs.iter().all(|r| r.href.is_some());
         let text: Vec<&str> = runs
             .iter()
-            .filter(|r| r.href.is_none())
+            .filter(|r| all_linked || r.href.is_none())
             .map(|r| r.text.full())
             .collect();
         let width = self.w.saturating_sub(LABEL + 3).max(20);
@@ -512,28 +579,76 @@ impl Draw<'_> {
             .collect()
     }
 
-    /// Columns of blocks, tallest at full height: the first part of a bar in the normal colour,
-    /// the rest dim, a day with no figure as a gap mark, and the picked bar highlighted with its
-    /// words under the axis.
+    /// A chart's numbers under its name: a row per project, busiest first, an hour with none as
+    /// `.`, and the `merged` total last. The name and then the totals give up their
+    /// room before an hour does.
+    fn hour_grid(&self, name: &str, g: &HourGrid, out: &mut Vec<Line<'static>>) {
+        // A width of 0 is no limit, as in `fit::Table::fit`.
+        let w = if self.w == 0 { usize::MAX } else { self.w };
+        let hours = 3 * g.hours.len() + 5;
+        let name_w = g
+            .rows
+            .iter()
+            .map(|r| fit::len(&r.project))
+            .fold("merged".len(), usize::max)
+            .min(GRID_NAME.1)
+            .min(w.saturating_sub(hours).max(GRID_NAME.0));
+        let fits = name_w + hours <= w;
+        let row = |name: &str, counts: &[usize]| {
+            let cells: String = counts
+                .iter()
+                .map(|n| match n {
+                    0 => "  .".to_string(),
+                    n => format!("{n:>3}"),
+                })
+                .collect();
+            let name: String = name.chars().take(name_w).collect();
+            let all: usize = counts.iter().sum();
+            let all = if fits {
+                format!("{all:>5}")
+            } else {
+                String::new()
+            };
+            format!("{name:<name_w$}{cells}{all}")
+        };
+        let head: String = g.hours.iter().map(|h| format!(" {h:02}")).collect();
+        let mut push = |t: String, s: Style| out.push(self.line(vec![Span::styled(t, s)]));
+        push(name.to_string(), self.p.head());
+        let all = if fits { "  all" } else { "" };
+        push(format!("{:<name_w$}{head}{all}", "hour"), self.p.dim());
+        for r in &g.rows {
+            push(row(&r.project, &r.counts), Style::new());
+        }
+        push(row("merged", &g.total), self.p.head());
+    }
+
+    /// Columns of blocks, tallest at full height: the first part of a bar in the normal colour
+    /// (a toned bar in its tone), the rest dim, a day with no figure as a gap mark, and the picked
+    /// bar highlighted with its words under the axis. Too narrow for every bar, it keeps the newest.
     fn chart(&self, c: &Chart, out: &mut Vec<Line<'static>>) {
-        if c.bars.iter().all(|b| b.none) {
+        if let Some(g) = &c.numbers {
+            return self.hour_grid(c.name.full(), g, out);
+        }
+        let room = self.w.saturating_sub(9).max(1);
+        let bars = &c.bars[c.bars.len().saturating_sub(room)..];
+        if bars.iter().all(|b| b.none) {
             return;
         }
-        let max = c.bars.iter().map(bar_total).fold(0.0, f64::max).max(0.01);
+        let max = bars.iter().map(bar_total).fold(0.0, f64::max).max(0.01);
         // 160 web pixels are six terminal rows.
         let height = (c.height as usize * 6 / 160).max(1);
-        let step = if self.w >= 2 * c.bars.len() + 9 { 2 } else { 1 };
+        let step = if self.w >= 2 * bars.len() + 9 { 2 } else { 1 };
         out.push(self.line(vec![Span::styled(
             format!("  {}", c.name.full()),
             self.p.head(),
         )]));
         for row in (0..height).rev() {
-            out.push(self.chart_row(c, row, height, max, step));
+            out.push(self.chart_row(c, bars, row, height, max, step));
         }
-        let first = c.bars.first().map_or("", |b| b.bar_label.as_str());
-        let last = c.bars.last().map_or("", |b| b.bar_label.as_str());
-        let labels = if c.bars.len() > 1 {
-            let gap = (step * c.bars.len()).saturating_sub(first.len() + last.len() + 1);
+        let first = bars.first().map_or("", |b| b.bar_label.as_str());
+        let last = bars.last().map_or("", |b| b.bar_label.as_str());
+        let labels = if bars.len() > 1 {
+            let gap = (step * bars.len()).saturating_sub(first.len() + last.len() + 1);
             format!("{first}{}{last}", " ".repeat(gap))
         } else {
             first.to_string()
@@ -549,27 +664,85 @@ impl Draw<'_> {
                 self.p.dim(),
             )]));
         }
-        if let Some(b) = c.bars.iter().find(|b| !c.sel.is_empty() && b.key == c.sel) {
+        if let Some(b) = bars.iter().find(|b| !c.sel.is_empty() && b.key == c.sel) {
             out.push(self.line(vec![Span::raw(format!("  {}", b.tip.full()))]));
         }
+    }
+
+    /// Each mark's character in its tone, then what it stands for.
+    fn legend(&self, marks: &[Mark]) -> Line<'static> {
+        let mut spans = vec![];
+        for m in marks {
+            spans.push(Span::styled(m.ch.to_string(), self.style(m.tone)));
+            spans.push(Span::styled(format!(" {}  ", m.name), self.p.dim()));
+        }
+        self.line(spans)
+    }
+
+    /// Swimlanes under their name and count: a label column a third of the line (16 to 40), each
+    /// lane a bar of `lanes::cells` (one character a cell, the first mark among the segments in
+    /// it), then the axis's ends; with no lane, why.
+    fn lanes(&self, l: &Lanes, out: &mut Vec<Line<'static>>) {
+        out.push(Line::default());
+        out.push(self.line(vec![Span::styled(
+            format!("{} ({})", l.name.full(), l.lanes.len()),
+            self.p.head(),
+        )]));
+        if l.lanes.is_empty() {
+            out.push(self.line(vec![Span::styled(
+                format!("  {}", l.empty.full()),
+                self.p.dim(),
+            )]));
+            return;
+        }
+        let lw = (self.w / 3).clamp(LANE_LABEL.0, LANE_LABEL.1);
+        let bar = self.w.saturating_sub(lw + 1).max(10);
+        let mark = |k: &str| l.marks.iter().find(|m| m.key == k);
+        for lane in &l.lanes {
+            let label = format!("{} {}", lane.label.full(), lane.sub.full());
+            let mut spans = vec![Span::raw(format!("{:lw$} ", fit::clip(&label, lw)))];
+            // One span a run of cells of one key.
+            let cells = hub_core::lanes::cells(lane, l.t0, l.t1, bar);
+            for g in cells.chunk_by(|a, b| a == b) {
+                let (ch, st) = match g[0].and_then(mark) {
+                    Some(Mark { ch, tone, .. }) => (*ch, self.style(*tone)),
+                    None => (' ', self.p.dim()),
+                };
+                spans.push(Span::styled(ch.to_string().repeat(g.len()), st));
+            }
+            out.push(self.line(spans));
+        }
+        let gap = bar.saturating_sub(l.from.len() + l.to.len());
+        out.push(self.line(vec![Span::styled(
+            format!("{:lw$} {}{:gap$}{}", "", l.from, "", l.to),
+            self.p.dim(),
+        )]));
     }
 
     /// One row of a chart's blocks, the axis figure on the top row.
     fn chart_row(
         &self,
         c: &Chart,
+        bars: &[Bar],
         row: usize,
         height: usize,
         max: f64,
         step: usize,
     ) -> Line<'static> {
+        let figure = match c.unit {
+            Unit::Usd => agent_core::fmt::usd_est(max),
+            Unit::Ms => format!("{max:.0} ms"),
+            Unit::Count => format!("{max:.0}"),
+            Unit::Hours => format!("{max:.0} h"),
+            Unit::None => String::new(),
+        };
         let axis = if row == height - 1 {
-            format!("{:>7} ", agent_core::fmt::usd_est(max))
+            format!("{figure:>7} ")
         } else {
             " ".repeat(8)
         };
         let mut spans = vec![Span::styled(axis, self.p.dim())];
-        for b in &c.bars {
+        for b in bars {
             let units = |v: f64| v / max * height as f64;
             let all = bar_total(b);
             let mut fill = ((units(all) - row as f64).clamp(0.0, 1.0) * 8.0).round() as usize;
@@ -577,14 +750,18 @@ impl Draw<'_> {
             if row == 0 && fill == 0 && all > 0.0 {
                 fill = 1;
             }
-            let ch = if b.none && row == 0 {
-                '.'
-            } else {
-                BLOCKS[fill]
+            // A toned bar carries a mark of its own, so it reads with no colour too.
+            let ch = match b.tone {
+                _ if b.none && row == 0 => '.',
+                Tone::Warn | Tone::Bad if fill > 0 => 'x',
+                Tone::Dim if fill > 0 => '.',
+                _ => BLOCKS[fill],
             };
             let first = b.segs.first().map_or(0.0, |s| s.v);
             let style = if b.key == c.sel {
                 self.p.sel()
+            } else if b.tone != Tone::Plain {
+                self.style(b.tone)
             } else if units(first) >= row as f64 + 0.5 {
                 Style::new()
             } else {
@@ -616,7 +793,7 @@ fn short(text: &str, w: usize) -> String {
     }
 }
 
-/// A bar's height in dollars, its parts summed.
+/// A bar's height in its unit, its parts summed.
 fn bar_total(b: &hub_core::view::Bar) -> f64 {
     b.segs.iter().map(|s| s.v).sum()
 }
@@ -634,5 +811,26 @@ mod tests {
         );
         assert_eq!(short("repo / a workflow far too long for it", 24).len(), 37);
         assert_eq!(short("ns/job-with-a-long-enough-name", 24).len(), 30);
+    }
+
+    #[test]
+    fn a_field_keeps_linked_words_that_are_its_value_and_drops_an_action_link() {
+        use super::{Draw, Palette};
+        use hub_core::view::{Part, Run, Tone};
+        let said = |runs: Vec<Run>| -> String {
+            let d = Draw::plain(Palette { no_color: true }, 80);
+            let lines = d.parts_lines(&[Part::Field { label: "Run", runs }]);
+            lines.iter().map(|l| l.to_string()).collect()
+        };
+        let action = said(vec![
+            Run::new("12:00 ok", Tone::Plain),
+            Run::link("Open run", "https://x".into()),
+        ]);
+        assert!(
+            action.contains("12:00 ok") && !action.contains("Open run"),
+            "{action}"
+        );
+        let value = said(vec![Run::link("alpha-spend", "/alerts".into())]);
+        assert!(value.contains("alpha-spend"), "{value}");
     }
 }

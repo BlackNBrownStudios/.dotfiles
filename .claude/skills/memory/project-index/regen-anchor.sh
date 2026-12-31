@@ -30,8 +30,8 @@ MAP_FILE="$(project_map_file)"
 # regen-project-index.sh: this script's whole job is that splice, and the inline awk it
 # replaces lacked the `cmp -s` guard -- so an unguarded fallback would silently restore
 # the unconditional write that makes this hook dirty ~/.agent on every single Stop.
-# plan-phases.sh: Active plans lists only open ones (plan_open).
-for lib in md-splice plan-phases; do
+# agent-store.sh: store_dir, where the anchors, plans and lessons live.
+for lib in md-splice agent-store; do
   if [ ! -r "$HOME/.local/lib/$lib.sh" ]; then
     echo "ERROR: $HOME/.local/lib/$lib.sh not found: is the dotfiles stow current?" >&2
     exit 1
@@ -121,7 +121,7 @@ LATEST_OUTCOMES=$(ls "$OUTCOMES_DIR" 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}\.
 # Lab facts: each lab project this key owns (itself, plus each project whose `repo` is this key,
 # project_lab_names, so the dotfiles anchor carries notes-cockpit and agent-runtime and
 # bnb-platform carries its apps) is read as its project page, `notes projects <name> --json`:
-# the one JSON the web and hub project pages draw (notes-cli README, "The project page"). A
+# the one JSON the web and hub project pages draw (notes-cli docs/projects.md, "The JSON readers"). A
 # name with no lab project fails the call and is left out.
 LAB_NAMES="$PROJECT"
 if declare -F project_lab_names >/dev/null 2>&1; then
@@ -256,12 +256,12 @@ auto_block() {
   echo "## Active plans (most recent)"
   if [ -d "$PLAN_DIR" ]; then
     local p n=0 names
-    # The newest five still open (plan_open: a plan with every phase ticked, a finished one with no
+    # The newest five still open (agent-queue store plan-open: a plan with every phase ticked, a finished one with no
     # checklist, or a superseded one is done). Only the newest 60 plans are read: each check forks a few
     # processes, and this runs on every Stop. -L: an entry is a link into _live, and its age is the plan's.
     mapfile -t names < <(ls -tL "$PLAN_DIR"/*.md 2>/dev/null)
     for p in "${names[@]:0:60}"; do
-      plan_open "$p" || continue
+      agent-queue store plan-open -- "$p" 2>/dev/null || continue
       printf -- '- `%s`\n' "${p##*/}"
       n=$((n + 1)); [ "$n" -lt 5 ] || break
     done
@@ -320,7 +320,7 @@ fi
 
 # --- rotate the decisions log (opt-in) ---
 #
-# anchor-lib.sh caps what the PREFLIGHT injects, which protects the reader but not the
+# The preflight (`sessions preflight`) caps what it injects, which protects the reader but not the
 # file: the log is append-only and newest-first, so it grows without bound and every
 # consumer that reads it whole keeps paying. Rotation moves the aged tail into a sidecar
 # and leaves a link, so nothing is lost and the anchor stays a front door.
@@ -330,7 +330,7 @@ fi
 if [ "$ROTATE" = "1" ]; then
   KEEP="${ANCHOR_ROTATE_KEEP:-8}"
   SIDECAR="$ANCHOR_DIR/$PROJECT.decisions.md"
-  # Entry boundaries are top-level dated bullets, the same grammar anchor-lib.sh reads.
+  # Entry boundaries are top-level dated bullets, the same grammar the preflight's anchor reader reads.
   # Counted INSIDE the log section only: an anchor can carry dated bullets elsewhere
   # (the dotfiles one has entries stranded below AUTO:END), and counting those would
   # rotate a log that has not actually grown.

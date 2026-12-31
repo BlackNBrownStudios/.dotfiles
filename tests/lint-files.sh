@@ -9,8 +9,8 @@
 # ---------------------------------------------------
 # It was, until 2026-08-09, and that meant the gate had NEVER linted the scripts people
 # actually run. Almost everything in .local/bin/ is deliberately EXTENSIONLESS, because the
-# extension would be part of the command a human types: agentctl, dotfiles-drift,
-# dotfiles-deploy, ticket, sessions, agent-ask, agent-notify, wt, tmx, skill-deploy, and
+# extension would be part of the command a human types: agentctl, dotfiles-autopull,
+# work-deploy, ticket, sessions, agent-ask, agent-notify, wt, tmx, ask-resume, and
 # ~70 more. None of them matched '*.sh', so none of them was ever checked - locally or in
 # CI - while the gate printed "shellcheck: clean at severity=error (153 files)" and everyone
 # read that as "the tree is clean". It was clean over the half of the tree nobody runs.

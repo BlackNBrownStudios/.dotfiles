@@ -9,6 +9,7 @@
 
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::rows::{owner_words, OWNER};
 use anyhow::Result;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,20 +53,6 @@ impl Lane {
     }
 }
 
-/// The namespace of the row's owner tag, `#owner/human` or `#owner/agent`: who does the row
-/// (plan ar-7683). A row with none is the human's ([`owner`]).
-pub(crate) const OWNER: &str = "owner/";
-
-/// The values of every `#owner/` tag before the row's marker, lower-cased, valid or not: a tag
-/// inside a proof stamp is record, not routing.
-pub(crate) fn owner_words(line: &str) -> Vec<String> {
-    let head = line.find("<!--").map_or(line, |i| &line[..i]);
-    md::find_hashtags(head)
-        .into_iter()
-        .filter_map(|t| t.strip_prefix(OWNER).map(str::to_string))
-        .collect()
-}
-
 /// `text` with its `#owner/` tags off, for a view that shows the owner its own way or not at all.
 pub(crate) fn without_owner(text: &str) -> String {
     owner_words(text).iter().fold(text.to_string(), |t, w| {
@@ -74,9 +61,10 @@ pub(crate) fn without_owner(text: &str) -> String {
 }
 
 /// The owner a row's `#owner/` tag names, or None when it has none or its value is no lane
-/// (`notes doctor --projects` lists that one). The first tag wins, as fleet's row_tags::owner reads it.
+/// (`notes doctor --projects` lists that one): [`agent_core::rows::owner_of`], so the first tag
+/// wins for fleet's readers too.
 pub(crate) fn owner_of(line: &str) -> Option<Lane> {
-    owner_words(line).first().and_then(|w| Lane::parse(w))
+    agent_core::rows::owner_of(line).and_then(Lane::parse)
 }
 
 /// `out`, the retext of `old` to `new`, plus `old`'s owner tag when `new` types none and `old`'s
@@ -361,11 +349,8 @@ pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: 
 /// earlier export then stays.
 fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
     use std::process::{Command, Stdio};
-    let git = || {
-        let mut c = Command::new("git");
-        c.arg("-C").arg(checkout);
-        c
-    };
+    let dir = checkout.to_string_lossy();
+    let git = |args: &[&str]| agent_core::forge::remote::git_cmd(&dir, args);
     let rev = |spec: &str| {
         agent_core::forge::remote::git(
             &checkout.to_string_lossy(),
@@ -407,16 +392,14 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
         let _ = fs::remove_file(p);
     };
     clear(&tmp);
-    let is_dir = git()
-        .args(["cat-file", "-t", &id])
+    let is_dir = git(&["cat-file", "-t", &id])
         .output()
         .is_ok_and(|o| o.stdout.starts_with(b"tree"));
     let extract = || -> std::io::Result<bool> {
         fs::create_dir_all(parent)?;
         if is_dir {
             fs::create_dir_all(&tmp)?;
-            let mut archive = git()
-                .args(["archive", "--format=tar", &id])
+            let mut archive = git(&["archive", "--format=tar", &id])
                 .stdout(Stdio::piped())
                 .spawn()?;
             let tar = Command::new("tar")
@@ -432,7 +415,7 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
                 .status()?;
             Ok(archive.wait()?.success() && tar.success())
         } else {
-            let blob = git().args(["cat-file", "blob", &id]).output()?;
+            let blob = git(&["cat-file", "blob", &id]).output()?;
             fs::write(&tmp, &blob.stdout)?;
             Ok(blob.status.success())
         }
@@ -928,27 +911,7 @@ mod tests {
         );
         let vault = tree("repovault", &[]);
         let git = |args: &[&str]| {
-            // A pre-commit hook exports these; left set, they aim git at the real repo.
-            let ok = std::process::Command::new("git")
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .env_remove("GIT_INDEX_FILE")
-                .arg("-C")
-                .arg(&checkout)
-                .args([
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "commit.gpgsign=false",
-                ])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            agent_core::git_fixture::git(&checkout, args);
         };
         fs::write(checkout.join("docs/games/shapecity.md"), "on main\n").unwrap();
         git(&["init", "-q"]);
@@ -1062,20 +1025,7 @@ mod tests {
         );
         let vault = tree("approotvault", &[]);
         let git = |args: &[&str]| {
-            let ok = std::process::Command::new("git")
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .env_remove("GIT_INDEX_FILE")
-                .arg("-C")
-                .arg(&checkout)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(["-c", "commit.gpgsign=false"])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            agent_core::git_fixture::git(&checkout, args);
         };
         let arch = checkout.join("apps/binks/docs/architecture.md");
         fs::write(&arch, "on main\n").unwrap();

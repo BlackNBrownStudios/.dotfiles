@@ -16,6 +16,9 @@
 // changes only after Propose keeps one; a line no dry run or apply reads (its project switched off,
 // or on an agent sheet) still permits Edit and Drop. Dropped lists the saved entries, the
 // captures' too (`captures-restore`, `notes inbox restore`), and restores them through the same CLI action table.
+// A click on a line opens it in place (triOpened): its whole words, who wrote it, where it waits and
+// since when, the kept answer, its steps in the intake record and the open rows it comes close to,
+// the last two read only when it opens; a line the record says was filed links to its row's page.
 
 // The quiet wait before a pushed event re-reads the review: a UI debounce, not a poll. The outbox
 // autosaves every 1.5s while typing and each save is an event. A resync reads at once (flowQ).
@@ -23,11 +26,15 @@ const TRI_EVENT_IDLE_MS = 5000;
 // The kinds that drop the server's copy: outbox.rs REVIEW_KINDS, written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts.
 const TRI_EVENT_KINDS = ["outbox", "settings"];
-// The columns drawn, by the tasks row's keys (hub_core::tasks::Row): `title` is the line, `since`
-// its day, `hold` why it is held and `answer` the kept answer; `owner` is not drawn, so its facet
-// sits in the bar. The approve box leads the line, the buttons follow the answer.
-const TRI_COLS = { title: ["line"], project: ["project"], source: ["source"], since: ["age", "n"], hold: ["why held"], answer: ["kept answer"] };
 const TRI_API = "/api/tasks/inbox";
+// An opened line's steps: Flow's intake record (intake.js's read, queue.js INTAKE_TRACE_API) narrowed to its trace id, over the
+// window the review joins it in, hub_core intake_trace::DAYS_MAX, written here by assets.rs's
+// the_mirrored_declarations test (`AGENT_WEB_REGEN=1`).
+const TRI_TRACE_DAYS = 7;
+// Each read keeps its own key (query.js queryKey: the `#` part), so it never takes the intake panel's.
+const triTracePath = (l) => `${INTAKE_TRACE_API}?itdays=${TRI_TRACE_DAYS}&itq=${encodeURIComponent(`id:="${l.trace}"`)}#tri-trace`;
+// An opened project line's twins (agent-web intake.rs `twins`, `notes ptask <p> similar --epic`).
+const triTwinsPath = (l) => `/api/intake/twins?${new URLSearchParams({ profile: l.profile, p: l.from, t: shownFull(l.text) })}#tri-twins`;
 const triMode = () => new URLSearchParams(st.views.flow || "").get("iview") === "dropped" ? "dropped" : "waiting";
 function triSelect(mode) {
   const q = new URLSearchParams(st.views.flow || "");
@@ -43,12 +50,14 @@ function triSelect(mode) {
 // while one is pending (triPend), and only the clicked one spins.
 const tri = tblTab({
   tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: TRI_API,
-  hint: "search, or project:dotfiles source:red -owner:agent",
+  table: () => { const t = triInboxTable(); return t && viewSummary(t); },
+  get hint() { return triInboxTable()?.hint || ""; },
   shown: () => st.tab === "flow" && !!$("q-inbox") && triMode() !== "dropped",
-  state: { approved: new Set(), said: null, built: false, timer: null },
+  state: { approved: new Set(), said: null, built: false, timer: null, open: null },
   got: () => triKeep(),
   wrap: (h) => `<div data-tbl="i">${h}</div>`,
-  head: () => triHead(tri.data), body: () => triBody(tri.data),
+  head: () => viewParts((tri.data?.page?.[0]?.parts || []).filter((p) => p.kind !== "table")) + triSaid(),
+  body: () => triBody(),
   render: () => triRender(),
 });
 
@@ -91,68 +100,105 @@ const triRows = () => (tri.data?.rows || []).map((r) => r.detail).filter(Boolean
 // owner of the sheet it waits on (hub_core intake_review `owner`), so a project that happens to be
 // named `outbox` is still a project. The store leads the action's name (`captures-restore`).
 const triStore = (l) => l.owner == null ? l.from : "inbox";
-const triOutbox = (l) => triStore(l) === "outbox";
 const triWhere = (l) => l.owner == null ? `the ${l.from}` : `${l.from}'s inbox`;
 const triPend = (id, off = false) => pendingAttrs(`tri:${id}`, { lock: "tri", off });
 const triFrom = (l) => (l.owner == null ? `<span class="muted">${esc(l.from)}</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
 
-function triLine(l, i, opts, cols = Object.keys(TRI_COLS)) {
-  const says = l.off ? `${shownFull(l.held) || "inbox off"}: no sweep reads it` : shownFull(l.says) || "no kept answer yet: Propose keeps one";
-  const can = !l.off;
-  const kept = can && l.hash;
-  const at = (t, on) => triPend(`${t}:${l.hash || l.raw}`, !on);
-  const box = `<input type="checkbox" data-t="approve" data-i="${i}" aria-label="approve"${tri.approved.has(l.hash) ? " checked" : ""}${at("approve", kept)}>`;
-  const acts = [
-    `<button type="button" class="btn sm" data-t="file" data-i="${i}"${at("file", kept)}>File as...</button>`,
-    `<button type="button" class="btn sm" data-t="dup" data-i="${i}"${at("dup", kept)}>Dup of...</button>`,
-    `<button type="button" class="btn sm" data-t="skip" data-i="${i}"${at("skip", kept)}>Skip: why</button>`,
-    `<button type="button" class="btn sm" data-t="sheet" data-i="${i}"${at("sheet", kept)}>To sheet</button>`,
-  ];
-  // `notes outbox move` takes outbox lines; a project's inbox line moves on its board. Drop needs no
-  // sweep, so it works on every line, one switched off or on an agent sheet too.
-  if (triOutbox(l)) {
-    acts.push(`<select class="sm" data-t="move" data-i="${i}" aria-label="move to"${at("move", can)}><option value="">Move to...</option>${opts}</select>`);
-  }
-  acts.push(`<button type="button" class="btn sm" data-t="edit" data-i="${i}"${at("edit", true)}>Edit</button>`);
-  acts.push(`<button type="button" class="btn sm" data-t="drop" data-i="${i}"${at("drop", true)}>Drop</button>`);
-  const cell = {
-    title: `${box} ${esc(shownFull(l.text))}`, project: triFrom(l), source: esc(l.source || ""), since: l.since != null ? ago(l.since) : "-",
-    hold: l.held ? `<span class="warn">${esc(shownFull(l.held))}</span>` : "", answer: `<div class="muted">${esc(says)}</div><div class="cline">${acts.join(" ")}</div>`,
+const triInboxTable = () => (tri.data?.page?.[0]?.parts || []).find((p) => p.kind === "table");
+
+// A line's identity across reads: where it waits and its words byte for byte, as Drop names it.
+const triKey = (l) => [l.profile, l.from, l.owner || "", l.raw].join("\t");
+// The table's rows, each keyed by its line so a click opens it, the opened one marked as the pick
+// (its tick box still leads the cell) with its detail under it across the table. Row i is line i:
+// the controls' targets index the same page.
+function triBody() {
+  const t = triInboxTable(), lines = triRows();
+  if (!t) return "";
+  const rows = t.rows.map((r, i) => {
+    const key = lines[i] && triKey(lines[i]);
+    return key ? { ...r, key, kind: key === tri.open ? "sel" : r.kind } : r;
+  });
+  const opened = (r, n) => {
+    const l = r.key === tri.open && lines.find((x) => triKey(x) === r.key);
+    return l ? `<tr class="wdet"><td colspan="${n}">${triOpened(l)}</td></tr>` : "";
   };
-  // The cells in the server's column order, as tblHead draws the headers.
-  return `<tr${l.off ? ' class="muted"' : ""}>${cols.map((k) => `<td>${cell[k] ?? ""}</td>`).join("")}</tr>`;
+  return viewRows({ ...t, rows }, opened);
 }
 
-function triBody(d) {
-  const rows = triRows();
-  if (!rows.length) return tblEmpty(d.table, "Nothing waits in the outbox or a project's inbox.");
-  const opts = (d.projects || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
-  const cols = d.table.columns.map((c) => c.key).filter((k) => TRI_COLS[k]);
-  return tblPanel(tblHead(d.table, TRI_COLS), rows.map((l, i) => triLine(l, i, opts, cols)));
+// What a read on open holds now: its answer, or words for its wait or failure.
+function triLoaded(path, draw, what) {
+  const e = queryPeek(path);
+  if (e?.data && e.path === path) return draw(e.data);
+  if (e?.err && e.errPath === path) return `<span class="bad">${esc(what)} unread: ${esc(e.err)}</span>`;
+  return `<span class="muted">Reading ${esc(what)}...</span>`;
 }
 
-// A project's `#inbox/off` switch: its state, a click flips it.
-function triSwitch(b) {
-  const key = `${b.profile}/${b.project}`, to = b.off ? "on" : "off";
-  return `<button type="button" class="btn sm" data-t="inbox" data-p="${esc(key)}" data-v="${to}" title="${esc(b.project)} inbox ${b.off ? "off" : "on"}: click for ${to}"${triPend(`inbox:${key}`)}>` +
-    `${esc(b.project)} ${b.off ? `<span class="warn">off</span>` : "on"}</button>`;
+// The opened line's steps, from the intake record (intake.js draws each step).
+function triTrace(l) {
+  if (!l.trace) return `<span class="muted">The intake record's last ${TRI_TRACE_DAYS} days hold no step of it: it came in before them, or was written into its sheet by hand.</span>`;
+  return triLoaded(triTracePath(l), (d) => {
+    const steps = d.rows?.[0]?.steps || [];
+    return steps.length ? `<span class="trail">${steps.map(intakeStep).join(" ")}</span>` : `<span class="muted">No step of it in the record's last ${TRI_TRACE_DAYS} days.</span>`;
+  }, "its steps");
 }
 
-// Over the bar: the runner, Propose and Apply, each project's switch, what the review could not
-// read and what the last action said.
-function triHead(d) {
-  const runner = d && d.runner_on != null ? (d.runner_on ? "on" : "off") : NOT_READ;
+// The open rows the line comes close to, each a link to its task page. An outbox line has no
+// project until triage routes it, so there are no rows to check it against yet.
+function triTwins(l) {
+  if (l.owner == null) return `<span class="muted">None checked: an outbox line has no project until triage routes it (Move to... picks one).</span>`;
+  return triLoaded(triTwinsPath(l), (d) => {
+    const t = d.twins || [];
+    if (!t.length) return `<span class="muted">No open row in ${esc(l.from)} comes close.</span>`;
+    return t.map((w) => `<div>${w.id ? `<a class="wl" href="${hrefTo("row", w.id)}">${esc(w.id)}</a>` : `<span class="muted">no id</span>`} <span class="muted">${esc(w.percent)}%, ${esc(w.owner)}</span> ${esc(shownFull(w.text))}</div>`).join("");
+  }, "its twins");
+}
+
+// One opened line in full (docs/flow.md, the inbox panel).
+function triOpened(l) {
+  const fact = (k, v) => `<div class="cline"><span class="muted">${k}</span> ${v}</div>`;
+  const filed = l.row ? fact("filed as", `<a class="wl" href="${hrefTo("row", l.row)}">${esc(l.row)}</a>`) : "";
+  const age = l.since ? `${esc(ago(l.since))} ago, since ${stamp(l.since)}` : `<span class="muted">not in the record's last ${TRI_TRACE_DAYS} days</span>`;
+  const says = shownFull(l.says);
+  return `<div class="wrap">${esc(l.written || shownFull(l.text))}</div>` + filed +
+    fact("writer", `${esc(l.writer || "not recorded")} <span class="muted">(${esc(l.source)})</span>`) +
+    fact("origin", `${triFrom(l)}${l.owner ? ` <span class="muted">${esc(l.owner)} sheet</span>` : ""}${l.held ? ` <span class="warn">${esc(shownFull(l.held))}</span>` : ""}`) +
+    fact("age", age) +
+    fact("kept answer", says ? esc(says) : `<span class="muted">none yet: Propose keeps one</span>`) +
+    fact("trace", triTrace(l)) +
+    fact("twins", triTwins(l));
+}
+
+// Opens a line, or shuts the open one, and reads what it shows on open; each read repaints.
+function triToggle(key) {
+  tri.open = tri.open === key ? null : key;
+  triRender();
+  const l = tri.open && triRows().find((x) => triKey(x) === key);
+  if (!l) return;
+  const paths = [l.trace && triTracePath(l), l.owner != null && triTwinsPath(l)].filter(Boolean);
+  for (const p of paths) query(p).catch(() => {}).finally(triRender);
+}
+VIEW_CTL["inbox-approve"] = (c) => {
+  const l = triRows()[Number(c.target)];
+  return `<input type="checkbox" data-t="approve" data-i="${c.target}" aria-label="approve"${tri.approved.has(l.hash) ? " checked" : ""}${triPend(`approve:${l.hash || l.raw}`, l.off || !l.hash)}>`;
+};
+VIEW_CTL["inbox-actions"] = (c) => {
+  const i = Number(c.target), l = triRows()[i];
+  const opts = (tri.data.projects || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  const acts = c.intake.map((v) => {
+    const pending = triPend(`${v.key}:${l.hash || l.raw}`, !!v.off);
+    if (v.key === "move") return `<select class="sm" data-t="move" data-i="${i}" aria-label="move to"${pending}><option value="">${esc(v.label)}</option>${opts}</select>`;
+    return `<button type="button" class="btn sm" data-t="${v.key}" data-i="${i}"${pending}>${esc(v.label)}</button>`;
+  });
+  return `<div class="cline">${acts.join(" ")}</div>`;
+};
+VIEW_CTL["inbox-review"] = () => {
   const n = tri.approved.size;
-  const btn = (t, label, on) => `<button type="button" class="btn" data-t="${t}"${triPend(t, !on)}>${esc(label)}</button>`;
-  const sw = (d?.inboxes || []).map(triSwitch).join(" ");
-  // A failed re-read over kept rows is tblTab's stale part; these are the parts the review could not read.
-  const errs = errPanels((d?.errors || []).map((e) => `${NOT_READ}: ${errText(e)}`));
-  const said = triSaid();
-  return `<div class="cline"><span class="muted">runner <a class="wl" href="${hrefTo("runner", "inbox-triage")}">inbox-triage</a>: ${runner}</span> ` +
-    `${btn("propose", "Propose", true)} ${btn("apply", `Apply ${n} approved`, n > 0)}</div>` +
-    (sw ? `<div class="cline"><span class="muted">#inbox/off:</span> ${sw} <span class="muted">every project in <a class="wl" href="${hrefTo("section", "flow/gates")}">Flow, intake</a></span></div>` : "") +
-    errs + said;
-}
+  return `<div class="cline"><button type="button" class="btn" data-t="propose"${triPend("propose")}>Propose</button> <button type="button" class="btn" data-t="apply"${triPend("apply", !n)}>Apply ${n} approved</button></div>`;
+};
+VIEW_CTL["inbox-switches"] = () => `<div class="cline">${tri.data.inboxes.map((b) => {
+  const key = `${b.profile}/${b.project}`, to = b.off ? "on" : "off";
+  return `<button type="button" class="btn sm" data-t="inbox" data-p="${esc(key)}" data-v="${to}" title="${esc(b.project)} inbox ${b.off ? "off" : "on"}: click for ${to}"${triPend(`inbox:${key}`)}>${esc(b.project)} ${b.off ? `<span class="warn">off</span>` : "on"}</button>`;
+}).join(" ")}</div>`;
 
 // The panel's html: queue.js puts it under the rail, and triRender repaints it in place.
 function triHtml() {
@@ -234,7 +280,13 @@ const TRI_ACTS = {
 // The listeners sit on the Flow tab, since a redraw of its table replaces the panel.
 function triClick(e) {
   const b = e.target.closest("#q-inbox [data-t]");
-  if (!b || b.disabled || mutating("tri") || b.tagName === "SELECT") return;
+  if (!b) {
+    // A click on a line, not on one of its links or controls, opens it in place.
+    const row = !e.target.closest("a, input, button, select") && e.target.closest("#q-inbox tr[data-key]");
+    if (row) triToggle(row.dataset.key);
+    return;
+  }
+  if (b.disabled || mutating("tri") || b.tagName === "SELECT") return;
   const t = b.dataset.t;
   if (t === "view") {
     triSelect(b.dataset.v);

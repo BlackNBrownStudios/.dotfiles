@@ -41,17 +41,13 @@ is() {
   assert_output no
 }
 
-@test "caller: a session is a claude ancestor or an item; a human session is interactive only" {
+@test "caller: a session is a claude ancestor or an item; a headless one says so" {
   run is '{"kind":"human"}' caller_in_session
   assert_output no
   run is '{"kind":"human","claude":true}' caller_in_session
   assert_output yes
   run is '{"kind":"session","item":"a"}' caller_in_session
   assert_output yes
-  run is '{"kind":"human","claude":true}' caller_human_session
-  assert_output yes
-  run is '{"kind":"machine","claude":true,"headless":true}' caller_human_session
-  assert_output no
   run is '{"kind":"machine","claude":true,"headless":true}' caller_headless
   assert_output yes
 }

@@ -1,1 +1,1 @@
-../src/agent-run/agentctl-run
+../src/target/release/agentctl-run

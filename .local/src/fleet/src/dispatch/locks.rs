@@ -15,12 +15,12 @@
 use super::holding::{closed_prs, pending_asks, Marks};
 use super::op::{lines, Ops};
 use super::sys;
-use crate::call::{need, say, Call};
-use crate::clock;
-use crate::ere::{word_char, Ere};
-use crate::json::{self, Value};
 use crate::queue::order::{starts_before, Age};
 use crate::queue::{add::queue_dir, lists, owners};
+use fleet_base::call::{need, say, Call};
+use fleet_base::clock;
+use fleet_base::ere::{word_char, Ere};
+use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -75,7 +75,7 @@ fn changes_none(it: &Value) -> bool {
 /// The number that leads `s`, when a `-` ends it.
 fn lead_number(s: &str) -> Option<&str> {
     let (n, _) = s.split_once('-')?;
-    crate::ere::digits(n).then_some(n)
+    fleet_base::ere::digits(n).then_some(n)
 }
 
 /// The keys of an item one merge left (agent-land's `after-deploy-<N>-...` and
@@ -169,7 +169,7 @@ fn gate_form(p: &str) -> bool {
         return day.get(..10).is_some_and(clock::day_shape);
     }
     let parts: Vec<&str> = p.split('/').collect();
-    matches!(parts[..], ["pr", _, _, n] if crate::ere::digits(n))
+    matches!(parts[..], ["pr", _, _, n] if fleet_base::ere::digits(n))
 }
 
 /// The repo paths the item's task and title name (a phase's brief carries its line), sorted: all the files a queued item
@@ -267,11 +267,7 @@ impl Lists {
             }
         }
         if let Some(text) = list {
-            let mut part = f.as_os_str().to_owned();
-            part.push(format!(".{}", std::process::id()));
-            if std::fs::write(&part, text).is_ok() {
-                let _ = std::fs::rename(&part, f);
-            }
+            let _ = agent_core::files::replace(f, text);
         } else if let Ok(kept) = std::fs::File::options().create(true).append(true).open(f) {
             let _ = kept.set_modified(std::time::SystemTime::now());
         }
@@ -308,7 +304,7 @@ fn plain(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// The branches `wt` cuts worktree `name`'s slot on (worktree-repo.sh wt_branch_name). Another
+/// The branches `wt` cuts worktree `name`'s slot on (`agent-core wt branch-name`, [`crate::wt::repo::branch_name`]). Another
 /// slot's, as a PR head checked out here, is none of them.
 fn cut_branches(name: &str) -> Ere {
     let slot = name.rsplit_once("-agent-").map_or("", |(_, n)| n);
@@ -690,7 +686,7 @@ impl Locks {
 /// back to it (heldrows.rs). Held on gate `merge-queue`, a red
 /// too: a lander for which `queued_pr` names its PR in its merge queue (queued::held), since the queue
 /// merges it with no session. A job is no session: it takes
-/// no run unit, start_jobs starts it, and neither list has it.
+/// no run unit, start-jobs starts it, and neither list has it.
 pub(super) fn split(
     queued: &[Value],
     holders: &[(String, String)],
@@ -981,7 +977,7 @@ mod tests {
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(args)
             .env("GIT_COMMITTER_DATE", at);
-        let o = crate::output(&mut cmd).unwrap();
+        let o = fleet_base::output(&mut cmd).unwrap();
         assert!(o.status.success(), "git {args:?}");
     }
 
@@ -1215,15 +1211,13 @@ mod tests {
     #[test]
     fn a_wt_branch_is_told_from_one_an_agent_cuts() {
         // wt's own naming, so a new format there fails here
-        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmux/lib/worktree-repo.sh");
-        let mut cmd = std::process::Command::new("bash");
-        cmd.args([
-            "-c",
-            "so_forge_remote() { return 1; }; . \"$1\"; wt_branch_name . 7",
-        ])
-        .arg("_")
-        .arg(lib);
-        let named = String::from_utf8(crate::output(&mut cmd).unwrap().stdout).unwrap();
+        let t = crate::wt::fixture::Scratch::new("locks-wt-branch");
+        let main = crate::wt::fixture::repo(&t.0);
+        let named = crate::wt::repo::branch_name(
+            main.to_str().unwrap(),
+            "7",
+            &crate::wt::repo::stamp_now(),
+        );
         let cuts = cut_branches("repo-agent-7");
         assert!(cuts.is_match(named.trim()), "{named:?}");
         assert!(cuts.is_match("agent-7-261201-094841-2"));
