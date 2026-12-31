@@ -8,9 +8,9 @@
 //! round-next --of SHELL --wake FILE --served MTIME PID...   block until a child of the shell SHELL has ended or FILE's mtime is not MTIME (as `stat -c %y` prints it, empty for no file), and print `wake` and each ended PID, one a line; nothing when SHELL itself ended (queue.sh round_next)
 
 use super::op::{text_out, Ops};
-use fleet_base::call::{need, say, Call};
 #[cfg(target_os = "linux")]
 use crate::procs::ppid_of;
+use fleet_base::call::{need, say, Call};
 #[cfg(target_os = "linux")]
 use fleet_base::clock::local_iso;
 #[cfg(target_os = "linux")]
