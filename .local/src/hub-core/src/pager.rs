@@ -557,26 +557,27 @@ mod tests {
             .is_some());
     }
 
-    /// p11Rae: a fleet-level cut waited 4 hours in the daily batch with no page.
+    /// A cut below critical waits for the daily batch like any decision (ar-12410); a critical
+    /// one pages. p11Rae's harm, a wait that answered it, is `judge_human_only`'s to stop.
     #[test]
-    fn an_ask_that_takes_something_away_pages_below_critical_when_it_holds_work() {
-        let paged = |session: bool, rule: &str| {
+    fn an_ask_that_takes_something_away_waits_for_the_batch_below_critical() {
+        let paged = |session: bool, rule: &str, level: &str| {
             let mut n = row(Kind::Ask, "cut", true, 9_000);
             n.score = Some(Score {
                 value: 9_000,
                 ..Score::new(true, session, 0, 0, 600)
             });
             n.ask = Some(crate::boards::Ask {
-                judge_level: "fleet".into(),
+                judge_level: level.into(),
                 judge_rule: rule.into(),
                 ..Default::default()
             });
             decide(&[n], &set(&[]), 0, &cfg()).page.is_some()
         };
-        assert!(paged(true, "takes-away"));
-        // Negative controls: it holds nothing, or another rule sent it to the human.
-        assert!(!paged(false, "takes-away"));
-        assert!(!paged(true, "fleet-scope"));
+        assert!(!paged(true, "takes-away", "fleet"));
+        assert!(!paged(true, "fleet-scope", "fleet"));
+        // Positive control: the same cut at critical, holding work, pages.
+        assert!(paged(true, "takes-away", "critical"));
     }
 
     #[test]

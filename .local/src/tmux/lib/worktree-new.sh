@@ -52,8 +52,7 @@ cmd_new() {
     *) panel_die "new: unknown arg: $1" ;;
     esac
   done
-  [ -z "$host" ] || [ -z "$pin" ] || panel_die "--base does not go with --host"
-  [ -z "$host" ] || { wt_new_remote "$host" "$dir"; return; }
+  [ -z "$host" ] || { wt_new_remote "$host" "$dir" "$pin"; return; }
   # tmux reports a pane whose directory was deleted as `<path> (deleted)`, which is how Linux
   # reads /proc/<pid>/cwd. `new` only needs the REPO, so the same path re-created is as good
   # as the original; if nothing is there now, say so rather than "not a directory".
@@ -135,12 +134,13 @@ wt_claim_slot() {
   panel_die "could not claim a $1 slot: a reap held each one picked"
 }
 
-# wt_new_remote <host> <dir> -- `new` on a fleet worker (fleet-hosts.sh): the same verb runs
+# wt_new_remote <host> <dir> [<commit>] -- `new` on a fleet worker (fleet-hosts.sh): the same verb runs
 # there over ssh, detached (a remote session has no client here to focus), on the same tmux
-# server, with WT_NEW_CMD passed as its environment. <dir> is a path on the worker. Prints the
-# session name the worker printed.
+# server, with WT_NEW_CMD passed as its environment. <dir> is a path on the worker; <commit> is
+# `--base`, which the worker's own fetch must reach. Prints the session name the worker printed.
 wt_new_remote() {
-  local host="$1" dir="$2" out args=(new --detach -c "$dir")
+  local host="$1" dir="$2" pin="${3:-}" out args=(new --detach -c "$dir")
+  [ -z "$pin" ] || args+=(--base "$pin")
   # shellcheck source=../../lib/fleet-hosts.sh
   . "${FLEET_HOSTS_LIB:-${SELF%/*}/../../lib/fleet-hosts.sh}" || exit 1
   [ -z "${WT_SERVER:-}" ] || args+=(--server "$WT_SERVER")

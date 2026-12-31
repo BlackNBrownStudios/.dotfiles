@@ -67,7 +67,7 @@ feed() {
 }
 
 text() { jq -r .text <<< "$output"; }
-# The bar's counts: N:<next> P:<planned> S:<scheduled> H:<human>, the letters in the label colour ($L, grey unless a test sets a palette).
+# The bar's counts: N:<next> P:<planned> S:<scheduled> H:<human> (the human asked for H back after #7773 dropped it: never remove it without their word), the letters in the label colour ($L, grey unless a test sets a palette).
 L="#7f7f7f"
 counts() {
   local out="" l
@@ -240,7 +240,7 @@ Not running: done, base</tt>"
     | .board_profiles = [{profile: "bnb", agent: 100, human: 40}, {profile: "personal", agent: 60, human: 50}]
     | .board_7d = {in: 40, done: 50, dropped: 10, net: -20}'
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 2 20 18 53) <span color='$Y'>!:6</span>"
+  assert_equal "$(text)" "$ICON $(counts 2 20 18 53) <span color='$Y'>x6</span>"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   # The dropdown opens on the counts the bar shows, above the fold; the open rows close it.
   assert_line --index 0 "<b>Board</b>  99 open agent rows"

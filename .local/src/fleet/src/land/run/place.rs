@@ -355,8 +355,9 @@ impl Land {
             }
         };
         if wt == tree {
-            self.cut_from = self.home_dir.clone();
             self.c.clone = true;
+        } else {
+            self.cut_tree.clear(); // a tree that already held the branch: nothing was cut
         }
         // gate: none
         enter(&wt).or_else(|_| {
@@ -424,6 +425,12 @@ impl Land {
         self.fresh_run(self.record_args(true), true)
     }
 
+    /// The clone the tree this run works in was cut from, when it cut one: the checkout a step that outlives the tree, or
+    /// refuses its detached head, works from.
+    pub(super) fn cut_from(&self) -> Option<&str> {
+        (!self.cut_tree.is_empty()).then_some(self.home_dir.as_str())
+    }
+
     /// Whether the code changed since this run began, in a run that is not already the fresh one.
     fn moved(&self) -> bool {
         crate::var("AGENT_LAND_RERUN").is_empty() && code_sum() != self.code
@@ -431,19 +438,10 @@ impl Land {
 
     /// A fresh agent-land with ARGS (a refusal, exit 2, passes through unless MERGED), marked so it never restarts itself; its exit is this run's.
     fn fresh_run(&mut self, args: Vec<String>, merged: bool) -> Gate {
-        let bin = crate::front::local()
-            .map(|l| l.join("bin/agent-land"))
-            .unwrap_or_else(|_| "agent-land".into());
-        let mut cmd = Command::new(bin);
-        cmd.args(args).env("AGENT_LAND_RERUN", "1");
-        // Outside a tree this run cut, which goes when it ends.
-        if !self.cut_from.is_empty() {
-            cmd.current_dir(&self.cut_from).env("PWD", &self.cut_from);
-        }
-        let rc = crate::status(&mut cmd).map_or(2, crate::rc_of);
+        let rc = crate::status(&mut self.fresh_cmd(args)).map_or(2, crate::rc_of);
         crate::signals::stop_if_caught();
         if rc == 0 {
-            self.clone_reap(); // the fresh run began inside it, so it is not that run's own
+            self.clone_reap(); // one the fresh run shared, if it left it
             self.armed = false; // the fresh run merged or disarmed it
         }
         if rc == 2 && merged {
@@ -451,6 +449,26 @@ impl Land {
             return fail("rerun", "the fresh run of the merged path stopped before its record (exit 2, the line above)");
         }
         Err(Stop::Exit(rc))
+    }
+
+    /// The fresh agent-land with ARGS, started where this run started, so it finds the PR's checkout as this one did:
+    /// never a tree this run cut, which goes when it ends, nor the clone that tree was cut from, which is on another
+    /// branch (#7755's restart read main's head there and quit, ar-12589).
+    pub(super) fn fresh_cmd(&self, args: Vec<String>) -> Command {
+        let bin = crate::front::local()
+            .map(|l| l.join("bin/agent-land"))
+            .unwrap_or_else(|_| "agent-land".into());
+        let mut cmd = Command::new(bin);
+        cmd.args(args).env("AGENT_LAND_RERUN", "1");
+        // A start folder gone since (a reaped worktree) gives way to $HOME, outside any tree this run removes.
+        let home = crate::var("HOME");
+        let dir = if Path::new(&self.start_dir).is_dir() {
+            &self.start_dir
+        } else {
+            &home
+        };
+        cmd.current_dir(dir).env("PWD", dir);
+        cmd
     }
 
     /// This run's words without the ones that only merge, and its item and repo pinned.
