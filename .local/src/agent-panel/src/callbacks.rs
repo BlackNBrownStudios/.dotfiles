@@ -121,22 +121,8 @@ pub enum MoveKey {
 pub fn run_move(key: MoveKey, target: &str, map_file: &Path) -> Result<()> {
     let moving = std::env::var("FZF_PROMPT").is_ok_and(|p| p.starts_with(fzf::PROMPT_MOVING));
     let query = std::env::var("FZF_QUERY").unwrap_or_default();
-    let step = match (key, moving) {
-        (MoveKey::Grab | MoveKey::Accept | MoveKey::Abort, true) => {
-            return say(&format!(
-                "change-prompt({})+rebind({})",
-                fzf::PROMPT_ALL,
-                fzf::KEYS_OFF_WHILE_MOVING
-            ))
-        }
-        (MoveKey::Up, false) => return say(fzf::UP_SKIPPING_HEADERS),
-        (MoveKey::Down, false) => return say(fzf::DOWN_SKIPPING_HEADERS),
-        (MoveKey::Accept, false) => return say("accept"),
-        (MoveKey::Abort, false) => return say("abort"),
-        (MoveKey::Grab, false) if target.is_empty() => return Ok(()), // a header row
-        (MoveKey::Grab, false) => 0,
-        (MoveKey::Up, true) => -1,
-        (MoveKey::Down, true) => 1,
+    let Some(step) = move_step(key, moving, target)? else {
+        return Ok(());
     };
     let custom = sort::Sort {
         key: sort::Key::Custom,
@@ -165,18 +151,7 @@ pub fn run_move(key: MoveKey, target: &str, map_file: &Path) -> Result<()> {
         swap_with(&mut order, target, n);
     }
     let notes = if step == 0 || saved != custom {
-        // A grab: read every session once, drop gone ones from the order, and show them all
-        // in your order (this leaves the asking-only view, but keeps the A-d one: a hidden
-        // row keeps its place in the order).
-        let agents = collect();
-        order.retain(|t| agents.iter().any(|a| &a.target == t));
-        sort::save_order(&order_file, &order)?;
-        if saved != custom {
-            if let Some(file) = sort::state_file() {
-                sort::save(&file, custom)?;
-            }
-        }
-        write_rows(agents, map_file, custom)?;
+        regrab(&mut order, &order_file, saved != custom, custom, map_file)?;
         fs::read_to_string(&notes_file)?
     } else {
         // A step: the rows already on screen, two of them swapped. No session is read again.
@@ -197,6 +172,11 @@ pub fn run_move(key: MoveKey, target: &str, map_file: &Path) -> Result<()> {
         "reload-sync({exe} match --map-file '{}' --query={{q}})+pos({pos})",
         map_file.display()
     );
+    answer(key, target, &reload)
+}
+
+/// The actions fzf runs after a move: `reload`, and for a grab also the moving prompt with the keys off.
+fn answer(key: MoveKey, target: &str, reload: &str) -> Result<()> {
     if key == MoveKey::Grab {
         say(&format!(
             "change-prompt({}{} > )+unbind({})+{reload}",
@@ -205,8 +185,51 @@ pub fn run_move(key: MoveKey, target: &str, map_file: &Path) -> Result<()> {
             fzf::KEYS_OFF_WHILE_MOVING
         ))
     } else {
-        say(&reload)
+        say(reload)
     }
+}
+
+/// How far `key` moves the held row (0 a grab, -1 up, 1 down), or None once the key is answered
+/// here: it only drops the row, ends the panel, or skips headers when no row is held.
+fn move_step(key: MoveKey, moving: bool, target: &str) -> Result<Option<i32>> {
+    let said = |actions: &str| say(actions).map(|()| None);
+    match (key, moving) {
+        (MoveKey::Grab | MoveKey::Accept | MoveKey::Abort, true) => said(&format!(
+            "change-prompt({})+rebind({})",
+            fzf::PROMPT_ALL,
+            fzf::KEYS_OFF_WHILE_MOVING
+        )),
+        (MoveKey::Up, false) => said(fzf::UP_SKIPPING_HEADERS),
+        (MoveKey::Down, false) => said(fzf::DOWN_SKIPPING_HEADERS),
+        (MoveKey::Accept, false) => said("accept"),
+        (MoveKey::Abort, false) => said("abort"),
+        (MoveKey::Grab, false) if target.is_empty() => Ok(None), // a header row
+        (MoveKey::Grab, false) => Ok(Some(0)),
+        (MoveKey::Up, true) => Ok(Some(-1)),
+        (MoveKey::Down, true) => Ok(Some(1)),
+    }
+}
+
+/// A grab: read every session once, drop gone ones from `order`, save it, and show them all in
+/// your order (this leaves the asking-only view, but keeps the A-d one: a hidden row keeps its
+/// place in the order). `leaving` another sort also saves the custom one as the sort.
+fn regrab(
+    order: &mut Vec<String>,
+    order_file: &Path,
+    leaving: bool,
+    custom: sort::Sort,
+    map_file: &Path,
+) -> Result<()> {
+    let agents = collect();
+    order.retain(|t| agents.iter().any(|a| &a.target == t));
+    sort::save_order(order_file, order)?;
+    if leaving {
+        if let Some(file) = sort::state_file() {
+            sort::save(&file, custom)?;
+        }
+    }
+    write_rows(agents, map_file, custom)?;
+    Ok(())
 }
 
 fn say(actions: &str) -> Result<()> {
