@@ -308,15 +308,11 @@ mod tests {
             "the open groups add up to the open rows, the waiting one among them"
         );
         assert_eq!(sorted.dates[0].title, "fix(ui): dated");
-        let asked = projects[0]
-            .waiting
-            .iter()
-            .find(|r| r.wire.id.as_deref() == Some("dm-7"));
+        let dm7 = |r: &&FeedRow| r.wire.id.as_deref() == Some("dm-7");
+        let asked = projects[0].waiting.iter().find(dm7);
         assert_eq!(asked.unwrap().wire.group.as_ref().unwrap().group, "human");
-        let human = rows
-            .iter()
-            .find(|r| r.wire.owner.as_deref() == Some("human"))
-            .unwrap();
+        let by_human = |r: &&FeedRow| r.wire.owner.as_deref() == Some("human");
+        let human = rows.iter().find(by_human).unwrap();
         assert_eq!(human.wire.group, None, "a human row is in no group");
         // dm-6's project went off: no open count holds it, and the total loses it too.
         let off: Record = serde_json::from_str(

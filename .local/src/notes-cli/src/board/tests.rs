@@ -1330,13 +1330,8 @@ fn a_window_reads_its_build_off_its_cut_row() {
         .unwrap()
         .clone();
     // A row of another project counts only when its text names this one.
-    let elsewhere = FeedRow {
-        wire: board_feed::Row {
-            project: Some("elsewhere".into()),
-            ..own.wire.clone()
-        },
-        ..own.clone()
-    };
+    let mut elsewhere = own.clone();
+    elsewhere.wire.project = Some("elsewhere".into());
     assert_eq!(build(at(9), &[elsewhere], &[]), None);
     // The project's own row in the window is its cut: held until its time, then queued.
     let cut = |b| Some(("2026-11-19 14:00:00".to_string(), b));
@@ -1348,21 +1343,11 @@ fn a_window_reads_its_build_off_its_cut_row() {
         build(at(15), std::slice::from_ref(&own), &[]),
         cut(Build::Queued)
     );
-    let doing = FeedRow {
-        wire: board_feed::Row {
-            state: "doing".into(),
-            ..own.wire.clone()
-        },
-        ..own.clone()
-    };
+    let mut doing = own.clone();
+    doing.wire.state = "doing".into();
     assert_eq!(build(at(15), &[doing], &[]), cut(Build::Building));
-    let closed = FeedRow {
-        wire: board_feed::Row {
-            state: "done".into(),
-            ..own.wire.clone()
-        },
-        ..own.clone()
-    };
+    let mut closed = own.clone();
+    closed.wire.state = "done".into();
     assert_eq!(
         build(at(20), &[], std::slice::from_ref(&closed)),
         cut(Build::Built)

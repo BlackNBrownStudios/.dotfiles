@@ -891,17 +891,15 @@ fn ymd(d: chrono::NaiveDate) -> String {
     d.format("%Y-%m-%d").to_string()
 }
 
-/// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
-/// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
-/// carries: not the priority, tier, requested, size, release tag or created tag
-/// (`since`).
+/// The feed row for one open task `line`: its [`wire_row`] plus the CLI's own fields. `untriaged`
+/// is set when the line has no priority tag. `tags` are the hashtags no other field already
+/// carries: not the priority, tier, requested, size, release tag or created tag (`since`).
 fn feed_row(
     o: &Origin,
     (line_no, line): (usize, &str),
     details: Vec<String>,
     today: chrono::NaiveDate,
 ) -> FeedRow {
-    let priority = md::priority_word(line);
     let words: Vec<&str> = md::PRIORITIES.iter().map(|(w, _, _)| *w).collect();
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
     let cased = md::find_hashtags_cased(head);
@@ -912,7 +910,6 @@ fn feed_row(
     let mode = all.iter().any(|t| t == "plan").then_some("plan");
     let go = all.iter().any(|t| t == "go");
     let ask = all.iter().any(|t| t.starts_with("ask/"));
-    let (ty, area) = crate::projects::row_type_area(line).unzip();
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
         .zip(cased)
@@ -920,41 +917,13 @@ fn feed_row(
         .unzip();
     let rank = crate::rank::aimed(line, today, o.aim);
     FeedRow {
-        wire: board_feed::Row {
-            profile: o.profile.to_string(),
-            project: o.project.map(str::to_string),
-            owner: o.owner.map(|l| l.name().to_string()),
-            version: o.version.map(str::to_string),
-            state: row_state(line).to_string(),
-            priority: priority.to_string(),
-            tier,
-            requested,
-            held_until: crate::at_gate::feed_label(line, today),
-            parked: crate::dispatch_hold::parks(row_state(line), &tags),
-            group: None,
-            id: md::row_id(line),
-            r#type: ty,
-            area,
-            size: crate::projects::size_name(line),
-            text: md::task_text(line),
-            tags,
-            marker: md::marker_of(line),
-            since: md::find_since(line, today).map(ymd),
-            filed: project_tasks::filed_on(line),
-            sheet: o.sheet.display().to_string(),
-            line: line_no,
-            raw: line.trim_end().to_string(),
-            section: o.sheet_row.then(|| sheet_section(line).to_string()),
-            rank: rank.key(),
-            due: md::find_due(line, today).map(ymd),
-            parent: crate::epics::parent_of(line),
-            weight: crate::projects::size_weight(line),
-            closed: project_tasks::done_on(line).map(ymd),
-            prs: md::pr_refs(line),
-            dup: md::marker_token(line, "dup:")
-                .filter(|d| md::is_row_id(d))
-                .map(str::to_string),
-        },
+        wire: wire_row(
+            o,
+            (line_no, line),
+            (tier, requested, tags),
+            rank.key(),
+            today,
+        ),
         target,
         mode,
         go,
@@ -968,6 +937,54 @@ fn feed_row(
         lifted: None,
         fault: rank.fault == 0,
         release_due: o.aim.and_then(|a| a.due_of(line)).map(ymd),
+    }
+}
+
+/// The fields of [`feed_row`] that hub-core reads too, read off `line`: its priority is the
+/// line's tag, else the rank's default (`md::default_priority`). `tier`, `requested` and `tags`
+/// come from the hashtags [`feed_row`] has already split, and `rank` is the row's aimed rank.
+fn wire_row(
+    o: &Origin,
+    (line_no, line): (usize, &str),
+    (tier, requested, tags): (Option<u8>, bool, Vec<String>),
+    rank: u64,
+    today: chrono::NaiveDate,
+) -> board_feed::Row {
+    let (ty, area) = crate::projects::row_type_area(line).unzip();
+    board_feed::Row {
+        profile: o.profile.to_string(),
+        project: o.project.map(str::to_string),
+        owner: o.owner.map(|l| l.name().to_string()),
+        version: o.version.map(str::to_string),
+        state: row_state(line).to_string(),
+        priority: md::priority_word(line).to_string(),
+        tier,
+        requested,
+        held_until: crate::at_gate::feed_label(line, today),
+        parked: crate::dispatch_hold::parks(row_state(line), &tags),
+        group: None,
+        id: md::row_id(line),
+        r#type: ty,
+        area,
+        size: crate::projects::size_name(line),
+        text: md::task_text(line),
+        tags,
+        marker: md::marker_of(line),
+        since: md::find_since(line, today).map(ymd),
+        filed: project_tasks::filed_on(line),
+        sheet: o.sheet.display().to_string(),
+        line: line_no,
+        raw: line.trim_end().to_string(),
+        section: o.sheet_row.then(|| sheet_section(line).to_string()),
+        rank,
+        due: md::find_due(line, today).map(ymd),
+        parent: crate::epics::parent_of(line),
+        weight: crate::projects::size_weight(line),
+        closed: project_tasks::done_on(line).map(ymd),
+        prs: md::pr_refs(line),
+        dup: md::marker_token(line, "dup:")
+            .filter(|d| md::is_row_id(d))
+            .map(str::to_string),
     }
 }
 
