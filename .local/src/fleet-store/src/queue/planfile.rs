@@ -15,7 +15,7 @@ use agent_core::files::{flock_within, Mode};
 use fleet_base::call::{emit, Call};
 use fleet_base::json::{self, Value};
 
-pub(crate) const OPS: [(&str, &[&str]); 11] = [
+pub(crate) const OPS: [(&str, &[&str]); 10] = [
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
     ("plan-epic-propose", &["--board", "--title"]),
