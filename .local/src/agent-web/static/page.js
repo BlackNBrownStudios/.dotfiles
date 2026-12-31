@@ -47,7 +47,8 @@ function viewCell(c, col) {
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
   const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : col.flex ? dotted(c.v) : esc(c.v);
-  const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : text;
+  // A clamped column (hub_core::view::Col::clamped) shows two lines, the whole on hover.
+  const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : col.clamp ? clamp2(text, c.v) : text;
   const more = c.more?.length ? ` ${viewRuns(c.more)}` : "";
   const ctl = c.ctl ? viewCtl(c.ctl, true) : "";
   // A sole control (a setting's editor) shows the value itself; a lead one goes before it.
@@ -88,7 +89,7 @@ function viewRows(t, under = () => "") {
   if (!t.rows.length) return "";
   const has = t.view ? new Map(t.view.columns.map((c) => [c.key, c])) : null;
   const order = t.cols.map((c, i) => (!has || has.has(c.key) ? i : -1)).filter((i) => i >= 0);
-  const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols.map((c) => ({ ...c, role: c.lead ? "lead" : "" })) };
+  const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols.map((c) => ({ ...c, role: c.role || (c.lead ? "lead" : "") })) };
   return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order) + under(r, order.length)), "", { tail: more, id: has ? "" : t.id });
 }
 
@@ -108,12 +109,15 @@ function viewSummary(t) {
   const columns = (t.view.columns || []).filter((c) => name.has(c.key)).map((c) => ({ ...c, label: name.get(c.key) }));
   return { ...t.view, columns };
 }
+// A table's own head and says line, or nothing; a tab that draws the table through its own tblTab
+// draws this over it (fleet.js).
+const viewTableHead = (t) => (t.head ? secHead("", shownFull(t.head.name), t.head.count, viewLevel(t.head), "h3") + viewSays(t.head) : "");
 // A table under its own head when it has one: a tab's tblTab for it draws the rest; else, with a
 // view and a search, its own bar and pager (its prefix routes their events); with a view and no
 // search, a sortable head alone; with no view, a fixed list. The tab's own table (prefix "") is
 // the tab's tblTab, drawn by viewPart's `own`.
 function viewTable(t) {
-  const head = t.head ? secHead("", shownFull(t.head.name), t.head.count, viewLevel(t.head), "h3") + viewSays(t.head) : "";
+  const head = viewTableHead(t);
   const own = VIEW_TABS.get(t.id);
   if (own) return head + own.html();
   if (!t.view) return head + viewRows(t);
@@ -241,6 +245,8 @@ const VIEW_PART = {
   field: (p) => kvLine(esc(p.label), viewRuns(p.runs)),
   fold: (p, open) => cfold(p.fold.key, esc(shownFull(p.name)), viewParts(p.parts, open), open),
   ctl: (p) => viewCtl(p),
+  // Text kept as its author wrote it (a runner's prompt files).
+  pre: (p) => `<pre class="instr">${esc(p.text)}</pre>`,
   // The head's button and the dialog are the tab's (viewFormButton, viewFormSync).
   form: () => "",
   // What each mark's hue stands for, the key to a lanes part.
@@ -295,10 +301,11 @@ function viewSplit(d, id = "table") {
 // A page's table `x` as its tab's tblTab, made the first time a read holds it: its bar with its
 // state chips, its legend and its repaint; `find(id)` finds it in the newest read.
 // `under(row, n)` draws a row of its own under a row (a refused action's words), as viewRows does.
-function pageTable(x, tab, el, find, refresh, render, under) {
+// `on`: the element its events are heard on when `el` is redrawn whole (a tab rebuilt on return).
+function pageTable(x, tab, el, find, refresh, render, under, on) {
   if (VIEW_TABS.has(x.id)) return;
   VIEW_TABS.set(x.id, tblTab({
-    chips: true, tab, id: x.id, el, pre: x.pre, hint: x.hint, state: { id: x.id }, refresh, render,
+    chips: true, tab, id: x.id, el, on, pre: x.pre, hint: x.hint, state: { id: x.id }, refresh, render,
     table: () => { const f = find(x.id); return f && viewSummary(f); },
     wrap: (h) => `<div data-tbl="${x.pre}">${h}</div>`,
     body: () => { const f = find(x.id); return f ? viewRows(f, under) : ""; },

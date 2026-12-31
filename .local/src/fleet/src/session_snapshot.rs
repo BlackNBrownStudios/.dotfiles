@@ -54,7 +54,7 @@ fn levers() -> [String; 2] {
 fn conversations(files: &[PathBuf]) -> usize {
     files
         .iter()
-        .filter_map(|f| crate::json::parse(&std::fs::read_to_string(f).ok()?))
+        .filter_map(|f| fleet_base::json::parse(&std::fs::read_to_string(f).ok()?))
         .flat_map(|v| {
             v.get("panes")
                 .map(|p| p.items().to_vec())
@@ -77,7 +77,7 @@ fn records(lost: bool) -> Vec<PathBuf> {
 }
 
 fn quiet(cmd: &mut Command) -> bool {
-    crate::status(cmd.stdout(Stdio::null())).is_ok_and(|s| s.success())
+    fleet_base::status(cmd.stdout(Stdio::null())).is_ok_and(|s| s.success())
 }
 
 /// Lift one thing down set; false when the lever refused.
@@ -158,7 +158,7 @@ fn down(m: &Path, args: &[String]) -> i32 {
     if let Err(e) = write_marker(
         m,
         &reason,
-        &crate::clock::local_is(crate::clock::now()),
+        &fleet_base::clock::local_is(fleet_base::clock::now()),
         &set,
     ) {
         for w in &set {
@@ -186,12 +186,12 @@ fn down(m: &Path, args: &[String]) -> i32 {
 /// Hold each lever not held already, as `<lever>-hold` words for the marker; None, with every hold
 /// this set undone, when one could not be set.
 fn hold_levers(dry: bool, why: &str) -> Option<Vec<String>> {
-    let listed = crate::output(Command::new("agent-hold").arg("list").stderr(Stdio::null()))
+    let listed = fleet_base::output(Command::new("agent-hold").arg("list").stderr(Stdio::null()))
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
     let mut set: Vec<String> = Vec::new();
     for r in levers() {
-        if listed.lines().any(|l| crate::field(l, 0) == r) {
+        if listed.lines().any(|l| fleet_base::field(l, 0) == r) {
             say(&format!("{r} already held, left as it is"));
         } else if dry {
             say(&format!("would hold {r}: {why}"));
@@ -222,7 +222,7 @@ fn hold_levers(dry: bool, why: &str) -> Option<Vec<String>> {
 
 /// The page's first part: the restore lines that say where the reopens went.
 fn summary(restore: &str) -> String {
-    let re = crate::ere::Ere::new(
+    let re = fleet_base::ere::Ere::new(
         r"handed [0-9]+ conversation|could not start fleet-restore|no lost server",
     );
     restore
@@ -253,7 +253,7 @@ fn up(m: &Path, args: &[String]) -> i32 {
         .map(String::from)
         .collect();
     if dry {
-        let _ = crate::status(Command::new("fleet-dispatch").args(["restore", "--dry-run"]));
+        let _ = fleet_base::status(Command::new("fleet-dispatch").args(["restore", "--dry-run"]));
         set.iter().for_each(|w| say(&format!("would undo {w}")));
         return 0;
     }
@@ -296,7 +296,7 @@ fn or(s: &str, alt: &str) -> String {
 
 /// `fleet-dispatch restore --defer`: whether it worked, and its stdout then stderr.
 fn restore_defer() -> (bool, String) {
-    match crate::output(Command::new("fleet-dispatch").args(["restore", "--defer"])) {
+    match fleet_base::output(Command::new("fleet-dispatch").args(["restore", "--defer"])) {
         Ok(o) => (
             o.status.success(),
             format!(
@@ -333,7 +333,7 @@ fn page(
         or(&summary(restore), "restore printed nothing"),
         or(&undone.join(" "), "nothing")
     );
-    if !crate::status(Command::new("agent-notify").args(["-p", prio, "-t", &title, &body]))
+    if !fleet_base::status(Command::new("agent-notify").args(["-p", prio, "-t", &title, &body]))
         .is_ok_and(|s| s.success())
     {
         say("could not page");
@@ -375,7 +375,7 @@ fn locked(verb: fn(&Path, &[String]) -> i32, m: &Path, args: &[String]) -> i32 {
                 "another session-snapshot down or up still holds {} after {wait}s; nothing changed",
                 lock.display()
             ));
-            crate::EX_TEMPFAIL
+            fleet_base::EX_TEMPFAIL
         }
         Err(e) => {
             say(&format!("cannot lock {}: {e}", lock.display()));

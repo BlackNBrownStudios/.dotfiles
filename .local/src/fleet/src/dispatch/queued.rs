@@ -11,8 +11,8 @@ use super::snap::cached;
 use super::sys::{forge_pr, is_repo_ref, logline, pr_dir};
 use crate::dispatch::key_text;
 use crate::dispatch::op::{item, verdict, Ops};
-use crate::json::Value;
 use crate::land::queue::in_queue;
+use fleet_base::json::Value;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -113,7 +113,7 @@ pub(crate) const OPS: &Ops = &[("pr-queued", &[], 0, |c| Ok(verdict(pr_queued(&i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     #[test]
     fn only_a_ref_that_names_its_repo_is_asked_about() {

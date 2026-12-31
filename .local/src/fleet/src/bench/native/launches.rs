@@ -18,7 +18,7 @@ const SECTION: &str = "## Model calls outside agentctl-run";
 pub(super) fn headless(dirs: &[String]) -> Vec<String> {
     let mut found = Vec::new();
     for d in dirs.iter().filter(|d| Path::new(d).is_dir()) {
-        let Ok(out) = crate::output(
+        let Ok(out) = fleet_base::output(
             Command::new("git")
                 .args(["grep", "--no-index", "--exclude-standard", "-nIiP", LAUNCH])
                 .args(["--", ".", ":!*.md", ":!*.yaml", ":!*.yml", ":!tests/**"])

@@ -4,7 +4,7 @@
 
 pub mod send;
 
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -56,7 +56,7 @@ fn toast(title: &str, body: &str) {
         title,
         body,
     ]);
-    let _ = crate::output(&mut c);
+    let _ = fleet_base::output(&mut c);
 }
 
 /// Where takes wait for the picker.
@@ -78,7 +78,7 @@ fn take() -> i32 {
     g.args(["--print", "record"])
         .stdin(Stdio::null())
         .stderr(err);
-    let text = match crate::output(&mut g) {
+    let text = match fleet_base::output(&mut g) {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
             .trim_end_matches('\n')
             .to_string(),
@@ -94,7 +94,7 @@ fn take() -> i32 {
     if text.is_empty() {
         return 0; // the take just started, or nothing was heard
     }
-    match (new_take(&dir, &text), crate::front::own_exe()) {
+    match (new_take(&dir, &text), fleet_base::checkout::own_exe()) {
         (Ok(f), Ok(me)) => {
             use std::os::unix::process::CommandExt;
             let e = Command::new("kitty")
@@ -131,12 +131,12 @@ fn new_take(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
 /// The ref of the newest of the last pages that names a tmux session, "" for none.
 fn paged_ref() -> String {
     let (rc, out) =
-        crate::code_and_out(Command::new("agent-notify").args(["list", "-n", REF_PAGES]));
+        fleet_base::code_and_out(Command::new("agent-notify").args(["list", "-n", REF_PAGES]));
     if rc != 0 {
         return String::new();
     }
     out.lines()
-        .filter_map(|l| crate::field(l, 4).strip_prefix("tmux:"))
+        .filter_map(|l| fleet_base::field(l, 4).strip_prefix("tmux:"))
         .next_back()
         .unwrap_or("")
         .to_string()
@@ -268,7 +268,7 @@ fn choose(rows: &[String], header: &str) -> String {
     .args(["--prompt", "say it to > "])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped());
-    let Ok(mut child) = crate::spawn(&mut c) else {
+    let Ok(mut child) = fleet_base::spawn(&mut c) else {
         return String::new();
     };
     if let Some(mut w) = child.stdin.take() {
@@ -284,7 +284,7 @@ fn choose(rows: &[String], header: &str) -> String {
             let out = String::from_utf8_lossy(&o.stdout);
             out.lines()
                 .next()
-                .map_or("", |l| crate::field(l, 0))
+                .map_or("", |l| fleet_base::field(l, 0))
                 .to_string()
         }
         _ => String::new(),
@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn a_row_flattens_its_doing_and_marks_the_paged_session() {
-        let r = crate::json::parse(
+        let r = fleet_base::json::parse(
             r#"{"pane":"hub/%5","target":"hub/e:1","status":"busy","doing":"a\tb\n\nc"}"#,
         )
         .unwrap();

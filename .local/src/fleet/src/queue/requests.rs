@@ -8,8 +8,8 @@
 //! items would bury the ask. Prints what the jq it replaced printed, byte for byte; an item jq
 //! could not read (no slug, a time that is not one) fails the whole answer with nothing printed.
 
-use crate::clock;
-use crate::json::{self, field, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, field, Value};
 use std::cmp::Ordering;
 use std::path::Path;
 

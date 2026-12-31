@@ -200,8 +200,8 @@ impl Pass {
         }
         *wait = backoff(*wait);
         let w = *wait;
-        let off = rc == fleet::EX_TEMPFAIL && super::stop_word() == "off";
-        self.say(&match (rc == fleet::EX_TEMPFAIL, off) {
+        let off = rc == fleet_base::EX_TEMPFAIL && super::stop_word() == "off";
+        self.say(&match (rc == fleet_base::EX_TEMPFAIL, off) {
             (_, true) => format!("the sweep stopped: runner.inbox-triage.ENABLED is not yes (agentctl enable inbox-triage); it runs again in {w}s unless a save comes first"),
             (true, _) => format!("the sweep stopped at its budget; it runs again in {w}s unless a save comes first"),
             _ => format!("the sweep failed; it runs again in {w}s unless a save comes first"),
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn the_include_pattern_takes_sheets_the_outbox_and_runners_holds() {
-        let re = fleet::ere::Ere::new(INCLUDE);
+        let re = fleet_base::ere::Ere::new(INCLUDE);
         for p in [
             "/a/README.md",
             "/n/outbox.md",

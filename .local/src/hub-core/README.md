@@ -27,15 +27,15 @@ Ask answer, park and unpark, and proposal accept and reject are action rows too.
 
 ## Module map
 
-Each module's first `//!` line says what it reads and for which part; this map only groups them by the tab they serve. `readme_names_every_module` (`src/lib.rs`) fails when a `pub mod` is missing here or a name here is no module.
+Each module's first `//!` line says what it reads and for which part; this map groups them by the tab they serve. `readme_names_every_module` (`src/lib.rs`) fails when a `pub mod` is missing here or a name here is no module.
 
 | Part | Modules |
 |---|---|
 | Overview | `vitals`, `money`, `sites` |
-| Home | `home`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `holder`, `chain`, `briefing`, `parked_asks` |
+| Home | `home`, `opening`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `holder`, `chain`, `briefing`, `parked_asks` |
 | Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `intake_dropped`, `reports`, `proposals` |
 | Log | `actions`, `worklog`, `changes`, `day`, `log_bench`, `intake_trace`, `outcomes`, `audit` |
-| Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `fleet_switch`, `flow`, `pipeline`, `dispatch_now`, `pass_health` |
+| Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `fleet_switch`, `flow`, `pipeline`, `dispatch_now`, `dispatch_snapshot`, `pass_health` |
 | Sessions | `session_table`, `session_page`, `session_actions`, `action_table`, `capacity`, `shepherd`, `transcript`, `conversation`, `fleet`, `agent_lanes` |
 | Projects | `projects`, `page`, `epics`, `timeline`, `deliverables`, `departments`, `stages`, `project_releases`, `project_lists`, `project_sprints`, `sprint_page`, `version_page`, `space`, `task_page`, `tasks`, `sheet_view`, `board_flow`, `boards` |
 | Releases | `releases`, `release_page`, `release_graph`, `release_lists`, `app_status`, `lanes`, `artifact_store` |

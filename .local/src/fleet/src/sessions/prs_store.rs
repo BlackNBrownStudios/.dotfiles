@@ -2,7 +2,7 @@
 //! PR reads take (prs.rs), plus the cells over a session's own PRs. Each read is the jq the
 //! bash ran, so an item of a type jq would refuse fails the read as jq did.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// Every JSON value in `text`, or why one is not JSON.
 pub(super) fn values(text: &str) -> Result<Vec<Value>, String> {
@@ -31,7 +31,8 @@ pub fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
     }
 }
 
-/// One `prs_for` row: `branch number state ci head red`, tab-separated.
+/// One `prs_for` row: `branch number state ci head red draft`, tab-separated (draft: `true` for a
+/// draft PR, else `false` or empty).
 fn row(pr: &Value) -> Result<String, String> {
     let dash = Value::Str("-".into());
     field(pr, "branch")?;
@@ -42,6 +43,7 @@ fn row(pr: &Value) -> Result<String, String> {
         pr.at("ci"),
         pr.or("head_sha", &dash),
         pr.at("red"),
+        pr.at("draft"),
     ];
     let cells: Result<Vec<String>, String> = cells.iter().map(|c| json::tsv_cell(c)).collect();
     Ok(cells?.join("\t"))
@@ -182,7 +184,7 @@ pub fn prs_cell(text: &str) -> (Vec<String>, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn read(s: &Scratch, ext: &str) -> String {
         std::fs::read_to_string(s.0.join(format!("k.{ext}"))).unwrap_or_else(|_| "absent".into())
@@ -193,15 +195,16 @@ mod tests {
         let s = Scratch::new("prs-fill");
         let k = s.0.join("k").display().to_string();
         let list = r#"[
-          {"branch":"c","number":30,"state":"OPEN","ci":"PASS","head_sha":"h30","red":""},
-          {"branch":"a","number":9,"state":"OPEN","ci":null,"red":"j1","merge_queue":true},
+          {"branch":"c","number":30,"state":"OPEN","ci":"PASS","head_sha":"h30","red":"","draft":true},
+          {"branch":"a","number":9,"state":"OPEN","ci":null,"red":"j1","draft":false,"merge_queue":true},
           {"number":7,"state":"OPEN"},
           {"branch":"b","number":5,"state":"MERGED","base":"main"}
         ]"#;
         let (rows, bad) = fill(&k, list).unwrap();
-        assert_eq!(rows[0], "c\t30\tOPEN\tPASS\th30\t");
+        assert_eq!(rows[0], "c\t30\tOPEN\tPASS\th30\t\ttrue");
+        assert_eq!(rows[1], "a\t9\tOPEN\t\t-\tj1\tfalse");
         assert_eq!(
-            rows[2], "-\t7\tOPEN\t\t-\t",
+            rows[2], "-\t7\tOPEN\t\t-\t\t",
             "a missing branch and head read -"
         );
         assert!(bad.is_empty());

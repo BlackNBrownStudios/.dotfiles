@@ -19,8 +19,8 @@ use super::io;
 use super::{conf, throughput_run};
 use crate::bench::scorecard::{self, Bottleneck, STALLED, WAITING};
 use crate::bench::{board, progress, sample, vals, watch};
-use crate::json::{self, Value};
 use agent_core::prom::{self, HOSTED, W};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -160,7 +160,7 @@ fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
         format!("runners.{}", crate::hosts::short_name()),
     ];
     let held = holds.iter().find_map(|r| {
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new(prog)
                 .args(args)
                 .args([r.as_str(), "--no-caller"])

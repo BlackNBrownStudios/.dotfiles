@@ -21,10 +21,10 @@
 use super::op::Ops;
 use super::walk::Workers;
 use super::{candidates, covered, rowfacts, sys, verbs};
-use crate::call::{emit, need, say};
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
-use crate::json::{self, field, Value};
-use crate::var;
+use fleet_base::call::{emit, need, say};
+use fleet_base::json::{self, field, Value};
+use fleet_base::var;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -173,7 +173,7 @@ fn verdict_tail(last: Option<&String>) -> String {
 /// the row until it is fixed (ar-6987). Any other failure (no agentctl) keeps the plain line.
 pub(super) fn plan_wait() -> String {
     let mut s = "#plan, waits on inbox-plan".to_string();
-    let ran = crate::output(
+    let ran = fleet_base::output(
         Command::new("agentctl")
             .args(["enabled", "inbox-plan"])
             .stdin(Stdio::null()),
@@ -307,7 +307,7 @@ fn sprint_stalled(input: &str) -> Result<i32, String> {
         &open,
         &reads.linked,
         &before,
-        crate::clock::now(),
+        fleet_base::clock::now(),
         DISPATCH_STARVED_MIN,
     );
     agent_core::files::replace_private(&seen_file, s.seen.as_bytes()).map_err(cannot)?;
@@ -347,7 +347,7 @@ fn aged(
         {
             continue;
         }
-        let Some(day) = crate::clock::day_num(field(r, "since")) else {
+        let Some(day) = fleet_base::clock::day_num(field(r, "since")) else {
             continue;
         };
         let hours = (now - day * 86400).div_euclid(3600);
@@ -409,7 +409,7 @@ fn project_reasons(
         say(sys::TOOL, &e);
         "notes projects failed, so which projects dispatch lists is unknown"
     })?;
-    Ok(why.into_iter().collect())
+    Ok(why.into_iter().map(|(p, why, _)| (p, why)).collect())
 }
 
 /// Why a row the walk lists has not started.
@@ -472,7 +472,7 @@ fn requested_stalled(input: &str, ingest: &str) -> Result<i32, String> {
         &reads.board,
         &rowfacts::asker_record(ingest),
         &var("DISPATCH_PROFILES"),
-        crate::clock::now(),
+        fleet_base::clock::now(),
     );
     if rows.is_empty() {
         emit(format!(
@@ -518,7 +518,7 @@ mod tests {
         ))
         .unwrap();
         let askers = BTreeMap::from([("theirs".to_string(), "agent")]);
-        let now = crate::clock::from_utc_iso("2026-01-05T00:00:00Z").unwrap();
+        let now = fleet_base::clock::from_utc_iso("2026-01-05T00:00:00Z").unwrap();
         let got = aged(&board, &askers, "p q", now);
         let ids: Vec<(&str, i64, String)> = got
             .iter()

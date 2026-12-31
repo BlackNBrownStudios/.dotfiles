@@ -30,7 +30,7 @@ fn panes() -> Option<String> {
         "#{pane_pid} #{session_name}:#{window_index} #{pane_id}",
     ])
     .stderr(Stdio::null());
-    let (rc, panes) = crate::code_and_out(&mut cmd);
+    let (rc, panes) = fleet_base::code_and_out(&mut cmd);
     (rc == 0).then_some(panes)
 }
 
@@ -83,7 +83,7 @@ pub(crate) fn session_window(id: &str) -> Option<String> {
 pub(super) fn tmux(args: &[&str]) -> bool {
     let mut cmd = Command::new("tmux");
     cmd.args(args).stderr(Stdio::null());
-    crate::status(&mut cmd).is_ok_and(|s| s.success())
+    fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
 }
 
 /// A window running `claude-acct run -r <id>`, in the world and session `dir` belongs to, then
@@ -92,12 +92,12 @@ fn open_window(id: &str, dir: &str) -> bool {
     let run = format!("claude-acct run -r {}", crate::quoted(id));
     let (mut world, mut name) = (String::new(), String::new());
     if !dir.is_empty() {
-        let (_, out) = crate::code_and_out(Command::new("tmux-world").args(["route", dir]));
+        let (_, out) = fleet_base::code_and_out(Command::new("tmux-world").args(["route", dir]));
         let mut w = out.split_whitespace();
         world = w.next().unwrap_or("").to_string();
         name = w.next().unwrap_or("").to_string();
     }
-    let sock = crate::var("TMUX");
+    let sock = fleet_base::var("TMUX");
     let sock = sock.split(',').next().unwrap_or("");
     let here = std::path::Path::new(sock)
         .file_name()
@@ -134,7 +134,7 @@ fn open_window(id: &str, dir: &str) -> bool {
     }
     let mut cmd = Command::new("tmx");
     cmd.args(["goto", &world, &name]);
-    crate::status(&mut cmd).is_ok_and(|s| s.success())
+    fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
 }
 
 /// Whether session `id` may be running, said on stderr, read straight off the registry: live()

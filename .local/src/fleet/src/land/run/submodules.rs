@@ -95,7 +95,7 @@ fn moved(top: &str, path: &str, was: &str, now: &str) -> Option<String> {
 mod tests {
     use super::follow;
     use crate::land::gate::ctx::cut;
-    use crate::test_util::sub::Sub;
+    use fleet_base::test_util::sub::Sub;
 
     /// FOLLOW run in the superproject's AT once it has merged main, as a landing's catch-up leaves it; its lines.
     fn merged(x: &Sub, at: &str) -> Vec<String> {

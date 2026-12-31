@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Waybar module: the projects chip (custom/projects), every lab project's progress and the board.
-# The bar is the icon, then the agent rows not started, every org summed: `N:4 P:40 S:14 H:20`,
-# next, planned (behind other agent work), scheduled and waiting on the human, with `!:` for stuck rows only when there are any (the human chose these, 2026-12-30). The hover leads with the Board, the open rows in
+# The bar is the icon, then the agent rows not started, every org summed: `N:4 P:40 S:14 H:20 x2`,
+# next, planned (behind other agent work), scheduled and waiting on the human, with `xN` for stuck rows only when there are any. The human chose these and asked for H back after #7773 dropped it (2026-12-30): H counts the rows held up, the Needs you chip (needs.sh) what the human has to do, so neither replaces the other; rows of an off or draft project are not drawn. The hover leads with the Board, the open rows in
 # those groups with why rows wait and which start next by date, then how many are worked on now, then the human's own
 # rows, because the dropdown shows about 25 lines before it scrolls. Then one line per running sprint, the projects in flight, each with
 # its running work by category, one line naming the rest, and last the open rows: agent and human per
@@ -93,7 +93,7 @@ sprints="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_
   .cards[] | select(.sprint_says != null)
   | ({"ok": $g, "warn": $y, "bad": $r}[.state_level // ""] // $d) as $h
   | "\(.name | esc)  \(.sprint_says | esc)  <span color=\"\($h)\">\(st | esc)</span>"' <<< "$raw")"
-read -r flying total errors next planned scheduled human stuck < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
+read -r flying total errors next planned scheduled human stuck < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_lab_projects // "-"),
   (.errors | length), (.board.sorted | .next // "-", .planned // "-", .scheduled // "-", .human // "-", .stuck // 0)] | @tsv' <<< "$raw")
 
 # The Board block: the agent rows nobody has started (what the OPEN columns add up to), then the groups that add
@@ -152,7 +152,7 @@ for pair in "N:$next" "P:$planned" "S:$scheduled" "H:$human"; do
   counts+="${counts:+ }$(paint "$(label_colour)" "${pair:0:2}")$n"
 done
 # A stuck row is a fault to repair, so it has a place on the bar only while there is one.
-((stuck == 0)) || counts+=" $(paint "$C_YEL" "!:$stuck")"
+((stuck == 0)) || counts+=" $(paint "$C_YEL" "x$stuck")"
 text="$ICON $counts"
 if [ -n "$sprints" ]; then
   head+=$'\n\n'"<b>Sprint</b>"

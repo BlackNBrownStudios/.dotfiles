@@ -301,7 +301,7 @@ pub fn drop_line(p: &Profile, log: &Logger, pick: &Pick, why: &str) -> Result<i3
     let Some((file, content, line)) = find(p, pick)? else {
         return line_store::no_match("capture line", pick);
     };
-    let by = line_store::who();
+    let by = agent_core::caller::stamp();
     let stamp = line_store::stamp_today(&why, &by);
     let (out, gone) = line_store::drop(&content, sheet::LEAD, |l| l.line == line.line, &stamp)
         .expect("find named a line of this section");

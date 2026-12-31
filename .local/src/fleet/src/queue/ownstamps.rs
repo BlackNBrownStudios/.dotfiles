@@ -1,23 +1,10 @@
-//! `own-stamps FILE SID`: what agent-queue's own claim stamps on an item (handverbs.rs claim),
-//! as `key value` words for fm_set on one line, empty for none.
+//! What agent-queue's own claim stamps on an item (handverbs.rs claim) and the session its own run adds.
 
 use super::setverbs::{env, set_header};
 use super::{addops, store};
-use crate::call::Call;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 1] = [("own-stamps", &[])];
-
-pub(crate) fn run(c: &Call) -> Result<i32, String> {
-    let file = Path::new(c.word(0, "the item file")?);
-    println!(
-        "{}",
-        own_stamps(file, c.word(1, "the session id")?).join(" ")
-    );
-    Ok(0)
-}
-
-/// `own-stamps FILE SID`: what an own claim stamps on item FILE, as `key value` words for fm_set:
+/// What an own claim stamps on item FILE, as `key value` words for fm_set:
 /// the caller's account and session SID's model, each only where the header has none. An item
 /// another harness worked (agent codex, claude-cloud) gets neither: a Claude session landing it
 /// did not do its work.
@@ -65,7 +52,7 @@ pub(super) fn add_session(file: &Path, sid: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn an_own_claim_stamps_nothing_on_another_harness_or_a_header_that_has_both() {

@@ -29,7 +29,7 @@ load 'common'
   printf 'diff --git a/a.sh b/a.sh\n--- a/a.sh\n+++ b/a.sh\n@@ -3 +3 @@\n-old_fn() { :; }\n+kept_fn() { :; }\n' >"$NOTES_FIXTURE/hunks.head"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'subtract failed: "Removed:" names kept_fn but this change deletes no line of it, or neither deletes nor shrinks its file'
+  assert_output --partial 'subtract failed: "Removed:" names kept_fn but this change deletes no line of it, or neither deletes nor shrinks its file (a name that is no path is matched on deleted lines, a `Class.Member` name also by its member where declared)'
   run grep -c 'pr merge' "$LOG"
   assert_output 0
 }

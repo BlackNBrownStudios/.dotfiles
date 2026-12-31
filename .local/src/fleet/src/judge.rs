@@ -6,8 +6,8 @@
 //! A policy defines its rules as bullets that open with the id in parentheses, `- (gate) ...`,
 //! and lists floor names under a `### <heading>` as `- \`name\`` bullets.
 
-use crate::json::{self, Value};
 use agent_core::shlib;
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 fn words(key: &str) -> Vec<String> {
@@ -72,7 +72,7 @@ pub fn floor_hit(policy: &str, text: &str, headings: &[&str]) -> Option<String> 
 pub fn conf(key: &str, default: &str) -> String {
     let var = |k: &str| {
         #[cfg(test)]
-        if let Some(v) = crate::test_util::calls::var(k) {
+        if let Some(v) = fleet_base::test_util::calls::var(k) {
             return Some(v);
         }
         std::env::var(k).ok()
@@ -463,7 +463,7 @@ pub fn langfuse_events(
     verdicts
         .iter()
         .filter_map(|v| {
-            let e = v.at("at").as_str().and_then(crate::clock::epoch)?;
+            let e = v.at("at").as_str().and_then(fleet_base::clock::epoch)?;
             let call = v.at("judge_call").text();
             let session = sid.iter().find(|(k, _)| *k == call).map(|(_, s)| s)?;
             if e <= mark || e < since {
@@ -476,7 +476,7 @@ pub fn langfuse_events(
                 Value::obj(vec![
                     ("id", s(format!("jv:{call}:{subject}:{e}"))),
                     ("type", s("score-create".into())),
-                    ("timestamp", s(crate::clock::utc_z(e))),
+                    ("timestamp", s(fleet_base::clock::utc_z(e))),
                     (
                         "body",
                         Value::obj(vec![

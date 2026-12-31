@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # kit-lock and the kit's fetch-kit.py: bump pins a site's lock and Dockerfile to a kit commit,
-# status flags a site pinned before a README (contract) change, and the fetch refuses a file
+# status flags a site pinned before a CONTRACT.md change (a README edit never trips it), and the fetch refuses a file
 # whose hash is not the lock's. The kit is a fixture git repo with the real fetch-kit.py; the
 # fetch reads a file:// tree of one commit, so nothing touches the network.
 
@@ -17,7 +17,8 @@ setup() {
   mkdir -p "$KIT"
   git init -q -b main "$KIT_REPO"
   cp "$FETCH" "$KIT/fetch-kit.py"
-  echo 'contract v1' > "$KIT/README.md"
+  echo 'contract v1' > "$KIT/CONTRACT.md"
+  echo 'usage v1' > "$KIT/README.md"
   echo 'a { color: red }' > "$KIT/a.css"
   printf 'font\0bytes' > "$KIT/f.woff2"
   kit_commit one
@@ -69,6 +70,32 @@ serve() {
   cmp "$SANDBOX/before" "$SITE/web/kit.lock"
 }
 
+@test "bump rewrites the Dockerfile beside the lock, not the one at the repo root" {
+  mv "$SITE/Dockerfile" "$SITE/web/Dockerfile"
+  printf 'FROM scratch\n' > "$SITE/Dockerfile"
+  run "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1"
+  assert_success
+  run grep -c "/o/kit/$PIN1/.local/src/web-kit/fetch-kit.py" "$SITE/web/Dockerfile"
+  assert_output 1
+}
+
+@test "bump skips a Dockerfile beside the lock with no fetch-kit.py ADD line and rewrites the root's" {
+  printf 'FROM node\n' > "$SITE/web/Dockerfile"
+  run "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1"
+  assert_success
+  run grep -c "/o/kit/$PIN1/.local/src/web-kit/fetch-kit.py" "$SITE/Dockerfile"
+  assert_output 1
+}
+
+@test "bump refuses when the Dockerfile beside the lock and the root's both carry the ADD line" {
+  cp "$SITE/Dockerfile" "$SITE/web/Dockerfile"
+  cp "$SITE/web/kit.lock" "$SANDBOX/before"
+  run "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1"
+  assert_failure
+  assert_output --partial "--dockerfile"
+  cmp "$SANDBOX/before" "$SITE/web/kit.lock"
+}
+
 @test "bump with --dockerfile that has no fetch-kit.py ADD line refuses before it moves the lock" {
   printf 'FROM scratch\n' > "$SANDBOX/Other.Dockerfile"
   cp "$SITE/web/kit.lock" "$SANDBOX/before"
@@ -78,7 +105,7 @@ serve() {
   cmp "$SANDBOX/before" "$SITE/web/kit.lock"
 }
 
-@test "status flags the site pinned before a README change and exits 1; a site at the tip reads same" {
+@test "status flags the site pinned before a CONTRACT.md change and exits 1; a README edit or a site at the tip reads same" {
   "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1" >/dev/null
   echo 'b { }' >> "$KIT/a.css" && kit_commit two
   printf '%s web/kit.lock\n' "$SITE" > "$KIT_SITES"
@@ -86,11 +113,18 @@ serve() {
   assert_success
   assert_line --regexp "^site +${PIN1:0:9} +1 +same$"
 
-  echo 'contract v2' > "$KIT/README.md" && kit_commit three
+  # The README is usage text (kit-lock, checks): editing it alone keeps the watch clear (ar-12702).
+  echo 'usage v2: kit-lock bump moves a pin' > "$KIT/README.md" && kit_commit readme
+  run "$SUBJECT" status
+  assert_success
+  assert_line --regexp "^site +${PIN1:0:9} +2 +same$"
+  refute_line --partial 'reason:'
+
+  echo 'contract v2' > "$KIT/CONTRACT.md" && kit_commit three
   run "$SUBJECT" status
   assert_failure 1
-  assert_line --regexp "^site +${PIN1:0:9} +2 +README changed$"
-  assert_line 'reason: site pinned before a kit README change; run kit-lock bump on each'
+  assert_line --regexp "^site +${PIN1:0:9} +3 +contract changed$"
+  assert_line 'reason: site pinned before a kit contract change; run kit-lock bump on each'
 
   "$SUBJECT" bump "$SITE/web/kit.lock" >/dev/null
   run "$SUBJECT" status
@@ -98,11 +132,27 @@ serve() {
   assert_line --regexp "^site +[0-9a-f]{9} +0 +same$"
 }
 
+@test "a pin from before CONTRACT.md read its contract from README.md: the split alone reads same, a later contract edit trips" {
+  echo 'contract v1' > "$KIT/README.md" && git -C "$KIT_REPO" rm -q .local/src/web-kit/CONTRACT.md && kit_commit old
+  OLD=$(git -C "$KIT_REPO" rev-parse HEAD)
+  "$SUBJECT" bump "$SITE/web/kit.lock" "$OLD" >/dev/null
+  printf '%s web/kit.lock\n' "$SITE" > "$KIT_SITES"
+  echo 'contract v1' > "$KIT/CONTRACT.md" && echo 'usage v1' > "$KIT/README.md" && kit_commit split
+  run "$SUBJECT" status
+  assert_success
+  assert_line --regexp "^site +${OLD:0:9} +1 +same$"
+
+  echo 'contract v2' > "$KIT/CONTRACT.md" && kit_commit edit
+  run "$SUBJECT" status
+  assert_failure 1
+  assert_line --regexp "^site +${OLD:0:9} +2 +contract changed$"
+}
+
 @test "status reads the lock the site's origin/HEAD ships, not a clone left behind it" {
   "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1" >/dev/null
   git -C "$SITE" add -A && git -C "$SITE" commit -q -m pin1
   git clone -q "$SITE" "$SANDBOX/clone"
-  echo 'contract v2' > "$KIT/README.md" && kit_commit two
+  echo 'contract v2' > "$KIT/CONTRACT.md" && kit_commit two
   "$SUBJECT" bump "$SITE/web/kit.lock" >/dev/null
   git -C "$SITE" commit -q -am tip
   printf '%s web/kit.lock\n' "$SANDBOX/clone" > "$KIT_SITES"
@@ -120,11 +170,11 @@ serve() {
   assert_line 'unreadable: the kit pin of nowhere (no lock)'
 
   "$SUBJECT" bump "$SITE/web/kit.lock" "$PIN1" >/dev/null
-  echo 'contract v2' > "$KIT/README.md" && kit_commit two
+  echo 'contract v2' > "$KIT/CONTRACT.md" && kit_commit two
   printf '%s web/kit.lock\n' "$SITE" >> "$KIT_SITES"
   run "$SUBJECT" status
   assert_failure 1
-  assert_line 'reason: site pinned before a kit README change; run kit-lock bump on each'
+  assert_line 'reason: site pinned before a kit contract change; run kit-lock bump on each'
   refute_line --partial 'unreadable:'
 }
 

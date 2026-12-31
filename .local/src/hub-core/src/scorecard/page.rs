@@ -5,8 +5,33 @@
 use super::{Bottlenecks, Queue, Scorecard};
 use crate::agent_lanes::Lanes;
 use crate::display::Shown;
-use crate::table::Row as _;
-use crate::view::{Col, Head, Part, Row, Section, Table, Tone};
+use crate::table::{PhoneTable, Row as _};
+use crate::view::{Col, Head, Part, Row, Section, Table, Tile, Tone};
+
+/// Bottlenecks' phone card: the bottleneck titles it, its hours and its detail sit under it.
+pub(crate) const BOTTLENECKS: PhoneTable = PhoneTable {
+    columns: &["what", "h", "unit", "detail"],
+    lead: "what",
+    glance: &["h", "detail"],
+    status: "",
+};
+
+/// Queue's phone card: the project titles it, with its done and failed counts and its median wait.
+pub(crate) const QUEUE: PhoneTable = PhoneTable {
+    columns: &[
+        "project",
+        "done",
+        "ok",
+        "failed",
+        "cancelled",
+        "prs",
+        "wait",
+        "to_pr",
+    ],
+    lead: "project",
+    glance: &["done", "failed", "wait"],
+    status: "",
+};
 
 /// Every section in the layout's order.
 pub fn page(s: &Scorecard) -> Vec<Section> {
@@ -60,10 +85,7 @@ fn one(x: f64) -> String {
 
 /// Minutes as the queue line words them (`fleet_tools::bench::queue::minutes`): hours from 120.
 fn minutes(m: Option<f64>) -> String {
-    let v = m.map_or(
-        fleet_tools::json::Value::Null,
-        fleet_tools::json::Value::Num,
-    );
+    let v = m.map_or(fleet_base::json::Value::Null, fleet_base::json::Value::Num);
     fleet_tools::bench::queue::minutes(&v).unwrap_or_else(|_| "-".into())
 }
 
@@ -75,14 +97,23 @@ fn front(s: &Scorecard) -> (Head, Vec<Part>) {
         Err(e) => return unread(NAME, e),
     };
     let tone = if v.all_ok { Tone::Ok } else { Tone::Warn };
-    let parts = v
+    let tiles = v
         .rows
         .iter()
         .map(|r| {
-            let label = format!("{}:", r.question.full());
-            Part::labelled(&label, &r.text(), Tone::level(r.level.into()))
+            let tone = Tone::level(r.level.into());
+            let mut parts = r.parts.iter();
+            let first = parts.next().map_or("", Shown::full);
+            let rest = Shown::joined(&parts.cloned().collect::<Vec<_>>(), "; ");
+            let tile = Tile::figure(r.question.full(), first, tone);
+            if rest.is_empty() {
+                tile
+            } else {
+                tile.noted(&rest)
+            }
         })
         .collect();
+    let parts = vec![Part::Tiles { tiles }];
     (head(NAME, None, tone, v.head.full()), parts)
 }
 
@@ -137,12 +168,12 @@ fn bottlenecks(s: &Scorecard) -> (Head, Vec<Part>) {
         .collect();
     let mut parts = vec![Part::table(Table {
         id: "scorecard-bottlenecks",
-        cols: vec![
+        cols: BOTTLENECKS.roled(vec![
             Col::new("what", "Bottleneck", false, 0).grows(26, 34),
-            Col::new("h", "Hours", true, 0),
+            Col::new("h", "Hours", true, 0).named(),
             Col::new("unit", "Unit", false, 2),
             Col::new("detail", "Detail", false, 1).flex(20),
-        ],
+        ]),
         rows,
         empty: Some(Shown::note("no hours lost")),
         ..Table::default()
@@ -177,13 +208,12 @@ fn queue(s: &Scorecard) -> (Head, Vec<Part>) {
         Err(e) => return unread(NAME, e),
     };
     let active = if q.active.is_empty() {
-        "none".to_string()
+        vec![Tile::figure("Active now", "none", Tone::Plain)]
     } else {
         q.active
             .iter()
-            .map(|(k, n)| format!("{k} {n}"))
-            .collect::<Vec<_>>()
-            .join(", ")
+            .map(|(k, n)| Tile::figure(k, &n.to_string(), Tone::Plain))
+            .collect()
     };
     let rows = q
         .projects
@@ -202,19 +232,19 @@ fn queue(s: &Scorecard) -> (Head, Vec<Part>) {
         })
         .collect();
     let parts = vec![
-        Part::labelled("Active now:", &active, Tone::Plain),
+        Part::Tiles { tiles: active },
         Part::table(Table {
             id: "scorecard-queue",
-            cols: vec![
+            cols: QUEUE.roled(vec![
                 Col::new("project", "Project", false, 0).flex(14),
-                Col::new("done", "Done", true, 0),
+                Col::new("done", "Done", true, 0).named(),
                 Col::new("ok", "OK", true, 3),
-                Col::new("failed", "Failed", true, 2),
+                Col::new("failed", "Failed", true, 2).named(),
                 Col::new("cancelled", "Cancelled", true, 3),
                 Col::new("prs", "PRs", true, 1),
-                Col::new("wait", "Wait median", true, 4),
+                Col::new("wait", "Wait median", true, 4).named(),
                 Col::new("to_pr", "To PR median", true, 1),
-            ],
+            ]),
             rows,
             empty: Some(Shown::note("no project finished an item")),
             ..Table::default()
@@ -245,19 +275,22 @@ fn models(l: &Lanes) -> (Head, Vec<Part>) {
         ("redo", "Redo"),
         ("per_pr", "$/PR"),
     ];
+    let phone = crate::table::phone_table::<crate::agent_lanes::Lane>();
     let cols = crate::agent_lanes::Lane::COLUMNS
         .iter()
         .map(|k| {
             let name = names.iter().find(|(c, _)| c == k).map_or(*k, |(_, n)| *n);
             let num = !matches!(*k, "harness" | "model");
             let c = Col::new(k, name, num, 0);
-            if *k == "model" {
-                c.flex(16)
+            let c = if *k == "model" { c.flex(16) } else { c };
+            if num && phone.glance.contains(k) {
+                c.named()
             } else {
                 c
             }
         })
         .collect();
+    let cols = phone.roled(cols);
     let rows = l
         .rows
         .iter()
