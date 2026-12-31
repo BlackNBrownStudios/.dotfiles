@@ -296,12 +296,13 @@ pub fn ask_hold(q: &str, slugs: &str, ask_root: &Path) -> Option<String> {
         .find_map(|rec| {
             // An answer that came before the item's start released it (a start gate) or was acted on:
             // only one that arrived while the item ran is a hold it has not yet carried out.
-            let started = crate::clock::epoch_of(rec.at("started").as_str().unwrap_or_default());
+            let started =
+                fleet_base::clock::epoch_of(rec.at("started").as_str().unwrap_or_default());
             crate::queue::asks::item_asks_held(rec)
                 .into_iter()
                 .find_map(|id| {
                     let ask = crate::queue::asks::read(ask_root, &id)?;
-                    let at = crate::clock::epoch_of(ask.get("answered_at"))?;
+                    let at = fleet_base::clock::epoch_of(ask.get("answered_at"))?;
                     (ask.get("status") == "answered" && at > started?)
                         .then(|| format!("ask {id}, answered"))
                 })
