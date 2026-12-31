@@ -570,6 +570,33 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
     assert!(b.markdown().contains("## Decisions\n\n- nothing\n"));
 }
 
+/// A cut is a decision (ar-12410), but Take all picks skips it, so its line says to answer it
+/// by name; an approval says so too, and a plain pick still reads Take.
+#[test]
+fn a_decision_take_all_skips_says_to_answer_it_by_name() {
+    let line = |rule: &str, kind: &str| {
+        let mut n = need(Kind::Ask, "cut001", "Cut the CI slots?");
+        n.ask = Some(crate::boards::Ask {
+            judge_rule: rule.into(),
+            kind: kind.into(),
+            ..levelled("fleet")
+        });
+        n.recommend = Some(Shown::note("yes"));
+        let d = decisions(&[n], NOW);
+        assert_eq!(d.len(), 2, "{d:?}");
+        let f = grader::grade(&["--channel", "ui", "--role", "next"], &d[0]);
+        assert!(f.is_empty(), "{}: {f:?}", d[0]);
+        d[0].clone()
+    };
+    let cut = line("takes-away", "question");
+    assert!(
+        cut.starts_with("Answer by name (yes picked): Cut the CI slots?"),
+        "{cut}"
+    );
+    assert!(line("gate", "approval").starts_with("Answer by name (yes picked):"));
+    assert!(line("fleet-scope", "question").starts_with("Take yes on:"));
+}
+
 #[test]
 fn a_long_batch_names_six_then_counts_the_rest_inside_the_section_cap() {
     let rows: Vec<Need> = (0..9)

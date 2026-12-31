@@ -18,7 +18,8 @@ A tab's server half is the route and its `src/` module, usually a thin wrapper o
 | Tasks | `/api/tasks`, `hub_core::tasks::all` (`src/tasks.rs`) over the inbox, board rows and queue items; `static/tasks.js` |
 | Flow | [flow.md](flow.md), element by element. The rail is `GET /api/flow`; the stage tables are `GET /api/tasks/<stage>` and the item history `/api/queue/history` (`src/queue.rs`, the one cache that runs agent-queue), drawn by `static/flow.js` and `queue.js`. The dispatch panel's head is `/api/dispatch/now` (`src/dispatch_now.rs`, `hub_core::dispatch_now`), drawn by `static/dispatch.js` |
 | Sidebar and Sessions table | `/api/agents` and `/api/sessions/table` over one read, `hub_core::session_table::Live`, plus the worker panel's rows (`session_table::worker_rows`); `static/sessions.js` |
-| Session page and header | `/api/sessions/page` (`hub_core::session_page`) and `/api/sessions/capacity` (`hub_core::capacity`), `src/sessions.rs` |
+| Session and Task pages | `#sessions/sessions/<id>` and `#projects/rows/<id>`: [record-pages.md](record-pages.md) |
+| Sessions header | `/api/sessions/capacity` (`src/sessions.rs`, `hub_core::capacity`) |
 | Sessions overview | fleet-state's `state.json` through `/api/watch`; `static/watch.js` |
 | Transcript | `/api/transcript`, `hub_core::transcript` paged by byte offset from the end; an ended session reads its harness's record (`hub_core::conversation`); `static/convo.js` |
 | Live screen, typing, keys | `/api/screen` is `tmux capture-pane` on the agent's pane id. `/api/send` is `load-buffer` plus `paste-buffer -p` (bracketed), then Enter once the paste is drawn. Keys are a fixed list: Enter, Escape, arrows, Tab, Space, 1-9 |
