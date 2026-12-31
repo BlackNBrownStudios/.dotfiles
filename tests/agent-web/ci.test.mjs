@@ -510,7 +510,7 @@ const tdata = (o = {}) => ({ at: NOW() - 60, stale_after: 1800, totals: TOTALS, 
 // The Quarantine section as hub-core describes it (infra::page::quarantine): a tile per repo, then
 // the table of held tests, an error line first when the file did not parse.
 const QDETAIL = "over 2 owner rows, 1 ended; nightly 11-12: 8 known red, 1 now pass";
-const QLINE = { kind: "tiles", tiles: [{ label: sh("unity-core-playground quarantined"), value: sh("2"), hue: "b-working", tone: "bad", sub: [{ text: sh(QDETAIL), tone: "dim" }], href: "https://github.com/o/play/actions/runs/43215863750" }] };
+const QLINE = { kind: "tiles", tiles: [{ label: sh("unity-core-playground quarantined"), value: sh("2"), hue: "c-other", tone: "bad", sub: [{ text: sh(QDETAIL), tone: "dim" }], href: "https://github.com/o/play/actions/runs/43215863750" }] };
 const QCOLS = [{ key: "test", name: "test", flex: 16 }, { key: "repo", name: "repo" }, { key: "row", name: "row" }, { key: "ends", name: "ends" }, { key: "left", name: "left", num: true }, { key: "nightly", name: "nightly" }];
 const qview = (o = {}) => ({ q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "ended", n: 1 }, { name: "ending", n: 0 }, { name: "held", n: 1 }], columns: QCOLS.map((c) => tcol(c.key)), facets: [], ...o });
 const qrow = (test, row, ends, left, lt, nightly) => ({ cells: [{ v: test }, { v: "unity-core-playground", href: "#projects?q=unity-core-playground" }, { v: row, href: `#tasks?q=id:=${row}` }, { v: ends }, tone(left, lt), tone(nightly, nightly === "now passing" ? "ok" : "dim")] });

@@ -673,13 +673,13 @@ SH
 
 @test "gh_budget: the REST calls left, LOW only when few are left and the reset is far" {
   local now; now="$(date +%s)"
-  gh_callers() { echo "ci-gate.sh x3"; }
+  gh_callers() { echo "suite.sh x3"; }
   gh_stub 4200 "$(( now + 3000 ))" 4500 "$(( now + 2000 ))"
   run gh_budget
   assert_output "github: 4200/5000 REST calls left, resets $(date -d "@$(( now + 3000 ))" +%H:%M)"
   gh_stub 300 "$(( now + 3000 ))" 4500 "$(( now + 2000 ))"
   run gh_budget
-  assert_output --partial ', LOW; last 10 min on the user token: ci-gate.sh x3'
+  assert_output --partial ', LOW; last 10 min on the user token: suite.sh x3'
   # few left but the reset is minutes away: nothing to act on
   gh_stub 300 "$(( now + 300 ))" 4500 "$(( now + 2000 ))"
   run gh_budget
@@ -719,7 +719,7 @@ SH
     printf '%s\tuser\t0\tbash\t-\trun view 4\t-\n' "$now"
     printf '%s\tuser\t0\tbash\t-\trun view 5\tagent-land\n' "$now"
     printf '%s\tuser\t0\ttimeout\t-\trun view 6\tagent-land\n' "$now"
-    printf '%s\tuser\t0\tbash\t-\trun view 7\tci-gate.sh\n' "$now"
+    printf '%s\tuser\t0\tbash\t-\trun view 7\tsuite.sh\n' "$now"
     printf '%s\tuser:deferred\t75\tred-causes.py\t-\trun view 8\t-\n' "$now"
     printf '%s\tapp:acme\t0\tbash\t-\trun view 9\t-\n' "$now"
     printf '%s\tuser\t0\tzsh\t-\trun view 10\t-\n' "$(( now - 5000 ))"
@@ -730,7 +730,7 @@ SH
   assert_line --index 1 $'  3\tred-causes.py'
   assert_line --index 2 $'  1\tzsh'
   assert_line 'reserve-granted reads: 3 (granting ancestor via parent)'
-  assert_line $'  1\tci-gate.sh via bash'
+  assert_line $'  1\tsuite.sh via bash'
   assert_line $'  1\tagent-land via timeout'
   assert_line $'  1\tagent-land via bash'
   # the 4 rows of the first file have no granting column; the 5000 s old row is outside the window
@@ -751,10 +751,10 @@ SH
 @test "gh_budget: the actions/workflows bucket rate_limit hides is reported when it is the emptier" {
   # 2026-10-29: rate_limit read 2,964 left while every actions/workflows call was refused
   local now; now="$(date +%s)"
-  gh_callers() { echo "ci-gate.sh x3"; }
+  gh_callers() { echo "suite.sh x3"; }
   gh_stub 2964 "$(( now + 3000 ))" 0 "$(( now + 2000 ))"
   run gh_budget
-  assert_output "github: 0/5000 REST calls left (actions/workflows), resets $(date -d "@$(( now + 2000 ))" +%H:%M), LOW; last 10 min on the user token: ci-gate.sh x3"
+  assert_output "github: 0/5000 REST calls left (actions/workflows), resets $(date -d "@$(( now + 2000 ))" +%H:%M), LOW; last 10 min on the user token: suite.sh x3"
   # an unreadable second bucket leaves the first one's line
   gh_stub 2964 "$(( now + 3000 ))"
   run gh_budget

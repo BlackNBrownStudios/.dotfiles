@@ -465,15 +465,22 @@ impl Tile {
         }
     }
 
-    /// A figure: its label and value, hued by `tone` when that is a verdict (ok, warn, bad), else
-    /// the blue of a count with none. Its runs and link are set by the caller.
+    /// A figure: its name, its value in the verdict's tone, and a plain note under it.
     pub fn figure(label: &str, value: &str, tone: Tone) -> Tile {
         Tile {
             label: Shown::name(label),
-            value: Shown::name(value),
-            hue: "b-working",
+            value: Shown::note_kept(value),
+            hue: "c-other",
             tone,
             ..Tile::default()
+        }
+    }
+
+    /// The same, with a note under the value.
+    pub fn noted(self, note: &str) -> Tile {
+        Tile {
+            sub: vec![Run::new(note, Tone::Dim)],
+            ..self
         }
     }
 

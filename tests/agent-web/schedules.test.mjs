@@ -56,7 +56,7 @@ const cols = KEYS.map((key) => ({ key, name: key, num: ["next", "last", "took", 
 const row = (name, o = {}) => ({ cells: [cell("ci"), cell(name), cell("failing", { tone: "bad", tip: sh("red since 11-01") }), cell("02:00 daily"), cell("-"), cell("11-06"), cell("42m"), cell("-"), cell("11-06"), cell("red 6", { tone: "bad" }), cell("queued nightly-triage-1", { tone: "dim" })], go: { key: "open", pick: `ci|${name}`, how: "flip" }, ...o });
 const ran = (n) => field("Run", r("11-06 02:00", "dim"), r("failure", "bad"), r("in 42m: PlayMode 2", "dim"), r("Open run", "plain", `https://ci/${n}`));
 // A figure tile as hub_core::view::Tile::figure serializes it: a tone only when judged.
-const fig = (label, value, tone) => ({ label: sh(label), value: sh(value), hue: "b-working", ...(tone ? { tone } : {}), sub: [] });
+const fig = (label, value, tone) => ({ label: sh(label), value: sh(value), hue: "c-other", ...(tone ? { tone } : {}), sub: [] });
 const TILES = { kind: "tiles", tiles: [fig("scheduled", "4"), fig("failing", "2", "bad"), fig("stale", "0"), fig("never ran", "0"), fig("off", "0"), fig("no purpose", "1", "warn")] };
 const page = (open) => [
   { id: "table", parts: [TILES, line(r("CI read 4m ago", "dim")), {

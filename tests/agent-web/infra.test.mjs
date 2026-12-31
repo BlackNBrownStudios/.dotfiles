@@ -62,7 +62,7 @@ const line = (...runs) => ({ kind: "line", runs });
 // A machine page's Running list (infra.js RUN_COLS): the runners' columns but its host.
 const RUN_KEYS = ["slot", "state", "pool", "ran", "usual", "job", "ref"];
 // A figure tile as hub_core::view::Tile::figure serializes it: a tone only when judged.
-const fig = (label, value, tone, sub, href) => ({ label: sh(label), value: sh(value), hue: "b-working", ...(tone ? { tone } : {}), sub: sub ? [{ text: sh(sub), tone: "dim" }] : [], ...(href ? { href } : {}) });
+const fig = (label, value, tone, sub, href) => ({ label: sh(label), value: sh(value), hue: "c-other", ...(tone ? { tone } : {}), sub: sub ? [{ text: sh(sub), tone: "dim" }] : [], ...(href ? { href } : {}) });
 // The CI runners section (hub_core::infra::page ci.rs): its head, the failed-24h tile, a red line
 // per job nobody can take, and the runners table in the `e` fold under their count, a late run marked.
 const RCOLS = ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"].map((k) => pcol(k, k, k === "ran" || k === "usual"));

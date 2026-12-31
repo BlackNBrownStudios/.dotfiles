@@ -112,7 +112,7 @@ const binksRow = { go: { key: "app", pick: "binks", how: "set" }, cells: [
   { v: "Partial outage: chat", tone: "bad" }, { v: "1 drift, 1 not read", tone: "warn" }, { v: "v2 11-05" }, { v: "11-06 15:00 fail", tone: "warn" },
 ] };
 // A figure tile as hub_core::view::Tile::figure serializes it: a tone only when judged.
-const vtile = (label, value, tone, sub = [], href) => ({ label: note(label), value: note(value), hue: "b-working", ...(tone ? { tone } : {}), sub, ...(href ? { href } : {}) });
+const vtile = (label, value, tone, sub = [], href) => ({ label: note(label), value: note(value), hue: "c-other", ...(tone ? { tone } : {}), sub, ...(href ? { href } : {}) });
 const LEAD = [{ kind: "tiles", tiles: [vtile("apps", "2"), vtile("drift", "1", "bad"), vtile("ok", "1", "ok")] }, vline(vrun("refreshed 10:58 (2m ago)", "dim")), vline(vrun("1 channel not read: steam GetAppBetas failed (1)", "warn"))];
 const RUNS_READING = vline(vrun("Release runs: reading...", "dim"));
 // The Queue build form as hub_core::releases::build describes it (its fields are tested there

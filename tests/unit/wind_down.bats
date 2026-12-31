@@ -450,10 +450,15 @@ target=@7
 session=cockpit
 sid=$SID_A
 EOF
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\n' > "$HOME/.local/bin/agent-queue"
+  chmod +x "$HOME/.local/bin/agent-queue"
   CLAUDE_SCRATCH_ROOT="$HOME/scratch" run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   assert_output --partial "rm -rf -- '$HOME/scratch'/*/'$SID_A'"
+  # So does the start of what the session handed off: dispatch refuses it while the session is live.
+  [[ "${output#*tmux-close session}" == *"agent-queue handoff-start '$SID_A'"* ]] || fail "no handoff-start after the kill"
   local before_kill="${output%%tmux-close session*}"
   case "$before_kill" in
     *"rm -rf"*) fail "the scratchpad goes BEFORE the kill -- Claude would lose it mid-turn" ;;

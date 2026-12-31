@@ -82,7 +82,7 @@ improve_check() {
 # lesson with a sig is measured by its sig alone, so one lesson never has two rows):
 # a lesson the fleet keeps relearning wants a hook, test or lint, and the lesson goes once that lands.
 # Both kinds come from BENCH_LESSONS_CMD --seen, which exits non-zero when the lessons cannot be parsed.
-# The text up to its first ", " is the row's title, the rest its detail line (upsert_split), so a
+# The text up to its first ", " is the row's title, the rest its detail line (fleet src/triage/upsert.rs split), so a
 # ", " in the claim is written "; " to keep the claim and its count in the title.
 # rc 3 when a lesson file did not read: the rows are those of the lessons that did.
 retro_guard_rows() {
@@ -149,8 +149,9 @@ cmd_retro() {
     report_outcome NOOP "$(IFS=';'; echo "${why[*]}")"
     return 0
   fi
-  # A guard row is fleet-bench's, as triage's are: notes takes its --origin and --cause only from the runner it names.
-  AGENTCTL_NAME=$TRIAGE_WRITER board_upsert "$grows" || return 1
+  # A guard row is fleet-bench's, as triage's are: the upsert's add names that runner itself (upsert_run.rs add), so a
+  # failed pass is recorded under this runner's own name.
+  board_upsert "$grows" || return 1
   retro_retire "$grows" "$part"
   upsert_report "$grows" "$IMPROVE_LINE" "$part"
 }

@@ -1,18 +1,13 @@
 //! The run ledger reads of a pass: a repo's runs from `schedules-sync runs`, read once a pass and
-//! cut per branch (branch_runs), an open PR's CI with its dispatched gate runs folded in
-//! (gate_ci), the Actions job facts and slot refusals that decide a gate-line red, and the CI an
-//! open PR's row reads (open_pr_ci). The pass files are the bash libs' own (`runs_<slug>_<remote>`,
-//! its `.down` mark, `ledger_down`, `job_facts_<id>`, `job_refused_<id>`), so a pass a bash step
-//! started is read here; the pass itself is `pass::Pass`.
+//! cut per branch (branch_runs), the Actions job facts that read a red NOSTART, and the CI an open
+//! PR's row reads (open_pr_ci). The pass files are the bash libs' own (`runs_<slug>_<remote>`, its
+//! `.down` mark, `ledger_down`, `job_facts_<id>`), so a pass a bash step started is read here; the
+//! pass itself is `pass::Pass`.
 
 use super::git::{self, pass_fill};
 pub use super::pass::Pass;
-use super::prs;
-use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::pr_ci::job_unstarted;
-use agent_core::files::nonempty;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -99,7 +94,7 @@ pub fn main_runs(sync: &str, repo: &str, branch: Option<&str>) -> Result<String,
 }
 
 /// The file holding every branch's runs of the repo `dir` lands on, filled once a pass with its
-/// `.down` mark beside it (branch_runs, gate_line_only, and main_health's stuck-PR read). None for a
+/// `.down` mark beside it (branch_runs and main_health's stuck-PR read). None for a
 /// directory with no origin.
 pub fn runs_all(p: &Pass, dir: &str) -> Option<PathBuf> {
     let slug = git::repo_slug(dir, p.cache)?;
@@ -173,8 +168,8 @@ fn down_mark(all: &Path) -> PathBuf {
     ))
 }
 
-/// `branch`'s runs in the repo `dir` lands on (ledger_repo), as main_runs maps them: gate_ci,
-/// main_health and activity_line all read them, from one ledger read per repo per pass, cut once a
+/// `branch`'s runs in the repo `dir` lands on (ledger_repo), as main_runs maps them: main_health
+/// and activity_line read them, from one ledger read per repo per pass, cut once a
 /// pass into `<all>_<branch with / as %2F>` (feat/x and feat_x are two branches). A repo the ledger
 /// does not sync has no runs (`[]`); one it cannot answer for is named unreadable once, and is Err 1
 /// with the row blind on every read. One it cannot answer for a cause every repo shares (main_runs
@@ -208,161 +203,6 @@ pub fn branch_runs(p: &Pass, dir: &str, branch: &str) -> Result<String, i32> {
         return Err(if down_mark(&all).exists() { 4 } else { 1 });
     }
     Ok(text)
-}
-
-/// The ledger stamped that attempt of the run setup_only (it failed only in setup: ar-8046). A
-/// re-run is its own attempt, so an earlier attempt's setup red never covers a later real one, and
-/// a ledger the file does not hold is not: a red is never read as setup for want of it.
-fn run_setup_only(all: Option<&Path>, id: &str, attempt: &str) -> bool {
-    let Some(text) = all.and_then(|f| std::fs::read_to_string(f).ok()) else {
-        return false;
-    };
-    json::parse(&text).is_some_and(|v| {
-        v.items().iter().any(|r| {
-            r.at("id").text() == id
-                && r.or("attempt", &Value::Num(1.0)).text() == attempt
-                && r.at("setupOnly").truthy()
-        })
-    })
-}
-
-/// A dispatched gate run as gate_ci folds it in: its workflow file, status, conclusion and head.
-struct GateRun {
-    wf: String,
-    status: String,
-    conclusion: String,
-    sha: String,
-}
-
-/// The branch's runs gate_ci reads, newest first: FLEET_GATE_WORKFLOWS workflow_dispatch runs, not
-/// stamped setupOnly, still running or finished with a conclusion that decides (src/streaks.rs).
-fn gate_runs(runs: &str, gates: &str) -> Vec<GateRun> {
-    let re = (!gates.is_empty()).then(|| Ere::new(gates));
-    let decides = Ere::new("^(success|failure|timed_out|startup_failure)$");
-    let rows: Vec<Value> = json::parse(runs)
-        .map(|v| v.items().to_vec())
-        .unwrap_or_default();
-    let kept: Vec<Value> = rows
-        .into_iter()
-        .filter(|r| {
-            r.at("event").as_str() == Some("workflow_dispatch")
-                && re
-                    .as_ref()
-                    .is_none_or(|re| re.is_match(&r.at("workflowName").text()))
-                && !r.or("setupOnly", &Value::Bool(false)).truthy()
-                && (r.at("status").as_str() != Some("completed")
-                    || decides.is_match(r.at("conclusion").as_str().unwrap_or_default()))
-        })
-        .collect();
-    let mut sorted = json::sort_by(kept, |r| r.at("createdAt").clone());
-    sorted.reverse();
-    let cell = |v: &Value| match v {
-        Value::Null => String::new(),
-        v => v.text(),
-    };
-    sorted
-        .iter()
-        .map(|r| GateRun {
-            wf: cell(r.at("workflowPath")),
-            status: cell(r.at("status")),
-            conclusion: Some(cell(r.at("conclusion")))
-                .filter(|c| !c.is_empty())
-                .unwrap_or_else(|| "-".into()),
-            sha: cell(r.at("headSha")),
-        })
-        .collect()
-}
-
-/// What the gate runs on commits the PR head holds say: one per workflow file, its newest.
-#[derive(Default)]
-struct Gates {
-    pend: bool,
-    pend_head: bool,
-    fail: bool,
-    fail_head: bool,
-    pass: bool,
-}
-
-fn fold_gates(dir: &str, oid: &str, runs: &[GateRun]) -> Gates {
-    let (mut g, mut seen) = (Gates::default(), Vec::<&str>::new());
-    for r in runs {
-        if seen.contains(&r.wf.as_str()) {
-            continue;
-        }
-        if r.sha != oid && !prs::is_ancestor(dir, &r.sha, oid) {
-            continue;
-        }
-        seen.push(&r.wf);
-        let head = r.sha == oid;
-        if r.status != "completed" {
-            g.pend = true;
-            g.pend_head |= head;
-        } else if r.conclusion == "success" {
-            g.pass = true;
-        } else {
-            g.fail = true;
-            g.fail_head |= head;
-        }
-    }
-    g
-}
-
-/// `ci` with the PR head branch's dispatched gate runs folded in. A pool gate is a
-/// workflow_dispatch run, which never appears in a PR's statusCheckRollup, so a PR whose Checks
-/// passed read green while its gate was queued or red (#1175, #1180). Each FLEET_GATE_WORKFLOWS
-/// workflow's newest dispatched run on a commit the PR head holds (a reused slot branch's old runs
-/// are on commits it does not) counts as a check, by pr_ci.rs's order: running is PENDING, else a red is
-/// FAIL. A run decides by src/streaks.rs's conclusions, so a cancelled, skipped or stale one decides
-/// nothing, as gate-line.py passes over a cancelled one, and so does a red the ledger stamped
-/// setupOnly (a checkout fetch or runner hook failed, no test did: ar-8046). Whether an older gate
-/// still covers the head is Checks' call (gate-line.py), so an older green adds nothing. A workflow
-/// is its file (workflowPath), as in src/streaks.rs: its title follows run-name, so a newer green
-/// `Tests (all)` supersedes an older red `Tests (affected)` (ar-1094).
-///
-/// Only a PASS or NONE can change, and a FAIL whose red `jobs` failed only in FLEET_GATE_LINE_STEPS,
-/// which a gate running on the head itself makes PENDING: that red is the gate line waiting on it
-/// (ar-82, #1692 read CI red mid-gate). A gate still running on an older commit leaves it red: the
-/// head has none. A `shell` of gate (the session's background shell is a gate: its open job, or
-/// live_wait) or queue makes it PENDING too, unless a gate already finished red on the head: a
-/// ci-gate.sh queued for the landing slot has dispatched nothing yet, and Checks refuses the head
-/// until it does (ar-2366: agent-15 #2546, agent-18 #2516 and agent-68 #2483, queued behind #2559 on
-/// 2026-11-13, each read STALLED CI red and was nudged). The run list is branch_runs', and one the
-/// ledger cannot answer keeps `ci` and is named unreadable.
-pub fn gate_ci(
-    p: &Pass,
-    dir: &str,
-    br: &str,
-    oid: &str,
-    ci: &str,
-    jobs: &str,
-    shell: &str,
-) -> String {
-    match ci {
-        "PASS" | "NONE" => {}
-        "FAIL" if jobs != "-" && !p.gate_steps.is_empty() => {}
-        _ => return ci.into(),
-    }
-    let Ok(runs) = branch_runs(p, dir, br) else {
-        return ci.into();
-    };
-    let g = fold_gates(dir, oid, &gate_runs(&runs, p.gate_workflows));
-    let word = if ci == "FAIL" {
-        let waits = g.pend_head || (matches!(shell, "gate" | "queue") && !g.fail_head);
-        if waits && gate_line_only(p, dir, jobs) {
-            "PENDING"
-        } else {
-            "FAIL"
-        }
-    } else if g.pend {
-        "PENDING"
-    } else if g.fail {
-        "FAIL"
-    } else if g.pass {
-        "PASS"
-    } else {
-        ci
-    };
-    word.into()
 }
 
 /// The job ids of a comma (or space) list.
@@ -400,8 +240,8 @@ const JOB_Q: &str =
     "{conclusion, run_id, run_attempt, steps: [(.steps // [])[] | {name, conclusion}]} | tojson";
 
 /// An Actions job's facts, {conclusion, run_id, run_attempt, steps: [{name, conclusion}]}: a
-/// finished job never changes, so one gh call kept in the main cache serves gate_line_only and
-/// jobs_unstarted (a record kept before run_id and run_attempt joined it is read again). None,
+/// finished job never changes, so one gh call kept in the main cache serves jobs_unstarted (a
+/// record kept before run_id and run_attempt joined it is read again). None,
 /// named unreadable and the row blind, when gh cannot read it.
 fn job_facts(p: &Pass, dir: &str, id: &str) -> Option<Value> {
     let file = Path::new(p.main_cache).join(format!("job_facts_{id}"));
@@ -438,183 +278,28 @@ fn jobs_unstarted(p: &Pass, dir: &str, jobs: &str) -> bool {
     job_ids(jobs).all(|id| id != "-" && job_facts(p, dir, id).is_some_and(|f| job_unstarted(&f)))
 }
 
-/// The failed steps of a job's facts, `-` for none; None when the facts hold no step list.
-fn failed_steps(facts: &Value) -> Option<Vec<String>> {
-    let Value::Arr(steps) = facts.at("steps") else {
-        return None;
-    };
-    let ok = Ere::new("^(success|skipped)$");
-    let skipped = Value::Str("skipped".into());
-    let names: Vec<String> = steps
-        .iter()
-        .filter(|s| !ok.is_match(&s.or("conclusion", &skipped).text()))
-        .map(|s| s.at("name").text())
-        .collect();
-    Some(if names.is_empty() {
-        vec!["-".into()]
-    } else {
-        names
-    })
-}
-
-/// Each red job failed only in FLEET_GATE_LINE_STEPS steps, or in a run the ledger stamped
-/// setup_only (every failed step a [setup] one, ar-8046), which is no code's red. A cancelled job is
-/// no setup red; it, a check that is not a job (-) or one gh cannot read is a real red.
-fn gate_line_only(p: &Pass, dir: &str, jobs: &str) -> bool {
-    let all = runs_all(p, dir);
-    let steps_re = Ere::new(p.gate_steps);
-    let red = Ere::new("^(failure|timed_out|startup_failure)$");
-    job_ids(jobs).all(|id| {
-        if id == "-" {
-            return false;
-        }
-        let Some(facts) = job_facts(p, dir, id) else {
-            return false;
-        };
-        let run_id = facts.at("run_id");
-        let setup = red.is_match(facts.at("conclusion").as_str().unwrap_or_default())
-            && !matches!(run_id, Value::Null)
-            && run_setup_only(
-                all.as_deref(),
-                &run_id.text(),
-                &facts.or("run_attempt", &Value::Num(1.0)).text(),
-            );
-        setup
-            || failed_steps(&facts).is_some_and(|names| names.iter().all(|n| steps_re.is_match(n)))
-    })
-}
-
-/// The PR a job's "landing slot: #N holds main" annotation names (gate-line.py slot_problem, the
-/// text its --rerun-refused matches), or empty. A refusal found is kept in the main cache, since a
-/// finished job's annotations never change; no refusal is kept for this pass only, so annotations
-/// not yet readable when the job turned red are read again next pass. None, named unreadable and
-/// the row blind, when gh cannot read them.
-fn refused_by(p: &Pass, dir: &str, id: &str) -> Option<String> {
-    let file = Path::new(p.main_cache).join(format!("job_refused_{id}"));
-    let pass = Path::new(p.cache).join(format!("job_refused_{id}"));
-    if nonempty(&file) {
-        return std::fs::read_to_string(&file)
-            .ok()
-            .map(|s| s.trim_end().to_string());
-    }
-    if pass.is_file() {
-        return Some(
-            std::fs::read_to_string(&pass)
-                .unwrap_or_default()
-                .trim_end()
-                .to_string(),
-        );
-    }
-    let q = r#"first(.[].message | capture("^landing slot: #(?<n>[0-9]+) holds main") | .n) // """#;
-    let Some(out) = gh_api(
-        dir,
-        &format!("repos/{{owner}}/{{repo}}/check-runs/{id}/annotations"),
-        q,
-    ) else {
-        p.unreadable(&format!(
-            "gh api check-runs/{id}/annotations ({})",
-            base_name(dir)
-        ));
-        p.blind_row();
-        return None;
-    };
-    if out.is_empty() {
-        let _ = std::fs::write(&pass, "");
-    } else {
-        keep_in_main_cache(&file, &out);
-    }
-    Some(out)
-}
-
-/// The open PR holding the landing slot (FLEET_SLOT_LABEL in the PR store's `<key>.slot`) when PR
-/// `pr`'s only red is the gate line and each red job's annotation says that PR's slot refused it,
-/// else None. That red is no fault of the branch: gate-line.py's --rerun-refused runs its Checks
-/// again once the holder lets go, so the PR waits on the holder with no gate of its own running and
-/// no landing-queue label (ar-3596: 2026-11-19 agent-23 ucp#2913, refused by train #2918, read
-/// STALLED CI red). A holder the store no longer shows holding is no wait: the red is the
-/// session's again.
-fn slot_refuser(p: &Pass, dir: &str, pr: &str, red: &str) -> Option<String> {
-    if p.slot_label.is_empty() || p.gate_steps.is_empty() || red == "-" {
-        return None;
-    }
-    let key = prs_key(dir, p.cache)?;
-    let slot: Vec<String> = std::fs::read_to_string(format!("{key}.slot"))
-        .ok()?
-        .lines()
-        .map(str::to_string)
-        .collect();
-    // Cheapest first: another PR holds the slot, then the steps (job_facts), then one annotations read a job.
-    if !slot.iter().any(|n| n != pr) || !gate_line_only(p, dir, red) {
-        return None;
-    }
-    let mut holder: Option<String> = None;
-    for id in job_ids(red) {
-        let n = refused_by(p, dir, id).filter(|n| !n.is_empty() && n != pr)?;
-        if holder.as_ref().is_some_and(|h| *h != n) {
-            return None;
-        }
-        holder = Some(n);
-    }
-    holder.filter(|h| slot.contains(h))
-}
-
-/// An open PR's head, its store CI and red job ids, and the row's shell job and chain.
+/// An open PR's checkout, its store CI and its red job ids.
 pub struct OpenCi<'a> {
     pub dir: &'a str,
-    pub branch: &'a str,
-    pub pr: &'a str,
-    pub oid: &'a str,
     pub ci: &'a str,
     pub red: &'a str,
-    pub shell: &'a str,
-    pub chain: &'a str,
 }
 
-/// An open PR's CI. The gate runs are on the PR's head branch, which a reused slot or a stacked
-/// branch does not share. A PR queued for the landing slot (queued_in) waits as a queued gate shell
-/// does: a red that is only the gate line is the slot refusing it, and any other red is the PR's own
-/// (ar-1285). A PR whose item waits on an `after:` item that is not done (`chain`, chain_hold) waits
-/// the same way: the queue holds it until that item lands (ar-4314), and so does one the
-/// slot holder refused (slot_refuser, ar-3596): when that refusal alone turns its FAIL to PENDING
-/// (no gate on its head runs), the holder goes in `<prs_key>.refused` for pr_wait. A red whose jobs
-/// ran no steps is NOSTART. A checkout that lands on Forgejo (forge_of) has Forgejo task ids in
-/// `red`, which are not Actions jobs: its red is a check that is not a job (-), a real red, so no
-/// Actions read is tried and its gate-line and NOSTART readings, which need a job's steps, are off.
-/// The mirror clone's gh reads GitHub, where the task id is no job, and that failed read made close
-/// --self wait on "could not read" forever (home-config#2308, ar-8760).
+/// An open PR's CI: the store's, with a red whose jobs ran no steps read NOSTART. A checkout that
+/// lands on Forgejo (forge_of) has Forgejo task ids in `red`, which are not Actions jobs: its red is
+/// a check that is not a job (-), a real red, so no Actions read is tried and its NOSTART reading,
+/// which needs a job's steps, is off. The mirror clone's gh reads GitHub, where the task id is no
+/// job, and that failed read made close --self wait on "could not read" forever (home-config#2308,
+/// ar-8760).
 pub fn open_pr_ci(p: &Pass, o: &OpenCi) -> String {
     let mut red = if o.red.is_empty() { "-" } else { o.red };
     if red != "-" && git::forge_of(o.dir, p.cache) != "origin" {
         red = "-";
     }
-    let mut shell = o.shell;
-    if !p.queue_label.is_empty()
-        && prs_key(o.dir, p.cache).is_some_and(|k| prs::queued_in(&k, o.pr))
-    {
-        shell = "queue";
+    if o.ci == "FAIL" && jobs_unstarted(p, o.dir, red) {
+        return "NOSTART".into();
     }
-    if !o.chain.is_empty() && shell != "gate" {
-        shell = "queue";
-    }
-    let mut ci = gate_ci(p, o.dir, o.branch, o.oid, o.ci, red, shell);
-    if ci == "FAIL" && !matches!(shell, "gate" | "queue") {
-        if let Some(h) = slot_refuser(p, o.dir, o.pr, red) {
-            ci = gate_ci(p, o.dir, o.branch, o.oid, "FAIL", red, "queue");
-            if ci == "PENDING" {
-                if let Some(key) = prs_key(o.dir, p.cache) {
-                    let _ = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(format!("{key}.refused"))
-                        .and_then(|mut f| writeln!(f, "{}\t{h}", o.pr));
-                }
-            }
-        }
-    }
-    if ci == "FAIL" && jobs_unstarted(p, o.dir, red) {
-        ci = "NOSTART".into();
-    }
-    ci
+    o.ci.into()
 }
 
 #[cfg(test)]
@@ -667,76 +352,6 @@ mod tests {
         assert_eq!(runs("origin"), 0);
         assert!(calls(&s.0).starts_with("runs "), "{}", calls(&s.0));
         assert!(!calls(&s.0).contains("forgejo:"), "{}", calls(&s.0));
-    }
-
-    fn run(wf: &str, status: &str, concl: &str, sha: &str, at: &str, event: &str) -> String {
-        format!(
-            r#"{{"workflowName":"{wf} (all)","workflowPath":"{wf}.yml","event":"{event}","status":"{status}","conclusion":{concl},"headSha":"{sha}","createdAt":"{at}"}}"#
-        )
-    }
-
-    #[test]
-    fn gate_runs_keep_dispatched_gates_that_decide_newest_first() {
-        let rows = [
-            run(
-                "Tests",
-                "completed",
-                r#""failure""#,
-                "a",
-                "2026-10-29T10:01:00Z",
-                "workflow_dispatch",
-            ),
-            run(
-                "Tests",
-                "completed",
-                r#""success""#,
-                "b",
-                "2026-10-29T10:02:00Z",
-                "workflow_dispatch",
-            ),
-            run(
-                "Tests",
-                "completed",
-                r#""cancelled""#,
-                "c",
-                "2026-10-29T10:03:00Z",
-                "workflow_dispatch",
-            ),
-            run(
-                "Tests",
-                "in_progress",
-                "null",
-                "d",
-                "2026-10-29T10:04:00Z",
-                "push",
-            ),
-            run(
-                "Lint",
-                "queued",
-                "null",
-                "e",
-                "2026-10-29T10:05:00Z",
-                "workflow_dispatch",
-            ),
-        ];
-        let got = gate_runs(&format!("[{}]", rows.join(",")), "^Tests( |$)");
-        let shas: Vec<&str> = got.iter().map(|r| r.sha.as_str()).collect();
-        assert_eq!(shas, ["b", "a"]);
-        assert_eq!(got[0].conclusion, "success");
-        // negative control: an empty pattern keeps every dispatched workflow
-        assert_eq!(gate_runs(&format!("[{}]", rows.join(",")), "").len(), 3);
-    }
-
-    #[test]
-    fn failed_steps_skip_success_and_skipped_and_name_the_rest() {
-        let f = json::parse(
-            r#"{"steps":[{"name":"a","conclusion":"success"},{"name":"b","conclusion":null},{"name":"c","conclusion":"failure"}]}"#,
-        )
-        .unwrap();
-        assert_eq!(failed_steps(&f).unwrap(), ["c"]);
-        let none = json::parse(r#"{"steps":[]}"#).unwrap();
-        assert_eq!(failed_steps(&none).unwrap(), ["-"]);
-        assert!(failed_steps(&json::parse("{}").unwrap()).is_none());
     }
 
     #[test]
