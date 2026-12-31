@@ -7,7 +7,7 @@ use super::super::health::Rules;
 use super::super::pass::Pass;
 use super::super::stops::{self, Edits};
 use super::super::tail::{Cells, Reads};
-use super::super::{facts, fills, landing, probes, prs, runs, wakes};
+use super::super::{facts, fills, probes, wakes};
 use crate::queue::redclose;
 use crate::shepherd::marks::Ledger;
 use project_map::Registry;
@@ -102,31 +102,6 @@ impl Reads for Real<'_> {
 
     fn labels(&self, sid: &str) -> String {
         self.ledger.labels_of(sid)
-    }
-
-    fn critical(&self, land: &str, irow: &str, gd: &str, pr: &str) -> String {
-        if land.is_empty() || irow == "-" {
-            return "-\t-".into();
-        }
-        // A set land_wait means pr_wait filled this repo's store this pass.
-        let key = runs::prs_key(gd, self.p.cache).unwrap_or_default();
-        fills::board_feed(self.p.cache);
-        landing::critical_of(self.p.cache, &key, land, irow, pr)
-    }
-
-    fn pr_item(&self, gd: &str, pr: &str) -> String {
-        let key = (pr != "-")
-            .then(|| runs::prs_key(gd, self.p.cache))
-            .flatten();
-        let Some(key) = key else {
-            return "-".into();
-        };
-        fills::prs_fill(self.p, gd, &key);
-        prs::pr_item(&key, pr)
-    }
-
-    fn queue(&self) -> String {
-        text_of(&self.p.file("qall"))
     }
 
     fn project_of(&self, path: &str) -> String {

@@ -8,7 +8,7 @@
 //!   --fail-fast` did: the last read's output on stdout; exit 0 all green, 1 a failed check or a failed read,
 //!   124 at SECONDS.
 //! - `pr-reopen`: close and reopen the PR; a failure's line on stdout, for `fail checks`, exit 1.
-//! - `pr-open-pending BASE REMOTE QUEUE-FILE`: the open, non-draft PRs on BASE other than this one whose run
+//! - `pr-open-pending BASE`: the open, non-draft PRs on BASE other than this one whose run
 //!   is in flight, one `NUMBER HEAD-OID` a line; exit 1 when gh could not list them.
 //!
 //! Each op takes the landing as `--pr N --repo OWNER/REPO --fj HOST/OWNER/REPO --pr-ref OWNER/REPO#N`
@@ -23,10 +23,7 @@
 //!   (exit 8 while one is pending) runs every POLL seconds, which the gh wrapper routes to the App. The
 //!   wrapper never routes a `--watch`, so each watcher spent 4 GraphQL calls per 30 s of the human's own
 //!   budget. The clock is AGENT_LAND_CLOCK's file when set, so a test moves it without sleeping, else wall time.
-//! - A PR queued for a turn in the repo's own landing queue (a pending status the base's QUEUE-FILE names, one
-//!   context a line) lands nothing until it gets it, maybe behind this one, so it is not in flight
-//!   (unity-core-playground's "Landing lane" held a train's merge-up 3600 s, ar-9892). A required status
-//!   nobody has posted (EXPECTED) may wait on a person, so it is not in flight either.
+//! - A required status nobody has posted (EXPECTED) may wait on a person, so it is not in flight.
 
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -42,7 +39,7 @@ pub(super) const OPS: [(&str, usize); 4] = [
     ("gh", 0),
     ("pr-checks-watch", 2),
     ("pr-reopen", 0),
-    ("pr-open-pending", 3),
+    ("pr-open-pending", 1),
 ];
 
 /// The flags OP takes.
@@ -197,27 +194,13 @@ fn reopened(pr: &Pr) -> Result<(), String> {
     Ok(())
 }
 
-/// The contexts a base's queue-statuses file names: one a line, blank lines and comments dropped.
-fn queue_waits(file: &str) -> Vec<String> {
-    file.lines()
-        .filter(|l| {
-            let t = l.trim_start();
-            !t.is_empty() && !t.starts_with('#')
-        })
-        .map(str::to_string)
-        .collect()
-}
-
 /// The `NUMBER HEAD-OID` rows of the PRs in LIST (gh's `pr list --json number,isDraft,headRefOid,
 /// statusCheckRollup`) other than N and not drafts whose run is in flight: a check run not completed, a
-/// status posted pending that WAITS does not name, or no check on the head yet (a push seconds old
-/// registers its runs after it).
-fn pending_rows(list: &Value, n: &str, waits: &[String]) -> Vec<String> {
+/// status posted pending, or no check on the head yet (a push seconds old registers its runs after it).
+fn pending_rows(list: &Value, n: &str) -> Vec<String> {
     let in_flight = |c: &Value| match c.at("__typename").text().as_str() {
         "CheckRun" => c.at("status").text() != "COMPLETED",
-        "StatusContext" => {
-            c.at("state").text() == "PENDING" && !waits.contains(&c.at("context").text())
-        }
+        "StatusContext" => c.at("state").text() == "PENDING",
         _ => false,
     };
     list.items()
@@ -231,7 +214,7 @@ fn pending_rows(list: &Value, n: &str, waits: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn open_pending(pr: &Pr, base: &str, remote: &str, queue_file: &str) -> i32 {
+fn open_pending(pr: &Pr, base: &str) -> i32 {
     if !pr.fj.is_empty() {
         return 0;
     }
@@ -253,13 +236,7 @@ fn open_pending(pr: &Pr, base: &str, remote: &str, queue_file: &str) -> i32 {
     let Some(list) = json::parse(&String::from_utf8_lossy(&out)) else {
         return NO_ANSWER;
     };
-    let waits =
-        crate::output(Command::new("git").args(["show", &format!("{remote}/{base}:{queue_file}")]))
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| queue_waits(&String::from_utf8_lossy(&o.stdout)))
-            .unwrap_or_default();
-    for row in pending_rows(&list, &pr.n, &waits) {
+    for row in pending_rows(&list, &pr.n) {
         emit(row);
     }
     0
@@ -278,7 +255,7 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
         "gh" => gh_out(&c.words, None, &pr, true),
         "pr-checks-watch" => watch_live(c, &pr)?,
         "pr-reopen" => reopen(&pr),
-        "pr-open-pending" => open_pending(&pr, w(0), w(1), w(2)),
+        "pr-open-pending" => open_pending(&pr, w(0)),
         op => return Err(format!("no op {op}")),
     })
 }
@@ -365,9 +342,8 @@ mod tests {
         );
     }
 
-    fn rows(list: &str, waits: &[&str]) -> Vec<String> {
-        let waits: Vec<String> = waits.iter().map(|s| s.to_string()).collect();
-        pending_rows(&json::parse(list).unwrap(), "7", &waits)
+    fn rows(list: &str) -> Vec<String> {
+        pending_rows(&json::parse(list).unwrap(), "7")
     }
 
     #[test]
@@ -385,19 +361,9 @@ mod tests {
           {"number":13,"isDraft":false,"headRefOid":"expected","statusCheckRollup":[
             {"__typename":"StatusContext","state":"EXPECTED","context":"ci"}]}
         ]"#;
-        assert_eq!(rows(list, &[]), vec!["9 new", "10 run", "11 status"]);
-        // NEGATIVE CONTROL: this PR, a draft, a finished head and an EXPECTED status are never in flight, and
-        // a pending status the queue file names waits for its turn, so it holds nothing.
-        assert_eq!(rows(list, &["ci"]), vec!["9 new", "10 run"]);
-        assert!(rows("[]", &[]).is_empty());
-    }
-
-    #[test]
-    fn the_queue_file_names_one_context_a_line_past_blanks_and_comments() {
-        assert_eq!(
-            queue_waits("# the lane\n\n  # indented\nLanding lane\n  spaced ctx\n"),
-            vec!["Landing lane", "  spaced ctx"]
-        );
+        // NEGATIVE CONTROL: this PR, a draft, a finished head and an EXPECTED status are never in flight.
+        assert_eq!(rows(list), vec!["9 new", "10 run", "11 status"]);
+        assert!(rows("[]").is_empty());
     }
 
     #[test]
@@ -407,7 +373,7 @@ mod tests {
         };
         assert!(dispatch(&call(&["gh"])).is_err());
         assert!(dispatch(&call(&["pr-checks-watch", "--", "60"])).is_err());
-        assert!(dispatch(&call(&["pr-open-pending", "--", "main"])).is_err());
+        assert!(dispatch(&call(&["pr-open-pending", "--", "main", "origin"])).is_err());
         assert!(takes("gh", "--pr-ref") && !takes("gh", "--pr"));
         assert!(takes("pr-reopen", "--fj") && !takes("pr-reopen", "--err"));
     }

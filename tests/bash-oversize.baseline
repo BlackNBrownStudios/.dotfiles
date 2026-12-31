@@ -9,7 +9,6 @@
 .claude/hooks/stop-post.d/89-coord-watch.sh 41
 .claude/hooks/stop-post.d/94-self-close.sh 47
 .config/shared-hooks/project-name.sh 271
-.local/bin/agentctl 1040
 .local/bin/agentctl-docs-cleanup 217
 .local/bin/agentctl-inbox-plan 451
 .local/bin/agentctl-release-cut 539
@@ -75,7 +74,6 @@
 .local/lib/pr-ci.sh 59
 .local/lib/prompt-render.sh 59
 .local/lib/prom-textfile.sh 45
-.local/lib/run-types.sh 85
 .local/lib/scratch.sh 48
 .local/src/fleet-bench/fleet-bench 227
 .local/src/fleet-bench/lib/core.sh 116

@@ -298,7 +298,8 @@ fn item_part(r: &SessionRow, item: Option<&Item>, live: Option<&Value>) -> Part 
         .link(Link::to(Kind::Queue, &i.slug))
 }
 
-/// `<project>:<id>`'s row, open or closed, and the epic its `#of/` tag names.
+/// `<project>:<id>`'s row wherever it sits, rolled into `versions/` too (`tasks::row_by_id`), and
+/// the epic its `#of/` tag names.
 fn board_parts(
     runner: &dyn Runner,
     project: &str,
@@ -307,24 +308,26 @@ fn board_parts(
 ) -> (Part, Option<Part>) {
     let label = "Board row";
     let named = format!("{project} {id}");
-    let (part, epic) = match tasks::feed(runner) {
-        Ok(f) => match f.row(project, id) {
-            Some(r) => {
-                let epic = r.parent.as_deref().map(|e| {
-                    let title = f
-                        .row(project, e)
-                        .map(|x| format!(" \"{}\"", cap(&x.row_text, TITLE_MAX)))
-                        .unwrap_or_default();
-                    Part::new("Epic", format!("{e}{title}")).link(Link::to(Kind::Row, e))
-                });
-                let text = format!("{named} \"{}\" ({})", cap(&r.row_text, TITLE_MAX), r.state);
-                (Part::new(label, text), epic)
-            }
-            None => (
-                Part::new(label, format!("{named} (not on the board)")),
-                None,
-            ),
-        },
+    let (part, epic) = match tasks::row_by_id(runner, Some(project), id) {
+        Ok(Some(r)) => {
+            let epic = r.parent.as_deref().map(|e| {
+                let title = match tasks::row_by_id(runner, Some(project), e) {
+                    Ok(x) => x.map(|x| format!(" \"{}\"", cap(&x.row_text, TITLE_MAX))),
+                    Err(why) => {
+                        fail("notes board", why);
+                        None
+                    }
+                };
+                let text = format!("{e}{}", title.unwrap_or_default());
+                Part::new("Epic", text).link(Link::to(Kind::Row, e))
+            });
+            let text = format!("{named} \"{}\" ({})", cap(&r.row_text, TITLE_MAX), r.state);
+            (Part::new(label, text), epic)
+        }
+        Ok(None) => (
+            Part::new(label, format!("{named} (no row has this id)")),
+            None,
+        ),
         Err(e) => {
             fail("notes board", e);
             (
@@ -762,12 +765,13 @@ mod tests {
     }
 
     fn tools() -> Fake {
-        let board = json!({"rows": [{"profile": "p", "project": "agent-runtime", "owner": "agent",
+        let row = json!({"rows": [{"profile": "p", "project": "agent-runtime", "owner": "agent",
             "state": "doing", "priority": "", "id": "ar-455", "text": "notice and close", "parent": "ar-400",
-            "tags": [], "sheet": "s", "line": 1, "raw": "x", "requested": false}],
-            "done": [{"profile": "p", "project": "agent-runtime", "owner": "agent",
+            "tags": [], "sheet": "s", "line": 1, "raw": "x", "requested": false}]});
+        // The epic was rolled into a version note: the id read finds it there.
+        let epic = json!({"rows": [{"profile": "p", "project": "agent-runtime", "owner": "agent",
             "state": "done", "priority": "", "id": "ar-400", "text": "the epic",
-            "tags": [], "sheet": "s", "line": 2, "raw": "y", "requested": false}]});
+            "tags": [], "sheet": "versions/v0.1.0.md", "line": 2, "raw": "y", "requested": false}]});
         let asks = tsv("Aa", "pending", "ship it?", SID)
             + &tsv("Bb", "answered", "which?", SID)
             + &tsv("Cc", "pending", "someone else's", "other");
@@ -776,7 +780,12 @@ mod tests {
         Fake(
             vec![
                 ("agent-queue show the-item --json", Ok(item.to_string())),
-                ("notes board --json --waiting", Ok(board.to_string())),
+                ("notes board --json --id ar-455", Ok(row.to_string())),
+                ("notes board --json --id ar-400", Ok(epic.to_string())),
+                (
+                    "notes board --json --id ar-999",
+                    Ok(r#"{"rows": []}"#.into()),
+                ),
                 // Only the session it keeps has a card, as the tool answers.
                 (
                     "agentctl-session-outcomes card 6f296b73",
@@ -1053,8 +1062,8 @@ mod tests {
         let some = |s: &str| Some(s.to_string());
         assert_eq!(link("Queue item"), some("#flow/the-item"));
         assert_eq!(link("Project"), some("#projects/agent-runtime"));
-        assert_eq!(link("Board row"), some("#tasks?q=id:=ar-455"));
-        assert_eq!(link("Epic"), some("#tasks?q=id:=ar-400"));
+        assert_eq!(link("Board row"), some("#projects/rows/ar-455"));
+        assert_eq!(link("Epic"), some("#projects/rows/ar-400"));
         assert_eq!(link("PR"), some("https://github.com/o/r/pull/12"));
         assert_eq!(
             (text(&p, "CI"), link("CI")),
@@ -1122,7 +1131,7 @@ mod tests {
         assert_eq!(text(&p, "Queue item"), "the-item (done, high)");
         assert_eq!(
             text(&p, "Board row"),
-            "agent-runtime ar-999 (not on the board)"
+            "agent-runtime ar-999 (no row has this id)"
         );
         assert_eq!(text(&p, "Plan"), "/p/from-item.md");
         assert_eq!(

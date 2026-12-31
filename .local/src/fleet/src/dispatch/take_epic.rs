@@ -184,7 +184,9 @@ fn may_dispatch(r: &Row, rules: &Rules) -> Option<()> {
 fn leaves_on(r: &Row, rules: &Rules, leaves: &[&Value], repeat: bool) -> Option<String> {
     let (project, id) = (r.project.as_str(), r.key.as_str());
     let no = |why: &str| skip(project, &format!("epic {id}{why}"));
-    let story = |l: &&&Value| field(l, "owner") == "agent" && field(l, "type") != "epic";
+    let story = |l: &&&Value| {
+        field(l, "owner") == "agent" && !agent_core::rows::is_epic(Some(field(l, "type")))
+    };
     if !leaves.iter().any(|l| story(&l)) {
         return no(" has nothing to take: no story on the agent board and no plan (lifecycle.md, Writing an epic's stories)");
     }

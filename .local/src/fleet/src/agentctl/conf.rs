@@ -1,5 +1,5 @@
-//! A runner's conf, read and checked: `agent-core agentctl conf NAME` prints its normalized `KEY=value`
-//! lines, or the one reason it is invalid on stderr and exits 1. Every verb reads a conf through [`load`].
+//! A runner's conf, read and checked: [`load`] gives every key with its defaults filled, or the one reason
+//! it is invalid. Every verb reads a conf through it.
 //!
 //! The conf is read with no shell ([`agent_core::conf::read`]): a line that is a command, or a value only
 //! a shell could evaluate (`$(...)`, a variable nothing sets), makes the conf invalid, never a value
@@ -67,6 +67,7 @@ impl Agent {
     }
 
     /// The `KEY=value` lines, in `OUT` order.
+    #[cfg(test)]
     pub(crate) fn lines(&self) -> Vec<String> {
         OUT.iter().map(|k| format!("{k}={}", self.get(k))).collect()
     }

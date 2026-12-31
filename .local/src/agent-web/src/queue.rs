@@ -330,7 +330,7 @@ pub async fn read_candidates() -> ApiResult<Arc<Candidates>> {
     let path = hub_core::boards::candidates_file();
     let at = hub_queue::snapshot_key(&path);
     let read = async move {
-        tokio::task::spawn_blocking(move || hub_queue::candidates(&path))
+        tokio::task::spawn_blocking(move || hub_queue::candidates_here(&path))
             .await
             .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
             .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))

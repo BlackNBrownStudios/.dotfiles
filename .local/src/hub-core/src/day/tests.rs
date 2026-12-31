@@ -107,6 +107,8 @@ fn the_open_tile_counts_the_old_prs_and_waiting_links_home() {
         waits.contains("Home answers them") && waits.contains("#home"),
         "{waits}"
     );
+    // Both hubs join runs with a space, so a run of its own for the comma reads "asks , Home".
+    assert!(waits.contains("asks,\""), "{waits}");
     // A past day keeps the count it had: its age is measured from when it was gathered.
     let past = tiles(&rec, NOW + 60 * 86_400);
     assert_eq!(past[1], t[1]);

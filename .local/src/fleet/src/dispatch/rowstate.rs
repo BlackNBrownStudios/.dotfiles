@@ -125,17 +125,13 @@ fn keep(file: &Path, prev: &Path, report: &Value) -> Result<(), String> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(cannot)?;
     }
-    let tmp = files::temp_beside(file);
-    let r = std::fs::write(&tmp, report.to_json() + "\n")
-        .map_err(cannot)
-        .and_then(|()| link(file, prev))
-        .and_then(|()| std::fs::rename(&tmp, file).map_err(cannot));
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    r
+    link(file, prev).and_then(|()| files::replace(file, report.to_json() + "\n").map_err(cannot))
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "commits a hard link of the record as prev"
+)]
 fn link(file: &Path, prev: &Path) -> Result<(), String> {
     if !file.is_file() {
         return Ok(());
