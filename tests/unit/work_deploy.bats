@@ -179,6 +179,22 @@ work_role() {
 }
 
 # work-deploy does not check its rows at run time; this does, on the real manifest.
+@test "a folded parent link into the checkout: no tracked file is replaced or removed" {
+  work_role
+  # The row's own directory is folded, and so is one a dropped row's recorded link sits in.
+  mkdir -p "$PUB/.config/old" "$HOME/.config/dotfiles"
+  ln -s "$PUB/.zshrc" "$PUB/.config/old/tracked-link" && commit "$PUB"
+  ln -s "$PUB/.config/nvim" "$HOME/.config/nvim"
+  ln -s "$PUB/.config/old" "$HOME/.config/old"
+  echo .config/old/tracked-link >"$HOME/.config/dotfiles/work-links"
+  run "$WD" --apply
+  # BSD ln -sfn on a mac replaces the file with a link to itself where GNU ln refuses, so the attempt is the failure.
+  refute_output --partial '.config/nvim'
+  refute_output --partial '.config/old'
+  [ -L "$PUB/.config/old/tracked-link" ]
+  [ -z "$(git -C "$PUB" status --porcelain)" ] || fail "the checkout changed: $(git -C "$PUB" status --short)"
+}
+
 @test "every row of the real work-machine/manifest names a path in the checkout" {
   local line src bad=''
   while read -r line || [ -n "$line" ]; do

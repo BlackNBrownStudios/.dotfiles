@@ -48,21 +48,23 @@ dests=$(printf '%s' "$want" | cut -f1)
 # An unreadable manifest would read as every row dropped: stop before any link or the record goes.
 [ -n "$dests" ] || { echo "work-deploy: no rows read from $PUB/work-machine/manifest, nothing changed" >&2; exit 2; }
 tell_change() { changed=$((changed + 1)); if [ -n "$apply" ]; then echo "  ${1%e}ed ~/$2"; else echo "  would $1 ~/$2"; fi; }
+# A parent that is a folded link into the checkout makes $1 the tracked file itself: never remove or relink it.
+in_repo() { case "$(cd "${1%/*}" 2>/dev/null && pwd -P)/" in "$(cd "$PUB" && pwd -P)"/*) return 0 ;; esac; return 1; }
 points_home() { case "$(readlink "$1")" in "$PUB"/* | */.dotfiles*/* | .dotfiles*/*) return 0 ;; esac; return 1; }
 
 # Dropped rows first, so a row that changes form (a dir/ row become one link) finds its path free. With no
 # record yet (the first run), the links into the checkout an earlier work-deploy wrote, absolute, are the record.
 old=$(cat "$REC" 2>/dev/null || find "$HOME" \( -path "$HOME/Library" -o -path "$PUB" \) -prune -o -type l -lname "$PUB/*" -print 2>/dev/null | sed "s|^$HOME/||")
 while IFS= read -r d && t="$HOME/$d"; do
-  [ -n "$d" ] && [ -L "$t" ] && points_home "$t" && ! grep -qxF -- "$d" <<<"$dests" || continue
+  [ -n "$d" ] && [ -L "$t" ] && ! in_repo "$t" && points_home "$t" && ! grep -qxF -- "$d" <<<"$dests" || continue
   tell_change remove "$d" && [ -z "$apply" ] || { rm -f "$t"; rmdir -p "${t%/*}" 2>/dev/null; }
 done <<<"$old"
 
 while IFS='	' read -r d s && t="$HOME/$d"; do
-  if [ -z "$d" ] || { [ -L "$t" ] && [ "$(readlink -f "$t")" = "$(readlink -f "$s")" ]; }; then continue
-  elif { [ -L "$t" ] && points_home "$t"; } || { [ -f "$t" ] && [ ! -L "$t" ] && cmp -s "$t" "$s"; }; then
+  if [ -z "$d" ] || { { [ -L "$t" ] || in_repo "$t"; } && [ "$(readlink -f "$t")" = "$(readlink -f "$s")" ]; }; then continue
+  elif ! in_repo "$t" && { { [ -L "$t" ] && points_home "$t"; } || { [ -f "$t" ] && [ ! -L "$t" ] && cmp -s "$t" "$s"; }; }; then
     tell_change relink "$d" && [ -z "$apply" ] || ln -sfn "$s" "$t"
-  elif [ -e "$t" ] || [ -L "$t" ]; then
+  elif [ -e "$t" ] || [ -L "$t" ] || in_repo "$t"; then
     conflicts=$((conflicts + 1)) && echo "  CONFLICT ~/$d: not a dotfiles link, left alone"
   else
     tell_change link "$d" && [ -z "$apply" ] || { mkdir -p "${t%/*}" && ln -s "$s" "$t"; }
