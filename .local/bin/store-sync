@@ -112,8 +112,6 @@ BACKUP_ALERT_AFTER_S=3600
 # A sync that could not commit exits this, outside the unit's SuccessExitStatus=1, so the unit
 # fails: on 2026-11-18 a stale index.lock failed every ~/.agent commit for two hours as clean runs.
 EXIT_NO_COMMIT=3
-# git add walks a live tree; a file that moves mid-walk fails one pass (commit_paths).
-ADD_TRIES=3
 HOST_TAG="$(uname -n | cut -d. -f1)"
 LOG="$SYNC_DIR/sync.log"
 # "<HEAD> <remote ref>" of the last merge that conflicted: retrying that pair cannot succeed.
@@ -268,14 +266,8 @@ commit_paths() {
   shift
   for p in "$@"; do [ -e "$STORE/$p" ] || g ls-files --error-unmatch -- "$p" >/dev/null 2>&1 && have+=("$p"); done
   [ "${#have[@]}" -gt 0 ] || return 0
-  # Queue items and spin-down markers move while the walk runs, and git add aborts on one that
-  # vanished between its readdir and its stat ("unable to stat ...: No such file"): the next walk
-  # no longer sees it. Retry the add; a failure that repeats is real (a lock, a full disk).
-  local try=0
-  until g add -A -- "${have[@]}"; do
-    try=$((try + 1))
-    [ "$try" -lt "$ADD_TRIES" ] || return 1
-  done
+  # The add, its retries and the nested checkouts it keeps out: store_sync/stage.rs.
+  rs stage "${have[@]}" || return 1
   g diff --cached --quiet && return 0
   g -c core.hooksPath=/dev/null commit -q -m "$msg" >/dev/null
 }
@@ -404,26 +396,6 @@ apply_local_excludes() {
   ex=$(g rev-parse --path-format=absolute --git-path info/exclude) && mkdir -p "$(dirname "$ex")" || return 0
   for a in "${LOCAL_ONLY[@]}"; do
     grep -qxF "$a" "$ex" 2>/dev/null || printf '%s\n' "$a" >> "$ex"
-  done
-}
-
-# exclude_nested_checkouts <path>...: a git checkout under the store (a worktree, whose .git is a gitfile,
-# or a clone) stays out of it. git add -A records a live one as a gitlink (mode 160000) whose commit no
-# peer holds, which failed every sync after it (ar-13009). Untracked, ls-files -o names one as its
-# directory with a trailing slash, and that path goes in this clone's info/exclude so add walks past it;
-# one a past sync committed leaves the index (git rm --cached), its files on disk untouched.
-exclude_nested_checkouts() {
-  local ex l p found=()
-  ex=$(g rev-parse --path-format=absolute --git-path info/exclude) && mkdir -p "$(dirname "$ex")" || return 0
-  while IFS= read -r -d '' p; do [[ "$p" == */ ]] && found+=("${p%/}"); done < <(g ls-files -z -o --exclude-standard -- "$@")
-  while IFS= read -r -d '' l; do
-    [[ "$l" == 160000\ * ]] || continue
-    p=${l#*$'\t'}
-    g rm -q --cached -- "$p" && found+=("$p")
-  done < <(g ls-files -z -s -- "$@")
-  for p in "${found[@]+"${found[@]}"}"; do
-    grep -qxF "/$p/" "$ex" 2>/dev/null || printf '/%s/\n' "$p" >> "$ex"
-    log "WARN: $p is a nested git checkout; it stays out of the store (info/exclude)"
   done
 }
 
@@ -678,8 +650,6 @@ cmd_sync() {
   tidy_git_dir
   clear_stale_lock
   heal_head
-  # After clear_stale_lock: its git rm --cached needs the index lock free.
-  exclude_nested_checkouts "${paths[@]}"
   commit_paths "$HOST_TAG store-sync $mode $(date '+%Y-%m-%d_%H:%M:%S')" "${paths[@]}" \
     || { log "ERROR: could not commit ${paths[*]}"; exit "$EXIT_NO_COMMIT"; }
   bulk_done
