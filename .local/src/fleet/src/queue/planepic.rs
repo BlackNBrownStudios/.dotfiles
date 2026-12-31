@@ -98,20 +98,15 @@ fn plan_epic_ask(g: &Gate, plan: &str, state: &str) -> String {
         title.chars().take(50).collect::<String>()
     );
     asktool::post(&asktool::Post {
-        root: g.asks,
-        map: g.map,
         project: g.project,
-        profile: "",
         kind: "approval",
         options: "approve=file the epic and queue the plan's phases|drop=leave the plan unqueued",
         recommend: "approve",
         why: "its open phases are work nobody queued",
         context: &context,
         resume: &resume,
-        task: "",
-        blocker: "",
-        agent: "",
         question: &question,
+        ..asktool::Post::to(g.asks, g.map)
     })
     .unwrap_or_else(|why| {
         eprintln!("agent-queue: no ask was filed for the epic of {plan}: {why}");
