@@ -499,6 +499,11 @@ pub fn session_bucket(f: &Facts, rule: &Rule) -> String {
     if st == "parked" {
         return "PARKED claude exited to save usage; claude-acct unpark resumes it".into();
     }
+    // Its pane is gone and its window runs another session (facts::vacated_lines): a nudge or an
+    // unpark there would reach that session, so nothing is sent (ar-12715).
+    if st == "gone" {
+        return "PARKED its pane is gone and its window holds another session; nothing to nudge or unpark".into();
+    }
     // A headless run's replay: its item, not this tree, carries the work.
     if st == "done" {
         return "DONE headless run ended; its window shows the transcript until fleet-dispatch reap closes it".into();

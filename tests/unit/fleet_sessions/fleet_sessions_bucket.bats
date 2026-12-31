@@ -129,7 +129,7 @@ SH
   [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
 }
 
-@test "end to end: a park ledger with no live claude is a PARKED row with its git facts; a live claude wins" {
+@test "end to end: a park ledger with no live claude, or a pane gone from a window another session holds, is a PARKED row; a live claude wins" {
   landed_fixture
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/agent-panel"
   mkdir -p "$HOME/.agent/parked"
@@ -155,6 +155,30 @@ SH
   panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -sr 'map(.bucket) | join(",")' <<<"$output")" = LANDED ]
+
+  # ar-12715: no ledger now, the row's pane gone and its window another session's
+  rm "$HOME/.agent/parked/s2"
+  # 2026-12-30: %1280 read STALLED while its window dotfiles-agent-26:1 ran %4023, a nudge away from the wrong session.
+  PANEL_TRANSCRIPT="$SANDBOX/t.jsonl"
+  api_error_transcript "$SANDBOX/t.jsonl"
+  PANEL_IDLE_S=300 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  # the window lab/s1:1 now answers sid-2 in pane %8, and lab lists no %7
+  echo "echo '{\"target\":\"lab/s1:1\",\"pane\":\"lab/%8\",\"status\":\"busy\",\"session_id\":\"sid-2\",\"cwd\":\"$SANDBOX/wt\",\"plan_file\":\"\"}'" >> "$SANDBOX/bin/agent-panel"
+  echo '%8' > "$NOTES_FIXTURE/tmux.panes.lab"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r 'select(.session_id == "sid-9") | .bucket' <<<"$output")" = PARKED ]
+  [ "$(jq -r 'select(.session_id == "sid-9") | .activity' <<<"$output")" = gone ]
+  [ "$(jq -r 'select(.session_id == "sid-9") | .reason' <<<"$output")" = 'its pane is gone and its window holds another session; nothing to nudge or unpark' ]
+  # Negative controls: its pane still listed, or a gone pane on a window no other session holds, read STALLED as before
+  printf '%s\n' %7 %8 > "$NOTES_FIXTURE/tmux.panes.lab"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r 'select(.session_id == "sid-9") | .bucket' <<<"$output")" = STALLED ]
+  echo '%8' > "$NOTES_FIXTURE/tmux.panes.lab"
+  PANEL_IDLE_S=300 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  [ "$(jq -r .reason <<<"$output")" = 'turn ended on API Error 403' ]
 }
 
 @test "end to end: the default branch is GitHub's, not a stale origin/HEAD; the symref is the offline fallback" {
