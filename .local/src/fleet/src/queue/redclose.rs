@@ -208,9 +208,7 @@ fn red_causes_file(p: &dyn Progs, causes: &Causes, f: &Path) -> Result<bool, Str
         .as_deref()
         .filter(|o| !o.is_empty())
         .map(|o| format!("{o}\n"));
-    let tmp = f.with_extension("tmp");
-    std::fs::write(&tmp, text.unwrap_or_default())
-        .and_then(|()| std::fs::rename(&tmp, f))
+    agent_core::files::replace(f, text.unwrap_or_default())
         .map_err(|e| format!("red-causes-file: {}: {e}", f.display()))?;
     Ok(out.is_some())
 }

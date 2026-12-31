@@ -28,6 +28,8 @@
 #
 # table key   kind         geometry path                                  argv
 root    f     script       WIDE     .local/src/tmux/sessionizer.sh        -
+root    R     rust-bin     WIDE     .local/src/fleet                      search --window
+root    M-u   rust-bin     WIDE     .local/src/fleet                      prompts --pane #{pane_id}
 root    P     rust-bin     WIDE     .local/src/fleet                      pick
 root    A     rust-bin     FULL     .local/src/fleet                      scratch open #{q:pane_current_path}
 root    g     rust-bin     FULL     .local/src/agent-panel                -

@@ -74,7 +74,7 @@ event = "schedule"
 class = "maintenance"
 file = ["drop-closed-gates.yml", "gh-artifacts-purge.yml", "catalog.yml", "forgejo-sync.yml", "mirror-to-github.yaml",
         "vikunja-close-on-merge.yml", "renovate.yaml", "dependabot-updates", "fleet-agent.yml", "hosted-image.yml", "image.yml",
-        "mutants.yml"]
+        "mutants.yml", "main-bins.yml"]
 
 [[rule]]
 class = "maintenance"

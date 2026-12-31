@@ -261,14 +261,7 @@ impl Land {
             }
             own = own_files("HEAD", &onto).filter(|f| !f.is_empty())?;
         }
-        let list = self
-            .c
-            .op(
-                "pr-open-pending",
-                &[],
-                &[&self.c.base, &self.c.remote, super::QUEUE_STATUSES],
-            )
-            .ok()?;
+        let list = self.c.op("pr-open-pending", &[], &[&self.c.base]).ok()?;
         for line in list.lines() {
             let (n, oid) = (word(line, 0), word(line, 1));
             let here = git_ok(&["cat-file", "-e", &format!("{oid}^{{commit}}")]);

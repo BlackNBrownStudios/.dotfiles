@@ -68,7 +68,7 @@ fn first_value(text: &str, what: &str) -> Result<Value, String> {
 }
 
 /// The proof record of the pass (core.sh report_outcome).
-pub(super) fn outcome(verdict: &str, words: &str) {
+pub(crate) fn outcome(verdict: &str, words: &str) {
     let name = std::env::var("AGENTCTL_NAME")
         .ok()
         .filter(|v| !v.is_empty())

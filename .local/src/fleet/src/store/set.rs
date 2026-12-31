@@ -9,7 +9,7 @@
 //! sits beside the file (the readers take `*.md` only), so the rename is on one filesystem and a killed
 //! process leaves no cut-short file.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -17,12 +17,7 @@ use std::path::Path;
 /// The exclusive lock on `<dir>/.lock` that `fm_set` (frontmatter.sh) takes too, held until the
 /// returned file drops. Blocks until it is free, as `flock 9` did.
 fn lock_dir(dir: &Path) -> io::Result<File> {
-    let f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join(".lock"))?;
-    f.lock()?;
-    Ok(f)
+    agent_core::files::flock(&dir.join(".lock"))
 }
 
 /// Run `f` holding the lock of `file`'s project (`.lock` beside it), so a check and the write it

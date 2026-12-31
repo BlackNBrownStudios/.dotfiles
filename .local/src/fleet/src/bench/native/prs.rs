@@ -41,8 +41,8 @@ const GRAPHQL: &str = "query($q: String!, $endCursor: String) {
 /// store reads them (schedules_sync/prs.py pr_row); enqueued is when its merge queue entry was made (null out of the
 /// queue); commit is the last commit's date, which idle is measured from (updated
 /// moves on a comment, a label or CI churn); checks is the rollup state (SUCCESS, FAILURE, ERROR,
-/// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (lane.rs reads the
-/// Landing lane and each check's newest run from them).
+/// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (rollup.rs reads each
+/// check's newest run from them).
 const SEARCH_JQ: &str = r#".data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, head: .headRefOid, title, draft: .isDraft,
       items: [(.body // "") | scan("(?m)^Item: *([A-Za-z0-9][A-Za-z0-9._-]*)\\s*$") | .[0]],
       created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, enqueued: .mergeQueueEntry.enqueuedAt, url,

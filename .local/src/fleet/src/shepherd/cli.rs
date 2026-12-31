@@ -89,7 +89,6 @@ pub(crate) mod tests {
             needs_nudge_min: 120,
             limit_idle: 5,
             landing_wait_min: 120,
-            critical_min: 60,
             ghost_age_h: 24,
             parked_dir: dir.join("parked"),
             debounce_min: 15,

@@ -106,6 +106,7 @@
 .local/src/fleet-base  .local/src/Cargo.lock
 .local/src/fleet-base  .config/agent-panel/time-use.conf
 .local/src/fleet       .stow-local-ignore
+.local/src/fleet       .config/inbox-triage/rules/priority-reasons.tsv
 .local/src/fleet       .config/fleet-dispatch/run-types.json
 .local/src/hub-core    .local/src/Cargo.toml
 .local/src/hub-core    .local/src/Cargo.lock

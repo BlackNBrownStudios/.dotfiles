@@ -128,23 +128,13 @@ pub(super) fn ask_ages(asks: &Value, now: f64) -> Result<Value, String> {
     ]))
 }
 
-/// A runner conf's KEY=value lines, quotes stripped; the conf is the one home of EFFECT and CALLER.
-pub(super) fn conf_keys(text: &str) -> BTreeMap<String, String> {
-    text.lines()
-        .filter_map(|l| l.trim().split_once('='))
-        .filter(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
-        .map(|(k, v)| {
-            let v = v.trim().trim_matches(['\'', '"']);
-            (k.to_string(), v.to_string())
-        })
-        .collect()
-}
-
 /// Runner name to its conf's keys.
 type Confs = BTreeMap<String, BTreeMap<String, String>>;
 
-/// Every runner's conf in `dir`, by name.
-fn confs(dir: &str) -> Result<Confs, String> {
+/// Every runner's conf in `dir`, by name: its EFFECT and CALLER, read as sourcing it sets them
+/// (`agent_core::conf`); the conf is their one home.
+pub(super) fn confs(dir: &str) -> Result<Confs, String> {
+    let home = agent_core::session::home();
     let mut out = Confs::new();
     let Ok(list) = std::fs::read_dir(dir) else {
         return Ok(out);
@@ -152,7 +142,9 @@ fn confs(dir: &str) -> Result<Confs, String> {
     for p in list.filter_map(|e| e.ok().map(|e| e.path())) {
         if p.extension().is_some_and(|x| x == "conf") {
             let name = p.file_stem().unwrap_or_default().to_string_lossy();
-            out.insert(name.into_owned(), conf_keys(&crate::outcomes::read(&p)?));
+            let text = crate::outcomes::read(&p)?;
+            let kv = agent_core::conf::kv(&text, &["EFFECT", "CALLER"], &home.to_string_lossy());
+            out.insert(name.into_owned(), kv.into_iter().collect());
         }
     }
     Ok(out)

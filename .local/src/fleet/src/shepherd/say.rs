@@ -159,12 +159,7 @@ fn locked_send(ctx: &Ctx, row: &Row, text: &str) -> i32 {
     if std::fs::create_dir_all(&ctx.ledger).is_err() {
         return die(&format!("cannot create {}", ctx.ledger.display()));
     }
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(ctx.ledger.join("say.lock"));
-    let Ok(lock) = lock.and_then(|f| f.lock().map(|()| f)) else {
+    let Ok(lock) = agent_core::files::flock(&ctx.ledger.join("say.lock")) else {
         return die(&format!("cannot lock {}/say.lock", ctx.ledger.display()));
     };
     let rc = send(ctx, row, text);

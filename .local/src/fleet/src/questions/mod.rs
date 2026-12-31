@@ -303,12 +303,7 @@ impl State {
     /// The rows built now into the state's `.rows`, whole or not at all.
     fn rows_build(&self) {
         let Some(dst) = self.side("rows") else { return };
-        let tmp = self
-            .side(&format!("rows.{}", std::process::id()))
-            .unwrap_or_else(|| dst.clone());
-        if std::fs::write(&tmp, rows::build(&self.answered, &self.c)).is_ok() {
-            let _ = std::fs::rename(&tmp, &dst);
-        }
+        let _ = agent_core::files::replace(&dst, rows::build(&self.answered, &self.c));
     }
 
     /// The rows as last built, built first when there are none; outside the panel built each time.

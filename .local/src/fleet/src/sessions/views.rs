@@ -132,7 +132,6 @@ fn explain_lines(s: &Value, age: i64) -> Vec<String> {
     out.push(field_line("doing", &s.or("doing", &dash).text()));
     out.push(field_line("said", &s.or("said", &dash).text()));
     out.push(field_line("why", &s.at("reason").text()));
-    out.extend(critical_line(s));
     let blockers = s.at("blockers").items().iter();
     out.extend(blockers.map(|b| format!("  - {}", b.text())));
     out
@@ -204,16 +203,6 @@ fn pr_lines(s: &Value) -> Vec<String> {
         format!("  {repo}#{number}  {state}{when}")
     }));
     out
-}
-
-fn critical_line(s: &Value) -> Option<String> {
-    let c = s.at("critical");
-    c.truthy().then(|| {
-        let rows: Vec<String> = c.at("rows").items().iter().map(json::join_cell).collect();
-        let (pr, place) = (s.at("pr").text(), c.at("place").text());
-        let line = format!("PR #{pr} {place}, {} wait on it", rows.join(", "));
-        field_line("critical", &line)
-    })
 }
 
 /// close [--json]: every session but the shepherd's by its close verdict, now first, then after,
@@ -666,7 +655,7 @@ mod tests {
            "next_phase": "P2 wire", "branch": "b1", "pr": "42",
            "prs": [{"repo": "o/r", "number": 42, "state": "OPEN"},
                    {"repo": "o/r", "number": 41, "state": "MERGED", "merged_at": "2026-12-17T10:00:00Z"}],
-           "doing": "editing", "reason": "working", "critical": {"place": "2nd in queue", "rows": ["ar-1", "ar-2"]},
+           "doing": "editing", "reason": "working",
            "blockers": ["CI red"]},
           {"session_id": "sid-2", "target": "agent/other:1", "bucket": "IDLE", "pr": "-",
            "reason": "the plan file is missing here"}]}"#;
@@ -690,7 +679,6 @@ mod tests {
             "doing    editing".into(),
             "said     -".into(),
             "why      working".into(),
-            "critical PR #42 2nd in queue, ar-1, ar-2 wait on it".into(),
             "  - CI red".into(),
         ];
         assert_eq!(explain(&f, "sid-1", NOW), Shown::printed(want.to_vec()));

@@ -384,7 +384,6 @@ pub(super) fn unlanded_here(
 
 /// The cells git_facts and worker_git_facts end in, from a PR row (None for no PR).
 struct Pr {
-    branch: String,
     number: String,
     state: String,
     ci: String,
@@ -396,7 +395,6 @@ impl Pr {
     fn of(row: Option<&str>) -> Pr {
         let f = |i| row.map_or("", |r| field(r, i)).to_string();
         Pr {
-            branch: f(0),
             number: f(1),
             state: f(2),
             ci: f(3),
@@ -405,8 +403,8 @@ impl Pr {
         }
     }
 
-    /// The CI cell: an open PR's reads the run ledger (`open_pr_ci`), any other keeps the store's.
-    fn ci_cell(&self, p: &Pass, dir: &str, shell: &str, chain: &str) -> String {
+    /// The CI cell: an open PR's reads its red jobs (`open_pr_ci`), any other keeps the store's.
+    fn ci_cell(&self, p: &Pass, dir: &str) -> String {
         if self.state != "OPEN" {
             return self.ci.clone();
         }
@@ -414,13 +412,8 @@ impl Pr {
             p,
             &OpenCi {
                 dir,
-                branch: &self.branch,
-                pr: &self.number,
-                oid: &self.oid,
                 ci: &self.ci,
                 red: &self.red,
-                shell,
-                chain,
             },
         )
     }
@@ -431,10 +424,6 @@ pub struct Checkout<'a> {
     pub dir: &'a str,
     /// The files the session edited, one absolute path per line.
     pub edited: &'a str,
-    /// The open job of the session's background shell, `-` for none.
-    pub shell: &'a str,
-    /// chain_hold's answer.
-    pub chain: &'a str,
     /// 1 for a repo the session edited that is not its cwd (dirty_paths).
     pub foreign: &'a str,
     /// The session's own PR numbers, space-separated (`proof::own_prs`): pr_of_head reads them first.
@@ -494,7 +483,7 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     let paths = paths.join("\n");
     let ahead = checkout_work::unlanded(d, &base, |sup| pass_base(p, sup)).to_string();
     let pr = Pr::of(pr_for_head(p, d, &branch, &ahead, "", "", c.own).as_deref());
-    let ci = pr.ci_cell(p, d, c.shell, c.chain);
+    let ci = pr.ci_cell(p, d);
     let inpr = head_in_pr(d, &pr, &base) || merged_inpr(&pr.state, &ahead, &based_on(d, &base));
     format!(
         "1 {dirty} {ahead} {} {} {} {} {} {} {} {}",
@@ -589,14 +578,7 @@ fn worker_head_in_pr(p: &Pass, clone: &str, head: &str, pr: &Pr, unpushed: i64) 
 /// it unless it carries commits no remote holds. behind, conflicts and fork are not read on a
 /// worker (-). A row with no `git`, or a repo with no clone here, is a read with a gap: named
 /// unreadable and blind_row, so tick keeps the row's last cells.
-pub fn worker_git_facts(
-    p: &Pass,
-    row: &str,
-    clone: &str,
-    shell: &str,
-    chain: &str,
-    own: &str,
-) -> String {
+pub fn worker_git_facts(p: &Pass, row: &str, clone: &str, own: &str) -> String {
     let f = worker_cells(row).unwrap_or_default();
     let cell = |i: usize| f.get(i).map_or("", String::as_str);
     let g = if cell(1).is_empty() { "-" } else { cell(1) };
@@ -630,7 +612,7 @@ pub fn worker_git_facts(
         p.blind_row();
     } else if !head.is_empty() {
         pr = Pr::of(pr_for_head(p, clone, branch, ahead, head, up, own).as_deref());
-        ci = pr.ci_cell(p, clone, shell, chain);
+        ci = pr.ci_cell(p, clone);
     }
     let inpr =
         worker_head_in_pr(p, clone, head, &pr, unpushed) || merged_inpr(&pr.state, ahead, based);
@@ -1028,7 +1010,7 @@ mod tests {
             "feat/x\t9\tOPEN\tPASS\toid-pr\n",
         )
         .unwrap();
-        let facts = |row: &str, clone: &str| worker_git_facts(&p, row, clone, "-", "", "");
+        let facts = |row: &str, clone: &str| worker_git_facts(&p, row, clone, "");
         // The PR head moved on and nothing on HEAD is unpushed: HEAD is in the PR.
         assert_eq!(
             facts(&worker_row(&wt, origin, "oid-old", 0), &wt),
@@ -1081,7 +1063,7 @@ mod tests {
             )
         };
         let pr = |own: &str| {
-            let out = worker_git_facts(&p, &row(&s.shas[0]), &s.dir, "-", "", own);
+            let out = worker_git_facts(&p, &row(&s.shas[0]), &s.dir, own);
             out.split(' ').nth(3).unwrap().to_string()
         };
         assert_eq!(pr("3"), "3");
@@ -1171,8 +1153,6 @@ mod tests {
         Checkout {
             dir,
             edited: "",
-            shell: "-",
-            chain: "",
             foreign: "",
             own: "",
             tops: "",

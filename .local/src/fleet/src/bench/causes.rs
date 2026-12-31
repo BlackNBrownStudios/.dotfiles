@@ -130,8 +130,8 @@ impl Cause {
     /// Every row triage reads is red now, so an item that closed cancelled or failed, or merged with its red still here
     /// on an agent route, did not hold. So did one closed with a PR it records no merge for: a red fix merges itself
     /// (agent-land) and one parked on its PR waits in review, so nothing merges a closed item's PR. Read as an owner, a
-    /// stale record held a cause unowned for good (playground-train-stuck: ar-3447 closed 2026-11-22 recording #3091,
-    /// merged by ar-2940's landing, and its next trip went 17h with no item while 44 PRs waited in landing-queue, ar-5294).
+    /// stale record held a cause unowned for good (ar-3447 closed 2026-11-22 recording #3091, merged by
+    /// ar-2940's landing, and the watch's next trip went 17h with no item, ar-5294).
     fn tries(&self, items: &[&Value]) -> i64 {
         let stands = |i: &Value| {
             i.str_at("state") != "done"

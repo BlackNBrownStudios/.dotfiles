@@ -173,6 +173,10 @@ pub fn state_of(dir: &Path, file: &str) -> String {
 /// Move `file` to `state` (`done` files under `done/<day>`) and return its new path. A name
 /// already there (the same slug finished twice in a day) gets `-2`, `-3`...; the done index
 /// reads the slug back from that name. The caller holds the queue lock.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves an item file to its new state dir"
+)]
 pub fn move_to(dir: &Path, file: &Path, state: &str, day: &str) -> std::io::Result<PathBuf> {
     let to = if state == "done" {
         dir.join("done").join(day)

@@ -788,7 +788,7 @@ mod tests {
     #[test]
     fn an_item_titled_by_a_tool_or_of_another_project_owns_nothing_by_name_or_class() {
         let ctx = crate::shepherd::cli::tests::ctx(std::path::Path::new("/nonexistent"));
-        let board = r#"{"rows":[{"project":"unity-core-playground","id":"ucp-5","owner":"agent","type":"fix","priority":"high","text":"fix(ci): gate-line.py drops FooTests results"}]}"#;
+        let board = r#"{"rows":[{"project":"unity-core-playground","id":"ucp-5","owner":"agent","type":"fix","priority":"high","text":"fix(ci): run-report.py drops FooTests results"}]}"#;
         let sh = shared_over(
             &ctx,
             r#"{"project":"unity-core-playground","slug":"tool","type":"fix","priority":"high","title":"fix(ci): merge-main.sh exit-4 FooTests run tests nothing","task":"P.Tests.FooTests.Bar red on 3 branches"}

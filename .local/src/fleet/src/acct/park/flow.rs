@@ -401,6 +401,10 @@ fn ledger_of(r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Parked {
 
 /// Write the ledger beside the live one, type /exit and wait for the claude to go, then move the
 /// ledger into place. A refusal leaves the pane as it was.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "commits the ledger parked::stage wrote, once the claude has exited"
+)]
 fn exit_claude(env: &Env, r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Result<(), i32> {
     if !sys::leave_mode(&env.libs(), &r.server, &f.pane) {
         return Err(r.refuse(&format!(

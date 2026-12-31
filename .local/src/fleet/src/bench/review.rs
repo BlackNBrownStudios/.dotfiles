@@ -196,10 +196,7 @@ pub fn keep_newest(f: &Path, moved: &Value) -> Result<(), String> {
         .iter()
         .map(|(_, _, s)| format!("{}\n", &text[s.clone()]))
         .collect();
-    let tmp = format!("{}.tmp", f.display());
-    std::fs::write(&tmp, body)
-        .and_then(|()| std::fs::rename(&tmp, f))
-        .map_err(|e| format!("{tmp}: {e}"))
+    agent_core::files::replace(f, body).map_err(|e| format!("{}: {e}", f.display()))
 }
 
 /// A PR's identity on its row, and what its row reads besides the PR and its runs.

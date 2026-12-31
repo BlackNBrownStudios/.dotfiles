@@ -123,8 +123,7 @@ pub fn session_prs(p: &Pass, claims: &[Claim], hosts: &Hosts) -> Option<String> 
 /// which `prs --checks` joins from the run ledger: `gh pr view`'s statusCheckRollup lists no run
 /// GitHub holds as pending, and such a PR read PASS (ar-11308). A head the ledger holds no run of
 /// (NONE: a prs-only repo, whose runs nothing syncs) is CI unknown (`-`), never green, and a ledger
-/// that cannot answer blinds the row (need_ledger). Dispatched gates and landing holds are not in
-/// it: runs::open_pr_ci folds those in, for a repo with a checkout.
+/// that cannot answer blinds the row (need_ledger).
 pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
     let own = git::origin_repo(dir).to_lowercase();
     let parsed = json::parse(prs)?;
@@ -260,12 +259,12 @@ fn own_item_refs(q: &str, own: &str) -> BTreeSet<String> {
 }
 
 /// Minutes a green PR out of the merge queue may sit untouched and still carry its item. A landing
-/// touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any
+/// touches its PR inside the hour (agent-land edits the body or merges it); 4h is past any
 /// live one.
 const GREEN_IDLE_MIN: i64 = 240; // mechanism: a bound past any live landing
 
 /// The comma list of the refs on `own`'s running items that are OPEN in the store with CI not red,
-/// or `-`: the PR rides another session's branch or a landing train, so its owner lands it and the
+/// or `-`: the PR rides another session's branch, so its owner lands it and the
 /// item's idle session has nothing to do (ar-3580). A red PR is nobody's landing. A green PR
 /// untouched for `GREEN_IDLE_MIN` and not in the merge queue carries nothing either: a lander touches
 /// its PR well inside that, so no one is landing it (2026-12-15: 17 green PRs sat 2 days).

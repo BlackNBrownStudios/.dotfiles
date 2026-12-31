@@ -267,11 +267,7 @@ impl Lists {
             }
         }
         if let Some(text) = list {
-            let mut part = f.as_os_str().to_owned();
-            part.push(format!(".{}", std::process::id()));
-            if std::fs::write(&part, text).is_ok() {
-                let _ = std::fs::rename(&part, f);
-            }
+            let _ = agent_core::files::replace(f, text);
         } else if let Ok(kept) = std::fs::File::options().create(true).append(true).open(f) {
             let _ = kept.set_modified(std::time::SystemTime::now());
         }

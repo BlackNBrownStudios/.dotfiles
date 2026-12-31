@@ -172,6 +172,7 @@ pub fn miss_line(t: &Taker, mode: Mode, stage: Stage, skip: &[u32]) -> String {
 }
 
 /// Append one line to the miss log, first moving a log past MISS_LOG_MAX to `.1`.
+#[allow(clippy::disallowed_methods, reason = "rotates the miss log to .1")]
 pub fn append_miss(log: &Path, line: &str) -> std::io::Result<()> {
     if fs::metadata(log).is_ok_and(|m| m.is_file() && m.len() >= MISS_LOG_MAX) {
         let mut old = log.as_os_str().to_owned();

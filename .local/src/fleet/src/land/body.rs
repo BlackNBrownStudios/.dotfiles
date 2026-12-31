@@ -145,10 +145,29 @@ pub fn claim(body: &str) -> Result<Claim, String> {
 /// `git ls-tree -r --name-only` paths of the base. A name that is a path of TREE (a file, a directory from the
 /// root, or a `/<name>` tail with a dot or slash in it) is gone only when DIFF deletes its files or leaves them
 /// with fewer lines: a deleted caller line that mentions a kept file does not remove it (ar-11173). Any other
-/// name is gone when a deleted line mentions it. A file is gone by its `diff --git a/<p>` header and `deleted
+/// name is gone when a deleted line mentions it, and a `Class.Member` or `mod::item` name also when a deleted
+/// line holds its member as a word no `.` or `:` qualifies (the enum or method line, ar-12552). A file is gone by its `diff --git a/<p>` header and `deleted
 /// file mode` line, which a binary or empty file has too (it prints no `---`/`+++` pair); with no renames, a
 /// moved file's old path is a deletion. A `-` or `+` line counts only inside a hunk, so a deleted `-- x` line
 /// is not taken for a header.
+/// The identifier after the last `.` or `::` of N, when N has no `/` and both sides are identifiers.
+fn member_of(n: &str) -> Option<&str> {
+    let ident = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let (owner, member) = n.rsplit_once("::").or_else(|| n.rsplit_once('.'))?;
+    (!n.contains('/') && ident(owner.rsplit(['.', ':']).next()?) && ident(member)).then_some(member)
+}
+
+/// Whether LINE holds M as a whole word that no `.` or `:` qualifies: `-    CloseUp,` declares `CloseUp`,
+/// while `-stage.CloseUp()` calls it and `-. lib/kept.sh` names a file.
+fn declares(line: &str, m: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    line.match_indices(m).any(|(i, _)| {
+        let before = line[..i].chars().next_back();
+        let after = line[i + m.len()..].chars().next();
+        !before.is_some_and(|c| word(c) || c == '.' || c == ':') && !after.is_some_and(word)
+    })
+}
+
 pub fn not_gone<'a>(names: &'a [String], diff: &str, tree: &str) -> Vec<&'a str> {
     let (mut deleted_lines, mut deleted_files) = (Vec::new(), Vec::new());
     let mut net: Vec<(&str, i64)> = Vec::new();
@@ -187,7 +206,10 @@ pub fn not_gone<'a>(names: &'a [String], diff: &str, tree: &str) -> Vec<&'a str>
             return true;
         }
         if !tree.lines().any(|f| under(f, n)) {
-            return deleted_lines.iter().any(|l| l.contains(n));
+            let member = member_of(n);
+            return deleted_lines
+                .iter()
+                .any(|l| l.contains(n) || member.is_some_and(|m| declares(l, m)));
         }
         net.iter()
             .filter(|(f, _)| under(f, n))
@@ -287,7 +309,7 @@ pub(super) fn removed(
         return Ok(format!("{} gone", names.join(", ")));
     }
     Err(format!(
-        "\"Removed:\" names {} but this change deletes no line of it, or neither deletes nor shrinks its file: delete it here, or name only what went on that line (what moved or stays goes on another line). {REMOVED_FIX}",
+        "\"Removed:\" names {} but this change deletes no line of it, or neither deletes nor shrinks its file (a name that is no path is matched on deleted lines, a `Class.Member` name also by its member where declared): delete it here, or name only what went on that line (what moved or stays goes on another line). {REMOVED_FIX}",
         miss.join(", ")
     ))
 }
@@ -718,6 +740,30 @@ mod tests {
         assert_eq!(
             not_gone(&n(&["lib/new.sh"]), moved, tree),
             vec!["lib/new.sh"]
+        );
+    }
+
+    #[test]
+    fn a_class_member_name_is_gone_on_its_members_declaration() {
+        let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let tree = "Assets/CustomizeStage.cs\nlib/kept.sh\n";
+        // ar-12552: the enum member's deleted line holds only `CloseUp`.
+        let enum_line = "diff --git a/Assets/CustomizeStage.cs b/Assets/CustomizeStage.cs\n--- a/Assets/CustomizeStage.cs\n+++ b/Assets/CustomizeStage.cs\n@@ -5 +4,0 @@\n-    CloseUp,\n";
+        assert!(not_gone(
+            &n(&["CustomizeStage.CloseUp", "Stage::CloseUp"]),
+            enum_line,
+            tree
+        )
+        .is_empty());
+        // A qualified call, a longer word, or a file extension is no declaration of the member.
+        let uses = "diff --git a/a.cs b/a.cs\n--- a/a.cs\n+++ b/a.cs\n@@ -1,3 +1,0 @@\n-stage.CloseUp();\n-    CloseUpFar,\n-. lib/kept.sh\n";
+        assert_eq!(
+            not_gone(
+                &n(&["CustomizeStage.CloseUp", "new.sh", "lib/new.sh"]),
+                uses,
+                tree
+            ),
+            vec!["CustomizeStage.CloseUp", "new.sh", "lib/new.sh"]
         );
     }
 
