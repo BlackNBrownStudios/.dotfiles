@@ -204,7 +204,7 @@ fn paste_lines(os: &str) -> Result<String, String> {
         )),
         "termux" => Ok(format!(
             "mkdir -p ~/.termux/boot && printf '#!/data/data/com.termux/files/usr/bin/sh\\ncrond\\n' > ~/.termux/boot/fleet-pulse.sh && chmod +x ~/.termux/boot/fleet-pulse.sh\n\
-             (crontab -l 2>/dev/null | grep -vF 'fleet-pulse/curl.conf'; echo '*/15 * * * * curl -K "{conf}"') | crontab -\n\
+             (crontab -l 2>/dev/null | grep -vF 'fleet-pulse/curl.conf'; echo '*/15 * * * * curl -K \"{conf}\"') | crontab -\n\
              crond\n"
         )),
         o => Err(format!("--os '{o}' is not linux, macos or termux")),
