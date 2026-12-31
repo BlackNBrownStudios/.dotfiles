@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # The list store registry (.config/notes/stores.json) and its check (.local/bin/store-verbs-check):
 # the registry part on the real tree, then negative controls, each on a small registry and a stub
-# CLI built here. The probe on the real CLIs is integ/store_verbs_live.bats, in the notes job.
+# CLI built here. The probe on the real CLIs is integ/store_verbs_live.bats, in a fast shard.
 
 setup() {
   load '../vendor/bats-support/load'

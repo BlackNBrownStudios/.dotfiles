@@ -1,11 +1,6 @@
-//! What a trainee run is made of: the kind of no-diff a run declared, the order the floor walks the
-//! trainee harnesses in, a run's brief and the pairs a route offers. Which rows a run takes is
-//! trainee_gate's; its verbs are trainee_verbs'.
-//!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! trainee-harnesses --conf JSON           the trainee lane's harnesses, least recently started first, from the run log on stdin (trainee.sh, P215)
+//! What a trainee run is made of: the kind of no-diff a run declared, a run's brief and the pairs a
+//! route offers. Which rows a run takes is trainee_gate's; its verbs are trainee_verbs'.
 
-use super::op::{json_of, lines, Ops};
 use fleet_base::json::Value;
 use std::collections::{BTreeSet, HashMap};
 
@@ -48,41 +43,8 @@ pub fn no_diff_kind(first: &[u8]) -> &'static str {
     }
 }
 
-/// The trainee harnesses of the lane config (`candidates[].harness`), one each, the one whose last
-/// trainee start in the run log (JSON lines; ts in one UTC format, so text order is time order) is
-/// oldest first, one never started before any, ties by name. A log line that is not a trainee start
-/// with a harness is skipped.
-pub fn harnesses(conf: &Value, runs: &str) -> Vec<String> {
-    let mut last: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
-    let parsed: Vec<Value> = runs.lines().filter_map(fleet_base::json::parse).collect();
-    for r in &parsed {
-        let (Some("trainee"), Some(h)) = (r.at("lane").as_str(), r.at("harness").as_str()) else {
-            continue;
-        };
-        if h.is_empty() {
-            continue;
-        }
-        let ts = r.at("ts").as_str().unwrap_or("").to_string();
-        let e = last.entry(h).or_default();
-        if ts > *e {
-            *e = ts;
-        }
-    }
-    let mut hs: Vec<String> = conf
-        .at("candidates")
-        .items()
-        .iter()
-        .filter_map(|c| c.at("harness").as_str().map(str::to_string))
-        .collect();
-    hs.sort();
-    hs.dedup();
-    let when = |h: &String| last.get(h.as_str()).cloned().unwrap_or_default();
-    hs.sort_by(|a, b| when(a).cmp(&when(b)).then_with(|| a.cmp(b)));
-    hs
-}
-
 /// A trainee's run: the task, done in its worktree and left there. The sandbox lets it neither commit
-/// nor reach the queue, gh or the human, so its diff goes to review. `trees` names the directories
+/// nor reach the queue, gh or the human, so direct-land opens its PR for review. `trees` names the directories
 /// holding a crate's Cargo.toml (one with a [package] table) or a package.json (trainee_gate::manifests), comma-joined.
 pub fn brief(it: &Value, trees: &str) -> String {
     let trees = if trees.is_empty() {
@@ -90,7 +52,7 @@ pub fn brief(it: &Value, trees: &str) -> String {
     } else {
         format!(" ({trees})")
     };
-    // The review refuses a diff that touches any other file (trainee_verbs::unbuildable): the third line says so
+    // direct-land rejects a diff that touches any other file (trainee_verbs::unbuildable): the third line says so
     // before the run, not after it (ar-5117: six rejects on 11-23 to 11-25 had edited Rust, CSS, jq,
     // an svg or a scratch json).
     format!(
@@ -151,10 +113,6 @@ pub fn offer(conf: &Value, hs: &Value, v: &Value, runs: &str, n: i64, cands: &Va
     Value::Arr(out)
 }
 
-pub(crate) const OPS: &Ops = &[("trainee-harnesses", &["--conf"], 0, |c| {
-    lines(harnesses(&json_of(c, "--conf")?, &c.stdin_text()?))
-})];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,22 +135,6 @@ mod tests {
         assert_eq!(no_diff_kind(b"already fixedly"), "other");
         assert_eq!(no_diff_kind(b"done"), "other");
         assert_eq!(no_diff_kind(b""), "other");
-    }
-
-    #[test]
-    fn harnesses_put_the_least_recently_started_first() {
-        let conf = v(
-            r#"{"candidates":[{"harness":"opencode-go"},{"harness":"nim"},{"harness":"amp"},{"harness":"nim"},{"model":"x"}]}"#,
-        );
-        let runs = r#"{"lane":"trainee","harness":"nim","ts":"2026-12-01T00:00:00Z"}
-{"lane":"trainee","harness":"opencode-go","ts":"2026-12-02T00:00:00Z"}
-{"lane":"trainee","harness":"nim","ts":"2026-12-03T00:00:00Z"}
-not json
-{"lane":"sonnet","harness":"opencode-go","ts":"2026-12-09T00:00:00Z"}"#;
-        assert_eq!(harnesses(&conf, runs), ["amp", "opencode-go", "nim"]);
-        // NEGATIVE CONTROL: an empty log leaves name order; no candidates is none
-        assert_eq!(harnesses(&conf, ""), ["amp", "nim", "opencode-go"]);
-        assert!(harnesses(&v("{}"), runs).is_empty());
     }
 
     /// The models `offer` puts first and their fits, for a row of `class` and a log of harness g's

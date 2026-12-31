@@ -411,7 +411,7 @@ impl St {
             }
             self.marks.mark("link");
         }
-        // A round's start (START_PULL) leaves the push to the round's one push before its launches.
+        // A round's start (START_PULL) leaves the push to the round's one push, which runs beside its local launches and ends before a worker's (queue.sh start_round_run).
         if env("START_PULL").is_empty() {
             if !store_push() {
                 say(TOOL, &format!("start: this store's sync before the pane on {host} did not confirm (exit or timeout), so origin may not hold {item} yet; its session reads it once a sync carries it"));

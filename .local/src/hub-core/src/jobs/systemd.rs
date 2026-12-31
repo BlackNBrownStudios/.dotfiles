@@ -66,13 +66,6 @@ fn run_lines(cmd: &str, args: &[&str], mut f: impl FnMut(&str)) -> Result<(), St
     Ok(())
 }
 
-#[derive(Deserialize)]
-struct Timer {
-    activates: String,
-    #[serde(default)]
-    next: Option<u64>,
-}
-
 /// Each timer-activated service and its next start, unix seconds.
 pub(super) fn timers_next() -> Result<HashMap<String, i64>, String> {
     let out = run(
@@ -95,17 +88,9 @@ pub(super) fn active_timers_next(
 }
 
 fn parse_timers(json: &str) -> Result<HashMap<String, i64>, String> {
-    let ts: Vec<Timer> = serde_json::from_str(json).map_err(|e| format!("list-timers: {e}"))?;
-    Ok(ts
+    Ok(fleet_base::systemd::timers(json)?
         .into_iter()
-        .map(|t| {
-            let next = t
-                .next
-                .filter(|&n| n > 0)
-                .map(|n| (n / 1_000_000) as i64)
-                .unwrap_or(0);
-            (t.activates, next)
-        })
+        .map(|t| (t.activates, t.next.unwrap_or(0)))
         .collect())
 }
 
@@ -150,18 +135,15 @@ fn live(pattern: &[&str]) -> Result<Vec<Live>, String> {
     Ok(parse_show(&run("systemctl", &show)?))
 }
 
-/// `systemctl show` prints one `Key=value` block per unit, blank-line separated.
+/// The running units in `systemctl show`'s blocks; a block with no `Id` is none.
 fn parse_show(text: &str) -> Vec<Live> {
-    text.split("\n\n")
-        .filter_map(|block| {
-            let kv: HashMap<&str, &str> = block.lines().filter_map(|l| l.split_once('=')).collect();
-            Some(Live {
-                unit: kv.get("Id")?.to_string(),
-                started: kv
-                    .get("ExecMainStartTimestamp")
-                    .and_then(|v| v.trim_start_matches('@').parse().ok()),
-                invocation: kv.get("InvocationID").unwrap_or(&"").to_string(),
-            })
+    fleet_base::systemd::show(text)
+        .into_iter()
+        .filter(|p| !p.get("Id").is_empty())
+        .map(|p| Live {
+            unit: p.get("Id").to_string(),
+            started: p.epoch("ExecMainStartTimestamp"),
+            invocation: p.get("InvocationID").to_string(),
         })
         .collect()
 }
