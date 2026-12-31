@@ -32,6 +32,8 @@ STDOUT = re.compile(r'\bfn\s+stdout_of\b')
 HOME = re.compile(r'env\s*::\s*var(?:_os)?\s*\(\s*"HOME"\s*\)\s*\.\s*unwrap_or_default')
 QITEM = re.compile(r'\bfn\s+\w+\s*\([^)]*\)\s*->\s*(?:crate\s*::\s*)?(?:queue\s*::\s*)?Item\s*\{\s*'
                    r'(?:Item\s*\{[^{}]*\.\.\s*(?:Item|Default)\s*::\s*default\s*\(\s*\)|(?:crate\s*::\s*)?(?:queue\s*::\s*)?parse\s*\()')
+QCLOSURE = re.compile(r'\blet\s+\w+\s*=\s*\|[^|]*\|\s*(?:crate\s*::\s*)?(?:queue\s*::\s*)?Item\s*\{[^{}]*\.\.\s*'
+                      r'(?:(?:(?:crate\s*::\s*)?(?:queue\s*::\s*)?Item|Default)\s*::\s*)default\s*\(\s*\)')
 QFILE = re.compile(r'\b(?:write|file)\s*\([^;]*?"slug: (?:\{\w+\}|[^\s\\"]+)\\n[^";]*?---')
 QTEXT = re.compile(r'\blet\s+\w+\s*=\s*format!\s*\(\s*"slug: [^";]*?---')
 QOWNER = re.compile(r'(?m)^(?P<indent>[ \t]*)fn\s+\w+\s*\([^)]*\)\s*->\s*(?:owners\s*::\s*)?Item\s*\{'
@@ -49,6 +51,11 @@ RULES = (
     # releases/page/flags.rs builds app_flags::Item, another type of that name.
     ('queue-item', QITEM, {'hub-core/src/queue/fixture.rs', 'hub-core/src/releases/page/flags.rs'},
      'a queue item builder of its own: build it with crate::queue::fixture::item (or parsed)', 'hub-core/src/'),
+    # project_lists.rs builds outbound::Item and release_lists.rs app_flags::Item, other types of that name.
+    ('queue-item-closure', QCLOSURE,
+     {'hub-core/src/queue/fixture.rs', 'hub-core/src/releases/page/flags.rs', 'hub-core/src/project_lists.rs',
+      'hub-core/src/release_lists.rs'},
+     'a queue item builder closure of its own: build it with crate::queue::fixture::item and its setters', 'hub-core/src/'),
     ('queue-owner-item', QOWNER, {'fleet/src/queue/fixture.rs'},
      'a queue item builder of its own: use crate::queue::fixture::owned or parsed', 'fleet/src/queue/'),
     ('queue-item-text', QTEXT, {'fleet/src/queue/fixture.rs'},
@@ -84,6 +91,10 @@ def run_controls():
         'home': (lib, 'fn h() -> String { std::env::var("HOME").unwrap_or_default() }\n'),
         'queue-item': ('hub-core/src/x/tests.rs',
                        'fn item(slug: &str) -> Item {\n    Item {\n        slug: slug.into(),\n        ..Item::default()\n    }\n}\n'),
+        'queue-item-closure': ('hub-core/src/x/tests.rs',
+                               'fn t() { let item = |tags: &str| queue::Item {\n        tags: tags.into(),\n        ..Default::default()\n    }; }\n'),
+        'queue-item-closure-typed': ('hub-core/src/y/tests.rs',
+                                     'fn t() { let on = |s: &str| Item { slug: s.into(), ..Item::default() }; }\n'),
         'queue-item-text': ('fleet/src/queue/x.rs',
                             'fn item(slug: &str) { let head = format!("slug: {slug}\\nstatus: ok\\n---\\nx\\n"); write(p, head); }\n'),
         'queue-owner-default': ('fleet/src/queue/x.rs',
@@ -102,6 +113,7 @@ def run_controls():
              '// std::env::var("HOME").unwrap_or_default()\n'
              # a helper over the fixture builds no item of its own
              'fn held(slug: &str) -> Item {\n    Item {\n        tags: "x".into(),\n        ..item(slug, State::Queued)\n    }\n}\n'
+             'fn c() { let it = |s: &str| fixture::item(s, State::Queued).tags("x"); }\n'
              'fn d(p: &Path, slug: &str) { fixture::item_file(p, slug, "status: ok\\n", ""); }\n')
     bad = []
     with tempfile.TemporaryDirectory() as d:

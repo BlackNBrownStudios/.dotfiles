@@ -204,12 +204,7 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
     assert_eq!(v["rows"][0]["fix"]["project"], FIX_PROJECT);
     assert_eq!(fix.queue_item, None);
 
-    let open = |slug: &str, state, task: &str| queue::Item {
-        slug: slug.into(),
-        state,
-        item_text: task.into(),
-        ..Default::default()
-    };
+    let open = |slug: &str, state, task: &str| item(slug, state).text(task);
     i.queue.as_mut().unwrap().items = vec![
         open("old", queue::State::Done, &fix.item_text),
         open(

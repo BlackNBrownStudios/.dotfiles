@@ -219,7 +219,7 @@ mod tests {
 
     use crate::ci::{Queued, Slot};
     use crate::jobs::{Job, Source, State as JobState};
-    use crate::queue::{Item, Queue, State};
+    use crate::queue::{Queue, State};
     use crate::table::{Row, View};
 
     /// Each word a legend defines is one its table's rows show, so the legend cannot drift from
@@ -241,11 +241,8 @@ mod tests {
 
     #[test]
     fn a_queue_item_not_started_is_ready_a_stuck_one_says_so_and_its_legend_says_which() {
-        let item = |slug: &str, state: State| Item {
-            slug: slug.into(),
-            state,
-            started: Some("2026-11-06T10:00:00Z".into()),
-            ..Item::default()
+        let item = |slug: &str, state: State| {
+            crate::queue::fixture::item(slug, state).started("2026-11-06T10:00:00Z")
         };
         let mut red = item("pr", State::Review);
         red.extra.insert("fix_human".into(), "abc".into());

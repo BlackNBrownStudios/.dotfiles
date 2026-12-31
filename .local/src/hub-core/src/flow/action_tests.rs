@@ -46,13 +46,11 @@ fn each_state_carries_the_registrys_row_actions() {
 fn an_item_offers_reopen_only_when_failed_and_wiring_only_without_a_row() {
     use crate::queue::{Item, State};
     let by = fresh().actions;
-    let item = |state, status: Option<&str>, row: Option<&str>, from: Option<&str>| Item {
-        slug: "ar-1".into(),
-        state,
-        status: status.map(String::from),
-        row_id: row.map(String::from),
-        from: from.map(String::from),
-        ..Item::default()
+    let item = |state, status: Option<&str>, row: Option<&str>, from: Option<&str>| {
+        crate::queue::fixture::item("ar-1", state)
+            .status(status)
+            .row(row)
+            .origin(from)
     };
     let at = |i: &Item| super::items::actions(&by, i);
     assert_eq!(

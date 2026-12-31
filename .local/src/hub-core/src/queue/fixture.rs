@@ -92,6 +92,39 @@ impl Item {
         self
     }
 
+    pub fn tags(mut self, tags: &str) -> Self {
+        self.tags = tags.into();
+        self
+    }
+
+    pub fn review<'a>(mut self, at: impl Into<Option<&'a str>>) -> Self {
+        self.review = own(at);
+        self
+    }
+
+    /// The landing result (`result`).
+    pub fn result<'a>(mut self, result: impl Into<Option<&'a str>>) -> Self {
+        self.result = own(result);
+        self
+    }
+
+    /// The title line (`header_text`).
+    pub fn header(mut self, title: &str) -> Self {
+        self.header_text = title.into();
+        self
+    }
+
+    pub fn model<'a>(mut self, model: impl Into<Option<&'a str>>) -> Self {
+        self.model = own(model);
+        self
+    }
+
+    /// The landing estimate (`lands`).
+    pub fn lands<'a>(mut self, lands: impl Into<Option<&'a str>>) -> Self {
+        self.lands = own(lands);
+        self
+    }
+
     /// The merge commit (`merged`), named apart from the `merged()` reader.
     pub fn merge(mut self, sha: &str) -> Self {
         self.merged = Some(sha.into());

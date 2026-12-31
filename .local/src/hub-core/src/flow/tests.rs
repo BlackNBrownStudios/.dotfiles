@@ -51,11 +51,7 @@ pub(crate) fn pipe(ratio: f64) -> Pipeline {
 }
 
 pub(crate) fn queue() -> Queue {
-    let item = |slug: &str, state| Item {
-        slug: slug.into(),
-        state,
-        ..Item::default()
-    };
+    let item = crate::queue::fixture::item;
     // Held on another item, in the words agent-queue lists it with.
     let mut after = item("c", State::Queued);
     after.extra.insert("hold".into(), "after b".into());
@@ -91,13 +87,11 @@ pub(crate) fn shipped(mut q: Queue, at: i64) -> Queue {
     let stamp = chrono::DateTime::from_timestamp(at, 0)
         .unwrap()
         .to_rfc3339();
-    let run = |slug: &str, status: &str, outcome: Option<&str>| Item {
-        slug: slug.into(),
-        state: State::Done,
-        status: Some(status.into()),
-        result: outcome.map(Into::into),
-        finished: Some(stamp.clone()),
-        ..Item::default()
+    let run = |slug: &str, status: &str, outcome: Option<&str>| {
+        crate::queue::fixture::item(slug, State::Done)
+            .status(status)
+            .result(outcome)
+            .finished(stamp.as_str())
     };
     q.items.extend([
         run("s", "cancelled", None),
@@ -1390,12 +1384,7 @@ fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
         done: vec![row("ar-4", "agent", "done")],
         ..Feed::default()
     };
-    let item = |slug: &str, state| Item {
-        slug: slug.into(),
-        state,
-        project: "dotfiles".into(),
-        ..Item::default()
-    };
+    let item = |slug: &str, state| crate::queue::fixture::item(slug, state).project("dotfiles");
     let items = [
         item("q", State::Queued),
         item("r", State::Running),
@@ -1457,12 +1446,10 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
 /// bar's chain and the hub counted the queue's items and agent-web counted the list.
 #[test]
 fn two_items_on_one_board_row_count_once_on_every_rail() {
-    let item = |slug: &str| Item {
-        slug: slug.into(),
-        state: State::Running,
-        project: "dotfiles".into(),
-        row_id: Some("dotfiles:ar-1".into()),
-        ..Item::default()
+    let item = |slug: &str| {
+        crate::queue::fixture::item(slug, State::Running)
+            .project("dotfiles")
+            .row("dotfiles:ar-1")
     };
     let q = Queue {
         items: vec![item("a"), item("b")],
