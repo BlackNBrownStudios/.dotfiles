@@ -160,9 +160,7 @@ fn the_table_opens_exceptions_first_with_its_states_columns() {
         "columns in order: {header}"
     );
     let wide = text(&q, &all(), 260);
-    for c in [
-        "from", "wait", "row", "kind", "size", "acct", "mode", "plan", "session",
-    ] {
+    for c in ["from", "row", "kind", "size", "acct", "plan", "ci"] {
         let found = line(&wide, "in state").split_whitespace().any(|h| h == c);
         assert!(found, "a wide terminal has room for {c}: {wide}");
     }
@@ -212,9 +210,8 @@ fn ready_leads_with_its_start_order_and_holds_nothing_held() {
     assert_eq!(
         line(&s, "priority").split_whitespace().collect::<Vec<_>>(),
         [
-            "#", "title", "project", "priority", "state", "waiting", "on", "from", "waited",
-            "wait", "run", "pr", "row", "kind", "size", "acct", "mode", "plan", "session", "ci",
-            "lands"
+            "#", "title", "project", "priority", "state", "waiting", "on", "from", "waited", "run",
+            "pr", "row", "kind", "size", "acct", "plan", "ci", "lands"
         ]
     );
     let next = line(&s, "Next");
