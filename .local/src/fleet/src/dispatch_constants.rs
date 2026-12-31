@@ -14,8 +14,6 @@ pub const PR_STATE_JSON: &str = "state,mergeCommit,headRefOid,statusCheckRollup,
 pub const DISPATCH_ORPHAN_ROW_HOURS: i64 = 24;
 // mechanism: fixed lifetime of a cached judge skip.
 pub const DISPATCH_SKIP_TTL_HOURS: i64 = 12;
-// mechanism: fixed age that files a partial trainee review batch.
-pub const DISPATCH_TRAINEE_REVIEW_HOURS: i64 = 6;
 // mechanism: fixed history window for repeated failure causes.
 pub const DISPATCH_ROLLUP_DAYS: i64 = 7;
 // mechanism: fixed recurrence count before filing a cause.
@@ -146,10 +144,6 @@ const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
     (
         stringify!(DISPATCH_SKIP_TTL_HOURS),
         &DISPATCH_SKIP_TTL_HOURS,
-    ),
-    (
-        stringify!(DISPATCH_TRAINEE_REVIEW_HOURS),
-        &DISPATCH_TRAINEE_REVIEW_HOURS,
     ),
     (stringify!(DISPATCH_ROLLUP_DAYS), &DISPATCH_ROLLUP_DAYS),
     (stringify!(DISPATCH_ROLLUP_MIN), &DISPATCH_ROLLUP_MIN),

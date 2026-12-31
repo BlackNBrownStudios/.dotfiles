@@ -24,7 +24,6 @@ load 'fleet_dispatch_run_harness_part2'
   assert_equal "$(qfield "$f" trainee)" ''
   assert_called 'srt --settings'
   assert_called 'fleet-dispatch direct-land d-two'
-  assert_not_called 'fleet-dispatch trainee-review d-two'
   assert_called '--lane trainee --by rule'
   # A one-point row is a trainee row, and the offer leaves the promoted pair out: kimi trains on it.
   agent-queue add --project game --slug d-one --priority urgent --tags tier1 "Fix the menu footer #size/s" >/dev/null

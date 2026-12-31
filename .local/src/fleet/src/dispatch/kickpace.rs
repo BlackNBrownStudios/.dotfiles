@@ -78,8 +78,6 @@ pub struct Pace {
     pub gateway_read: bool,
     pub gateway_down: String,
     pub cluster_words: String,
-    /// FLOOR_WHY: why a floor of gateway harnesses is shut (floor_gate).
-    pub floor_why: String,
     /// PICK_SHARE: the reads of the round of picks open now (shared_read), None outside one.
     pub pick_share: Option<HashMap<String, Result<String, String>>>,
     /// START_PENDING and LAUNCHING_N: the picks of a round not launched yet, and a kick serve's launches
@@ -655,18 +653,6 @@ pub fn machine_here_why(pass: &mut Pass) -> String {
         return String::new();
     }
     mach
-}
-
-/// floor_gate -- FLOOR_WHY, why a floor of gateway harnesses (trainees, canaries) is shut: gate's answer,
-/// else the gateway when the cluster is red or unreadable (load_gateway_down), the floor's one cluster
-/// dependency (ar-3699, ar-1608).
-pub(crate) fn floor_gate(pass: &mut Pass) -> Result<(), String> {
-    pass.pace.floor_why = gate(pass)?;
-    if pass.pace.floor_why.is_empty() {
-        load_gateway_down(pass)?;
-        pass.pace.floor_why = pass.pace.gateway_down.clone();
-    }
-    Ok(())
 }
 
 /// cluster_words -> why cluster work waits (`fleet-shepherd infra`'s line): nothing while the k3s cluster

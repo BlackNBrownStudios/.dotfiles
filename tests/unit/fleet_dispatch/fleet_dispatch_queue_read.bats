@@ -15,16 +15,13 @@ queue_wrap() {
   stub agent-queue "if [ \"\$1\" = list ] && [[ \" \$* \" == *' queued,held '* ]]; then echo list >> '$NOTES_FIXTURE/list.calls'; [ $1 = 0 ] || { echo 'agent-queue: the queue is locked by another writer' >&2; exit 1; }; fi; exec '$real' \"\$@\""
 }
 
-@test "headroom and trainee-pool say a failed queue read, never an empty queue" {
+@test "headroom says a failed queue read, never an empty queue" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   queue_wrap 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --live --json
   assert_failure
   assert_output --partial "headroom: the queue's runnable items could not be read"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
-  assert_failure
-  assert_output --partial "trainee pool: the queue's runnable items could not be read"
 }
 
 @test "a pass whose queue read fails ends FAILED and starts nothing; with the read back, it starts the item" {

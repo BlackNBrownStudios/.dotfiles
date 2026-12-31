@@ -150,7 +150,7 @@ fn stuck_queue() -> Queue {
 /// A store and a board root on disk (`root/queue/{queued,..}`, `root/boards/<project>`), a
 /// runner that counts what it runs, and the `Memo` over them.
 struct Rig {
-    root: PathBuf,
+    root: agent_core::scratch::Scratch,
     memo: Memo,
     runs: std::sync::atomic::AtomicUsize,
     fail: std::sync::atomic::AtomicBool,
@@ -161,8 +161,7 @@ struct Rig {
 
 impl Rig {
     fn new(tag: &str, with_memo: bool) -> Rig {
-        let root = std::env::temp_dir().join(format!("hubcore-memo-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = agent_core::scratch::Scratch::new(&format!("hubcore-memo-{tag}"));
         for d in [
             "queue/queued",
             "queue/running",
@@ -203,12 +202,6 @@ impl Rig {
             .unwrap()
             .set_modified(t)
             .unwrap();
-    }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

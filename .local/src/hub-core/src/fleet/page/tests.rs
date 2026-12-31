@@ -477,6 +477,39 @@ fn a_runner_with_no_runs_says_no_run_in_14_days_not_an_error() {
 }
 
 #[test]
+fn a_runner_whose_conf_names_no_kind_has_no_run_or_stop() {
+    let ctl = |kind: &str| {
+        let r = Runner {
+            registry: Registry {
+                kind: kind.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let page = page(&r);
+        let found = parts(&page).iter().find_map(|p| match p {
+            Part::Ctl(c) => Some(c.ctl.to_string()),
+            _ => None,
+        });
+        found.unwrap()
+    };
+    assert_eq!(ctl(""), RELOAD_CTL);
+    assert_eq!(ctl("oneshot"), RUNNER_CTL);
+}
+
+#[test]
+fn an_off_runner_does_not_blame_its_conf() {
+    // The settings override turns a runner off too, whatever its conf says.
+    let r = Runner {
+        runner: "dream".into(),
+        state: "off".into(),
+        ..Default::default()
+    };
+    let s = text(&r);
+    assert!(s.contains("off") && !s.contains("in its conf"), "{s}");
+}
+
+#[test]
 fn a_lanes_instructions_come_last_kept_as_written() {
     assert!(!text(&runner()).contains("Instructions"));
     let r = Runner {

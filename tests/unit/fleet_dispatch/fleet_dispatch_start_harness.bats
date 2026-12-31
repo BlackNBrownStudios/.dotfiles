@@ -28,7 +28,7 @@ trainee_start_ready() {
   harness_sandboxed paid
   trainee_repo "$SANDBOX/repos/game"
   sonnet_lane
-  export TRAINEE_LANE='{"candidates":[{"harness":"paid","model":"glm"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}'
+  export TRAINEE_LANE='{"candidates":[{"harness":"paid","model":"glm"}],"sizes":["s"]}'
   agent-queue add --project game --slug t-one --priority high --tags tier1 "Fix the menu title #size/s" >/dev/null
 }
 
@@ -345,14 +345,14 @@ trainee_killed() {
   # The pane line as a shell runs it: run, tail, mark, replay with a cleared env that names its result.
   pane="$SANDBOX/pane" && mkdir -p "$pane"
   printf '#!/usr/bin/env bash\necho "timeout $1" >> %q\n' "$pane/log" > "$pane/timeout"
-  printf '#!/usr/bin/env bash\n[ "$1" != run-oomed ] || exit 1\necho "fleet-dispatch $*" >> %q; [ "$1" != run-result ] || echo "patch written, 1 file, +2 -1"\n' "$pane/log" > "$pane/fleet-dispatch"
+  printf '#!/usr/bin/env bash\n[ "$1" != run-oomed ] || exit 1\necho "fleet-dispatch $*" >> %q; [ "$1" != run-result ] || echo "PR o/game#1, review"\n' "$pane/log" > "$pane/fleet-dispatch"
   tmux_script "$(printf 'echo "tmux $*" >> %q' "$pane/log")"
   printf '#!/usr/bin/env bash\necho "srt ${*: -1} pair=$AGENT_RUN_PAIR result=$AGENT_RUN_RESULT key=${LITELLM_MASTER_KEY:-none} leak=${PANE_SECRET:-none}" >> %q\n' "$pane/log" > "$pane/srt"
   chmod +x "$pane"/*
   [ -e "$run/srt-$sid.json" ] || fail "no srt settings before the pane runs"
   TMUX_PANE=%7 PANE_SECRET=x PATH="$pane:$PATH" bash -c "${line#* :: }"
   assert_equal "$(cat "$pane/log")" "$(printf '%s\n' 'timeout 180m' 'fleet-dispatch direct-land t-one --rc 0' 'tmux set-option -t %7 @headless t-one' \
-    'fleet-dispatch run-result t-one' "srt $sid pair=paid:glm result=patch written, 1 file, +2 -1 key=none leak=none")"
+    'fleet-dispatch run-result t-one' "srt $sid pair=paid:glm result=PR o/game#1, review key=none leak=none")"
   [ ! -e "$run/srt-$sid.json" ] || fail "the srt settings outlived the pane"
   # A pane closed under the replay still removes the settings: tmux-close (reap's or a hand close) hangs up
   # only the pane's shell, the session leader, and not the viewer it waits on; a TERM does the same (ar-9572).
@@ -388,17 +388,10 @@ trainee_killed() {
   run ls "$SANDBOX/oc-public/run"; assert_output --partial "srt-ses_eval"
 }
 
-@test "run-result: a patch by files and lines, else the item's PR, its note, or its state" {
+@test "run-result: the item's PR, else its note, else its state" {
   trainee_start_ready
-  TRAINEE_DIR_T="$HOME/.local/state/agentctl/dispatch/trainee" && mkdir -p "$TRAINEE_DIR_T"
-  printf '%s\n' 'diff --git a/x.sh b/x.sh' '--- a/x.sh' '+++ b/x.sh' '@@ -1 +1,2 @@' '-a' '+b' '+c' \
-    'diff --git a/y.md b/y.md' '--- a/y.md' '+++ b/y.md' '@@ -1,2 +1,2 @@' '-d' '--- sql' '+e' '+++ x' > "$TRAINEE_DIR_T/t-one.patch"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run-result t-one
   assert_success
-  # A body line that reads like a header ("-- sql" removed, "++ x" added) still counts.
-  assert_output 'patch written, 2 files, +4 -3'
-  rm "$TRAINEE_DIR_T/t-one.patch"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run-result t-one
   assert_output 'queued'
   agent-queue set t-one note="session ended: no diff; requeued on claude" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run-result t-one
@@ -410,72 +403,44 @@ trainee_killed() {
   assert_failure 2
 }
 
-@test "trainee-review: the diff is a patch beside its base that waits for a batch review, the worktree is put back; no diff, and trainee-reject, send the row back on claude" {
+@test "direct-land on a trainee run: no diff, or a diff the sandbox could not build, is a trainee reject that sends the row back on claude; trainee-reject files its why on the run" {
   trainee_start_ready
   agent-queue add --project game --slug t-empty --priority high --tags tier1 "Fix the save title #size/s" >/dev/null
   for s in t-one t-empty; do agent-queue set "$s" agent=paid model=glm trainee=paid:glm >/dev/null; agent-queue move "$s" running >/dev/null; done
-  # The run's worktree is a linked one: in the main checkout the review refuses, since its reset would discard work there.
+  # The run's worktree is a linked one: in the main checkout direct-land refuses, since its reset would discard work there.
   m="$SANDBOX/main" && git init -q "$m" && printf 'a\n' > "$m/menu.md"
   git -C "$m" add menu.md && git -C "$m" -c user.name=t -c user.email=t@t commit -qm base
   printf 'mine\n' > "$m/menu.md"
-  run bash -c "cd $(printf %q "$m") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-one"
+  run bash -c "cd $(printf %q "$m") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") direct-land t-one"
   assert_failure 1; assert_output --partial 'is no linked worktree'
   assert_equal "$(cat "$m/menu.md")" mine
   git -C "$m" checkout -q -- menu.md
   w="$SANDBOX/wt" && git -C "$m" worktree add -q "$w" 2>/dev/null
-  base=$(git -C "$w" rev-parse HEAD)
   # No diff: a reject, the row back in the queue on claude, its trainee kept so no trainee takes it again.
-  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-empty"
+  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") direct-land t-empty"
   assert_success
   assert_output --partial 'trainee-reject: t-empty is back in the queue, on claude: paid:glm stopped with no diff and no .no-diff marker (session end: not found)'
   f=$(qitem queued t-empty)
   [ -n "$f" ] || fail "the row with no diff did not go back to the queue"
   assert_equal "$(qfield "$f" agent)" claude
   assert_equal "$(qfield "$f" trainee)" paid:glm
-  [ -z "$(agent-queue show review-t-empty --json 2>/dev/null)" ] || fail "a review item for no diff"
   run trainee_why "$(agent-queue show t-empty --json)"
   assert_failure; assert_output 'a ladder run took it once already (paid:glm)'
   # A diff touching a file the sandbox could not build is a reject too, named by the file, and the
-  # worktree goes back to its base (ar-4739: the row's words no longer have to name its files).
+  # worktree goes back to its base before any PR (ar-4739: the row's words no longer have to name its files).
   agent-queue add --project game --slug t-py --priority high --tags tier1 "Fix the save tool #size/s" >/dev/null
   agent-queue set t-py agent=paid model=glm trainee=paid:glm >/dev/null; agent-queue move t-py running >/dev/null
   printf 'print(1)\n' > "$w/tool.py"
-  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-py"
+  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") direct-land t-py"
   assert_success
   assert_output --partial 'trainee-reject: t-py is back in the queue, on claude: its diff touches tool.py, which is no markdown file'
   [ -n "$(qitem queued t-py)" ] || fail "the row whose diff touched tool.py did not go back to the queue"
-  [ ! -e "$HOME/.local/state/agentctl/dispatch/trainee/t-py.patch" ] || fail "the rejected diff's patch is still there"
   assert_equal "$(git -C "$w" status --porcelain)" ''
-  # A row that cannot move to review stays running, the diff in the worktree as well as the patch.
-  printf 'b\n' > "$w/menu.md"; printf 'new\n' > "$w/title.md"
-  # The verb moves the row in process: a file where the queue's review directory goes is what refuses it.
-  [ ! -d "$AGENT_QUEUE_DIR/review" ] || rmdir "$AGENT_QUEUE_DIR/review"
-  : > "$AGENT_QUEUE_DIR/review"
-  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-one"
-  rm "$AGENT_QUEUE_DIR/review"
-  assert_failure 1; assert_output --partial 'could not move t-one to review; it stays running'
-  assert_equal "$(cat "$w/menu.md")" b
-  assert_equal "$(jq -r .state <<<"$(agent-queue show t-one --json)")" running
-  # A diff, an edit and a new file: saved as a patch beside its base, the worktree put back, and no
-  # review item of its own: the row waits in review for the next batch review.
-  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-one"
-  assert_success
-  patch="$HOME/.local/state/agentctl/dispatch/trainee/t-one.patch"
-  assert_output --partial "trainee-review: t-one's diff is $patch; it waits for the next batch review"
-  grep -q '^+++ b/title.md' "$patch" || fail "the new file is not in the patch: $(cat "$patch")"
-  assert_equal "$(cat "${patch%.patch}.base")" "$base"
-  assert_equal "$(git -C "$w" status --porcelain)" ''
-  assert_equal "$(git -C "$w" rev-parse HEAD)" "$base"
-  git -C "$w" apply --check "$patch" || fail "the patch does not apply on its base"
-  [ -z "$(agent-queue show review-t-one --json 2>/dev/null)" ] || fail "a per-diff review item was queued"
-  it=$(agent-queue show t-one --json)
-  assert_equal "$(jq -r .state <<<"$it")" review
-  assert_equal "$(jq -r .note <<<"$it")" 'trainee paid:glm left a diff; the next trainee batch review lands it or sends the row back'
-  # The review rejects it: the row goes back on claude and the patch goes.
+  assert_not_called 'gh pr create'
+  # The review of its PR rejects it: the row goes back on claude, the why on the trainee's model-lane run.
+  agent-queue set t-one lane_run=run-7 >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject t-one
   assert_failure 2
-  # Its why goes on the trainee's model-lane run, where score prints it per pair.
-  agent-queue set t-one lane_run=run-7 >/dev/null
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject t-one --why "edits the wrong menu"
   assert_success
@@ -485,13 +450,12 @@ trainee_killed() {
   assert_equal "$(jq -r .state <<<"$it")" queued
   assert_equal "$(jq -r .note <<<"$it")" 'trainee paid:glm rejected: edits the wrong menu'
   assert_equal "$(jq -r .agent <<<"$it")" claude
-  [ ! -e "$patch" ] && [ ! -e "${patch%.patch}.base" ] || fail "the rejected patch or its base is still there"
-  # A row no trainee ran is refused by both verbs.
+  # A row no trainee ran is refused.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject fix-menu --why x
   assert_failure 2; assert_output --partial 'trainee-reject: no trainee ran fix-menu'
   # A row that is not running (here, the rejected one, back in the queue) is no run's tail.
-  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-one"
-  assert_failure 2; assert_output --partial 'trainee-review: t-one is queued, not running'
+  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") direct-land t-one"
+  assert_failure 2; assert_output --partial 'direct-land: t-one is queued, not running'
 }
 
 @test "trainee-reject: a lane_run model-lane has no row for is logged again under its id, so the redo is filed on a run it knows (ar-10328)" {
@@ -520,13 +484,13 @@ trainee_killed() {
   ! grep -q '^model-lane log ' "$NOTES_FIXTURE/calls.log" || fail "a failure that is no lost row logged a run: $(cat "$NOTES_FIXTURE/calls.log")"
 }
 
-@test "trainee-review: a run with no diff says what ended its session (provider, timeout), and 'stopped with no diff and no .no-diff marker' only when the model finished its turn" {
+@test "direct-land on a trainee run: a run with no diff says what ended its session (provider, timeout), and 'stopped with no diff and no .no-diff marker' only when the model finished its turn" {
   trainee_start_ready
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
   m="$SANDBOX/main" && git init -q "$m" && printf 'a\n' > "$m/menu.txt"
   git -C "$m" add menu.txt && git -C "$m" -c user.name=t -c user.email=t@t commit -qm base
   w="$SANDBOX/wt" && git -C "$m" worktree add -q "$w" 2>/dev/null
-  # The item's host is dropped: the review runs where the run ran, so it reads this machine's opencode.db.
+  # The item's host is dropped: direct-land runs where the run ran, so it reads this machine's opencode.db.
   for spec in "t-prov|error|provider.rate-limit|60|paid:glm's session ended on a provider refusal or error (end provider" \
               "t-time|tool-calls|-|10800|paid:glm's session ran out its harness timeout (end timeout" \
               't-stop|stop|-|60|paid:glm stopped with no diff and no .no-diff marker (session end: stopped)' \
@@ -536,7 +500,7 @@ trainee_killed() {
     agent-queue set "$slug" agent=paid model=glm trainee=paid:glm host=elsewhere "lane_run=run-$slug" >/dev/null; agent-queue move "$slug" running >/dev/null
     agent-queue claim "$slug" --sid "ses_eval${slug#t-}" >/dev/null
     oc_session "ses_eval${slug#t-}" "$finish|$etype" "$secs"
-    run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review $slug"
+    run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") direct-land $slug"
     assert_success
     assert_output --partial "trainee-reject: $slug is back in the queue, on claude: $want"
   done
@@ -562,7 +526,7 @@ trainee_killed() {
   assert_failure 2; assert_output --partial '--cause is one of'
 }
 
-@test "trainee-review: a no-diff run that declares already-fixed or blocked files its run unrated with that cause, never a reject; an unknown word, no file, or a real diff beside the file is as before" {
+@test "direct-land on a trainee run: a no-diff run that declares already-fixed or blocked files its run unrated with that cause, never a reject; an unknown word, no file, or a real diff beside the file is as before" {
   trainee_start_ready
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
   m="$SANDBOX/main" && git init -q "$m" && printf 'a\n' > "$m/menu.md"
@@ -579,7 +543,7 @@ trainee_killed() {
     agent-queue add --project game --slug "$slug" --priority high --tags tier1 "Fix the $slug title #size/s" >/dev/null
     agent-queue set "$slug" agent=paid model=glm trainee=paid:glm "lane_run=run-$slug" >/dev/null; agent-queue move "$slug" running >/dev/null
     rm -f "$w/.no-diff"; [ "$marker" = - ] || printf '%s\nmore\n' "$marker" > "$w/.no-diff"
-    run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review $slug"
+    run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") direct-land $slug"
     assert_success
     assert_output --partial "trainee-reject: $slug is back in the queue, on claude: $want"
     [ ! -e "$w/.no-diff" ] || fail "$slug left its .no-diff in the worktree"
@@ -590,12 +554,11 @@ trainee_killed() {
   # The negative control: the unknown word and the missing file are still rejects of the trainee's run.
   grep -qx 'model-lane outcome run-t-word redo --why paid:glm stopped with no diff and a .no-diff the review cannot read: its first word is neither already-fixed nor blocked (session end: not found) --cause reject' "$NOTES_FIXTURE/calls.log" || fail "a no-diff run with an unknown word is no reject"
   grep -qx 'model-lane outcome run-t-none redo --why paid:glm stopped with no diff and no .no-diff marker (session end: not found) --cause reject' "$NOTES_FIXTURE/calls.log" || fail "a no-diff run with no file is no reject"
-  # A real diff beside the marker is reviewed as a diff: the marker is not in the patch.
+  # A real diff beside the marker is landed as a diff: the marker is removed before anything is staged.
   agent-queue add --project game --slug t-diff --priority high --tags tier1 "Fix the t-diff title #size/s" >/dev/null
   agent-queue set t-diff agent=paid model=glm trainee=paid:glm >/dev/null; agent-queue move t-diff running >/dev/null
   printf 'b\n' > "$w/menu.md"; printf 'blocked\n' > "$w/.no-diff"
-  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-diff"
-  assert_success; assert_output --partial 'lanes.yaml names no trainee reviewer'
+  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") direct-land t-diff"
   refute_output --partial 'no diff'
 }
 
@@ -615,7 +578,6 @@ trainee_killed() {
   assert_equal "$(qfield "$f" trainee)" ''
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
   [[ "$line" == *" srt --settings "*" </dev/null; rc=\$?; { [ \$rc != 0 ] && fleet-dispatch run-oomed d-one @"*"; } || { fleet-dispatch direct-land d-one --rc \$rc; }; tmux set-option -t \"\$TMUX_PANE\" @headless d-one 2>/dev/null; "* ]] || fail "no direct landing after the sandboxed run: $line"
-  [[ "$line" != *"trainee-review"* ]] || fail "a direct run hands off to review: $line"
   assert_called 'model-lane log --item d-one --task Fix the menu border #size/m --lane trainee --by rule --picked glm --ran glm --harness paid --class fix/s'
 }
 

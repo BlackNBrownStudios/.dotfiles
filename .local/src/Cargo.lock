@@ -1097,6 +1097,7 @@ dependencies = [
 name = "kblab"
 version = "0.1.0"
 dependencies = [
+ "agent-core",
  "fleet",
  "hub-core",
  "project-map",

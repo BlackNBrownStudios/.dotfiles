@@ -520,13 +520,6 @@ pub fn headroom_verb(args: &[String]) -> i32 {
     }
 }
 
-/// `fleet-dispatch trainee-pool [--json]`: what the trainee floor draws from (passentry.rs trainee_pool).
-pub fn trainee_pool_verb(args: &[String]) -> i32 {
-    read_verb(Read::default(), args, |pass, words| {
-        passentry::trainee_pool(std::mem::take(pass), words)
-    })
-}
-
 /// Where a read verb answers and what bounds it.
 #[derive(Default, Clone, Copy)]
 struct Read {

@@ -59,7 +59,7 @@ A switch needs no registry row: a runner's budget and tunables are lines of its 
 
 ## Hard-coded policy lint
 
-`tests/lint-policy-defaults.py` holds these rules (its docstring is the full spec) and `tests/lint.sh` runs it on every PR. A policy-shaped default in code is a registry row of its tool or carries `# mechanism: <reason>`; a limit-named one (MAX, CAP, LIMIT, QUOTA, RESERVE, SLOTS) carries `# limit(<class>): <reason>` instead, since work waits only for load or cost; a start-path time limit carries `# measured: <where> p99 <N>s` and is at least twice that p99; and a switch nothing in the tree sets is a constant, or names its outside setter with `# set-by:`. What predates the lint only shrinks (counted against the PR's base; `tests/start-path-limits.baseline`).
+`tests/lint-policy-defaults.py` holds these rules (its docstring is the full spec) and `tests/lint.sh` runs it on every PR. A policy-shaped default in code is a registry row of its tool or carries `# mechanism: <reason>`; a limit-named one (MAX, CAP, LIMIT, QUOTA, RESERVE, SLOTS) carries `# limit(<class>): <reason>` instead, since work waits only for load or cost; a start-path time limit carries `# measured: <where> p99 <N>s` and is at least twice that p99; and a setting nothing in the tree sets (any env read in Rust; a limit, time or count switch in shell and Python) is a constant, names its outside setter with `# set-by:`, or, in Rust, is named in a tracked doc (`.md` or `usage.txt`) that tells the human to set it. What predates the lint only shrinks (counted against the PR's base; `tests/start-path-limits.baseline`).
 
 ## Hooks
 
@@ -67,7 +67,7 @@ Hooks, guards and stop scripts have no rows: each always runs, and a change is a
 
 ## Readers
 
-One reader, `agent_core::settings`: the fleet tools read it in process, and shell calls the `agent-core settings` verbs (`.local/src/fleet/src/core_cli/settings.rs`), so shell and Rust cannot read a key two ways. Nothing is cached, and without `agent-core` on PATH the call exits 127. The conf paths a script sets (`_SETTINGS_ENVS` of `agent-core settings shell`) are exported so the verb sees them.
+One reader, `agent_core::settings`: the fleet tools, both hubs and `notes inbox-triage` read it in process, and shell calls the `agent-core settings` verbs (`.local/src/fleet/src/core_cli/settings.rs`), so shell and Rust cannot read a key two ways. Nothing is cached, and without `agent-core` on PATH the call exits 127. The conf paths a script sets (`_SETTINGS_ENVS` of `agent-core settings shell`) are exported so the verb sees them.
 
 ## Runners
 

@@ -306,11 +306,12 @@ rule_bare_sleep() {
 # .local/{bin,lib,src} is a settings row of its tool or carries a `mechanism: <reason>` comment, and a file holds no
 # more uncovered ones than it did at the base; on the start path a time limit is measured (measured:
 # p99, tests/start-path-limits.baseline the ones before that rule), and a new limit (MAX, CAP, LIMIT, QUOTA, RESERVE,
-# SLOTS) or dispatch gate is load, cost, order or a fact, and a limit, time or count switch something sets (else a
-# constant); tests/lint-policy-defaults.py holds the rule. The
+# SLOTS) or dispatch gate is load, cost, order or a fact, and a setting the Rust reads (or a shell limit, time or count
+# switch) is one something sets or a doc names (else a constant); tests/lint-policy-defaults.py holds the rule. The
 # base it counts against is lint_base's; with none (a merge queue run's shallow checkout) the count is skipped and says so, the start-path rule
 # still runs: each queue entry's PR run held its own delta to its base tip at zero or less. The planted default is the negative control;
-# `sets` sets the plants' switches; `marked` without it is the unset plant, which fails only for being set by nothing.
+# `sets` sets the plants' switches; `marked` without it is the unset plant, which fails only for being set by nothing;
+# `read.rs` is a Rust read of a setting no word marks as a switch, unset on its own.
 rule_policy_defaults() {
   pd_args=(--no-base)
   [ -z "$pd_base" ] || pd_args=(--base "$pd_base")
@@ -318,7 +319,8 @@ rule_policy_defaults() {
   printf 'n="${NEW_TRIES:-10}"\n' >"$pd_plant/planted"
   printf 'n="${NEW_CAP:-10}" # mechanism: a safety cap\n' >"$pd_plant/capped"
   printf 'n="${NEW_TRIES:-10}" # mechanism: retry count\n' >"$pd_plant/marked"
-  printf 'export NEW_TRIES NEW_CAP\n' >"$pd_plant/sets"
+  printf 'export NEW_TRIES NEW_CAP NEW_COLOR_DIR\n' >"$pd_plant/sets"
+  printf 'fn dir() -> Option<String> {\n    crate::env_set("NEW_COLOR_DIR")\n}\n' >"$pd_plant/read.rs"
   # The start-path plant is #5454's line: a guessed deadline under a mechanism: marker.
   mkdir -p "$pd_plant/.local/src/fleet-dispatch"
   printf 'SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived\n' >"$pd_plant/.local/src/fleet-dispatch/start"
@@ -326,8 +328,10 @@ rule_policy_defaults() {
     || tests/lint-policy-defaults.py "$pd_plant/capped" "$pd_plant/sets" >/dev/null 2>&1 \
     || ! tests/lint-policy-defaults.py "$pd_plant/marked" "$pd_plant/sets" >/dev/null 2>&1 \
     || tests/lint-policy-defaults.py "$pd_plant/marked" >/dev/null 2>&1 \
+    || tests/lint-policy-defaults.py "$pd_plant/read.rs" >/dev/null 2>&1 \
+    || ! tests/lint-policy-defaults.py "$pd_plant/read.rs" "$pd_plant/sets" >/dev/null 2>&1 \
     || tests/lint-policy-defaults.py --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
-    echo "house-rules: FAILED - the policy-default lint missed a planted default, unclassed limit, switch nothing sets or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
+    echo "house-rules: FAILED - the policy-default lint missed a planted default, unclassed limit, setting nothing sets or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
     rc=1
   elif ! tests/lint-policy-defaults.py "${pd_args[@]}"; then
     rc=1
@@ -675,6 +679,34 @@ rule_built_copy() {
   fi
 }
 
+# RULE 20: Rust test code holds no temp dir guard of its own: an `impl Drop for` in a test whose drop removes a dir or
+# file is a copy of agent_core::scratch::Scratch (fleet-base's test_util re-exports it), which every crate's tests use
+# (P9 of ar-12361 folded about twenty copies). The match is tests/lint-scratch-copy.awk; a guard that owns more than a
+# dir (a git worktree, a signal handler) is production code, which the rule does not read. The planted copy is the
+# control, and the planted `#[cfg(test)] mod tests;` line with a production guard after it the good one.
+rule_scratch_copy() {
+  local sc_hits sc_rc
+  sc_hits=$(git ls-files -z -- '*.rs' ':!.local/src/agent-core/src/scratch.rs' | xargs -0 -r awk -f tests/lint-scratch-copy.awk)
+  sc_rc=$?
+  if ! grep -q . <<<"$(awk -f tests/lint-scratch-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    struct Dir(PathBuf);\n    impl Drop for Dir {\n        fn drop(&mut self) {\n            let _ = std::fs::remove_dir_all(&self.0);\n        }\n    }\n}')"; then
+    echo "house-rules: FAILED - the scratch-copy match missed its planted guard (tests/lint.sh rule 20 is broken)" >&2
+    rc=1
+  elif grep -q . <<<"$(awk -f tests/lint-scratch-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nimpl Drop for Run {\n    fn drop(&mut self) {\n        let _ = std::fs::remove_dir_all(&self.0);\n    }\n}')"; then
+    echo "house-rules: FAILED - the scratch-copy match took a planted production guard (tests/lint.sh rule 20 is broken)" >&2
+    rc=1
+  elif [ "$sc_rc" -ne 0 ]; then
+    echo "house-rules: FAILED - the scratch-copy scan did not run cleanly (status $sc_rc)" >&2
+    rc=1
+  elif [ -n "$sc_hits" ]; then
+    echo "house-rules: FAILED - a Rust test writes its own temp dir guard:" >&2
+    printf '%s\n' "$sc_hits" | sed 's/^/  /' >&2
+    echo "  Use agent_core::scratch::Scratch (fleet_base::test_util::Scratch in fleet), or wrap one. See tests/lint.sh rule 20." >&2
+    rc=1
+  else
+    echo "house-rules: no Rust test writes its own temp dir guard"
+  fi
+}
+
 # RULE 21: the fleet's small helpers have one home each (epic ar-10964, P11): no raw epoch read of the system clock, no
 # second days_from_civil or stdout_of, and no $HOME read that falls back to empty outside the home module of each.
 # tests/lint-helpers.py holds the rule and its homes; its --self-test plants each copy and is the negative control.
@@ -698,7 +730,7 @@ rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
-rules redirect-order fork-loop built-copy linux-ffi
+rules redirect-order fork-loop built-copy linux-ffi scratch-copy
 py_rules dead-code port-ratchet old-names layers helpers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))

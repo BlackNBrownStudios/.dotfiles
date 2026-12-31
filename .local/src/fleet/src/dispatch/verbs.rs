@@ -75,12 +75,6 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("kick", crate::dispatch::entry::kick_verb),
     ("fill", crate::dispatch::entry::fill_verb),
     ("headroom", crate::dispatch::entry::headroom_verb),
-    ("trainee-pool", crate::dispatch::entry::trainee_pool_verb),
-    ("trainee-patch", crate::dispatch::trainee_verbs::patch_verb),
-    (
-        "trainee-review",
-        crate::dispatch::trainee_verbs::review_verb,
-    ),
     (
         "trainee-reject",
         crate::dispatch::trainee_verbs::reject_verb,
