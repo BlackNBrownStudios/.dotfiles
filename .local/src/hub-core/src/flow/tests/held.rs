@@ -1,8 +1,8 @@
-//! What the pass held, by cause, on the up-next node and the dispatch panel (ar-10156).
+//! What the pass held, by cause, on the up-next node and the dispatch panel.
 
 use super::*;
 
-/// ar-10156, from 2026-12-17's facts: razer-laptop's pass held 9 items on hold and 3 on its
+/// From 2026-12-17's facts: razer-laptop's pass held 9 items on hold and 3 on its
 /// memory, then ctl-hel1's passes were stopped at 1800 s. Up next names those causes as its
 /// sublines and the dispatch panel lists them; no line says a limit holds them or room is left.
 #[test]

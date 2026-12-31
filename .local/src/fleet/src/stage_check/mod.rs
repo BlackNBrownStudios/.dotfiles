@@ -210,7 +210,7 @@ impl Drop for Scratch {
 /// `notes path projects` of each notes profile this machine owns that is a directory here. A box
 /// pinned by `[hostname_map]` owns its one profile, any other every profile. None when `notes`
 /// cannot be run. A second copy of lab-roots.sh until notes owns one roots op (the outbox row from this item).
-fn lab_roots() -> Option<Vec<String>> {
+pub(crate) fn lab_roots() -> Option<Vec<String>> {
     if let Some(c) = crate::env_set("LAB_CURRENT") {
         return Some(vec![c]);
     }
@@ -512,7 +512,7 @@ fn at_least(ladder: &[&str], stage: &str, floor: &str) -> bool {
 }
 
 /// lab-feed.sh `lab_front_page`: the lab's front page as notes names it; said and exit 2 when none.
-fn front_page(lab: &str) -> R<String> {
+pub(crate) fn front_page(lab: &str) -> R<String> {
     let dir = lab.strip_suffix('/').unwrap_or(lab);
     let (rc, out) = fleet_base::code_and_out(
         Command::new("notes")

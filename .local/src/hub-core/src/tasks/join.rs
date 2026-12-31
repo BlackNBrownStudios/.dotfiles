@@ -1,4 +1,4 @@
-//! One task row across the whole flow (ar-8177, epic ar-7961, phase 1): [`all`] reads the
+//! One task row across the whole flow: [`all`] reads the
 //! three stores, each through the reader that owns it, and emits one [`Row`] per piece of work, so
 //! a view is a filter of this one list. It is a read projection: the inbox, the sheets and the
 //! queue keep their stores and writers.
@@ -189,7 +189,7 @@ fn ranked(r: &mut Row, c: &Candidate) {
 }
 
 /// A queue item with no line on the board, as a row of its own. A row id it names (`row:`) is kept
-/// as the row's `id` when the feed no longer lists that row, so its key stays the row's.
+/// as the row's `id` when the feed does not list that row, so its key stays the row's.
 fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
     let mut r = Row {
         profile: profiles
@@ -307,7 +307,7 @@ pub fn finished(items: &[Item]) -> Vec<Row> {
 
 /// The pipeline states that list tasks, each with a [`preset`], plus `active`, the work in
 /// progress across them ([`ACTIVE`]): Flow's chip for it is no pipeline state, so no rail node
-/// reads its count (ar-8550).
+/// reads its count.
 pub const PRESET_STAGES: [&str; 8] = [
     "inbox", "backlog", "queued", HELD, "running", "review", "done", "active",
 ];
@@ -321,7 +321,7 @@ pub const ACTIVE: [&str; 4] = ["queued", HELD, "running", "review"];
 
 /// The states whose rail count is one figure every surface reads, never their table's total: done
 /// (`Queue::done_today`) and the inbox and the agent board (the board feed's two counts,
-/// `flow::Board`), so [`stage_counts`] leaves them out (`flow::Ctx::sourced`, ar-8396, ar-8423).
+/// `flow::Board`), so [`stage_counts`] leaves them out (`flow::Ctx::sourced`).
 pub const SOURCED: [&str; 3] = ["inbox", "backlog", "done"];
 
 /// The query a stage's list is: Flow's table for that state reads `/api/tasks/<stage>`, the rail
@@ -343,7 +343,7 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
 /// Each queue stage's count, its [`preset`]'s rows on the list's first chip: the rail's numbers,
 /// so a count and the list it opens never disagree. Done, the inbox and the backlog read the one
 /// figure every surface shows (`flow::Ctx::sourced`), while their lists move after it, so they
-/// have none here (ar-8396, ar-8423).
+/// have none here.
 pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<String, u64> {
     use crate::table::View;
     PRESET_STAGES

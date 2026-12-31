@@ -175,20 +175,21 @@ pub(crate) const URGENT_AGE_DAYS: i64 = 3; // mechanism: urgent is work for now,
 fn urgent_findings(rows: &[FeedRow], today: chrono::NaiveDate) -> Vec<String> {
     let mut by_board: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
     for r in rows {
-        if r.owner != Some("agent")
-            || agent_core::rows::is_epic(r.r#type.as_deref())
-            || r.priority != "urgent"
+        if r.wire.owner.as_deref() != Some("agent")
+            || agent_core::rows::is_epic(r.wire.r#type.as_deref())
+            || r.wire.priority != "urgent"
             || r.untriaged
         {
             continue;
         }
         let old = r
+            .wire
             .since
             .as_deref()
             .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
             .is_some_and(|d| (today - d).num_days() > URGENT_AGE_DAYS);
         let e = by_board
-            .entry(r.project.as_deref().unwrap_or("?"))
+            .entry(r.wire.project.as_deref().unwrap_or("?"))
             .or_default();
         e.0 += 1;
         e.1 += usize::from(old);
@@ -445,28 +446,17 @@ fn project_dirs(projects: &[String]) -> Result<Vec<(String, String, std::path::P
 }
 
 /// One row of the task feed: `notes board --json`, the one shape every board UI reads. Open
-/// rows are the feed's `rows`, closed ones its `done`.
+/// rows are the feed's `rows`, closed ones its `done`. The fields hub-core reads are agent-core's
+/// [`board_feed::Row`]; the rest are the CLI's own, read by agent-queue and the CLI's views.
 ///
 /// A VIEW over the sheets, never a store: each field is read off the line on each call, and
 /// `raw` is the line itself, which a UI hands back to `notes ptask --exact` to act on it.
-/// `version` is the sheet's version (`None` on a Focus row).
+/// An epic's `priority` is its most urgent open row's, or `empty` with none ([`epic_ranked`]);
+/// a row a later gate holds has `section` `waiting` ([`later::waits`]).
 #[derive(Clone, Debug, serde::Serialize, PartialEq)]
 struct FeedRow {
-    profile: String,
-    /// None for a Focus row: the daily cockpit belongs to the profile, not a project.
-    project: Option<String>,
-    /// Who does the row, `human` or `agent`: its `#owner/` tag, else the human (notes-cli docs/board.md, "The task
-    /// row", owner). `None` on a Focus row, which belongs to the profile's day, not a sheet.
-    owner: Option<&'static str>,
-    version: Option<String>,
-    state: &'static str,
-    /// The row's tag as its word; an epic's is its most urgent open row's, or `empty` with none
-    /// ([`epic_ranked`]).
-    priority: &'static str,
-    /// `#tier/N`: how hard the row is, which `fleet-dispatch` matches against a worker's max.
-    tier: Option<u8>,
-    /// `#requested`: the human asked for this row (their quote rides in it); never dispatched at night.
-    requested: bool,
+    #[serde(flatten)]
+    wire: board_feed::Row,
     /// The row's own `#vX.Y.Z` tag: the release it is aimed at (`None` when it has none, and
     /// then it ships with the sheet's open `version`).
     target: Option<String>,
@@ -477,35 +467,9 @@ struct FeedRow {
     go: bool,
     /// The row carries an `#ask/<id>` gate: it waits on that ask (the id is in `tags_cased`).
     ask: bool,
-    /// `YYYY-MM-DDTHH:MM` (local) while an open row's `#at/` gate is still ahead: dispatch will
-    /// not start it before then, so a view shows it held, not open ([`crate::at_gate::held_until`]).
-    /// Derived from the tag on each read, never written.
-    held_until: Option<String>,
-    /// An open row dispatch will not take and nobody is working: the human's `#hold/row-<id>` is on
-    /// it ([`crate::dispatch_hold`]). Never a started row.
-    parked: bool,
-    /// Where dispatch has the row on the agent board and why ([`agent_board::sort`]). `None` on a
-    /// row off that board, and on an open one while dispatch's record cannot be read.
-    group: Option<agent_core::board_count::RowGroup>,
-    /// `<!-- id:<code>-<n> -->`: the row's stable id, which every `ptask` verb takes as a query.
-    id: Option<String>,
-    /// The `type(area):` prefix split out; `None` on a row without a well-formed one.
-    r#type: Option<String>,
-    area: Option<String>,
-    /// `#size/s|m|l`: s a small single PR, m one PR, l needs a plan.
-    size: Option<String>,
-    text: String,
-    tags: Vec<String>,
     /// `tags` as written: `tags` is lower-cased for grouping, and a gate tag's value is data
     /// (`#ask/kxL6vp`), which agent-queue `gate` reads from here.
     tags_cased: Vec<String>,
-    marker: Option<String>,
-    since: Option<String>,
-    /// `filed:YYYY-MM-DD` in the marker: the day the triager filed it from an inbox.
-    filed: Option<String>,
-    sheet: String,
-    line: usize,
-    raw: String,
     /// The lines indented under the row (`goal:`, `check:`, children), trimmed; empty for a
     /// Focus row.
     details: Vec<String>,
@@ -528,32 +492,12 @@ struct FeedRow {
     /// orders by `prio`; `priority` stays the row's tag, which triage and the counts read. `None`
     /// when the row ranks by its own tag.
     lifted: Option<LiftOut>,
-    /// The sheet section the sweep lays the row out in: `epics`, `now`, `next`, `board` (an
-    /// agent-board row inside the budget), `backlog`, or `done` for a closed row
-    /// ([`project_sweep::section_of`]). `None` on a Focus row, which no sheet section
-    /// holds.
-    section: Option<&'static str>,
-    /// [`crate::rank`] as one number, smaller sooner: within a section, the sheet's order.
-    /// Comparable across sheets, so a reader sorts by it instead of deriving its own order.
-    rank: u64,
     /// Whether `rank` ranks the row as a fault ([`crate::rank::Rank::fault`]: a `fix(area):`
     /// row or a fault `#why/` reason), so a reader labels a fault from the rank's own bit.
     fault: bool,
-    /// `#dueMMDD` as `YYYY-MM-DD`.
-    due: Option<String>,
     /// The project's target day (`Target:`, as `YYYY-MM-DD`) when the row is aimed at the targeted
     /// version ([`crate::rank::Aim`]): the due date `rank` reads beside `due`, never a pin.
     release_due: Option<String>,
-    /// The id the row's `#of/<id>` names: its epic or story.
-    parent: Option<String>,
-    /// The `#size/` weight ([`crate::epics::WEIGHTS`], 1 unsized): what a forecast sums.
-    weight: u32,
-    /// `done:YYYY-MM-DD`: the day a closed row closed. `None` on an open row.
-    closed: Option<String>,
-    /// The PRs the marker names (`pr:<n>`).
-    prs: Vec<String>,
-    /// `dup:<id>`: the row a dup close folded this one into, which owns its work from then on.
-    dup: Option<String>,
 }
 
 /// One project in the feed, rows or not: a UI needs every project to offer `add` on it. The
@@ -600,7 +544,7 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
         ..Totals::default()
     };
     for r in board().filter(|r| r.unstarted()) {
-        profile_total(&mut t, &r.profile).agent += 1;
+        profile_total(&mut t, &r.wire.profile).agent += 1;
     }
     for s in projects
         .iter()
@@ -612,12 +556,12 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
     // `open` is every task, the agent rows started included ([`FeedRow::on_board`]): a human row held to a
     // future `#at/` date and an epic are in the feed (their chips list them) and in no count.
     for r in board().filter(|r| r.on_board()) {
-        if r.owner == Some("human") {
+        if r.wire.owner.as_deref() == Some("human") {
             t.human += 1;
-            profile_total(&mut t, &r.profile).human += 1;
+            profile_total(&mut t, &r.wire.profile).human += 1;
         }
         t.open += 1;
-        t.doing += usize::from(r.state == "doing");
+        t.doing += usize::from(r.wire.state == "doing");
     }
     running::count_running(&mut t, rows);
     t
@@ -731,13 +675,13 @@ fn cut_of<'a>(
     use crate::window::{Build, Cut};
     let name = fp.wire.project.to_lowercase();
     let named = |r: &FeedRow| {
-        r.project.as_deref() == Some(fp.wire.project.as_str())
-            || names_word(&r.text.to_lowercase(), &name)
+        r.wire.project.as_deref() == Some(fp.wire.project.as_str())
+            || names_word(&r.wire.text.to_lowercase(), &name)
     };
     let found = |r: &'a FeedRow| {
-        let at = crate::at_gate::dated(&r.raw)?;
-        (r.profile == fp.wire.profile
-            && r.r#type.as_deref() == Some("release")
+        let at = crate::at_gate::dated(&r.wire.raw)?;
+        (r.wire.profile == fp.wire.profile
+            && r.wire.r#type.as_deref() == Some("release")
             && named(r)
             && at.date() > frame.opened
             && frame
@@ -754,7 +698,7 @@ fn cut_of<'a>(
         })
         .map(|(r, at)| Cut {
             at,
-            build: match r.state {
+            build: match r.wire.state.as_str() {
                 "done" => Build::Built,
                 "doing" => Build::Building,
                 _ if at > now => Build::Held,
@@ -947,17 +891,15 @@ fn ymd(d: chrono::NaiveDate) -> String {
     d.format("%Y-%m-%d").to_string()
 }
 
-/// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
-/// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
-/// carries: not the priority, tier, requested, size, release tag or created tag
-/// (`since`).
+/// The feed row for one open task `line`: its [`wire_row`] plus the CLI's own fields. `untriaged`
+/// is set when the line has no priority tag. `tags` are the hashtags no other field already
+/// carries: not the priority, tier, requested, size, release tag or created tag (`since`).
 fn feed_row(
     o: &Origin,
     (line_no, line): (usize, &str),
     details: Vec<String>,
     today: chrono::NaiveDate,
 ) -> FeedRow {
-    let priority = md::priority_word(line);
     let words: Vec<&str> = md::PRIORITIES.iter().map(|(w, _, _)| *w).collect();
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
     let cased = md::find_hashtags_cased(head);
@@ -968,7 +910,6 @@ fn feed_row(
     let mode = all.iter().any(|t| t == "plan").then_some("plan");
     let go = all.iter().any(|t| t == "go");
     let ask = all.iter().any(|t| t.starts_with("ask/"));
-    let (ty, area) = md::row_type_area(line).unzip();
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
         .zip(cased)
@@ -976,18 +917,49 @@ fn feed_row(
         .unzip();
     let rank = crate::rank::aimed(line, today, o.aim);
     FeedRow {
-        profile: o.profile.to_string(),
-        project: o.project.map(str::to_string),
-        owner: o.owner.map(Lane::name),
-        version: o.version.map(str::to_string),
-        state: row_state(line),
-        priority,
-        tier,
-        requested,
+        wire: wire_row(
+            o,
+            (line_no, line),
+            (tier, requested, tags),
+            rank.key(),
+            today,
+        ),
         target,
         mode,
         go,
         ask,
+        tags_cased,
+        unbriefed: unbriefed(o.owner, line, &details),
+        details,
+        automation: true,
+        untriaged: md::task_priority(line).is_none(),
+        prio_why: crate::reasons::slug_of(line),
+        lifted: None,
+        fault: rank.fault == 0,
+        release_due: o.aim.and_then(|a| a.due_of(line)).map(ymd),
+    }
+}
+
+/// The fields of [`feed_row`] that hub-core reads too, read off `line`: its priority is the
+/// line's tag, else the rank's default (`md::default_priority`). `tier`, `requested` and `tags`
+/// come from the hashtags [`feed_row`] has already split, and `rank` is the row's aimed rank.
+fn wire_row(
+    o: &Origin,
+    (line_no, line): (usize, &str),
+    (tier, requested, tags): (Option<u8>, bool, Vec<String>),
+    rank: u64,
+    today: chrono::NaiveDate,
+) -> board_feed::Row {
+    let (ty, area) = md::row_type_area(line).unzip();
+    board_feed::Row {
+        profile: o.profile.to_string(),
+        project: o.project.map(str::to_string),
+        owner: o.owner.map(|l| l.name().to_string()),
+        version: o.version.map(str::to_string),
+        state: row_state(line).to_string(),
+        priority: md::priority_word(line).to_string(),
+        tier,
+        requested,
         held_until: crate::at_gate::feed_label(line, today),
         parked: crate::dispatch_hold::parks(row_state(line), &tags),
         group: None,
@@ -997,24 +969,15 @@ fn feed_row(
         size: crate::projects::size_name(line),
         text: md::task_text(line),
         tags,
-        tags_cased,
         marker: md::marker_of(line),
         since: md::find_since(line, today).map(ymd),
         filed: project_tasks::filed_on(line),
         sheet: o.sheet.display().to_string(),
         line: line_no,
         raw: line.trim_end().to_string(),
-        unbriefed: unbriefed(o.owner, line, &details),
-        details,
-        automation: true,
-        untriaged: md::task_priority(line).is_none(),
-        prio_why: crate::reasons::slug_of(line),
-        lifted: None,
-        section: o.sheet_row.then(|| sheet_section(line)),
-        rank: rank.key(),
-        fault: rank.fault == 0,
+        section: o.sheet_row.then(|| sheet_section(line).to_string()),
+        rank,
         due: md::find_due(line, today).map(ymd),
-        release_due: o.aim.and_then(|a| a.due_of(line)).map(ymd),
         parent: crate::epics::parent_of(line),
         weight: crate::projects::size_weight(line),
         closed: project_tasks::done_on(line).map(ymd),
@@ -1036,13 +999,15 @@ fn epic_ranked(
     aim: Option<&crate::rank::Aim>,
 ) -> FeedRow {
     // An epic with no id can have no `#of/<id>` rows under it, so it is empty.
-    let prio = row.id.as_deref().and_then(|id| tree.epic_priority(id));
-    row.priority = prio.map_or(crate::epics::EMPTY, |i| md::PRIORITIES[i].0);
+    let prio = row.wire.id.as_deref().and_then(|id| tree.epic_priority(id));
+    row.wire.priority = prio
+        .map_or(crate::epics::EMPTY, |i| md::PRIORITIES[i].0)
+        .to_string();
     row.untriaged = false;
     row.prio_why = None;
     let mut rank = crate::rank::aimed(line, today, aim);
     rank.prio = prio.unwrap_or(md::PRIORITIES.len() - 1) as u8;
-    row.rank = rank.key();
+    row.wire.rank = rank.key();
     row.fault = rank.fault == 0;
     row
 }
@@ -1063,17 +1028,17 @@ fn lifted(
     today: chrono::NaiveDate,
     aim: Option<&crate::rank::Aim>,
 ) -> FeedRow {
-    let Some(l) = row.id.as_deref().and_then(|id| lifts.get(id)) else {
+    let Some(l) = row.wire.id.as_deref().and_then(|id| lifts.get(id)) else {
         return row;
     };
-    let mut rank = crate::rank::aimed(&row.raw, today, aim);
+    let mut rank = crate::rank::aimed(&row.wire.raw, today, aim);
     let prio = md::PRIORITIES[usize::from(l.prio)].0;
     row.lifted = Some(LiftOut {
         prio,
         by: l.by.clone(),
     });
     rank.prio = l.prio;
-    row.rank = rank.key();
+    row.wire.rank = rank.key();
     row
 }
 
@@ -1127,7 +1092,7 @@ fn open_rows_for_dir(
             }
             let o = o.owned(&r.text);
             let row = feed_row(&o, (r.line, &r.text), r.details, today);
-            if !agent_core::rows::is_epic(row.r#type.as_deref()) {
+            if !agent_core::rows::is_epic(row.wire.r#type.as_deref()) {
                 out.rows.push(lifted(row, &lifts, today, o.aim));
                 continue;
             }
@@ -1209,8 +1174,8 @@ pub(crate) fn shipped_weight(
 ) -> u32 {
     done_for_dir("", project, dir, today, Closed::Last(days))
         .iter()
-        .filter(|r| r.owner == Some("agent") && !r.prs.is_empty())
-        .map(|r| r.weight)
+        .filter(|r| r.wire.owner.as_deref() == Some("agent") && !r.wire.prs.is_empty())
+        .map(|r| r.wire.weight)
         .sum()
 }
 
@@ -1278,7 +1243,7 @@ fn done_for_dir(
         notes_done(&mut rows, profile, project, dir);
     }
     let mut out = rows.out;
-    out.sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
+    out.sort_by_key(|r| std::cmp::Reverse(r.wire.closed.clone()));
     out
 }
 
