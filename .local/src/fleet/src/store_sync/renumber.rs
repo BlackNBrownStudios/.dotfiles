@@ -21,8 +21,8 @@ pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
     }
 }
 
-/// What a follow rewrites on this host: agent-queue for the items, none without its build or its queue store (the
-/// phone), and the plan store.
+/// What a follow rewrites on this host: agent-queue for the items, none without its build (the phone), and the plan
+/// store.
 struct Here {
     aq: Option<PathBuf>,
     plans: PathBuf,
@@ -33,9 +33,8 @@ impl Here {
         // Under systemd the login PATH is absent, as for notify.
         let home = format!("{}/.local/bin/agent-queue", fleet_base::var("HOME"));
         let aq = crate::which("agent-queue").unwrap_or_else(|| home.into());
-        let queue = agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue");
         Here {
-            aq: (agent_core::paths::executable(&aq) && queue.is_dir()).then_some(aq),
+            aq: agent_core::paths::executable(&aq).then_some(aq),
             plans: crate::planlinks::store().into(),
         }
     }

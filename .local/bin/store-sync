@@ -254,8 +254,8 @@ apply_merge_drivers() {
   [ "$STORE_NAME" = agent ] && drivers+=(plan hold mode)
   [ "$STORE_NAME" = notes ] && drivers+=(board ids)
   for d in "${drivers[@]}"; do
-    want="$me merge-$d %O %A %B %P"
-    [ "$d" = board ] && want="$me --store notes merge-$d %O %A %B %P"
+    # The store goes with every driver: the Rust drivers read their clone, and log to its sync dir, by it.
+    want="$me --store $STORE_NAME merge-$d %O %A %B %P"
     [ "$(g config --get "merge.$d.driver")" = "$want" ] || { g config "merge.$d.driver" "$want" && rm -f "$CONFLICT"; }
   done
 }
