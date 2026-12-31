@@ -15,6 +15,7 @@ use super::plan::{self, Group};
 use super::planepic;
 use super::planfile;
 use super::planhold::{base, word_in};
+use super::planseq;
 use super::plantakes::{self, Rank, Waits};
 use super::plantick;
 use super::story::Notes;
@@ -157,7 +158,7 @@ pub(super) fn groups(planf: &str) -> R<(Vec<plan::Phase>, Vec<Group>)> {
 /// [`groups`] over the plan's phases as `vals` lists them.
 fn groups_of(planf: &str, vals: Vec<Value>) -> R<(Vec<plan::Phase>, Vec<Group>)> {
     let seq = match std::fs::read_to_string(planf) {
-        Ok(t) => plan::declares_sequence(&t),
+        Ok(t) => planseq::declares_sequence(&t),
         Err(e) => return Err(addops::die(format!("--plan {planf}: {e}"))),
     };
     checklist(&vals, seq).map_err(|e| {
@@ -183,7 +184,7 @@ pub fn checklist(
         return Err(e);
     }
     if sequential {
-        plan::sequence(&mut list);
+        planseq::sequence(&mut list);
     }
     let gs = plan::groups(&list)?;
     Ok((list, gs))
@@ -1128,8 +1129,11 @@ mod tests {
             format!("# P\n## Approach\n{approach}\n## Phases\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n")
         };
         let deps = |text: &str| -> Vec<String> {
-            let (_, gs) =
-                checklist(&plans::phase_list_text(text), plan::declares_sequence(text)).unwrap();
+            let (_, gs) = checklist(
+                &plans::phase_list_text(text),
+                planseq::declares_sequence(text),
+            )
+            .unwrap();
             gs.into_iter().map(|g| g.dep).collect()
         };
         assert_eq!(

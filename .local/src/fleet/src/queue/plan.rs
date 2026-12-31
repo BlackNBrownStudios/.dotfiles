@@ -108,7 +108,7 @@ impl Label {
 }
 
 /// A phase's label from plan_phase_list's `n`: a whole number, or a sub-phase's `<digits><letter>`.
-fn n_label(n: &Value) -> Option<Label> {
+pub(super) fn n_label(n: &Value) -> Option<Label> {
     match n {
         Value::Num(f) | Value::Lit(f, _) if f.fract() == 0.0 && *f >= 0.0 => Some(Label {
             n: *f as u64,
@@ -173,7 +173,7 @@ fn tail_close(b: &[u8], i: usize) -> Option<usize> {
 }
 
 /// `\(with <label>([;,][^)]*)?\)` at `i` (label_at): its end and the phase it names.
-fn with_at(b: &[u8], i: usize) -> Option<(usize, Label)> {
+pub(super) fn with_at(b: &[u8], i: usize) -> Option<(usize, Label)> {
     if !lit(b, i, "(with ") {
         return None;
     }
@@ -205,7 +205,7 @@ fn bare_at(b: &[u8], i: usize, open: &str) -> Option<usize> {
 }
 
 /// `\(independent([;,][^)]*)?\)` at `i`: its end.
-fn indep_at(b: &[u8], i: usize) -> Option<usize> {
+pub(super) fn indep_at(b: &[u8], i: usize) -> Option<usize> {
     bare_at(b, i, "(independent")
 }
 
@@ -233,7 +233,7 @@ fn urgent_at(b: &[u8], i: usize) -> Option<usize> {
 }
 
 /// The first match of a marker anywhere in `s` (jq's `capture`/`test` of it).
-fn first<T>(s: &str, m: impl Fn(&[u8], usize) -> Option<T>) -> Option<T> {
+pub(super) fn first<T>(s: &str, m: impl Fn(&[u8], usize) -> Option<T>) -> Option<T> {
     let b = s.as_bytes();
     (0..b.len()).find_map(|i| m(b, i))
 }
@@ -630,50 +630,6 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
         .collect())
 }
 
-/// Whether the plan's `## Approach` says each phase lands before the next one starts, so a line
-/// with no marker is a chain link, not a parallel phase (ar-12691).
-pub fn declares_sequence(text: &str) -> bool {
-    let mut in_approach = false;
-    let mut approach = String::new();
-    for l in text.lines() {
-        if let Some(h) = l.strip_prefix("## ") {
-            in_approach = h.trim().eq_ignore_ascii_case("approach");
-        } else if in_approach {
-            approach.push_str(l);
-            approach.push(' ');
-        }
-    }
-    approach
-        .to_ascii_lowercase()
-        .split(['.', ';', ':'])
-        .any(|s| {
-            // Only a negation before "before the next" turns it: "..., not in parallel" still chains.
-            s.find("before the next").is_some_and(|i| {
-                let head = &s[..i];
-                head.contains("each phase") && !head.contains(" not ") && !head.contains("n't")
-            })
-        })
-}
-
-/// `list` for a plan that declares its phases sequential: each open numbered line with no
-/// `(with)`, `(independent)` or `(after)` marker waits on the open phase above it.
-pub fn sequence(list: &mut [Phase]) {
-    let mut prev: Option<Label> = None;
-    for p in list.iter_mut() {
-        let Some(n) = n_label(&p.n).filter(|_| p.state == "open") else {
-            continue;
-        };
-        let marked = first(&p.name, with_at).is_some()
-            || first(&p.name, indep_at).is_some()
-            || first(&p.name, after_at).is_some();
-        p.chain = prev.filter(|_| !marked);
-        // An (independent) line is off the chain: the next line waits on the phase before it.
-        if first(&p.name, indep_at).is_none() {
-            prev = Some(n);
-        }
-    }
-}
-
 /// Why add --plan refuses an open numbered phase line's tags (plantags::refusal); `has_row` when
 /// the line is kept on a board row. None for any other line.
 pub fn tag_refusal(p: &Phase, has_row: bool) -> Option<String> {
@@ -1019,46 +975,6 @@ mod tests {
 
     fn g<T: ToString>(dep: &str, phases: &[T]) -> (String, Vec<String>) {
         (dep.to_string(), phases.iter().map(T::to_string).collect())
-    }
-
-    #[test]
-    fn a_sequential_plan_chains_each_unmarked_phase_on_the_one_above() {
-        let mut l = list(&[
-            ("done", "P1 a"),
-            ("open", "P5 five"),
-            ("open", "P6 six"),
-            ("open", "P7 seven"),
-            ("open", "P8 eight (independent)"),
-        ]);
-        sequence(&mut l);
-        let got: Vec<_> = groups(&l)
-            .unwrap()
-            .into_iter()
-            .map(|g| {
-                (
-                    g.dep,
-                    g.phases.iter().map(Label::to_string).collect::<Vec<_>>(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            got,
-            vec![g("base", &[5]), g("5", &[6]), g("6", &[7]), g("base", &[8])]
-        );
-    }
-
-    #[test]
-    fn only_an_approach_that_says_each_phase_lands_before_the_next_is_sequential() {
-        let yes = "# P\n## Approach\n\nEasiest first. Each phase lands before the next one starts.\n\n## Phases\n- [ ] P1 a\n";
-        assert!(declares_sequence(yes));
-        assert!(!declares_sequence(&yes.replace("Each phase", "Some phase")));
-        assert!(!declares_sequence(&yes.replace("lands", "does not land")));
-        assert!(declares_sequence(
-            &yes.replace("one starts.", "one starts, not in parallel.")
-        ));
-        assert!(!declares_sequence(
-            "# P\n## Context\neach phase lands before the next\n## Phases\n- [ ] P1 a\n"
-        ));
     }
 
     #[test]

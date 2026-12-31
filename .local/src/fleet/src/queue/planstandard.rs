@@ -6,7 +6,7 @@
 //!   checklist, or leaves open a phase already ticked there (a new plan on a used path gets a fresh name).
 //! The rules themselves are crate::planrules. Fails open: a tool or file it cannot read allows.
 
-use super::{plan, planrun};
+use super::{planrun, planseq};
 use crate::planrules as rules;
 use crate::plans;
 use crate::store::text::cut;
@@ -236,7 +236,11 @@ pub fn plan_project(text: &str, reg: &Registry) -> Option<String> {
 
 /// The Phases checklist error add --plan would refuse the plan text with, if any.
 fn marker_error(text: &str) -> Option<String> {
-    planrun::checklist(&plans::phase_list_text(text), plan::declares_sequence(text)).err()
+    planrun::checklist(
+        &plans::phase_list_text(text),
+        planseq::declares_sequence(text),
+    )
+    .err()
 }
 
 /// Each gap of the plan in ExitPlanMode against planning.md's rules, in the doc's order.

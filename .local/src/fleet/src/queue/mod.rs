@@ -66,6 +66,7 @@ pub mod planhold;
 pub mod planlinkops;
 pub mod planrun;
 pub mod planscan;
+pub mod planseq;
 mod plansplit;
 pub mod planstamp;
 pub mod planstandard;
