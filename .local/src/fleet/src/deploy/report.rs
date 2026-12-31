@@ -238,7 +238,7 @@ fn diffs(s: &State) -> String {
             &f.phys,
         ])
         .stderr(std::process::Stdio::null());
-        let body = crate::output(&mut cmd)
+        let body = fleet_base::output(&mut cmd)
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
         for l in body.lines().take(DIFF_CAP) {
@@ -285,7 +285,7 @@ pub fn text(s: &State) -> String {
 
 /// The --json report: `{"deploy_paths":N,"findings":[...]}`.
 pub fn json(s: &State) -> String {
-    use crate::json::quote;
+    use fleet_base::json::quote;
     let rows: Vec<String> = s
         .findings
         .iter()

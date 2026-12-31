@@ -3,11 +3,11 @@
 //! level of a trip, staleness, a watch's red lines and their quarantine key, log_norm, and whether a
 //! quarantine holds. watch-companion-loop writes the files read here: `<name>.state`, `.lastrun`,
 //! `.level` and `.out` in the state dir, `<name>.quarantine`, `.quarantine.covers` and `.quarantine.taken`
-//! in the store's quarantine dir. The sed rules run through libc's regex (crate::ere), the engine GNU sed runs.
+//! in the store's quarantine dir. The sed rules run through libc's regex (fleet_base::ere), the engine GNU sed runs.
 
 use super::routes::{cut_comment, is_ifs, is_space, lines_of, manifest_value};
-use crate::ere::Ere;
 use crate::text::cat;
+use fleet_base::ere::Ere;
 
 /// A slug in log_norm: a hyphenated word led by letters with a digit in a later part, or of four
 /// parts or more. A date or a number range starts with a digit, so it stays `N-N-N`. The pattern
@@ -155,13 +155,14 @@ impl Sed {
 
     /// watch_red_key: a red line as a quarantine compares it and triage keys its cause on
     /// (routes watch_red_sig), a leading timestamp dropped, each hex id (a sha) H and each number
-    /// N. Lighter than log_norm on purpose: a unit, path or quoted name stays, so
+    /// N, a decimal included, so a KPI that moves from `2.6` to `3` is the same red (ar-12216).
+    /// Lighter than log_norm on purpose: a unit, path or quoted name stays, so
     /// `b.service failed` is not covered by a quarantine taken on `a.service failed`.
     pub fn red_key() -> Sed {
         Sed::new(&[
             (r"^\[[^]]*\][[:space:]]*", "", false),
             (r"\b[0-9a-f]{7,}\b", "H", true),
-            ("[0-9]+", "N", true),
+            (r"[0-9]+(\.[0-9]+)?", "N", true),
             ("[[:space:]]+", " ", true),
             (" $", "", false),
         ])
@@ -289,7 +290,7 @@ pub fn paused(watches: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn path(s: &Scratch, name: &str) -> String {
         s.0.join(name).display().to_string()
@@ -400,6 +401,11 @@ mod tests {
             k.run("RED soak on a1b2c3d run 48724962381 at 2026-12-10"),
             "RED soak on H run H at N-N-N"
         );
+        assert_eq!(
+            k.run("human_answered_per_day 2.6 (max 2)"),
+            k.run("human_answered_per_day 3 (max 2)"),
+            "a decimal and a whole number are one N (ar-12216)"
+        );
     }
 
     #[test]
@@ -448,6 +454,22 @@ mod tests {
         assert!(
             quarantined(&q, &st, "w", 100),
             "a new number is the same red"
+        );
+        write(
+            &s.0.join("q/w.quarantine.covers"),
+            "TRIP exit 1 (want 0)\nkpi 2.6 (max 2)\n",
+        );
+        write(
+            &s.0.join("st/w.out"),
+            "TRIP exit 1 (want 0)\nkpi 3 (max 2)\n",
+        );
+        assert!(
+            uncovered(&q, &st, "w").is_empty(),
+            "2.6 then 3 is the same red"
+        );
+        write(
+            &s.0.join("q/w.quarantine.covers"),
+            "[t] RED a.service 7 failed\n",
         );
         write(
             &s.0.join("st/w.out"),

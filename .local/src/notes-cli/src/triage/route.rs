@@ -10,7 +10,7 @@ use super::model::{answer_lines, answer_object, clean, jstr};
 use super::rows::{parent_word, row_checked, unparented};
 use super::{field, managed, run_cmd, Line, Pass};
 use crate::reasons::Reason;
-use fleet::ere::Ere;
+use fleet_base::ere::Ere;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::process::Command;

@@ -4,8 +4,8 @@
 
 use super::sys;
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, say};
 use crate::hosts;
+use fleet_base::call::{emit, say};
 
 /// This machine is where the read is answered: a hop's own call, or the fleet lease is not held by
 /// another. With no holder known it is answered here, as no

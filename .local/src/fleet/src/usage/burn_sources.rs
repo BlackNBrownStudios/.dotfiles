@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 pub type Counters = BTreeMap<String, f64>;
 pub type Groups = BTreeMap<String, Counters>;
@@ -346,7 +346,9 @@ pub fn dreams(start: f64, end: f64) -> Value {
             at = stamp(t);
         } else if line.starts_with("agent: dream") && line.contains("dry-run: 0") {
             if let Some(t) = at.filter(|&n| start <= n && n < end) {
-                *nights.entry(crate::clock::local_day(t as i64)).or_default() += 1.0;
+                *nights
+                    .entry(fleet_base::clock::local_day(t as i64))
+                    .or_default() += 1.0;
             }
         }
     }
@@ -356,7 +358,7 @@ pub fn dreams(start: f64, end: f64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     #[test]
     #[allow(
         clippy::disallowed_methods,

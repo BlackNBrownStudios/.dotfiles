@@ -2,7 +2,7 @@
 //! builds, the locks and the build-slot warm-ups stay in the bash (`.local/bin/dotfiles-autopull`): they
 //! are what repairs a host whose binaries a bad merge broke, this binary included. Every verb is
 //! fail-soft: it says what it did or could not do on stdout (each line also in the pass's log) and
-//! exits 0; only a bad call exits [`crate::EX_USAGE`].
+//! exits 0; only a bad call exits [`fleet_base::EX_USAGE`].
 //!
 //! - `attach <step>...`: the steps in order, each one line when it changed something or failed:
 //!   `missing` (dotfiles-deploy --apply --missing, then the user manager reload and the units whose
@@ -61,7 +61,8 @@ impl Ctx {
 
     /// One `[YYYY-MM-DD HH:MM:SS] <line>` in the log; a log that cannot be written loses the line.
     fn log(&self, line: &str) {
-        let stamp = crate::clock::local_is(crate::clock::now_f64() as i64).replacen('T', " ", 1);
+        let stamp =
+            fleet_base::clock::local_is(fleet_base::clock::now_f64() as i64).replacen('T', " ", 1);
         let stamp = stamp.get(..19).unwrap_or(&stamp);
         self.append(&format!("[{stamp}] {line}\n"));
     }
@@ -131,7 +132,7 @@ fn merged(cmd: &mut Command) -> (i32, String) {
         return (127, String::new());
     };
     cmd.stdin(Stdio::null()).stdout(w).stderr(w2);
-    let child = crate::spawn(cmd);
+    let child = fleet_base::spawn(cmd);
     // The writers go with the command, so the read below ends when the child and its children exit.
     *cmd = Command::new("true");
     let Ok(mut child) = child else {
@@ -147,7 +148,7 @@ fn merged(cmd: &mut Command) -> (i32, String) {
 /// Run `cmd` with stdin closed and stderr dropped: whether it exited 0, and its stdout.
 fn quiet(cmd: &mut Command) -> (bool, String) {
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    match crate::output(cmd) {
+    match fleet_base::output(cmd) {
         Ok(o) => (
             o.status.success(),
             String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -182,7 +183,7 @@ pub fn run(args: &[String]) -> i32 {
     let ctx = || {
         Ctx::from_env().map_err(|e| {
             eprintln!("agent-core: autopull: {e}");
-            crate::EX_USAGE
+            fleet_base::EX_USAGE
         })
     };
     match a.as_slice() {
@@ -249,9 +250,9 @@ mod tests {
     #[test]
     fn a_bad_call_is_the_usage_error() {
         let code = |a: &[&str]| run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["attach"]), crate::EX_USAGE);
-        assert_eq!(code(&["attach", "nope"]), crate::EX_USAGE);
-        assert_eq!(code(&["pull"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["attach"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["attach", "nope"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["pull"]), fleet_base::EX_USAGE);
     }
 }

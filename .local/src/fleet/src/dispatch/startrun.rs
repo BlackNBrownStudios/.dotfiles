@@ -19,10 +19,10 @@ use super::startload::{self, Asked, Runs};
 use super::sys::{self, TOOL};
 use super::{hostlive::Tmux, key_text};
 use crate::ask::sys::{run, Opt};
-use crate::call::{put, say, Call};
-use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::call::{put, say, Call};
+use fleet_base::json::{self, Value};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -160,7 +160,7 @@ pub(super) fn detached(argv: &[&str], cwd: Option<&str>, envs: &[(&str, &str)]) 
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit());
-    match crate::output(&mut cmd) {
+    match fleet_base::output(&mut cmd) {
         Ok(o) => {
             let code = o
                 .status
@@ -891,7 +891,7 @@ fn row_lane(prof: &str, project: &str, lane: &str, key: &str) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_lock_a_day_old_is_pruned_and_a_fresh_one_or_other_file_kept() {

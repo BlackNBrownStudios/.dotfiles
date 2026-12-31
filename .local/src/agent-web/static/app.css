@@ -479,6 +479,9 @@ summary > h2.sec { display: inline-flex; gap: var(--sp-2); align-items: baseline
 /* No floor of its own: a strip keeps its bars' minimum, so 64 cores never run over the percent. */
 .tbl .mp > .cores { flex: 1 1 auto; width: auto; }
 .tbl .mp > span:last-child { flex: none; }
+/* A metered fact on a phone card (TAKEN BY's share) stays on the facts' one line, after its label, its bar short. */
+.kb-rowcard:not(.tx) > [data-role=glance] .mp { display: inline-flex; vertical-align: middle; }
+.kb-rowcard:not(.tx) > [data-role=glance] .mp > .meter { flex: none; width: 3em; min-width: 0; }
 .cores { display: flex; gap: var(--sp-half); width: 100%; height: 16px; }
 .cores i { display: flex; align-items: flex-end; flex: 1 1 0; min-width: 2px; max-width: 12px; height: 100%; background: var(--line); border-radius: 1px; overflow: hidden; }
 .cores b { display: block; width: 100%; }

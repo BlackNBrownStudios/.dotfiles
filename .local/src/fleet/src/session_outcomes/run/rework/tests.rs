@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 use std::path::Path;
 
 fn ranges(diff: &str) -> Vec<(String, Vec<String>)> {
@@ -105,7 +105,10 @@ fn sh(dir: &Path, at: i64, args: &[&str]) {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_DATE", &date)
         .env("GIT_COMMITTER_DATE", &date);
-    assert!(crate::status(&mut git).unwrap().success(), "git {args:?}");
+    assert!(
+        fleet_base::status(&mut git).unwrap().success(),
+        "git {args:?}"
+    );
 }
 
 #[test]
