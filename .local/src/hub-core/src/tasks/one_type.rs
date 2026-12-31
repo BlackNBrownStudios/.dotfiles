@@ -1,4 +1,4 @@
-//! A task is one row type: `tasks::Row` (ar-8180, epic ar-7961). A second `table::Row` type that
+//! A task is one row type: `tasks::Row`. A second `table::Row` type that
 //! holds tasks lists them in columns of its own, so the same work reads differently on two tabs.
 //! The test reads every crate's source for `Row` impls and fails on one whose columns name a task.
 

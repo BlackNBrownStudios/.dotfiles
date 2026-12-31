@@ -238,7 +238,7 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
 }
 
 /// Home's Since last night sends each area's line and details as cut notes, and a pile of
-/// failed items as `DETAILS_MAX` of them and a count, never one run-on (ar-8330).
+/// failed items as `DETAILS_MAX` of them and a count, never one run-on.
 #[test]
 fn a_night_row_cuts_its_line_and_details_and_counts_the_rest() {
     let mut i = green();
@@ -455,7 +455,7 @@ fn the_briefing_fixture_passes_its_lint() {
         let f = grader::grade(&["--channel", "ui", "--role", "next"], l.text());
         assert!(f.is_empty(), "{l}: {f:?}");
     }
-    // Negative control: the line this replaced, a bare id up front, fails the same lint.
+    // Negative control: a line with a bare id up front fails the same lint.
     let old = "- dNreTJ: Answer ask: Send the post (p, 9h).\n";
     assert!(grader::grade(
         &["--channel", "briefing"],
@@ -465,8 +465,8 @@ fn the_briefing_fixture_passes_its_lint() {
     .any(|c| c == "item-id"));
 }
 
-/// A stalled session's detail leads with how long it idled, its name after: the old
-/// "dotfiles-agent-14 idle 6d" opened with an id and failed briefing-agents (ar-3865).
+/// A stalled session's detail leads with how long it idled, its name after: a detail
+/// like "dotfiles-agent-14 idle 6d" opens with an id and fails briefing-agents.
 #[test]
 fn a_stalled_session_detail_leads_with_the_idle_time() {
     let mut i = green();
@@ -490,7 +490,7 @@ fn a_stalled_session_detail_leads_with_the_idle_time() {
     let md = b.agents_markdown();
     let found = grader::grade(&["--channel", "briefing-agents"], &md);
     assert!(!found.iter().any(|c| c == "item-id"), "{found:?}\n{md}");
-    // Negative control: the old order fails the same lint.
+    // Negative control: the name-first order fails the same lint.
     let old = md.replace(s.details[0].text(), "dotfiles-agent-14 idle 3d");
     assert_ne!(old, md);
     let found = grader::grade(&["--channel", "briefing-agents"], &old);
@@ -570,7 +570,7 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
     assert!(b.markdown().contains("## Decisions\n\n- nothing\n"));
 }
 
-/// A cut is a decision (ar-12410), but Take all picks skips it, so its line says to answer it
+/// A cut is a decision, but Take all picks skips it, so its line says to answer it
 /// by name; an approval says so too, and a plain pick still reads Take.
 #[test]
 fn a_decision_take_all_skips_says_to_answer_it_by_name() {

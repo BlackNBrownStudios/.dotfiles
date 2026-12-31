@@ -1,6 +1,6 @@
 //! The work chain as one document: a node per stage of the flow (inbox, board, queue, session, CI,
-//! done), each with its count, sub-count, tone, the rows its dropdown holds and the view a click opens
-//! (plan jsut-vectorized-crown P2, ar-7303). It is built on `flow::Rail`, so the Flow tab and the bar
+//! done), each with its count, sub-count, tone, the rows its dropdown holds and the view a click opens.
+//! It is built on `flow::Rail`, so the Flow tab and the bar
 //! cannot count a state differently, and it rides in `hub bar --json` as `.chain` (MQTT `summary/bar`).
 //! A chip script draws one node and counts nothing (dashboards.md rule 8).
 //!
@@ -127,7 +127,7 @@ pub struct Feeds<'a> {
 }
 
 /// The running items no live session holds, which the Running count leaves out: a task whose
-/// session ended is not running, and dispatch's reap returns it to the queue (ar-11644).
+/// session ended is not running, and dispatch's reap returns it to the queue.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Unheld {
     /// The surface reads no sessions (the strip): the queue's running count stands.
@@ -278,7 +278,7 @@ fn running_rows(f: &Feeds) -> Rows {
         )
     };
     let closing = f.sessions.iter().filter(|s| s.done).count();
-    // Stuck first, as the old Agents dropdown led with them, then a red PR's session.
+    // Stuck first, then a red PR's session.
     let mut live_rows: Vec<&BarSession> = f.sessions.iter().filter(live).collect();
     live_rows.sort_by_key(|s| (s.bucket != "STALLED", !pr_cell(s).ends_with(" fail")));
     Rows {
