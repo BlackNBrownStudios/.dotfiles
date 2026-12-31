@@ -378,7 +378,10 @@ mod tests {
         };
         assert!(dispatch(&call(&["gh"])).is_err());
         assert!(dispatch(&call(&["pr-checks-watch", "--", "60"])).is_err());
-        assert!(dispatch(&call(&["pr-open-pending", "--", "main"])).is_err(), "now a function, not an op");
+        assert!(
+            dispatch(&call(&["pr-open-pending", "--", "main"])).is_err(),
+            "now a function, not an op"
+        );
         assert!(takes("gh", "--pr-ref") && !takes("gh", "--pr"));
         assert!(takes("pr-reopen", "--fj") && !takes("pr-reopen", "--err"));
     }
