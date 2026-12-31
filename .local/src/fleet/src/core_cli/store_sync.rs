@@ -7,6 +7,7 @@
 //! - `settle-twins REF BASE MERGED MSG`: the merge to fast-forward to (empty for none) on line 1, then each open
 //!   copy it dropped
 //! - `conflict-twins REF TREE PATH...`: `<twin> <side> <kept>` for each conflict path that is a moved twin
+//! - `ready`: exit 0, so the engine knows this build runs before a merge whose drivers need it
 
 use std::io::Write;
 use std::path::Path;
@@ -38,6 +39,7 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("store-sync: {verb} needs <base> <ours> <theirs> <path>");
             EX_DIE
         }
+        ("ready", []) => 0,
         ("keep-ours", [t, p]) => keep_ours(&ctx, Path::new(t), p, ""),
         ("keep-ours", [t, p, k]) => keep_ours(&ctx, Path::new(t), p, k),
         ("settle-twins", [rf, base, merged, msg]) => {
@@ -52,7 +54,7 @@ pub fn run(args: &[String]) -> i32 {
             print_lines(twins::conflict_twins(&ctx, rf, tree, &paths))
         }
         _ => usage(
-            "store-sync: merge-ask|merge-hold B O T P | keep-ours THEIRS PATH [KEYS] | settle-twins REF BASE MERGED MSG | conflict-twins REF TREE PATH...",
+            "store-sync: ready | merge-ask|merge-hold B O T P | keep-ours THEIRS PATH [KEYS] | settle-twins REF BASE MERGED MSG | conflict-twins REF TREE PATH...",
         ),
     }
 }

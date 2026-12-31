@@ -1039,10 +1039,11 @@ paths_to_commit() {
 # stash it took at its start, so an item agent-queue moved while it ran came back at its old path, one item in two
 # states (razer-laptop, 2026-12-18, ar-10545); a refused fast-forward writes nothing (ar-10566).
 # 0 merged; 2 a conflict (any non-zero merge-tree exit merge_settle does not settle: unrelated histories too), its
-# first files in CONFLICT_FILES; 3 the working tree or the settle refused it, the cause in MERGE_ERR.
+# first files in CONFLICT_FILES; 3 merge_ready, the working tree or the settle refused it, the cause in MERGE_ERR.
 merge_ref() {
   local ref="$1" msg="$2" tree trc err MERGED DROPPED
   MERGE_ERR='' CONFLICT_FILES=''
+  merge_ready || return 3
   tree=$(g merge-tree --write-tree --name-only --no-messages HEAD "$ref" 2>/dev/null); trc=$?
   merge_settle "$ref" "$trc" "$tree" "$msg"
   if [ -n "$MERGE_ERR" ]; then

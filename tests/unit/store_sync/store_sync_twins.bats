@@ -161,9 +161,10 @@ EOF
   grep -q 'merge: v was added on both hosts; keeping queue/queued/20261230-022320-v.md' "$SANDBOX/a/.sync/sync.log"
 }
 
-# A build that is missing or mid-rebuild fails `rs settle-twins`; merging without it could end a peer's requeue
-# unseen, so the merge waits for a round the verb runs in, its cause logged, never reported as commit-tree failing.
-@test "a merge waits while settle-twins cannot run, then lands when it can" {
+# A build that is missing or mid-rebuild fails every agent-core driver and `rs settle-twins`; merging without them
+# reads as a conflict or ends a peer's requeue unseen, so the merge waits for a round the build runs in (merge_ready),
+# its cause logged, never recorded as a conflict or reported as commit-tree failing.
+@test "a merge waits while agent-core cannot run, then lands when it can" {
   local t="$SANDBOX/tree/.local"
   mkdir -p "$t/bin"
   ln -s "$REPO_ROOT/.local/lib" "$t/lib"; ln -s "$REPO_ROOT/.local/src" "$t/src"
@@ -175,8 +176,31 @@ EOF
   BIN="$t/bin/store-sync" run on a --now
   run copies "$ORIGIN" w
   assert_output ''
-  grep -q 'ERROR: agent-core store-sync settle-twins failed.*not merged' "$SANDBOX/a/.sync/sync.log"
+  grep -q 'ERROR: agent-core store-sync cannot run.*not merged' "$SANDBOX/a/.sync/sync.log"
+  [ ! -e "$SANDBOX/a/.sync/conflict" ]
   ! grep -q 'commit-tree of the merged tree failed' "$SANDBOX/a/.sync/sync.log"
+  run on a --now
+  assert_success
+  run copies "$ORIGIN" w
+  assert_output 'queue/queued/20261230-090100-w.md'
+}
+
+# settle-twins that runs but keeps no merge (a requeue it could not keep) is a refusal the next round retries:
+# merge_ref returns 3 with the cause, never 2, which would record a conflict and page while sync sat stuck.
+@test "a requeue settle-twins could not keep refuses the merge for a retry, not a recorded conflict" {
+  local t="$SANDBOX/tree/.local"
+  mkdir -p "$t/bin"
+  ln -s "$REPO_ROOT/.local/lib" "$t/lib"; ln -s "$REPO_ROOT/.local/src" "$t/src"
+  cp "$BIN" "$t/bin/store-sync"
+  printf '#!/usr/bin/env bash\n[ "$1 $2" != "store-sync settle-twins" ] || { echo; exit 0; }\nexec %q "$@"\n' \
+    "$REPO_ROOT/.local/bin/agent-core" > "$t/bin/agent-core"; chmod +x "$t/bin/agent-core"
+  peer a; peer b
+  twin b queued 20261230-090000 v; on b --now >/dev/null
+  twin a queued 20261230-090100 w
+  BIN="$t/bin/store-sync" run on a --now
+  run copies "$ORIGIN" w
+  assert_output ''
+  [ ! -e "$SANDBOX/a/.sync/conflict" ]
   run on a --now
   assert_success
   run copies "$ORIGIN" w
