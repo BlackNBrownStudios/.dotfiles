@@ -155,7 +155,7 @@ fn moves(board: &Value, report: &Value) -> Vec<Move> {
     let gated: HashSet<String> = rows
         .iter()
         .filter(|r| open_or_doing(r))
-        .flat_map(tags)
+        .flat_map(sheet::tags)
         .filter_map(|t| t.strip_prefix("after/").map(String::from))
         .collect();
     let dash = |v: &Value| match v {
