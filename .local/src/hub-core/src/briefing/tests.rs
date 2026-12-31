@@ -1340,7 +1340,7 @@ fn overnight_folds_a_flood_of_one_kind_after_three() {
         (0..7)
             .map(|k| {
                 let mut it = item(&format!("orb-{k}"), State::Queued)
-                    .row(&format!("orbit:orb-{k}"))
+                    .row(format!("orbit:orb-{k}").as_str())
                     .priority("normal");
                 it.project = "orbit".into();
                 it.title = crate::display::Shown::name(&format!("fix(orb): step {k} (orb-{k})"));
