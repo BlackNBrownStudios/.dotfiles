@@ -47,12 +47,13 @@ function viewCell(c, col) {
     return `<td>${c.href ? `<a class="tl" href="${esc(c.href)}">${p}</a>` : p}</td>`;
   }
   // A column that takes the room left (hub_core::view::Col::flex) wraps; the rest stay on one line.
-  const cls = [col.num ? "n" : "", col.flex ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
+  // A clamped one (Col::clamp) wraps to two lines and keeps the whole of it in the tip.
+  const cls = [col.num ? "n" : "", col.flex || col.clamp ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
   const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : col.flex ? dotted(c.v) : esc(c.v);
-  // A clamped column (hub_core::view::Col::clamped) shows two lines, the whole on hover.
-  const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : col.clamp ? clamp2(text, c.v) : text;
+  // A clamped column (hub_core::view::Col::clamp) shows two lines, the whole on hover; a bare dash stays plain.
+  const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : col.clamp && c.v && c.v !== "-" ? clamp2(text, c.v) : text;
   const more = c.more?.length ? ` ${viewRuns(c.more)}` : "";
   const ctl = c.ctl ? viewCtl(c.ctl, true) : "";
   // A sole control (a setting's editor) shows the value itself; a lead one goes before it.

@@ -264,6 +264,7 @@ fn session_start(c: &Ctx) -> Option<String> {
     if a.add("yesterday", "day-log show --date <day>", &yesterday) || yesterday.trim().is_empty() {
         if let Some(m) = mark {
             let _ = m.parent().map(std::fs::create_dir_all);
+            // lossy: a missing mark only shows yesterday again next session
             let _ = std::fs::write(m, "");
         }
     }
@@ -327,11 +328,8 @@ fn build_jobs(c: &Ctx) {
         return;
     }
     let line = format!("export CARGO_BUILD_JOBS={jobs}\n");
-    let _ = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(&env_file)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+    let env_file = std::path::Path::new(&env_file);
+    agent_core::files::report_write(env_file, agent_core::files::append(env_file, line));
 }
 
 /// The title line, the holds that bind this session, the fleet orders in force, a signed-out gh and the compaction banner.

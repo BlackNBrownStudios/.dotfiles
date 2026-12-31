@@ -153,6 +153,7 @@ fn build(store: &Path, file: &Path) {
         .iter()
         .map(|(m, p, t)| format!("{m}\t{p}\t{t}\n"))
         .collect();
+    // lossy: a cache; one not written is rebuilt on the next read
     let _ = agent_core::files::replace_stamped(file, text.as_bytes(), stamp);
 }
 

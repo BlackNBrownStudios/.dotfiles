@@ -67,12 +67,12 @@ impl Ctx {
         self.append(&format!("[{stamp}] {line}\n"));
     }
 
-    /// `text` at the end of the log, its dir made first; a log that cannot be written loses it.
+    /// `text` at the end of the log, its dir made first; a log that cannot be written says so.
     fn append(&self, text: &str) {
         if let Some(dir) = self.log.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = agent_core::files::append(&self.log, text);
+        agent_core::files::report_write(&self.log, agent_core::files::append(&self.log, text));
     }
 
     /// Print the line and log it.

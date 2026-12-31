@@ -77,7 +77,7 @@ A runner's budget (`BUDGET_CALL_USD`, and a `BUDGET_DAY_USD` or `MAX_CALLS_HOUR`
 
 - `agentctl load_agent` (every verb) lays the override over the conf's `ENABLED`, so the timer follows, and `agentctl enabled <id>` is the unit's start check, so a hand start of an off runner refuses too.
 - `agentctl-run` refuses a call of an off runner, a hand call too, exit 75 ("call not made"). A call runner (`KIND=call`) has no timer, so this is its only switch (`kblab runner disable ask-judge` stops the judge).
-- The unit (`agentctl@.service`) runs `eval "$(settings env runner.<id>)"` before `exec ${COMMAND}`, exiting 1 on a malformed row.
+- The unit (`agentctl@.service`) runs `eval "$(settings env runner.<id>)"` before `exec ${COMMAND}`, exiting 1 on a malformed row. It unsets another group's key whose default is a line of that runner's conf (`dispatch.MAX_LOAD`), which the unit's EnvironmentFile set, so its reader takes the live setting.
 
 A window on `ENABLED` refuses starts from its first moment, and `agentctl reload` removes the timer; nothing runs at its end, so the timer returns when `dotfiles-autopull`'s `reload --if-stale` sees it lag. No hold stops the inbox runners as a whole: each runner's `ENABLED` does, and a board's `#intake/paused` closes that board.
 
@@ -87,7 +87,7 @@ A non-Claude source's caps and `alert=off` have no rows: they are tokens on its 
 
 ## Dispatch, queue and intake
 
-Only `dispatch.MAX_LOAD` and `dispatch.YOUNG_SESSION_MIB` have rows, defaulting to their `DISPATCH_` lines in `~/.config/agentctl/agents/fleet-dispatch.conf`; `dispatch_conf_pairs` (`.local/lib/dispatch-conf.sh`, and fleet's `dispatch_conf.rs`) puts each live override ahead of the conf lines, and a `DISPATCH_*` variable beats both. Every other `DISPATCH_` line is a conf line with no row. Dispatch's fixed values are `.local/src/fleet/src/dispatch_constants.rs` (shell: `fleet-dispatch store constants`); the class mix is `.config/fleet-dispatch/classes.json`.
+Only `dispatch.MAX_LOAD` and `dispatch.YOUNG_SESSION_MIB` have rows, defaulting to their `DISPATCH_` lines in `~/.config/agentctl/agents/fleet-dispatch.conf`; `dispatch_conf_pairs` (fleet's `dispatch_conf.rs`) puts each live override ahead of the conf lines, and a `DISPATCH_*` variable beats both. Every other `DISPATCH_` line is a conf line with no row. Dispatch's fixed values are `.local/src/fleet/src/dispatch_constants.rs` (shell: `fleet-dispatch store constants`); the class mix is `.config/fleet-dispatch/classes.json`.
 
 Session timers and retention bounds are not settings: each lives with its one reader (fleet `src/sessions/defaults.conf`, `src/shepherd/defaults.conf`, `src/defaults.rs`, `src/presence.rs`, `src/queue/handoffprune.rs`; the gh reserve in `.local/lib/gh-budget.sh`), and its env variable wins for a test or a hand run.
 
