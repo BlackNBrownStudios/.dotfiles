@@ -20,6 +20,9 @@ setup() {
   # The attach, relink and restart steps (`agent-core autopull`): the sandbox's built front, never the checkout's link,
   # which a sandbox checkout has no build for.
   export DOTFILES_AGENT_CORE="$SANDBOX/bin/agent-core"
+  # The /proc a pass reads for the processes that run a checkout build (pane-bins, restart's panes): a fixture dir, never
+  # the runner's own (runs).
+  export DOTFILES_AUTOPULL_PROC="$SANDBOX/proc"
   pair pub "$PUB"
   pair priv "$PRIV"
 }
@@ -105,6 +108,30 @@ q_crate() {
 unit() {
   printf '%s\n' "$2" >"$NOTES_FIXTURE/systemctl.show.$1.service.ActiveState"
   printf '@%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.service.ActiveEnterTimestamp"
+}
+
+# proc_runs <bin> -> a process runs the checkout's build of <bin>: a pid in the /proc fixture whose exe is that binary, printed
+proc_runs() {
+  local pid
+  mkdir -p "$DOTFILES_AUTOPULL_PROC"
+  pid=$((4000 + $(find "$DOTFILES_AUTOPULL_PROC" -mindepth 1 -maxdepth 1 | wc -l)))
+  mkdir -p "$DOTFILES_AUTOPULL_PROC/$pid"
+  ln -s "$(cd "$PUB" && pwd -P)/.local/src/target/release/$1" "$DOTFILES_AUTOPULL_PROC/$pid/exe"
+  printf '%s\n' "$pid"
+}
+
+# runs <bin> -> a tmux pane's root process runs the checkout's build of <bin> (proc_runs): the server's socket, and a tmux
+# stub whose pane list (`agent-core autopull pane-bins`' format: id, pid, where) names it
+runs() {
+  local sock="$TMUX_TMPDIR/tmux-$(id -u)/hub"
+  mkdir -p "${sock%/*}"
+  [ -S "$sock" ] || unix_sock "$sock"
+  proc_runs "$1" >>"$NOTES_FIXTURE/pane.pids"
+  tmux_script <<'BODY'
+#!/usr/bin/env bash
+case " $* " in *' list-panes '*) awk '{ print "%" NR, $0, "hub:w" NR }' "$NOTES_FIXTURE/pane.pids" ;; esac
+exit 0
+BODY
 }
 
 # hold_lock [file]: another process's lock, the pass lock with no file, on fd $held until the test closes it

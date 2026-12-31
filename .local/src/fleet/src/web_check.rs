@@ -24,7 +24,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::{env_set, json};
+use crate::env_set;
+use fleet_base::json;
 
 /// The checks' budgets: the most ms any tab may take, cold and warm.
 #[derive(Debug, Default, PartialEq)]
@@ -146,9 +147,12 @@ fn shot(local: Option<&Path>, budget: u64, secs: Option<u64>, tmp: &Path) -> Sho
     .stdin(Stdio::null());
     // agent-web-shot --login runs fleet-lease; a unit's, a runner's or a probe's PATH may lack ~/.local/bin.
     if let Some(b) = &bin {
-        c.env("PATH", format!("{}:{}", b.display(), crate::var("PATH")));
+        c.env(
+            "PATH",
+            format!("{}:{}", b.display(), fleet_base::var("PATH")),
+        );
     }
-    match crate::output(&mut c) {
+    match fleet_base::output(&mut c) {
         Ok(o) => Shot::read(
             &String::from_utf8_lossy(&o.stdout),
             &String::from_utf8_lossy(&o.stderr),
@@ -205,7 +209,8 @@ pub mod deploy {
         c.args(["--user", "show", UNIT, "-p", "Environment", "--value"])
             .stdin(Stdio::null())
             .stderr(Stdio::null());
-        let env = crate::output(&mut c).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        let env =
+            fleet_base::output(&mut c).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
         port(&env.unwrap_or_default())
     }
 
@@ -230,7 +235,7 @@ pub mod deploy {
         .arg(format!("http://127.0.0.1:{port}/healthz"))
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-        crate::status(&mut c).is_ok_and(|s| s.success())
+        fleet_base::status(&mut c).is_ok_and(|s| s.success())
     }
 
     /// One pass's summary and its exit: 0 under budget, 1 over it, 2 it could not run.
@@ -253,7 +258,7 @@ pub mod deploy {
     }
 
     pub fn run(_args: &[String]) -> i32 {
-        let local = crate::front::local().ok();
+        let local = fleet_base::checkout::local().ok();
         let Some(tmp) = TempDir::new("agent-web-deploy-check") else {
             return die("cannot make a temp dir in /tmp");
         };
@@ -308,7 +313,7 @@ pub mod seat {
             if e.str_at("via") != "web" || at < since || e.at("outcome").as_str() == Some("ok") {
                 continue;
             }
-            let when = crate::clock::local_minute(at)[5..].replace('T', " ");
+            let when = fleet_base::clock::local_minute(at)[5..].replace('T', " ");
             let target = e.at("target").as_str().unwrap_or_default();
             out.push(format!(
                 "{when} {} {target} {}",
@@ -369,7 +374,7 @@ pub mod seat {
             .filter(|m| *m > since)
         {
             since = m;
-            let at = crate::clock::local_minute(m)[5..].replace('T', " ");
+            let at = fleet_base::clock::local_minute(m)[5..].replace('T', " ");
             window = format!("since the fix at {at}");
         }
         let Ok(failed) = failed(&text, since) else {
@@ -393,10 +398,10 @@ pub mod seat {
     }
 
     pub fn run(_args: &[String]) -> i32 {
-        let local = crate::front::local().ok();
+        let local = fleet_base::checkout::local().ok();
         let (mut unread, mut reasons) = (Vec::new(), Vec::new());
         tabs(local.as_deref(), &mut unread, &mut reasons);
-        commands(crate::clock::now(), &mut unread, &mut reasons);
+        commands(fleet_base::clock::now(), &mut unread, &mut reasons);
         // A trip outranks an unread: what was read is a fault on its own.
         if !reasons.is_empty() {
             println!("reason: {}", reasons.join("; "));

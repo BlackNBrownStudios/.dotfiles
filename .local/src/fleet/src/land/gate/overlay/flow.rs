@@ -6,8 +6,8 @@
 
 use super::*;
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 use std::rc::Rc;
 
 /// A gate's conf with every default and no override: its checkout DIR, the private checkout PRIVATE, its clones under
@@ -22,6 +22,7 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         fetch_timeout: FETCH_TIMEOUT.into(),
         suite_timeout: SUITE_TIMEOUT.into(),
         search: Box::new(|_, _| Ok(None)),
+        queued: Box::new(|_| Ok(false)),
         said: RefCell::default(),
     }
 }
@@ -43,7 +44,7 @@ const BATS: &str = "#!/bin/sh\n[ \"$1\" = --tap ] && shift\nexec sh \"$1\"\n";
 const ORIGIN: &str = "https://forge.example/kblack0610/.dotfiles-private.git";
 
 fn put(path: &str, body: &str) {
-    crate::test_util::write(Path::new(path), body);
+    fleet_base::test_util::write(Path::new(path), body);
 }
 
 fn exe(path: &str, body: &str) {
@@ -58,7 +59,7 @@ fn g(dir: &str, args: &[&str]) -> String {
     git(&all).unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")))
 }
 
-/// A script for one case: a call through `crate::output` to the sandbox repos' git, the real forge-pr fetch, the
+/// A script for one case: a call through `fleet_base::output` to the sandbox repos' git, the real forge-pr fetch, the
 /// CI agent-core the gate copied in or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
 fn script() -> Script {
     let s = Script::new();
@@ -198,17 +199,12 @@ impl Fx {
         g(&self.public, &["commit", "-qm", file]);
     }
 
-    /// Public main and the PR head take `.local/bin/NAME`, then the head deletes it, as #7484 deleted
+    /// Public main and the PR head take FILE, executable and holding BODY, then the head deletes it, as #7484 deleted
     /// agentctl-inbox-triage.
-    fn head_deletes_bin(&self, name: &str) {
-        self.head_deletes(&format!(".local/bin/{name}"));
-    }
-
-    /// Public main gains the command at BIN, which the PR head then deletes.
-    fn head_deletes(&self, bin: &str) {
-        let p = &self.public;
+    fn head_deletes(&self, file: &str, body: &str) {
+        let (p, bin) = (&self.public, file);
         g(p, &["checkout", "-q", "main"]);
-        exe(&format!("{p}/{bin}"), "#!/bin/sh\n");
+        exe(&format!("{p}/{bin}"), body);
         g(p, &["add", "-A"]);
         g(p, &["commit", "-qm", "the tool"]);
         g(p, &["push", "-q", "origin", "HEAD:main"]);
@@ -295,10 +291,10 @@ fn a_gate_killed_past_its_trap_leaves_nothing_a_dead_gates_dir_and_any_other_ove
 ) {
     let mut f = Fx::new("ov-sweep");
     f.private_main("a\nb\n");
-    let mut gone = crate::spawn(&mut Command::new("true")).unwrap();
+    let mut gone = fleet_base::spawn(&mut Command::new("true")).unwrap();
     let dead = gone.id();
     gone.wait().unwrap();
-    let mut live = crate::spawn(Command::new("tail").args(["-f", "/dev/null"])).unwrap();
+    let mut live = fleet_base::spawn(Command::new("tail").args(["-f", "/dev/null"])).unwrap();
     let root = f.root();
     let (dead_dir, other, live_dir) = (
         root.join(format!("overlay.{dead}")),
@@ -341,7 +337,7 @@ fn the_private_pr_is_searched_under_the_owner_of_the_private_checkouts_origin_no
 ) {
     let mut f = Fx::new("ov-owner");
     f.private_pr(7);
-    f.repo = "kblack0610-lab/.dotfiles".into();
+    f.repo = REPO.into();
     assert!(f
         .refused()
         .contains("until kblack0610/.dotfiles-private#7 lands"));
@@ -365,7 +361,7 @@ fn a_private_checkout_whose_origin_names_no_owner_refuses_the_search_never_the_p
             "origin-without-owner",
         ],
     );
-    f.repo = "kblack0610-lab/.dotfiles".into();
+    f.repo = REPO.into();
     // A dotfiles landing whose search failed reads the pair hold first: no grant names, and no hold stands.
     let s = script();
     s.on("grant-names", 1, "", "").ok("check forgejo", "");
@@ -421,7 +417,7 @@ fn a_head_that_deletes_a_command_a_private_conf_and_script_still_run_is_refused_
         ".local/bin/caller",
         "#!/bin/sh\n\"$HOME/.local/bin/tool\" --backlog || true\n",
     );
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     let why = f.refused();
     for caller in [CONF, ".local/bin/caller"] {
         assert!(
@@ -451,7 +447,7 @@ fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refuse
         unit,
         "ExecStart=/bin/bash -c '. %h/.config/shared-hooks/tool; exec x'\n",
     );
-    f.head_deletes(".config/shared-hooks/tool");
+    f.head_deletes(".config/shared-hooks/tool", TOOL);
     let why = f.refused();
     for caller in [CONF, skill, unit] {
         assert!(
@@ -472,7 +468,7 @@ fn the_same_deletion_lands_once_the_private_half_is_on_main() {
         CONF,
         "# was .local/bin/tool\nCOMMAND=\"$HOME/.local/bin/notes sweep --watch\"\n",
     );
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     assert!(f.passed().contains("the queue doc suites pass with #42"));
 }
 
@@ -482,7 +478,7 @@ fn a_deletion_whose_private_pr_calls_the_replacement_the_head_adds_lands_public_
     let mut f = Fx::new("ov-calls-both");
     f.private_main("a\nb\n");
     f.private_main_has(CONF, "COMMAND=\"$HOME/.local/bin/tool --watch\"\n");
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     f.head_has(".local/bin/tool2", "#!/bin/sh\n");
     g(&f.private, &["checkout", "-qb", "to-tool2"]);
     put(
@@ -512,8 +508,94 @@ fn a_deleted_command_the_private_bin_still_has_holds_nothing() {
     f.private_main("a\nb\n");
     f.private_main_has(CONF, "COMMAND=\"$HOME/.local/bin/tool --watch\"\n");
     f.private_main_has(".local/bin/tool", "#!/bin/sh\n");
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     assert!(f.passed().contains("the queue doc suites pass with #42"));
+}
+
+/// A tool's body, and a library that defines canary_top_up, which #7368 deleted.
+const TOOL: &str = "#!/bin/sh\n";
+const LIB: &str = ".local/lib/canary.py";
+const TOP_UP: &str = "def canary_top_up():\n    pass\n";
+const QUEUE: &str = ".config/agentctl/QUEUE.md";
+
+#[test]
+fn a_head_that_deletes_a_function_a_private_doc_still_names_is_refused_naming_the_line() {
+    // ar-12484: the replay of #7368, which deleted canary_top_up while private QUEUE.md still named it.
+    let mut f = Fx::new("ov-docs");
+    f.private_main("a\nb\n");
+    f.private_main_has(QUEUE, "# Queue\nA pass runs `canary_top_up` nightly.\n");
+    f.head_deletes(LIB, TOP_UP);
+    let why = f.refused();
+    assert!(
+        why.contains("docs: private .config/agentctl/QUEUE.md:2 names `canary_top_up`, which this landing deletes"),
+        "{why}"
+    );
+    assert!(
+        why.contains("no open Forgejo .dotfiles-private PR names hc-x"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_deletion_no_doc_names_in_a_code_span_lands() {
+    // The negative control: prose about the function, and a longer name in a span, name nothing it deletes.
+    let mut f = Fx::new("ov-docs-prose");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        QUEUE,
+        "canary_top_up ran nightly; `canary_top_up_v2` runs now.\n",
+    );
+    f.head_deletes(LIB, TOP_UP);
+    assert!(f.passed().contains("the queue doc suites pass with #42"));
+}
+
+#[test]
+fn a_head_that_deletes_a_file_a_public_doc_still_names_is_refused_with_no_private_pr_asked_for() {
+    let mut f = Fx::new("ov-docs-public");
+    f.private_main("a\nb\n");
+    f.head_has(
+        "docs/run.md",
+        "Run:\n\n```\npython3 ~/.local/lib/canary.py --once\n```\n",
+    );
+    f.head_deletes(LIB, "pass\n");
+    let why = f.refused();
+    assert!(
+        why.contains("deletes what a public doc still names"),
+        "{why}"
+    );
+    for name in [".local/lib/canary.py", "canary.py"] {
+        assert!(
+            why.contains(&format!("docs: public docs/run.md:4 names `{name}`")),
+            "{why}"
+        );
+    }
+    assert!(!why.contains("Forgejo"), "{why}");
+}
+
+#[test]
+fn a_private_pr_that_drops_the_mention_lands_first() {
+    let mut f = Fx::new("ov-docs-private-pr");
+    f.private_main("a\nb\n");
+    f.private_main_has(QUEUE, "A pass runs `canary_top_up` nightly.\n");
+    f.head_deletes(LIB, TOP_UP);
+    g(&f.private, &["checkout", "-qb", "drop-mention"]);
+    put(
+        &format!("{}/{QUEUE}", f.private),
+        "A pass tops nothing up.\n",
+    );
+    g(&f.private, &["commit", "-qam", "drops the mention"]);
+    g(
+        &f.private,
+        &["push", "-q", "origin", "HEAD:refs/pull/12/head"],
+    );
+    g(&f.private, &["checkout", "-q", "main"]);
+    f.private_pr(12);
+    let why = f.refused();
+    assert!(
+        why.contains("until kblack0610/.dotfiles-private#12 lands"),
+        "{why}"
+    );
+    assert!(why.contains("--partial"), "{why}");
 }
 
 #[test]
@@ -827,7 +909,7 @@ fn no_ci(s: &Script) {
 
 /// The gate's refusal for REV, whose agent-core no CI build fits for WHY: it names the remedy and built nothing.
 fn no_build(rev: &str, why: &str) -> String {
-    format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml on the head has built it; a head behind origin/main merges it and pushes first, so CI builds the tree that lands", short(rev))
+    format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml has built the head and, for a head behind origin/main, the merge queue has built its tip", short(rev))
 }
 
 #[test]
@@ -847,6 +929,53 @@ fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_is_refused_naming_t
     assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
     assert!(!said.join("\n").contains("suites pass"));
     assert!(!said.join("\n").contains("builds here"));
+}
+
+/// A head whose suite runs agent-core (`core_head`), behind main by one commit, with no CI build of any tree.
+fn core_head_behind(f: &Fx) -> Script {
+    core_head(f);
+    let public = &f.public;
+    g(public, &["checkout", "-q", "main"]);
+    put(&format!("{public}/later"), "x\n");
+    g(public, &["add", "-A"]);
+    g(public, &["commit", "-qm", "main moves on"]);
+    g(public, &["push", "-q", "origin", "main"]);
+    g(public, &["checkout", "-q", "pr-42"]);
+    g(public, &["fetch", "-q", "origin"]);
+    let s = script();
+    no_ci(&s);
+    s
+}
+
+#[test]
+fn a_queued_head_behind_main_is_not_checked_again_and_an_unqueued_one_still_is() {
+    // ar-12802: #7884 waited in main's merge queue, and a re-run refused it at this gate, though the run that enqueued it
+    // had gated that head and the queue's branch lock refuses any push to it.
+    let mut f = Fx::new("ov-queued");
+    let _s = core_head_behind(&f);
+    f.tweak = |c| c.queued = Box::new(|_| Ok(true));
+    let said = f.passed();
+    assert_eq!(said, "overlay: #42 is in the merge queue, which a run gated at this head and which builds it merged with origin/main itself, so it is not checked again");
+    assert!(!f.root().exists());
+    f.tweak = |_| {};
+    let why = f.refused();
+    assert!(why.contains("has no CI build of the same inputs"), "{why}");
+}
+
+#[test]
+fn a_queue_read_that_fails_runs_the_gate() {
+    let mut f = Fx::new("ov-queue-read");
+    let _s = core_head_behind(&f);
+    f.tweak = |c| c.queued = Box::new(|_| Err("HTTP 502".into()));
+    let (got, said) = f.land();
+    assert!(
+        matches!(got, Err(Stop::Die(ref why)) if why.contains("has no CI build of the same inputs")),
+        "{got:?}"
+    );
+    assert_eq!(
+        said[0],
+        "overlay: whether #42 is in the merge queue could not be read (HTTP 502), so the gate runs"
+    );
 }
 
 #[test]
@@ -942,21 +1071,14 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     let mut f = Fx::new("ov-ci-merged");
     core_head(&f);
     let public = f.public.clone();
-    g(&public, &["checkout", "-q", "main"]);
-    put(
-        &format!("{public}/.local/src/fleet/Cargo.toml"),
-        "[package]\n",
+    let base = main_takes(
+        &f,
+        &[
+            (".local/src/fleet/Cargo.toml", "[package]\n"),
+            ("other", "main moves\n"),
+        ],
     );
-    put(&format!("{public}/other"), "main moves\n");
-    g(&public, &["add", "-A"]);
-    g(&public, &["commit", "-qm", "main moves"]);
-    g(&public, &["push", "-q", "origin", "main"]);
-    g(&public, &["checkout", "-q", "pr-42"]);
-    g(&public, &["fetch", "-q", "origin"]);
-    let (base, head) = (
-        g(&public, &["rev-parse", "origin/main"]),
-        g(&public, &["rev-parse", "HEAD"]),
-    );
+    let head = g(&public, &["rev-parse", "HEAD"]);
     let fleet = g(&public, &["rev-parse", "origin/main:.local/src/fleet"]);
     let s = script();
     ci_run_on(&s, &base, "12", fleet);
@@ -972,6 +1094,180 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     );
     assert!(!said.contains("builds here"), "{said}");
     assert_eq!(s.count("run download 11 "), 0);
+}
+
+/// The head adds `.local/src/fleet/head.rs` and main, moved on since, adds `main.rs` beside it, so the fleet tree of
+/// the tree that lands is neither side's (#7854 against a main that kept touching fleet, ar-12798). It returns the base
+/// tip, the head and the fleet ids of the base tip and the head.
+/// Public main, pushed from the PR's clone, takes each FILE with its body, as landings ahead of the PR do, and the clone
+/// is back on the PR with origin/main fetched. It returns the new base tip.
+fn main_takes(f: &Fx, files: &[(&str, &str)]) -> String {
+    let public = &f.public;
+    g(public, &["checkout", "-q", "main"]);
+    for (file, body) in files {
+        put(&format!("{public}/{file}"), body);
+    }
+    g(public, &["add", "-A"]);
+    g(public, &["commit", "-qm", "main moves"]);
+    g(public, &["push", "-q", "origin", "main"]);
+    g(public, &["checkout", "-q", "pr-42"]);
+    g(public, &["fetch", "-q", "origin"]);
+    g(public, &["rev-parse", "origin/main"])
+}
+
+fn both_touch_fleet(f: &Fx) -> (String, String, String, String) {
+    core_head(f);
+    let public = f.public.clone();
+    f.head_has(".local/src/fleet/head.rs", "head\n");
+    let base = main_takes(
+        f,
+        &[
+            (".local/src/fleet/Cargo.toml", "[package]\n"),
+            (".local/src/fleet/main.rs", "main\n"),
+        ],
+    );
+    let head = g(&public, &["rev-parse", "HEAD"]);
+    let ids = |rev: &str| g(&public, &["rev-parse", &format!("{rev}:.local/src/fleet")]);
+    (ids(&base), ids(&head), base, head)
+}
+
+#[test]
+fn a_head_behind_a_main_that_moved_fleet_again_lands_on_the_heads_run_when_the_base_tips_own_build_fits(
+) {
+    // ar-12798: #7854 failed 3 runs, each merge-up stale again by the time CI built it.
+    let mut f = Fx::new("ov-ci-stale");
+    let (base_fleet, head_fleet, base, head) = both_touch_fleet(&f);
+    let s = script();
+    ci_run_on(&s, &base, "12", base_fleet);
+    ci_run_on(&s, &head, "11", head_fleet);
+    s.ok("actions/workflows/tests.yml", "");
+    let said = f.passed();
+    assert!(said.contains("is behind origin/main"), "{said}");
+    assert!(
+        said.contains("is tests.yml run 12's build of the same inputs"),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!("and at the base tip {} is the head's tests.yml run 11, built before main's newest commits", short(&base))),
+        "{said}"
+    );
+    assert!(
+        said.contains("the queue doc suites pass with #42"),
+        "{said}"
+    );
+    assert_eq!(s.count("run download 11 "), 1);
+}
+
+#[test]
+fn a_head_behind_main_whose_base_tip_has_no_build_of_its_own_is_still_refused() {
+    // ar-12798: the head's run stands in only for main's commits that a fitting build of the base tip covers. Main moves
+    // without the fleet crate, so the base tip needs no build and none fit it; the head's run fetches but built other
+    // inputs.
+    let mut f = Fx::new("ov-ci-stale-nobase");
+    core_head(&f);
+    main_takes(&f, &[("other", "main moves\n")]);
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let s = script();
+    ci_run_on(&s, &head, "11", "0".repeat(40));
+    s.ok("actions/workflows/tests.yml", "");
+    let why = f.refused();
+    assert!(
+        why.contains("has no CI build of the same inputs (run 11: .local/src/fleet is"),
+        "{why}"
+    );
+    assert!(!why.contains("the head's tests.yml run"), "{why}");
+    assert_eq!(s.count("run download 11 "), 1);
+}
+
+/// The PR goes onto port/x, a port branch that holds the fleet crate and the suite that runs agent-core (`core_head`),
+/// and the head is one commit on from its tip, which it returns. The first rule added answers, so a test adds the
+/// workflow_dispatch read before the tip's runs (`port_runs`).
+fn onto_port(f: &mut Fx) -> String {
+    core_head(f);
+    g(&f.public, &["push", "-q", "origin", "HEAD:port/x"]);
+    let tip = g(&f.public, &["rev-parse", "HEAD"]);
+    f.head_has("other", "the head moves\n");
+    f.c.base = "port/x".into();
+    tip
+}
+
+/// The port tip's only tests.yml run with a fleet-bin is 21, its own PR's, which built it merged with main (#7745);
+/// the head has none, and a workflow_dispatch the gate starts is answered.
+fn port_runs(s: &Script, tip: &str) {
+    ci_run_on(s, tip, "21", "0".repeat(40));
+    s.ok("tests.yml/dispatches", "");
+    s.ok("actions/workflows/tests.yml", "");
+}
+
+/// The refusal for the port tip TIP, which run 21 does not fit, naming REMEDY.
+fn port_refusal(f: &Fx, tip: &str, remedy: &str) -> String {
+    let fleet = g(
+        &f.public,
+        &["rev-parse", &format!("{tip}:.local/src/fleet")],
+    );
+    format!(
+        "overlay: agent-core at {t} has no CI build of the same inputs (run 21: .local/src/fleet is {fleet} here, CI built {z}), and the gate builds none here, nothing touched: {remedy}",
+        t = short(tip),
+        z = "0".repeat(40)
+    )
+}
+
+#[test]
+fn a_pr_onto_a_port_branch_whose_tip_has_only_its_own_prs_run_starts_tests_yml_on_it_and_names_that_run(
+) {
+    // ar-12663: tests.yml has no push trigger, so port/dispatch-switch's tip had only its PR's run, merged with main,
+    // and every PR onto it was refused with no remedy that could work.
+    let mut f = Fx::new("ov-port");
+    let tip = onto_port(&mut f);
+    let s = script();
+    s.ok("event=workflow_dispatch", "");
+    port_runs(&s, &tip);
+    let remedy = format!("the gate started tests.yml on port/x (workflow_dispatch), which builds its tip {}: re-run agent-land once it is green (`gh run list -R o/r -w tests.yml -b port/x`)", short(&tip));
+    assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));
+    assert_eq!(
+        s.count("api -X POST repos/o/r/actions/workflows/tests.yml/dispatches -f ref=port/x"),
+        1
+    );
+    assert!(f.clones_gone());
+}
+
+#[test]
+fn a_port_tip_whose_dispatched_run_is_building_or_failed_is_named_and_none_is_started_again() {
+    for (answer, remedy) in [
+        ("31 in_progress ", "tests.yml run 31 on port/x is building its tip {t} (in_progress): re-run agent-land once it is green"),
+        ("31 completed failure", "tests.yml run 31 on port/x built its tip {t} and ended failure: fix it or `gh run rerun 31 -R o/r`, then re-run agent-land once it is green"),
+    ] {
+        let mut f = Fx::new("ov-port-run");
+        let tip = onto_port(&mut f);
+        let s = script();
+        s.ok("event=workflow_dispatch", answer);
+        port_runs(&s, &tip);
+        let remedy = remedy.replace("{t}", short(&tip));
+        assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));
+        assert_eq!(s.count("tests.yml/dispatches"), 0);
+    }
+}
+
+#[test]
+fn a_pr_onto_a_port_branch_lands_on_the_dispatched_build_of_its_tip_and_builds_nothing() {
+    // ar-12663: once the run the gate started is green, its build fits the tip and the head that changes no input.
+    let mut f = Fx::new("ov-port-built");
+    let tip = onto_port(&mut f);
+    let s = script();
+    let fleet = g(
+        &f.public,
+        &["rev-parse", &format!("{tip}:.local/src/fleet")],
+    );
+    ci_run_on(&s, &tip, "22", fleet);
+    s.ok("actions/workflows/tests.yml", "");
+    let said = f.passed();
+    assert_eq!(
+        said.matches("is tests.yml run 22's build of the same inputs, so it builds nothing here")
+            .count(),
+        2,
+        "{said}"
+    );
+    assert_eq!(s.count("dispatches"), 0);
 }
 
 #[test]

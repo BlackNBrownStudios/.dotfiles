@@ -6,7 +6,7 @@
 use super::items::{self, Outcomes};
 use super::kpi::ratio;
 use super::vals::cnt;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
@@ -281,7 +281,7 @@ pub fn table(j: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn vals(lines: &[&str]) -> Vec<Value> {
         lines.iter().map(|l| json::parse(l).unwrap()).collect()

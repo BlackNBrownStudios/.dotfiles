@@ -5,12 +5,12 @@
 //! waited behind it (2026-12-29, ar-12342). The protected-file op and its consent store are called, not copied.
 
 use super::{die, fail, git, Gate, Trees};
-use crate::json::{self, Value};
 use crate::land::gate::ctx::last;
 use crate::land::gate::validate::{protected_list, HUMANS_TURN};
 use crate::land::plumb::{lastline, origin_url};
 use crate::pr_ci::{Checks, Settings};
 use agent_core::forge::remote::url_host;
+use fleet_base::json::{self, Value};
 
 /// The private workflow that runs the public queue doc job. Its checks on the private PR read public main, which lacks
 /// the head until it lands, so they are red by design; the gate's own run of those suites with the pair stands for them.
@@ -85,7 +85,7 @@ fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<
 /// Why THEM's checks on HEAD are not green, None when they are.
 // gate: none
 fn checks(t: &Trees, them: [&str; 4], head: &str) -> Gate<Option<String>> {
-    let r = t.c.op_about(them, ("pr-head-checks", &[], &[head]), &[]);
+    let r = t.c.head_checks_of(them, head);
     if r.rc != 0 {
         return Ok(Some(format!("its checks could not be read: {}", last(&r))));
     }
@@ -107,7 +107,7 @@ fn workflow(text: &str) -> Option<&str> {
         .filter(|n| !n.is_empty())
 }
 
-/// STATUSES (`pr-head-checks`' array) all green but those of the workflow named EXCUSED, else why not.
+/// STATUSES (`head_checks`' array) all green but those of the workflow named EXCUSED, else why not.
 fn unready(statuses: &str, excused: Option<&str>) -> Result<(), String> {
     let all = json::parse(statuses).ok_or_else(|| "its checks do not read as JSON".to_string())?;
     let excused = excused.map(|n| format!("{n} / "));

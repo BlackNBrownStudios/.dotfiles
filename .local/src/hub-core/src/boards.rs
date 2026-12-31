@@ -16,10 +16,6 @@ use crate::session_actions::Runner;
 /// Transitions sent to the Sessions tab: about a day of a busy fleet, sync lines included.
 pub const WATCH_LOG_LINES: usize = 1500;
 
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-}
-
 /// `fleet-sessions`' state document, by the same variables it resolves.
 pub fn fleet_state() -> PathBuf {
     agent_core::vocab::fleet_state_file()
@@ -281,14 +277,19 @@ pub struct Ask {
 
 impl Ask {
     /// Whether the daily Decisions batch lists it: an ask the judge levelled below critical. An
-    /// approval is batched like any other kind (the judge scores its level and never answers it).
-    /// An ask with no level and a critical one are not, since nothing shows they can wait a day,
-    /// and the needs pager pages them (`agent-ask batch`). Nor is one that takes something away
-    /// from other work, at any level: p11Rae waited 4 hours in the batch with no page.
+    /// approval is batched like any other kind (the judge scores its level and never answers it),
+    /// and so is one that takes something away (ar-12410): its `judge_human_only` keeps any wait
+    /// from answering it, and [`Ask::bulk_takes`] keeps Take all picks off it. An ask with no
+    /// level and a critical one are not, since nothing shows they can wait a day, and the needs
+    /// pager pages them (`agent-ask batch`).
     pub fn batchable(&self) -> bool {
-        self.audit_of.is_empty()
-            && self.judge_rule != "takes-away"
-            && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+        self.audit_of.is_empty() && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+    }
+
+    /// Whether Take all picks (`agent-ask batch --take`, fleet `ask/due.rs batch_take`) answers it
+    /// with its pick: not an approval, nor one that takes something away, each answered by name.
+    pub fn bulk_takes(&self) -> bool {
+        self.kind != "approval" && self.judge_rule != "takes-away"
     }
 
     /// The judge's verdict as one line, in the words agent-ask's judge_line puts on the CLI card:
@@ -612,7 +613,7 @@ pub fn releases_dir() -> PathBuf {
 
 /// `claude-acct gateway`'s snapshot (the Costs tab's Consumers), where claude-acct writes it.
 pub fn gateway_snapshot() -> PathBuf {
-    fleet_tools::acct::cli::gateway_snapshot(&home())
+    fleet_tools::acct::cli::gateway_snapshot(&agent_core::paths::home_or_empty())
 }
 
 /// `agent-usage tokens snapshot`'s records, one `<YYYY-MM-DD>.json` per day (its `TOKENS_DIR`).
@@ -1072,34 +1073,98 @@ struct Building {
     gone_at: Option<i64>,
 }
 
-/// One lane per session: its bucket over the last day, from the transitions, ending in the bucket
-/// `state.json` shows now. A session whose first change in the window is a stage change was in
-/// that change's `from` bucket before it. `now` is epoch ms and `tz` the zone watch.log's local
-/// times were written in.
-pub fn lanes<Tz: chrono::TimeZone>(
-    state: &Value,
-    transitions: &[Transition],
-    now: i64,
-    tz: &Tz,
-) -> Lanes {
-    use chrono::{NaiveDateTime, Timelike};
-    let t0 = now - LANE_HOURS * 3_600_000;
-    let clock = |ms: i64| {
-        tz.timestamp_millis_opt(ms)
-            .single()
-            .map(|d| format!("{:02}:{:02}", d.hour(), d.minute()))
-            .unwrap_or_default()
-    };
-    let at_of = |ts: &str| {
-        NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M")
-            .ok()
-            .and_then(|n| tz.from_local_datetime(&n).earliest())
-            .map(|d| d.timestamp_millis())
-    };
-    let mut all: Vec<Building> = vec![];
-    let mut index = std::collections::HashMap::<String, usize>::new();
-    let mut lane = |all: &mut Vec<Building>, t: &str| -> usize {
-        *index.entry(t.to_string()).or_insert_with(|| {
+/// `ms` (epoch ms) as `HH:MM` in `tz`.
+fn lane_clock<Tz: chrono::TimeZone>(tz: &Tz, ms: i64) -> String {
+    use chrono::Timelike;
+    tz.timestamp_millis_opt(ms)
+        .single()
+        .map(|d| format!("{:02}:{:02}", d.hour(), d.minute()))
+        .unwrap_or_default()
+}
+
+/// A watch.log local time (`%Y-%m-%d %H:%M` in `tz`) as epoch ms.
+fn lane_at<Tz: chrono::TimeZone>(tz: &Tz, ts: &str) -> Option<i64> {
+    chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M")
+        .ok()
+        .and_then(|n| tz.from_local_datetime(&n).earliest())
+        .map(|d| d.timestamp_millis())
+}
+
+impl Building {
+    /// Ends the open bucket, if any, at `at` as a segment.
+    fn close<Tz: chrono::TimeZone>(&mut self, at: i64, tz: &Tz) {
+        if let Some(key) = self.cur.take() {
+            self.lane.segs.push(LaneSeg {
+                a: self.since,
+                b: at,
+                key,
+                clock_range: format!("{}-{}", lane_clock(tz, self.since), lane_clock(tz, at)),
+            });
+        }
+    }
+
+    /// Applies one transition at `at`; a first stage change opens its `from` bucket at `t0`.
+    fn apply<Tz: chrono::TimeZone>(&mut self, tr: &Transition, at: i64, t0: i64, tz: &Tz) {
+        match tr.kind {
+            "new" => {
+                self.close(at, tz);
+                self.cur = tr.to.clone();
+                self.since = at;
+            }
+            "gone" => {
+                self.close(at, tz);
+                self.gone_at = Some(at);
+            }
+            _ => {
+                if let Some(to) = &tr.to {
+                    if self.cur.is_none() && self.lane.segs.is_empty() {
+                        self.cur = tr.from.clone();
+                        self.since = t0;
+                    }
+                    self.close(at, tz);
+                    self.cur = Some(to.clone());
+                    self.since = at;
+                }
+            }
+        }
+    }
+
+    /// Ends the lane in the bucket `state.json` shows now for session `s`.
+    fn close_live<Tz: chrono::TimeZone>(
+        &mut self,
+        s: &Value,
+        bucket: &str,
+        t0: i64,
+        now: i64,
+        tz: &Tz,
+    ) {
+        self.gone_at = None;
+        if self.cur.is_none() {
+            // Its first bucket starts where its age says; one after earlier segments, where the last ended.
+            self.since = match self.lane.segs.last() {
+                None => {
+                    let age = (s["age_min"].as_f64().unwrap_or(0.0) * 60_000.0) as i64;
+                    t0.max(now - age)
+                }
+                Some(g) => g.b,
+            };
+        }
+        self.cur = Some(bucket.to_string());
+        self.close(now, tz);
+    }
+}
+
+/// The lanes being built, in first-seen order, found by target.
+#[derive(Default)]
+struct LaneBook {
+    all: Vec<Building>,
+    index: std::collections::HashMap<String, usize>,
+}
+
+impl LaneBook {
+    fn get(&mut self, t: &str) -> &mut Building {
+        let all = &mut self.all;
+        let i = *self.index.entry(t.to_string()).or_insert_with(|| {
             all.push(Building {
                 lane: Lane {
                     target: t.to_string(),
@@ -1111,48 +1176,38 @@ pub fn lanes<Tz: chrono::TimeZone>(
                 gone_at: None,
             });
             all.len() - 1
-        })
-    };
-    let close = |l: &mut Building, at: i64| {
-        if let Some(key) = l.cur.take() {
-            l.lane.segs.push(LaneSeg {
-                a: l.since,
-                b: at,
-                key,
-                clock_range: format!("{}-{}", clock(l.since), clock(at)),
-            });
-        }
-    };
+        });
+        &mut self.all[i]
+    }
+
+    fn into_lanes(self) -> Vec<Lane> {
+        self.all
+            .into_iter()
+            .map(|mut l| {
+                l.lane.gone = l.gone_at.is_some();
+                l.lane
+            })
+            .collect()
+    }
+}
+
+/// One lane per session: its bucket over the last day, from the transitions, ending in the bucket
+/// `state.json` shows now. A session whose first change in the window is a stage change was in
+/// that change's `from` bucket before it. `now` is epoch ms and `tz` the zone watch.log's local
+/// times were written in.
+pub fn lanes<Tz: chrono::TimeZone>(
+    state: &Value,
+    transitions: &[Transition],
+    now: i64,
+    tz: &Tz,
+) -> Lanes {
+    let t0 = now - LANE_HOURS * 3_600_000;
+    let mut book = LaneBook::default();
     for tr in transitions {
-        let Some(at) = at_of(&tr.ts).filter(|at| *at >= t0) else {
-            continue;
-        };
-        let i = lane(&mut all, &tr.target);
-        let l = &mut all[i];
-        match tr.kind {
-            "new" => {
-                close(l, at);
-                l.cur = tr.to.clone();
-                l.since = at;
-            }
-            "gone" => {
-                close(l, at);
-                l.gone_at = Some(at);
-            }
-            _ => {
-                if let Some(to) = &tr.to {
-                    if l.cur.is_none() && l.lane.segs.is_empty() {
-                        l.cur = tr.from.clone();
-                        l.since = t0;
-                    }
-                    close(l, at);
-                    l.cur = Some(to.clone());
-                    l.since = at;
-                }
-            }
+        if let Some(at) = lane_at(tz, &tr.ts).filter(|at| *at >= t0) {
+            book.get(&tr.target).apply(tr, at, t0, tz);
         }
     }
-    let vocab = agent_core::vocab::Vocab::from_state(state);
     let mut live = std::collections::HashMap::<&str, &str>::new();
     for s in state["sessions"].as_array().into_iter().flatten() {
         let (Some(t), Some(b)) = (s["target"].as_str(), s["bucket"].as_str()) else {
@@ -1160,33 +1215,14 @@ pub fn lanes<Tz: chrono::TimeZone>(
         };
         let t = agent_core::caller::base(t);
         live.insert(t, b);
-        let i = lane(&mut all, t);
-        let l = &mut all[i];
-        l.gone_at = None;
-        if l.cur.is_none() {
-            // Its first bucket starts where its age says; one after earlier segments, where the last ended.
-            l.since = match l.lane.segs.last() {
-                None => {
-                    let age = (s["age_min"].as_f64().unwrap_or(0.0) * 60_000.0) as i64;
-                    t0.max(now - age)
-                }
-                Some(g) => g.b,
-            };
-        }
-        l.cur = Some(b.to_string());
-        close(l, now);
+        book.get(t).close_live(s, b, t0, now, tz);
     }
-    let mut out: Vec<Lane> = all
-        .into_iter()
-        .map(|mut l| {
-            l.lane.gone = l.gone_at.is_some();
-            l.lane
-        })
-        .collect();
+    let vocab = agent_core::vocab::Vocab::from_state(state);
     let key = |l: &Lane| {
         live.get(l.target.as_str())
             .map_or(usize::MAX, |b| vocab.rank(b))
     };
+    let mut out = book.into_lanes();
     out.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target)));
     Lanes {
         t0,

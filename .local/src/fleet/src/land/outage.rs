@@ -36,9 +36,9 @@ use super::cli::NO_ANSWER;
 use super::gate::ctx::{git, run};
 use super::plumb::{lastline, push_why};
 use super::pr::{body_of, gh, gh_text, pr_args, Pr, PR_FLAGS};
-use crate::call::{emit, need, strs, Call};
-use crate::json::{self, Value};
-use crate::signals::{self, SIGHUP, SIGINT, SIGTERM};
+use fleet_base::call::{emit, need, strs, Call};
+use fleet_base::json::{self, Value};
+use fleet_base::signals::{self, SIGHUP, SIGINT, SIGTERM};
 
 /// The provider-status components whose open incident is a GitHub Actions outage.
 const COMPONENTS: [&str; 2] = ["Actions", "Webhooks"]; // mechanism: the status page's own component names
@@ -98,7 +98,7 @@ fn quiet_secs(given: &str) -> u64 {
 }
 
 fn cut(sha: &str) -> &str {
-    sha.get(..12).unwrap_or(sha)
+    crate::text::prefix(sha, 12)
 }
 
 /// The open incidents in provider-status's `--json GitHub` output; None when it holds no ok or
@@ -220,7 +220,7 @@ fn quiet(pr: &Pr, remote: &str, head_ref: &str, open_runs: &str) -> Result<(), S
             "{open_runs} runs are open on the head {short}, so the gate judges it: agent-land {n} without --outage"
         ));
     }
-    let window = quiet_secs(&crate::var("AGENT_LAND_OUTAGE_QUIET"));
+    let window = quiet_secs(&fleet_base::var("AGENT_LAND_OUTAGE_QUIET"));
     let head = git(&["rev-parse", "HEAD"])?;
     let tracking = format!("refs/remotes/{remote}/{head_ref}");
     let log = git(&["reflog", "--date=unix", "--format=%H %gd", &tracking]).unwrap_or_default();
@@ -424,7 +424,7 @@ fn counted(out: &str) -> Option<&str> {
 fn first_worker(ssh: &str, slug: &str) -> Result<(String, Vec<String>), String> {
     let found = workers(
         &crate::hosts::roster(),
-        &crate::var("AGENT_LAND_OUTAGE_WORKERS"),
+        &fleet_base::var("AGENT_LAND_OUTAGE_WORKERS"),
         &crate::hosts::this_host(),
     )?;
     first_of(&found, ssh, slug)
@@ -568,7 +568,7 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
     let short = repo.rsplit_once('/').map_or(repo, |(_, r)| r);
     let slug = format!("outage-ci-{}-{short}", pr.n);
     // Local time, as agent-queue reads an at: tag (ar-9207).
-    let at = crate::clock::local_minute(now + RECHECK_S);
+    let at = fleet_base::clock::local_minute(now + RECHECK_S);
     let pr_ref = &pr.pr_ref;
     let detail = format!(
         "{pr_ref} merged at {} by agent-land --outage ({line}). No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R {repo} --ref {base} and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set {slug} tags=at:<an hour on> and stop.",
@@ -585,9 +585,9 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
 
 /// The `--dry-run` line.
 pub(super) fn plan(pr: &str) -> String {
-    let quiet = quiet_secs(&crate::var("AGENT_LAND_OUTAGE_QUIET"));
+    let quiet = quiet_secs(&fleet_base::var("AGENT_LAND_OUTAGE_QUIET"));
     let limit = RUN_TIMEOUT_S;
-    let given = crate::var("AGENT_LAND_OUTAGE_WORKERS");
+    let given = fleet_base::var("AGENT_LAND_OUTAGE_WORKERS");
     let workers = if given.is_empty() {
         "the roster peers but the workstation"
     } else {
@@ -614,7 +614,7 @@ fn step(cmd: &mut Command) -> bool {
         cmd.stderr(Stdio::from(out));
     }
     signals::caught().is_none()
-        && crate::status(cmd.stdin(Stdio::null())).is_ok_and(|s| s.success())
+        && fleet_base::status(cmd.stdin(Stdio::null())).is_ok_and(|s| s.success())
 }
 
 /// The run's worktree and private refs, removed on drop.
@@ -632,7 +632,7 @@ impl Scratch {
     }
 
     fn remove_worktree(&self) {
-        let _ = crate::output(
+        let _ = fleet_base::output(
             self.git()
                 .args(["worktree", "remove", "--force"])
                 .arg(&self.dir)
@@ -645,7 +645,7 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         self.remove_worktree();
         for r in &self.refs {
-            let _ = crate::output(
+            let _ = fleet_base::output(
                 self.git()
                     .args(["update-ref", "-d", r])
                     .stdin(Stdio::null()),
@@ -791,7 +791,7 @@ fn probe(c: &Call) -> Result<i32, String> {
         emit(why);
         return Ok(NOT_STARTED);
     }
-    let docker = crate::status(
+    let docker = fleet_base::status(
         Command::new("docker")
             .args(["info", "--format", "{{.ServerVersion}}"])
             .stdin(Stdio::null()),
@@ -807,7 +807,7 @@ fn worker(c: &Call) -> Result<i32, String> {
         files: c.flag("--files").unwrap_or(""),
     };
     let cache = agent_core::paths::env_path("XDG_CACHE_HOME")
-        .unwrap_or_else(|| PathBuf::from(crate::var("HOME")).join(".cache"));
+        .unwrap_or_else(|| PathBuf::from(fleet_base::var("HOME")).join(".cache"));
     signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
     let got = checkout(need(c, "--slug")?, &c.words)
         .map_err(|why| (NOT_STARTED, why))

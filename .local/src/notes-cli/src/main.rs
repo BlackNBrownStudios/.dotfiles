@@ -113,6 +113,8 @@ struct Cli {
 enum Cmd {
     /// The inbox-triage runner: route the outbox and file each sheet's `## Inbox`, and the `--priority` and `--link` board passes
     InboxTriage(triage::Args),
+    /// The inbox-plan runner: plan each Inbox line triage left for the planner and file it planned, or `--backfill` brief the open agent rows
+    InboxPlan(triage::plan::Args),
     /// Create today's daily note (idempotent), then link refs + backlogs
     Today {
         /// Create today's note for EVERY configured profile, not just the active one
@@ -218,7 +220,7 @@ enum Cmd {
     Board {
         /// Print every open row of every project as JSON instead of writing the board:
         /// every project sheet's open-version rows, across all profiles. READ-ONLY. The
-        /// feed the board UIs read; the row shape is in the README
+        /// feed the board UIs read; the row shape is in notes-cli docs/feed.md
         #[arg(long)]
         json: bool,
         /// With --json: the feed's `done` lists the rows closed in the last N days, the
@@ -357,7 +359,7 @@ enum Cmd {
         #[command(subcommand)]
         sub: Option<CommsCmd>,
     },
-    /// The row grammar `type(area): title` (README "The task row"), for scripts and prompts
+    /// The row grammar `type(area): title` (notes-cli docs/board.md, "The task row"), for scripts and prompts
     /// that would otherwise keep their own copy
     Row {
         #[command(subcommand)]
@@ -570,7 +572,7 @@ struct ProjectsArgs {
     /// is the rows aimed at a later release, agent the part of open tagged `#owner/agent`)
     #[arg(long)]
     stats: bool,
-    /// With --stats, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (README "The project page"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
+    /// With --stats, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (notes-cli docs/projects.md, "The JSON readers"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
     #[arg(long)]
     json: bool,
     /// Print a project's maturity stage; with --set, declare it (a move up runs project-stage-check first).
@@ -1423,6 +1425,9 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Cmd::InboxTriage(a) = &cli.cmd {
         std::process::exit(triage::run(a));
+    }
+    if let Cmd::InboxPlan(a) = &cli.cmd {
+        std::process::exit(triage::plan::run(a));
     }
     if let Some(done) = profile_free(&cli.cmd) {
         return done;

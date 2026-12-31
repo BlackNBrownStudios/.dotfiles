@@ -6,7 +6,7 @@
 //! sealed segment never changes, so git reuses its blob and a sync carries only the tail.
 
 use super::board;
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -145,7 +145,7 @@ impl Log {
         }
         let first = fs::read_to_string(&self.live)
             .ok()
-            .and_then(|t| crate::json::parse(t.lines().next()?))
+            .and_then(|t| fleet_base::json::parse(t.lines().next()?))
             .and_then(|v| v.at("epoch").as_f64())
             .filter(|e| *e >= 0.0 && e.fract() == 0.0)
             .map_or(now, |e| e as i64);

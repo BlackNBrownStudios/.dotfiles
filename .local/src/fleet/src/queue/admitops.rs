@@ -4,8 +4,8 @@
 
 use super::admit::{self, Said};
 use super::cli::EX_NO;
-use crate::call::Call;
-use crate::clock;
+use fleet_base::call::Call;
+use fleet_base::clock;
 use std::path::{Path, PathBuf};
 
 /// A value flag the wrapper always passes; unset reads empty.
@@ -59,8 +59,7 @@ pub(super) fn admission_log(log: &Path, words: [&str; 5]) -> Result<i32, String>
 pub(crate) fn conf_dir() -> PathBuf {
     match std::env::var_os("AGENTCTL_CONF_DIR") {
         Some(d) if !d.is_empty() => d.into(),
-        _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-            .join(".config/agentctl/agents"),
+        _ => agent_core::paths::home_or_empty().join(".config/agentctl/agents"),
     }
 }
 
@@ -70,7 +69,7 @@ mod tests {
 
     #[test]
     fn the_log_writes_its_line() {
-        let s = crate::test_util::Scratch::new("admitops-log");
+        let s = fleet_base::test_util::Scratch::new("admitops-log");
         let log = s.0.join("q/admission.jsonl");
         let words = ["human", "p", "a", "-t", "board-only"];
         assert_eq!(admission_log(&log, words), Ok(0));

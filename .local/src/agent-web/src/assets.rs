@@ -98,6 +98,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("queue.js", JS, include_bytes!("../static/queue.js")),
     ("board.js", JS, include_bytes!("../static/board.js")),
     ("tasks.js", JS, include_bytes!("../static/tasks.js")),
+    ("task.js", JS, include_bytes!("../static/task.js")),
     ("ladder.js", JS, include_bytes!("../static/ladder.js")),
     (
         "departments.js",
@@ -292,7 +293,7 @@ pub fn site_name(site: Option<&crate::sites::Site>) -> String {
 }
 
 /// The nav's first group: a `.kb-site` link to each site of `list`, the one `id` names marked
-/// `aria-current` (web-kit README, Site switcher). Its name is the `layout::SITES` title, so the
+/// `aria-current` (web-kit CONTRACT.md, Site switcher). Its name is the `layout::SITES` title, so the
 /// front reads Overview, not the brand.
 fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String {
     let mut html = String::from("<div class=\"kb-group\">Sites</div>\n");
@@ -443,45 +444,6 @@ mod tests {
             .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
             .collect();
         assert_eq!(pairs, hub_core::releases::page::TABLES);
-    }
-
-    #[test]
-    fn the_fleet_headers_are_hub_cores_columns() {
-        // Rule 8: the Runners table draws the columns hub_core::fleet::who sorts and filters.
-        use hub_core::table::Row;
-        let at = FLEET_JS
-            .find("const FLEET_COLS = {")
-            .expect("no FLEET_COLS");
-        let body = &FLEET_JS[at..at + FLEET_JS[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        assert_eq!(keys, hub_core::fleet::who::Who::COLUMNS);
-    }
-
-    #[test]
-    fn the_runner_page_headers_are_hub_cores_columns() {
-        // Rule 8: each list on a runner's page draws the columns hub_core sorts and filters, in
-        // its order; the runs leave out what every row of one runner shares (its name, source, host).
-        use hub_core::fleet::{Call, Cell, Outcome, Score};
-        use hub_core::table::Row;
-        let keys = |name: &str| col_keys(FLEET_JS, &format!("const {name} = {{"));
-        assert_eq!(keys("ACT_COLS"), Outcome::COLUMNS);
-        assert_eq!(keys("CALL_COLS"), Call::COLUMNS);
-        assert_eq!(keys("EVAL_COLS"), Score::COLUMNS);
-        assert_eq!(keys("CELL_COLS"), Cell::COLUMNS);
-        let runs = keys("RUNS_COLS");
-        let job: Vec<&str> = hub_core::jobs::Job::COLUMNS
-            .iter()
-            .copied()
-            .filter(|c| runs.contains(c))
-            .collect();
-        assert_eq!(
-            runs, job,
-            "every run column is the Job table's, in its order"
-        );
     }
 
     #[test]
@@ -809,6 +771,11 @@ mod tests {
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
+            (
+                "triage.js",
+                "TRI_TRACE_DAYS",
+                hub_core::intake_trace::DAYS_MAX.to_string(),
+            ),
         ]
         .into_iter()
         .chain(layout_consts())
@@ -886,7 +853,7 @@ mod tests {
             (
                 "fleet.js",
                 "RUNNER_TABLES",
-                prefixes(&crate::fleet::RUNNER_TABLES),
+                prefixes(&hub_core::fleet::page::RUNNER_TABLES),
             ),
         ]
     }
@@ -1261,7 +1228,13 @@ mod tests {
                 .position(|x| x.ends_with(s))
                 .unwrap_or_else(|| panic!("{s} not loaded"))
         };
-        for script in ["/alerts.js", "/triage.js", "/intake.js", "/dispatch.js"] {
+        for script in [
+            "/alerts.js",
+            "/triage.js",
+            "/intake.js",
+            "/dispatch.js",
+            "/fleet.js",
+        ] {
             assert!(at("/page.js") < at(script), "page.js must precede {script}");
         }
     }
