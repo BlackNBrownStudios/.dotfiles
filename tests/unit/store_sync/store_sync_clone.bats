@@ -1458,3 +1458,27 @@ EOF
   run show "$ORIGIN" queue/done/2026-11-22/y.md
   assert_line 'status: ok'
 }
+
+@test "a nested checkout under the store (a .git gitfile) is never committed as a gitlink, and one a past sync committed leaves the index (ar-13009)" {
+  peer a
+  local src="$SANDBOX/src"
+  git init -q -b master "$src"
+  git -C "$src" commit -q --allow-empty -m src
+  git -C "$src" worktree add -q "$SANDBOX/a/plans/wt"
+  [ -f "$SANDBOX/a/plans/wt/.git" ] || fail "the fixture is not a gitfile checkout"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  run on a
+  assert_success
+  assert_output --partial "COMPLETE"
+  assert_output --partial "plans/wt is a nested git checkout"
+  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
+  [ -z "$(git -C "$ORIGIN" ls-tree -r master | awk '$1 == "160000"')" ] || fail "a gitlink reached origin: $(git -C "$ORIGIN" ls-tree -r master)"
+  [ -z "$(git -C "$SANDBOX/a" status --porcelain)" ] || fail "the checkout is still dirty: $(git -C "$SANDBOX/a" status --porcelain)"
+  # A gitlink an older sync committed is dropped from the tree; the checkout's files stay on disk.
+  git -C "$SANDBOX/a" update-index --add --cacheinfo "160000,$(git -C "$src" rev-parse HEAD),old/wt"
+  git -C "$SANDBOX/a" commit -q -m 'old gitlink'
+  run on a
+  assert_success
+  [ -z "$(git -C "$ORIGIN" ls-tree -r master | awk '$1 == "160000"')" ] || fail "the old gitlink stayed: $(git -C "$ORIGIN" ls-tree -r master)"
+  [ -f "$SANDBOX/a/plans/wt/.git" ]
+}

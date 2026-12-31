@@ -407,6 +407,26 @@ apply_local_excludes() {
   done
 }
 
+# exclude_nested_checkouts <path>...: a git checkout under the store (a worktree, whose .git is a gitfile,
+# or a clone) stays out of it. git add -A records a live one as a gitlink (mode 160000) whose commit no
+# peer holds, which failed every sync after it (ar-13009). Untracked, ls-files -o names one as its
+# directory with a trailing slash, and that path goes in this clone's info/exclude so add walks past it;
+# one a past sync committed leaves the index (git rm --cached), its files on disk untouched.
+exclude_nested_checkouts() {
+  local ex l p found=()
+  ex=$(g rev-parse --path-format=absolute --git-path info/exclude) && mkdir -p "$(dirname "$ex")" || return 0
+  while IFS= read -r -d '' p; do [[ "$p" == */ ]] && found+=("${p%/}"); done < <(g ls-files -z -o --exclude-standard -- "$@")
+  while IFS= read -r -d '' l; do
+    [[ "$l" == 160000\ * ]] || continue
+    p=${l#*$'\t'}
+    g rm -q --cached -- "$p" && found+=("$p")
+  done < <(g ls-files -z -s -- "$@")
+  for p in "${found[@]+"${found[@]}"}"; do
+    grep -qxF "/$p/" "$ex" 2>/dev/null || printf '/%s/\n' "$p" >> "$ex"
+    log "WARN: $p is a nested git checkout; it stays out of the store (info/exclude)"
+  done
+}
+
 # wake_on_pull -- a sync that pulled an item queued or closed, or a start or pull asked (queue/events), wakes a fleet-dispatch kick (dispatch_wake) on
 # the lease holder, which is where a kick runs: an add or close made in a worker's store clone reaches the
 # holder only through this pull, and the holder's own writers touch .wake themselves (plan
@@ -655,6 +675,7 @@ cmd_sync() {
   apply_remotes
   apply_merge_drivers
   apply_local_excludes
+  exclude_nested_checkouts "${paths[@]}"
   tidy_git_dir
   clear_stale_lock
   heal_head
