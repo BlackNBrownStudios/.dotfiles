@@ -68,6 +68,21 @@ path = "src/bin/agent-ask.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "gh"
+path = "src/bin/gh.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "gh-app"
+path = "src/bin/gh-app.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "gh-run-wait"
+path = "src/bin/gh-run-wait.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-bench"
 path = "src/bin/fleet-bench.rs"
 required-features = ["front"]
@@ -273,6 +288,11 @@ path = "src/bin/fleet-forge.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "skill-drift"
+path = "src/bin/skill-drift.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-core"
 path = "src/bin/agent-core.rs"
 required-features = ["front"]
@@ -340,6 +360,16 @@ required-features = ["front"]
 [[bin]]
 name = "project-map"
 path = "src/bin/project-map.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "settings"
+path = "src/bin/settings.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "machine-mode"
+path = "src/bin/machine-mode.rs"
 required-features = ["front"]
 
 [[bin]]
