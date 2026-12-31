@@ -66,6 +66,7 @@ SAY_PREFIX='inbox-plan'
 GATE_RC=6       # `ptask file` and `add`: the board's intake (QUEUE.md "Admission") did not take the row
 
 INBOXED_RC=4    # `ptask file` and `ptask add`: the row stays in the Inbox, mostly the door's "not ready for the agent board" (e.g. #size/l)
+NO_LINE_RC=5    # `ptask file`: no Inbox line matches, so the line left the Inbox (filed, dropped, edited) while the model planned it
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
 # shellcheck source=../lib/scratch.sh
@@ -444,6 +445,8 @@ file_planned() {
   err="$(<"$errf")"; rm -f -- "$errf"
   [ "$rc" != "$INBOXED_RC" ] || { door_refused "$row" "$err" "$size"; return; }
   [ "$rc" != "$GATE_RC" ] || { gate_kept "$row" "$err" "$size"; return; }
+  # Gone while planned is not a broken plan: nothing to record or refuse (ar-12303).
+  [ "$rc" != "$NO_LINE_RC" ] || { say "$from: left the Inbox while it was planned, not filed: $text"; return 0; }
   [ "$rc" = 0 ] || { refused "$from" "$(tail -n 1 <<<"${err:-not filed}" | clean 160)" "$text"; return 1; }
   # A written row's marker, or the open row a twin joined: then the work is already on the board.
   id="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
