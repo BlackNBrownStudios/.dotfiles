@@ -239,7 +239,7 @@ fn cmd_ptask(
     name: &str,
     owner: Option<Lane>,
     exact: bool,
-    sub: Option<PtaskCmd>,
+    mut sub: Option<PtaskCmd>,
 ) -> Result<i32> {
     let name = project_map::canonical(name);
     let lane = owner.unwrap_or(Lane::Human);
@@ -252,7 +252,7 @@ fn cmd_ptask(
         }
     };
     // A choice is an ask: posted before the lock, which the ask's own `notes ptask add` may take.
-    if let Some(rc) = crate::ptask_decision(prof, log, &name, lane, owner, exact, &sub)? {
+    if let Some(rc) = crate::ptask_decision(prof, log, &name, lane, owner, exact, &mut sub)? {
         return Ok(rc);
     }
     let _lock = write_lock(prof, &sub)?;

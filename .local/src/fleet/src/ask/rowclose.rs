@@ -5,7 +5,7 @@
 
 use super::due::all_files;
 use super::sys::{self, Env, Opt};
-use super::{answer, check, delay, route};
+use super::{answer, check, delay, named};
 use agent_core::asks::{Ask, Scope};
 use std::path::Path;
 
@@ -57,7 +57,7 @@ fn close_on_check(env: &Env, a: &Ask, notes: &Path) -> bool {
     if !check::passes(env, host, cmd) {
         return false;
     }
-    let words = close_words(a, &route::board_of(a), &rid);
+    let words = close_words(a, &named::board_of_row(a, &rid), &rid);
     let ran = sys::run(
         &words.iter().map(String::as_str).collect::<Vec<_>>(),
         &Opt {

@@ -153,7 +153,8 @@ const HUMAN_TYPES: [&str; 2] = ["run", "check"];
 
 /// The one door of the human sheet (capabilities.md: an action only the human can do is a row
 /// there, a choice is an ask), for every writer that puts a row on it: `ptask add` and an outbox
-/// line ([`intake::file`]), triage's `ptask file` ([`refused_on_human_sheet`]) and `owner <id> human`.
+/// line ([`intake::file`]) and triage's `ptask file` ([`refused_on_human_sheet`]); a move of a row
+/// already on a board has [`move_door`].
 /// A person writes any row, and an intake runner relaying their words any but a `decide(`; any
 /// other session, queue item or runner writes only a `run(` or `check(` row whose brief or new `details` carry a `capability: <key>` line naming a key
 /// of the human-only table, and never a `decide(` row (plan pelsae P2, ar-13071). Some refusal, to
@@ -187,26 +188,40 @@ pub(super) fn human_refusal(row: &str, brief: &[String], acts: bool) -> Result<O
     let why = match ty.as_deref() {
         Some("decide") => format!("{id}: a choice is an ask, never a row, so it was not put on the human sheet; post it with `kblab ask add` (its options and a recommendation), and Needs you counts it under Decide"),
         _ if !acts => return Ok(None),
-        Some(t) if HUMAN_TYPES.contains(&t) => {
-            let doc = capabilities_doc();
-            let keys = agent_core::capabilities::keys(&doc);
-            if keys.is_empty() {
-                bail!(
-                    "no capability key could be read from {}, so the row was not put on the human sheet",
-                    doc.display()
-                );
-            }
-            let Some(why) = unkeyed(brief, &keys) else {
-                return Ok(None);
-            };
-            format!(
-                "{id}: {why}, so it was not put on the human sheet. A session puts a row there only for an act of the human-only table of {}, named on a detail line (`--detail \"capability: <key>\"`); anything else stays the agent's",
-                doc.display()
-            )
-        }
+        Some(t) if HUMAN_TYPES.contains(&t) => return key_refusal(&id, brief, "put on"),
         _ => format!("{id}: the human sheet takes an automated writer's row only as `run(area): <the act>` or `check(area): <what to look at>`, with a `capability: <key>` line; a choice is an ask (`kblab ask add`), and anything else stays the agent's (`--owner agent`)"),
     };
     Ok(Some(why))
+}
+
+/// Why `brief` names no key of the human-only table for row `id`, or None; an error when the keys
+/// cannot be read, which is no fault of the row. `verb` says what was not done ("put on", "moved to").
+fn key_refusal(id: &str, brief: &[String], verb: &str) -> Result<Option<String>> {
+    let doc = capabilities_doc();
+    let keys = agent_core::capabilities::keys(&doc);
+    if keys.is_empty() {
+        bail!(
+            "no capability key could be read from {}, so the row was not {verb} the human sheet",
+            doc.display()
+        );
+    }
+    Ok(unkeyed(brief, &keys).map(|why| format!(
+        "{id}: {why}, so it was not {verb} the human sheet. A session puts a row there only for an act of the human-only table of {}, named on a detail line (`--detail \"capability: <key>\"`); a choice is an ask (`kblab ask add`), and anything else stays the agent's",
+        doc.display()
+    )))
+}
+
+/// The door of the human sheet for `owner <id> human`, a row already on a board: a person moves
+/// any row; a session, queue item or runner (the dispatcher's move on the human's `sheet <key>`
+/// answer included) moves one whose brief or new `details` name a key of the human-only table
+/// (plan pelsae P2). Its type is not held to `run(`/`check(`: the row was filed before, and a
+/// refusal here exits `agent_core::capabilities::NO_KEY_EXIT`, which asks only for a key.
+pub(super) fn move_door(writer: &Writer, row: &str, brief: &[String]) -> Result<Option<String>> {
+    if !writer.automated {
+        return Ok(None);
+    }
+    let id = md::row_id(row).unwrap_or_else(|| row.trim().to_string());
+    key_refusal(&id, brief, "moved to")
 }
 
 /// The first open row of a stamped `block` that [`human_refusal`] turns away, with why.
