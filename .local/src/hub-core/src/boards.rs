@@ -1422,7 +1422,7 @@ pub fn due(dir: &Path) -> Due {
 #[cfg(test)]
 mod test_asks;
 #[cfg(test)]
-pub(crate) use test_asks::TestAsks;
+pub(crate) use test_asks::test_asks;
 
 #[cfg(test)]
 mod tests;
