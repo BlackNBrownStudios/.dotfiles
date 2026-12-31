@@ -25,8 +25,9 @@ mod prompt;
 mod proof;
 mod sandbox;
 mod session;
-mod settings;
+pub(crate) mod settings;
 pub mod state;
+mod store_sync;
 pub mod telemetry;
 mod wake;
 mod wt;
@@ -37,7 +38,7 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -85,6 +86,7 @@ pub fn run(args: &[String]) -> i32 {
         "transcript" => session::transcript(rest),
         "state" => state::run(rest),
         "settings" => settings::run(rest),
+        "store-sync" => store_sync::run(rest),
         "telemetry" => telemetry::run(rest),
         "wake" => wake::run(rest),
         "wt" => wt::run(rest),

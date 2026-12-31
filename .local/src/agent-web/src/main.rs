@@ -9,7 +9,7 @@
 //!
 //! Served behind the home cluster ingress (home-config `apps/agents`),
 //! which only proxies; Sign in with Forgejo (see `auth`) is the real gate.
-// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
+// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
 // and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
 #![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
@@ -94,7 +94,7 @@ use axum::{Json, Router};
 use hub_core::home::{Home, Need};
 use hub_core::session_actions::{self as actions, Fail, Failure};
 use hub_core::session_table::{self, Live};
-use hub_core::table::{self, Summary, View};
+use hub_core::table::{self, View};
 use hub_core::{boards, conversation, transcript};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
@@ -276,7 +276,7 @@ async fn serve() -> Result<()> {
     actions::cap_children(child_data_limit());
     // Live reader and writer CLIs at once: the two refresh slots, the warm's step, and a few
     // cold reads and clicks. A slow one past RUN_MAX keeps its place until it ends, so under load
-    // a read waits for one instead of starting beside it (77 processes, 3.1 GB, ar-11780).
+    // a read waits for one instead of starting beside it (77 processes, 3.1 GB).
     const CHILDREN_MAX: usize = 8; // limit(load): live CLIs at once, a read waits for a place
     actions::limit_children(CHILDREN_MAX);
     // The queue table draws a `size` column, so every list here joins the board rows' sizes.

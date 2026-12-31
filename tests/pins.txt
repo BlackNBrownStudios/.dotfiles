@@ -25,13 +25,13 @@ tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_f
 .config/inbox-triage/rules/  @notes
 .config/machine-mode/  @notes
 .config/priority/  @notes
-.config/shared-hooks/project-name.sh  @notes
 .local/lib/agent-proof.sh  @notes
 .local/lib/board-keys.sh  @notes
 .local/lib/chain-kpis.conf  @notes
 .local/lib/cpu-temp.sh  @notes
 .local/lib/end-reasons.conf  @notes
 .local/lib/exit-codes.sh  @notes
+.local/lib/gh-budget.sh  @notes
 .local/lib/human-ask.sh  @notes
 .local/lib/judge.sh  @notes
 .local/lib/pr-ci.sh  @notes

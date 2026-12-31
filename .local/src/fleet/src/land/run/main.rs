@@ -13,7 +13,7 @@ use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
-use crate::land::queue::HAND_REMOVED;
+use crate::land::queue::{Merge, HAND_REMOVED};
 use crate::plans;
 use crate::queue::planscan::realpath_m;
 use fleet_base::signals;
@@ -179,7 +179,7 @@ impl Land {
             return self.merge();
         }
         self.mark_partial()?;
-        let recall = self.queue_op("outage-recall", &[]);
+        let recall = self.c.outage_recall();
         self.outage.line = recall.out.trim_end_matches('\n').into();
         println!("merge: #{} already MERGED, recording it", self.c.pr);
         Ok(())
@@ -280,7 +280,12 @@ impl Land {
     /// The checkout's forge (fj-detect) and, on Forgejo, the token its API calls send; a dry run reads none.
     // gate: none
     fn find_forge(&mut self) -> Gate {
-        let found = self.c.op("fj-detect", &[], &[]).or_else(die)?;
+        let found = self.c.fj_detect().or_else(die)?;
+        if !self.c.fj.is_empty()
+            && found.split_once(' ').map(|(_, fj)| fj) != Some(self.c.fj.as_str())
+        {
+            return die(format!("the item's PR is on {}, but fleet-forge names {found:?} canonical; run from its canonical Forgejo checkout", self.c.fj));
+        }
         if let Some((remote, fj)) = found.split_once(' ') {
             (self.c.remote, self.c.fj) = (remote.into(), fj.into());
             let own = fj.split_once('/').map_or("", |(_, r)| r);
@@ -351,7 +356,9 @@ impl Land {
         self.c.head_ref = next();
         self.head_wt()?;
         self.hold();
-        self.c.pr_ref = pr_ref(&self.url).unwrap_or_else(|| self.c.pr.clone());
+        if self.c.pr_ref.is_empty() {
+            self.c.pr_ref = pr_ref(&self.url).unwrap_or_else(|| self.c.pr.clone());
+        }
         Ok(())
     }
 
@@ -400,13 +407,13 @@ impl Land {
         // A refused handoff is tried once, so the second run has no --handoff: queued already, it waits for the merge, a
         // removal or the cap, reading its entry from the first run's --since. A --partial landing waits on: handed off,
         // its PR would merge with partial: unset (mark_partial), and reap would close the item (ar-11411).
-        let since = (fleet_base::clock::now_f64() as i64).to_string();
+        let since = fleet_base::clock::now_f64() as i64;
         let r = loop {
             let handoff = (!self.c.partial && self.handoff_armed())
                 .then(|| self.waited())
                 .transpose()?
-                .map(|w| (self.k.handoff_after as i64 - w as i64).to_string());
-            let r = self.merge_op(&since, handoff.as_deref());
+                .map(|w| self.k.handoff_after as i64 - w as i64);
+            let r = self.merge_op(since, handoff);
             if r.rc != super::handoff::HANDED_OFF {
                 break r;
             }
@@ -459,40 +466,30 @@ impl Land {
                 self.c.pr
             );
         }
-        let r = self.queue_op("pr-disarm", &[]);
+        let r = self.c.disarm(&self.c.base);
         print!("{}", r.out);
     }
 
-    /// One `pr-merge` op: the enqueue (or the direct merge) and the queue's wait, handed off at HANDOFF seconds.
-    fn merge_op(&mut self, since: &str, handoff: Option<&str>) -> crate::kept::Ran {
+    /// One merge: the enqueue (or the direct merge) and the queue's wait for the entry SINCE, handed off at HANDOFF
+    /// seconds.
+    fn merge_op(&mut self, since: i64, handoff: Option<i64>) -> crate::kept::Ran {
         let queue = self.queue_base();
         let (c, k) = (&self.c, &self.k);
-        let (wait, poll, tries) = (
-            k.wait_timeout.to_string(),
-            k.queue_poll.to_string(),
-            k.queue_tries.to_string(),
-        );
-        let busy = fleet_base::EX_TEMPFAIL.to_string();
-        let mut flags = vec![
-            "--base", &c.base, "--method", &c.method, "--wait", &wait, "--poll", &poll,
-        ];
-        flags.extend([
-            "--item", &c.item, "--busy", &busy, "--tries", &tries, "--since", since,
-        ]);
-        flags.extend(
-            [
-                ("--queue", queue),
-                ("--cross", c.cross),
-                ("--admin", self.admin),
-            ]
-            .iter()
-            .filter(|(_, on)| *on)
-            .map(|(f, _)| *f),
-        );
-        if let Some(at) = handoff {
-            flags.extend(["--handoff", at]);
-        }
-        c.op_live("pr-merge", &flags, &[&c.head])
+        let m = Merge {
+            method: &c.method,
+            base: &c.base,
+            queue,
+            cross: c.cross,
+            admin: self.admin,
+            since: Some(since),
+            wait: k.wait_timeout,
+            poll: k.queue_poll,
+            item: &c.item,
+            busy: fleet_base::EX_TEMPFAIL,
+            tries: k.queue_tries,
+            handoff,
+        };
+        c.merge(&m, &c.head)
     }
 
     /// A run that ends with its PR unmerged takes the auto-merge off, so GitHub never merges a later push no run gated.
@@ -500,7 +497,7 @@ impl Land {
         if !self.armed || self.c.landed || self.c.pr_ref.is_empty() || !self.may_queue() {
             return;
         }
-        let r = self.queue_op("pr-disarm", &[]);
+        let r = self.c.disarm(&self.c.base);
         print!("{}", r.out);
     }
 }
@@ -527,6 +524,27 @@ mod queued;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_adopted_prs_host_must_match_the_canonical_forge_before_any_pr_read() {
+        let s = fleet_base::test_util::calls::Script::new();
+        let mut l = super::super::tests::scripted(&s, "");
+        l.c.dry = true;
+        l.c.repo = "o/r".into();
+        l.c.fj = "forgejo.example/o/r".into();
+        s.ok("fj-detect", "")
+            .ok("fj-detect", "origin other.example/o/r")
+            .ok("fj-detect", "forgejo forgejo.example/o/r");
+        assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
+        assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
+        assert_eq!(l.find_forge(), Ok(()));
+        assert_eq!(l.c.fj, "forgejo.example/o/r");
+        assert!(
+            s.log().iter().all(|c| c.contains("fj-detect")),
+            "{:?}",
+            s.log()
+        );
+    }
 
     #[test]
     fn a_pr_url_names_its_repo_on_either_forge() {

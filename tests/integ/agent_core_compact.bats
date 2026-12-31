@@ -21,7 +21,6 @@ setup() {
   CORE="$REPO_ROOT/.local/bin/agent-core"
 
   mkdir -p "$HOME/.config/shared-hooks"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
 
   PROJECT_DIR="$SANDBOX/alpha"
   mkdir -p "$PROJECT_DIR"

@@ -141,9 +141,9 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
             write_page(a, w, out);
             0
         }
-        // `--tab 'infra runs'` (and the moved `releases builds`) prints the whole CI runs table.
+        // `--tab 'infra runs'` prints the whole CI runs table.
         (Some(Tab::Infra), Some("runs")) => once_runs(a, w, out),
-        // `--tab jobs` prints the whole jobs table, as the Jobs tab did.
+        // `--tab jobs` prints the whole jobs table.
         (Some(Tab::Infra), Some("jobs")) => once_jobs(a, w, out),
         (Some(Tab::Releases), _) => print_releases(a, owned, w, out),
         (Some(Tab::Settings), _) => settingstab::print(section, a.p, w, out),
@@ -158,6 +158,7 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
 fn once_flow(a: &mut App, section: Option<String>) {
     a.tab = Tab::Flow;
     a.line.pipeline = Some(hub_core::pipeline::read());
+    a.line.merges = Some(hub_core::flow::merge_queue::Queues::read());
     // The rail's inbox and Board counts: the board feed's, as the live app reads it.
     a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
     // The Candidates fold, with its `as of`: fleet-dispatch's snapshot, the lease holder's file.

@@ -54,7 +54,7 @@ pub struct Phone {
     /// takes the newest: a host off the fleet lease counts from a state file that stopped.
     pub as_of: Option<i64>,
     /// Home's Needs you card (`cards::needs`) for a chip that lays out figures, not rows: the
-    /// waybar `custom/needs` chip. None when the fleet state could not be read, as the rows.
+    /// waybar board chip's `H:`. None when the fleet state could not be read, as the rows.
     pub needs: Option<crate::cards::Card>,
 }
 

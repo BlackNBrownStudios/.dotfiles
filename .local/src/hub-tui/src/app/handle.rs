@@ -368,6 +368,7 @@ impl App {
                 }
             }
             Msg::Stages(s) => self.line.stages = *s,
+            Msg::Merges(m) => self.line.merges = Some(m),
             Msg::Pipeline(r) => {
                 self.line.pipeline = Some(r);
                 if self.pipeline_read.done() {

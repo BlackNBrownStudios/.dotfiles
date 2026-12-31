@@ -20,13 +20,13 @@ pub struct Phase {
     pub row: Option<String>,
 }
 
-const ROW_MARK: &str = "<!-- row:";
-const MARK_END: &str = " -->";
+pub(crate) const ROW_MARK: &str = "<!-- row:";
+pub(crate) const MARK_END: &str = " -->";
 
 /// A phase line's text around its row mark, and the mark's id: `(before, id, after)`, the spaces
 /// before the mark in neither part. A landed tick writes its proof after the mark. The last mark on
-/// the line is the one; a mark in a code span is words about marks. merge-plan.awk's `mark` reads it so.
-fn row_mark(l: &str) -> Option<(&str, &str, &str)> {
+/// the line is the one; a mark in a code span is words about marks. store_sync::merge_plan's `mark` reads it so.
+pub(crate) fn row_mark(l: &str) -> Option<(&str, &str, &str)> {
     l.rmatch_indices(ROW_MARK).find_map(|(i, _)| {
         let before = &l[..i];
         let (id, after) = l[i + ROW_MARK.len()..].split_once(MARK_END)?;
@@ -57,7 +57,7 @@ pub(crate) fn read(file: &str) -> Option<String> {
 }
 
 /// POSIX `[[:space:]]`.
-fn space(c: char) -> bool {
+pub(crate) fn space(c: char) -> bool {
     matches!(c, ' ' | '\t'..='\r')
 }
 
@@ -103,7 +103,7 @@ fn heads_phases(h: &str) -> bool {
         .is_some_and(|r| r.is_empty() || r.starts_with(space))
 }
 
-/// The plan has a `## Phases` section, the one place plan_phase_append can add a phase.
+/// The plan has a `## Phases` section, the one place planphase::phase_appended (queue planfile::append_phase) can add a phase.
 pub fn has_phases(text: &str) -> bool {
     records(text).any(|l| l.strip_prefix("## ").is_some_and(heads_phases))
 }

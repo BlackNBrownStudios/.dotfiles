@@ -142,7 +142,7 @@ load 'fleet_dispatch_reap_ended'
   agent-queue move fix-crash done --status ok >/dev/null
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   sed -i 's|^merged: .*|merged: o/game#12|' "$f"   # as the item held it, written before the check
-  run close_row fix-crash
+  run row_close fix-crash
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
   assert_equal "$(qfield "$f" merged)" "$OID"
 }
@@ -231,9 +231,9 @@ case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq
   refute_output --partial 'rerun queue item'
   assert_not_called 'gh run rerun'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '.rerun_tries // ""')" ''
-  # NEGATIVE CONTROL: the live read agrees with the prefetch, so the green PR gets its lander.
-  printf 'OPEN - %s PASS\nOPEN - %s PASS\n' "$h2" "$h2" > "$NOTES_FIXTURE/pr.seq"
-  run cmd_reap
+  # NEGATIVE CONTROL: the live read agrees with the prefetch, so the green PR gets its lander (two reaps, two reads each).
+  printf 'OPEN - %s PASS\n' "$h2" "$h2" "$h2" "$h2" > "$NOTES_FIXTURE/pr.seq"
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
 }
 
