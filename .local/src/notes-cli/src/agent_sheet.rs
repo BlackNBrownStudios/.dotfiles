@@ -347,6 +347,10 @@ pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: 
 /// path is its own unit, so projects that share a repo (a monorepo's apps, or a repo and the app
 /// inside it) never overwrite each other's export. False when git, tar or the swap fails; an
 /// earlier export then stays.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a real move: the old export aside and the extracted one (a file or a dir) in its place"
+)]
 fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
     use std::process::{Command, Stdio};
     let dir = checkout.to_string_lossy();
@@ -422,18 +426,13 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
     // The old export moves aside and is deleted only once the new one is in place, so a
     // failed swap puts it back rather than leaving no export at all.
     let had = dest.exists();
-    let swapped = (!had || fs::rename(&dest, &old).is_ok())
-        && {
-            let in_place = fs::rename(&tmp, &dest).is_ok();
-            if !in_place && had {
-                #[allow(
-                    clippy::disallowed_methods,
-                    reason = "a real move: the old export aside and the extracted one (a file or a dir) in its place"
-                )]
-                let _ = fs::rename(&old, &dest);
-            }
-            in_place
-        };
+    let swapped = (!had || fs::rename(&dest, &old).is_ok()) && {
+        let in_place = fs::rename(&tmp, &dest).is_ok();
+        if !in_place && had {
+            let _ = fs::rename(&old, &dest);
+        }
+        in_place
+    };
     clear(&tmp);
     clear(&old);
     swapped
