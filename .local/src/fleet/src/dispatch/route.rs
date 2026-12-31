@@ -659,6 +659,29 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_stacked_validate_starts_on_a_worker_when_this_machine_has_no_slot() {
+        // 2026-12-30: two ready reviews waited on the lease holder at load 5 (ar-12596). The
+        // worker's worktree is cut from the PR head: stack_base reads it, wt new --host forwards it
+        // as --base (tests/integ/worktree.bats, ar-11821).
+        let dir = env!("CARGO_MANIFEST_DIR");
+        let mut p = placer(r#"{"stacked_on":"validate-x=o/r#1"}"#);
+        p.dir = dir.into();
+        for row in p.t.roster.iter_mut() {
+            row.put("repos", Value::Arr(vec![Value::Str(dir.into())]));
+        }
+        p.t.set("slot_full", ".", &format!("{dir}\n"));
+        p.t.set("room", "w2", "0 0 0 - its memory");
+        let agent = p.host_agent();
+        assert_eq!(agent.as_deref(), Some("claude"));
+        assert_eq!(p.place(agent.as_deref(), false).as_deref(), Some("w1"));
+        // NEGATIVE CONTROL: a stack on a PR of a repo the map gives no checkout (stray) has this
+        // machine alone as taker, so its full slot holds it.
+        p.stray = true;
+        assert_eq!(p.takers(Some("claude"), false), ["here"]);
+        assert_eq!(p.place(Some("claude"), false), None);
+    }
+
+    #[test]
     fn takers_are_the_machines_that_clone_the_repo_and_run_the_harness() {
         let mut p = placer("{}");
         p.dir = env!("CARGO_MANIFEST_DIR").into();

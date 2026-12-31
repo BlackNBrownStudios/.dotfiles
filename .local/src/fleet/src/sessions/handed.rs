@@ -1,16 +1,18 @@
 //! Whether a session's branch or PR was handed on: the open item that owns its PR (pr_owner), the
-//! gated board row its item was returned to with the PR (gated_row_owner), the item the bucket
+//! gated board row its item was returned to with the PR (gated_row_owner), the item a PR's own
+//! `Item:` lines name when the session only pushed to its branch (item_line_owner), the item the bucket
 //! reads (handed_item), and a clean PR-less branch whose moved-on item already salvaged or landed
 //! its work (handed_on: salvaged_here, superseded_here).
 
 use super::bucket;
-use super::fills::board_feed;
+use super::fills::{board_feed, repo_prs};
 use super::git;
 use super::landing::{self, Ask, Keep};
 use super::pass::Pass;
 use crate::ere::{digits, Ere};
 use crate::json::{self, Value};
 use crate::links_rules::joined;
+use crate::queue::owners::Item;
 use agent_core::forge::remote;
 use std::collections::BTreeSet;
 
@@ -70,6 +72,37 @@ pub fn pr_repo(clone: &str, xr: &str) -> Option<String> {
         xr.to_string()
     };
     (!r.is_empty()).then(|| r.to_lowercase())
+}
+
+/// The first item PR `n` of `repo` (owner/repo, lowercased) names in its body's `Item:` lines (the
+/// PR store's `items`) when none of them is `slug`, the session's moved-on item, nor any item of
+/// queue `q` this session ran (`me`, `sid`: a follow-up or re-filed item it worked): the PR is that
+/// item's, and the session only pushed to its branch. None for a PR naming no item, or one of
+/// this session's, or one the store cannot answer for. The named item may be closed: the PR's
+/// red and conflicts then surface on its author's session, never on a contributor's. Why: P290, P231 and four more parts pushed to
+/// port/dispatch-switch, closed their items no-pr, and read STALLED on #7589's CI and conflicts,
+/// which only its own item's session can act on (ar-12628).
+fn item_line_owner(p: &Pass, q: &str, h: &Handed, repo: &str, slug: &str) -> Option<String> {
+    if !digits(h.pr) || slug.is_empty() || slug == "-" {
+        return None;
+    }
+    let rows = json::parse(&repo_prs(p, repo).ok()?)?;
+    let pr = rows
+        .items()
+        .iter()
+        .find(|r| r.at("number").text() == h.pr)?;
+    let items = json::texts(pr.at("items"));
+    let mine = |i: &String| {
+        i == slug
+            || json::stream(q).map_while(Result::ok).any(|(v, _)| {
+                v.at("slug").as_str() == Some(i.as_str())
+                    && Item::from_json(&v).of_session(h.me, h.sid)
+            })
+    };
+    if items.iter().any(mine) {
+        return None;
+    }
+    items.into_iter().next()
 }
 
 /// An owner ask: PR `pr` (digits) of `clone`'s or `xr`'s repo, the item fields that list it, the
@@ -228,8 +261,11 @@ fn own_of(answer: &str) -> &str {
 /// step of it; with own, a land step
 /// only (the follow-up the session filed to land its PR behind a blocker, ar-9523), and the
 /// session's own items never own it. `handed:row:<id> pr <n>` when no item does, the relation is
-/// moved and the item's own board row is gated and names the PR (gated_row_owner, ar-8167). Else
-/// the answer, so a moved one keeps its relation wherever the PR is still this session's.
+/// moved and the item's own board row is gated and names the PR (gated_row_owner, ar-8167).
+/// `handed:<slug> pr <n>` when no item or row does, the relation is moved and the PR's `Item:`
+/// lines name items, none of them this session's: the PR is the first named item's, and this
+/// session only pushed to its branch (item_line_owner, ar-12628). Else the answer, so a moved one
+/// keeps its relation wherever the PR is still this session's.
 pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
     let open = h.state == "OPEN";
     let own_slugs = own_of(h.answer);
@@ -250,6 +286,9 @@ pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
     if owner.is_none() && open && h.rel == "moved" && !h.row.is_empty() && h.row != "-" {
         owner = pr_repo(h.clone, h.xr)
             .and_then(|repo| gated_row_owner(p.cache, p.gated_re, h.row, &repo, h.pr));
+    }
+    if owner.is_none() && open && h.rel == "moved" {
+        owner = pr_repo(h.clone, h.xr).and_then(|repo| item_line_owner(p, q, h, &repo, own_slugs));
     }
     match owner {
         Some(o) => {
@@ -454,6 +493,63 @@ mod tests {
             me: "lab:s1",
         };
         assert_eq!(pr_owner(STACKED, &o).as_deref(), Some("ar-10188"));
+    }
+
+    // ar-12628: P239a pushed to the shared port/dispatch-switch and closed ar-10849 no-pr; the draft
+    // #7589 is ar-12240's by its Item: lines, and its CI and conflicts read STALLED here.
+    #[test]
+    fn a_contributor_to_another_items_pr_is_handed_off_not_stalled() {
+        use super::super::bucket::session_bucket;
+        use super::super::bucket::tests::{f, rule};
+        let s = Scratch::new("handed-item-lines");
+        let ss = super::super::fills::tests::sync(
+            &s.0,
+            r#"echo '[{"number":7589,"state":"OPEN","items":["ar-12240","ar-12333"]},{"number":7600,"state":"OPEN","items":[]}]'"#,
+        );
+        let cache = s.0.to_string_lossy().into_owned();
+        let p = super::super::fills::tests::pass(&cache, &ss);
+        let q = r#"{"slug":"ar-10849","state":"done","session":"lab:s1"}
+{"slug":"ar-12240","state":"done","session":"lab:s2"}"#;
+        let of = |answer: &'static str, rel: &'static str, pr: &'static str| {
+            let h = Handed {
+                pr,
+                ..stacked(answer, rel)
+            };
+            handed_item(&p, q, &h)
+        };
+        let moved = "moved:ar-10849 moved on (done)";
+        let got = of(moved, "moved", "7589");
+        assert_eq!(got, "handed:ar-12240 pr 7589");
+        let row = |item: &str| {
+            let facts = f("idle 0 0 0 30 1 0 0 7589 OPEN PASS 1 - - - yes");
+            session_bucket(&facts.with(20, item), &rule())
+        };
+        assert!(
+            row(&got).starts_with("DONE PR #7589 handed to item ar-12240"),
+            "{}",
+            row(&got)
+        );
+        assert!(
+            row(moved).starts_with("STALLED"),
+            "negative control: {}",
+            row(moved)
+        );
+        // the author's item is named, so the PR stays its own
+        let author = "moved:ar-12240 moved on (done)";
+        assert_eq!(of(author, "moved", "7589"), author);
+        // a PR naming another item this session ran (a re-filed follow-up) stays its own
+        let refiled = format!(
+            "{q}\n{}",
+            r#"{"slug":"ar-12333","state":"done","session":"lab:s1"}"#
+        );
+        let h = Handed {
+            pr: "7589",
+            ..stacked(moved, "moved")
+        };
+        assert_eq!(handed_item(&p, &refiled, &h), moved);
+        // a PR naming no item, or a session whose item still runs here, keeps the PR
+        assert_eq!(of(moved, "moved", "7600"), moved);
+        assert_eq!(of("own:ar-12609", "own", "7589"), "own:ar-12609");
     }
 
     #[test]

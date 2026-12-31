@@ -2262,6 +2262,7 @@ dependencies = [
 name = "timebox-core"
 version = "0.1.0"
 dependencies = [
+ "agent-core",
  "chrono",
  "serde",
  "serde_json",

@@ -45,7 +45,7 @@ pub struct Opts {
 }
 
 mod ci;
-pub use ci::PODS;
+pub use ci::{MACHINES, PODS};
 
 /// The sections this module describes, by layout id: the rest of Infra is drawn by its own code
 /// until its phase moves it here.
