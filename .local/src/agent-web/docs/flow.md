@@ -80,7 +80,7 @@ Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_disp
 
 `hub-core/src/flow/inbox.rs` describes the waiting panel (runner state, switches, read errors, columns, triage controls); `GET /api/tasks/inbox` sends it with the filtered rows and their `detail`. The web draws it through `page.js`, the TUI through `pagedraw.rs`; each hub keeps its approvals and writes.
 
-A click opens a line in place: words, writer, origin, age, kept answer, the row it was filed as, its steps (`/api/log/intake` by its `trace` id) and twins (`/api/intake/twins`: `notes ptask <p> similar --epic`), both read on open.
+A click opens a line in place: words, writer, origin, age, kept answer, the row it was filed as, its steps (`/api/log/intake` by its `trace` id) and twins (`/api/intake/twins`: the shortlist `kblab board add` checks), both read on open.
 
 The panel has Inbox and Dropped views. Edit changes a line's words, keeping its details. Drop moves it to its store's `## Dropped` with a reason; Dropped lists that section (other hosts' drops too) and Restore puts a line back. The view and filters stay in the URL.
 

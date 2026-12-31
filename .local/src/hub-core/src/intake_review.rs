@@ -264,13 +264,14 @@ pub struct Twin {
     /// Its row id, empty for an `--epic` row with none yet.
     pub id: String,
     pub percent: u32,
-    pub text: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub text: Shown,
     /// `human` or `agent`: whose sheet it is on.
     pub owner: String,
 }
 
 /// The open rows of `project` a line's words come close to, read when the line is opened. It is
-/// the shortlist `notes ptask add` checks a new row against (`similar --epic`: the rows of both
+/// the shortlist `kblab board add` checks a new row against (`similar --epic`: the rows of both
 /// lanes, best first), so a twin here is the row filing the line would duplicate.
 pub fn twins(
     runner: &dyn Runner,
@@ -585,7 +586,7 @@ mod tests {
             Ok(vec![Twin {
                 id: "ga-7".into(),
                 percent: 82,
-                text: "jump higher".into(),
+                text: Shown::note("jump higher"),
                 owner: "human".into(),
             }])
         );

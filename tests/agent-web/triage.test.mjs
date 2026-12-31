@@ -87,7 +87,7 @@ const TRACE = { rows: [{ id: "ar-12", steps: [
   { phase: "inbox", at: NOW - 600, word: note("captured from outbox"), by: "human", n: 1, last: NOW - 600 },
   { phase: "row", at: NOW - 60, word: note("row ar-12 opened"), by: "inbox-triage", n: 1, last: NOW - 60, link: "#projects/rows/ar-12" },
 ] }] };
-const TWINS = { twins: [{ id: "ar-9", percent: 81, text: "P6 review again", owner: "agent" }] };
+const TWINS = { twins: [{ id: "ar-9", percent: 81, text: { role: "note", text: "P6 review again" }, owner: "agent" }] };
 let posts = [], prompts = [], asks = [], reads = [];
 const ctx = vm.createContext({
   console, document: doc, window: { addEventListener() {} }, location: { reload() {} },
