@@ -505,12 +505,15 @@ fn sentinels_page_counts_its_watches_and_sends_the_tripped_to_alerts() {
     let s = page.iter().find(|s| s.id == "watches").unwrap();
     let h = s.head.as_ref().unwrap();
     assert_eq!((h.count.as_deref(), h.tone), (Some("2"), Tone::Warn));
-    let Part::Line { runs } = &s.parts[0] else {
-        panic!("a tripped line");
+    let Part::Tiles { tiles } = &s.parts[0] else {
+        panic!("a tripped tile");
     };
-    assert_eq!(runs[0].text.full(), "1 tripped");
     assert_eq!(
-        runs[0].href,
+        (tiles[0].label.full(), tiles[0].value.full(), tiles[0].tone),
+        ("TRIPPED", "1", Tone::Warn)
+    );
+    assert_eq!(
+        tiles[0].href,
         Some(Link::to(Kind::Section, "alerts/watches").href())
     );
 }

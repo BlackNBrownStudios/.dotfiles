@@ -841,7 +841,7 @@ fn extras(x: &Extras, o: &RunnerOpts, now: i64) -> Option<Section> {
         // Every watch with what it checks, where and what to do is Alerts' Watches; here only the
         // count and the way there; `tripped` is hub-core's (runner::tripped).
         Extras::SentinelWatches { watches, tripped } => {
-            let parts = tripped_line(*tripped).into_iter().collect();
+            let parts = tripped_tile(*tripped).into_iter().collect();
             (
                 "watches",
                 "Watches",
@@ -885,15 +885,13 @@ fn ingest_parts(
     parts
 }
 
-/// `N tripped`, linking to Alerts' Watches, when any watch tripped.
-fn tripped_line(tripped: usize) -> Option<Part> {
-    (tripped > 0).then(|| Part::Line {
-        runs: vec![Run {
+/// A `tripped` warn tile, linking to Alerts' Watches, when any watch tripped.
+fn tripped_tile(tripped: usize) -> Option<Part> {
+    (tripped > 0).then(|| Part::Tiles {
+        tiles: vec![Tile {
             tone: Tone::Warn,
-            ..Run::link(
-                &format!("{tripped} tripped"),
-                Link::to(Kind::Section, "alerts/watches").href(),
-            )
+            href: Some(Link::to(Kind::Section, "alerts/watches").href()),
+            ..tile("tripped", &tripped.to_string(), "c-other", vec![])
         }],
     })
 }

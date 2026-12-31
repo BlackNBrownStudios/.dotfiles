@@ -1,7 +1,7 @@
 "use strict";
 // The Infra tab, as the hub's Infra tab, by inner tab: Machines (every machine, then the job
 // kinds; one machine's page is `#infra/machines/<host>`), Runners
-// (slots, waiting jobs, local Unity failures), Runs, Pipelines and Tests (ci.js), and Jobs (jobs.js); what is red and the health chips are on Alerts (alerts.js). /api/infra asks
+// (slots, waiting jobs, the local Unity failures tile), Runs, Pipelines and Tests (ci.js), and Jobs (jobs.js); what is red and the health chips are on Alerts (alerts.js). /api/infra asks
 // Prometheus the board's own queries; statuses are the cc:* rules, so nothing is judged here.
 
 // Prometheus, files and journald push nothing to a browser, so the open tab re-reads its timed
@@ -91,15 +91,9 @@ function doneToday(ci) {
   return `${tiles}<div class="muted fold">Grafana: ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-command-center", "Command Center")}</div>`;
 }
 
-// Local Unity: the jobs ledger holds its failures, so the head is their count and, while any
-// failed, hub_core's line links them on Jobs (`hub_core::jobs::UNITY_FAILED`); a ledger that could
-// not be read says so, never 0.
-function localSection(ci) {
-  const l = ci.local;
-  return secHead("local", "Local Unity", l && l.n, l && l.n ? "bad" : "", "h3") +
-    (!l ? `<div class="cline warn">Local Unity: ${NOT_READ}</div>` : l.n ? countLine(l) : "") +
-    fold("sec-d", secHead("", "CI runs finished today", null, "", "h3"), doneToday(ci), { k: "ci-more", open: secOpen(ist.open, "ci-more") });
-}
+// The day's finished runs fold under Local Unity, whose tile hub_core draws (page::SECTIONS).
+const doneTodayFold = (ci) =>
+  fold("sec-d", secHead("", "CI runs finished today", null, "", "h3"), doneToday(ci), { k: "ci-more", open: secOpen(ist.open, "ci-more") });
 
 // The page open in place of the tab's tables, `#infra/<word>/<name>` (hub_core::links PAGES, whose
 // inner tab app.js ENTITY_PAGES mirrors), each read by hub_core for the hub's page too: its word,
@@ -251,7 +245,7 @@ function drawInfra() {
   let html = strip + head() + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)} <span class="muted">read ${clock(t1)}</span></div>`;
   viewTables(d.page).forEach((x) => infraPageTable(x));
   // hub-core orders the sections (page::SECTIONS): Waiting follows the runners it waits for.
-  html += viewPage("infra", d.page, ist.open) + innerWrap("infra", "local", localSection(d.ci)) + providersHtml(d.providers);
+  html += viewPage("infra", d.page, ist.open) + innerWrap("infra", "local", doneTodayFold(d.ci)) + providersHtml(d.providers);
   paint(el, html, ist.open);
   seekSection();
 }

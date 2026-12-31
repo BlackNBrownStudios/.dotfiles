@@ -492,11 +492,9 @@ impl Builds {
         }
         let c = self.counts_in(Scope::Release);
         crate::count_line::CountLine::new(
-            format!(
-                "Release runs: {} in {KEEP_DAYS}d, {} failed",
-                c.total, c.red
-            ),
+            "Release runs",
             c.total,
+            format!("in {KEEP_DAYS}d, {} failed", c.red),
             c.level(),
             link,
         )

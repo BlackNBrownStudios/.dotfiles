@@ -114,6 +114,14 @@ impl Tone {
         }
     }
 
+    /// A verdict's tone: ok is green, where a plain figure's ok (`level`) is not.
+    pub fn verdict(l: crate::vocab::Level) -> Tone {
+        match l {
+            crate::vocab::Level::Ok => Tone::Ok,
+            l => Tone::level(l),
+        }
+    }
+
     /// Warn when `on`, else `or`.
     pub fn warn_if(on: bool, or: Tone) -> Tone {
         if on {
@@ -453,10 +461,7 @@ impl Tile {
             label: Shown::name(name),
             value: Shown::name(&l.word().to_lowercase()),
             hue: "c-other",
-            tone: match l {
-                crate::home::Level::Ok => Tone::Ok,
-                l => Tone::level(l.into()),
-            },
+            tone: Tone::verdict(l.into()),
             sub: (!why.is_empty())
                 .then(|| Run::new(why, Tone::Dim))
                 .into_iter()
