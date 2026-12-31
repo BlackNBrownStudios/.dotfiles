@@ -219,14 +219,14 @@ fn notes(t: i64, cache: &Cache) -> i32 {
     };
     let value = |text: &str| json::parse(text.trim());
     let landed = landed_note(cache);
-    let (plans_old, loose) = super::plan_links::plan_notes(cache);
+    let (unqueued, loose) = super::plan_links::plan_notes(cache);
     let (days, lead_days) = (conf::get("CHAIN_DAYS"), conf::get("BENCH_LEAD_DAYS"));
     let n = notes::Notes {
         orphans: orphans.as_deref(),
         behind: &behind,
         oldest: value(&oldest_requested(t, cache)),
         links: super::board_links::links_value(t, cache),
-        plans_old: &plans_old,
+        plans_unqueued: &unqueued,
         landed: &landed,
         loose,
         prio: value(&chain_run::prio_defaults(cache, "json").1),
