@@ -647,7 +647,9 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .tqbar { padding: 0 0 var(--sp-2); border: 0; background: none; }
   .tbl tr.allrow.kb-rowcard > td { border: 0; }
   .tbl tr.kb-rowcard > td.wrap { min-width: 0; }
+  /* A fact stays on one line: a dotted name's <wbr> (page.js dotted) breaks even under nowrap, so it is taken out. */
   .tbl tr.kb-rowcard:not(.tx) > td.wrap[data-role=glance] { white-space: nowrap; }
+  .tbl tr.kb-rowcard:not(.tx) > td.wrap[data-role=glance] wbr { display: none; }
   .tbl tr.sel.kb-rowcard > td:not([data-role=status]) { background: none; }
   /* A pill is the state's look, so a fact drawn as one is plain words; late and broken keep their hue. A fact's
      two-line cell runs on as one line. */
