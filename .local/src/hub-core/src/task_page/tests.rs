@@ -319,8 +319,9 @@ fn the_page_carries_the_exact_write_target_and_the_boards_allowed_actions() {
     for state in ["open", "doing", "done"] {
         let mut value = open_row();
         value["state"] = json!(state);
-        let page = read(&tools(value.clone()), "ar-7", NOW);
-        let row: Row = serde_json::from_value(value).unwrap();
+        let runner = tools(value);
+        let page = read(&runner, "ar-7", NOW);
+        let row = tasks::row_by_id(&runner, None, "ar-7").unwrap().unwrap();
         assert_eq!(page.row.as_ref(), Some(&row));
         assert_eq!(page.actions, row.actions());
         let wire = serde_json::to_value(&page).unwrap();
