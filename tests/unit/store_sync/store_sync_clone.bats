@@ -1470,7 +1470,7 @@ EOF
   run on a
   assert_success
   assert_output --partial "COMPLETE"
-  assert_output --partial "plans/wt is a nested git checkout"
+  assert_output --partial "plans/wt is a nested git checkout, kept out by info/exclude"
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
   [ -z "$(git -C "$ORIGIN" ls-tree -r master | awk '$1 == "160000"')" ] || fail "a gitlink reached origin: $(git -C "$ORIGIN" ls-tree -r master)"
   [ -z "$(git -C "$SANDBOX/a" status --porcelain)" ] || fail "the checkout is still dirty: $(git -C "$SANDBOX/a" status --porcelain)"

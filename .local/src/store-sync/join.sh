@@ -109,13 +109,13 @@ carry_commit() {
   fi
 }
 
-# carry_add <old dir>: stage the old store's work tree into the index at $GIT_INDEX_FILE, retried as commit_paths
-# retries: a lane still writing there moves a queue file between git's readdir and its stat.
+# carry_add <old dir>: stage the old store's work tree into the index at $GIT_INDEX_FILE, retried: a lane still
+# writing there moves a queue file between git's readdir and its stat (the race store_sync/stage.rs retries).
 carry_add() {
-  local try=0
+  local try=0 tries=3 # mechanism: a bound on retries of a race that clears on the next walk
   until git -C "$1" --git-dir="$STORE/.git" --work-tree="$1" add -A . 2>/dev/null; do
     try=$((try + 1))
-    [ "$try" -lt "$ADD_TRIES" ] || return 1
+    [ "$try" -lt "$tries" ] || return 1
   done
 }
 
