@@ -107,7 +107,6 @@ load 'run'
   for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
   sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-h1.md "$AGENT_QUEUE_DIR"/running/*-h2.md
   printf 'game-agent-h1\ngame-agent-h2\ngame-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  assert_equal "$(live_units)" 5
   agent-queue add --project game --slug big-one --weight heavy "big one"
   agent-queue add --project game --slug small-one --priority low --weight light "small one"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

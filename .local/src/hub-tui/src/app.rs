@@ -503,6 +503,8 @@ pub enum Msg {
     Pipeline(Result<Option<hub_core::pipeline::Pipeline>, String>),
     /// The stage registry joined to the holds, read beside the pipeline for the flow strip's arrows.
     Stages(Box<hub_core::stage_switch::Stages>),
+    /// The merge queue, read with the stages.
+    Merges(hub_core::flow::merge_queue::Queues),
     /// The machinery's actions over the last `logtab::ACTIONS_HOURS`, for Log's Actions section.
     Actions(Box<hub_core::actions::Gathered>),
     /// Log's Work table, every project's done and not done.
@@ -635,6 +637,8 @@ impl<T> Polled<T> {
 pub struct LineRead {
     pub pipeline: Option<Result<Option<hub_core::pipeline::Pipeline>, String>>,
     pub stages: hub_core::stage_switch::Stages,
+    /// GitHub's merge queue as the PR store has it; None until the first read.
+    pub merges: Option<hub_core::flow::merge_queue::Queues>,
 }
 
 pub struct App {
@@ -741,7 +745,7 @@ pub struct App {
     night_read: Read,
     night_at: Option<std::time::Instant>,
     /// Queue a fix per area name: None while it runs, then what agent-queue answered.
-    pub fixes: hometab::Fixes,
+    pub fixes: hub_core::home_view::Fixes,
     pub prv: ProposalsView,
     pub tv: TaskView,
     /// The Projects tab's card inputs; None until the first read.
@@ -915,7 +919,11 @@ impl App {
         let l = &self.line;
         let feed = self.tasks.as_ref().and_then(|r| r.as_ref().ok());
         let board = hub_core::flow::Board::of(feed);
-        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), board, &l.stages, now)
+        let rail = hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), board, &l.stages, now);
+        match &l.merges {
+            Some(m) => rail.with_merge_queue(m.clone(), now),
+            None => rail,
+        }
     }
 
     /// Flow's Stats tables under the queue `q` at `now`: the stages and the lanes, as hub-core

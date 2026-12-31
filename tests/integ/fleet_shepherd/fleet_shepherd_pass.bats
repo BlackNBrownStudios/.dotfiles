@@ -202,8 +202,9 @@ aged() {
 
 @test "a run or a close while another holds the run lock starts nothing, types nothing and touches no tmux; with the lock free each does its work" {
   doc "[$(row a STALLED false false), $(crow 1 DONE now)]"
-  # flock holds the lock while the run inside it runs, so that run is the second one.
-  run flock -n "$FLEET_SHEPHERD_DIR/.run.lock" "$SH" run
+  # flock holds the lock while the run inside it runs, so that run is the second one. It waits FLEET_SHEPHERD_CHECK_WAIT
+  # (120 s by default) for the lock; none here, so the refusal is not waited out (the check case below covers the wait itself).
+  FLEET_SHEPHERD_CHECK_WAIT=0 run flock -n "$FLEET_SHEPHERD_DIR/.run.lock" "$SH" run
   assert_success
   assert_output --partial 'a run or a check holds the run lock now: no second pass'
   [ ! -e "$HOME/tmux.calls" ]

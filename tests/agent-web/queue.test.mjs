@@ -113,6 +113,15 @@ const sayLine = (who, text, tone, to = "", run = "") => [ln(...(who ? [rn(`${who
 const drawBoth = (line, grafana = null, picked = "") => drawStrip(line, grafana, picked) + drawStats(line, grafana, picked);
 const pick = (key) => fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-rail]" ? { dataset: { rail: key } } : null) } });
 
+test("Work lists the merge queue under on a PR, and under no other state", () => {
+  const under = { review: [ln(rn("Merge queue", "head"), rn("2 waiting to merge")), { kind: "table", id: "flow-merge-queue", cols: [{ key: "pr", name: "PR" }], rows: [{ cells: [{ v: "game#9", href: "https://github.com/o/game/pull/9" }] }] }] };
+  const draw = (key) => vm.runInContext(`(() => { qfl.data = ${JSON.stringify({ line: rail(), under, said: [], figures: FIGURES })}; qfl.err = null; qfl.node = ${JSON.stringify(key)}; return qPanelHead(); })()`, ctx);
+  const html = draw("review");
+  assert.match(html, /2 waiting to merge/);
+  assert.match(html, /href="https:\/\/github\.com\/o\/game\/pull\/9"[^>]*>game#9/);
+  assert.doesNotMatch(draw("running"), /waiting to merge/);
+});
+
 test("the rail draws its entries in the order hub-core sends, and the head's entry starts open", () => {
   const html = drawStrip(rail(), "https://g.example");
   const keys = [...html.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]);
