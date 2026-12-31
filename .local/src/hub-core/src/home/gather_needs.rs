@@ -31,8 +31,7 @@ pub(super) struct Ctx<'a> {
 /// How many agent board rows wait on each ask, by its id lowercased, since the feed lowercases a
 /// row's tags and an ask id is mixed case (`fleet/src/ask/board.rs` `gates_of`). Dispatch puts a
 /// row behind `#ask/<id>` in the human group with reason `ask` and the ask ids in `on`,
-/// comma-joined; a started row has no such group, so these are the rows an answer would let start
-/// (ar-12598).
+/// comma-joined; a started row has no such group, so these are the rows an answer would let start.
 pub(super) fn rows_by_ask(board: Option<&Feed>) -> HashMap<String, u64> {
     let mut out = HashMap::new();
     let groups = board
@@ -114,8 +113,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// The item in review whose `merge_ask:` names ask `id`. It is the ask's item for the row's
-    /// link and its security fix, never for what the ask holds, so it pages no more than before
-    /// (ar-13025).
+    /// link and its security fix, never for what the ask holds, so it pages no more than before.
     fn merge_item(&self, id: &str) -> Option<&'a Item> {
         let names = |i: &&Item| i.state == State::Review && i.merge_ask() == Some(id);
         self.items

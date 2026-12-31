@@ -1,7 +1,7 @@
 //! Each pipeline stage's switch as the views show it: the stage registry (`agent_core::stages`) joined to
 //! the holds in force. The Flow rail draws each stage's switch on its connector from it and the flow strip
-//! marks a stage's arrow stopped from it, so both read one stage list and one hold store (plan
-//! lib-caller-sh-69-caller-hand-breezy-prism P4, ar-7248). A stage is held while a hold stands on the
+//! marks a stage's arrow stopped from it, so both read one stage list and one hold store.
+//! A stage is held while a hold stands on the
 //! resource its row names, as `stage_held` (`.local/lib/stage-hold.sh`) reads it; a registry or hold
 //! store that cannot be read is said, and then no stage reads as running.
 
@@ -116,7 +116,7 @@ impl Stages {
         row.held.as_ref().map(|h| {
             let why = h.reason.full();
             // `-` is a hold with no end: the human's is one set until released, which only their
-            // release ends (ar-7723).
+            // release ends.
             let human = h.by == crate::vocab::HUMAN;
             let until = match (h.until.as_str(), human) {
                 ("" | "-", true) => " until released".to_string(),

@@ -26,12 +26,12 @@ pub struct Score {
     pub epic: Option<(String, u64)>,
     /// The agent board rows not started that wait on this ask (their dispatch group's reason is
     /// `ask` and its `on` names the ask). Such an ask holds work, so it leaves the daily Decisions
-    /// batch, but it pages no more than before: `Need::pages` does not read it (ar-12598).
+    /// batch, but it does not page: `Need::pages` does not read it.
     #[serde(skip_serializing_if = "is_zero")]
     pub rows: u64,
     /// Its queue item works a security row (`Item::works_security_row`): an access hole waits on
     /// the human today, so such an ask leaves the daily Decisions batch, and pages no more than
-    /// before (ar-13025).
+    /// before.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub security: bool,
     /// A sheet row's priority (`urgent` or `high`, `SHEET_PRIORITIES`). Every sheet row ranks

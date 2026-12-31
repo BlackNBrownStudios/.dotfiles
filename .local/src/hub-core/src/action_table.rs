@@ -11,13 +11,12 @@
 //! the same from a terminal, the hub TUI and agent-web.
 //!
 //! The rows are the session actions (`session_actions::Action`, which words them), the briefing's
-//! batch take, holds (any resource) and a runner's budget raise, then each later
-//! phase of the agent-web epic's rows (P4: [`agentctl_rows`], [`dispatch_rows`], [`shepherd_rows`],
-//! where a dispatch or shepherd pass is its runner's Run now and has no row of its own; P5:
-//! Sentinel's and the pager's, `watch-companion-loop` and `agent-notify`; P6: the session and fleet
-//! rows of `sessions`; P7: the project, setting and lease rows; P8: the notes capture rows, `notes`;
-//! P10 and P9: the intake view and the intake review's rows, `intake`; the kblab plan's P6: agent-web's
-//! queue and settings writes, `write_rows`), each `do` row with the CLI it replaces in `cli`.
+//! batch take, holds (any resource) and a runner's budget raise, then the runner rows ([`agentctl_rows`], [`dispatch_rows`], [`shepherd_rows`],
+//! where a dispatch or shepherd pass is its runner's Run now and has no row of its own),
+//! Sentinel's and the pager's (`watch-companion-loop` and `agent-notify`), the session and fleet
+//! rows of `sessions`, the project, setting and lease rows, the notes capture rows (`notes`), the
+//! intake view and the intake review's rows (`intake`), and agent-web's queue and settings writes
+//! (`write_rows`), each `do` row with the CLI it stands for in `cli`.
 //! `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to
 //! run a CLI command that has no row and is not on its `PENDING` list.
 
@@ -748,7 +747,7 @@ const fn row(
     }
 }
 
-/// P7's rows: a project's sprint lock, stage, target and release, a setting's promote, the
+/// The project rows: a project's sprint lock, stage, target and release, a setting's promote, the
 /// lease's renew.
 fn project_and_setting_rows() -> Vec<Def> {
     use Record::{Lease, Project, Setting};

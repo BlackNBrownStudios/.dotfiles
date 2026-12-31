@@ -59,7 +59,7 @@ pub const HARNESS_DEFAULT: &str = "claude";
 pub const HARNESS_GATEWAY: &str = "claude-lazer";
 
 /// The harness a session ran on, for every reader (Sessions rows, the Costs cuts): what its item
-/// or outcomes row says, where empty or blank is claude (rows written before #1125 carry none),
+/// or outcomes row says, where empty or blank is claude (older rows carry none),
 /// except that a session on the gateway account that says claude, or nothing, ran claude-lazer.
 pub fn harness_of(said: &str, account: &str) -> String {
     match said.trim() {
@@ -1106,7 +1106,7 @@ pub fn show(runner: &dyn Runner, slug: &str) -> Result<Item, String> {
 /// queued time. `all` is every active item plus today's finished ones. Every state but `done`
 /// comes from the runner's `Memo` when it has one, and reads only its `today` half, which holds
 /// every active item and today's finished ones: a cold read neither waits on the earlier days'
-/// (ar-8853) nor runs a second `agent-queue list` for them (ar-9438).
+/// nor runs a second `agent-queue list` for them.
 pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
     if let Some(memo) = runner.memo() {
         match state {
@@ -1148,7 +1148,7 @@ static SIZES: AtomicBool = AtomicBool::new(false);
 /// --sizes`: its current `size`). Only a process that draws them calls it, first
 /// thing: the hub TUI and agent-web, whose queue table has a `size` column. The join is a board
 /// read on every list, 1.7 CPU-s on the week's (5.5 against 3.8, 2026-12-05), and `hub bar`, `phone`, `cards` and
-/// `projects` ran it on every call for nothing (ar-7707). The memo keeps what its reads joined, so
+/// `projects` ran it on every call for nothing. The memo keeps what its reads joined, so
 /// a call after the first read takes effect only once that read lapses.
 pub fn join_sizes() {
     SIZES.store(true, Ordering::Relaxed);
@@ -1156,7 +1156,7 @@ pub fn join_sizes() {
 
 /// The argv of `agent-queue list --json --cached` with `args`, `--sizes` when `sizes`. `--cached`: a
 /// view never waits on gh for a stale open-PR list, it reads the one it has and the refresh runs
-/// behind it (ar-9980).
+/// behind it.
 fn list_argv<'a>(sizes: bool, args: &[&'a str]) -> Vec<&'a str> {
     let mut a = vec![CLI, "list", "--json", "--cached"];
     if sizes {
