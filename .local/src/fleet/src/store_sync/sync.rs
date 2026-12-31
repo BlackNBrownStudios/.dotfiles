@@ -11,7 +11,7 @@ use super::engine::{die, last_line, stamp, Exit, Run, EXIT_NO_COMMIT, R};
 use super::merge::{record_conflict, Merged};
 
 /// Rounds a sync makes while a remote refuses or fails it.
-const TRIES: u32 = 3;
+const TRIES: u32 = 3; // mechanism: the bash's round count, a retry of a refused remote
 /// A push refused because origin moved during the round lost a race to another peer, not a fault, so it costs
 /// none of TRIES; this bounds those rounds. measured: a round is about 5 s (hp-victus 2026-12-28: fetch 2.9 s,
 /// merge 1.3 s, push) and origin took a push every 6 s at peak (101 in 10 min), so a round wins about 43% of the

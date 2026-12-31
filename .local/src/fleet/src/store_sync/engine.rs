@@ -12,12 +12,12 @@ use super::{remote, Ctx};
 pub(super) const EX_DIE: i32 = 2; // mechanism: store-sync's die code, the exit its callers read
 /// A sync that could not commit exits this, outside the unit's SuccessExitStatus=1, so the unit
 /// fails: on 2026-11-18 a stale index.lock failed every ~/.agent commit for two hours as clean runs.
-pub(super) const EXIT_NO_COMMIT: i32 = 3;
+pub(super) const EXIT_NO_COMMIT: i32 = 3; // mechanism: the exit code the unit reads as a failure
 /// The one branch either store syncs.
 pub(super) const BRANCH: &str = "master";
 /// How long backup may go without taking HEAD while origin answers, before the page: an hour of a
 /// dead backup rather than one bad Wi-Fi moment. Time, not a run count: write hooks run many syncs.
-const BACKUP_ALERT_AFTER_S: i64 = 3600;
+const BACKUP_ALERT_AFTER_S: i64 = 3600; // mechanism: the page's grace, the bash's own
 /// A sync waits this long for another one on this machine to finish; past it the write stays
 /// committed or on disk, and the next sync pushes it.
 const LOCK_WAIT_S: u64 = 300; // mechanism: a bound on one sync's wait behind another; STORE_SYNC_LOCK_WAIT_S lets a test shorten it
@@ -338,8 +338,8 @@ pub(super) fn close_inherited() {
     extern "C" {
         fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     }
-    const F_SETFD: i32 = 2;
-    const FD_CLOEXEC: i32 = 1;
+    const F_SETFD: i32 = 2; // mechanism: the kernel's fcntl command number
+    const FD_CLOEXEC: i32 = 1; // mechanism: the kernel's flag bit
     let Ok(dir) = std::fs::read_dir("/dev/fd") else {
         return;
     };

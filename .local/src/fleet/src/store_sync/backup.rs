@@ -8,10 +8,10 @@ use super::engine::{last_line, Run};
 
 /// After backup refused HEAD while origin took it, a sync retries backup once in this long, so a dead backup is
 /// not hit by every write hook.
-const BACKUP_RETRY_S: i64 = 1800;
+const BACKUP_RETRY_S: i64 = 1800; // mechanism: the bash's retry pace, how often a dead backup is tried
 /// GitHub's per-file push limit.
-const GITHUB_MAX_FILE_BYTES: u64 = 104_857_600; // mechanism: GitHub's per-file push limit, a fact of the host
-const MB: u64 = 1_048_576;
+const GITHUB_MAX_FILE_BYTES: u64 = 104_857_600; // limit(fact): GitHub's per-file push limit
+const MB: u64 = 1_048_576; // mechanism: a unit, bytes in a MiB
 const SNAPSHOT: &str = "refs/remotes/backup/snapshot";
 
 /// The blobs over `max` in `ls-tree -r -l -z` output, as (size, path).

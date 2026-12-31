@@ -35,11 +35,11 @@ const LOCAL_ONLY: [&str; 15] = [
 ];
 
 /// git add walks a live tree; a file that moves mid-walk fails one pass (commit_paths).
-const ADD_TRIES: u32 = 3;
+pub(super) const ADD_TRIES: u32 = 3; // mechanism: retries of a race with a live tree, no operator choice
 /// A crash loses only the newest objects, so the branch's last this many reflog entries are enough.
-const ROLLBACK_MAX: usize = 20;
+const ROLLBACK_MAX: usize = 20; // limit(size): the reflog entries one heal reads
 /// An interrupted fetch's pack older than this is no live transfer.
-const TMP_PACK_MIN: u64 = 60;
+const TMP_PACK_MIN: u64 = 60; // mechanism: older than any live fetch's pack
 
 /// The notes store's merge rules (ar-6829, ar-6890). Its board files merge=board and `.ids` merge=ids: two
 /// hosts each took ar-6819 to ar-6823 inside one sync window, the text merge stopped razer's sync for 72 minutes,

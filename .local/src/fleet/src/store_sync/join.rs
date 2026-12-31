@@ -12,7 +12,6 @@ use super::merge::Merged;
 
 const CARRY_REF: &str = "refs/store-sync/carry";
 /// A git add over a live store races its writers; this many tries.
-const ADD_TRIES: u32 = 3; // mechanism: a retry bound on a racing writer, not an operator choice
 
 #[allow(
     clippy::disallowed_methods,
@@ -318,7 +317,7 @@ impl Run {
 
     /// Stage the old store's work tree on `idx`, retried while a writer races the add.
     fn carry_add(&self, old: &Path, idx: &Path) -> bool {
-        (0..ADD_TRIES).any(|_| {
+        (0..super::setup::ADD_TRIES).any(|_| {
             let mut c = Command::new("git");
             c.arg("-C")
                 .arg(old)

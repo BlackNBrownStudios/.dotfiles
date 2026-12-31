@@ -7,7 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// A lock older than this is a leftover when no process holds it open and no git runs in its checkout.
-const DEAD_MIN: i64 = 10; // limit(fact): longer than any git write holds a lock, git-locks.sh's GIT_LOCK_DEAD_MIN
+const DEAD_MIN: i64 = 10; // mechanism: longer than any git write holds a lock, git-locks.sh's GIT_LOCK_DEAD_MIN
 
 /// Whether the process `comm` names is git.
 fn is_git(comm: &str) -> bool {
