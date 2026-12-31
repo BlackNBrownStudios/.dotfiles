@@ -72,7 +72,6 @@
 .local/lib/origin-repo.sh
 .local/lib/pr-ci.sh
 .local/lib/prom-textfile.sh
-.local/lib/scratch.sh
 .local/src/fleet-bench/fleet-bench
 .local/src/fleet-bench/lib/core.sh
 .local/src/fleet-triage/lib/improve.sh
