@@ -66,9 +66,15 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
     let yes = agrees(&raw) && mine.iter().filter(|f| judge::open(&env.ask(f))).count() == 1;
     let turn = super::session::transcript(owner)
         .and_then(|t| agent_core::transcript::running_turn_start_at(&t));
+    let reply = Reply {
+        raw: &raw,
+        text: &text,
+        yes,
+        turn,
+    };
     let mut out = String::new();
     for f in &mine {
-        if let Some(l) = settle_one(env, f, owner, &raw, &text, yes, turn) {
+        if let Some(l) = settle_one(env, f, owner, &reply) {
             out.push_str(&l);
             out.push('\n');
         }
@@ -76,17 +82,20 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
     (out, 0)
 }
 
-/// What the message does to one pending ask the session owns, and the line it tells the session.
-/// `turn` is when the session's running turn started, None when it has handed the turn back.
-fn settle_one(
-    env: &Env,
-    f: &Path,
-    owner: &str,
-    raw: &str,
-    text: &str,
+/// The message the human typed into the session.
+struct Reply<'a> {
+    raw: &'a str,
+    /// Its first 200 characters on one line, for the notes.
+    text: &'a str,
+    /// It agrees, and the session has one pending ask for it to agree to.
     yes: bool,
+    /// When the session's running turn started; None when it has handed the turn back.
     turn: Option<u64>,
-) -> Option<String> {
+}
+
+/// What the message does to one pending ask the session owns, and the line it tells the session.
+fn settle_one(env: &Env, f: &Path, owner: &str, reply: &Reply) -> Option<String> {
+    let Reply { raw, text, .. } = *reply;
     review(env, f, text, "in session");
     let ask = env.ask(f);
     if ask.get("status") != "pending" {
@@ -112,10 +121,10 @@ fn settle_one(
     // Posted by the turn still running: the session has not come back with it, so the message is
     // about something else until it picks an option (2026-12-31, ask E2Sm4c, cancelled 2 seconds
     // after it was posted by a message about a widget).
-    if turn.is_some_and(|start| posted_since(&ask, start)) {
+    if reply.turn.is_some_and(|start| posted_since(&ask, start)) {
         return Some(unread(&ask));
     }
-    if yes
+    if reply.yes
         && !opts.is_empty()
         && !rec.is_empty()
         && sessions == 1
