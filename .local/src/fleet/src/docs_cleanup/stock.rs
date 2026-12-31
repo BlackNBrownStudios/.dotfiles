@@ -166,8 +166,13 @@ impl Fetch<'_> {
                 return Err(2);
             }
         }
+        let auth = self.auth(url);
         let mut git = Command::new("timeout");
-        git.arg(FETCH_HANG_S).arg("git").args(self.auth(url));
+        git.arg(FETCH_HANG_S).arg("git").args(&auth);
+        if let (false, Some(hosts)) = (auth.is_empty(), &self.hosts) {
+            // The helper reads the list this scan resolved, the conf's included, so it needs no fleet-forge.
+            git.env("SO_FORGEJO_HOSTS", &hosts.0);
+        }
         git.arg("-C")
             .arg(m)
             .args(["fetch", "-q", "--depth", "1", "--no-tags"]);

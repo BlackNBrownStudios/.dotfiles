@@ -1,8 +1,7 @@
-//! What agentctl reads outside its files: the runner's systemd units, the runners and stage holds
+//! What agentctl reads outside its files: the runner's systemd units, the runners holds
 //! (agent-hold) and the singleton leases (fleet-lease). Each runs the program the bash ran, with the
 //! same arguments, so its stubs and its fixtures read the same.
 
-use super::Env;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -158,24 +157,6 @@ pub(crate) fn runners_held(say: bool) -> Hold {
     } else {
         Hold::Free
     }
-}
-
-/// While the flow stage runner NAME's conf names (STAGE=) is held and the runner is not persistent, the
-/// stage's `held: ...` line. A persistent runner passes: a start the unit skips is never retried, so it
-/// reads its stage's hold itself. Read raw, as the unit's other checks read the conf.
-pub(crate) fn stage_held(env: &Env, name: &str) -> Option<String> {
-    let text = std::fs::read_to_string(env.conf_path(name)).unwrap_or_default();
-    let raw = |k: &str| {
-        text.lines()
-            .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
-            .unwrap_or("")
-            .replace(['"', '\'', ' '], "")
-    };
-    let stage = raw("STAGE");
-    if stage.is_empty() || raw("KIND") == "persistent" {
-        return None;
-    }
-    crate::stage_hold::stage_line(&hold_bin(), &stage, &["--no-caller"])
 }
 
 /// `fleet-lease ARGS`: its exit (127 when it cannot run) and its output, stdout then stderr, as the bash

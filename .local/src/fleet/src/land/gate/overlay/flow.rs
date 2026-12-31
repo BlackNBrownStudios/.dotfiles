@@ -341,7 +341,7 @@ fn the_private_pr_is_searched_under_the_owner_of_the_private_checkouts_origin_no
 ) {
     let mut f = Fx::new("ov-owner");
     f.private_pr(7);
-    f.repo = "kblack0610-lab/.dotfiles".into();
+    f.repo = REPO.into();
     assert!(f
         .refused()
         .contains("until kblack0610/.dotfiles-private#7 lands"));
@@ -365,7 +365,7 @@ fn a_private_checkout_whose_origin_names_no_owner_refuses_the_search_never_the_p
             "origin-without-owner",
         ],
     );
-    f.repo = "kblack0610-lab/.dotfiles".into();
+    f.repo = REPO.into();
     // A dotfiles landing whose search failed reads the pair hold first: no grant names, and no hold stands.
     let s = script();
     s.on("grant-names", 1, "", "").ok("check forgejo", "");
@@ -827,7 +827,7 @@ fn no_ci(s: &Script) {
 
 /// The gate's refusal for REV, whose agent-core no CI build fits for WHY: it names the remedy and built nothing.
 fn no_build(rev: &str, why: &str) -> String {
-    format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml on the head has built it; a head behind origin/main merges it and pushes first, so CI builds the tree that lands", short(rev))
+    format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml has built the head and, for a head behind origin/main, the merge queue has built its tip", short(rev))
 }
 
 #[test]
@@ -942,21 +942,14 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     let mut f = Fx::new("ov-ci-merged");
     core_head(&f);
     let public = f.public.clone();
-    g(&public, &["checkout", "-q", "main"]);
-    put(
-        &format!("{public}/.local/src/fleet/Cargo.toml"),
-        "[package]\n",
+    let base = main_takes(
+        &f,
+        &[
+            (".local/src/fleet/Cargo.toml", "[package]\n"),
+            ("other", "main moves\n"),
+        ],
     );
-    put(&format!("{public}/other"), "main moves\n");
-    g(&public, &["add", "-A"]);
-    g(&public, &["commit", "-qm", "main moves"]);
-    g(&public, &["push", "-q", "origin", "main"]);
-    g(&public, &["checkout", "-q", "pr-42"]);
-    g(&public, &["fetch", "-q", "origin"]);
-    let (base, head) = (
-        g(&public, &["rev-parse", "origin/main"]),
-        g(&public, &["rev-parse", "HEAD"]),
-    );
+    let head = g(&public, &["rev-parse", "HEAD"]);
     let fleet = g(&public, &["rev-parse", "origin/main:.local/src/fleet"]);
     let s = script();
     ci_run_on(&s, &base, "12", fleet);
@@ -972,6 +965,89 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     );
     assert!(!said.contains("builds here"), "{said}");
     assert_eq!(s.count("run download 11 "), 0);
+}
+
+/// The head adds `.local/src/fleet/head.rs` and main, moved on since, adds `main.rs` beside it, so the fleet tree of
+/// the tree that lands is neither side's (#7854 against a main that kept touching fleet, ar-12798). It returns the base
+/// tip, the head and the fleet ids of the base tip and the head.
+/// Public main, pushed from the PR's clone, takes each FILE with its body, as landings ahead of the PR do, and the clone
+/// is back on the PR with origin/main fetched. It returns the new base tip.
+fn main_takes(f: &Fx, files: &[(&str, &str)]) -> String {
+    let public = &f.public;
+    g(public, &["checkout", "-q", "main"]);
+    for (file, body) in files {
+        put(&format!("{public}/{file}"), body);
+    }
+    g(public, &["add", "-A"]);
+    g(public, &["commit", "-qm", "main moves"]);
+    g(public, &["push", "-q", "origin", "main"]);
+    g(public, &["checkout", "-q", "pr-42"]);
+    g(public, &["fetch", "-q", "origin"]);
+    g(public, &["rev-parse", "origin/main"])
+}
+
+fn both_touch_fleet(f: &Fx) -> (String, String, String, String) {
+    core_head(f);
+    let public = f.public.clone();
+    f.head_has(".local/src/fleet/head.rs", "head\n");
+    let base = main_takes(
+        f,
+        &[
+            (".local/src/fleet/Cargo.toml", "[package]\n"),
+            (".local/src/fleet/main.rs", "main\n"),
+        ],
+    );
+    let head = g(&public, &["rev-parse", "HEAD"]);
+    let ids = |rev: &str| g(&public, &["rev-parse", &format!("{rev}:.local/src/fleet")]);
+    (ids(&base), ids(&head), base, head)
+}
+
+#[test]
+fn a_head_behind_a_main_that_moved_fleet_again_lands_on_the_heads_run_when_the_base_tips_own_build_fits(
+) {
+    // ar-12798: #7854 failed 3 runs, each merge-up stale again by the time CI built it.
+    let mut f = Fx::new("ov-ci-stale");
+    let (base_fleet, head_fleet, base, head) = both_touch_fleet(&f);
+    let s = script();
+    ci_run_on(&s, &base, "12", base_fleet);
+    ci_run_on(&s, &head, "11", head_fleet);
+    s.ok("actions/workflows/tests.yml", "");
+    let said = f.passed();
+    assert!(said.contains("is behind origin/main"), "{said}");
+    assert!(
+        said.contains("is tests.yml run 12's build of the same inputs"),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!("and at the base tip {} is the head's tests.yml run 11, built before main's newest commits", short(&base))),
+        "{said}"
+    );
+    assert!(
+        said.contains("the queue doc suites pass with #42"),
+        "{said}"
+    );
+    assert_eq!(s.count("run download 11 "), 1);
+}
+
+#[test]
+fn a_head_behind_main_whose_base_tip_has_no_build_of_its_own_is_still_refused() {
+    // ar-12798: the head's run stands in only for main's commits that a fitting build of the base tip covers. Main moves
+    // without the fleet crate, so the base tip needs no build and none fit it; the head's run fetches but built other
+    // inputs.
+    let mut f = Fx::new("ov-ci-stale-nobase");
+    core_head(&f);
+    main_takes(&f, &[("other", "main moves\n")]);
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let s = script();
+    ci_run_on(&s, &head, "11", "0".repeat(40));
+    s.ok("actions/workflows/tests.yml", "");
+    let why = f.refused();
+    assert!(
+        why.contains("has no CI build of the same inputs (run 11: .local/src/fleet is"),
+        "{why}"
+    );
+    assert!(!why.contains("the head's tests.yml run"), "{why}");
+    assert_eq!(s.count("run download 11 "), 1);
 }
 
 /// The PR goes onto port/x, a port branch that holds the fleet crate and the suite that runs agent-core (`core_head`),

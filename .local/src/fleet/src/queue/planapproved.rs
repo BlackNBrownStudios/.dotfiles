@@ -285,8 +285,9 @@ impl Approval<'_> {
 }
 
 /// The approval's notices. An `epic: new` line is proposed once through notes' one intake path
-/// (ar-7422), its tag how the verdict finds it later, and the chain waits behind that proposal (add
-/// --plan holds it); a plan with no `epic: new` line files its chain at once.
+/// (ar-7422), its tag how the verdict finds it later, and the chain is added right after it: queued when
+/// the epic was filed, held by add --plan while it waits in the outbox, so the chain log has a line
+/// either way (ar-12400). A refused proposal adds nothing. A plan with no `epic: new` line files at once.
 pub fn approve(a: &Approval) -> Vec<String> {
     let mut said = Vec::new();
     let Some(title) = plans::read(&a.plan).and_then(|t| plans::epic_new(&t)) else {
@@ -303,8 +304,12 @@ pub fn approve(a: &Approval) -> Vec<String> {
             if crate::env_set("CLAUDE_CODE_SESSION_ID").is_none() {
                 std::env::set_var("CLAUDE_CODE_SESSION_ID", &a.session);
             }
-            // a failed proposal is told too
-            said.push(planfile::propose(a.notes, &a.plan, &a.board, &title).1);
+            // a failed proposal is told too, and queues nothing: its epic is not there
+            let (rc, told) = planfile::propose(a.notes, &a.plan, &a.board, &title);
+            said.push(told);
+            if rc == 0 {
+                a.chain(&mut said);
+            }
         }
         "unknown" => {
             let (count, _) = a.open();

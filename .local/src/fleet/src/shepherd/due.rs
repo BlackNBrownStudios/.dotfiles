@@ -359,7 +359,8 @@ fn parked_free(ctx: &Ctx, doc: &Doc) -> String {
     }
     doc.sessions()
         .iter()
-        .filter(|r| s(r.at("bucket")) == "PARKED" && !kept(r))
+        // A gone row has no ledger and its window is another session's: no unpark (ar-12715).
+        .filter(|r| s(r.at("bucket")) == "PARKED" && s(r.at("activity")) != "gone" && !kept(r))
         .filter(|r| r.at("target").as_str().is_none_or(|t| !owned.contains(t)))
         .map(|r| format!("{}{}", tostring(r.at("target")), ptag(r)))
         .collect::<Vec<_>>()

@@ -13,11 +13,32 @@ fn path() -> Result<PathBuf, String> {
     Ok(crate::bench::native::conf::bench_dir()?.join("effect.jsonl"))
 }
 
-/// Every line of the ledger; none when it does not read (core.sh `effect_lines`), an error when a
-/// line is not JSON.
+/// Every line of the ledger. None when the file is missing, an error when it exists and does not
+/// read. A line that is not JSON (a bad byte) is skipped and reported, so one spoiled line does not
+/// hide the claims around it.
 pub fn read() -> Result<Vec<Value>, String> {
-    let text = std::fs::read_to_string(path()?).unwrap_or_default();
-    json::slurp(&text, "effect.jsonl")
+    let p = path()?;
+    match std::fs::read(&p) {
+        Ok(b) => Ok(lines_of(&b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("{}: {e}", p.display())),
+    }
+}
+
+fn lines_of(bytes: &[u8]) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (n, l) in bytes.split(|&b| b == b'\n').enumerate() {
+        let parsed = std::str::from_utf8(l).ok().and_then(|t| match t.trim() {
+            "" => Some(None),
+            t => json::parse(t).map(Some),
+        });
+        match parsed {
+            Some(Some(v)) => out.push(v),
+            Some(None) => {}
+            None => eprintln!("effect.jsonl: line {} is not JSON, skipped", n + 1),
+        }
+    }
+    out
 }
 
 /// Appends one line to the ledger, making its folder.
@@ -109,4 +130,19 @@ pub fn gap(k: &Value) -> f64 {
     } else {
         t - v
     }) / d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bad_byte_or_line_is_skipped_and_the_rest_read() {
+        let mut b = b"{\"type\":\"claim\",\"subject\":\"ar-1\"}\n".to_vec();
+        b.extend_from_slice(b"{\"type\":\"cl\xffaim\"}\nnot json\n\n");
+        b.extend_from_slice(b"{\"type\":\"verdict\",\"subject\":\"ar-1\"}\n");
+        let v = lines_of(&b);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[1].str_at("type"), "verdict");
+    }
 }

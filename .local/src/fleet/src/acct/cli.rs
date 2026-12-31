@@ -21,8 +21,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const VERBS_HELP: &str = include_str!("usage.txt");
-const UNDERUSE_HOURS: f64 = 48.0; // mechanism: fixed near-reset window, no operator choice.
-const UNDERUSE_GAP_PCT: f64 = 25.0; // mechanism: fixed underuse margin, no operator choice.
 
 /// Seconds a cached usage answer or route verdict is kept, when CLAUDE_ACCT_TTL is unset.
 const TTL: i64 = 300; // mechanism: the cache lifetime a probe call is worth, no operator choice
@@ -287,7 +285,7 @@ pub fn run(args: &[String]) -> i32 {
         "textfile" => textfile(&env, word),
         "gateway" => gateway(&env, rest),
         "room" => room(&env, rest),
-        "check" => check(&mut env, word, rest.get(1..).unwrap_or_default()),
+        "check" => check(&mut env, word),
         "models" => models(&env, rest),
         "usage-source" => usage_source(&env, word),
         _ => cost(&env),
@@ -642,9 +640,9 @@ fn room_source(env: &Env, name: &str, args: &[String]) -> i32 {
     report::room_exit(&row)
 }
 
-/// `check usage|pace|underuse [source...]`: one line, exit 1 when it trips, 2 when it cannot
+/// `check usage|pace`: one line, exit 1 when it trips, 2 when it cannot
 /// judge. `check tokens` is launch.rs's.
-fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
+fn check(env: &mut Env, what: &str) -> i32 {
     let (msg, rc) = match what {
         "usage" => {
             // ttl 0: every account is read live, so a read that fails now trips even while an
@@ -663,20 +661,8 @@ fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
             };
             report::check_pace(&rows, env.probe.now)
         }
-        "underuse" => {
-            let Ok(rows) = env.rows(true, true, "") else {
-                return 2;
-            };
-            report::check_underuse(
-                &rows,
-                env.probe.now,
-                UNDERUSE_HOURS,
-                UNDERUSE_GAP_PCT,
-                names,
-            )
-        }
         _ => {
-            eprintln!("usage: claude-acct check usage|pace|underuse|tokens [source...]");
+            eprintln!("usage: claude-acct check usage|pace|tokens");
             return 2;
         }
     };

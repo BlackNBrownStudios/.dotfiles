@@ -112,7 +112,7 @@ fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
 }
 
 /// The `notes ptask` words that file an answer's row on `board`. The row carries its brief, a
-/// `goal:` and a `check:` line (README "The brief"): the agent board's door refuses a row without
+/// `goal:` and a `check:` line (notes-cli docs/board.md, "The brief"): the agent board's door refuses a row without
 /// one, so without it the row sat in the Inbox for good (once-our-board-is-melodic-spring P4,
 /// ar-12244). `want` is the want channel (`ask` for the human's answer): the daily intake cap never
 /// refuses a want, and without one it refused the human's answers once alert rows had used the day's

@@ -437,7 +437,7 @@ impl Filer<'_> {
             .find(|e| e.str_at("system") == g.target)
             .map(epic_id)
             .unwrap_or_default();
-        // No priority tag: `agentctl-inbox-triage --backlog --priority` judges the row by its cost.
+        // No priority tag: `notes inbox-triage --backlog --priority` judges the row by its cost.
         let of = if epic.is_empty() {
             String::new()
         } else {

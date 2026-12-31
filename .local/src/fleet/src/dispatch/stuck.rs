@@ -297,22 +297,7 @@ pub(super) fn posting() -> Post<'static> {
     use std::sync::OnceLock;
     static PATHS: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
     let (root, map) = PATHS.get_or_init(|| (root(), sys::map_path()));
-    Post {
-        root,
-        map,
-        project: "",
-        profile: "",
-        kind: "",
-        options: "",
-        recommend: "",
-        why: "",
-        context: "",
-        resume: "",
-        task: "",
-        blocker: "",
-        agent: "",
-        question: "",
-    }
+    Post::to(root, map)
 }
 
 /// ask_post: the id of the ask one headless `agent-ask post` took (ask/forqueue.rs, an action included: the
