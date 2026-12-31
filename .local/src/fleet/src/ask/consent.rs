@@ -1,6 +1,7 @@
 //! The human's yes to one change: the ask for it, and what their answer to that ask means. An ask
 //! ends in a token of the files' content before and after, so a yes covers that content alone and an
-//! edited change is asked again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
+//! edited change is asked again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it,
+//! and so does its overlay gate for a public PR that lands before the private half it needs (land/gate/overlay/ready.rs).
 
 use agent_core::asks::{self, Ask, Scope};
 
@@ -24,8 +25,22 @@ pub struct Change<'a> {
     pub question: &'a str,
     pub item: &'a str,
     pub project: &'a str,
-    /// What git prints for it with `DIFF`.
+    /// Why only the human may approve it, the context's first sentence (`PROTECTED` for a protected file).
+    pub why: &'a str,
+    /// What the ask shows of it (`lines` for a protected file).
+    pub shown: &'a str,
+    /// The `:` lines its token is read from, so a yes covers them alone: what git prints for it with `DIFF`, or one
+    /// line naming the heads a yes is for.
     pub diff: &'a str,
+}
+
+/// Why a protected file waits on the human's yes.
+pub const PROTECTED: &str =
+    "A protected file is one an agent may change only with your yes, because a wrong edit stops shared work.";
+
+/// What the ask shows of a protected change DIFF: its first changed lines.
+pub fn lines(diff: &str) -> String {
+    format!("Its lines (- old, + new): {}", shown(diff))
 }
 
 /// What the human reads first. A file name too long for an ask's question stays in its context alone.
@@ -232,7 +247,7 @@ fn is_yes(answer: &str) -> bool {
 pub fn fixed(ask: &Ask) -> Option<String> {
     asks_for_one(ask).then(|| {
         let id = ask.get("id");
-        format!("ask {id} is for one protected change, and its words stay as they were posted")
+        format!("ask {id} is for one change only the human may approve, and its words stay as they were posted")
     })
 }
 
@@ -425,11 +440,7 @@ const HOLD: &str = "nothing merges and the PR stays open";
 
 /// The ask's context, as it is stored.
 fn context(c: &Change) -> String {
-    oneline(&format!(
-        "A protected file is one an agent may change only with your yes, because a wrong edit stops shared work. Its lines (- old, + new): {}. {}",
-        shown(c.diff),
-        token(c.diff, c.of)
-    ))
+    oneline(&format!("{} {}. {}", c.why, c.shown, token(c.diff, c.of)))
 }
 
 /// Post the ask for C: its id, or the line saying why there is none.

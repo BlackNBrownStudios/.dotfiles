@@ -281,6 +281,7 @@ fn the_default_overlay_repo_is_the_public_repos_current_slug_so_its_pr_is_gated_
     f.private_pr(7);
     f.repo = REPO.into();
     assert_eq!(REPO, "BlackNBrownStudios/.dotfiles");
+    let _s = private_green();
     assert!(f
         .refused()
         .contains("until kblack0610/.dotfiles-private#7 lands"));
@@ -321,6 +322,7 @@ fn a_head_red_against_private_main_is_refused_naming_the_open_private_pr_to_land
 ) {
     let mut f = Fx::new("ov-first");
     f.private_pr(7);
+    let _s = private_green();
     let why = f.refused();
     assert!(
         why.contains("until kblack0610/.dotfiles-private#7 lands"),
@@ -338,6 +340,7 @@ fn the_private_pr_is_searched_under_the_owner_of_the_private_checkouts_origin_no
     let mut f = Fx::new("ov-owner");
     f.private_pr(7);
     f.repo = REPO.into();
+    let _s = private_green();
     assert!(f
         .refused()
         .contains("until kblack0610/.dotfiles-private#7 lands"));
@@ -590,6 +593,7 @@ fn a_private_pr_that_drops_the_mention_lands_first() {
     );
     g(&f.private, &["checkout", "-q", "main"]);
     f.private_pr(12);
+    let _s = private_green();
     let why = f.refused();
     assert!(
         why.contains("until kblack0610/.dotfiles-private#12 lands"),
@@ -632,6 +636,94 @@ fn private_ready(s: &Script) {
         "pr-head-checks",
         &statuses(&[("tests / uncovered (pull_request)", "SUCCESS")]),
     );
+}
+
+/// The private PR's own checks, green on its head, so it can land first: a script for a case that holds none.
+fn private_green() -> Script {
+    let s = script();
+    s.ok(
+        "pr-head-checks",
+        &statuses(&[("tests / uncovered (pull_request)", "SUCCESS")]),
+    );
+    s
+}
+
+/// ar-12969: the private PR #7 the suites read as green at the base, whose own checks build against public main and are
+/// red, as dotfiles-private#828's were until public #7570 landed.
+/// PROTECTED is the protected-file op's answer on it, `(exit, line)`.
+fn private_stuck((rc, protected): (i32, &str)) -> (Fx, Script) {
+    let f = Fx::new("ov-stuck");
+    f.private_pr(7);
+    let s = script();
+    s.ok(
+        "pr-head-checks",
+        &statuses(&[
+            ("notes-cli / notes-cli (pull_request)", "FAILURE"),
+            ("tests / uncovered (pull_request)", "SUCCESS"),
+        ]),
+    );
+    s.on("protected-gate", rc, protected, "");
+    (f, s)
+}
+
+const CLEAR: (i32, &str) = (0, "protected: no protected file changed\n");
+
+#[test]
+fn a_private_pr_whose_own_checks_are_red_cannot_land_first_so_the_human_is_asked_whether_the_head_lands_first(
+) {
+    let (mut f, s) = private_stuck(CLEAR);
+    s.on(
+        "pair-gate",
+        3,
+        "#42 lands before kblack0610/.dotfiles-private#7, whose own checks are red, which only the human may approve: posted ask Pq34Rs. Nothing merged; re-run once they answer\n",
+        "",
+    );
+    let why = f.refused();
+    assert!(!why.contains("--partial"), "{why}");
+    assert!(
+        why.contains("(notes-cli / notes-cli (pull_request))"),
+        "{why}"
+    );
+    assert!(why.contains("lands first only on the human's yes"), "{why}");
+    assert!(why.contains("posted ask Pq34Rs"), "{why}");
+    assert_eq!(s.count("pair-gate --pr 42 --repo o/r"), 1, "{:?}", s.log());
+    assert!(f.clones_gone());
+}
+
+#[test]
+fn on_the_humans_yes_the_head_lands_first_naming_the_private_pr_to_land_next() {
+    let (mut f, s) = private_stuck(CLEAR);
+    s.ok(
+        "pair-gate",
+        "#42 lands before kblack0610/.dotfiles-private#7, whose own checks are red, and the human approved it (ask Pq34Rs)\n",
+    );
+    let said = f.passed();
+    assert!(
+        said.contains("the human approved it (ask Pq34Rs)"),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "land it next (agent-land 7 --repo kblack0610/.dotfiles-private --item hc-x)"
+        ),
+        "{said}"
+    );
+    assert!(f.clones_gone());
+}
+
+#[test]
+fn a_stuck_private_pr_that_waits_on_a_protected_file_asks_nothing() {
+    let (mut f, s) = private_stuck((
+        3,
+        "#7 changes .config/agentctl/factory/factory.json, which only the human may approve: ask Ab12Cd is waiting on them. Nothing merged; re-run once they answer\n",
+    ));
+    let why = f.refused();
+    assert!(
+        why.contains("only when kblack0610/.dotfiles-private#7 can land right after it"),
+        "{why}"
+    );
+    assert!(why.contains("ask Ab12Cd is waiting on them"), "{why}");
+    assert_eq!(s.count("pair-gate"), 0, "{:?}", s.log());
 }
 
 /// The head names c and private PR #8 adds row c, with a `both` file on public main: each needs the other. The private
@@ -1327,6 +1419,7 @@ exit $rc
 "#
         ),
     );
+    let _s = private_green();
     let why = f.refused();
     assert!(!why.contains("still red with"), "{why}");
     assert!(

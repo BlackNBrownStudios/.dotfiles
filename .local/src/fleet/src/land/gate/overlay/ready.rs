@@ -3,9 +3,17 @@
 //! the human's yes and its own checks are green. Why: public #7484 merged on the both-ways pass while its private half,
 //! dotfiles-private#801, waited on the human's yes to factory.json, so private main stayed red and every private push
 //! waited behind it (2026-12-29, ar-12342). The protected-file op and its consent store are called, not copied.
+//!
+//! A private PR the suites read as green at the public base, whose own checks are red, cannot land first either: those
+//! checks build against public main, which lacks the head, when its need is one no suite reads (a new `agent-core`
+//! verb). The gate cannot tell that red from a fault of its own, so the human's yes to landing the public head first,
+//! asked through the same consent store, stands for the proof. Why: public #7570 and dotfiles-private#828 (ar-11707)
+//! each needed the other, the gate said private first, #828 stayed red on public main, and only a hand enqueue past
+//! forge-guard landed them (2026-12-31, ar-12969).
 
 use super::{die, fail, git, Gate, Trees};
-use crate::land::gate::ctx::last;
+use crate::ask::consent::Change;
+use crate::land::gate::ctx::{cut, last};
 use crate::land::gate::validate::{protected_list, HUMANS_TURN};
 use crate::land::plumb::{lastline, origin_url};
 use crate::land::protected::Ask;
@@ -20,22 +28,107 @@ const QUEUE_DOC: &str = ".forgejo/workflows/queue-doc.yml";
 /// The ref private main is placed at in the gate's private clone, so the protected-file op reads `overlay/main`.
 const MAIN_REF: &str = "refs/remotes/overlay/main";
 
+/// Why the human's yes is asked for a public head that lands before its private half.
+const PAIR_WHY: &str = "The overlay gate would land the private PR first, but its own checks are red, most likely because they build against public main, which lacks the public PR. With your yes the public PR lands first and the private PR right after; private main is red until it does.";
+
+/// A private PR `OWNER/REPO#N` as its flags name it, on the private checkout's origin forge.
+struct Them {
+    n: String,
+    of: String,
+    fj: String,
+    ppr: String,
+}
+
+impl Them {
+    fn new(t: &Trees, ppr: &str) -> Them {
+        let (of, n) = ppr.rsplit_once('#').unwrap_or((ppr, ""));
+        let host = origin_url(&t.conf.private).map_or_else(String::new, |u| url_host(&u));
+        Them {
+            n: n.to_string(),
+            of: of.to_string(),
+            fj: format!("{host}/{of}"),
+            ppr: ppr.to_string(),
+        }
+    }
+
+    fn flags(&self) -> [&str; 4] {
+        [&self.n, &self.of, &self.fj, &self.ppr].map(String::as_str)
+    }
+}
+
 /// Whether PPR (`OWNER/REPO#N`, on the private checkout's origin forge), whose own head is HEAD, can land now on private
 /// MAIN. PR is the public PR, for the refusal.
 pub(super) fn ready(t: &Trees, pr: &str, ppr: &str, (head, main): (&str, &str)) -> Gate {
-    let (of, n) = ppr.rsplit_once('#').unwrap_or((ppr, ""));
-    let host = origin_url(&t.conf.private).map_or_else(String::new, |u| url_host(&u));
-    let fj = format!("{host}/{of}");
-    let them = [n, of, fj.as_str(), ppr];
+    let them = Them::new(t, ppr);
+    let them = them.flags();
     let why = match protected(t, them, head, main)? {
         Some(why) => why,
-        None => match checks(t, them, head)? {
-            Some(why) => why,
-            None => return Ok(()),
+        None => match checks(t, them, head, true)? {
+            Ok(()) => return Ok(()),
+            Err(not) => not.said(),
         },
     };
     // gate: al-overlay-gate
     die(format!("overlay: #{pr} and {ppr} each need the other (a fact checked both ways), so #{pr} lands only when {ppr} can land right after it, and it cannot now: {why}; once it can, re-run this landing"))
+}
+
+/// The checks of PPR, which the gate would land first, that are red on its own head HEAD, so it cannot land first: every
+/// check counts, the queue doc one too, since its landing waits on all. None when they are green, still running or
+/// unread, so the land-first advice stands.
+pub(super) fn stuck(t: &Trees, ppr: &str, head: &str) -> Gate<Option<Vec<String>>> {
+    let them = Them::new(t, ppr);
+    Ok(match checks(t, them.flags(), head, false)? {
+        Err(Unready::Red(reds)) => Some(reds),
+        _ => None,
+    })
+}
+
+/// The human's yes to the public PR landing before PPR, whose head is HEAD and whose checks REDS are red: the line naming
+/// their yes, else the refusal. PPR must still be able to land right after (its protected files), and the yes covers
+/// the public head and HEAD alone, so a new push of either asks again.
+pub(super) fn agreed(
+    t: &Trees,
+    ppr: &str,
+    (head, main): (&str, &str),
+    reds: &[String],
+) -> Gate<String> {
+    let c = t.c;
+    let pr = &c.pr;
+    let them = Them::new(t, ppr);
+    if let Some(why) = protected(t, them.flags(), head, main)? {
+        // gate: al-overlay-gate
+        return die(format!("overlay: #{pr} lands before {ppr} only when {ppr} can land right after it, and it cannot now: {why}; once it can, re-run this landing"));
+    }
+    let of = if c.pr_ref.is_empty() {
+        format!("#{pr}")
+    } else {
+        c.pr_ref.clone()
+    };
+    let project = c.of("project");
+    let what = format!("#{pr} lands before {ppr}, whose own checks are red");
+    let question = format!("Land dotfiles #{pr} before {ppr}, whose own checks are red?");
+    let shown = format!("Red on {ppr} at {}: {}", cut(head), reds.join(", "));
+    let diff = format!(":pair {} {head}", c.head);
+    let r = c.pair_gate(&Change {
+        what: &what,
+        of: &of,
+        question: &question,
+        item: &c.item,
+        project: &project,
+        why: PAIR_WHY,
+        shown: &shown,
+        diff: &diff,
+    });
+    // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
+    eprint!("{}", r.err);
+    let said = lastline(r.out.trim_end_matches('\n')).to_string();
+    match r.rc {
+        0 => Ok(said),
+        // gate: al-overlay-gate
+        HUMANS_TURN => die(format!("overlay: #{pr} and {ppr} each need the other: the gate would land {ppr} first, but its own checks are red ({}), so #{pr} lands first only on the human's yes: {said}", reds.join(", "))),
+        // gate: none
+        _ => fail("overlay", format!("asking the human whether #{pr} lands before {ppr}: {}", last(&r))),
+    }
 }
 
 /// Why THEM (its PR flags) cannot merge on its protected files, None when none changed or the human approved: the
@@ -80,21 +173,46 @@ fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<
     })
 }
 
-/// Why THEM's checks on HEAD are not green, None when they are.
+/// Whether THEM's checks on HEAD are green, the queue doc ones excused when EXCUSE; a read that fails is the refusal.
 // gate: none
-fn checks(t: &Trees, them: [&str; 4], head: &str) -> Gate<Option<String>> {
+fn checks(t: &Trees, them: [&str; 4], head: &str, excuse: bool) -> Gate<Result<(), Unready>> {
     let r = t.c.head_checks_of(them, head);
     if r.rc != 0 {
-        return Ok(Some(format!("its checks could not be read: {}", last(&r))));
+        return Ok(Err(Unready::Not(format!(
+            "its checks could not be read: {}",
+            last(&r)
+        ))));
     }
-    let doc = git(&[
-        "-C",
-        &t.path("priv"),
-        "show",
-        &format!("{head}:{QUEUE_DOC}"),
-    ])
-    .unwrap_or_default();
-    Ok(unready(&r.out, workflow(&doc)).err())
+    let doc = if excuse {
+        git(&[
+            "-C",
+            &t.path("priv"),
+            "show",
+            &format!("{head}:{QUEUE_DOC}"),
+        ])
+        .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    Ok(unready(&r.out, workflow(&doc)))
+}
+
+/// Why a PR's checks are not green.
+#[derive(Debug, PartialEq)]
+enum Unready {
+    /// The names of the red ones.
+    Red(Vec<String>),
+    /// None is red, and they are not all green: why.
+    Not(String),
+}
+
+impl Unready {
+    fn said(&self) -> String {
+        match self {
+            Unready::Red(reds) => format!("its checks are red: {}", reds.join(", ")),
+            Unready::Not(why) => why.clone(),
+        }
+    }
 }
 
 /// The `name:` a workflow's TEXT gives, its checks' prefix on Forgejo.
@@ -106,8 +224,9 @@ fn workflow(text: &str) -> Option<&str> {
 }
 
 /// STATUSES (`head_checks`' array) all green but those of the workflow named EXCUSED, else why not.
-fn unready(statuses: &str, excused: Option<&str>) -> Result<(), String> {
-    let all = json::parse(statuses).ok_or_else(|| "its checks do not read as JSON".to_string())?;
+fn unready(statuses: &str, excused: Option<&str>) -> Result<(), Unready> {
+    let not = |why: &str| Unready::Not(why.to_string());
+    let all = json::parse(statuses).ok_or_else(|| not("its checks do not read as JSON"))?;
     let excused = excused.map(|n| format!("{n} / "));
     let kept: Vec<Value> = all
         .items()
@@ -121,7 +240,8 @@ fn unready(statuses: &str, excused: Option<&str>) -> Result<(), String> {
         .collect();
     let rollup = Value::obj(vec![("statusCheckRollup", Value::Arr(kept))]);
     let set = Settings::from_env();
-    let checks = Checks::read(&rollup, &set).map_err(|e| format!("its checks do not read: {e}"))?;
+    let checks = Checks::read(&rollup, &set)
+        .map_err(|e| Unready::Not(format!("its checks do not read: {e}")))?;
     let reds: Vec<String> = checks
         .red_list()
         .items()
@@ -129,12 +249,12 @@ fn unready(statuses: &str, excused: Option<&str>) -> Result<(), String> {
         .map(|c| c.str_at("name").to_string())
         .collect();
     if !reds.is_empty() {
-        return Err(format!("its checks are red: {}", reds.join(", ")));
+        return Err(Unready::Red(reds));
     }
     match checks.ci() {
         "PASS" => Ok(()),
-        "PENDING" => Err("its checks are still running".into()),
-        _ => Err("no check has reported on its head".into()),
+        "PENDING" => Err(not("its checks are still running")),
+        _ => Err(not("no check has reported on its head")),
     }
 }
 
@@ -161,7 +281,9 @@ mod tests {
         assert_eq!(unready(&all, Some("queue doc")), Ok(()));
         assert_eq!(
             unready(&all, None),
-            Err("its checks are red: queue doc / queue doc (pull_request)".into())
+            Err(Unready::Red(vec![
+                "queue doc / queue doc (pull_request)".into()
+            ]))
         );
     }
 
@@ -172,17 +294,17 @@ mod tests {
             status("layout / layout (pull_request)", "PENDING", 3),
         ]);
         assert_eq!(
-            unready(&red, Some("queue doc")),
+            unready(&red, Some("queue doc")).map_err(|u| u.said()),
             Err("its checks are red: tests / uncovered (pull_request)".into())
         );
         let running = of(&[status("layout / layout (pull_request)", "PENDING", 3)]);
         assert_eq!(
             unready(&running, Some("queue doc")),
-            Err("its checks are still running".into())
+            Err(Unready::Not("its checks are still running".into()))
         );
         assert_eq!(
             unready("[]", Some("queue doc")),
-            Err("no check has reported on its head".into())
+            Err(Unready::Not("no check has reported on its head".into()))
         );
     }
 
