@@ -29,7 +29,7 @@
 //! AGENT_WEB_EXITS overrides its path, AGENT_WEB_UNIT the unit name. It always exits 0 on a known
 //! verb: a record it cannot write must never fail or block the unit.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -198,7 +198,7 @@ fn record_path(unit: &str) -> Result<String, String> {
 /// The line for this verb; None when an exec-condition stop leaves nothing to record.
 fn verb_line(verb: &str, unit: &str, service_result: &str, now: i64) -> Option<Value> {
     let host = crate::hosts::short_name();
-    let at = crate::clock::utc_z(now);
+    let at = fleet_base::clock::utc_z(now);
     Some(match verb {
         "start" => start_line(&at, &host),
         _ => {
@@ -212,8 +212,8 @@ fn verb_line(verb: &str, unit: &str, service_result: &str, now: i64) -> Option<V
                 &at,
                 &host,
                 service_result,
-                &crate::var("EXIT_CODE"),
-                &crate::var("EXIT_STATUS"),
+                &fleet_base::var("EXIT_CODE"),
+                &fleet_base::var("EXIT_STATUS"),
                 &reason,
             )
         }
@@ -273,7 +273,7 @@ fn unstopped_start(record: &str, host: &str) -> Option<i64> {
     if last.at("event").as_str() != Some("start") {
         return None;
     }
-    crate::clock::iso_epoch(last.at("at").as_str()?)
+    fleet_base::clock::iso_epoch(last.at("at").as_str()?)
 }
 
 /// The leading run of `s` whose chars pass `ok`, and the rest; None when the run is empty.
@@ -344,7 +344,7 @@ fn journal_stop_line(entries: &str, host: &str) -> Option<Value> {
         (json::text(&c), json::text(&s))
     });
     let mut line = Value::obj(vec![
-        ("at", json::text(&crate::clock::utc_z(t))),
+        ("at", json::text(&fleet_base::clock::utc_z(t))),
         ("host", json::text(host)),
         ("event", json::text("stop")),
         ("result", json::text(&result)),
@@ -366,7 +366,7 @@ fn journal_since(unit: &str, since: i64) -> String {
     c.args(["--user", "-u", unit, "--since", &format!("@{since}")])
         .args(["-o", "json", "--output-fields=MESSAGE", "--no-pager", "-q"])
         .stderr(std::process::Stdio::null());
-    crate::output(&mut c)
+    fleet_base::output(&mut c)
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
 }
@@ -387,8 +387,8 @@ fn trim_log(log: &Path) {
 fn record(verb: &str, unit: &str) -> Result<(), String> {
     let log = record_path(unit)?;
     let log = Path::new(&log);
-    let now = crate::clock::now();
-    let service_result = crate::var("SERVICE_RESULT");
+    let now = fleet_base::clock::now();
+    let service_result = fleet_base::var("SERVICE_RESULT");
     let Some(line) = verb_line(verb, unit, &service_result, now) else {
         return Ok(());
     };
@@ -532,7 +532,7 @@ mod tests {
         );
         assert_eq!(
             unstopped_start(&rec, "h"),
-            crate::clock::iso_epoch("2026-12-28T18:00:00Z")
+            fleet_base::clock::iso_epoch("2026-12-28T18:00:00Z")
         );
         let stopped = format!(
             "{rec}{}\n",

@@ -7,8 +7,8 @@
 //! what the jq it replaced printed, line for line.
 
 use super::{board, flow};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -175,16 +175,16 @@ fn accuracy_rows(scores: &[Value], cal: &Cal, errors: bool) -> Result<Vec<Value>
                 ("basis", g[0].0.clone()),
                 ("n", Value::Num(g.len() as f64)),
                 ("n_ratio", Value::Num(n as f64)),
-                ("median_ratio", crate::json::num_or_null(mr)),
+                ("median_ratio", fleet_base::json::num_or_null(mr)),
                 (
                     "median_error_min",
-                    crate::json::num_or_null(agent_core::median(&errs)),
+                    fleet_base::json::num_or_null(agent_core::median(&errs)),
                 ),
                 (
                     "median_abs_error_min",
-                    crate::json::num_or_null(agent_core::median(&abs)),
+                    fleet_base::json::num_or_null(agent_core::median(&abs)),
                 ),
-                ("factor", crate::json::num_or_null(factor)),
+                ("factor", fleet_base::json::num_or_null(factor)),
             ]))
         })
         .collect()

@@ -464,7 +464,7 @@ fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<Strin
         .arg(f("rb"))
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-        b = crate::output(&mut c).ok()?.stdout;
+        b = fleet_base::output(&mut c).ok()?.stdout;
     }
     write("q", &q)?;
     write("r", &r)?;
@@ -479,7 +479,7 @@ fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<Strin
         .arg(format!("queue/queued/{n}"));
     c.stdin(Stdio::null())
         .stdout(Stdio::from(std::io::stderr()));
-    if !crate::status(&mut c).ok()?.success() {
+    if !fleet_base::status(&mut c).ok()?.success() {
         return None;
     }
     let out = std::fs::read(f("out")).ok()?;

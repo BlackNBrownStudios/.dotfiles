@@ -4,7 +4,7 @@
 use super::super::tests::{scripted, HEAD};
 use super::super::Land;
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 /// The PR's head, which the checkout's HEAD is not.
 const PR_HEAD: &str = "aaaaaaaabbbbbbbb";

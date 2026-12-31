@@ -37,7 +37,7 @@ mod feeds;
 mod forgejo;
 
 use crate::ask::sys::{run, Opt};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 /// `-h`: the doc above, as the bash printed its header.
@@ -209,7 +209,7 @@ fn host_of(feed: &str) -> &str {
 fn roster_path() -> String {
     crate::env_set("PROVIDER_STATUS_ROSTER").unwrap_or_else(|| {
         let conf = crate::env_set("XDG_CONFIG_HOME")
-            .unwrap_or_else(|| format!("{}/.config", crate::var("HOME")));
+            .unwrap_or_else(|| format!("{}/.config", fleet_base::var("HOME")));
         format!("{conf}/provider-status/providers.tsv")
     })
 }

@@ -83,19 +83,19 @@ members() {
 }
 
 # One cargo run per member rebuilt the crates they share for each one's features, up to 17 min of the
-# rust job's 20 (ar-11425).
-@test "two members of one workspace share one cargo test, then clippy and fmt take each alone, fmt without --all" {
+# rust job's 20 (ar-11425), and 11 serial clippy runs took 285-316 s p50 on PR and merge queue runs.
+@test "two members of one workspace share one cargo test and one cargo clippy, fmt takes each alone without --all" {
   members
   STUB_FAIL=none RUST_JOBS=2 run gate
   assert_success
   assert_equal "$(grep -c 'stub test' <<<"$output")" 1
+  assert_equal "$(grep -c 'stub clippy' <<<"$output")" 1
   assert_line "[a+b] stub test c -p a -p b-pkg"
-  assert_line "[a+b] stub clippy a"
-  assert_line "[a+b] stub clippy b"
+  assert_line "[a+b] stub clippy c -p a -p b-pkg"
   assert_output --partial "[a+b] stub fmt a"
   assert_output --partial "[a+b] stub fmt b"
   refute_output --partial -- "--all"
-  assert_output --partial "ran test:a+b,clippy:a,fmt:a,clippy:b,fmt:b"
+  assert_output --partial "ran test:a+b,clippy:a+b,fmt:a,fmt:b"
 }
 
 @test "a member with default features on gates in its own cargo run, and an empty default does not count" {
@@ -106,18 +106,28 @@ members() {
   assert_output --partial "ran test:a,clippy:a,fmt:a,test:b,clippy:b,fmt:b"
   sed -i 's/^default = .*/default = []/' "$W/c/b/Cargo.toml"
   STUB_FAIL=none run gate
-  assert_output --partial "test:a+b"
+  assert_output --partial "test:a+b,clippy:a+b"
 }
 
-# The shared test run lends each member the others' features, so clippy of a member alone is what fails when
-# it uses one it does not declare.
-@test "a member that does not compile alone reds the gate though the shared test passes, and the others still lint" {
+# Every run but a pull request's sets it (ci_gate.bats), so a member that leans on another's feature never merges.
+@test "CLIPPY_PER_CRATE=1 runs clippy per member and reds the gate when one member fails alone while others still lint" {
   members
-  STUB_FAIL_STEP="clippy a" STUB_FAIL=none run gate
+  CLIPPY_PER_CRATE=1 STUB_FAIL_STEP="clippy a" STUB_FAIL=none run gate
   assert_failure 1
   assert_output --partial "cargo test: a+b PASSED"
   assert_output --partial "cargo clippy: a FAILED"
   assert_output --partial "cargo clippy: b clean"
+  assert_output --partial "ran test:a+b,clippy:a,clippy:b,fmt:a,fmt:b"
+}
+
+@test "a grouped clippy failure reds the gate while fmt still runs" {
+  members
+  STUB_FAIL_STEP="clippy c" STUB_FAIL=none run gate
+  assert_failure 1
+  assert_output --partial "cargo test: a+b PASSED"
+  assert_output --partial "cargo clippy: a+b FAILED"
+  assert_output --partial "cargo fmt: a clean"
+  assert_output --partial "cargo fmt: b clean"
 }
 
 @test "--packages names the packages of the run that tested a crate, and refuses a crate that was not picked" {

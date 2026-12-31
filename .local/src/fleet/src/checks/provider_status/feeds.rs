@@ -3,7 +3,7 @@
 //! jq's semantics where it matters: a field read on a value that is neither an object nor null fails
 //! the read, as jq's error did.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// incidents <kind> <url>: the feed's open incidents; Err(1) when the feed did not answer, Err(2)
@@ -11,7 +11,7 @@ use std::path::Path;
 pub fn incidents(kind: &str, url: &str, tmp: &Path) -> Result<String, i32> {
     let raw = tmp.join("raw");
     let _ = std::fs::remove_file(&raw);
-    let (rc, code) = crate::code_and_out(std::process::Command::new("curl").args([
+    let (rc, code) = fleet_base::code_and_out(std::process::Command::new("curl").args([
         "-s",
         "-m",
         "10", // mechanism: one dead feed costs this, the watch reads every few minutes

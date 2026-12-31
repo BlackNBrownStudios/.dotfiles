@@ -25,8 +25,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 
 const USAGE: &str = "boot-cause - every boot leaves a recorded cause for how the boot before it ended.
 
@@ -103,7 +103,7 @@ impl Cfg {
         let state = crate::env_set("BOOT_CAUSE_STATE").map_or_else(
             || {
                 let base = crate::env_set("XDG_STATE_HOME")
-                    .unwrap_or_else(|| format!("{}/.local/state", crate::var("HOME")));
+                    .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
                 PathBuf::from(base).join("boot-cause")
             },
             PathBuf::from,
@@ -163,7 +163,7 @@ fn cat(p: &Path) -> String {
 
 /// A program's stdout as `$(...)` keeps it, and its exit code.
 fn run(cmd: &mut Command) -> (i32, String) {
-    let (rc, out) = crate::code_and_out(cmd);
+    let (rc, out) = fleet_base::code_and_out(cmd);
     (rc, out.trim_end_matches('\n').to_string())
 }
 
@@ -206,7 +206,7 @@ fn glob(dir: &Path, prefix: &str) -> Vec<PathBuf> {
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| n.starts_with(prefix) && !n.starts_with('.'))
         .collect();
-    names.sort_by(|a, b| crate::ere::collate(a, b));
+    names.sort_by(|a, b| fleet_base::ere::collate(a, b));
     names.into_iter().map(|n| dir.join(n)).collect()
 }
 
@@ -364,7 +364,7 @@ fn cmd_sample(c: &Cfg) -> Result<(), String> {
         None => Value::Null,
     };
     let line = Value::obj(vec![
-        ("epoch", Value::Num(crate::clock::now() as f64)),
+        ("epoch", Value::Num(fleet_base::clock::now() as f64)),
         ("boot_id", json::text(&c.boot_id)),
         ("ac_online", ac),
         ("battery_pct", bat),
@@ -772,7 +772,7 @@ fn diagnose_unclean(c: &Cfg, rec: &str, f: &mut Found, log: Option<&str>, boot: 
     let sample = f.sample.clone().unwrap_or(Value::Null);
     f.evidence.push(format!(
         "journal stopped at {} with no shutdown target; {} min before this boot",
-        crate::clock::local_zoned(f.last_epoch),
+        fleet_base::clock::local_zoned(f.last_epoch),
         f.gap_s / 60
     ));
     let kern = journal(&["-k", "-n", KERN_LINES, "-o", "cat"]).1;
@@ -803,7 +803,7 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
         println!("boot-cause: this boot is already recorded");
         return Ok(());
     }
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let boot_text = boot_epoch_text();
     let boot: i64 = boot_text.trim().parse().unwrap_or(0);
     let mut f = Found::default();
@@ -901,7 +901,7 @@ fn utc_stamp(v: &Value) -> Result<String, String> {
     let t = v
         .as_f64()
         .ok_or("strftime/1 requires parsed datetime inputs")?;
-    Ok(crate::clock::utc_iso(t.floor() as i64)[..19].replacen('T', " ", 1))
+    Ok(fleet_base::clock::utc_iso(t.floor() as i64)[..19].replacen('T', " ", 1))
 }
 
 /// jq's `"text" + v`: a string joins, null adds nothing, anything else is an error.
@@ -986,7 +986,7 @@ fn cmd_last(c: &Cfg, flag: Option<&str>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn the_throttle_point_default_comes_from_cpu_temp_sh() {

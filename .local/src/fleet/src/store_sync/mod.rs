@@ -31,8 +31,8 @@ impl Ctx {
         Ok(Ctx {
             store: need("STORE")?.into(),
             sync_dir: need("SYNC_DIR")?.into(),
-            host: crate::var("HOST_TAG"),
-            bin: crate::var("STORE_SYNC_BIN").into(),
+            host: fleet_base::var("HOST_TAG"),
+            bin: fleet_base::var("STORE_SYNC_BIN").into(),
         })
     }
 
@@ -54,7 +54,7 @@ impl Ctx {
         if let Some(i) = index {
             c.env("GIT_INDEX_FILE", i);
         }
-        let o = crate::output(&mut c).ok()?;
+        let o = fleet_base::output(&mut c).ok()?;
         o.status.success().then_some(o.stdout)
     }
 
@@ -107,7 +107,7 @@ impl Ctx {
     /// stderr, as the engine prints a line that is not QUIET (stdout is this verb's answer). The engine's next
     /// line rotates the log.
     pub fn log(&self, loud: bool, msg: &str) {
-        let at = crate::clock::local_is(crate::clock::now());
+        let at = fleet_base::clock::local_is(fleet_base::clock::now());
         let at = at.get(..19).unwrap_or(&at).replacen('T', " ", 1);
         let _ = std::fs::create_dir_all(&self.sync_dir);
         if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -141,7 +141,7 @@ fn hash_file(f: &Path) -> Option<String> {
         .arg(f)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let o = crate::output(&mut c).ok()?;
+    let o = fleet_base::output(&mut c).ok()?;
     let h = String::from_utf8_lossy(&o.stdout).trim().to_string();
     (o.status.success() && !h.is_empty()).then_some(h)
 }
@@ -155,7 +155,7 @@ fn merge_file(base: &Path, ours: &Path, theirs: &Path) -> Option<Vec<u8>> {
         .arg(theirs)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let o = crate::output(&mut c).ok()?;
+    let o = fleet_base::output(&mut c).ok()?;
     o.status.success().then_some(o.stdout)
 }
 
@@ -209,7 +209,7 @@ pub fn keep_ours(ctx: &Ctx, theirs: &Path, path: &str, keys: &str) -> i32 {
         return 1;
     }
     let shown = lost.to_string_lossy().into_owned();
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     let shown = match shown.strip_prefix(home.as_str()) {
         Some(rest) if !home.is_empty() => format!("~{rest}"),
         _ => shown,

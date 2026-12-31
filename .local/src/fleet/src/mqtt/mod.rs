@@ -13,9 +13,9 @@
 //! beside each (held while that reader runs, its mtime the last start), and `pending/`, the
 //! runners a `--runner` run found the publish lock busy for.
 
-use crate::clock;
-use crate::json::{self, Value};
 use agent_core::digits;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -150,7 +150,7 @@ fn young(p: &Path, within: i64) -> bool {
 
 /// A command's output as `$(cmd 2>/dev/null)` gives it, and whether it exited 0.
 fn read_cmd(cmd: &mut Command) -> (bool, String) {
-    let (rc, out) = crate::code_and_out(cmd.stdin(Stdio::null()).stderr(Stdio::null()));
+    let (rc, out) = fleet_base::code_and_out(cmd.stdin(Stdio::null()).stderr(Stdio::null()));
     (rc == 0, out.trim_end_matches('\n').to_string())
 }
 
@@ -159,7 +159,7 @@ fn ok(cmd: &mut Command) -> bool {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::status(cmd).is_ok_and(|s| s.success())
+    fleet_base::status(cmd).is_ok_and(|s| s.success())
 }
 
 /// The widget key as curl options (agent-web-key.sh `web_key`, hub-figure's too): curl reads the key
@@ -326,7 +326,7 @@ impl Ctx {
                 .rev()
                 .find(|(n, _)| n == k)
                 .map(|(_, v)| v.clone())
-                .unwrap_or_else(|| crate::var(k))
+                .unwrap_or_else(|| fleet_base::var(k))
         };
         let or = |k: &str, d: &str| {
             Some(get(k))
@@ -745,7 +745,7 @@ impl Ctx {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0);
-        let _ = crate::spawn(&mut c);
+        let _ = fleet_base::spawn(&mut c);
     }
 
     /// The read the reader in flight lands, once it lets go of `lock` (bounded by its own timeout
@@ -1004,7 +1004,7 @@ impl Ctx {
             .args(["-q", "1", "-r", "-t", topic, "-m", payload])
             .stdin(Stdio::null())
             .stderr(Stdio::null());
-            crate::status(&mut c).is_ok_and(|s| s.success())
+            fleet_base::status(&mut c).is_ok_and(|s| s.success())
         })
     }
 
@@ -1053,7 +1053,7 @@ impl Ctx {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        crate::status(&mut c).map_or(127, crate::rc_of)
+        fleet_base::status(&mut c).map_or(127, crate::rc_of)
     }
 
     fn main(&self) -> i32 {
@@ -1213,7 +1213,7 @@ fn land_read(args: &[String]) -> i32 {
     let secs = secs.parse().unwrap_or(READER_TIMEOUT);
     let mut c = timeout_cmd(secs, cmd);
     c.stdin(Stdio::null()).stderr(Stdio::null());
-    let (rc, out) = match crate::output(&mut c) {
+    let (rc, out) = match fleet_base::output(&mut c) {
         Ok(o) => (
             crate::rc_of(o.status),
             String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -1236,7 +1236,7 @@ fn land_read(args: &[String]) -> i32 {
 
 /// A command's output and whether it exited 0, its stderr passed through.
 fn read_cmd_stderr(cmd: &mut Command) -> (bool, String) {
-    let (rc, out) = crate::code_and_out(cmd.stdin(Stdio::null()));
+    let (rc, out) = fleet_base::code_and_out(cmd.stdin(Stdio::null()));
     (rc == 0, out.trim_end_matches('\n').to_string())
 }
 
@@ -1244,7 +1244,7 @@ fn read_cmd_stderr(cmd: &mut Command) -> (bool, String) {
 /// test). Its last verdict is one old run's, so it is not a fault the Overview row can clear.
 fn hand_fired(conf: &Path) -> bool {
     let text = fs::read_to_string(conf).unwrap_or_default();
-    let clocked = crate::ere::Ere::new(r#"^(SCHEDULE=["']?[^"' ]|AUTOSTART=["']?yes)"#);
+    let clocked = fleet_base::ere::Ere::new(r#"^(SCHEDULE=["']?[^"' ]|AUTOSTART=["']?yes)"#);
     !text.lines().any(|l| clocked.is_match(l))
 }
 
@@ -1349,7 +1349,7 @@ fn poke_web(ctx: &Ctx) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::spawn(&mut c);
+    let _ = fleet_base::spawn(&mut c);
 }
 
 pub fn run(args: &[String]) -> i32 {

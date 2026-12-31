@@ -4,7 +4,7 @@
 
 use super::notes::few;
 use crate::ask::list::COLUMNS;
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// The newest verify item of the epic at its done count: `verify-<id>-<done>` or its `-t<N>` tries.
 fn last_check<'a>(items: &'a [Value], id: &str, done: &str) -> Option<&'a Value> {
@@ -76,7 +76,7 @@ pub fn line(epics: &[Value], items: &[Value], asks: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

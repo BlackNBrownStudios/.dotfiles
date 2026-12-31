@@ -178,10 +178,10 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   git config user.email t@t && git config user.name t
   mkdir -p tests/unit/sub tests/integ
   cp "$BATS_TEST_DIRNAME/../pr-files.sh" tests/
-  # tests/pins.txt: lib/x.sh changes, so its pinned dir and integ file run; lib/y.sh does not, so unit/quiet does not.
+  # tests/pins.txt: lib/x.sh changes, so its pinned dir and integ file run but not its !unit/quiet; lib/y.sh does not, so unit/quiet does not.
   mkdir -p tests/unit/pinned lib web/sub
   printf '# why\nunit/broad.bats   # reads the tree\ninteg/tree.bats\n' >tests/broad.txt
-  printf '# why\nlib/x.sh  unit/pinned/ integ/pin.bats   # pins its calls\nlib/y.sh  unit/quiet.bats\nweb/  unit/web.bats\n' >tests/pins.txt
+  printf '# why\nlib/x.sh  unit/pinned/ integ/pin.bats !unit/quiet.bats   # pins its calls\nlib/y.sh  unit/quiet.bats\nweb/  unit/web.bats\n' >tests/pins.txt
   for s in unit/broad unit/sub/edited unit/gone unit/quiet unit/pinned/a unit/web integ/tree integ/pin; do echo 1 >"tests/$s.bats"; done
   echo 1 >lib/x.sh && echo 1 >lib/y.sh && echo 1 >web/sub/a.js
   git add -A && git commit -qm base
@@ -206,6 +206,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
     git ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || bad+=" path:$path"
     [ -n "$rest" ] || bad+=" no-target:$path"
     for t in $rest; do
+      t=${t#!}
       case $t in
         */) [ -n "$(git ls-files -- "tests/${t}*.bats")" ] || bad+=" dir:$t" ;;
         *) [ -f "tests/$t" ] || bad+=" file:$t" ;;
@@ -215,9 +216,28 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   [ -z "$bad" ] || fail "stale pins:$bad"
 }
 
+# A dotfiles-autopull change ran none of its integ files on its pull request, only in the merge queue (ar-12621).
+@test "a pull request that changes dotfiles-autopull runs its integ files" {
+  local real=$BATS_TEST_DIRNAME/../.. auto='integ/dotfiles_autopull.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_units.bats' t
+  git init -q "$BATS_TEST_TMPDIR/r" && cd "$BATS_TEST_TMPDIR/r"
+  git config user.email t@t && git config user.name t
+  mkdir -p tests/integ .local/bin .local/src/dotfiles-autopull/lib
+  cp "$real/tests/pr-files.sh" "$real/tests/pins.txt" tests/ && : >tests/broad.txt
+  for t in $auto integ/dotfiles_drift.bats; do echo 1 >"tests/$t"; done
+  echo 1 >.local/bin/dotfiles-autopull && echo 1 >.local/src/dotfiles-autopull/lib/served.sh
+  git add -A && git commit -qm base
+  echo 2 >.local/src/dotfiles-autopull/lib/served.sh && git commit -qam lib
+  run tests/pr-files.sh integ HEAD~1
+  assert_success
+  assert_output "$(printf '%s\n' $auto | sort)"
+  echo 2 >.local/bin/dotfiles-autopull && git commit -qam bin
+  run tests/pr-files.sh integ HEAD~1
+  assert_output "$(printf '%s\n' $auto integ/dotfiles_drift.bats | sort)"
+}
+
 # A new test that names a pinned path (sources forge-pr.sh, runs forge-pr) and is not pinned to it would run
 # only in the merge queue, as agent_land did for #7249 (ar-11991): every fast-tier file naming a pinned
-# path's basename as a word in its code is one of its targets. A test that reaches it only through a helper is listed by hand.
+# path's basename as a word in its code is one of its targets, or a `!` one that only stubs it. A test that reaches it only through a helper is listed by hand.
 @test "every fast-tier file that names a pinned path is pinned to it" {
   local path rest t f re missing=''
   cd "$BATS_TEST_DIRNAME/../.."
@@ -229,6 +249,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
     while read -r f; do
       [ -n "$f" ] || continue
       for t in $rest; do
+        t=${t#!}
         case "${f#tests/}" in "$t" | "$t"*) continue 2 ;; esac
       done
       missing+=" $path:$f"
@@ -267,18 +288,19 @@ EOF
 # #6691 put every crate on one target/, so clippy of each member waited for the tests in one pod: p90 12 min of a
 # 9.5 min budget (ar-10888). Clippy stays on every pull request: a lint only main checked reached main red.
 @test "a pull request's rust job tests and lints in two parts at once, and main's one part does both and saves the cache (ar-10888)" {
-  local ev want
-  want=$(printf '%s\n' 'tests: CLIPPY=0 [Phone render harness] [Tilecast schema]' 'lint: RUST_TESTS=0')
-  for ev in pull_request merge_group; do
-    run rust_parts "$WF" "$ev"
-    assert_success
-    assert_output "$want"
-  done
+  local ev tests='tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
+  run rust_parts "$WF" pull_request
+  assert_success
+  assert_output "$tests"$'\n''lint: RUST_TESTS=0'
+  # Off a pull request clippy takes each crate alone: the shared run hides a feature only another crate turns on.
+  run rust_parts "$WF" merge_group
+  assert_success
+  assert_output "$tests"$'\n''lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1'
   # Only a part that builds for both saves: the other's dependencies would be missing from every later restore.
   for ev in schedule workflow_dispatch; do
     run rust_parts "$WF" "$ev"
     assert_success
-    assert_output 'all: everything [Phone render harness] [Tilecast schema] [Save cargo]'
+    assert_output 'all: CLIPPY_PER_CRATE=1 [Phone render harness] [Tilecast schema] [Save cargo]'
   done
   # Negative controls: one serial part on a pull request (it would save too), no clippy in any part, and a save from a part are each seen.
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"all\"]'/" "$WF" >"$BATS_TEST_TMPDIR/serial.yml"
@@ -289,7 +311,11 @@ EOF
   assert_output 'tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
   sed "s/'\[\"all\"\]'/'[\"tests\", \"lint\"]'/; s/ && matrix.part == 'all'//" "$WF" >"$BATS_TEST_TMPDIR/partsave.yml"
   run rust_parts "$BATS_TEST_TMPDIR/partsave.yml" schedule
-  assert_line 'lint: RUST_TESTS=0 [Save cargo]'
+  assert_line 'lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1 [Save cargo]'
+  # And a workflow that lost the per-crate setting.
+  sed '/^          PER_CRATE: /d' "$WF" >"$BATS_TEST_TMPDIR/shared.yml"
+  run rust_parts "$BATS_TEST_TMPDIR/shared.yml" merge_group
+  assert_line 'lint: RUST_TESTS=0'
 }
 
 @test "every tests.yml job but the hosted queue-bin, fast and lint runs where the one &pool or &job-pod anchor says" {
@@ -558,7 +584,7 @@ kinds() {
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job runs in editors: some of its files run bun or nvim. lint loads it too, the stage the hosted cache holds.
-  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full,chosen' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
+  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full,chosen' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust chosen' 'ui full')"
   # The fail-before kind is picked once, in the image job's fix step: editors, or rust when a changed file reads NOTES_BIN or needs the toolchain. The fail-before job and the base's seed take it from there.
   run grep -cF 'fixkind=editors' "$WF"
   assert_output 1
@@ -566,6 +592,9 @@ kinds() {
   assert_output 1
   run grep -cE "TEST_IMAGE_KIND: \\$\\{\\{ (needs\\.image\\.outputs\\.fail-before-kind|steps\\.fix\\.outputs\\.kind) \\}\\}" "$WF"
   assert_output 2
+  # The rust job's lint part needs the toolchain alone, its other parts the phone harness's chromium too.
+  run grep -cF "TEST_IMAGE_KIND: \${{ matrix.part == 'lint' && 'rust' || 'full' }}" "$WF"
+  assert_output 1
   # Each branch is a Dockerfile stage, so a typo cannot hide behind the "chosen" label.
   run grep -cE '^FROM .* AS (rust|editors)$' "$BATS_TEST_DIRNAME/../Dockerfile"
   assert_output 2

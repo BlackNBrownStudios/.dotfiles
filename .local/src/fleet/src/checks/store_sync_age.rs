@@ -115,7 +115,7 @@ fn add_notes_line(o: &Opts, home: &str, out: &mut Vec<String>, rc: i32) -> i32 {
 }
 
 pub fn cli(args: &[String]) -> i32 {
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     let o = match parse_opts(args, &home) {
         Ok(o) => o,
         Err(rc) => return rc,
@@ -253,7 +253,7 @@ fn local_age(o: &Opts, log: &str, what: &str, home: &str) -> (String, bool) {
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(String::new(), |d| {
-                crate::clock::local_minute(d.as_secs() as i64).replacen('T', " ", 1)
+                fleet_base::clock::local_minute(d.as_secs() as i64).replacen('T', " ", 1)
             });
         return (
             format!("{what}store sync stuck: a merge conflict with origin has stopped every sync since {since}; resolve it by hand (QUEUE.md, Troubleshooting)"),
@@ -284,7 +284,7 @@ fn local_age(o: &Opts, log: &str, what: &str, home: &str) -> (String, bool) {
     let Some(stamp) = stamp else {
         return (format!("unreadable: no COMPLETE line in {log}"), false);
     };
-    let Some(then) = crate::clock::epoch_of(stamp) else {
+    let Some(then) = fleet_base::clock::epoch_of(stamp) else {
         return (
             format!("unreadable: cannot parse '{stamp}' in {log}"),
             false,
@@ -292,7 +292,7 @@ fn local_age(o: &Opts, log: &str, what: &str, home: &str) -> (String, bool) {
     };
     let now = crate::env_set("STORE_SYNC_NOW")
         .and_then(|n| n.trim().parse().ok())
-        .unwrap_or_else(crate::clock::now);
+        .unwrap_or_else(fleet_base::clock::now);
     let age_min = (now - then) / 60;
     if age_min < 0 {
         return (
@@ -322,7 +322,7 @@ fn lost_files(dir: &str) -> Vec<String> {
 
 /// Asks each joined worker for its verdict: (red lines, names that did not answer).
 fn ask_peers(o: &Opts, roster: &str) -> (Vec<String>, Vec<String>) {
-    let peers = hosts::but(&crate::json::values(roster), &hosts::this_host());
+    let peers = hosts::but(&fleet_base::json::values(roster), &hosts::this_host());
     let host_run = hosts::host_run();
     let (mut red, mut quiet) = (Vec::new(), Vec::new());
     for name in peers {
@@ -345,7 +345,7 @@ fn ask_peers(o: &Opts, roster: &str) -> (Vec<String>, Vec<String>) {
             .args(&argv)
             .env("FLEET_HOSTS_JSON", roster)
             .stdin(Stdio::null());
-        let (code, out) = crate::code_and_out(&mut cmd);
+        let (code, out) = fleet_base::code_and_out(&mut cmd);
         match code {
             0 => {}
             hosts::SSH_LOST => quiet.push(name),

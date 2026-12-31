@@ -111,7 +111,7 @@ fn placeholder(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const ANCHOR: &str = "# demo - anchor\n\n<!-- AUTO:START -->\n## Key facts\n- repo: x\n\n## Decisions log\n- **2026-01-02** two\n  more\n- **2026-01-01** one\n\n## Blockers\n- _(none yet)_\n\n## Active plans (most recent)\n- `p.md`\n<!-- AUTO:END -->\n## Lab\n- l\n## Links\n- k\n";
 

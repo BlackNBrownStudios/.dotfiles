@@ -7,8 +7,8 @@
 //!   hub ci hosts                  the same verdict per runner group, from the job archive
 
 use super::{filled, local, run, run_json, seam, settings, words};
-use crate::call::strs;
-use crate::json::Value;
+use fleet_base::call::strs;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 /// A runner group's pass is over its last jobs, so a quiet host is judged as a busy one.
@@ -16,10 +16,6 @@ const HOST_JOBS: &str = "50"; // mechanism: the sample every host is judged on
 /// A group with no job in the week before the day ended is a retired host, not a quiet one.
 const HOST_IDLE_S: i64 = 7 * 86_400; // mechanism: a week, the window the record's week view reads
 
-/// How long the GitHub reads of one night may wait out a rate limit (`GH_APP_WAIT_UNTIL`,
-/// .local/bin/gh), one deadline for them all: one refused read makes a repo's CI partial. A spent
-/// budget resets within the hour, so one hour covers a budget spent before the reads began.
-pub(super) const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 /// What the wait leaves of the runner step's STEP_TIMEOUT (agentctl-steps exports it) for the reads and
 /// the record after them: a step killed mid-wait loses the whole night, a refused read only one repo's CI.
 const READS_S: i64 = 3000; // mechanism: measured, 42 min was the longest of 24 nights (2026-12-12)
@@ -42,8 +38,9 @@ struct Day<'a> {
 impl Day<'_> {
     /// `day`, midnight to midnight here, its GitHub reads waiting from now, in a step that `began` then.
     fn of(day: &str, began: i64) -> Result<Day<'_>, String> {
-        let hour = crate::clock::now() + GH_WAIT_S;
-        let step = crate::var("STEP_TIMEOUT").parse::<i64>().ok();
+        // One deadline for the night's GitHub reads: one refused read makes a repo's CI partial.
+        let hour = fleet_base::clock::now() + crate::GH_WAIT_S;
+        let step = fleet_base::var("STEP_TIMEOUT").parse::<i64>().ok();
         Ok(Day {
             day,
             start: local(day, 0, "00:00")?,
@@ -60,7 +57,7 @@ impl Day<'_> {
 
     fn args(&self) -> Vec<String> {
         let days = format!("{:.6}", (self.end - self.start) as f64 / 86_400.0);
-        let until = crate::clock::utc_z(self.end);
+        let until = fleet_base::clock::utc_z(self.end);
         strs(&["--days", &days, "--until", &until, "--json"])
     }
 }
@@ -253,7 +250,7 @@ pub(super) fn row(
 /// so a failed nightly says so.
 pub(super) fn read_day(day: &str, began: i64) -> Result<(Value, bool), String> {
     let at = Day::of(day, began)?;
-    let gathered_at = crate::clock::local_is(crate::clock::now());
+    let gathered_at = fleet_base::clock::local_is(fleet_base::clock::now());
     let mut bad: Vec<String> = Vec::new();
     let mut named = |what: &str, got: Result<Value, String>| -> Option<Value> {
         got.map_err(|e| bad.push(format!("{what}: {e}"))).ok()

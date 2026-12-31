@@ -175,10 +175,7 @@ pub struct JobRow {
 /// A conclusion the Jobs and Last runs tables' `failed` chip holds: a failure, a time-out, a
 /// cancel or a run that never started.
 pub fn failed(conclusion: &str) -> bool {
-    matches!(
-        conclusion,
-        "failure" | "timed_out" | "cancelled" | "startup_failure"
-    )
+    agent_core::ci::failed(conclusion) || conclusion == "cancelled"
 }
 
 impl JobRow {

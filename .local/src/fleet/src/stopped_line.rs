@@ -1,8 +1,8 @@
 //! The Stopped line: what a dispatch hold that has stood too long says. `fleet-dispatch stopped`
 //! prints it and the fleet-sessions state document carries it, so it sits under both.
 
-use crate::ere::Ere;
-use crate::json::Value;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 
 /// A pass's reason without the notes ahead of its gate (tier-3 and plan counts,
 /// a judge that could not judge), the item that waits, the run-out forecast and the parentheses.
@@ -99,7 +99,7 @@ pub fn stopped(held: Option<&str>, now: i64, min: i64, json: bool) -> Option<Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     #[test]
     fn held_short_drops_what_the_stopped_line_says_elsewhere() {

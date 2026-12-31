@@ -1,12 +1,12 @@
 //! The checks step: the wait for the PR's checks to run green on the head, on GitHub or Forgejo.
 
 use super::{names, Gate, Land};
-use crate::json::{self, Value};
 use crate::land::checks::TIMED_OUT;
 use crate::land::gate::ctx::last;
 use crate::land::gate::fail;
 use crate::land::plumb::{lastline, net_error};
 use crate::pr_ci::{Checks, Settings};
+use fleet_base::json::{self, Value};
 
 /// The wait: its tries at a head with no check, and the second it gives up at.
 pub(super) struct Wait {

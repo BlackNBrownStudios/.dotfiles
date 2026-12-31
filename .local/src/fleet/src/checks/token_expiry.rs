@@ -55,7 +55,7 @@ pub fn check(require: &[String], local: Option<&Path>) -> i32 {
     let renew = renew_file(local);
     let now = crate::env_set("TOKEN_EXPIRY_NOW")
         .map(|n| n.trim().parse().unwrap_or(0))
-        .unwrap_or_else(crate::clock::now);
+        .unwrap_or_else(fleet_base::clock::now);
     if crate::which("rbw").is_none() || !unlocked() {
         println!("unreadable: rbw is missing or locked, so no token was checked (rbw unlock)");
         return 2;
@@ -184,7 +184,7 @@ fn renew_file(local: Option<&Path>) -> PathBuf {
 
 /// `rbw unlocked`, its output dropped.
 fn unlocked() -> bool {
-    crate::status(
+    fleet_base::status(
         Command::new("rbw")
             .arg("unlocked")
             .stdout(Stdio::null())
@@ -202,7 +202,7 @@ fn rbw_list() -> Result<String, String> {
         cmd.args(["list", "--fields", "id,name"])
             .stdout(w.try_clone()?)
             .stderr(w);
-        let mut child = crate::spawn(&mut cmd)?;
+        let mut child = fleet_base::spawn(&mut cmd)?;
         // the parent's copies of the write end go with cmd, so the read ends when the child's do
         drop(cmd);
         let mut b = Vec::new();
@@ -224,7 +224,7 @@ fn rbw_list() -> Result<String, String> {
 
 /// `rbw get --raw <id>`, stdin and stderr closed; None when it failed.
 fn rbw_get(id: &str) -> Option<String> {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new("rbw")
             .args(["get", "--raw", id])
             .stdin(Stdio::null())
@@ -246,8 +246,8 @@ fn entry(row: &str) -> Option<(String, String)> {
 /// The value of the first `expires:` line of the entry's notes, None when it has none or the entry is
 /// not an object whose notes are text or absent (jq's `(.notes // "") | capture(...)` erring).
 fn expires(raw: &str) -> Option<String> {
-    let v = crate::json::parse(raw)?;
-    use crate::json::Value;
+    let v = fleet_base::json::parse(raw)?;
+    use fleet_base::json::Value;
     if !matches!(v, Value::Obj(_) | Value::Null) {
         return None;
     }
@@ -284,8 +284,8 @@ fn date_prefix(v: &str) -> Option<&str> {
 /// Local midnight of `YYYY-MM-DD`, as `date -d <day> +%s` reads it; None for a day the calendar has
 /// not (mktime carries 2026-02-30 into March, `date` refuses it).
 fn day_epoch(d: &str) -> Option<i64> {
-    let e = crate::clock::local_epoch(&format!("{d}T00:00"))?;
-    (crate::clock::local_day(e) == d).then_some(e)
+    let e = fleet_base::clock::local_epoch(&format!("{d}T00:00"))?;
+    (fleet_base::clock::local_day(e) == d).then_some(e)
 }
 
 /// The command that renews `name`: the first renew row whose prefix it starts with, given the rest

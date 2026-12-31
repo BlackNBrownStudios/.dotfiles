@@ -75,7 +75,7 @@ fn ledger() -> PathBuf {
         Some(l) => PathBuf::from(l),
         None => {
             let state = crate::env_set("XDG_STATE_HOME")
-                .unwrap_or_else(|| format!("{}/.local/state", crate::var("HOME")));
+                .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
             PathBuf::from(state).join("unity-test-runs/pool-failures.tsv")
         }
     }
@@ -127,7 +127,7 @@ impl Sync {
         if !keep_out {
             c.stdout(Stdio::null());
         }
-        let o = crate::output(&mut c).ok()?;
+        let o = fleet_base::output(&mut c).ok()?;
         o.status
             .success()
             .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -207,7 +207,7 @@ struct Run {
 fn runs(text: &str) -> Vec<Run> {
     let mut rows: Vec<&str> = text.lines().collect();
     rows.sort_by(|a, b| {
-        let n = |r: &str| leading_number(crate::field(r, 2));
+        let n = |r: &str| leading_number(fleet_base::field(r, 2));
         n(a).total_cmp(&n(b)).then_with(|| a.cmp(b))
     });
     rows.into_iter()
@@ -306,7 +306,7 @@ fn worktrees_of(porcelain: &str) -> Vec<(String, String)> {
 }
 
 fn worktrees(checkout: &str) -> Vec<(String, String)> {
-    let (_, out) = crate::code_and_out(
+    let (_, out) = fleet_base::code_and_out(
         Command::new("git")
             .args(["-C", checkout, "worktree", "list", "--porcelain"])
             .stderr(Stdio::null()),
@@ -351,7 +351,7 @@ fn keep_tail(path: &Path, n: usize) {
 fn kept(text: &str, cut: i64) -> String {
     text.lines()
         .filter(|l| {
-            let f = crate::field(l, 0);
+            let f = fleet_base::field(l, 0);
             match f.trim().parse::<f64>() {
                 Ok(n) => n >= cut as f64,
                 Err(_) => f >= cut.to_string().as_str(),
@@ -407,7 +407,7 @@ fn list_failed(s: &Sync, workflow: &str) -> Option<String> {
         ])
         .arg(jq_filter())
         .stderr(Stdio::inherit());
-        let o = crate::output(&mut c).ok()?;
+        let o = fleet_base::output(&mut c).ok()?;
         o.status
             .success()
             .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -449,7 +449,7 @@ fn read_new_runs(
 /// Drop ledger rows older than KEEP_DAYS, the ledger replaced whole.
 fn trim_ledger(ledger: &Path) {
     if let Ok(b) = fs::read(ledger) {
-        let cut = crate::clock::now() - KEEP_DAYS * crate::outcome_rows::DAY;
+        let cut = fleet_base::clock::now() - KEEP_DAYS * crate::outcome_rows::DAY;
         let _ = agent_core::files::replace(ledger, kept(&String::from_utf8_lossy(&b), cut));
     }
 }
@@ -581,7 +581,7 @@ impl Scratch {
             }
             let pid = fs::read_to_string(p.join("pid")).unwrap_or_default();
             let pid = pid.lines().next().unwrap_or("").trim();
-            if pid.is_empty() || pid.parse().is_ok_and(crate::signals::running) {
+            if pid.is_empty() || pid.parse().is_ok_and(fleet_base::signals::running) {
                 continue;
             }
             let _ = fs::remove_dir_all(&p);

@@ -68,7 +68,10 @@ fn until(w: &str, l: &str, human: bool) -> String {
     if human {
         wu
     } else if !wu.is_empty() && !lu.is_empty() {
-        match (crate::clock::epoch_of(&lu), crate::clock::epoch_of(&wu)) {
+        match (
+            fleet_base::clock::epoch_of(&lu),
+            fleet_base::clock::epoch_of(&wu),
+        ) {
             (Some(a), Some(b)) if a <= b => wu,
             _ => lu,
         }
@@ -136,7 +139,8 @@ fn render(w: &str, val: &[(&str, String)]) -> Vec<u8> {
 /// Both are holds of one resource and one kind, each with a since a date reads.
 fn mergeable(a: &str, b: &str) -> bool {
     let hold = |t: &str| {
-        !field(t, "resource").is_empty() && crate::clock::epoch_of(&field(t, "since")).is_some()
+        !field(t, "resource").is_empty()
+            && fleet_base::clock::epoch_of(&field(t, "since")).is_some()
     };
     hold(a)
         && hold(b)
@@ -152,8 +156,8 @@ fn wins(a: &str, b: &str, af: &Path, bf: &Path) -> bool {
         return ah == "human";
     }
     let (asn, bsn) = (
-        crate::clock::epoch_of(&field(a, "since")),
-        crate::clock::epoch_of(&field(b, "since")),
+        fleet_base::clock::epoch_of(&field(a, "since")),
+        fleet_base::clock::epoch_of(&field(b, "since")),
     );
     if asn != bsn {
         return asn < bsn;

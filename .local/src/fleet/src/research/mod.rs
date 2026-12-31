@@ -15,7 +15,7 @@
 //! picks.jsonl under `RESEARCH_DIR` is the record of what was picked, when, and the board row it
 //! went to; this is its only writer.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -37,7 +37,7 @@ const TAGS: &str = "research interrupt";
 
 /// A status line on stderr, `research-pick: <text>` (say.sh with SAY_PREFIX); SAY_QUIET=1 drops it.
 fn say(msg: &str) {
-    if crate::var("SAY_QUIET") != "1" {
+    if fleet_base::var("SAY_QUIET") != "1" {
         eprintln!("research-pick: {msg}");
     }
 }
@@ -150,7 +150,7 @@ fn last_pick(picks: &[Value], facet: &str) -> Option<i64> {
 
 /// Commits touching `paths` of `repo` over the churn window, 0 when git cannot say.
 fn churn(repo: &str, paths: &[String]) -> i64 {
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new("git")
             .args(["-C", repo, "rev-list", "--count"])
             .arg(format!("--since={RESEARCH_CHURN_DAYS} days ago"))
@@ -173,7 +173,7 @@ fn weight(n: i64) -> i64 {
 /// Every facet with a repo on disk, best first: score is staleness * weight(churn), so an untouched
 /// facet still rises with age and a busy one rises faster. Ties go to the lower id.
 fn rank(ctx: &Ctx, roster: &Value) -> Vec<Ranked> {
-    let today = crate::clock::now() / 86400;
+    let today = fleet_base::clock::now() / 86400;
     let picks = pick_values(ctx);
     let mut out: Vec<Ranked> = Vec::new();
     for f in roster.at("facets").items() {
@@ -270,7 +270,7 @@ fn queue(ctx: &Ctx, roster: &Value, id: &str) -> Result<String, ()> {
         println!("would queue [{project}] --tags \"{TAGS}\" {task}");
         return Ok(String::new());
     }
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("agent-queue")
             .env("AGENTCTL_NAME", "research-pick")
             .args(["add", "--project", &project])
@@ -315,7 +315,7 @@ fn queue(ctx: &Ctx, roster: &Value, id: &str) -> Result<String, ()> {
 /// has a row, or the picks record (text that is not JSON, a picked row with no facet) cannot be
 /// read, which queues nothing: an unknown queue might already hold one.
 fn in_flight(ctx: &Ctx) -> Result<Vec<String>, ()> {
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new("agent-queue")
             .args(["list", "--json", "--state", "active"])
             .stdin(Stdio::null())
@@ -359,7 +359,7 @@ fn picked_rows(text: &str) -> Result<Vec<(String, Value)>, ()> {
 /// Each picked row as the board has it: `open<TAB><facet>` while open, else the line that says it
 /// is in flight. Err when the board cannot be read.
 fn board_lines(rows: &[(String, Value)]) -> Result<Vec<String>, ()> {
-    let (rc, out) = crate::code_and_out(
+    let (rc, out) = fleet_base::code_and_out(
         Command::new("notes")
             .args(["board", "--json"])
             .stdin(Stdio::null())
@@ -411,7 +411,7 @@ fn add(ctx: &Ctx, board: &str, text: &str, cause: &str) -> i32 {
         println!("would file [{board}] {text}");
         return 0;
     }
-    match crate::status(
+    match fleet_base::status(
         Command::new("notes")
             .args(["ptask", board, "--owner", "agent", "add", text])
             .args(["--origin", "research-pick", "--cause", cause])
@@ -486,13 +486,13 @@ fn pick(ctx: &Ctx, roster: &Value) {
         ));
         return;
     };
-    if let Some(busy) = flight.iter().find(|l| crate::field(l, 0) != "open") {
+    if let Some(busy) = flight.iter().find(|l| fleet_base::field(l, 0) != "open") {
         say(&format!(
             "research item still in flight, nothing queued: {busy}"
         ));
         return;
     }
-    let held: Vec<&str> = flight.iter().map(|l| crate::field(l, 1)).collect();
+    let held: Vec<&str> = flight.iter().map(|l| fleet_base::field(l, 1)).collect();
     let ranked = rank(ctx, roster);
     let Some(top) = ranked.iter().find(|r| !held.contains(&r.id.as_str())) else {
         if ranked.is_empty() {
@@ -528,11 +528,11 @@ fn pick(ctx: &Ctx, roster: &Value) {
 
 /// One line on the picks log: the facet, today, and the board row it was filed as, when it has one.
 fn record_pick(ctx: &Ctx, id: &str, row: &str) {
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     let mut rec = Value::obj(vec![
         ("facet", json::text(id)),
         ("day", Value::Num((now / 86400) as f64)),
-        ("date", json::text(&crate::clock::utc_z(now)[..10])),
+        ("date", json::text(&fleet_base::clock::utc_z(now)[..10])),
     ]);
     if row.contains(':') {
         rec.put("row", json::text(row));
@@ -570,7 +570,7 @@ fn cover(ctx: &Ctx, roster: &Value) {
     if ctx.dry {
         retire.arg("--dry-run");
     }
-    if !crate::status(&mut retire).is_ok_and(|s| s.success()) {
+    if !fleet_base::status(&mut retire).is_ok_and(|s| s.success()) {
         say("coverage: the roster rows of covered projects were not all retired");
     }
     let Some((name, path)) = gap.first() else {

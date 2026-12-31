@@ -92,7 +92,7 @@ fn by_key(base: &str, ours: &str, theirs: &str) -> Option<(Vec<u8>, Option<Strin
     for (s, text) in [base, ours, theirs].into_iter().enumerate() {
         for line in records(text) {
             let k = line.split_once(':').map(|(k, _)| k)?;
-            if k.is_empty() || k.bytes().any(crate::text::blank) || v[s].contains_key(k) {
+            if k.is_empty() || k.bytes().any(fleet_base::clock::c_space) || v[s].contains_key(k) {
                 return None;
             }
             v[s].insert(k, line);

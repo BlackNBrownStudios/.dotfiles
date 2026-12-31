@@ -1,7 +1,7 @@
 //! Tonight's baseline, written to the inbox, and the counts taken over it.
 
 use super::{json_file, stock, to_files, Night};
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::path::PathBuf;
 
 /// The counts a night takes, each as jq printed it.

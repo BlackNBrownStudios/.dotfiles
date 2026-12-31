@@ -70,6 +70,18 @@ task() { printf 'Run the step.\n%s#42 (merge %s) left this step for once its cha
   assert_output --partial 'deploy-step: FAILED: exit 3 on state: echo boom; exit 3'
 }
 
+@test "a step's GitHub reads wait out a rate limit: GH_APP_WAIT_UNTIL is an hour from the run" {
+  # an App back-off of minutes failed #7754's watch-companion-loop resolve into a session (2026-12-30)
+  task 'echo "wait=$GH_APP_WAIT_UNTIL"'
+  before=$(date +%s)
+  run "$STEP_BIN" after-deploy-42-x
+  assert_success
+  wait=$(grep -m1 -oE '^wait=[0-9]+$' <<<"$output" | cut -d= -f2)
+  assert [ -n "$wait" ]
+  assert [ "$wait" -ge $((before + 3600)) ]
+  assert [ "$wait" -le $(($(date +%s) + 3600)) ]
+}
+
 @test "a checkout that does not hold the merge runs nothing and is FAILED as not live" {
   task 'touch ran.txt' "$(side_commit)"
   run "$STEP_BIN" after-deploy-42-x
