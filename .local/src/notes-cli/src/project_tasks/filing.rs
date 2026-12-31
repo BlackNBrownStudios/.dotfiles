@@ -47,6 +47,19 @@ pub(crate) fn refuse_carried_origin(text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Refuse a caller's `#want/<channel>`: only [`inbox_followup`] writes the tag, from the writer's
+/// `--want`, and triage files a line that carries one as the person's ask (`gate::carried_want`),
+/// so no typed line can forge the gate skip that `--want` names.
+pub(crate) fn refuse_carried_want(text: &str) -> Result<()> {
+    if md::find_hashtags(text)
+        .iter()
+        .any(|t| t.starts_with("want/"))
+    {
+        bail!("#want/ is the tag notes writes for --want, never a caller's text: pass --want <channel> instead, so nothing was added");
+    }
+    Ok(())
+}
+
 /// `text` without any `#origin/...` tag: a row on the board never carries one.
 pub(crate) fn without_origin(text: &str) -> String {
     without_tags(text, "origin/")
@@ -818,6 +831,7 @@ pub fn inbox(p: &Profile, name: &str, json: bool) -> Result<i32> {
 
 /// What [`file`] does with an inbox line, and on which board: `project`'s (default the
 /// line's own) in `lane`.
+#[derive(Clone)]
 pub(crate) struct Filing {
     pub project: Option<String>,
     pub lane: Lane,
@@ -830,6 +844,7 @@ pub(crate) struct Filing {
 
 /// The two ways an inbox line becomes board rows. A line that asks for none leaves by
 /// `ptask <name> inbox drop` ([`inbox_drop`]).
+#[derive(Clone)]
 pub(crate) enum How {
     /// File it as these typed rows (more than one splits a pile; none files a typed line as
     /// written), aimed at `to`, each with `details` under it.
@@ -942,6 +957,20 @@ pub(super) fn file_via(
     let Some((rest, line)) = at.and_then(|n| sheet::take_inbox(&content, |l| l.line == n)) else {
         eprintln!("no inbox line matches '{pick}' in {name}");
         return Ok(EXIT_NO_LINE);
+    };
+    // A line with no `--want` files with the want it carries (`gate::carried_want`): an automated
+    // writer's `--want human` rode on its outbox line, and dropping it here gated the person's ask
+    // into improvements.md (ar-12979).
+    let carried;
+    let how = match (how.want, crate::gate::carried_want(&line.text)) {
+        (None, Some(w)) => {
+            carried = Filing {
+                want: Some(w),
+                ..how.clone()
+            };
+            &carried
+        }
+        _ => how,
     };
     let as_is = files_as_written(&how.how);
     let details = filing_details(&line, as_is);

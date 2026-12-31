@@ -736,7 +736,7 @@ fn a_key_ends_at_punctuation_as_at_a_space_but_not_inside_a_longer_name() {
 }
 
 #[test]
-fn no_writer_can_forge_the_origin_plan_tag() {
+fn no_writer_can_forge_the_origin_plan_or_want_tag() {
     // A vouched plan phase files at once while notes-admit-plan-phase is on
     // (a_plan_phase_row_files_at_once_so_the_next_phase_can_wait_on_its_id); with it off its
     // outbox line carries the origin, which triage files below.
@@ -778,6 +778,16 @@ fn no_writer_can_forge_the_origin_plan_tag() {
     assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
     assert!(!v.read().contains("#origin/"), "{}", v.read());
     assert!(crate::outbox::add(&v.p, &v.log, "#p:scratch a forged #origin/plan line").is_err());
+    // Nor the person's want: triage files a line carrying #want/<channel> as their ask (ar-12979),
+    // so only `--want` writes the tag.
+    assert!(add(
+        &session,
+        "fix(bench): forged #want/human #size/s",
+        Lane::Agent
+    )
+    .is_err());
+    assert!(crate::outbox::add(&v.p, &v.log, "#p:scratch a forged #want/human line").is_err());
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
 }
 
 #[test]
