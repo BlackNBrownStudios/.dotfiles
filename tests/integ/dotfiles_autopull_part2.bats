@@ -584,6 +584,23 @@ LANDING
   refute_output --partial 'the front kblab has no binary yet'
 }
 
+@test "an after build TERM'd from outside is no failed build: it is said as stopped, recorded as no failure, and the next round builds it (ar-12646)" {
+  rust_tool fleet agent-queue 500 front
+  rust_tool kblab kblab 500 front
+  sed -i "2i case \" \$* \" in *' --bin kblab '*) [ ! -e \"\$SANDBOX/cargo.term\" ] || { rm \"\$SANDBOX/cargo.term\"; kill -TERM \$\$; } ;; esac" "$SANDBOX/bin/cargo"
+  touch "$SANDBOX/cargo.builds" "$SANDBOX/cargo.term"
+  rm "$PUB/.local/src/target/release/kblab"
+  run "$PULL" --after-round
+  assert_success
+  assert_line --partial '~: the build of kblab was stopped by a TERM from outside autopull (exit 143), not rebuilt, and the next after round builds it'
+  refute_line --partial 'cargo build of kblab failed'
+  run grep -F kblab "$XDG_CACHE_HOME/dotfiles-autopull/build/after/failed"
+  assert_failure
+  run "$PULL" --after-round
+  assert_success
+  assert_line '~: rebuilt kblab (cargo build --release)'
+}
+
 @test "a pane on a binary of a member's deleted old target is respawned on the workspace build (ar-10965)" {
   rust_tool hub-tui hub 500
   export DOTFILES_AUTOPULL_PROC="$SANDBOX/proc"
