@@ -39,8 +39,8 @@ export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]
 export PR_CI_HOOK_CUT="${PR_CI_HOOK_CUT-^Executing the custom container implementation failed[.]( Please contact your self hosted runner administrator[.])?\$}"
 export PR_CI_HOOK_CUT_S="${PR_CI_HOOK_CUT_S-600}"
 # PR_CI_EXEC_CUT: an ERE over a red job's failure annotations, the container hook's line when its exec POST to the node's
-# kubelet got no answer, or the job container was gone from its pod ("container not found (\"job\")": it ended under the
-# step, so no step of the job can run again; dotfiles run 52892898593, job 163750429854, ar-12680), so the step's script never started. With nothing but PR_CI_HOOK_CUT's line beside it the job is
+# kubelet got no answer, or found no container "job" in the pod (job 163750429854, ar-12680; keyed on that name), so the
+# step's script never started. With nothing but PR_CI_HOOK_CUT's line beside it the job is
 # a cut (pullCut true) at any length: a script that ran and failed says "command terminated with non-zero exit code".
 # Empty: off.
 export PR_CI_EXEC_CUT="${PR_CI_EXEC_CUT-^Error: failed to run script step: Internal error occurred: (error sending request: Post \"https?://[^ \"/]+:10250/exec/|unable to upgrade connection: container not found [(]\"job\"[)]\$)}"
