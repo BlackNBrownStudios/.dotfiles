@@ -85,7 +85,7 @@ const D_PART = {
     ? `<div data-plist="checks"></div>`
     : `<div class="kb-card muted">No store file yet: game.json or mobile/metadata.yaml.</div>`),
   "-numbers": (d, sec) => secHead(sec, "Numbers", d.numbers.length || null) + `<div class="kb-card">` + (d.numbers.length
-    ? d.numbers.map((n) => `<div class="cline"><b>${esc(n.metric)}</b> ${esc(shownFull(n.says))}</div>`).join("")
+    ? `<div class="kb-tiles roomy">${d.numbers.map((n) => tile(esc(n.metric), esc(shownFull(n.says)), "var(--c-other)")).join("")}</div>`
     : `<div class="muted">${esc(shownFull(d.numbers_says))}</div>`) +
     (d.grafana ? `<div class="cline">${tblLink(d.grafana, "trends in Grafana")}</div>` : "") + `</div>`,
   "-pipes": (d, sec) => secHead(sec, "Pipelines", d.pipes.length) + (d.pipes.length

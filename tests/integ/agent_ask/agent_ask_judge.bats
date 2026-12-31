@@ -675,7 +675,7 @@ SH
 
 @test "judge: a human_fact verdict is judged once more with what the human already said; no hits, one call" {
   sandbox_runner_on ask-judge
-  printf '#!/usr/bin/env bash\necho "the razer monitor runs at 144 Hz"\n' > "$BATS_TEST_TMPDIR/mem0"
+  printf '#!/usr/bin/env bash\nprintf "m1\\t0.9\\tthe razer monitor runs at 144 Hz\\n"\n' > "$BATS_TEST_TMPDIR/mem0"
   chmod +x "$BATS_TEST_TMPDIR/mem0"
   export AGENT_ASK_MEM0_CMD="$BATS_TEST_TMPDIR/mem0"
   fake_judge "$(SCORE_TYPE=human_fact score knowledge)"
@@ -695,6 +695,10 @@ SH
   run grep -c 'what refresh rate is the razer monitor?' "$BATS_TEST_TMPDIR/judge.calls"
   assert_output '1'
   grep -q '^## What the human already said' "$BATS_TEST_TMPDIR/judge.calls"
+  # ar-13016: a pass whose mem0 search fails keeps the earlier count, so the next pass searches again
+  AGENT_ASK_MEM0_CMD=false "$AGENT_ASK" judge "$(basename "$f" .md)"
+  run cat "$f"
+  assert_line 'judge_human_said: 1 lines'
   rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/judge.calls"
   # a second call that fails leaves the first verdict
   cat > "$BATS_TEST_TMPDIR/judge-once" <<SH
@@ -729,7 +733,7 @@ SH
   refute grep -q 'What the human already said' "$BATS_TEST_TMPDIR/judge.calls"
   rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/judge.calls"
   # negative control: another type with hits is judged once
-  printf '#!/usr/bin/env bash\necho "the razer monitor runs at 144 Hz"\n' > "$BATS_TEST_TMPDIR/mem0"
+  printf '#!/usr/bin/env bash\nprintf "m1\\t0.9\\tthe razer monitor runs at 144 Hz\\n"\n' > "$BATS_TEST_TMPDIR/mem0"
   fake_judge "$(SCORE_TYPE=ship_deploy score knowledge)"
   "$AGENT_ASK" post --project demo 'what refresh rate is the razer monitor?' >/dev/null
   run grep -c 'what refresh rate is the razer monitor?' "$BATS_TEST_TMPDIR/judge.calls"

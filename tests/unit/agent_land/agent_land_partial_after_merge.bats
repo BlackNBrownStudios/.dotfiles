@@ -823,7 +823,7 @@ EOF
 }
 
 @test "an earlier PR mapped to a checkout of another repo is read from the repo it names, never that checkout's forge" {
-  # The map sends o/hc to a Forgejo checkout whose remote is o/r: so_pr_dir maps a ref through its
+  # The map sends o/hc to a Forgejo checkout whose remote is o/r: forge_pr::pr_dir maps a ref through its
   # project, so a sibling repo's ref could read a same-numbered PR on the wrong forge (ar-6805 review).
   forgejo
   mkdir -p "$SANDBOX/hc/.forgejo/workflows"

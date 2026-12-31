@@ -11,7 +11,7 @@
 //!
 //! An ephemeral pool (an ARC scale set, the KEDA forgejo-runner job) registers no runner until a
 //! job starts a pod, and GitHub lists that pod's runner with no labels, so a pool's labels come
-//! from the exporter's `ci_runner_pool` row (`Pool`) and it holds them like a runner (ar-5477).
+//! from the exporter's `ci_runner_pool` row (`Pool`) and it holds them like a runner.
 
 use crate::display::Shown;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
