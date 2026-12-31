@@ -641,7 +641,12 @@ pub fn declares_sequence(text: &str) -> bool {
     approach
         .to_ascii_lowercase()
         .split(['.', ';', ':'])
-        .any(|s| s.contains("each phase") && s.contains("before the next"))
+        .any(|s| {
+            s.contains("each phase")
+                && s.contains("before the next")
+                && !s.contains(" not ")
+                && !s.contains("n't")
+        })
 }
 
 /// `list` for a plan that declares its phases sequential: each open numbered line with no
@@ -658,7 +663,10 @@ pub fn sequence(list: &mut [Phase]) {
         if let Some(k) = prev.filter(|_| !marked) {
             p.name = format!("{} (after {k}; needs phase {k} landed)", p.name);
         }
-        prev = Some(n);
+        // An (independent) line is off the chain: the next line waits on the phase before it.
+        if first(&p.name, indep_at).is_none() {
+            prev = Some(n);
+        }
     }
 }
 
@@ -1035,6 +1043,7 @@ mod tests {
         let yes = "# P\n## Approach\n\nEasiest first. Each phase lands before the next one starts.\n\n## Phases\n- [ ] P1 a\n";
         assert!(declares_sequence(yes));
         assert!(!declares_sequence(&yes.replace("Each phase", "Some phase")));
+        assert!(!declares_sequence(&yes.replace("lands", "does not land")));
         assert!(!declares_sequence(
             "# P\n## Context\neach phase lands before the next\n## Phases\n- [ ] P1 a\n"
         ));

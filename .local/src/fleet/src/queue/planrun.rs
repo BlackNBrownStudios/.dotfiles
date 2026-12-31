@@ -153,7 +153,10 @@ pub(super) fn groups(planf: &str) -> R<(Vec<plan::Phase>, Vec<Group>)> {
 
 /// [`groups`] over the plan's phases as `vals` lists them.
 fn groups_of(planf: &str, vals: Vec<Value>) -> R<(Vec<plan::Phase>, Vec<Group>)> {
-    let seq = std::fs::read_to_string(planf).is_ok_and(|t| plan::declares_sequence(&t));
+    let seq = match std::fs::read_to_string(planf) {
+        Ok(t) => plan::declares_sequence(&t),
+        Err(e) => return Err(addops::die(format!("--plan {planf}: {e}"))),
+    };
     checklist(&vals, seq).map_err(|e| {
         addops::die(format!(
             "--plan {planf}: could not read its Phases checklist: {e}"
