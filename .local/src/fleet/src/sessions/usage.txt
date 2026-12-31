@@ -41,3 +41,8 @@ fleet-sessions - where is each live Claude session in its delivery, and does it 
                                     (default the last 24h): minutes and episodes per stage and
                                     reason, CI runs and reruns, PR open to merged, conflicts,
                                     phase ticks, per project (.local/lib/fleet-stages.py)
+  fleet-sessions gate-run <cap> <command> [args...]  run a long test run a PR's gate asks for that no
+                                    time-use.conf line names (a restore drill, a soak) under
+                                    timeout <cap> (30m, 6h, 1d; non-zero); while it runs the row reads
+                                    the open job `marked`, WORKING past FLEET_SHELL_STALE_MIN. Exit: the
+                                    command's status, 124 at the cap, 2 usage

@@ -64,14 +64,6 @@ fleet_hosts() {
   [ -z "${FLEET_HOSTS_JSON-}" ] || printf '%s\n' "$FLEET_HOSTS_JSON"
 }
 
-# fleet_cap_hosts -> one fleet_hosts-shaped line per inventory host, in any group, that sets
-# agent_cpus (the cpuset home-config's agent-host-budget role pins agent work to). Read fresh.
-fleet_cap_hosts() { _fh_core cap; }
-
-# fleet_ci_only_hosts -> the name of each FLEET_CI_HOSTS_GROUP host that sets no agent_cpus and is no
-# fleet worker, one a line: a host that runs CI and no agent work.
-fleet_ci_only_hosts() { _fh_core ci-only; }
-
 
 # fleet_host <name> -> that host's roster line; rc 1 when the roster does not list it.
 fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/null | grep -m1 .; }
@@ -144,8 +136,5 @@ fleet_panel_row() {
   return 0
 }
 
-# _fh_ssh <dest> [ssh options...] -- <command> [args...] -- the one ssh call to a dest (host_ssh.rs `ssh`): fleet_host_run's
-# call, for a caller that has the dest and port (fleet-assess probes a host that is no worker).
-_fh_ssh() { _fh_core ssh "$@"; }
 
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch
