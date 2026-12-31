@@ -10,6 +10,7 @@ mod verbs;
 #[cfg(test)]
 mod tests;
 
+use crate::core_cli::print_lines;
 use std::fs::File;
 use std::path::PathBuf;
 use take::Took;
@@ -369,8 +370,8 @@ pub fn cli(args: &[String]) -> i32 {
             Ok(a) if !a.is_empty() => die(&format!("usage: fleet-lease {verb} [--lease L]")),
             Ok(_) => match verb {
                 "holder" => l.cmd_holder(),
-                "units" => verbs::print_lines(&l.units()),
-                "singletons" => verbs::print_lines(&l.singletons()),
+                "units" => print_lines(l.units()),
+                "singletons" => print_lines(l.singletons()),
                 _ => l.cmd_log(),
             },
             Err(rc) => rc,

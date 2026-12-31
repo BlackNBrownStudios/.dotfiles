@@ -6,16 +6,10 @@ use super::{
     die, hm, lane_word, sibling, words, Lease, LAPSE_PAGE_S, MARGIN_S, TEXTFILES, TOOLS_TEXTFILES,
     TTL_S, UNITS, VERBS,
 };
+use crate::core_cli::print_lines;
 use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-
-pub(super) fn print_lines(lines: &[String]) -> i32 {
-    for l in lines {
-        println!("{l}");
-    }
-    0
-}
 
 /// `${XDG_CONFIG_HOME:-$HOME/.config}/<rel>`.
 fn config(rel: &str) -> String {
@@ -624,8 +618,9 @@ impl Lease {
             }
             _ => {}
         }
-        print_lines(&faults);
-        i32::from(!faults.is_empty())
+        let failed = !faults.is_empty();
+        print_lines(faults);
+        i32::from(failed)
     }
 
     /// The human moves the lease (fleet by default) to `to`. Origin must answer and take the write;
@@ -748,7 +743,7 @@ impl Lease {
         let text = fleet_base::output(&mut log)
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
-        print_lines(&moves(&text))
+        print_lines(moves(&text))
     }
 }
 
