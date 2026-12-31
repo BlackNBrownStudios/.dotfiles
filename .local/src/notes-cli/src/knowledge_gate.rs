@@ -444,113 +444,11 @@ pub fn gate(
     for (n, (file, label)) in sources.iter().enumerate() {
         let id = format!("s{}", n + 1);
         let path = label.clone().unwrap_or_else(|| name_of(p, file));
-        let skip = |kind: Kind, note: &str| Item {
-            id: id.clone(),
-            path: path.clone(),
-            kind,
-            note: note.into(),
-            ..Default::default()
-        };
-        // One unreadable file (binary, gone since the listing) is its own outcome, not the day's.
-        let raw = match fs::read_to_string(file) {
-            Ok(r) => r,
-            Err(e) => {
-                items.push(skip(Kind::Empty, &format!("could not read it: {e}")));
-                continue;
-            }
-        };
-        let repo = file.starts_with(p.vault.join(EXPORT_DIR));
-        if repo {
-            shas.insert(path.clone(), knowledge_repo::sha(raw.as_bytes()));
+        let (found, sha) = gate_one(p, date, file, &id, &path, out)?;
+        if let Some(sha) = sha {
+            shas.insert(path, sha);
         }
-        if file.file_name().is_some_and(|f| f == "_index.md") {
-            items.push(skip(Kind::Index, "the refs index, links only"));
-            continue;
-        }
-        if knowledge::frontmatter(&raw)
-            .is_some_and(|fm| fm.get("generated").is_some_and(|v| v == "true"))
-        {
-            items.push(skip(
-                Kind::Generated,
-                "a generated feed (frontmatter generated: true)",
-            ));
-            continue;
-        }
-        if body(&raw).trim().is_empty() {
-            items.push(skip(Kind::Empty, "the file is empty"));
-            continue;
-        }
-        // The daily note's tasks are Focus rows and the inbox has its own triage (`notes
-        // inbox`), so only a ref is ever a todo list to route.
-        let daily = is_daily(p, file, date);
-        let routable = !daily && !repo && !file.starts_with(&p.captures);
-        if let Some(tasks) = todo_items(&raw).filter(|_| routable) {
-            let n = tasks.len();
-            items.push(Item {
-                tasks,
-                ..skip(
-                    Kind::Todo,
-                    &format!("a todo list: {n} open item(s) for the outbox"),
-                )
-            });
-            continue;
-        }
-        let mut notes = Vec::new();
-        let mut text = raw.clone();
-        if daily {
-            let (t, focus) = daily_body(&text);
-            text = t;
-            if focus > 0 {
-                notes.push(format!(
-                    "{focus} Focus row(s) left on Focus, the task path (`notes focus ingest` routes one)"
-                ));
-            }
-        }
-        if file.starts_with(p.root.join("lab")) {
-            text = outline(&text);
-            notes.push("a lab doc, read as its outline: linked, never copied".into());
-        }
-        let mut kind = Kind::Note;
-        if chrome_lines(&text) >= TRANSCRIPT_MIN {
-            let (t, dropped) = strip_chrome(&text);
-            text = t;
-            kind = Kind::Transcript;
-            notes.push(format!("{dropped} chrome line(s) stripped"));
-        }
-        let parts = split(&text, PART_BYTES);
-        let changed = text != raw;
-        for (i, part) in parts.iter().enumerate() {
-            let pid = if parts.len() == 1 {
-                id.clone()
-            } else {
-                format!("{id}.{}", i + 1)
-            };
-            let read = if changed || parts.len() > 1 {
-                let copy = out.join(format!("{pid}.md"));
-                fs::write(&copy, part).with_context(|| format!("writing {}", copy.display()))?;
-                copy
-            } else {
-                file.clone()
-            };
-            let label = if parts.len() == 1 {
-                String::new()
-            } else {
-                match first_heading(part) {
-                    Some(h) => format!("part {} of {} ({h})", i + 1, parts.len()),
-                    None => format!("part {} of {}", i + 1, parts.len()),
-                }
-            };
-            items.push(Item {
-                id: pid,
-                path: path.clone(),
-                kind,
-                read: Some(read.to_string_lossy().into_owned()),
-                bytes: part.len(),
-                part: label,
-                note: notes.join("; "),
-                ..Default::default()
-            });
-        }
+        items.extend(found);
     }
     for i in items.iter_mut() {
         if let Some(sha) = shas.get(&i.path) {
@@ -561,6 +459,154 @@ pub fn gate(
         date: date.to_string(),
         items,
     })
+}
+
+/// A source the model does not read: its kind, the reason, and any todo items it routes.
+type Skip = (Kind, String, Vec<Vec<String>>);
+
+/// The items one source yields, and its content hash when it is an exported repo doc.
+fn gate_one(
+    p: &Profile,
+    date: &str,
+    file: &Path,
+    id: &str,
+    path: &str,
+    out: &Path,
+) -> Result<(Vec<Item>, Option<String>)> {
+    let skip = |(kind, note, tasks): Skip| Item {
+        id: id.to_string(),
+        path: path.to_string(),
+        kind,
+        note,
+        tasks,
+        ..Default::default()
+    };
+    // One unreadable file (binary, gone since the listing) is its own outcome, not the day's.
+    let raw = match fs::read_to_string(file) {
+        Ok(r) => r,
+        Err(e) => {
+            let note = format!("could not read it: {e}");
+            return Ok((vec![skip((Kind::Empty, note, Vec::new()))], None));
+        }
+    };
+    let repo = file.starts_with(p.vault.join(EXPORT_DIR));
+    let sha = repo.then(|| knowledge_repo::sha(raw.as_bytes()));
+    if let Some(s) = skip_reason(p, date, file, &raw, repo) {
+        return Ok((vec![skip(s)], sha));
+    }
+    let prep = prepare(p, date, file, &raw);
+    let changed = prep.text != raw;
+    Ok((part_items(file, id, path, &prep, changed, out)?, sha))
+}
+
+/// Why a readable source is not read, or `None` when the model reads it.
+fn skip_reason(p: &Profile, date: &str, file: &Path, raw: &str, repo: bool) -> Option<Skip> {
+    let skip = |kind: Kind, note: &str| Some((kind, note.to_string(), Vec::new()));
+    if file.file_name().is_some_and(|f| f == "_index.md") {
+        return skip(Kind::Index, "the refs index, links only");
+    }
+    if knowledge::frontmatter(raw)
+        .is_some_and(|fm| fm.get("generated").is_some_and(|v| v == "true"))
+    {
+        return skip(
+            Kind::Generated,
+            "a generated feed (frontmatter generated: true)",
+        );
+    }
+    if body(raw).trim().is_empty() {
+        return skip(Kind::Empty, "the file is empty");
+    }
+    // The daily note's tasks are Focus rows and the inbox has its own triage (`notes
+    // inbox`), so only a ref is ever a todo list to route.
+    let daily = is_daily(p, file, date);
+    let routable = !daily && !repo && !file.starts_with(&p.captures);
+    let tasks = todo_items(raw).filter(|_| routable)?;
+    let n = tasks.len();
+    Some((
+        Kind::Todo,
+        format!("a todo list: {n} open item(s) for the outbox"),
+        tasks,
+    ))
+}
+
+/// A source's text as the model reads it, its kind, and the notes on what was changed.
+struct Prepared {
+    text: String,
+    kind: Kind,
+    notes: Vec<String>,
+}
+
+/// The daily body, lab outline and chrome strip applied to one readable source.
+fn prepare(p: &Profile, date: &str, file: &Path, raw: &str) -> Prepared {
+    let mut notes = Vec::new();
+    let mut text = raw.to_string();
+    if is_daily(p, file, date) {
+        let (t, focus) = daily_body(&text);
+        text = t;
+        if focus > 0 {
+            notes.push(format!(
+                "{focus} Focus row(s) left on Focus, the task path (`notes focus ingest` routes one)"
+            ));
+        }
+    }
+    if file.starts_with(p.root.join("lab")) {
+        text = outline(&text);
+        notes.push("a lab doc, read as its outline: linked, never copied".into());
+    }
+    let mut kind = Kind::Note;
+    if chrome_lines(&text) >= TRANSCRIPT_MIN {
+        let (t, dropped) = strip_chrome(&text);
+        text = t;
+        kind = Kind::Transcript;
+        notes.push(format!("{dropped} chrome line(s) stripped"));
+    }
+    Prepared { text, kind, notes }
+}
+
+/// One item per part of a prepared source; a changed or split text is copied under `out`.
+fn part_items(
+    file: &Path,
+    id: &str,
+    path: &str,
+    prep: &Prepared,
+    changed: bool,
+    out: &Path,
+) -> Result<Vec<Item>> {
+    let parts = split(&prep.text, PART_BYTES);
+    let mut items = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let pid = if parts.len() == 1 {
+            id.to_string()
+        } else {
+            format!("{id}.{}", i + 1)
+        };
+        let read = if changed || parts.len() > 1 {
+            let copy = out.join(format!("{pid}.md"));
+            fs::write(&copy, part).with_context(|| format!("writing {}", copy.display()))?;
+            copy
+        } else {
+            file.to_path_buf()
+        };
+        let label = if parts.len() == 1 {
+            String::new()
+        } else {
+            match first_heading(part) {
+                Some(h) => format!("part {} of {} ({h})", i + 1, parts.len()),
+                None => format!("part {} of {}", i + 1, parts.len()),
+            }
+        };
+        items.push(Item {
+            id: pid,
+            path: path.to_string(),
+            kind: prep.kind,
+            read: Some(read.to_string_lossy().into_owned()),
+            bytes: part.len(),
+            part: label,
+            note: prep.notes.join("; "),
+            ..Default::default()
+        });
+    }
+    Ok(items)
 }
 
 /// `notes knowledge gate <date> --out <dir>`: stdin is one source per line, `<file>` or

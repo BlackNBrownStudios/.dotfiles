@@ -7,8 +7,8 @@
 
 mod pango;
 
-use crate::json::{self, Value};
 use crate::panel::{self, shell_word};
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -88,11 +88,12 @@ pub fn cli(args: &[String]) -> i32 {
 
 /// The checkout's `.local`, which holds hypr-binds beside this binary.
 fn local() -> PathBuf {
-    crate::front::local().unwrap_or_else(|_| Path::new(&crate::var("HOME")).join(".local"))
+    fleet_base::checkout::local()
+        .unwrap_or_else(|_| Path::new(&fleet_base::var("HOME")).join(".local"))
 }
 
 fn hub() -> String {
-    crate::env_set("HUB").unwrap_or_else(|| format!("{}/.local/bin/hub", crate::var("HOME")))
+    crate::env_set("HUB").unwrap_or_else(|| format!("{}/.local/bin/hub", fleet_base::var("HOME")))
 }
 
 /// The registry and the waybar config (`.config/waybar`: modules.registry, config.base, config.pin-full).
@@ -105,7 +106,7 @@ struct Menu {
 fn conf_dir() -> PathBuf {
     crate::env_set("XDG_CONFIG_HOME")
         .map_or_else(
-            || Path::new(&crate::var("HOME")).join(".config"),
+            || Path::new(&fleet_base::var("HOME")).join(".config"),
             PathBuf::from,
         )
         .join("waybar")
@@ -245,7 +246,7 @@ impl Drop for Scratch {
 /// The most a chip's exec may run in the live read. fleet_pulse's curl takes up to 8 s, so 12 s
 /// leaves it room and still bounds the list.
 fn chip_cap() -> String {
-    let c = crate::var("CONTROL_MENU_CHIP_CAP");
+    let c = fleet_base::var("CONTROL_MENU_CHIP_CAP");
     if !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit()) {
         c
     } else {
@@ -260,7 +261,7 @@ fn live_text(cmd: &str, raw: &Path, cap: &str) -> String {
     let Ok(file) = std::fs::File::create(raw) else {
         return String::new();
     };
-    let st = crate::status(
+    let st = fleet_base::status(
         Command::new("timeout")
             .args(["-k", "1", cap, "sh", "-c", cmd])
             .stdin(Stdio::null())
@@ -282,7 +283,7 @@ fn live_text(cmd: &str, raw: &Path, cap: &str) -> String {
 
 fn hidden(id: &str) -> bool {
     let base = crate::env_set("XDG_STATE_HOME")
-        .unwrap_or_else(|| format!("{}/.local/state", crate::var("HOME")));
+        .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
     std::fs::read_to_string(Path::new(&base).join("waybar/modules.off"))
         .is_ok_and(|t| t.lines().any(|l| l == id))
 }
@@ -297,9 +298,9 @@ fn rows(live: bool) -> Result<String, String> {
         vec![None; chips.len()]
     };
     let mut out = chip_rows(&m, &chips, texts, live);
-    let (_, tabs) = crate::code_and_out(Command::new(hub()).arg("tabs").stderr(Stdio::null()));
+    let (_, tabs) = fleet_base::code_and_out(Command::new(hub()).arg("tabs").stderr(Stdio::null()));
     out.push_str(&hub_rows(&tabs));
-    let (_, binds) = crate::code_and_out(&mut Command::new(local().join("bin/hypr-binds")));
+    let (_, binds) = fleet_base::code_and_out(&mut Command::new(local().join("bin/hypr-binds")));
     out.push_str(&win_rows(&binds));
     Ok(out)
 }
@@ -355,7 +356,7 @@ fn chip_rows(
 fn hub_rows(tabs: &str) -> String {
     tabs.lines()
         .map(|l| {
-            let f = |i| crate::field(l, i);
+            let f = |i| fleet_base::field(l, i);
             format!("hub\t{:<9} {:<34} {}\t{}\n", "hub", f(1), f(2), f(0))
         })
         .collect()
@@ -365,7 +366,7 @@ fn hub_rows(tabs: &str) -> String {
 fn win_rows(binds: &str) -> String {
     let mut out = String::new();
     for l in binds.lines() {
-        let f = |i| crate::field(l, i);
+        let f = |i| fleet_base::field(l, i);
         let arg = f(3);
         if f(2) != "exec"
             || f(1).is_empty()
@@ -391,7 +392,7 @@ fn preview(key: &str, arg: &str) -> i32 {
     }
     if key == "hub" {
         let cols = crate::var_or("FZF_PREVIEW_COLUMNS", "80");
-        let (_, page) = crate::code_and_out(
+        let (_, page) = fleet_base::code_and_out(
             Command::new(hub())
                 .args(["--once", "--tab", arg])
                 .env("COLUMNS", cols),
@@ -432,7 +433,7 @@ fn run_chip(id: &str, cmd: &str) -> (i32, String, String) {
             format!("no exec for {id} in the waybar config\n"),
         );
     }
-    match crate::output(sh(cmd).stdin(Stdio::null())) {
+    match fleet_base::output(sh(cmd).stdin(Stdio::null())) {
         Ok(o) => (
             crate::rc_of(o.status),
             String::from_utf8_lossy(&o.stdout)
@@ -473,13 +474,13 @@ fn click(key: &str, side: &str, arg: &str) -> i32 {
         return 1;
     }
     if let Some(inner) = in_place(&cmd) {
-        let _ = crate::status(&mut sh(inner));
+        let _ = fleet_base::status(&mut sh(inner));
         return 0;
     }
     if key == "win" {
         // A Lua long string carries the command verbatim: no quote in it needs escaping.
         let d = format!("hl.dsp.exec_cmd([==[{cmd}]==])");
-        let st = crate::status(
+        let st = fleet_base::status(
             Command::new("hyprctl")
                 .args(["dispatch", &d])
                 .stdout(Stdio::null()),
@@ -489,7 +490,7 @@ fn click(key: &str, side: &str, arg: &str) -> i32 {
     // HUP is ignored from before the detach until after setsid(): the pane closes as this returns,
     // and a child not yet detached would die with it, losing the click (ui control_menu.bats).
     let detach = r#"trap '' HUP; exec setsid -f env --default-signal=HUP sh -c "$1""#;
-    let _ = crate::status(
+    let _ = fleet_base::status(
         Command::new("sh")
             .args(["-c", detach, "sh", &cmd])
             .stdin(Stdio::null())
@@ -519,10 +520,15 @@ struct Event {
 
 impl Event {
     fn from_env() -> Event {
-        let p = crate::var("FZF_PROMPT");
+        let p = fleet_base::var("FZF_PROMPT");
         Event {
             prompt: if p.is_empty() { IDLE.to_string() } else { p },
-            at: format!("{} {}", crate::var("FZF_POS"), crate::var("FZF_QUERY")),
+            at: format!(
+                "{} {}",
+                fleet_base::var("FZF_POS"),
+                // set-by: fzf, for each bound command
+                fleet_base::var("FZF_QUERY")
+            ),
         }
     }
 
@@ -619,7 +625,7 @@ fn menu() -> i32 {
     }
     c.env("CONTROL_MENU_MARK", tmp.0.join("mark"))
         .stdin(Stdio::piped());
-    let Ok(mut child) = crate::spawn(&mut c) else {
+    let Ok(mut child) = fleet_base::spawn(&mut c) else {
         return crate::die(TOOL, "cannot start fzf");
     };
     if let Some(mut i) = child.stdin.take() {

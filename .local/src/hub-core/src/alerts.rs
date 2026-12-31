@@ -113,7 +113,7 @@ pub struct Alert {
 impl Alert {
     /// A state word's hue where `vocab::tone` has none or another: no owner and unfixed are
     /// broken, a fix in hand needs a look.
-    const TONES: &'static [(&'static str, Tone)] = &[
+    const STATE_TONES: &'static [(&'static str, Tone)] = &[
         ("no owner", Tone::Bad),
         ("unfixed", Tone::Bad),
         ("fixing", Tone::Warn),
@@ -127,7 +127,7 @@ impl Alert {
             Level::Warn => Tone::Warn,
             _ => Tone::Neutral,
         };
-        self.state_level = vocab::tone(Self::TONES, &self.state).unwrap_or(Tone::Ok);
+        self.state_level = vocab::tone(Self::STATE_TONES, &self.state).unwrap_or(Tone::Ok);
         self.pages.iter_mut().for_each(Alert::settle);
     }
 
@@ -163,7 +163,6 @@ impl Row for Alert {
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["sev", "since", "state"];
     const STATUS: &'static str = "state";
-    const TONES: &'static [(&'static str, Tone)] = Alert::TONES;
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| match s {
@@ -223,6 +222,10 @@ impl Row for Alert {
         .join("\n")
         .to_lowercase()
     }
+
+    fn tone(&self, chip: &str) -> Option<Tone> {
+        vocab::tone(Alert::STATE_TONES, chip)
+    }
 }
 
 /// Watches, the Alerts tab's table of every one, the paused too (Settings' Watches until
@@ -244,8 +247,6 @@ impl Row for Watch {
     // trip and error red, ok green, new plain (`vocab::tone`); paused and quarantined warn.
     const STATES: &'static [&'static str] =
         &["all", "trip", "error", "new", "ok", "quarantined", "paused"];
-    const TONES: &'static [(&'static str, Tone)] =
-        &[("quarantined", Tone::Warn), ("paused", Tone::Warn)];
     const FACETS: &'static [&'static str] = &["severity", "project", "system"];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "since"];
@@ -303,6 +304,10 @@ impl Row for Watch {
         ]
         .join("\n")
         .to_lowercase()
+    }
+
+    fn tone(&self, chip: &str) -> Option<Tone> {
+        matches!(chip, "quarantined" | "paused").then_some(Tone::Warn)
     }
 }
 
@@ -1291,7 +1296,7 @@ pub fn head_word(level: Level) -> String {
 
 /// Sentinel's watch and state directories as this process's environment says.
 pub fn watch_dirs() -> (std::path::PathBuf, std::path::PathBuf) {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::plans::home();
     runner::watch_dirs(&home, |k| std::env::var(k).unwrap_or_default())
 }
 

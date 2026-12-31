@@ -8,7 +8,7 @@
 //! CLOUD_TIMEOUT_MIN flags a session that opened no PR: this exits 1, reap reads that as failed, and the cloud
 //! session itself keeps running. A create that fails also exits 1, at once.
 
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::os::unix::fs::OpenOptionsExt;
 use std::process::{Command, Stdio};
 
@@ -25,7 +25,7 @@ const URL_HEAD: &str = "https://claude.ai/code/";
 
 /// `schedules-sync prs <args>`: its exit and its stdout, or on failure its stderr when it wrote one.
 fn pr_store(args: &[&str]) -> (i32, String) {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new(crate::schedules::program())
             .arg("prs")
             .args(args)
@@ -88,7 +88,7 @@ fn queue(args: &[&str], proven: bool) -> bool {
     if proven {
         c.env("AQ_PR_PROVEN", "1");
     }
-    crate::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 
 fn note(slug: &str, words: &str) {
@@ -109,15 +109,15 @@ fn create(claude: &str, brief: &str) -> (i32, String) {
     if crate::which("script").is_none() {
         eprintln!("{TOOL}: no script(1); the session URL is not recorded");
         return (
-            rc_of(crate::status(Command::new(claude).args(["--cloud", brief]))),
+            rc_of(fleet_base::status(
+                Command::new(claude).args(["--cloud", brief]),
+            )),
             String::new(),
         );
     }
     // Made here, mode 0600 and never an existing path, as mktemp makes it: script(1) follows a link planted at a
     // guessable name.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
+    let nanos = fleet_base::clock::since_epoch().subsec_nanos();
     let log = std::env::temp_dir().join(format!("{TOOL}.{}.{nanos}", std::process::id()));
     let made = std::fs::OpenOptions::new()
         .write(true)
@@ -129,7 +129,7 @@ fn create(claude: &str, brief: &str) -> (i32, String) {
         return (1, String::new());
     }
     let line = [claude, "--cloud", brief].map(crate::quoted).join(" ");
-    let rc = rc_of(crate::status(
+    let rc = rc_of(fleet_base::status(
         Command::new("script").arg("-qefc").arg(&line).arg(&log),
     ));
     let text = std::fs::read(&log)
@@ -148,19 +148,19 @@ fn await_pr(
     timeout_min: u64,
     poll: u64,
 ) -> Option<String> {
-    let deadline = crate::clock::now() + (timeout_min * 60) as i64;
+    let deadline = fleet_base::clock::now() + (timeout_min * 60) as i64;
     loop {
         // The store lags a new PR by up to its sync pass; a stale or failing store reads as no PR yet, said once a poll.
         let (rc, out) = pr_store(&[repo, "--state", "all", "--since", started]);
         if rc == 0 {
-            if let Some(n) = crate::json::parse(&out).and_then(|v| pick(&v, slug, started)) {
+            if let Some(n) = fleet_base::json::parse(&out).and_then(|v| pick(&v, slug, started)) {
                 return Some(n);
             }
         } else {
             let said: String = out.trim_end_matches('\n').chars().take(SAY_MAX).collect();
             eprintln!("{TOOL}: the PR store cannot answer for {repo}: {said}");
         }
-        if crate::clock::now() >= deadline {
+        if fleet_base::clock::now() >= deadline {
             let shown = url.unwrap_or("unknown");
             note(
                 slug,
@@ -192,7 +192,7 @@ pub fn main(args: &[String]) -> i32 {
         eprintln!("{TOOL}: {repo} is not a repo the PR store syncs (schedules-sync repos); no session was created");
         return 2;
     }
-    let started = crate::clock::utc_z(crate::clock::now());
+    let started = fleet_base::clock::utc_z(fleet_base::clock::now());
     let (rc, transcript) = create(&crate::var_or("CLAUDE_BIN", "claude"), brief);
     if rc != 0 {
         note(slug, &format!("cloud session create failed (exit {rc})"));
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn picks_the_exact_slug_since_the_start() {
-        let v = crate::json::parse(
+        let v = fleet_base::json::parse(
             r#"[{"number": 31, "created_at": "2999-01-01T00:00:00Z", "items": ["a-b-c"]},
                 {"number": 20, "created_at": "2000-01-01T00:00:00Z", "items": ["a-b"]},
                 {"number": 30, "created_at": "2999-01-01T00:00:00Z", "items": ["x", "a-b"]}]"#,

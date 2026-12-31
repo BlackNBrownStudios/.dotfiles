@@ -121,7 +121,7 @@ pub fn run_jump(target: &str) -> Result<()> {
 ///
 /// A read with gaps still prints the rows it has, then names each gap on stderr and exits 3:
 /// a partial list must not pass for a whole one to a caller that reads a missing session as
-/// gone (fleet-dispatch reap, ar-916).
+/// gone (fleet-dispatch reap).
 pub fn run_list(json: bool, parked: bool) -> Result<()> {
     let (agents, gaps) = if parked {
         agent::collect_all_read()
@@ -160,7 +160,7 @@ fn exit_on_gaps(gaps: &Gaps) -> Result<()> {
 pub fn run_next() -> Result<()> {
     let (agents, gaps) = collect_read();
     let current = tmux::current_target();
-    // A partial read could take a live owner for a gone one, so it counts nothing (ar-916).
+    // A partial read could take a live owner for a gone one, so it counts nothing.
     let orphans = || {
         let live: HashSet<&str> = agents.iter().map(|a| a.session_id.as_str()).collect();
         gaps.is_empty()

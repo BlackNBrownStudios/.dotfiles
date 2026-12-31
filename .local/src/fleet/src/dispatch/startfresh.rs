@@ -9,12 +9,12 @@ use super::startrun::{detached, env, lock, St};
 use super::sys::{self, TOOL};
 use super::{key_text, stack};
 use crate::ask::sys::{run, Opt, Ran};
-use crate::call::say;
 use crate::dispatch_constants::{
     setting, DISPATCH_START_SSH_S, DISPATCH_START_WAIT, WORKER_PULL_SECS,
 };
-use crate::json::Value;
 use crate::store::caller::Caller;
+use fleet_base::call::say;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -29,7 +29,7 @@ pub(super) fn wt_failed(
     wt_s: &str,
     this: &str,
 ) -> (i32, String) {
-    if wrc == crate::EX_TEMPFAIL {
+    if wrc == fleet_base::EX_TEMPFAIL {
         let repo = cwd.rsplit('/').next().unwrap_or(cwd);
         let repo = repo.strip_prefix('.').unwrap_or(repo);
         let at = if host.is_empty() { this } else { host };
@@ -80,7 +80,9 @@ fn sandboxed_with(src: &super::source_gate::Sources, h: &str, read: impl FnOnce(
     let sandboxed = !src.text(h, "sandbox").is_empty();
     if sandboxed && crate::env_set("TRAINEE_CONF").is_none() {
         let r = read();
-        if r.code == 0 && crate::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_))) {
+        if r.code == 0
+            && fleet_base::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_)))
+        {
             std::env::set_var("TRAINEE_CONF", &r.out);
         }
     }
@@ -108,6 +110,7 @@ impl St {
         if self.a.cwd.is_empty() {
             self.a.cwd = super::trainee_gate::repo_path(&sys::project_map(), &project);
         }
+        self.cut_at(&project)?;
         // A placed start's checkout is the worker's (host_why), so the lease holder needs none: razer-laptop
         // held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
         if self.a.cwd.is_empty() || (self.a.host.is_empty() && !Path::new(&self.a.cwd).is_dir()) {
@@ -149,6 +152,24 @@ impl St {
                 Err(rc)
             }
         }
+    }
+
+    /// Turn `cwd` to the checkout the item's worktree is cut in (stack.rs cut_dir): always on a worker,
+    /// and here when `cwd` is not cloned, since a stacked item needs only its PR's repo.
+    fn cut_at(&mut self, project: &str) -> Result<(), i32> {
+        let placed = !self.a.host.is_empty();
+        if !placed && Path::new(&self.a.cwd).is_dir() {
+            return Ok(());
+        }
+        match stack::cut_dir(&sys::project_map(), &self.it, &self.a.cwd) {
+            Some(dir) => self.a.cwd = dir,
+            None if placed => {
+                let (item, on) = (&self.a.item, super::key_text(&self.it, "stacked_on"));
+                return Err(refuse(2, &format!("{item} stays queued: the project map gives no checkout of the repo of {on}, the open PR it is stacked on ({project})")));
+            }
+            None => {}
+        }
+        Ok(())
     }
 
     /// A new worktree session for the queued item, recorded running on it. Err is the exit, said:
@@ -207,7 +228,7 @@ impl St {
         if !sid.is_empty() && sys::queue_quiet(sys::queue(&["claim", &item, "--sid", &sid])) != 0 {
             say(TOOL, &format!("could not claim {sid} on queue item {item}"));
         }
-        let replay = crate::call::Call {
+        let replay = fleet_base::call::Call {
             op: "replay-record".into(),
             words: vec![h.clone(), item.clone(), a.server.clone(), a.session.clone()],
             flags: vec![("--host".into(), host.clone())],
@@ -409,7 +430,7 @@ impl St {
             }
             self.marks.mark("link");
         }
-        // A round's start (START_PULL) leaves the push to the round's one push before its launches.
+        // A round's start (START_PULL) leaves the push to the round's one push, which runs beside its local launches and ends before a worker's (queue.sh start_round_run).
         if env("START_PULL").is_empty() {
             if !store_push() {
                 say(TOOL, &format!("start: this store's sync before the pane on {host} did not confirm (exit or timeout), so origin may not hold {item} yet; its session reads it once a sync carries it"));
@@ -672,7 +693,7 @@ mod tests {
     #[test]
     fn only_a_sandboxed_harness_reads_the_trainee_conf_and_only_once() {
         use super::super::source_gate::Sources;
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.env("TRAINEE_CONF", "");
         let src = Sources::of(
             r#"{"harnesses":{"jail":{"sandbox":"trainee"},"open":{}}}"#,
@@ -701,7 +722,7 @@ mod tests {
 
     #[test]
     fn only_a_plan_file_in_the_plans_store_under_home_is_checked() {
-        let s = crate::test_util::Scratch::new("plan-rel");
+        let s = fleet_base::test_util::Scratch::new("plan-rel");
         let plans = s.0.join("store/plans");
         std::fs::create_dir_all(&plans).unwrap();
         let plan = plans.join("p.md");

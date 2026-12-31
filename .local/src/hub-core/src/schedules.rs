@@ -5,6 +5,7 @@
 //! source that cannot be read is named in `errors` and the rest still list.
 
 use crate::display::Shown;
+use fleet_base::systemd::{self, Props, Timer};
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Datelike, FixedOffset, Local, Timelike};
@@ -234,12 +235,6 @@ impl Row for Schedule {
         (JobState::Off.word(), JobState::Off.means()),
         (JobState::Ok.word(), JobState::Ok.means()),
     ];
-    const TONES: &'static [(&'static str, Level)] = &[
-        (JobState::Failing.word(), JobState::Failing.level()),
-        (JobState::Stale.word(), JobState::Stale.level()),
-        (JobState::Never.word(), JobState::Never.level()),
-        (JobState::Ok.word(), JobState::Ok.level()),
-    ];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -291,6 +286,11 @@ impl Row for Schedule {
         ]
         .join("\n")
         .to_lowercase()
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        let s = self.state;
+        (s != JobState::Off && s.word() == chip).then_some(s.level())
     }
 }
 
@@ -479,8 +479,8 @@ pub fn cron_every(cron: &str, at: i64) -> Option<i64> {
 }
 
 /// A timer's seconds between starts, from its last and next: none until it has fired once.
-fn timer_every(t: &Listed) -> Option<i64> {
-    Some(secs(t.next)? - secs(t.last)?).filter(|e| *e > 0)
+fn timer_every(t: &Timer) -> Option<i64> {
+    Some(t.next? - t.last?).filter(|e| *e > 0)
 }
 
 /// A systemd `OnCalendar` in words: it is already local, unless it names its zone last, which the
@@ -663,20 +663,6 @@ fn runs_of(jobs: &[Job], name: &str) -> Vec<Run> {
         .collect()
 }
 
-/// `systemctl list-timers -o json`, one timer: times in microseconds, 0 or null for none.
-#[derive(Deserialize, Default, Clone)]
-#[serde(default)]
-struct Listed {
-    unit: String,
-    activates: String,
-    next: Option<u64>,
-    last: Option<u64>,
-}
-
-fn secs(us: Option<u64>) -> Option<i64> {
-    us.filter(|&t| t > 0).map(|t| (t / 1_000_000) as i64)
-}
-
 /// The runners with a schedule, a disabled one as off, plus the ones another runner starts once
 /// they have reported (a run this week, or a liveness fault), as `agentctl liveness` counts its
 /// roster. Their history lives on their runner page (Sessions, Runners), so a row carries only the summary and opens
@@ -685,7 +671,7 @@ fn secs(us: Option<u64>) -> Option<i64> {
 fn agentctl_rows(
     confs: Vec<Conf>,
     runs: &[Job],
-    timers: &[Listed],
+    timers: &[Timer],
     faulted: &HashMap<String, String>,
 ) -> Vec<Schedule> {
     confs
@@ -707,7 +693,7 @@ fn agentctl_rows(
                     calendar_words(&c.schedule)
                 },
                 purpose: Shown::note(c.description.full()),
-                next: timer.and_then(|t| secs(t.next)).filter(|_| c.enabled),
+                next: timer.and_then(|t| t.next).filter(|_| c.enabled),
                 every: timer.and_then(timer_every),
                 off: !c.enabled,
                 before: Shown::note_kept(&if kicked {
@@ -724,40 +710,17 @@ fn agentctl_rows(
             row.settle(runs_of(runs, &row.id));
             row.runs.clear();
             if row.last.is_none() {
-                row.last = timer.and_then(|t| secs(t.last));
+                row.last = timer.and_then(|t| t.last);
             }
             row
         })
         .collect()
 }
 
-/// One unit's `systemctl show` properties, in order. A property can repeat.
-type Props = Vec<(String, String)>;
-
-/// `systemctl show` output: each unit's properties by its `Id`.
-fn parse_show(text: &str) -> HashMap<String, Props> {
-    text.split("\n\n")
-        .filter_map(|b| {
-            let kv: Props = b
-                .lines()
-                .filter_map(|l| l.split_once('='))
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect();
-            let id = kv.iter().find(|(k, _)| k == "Id")?.1.clone();
-            Some((id, kv))
-        })
-        .collect()
-}
-
-fn prop<'a>(kv: Option<&'a Props>, key: &str) -> &'a str {
-    kv.and_then(|kv| kv.iter().find(|(k, _)| k == key))
-        .map_or("", |(_, v)| v.as_str())
-}
-
 /// A unit's own Description. systemd falls back to the unit's name, which says nothing.
 fn described(kv: Option<&Props>) -> &str {
-    let d = prop(kv, "Description");
-    if d == prop(kv, "Id") {
+    let d = kv.map_or("", |p| p.get("Description"));
+    if d == kv.map_or("", |p| p.get("Id")) {
         ""
     } else {
         d
@@ -768,7 +731,7 @@ fn described(kv: Option<&Props>) -> &str {
 /// `TimersMonotonic={ OnUnitActiveUSec=5min ; ... }`.
 fn triggers(kv: Option<&Props>) -> (String, String) {
     let (mut words, mut raw) = (vec![], vec![]);
-    for (k, v) in kv.into_iter().flatten() {
+    for (k, v) in kv.into_iter().flat_map(Props::iter) {
         if k != "TimersCalendar" && k != "TimersMonotonic" {
             continue;
         }
@@ -792,7 +755,7 @@ fn triggers(kv: Option<&Props>) -> (String, String) {
 
 /// The command in `ExecStart={ path=... ; argv[]=<command> ; ... }`, with the home folded.
 fn exec(kv: Option<&Props>, home: &str) -> String {
-    let e = prop(kv, "ExecStart");
+    let e = kv.map_or("", |p| p.get("ExecStart"));
     let cmd = e
         .split_once("argv[]=")
         .and_then(|(_, r)| r.split(" ;").next())
@@ -807,7 +770,7 @@ fn exec(kv: Option<&Props>, home: &str) -> String {
 /// The user timers agentctl does not own. A run the journal does not hold still shows, from
 /// systemd's own last start and result, as a streak of one.
 fn timer_rows(
-    listed: &[Listed],
+    listed: &[Timer],
     timers: &HashMap<String, Props>,
     services: &HashMap<String, Props>,
     runs: &[Job],
@@ -827,7 +790,7 @@ fn timer_rows(
                 kind: TIMER.into(),
                 schedule,
                 purpose: Shown::note(purpose),
-                next: secs(t.next),
+                next: t.next,
                 every: timer_every(t),
                 inside: Shown::note_kept(&exec(sk, home)),
                 before: Shown::note_kept(&before),
@@ -839,9 +802,9 @@ fn timer_rows(
             let service = t.activates.strip_suffix(".service").unwrap_or(&t.activates);
             row.settle(runs_of(runs, service));
             if row.last.is_none() {
-                row.last = secs(t.last);
+                row.last = t.last;
                 if row.last.is_some() {
-                    row.result = prop(sk, "Result").to_string();
+                    row.result = sk.map_or("", |p| p.get("Result")).to_string();
                     row.ok = Some(row.result == "success");
                     row.streak = if row.ok == Some(true) { 1 } else { -1 };
                     row.streak_level = Schedule::streak_hue(row.streak);
@@ -1124,7 +1087,7 @@ fn show(
         .map(String::from)
         .to_vec();
     argv.extend(units.iter().map(|u| u.to_string()));
-    runner.run(&argv).map(|o| parse_show(&o))
+    runner.run(&argv).map(|o| systemd::show_by_id(&o))
 }
 
 /// `r`'s value, or its error noted under `src` and nothing.
@@ -1198,10 +1161,10 @@ fn local_zone() -> String {
 }
 
 /// Every timer systemd lists.
-fn list_timers(runner: &dyn Runner) -> Result<Vec<Listed>, String> {
+fn list_timers(runner: &dyn Runner) -> Result<Vec<Timer>, String> {
     runner
         .run(&["systemctl", "--user", "list-timers", "--all", "-o", "json"].map(String::from))
-        .and_then(|o| serde_json::from_str(&o).map_err(|e| format!("list-timers: {e}")))
+        .and_then(|o| systemd::timers(&o))
 }
 
 /// When an agentctl runner starts, as its Schedules row says it.
@@ -1229,7 +1192,7 @@ pub fn runner_starts(
     }
     let mut errors = vec![];
     let listed = noted(list_timers(runner), "timers", &mut errors);
-    let (confs, e) = fleet::read_confs(&paths.agents, &paths.jobs.agentctl);
+    let (confs, e) = fleet::read_confs(&paths.agents, &paths.jobs.agentctl, &paths.settings);
     tagged(e, "agentctl", &mut errors);
     let confs = confs
         .into_iter()
@@ -1241,7 +1204,7 @@ pub fn runner_starts(
             fired: listed
                 .iter()
                 .find(|t| t.activates == r.unit)
-                .and_then(|t| secs(t.last)),
+                .and_then(|t| t.last),
             runner: r.id,
             schedule: r.schedule,
             next: r.next,
@@ -1263,10 +1226,10 @@ fn read_timers(
     runner: &dyn Runner,
     at: i64,
     home: &str,
-) -> (Vec<Listed>, Vec<Schedule>, Vec<String>) {
+) -> (Vec<Timer>, Vec<Schedule>, Vec<String>) {
     let mut errors = vec![];
-    let listed: Vec<Listed> = noted(list_timers(runner), "timers", &mut errors);
-    let plain: Vec<&Listed> = listed
+    let listed: Vec<Timer> = noted(list_timers(runner), "timers", &mut errors);
+    let plain: Vec<&Timer> = listed
         .iter()
         .filter(|t| !t.activates.starts_with("agentctl@"))
         .collect();
@@ -1308,60 +1271,17 @@ pub fn read_with(
 ) -> Schedules {
     let at = jobs::now();
     let off = Local::now().offset().local_minus_utc();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let mut errors = vec![];
     let mut rows = vec![];
 
-    let (timers, k8s, reds, queued, board, live) = std::thread::scope(|s| {
-        let timers = s.spawn(|| read_timers(runner, at, &home));
-        let k8s = s.spawn(|| read_k8s(at, off));
-        let reds = s.spawn(reds);
-        let queued = s.spawn(|| queue::list(runner, "queued"));
-        let board = s.spawn(|| tasks::feed(runner));
-        let live = s.spawn(|| {
-            runner
-                .output(&["agentctl", "liveness", "--peek"].map(String::from))
-                .map(|(_, out)| parse_liveness(&out))
-        });
-        let gone = || "panicked".to_string();
-        (
-            timers
-                .join()
-                .unwrap_or_else(|_| (vec![], vec![], vec![gone()])),
-            k8s.join().unwrap_or_else(|_| (vec![], vec![gone()])),
-            reds.join().unwrap_or_else(|_| Err(gone())),
-            queued.join().unwrap_or_else(|_| Err(gone())),
-            board.join().unwrap_or_else(|_| Err(gone())),
-            live.join().unwrap_or_else(|_| Err(gone())),
-        )
-    });
-
-    let state = state_path(&home);
-    let ci = std::fs::read_to_string(&state)
-        .map_err(|e| format!("{}: {e}", state.display()))
-        .and_then(|t| ci_rows(&t, at, off));
-    let ci_at = match ci {
-        Ok((r, generated, e)) => {
-            rows.extend(r);
-            errors.extend(e);
-            generated
-        }
-        Err(e) => {
-            errors.push(format!("ci: {e}"));
-            None
-        }
-    };
-
-    let (listed, timer_rows, e) = timers;
+    let read = Sources::read(runner, at, off, &home, reds);
+    let ci_at = read_ci(&home, at, off, &mut rows, &mut errors);
+    let (listed, timer_rows, e) = read.timers;
     errors.extend(e);
-    let (confs, e) = fleet::read_confs(&paths.agents, &paths.jobs.agentctl);
-    tagged(e, "agentctl", &mut errors);
-    let (runs, e) = jobs::agentctl_runs(&paths.jobs, at - WEEK);
-    tagged(e, "agentctl", &mut errors);
-    let live = noted(live, "liveness", &mut errors);
-    rows.extend(agentctl_rows(confs, &runs, &listed, &live));
+    let live = read_agentctl(paths, at, &listed, read.live, &mut rows, &mut errors);
     rows.extend(timer_rows);
-    let (k8s_rows, e) = k8s;
+    let (k8s_rows, e) = read.k8s;
     rows.extend(k8s_rows);
     errors.extend(e);
 
@@ -1371,21 +1291,14 @@ pub fn read_with(
         .iter()
         .map(|r| watches.iter().filter(|w| about(r, w)).collect())
         .collect();
-
-    let keys: Vec<String> = rows
-        .iter()
-        .zip(&mine)
-        .flat_map(|(r, m)| red_keys(r, m))
-        .collect();
-    let routes = noted(reds::routes(keys), "triage routes", &mut errors);
-    // reds::read words its own error (`fleet-bench reds: ...`).
-    let reds = reds.unwrap_or_else(|e| {
-        errors.push(e);
-        vec![]
-    });
-    let queued = noted(queued, "queue", &mut errors);
-    let board = board.map_err(|e| errors.push(format!("board: {e}"))).ok();
-    let held = Held::read(&queued, board.as_ref());
+    let (routes, reds, held) = red_context(
+        &rows,
+        &mine,
+        read.reds,
+        read.queued,
+        read.board,
+        &mut errors,
+    );
     let today = local(at, off, "%Y-%m-%d");
 
     for (row, m) in rows.iter_mut().zip(&mine) {
@@ -1408,6 +1321,120 @@ pub fn read_with(
         rows,
         errors: crate::display::Shown::notes(errors),
     }
+}
+
+/// What the sources `read_with` reads at once handed back, each with what went wrong.
+struct Sources {
+    timers: (Vec<Timer>, Vec<Schedule>, Vec<String>),
+    k8s: (Vec<Schedule>, Vec<String>),
+    reds: Result<Vec<Red>, String>,
+    queued: Result<Vec<queue::Item>, String>,
+    board: Result<tasks::Feed, String>,
+    live: Result<HashMap<String, String>, String>,
+}
+
+impl Sources {
+    /// Every source on its own thread; one that panics reads as that error.
+    fn read(
+        runner: &(dyn Runner + Sync),
+        at: i64,
+        off: i32,
+        home: &str,
+        reds: impl FnOnce() -> Result<Vec<Red>, String> + Send,
+    ) -> Sources {
+        std::thread::scope(|s| {
+            let timers = s.spawn(|| read_timers(runner, at, home));
+            let k8s = s.spawn(|| read_k8s(at, off));
+            let reds = s.spawn(reds);
+            let queued = s.spawn(|| queue::list(runner, "queued"));
+            let board = s.spawn(|| tasks::feed(runner));
+            let live = s.spawn(|| {
+                runner
+                    .output(&["agentctl", "liveness", "--peek"].map(String::from))
+                    .map(|(_, out)| parse_liveness(&out))
+            });
+            let gone = || "panicked".to_string();
+            Sources {
+                timers: timers
+                    .join()
+                    .unwrap_or_else(|_| (vec![], vec![], vec![gone()])),
+                k8s: k8s.join().unwrap_or_else(|_| (vec![], vec![gone()])),
+                reds: reds.join().unwrap_or_else(|_| Err(gone())),
+                queued: queued.join().unwrap_or_else(|_| Err(gone())),
+                board: board.join().unwrap_or_else(|_| Err(gone())),
+                live: live.join().unwrap_or_else(|_| Err(gone())),
+            }
+        })
+    }
+}
+
+/// CI's rows from the state file into `rows`, and when that file was generated.
+fn read_ci(
+    home: &str,
+    at: i64,
+    off: i32,
+    rows: &mut Vec<Schedule>,
+    errors: &mut Vec<String>,
+) -> Option<i64> {
+    let state = state_path(home);
+    let ci = std::fs::read_to_string(&state)
+        .map_err(|e| format!("{}: {e}", state.display()))
+        .and_then(|t| ci_rows(&t, at, off));
+    match ci {
+        Ok((r, generated, e)) => {
+            rows.extend(r);
+            errors.extend(e);
+            generated
+        }
+        Err(e) => {
+            errors.push(format!("ci: {e}"));
+            None
+        }
+    }
+}
+
+/// The agentctl runners' rows into `rows`, and the liveness faults they are judged by.
+fn read_agentctl(
+    paths: &fleet::Paths,
+    at: i64,
+    listed: &[Timer],
+    live: Result<HashMap<String, String>, String>,
+    rows: &mut Vec<Schedule>,
+    errors: &mut Vec<String>,
+) -> HashMap<String, String> {
+    let (confs, e) = fleet::read_confs(&paths.agents, &paths.jobs.agentctl, &paths.settings);
+    tagged(e, "agentctl", errors);
+    let (runs, e) = jobs::agentctl_runs(&paths.jobs, at - WEEK);
+    tagged(e, "agentctl", errors);
+    let live = noted(live, "liveness", errors);
+    rows.extend(agentctl_rows(confs, &runs, listed, &live));
+    live
+}
+
+/// The triage routes for the rows' reds, the open reds, and what the queue and board hold.
+fn red_context(
+    rows: &[Schedule],
+    mine: &[Vec<&Watch>],
+    reds: Result<Vec<Red>, String>,
+    queued: Result<Vec<queue::Item>, String>,
+    board: Result<tasks::Feed, String>,
+    errors: &mut Vec<String>,
+) -> (HashMap<String, Route>, Vec<Red>, Held) {
+    let keys: Vec<String> = rows
+        .iter()
+        .zip(mine)
+        .flat_map(|(r, m)| red_keys(r, m))
+        .collect();
+    let routes = noted(reds::routes(keys), "triage routes", errors);
+    // reds::read words its own error (`fleet-bench reds: ...`).
+    let reds = reds.unwrap_or_else(|e| {
+        errors.push(e);
+        vec![]
+    });
+    let queued = noted(queued, "queue", errors);
+    let board = board.map_err(|e| errors.push(format!("board: {e}"))).ok();
+    let held = Held::read(&queued, board.as_ref());
+    (routes, reds, held)
 }
 
 #[cfg(test)]

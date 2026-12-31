@@ -9,7 +9,7 @@ load 'fleet_dispatch_run_harness'
   harness_set '.harnesses.ocfree.projects = ["game"]'
   srcs ocfree:ok:0.1
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  worker '2.0 16 1 50' true '[]' '[ocfree]'
+  worker '2.0 16 1 50' true '[ocfree]'
   stub fleet-dispatch "exec $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") \"\$@\""   # the worker's own copy, over ssh
   agent-queue add --project game --slug pin-free --agent ocfree --priority urgent "Fix the free menu" >/dev/null
   agent-queue set pin-free model=beam >/dev/null

@@ -1,5 +1,6 @@
-//! Projects' Ladder inner tab: the gate, filer and kinds lines, Projects by stage and the
-//! Requirements of stages.md, from `hub_core::stages` (the rows and words the hub TUI draws).
+//! Projects' Ladder inner tab: the gate, filer and kinds tiles, Projects by stage and the
+//! Requirements of stages.md, as `hub_core::stages::page` describes them (the page the hub TUI
+//! draws).
 //! Two tables, each with its own key prefix because the project list keeps the plain ones:
 //! `/api/stages` is Projects by stage (`lq`, `ls`, `lsort`, `ldir`) with the tab's lines, and
 //! `/api/stages/requirements` the Requirements (`rq`, `rs`, `rsort`, `rdir`). Both views narrow
@@ -10,9 +11,9 @@ use std::sync::Arc;
 use axum::extract::Query;
 use axum::Json;
 use hub_core::display::Shown;
-use hub_core::stages::{self, Ladder, Paths, Project, Requirement};
-use hub_core::table::{links, Summary, View};
-use serde::{Deserialize, Serialize};
+use hub_core::stages::{self, page, Ladder, Paths, Project, Requirement};
+use hub_core::table::View;
+use serde::Deserialize;
 
 use crate::cache::{off, ReadCache};
 // Projects by stage takes the same `l` view keys as Pipelines.
@@ -31,60 +32,15 @@ pub struct ReqQuery {
     rdir: String,
 }
 
-#[derive(Serialize)]
-struct ShownProjects<'a> {
-    rows: Vec<&'a Project>,
-    says: &'a Shown,
-    gate_says: &'a Shown,
-    gate_level: hub_core::vocab::Level,
-    filer_says: &'a Shown,
-    filer_level: hub_core::vocab::Level,
-    kinds_says: &'a Shown,
-    kinds_level: hub_core::vocab::Level,
-    failing: usize,
-    doc: &'static str,
-    filer_href: String,
-    table: Summary,
-}
-
-#[derive(Serialize)]
-struct ShownReqs<'a> {
-    rows: Vec<&'a Requirement>,
-    says: &'a Shown,
-    table: Summary,
-}
-
 fn projects(l: &Ladder, q: &LadderQuery) -> serde_json::Value {
     let view = View::new::<Project>(&q.lq, &q.ls, &q.lsort, &q.ldir);
-    let (rows, mut table) = view.summary(&l.projects);
-    table.links = links(&rows);
-    serde_json::to_value(ShownProjects {
-        rows,
-        says: &l.projects_says,
-        gate_says: &l.gate_says,
-        gate_level: l.gate_level,
-        filer_says: &l.filer_says,
-        filer_level: l.filer_level,
-        kinds_says: &l.kinds_says,
-        kinds_level: l.kinds_level,
-        failing: l.failing,
-        doc: stages::doc_name(),
-        filer_href: hub_core::links::Link::to(hub_core::links::Kind::Schedule, "project-index")
-            .href(),
-        table,
-    })
-    .unwrap_or_default()
+    // `failing` is the strip's count on the Ladder tab.
+    serde_json::json!({ "page": [page::projects_page(l, &view)], "failing": l.failing })
 }
 
 fn requirements(l: &Ladder, q: &ReqQuery) -> serde_json::Value {
     let view = View::new::<Requirement>(&q.rq, &q.rs, &q.rsort, &q.rdir);
-    let (rows, table) = view.summary(&l.requirements);
-    serde_json::to_value(ShownReqs {
-        rows,
-        says: &l.requirements_says,
-        table,
-    })
-    .unwrap_or_default()
+    serde_json::json!({ "page": [page::requirements_page(l, &view)] })
 }
 
 pub(crate) async fn current() -> Arc<Ladder> {
@@ -142,23 +98,41 @@ mod tests {
         }
     }
 
+    /// A table part of a page answer, by its element id.
+    fn table<'a>(got: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+        got["page"][0]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["kind"] == "table" && p["id"] == id)
+            .expect("the table")
+    }
+
     #[test]
     fn each_table_narrows_its_own_rows_by_its_own_keys() {
         let uri: axum::http::Uri = "/api/stages?ls=met&rs=human&q=other".parse().unwrap();
         let Query(lq) = Query::<LadderQuery>::try_from_uri(&uri).unwrap();
         let Query(rq) = Query::<ReqQuery>::try_from_uri(&uri).unwrap();
         let got = projects(&ladder(), &lq);
-        assert_eq!(got["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(got["rows"][0]["name"], "calm");
+        let t = table(&got, page::PROJECTS_ID);
+        assert_eq!(t["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(t["rows"][0]["cells"][0]["v"], "calm");
         assert_eq!(
-            (got["table"]["total"].as_u64(), got["failing"].as_u64()),
+            t["rows"][0]["cells"][0]["href"],
+            "#projects/bnb%2Fcalm%2Fstage"
+        );
+        assert_eq!(
+            (t["view"]["total"].as_u64(), got["failing"].as_u64()),
             (Some(2), Some(1))
         );
-        assert_eq!(got["gate_says"]["text"], "report only");
-        assert_eq!(got["table"]["links"][0]["project"], "#projects/bnb%2Fcalm");
+        assert_eq!(
+            got["page"][0]["parts"][0]["tiles"][0]["sub"][0]["text"]["text"],
+            "report only"
+        );
         // NEGATIVE CONTROL: the requirements' `human` chip keeps no `test` row.
         let r = requirements(&ladder(), &rq);
-        assert_eq!(r["rows"].as_array().unwrap().len(), 0);
-        assert_eq!(r["table"]["total"], 1);
+        let t = table(&r, page::REQS_ID);
+        assert_eq!(t["rows"].as_array().unwrap().len(), 0);
+        assert_eq!(t["view"]["total"], 1);
     }
 }

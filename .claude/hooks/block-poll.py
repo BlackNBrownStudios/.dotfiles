@@ -21,7 +21,7 @@ gh-workflows skill, enforced by hand_methods.py, which shares this file's parse.
 
 Also denied: a foreground read of a background task's `tasks/<id>.output` while a process still
 holds that file open, i.e. the run is live and its notice has not come. 2026-11-05: 243 such reads
-re-read 27.7M tokens of context. The liveness test is stop-checks.d/10-git-workflow.sh's. The same
+re-read 27.7M tokens of context. The liveness test is the Stop hook's (fleet stop_hook Stop::inflight). The same
 read in the background (an `until grep` wait) and any read after the run exits are allowed. The Read
 tool on that file is checked the same way: after the Bash form was denied, 6 of the 11 early reads
 left (2026-11-06/07, usage-cleanup pass 6) came through Read.

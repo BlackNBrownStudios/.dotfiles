@@ -1,5 +1,5 @@
 use super::{improve, ledger};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 fn v(text: &str) -> Value {
     json::parse(text).unwrap_or_else(|| panic!("not JSON: {text}"))

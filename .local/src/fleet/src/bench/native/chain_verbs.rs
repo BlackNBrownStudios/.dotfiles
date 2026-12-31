@@ -16,10 +16,10 @@ use super::verbs::cache;
 use super::{chain_run, conf, reads};
 use crate::bench::pipeline::{holds, inbox, view};
 use crate::bench::{board, chain_local, chain_view, kpi, oldest_request, sources_read};
-use crate::call::strs;
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::call::strs;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::Path;
 
@@ -118,7 +118,7 @@ fn counted(keys: &str, counts: &str, limits: Value, t: i64) -> Value {
     };
     let mut out = kpi::Obj::new();
     for k in kpi::split(keys) {
-        crate::json::put_key(&mut out, k, g.graded(k, g.counted_row(k), t));
+        fleet_base::json::put_key(&mut out, k, g.graded(k, g.counted_row(k), t));
     }
     Value::Obj(out)
 }
@@ -218,13 +218,8 @@ fn notes(t: i64, cache: &Cache) -> i32 {
             files.push((flag, f));
         }
     };
-    let mut behind = String::new();
-    if let Some(orphans) = orphan_started_rows(t, cache) {
-        add("--orphans", &orphans);
-        // the probe runs only when rows are named, as it reaches every worker
-        if !orphans.trim().is_empty() {
-            behind = stores_behind(cache);
-        }
+    if let Some(note) = chain_run::orphan_note(t, cache) {
+        add("--orphans", &note);
     }
     add("--oldest", &oldest_requested(t, cache));
     add("--landed", &landed_note(cache));
@@ -242,47 +237,9 @@ fn notes(t: i64, cache: &Cache) -> i32 {
     args.push("--read-cache".into());
     args.push(cache.dir.display().to_string());
     args.extend(files.iter().flat_map(|(k, f)| [k.to_string(), f.arg()]));
-    if !behind.is_empty() {
-        args.extend(["--behind".into(), behind]);
-    }
     let (rc, out) = io::store(&args, b"");
     io::out(&out);
     rc
-}
-
-/// `<project>:<id>` of each row board_orphan_started counts, one a line: orphaned now and first seen
-/// orphaned for the dispatch reap grace or more before `t` (read only); none when the board or the queue
-/// cannot be read.
-fn orphan_started_rows(t: i64, cache: &Cache) -> Option<String> {
-    let feed = chain_run::feed_text(cache)?;
-    let (rc, items) = cache.read(&io::words(&conf::get("BENCH_ITEMS_CMD")));
-    if rc != 0 {
-        return None;
-    }
-    let items = chain_run::array(&items)?;
-    let rows = chain_run::orphan_ids(&items, &feed)?;
-    let mut args = chain_run::gap_args("orphan-held", t);
-    args.extend(strs(&["--rows", rows.trim_end_matches('\n')]));
-    let (rc, held) = io::store(&args, b"");
-    (rc == 0).then_some(held)
-}
-
-/// Nothing while every store sync is current, else the probe's first red line (orphans.rs
-/// stores_behind).
-fn stores_behind(cache: &Cache) -> String {
-    let mut args = strs(&[
-        "stores-behind",
-        "--sync-probe",
-        &conf::get("BENCH_SYNC_CMD"),
-    ]);
-    args.push("--read-cache".into());
-    args.push(cache.dir.display().to_string());
-    let (rc, out) = io::store_quiet(&args, b"");
-    if rc == 0 {
-        out.trim_end_matches('\n').to_string()
-    } else {
-        String::new()
-    }
 }
 
 /// The line naming each landed_unverified epic with its last verify check and open ask (bench/landed_named.rs);

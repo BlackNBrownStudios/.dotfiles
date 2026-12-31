@@ -4,8 +4,8 @@
 //! The sightings are the orphan count's (orphans.rs), in `DIR/chain.ready.tsv`.
 
 use crate::bench::orphans::{self, Sight};
-use crate::clock::epoch;
-use crate::json::{self, Value};
+use fleet_base::clock::epoch;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::Path;
 
@@ -17,7 +17,7 @@ pub struct Inputs<'a> {
     pub gap: i64,
     /// fleet-dispatch's row-state.json, its last pass's state for each board row
     pub state: Option<Value>,
-    /// the last line of room.jsonl, the last pass's room
+    /// the newest read of room.jsonl (last_room), the last pass's room
     pub room: Option<Value>,
     /// candidates.jsonl, each row's reasons the last pass skipped it
     pub candidates: Vec<Value>,
@@ -25,17 +25,28 @@ pub struct Inputs<'a> {
 
 /// The newest room.jsonl line that read the room: its `free` is a number. A read the round's own launches
 /// emptied carries a null `free` (pass_lines.rs room_line) and is skipped, so it neither ages a row nor starts the
-/// sightings over. `None` when the file cannot be read or its newest non-blank line is no object.
+/// sightings over. Newest is by `ts`, the later line on a tie: a round's own line is written once its launches
+/// settle, after the lines of the kick serves read beside them (fleet-dispatch kick_serve, ar-12677), so the scan
+/// from the end stops at the first read older than the newest so far. `None` when the file cannot be read or its
+/// newest non-blank line is no object.
 pub fn last_room(p: &Path) -> Option<Value> {
     let text = fs::read_to_string(p).ok()?;
     let mut lines = text.lines().rev().filter(|l| !l.trim().is_empty());
     let obj = |l: &str| json::parse(l).filter(|v| matches!(v, Value::Obj(_)));
     let newest = obj(lines.next()?)?;
     let read = |v: &Value| v.at("free").as_f64().is_some();
-    if read(&newest) {
-        return Some(newest);
+    let ts = |v: &Value| v.at("ts").as_str().and_then(epoch);
+    let mut reads = std::iter::once(newest)
+        .chain(lines.filter_map(obj))
+        .filter(read);
+    let mut best = reads.next()?;
+    for v in reads {
+        if ts(&v) <= ts(&best) {
+            break;
+        }
+        best = v;
     }
-    lines.filter_map(obj).find(read)
+    Some(best)
 }
 
 /// Whether the file at `p` was last written less than `gap` seconds before `now`. Row-state
@@ -143,7 +154,7 @@ pub fn reds(i: &Inputs, bound: f64) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const T0: i64 = 1_797_600_000;
 
@@ -156,7 +167,7 @@ mod tests {
     }
 
     fn room_at(at: i64, free: u32) -> Option<Value> {
-        let ts = crate::clock::utc_iso(at);
+        let ts = fleet_base::clock::utc_iso(at);
         json::parse(&format!(r#"{{"ts":"{ts}","free":{free}}}"#))
     }
 
@@ -229,6 +240,18 @@ mod tests {
         // NEGATIVE CONTROL: a read with no unit free is a read, so it is the one returned
         write(&f, "{\"live\":1,\"free\":3}\n{\"live\":2,\"free\":0}\n");
         assert_eq!(last_room(&f).unwrap().at("free").as_f64(), Some(0.0));
+        // a round's line lands after the serve read beside its launches, and the serve's is the newer read
+        write(
+            &f,
+            "{\"ts\":\"2026-12-30T17:00:00Z\",\"live\":1,\"free\":3}\n{\"ts\":\"2026-12-30T17:01:00Z\",\"live\":3,\"free\":1}\n{\"ts\":\"2026-12-30T17:00:30Z\",\"live\":2,\"free\":2}\n",
+        );
+        assert_eq!(last_room(&f).unwrap().at("live").as_f64(), Some(3.0));
+        // NEGATIVE CONTROL: in order, the last line is the newest
+        write(
+            &f,
+            "{\"ts\":\"2026-12-30T17:00:00Z\",\"live\":1,\"free\":3}\n{\"ts\":\"2026-12-30T17:00:30Z\",\"live\":2,\"free\":2}\n",
+        );
+        assert_eq!(last_room(&f).unwrap().at("live").as_f64(), Some(2.0));
         write(&f, "{\"live\":1,\"free\":1}\nnot json\n");
         assert!(last_room(&f).is_none());
         assert!(last_room(&s.0.join("none")).is_none());
@@ -239,10 +262,7 @@ mod tests {
         let s = Scratch::new("ready-written");
         let f = s.0.join("row-state.json");
         write(&f, "{}");
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
+        let now = agent_core::now();
         assert!(written_within(&f, now, 6600));
         assert!(!written_within(&f, now + 6600, 6600));
         assert!(!written_within(&s.0.join("none"), now, 6600));

@@ -14,18 +14,19 @@ fn cancel_as(tag: &str, ids: &[(&str, &str)]) -> String {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let ran = dir.join("ran");
-    let out = Command::new(env!("CARGO_BIN_EXE_kblab"))
-        .args(["item", "cancel", "a-1", "--yes"])
-        .env_clear()
-        .env("HOME", &dir)
-        .env(
-            "PATH",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-in:/usr/bin:/bin"),
-        )
-        .env("RAN", &ran)
-        .envs(ids.iter().copied())
-        .output()
-        .unwrap();
+    let out = fleet_base::output(
+        Command::new(env!("CARGO_BIN_EXE_kblab"))
+            .args(["item", "cancel", "a-1", "--yes"])
+            .env_clear()
+            .env("HOME", &dir)
+            .env(
+                "PATH",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-in:/usr/bin:/bin"),
+            )
+            .env("RAN", &ran)
+            .envs(ids.iter().copied()),
+    )
+    .unwrap();
     assert!(out.status.success(), "{out:?}");
     let said = fs::read_to_string(&ran).unwrap_or_default();
     fs::remove_dir_all(&dir).unwrap();

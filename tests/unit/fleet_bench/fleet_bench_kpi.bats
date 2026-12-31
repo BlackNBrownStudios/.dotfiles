@@ -815,10 +815,12 @@ esac'
   assert_output 0
 }
 
-# close_fixture <done lines> <room lines>: the done items BENCH_DONE_ITEMS_CMD serves and the room log, times as offsets from T0;
-# a room line's room (m) is its units (g) less live unless it names one; "n":true makes it null (a serve read beside launches, ar-9918).
+# close_fixture <done lines> <room lines> [<started events>]: the done items BENCH_DONE_ITEMS_CMD serves, the room log and the
+# chain log's dispatch started events ({item, ts}), times as offsets from T0; a room line's room (m) is its units (g) less live
+# unless it names one; "n":true makes it null (a serve read beside launches, ar-9918).
 close_fixture() {
   local iso='def iso: (. + $t) | todate;'
+  jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), action: "started", stage: "dispatch", item}' <<<"${3:-}" > "$BENCH_INGEST"
   jq -c --argjson t "$T0" "$iso"'{slug, mode: "oneshot", started: (.s | iso), finished: (.f | iso)}' <<<"$1" > "$SANDBOX/done.jsonl"
   jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (if .n then null else (.m // ([.g - .l, 0] | max)) end), live: .l, free: ([.g - .l, 0] | max), wake: (if .w then .w + $t else null end), held: .h}' <<<"$2" > "$SANDBOX/room.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
@@ -840,6 +842,23 @@ close_fixture() {
   run "$SUBJECT" kpi --check '^close_to_start_p90_s$'
   assert_failure 1
   assert_line 'close_to_start_p90_s 1000 (max 60)'
+}
+
+# ar-12677: an item started three times keeps two start fields; the chain log's dispatch started event is the start between.
+@test "kpi: close_to_start_p90_s counts a dispatch started event as a start the item's fields lost" {
+  kpi_setup
+  # a closed at -3000 and the line at -2990 owes it; x keeps only its last start, -100, in its fields, and its -2900 start is
+  # only in the chain log: 100 s. NEGATIVE CONTROL: with no event the -1890 line, no work left, ends a unserved: 1110 s.
+  close_fixture '{"slug":"a","s":-4000,"f":-3000} {"slug":"x","s":-100,"f":-50}' \
+    '{"ts":-2990,"r":1,"l":4,"g":5} {"ts":-1890,"r":0,"l":4,"g":5}' '{"item":"x","ts":-2900}'
+  run "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n, .unserved]' <<<"$output"
+  assert_output '[100,1,0]'
+  : > "$BENCH_INGEST"
+  run "$SUBJECT" kpi --json
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n, .unserved]' <<<"$output"
+  assert_output '[1110,1,1]'
 }
 
 @test "kpi: close_to_start_p90_s owes a room line's closes up to its runnable items, and a close no start serves ends at the line with no work" {

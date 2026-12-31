@@ -16,6 +16,9 @@
 //! it). A session reap cannot witness (`unrecorded`, a cloud run) is never read as gone here.
 //! An item a hold:<resource> tag holds (an agent-hold in force that grants it nothing) stays parked
 //! whole until that frees: no rerun, lander, headless land or ask (ar-12197).
+//! A keeper adopt-prs filed for an item returned to its row (`keeps:`, adopt.rs) lands nothing while that
+//! item is still returned: its conflict is fix-ci's, and once green it stays parked for that item's row
+//! (ar-12812).
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
 //! own-parked-pr --fields F [--snap LINE] [--validating V] [--held WHY [--remote 1]] -- SLUG SESSION HEAD CI [MERGEABLE] [RUNS] [JOBS] < item
@@ -31,8 +34,8 @@ use super::op::{item, line, Ops};
 use super::prreds::{infra_rerun, pr_event, stack_held, unstarted_cut};
 use super::stuck::{ask_stuck, park_on_ask, Stuck};
 use super::sys::{self, logline};
-use crate::call::{need, Call};
-use crate::json::Value;
+use fleet_base::call::{need, Call};
+use fleet_base::json::Value;
 use std::cell::RefCell;
 
 const FLAGS: &[&str] = &["--fields", "--snap", "--validating", "--held", "--remote"];
@@ -126,7 +129,7 @@ struct Owner {
     cause: &'static str,
 }
 
-fn owner_of(mergeable: &str, ci: &str, it: &Value) -> Option<Owner> {
+fn owner_of(mergeable: &str, ci: &str, it: &Value, keeper: bool) -> Option<Owner> {
     let o = |owner, verb, color, why, cause| Owner {
         owner,
         verb,
@@ -136,7 +139,8 @@ fn owner_of(mergeable: &str, ci: &str, it: &Value) -> Option<Owner> {
     };
     Some(match (mergeable, ci) {
         // a legal-pr or auth-pr item's conflict is fix-ci's: it lands nothing, and the human cannot merge a conflict either (ar-9893)
-        ("CONFLICTING", _) if human_merges_pr(it, "land", "", || false) => o(
+        // and so is a keeper's, which lands nothing (ar-12812)
+        ("CONFLICTING", _) if keeper || human_merges_pr(it, "land", "", || false) => o(
             "fix",
             "fix-ci",
             "in conflict with its base",
@@ -167,7 +171,12 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
         Ok(ci) => ci,
         Err(out) => return out,
     };
-    let o = owner_of(p.mergeable, ci, it)?;
+    let kept = kept_returned(it);
+    let o = owner_of(p.mergeable, ci, it, kept.is_some())?;
+    if let (Some(k), "land") = (&kept, o.owner) {
+        logline(&format!("queue item {slug}: keeps PR {} {} for {k}, returned to its row: it stays parked, and {k} lands it once that row's gate clears", key_text(it, "pr"), o.color));
+        return None;
+    }
     // A green PR the human merges gets a merge ask (ar-10621); a red one still gets fix-ci.
     if human_merges_pr(it, o.owner, o.color, || approved_at(it, head)) {
         return merge_ask(slug, it, head, o.color, r);
@@ -210,6 +219,21 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
         human: &human,
     };
     ask_human(p, it, &o, r, &asked)
+}
+
+/// The item a keeper's `keeps:` names, while that item is still returned to its board row (queue::owners
+/// returned); None for an item that keeps none, or once that item runs again (parked_twin then drops the
+/// keeper as its duplicate), closed for good, or once its board row closed and can never reopen it (the
+/// keeper is then a plain adopted PR, landed as any). An item the queue
+/// cannot show reads None: a keeper whose kept item vanished owns its PR as any adopted one.
+fn kept_returned(it: &Value) -> Option<String> {
+    let k = key_text(it, "keeps");
+    if k.is_empty() {
+        return None;
+    }
+    sys::show(&k)
+        .filter(crate::queue::returned::waits)
+        .map(|_| k)
 }
 
 /// The hold/<resource> tag holding the item now (queue::hold::resource_held), None for none. Judged
@@ -481,7 +505,7 @@ pub(super) fn fix_human_escalated(stamp: &str, owner: &str, head: &str) -> (Stri
 }
 
 /// stall_try_back: gives back, once per head (`queue_stall_given: <head>`), the land try that only waited
-/// out the merge queue (`queue_stall: <head>`, agent-land's queue-stall-stamp), now that the PR is out of
+/// out the merge queue (`queue_stall: <head>`, agent-land's queue stall stamp), now that the PR is out of
 /// it: a stall is the queue's red (ar-9179). The stamp clears with or without a try to give, so it never
 /// pays for a later try that failed for a reason of its own.
 fn stall_try_back(it: &Value, head: &str, tries: &mut i64, clear: &mut Vec<String>) {

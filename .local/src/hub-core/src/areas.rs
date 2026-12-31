@@ -4,7 +4,6 @@
 //! too; the format is its header's.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 /// The group of a row whose scope says nothing about the work: no scope at all, or the name of a
 /// repo (`feat(unity-core-playground): ...`).
@@ -48,8 +47,7 @@ impl Areas {
     /// The file at `$HOME/.config/areas/groups`. An error names the path, so a sprint page says
     /// its groups are unread instead of filing every row under a made-up group.
     pub fn load() -> Result<Areas, String> {
-        let path = PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-            .join(".config/areas/groups");
+        let path = agent_core::paths::home_or_empty().join(".config/areas/groups");
         std::fs::read_to_string(&path)
             .map(|t| Areas::parse(&t))
             .map_err(|e| format!("{}: {e}", path.display()))

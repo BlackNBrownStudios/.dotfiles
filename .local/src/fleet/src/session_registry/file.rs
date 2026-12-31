@@ -2,9 +2,9 @@
 //! of many sessions write them, so a line that is no row is skipped and never ends a file's read, and
 //! a session can have a row under two projects, so the newest one answers for it.
 
-use crate::json::{self, Value};
-use crate::jsonl;
 use crate::outcomes::Seen;
+use fleet_base::json::{self, Value};
+use fleet_base::jsonl;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::ops::ControlFlow;
@@ -150,7 +150,7 @@ pub fn newest<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_bad_byte_costs_its_own_line_and_the_rest_still_read() {

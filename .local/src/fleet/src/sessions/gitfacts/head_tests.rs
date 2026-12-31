@@ -1,6 +1,6 @@
 use super::tests::{commit, git, pass, repo, rows, stack, Stack};
 use super::*;
-use crate::test_util::Scratch;
+use fleet_base::test_util::Scratch;
 
 /// ar-8333: a closed PR whose head holds HEAD holds nothing, and HEAD is read from the clone.
 #[test]

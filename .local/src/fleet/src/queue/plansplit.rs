@@ -9,7 +9,7 @@
 use super::plan::Label;
 use super::planhold::word_in;
 use super::planrun::Run;
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// One open phase group as the add filed it: its phases and its board row, none while it has no row yet.
@@ -197,7 +197,7 @@ impl Run<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn map(kv: &[(&str, &str)]) -> HashMap<String, String> {
         kv.iter()

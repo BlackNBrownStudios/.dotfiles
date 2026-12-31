@@ -264,7 +264,7 @@ alias would append `-L hub` to every call, including from inside `lab`, where
 
 #### When a world's server dies
 
-Every pane on it gets SIGHUP, so every conversation there stops. `fleet-dispatch record` keeps the map each minute and pages `tmux <server> server died`. Run `fleet-dispatch restore --dry-run` to see the list, then `fleet-dispatch restore`, which brings the world back and reopens each conversation as a window of its old session, in its last permission mode. What it skips and why: `fleet-dispatch` skill, "A world server died".
+Every pane on it gets SIGHUP, so every conversation there stops. `fleet-dispatch record` keeps the map each minute and pages `tmux <server> server died`. Run `fleet-dispatch restore --dry-run` to see the list, then `fleet-dispatch restore`, which brings the world back and reopens each conversation as a window of its old session, in its last permission mode. What it skips and why: `fleet-dispatch` `references/start.md`, "A world server died".
 
 | symptom | cause | fix |
 |---|---|---|
@@ -373,7 +373,7 @@ breaking all three at once.
 | `wt revive <file.bundle>` | put an archived tree back at its old path, on its branch at the archived commit, with its uncommitted work back in the files; the bundle stays |
 | `wt bundle-state <file.bundle>` | whether an archived bundle holds work that is not landed: prints `landed`, or `unlanded<TAB><what><TAB><branch>` (exit 1; what is n commits, uncommitted work, or both), or `unknown<TAB><why>` (exit 2). Landed means every commit is on a remote, in the trunk, or in the head of a merged PR (a squash merge leaves the commits unmerged), and the bundle holds no uncommitted files. Reads the bundle into a throwaway ref and removes it; the `gc` runner prunes only bundles that print `landed` |
 | `wt gc [<repo>] [-n] [--tsv]` | reap everything eligible and **name** what it kept, one state word per tree (below) and the reason. `--tsv` prints `state action name path reason` per tree and no total. An orphan daemon (binary in the tree's Library/, parent gone, no Unity editor open) does not hold a tree: it is ended and its pid named |
-| `wt orphans [-n]` | end every orphan: a Unity project's daemons after a crashed or killed editor (`gamedev-mcp-server`, main checkout and clones included), and whatever a closed tmux pane left running in its `tmux-spawn-*.scope` (a bats suite, Playwright chrome), sparing tmux servers, the `run-shell` jobs of a live server in the scope, and `rbw-agent`, and skipping a server that does not answer; it names each by pid, and the `orphan-gc` runner runs it every 15 minutes on every node |
+| `wt orphans [-n]` | end every orphan: a Unity project's daemons after a crashed or killed editor (`gamedev-mcp-server`, main checkout and clones included), and whatever a closed tmux pane left running in its `tmux-spawn-*.scope` (a bats suite, Playwright chrome), sparing tmux servers, the `run-shell` jobs of a live server in the scope, and `rbw-agent`, and skipping a server that does not answer; it names each by pid, and `orphan-gc` runs it every 15 minutes on every node. Rust: `fleet/src/wt/orphans.rs` |
 | `wt --list` | every worktree on the machine, TSV |
 | `wt` (no verb) | an fzf picker over that list. Typed, not bound to a key. |
 
@@ -444,7 +444,7 @@ Measured on unity-core-playground (5k files in the main tree; `External/asset-li
 | 9 | `git lfs checkout -- <changed files>` in submodules that moved | pane | 0.07s for a real LFS file (a bare `lfs checkout` scanned the whole tree: 20s+, #456 #460) |
 | 10 | delete the old merged branch, `wt: ready.` | pane | instant |
 
-Steps 5 to 10 are `wt_prepare`/`agent-core wt recycle`; a fresh slot replaces 6 to 9 with `git worktree add`. Before these fixes a recycle took 30s or more, nearly all of it step 9; the last full trace measured 7.6s with step 8 at 3.1s, which #474 then removed.
+Steps 5 to 10 are `agent-core wt prepare`/`recycle`; a fresh slot replaces 6 to 9 with `git worktree add`. Before these fixes a recycle took 30s or more, nearly all of it step 9; the last full trace measured 7.6s with step 8 at 3.1s, which #474 then removed.
 
 The git and git-lfs behaviour these steps are built around, none of it obvious:
 
@@ -480,13 +480,11 @@ s=$(date +%s%3N); c=$(agent-core wt slot-candidates "$repo" "$main"); echo "scan
 s=$(date +%s%3N); agent-core wt next-slot "$repo" "$main" -- $c; echo "under the lock $(( $(date +%s%3N)-s ))ms"'
 ```
 
-The slow half, with a timestamp on every command. This really recycles the slot you name, so pick an idle one (`agent-core wt next-slot` says which):
+The slow half, timed by git. This recycles the slot you name, so pick an idle one (`agent-core wt next-slot`); `SHELL=true` stops before the shell:
 
 ```bash
-bash -c 'source ~/.dotfiles/.local/src/tmux/worktree.sh
-exec 9>/tmp/prepare.log; BASH_XTRACEFD=9; PS4="+\${EPOCHREALTIME} "; set -x
-wt_prepare "$PWD" ~/.worktrees/<repo>-agent-N N recycle'
-awk '{t=substr($1,2); if (p!="") printf "%7.2fs  %s\n", t-pt, p; pt=t; $1=""; p=substr($0,1,120)}' /tmp/prepare.log | sort -rn | head
+SHELL=true GIT_TRACE2_PERF=/tmp/prepare.log wt _prepare "$PWD" ~/.worktrees/<repo>-agent-N N recycle
+grep -E '\| (start|exit) +\|' /tmp/prepare.log   # argv, then exit with seconds (6th column)
 ```
 
 Under zsh, write `${c}` rather than `$c` before a colon in a refspec: `$c:r` is a zsh filename modifier and silently mangles `"+$c:refs/..."`.

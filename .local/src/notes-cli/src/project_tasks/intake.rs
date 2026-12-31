@@ -52,7 +52,7 @@ pub(crate) fn file(
     let inbox = writer.inboxes_row(text, &row_details);
     writer.refuse_direct(inbox, lane, text, (name, &proj_dir), systems)?;
     if lane == Lane::Agent && !projects::is_typed(text) {
-        bail!("'{text}' is not `type(area): title` (README \"The task row\"); the agent board takes typed rows only, so nothing was added");
+        bail!("'{text}' is not `type(area): title` (notes-cli docs/board.md, \"The task row\"); the agent board takes typed rows only, so nothing was added");
     }
     let path = ensure_task_sheet(&proj_dir, name)?;
     let content = fs::read_to_string(&path)?;

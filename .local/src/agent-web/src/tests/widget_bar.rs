@@ -8,15 +8,16 @@ fn bar_widget_http_runs_with_an_isolated_widget_key() {
     let dir = std::env::temp_dir().join(format!("agent-web-bar-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("agent-web")).unwrap();
     std::fs::write(dir.join("agent-web/widget.token"), "bar-test-key").unwrap();
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--ignored",
-            "--exact",
-            "tests::widget_bar::bar_widget_http_child",
-        ])
-        .env("XDG_CONFIG_HOME", &dir)
-        .status()
-        .unwrap();
+    let status = fleet_base::status(
+        std::process::Command::new(fleet_base::checkout::own_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "tests::widget_bar::bar_widget_http_child",
+            ])
+            .env("XDG_CONFIG_HOME", &dir),
+    )
+    .unwrap();
     std::fs::remove_dir_all(dir).unwrap();
     assert!(status.success());
 }
@@ -78,8 +79,8 @@ fn assert_bar_document(document: &serde_json::Value) {
         [
             ("Health", "-", "neutral"),
             ("Providers", "-", "neutral"),
-            ("Needs you", "-", "neutral"),
             ("Inbox", "?", "warn"),
+            ("Needs you", "-", "neutral"),
             ("Projects", "-", "neutral"),
             ("Up next", "?", "warn"),
             ("Running", "?", "warn"),

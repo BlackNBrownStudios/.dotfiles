@@ -2,9 +2,9 @@
 
 use super::*;
 
-/// One Queue table row: an item and its stage times at the `now` the view was read at, so the
-/// table filters, sorts and draws one set of numbers (P1's `table::Row`; there is no
-/// queue-only filter).
+/// One queue item as the hubs read it: the item and its stage times at the `now` the view was read
+/// at, its live session and PR. Its table row is `tasks::queue_row`'s, so every table filters,
+/// sorts and draws one row type.
 #[derive(Clone, Copy, Debug)]
 pub struct QueueRow<'a> {
     pub item: &'a Item,
@@ -201,6 +201,24 @@ impl QueueRow<'_> {
         }
     }
 
+    /// What the item waits on (`Item::waits_for`), its task row's `hold`.
+    pub fn hold(&self) -> Option<String> {
+        self.item.waits_for()
+    }
+
+    /// Its CI word: a review row's PR when it is merged, closed or a draft; else its own session's
+    /// CI word, fresher than the store's (a 10-minute sync), which is the fallback.
+    pub fn ci(&self) -> Option<String> {
+        self.pr
+            .and_then(pr_live::Live::settled)
+            .or_else(|| {
+                self.own()
+                    .and_then(|h| h.ci.as_deref())
+                    .map(str::to_lowercase)
+            })
+            .or_else(|| self.pr.and_then(pr_live::Live::ci_word))
+    }
+
     /// Where the row sits in the table's own order.
     fn rank(&self) -> u8 {
         if self.needs() {
@@ -240,153 +258,5 @@ impl QueueRow<'_> {
             }
             State::Queued => Equal,
         }
-    }
-}
-
-impl crate::table::Row for QueueRow<'_> {
-    /// The title leads; `#` is the start order, so a sort on it reads what starts next.
-    const COLUMNS: &'static [&'static str] = &[
-        "#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr",
-        "row", "kind", "size", "acct", "mode", "plan", "session", "ci", "lands",
-    ];
-    /// `active` first, the view the table opens on: every item not done. Then the states in the
-    /// table's own order, `stuck` (the running and on a PR rows the state cell names stuck: a
-    /// filter within those two, not a state), done, and `all`.
-    const STATES: &'static [&'static str] = &[
-        "active",
-        "needs you",
-        "running",
-        "on a PR",
-        "ready",
-        "held",
-        "stuck",
-        "done",
-        "cancelled",
-        "all",
-    ];
-    /// The dropdowns: the rest (`kind:fix`, `hold:ask`, `-acct:k1`) are search keys over
-    /// `COLUMNS`, and the state is the chip (the rail's pick on agent-web).
-    const FACETS: &'static [&'static str] = &["project", "priority"];
-    const LEAD: &'static str = "title";
-    const GLANCE: &'static [&'static str] = &["project", "state", "hold"];
-    const STATUS: &'static str = "state";
-    const LEGEND: &'static [(&'static str, &'static str)] = crate::vocab::QUEUE;
-
-    fn val(&self, col: &str) -> crate::table::Val {
-        use crate::table::Val;
-        let text = |s: Option<&str>| s.map_or(Val::None, |s| Val::Text(s.to_string()));
-        let num = |m: Option<i64>| m.map_or(Val::None, |m| Val::Num(m as f64));
-        let i = self.item;
-        match col {
-            "#" => self.start.map_or(Val::None, |n| Val::Num(n as f64)),
-            "state" => Val::Text(self.state_word().into()),
-            "in" => num(self.timing.in_state),
-            "wait" => num(self.timing.wait),
-            "run" => num(self.timing.run),
-            "project" => text(Some(i.project.trim()).filter(|p| !p.is_empty())),
-            "priority" => text(Some(i.priority.trim()).filter(|p| !p.is_empty())),
-            "hold" => text(i.waits_for().as_deref()),
-            "from" => text(i.source()),
-            "row" => text(i.board_row().map(|(_, id)| id)),
-            "kind" => text(said(&i.kind)),
-            "size" => text(said(&i.size)),
-            "acct" => text(said(&i.account)),
-            "mode" => text(Some(i.mode.trim()).filter(|m| !m.is_empty())),
-            "pr" => text(said(&i.pr)),
-            "lands" => text(i.lands_word(self.now).as_deref()),
-            // A review row's PR when it is merged, closed or a draft; else its own session's CI
-            // word, fresher than the store's (a 10-minute sync), which is the fallback.
-            "ci" => text(
-                self.pr
-                    .and_then(pr_live::Live::settled)
-                    .or_else(|| {
-                        self.own()
-                            .and_then(|h| h.ci.as_deref())
-                            .map(str::to_lowercase)
-                    })
-                    .or_else(|| self.pr.and_then(pr_live::Live::ci_word))
-                    .as_deref(),
-            ),
-            "session" => text(
-                self.own()
-                    .map(|h| session_name(&h.target))
-                    .filter(|t| !t.is_empty()),
-            ),
-            "plan" => text(i.plan_label.as_ref().map(Shown::full)),
-            "title" => Val::Text(i.title()),
-            _ => Val::None,
-        }
-    }
-
-    /// A hold filters by its kind (`hold:ask`), so the dropdown lists the few kinds, not each
-    /// blocking item; the cell still has the whole of it.
-    fn vals(&self, col: &str) -> Vec<crate::table::Val> {
-        match col {
-            "hold" => vec![self
-                .item
-                .waits_for()
-                .and_then(|h| h.split_whitespace().next().map(str::to_string))
-                .map_or(crate::table::Val::None, crate::table::Val::Text)],
-            _ => vec![self.val(col)],
-        }
-    }
-
-    /// `#` sorts 1 first on the first click, and priority urgent first, not by spelling.
-    fn rank(&self, col: &str) -> crate::table::Val {
-        use crate::table::Val;
-        match col {
-            "#" => self.start.map_or(Val::None, |n| Val::Num(-(n as f64))),
-            "priority" => match self.item.priority.trim() {
-                "" => Val::None,
-                p => Val::Num(agent_core::priority::rank(p).map_or(0.5, |i| {
-                    (agent_core::priority::words().len() - 1 - i) as f64
-                })),
-            },
-            c => self.val(c),
-        }
-    }
-
-    /// The project opens its page and the row its board row (queue.js draws the PR cell from
-    /// the item's own link).
-    fn link(&self, col: &str) -> Option<Link> {
-        match col {
-            "project" => Some(self.item.project.trim())
-                .filter(|p| !p.is_empty())
-                .map(|p| Link::to(Kind::Project, p)),
-            "row" => self.item.board_row().map(|(_, id)| Link::to(Kind::Row, id)),
-            "session" => self
-                .val("session")
-                .shown()
-                .map(|_| Link::to(Kind::Session, self.item.slug.clone())),
-            _ => None,
-        }
-    }
-
-    fn in_default(&self) -> bool {
-        self.item.state != State::Done
-    }
-
-    fn in_state(&self, s: &str) -> bool {
-        let i = self.item;
-        match s {
-            "needs you" => self.needs(),
-            "running" => i.state == State::Running,
-            "on a PR" => i.state == State::Review,
-            "ready" => i.state == State::Queued && i.held_by().is_none(),
-            "held" => i.held_by().is_some(),
-            "stuck" => matches!(i.state, State::Running | State::Review) && self.stuck(),
-            "done" => i.state == State::Done && self.today,
-            "cancelled" => i.cancelled(),
-            "all" => true,
-            _ => false,
-        }
-    }
-
-    /// A bare word also finds the slug, the tags and the task the title was cut from.
-    fn text(&self) -> String {
-        let i = self.item;
-        [i.title.full(), &i.slug, &i.project, &i.tags, &i.item_text]
-            .join("\n")
-            .to_lowercase()
     }
 }

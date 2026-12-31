@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use agent_core::paths::state_dir;
 
 use crate::env_set;
-use crate::json::{self, Value};
-use crate::var;
+use fleet_base::json::{self, Value};
+use fleet_base::var;
 
 /// The environment an srt-held run keeps from its pane; every other variable (the gateway master
 /// key, tokens, the tmux and D-Bus sockets) is dropped. srt adds its own proxy variables. Each
@@ -140,7 +140,7 @@ pub fn record_refusal(agent: &str, role: &str, harness: &str, why: &str) {
         "agentctl/sandbox-refusals.jsonl",
     );
     let sandbox = env_set("SANDBOX_PROFILE").unwrap_or_default();
-    let at = crate::clock::local_is(crate::clock::now_f64() as i64);
+    let at = fleet_base::clock::local_is(fleet_base::clock::now_f64() as i64);
     let fields = [
         ("agent", agent),
         ("role", role),
@@ -177,7 +177,7 @@ impl Git {
         cmd.args(["rev-parse", "--path-format=absolute"])
             .args(["--git-common-dir", "--git-dir", "--show-toplevel"])
             .current_dir(cwd);
-        let out = crate::code_and_out(&mut cmd).1;
+        let out = fleet_base::code_and_out(&mut cmd).1;
         let mut lines = out.lines();
         let common = lines.next().filter(|l| !l.is_empty())?.to_string();
         let own = lines.next().unwrap_or("").to_string();
@@ -294,8 +294,8 @@ fn home_dir() -> String {
 /// enforces allowedDomains, and [`hold`] is ours: a missing one is a recorded refusal, not a failed
 /// call whose reason only claude's stderr carries.
 pub fn claude_refusal() -> Option<String> {
-    let min = env_set("SANDBOX_CLAUDE_MIN").unwrap_or_else(|| "2.1.314".into());
-    if !version_at_least(&min, "claude") {
+    let min = "2.1.314";
+    if !version_at_least(min, "claude") {
         return Some(format!(
             "claude is older than {min} (or has no readable version), which ignores the key that bounds Edit and Write"
         ));
@@ -363,8 +363,8 @@ pub fn codex_refusal(profile: &Value) -> Option<String> {
 /// Why this codex cannot be given [`codex_flags`]: codex with no sandbox flag would run a writing
 /// role on whatever its config.toml sets.
 pub fn codex_version_refusal(codex: &str) -> Option<String> {
-    let min = env_set("SANDBOX_CODEX_MIN").unwrap_or_else(|| "0.168.0".into());
-    (!version_at_least(&min, codex)).then(|| {
+    let min = "0.168.0";
+    (!version_at_least(min, codex)).then(|| {
         format!("codex is older than {min} (or has no readable version), which has no permission profiles")
     })
 }
@@ -462,7 +462,7 @@ pub fn srt_start_refusal(profile: &Value) -> Option<String> {
             .current_dir(&dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null());
-        crate::output(&mut cmd)
+        fleet_base::output(&mut cmd)
     });
     let _ = std::fs::remove_dir_all(&dir);
     let (rc, err) = match ran {
@@ -603,7 +603,7 @@ pub fn on_path(name: &str) -> bool {
 fn version_at_least(min: &str, cmd: &str) -> bool {
     let mut c = Command::new(cmd);
     c.arg("--version").stdin(Stdio::null());
-    let out = crate::code_and_out(&mut c).1;
+    let out = fleet_base::code_and_out(&mut c).1;
     match (first_version(&out), first_version(min)) {
         (Some(have), Some(min)) => have >= min,
         _ => false,
@@ -646,7 +646,8 @@ pub(crate) fn cksum(data: &[u8]) -> u32 {
 /// The lock file every lane in the plain clone at `common` holds shared for as long as it runs,
 /// outside every path a lane may write.
 fn commondir_lock(common: &str) -> PathBuf {
-    state_dir("AGENTCTL_SANDBOX_HOLDS", "agentctl/commondir-holds")
+    agent_core::paths::state_home()
+        .join("agentctl/commondir-holds")
         .join(format!("{}.lock", cksum(common.as_bytes())))
 }
 
@@ -678,7 +679,7 @@ fn self_commondir(common: &str) {
 /// starts meanwhile takes its shared lock only after this, and makes the file again.
 pub fn commondir_release(common: &str, lock: &str) {
     // A pane closing or a unit stopping ends the lane, and the watcher must outlive it.
-    use crate::signals::{catch, SIGHUP, SIGINT, SIGTERM};
+    use fleet_base::signals::{catch, SIGHUP, SIGINT, SIGTERM};
     catch(&[SIGHUP, SIGINT, SIGTERM]);
     let Ok(held) = lock_file(Path::new(lock)) else {
         return;
@@ -706,7 +707,7 @@ fn take_hold(common: &str) -> std::io::Result<()> {
     held.lock_shared()?;
     self_commondir(common);
     // Spawned before the descriptor is made inheritable, detached from the lane's stdio and group.
-    let mut watch = Command::new(crate::front::own_exe()?);
+    let mut watch = Command::new(fleet_base::checkout::own_exe()?);
     watch
         .args(["sandbox", "commondir-release", common])
         .arg(&lock)
@@ -715,7 +716,7 @@ fn take_hold(common: &str) -> std::io::Result<()> {
         .stderr(Stdio::null())
         .process_group(0);
     // No watcher leaves the file until the next lane there ends; the lane still runs.
-    let _ = crate::spawn(&mut watch);
+    let _ = fleet_base::spawn(&mut watch);
     // SAFETY: dup(2) takes one integer; the copy has no close-on-exec and shares the lock.
     if unsafe { dup(held.as_raw_fd()) } < 0 {
         return Err(std::io::Error::last_os_error());

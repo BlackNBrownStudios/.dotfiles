@@ -1,5 +1,5 @@
 //! The shared run-mode reader (`DISPATCH_RUN_TYPES`, run-types.json): a harness's run type, end
-//! classifier and liveness witness, the mode an item is, the type a judge owns, and whether a mode
+//! classifier and liveness witness, the mode an item is, and whether a mode
 //! lists an end as outside the model. The schema's one check is [`check`]; fleet-dispatch's bash asks
 //! both through `fleet-dispatch store` (dispatch/profiles.rs), and a file these readers cannot use is
 //! refused here.
@@ -7,7 +7,7 @@
 pub mod check;
 
 use crate::ask::sys::{run, Opt};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 pub struct RunTypes {
     file: String,
@@ -23,7 +23,7 @@ impl RunTypes {
     }
 
     pub(crate) fn parse(file: &str, text: &str) -> Option<RunTypes> {
-        let Value::Obj(types) = crate::json::parse(text)?.at("run_types").clone() else {
+        let Value::Obj(types) = fleet_base::json::parse(text)?.at("run_types").clone() else {
             return None;
         };
         types
@@ -145,14 +145,6 @@ impl RunTypes {
         .unwrap_or_default()
     }
 
-    /// The first run type whose `judged_by` is `judge`.
-    pub fn by_judge(&self, judge: &str) -> Option<&str> {
-        let mut types = self.types.iter();
-        types
-            .find(|(_, t)| t.at("judged_by").as_str() == Some(judge))
-            .map(|(k, _)| k.as_str())
-    }
-
     /// Evaluate a named mode independently of profile ordering. The expression is profile data,
     /// so jq remains its interpreter; Rust owns lookup and every caller uses this reader.
     /// A missing mode fails when evaluated, preserving empty streams and empty selections.
@@ -169,7 +161,7 @@ impl RunTypes {
     /// Annotate the input stream without buffering the queue in memory.
     pub fn annotate(&self, mode: &str) -> Result<i32, String> {
         let filter = format!(". + {{canary: {}}}", self.mode_filter(mode));
-        crate::status(std::process::Command::new("jq").args(["-c", &filter]))
+        fleet_base::status(std::process::Command::new("jq").args(["-c", &filter]))
             .map(|s| s.code().unwrap_or(1))
             .map_err(|e| format!("run-types: jq: {e}"))
     }
@@ -190,15 +182,12 @@ impl RunTypes {
         );
         if !answer.ok() {
             return Err(format!(
-                "run-types: {mode} match failed (exit {})",
-                answer.code
+                "run-types: {}: {mode} match failed (exit {})",
+                self.file, answer.code
             ));
         }
-        crate::json::parse(answer.out.trim()).ok_or_else(|| "run-types: jq returned no JSON".into())
-    }
-
-    pub fn file(&self) -> &str {
-        &self.file
+        fleet_base::json::parse(answer.out.trim())
+            .ok_or_else(|| "run-types: jq returned no JSON".into())
     }
 }
 
@@ -242,21 +231,10 @@ mod tests {
     }
 
     #[test]
-    fn a_judge_names_its_run_type_and_one_no_profile_names_has_none() {
-        let judged = RT.replace(
-            r#""trainee":{"#,
-            r#""trainee":{"judged_by":"trainee-review","#,
-        );
-        let rt = RunTypes::parse("rt", &judged).unwrap();
-        assert_eq!(rt.by_judge("trainee-review"), Some("trainee"));
-        assert_eq!(rt.by_judge("other"), None);
-    }
-
-    #[test]
     fn modes_use_profile_expressions_independently_of_file_order() {
         let rt = RunTypes::parse("rt", RT).unwrap();
         let items =
-            crate::json::parse(r#"[{"from":"canary","trainee":"yes"},{"trainee":"yes"},{}]"#)
+            fleet_base::json::parse(r#"[{"from":"canary","trainee":"yes"},{"trainee":"yes"},{}]"#)
                 .unwrap();
         assert_eq!(rt.mode_indices("canary", &items).unwrap().to_json(), "[0]");
         assert_eq!(

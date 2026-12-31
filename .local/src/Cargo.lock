@@ -38,6 +38,7 @@ dependencies = [
  "anyhow",
  "axum",
  "chrono",
+ "fleet-base",
  "hub-core",
  "notify",
  "project-map",
@@ -723,8 +724,16 @@ name = "fleet"
 version = "0.1.0"
 dependencies = [
  "agent-core",
+ "fleet-base",
  "project-map",
  "yaml-rust2",
+]
+
+[[package]]
+name = "fleet-base"
+version = "0.1.0"
+dependencies = [
+ "agent-core",
 ]
 
 [[package]]
@@ -904,6 +913,7 @@ dependencies = [
  "agent-core",
  "chrono",
  "fleet",
+ "fleet-base",
  "project-map",
  "regex",
  "serde",
@@ -917,6 +927,7 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "chrono",
+ "fleet-base",
  "hub-core",
  "notify",
  "ratatui",
@@ -1088,7 +1099,9 @@ dependencies = [
 name = "kblab"
 version = "0.1.0"
 dependencies = [
+ "agent-core",
  "fleet",
+ "fleet-base",
  "hub-core",
  "project-map",
  "serde_json",
@@ -1298,6 +1311,7 @@ dependencies = [
  "chrono",
  "clap",
  "fleet",
+ "fleet-base",
  "libc",
  "project-map",
  "serde",
@@ -2262,6 +2276,7 @@ dependencies = [
 name = "timebox-core"
 version = "0.1.0"
 dependencies = [
+ "agent-core",
  "chrono",
  "serde",
  "serde_json",

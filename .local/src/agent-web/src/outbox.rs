@@ -9,7 +9,7 @@
 //! the outbox and the projects' inboxes, which the task list joins (`tasks::stage`, the inbox
 //! stage). The read is kept in an event cache, so a keystroke in the search re-reads nothing.
 //! The inbox rows' buttons are action-table rows (`POST /api/action/intake-*`, `outbox-move`, `outbox-drop`,
-//! `inbox-drop`); this file writes nothing for them, and `wrote` (main.rs) drops the cache after one.
+//! `inbox-drop`); this file writes nothing for them, and `wrote` (access.rs) drops the cache after one.
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;

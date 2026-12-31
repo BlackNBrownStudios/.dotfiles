@@ -1,7 +1,7 @@
 //! `hub`: the hub boards as terminal tabs, in one tmux window (hub:board, hub.conf). tmux
 //! Prefix i lands on Home through `hub tab`. Usage, keys and
 //! troubleshooting: README.md.
-// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
+// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
 // and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
 #![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
@@ -710,7 +710,7 @@ fn briefing(args: Vec<String>) -> i32 {
 /// `AGENT_WEB_BASE_URL` as they do there; a card whose read failed says NO DATA in the document.
 /// Every read here runs cold, 28s to 58s at load 45, so a reader of the cards' whole numbers takes
 /// agent-web's `/widget.json?figures=true`, the same document over its kept reads, with `figures`
-/// (agent-mqtt-publish's summary/cards, ar-6913; hub-figure, ar-7576).
+/// (agent-mqtt-publish's summary/cards; hub-figure).
 fn cards(args: Vec<String>) -> i32 {
     if args != ["--json"] {
         die(USAGE);
@@ -727,7 +727,7 @@ fn cards(args: Vec<String>) -> i32 {
         let queue = s.spawn(|| hub_core::queue::Queue::read(sys));
         let infra = s.spawn(hub_core::infra::gather);
         let tasks = s.spawn(|| hub_core::tasks::feed(sys));
-        // A read that panicked fails the run, as it did when they ran in turn.
+        // A read that panicked fails the run.
         fn got<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> Option<T> {
             Some(h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
         }
@@ -796,7 +796,9 @@ fn releases_cmd(args: Vec<String>) -> i32 {
     {
         ["--json"] => {
             let (items, queue_error) = hub_core::actions::queue_items();
-            let mut r = hub_core::releases::read(&sys, &items);
+            // One release-state read for the releases and the runs' join.
+            let snapshot = hub_core::releases::snapshot(&sys);
+            let mut r = hub_core::releases::from(&snapshot, &items);
             let groups = r.check_groups();
             r.with_checks(&hub_core::app_status::badges(
                 &sys,
@@ -804,7 +806,7 @@ fn releases_cmd(args: Vec<String>) -> i32 {
                 hub_core::jobs::now(),
             ));
             let join = hub_core::builds::Join {
-                runner: &sys,
+                snapshot,
                 items: &items,
             };
             let paths = hub_core::builds::Paths::from_env();
@@ -954,13 +956,15 @@ fn scorecard(args: Vec<String>) -> i32 {
     i32::from(!c.errors().is_empty())
 }
 
-/// The CI runs ledger, joined to the PR store, these queue items and the releases snapshot, as
+/// The CI runs ledger, joined to the PR store, these queue items and the releases `snapshot`, as
 /// the live app's `read_builds` reads it.
-fn read_runs(a: &App, items: &[hub_core::queue::Item], now: i64) -> hub_core::builds::Builds {
-    let join = hub_core::builds::Join {
-        runner: &hub_core::session_actions::System,
-        items,
-    };
+fn read_runs(
+    a: &App,
+    items: &[hub_core::queue::Item],
+    snapshot: Result<hub_core::releases::Snapshot, String>,
+    now: i64,
+) -> hub_core::builds::Builds {
+    let join = hub_core::builds::Join { snapshot, items };
     hub_core::builds::read(&a.files.builds, Some(join), now)
 }
 
@@ -983,12 +987,13 @@ fn die(msg: &str) -> ! {
 fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl Write) -> i32 {
     let sys = hub_core::session_actions::System;
     let (items, queue_error) = hub_core::actions::queue_items();
-    let mut s = hub_core::releases::read(&sys, &items);
+    let snapshot = hub_core::releases::snapshot(&sys);
+    let mut s = hub_core::releases::from(&snapshot, &items);
     let now = hub_core::jobs::now();
     s.with_checks(&hub_core::app_status::badges(&sys, &s.check_groups(), now));
     a.tab = Tab::Releases;
     a.open_query(section);
-    let mut b = read_runs(a, &items, now);
+    let mut b = read_runs(a, &items, snapshot, now);
     s.with_builds(&b.rows);
     s.errors.extend(
         queue_error
@@ -1032,7 +1037,7 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
 /// `--tab 'projects <name>'`: that project's opened card, its page read here, over its rows,
 /// what Enter shows: the Prefix+p preview. The cards are the stats' rows one for one, so the
 /// card is known before the queue, the feed and the boards are read, and its page (fleet-bench
-/// epics, the longest read) runs beside them; the open itself waits for them (ar-1140).
+/// epics, the longest read) runs beside them; the open itself waits for them.
 /// `--tab 'tasks <word>'` is every project's rows, on that chip or search.
 fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
     let sys = hub_core::session_actions::System;
@@ -1090,7 +1095,7 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
 
 /// The pages as plain text, for tests, capture-pane and a quick look over ssh.
 fn print_once(req: Option<tabreq::Req>) -> i32 {
-    // The Queue tab draws a `size` column; none of the verbs in main shows it (ar-7707).
+    // The Queue tab draws a `size` column; none of the verbs in main shows it.
     hub_core::queue::join_sizes();
     let section = req.as_ref().and_then(|r| r.1.clone());
     let section = section.as_deref();
@@ -1115,8 +1120,8 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
     printonce::print_default_tabs(&mut a, o, &mut out)
 }
 
-/// The interactive hub: its Queue tab draws a `size` column, so its lists join sizes (ar-7707),
-/// and every queue write wakes it, so its memo holds a list for its TTL (ar-9437).
+/// The interactive hub: its Queue tab draws a `size` column, so its lists join sizes,
+/// and every queue write wakes it, so its memo holds a list for its TTL.
 fn tui(start: tabreq::Req, popup: bool) -> std::io::Result<()> {
     // Before any thread: every read runs on a thread of its own (app/read.rs).
     agent_core::heap::cap_arenas_or_say("hub");
