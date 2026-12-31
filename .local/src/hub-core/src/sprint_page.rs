@@ -365,6 +365,16 @@ fn head_lines(p: &Page) -> Vec<Shown> {
     out.iter().map(|l| Shown::note_lines(l)).collect()
 }
 
+impl Page {
+    /// The head as the terminal prints it: the dates, the counts line, then the score when it moved.
+    pub fn terminal_head(&self) -> impl Iterator<Item = &Shown> {
+        let dates = self.head.iter().take(1);
+        dates
+            .chain([&self.counts_line])
+            .chain(self.head.iter().skip(1))
+    }
+}
+
 /// The counts line the terminal prints under the dates.
 fn counts_line(p: &Page) -> Shown {
     let rest = if p.state == "closed" {
