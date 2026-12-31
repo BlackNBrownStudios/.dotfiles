@@ -426,7 +426,7 @@ fn joined(pages: &str) -> Value {
 
 /// What a base asks of a head's checks, each `None` where the read sets nothing.
 #[derive(Debug, Default, PartialEq)]
-struct Policy {
+pub(super) struct Policy {
     strict: Option<&'static str>,
     required: Option<&'static str>,
     required_names: Option<String>,
