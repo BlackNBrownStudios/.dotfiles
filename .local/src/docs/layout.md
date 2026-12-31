@@ -44,7 +44,7 @@ The docs every repo carries, as one picture. A line ending `[row: ...]` is check
                        [row: A troubleshooting section]
 
 per project, outside the repo (homes per the global CLAUDE.md Memory Routing table):
-  ~/.agent/anchors/<p>.md          front door: URLs, decisions   [project-map-doctor]
+  ~/.agent/anchors/<p>.md          front door: URLs, decisions   [project-map doctor]
   ~/.agent/lessons/<p>.md          corrections                   [global CLAUDE.md, Memory Routing]
   ~/.agent/plans/<p>/              plans                         [planning.md]
   ~/.notes/lab/.../<p>/summary.md  status line                   [lab-status]
