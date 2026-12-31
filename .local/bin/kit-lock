@@ -23,8 +23,6 @@ set -euo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
-# shellcheck source=../lib/agent-merge-proof.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref: a site's default branch
 KIT_REPO=${KIT_REPO:-$PUB}
 KIT_REF=${KIT_REF:-origin/main}
 KIT_SITES=${KIT_SITES:-${XDG_CONFIG_HOME:-$HOME/.config}/web-kit/sites}
@@ -90,12 +88,12 @@ lock_bump() {
   fi
 }
 
-# site_ref <repo dir> -> its default branch as a remote ref (merge_proof_ref, e.g. origin/main),
+# site_ref <repo dir> -> its default branch as a remote ref (`agent-core merge-proof ref`, e.g. origin/main),
 # fetched first; empty for a repo with no remote default. Exit 1 when the fetch fails, since an old
 # ref may read a lagging pin as same. No prompt and a bound: the watch runs it unattended.
 site_ref() {
   local ref
-  ref=$(merge_proof_ref "$1" 2>/dev/null) || return 0
+  ref=$("$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-core" merge-proof ref "$1" 2>/dev/null) || return 0
   GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$1" fetch -q "${ref%%/*}" "${ref#*/}" 2>/dev/null || return 1
   echo "$ref"
 }
