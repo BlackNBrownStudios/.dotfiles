@@ -206,3 +206,37 @@ allowed() { assert_success; assert_output ''; }
     allowed
   done
 }
+
+@test "a branch pushed to a new name that looks like a release tag makes a branch and passes; a tag name stays denied (ar-11899)" {
+  local c
+  for c in 'git push -u origin HEAD:fix-v1.2-bug' 'git push origin main:agent-v2.0-port' 'git push origin fix-v1.2-bug:fix-v1.3-bug'; do
+    run at "$T/game" "$c"
+    allowed
+  done
+  # The name is a tag here or on origin, git writes the tag; a tag source, a refs/tags/ target and a delete are tags too.
+  g -C "$T/game" tag v0.6.0
+  for c in 'git push origin HEAD:v0.5.2' 'git push origin main:v0.6.0' 'git push origin v0.5.2:v0.9.0' 'git push origin HEAD:refs/tags/v0.9.0' \
+    'git push origin :v0.9.0'; do
+    run at "$T/game" "$c"
+    denied
+  done
+  # The tag is on the remote pushed to, not on origin: that remote decides.
+  g init --bare -b main "$T/forge.git"
+  g -C "$T/game" remote add forge "$T/forge.git"
+  g -C "$T/game" push forge refs/tags/v0.6.0
+  g -C "$T/game" tag -d v0.6.0
+  run at "$T/game" 'git push forge +HEAD:v0.6.0'
+  denied
+  run at "$T/game" 'git push origin HEAD:v0.6.0'
+  allowed
+}
+
+@test "a remote that reads as an option is never run by the tag probe and keeps the deny; one probe covers every branch spec (ar-11925)" {
+  run at "$T/game" "git push -- '--upload-pack=touch $T/pwned' HEAD:fix-v1.4-bug"
+  denied
+  [ ! -e "$T/pwned" ]
+  run at "$T/game" 'git push origin HEAD:a-v1.0 HEAD:b-v1.0 HEAD:c-v1.0'
+  allowed
+  run at "$T/game" 'git push origin HEAD:a-v1.0 HEAD:b-v1.0 HEAD:v0.5.2'
+  denied
+}

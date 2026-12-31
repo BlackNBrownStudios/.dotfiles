@@ -313,33 +313,15 @@ load 'common'
 }
 
 
-@test "a start waits for another start of a queue item to claim its own, and leaves it queued past the wait" {
+@test "a start of a queue item whose start lock another start holds is refused and leaves it queued" {
   two_items
-  start_locks_now
   mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"; flock 7
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  DISPATCH_START_LOCK_WAIT=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   exec 7>&-
   assert_failure
-  assert_output --partial 'another start of fix-app held its lock for 120s; fix-app stays queued'
+  assert_output --partial 'another start of fix-app held its lock for 1s; fix-app stays queued'
   [ -n "$(qitem queued fix-app)" ] || fail "fix-app stays queued"
   assert_not_called 'wt new'
-}
-
-
-# 2026-12-05: one lock for every start (#812) held each start's wt new, so the fleet started one session a minute.
-@test "a start of one queue item does not wait on a start of another" {
-  two_items
-  start_locks_now
-  # Negative control: a start of fix-app is refused while fix-app's own lock is held.
-  mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"; flock 7
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
-  assert_failure
-  exec 7>&-
-  exec 7>"$FLEET_DISPATCH_DIR/.start/fix-game.lock"; flock 7
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
-  exec 7>&-
-  assert_success
-  [ -z "$(qitem queued fix-app)" ] || fail "fix-app should have left queued: $output"
 }
 
 

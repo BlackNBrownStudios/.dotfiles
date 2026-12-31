@@ -763,12 +763,40 @@ rule_git_fixture() {
   fi
 }
 
+# RULE 24: Rust test code writes a fake program through agent_core::exec_stub::write_exec (fleet-base's `fixtures`
+# turns it on for fleet), never by setting an exec mode itself: a stub written by hand races another test's fork into
+# ETXTBSY (seen on #6257), which write_exec waits out (P36 of ar-12361 folded about twenty copies). It reads every
+# crate. The match is tests/lint-test-copy.awk's `exec` rule; the planted stub is the control, and the same mode in
+# production code after a `#[cfg(test)] mod tests;` line the good one.
+rule_exec_stub() {
+  local es_hits es_rc
+  es_hits=$(git ls-files -z -- '*.rs' ':!.local/src/agent-core/src/exec_stub.rs' | xargs -0 -r awk -v rule=exec -f tests/lint-test-copy.awk)
+  es_rc=$?
+  if ! grep -q . <<<"$(awk -v rule=exec -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    fn stub(p: &Path) {\n        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();\n    }\n}')"; then
+    echo "house-rules: FAILED - the exec-stub match missed its planted stub (tests/lint.sh rule 24 is broken)" >&2
+    rc=1
+  elif grep -q . <<<"$(awk -v rule=exec -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nfn install(p: &Path) {\n    fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();\n}')"; then
+    echo "house-rules: FAILED - the exec-stub match took a planted production mode (tests/lint.sh rule 24 is broken)" >&2
+    rc=1
+  elif [ "$es_rc" -ne 0 ]; then
+    echo "house-rules: FAILED - the exec-stub scan did not run cleanly (status $es_rc)" >&2
+    rc=1
+  elif [ -n "$es_hits" ]; then
+    echo "house-rules: FAILED - a Rust test writes a fake program by hand:" >&2
+    printf '%s\n' "$es_hits" | sed 's/^/  /' >&2
+    echo "  Use agent_core::exec_stub::write_exec. See tests/lint.sh rule 24." >&2
+    rc=1
+  else
+    echo "house-rules: every Rust test writes its fake programs with agent_core::exec_stub::write_exec"
+  fi
+}
+
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules untraced-source
 py_rules mktemp-owner
-rules dispatch-dir redirect-order fork-loop built-copy linux-ffi scratch-copy git-fixture
+rules dispatch-dir redirect-order fork-loop built-copy linux-ffi scratch-copy git-fixture exec-stub
 py_rules dead-code port-ratchet old-names layers doc-paths helpers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
