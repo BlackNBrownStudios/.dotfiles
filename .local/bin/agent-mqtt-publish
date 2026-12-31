@@ -8,7 +8,7 @@
 #   agent-mqtt-publish --runner <name>  that runner's entity and the feed line, deleting nothing (agentctl's status hook)
 #
 # Three topics are not HA entities: agents/<host>/summary/bar, the lease holder's `hub bar --json` for the chip
-# hovers, agents/<host>/summary/projects, its `hub projects --json` for the projects chip (projects_lines), and
+# hovers, agents/<host>/summary/projects, its `hub projects --json` for the projects chip (hub_lines), and
 # agents/<host>/summary/feed, whether this host holds the fleet lease (feed_lines).
 # Entities use HA MQTT discovery: runners, watches, the dispatch queue, the shepherd, the pager, the fleet overview and the fleet cards (hub's widget document) appear as
 # sensors with no HA-side config, and one that disappears is deleted, not left as a ghost.
@@ -343,47 +343,33 @@ overview_lines() {
         emit summary overview mdi:view-dashboard "$overview"
 }
 
-# bar_lines <fd> -> the summary/bar line for `hub bar --json` read from <fd>, what the waybar and
-# noctalia chip hovers lay out (sessions worst first, the ready items, the top cleared candidates).
-# Retained on its own topic with no HA discovery: the chips read it with mosquitto_sub, and a hub that
-# fails or prints no sessions list sends nothing, so the chips see no topic rather than an old one.
-# Closes <fd>.
-bar_lines() {
-    local fd="$1" bar
-    bar="$(cat <&"$fd")"; exec {fd}<&-
-    jq -e '.sessions | arrays' <<< "$bar" >/dev/null 2>&1 &&
-        printf '%s\t%s\n' "agents/$HOST_ID/summary/bar" "$(jq -c . <<< "$bar")"
-}
-
-# projects_lines <fd> -> the summary/projects line for `hub projects --json` read from <fd>, which the waybar
-# projects chip lays out. Each waybar host ran it every minute, about 9 CPU-s a call (ar-7707); the lease
-# holder's --full run now reads it once per timer tick (holder_readers). Retained with no HA discovery, like summary/bar. hub stamps no
-# time, so the line adds `as_of` (epoch) when it read the document, and a repeat of the last send keeps that
-# send's: the chip reads an old one as stale. A hub that fails or prints no cards sends nothing. Closes <fd>.
-projects_lines() {
-    local fd="$1" doc
+# hub_lines <fd> <kind> <array key>: a retained hub document, with no HA discovery. A failed
+# hub or one without its required array sends nothing. Projects gains a read timestamp when hub
+# stamps none; cached sends keep that timestamp so consumers can detect staleness. Closes <fd>.
+hub_lines() {
+    local fd="$1" kind="$2" key="$3" doc
     doc="$(cat <&"$fd")"; exec {fd}<&-
-    jq -e '.cards | arrays' <<< "$doc" >/dev/null 2>&1 &&
-        printf '%s\t%s\n' "agents/$HOST_ID/summary/projects" "$(jq -c 'if .as_of then . else . + {as_of: (now | floor)} end' <<< "$doc")"
+    jq -e --arg key "$key" '.[$key] | arrays' <<< "$doc" >/dev/null 2>&1 &&
+        printf '%s\t%s\n' "agents/$HOST_ID/summary/$kind" "$(jq -c --arg kind "$kind" 'if $kind != "projects" or .as_of then . else . + {as_of: (now | floor)} end' <<< "$doc")"
 }
 
 # holder_readers: start the lease holder's hub readers into snapshot's bfd (summary/bar) and pfd
-# (summary/projects). Only a --full run (the 5-min timer, 60s to run) or a --dry-run reads `hub projects
+# (summary/projects). A minute --bar tick refreshes projects when the row record advances. A --full run (the 5-min timer, 60s to run) or a --dry-run reads `hub projects
 # --json`, about 9 CPU-s, a failing call included (once per tick); a diff run (sentinel's) repeats the last send while it is younger than EXPIRE_AFTER.
 # Why: a diff run is a hook that must not pay a 9 CPU-s read, and when a diff run cut short stamped a try,
 # that stamp held every --full run off hub: the chip showed one document for 30m (2026-12-06).
 holder_readers() {
     slow_reader bfd summary/bar hub bar --json
     local sent; sent="$(tfile "agents/$HOST_ID/summary/projects")"
-    if [ "$mode" != diff ]; then READER_TTL=0 slow_reader pfd summary/projects hub projects --json
+    if [ "$mode" = full ] || [ "$mode" = dry ] || { [ "$mode" = bar ] && projects_changed; }; then READER_TTL=0 slow_reader pfd summary/projects hub projects --json
     elif sent_within "$sent" "$EXPIRE_AFTER"; then exec {pfd}< "$sent"
     else exec {pfd}< /dev/null; fi
 }
 
 # holder_lines: the lines of the readers holder_readers started; none on a machine that started none.
 holder_lines() {
-    [ -z "$bfd" ] || bar_lines "$bfd"
-    [ -z "$pfd" ] || projects_lines "$pfd"
+    [ -z "$bfd" ] || hub_lines "$bfd" bar sessions
+    [ -z "$pfd" ] || hub_lines "$pfd" projects cards
 }
 
 # cards_lines <fd> -> the summary/cards lines for agent-web's `/widget.json?figures=true` read from
@@ -572,12 +558,10 @@ publish() {
 # projects_changed -> a dispatch record newer than the published board count needs a fresh feed.
 # Compare the record's time with the count's, not the send time: dispatch may write while hub reads.
 projects_changed() {
-    local record="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json" sent as_of written
+    local record="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json" as_of
     [ -f "$record" ] || return 1
-    sent="$(tfile "agents/$HOST_ID/summary/projects")"
-    as_of="$(jq -er '.board.sorted.as_of // 0 | numbers | floor' "$sent" 2>/dev/null)" || as_of=0
-    written="$(date -r "$record" +%s)" || return 1
-    ((written > as_of))
+    as_of="$(jq -er '.board.sorted.as_of // 0 | numbers | floor' "$(tfile "agents/$HOST_ID/summary/projects")" 2>/dev/null)" || as_of=0
+    (($(date -r "$record" +%s) > as_of))
 }
 
 # snapshot_lines -> the run's `topic<TAB>payload` lines: under --bar the lease holder's summary/bar, read
@@ -588,10 +572,7 @@ snapshot_lines() {
     if [ "$mode" = bar ]; then
         local bfd='' pfd=''
         bar_here || return 0
-        READER_TTL=0 slow_reader bfd summary/bar hub bar --json
-        if projects_changed; then
-            READER_TTL=0 slow_reader pfd summary/projects hub projects --json
-        fi
+        READER_TTL=0 holder_readers
         holder_lines
         return 0
     fi
