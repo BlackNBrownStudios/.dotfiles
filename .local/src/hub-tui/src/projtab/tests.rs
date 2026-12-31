@@ -60,6 +60,19 @@ pub fn fixture() -> Projects {
     }
 }
 
+/// The chain's counts a_page carries.
+fn flow() -> hub_core::epics::Flow {
+    hub_core::epics::Flow {
+        ideas: 3,
+        briefs: 1,
+        plans: 1,
+        epics: 2,
+        rows: 5,
+        landed: 1,
+        verified: 0,
+    }
+}
+
 fn a_page() -> Page {
     Page {
         project: "garden".into(),
@@ -69,9 +82,7 @@ fn a_page() -> Page {
         alerts: None,
         checks: None,
         check_groups: vec![],
-        flow_line: Some(Shown::note(
-            "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0",
-        )),
+        flow: Some(flow()),
         systems: vec![
             hub_core::page::System {
                 id: "ui".into(),

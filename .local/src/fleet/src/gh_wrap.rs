@@ -474,18 +474,15 @@ fn caller() -> String {
     prog_of(std::os::unix::process::parent_id())
 }
 
-/// The parent of `pid`: the field after the program name in /proc, which may hold spaces; ps where
-/// there is no /proc.
+/// The parent of `pid` as /proc gives it (`procs::ppid_of`); ps where there is no /proc.
 fn parent_of(pid: u32) -> Option<u32> {
-    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => {
-            let (_, after) = stat.rsplit_once(") ")?;
-            after.split_whitespace().nth(1)?.parse().ok()
-        }
-        Err(_) => {
+    let pid = pid.to_string();
+    match crate::procs::ppid_of(std::path::Path::new("/proc"), &pid) {
+        Some(ppid) => ppid.parse().ok(),
+        None => {
             let (_, out) = fleet_base::code_and_out(
                 Command::new("ps")
-                    .args(["-o", "ppid=", "-p", &pid.to_string()])
+                    .args(["-o", "ppid=", "-p", &pid])
                     .stderr(Stdio::null()),
             );
             out.trim().parse().ok()

@@ -55,7 +55,7 @@ pub fn cli(args: &[String]) -> i32 {
                 }
                 0
             }
-            _ => die("usage: pool-test-failures cases <artifact dir>", 2),
+            _ => crate::die(TOOL, "usage: pool-test-failures cases <artifact dir>"),
         },
         Some("drop") => drop_ledger(),
         _ => {
@@ -63,11 +63,6 @@ pub fn cli(args: &[String]) -> i32 {
             2
         }
     }
-}
-
-fn die(msg: &str, code: i32) -> i32 {
-    eprintln!("{TOOL}: {msg}");
-    code
 }
 
 /// The ledger, `$UNITY_POOL_FAILURES` else `${XDG_STATE_HOME:-~/.local/state}/unity-test-runs/pool-failures.tsv`.
@@ -367,29 +362,32 @@ fn target(project: &str) -> Result<(String, String, String), i32> {
     let reg = scope::registry();
     let checkout = scope::repo_path(&reg, project);
     if checkout.is_empty() || !Path::new(&checkout).is_dir() {
-        return Err(die(
+        return Err(crate::die(
+            TOOL,
             &format!("no checkout of {project} in project-map.json"),
-            2,
         ));
     }
     // artifactStore: the lister's path in the clone, the one place the summaries live.
     let store = reg.field(project, "artifactStore");
     if store.is_empty() {
-        return Err(die(
+        return Err(crate::die(
+            TOOL,
             &format!("{project} declares no artifactStore in project-map.json"),
-            2,
         ));
     }
     let repo = reg.field(project, "github");
     if repo.is_empty() {
-        return Err(die(
+        return Err(crate::die(
+            TOOL,
             &format!("{project} has an artifactStore but no github slug in project-map.json"),
-            2,
         ));
     }
     let store_cmd = format!("{checkout}/{store}");
     if !Path::new(&store_cmd).is_file() {
-        return Err(die(&format!("artifact lister {store_cmd} is missing"), 2));
+        return Err(crate::die(
+            TOOL,
+            &format!("artifact lister {store_cmd} is missing"),
+        ));
     }
     Ok((checkout, store_cmd, repo))
 }
@@ -461,7 +459,7 @@ fn sync() -> i32 {
     let ledger = ledger();
     let seen = beside(&ledger, "pool-runs.seen");
     let Some(scratch) = Scratch::open(TOOL) else {
-        return die("cannot make a scratch dir", 2);
+        return crate::die(TOOL, "cannot make a scratch dir");
     };
     let (checkout, store_cmd, repo) = match target(&project) {
         Ok(t) => t,
@@ -472,7 +470,7 @@ fn sync() -> i32 {
     }
     let lock = match File::create(with_suffix(&seen, ".lock")) {
         Ok(f) => f,
-        Err(e) => return die(&format!("cannot open {}.lock: {e}", seen.display()), 2),
+        Err(e) => return crate::die(TOOL, &format!("cannot open {}.lock: {e}", seen.display())),
     };
     if lock.try_lock().is_err() {
         return 0; // another sync is reading the same runs
@@ -484,7 +482,8 @@ fn sync() -> i32 {
         start,
     };
     let Some(listed) = list_failed(&s, WORKFLOW) else {
-        return die(&format!("gh run list failed in {}", s.checkout), 1);
+        eprintln!("{TOOL}: gh run list failed in {}", s.checkout);
+        return 1;
     };
     let fail = with_suffix(&seen, ".fail");
     for f in [&seen, &fail] {

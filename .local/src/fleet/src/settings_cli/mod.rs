@@ -420,7 +420,10 @@ impl Cx {
 
     /// An export line for each key of GROUP.ID.* that is not on its default, nothing for the rest
     /// (the runner's conf stays the default); exit 1 when a row of one is malformed. A runner's
-    /// ENABLED is a key of it with no row to list.
+    /// ENABLED is a key of it with no row to list. A key of another group whose default is a line of
+    /// the same conf (dispatch.MAX_LOAD, in fleet-dispatch.conf) is unset under its conf name: the
+    /// unit's EnvironmentFile puts that line in the environment, which its reader takes before the
+    /// live setting. Unset and not exported, so no session the runner starts keeps a value past its window.
     fn env(&self, rest: &[&str]) -> Done {
         let [gid] = rest else { return Err(Stop::Usage) };
         let ok = gid.split_once('.').is_some_and(|(g, id)| {
@@ -442,8 +445,16 @@ impl Cx {
             keys.push(enabled);
         }
         let head = format!("{gid}.");
+        let group = gid.split_once('.').map_or(*gid, |(g, _)| g);
+        let conf = s.conf_path(group, &format!("{gid}.ENABLED"));
         let mut rc = 0;
-        for k in keys.iter().filter(|k| k.starts_with(&head)) {
+        for k in &keys {
+            if !k.starts_with(&head) {
+                if s.conf_file(k).as_deref() == Some(conf.as_str()) {
+                    println!("unset {}", s.conf_name(k));
+                }
+                continue;
+            }
             match s.override_of(k) {
                 Err(e) => {
                     settings::say(TOOL, &e);
