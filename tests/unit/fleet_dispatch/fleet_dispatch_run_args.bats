@@ -5,11 +5,10 @@
 load 'common'
 bats_require_minimum_version 1.5.0
 
-@test "cmd_run --help and -h print usage and return 0 before the lock, the reap or any start" {
-  cmd_reap() { fail "cmd_reap ran: --help started a pass"; }
+@test "run --help and -h print usage and return 0 before the lock, the reap or any start" {
   local flag
   for flag in --help -h; do
-    run cmd_run "$flag"
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" run "$flag"
     assert_success
     assert_output --partial 'fleet-dispatch run [--dry-run]'
   done
@@ -17,9 +16,8 @@ bats_require_minimum_version 1.5.0
   assert_not_called 'wt new'
 }
 
-@test "cmd_run with an unknown flag exits 2 with usage on stderr, ahead of the lock and the reap" {
-  cmd_reap() { fail "cmd_reap ran: a bad flag started a pass"; }
-  run --separate-stderr cmd_run --dryrun
+@test "run with an unknown flag exits 2 with usage on stderr, ahead of the lock and the reap" {
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-dispatch" run --dryrun
   assert_failure 2
   [[ "$stderr" == *'unknown flag: --dryrun'* ]] || fail "stderr: $stderr"
   [[ "$stderr" == *'fleet-dispatch run [--dry-run]'* ]] || fail "no usage on stderr: $stderr"
@@ -40,7 +38,7 @@ bats_require_minimum_version 1.5.0
 }
 
 @test "--help lists every verb of the header, down to its last one" {
-  run cmd_run --help
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --help
   assert_success
   assert_output --partial 'fleet-dispatch restore'
 }

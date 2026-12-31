@@ -168,11 +168,11 @@ fn home_says_nothing_about_proposals_before_the_read_answers() {
     let mut a = app(Tab::Home);
     let s = screen(&mut a, 120, 44);
     assert!(
-        s.contains("PROPOSALS  reading") && !s.contains("nothing proposed"),
+        s.contains("PROPOSALS  reading") && !s.contains("Nothing proposed."),
         "{s}"
     );
     a.proposals = Some(Ok(vec![]));
-    assert!(screen(&mut a, 120, 44).contains("nothing proposed"));
+    assert!(screen(&mut a, 120, 44).contains("Nothing proposed."));
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn home_shows_proposals_and_enter_opens_the_table_and_the_record() {
     a.proposals = Some(Ok(vec![proposal("aa", "dream"), proposal("bb", "ci")]));
     let s = screen(&mut a, 120, 46);
     assert!(
-        s.contains("PROPOSALS (2 from 2 streams)") && s.contains("STREAM") && !s.contains("Do aa"),
+        s.contains("PROPOSALS (2 from 2 streams)") && s.contains("stream") && !s.contains("Do aa"),
         "one row per stream, the records open on Enter: {s}"
     );
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));

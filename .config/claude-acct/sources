@@ -6,7 +6,7 @@
 # the window kept for the human (pace.conf RESERVE_PCT when absent). rpm (the provider's published request
 # limit) over run_rpm (the requests a minute one run draws) caps the running queue items on the source:
 # every item on the source counts, canaries too, and a trainee harness's slots are this cap less them
-# (fleet-dispatch ladder_open_why). No hand-set count caps a source: its pace, budget and provider limits do
+# (fleet-dispatch store ladder-open, source_gate.rs). No hand-set count caps a source: its pace, budget and provider limits do
 # (the human, 2026-12-08: "cost and machine load are the only caps", ar-8419). run_usd is what one
 # run costs: a route with a deployment budget (home-config apps/litellm) takes that budget over run_usd
 # starts a window (route.rs route_paced). rpd is a route's request cap a UTC day: room --source --model refuses a

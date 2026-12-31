@@ -263,6 +263,17 @@ fn a_keyed_add_is_a_near_twin_only_of_a_row_under_its_own_key() {
     );
 }
 
+// An id record that does not read is left as it was, never rewritten from nothing, which would
+// lower the high-water and mint an id again; the sheet write before it stands.
+#[test]
+fn an_unreadable_id_record_stays_as_it_was() {
+    let dir = agent_core::scratch::Scratch::new("ptask-ids-bad");
+    let bad = b"id:ar-41\n\xff\n";
+    fs::write(dir.join(IDS), bad).unwrap();
+    note_ids(&dir, &["- [ ] a <!-- id:ar-99 -->".to_string()]).unwrap();
+    assert_eq!(fs::read(dir.join(IDS)).unwrap(), bad);
+}
+
 // Ids never come back after the row that held the highest one leaves the project.
 #[test]
 fn the_id_high_water_outlives_the_row_that_set_it() {
@@ -994,7 +1005,7 @@ fn a_move_hands_the_row_id_and_its_new_board_to_agent_queue_rehome() {
         "#!/bin/sh\necho \"$*\" > {}\necho \"i-1: row x\"\n",
         log.display()
     );
-    crate::exec_stub::write_exec(&bin, &script);
+    agent_core::exec_stub::write_exec(&bin, &script);
     rehome_items(
         bin.to_str().unwrap(),
         "ar-9",

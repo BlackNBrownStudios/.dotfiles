@@ -130,41 +130,41 @@ setup() {
   assert_output "$(printf 'DEADPATH ~/gone/a\nDEADPATH ~/gone/b\nDEADPATH ~/gone/c\nDEADPATH ~/gone/here')"
 }
 
-# KNOB reads the defaults from the scripts beside skill-drift, so the test takes the
+# KNOB reads the defaults from the scripts beside skill-drift (FLEET_HOLD_MEM_PCT: fleet-assess), so the test takes the
 # real default from the script rather than restating it.
-knob_default() { grep -oE "^: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" | grep -oE '[0-9]+$'; }
+knob_default() { grep -hoE "^[[:space:]]*: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/bin/fleet-assess" | awk -F= 'NR == 1 {print $NF}'; }
 
 @test "KNOB: a number that is not the knob's effective value is reported, the right one is not" {
-  def=$(knob_default DISPATCH_FEED_TTL)
+  def=$(knob_default FLEET_HOLD_MEM_PCT)
   [ -n "$def" ]
   mkdir -p "$HOME/.config/agentctl/agents"
   printf 'DISPATCH_FIX_TRIES=30\n' > "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
   printf '%s\n' \
     'Page at `DISPATCH_FIX_TRIES` (50) while here.' \
-    'A feed read lasts `DISPATCH_FEED_TTL` ('"$def"').' \
-    'A feed read lasts DISPATCH_FEED_TTL (default '"$((def + 1))"').' \
+    'The memory hold is `FLEET_HOLD_MEM_PCT` ('"$def"').' \
+    'The memory hold is FLEET_HOLD_MEM_PCT (default '"$((def + 1))"').' \
     'Present wait is DISPATCH_FIX_TRIES is 30.' \
     'At night `DISPATCH_FIX_TRIES` is 40.' > "$HOME/doc.md"
   DRIFT_DOCS="$HOME/doc.md" run "$DRIFT" --docs --json
   run jq -r '[.findings[] | select(.type == "KNOB") | "\(.item) \(.detail)"] | join("\n")' <<< "$output"
   # a conf-only knob reads the conf (fleet-dispatch holds no default for its tuning), a default-only knob
   # uses its default, and a number that ends the sentence is still read
-  assert_output "$(printf 'DISPATCH_FIX_TRIES states 50, the effective value is 30 (default none) (line 1)\nDISPATCH_FEED_TTL states %s, the effective value is %s (default %s) (line 3)\nDISPATCH_FIX_TRIES states 40, the effective value is 30 (default none) (line 5)' "$((def + 1))" "$def" "$def")"
+  assert_output "$(printf 'DISPATCH_FIX_TRIES states 50, the effective value is 30 (default none) (line 1)\nFLEET_HOLD_MEM_PCT states %s, the effective value is %s (default %s) (line 3)\nDISPATCH_FIX_TRIES states 40, the effective value is 30 (default none) (line 5)' "$((def + 1))" "$def" "$def")"
 }
 
 @test "KNOB: a bare name, a unit, a per-lane knob and a claim naming the conf pass" {
-  def=$(knob_default DISPATCH_FEED_TTL)
+  def=$(knob_default FLEET_HOLD_MEM_PCT)
   mkdir -p "$HOME/.config/agentctl/agents"
-  printf 'DISPATCH_FEED_TTL=30\nLANE_CAP_XYZ=2\nSAME_CAP_XYZ=2\n' > "$HOME/.config/agentctl/agents/a.conf"
+  printf 'FLEET_HOLD_MEM_PCT=30\nLANE_CAP_XYZ=2\nSAME_CAP_XYZ=2\n' > "$HOME/.config/agentctl/agents/a.conf"
   printf 'LANE_CAP_XYZ=8\nSAME_CAP_XYZ=2\n' > "$HOME/.config/agentctl/agents/b.conf"
   printf '%s\n' \
-    'Set `DISPATCH_FEED_TTL` to taste.' \
-    'Held `DISPATCH_FEED_TTL` (30m) is a duration.' \
+    'Set `FLEET_HOLD_MEM_PCT` to taste.' \
+    'Held `FLEET_HOLD_MEM_PCT` (30m) is a duration.' \
     'Each lane sets `LANE_CAP_XYZ` (8).' \
     'Two lanes set `SAME_CAP_XYZ` (5), one number each.' \
-    'A fraction `DISPATCH_FEED_TTL` is 30.5 here.' \
-    '`DISPATCH_FEED_TTL` ('"$def"'; the conf sets 30) live.' \
-    '`DISPATCH_FEED_TTL` ('"$def"'; the conf sets 31) is wrong.' > "$HOME/doc.md"
+    'A fraction `FLEET_HOLD_MEM_PCT` is 30.5 here.' \
+    '`FLEET_HOLD_MEM_PCT` ('"$def"'; the conf sets 30) live.' \
+    '`FLEET_HOLD_MEM_PCT` ('"$def"'; the conf sets 31) is wrong.' > "$HOME/doc.md"
   DRIFT_DOCS="$HOME/doc.md" run "$DRIFT" --docs --json
   run jq -r '[.findings[] | select(.type == "KNOB") | .detail] | join("\n")' <<< "$output"
   # negative control: the claim with the wrong conf value is still caught

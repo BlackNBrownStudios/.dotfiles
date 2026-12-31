@@ -769,6 +769,7 @@ fn write_cache(
     }
     for (d, key) in keep {
         let v = counts_value(fresh.get(d).unwrap_or(&Counts::new())).to_json();
+        // lossy: the cache; the next listing counts that day again
         let _ =
             agent_core::files::replace(&Path::new(cd).join(d), format!("{key}\n{cfg_text}\n{v}\n"));
     }

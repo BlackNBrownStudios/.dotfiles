@@ -18,7 +18,9 @@
 //! past tenure's, whose last line may still owe a start the next holder made elsewhere (the 2026-12-15
 //! razer -> cachyos handoff, ar-9899). 28d reads null while the tenure is shorter, never the tenure's p90
 //! again (ar-10435); 7d, the bar's reading, counts the tenure's closes, so a handoff never blinds the bar
-//! for a week.
+//! for a week. Under a Sentinel probe both windows start no earlier than the watch's fix watermark
+//! (`SENTINEL_SINCE`, set by `watch-companion-loop resolve`), so a merged fix reads on the closes after it
+//! and not on a week of closes it answered (ar-9861).
 //!
 //! Off the holder the log is this machine's last tenure's, or none, and a worker cannot reach the holder's
 //! over ssh (hp-victus holds no login there, ar-9136), so `kpi --check` says unreadable ([`unreadable`]) and
@@ -71,6 +73,7 @@ pub fn close_to_start(c: &Call, t: i64) -> Option<Value> {
         t,
         since,
         ten,
+        fix: conf::fix_since(),
         look: LOOK_S,
         room: &room,
         done: &done,

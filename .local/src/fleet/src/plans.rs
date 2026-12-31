@@ -57,7 +57,7 @@ pub(crate) fn read(file: &str) -> Option<String> {
 }
 
 /// POSIX `[[:space:]]`.
-fn space(c: char) -> bool {
+pub(crate) fn space(c: char) -> bool {
     matches!(c, ' ' | '\t'..='\r')
 }
 
@@ -103,7 +103,7 @@ fn heads_phases(h: &str) -> bool {
         .is_some_and(|r| r.is_empty() || r.starts_with(space))
 }
 
-/// The plan has a `## Phases` section, the one place plan_phase_append can add a phase.
+/// The plan has a `## Phases` section, the one place planphase::phase_appended (queue planfile::append_phase) can add a phase.
 pub fn has_phases(text: &str) -> bool {
     records(text).any(|l| l.strip_prefix("## ").is_some_and(heads_phases))
 }

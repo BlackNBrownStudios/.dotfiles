@@ -6,7 +6,7 @@
 
 use super::token::run_with_stdin;
 use crate::queue;
-use agent_core::files::with_suffix;
+use agent_core::files::{with_suffix, written_ago};
 use agent_core::names::basename;
 use agent_core::prom::Unread;
 use fleet_base::clock;
@@ -130,7 +130,7 @@ pub fn classify(body: &str, model: &str, info: Option<&Value>) -> Option<Refusal
 /// last char, so a multibyte one splits on its boundary.
 fn count_unit(t: &str) -> Option<(i64, i64)> {
     let (n, u) = t.split_at(t.len() - t.chars().last()?.len_utf8());
-    digits(n).zip(unit_secs(u))
+    crate::count(n).zip(unit_secs(u))
 }
 
 /// The seconds a reset like "13d 5h" is away, one smallest unit past it since the minutes are
@@ -277,15 +277,6 @@ fn safe(model: &str) -> String {
         .collect()
 }
 
-/// Seconds since `p` was written; `None` when it is not there.
-pub(crate) fn written_ago(p: &Path) -> Option<i64> {
-    let m = fs::metadata(p).ok()?.modified().ok()?;
-    let at = m
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    Some(clock::now() - at)
-}
-
 /// A duration unit's seconds (w d h m s), the one table a reset and a budget_duration read.
 fn unit_secs(u: &str) -> Option<i64> {
     Some(match u {
@@ -296,13 +287,6 @@ fn unit_secs(u: &str) -> Option<i64> {
         "s" => 1,
         _ => return None,
     })
-}
-
-/// `s` as a count when it is all ASCII digits, none when empty or anything else.
-pub(crate) fn digits(s: &str) -> Option<i64> {
-    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
 }
 
 /// An instant Prometheus query, at an epoch when given, in this many seconds unless PROM_TIMEOUT
@@ -326,6 +310,7 @@ impl Probe {
     /// again next time.
     fn put(&self, p: &Path, s: &str) {
         if fs::create_dir_all(&self.cache).is_ok() {
+            // lossy: a cache not written is asked again next time.
             let _ = fs::write(p, s);
         }
     }
@@ -491,7 +476,7 @@ impl Probe {
         let now = clock::now();
         let until = fs::read_to_string(&until_file)
             .ok()
-            .and_then(|t| digits(t.trim_end_matches('\n')))
+            .and_then(|t| crate::count(t.trim_end_matches('\n')))
             .unwrap_or(0);
         if cache.is_file() && written_ago(&cache).is_some_and(|a| a < self.ttl || now < until) {
             return String::from_utf8_lossy(&fs::read(&cache).unwrap_or_default()).into_owned();
@@ -523,7 +508,11 @@ impl Probe {
         }
         self.put(&cache, &r.why);
         if r.held > 0 {
-            let _ = agent_core::files::replace(&until_file, format!("{}\n", now + r.held));
+            let held = format!("{}\n", now + r.held);
+            agent_core::files::report_write(
+                &until_file,
+                agent_core::files::replace(&until_file, held),
+            );
         } else {
             let _ = fs::remove_file(&until_file);
         }

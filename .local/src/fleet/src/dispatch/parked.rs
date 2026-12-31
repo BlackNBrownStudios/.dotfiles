@@ -74,7 +74,7 @@ fn own_parked_pr_op(c: &Call) -> Result<i32, String> {
 pub(super) struct Read<'a> {
     pub(super) session: &'a str,
     pub(super) fields: &'a str,
-    snap: RefCell<String>,
+    pub(super) snap: RefCell<String>,
     pub(super) validating: &'a str,
     pub(super) held: Held<'a>,
 }
@@ -247,7 +247,7 @@ fn tag_held(it: &Value) -> Option<String> {
     {
         return None;
     }
-    crate::queue::hold::resource_held(&crate::stage_hold::hold_bin(), &tags, &key_text(it, "file"))
+    crate::queue::hold::resource_held(crate::stage_hold::HOLD_BIN, &tags, &key_text(it, "file"))
 }
 
 /// INFRA (a pr-ci line, or a FAIL of jobs that ran no step or stopped at the image pull): the runners'

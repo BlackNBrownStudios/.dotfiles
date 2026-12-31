@@ -214,7 +214,7 @@ load 'fleet_dispatch_reap_pr'
   # once it is done, a green PR with nobody on it gets its lander again
   agent-queue drop validate-fix-crash-11111111 --why test >/dev/null
   fix_ended "$h1" PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
 }
 
@@ -276,7 +276,7 @@ base_red() {
   started_item dep lab:game-agent-2 "" "" human review
   agent-queue set fix-crash after=dep >/dev/null
   fix_ended "$h1" PASS
-  run cmd_reap
+  reap_to_lander
   assert_success
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
 }
@@ -328,7 +328,7 @@ base_red() {
   run cmd_reap
   agent-queue set fix-crash pr_owner=fix >/dev/null
   fix_ended "$h1" PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial "land queue item fix-crash"
 }
 
@@ -415,7 +415,7 @@ land_state() { agent-queue show fix-crash --json | jq -r '[.state, .land_tries /
   # the lander's agent-land timed out in the queue, then the PR left it; the stamp is one from before ar-11441
   agent-queue set fix-crash "land_tries=1 $h1" "queue_stall=$h1 main $OID 1" >/dev/null
   fix_ended "$h1" PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   assert_equal "$(land_state)" "queued|1 $h1|$h1|"
   # NEGATIVE CONTROL: a second stall on the same head is not given back a second time

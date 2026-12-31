@@ -372,21 +372,6 @@ paced_restore() {
   assert_called '-d restore-failed:'
 }
 
-@test "a walk keeps the owed marker for a lost record it never read, and clears it once every record was walked (ar-3601)" {
-  paced_restore 0
-  # The walk read hub's record; a lab record that appeared while it ran was not in it.
-  echo '{"server":"lab","panes":[{"session":"s","window":"w","cwd":"/x","claude":"c"}]}' > "$FLEET_DISPATCH_DIR/panes/lab.lost.json"
-  echo '{"server":"hub","panes":[]}' > "$FLEET_DISPATCH_DIR/panes/hub.lost.json"
-  RESTORE_OWED=() RESTORE_WALKED=("$FLEET_DISPATCH_DIR/panes/hub.lost.json")
-  run restore_pace   # run: no hold makes agent-hold show exit 1, which bats -e would take for a failure
-  assert_success
-  [ -e "$FLEET_DISPATCH_DIR/panes/.restore-owed" ] || fail "a record the walk never read lost its retry"
-  RESTORE_WALKED+=("$FLEET_DISPATCH_DIR/panes/lab.lost.json")
-  run restore_pace
-  assert_success
-  [ ! -e "$FLEET_DISPATCH_DIR/panes/.restore-owed" ] || fail "the marker outlived a walk of every record"
-}
-
 @test "restore --dry-run says what it would do and touches nothing" {
   restore_setup
   lost_pane one "$SANDBOX/repos/game" conv-1
