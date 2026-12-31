@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# lib/machine-mode.sh level_scale: the machine-mode level multiplies the start limits where they
+# agent-core machine-mode scale (agent_core::machine_mode::level_scale): the machine-mode level multiplies the start limits where they
 # are read. What these pin: mid is the confs' own numbers exactly, as given, and every mode but
 # reserved runs it; low gives the levels file's numbers and reserved runs the shipped confs at what it
 # ran before mid took the old high level's slack and reserve (2026-12-08); a key the levels file does not name is never scaled; no level takes a
@@ -11,14 +11,13 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  LIB="$REPO_ROOT/.local/lib/machine-mode.sh"
   mkdir -p "$HOME/.agent"
 }
 
 # The conf's own values, and one the level must leave alone (DISPATCH_STARVED_MIN: a key the level does not scale).
 TODAY='DISPATCH_MAX_LOAD 0.9 CLAUDE_ACCT_PACE_SLACK_PCT 10 CLAUDE_ACCT_RESERVE_PCT 7 DISPATCH_STARVED_MIN 60'
 
-scale() { bash -c '. "$1"; shift; level_scale "$@"' _ "$LIB" "$@"; }
+scale() { agent-core machine-mode scale "$@"; }
 mode() { echo "MACHINE_MODE=$1" > "$HOME/.agent/machine-mode.env"; }
 
 @test "with nothing set the level is mid and every value comes back as given" {
@@ -74,22 +73,8 @@ mode() { echo "MACHINE_MODE=$1" > "$HOME/.agent/machine-mode.env"; }
 @test "a mode row with no level column is mid" {
   printf 'old\n' > "$BATS_TEST_TMPDIR/modes"
   export MACHINE_MODE_MODES="$BATS_TEST_TMPDIR/modes"
-  run bash -c '. "$1"; machine_level' _ "$LIB"
+  run agent-core machine-mode level
   assert_output mid
-}
-
-@test "the bash mode and level read (keep: hosts with no fleet build) agree with agent-core machine-mode in every state" {
-  local s pair='. "$1"; echo "$(current_mode) $(machine_level)|$(_mm_core mode) $(_mm_core level)"'
-  for s in '' open shared full reserved gone; do
-    if [ -n "$s" ]; then mode "$s"; else rm -f "$HOME/.agent/machine-mode.env"; fi
-    run bash -c "$pair" _ "$LIB"
-    assert_success
-    [ "${output%|*}" = "${output#*|}" ] || fail "state '$s': bash ${output%|*}, agent-core ${output#*|}"
-  done
-  printf 'old\n' > "$BATS_TEST_TMPDIR/modes"
-  export MACHINE_MODE_MODES="$BATS_TEST_TMPDIR/modes"
-  run bash -c "$pair" _ "$LIB"
-  assert_output 'old mid|old mid'
 }
 
 @test "every mode in the real modes file names a level the real levels file lists, mid is all 1, and only reserved runs another" {
