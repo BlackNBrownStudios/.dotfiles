@@ -181,6 +181,30 @@ lane_event() {
   assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
 }
 
+# ar-12596: validate-ucp-4712-514b5798 and validate-ar-12410-8917a81a waited on the lease holder's slots at load 5,
+# since start refused --host for any stacked item, while a worker sat idle.
+@test "start --item --host of a validate item stacked on its own repo's PR cuts the worker's worktree from the PR head; on another repo's PR it refuses (ar-12596)" {
+  stacked_pair
+  worker '2.0 16 1 50'
+  START_ORIGIN=run START_VERDICT='' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item review --host razer-laptop
+  assert_success
+  assert_called "wt new --host razer-laptop --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
+  assert_output --partial "stacked on base's open PR Org/game#7, so its worktree is cut from 0123456789ab on razer-laptop"
+  # NEGATIVE CONTROL: stacked on another repo's PR, which the worker is not known to hold, it is refused and stays queued.
+  project tools alpha "$SANDBOX/repos/tools"
+  mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/tools"
+  git init -q "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/tools"
+  git -C "$SANDBOX/repos/tools" remote add origin git@github.com:Org/tools.git
+  agent-queue set base open_pr=Org/tools#7
+  legacy validate-tools "after: base\ntags: validate\nreview_pr: Org/tools#7" --project game "check(validate): base, Org/tools#7"
+  : > "$NOTES_FIXTURE/calls.log"
+  START_ORIGIN=run START_VERDICT='' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-tools --host razer-laptop
+  assert_failure
+  assert_output --partial "of another repo than $SANDBOX/repos/game, the one checkout razer-laptop is known to hold for it; start it without --host"
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued validate-tools)" ] || fail "validate-tools left the queue"
+}
+
 @test "start --item of a stacked validate item whose PR head cannot be read starts nothing and stays queued (ar-3852)" {
   stacked_pair
   gh_script 'case "$*" in *headRefOid*) exit 1 ;; *state*) echo OPEN ;; esac'

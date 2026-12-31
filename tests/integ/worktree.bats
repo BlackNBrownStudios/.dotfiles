@@ -923,7 +923,7 @@ EOS
   [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "the worktree should still have been removed"
 }
 
-@test "new --base hands the commit to the pane's _prepare, and refuses --host with it (ar-3852)" {
+@test "new --base hands the commit to the pane's _prepare, and to the worker's new with --host (ar-3852, ar-12596)" {
   make_repo
   export TMUX=/tmp/tmux-stub/default,1,0
   run "$WT" new --detach --base 0123456789abcdef0123456789abcdef01234567 -c "$MAIN"
@@ -933,7 +933,10 @@ EOS
   run "$WT" new --base
   assert_failure
   assert_output --partial '--base needs a commit'
-  run "$WT" new --host w1 --base abc -c "$MAIN"
-  assert_failure
-  assert_output --partial '--base does not go with --host'
+  # The worker runs the same new, cut from the PR head after its own fetch (wt_prepare there).
+  printf 'fleet_host_run() { printf "%%s\\n" "$*" >> "%s/host.log"; echo repo-agent-1; }\n' "$BATS_TEST_TMPDIR" > "$BATS_TEST_TMPDIR/hosts.sh"
+  FLEET_HOSTS_LIB="$BATS_TEST_TMPDIR/hosts.sh" run "$WT" new --host w1 --base abc -c /w/repo
+  assert_success
+  assert_output repo-agent-1
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/host.log")" "w1 WT_NEW_CMD= wt new --detach -c /w/repo --base abc"
 }

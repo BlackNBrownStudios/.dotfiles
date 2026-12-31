@@ -2,7 +2,7 @@
 //! the checkout of that PR's repo, and whether a fleet worker's kit can take the start.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! stack-base --cwd D [--host H] SLUG PROJECT < item   `<sha>\x1f<cwd>` a stacked item's worktree is cut from, or nothing; exit 1 its head is unreadable, 2 no checkout here holds the PR's repo (startfresh.rs)
+//! stack-base --cwd D [--host H] SLUG PROJECT < item   `<sha>\x1f<cwd>` a stacked item's worktree is cut from, or nothing; exit 1 its head is unreadable, 2 no checkout here holds the PR's repo, or with --host it is not the item's own (startfresh.rs)
 //! start-host-checks --host H --harness X --cwd D --hjson J --harnesses F --codex-sessions DIR [--lacks 1] SLUG < item   exit 2, said, when the worker cannot take the start (startfresh.rs)
 
 use super::op::{item, json_of, text_out, Ops};
@@ -83,6 +83,10 @@ pub(super) struct Base {
 /// cannot be read, and 2 when no checkout here holds that PR's repo, which a run pass holds before a
 /// start (own_checkout_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on home-config#1666, was
 /// cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
+/// On a worker (`host`) the head is read here and the worker's wt fetches and cuts from it, so the PR
+/// must be of the item's own repo, the one checkout the worker is known to hold at `cwd` (host_why);
+/// one in another repo is refused, exit 2. Why: every review waited on a lease holder slot while a
+/// worker sat idle (validate-ucp-4712-514b5798, 2026-12-30, ar-12596).
 pub(super) fn stack_base(
     slug: &str,
     project: &str,
@@ -94,16 +98,20 @@ pub(super) fn stack_base(
     if on.is_empty() {
         return Ok(None);
     }
-    if !host.is_empty() {
-        return Err((2, format!("{slug} is stacked on an open PR, which only a worktree here builds on; start it without --host")));
-    }
     let (author, pr) = on.split_once('=').unwrap_or((&on, &on));
     let stacked = format!("{slug} is stacked on {author}'s open PR {pr}");
-    let Some(dir) = stack_dir(pr, project, cwd) else {
-        let repo = pr.rsplit_once('#').map_or(pr, |(r, _)| r);
+    let repo = pr.rsplit_once('#').map_or(pr, |(r, _)| r);
+    let place = stack_place(pr, project, cwd);
+    if !host.is_empty() && !matches!(place, Some(Stack::Own(_))) {
+        return Err((2, format!("{stacked}, of another repo than {cwd}, the one checkout {host} is known to hold for it; start it without --host")));
+    }
+    let Some(place) = place else {
         return Err((2, format!("{stacked}, and this machine has no checkout of {repo} to cut its worktree in; it stays queued")));
     };
-    let head = sys::forge_pr(&["view", pr, &dir, "headRefOid", ".headRefOid"], true);
+    let read_in = match &place {
+        Stack::Own(d) | Stack::Unread(d) | Stack::Moved(d) => d.as_str(),
+    };
+    let head = sys::forge_pr(&["view", pr, read_in, "headRefOid", ".headRefOid"], true);
     let sha = head.out.trim_end_matches('\n').to_string();
     if !head.ok() || sha.is_empty() {
         return Err((
@@ -112,13 +120,41 @@ pub(super) fn stack_base(
         ));
     }
     let cut = format!("{stacked}, so its worktree is cut from {:.12}", sha);
-    let moved = matches!((repo_key(&dir), repo_key(cwd)), (Some(a), Some(b)) if a != b);
-    let (why, cwd) = if moved {
-        (format!("{cut} in {dir}, that PR's repo"), dir)
-    } else {
-        (cut, cwd.to_string())
+    let (why, cwd) = match place {
+        Stack::Moved(dir) => (format!("{cut} in {dir}, that PR's repo"), dir),
+        _ if !host.is_empty() => (format!("{cut} on {host}"), cwd.to_string()),
+        _ => (cut, cwd.to_string()),
     };
     Ok(Some(Base { why, sha, cwd }))
+}
+
+/// Where the open PR's repo is held, by stack_dir's checkout `d` (empty: `cwd` itself).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Stack {
+    /// The item's own repo: `cwd` holds it, or `d` shares its git common dir.
+    Own(String),
+    /// Another repo, checked out at `d`.
+    Moved(String),
+    /// `d`, which cannot be told apart from `cwd` (either is no git checkout here): a start here
+    /// moves nothing, and a worker takes none.
+    Unread(String),
+}
+
+/// stack_dir's checkout of the PR's repo, told apart from `cwd`'s; None when none holds it.
+pub(super) fn stack_place(pr: &str, project: &str, cwd: &str) -> Option<Stack> {
+    stack_dir(pr, project, cwd).map(|dir| told_apart(dir, cwd, &repo_key))
+}
+
+/// Checkout `dir` against `cwd` by `key`, the repo each is in (repo_key).
+fn told_apart(dir: String, cwd: &str, key: &dyn Fn(&str) -> Option<String>) -> Stack {
+    if dir.is_empty() || dir == cwd {
+        return Stack::Own(dir);
+    }
+    match (key(&dir), key(cwd)) {
+        (Some(a), Some(b)) if a == b => Stack::Own(dir),
+        (Some(_), Some(_)) => Stack::Moved(dir),
+        _ => Stack::Unread(dir),
+    }
 }
 
 /// so_pr_dir's checkout of the PR's repo, or empty when `cwd` is to hold it. None when the ref names
@@ -241,12 +277,25 @@ mod tests {
     }
 
     #[test]
-    fn a_stacked_item_never_starts_on_a_worker_and_an_unstacked_one_has_no_base() {
-        let it = json::parse(r#"{"stacked_on":"auth-1=o/r#7"}"#).unwrap();
-        let (rc, why) = stack_base("v", "p", &it, "/x", "razer").err().unwrap();
-        assert_eq!(rc, 2);
-        assert!(why.contains("start it without --host"), "{why}");
+    fn a_pr_checkout_is_the_items_own_repo_another_or_unread() {
+        let key = |d: &str| match d {
+            "/own" | "/own-wt" => Some("/own/.git".to_string()),
+            "/other" => Some("/other/.git".to_string()),
+            _ => None,
+        };
+        let at = |dir: &str, cwd: &str| told_apart(dir.to_string(), cwd, &key);
+        assert_eq!(at("", "/own"), Stack::Own(String::new()));
+        assert_eq!(at("/own", "/own"), Stack::Own("/own".into()));
+        assert_eq!(at("/own-wt", "/own"), Stack::Own("/own-wt".into()));
+        assert_eq!(at("/other", "/own"), Stack::Moved("/other".into()));
+        // A side no git reads moves nothing here, and gives a worker no repo it is known to hold.
+        assert_eq!(at("/other", "/gone"), Stack::Unread("/other".into()));
+    }
+
+    #[test]
+    fn an_unstacked_item_has_no_base_here_or_on_a_worker() {
         let it = json::parse("{}").unwrap();
+        assert!(matches!(stack_base("v", "p", &it, "/x", ""), Ok(None)));
         assert!(matches!(stack_base("v", "p", &it, "/x", "razer"), Ok(None)));
     }
 

@@ -23,7 +23,7 @@
 #                     detached; <dir> is then a path on the worker. --base <commit> cuts
 #                     the branch from that commit, not the trunk (fleet-dispatch: a validate
 #                     item stacked on the open PR it reviews), refused when it is not there
-#                     after the fetch.
+#                     after the fetch, here or on the --host worker.
 #                                                                               [Prefix+F]
 #   (no verb)         pick a worktree. Enter lands in its session, ctrl-n cuts a new one,
 #                     ctrl-x reaps the row under the cursor, ctrl-r reloads. Typed, NOT

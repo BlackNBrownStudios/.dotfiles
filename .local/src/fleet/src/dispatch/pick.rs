@@ -129,8 +129,8 @@ fn holds(p: &Placer, host: &str, r: &Reads, chit: &mut i64) -> Option<Hold> {
         return None;
     }
     if let Some(mut why) = p.own_checkout_why() {
-        // A stacked item is never placed (host_agent), so no worker could take it.
-        if key_text(&p.it, "stacked_on").is_empty() {
+        // An item stacked on another repo's PR is never placed (host_agent), so no worker could take it.
+        if p.stack_on_own() {
             why += ", and no fleet worker with one takes it now";
         }
         return Some(Hold::new(why, "no checkout here", "checkout"));
@@ -333,6 +333,7 @@ fn pick_op(c: &Call) -> Result<i32, String> {
 mod tests {
     use super::super::lease::Lease;
     use super::super::route::tests::{placer, repo_at};
+    use super::super::stack::Stack;
     use super::*;
 
     fn v(s: &str) -> Value {
@@ -529,6 +530,39 @@ mod tests {
         repo_at(&mut p, here, "fleet");
         p.t.set("slot_full", ".", "/x");
         assert!(pick(&mut p, fleet(), &reads("")).item.is_some());
+    }
+
+    /// ar-12596: two ready reviews waited on the lease holder's slots while a worker sat idle.
+    #[test]
+    fn a_review_stacked_on_its_own_repo_s_pr_goes_to_a_worker_when_here_has_no_free_slot() {
+        let here = env!("CARGO_MANIFEST_DIR");
+        let review = || {
+            items(&[
+                r#"{"slug":"validate-a","project":"fleet","tags":"validate","stacked_on":"a=o/fleet#7"}"#,
+            ])
+        };
+        let full = |stack: fn() -> Option<Stack>| {
+            let mut p = placer("{}");
+            repo_at(&mut p, here, "fleet");
+            for row in &mut p.t.roster {
+                row.put("repos", v(&format!(r#"["{here}"]"#)));
+            }
+            p.t.set("var", "units_free", "3");
+            p.t.set("slot_full", ".", here);
+            p.holds_pr = Box::new(move |_, _, _| stack());
+            pick(&mut p, review(), &reads(""))
+        };
+        let got = full(|| Some(Stack::Own(String::new())));
+        let (it, host) = got.item.expect("a worker takes the review");
+        assert_eq!(key_text(&it, "slug"), "validate-a");
+        assert!(host == "w1" || host == "w2", "{host}");
+        // NEGATIVE CONTROL: stacked on another repo's PR, which only a checkout here holds, it waits for a slot here.
+        let got = full(|| Some(Stack::Moved("/r/other".into())));
+        assert!(got.item.is_none());
+        let Said::Skip(_, kind, _, _) = &got.said[0] else {
+            panic!("{:?}", got.said)
+        };
+        assert_eq!(*kind, "slot");
     }
 
     #[test]
