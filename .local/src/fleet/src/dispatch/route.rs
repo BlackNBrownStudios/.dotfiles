@@ -164,9 +164,10 @@ impl Placer {
     }
 
     /// The harness a start of the item runs, which a worker must run; none when only this machine
-    /// takes it, by design: a red (its watch state, runner logs and units are here), a cloud-ok
-    /// tag, a thread it resumes here, or an item tied to a lease that this machine
-    /// holds or no machine is known to. A heavy item, a plan item and one stacked on an open PR go
+    /// takes it, by design: a red that is no watch or alert (its runner logs and units are here), a
+    /// cloud-ok tag, a thread it resumes here, or an item tied to a lease that this machine
+    /// holds or no machine is known to. A watch or alert red goes by room: the holder pushes its
+    /// watch state to every peer after each pass, and recheck from a peer runs on the holder. A heavy item, a plan item and one stacked on an open PR go
     /// to a worker too.
     pub(super) fn host_agent(&self) -> Option<String> {
         let it = &self.it;
@@ -175,8 +176,10 @@ impl Placer {
             return None;
         }
         // A red stays here, unless another machine holds the lease it needs: its session found it
-        // cannot fix the red here, and nowhere else may start it (ar-4554).
-        if !tied && has_tag(it, "red") || has_tag(it, "cloud-ok") {
+        // cannot fix the red here, and nowhere else may start it (ar-4554). A watch or alert red
+        // goes by room: 60 of 78 reds in 3 days needed nothing of this machine's (ar-12653).
+        let pinned = has_tag(it, "red") && !has_tag(it, "watch") && !has_tag(it, "alert");
+        if !tied && pinned || has_tag(it, "cloud-ok") {
             return None;
         }
         let routed = self.router.route(it, &self.cached, &self.pass);
@@ -617,7 +620,17 @@ pub(super) mod tests {
         ] {
             assert_eq!(agent(here), None, "{here}");
         }
-        // Another machine holds the lease, so even a red goes there; with no known holder it stays.
+        // A watch or alert red goes by room like any item.
+        for room in [r#"{"tags":"red watch"}"#, r#"{"tags":"red alert"}"#] {
+            assert_eq!(agent(room), Some("claude".into()), "{room}");
+        }
+        // Another machine holds the lease, so even a red goes there; with no known holder it stays,
+        // a watch red too.
+        let mut p = placer(r#"{"tags":"red watch needs:cluster"}"#);
+        p.lease = Lease::held_by(None);
+        assert_eq!(p.host_agent(), None);
+        p.lease = Lease::held_by(Some("w1"));
+        assert_eq!(p.takers(Some("claude")), ["w1"]);
         let mut p = placer(r#"{"tags":"red","title":"kubectl"}"#);
         p.lease = Lease::held_by(Some("w1"));
         assert_eq!(p.host_agent(), Some("claude".into()));
@@ -805,6 +818,9 @@ pub(super) mod tests {
         // NEGATIVE CONTROL: a red stays here, though w1 runs codex.
         let red = placer(r#"{"tags":"red"}"#).route_place(&v1, "");
         assert_eq!(red.why, "claude: no account has room; codex: this start is here, and this machine does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)");
+        // A watch red goes to w1, which runs codex (ar-12653).
+        let watch = placer(r#"{"tags":"red watch"}"#).route_place(&v1, "");
+        assert_eq!((watch.rc, watch.host.as_str()), (0, "w1"));
         // route's own refusal is passed on with its rc.
         assert_eq!(placer("{}").route_place(&Value::Null, "").rc, 2);
     }

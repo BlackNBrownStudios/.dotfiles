@@ -96,7 +96,7 @@ fn panes(c: &Ctx, runs: &[String]) {
 
 /// `pane-bins`: the name of each binary a tmux pane's root process runs from a build of the public
 /// checkout's .local/src (hub:board), that build or one an install since replaced, one a line, sorted.
-/// dotfiles-autopull's after round builds those first (serving.sh, ar-12390). Only a pane's root counts:
+/// dotfiles-autopull's after round builds those first (served.rs, ar-12390). Only a pane's root counts:
 /// a one-shot run (kblab inside a landing) is no long-lived server. No tmux or /proc: none.
 pub(super) fn pane_bins(c: &Ctx) -> Vec<String> {
     let Ok(co) = std::fs::canonicalize(&c.public) else {

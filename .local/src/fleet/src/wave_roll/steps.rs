@@ -43,7 +43,7 @@ impl Pass {
         ])
         .args([remote.as_str(), "refs/tags/*:refs/tags/*"])
         .env("GIT_TERMINAL_PROMPT", "0")
-        .envs(crate::forge::token_git_env(
+        .envs(crate::git_creds::forgejo_env(
             &hosts.0.split_whitespace().collect::<Vec<_>>(),
         ));
         let (rc, out) = joined(&mut c);

@@ -473,11 +473,10 @@ pub fn tree_fold(key: &str) -> String {
         return String::new();
     }
     let f = dir.join("open");
-    let open: Vec<String> = std::fs::read_to_string(&f)
-        .unwrap_or_default()
-        .lines()
-        .map(String::from)
-        .collect();
+    let Some(text) = fleet_store::store::read_or_set_aside(&f) else {
+        return String::new();
+    };
+    let open: Vec<String> = text.lines().map(String::from).collect();
     let next: Vec<&String> = open.iter().filter(|k| *k != key).collect();
     let body = if next.len() < open.len() {
         next.iter().map(|k| format!("{k}\n")).collect::<String>()

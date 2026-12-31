@@ -12,6 +12,7 @@ use super::ladder::{harness_flag, harness_map};
 use super::lanepick::row_head;
 use super::locks::{partial_rest, words};
 use super::op::{item, text_out, verdict, Ops};
+use super::reapclose::red_retried;
 use super::routing::last_thread;
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
@@ -20,6 +21,7 @@ use super::validate::{fj_pr_read, plan_land_args};
 use super::walkload::Kinds;
 use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::ask::cli;
+use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
 use fleet_base::call::{need, say};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
@@ -179,7 +181,7 @@ enum Forge {
     /// `host/owner/repo`, on Forgejo: gh reads the GitHub mirror, whose same number is another PR (ar-6518).
     Forgejo(String),
     GitHub,
-    /// The forge could not be read, with forge-pr's exit: said, never read as GitHub.
+    /// The forge could not be read, with agent-core forge's exit: said, never read as GitHub.
     Unread(i32),
 }
 
@@ -201,7 +203,7 @@ impl Forge {
 }
 
 fn unread(rc: i32) -> String {
-    format!("which forge it is on could not be read here (pr_fj rc {rc}), so find that first (git remote -v of its checkout) and use gh only for a GitHub one: gh reads the GitHub mirror, whose same number is another PR")
+    format!("which forge it is on could not be read here (agent-core forge ref-forge rc {rc}), so find that first (git remote -v of its checkout) and use gh only for a GitHub one: gh reads the GitHub mirror, whose same number is another PR")
 }
 
 fn number(pr: &str) -> &str {
@@ -270,6 +272,9 @@ fn pr_line(it: &Value) -> Option<String> {
         pr
     };
     let pr = pr.split(' ').next().filter(|p| !p.is_empty())?;
+    if red_retried(it) {
+        return Some(format!("An earlier run of this item merged {pr} as its fix, and the red was still there {DISPATCH_ORPHAN_HOURS}h later, so that fix did not hold. Find what is still red (fix-red) and land a new PR for it with agent-land; {pr} is merged, so do not push to it."));
+    }
     if key_text(it, "partial") != "yes" {
         let now = now_head(it, pr).map_or(String::new(), |h| {
             format!(" Its head is at {} now.", short(&h))
@@ -1107,6 +1112,21 @@ mod tests {
     #[test]
     fn a_pr_line_continues_an_open_pr_and_a_partial_finishes_the_part_left() {
         assert_eq!(pr_line(&v(r#"{"pr":null}"#)), None);
+        // A red item reap requeued because its merged fix did not clear the red (red_retry) makes a new PR.
+        let retry = pr_line(&v(
+            r#"{"pr":"o/r#7","merged":"abc","red_retry":"o/r#7 abc"}"#,
+        ))
+        .unwrap();
+        assert!(
+            retry.contains("merged o/r#7 as its fix") && retry.contains("land a new PR"),
+            "{retry}"
+        );
+        // NEGATIVE CONTROL: once a later run records its own PR, the retry stamp says nothing of it.
+        let old = pr_line(&v(
+            r#"{"pr":"o/r#9","merged":"abc","red_retry":"o/r#7 abc"}"#,
+        ))
+        .unwrap();
+        assert!(old.contains("already opened o/r#9"), "{old}");
         let open = pr_line(&v(r#"{"open_pr":"7"}"#)).unwrap();
         assert!(open.contains("already opened 7: check out its head branch (gh pr checkout 7)"));
         let part = v(r#"{"partial":"yes","pr":"7 8","landed_by":"s1=8"}"#);

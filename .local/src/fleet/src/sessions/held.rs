@@ -51,8 +51,9 @@ fn self_row(conf: &Conf, me: &str, live: &[Value]) -> Result<Value, Shown> {
     let cwd = row.at("cwd").text();
     let (mut dirty, mut ahead) = (0, 0);
     if Path::new(&cwd).is_dir() && git::git_ok(&cwd, &["rev-parse", "--git-dir"]) {
-        let base = origin_base(&cwd);
-        (dirty, ahead) = gitfacts::unlanded_here(&cwd, &base, origin_base);
+        let base_of = |d: &str| git::remote_base(d, "");
+        let base = base_of(&cwd);
+        (dirty, ahead) = gitfacts::unlanded_here(&cwd, &base, base_of);
         row = pr_now(conf, row, &cwd, &base).map_err(Shown::said)?;
     }
     let mut row = items_now(row, me);
@@ -80,15 +81,6 @@ pub fn ticked(conf: &Conf, me: &str, live: &[Value]) -> Option<Shown> {
         return None;
     }
     Some(close_self(conf, me, live)).filter(|s| s.code == 0)
-}
-
-/// `dir`'s default branch by its origin refs alone, `origin/<branch>`, empty when they name none.
-fn origin_base(dir: &str) -> String {
-    let b = git::merge_proof_branch("origin", dir);
-    match b.trim() {
-        "" => String::new(),
-        b => format!("origin/{b}"),
-    }
 }
 
 /// What will wake session `me` by itself, in words, from the transcript and start its `live` row names.

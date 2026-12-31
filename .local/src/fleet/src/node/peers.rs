@@ -307,6 +307,12 @@ fn judge(r: &Value, tools: bool, now: i64, since: i64) -> (String, bool, String)
     }
 }
 
+/// The names `peers --names` prints, each machine whose record reads lease-ready; None when the
+/// lease-ready store is not registered. `drill failover` picks its taker from them.
+pub(super) fn ready_names() -> Option<Vec<String>> {
+    read_peers(false).map(|p| p.names)
+}
+
 fn read_peers(tools: bool) -> Option<Peers> {
     let files = files()?;
     let (now, since) = (fleet_base::clock::now(), fix_since());

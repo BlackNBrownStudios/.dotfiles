@@ -59,7 +59,7 @@ pub(super) fn coord_watch(stop: &mut Stop) -> Verdict {
 
 /// `agent-queue show <item> --json --sid <sid>`: its exit code and the item.
 fn show(item: &str, sid: &str) -> (i32, Value) {
-    let mut c = Command::new(fleet_base::var_or("AGENT_QUEUE_BIN", "agent-queue"));
+    let mut c = Command::new("agent-queue");
     c.args(["show", item, "--json", "--sid", sid]);
     match fleet_base::output(c.stdin(Stdio::null())) {
         Ok(o) => (
@@ -169,7 +169,7 @@ pub(super) fn self_close(stop: &mut Stop) -> Verdict {
         }
     };
     if by == "session" {
-        let mut c = Command::new(fleet_base::var_or("AGENT_QUEUE_BIN", "agent-queue"));
+        let mut c = Command::new("agent-queue");
         c.args(["claim", &i, "--sid", &sid]);
         let _ = fleet_base::output(c.stdin(Stdio::null()));
     }

@@ -407,7 +407,10 @@ jobs:
     env:
       TEST_IMAGE_KIND: editors   # some files run bun or nvim; none needs a toolchain, chromium or tmux
     strategy:
-      fail-fast: false
+      # A red queue run drops its PR whatever the other shards say, so they stop and free their runners for the
+      # entries behind it. Why: the gate reported a median 6 minutes after the first red (8 runs, 2026-12-30).
+      # A PR's run and main's full run name every red.
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         shard: ${{ fromJSON(github.event_name == 'pull_request' && '["unit 1/2", "unit 2/2", "integ 1/1"]' || '["unit 1/24", "unit 2/24", "unit 3/24", "unit 4/24", "unit 5/24", "unit 6/24", "unit 7/24", "unit 8/24", "unit 9/24", "unit 10/24", "unit 11/24", "unit 12/24", "unit 13/24", "unit 14/24", "unit 15/24", "unit 16/24", "unit 17/24", "unit 18/24", "unit 19/24", "unit 20/24", "unit 21/24", "unit 22/24", "unit 23/24", "unit 24/24", "integ 1/6", "integ 2/6", "integ 3/6", "integ 4/6", "integ 5/6", "integ 6/6"]') }}
     steps:
@@ -967,7 +970,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # No cargo cache, as in queue-bin. A base that does not build is noted in `built`; a build cut at its guard
-      # fails the job, which pr-ci.sh reads as the runners' and not the code's (ar-11447).
+      # fails the job, which agent-core pr-ci (PR_CI_PULL_CUT) reads as the runners' and not the code's (ar-11447).
       - name: Build the merge base's fronts
         id: build
         timeout-minutes: 10

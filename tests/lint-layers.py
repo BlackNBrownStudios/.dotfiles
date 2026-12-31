@@ -98,6 +98,7 @@ JQ_DATA = {'runtypes/mod.rs': "a run type's item_match, from the profile",
            'session_outcomes/reads/metrics.rs': "a lesson's sig regexes, which jq's test() reads",
            'session_outcomes/lessons/effect.rs': "a lesson's sig regex, which jq's test() reads",
            'dispatch/runend.rs': 'the .local/lib/*.jq files bash runs too',
+           'forge_pr/view.rs': "the caller's filter on a Forgejo PR, as gh pr view -q reads it",
            'checks/provider_status/mod.rs': "a provider's relevance test, the roster's jq column"}
 KEYS_AT = re.compile(r'\.(?:join\s*\(|(?:fields|dig)\s*\(\s*&\s*\[)$')  # a file's name, or the first key of a record
 SPAWN_AT = re.compile(r'(?:Command\s*::\s*new\s*\(|\[|\.join\s*\()$')

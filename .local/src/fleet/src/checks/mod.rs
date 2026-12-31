@@ -4,12 +4,15 @@
 //! runs one by name too. Each was a bash program in `.local/bin` (plan pasted-content-id-4566 P19).
 
 pub mod agent_web_exit;
+pub mod alertmanager_fleet;
 pub mod boot_cause;
 pub mod pool_failures;
 pub mod provider_status;
 pub mod runner_dark;
 pub mod store_sync_age;
+pub mod tailnet_key_expiry;
 pub mod token_expiry;
+pub mod user_units_failed;
 
 /// This binary's own name: run under it, the first argument names the check.
 pub const BIN: &str = "fleet-checks";
@@ -22,12 +25,15 @@ pub(crate) const PROM_FALLBACK: &str = "https://prometheus.example.com";
 /// name, and the exit code.
 pub const CHECKS: &[(&str, fleet_base::Verb)] = &[
     ("agent-web-exit", agent_web_exit::cli),
+    ("alertmanager-fleet", alertmanager_fleet::cli),
     ("boot-cause", boot_cause::cli),
     ("pool-test-failures", pool_failures::cli),
     ("provider-status", provider_status::cli),
     ("runner-host-dark", runner_dark::cli),
     ("store-sync-age", store_sync_age::cli),
+    ("tailnet-key-expiry", tailnet_key_expiry::cli),
     ("token-expiry", token_expiry::cli),
+    ("user-units-failed", user_units_failed::cli),
 ];
 
 /// The check a call names: by the file name it ran under (`arg0`), or under [`BIN`] by its first

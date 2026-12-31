@@ -515,7 +515,7 @@ fn main_rows(cfg: &Cfg, qblind: bool) -> Result<Vec<String>, String> {
 /// HEAD, its actor from the ledger dir's `checkout-moves.tsv` (rows.rs, ar-185).
 fn checkout_rows(cfg: &Cfg, off: &[String]) -> Vec<String> {
     let base = cfg.pass.base();
-    let moves = cfg.ledger.dir.join("checkout-moves.tsv");
+    let moves = cfg.ledger.dir.join(crate::shepherd::checkout::MOVES);
     off.iter()
         .map(|d| rows::Checkout::read(d, &base, &moves).line())
         .collect()

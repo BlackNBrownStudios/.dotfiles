@@ -17,4 +17,4 @@ else
   proof_runner_outcome FAILED "claude-recall stats --warm exit $rc: ${err:-no output}"
   exit "$rc"
 fi
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: notes
+# Rust or bash: Rust: the recall-warm runner records its outcome from claude-recall's exit; the private recall-warm.conf that names it moves in a paired private PR | carried by: bash-glue-after-ports | system: notes

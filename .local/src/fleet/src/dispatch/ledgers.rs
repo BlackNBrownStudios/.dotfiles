@@ -55,11 +55,7 @@ pub fn shorts_keep(shorts: &str, keep: &str) -> String {
 
 /// The file at `path` with only the stamps of `keep`'s projects left; no file is nothing to drop.
 pub(super) fn keep_file(path: &Path, keep: &str) -> Result<(), String> {
-    let Some(text) = std::fs::read(path)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .filter(|t| !t.is_empty())
-    else {
+    let Some(text) = fleet_store::store::read_or_set_aside(path).filter(|t| !t.is_empty()) else {
         return Ok(());
     };
     agent_core::files::replace(path, shorts_keep(&text, keep))
@@ -70,9 +66,9 @@ pub(super) fn keep_file(path: &Path, keep: &str) -> Result<(), String> {
 /// event is written once a day), true after the stamp. A stamp that cannot be written is said and
 /// still true, as the event goes out with or without it.
 pub(super) fn mark_file(path: &Path, project: &str, short: &str) -> bool {
-    let text = std::fs::read(path)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
+    let Some(text) = fleet_store::store::read_or_set_aside(path) else {
+        return true; // said by the read; the event goes out without its stamp
+    };
     let Some(next) = shorts_mark(&text, project, short, fleet_base::clock::now()) else {
         return false;
     };
@@ -155,6 +151,29 @@ mod tests {
         keep_file(&f, " beta").unwrap();
         let text = std::fs::read_to_string(&f).unwrap();
         assert!(text.starts_with("beta\t1\t") && !text.contains("alpha"));
+    }
+
+    #[test]
+    fn a_shortfall_file_it_cannot_read_is_set_aside_and_the_shortfall_still_said() {
+        let s = fleet_base::test_util::Scratch::new("shorts-bad");
+        let f = s.0.join("floor-shorts.tsv");
+        let bad = b"alpha\t2\t100\n\xff\n";
+        std::fs::write(&f, bad).unwrap();
+        assert!(mark_file(&f, "beta", "1"));
+        assert!(std::fs::read_to_string(&f)
+            .unwrap()
+            .starts_with("beta\t1\t"));
+        let aside: Vec<_> = std::fs::read_dir(&s.0)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".floor-shorts.tsv.unreadable-")
+            })
+            .collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(std::fs::read(aside[0].path()).unwrap(), bad);
     }
 
     #[test]

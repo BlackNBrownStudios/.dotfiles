@@ -189,12 +189,13 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     } else {
         sys::run(&sys::with(mem0, &[&q]), &Opt::quiet())
     };
-    lines.extend(
-        hits.out
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|l| format!("- mem0: {}", l.rsplit('\t').next().unwrap_or(l))),
-    );
+    let floor = env.ctx.s("AGENT_ASK_MEM0_FLOOR");
+    match floor.trim().parse::<f64>() {
+        Ok(floor) => lines.extend(mem0_hits(&hits.out, floor)),
+        Err(_) => eprintln!(
+            "agent-ask: AGENT_ASK_MEM0_FLOOR '{floor}' is not a number; mem0 hits skipped"
+        ),
+    }
     let lf = format!(
         "{}/{}.md",
         env.ctx.s("AGENT_ASK_LESSONS_DIR"),
@@ -221,6 +222,18 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
         .map(|l| l.chars().take(WIDTH).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The `- mem0: <text>` lines of `mem0 search` output (`id<TAB>score<TAB>text`) whose score is at
+/// or above `floor`; a line with no parseable score is dropped.
+fn mem0_hits(out: &str, floor: f64) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| {
+            let mut col = l.splitn(3, '\t');
+            let (_, score, text) = (col.next()?, col.next()?, col.next()?);
+            (score.trim().parse::<f64>().ok()? >= floor).then(|| format!("- mem0: {text}"))
+        })
+        .collect()
 }
 
 /// A verdict string as `jq -r` prints it.
@@ -543,19 +556,15 @@ fn given_of(ask: &Ask, call: &str) -> String {
     }
 }
 
-/// `judge_human_said`: how many lines of what the human already said the judge read, kept empty on
-/// a pass without them once an ask has been judged with them.
-fn said_kv(ask: &Ask, said_in: &str) -> Option<(&'static str, String)> {
-    if said_in.is_empty() && ask.get("judge_human_said").is_empty() {
+/// `judge_human_said`: how many lines of what the human already said the judge read. A pass with
+/// none (a mem0 search that failed or found nothing) writes nothing, so an earlier count stays and
+/// `judge` reads it to search again on the next pass.
+fn said_kv(said_in: &str) -> Option<(&'static str, String)> {
+    if said_in.is_empty() {
         return None;
     }
     let n = said_in.lines().filter(|l| l.starts_with("- ")).count();
-    let said = if said_in.is_empty() {
-        String::new()
-    } else {
-        format!("{n} lines")
-    };
-    Some(("judge_human_said", said))
+    Some(("judge_human_said", format!("{n} lines")))
 }
 
 /// An answer that is a person's act is no judge answer: the pick would record "answered" while
@@ -621,7 +630,7 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
     if !settled.is_empty() {
         kv.push(("judge_settled_by", oneline(&settled)));
     }
-    kv.extend(said_kv(ask, said_in));
+    kv.extend(said_kv(said_in));
     if approval {
         reason = format!("an approval is the human's by rule; scored for its level only: {reason}");
     }
@@ -998,6 +1007,51 @@ mod tests {
         assert_eq!(
             first_of(Path::new("/a/b/x.md")),
             PathBuf::from("/a/b/x.md.first")
+        );
+    }
+
+    /// ar-13016: mem0 prints `id<TAB>score<TAB>text`; a hit under the floor, or with no score, is
+    /// not something the human already said.
+    #[test]
+    fn human_said_keeps_only_mem0_hits_at_or_above_the_floor() {
+        use fleet_base::test_util::{logging_stub, Scratch};
+        let s = Scratch::new("said-floor");
+        let mem0 = logging_stub(
+            &s.0,
+            0,
+            "id1\t0.42\tlow hit\nid2\t0.6\thigh hit\nid3\tno score\n",
+        );
+        let lessons = s.0.join("lessons").to_string_lossy().into_owned();
+        let env = Env::for_test(
+            s.0.join("asks"),
+            &[
+                ("AGENT_ASK_MEM0_CMD", &mem0),
+                ("AGENT_ASK_MEM0_FLOOR", "0.5"),
+                ("AGENT_ASK_LESSONS_DIR", &lessons),
+            ],
+        );
+        let ask = Ask::parse("project: p\nquestion: q\n");
+        assert_eq!(human_said(&env, &ask), "- mem0: high hit");
+        // NEGATIVE CONTROL: a floor under both scores passes both scored hits
+        let env = Env::for_test(
+            s.0.join("asks"),
+            &[
+                ("AGENT_ASK_MEM0_CMD", &mem0),
+                ("AGENT_ASK_MEM0_FLOOR", "0.4"),
+                ("AGENT_ASK_LESSONS_DIR", &lessons),
+            ],
+        );
+        assert_eq!(human_said(&env, &ask), "- mem0: low hit\n- mem0: high hit");
+    }
+
+    /// ar-13016: a later pass whose mem0 search failed or found nothing writes no
+    /// `judge_human_said`, so the earlier count stays and the next pass searches again.
+    #[test]
+    fn a_pass_with_nothing_said_keeps_the_earlier_judge_human_said() {
+        assert_eq!(said_kv(""), None);
+        assert_eq!(
+            said_kv("- mem0: a\n- lesson: b"),
+            Some(("judge_human_said", "2 lines".to_string()))
         );
     }
 }

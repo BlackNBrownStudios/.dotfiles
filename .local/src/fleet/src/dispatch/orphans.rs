@@ -301,7 +301,11 @@ pub(super) fn unstart_orphans(limits: &Limits) {
     let done = by_finished(done);
     let landed = landed(&done);
     let file = sys::dir().join("orphans.tsv");
-    let before = std::fs::read_to_string(&file).unwrap_or_default();
+    // unmovable and unreadable: no row's clock is known, so none times out and the file stays
+    let (before, kept) = match fleet_store::store::read_or_set_aside(&file) {
+        Some(t) => (t, true),
+        None => (String::new(), false),
+    };
     let (now, mut seen) = (clock::now(), String::new());
     for row in orphans(&board, &owners) {
         let id = (row.lane.clone(), format!("{}:{}", row.project, row.key));
@@ -318,9 +322,12 @@ pub(super) fn unstart_orphans(limits: &Limits) {
         }
         if age < limits.row_hours * 3600 {
             seen += &sighting(&row, first);
-        } else {
+        } else if kept {
             time_out(&row, limits.row_hours);
         }
+    }
+    if !kept {
+        return;
     }
     let wrote = std::fs::create_dir_all(sys::dir()).and_then(|()| files::replace(&file, &seen));
     if let Err(e) = wrote {

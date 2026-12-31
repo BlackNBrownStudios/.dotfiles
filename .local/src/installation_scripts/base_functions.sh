@@ -527,7 +527,6 @@ build_local_rust_tools() {
 
     # A link the checkout tracks into a crate's build (crate_links: agent-queue) is stow's to place, so
     # it gets no ln here, only the build it dangles without.
-    # A build is of the binary the link names, not the link: each check (boot-cause ...) is a link to fleet-checks.
     # shellcheck source=../../lib/crate-links.sh
     . "$HOME/.dotfiles/.local/lib/crate-links.sh"
     local name bin how dir names=() bins=() hows=() dirs=()

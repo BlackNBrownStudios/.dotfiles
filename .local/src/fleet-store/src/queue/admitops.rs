@@ -38,14 +38,9 @@ pub(super) fn admission_log(log: &Path, words: [&str; 5]) -> Result<i32, String>
         ("title", title),
         ("why", why),
     ];
-    let old = match std::fs::read_to_string(log) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            // An unread log is left as it is: rewriting it would drop its window.
-            eprintln!("agent-queue: {}: {e}", log.display());
-            return Ok(EX_NO);
-        }
+    // An unread log is left as it is: rewriting it would drop its window.
+    let Some(old) = crate::store::read_back(log) else {
+        return Ok(EX_NO);
     };
     let body = admit::log_rewrite(&old, &admit::since(now), &line);
     if let Some(dir) = log.parent() {

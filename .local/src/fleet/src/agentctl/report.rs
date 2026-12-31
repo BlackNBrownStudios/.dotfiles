@@ -116,7 +116,8 @@ fn status_write(env: &Env, name: &str, kvs: &[String], publish_async: bool) -> R
     fs::create_dir_all(&dir).map_err(|_| format!("cannot create {}", dir.display()))?;
     let f = dir.join("status");
     let text = merge(
-        &fs::read_to_string(&f).unwrap_or_default(),
+        &fleet_store::store::read_or_set_aside(&f)
+            .ok_or_else(|| format!("cannot read {}", f.display()))?,
         kvs,
         fleet_base::clock::now(),
     )?;
