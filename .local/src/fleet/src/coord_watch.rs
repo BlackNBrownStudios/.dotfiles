@@ -336,8 +336,7 @@ fn filter(plan: &Path, o: &Opts, rx: mpsc::Receiver<String>) -> Result<i32, Fail
             let floor = if last.is_empty() { &o.since } else { &last };
             if ts.as_str() > floor.as_str() {
                 last = ts.clone();
-                // lossy: a cursor not moved only replays the lines after the old one once
-                let _ = std::fs::write(cursor, format!("{ts}\n"));
+                let _ = std::fs::write(cursor, format!("{ts}\n")); // lossy: replays once
             }
         }
         let Some(hit) = hit else { continue };

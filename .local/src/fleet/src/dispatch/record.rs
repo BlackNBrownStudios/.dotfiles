@@ -14,7 +14,7 @@ use super::op::Ops;
 use super::sys::{logline, TOOL};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::hosts;
-use agent_core::files::replace;
+use agent_core::files::{replace, report_write};
 use agent_core::paths;
 use fleet_base::call::{say, Call};
 use fleet_base::clock;
@@ -491,7 +491,7 @@ fn worker_record_one(name: &str, dir: &Path, env: &Env) {
     }
     let at = at.out.trim_end_matches('\n');
     if !at.is_empty() {
-        agent_core::files::report_write(&cursor, fs::write(&cursor, format!("{at}\n")));
+        report_write(&cursor, fs::write(&cursor, format!("{at}\n")));
     }
     worker_wake(name, &lines);
 }
@@ -718,7 +718,7 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
     }
     let pairs = pending(&queue, &hosts);
     // Written before the launches, so a record killed mid-launch leaves them pending, not lost.
-    agent_core::files::report_write(
+    report_write(
         &pfile,
         fs::write(&pfile, pairs.iter().map(Pair::line).collect::<String>()),
     );
@@ -741,7 +741,7 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
         .filter_map(|(pair, rc)| retry(pair, rc))
         .map(|p| p.line())
         .collect();
-    agent_core::files::report_write(&pfile, fs::write(&pfile, kept));
+    report_write(&pfile, fs::write(&pfile, kept));
 }
 
 /// The pair a start's exit leaves pending, said when it failed on a host that answered.
