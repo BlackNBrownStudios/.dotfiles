@@ -13,7 +13,14 @@
 //! hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]
 //!                  [--tip REF]
 //! hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...
+//! hub-cases failed --repo OWNER/NAME --run ID --attempt N
 //! ```
+//!
+//! `failed` prints one attempt's failed tests as a JSON list (`junit::Failed`: tier, suite, name,
+//! fullname, message), read from its junit artifacts through `junit::load` behind the hub cache,
+//! with the repo's quarantine applied; a run with no junit prints `[]`. Exit 1 when the artifacts
+//! could not be fetched or a report could not be read, 2 on a bad argument. ci-failures.py (the
+//! ci-cleanup skill) names a failed job by its first case.
 //!
 //! `red-main` prints each test red on the base (main by default) that none of `--files` (one changed
 //! path a line, `-` for stdin) fixes and no passing pull_request run of the PR branch `--head` since
@@ -62,7 +69,7 @@ use hub_core::session_actions::{Runner, System};
 /// timeout, which `schedules-sync` has used some of.
 const BUDGET_SECS: u64 = 240;
 
-const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE] [--if-stale]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]\n       hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...";
+const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE] [--if-stale]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]\n       hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...\n       hub-cases failed --repo OWNER/NAME --run ID --attempt N";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -659,6 +666,61 @@ fn main_green_main(args: &[String]) -> ExitCode {
     ExitCode::from(1)
 }
 
+/// `hub-cases failed`: one attempt's failed tests as JSON; exit 1 when its results could not be read.
+fn failed_main(args: &[String]) -> ExitCode {
+    let (mut repo, mut run, mut attempt) = (None, None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = |what: &str| it.next().cloned().ok_or(format!("{a} needs {what}"));
+        let num = |v: String| v.parse::<u64>().map_err(|e| format!("{a}: {e}"));
+        let parsed = match a.as_str() {
+            "--repo" => val("a repo").map(|v| repo = Some(v)),
+            "--run" => val("a run id").and_then(num).map(|n| run = Some(n)),
+            "--attempt" => val("an attempt")
+                .and_then(num)
+                .and_then(|n| u32::try_from(n).map_err(|e| format!("--attempt: {e}")))
+                .map(|n| attempt = Some(n)),
+            _ => Err(format!("unknown argument {a}")),
+        };
+        if let Err(e) = parsed {
+            eprintln!("hub-cases: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    }
+    let (Some(repo), Some(run), Some(attempt)) = (repo, run, attempt) else {
+        eprintln!("hub-cases: failed needs --repo, --run and --attempt\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    let registry = project_map::Registry::load();
+    let pick = junit::PickRun::named(registry.as_ref(), &repo, run, attempt);
+    let cache = hub_core::jobs::Paths::from_env().cache;
+    let loaded = match junit::load(&cache, &pick, &System) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("hub-cases: {repo} run {run} attempt {attempt}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    if !loaded.errors.is_empty() {
+        for e in &loaded.errors {
+            eprintln!("hub-cases: could not read {}", e.full());
+        }
+        return ExitCode::from(1);
+    }
+    let ledger = builds::read(&builds::Paths::from_env(), None, hub_core::jobs::now());
+    let failed = hub_core::run_page::applied(&ledger, &repo, &loaded).failed();
+    match serde_json::to_string(&failed) {
+        Ok(doc) => {
+            println!("{doc}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("hub-cases: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
@@ -670,6 +732,7 @@ fn main() -> ExitCode {
         Some("check") => return check_main(rest),
         Some("red-main") => return red_main_main(rest),
         Some("main-green") => return main_green_main(rest),
+        Some("failed") => return failed_main(rest),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

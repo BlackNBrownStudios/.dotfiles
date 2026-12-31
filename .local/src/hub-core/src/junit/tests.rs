@@ -272,6 +272,30 @@ fn a_held_failure_is_quarantined_amber_and_not_counted_as_failed() {
     );
 }
 
+#[test]
+fn failed_lists_each_failed_test_with_its_suite_tier_and_text_and_no_quarantined_one() {
+    let loaded = Loaded {
+        suites: parse(REPORT, "unit").unwrap(),
+        ..Default::default()
+    };
+    let f = loaded.failed();
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(
+        (f[0].tier.as_str(), f[0].suite.as_str(), f[0].name.as_str()),
+        ("unit", "a.bats", "fails here")
+    );
+    assert!(f[0].message.contains("failed <here>"), "{}", f[0].message);
+    // negative control: a held failure is quarantined, not failed
+    let mut s = suite("playmode", "A", &["failed"]);
+    s.cases[0].fullname = "A.t0".into();
+    let held = Loaded {
+        suites: vec![s],
+        ..Default::default()
+    };
+    assert_eq!(held.failed().len(), 1);
+    assert!(held.quarantined(&["A.t0"].into()).failed().is_empty());
+}
+
 fn suite(tier: &str, name: &str, results: &[&str]) -> Suite {
     let mut s = Suite {
         tier: tier.into(),

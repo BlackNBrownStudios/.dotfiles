@@ -314,6 +314,19 @@ pub fn fold<'a>(view: &View, rows: Vec<&'a Suite>, t: &Totals) -> (Vec<&'a Suite
     (vec![], Some(format!("All green: {}", t.says())))
 }
 
+/// One failed test of a run, as a reader outside the hub takes it (`hub-cases failed`).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Failed {
+    pub tier: String,
+    pub suite: String,
+    pub name: String,
+    /// NUnit's full name (class and test); empty for bats, whose suite is its file.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fullname: String,
+    /// The failure's message, then its stack trace, as `Case::failure_log` keeps them.
+    pub message: String,
+}
+
 /// A run's results as read.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Loaded {
@@ -351,6 +364,25 @@ impl Loaded {
         }
         sort(&mut out.suites);
         out
+    }
+
+    /// Every failed test, suite by suite in listed order, then in each report's order.
+    pub fn failed(&self) -> Vec<Failed> {
+        self.suites
+            .iter()
+            .flat_map(|s| {
+                s.cases
+                    .iter()
+                    .filter(|c| c.result == "failed")
+                    .map(move |c| Failed {
+                        tier: s.tier.clone(),
+                        suite: s.suite.clone(),
+                        name: c.test.clone(),
+                        fullname: c.fullname.clone(),
+                        message: c.failure_log.clone(),
+                    })
+            })
+            .collect()
     }
 
     /// The tests of one suite the view keeps, worst first and then in the report's order unless
