@@ -459,9 +459,9 @@ pub struct Inputs<'a> {
 impl Inputs<'_> {
     /// stages.md's Departments table and Requirements rows, both empty when it was not read.
     fn tables(&self) -> (&[Department], &[Requirement]) {
-        self.requirements
-            .as_ref()
-            .map_or((&[], &[]), |r| (&r.departments, &r.requirements))
+        self.requirements.as_ref().map_or((&[][..], &[][..]), |r| {
+            (&r.departments[..], &r.requirements[..])
+        })
     }
 }
 
