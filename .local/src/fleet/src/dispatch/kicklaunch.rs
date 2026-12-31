@@ -84,6 +84,8 @@ fn swap_locals(a: &mut Round, b: &mut Round) {
     swap(&mut a.usage, &mut b.usage);
     swap(&mut a.yielded, &mut b.yielded);
     swap(&mut a.picks, &mut b.picks);
+    swap(&mut a.early, &mut b.early);
+    swap(&mut a.early_dir, &mut b.early_dir);
     swap(&mut a.fails, &mut b.fails);
     swap(&mut a.rd_pick, &mut b.rd_pick);
 }
@@ -247,7 +249,7 @@ fn taken_why(taken: i64, live: i64, late: i64, slot: i64) -> String {
 }
 
 /// One launch of a wave: its child while it runs, then its exit, its seconds and the cause it gave.
-struct Launch {
+pub(super) struct Launch {
     i: usize,
     child: Option<Child>,
     begun: Instant,
@@ -327,9 +329,11 @@ fn live_picks(r: &Round) -> impl Iterator<Item = (usize, &RoundPick)> {
 /// DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between. The store syncs of its worker
 /// starts are the round's, one push each side of the launches (round_push) and one pull a worker after
 /// (round_pull): a sync a start cost about 7 s each, one after another (ar-8363, ar-9668). The push before runs
-/// beside the local launches, which go first; a worker pick waits on it (push_wait, ar-12689).
+/// beside the local launches, which go first; a worker pick waits on it (push_wait, ar-12689). A local pick's
+/// launch begins as the pick is placed (launch_early, ar-12890) and joins the first wave.
 fn start_round_run(pass: &mut Pass) -> Result<i32, String> {
-    let dir = match round_dir(pass, "round") {
+    let early = pass.round.early_dir.take().map(Ok);
+    let dir = match early.unwrap_or_else(|| round_dir(pass, "round")) {
         Ok(d) => d,
         Err(_) => {
             say(sys::TOOL, "start: no temp dir for the round's launches");
@@ -355,6 +359,35 @@ fn start_round_run(pass: &mut Pass) -> Result<i32, String> {
     push_wait(&mut w.push);
     let _ = std::fs::remove_dir_all(&w.dir);
     rc
+}
+
+/// ar-12890: begin the launch of round pick <i> as soon as it is placed, so the round's first start no longer
+/// waits for the picks behind it (the pick phase, p90 23 s). Only a local pick: a worker pick waits on the
+/// round's store push (push_wait), which carries all of them. No more than the first wave would take (wave_size),
+/// so the fail-run limit holds; the gate and kick_yields are still read before each later pick (pick_ready), and
+/// a launch begun here is finished with the wave's (waves). The launch's output goes to the round's scratch dir.
+pub(super) fn launch_early(pass: &mut Pass, i: usize) -> Result<(), String> {
+    if !pass.round.picks[i].host.is_empty() {
+        return Ok(());
+    }
+    let untrusted = pass.run.started == 0 && !launch_trusted(pass);
+    if pass.round.early.len() >= wave_size(usize::MAX, untrusted, pass.round.fails, fail_run()) {
+        return Ok(());
+    }
+    if pass.round.early_dir.is_none() {
+        pass.round.early_dir = round_dir(pass, "round").ok();
+    }
+    let Some(dir) = pass.round.early_dir.clone() else {
+        return Ok(()); // no scratch dir: the wave launches it
+    };
+    let (table, env) = place_input(pass);
+    let input = dir.join(format!("place-{i}"));
+    std::fs::write(&input, table)
+        .map_err(|e| format!("start: cannot write the round's table: {e}"))?;
+    let today = walk_env(pass)?;
+    let launch = start_item_launch(pass, i, &dir, &input, &env, &today);
+    pass.round.early.push(launch);
+    Ok(())
 }
 
 /// The round's live picks, the local ones first: a worker pick waits on the push (push_wait).
@@ -389,15 +422,30 @@ fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
     w.push = push_beside(pass);
     w.mark("push_before");
     let fail_run = fail_run();
+    // The launches begun as their picks were placed (launch_early) open the first wave: local picks, in pick
+    // order, no more than that wave holds, so they are the head of local_first's list.
+    let mut running = std::mem::take(&mut pass.round.early);
     let mut todo = local_first(&pass.round);
+    todo.retain(|i| running.iter().all(|l| l.i != *i));
     let mut post: Vec<String> = Vec::new();
-    while !todo.is_empty() {
+    while !todo.is_empty() || !running.is_empty() {
         let untrusted = pass.run.started == 0 && !launch_trusted(pass);
-        let wave = wave_size(todo.len(), untrusted, pass.round.fails, fail_run);
-        let now: Vec<usize> = todo.drain(..wave).collect();
-        let mut running = launch_wave(pass, &w.dir, &now, &mut w.push)?;
+        let wave = wave_size(
+            todo.len() + running.len(),
+            untrusted,
+            pass.round.fails,
+            fail_run,
+        );
+        let mut now: Vec<usize> = running.iter().map(|l| l.i).collect();
+        let fresh: Vec<usize> = todo
+            .drain(..wave.saturating_sub(now.len()).min(todo.len()))
+            .collect();
+        now.extend(&fresh);
+        if !fresh.is_empty() {
+            running.extend(launch_wave(pass, &w.dir, &fresh, &mut w.push)?);
+        }
         round_wait(pass, w, &mut running, &todo)?;
-        w.done.extend(running.into_iter().map(|l| (l.i, l)));
+        w.done.extend(running.drain(..).map(|l| (l.i, l)));
         w.mark("launches");
         finish_wave(pass, w, &now, fail_run, &mut post)?;
         w.mark("finish");

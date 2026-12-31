@@ -120,3 +120,44 @@ load 'fleet_dispatch_run_holds'
   run grep -rnE '^[^#]*\bwait +-[a-z]*n' "$REPO_ROOT/.local/src/fleet-dispatch" --include='*.sh' --include=fleet-dispatch
   assert_failure 1
 }
+
+# ar-12890: every start of a multi-pick round paid the whole pick phase (p90 23 s) before its first launch. A local pick
+# now launches as it is placed. The pick's account read (`room --json`, which only a pick makes: a start carries
+# START_ORIGIN) is slowed, and each launch and each read's end is stamped.
+slow_picks() {
+  sed -i '2i if [ "$1 ${2:-}" = "room --json" ] \&\& [ -z "${START_ORIGIN:-}" ]; then command -p sleep 3; echo "pick-read-end $(date +%s.%N)" >> "$NOTES_FIXTURE/stamps.log"; fi' "$SANDBOX/bin/claude-acct"
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "wt-new $(date +%s.%N)" >> "$NOTES_FIXTURE/stamps.log"; echo "game-agent-1"'
+}
+
+@test "a local pick launches once it is placed, before the round's next pick ends (ar-12890)" {
+  run_room 2
+  game_ready
+  : > "$NOTES_FIXTURE/rows.game.human"
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  agent-queue add --project game --slug fix-sound --priority high "Fix the sound" >/dev/null
+  slow_picks
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
+  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-sound"
+  local first last
+  first=$(awk '$1 == "wt-new" { print $2; exit }' "$NOTES_FIXTURE/stamps.log")
+  last=$(awk '$1 == "pick-read-end" { t = $2 } END { print t }' "$NOTES_FIXTURE/stamps.log")
+  [ -n "$first" ] && [ -n "$last" ] || fail "no stamps: $(cat "$NOTES_FIXTURE/stamps.log")"
+  awk -v a="$first" -v b="$last" 'BEGIN { exit !(a < b) }' || fail "the first launch ($first) came after the last pick's read ended ($last)"
+}
+
+@test "a pass a gate holds launches nothing, however slow its picks (ar-12890)" {
+  run_room 2
+  game_ready
+  : > "$NOTES_FIXTURE/rows.game.human"
+  echo "$(( $(nproc) * 20 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  agent-queue add --project game --slug fix-sound --priority high "Fix the sound" >/dev/null
+  slow_picks
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_not_called 'wt new'
+  ! grep -q '^wt-new' "$NOTES_FIXTURE/stamps.log" 2>/dev/null || fail "a gated pass launched"
+}
