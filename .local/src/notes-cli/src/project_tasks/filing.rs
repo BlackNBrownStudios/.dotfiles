@@ -141,16 +141,6 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// The one word a `## Dropped` stamp names this writer by: `human` at a terminal, else the
-    /// vouched runner, else `agent`.
-    pub(crate) fn stamp_name(self) -> String {
-        if self.person {
-            "human".into()
-        } else {
-            self.name.unwrap_or_else(|| "agent".into())
-        }
-    }
-
     /// This process's writer, from its environment and its parent's argv.
     pub fn from_env(origin: Option<&str>) -> Writer {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());

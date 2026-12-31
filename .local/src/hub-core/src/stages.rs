@@ -156,11 +156,6 @@ impl Row for Project {
             "project-stage-check could not run; the opened row says why",
         ),
     ];
-    const TONES: &'static [(&'static str, Level)] = &[
-        (FAILING, Level::Bad),
-        (MET, Level::Ok),
-        (NOT_READ, Level::Bad),
-    ];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -191,6 +186,14 @@ impl Row for Project {
 
     fn link(&self, col: &str) -> Option<Link> {
         (col == "project").then(|| Link::to(Kind::Project, self.key()))
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        match chip {
+            FAILING | NOT_READ => Some(Level::Bad),
+            MET => Some(Level::Ok),
+            _ => None,
+        }
     }
 }
 
