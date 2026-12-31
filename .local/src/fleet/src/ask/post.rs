@@ -10,8 +10,8 @@ use super::view::{render_ask, Facts, Look};
 use super::{check, delay, due, floor, judge, options, route, scope, EX_BAD_CALL, EX_MISSING};
 use crate::store::set;
 use crate::store::text::oneline;
-use crate::var;
 use agent_core::asks::{self, Ask, Scope};
+use fleet_base::var;
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -566,7 +566,7 @@ fn sets_check(p: &mut Post) -> Res<()> {
         apply_sets(p)?;
     }
     let named = format!("|{}|", p.sets);
-    let settings = crate::front::settings().ok();
+    let settings = fleet_base::checkout::settings().ok();
     for k in settings_read(&p.check) {
         if !settings.as_ref().is_some_and(|s| s.who_human(&k)) || named.contains(&format!("|{k}="))
         {
@@ -588,7 +588,7 @@ fn apply_sets(p: &mut Post) -> Res<()> {
         return no(&format!("agent-ask post: --set has {} entries and --options {opts} options; one entry per option, empty for an option that sets nothing (a value holds no '|')", ss.len()), EX_BAD_CALL);
     }
     let mut notes: Vec<String> = p.option_notes.split('|').map(String::from).collect();
-    let settings = match crate::front::settings() {
+    let settings = match fleet_base::checkout::settings() {
         Ok(s) => s,
         Err(e) => return no(&format!("agent-ask post: --set: {e}"), EX_BAD_CALL),
     };
@@ -991,6 +991,10 @@ fn human_work_options(env: &Env, file: &Path) -> Res<()> {
 /// The judge's first pass: a verdict that joins another ask, a knowledge route, a standing
 /// answer, or a live answer settles the post here; `GO_ON` delivers it to the human.
 fn judge_step(env: &Env, file: &Path, kind: &str, extra: &str, wait: bool) -> Out {
+    let rc = route::route_unjudged(env, file, kind, extra);
+    if rc != 1 {
+        return (String::new(), rc);
+    }
     if env.runner_off("ask-judge") {
         return (String::new(), GO_ON);
     }
@@ -1183,7 +1187,7 @@ pub fn post(env: &Env, words: &[String]) -> Out {
 mod tests {
     #[test]
     fn the_one_option_whose_note_names_an_open_row_waits_on_it() {
-        use crate::test_util::{write, Scratch};
+        use fleet_base::test_util::{write, Scratch};
         let s = Scratch::new("row-wait");
         let sheet = s.0.join("lab/projects/current/agent-runtime/README.md");
         let rows = |mark: &str| {

@@ -11,7 +11,7 @@ use std::path::Path;
 
 /// The worktree root: `WT_ROOT`, which worktree.sh sets from project-name.sh's `wt_root`.
 pub(crate) fn root() -> String {
-    crate::var("WT_ROOT")
+    fleet_base::var("WT_ROOT")
 }
 
 /// Every main repo worth listing, one path each, sorted and unique: the main checkout of each

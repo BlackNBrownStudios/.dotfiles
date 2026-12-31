@@ -1,14 +1,18 @@
-//! agentctl's conf loader and read verbs: `agent-core agentctl <verb>`, which `.local/bin/agentctl` runs for
-//! `list`, `status`, `skill`, `enabled`, `stage-free`, `catch-up`, `liveness`, `logs` and its conf reads. The
-//! write and unit verbs (`start`, `reload`, `report`, ...) stay in that bash until plan
-//! pasted-content-id-4566-leet-tools-shimmying-penguin P28 ports them; they read a conf through `conf`.
+//! agentctl, the runners' tool: `.local/bin/agentctl` links to its front (`src/bin/agentctl.rs`), whose
+//! verbs are [`cli::main`]. The conf loader is `conf`; the read verbs `list` and `liveness`; the unit
+//! verbs (`start`, `stop`, `enable`, `logs`, `budget`, ...) `control`, the timers `reload`, and the status
+//! contract (`report`, the units' start and stop hooks) `report`.
 //!
 //! [`Env`] is what every verb reads: the conf and state dirs, the lanes and the settings, each from the
 //! variable the bash read (`AGENTCTL_CONF_DIR`, `AGENTCTL_STATE_DIR`, `AGENTCTL_LANES_FILE`, ...).
 
+pub mod cli;
 pub(crate) mod conf;
+pub(crate) mod control;
 pub(crate) mod list;
 pub(crate) mod liveness;
+pub(crate) mod reload;
+pub(crate) mod report;
 pub(crate) mod unit;
 
 pub(crate) use crate::acct::route::digits as count;
@@ -43,7 +47,7 @@ impl Env {
         let home = agent_core::session::home();
         let config = path_or("XDG_CONFIG_HOME", home.join(".config"));
         let lanes_file = path_or("AGENTCTL_LANES_FILE", config.join("agentctl/lanes.tsv"));
-        let repo = crate::front::local()
+        let repo = fleet_base::checkout::local()
             .map(|l| settings::checkout(&l))
             .unwrap_or_default();
         let paths = Paths::from_env(&repo);
@@ -112,8 +116,8 @@ impl Env {
 /// The lanes of a lanes.tsv: column 1 of each row not a comment whose column 4 is yes.
 fn lanes_of(text: &str) -> Vec<String> {
     text.lines()
-        .filter(|l| !l.starts_with('#') && crate::field(l, 3) == "yes")
-        .map(|l| crate::field(l, 0).to_string())
+        .filter(|l| !l.starts_with('#') && fleet_base::field(l, 3) == "yes")
+        .map(|l| fleet_base::field(l, 0).to_string())
         .collect()
 }
 

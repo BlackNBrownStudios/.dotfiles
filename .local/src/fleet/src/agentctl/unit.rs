@@ -1,14 +1,13 @@
-//! What agentctl reads outside its files: the runner's systemd units, the runners and stage holds
+//! What agentctl reads outside its files: the runner's systemd units, the runners holds
 //! (agent-hold) and the singleton leases (fleet-lease). Each runs the program the bash ran, with the
 //! same arguments, so its stubs and its fixtures read the same.
 
-use super::Env;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// `systemctl --user ARGS`, its stdout with the trailing newlines cut; empty when it fails to run.
 fn systemctl(args: &[&str]) -> String {
-    let (_, out) = crate::code_and_out(
+    let (_, out) = fleet_base::code_and_out(
         Command::new("systemctl")
             .arg("--user")
             .args(args)
@@ -96,10 +95,14 @@ pub(crate) fn holds() -> [String; 2] {
     ]
 }
 
-/// The agent-hold that reads them: RUNNERS_HOLD_BIN (agentctl sets it to its own checkout's), else the
-/// one on PATH.
+/// The agent-hold that reads them: RUNNERS_HOLD_BIN, else the one beside this binary's checkout (as the
+/// settings tool is), else the one on PATH when the binary cannot find its own path.
 pub(crate) fn hold_bin() -> String {
-    crate::env_set("RUNNERS_HOLD_BIN").unwrap_or_else(|| "agent-hold".into())
+    crate::env_set("RUNNERS_HOLD_BIN").unwrap_or_else(|| {
+        fleet_base::checkout::local()
+            .map(|l| l.join("bin/agent-hold").to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "agent-hold".into())
+    })
 }
 
 /// The runners holds' state.
@@ -122,7 +125,7 @@ pub(crate) fn runners_held(say: bool) -> Hold {
     let bin = hold_bin();
     let mut failed = false;
     for r in holds() {
-        let (rc, out) = crate::code_and_out(
+        let (rc, out) = fleet_base::code_and_out(
             Command::new(&bin)
                 .args(["check", &r, "--no-caller"])
                 .stdin(Stdio::null())
@@ -156,28 +159,10 @@ pub(crate) fn runners_held(say: bool) -> Hold {
     }
 }
 
-/// While the flow stage runner NAME's conf names (STAGE=) is held and the runner is not persistent, the
-/// stage's `held: ...` line. A persistent runner passes: a start the unit skips is never retried, so it
-/// reads its stage's hold itself. Read raw, as the unit's other checks read the conf.
-pub(crate) fn stage_held(env: &Env, name: &str) -> Option<String> {
-    let text = std::fs::read_to_string(env.conf_path(name)).unwrap_or_default();
-    let raw = |k: &str| {
-        text.lines()
-            .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
-            .unwrap_or("")
-            .replace(['"', '\'', ' '], "")
-    };
-    let stage = raw("STAGE");
-    if stage.is_empty() || raw("KIND") == "persistent" {
-        return None;
-    }
-    crate::dispatch::verbs::stage_line(&hold_bin(), &stage, &["--no-caller"])
-}
-
 /// `fleet-lease ARGS`: its exit (127 when it cannot run) and its output, stdout then stderr, as the bash
 /// read `$(fleet-lease ... 2>&1)`.
 pub(crate) fn lease(args: &[&str]) -> (i32, String) {
-    match crate::output(Command::new("fleet-lease").args(args).stdin(Stdio::null())) {
+    match fleet_base::output(Command::new("fleet-lease").args(args).stdin(Stdio::null())) {
         Ok(o) => {
             let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
             text.push_str(&String::from_utf8_lossy(&o.stderr));

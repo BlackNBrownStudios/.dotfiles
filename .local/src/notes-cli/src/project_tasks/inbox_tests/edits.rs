@@ -983,7 +983,7 @@ fn filing_moves_the_line_to_a_typed_row_that_keeps_the_human_words() {
             &rows(&["fix(audio): gun sound"])
         )
         .unwrap(),
-        1
+        EXIT_NO_LINE
     );
 }
 
@@ -1025,7 +1025,7 @@ fn a_dropped_inbox_line_leaves_is_recorded_with_its_why_and_restores() {
         ("dropped", Some("model: a note to self"))
     );
     // a line that is not there drops nothing (negative control)
-    assert_eq!(drop().unwrap(), 1);
+    assert_eq!(drop().unwrap(), EXIT_NO_LINE);
     assert_eq!(inbox_restore(&v.p, &v.log, "scratch", &pick).unwrap(), 0);
     let s = v.read();
     assert_eq!(
@@ -1088,7 +1088,7 @@ fn an_exact_drop_takes_the_line_by_its_raw_line_or_its_whole_words() {
         "- [ ] fix(look): measure the cost #agent #low",
         "chore: ticked",
     ] {
-        assert_eq!(run(stale).unwrap(), 1, "{stale}");
+        assert_eq!(run(stale).unwrap(), EXIT_NO_LINE, "{stale}");
     }
     // words two lines share name neither, so nothing is written; the raw line names one
     let before = v.read();

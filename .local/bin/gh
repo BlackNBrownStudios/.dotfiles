@@ -61,7 +61,7 @@ stdout_tty=0
 # The programs whose reads spend the reserve: a gate, a merge, the night. A read with one of them
 # anywhere above it (through timeout, bash -c or xargs) goes through; every other read waits. A list
 # of who waits let each new script spend the reserve: ci-cost.py took it to 14 on 2026-11-17.
-: "${GH_RESERVE_CALLERS:=agent-land gh-run-wait gate-and-land.sh ci-gate.sh gate-line.py night.sh agentctl-playground-night}"
+: "${GH_RESERVE_CALLERS:=agent-land gh-run-wait night.sh agentctl-playground-night}"
 
 # wrapper_copy <file>: this wrapper or a copy of it from another checkout, told by the opening of
 # line 2, which every copy back to the first shares; tests/unit/gh_wrapper.bats checks it stays.

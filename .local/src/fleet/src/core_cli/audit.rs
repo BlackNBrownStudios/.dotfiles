@@ -50,12 +50,12 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error_before_any_write() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["bogus"]), crate::EX_USAGE);
-        assert_eq!(code(&["record", "a", "b", "c"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["bogus"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["record", "a", "b", "c"]), fleet_base::EX_USAGE);
         assert_eq!(
             code(&["record", "a", "b", "c", "d", "e", "f"]),
-            crate::EX_USAGE
+            fleet_base::EX_USAGE
         );
     }
 
@@ -65,8 +65,8 @@ mod tests {
         let e = entry(&["ken", "hold.placed", &long, "failed: no store", &long]).unwrap();
         assert_eq!(e.result, "failed: no store");
         assert_eq!(e.via, "cli");
-        assert_eq!(e.target.len(), audit::TEXT_MAX + 3);
-        assert_eq!(e.to.as_str().unwrap().len(), audit::TEXT_MAX + 3);
+        assert_eq!(e.target.len(), audit::TEXT_MAX);
+        assert_eq!(e.to.as_str().unwrap().len(), audit::TEXT_MAX);
         let e = entry(&["ken", "hold.released", "dispatch", "ok", ""]).unwrap();
         assert!(e.to.is_null(), "an empty TO is no `to`");
         let e = entry(&["a", "b", "c", "ok", "d"]).unwrap();

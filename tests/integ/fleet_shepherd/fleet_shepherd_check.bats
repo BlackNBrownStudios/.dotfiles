@@ -511,21 +511,19 @@ found() { export BENCH_NOW=1000; printf '%s\n' "$@" > "$FLEET_BENCH_DIR/findings
 }
 
 @test "a session waiting its landing turn is not overdue, and a long wait is one landing line per project (ar-2525)" {
-  # 2026-11-15 unity-core-playground-agent-3: #2726 green, its gate-and-land.sh 3.5h in the landing-slot
-  # queue behind #2733, read as a WORKING shell and nudged overdue.
+  # 2026-11-15 unity-core-playground-agent-3: #2726 green, its gate 3.5h waiting its landing turn behind #2733,
+  # read as a WORKING shell and nudged overdue.
   phase s1 shell 40 500                                   # queue gates (open_job queue) in one project
   phase s2 shell 40 500
   phase s3 shell 40 500                                   # control: a queue gate with no measured wait (a remote host) keeps the overdue check
   phase s4 shell 40 500                                   # control: a plain shell is still overdue
   phase s5 shell 40 30 1/4 WORKING shell                  # a short queue wait in another project
-  phase s6 'PR #7 waiting on the landing queue' 40 500    # a labelled PR with no gate driving it is a landing wait too (ar-8854)
   phase s7 shell 40 500                                   # a manual session is the human's, however long its wait
   phases_doc
-  jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"ucp", pr:"2726", pane:"%12", wait_min:210, landing_queue:12}
-      elif .session_id == "s2" then . + {open_job:"queue", project:"ucp", wait_min:40, landing_queue:11}
+  jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"ucp", pr:"2726", pane:"%12", wait_min:210}
+      elif .session_id == "s2" then . + {open_job:"queue", project:"ucp", wait_min:40}
       elif .session_id == "s3" then . + {open_job:"queue", project:"ucp"}
       elif .session_id == "s5" then . + {open_job:"queue", project:"dot", wait_min:30}
-      elif .session_id == "s6" then . + {project:"ucp", landing_queue:11}
       elif .session_id == "s7" then . + {open_job:"queue", project:"ucp", wait_min:500, labels:["manual"]} else . end)' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   verdicts
@@ -535,8 +533,7 @@ found() { export BENCH_NOW=1000; printf '%s\n' "$@" > "$FLEET_BENCH_DIR/findings
   refute_output --partial 'overdue: t-s2'
   assert_line --partial 'overdue: t-s3 phase 2/4'
   assert_line --partial 'overdue: t-s4 phase 2/4'
-  refute_output --partial 'overdue: t-s6'
-  assert_line 'landing: ucp longest wait t-s1 [%12] PR #2726 210m, 2 waiting their landing turn, 12 PRs in the landing queue; then: read what holds the landing slot and its session; when it is moving, fleet-shepherd skip this line naming it'
+  assert_line 'landing: ucp longest wait t-s1 [%12] PR #2726 210m, 2 waiting their landing turn; then: read what holds the PR (its checks, the merge queue) and its session; when it is moving, fleet-shepherd skip this line naming it'
   refute_output --partial 'landing: dot'
   # the line routes to the shepherd, and keeps its identity while the wait and the queue move
   run "$SH" route "landing: ucp longest wait t-s1 [%12] PR #2726 210m, 3 waiting"
@@ -544,12 +541,12 @@ found() { export BENCH_NOW=1000; printf '%s\n' "$@" > "$FLEET_BENCH_DIR/findings
   FLEET_SHEPHERD_LANDING_WAIT_MIN=20 run "$SH" due
   assert_line --partial 'landing: dot longest wait t-s5 30m, 1 waiting their landing turn; then:'
   "$SH" check >/dev/null
-  jq '.sessions |= map(if .session_id == "s1" then .wait_min = 270 else . end | if .landing_queue then .landing_queue = 9 else . end | select(.session_id != "s2"))' \
+  jq '.sessions |= map(if .session_id == "s1" then .wait_min = 270 else . end | select(.session_id != "s2"))' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   run checked
-  assert_line 'unhandled: landing: ucp longest wait t-s1 [%12] PR #2726 270m, 1 waiting their landing turn, 9 PRs in the landing queue; then: read what holds the landing slot and its session; when it is moving, fleet-shepherd skip this line naming it'
+  assert_line 'unhandled: landing: ucp longest wait t-s1 [%12] PR #2726 270m, 1 waiting their landing turn; then: read what holds the PR (its checks, the merge queue) and its session; when it is moving, fleet-shepherd skip this line naming it'
   # skipped, the line stays quiet when a new session becomes the longest waiter: the queue is the fact
-  "$SH" skip 'landing: ucp longest wait t-s1 [%12] PR #2726 270m, 1 waiting their landing turn' 'slot holder moving'
+  "$SH" skip 'landing: ucp longest wait t-s1 [%12] PR #2726 270m, 1 waiting their landing turn' 'checks moving'
   jq '.sessions |= map(select(.session_id != "s1") | if .session_id == "s7" then .labels = [] | .pr = "2731" else . end)' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   run "$SH" due
@@ -582,7 +579,7 @@ found() { export BENCH_NOW=1000; printf '%s\n' "$@" > "$FLEET_BENCH_DIR/findings
   phase s1 shell 40 500
   phase s2 shell 40 500
   phases_doc
-  jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"dotfiles", pr:"88", wait_min:200, landing_queue:4, wait_repo:"o/ucp", wait_pr:"2900", wait_project:"unity-core-playground"}
+  jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"dotfiles", pr:"88", wait_min:200, wait_repo:"o/ucp", wait_pr:"2900", wait_project:"unity-core-playground"}
       elif .session_id == "s2" then . + {open_job:"queue", project:"dotfiles", pr:"89", wait_min:150} else . end)' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   verdicts
@@ -593,76 +590,24 @@ found() { export BENCH_NOW=1000; printf '%s\n' "$@" > "$FLEET_BENCH_DIR/findings
   refute_output --partial 'landing: dotfiles longest wait t-s1'
 }
 
-@test "a landing line names the repo a unity-core session's gate lands in, with that repo's slot holder and queue (ar-10111)" {
+@test "a landing line names the repo a unity-core session's gate lands in (ar-10111)" {
   # 2026-12-16 22:50 PST: unity-core sessions landing unity-core-playground PRs from their own worktrees read
-  # 'unity-core, 0 PRs in the landing queue' while playground had #3978 in the slot and 2 queued.
+  # as unity-core waits.
   phase s1 shell 40 500
   phase s2 shell 40 500
   phase s3 shell 40 500
   phases_doc
-  jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"unity-core", pr:"1301", wait_min:131, landing_queue:2, landing_slot:["3978"], wait_repo:"O/unity-core-playground", wait_pr:"3979", wait_project:"unity-core-playground"}
-      elif .session_id == "s2" then . + {open_job:"queue", project:"unity-core", pr:"1302", wait_min:90, landing_queue:2, landing_slot:["3978"], wait_repo:"O/unity-core-playground", wait_pr:"3981", wait_project:"unity-core-playground"}
-      elif .session_id == "s3" then . + {open_job:"queue", project:"unity-core", pr:"1303", wait_min:150, landing_queue:0} else . end)' \
+  jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"unity-core", pr:"1301", wait_min:131, wait_repo:"O/unity-core-playground", wait_pr:"3979", wait_project:"unity-core-playground"}
+      elif .session_id == "s2" then . + {open_job:"queue", project:"unity-core", pr:"1302", wait_min:90, wait_repo:"O/unity-core-playground", wait_pr:"3981", wait_project:"unity-core-playground"}
+      elif .session_id == "s3" then . + {open_job:"queue", project:"unity-core", pr:"1303", wait_min:150} else . end)' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   verdicts
   run "$SH" due
   assert_success
-  assert_line 'landing: unity-core-playground longest wait t-s1 PR O/unity-core-playground#3979 131m, 2 waiting their landing turn, #3978 in the landing slot, 2 PRs in the landing queue; then: read what holds the landing slot and its session; when it is moving, fleet-shepherd skip this line naming it'
-  # negative controls: a unity-core session gating its own repo stays a unity-core wait with unity-core's counts
-  assert_line --partial 'landing: unity-core longest wait t-s3 PR #1303 150m, 1 waiting their landing turn, 0 PRs in the landing queue;'
+  assert_line 'landing: unity-core-playground longest wait t-s1 PR O/unity-core-playground#3979 131m, 2 waiting their landing turn; then: read what holds the PR (its checks, the merge queue) and its session; when it is moving, fleet-shepherd skip this line naming it'
+  # negative controls: a unity-core session gating its own repo stays a unity-core wait
+  assert_line --partial 'landing: unity-core longest wait t-s3 PR #1303 150m, 1 waiting their landing turn;'
   refute_output --partial 'landing: unity-core longest wait t-s1'
-  refute_output --partial 'unity-core longest wait t-s3 PR #1303 150m, 1 waiting their landing turn, #3978'
-}
-
-@test "a held PR that #high rows wait on is an urgent critical line past an hour, with the bump to run (ar-3761)" {
-  # 2026-11-19: P1 #2935 sat in the landing queue 5h reading WORKING while ucp-2712 (#high, #after/ its row) waited.
-  local q='{rows:["ucp-2712 #high"], place:"about 3 of 4 in the landing queue"}'
-  doc "$(jq -n "[
-    {target:\"lab/ucp-1:2\", pane:\"%12\", session_id:\"s1\", bucket:\"WORKING\", labels:[], pr:\"2935\", wait_min:300, item:{slug:\"ucp-2709-p1\"}, critical:$q},
-    {target:\"lab/ucp-2:2\", session_id:\"s2\", bucket:\"WORKING\", labels:[], pr:\"2940\", idle_min:75, critical:{rows:[\"ucp-2720 #urgent\"], place:\"holds the landing slot\"}},
-    {target:\"lab/ucp-3:2\", session_id:\"s3\", bucket:\"WORKING\", labels:[], pr:\"2941\", wait_min:59, idle_min:200, critical:$q},
-    {target:\"lab/ucp-4:2\", session_id:\"s4\", bucket:\"WORKING\", labels:[\"manual\"], pr:\"2942\", wait_min:300, critical:$q},
-    {target:\"lab/ucp-5:2\", session_id:\"s5\", bucket:\"PARKED\", labels:[], pr:\"2943\", wait_min:300, critical:$q},
-    {target:\"lab/ucp-6:2\", session_id:\"s6\", bucket:\"WORKING\", labels:[], pr:\"2944\", wait_min:300, critical:null},
-    {target:\"lab/ucp-7:2\", session_id:\"s7\", bucket:\"WORKING\", labels:[], pr:\"2913\", idle_min:90, critical:{rows:[\"ucp-2901 #high\"], place:\"behind the slot holder #2918\"}},
-    {target:\"lab/ucp-8:2\", session_id:\"s8\", bucket:\"WORKING\", labels:[], pr:\"3799\", wait_min:300, item:{slug:\"ucp-3998\"}, critical:($q + {item:\"ucp-4607\"})},
-    {target:\"lab/ucp-9:2\", session_id:\"s9\", bucket:\"WORKING\", labels:[], pr:\"3800\", wait_min:300, item:{slug:\"ucp-4700\"}, critical:($q + {item_priority:\"urgent\"})}]")"
-  run "$SH" due
-  assert_success
-  assert_line 'critical: lab/ucp-1:2 [%12] PR #2935 about 3 of 4 in the landing queue, waited 300m; ucp-2712 #high wait on it; then: agent-queue bump ucp-2709-p1 urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree'
-  # the bump names the PR body's Item: slug (critical.item), not the session's own item, and the line says they differ (ar-8844, ar-8845)
-  assert_line "critical: lab/ucp-8:2 PR #3799 about 3 of 4 in the landing queue, waited 300m; ucp-2712 #high wait on it; then: agent-queue bump ucp-4607 urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree (the PR body's Item: line names ucp-4607, not this session's item ucp-3998, so the bump targets the PR's)"
-  refute_output --partial 'bump ucp-3998'
-  # an item already urgent gets the takeover or a skip, not the no-op bump (ar-10113: two passes ran the bump and left the line)
-  assert_line 'critical: lab/ucp-9:2 PR #3800 about 3 of 4 in the landing queue, waited 300m; ucp-2712 #high wait on it; then: ucp-4700 is already urgent, so a bump moves nothing: read what holds the landing slot; if it is not moving, take its landing over from its worktree, and when it is moving, fleet-shepherd skip this line naming it'
-  refute_output --partial 'bump ucp-4700'
-  assert_line 'critical: lab/ucp-2:2 PR #2940 holds the landing slot, idle 75m; ucp-2720 #urgent wait on it; then: read what holds the slot; if it is not moving, take its landing over from its worktree'
-  # a PR the slot refused points at the holder, not its own landing (ar-3596)
-  assert_line 'critical: lab/ucp-7:2 PR #2913 behind the slot holder #2918, idle 90m; ucp-2901 #high wait on it; then: read #2918, the PR whose landing slot refused this one: if it is not moving, take its landing over from its worktree; the refused PR runs its Checks again once it lets go'
-  # under the hour (wait_min wins over idle_min), the human's, or parked: no line
-  refute_output --partial 'critical: lab/ucp-3:'
-  refute_output --partial 'critical: lab/ucp-4:'
-  refute_output --partial 'critical: lab/ucp-5:'
-  refute_output --partial 'critical: lab/ucp-6:'
-  [ "$(grep -c '^critical: ' <<<"$output")" = 5 ]
-  # the line routes to the shepherd
-  run "$SH" route 'critical: lab/ucp-1:2 [%12] PR #2935 about 3 of 4 in the landing queue, waited 300m'
-  assert_output --partial shepherd
-  # it is urgent: a pass starts for it inside the debounce of the last one
-  local all; all="$(jq -c .sessions "$FLEET_STATE_FILE")"
-  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 30
-  doc "[$(row a NEEDS false false)]"
-  "$SH" run >/dev/null
-  live "$(pass_id)" idle
-  doc "$(jq -c --argjson a "[$(row a NEEDS true true)]" '$a + .' <<<"$all")"
-  run "$SH" run
-  assert_output --partial 'started pass'
-  # skipped, it stays quiet while its place in the queue and its wait move
-  "$SH" skip 'critical: lab/ucp-1:2 [%12] PR #2935 about 3 of 4 in the landing queue, waited 300m' 'slot moving'
-  doc "$(jq -c 'map(if .session_id == "s1" then .wait_min = 420 | .critical.place = "about 1 of 2 in the landing queue" else . end)' <<<"$all")"
-  run checked
-  refute_output --partial 'critical: lab/ucp-1:'
-  assert_line --partial 'critical: lab/ucp-2:2 PR #2940 holds the landing slot'
 }
 
 @test "an overdue phase is nudged once, escalated once a phase-length after, then left to the human" {

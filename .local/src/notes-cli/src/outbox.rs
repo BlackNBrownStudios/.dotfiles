@@ -322,7 +322,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
     }
     crate::project_tasks::refuse_carried_origin(text)?;
     crate::project_tasks::refuse_carried_cause(text)?;
-    crate::at_gate::refuse_unread("", text)?;
+    crate::split_phase::refuse_row_text(text)?;
     crate::projects::refuse_retired_tag("", text)?;
     let line = format!("- [ ] {text}");
     append(p, log, std::slice::from_ref(&line))?;
@@ -648,16 +648,12 @@ pub fn idea_line(p: &Profile, log: &Logger, project: &str, raw: &str) -> Result<
 }
 
 /// Add `block` to `dir/ideas.md`, the template header first when the file is new: at the end, or
-/// above the person's `## Doc notes` heading, whose bullets an agent folds into repo docs (README
-/// "Project files"). Nothing when the whole block is already there, so a retried move writes once.
+/// above the person's `## Doc notes` heading, whose bullets an agent folds into repo docs (notes-cli
+/// docs/projects.md, "The Docs list"). Nothing when the whole block is already there, so a retried move writes once.
 fn append_idea(dir: &std::path::Path, name: &str, block: &[String]) -> Result<std::path::PathBuf> {
     let path = dir.join("ideas.md");
     // Only a missing file is empty: an unreadable one must not get a second header.
-    let mut body = match fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => bail!("reading {}: {e}", path.display()),
-    };
+    let mut body = md::read_or_empty(&path)?;
     if body.is_empty() {
         body = format!("{}\n\n", projects::ideas_template(name).trim_end());
     } else if !body.ends_with('\n') {

@@ -16,8 +16,8 @@
 //! and order.
 
 use super::tail::{ASKED, HELD, RUNS};
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 
 /// The one bucket two steps single out. Not the finished set (the state document's `vocab.finished`,
 /// which holds LANDED too): a LANDED row keeps its label and is not read as requeued.
@@ -283,7 +283,12 @@ fn verdict(row: &Value, cfg: &Cfg) -> Value {
     if let Some(v) = stays_open(row, cfg, &f) {
         return v;
     }
-    let unlanded = f.other.iter().copied().find(|b| unlanded(b));
+    let ask_waits = f.other.iter().any(|b| ask_item(b).is_some());
+    let unlanded = f
+        .other
+        .iter()
+        .copied()
+        .find(|b| unlanded(b) && !(ask_waits && open_pr(b)));
     let held = f.other.iter().copied().find(|b| held(b));
     let (quiet, mins) = (f.quiet.f(), f.quiet.to_json());
     let item = row.at("item");
@@ -525,7 +530,7 @@ mod tests {
         // with a sibling-repo PR open and red.
         for b in [
             "PR acme/widgets#2913 open, CI FAIL",
-            "PR owner/repo#9 open, waiting on its train",
+            "PR owner/repo#9 open, waiting on GitHub's merge queue",
             "PR #9 open, CI FAIL",
             "unlanded work in /w/repo2: PR #9 open, CI FAIL",
             "unlanded work in /w/repo2: PR o/r#9 open, CI FAIL",
@@ -916,6 +921,54 @@ mod tests {
             let got = of(b, 7241);
             assert_eq!(got.0, "keep", "{b}");
             assert!(got.1.starts_with(why), "{got:?}");
+        }
+    }
+
+    #[test]
+    fn an_ask_blocked_open_pr_closes_once_quiet() {
+        let eval = |blockers: &str, idle: u64, asker: &str| {
+            let mut row = json::parse(&format!(
+                r#"{{"session_id":"s1","bucket":"NEEDS","reason":"1 pending ask(s)","idle_min":{idle},"age_min":{idle},"own_asks":1,"blockers":[{blockers}]}}"#
+            ))
+            .unwrap();
+            add(
+                &mut row,
+                &Cfg {
+                    asker: asker.into(),
+                    ..cfg()
+                },
+            );
+            let c = row.at("close");
+            (c.at("verdict").text(), c.at("why").text())
+        };
+        let pr_asked = r#""open ask A1","PR #7335 open, CI PASS","no plan file and nothing merged","its item s waits on ask A1""#;
+        assert_eq!(
+            eval(pr_asked, 120, ""),
+            (
+                "now".into(),
+                "quiet 120m, its ask reopens it on an answer".into()
+            )
+        );
+        assert_eq!(eval(pr_asked, 20, "").0, "after");
+        assert_eq!(eval(pr_asked, 5, "s1").0, "now");
+        // Negative controls: no ask-blocked item, dirty tree, or unpushed branch still keeps.
+        for (b, want) in [
+            (
+                r#""PR #7335 open, CI PASS","its item s is running here""#,
+                "land it: PR #7335 open, CI PASS",
+            ),
+            (
+                r#""1 dirty file(s): a, no PR","PR #7335 open, CI PASS","its item s waits on ask A1""#,
+                "land it: 1 dirty file(s): a, no PR",
+            ),
+            (
+                r#""5 file(s) not on the default branch, no PR","PR #7335 open, CI PASS","its item s waits on ask A1""#,
+                "land it: 5 file(s) not on the default branch, no PR",
+            ),
+        ] {
+            let got = eval(b, 7241, "");
+            assert_eq!(got.0, "keep", "{b}");
+            assert!(got.1.starts_with(want), "{b}: {got:?}");
         }
     }
 

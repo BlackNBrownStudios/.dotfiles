@@ -425,7 +425,7 @@ fn rootless_finding(rootless: &[String]) -> Option<String> {
     ))
 }
 
-/// Who owns a project's open rows: a `#owner/` tag, else the human (README "The task row").
+/// Who owns a project's open rows: a `#owner/` tag, else the human (notes-cli docs/board.md, "The task row").
 #[derive(Default)]
 pub(crate) struct Owners {
     human: usize,
@@ -579,7 +579,7 @@ pub(crate) fn refuse_retired_tag(old: &str, new: &str) -> anyhow::Result<()> {
     }
 }
 
-/// The work and human-only types a row title starts with (README "The task row"), and
+/// The work and human-only types a row title starts with (notes-cli docs/board.md, "The task row"), and
 /// THE list of row kinds: `--stats --json` counts by it and `fleet-dispatch`'s kinds.json is
 /// checked against it. A bug is a `fix` row; its severity is the row's priority tag.
 pub(crate) const ROW_TYPES: &[&str] = &[
@@ -634,7 +634,7 @@ pub(super) fn split_row_prefix(text: &str) -> Option<&str> {
     row_prefix(text).map(|(_, _, title)| title)
 }
 
-/// Does `text` open with a well-formed `type(area): ` (README "The task row")?
+/// Does `text` open with a well-formed `type(area): ` (notes-cli docs/board.md, "The task row")?
 pub(crate) fn is_typed(text: &str) -> bool {
     row_type_area(&format!("- [ ] {text}")).is_some()
 }
@@ -749,7 +749,7 @@ fn tag_findings(n: usize, tags: &[String], line: &str) -> Vec<String> {
             out.push(format!("line {n}: #{t} is not a tier (#tier/1, 2 or 3)"));
         }
     }
-    let owners = crate::agent_sheet::owner_words(line);
+    let owners = agent_core::rows::owner_words(line);
     if owners.len() > 1 {
         out.push(format!("line {n}: {} #owner/ tags, keep one", owners.len()));
     }
@@ -990,7 +990,7 @@ pub(crate) fn uncapable_finding(content: &str) -> Option<String> {
     ))
 }
 
-/// The open rows of a sheet the agent owns (`#owner/agent`) that carry no brief (README "The brief"): no `goal:` detail line, or no `check:` one. Exempt: an epic, a red row
+/// The open rows of a sheet the agent owns (`#owner/agent`) that carry no brief (notes-cli docs/board.md, "The brief"): no `goal:` detail line, or no `check:` one. Exempt: an epic, a red row
 /// triage filed (see [`is_triage_red`]), an ask row
 /// (`ask:<id>` marker) and an item's own story row (an `item:` detail, whose brief is the plan
 /// file). A doctor finding for a row already on a board: the door that refuses a new one with no
@@ -1010,7 +1010,7 @@ pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
         .collect();
     let first = rows.first()?;
     Some(format!(
-        "{} open row(s) with no brief (a `goal:` and a `check:` detail line; first: line {first}; README \"The brief\")",
+        "{} open row(s) with no brief (a `goal:` and a `check:` detail line; first: line {first}; notes-cli docs/board.md, \"The brief\")",
         rows.len()
     ))
 }

@@ -27,6 +27,9 @@ pub use settle::*;
 mod filing;
 pub use filing::*;
 
+mod continues;
+use continues::*;
+
 mod inbox_line;
 pub(crate) use inbox_line::*;
 
@@ -517,7 +520,7 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
 /// row then gets `#requested` from this writer, so no caller composes the tag, and the ingest
 /// event names the channel. A human-lane row is the human's by its sheet, so it takes no tag.
 ///
-/// The row is stamped as README "The task row" says: its created tag (`#cMMDD`), the default
+/// The row is stamped as notes-cli docs/board.md, "The task row" says: its created tag (`#cMMDD`), the default
 /// priority when it has none, and its id (`<!-- id:<code>-<n> -->`, [`next_id`]) when the
 /// registry gives the project a `code`. Each of `details` becomes an indented line under it,
 /// after any later lines of a multi-line `text`, whose first line alone is the row.

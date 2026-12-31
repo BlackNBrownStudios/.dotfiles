@@ -25,7 +25,7 @@
 //! - PR proof (proof): `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]` (exit 1 for no).
 //! - Over a pass, each taking `--cache C [--close-self SID]`:
 //!   - the run ledger reads (runs): `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a
-//!     ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]`;
+//!     ledger down);
 //!   - the PR rows of a checkout (gitfacts): `pr-of-head -- DIR BRANCH [HEAD UP OWN]`;
 //!   - `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW` (health).
 //! - The rest read no pass: `phases-word -- PLAN INPLAN DONE TOTAL`, and over run ledger rows on stdin
@@ -37,12 +37,12 @@ use super::pass::Pass;
 use super::runs;
 use super::{collect, driver, gitfacts, health, items, proof};
 use super::{probes, tick, verbs, waits};
-use crate::call::{emit, front, need, takes_words, Call};
 use crate::hosts;
-use crate::json;
+use fleet_base::call::{emit, front, need, takes_words, Call};
+use fleet_base::json;
 use std::path::Path;
 
-pub use crate::call::EX_USAGE;
+pub use fleet_base::call::EX_USAGE;
 
 /// The op found nothing to say.
 const NO_ANSWER: i32 = 1; // mechanism: the exit code a caller's `if` reads as no
@@ -110,7 +110,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "live-wait" | "watched-gate" => with_conf(c, waits_op),
         "main-state" | "pr-stuck" | "activity" => with_conf(c, health_op),
         "collect" => with_conf(c, collect_op),
-        "branch-runs" | "gate-ci" => with_conf(c, runs_op),
+        "branch-runs" => with_conf(c, runs_op),
         "pr-of-head" => with_conf(c, gitfacts_op),
         op => Err(format!("no op {op}")),
     }
@@ -202,7 +202,7 @@ fn items_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "plan-facts" => {
             only(c, &["--store", "--cache"])?;
-            let home = crate::var("HOME");
+            let home = fleet_base::var("HOME");
             let cache = Path::new(need(c, "--cache")?);
             emit(items::plan_facts(
                 words(c)?,
@@ -227,7 +227,7 @@ fn bucket_op(c: &Call, conf: &Conf) -> Result<i32, String> {
         "finished" => yes(bucket::session_finished(&Facts::new(&c.words), &rule)),
         "blockers" => {
             let (ids, rest) = c.words.split_first().ok_or("blockers needs its words")?;
-            crate::call::put(&bucket::work_blockers(ids, &Facts::new(rest), &rule));
+            fleet_base::call::put(&bucket::work_blockers(ids, &Facts::new(rest), &rule));
             0
         }
         op => return Err(format!("no op {op}")),
@@ -282,7 +282,7 @@ fn health_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     only(c, &[])?;
     takes_words(c, 0)?;
     let (runs, rules) = (c.stdin_text()?, conf.rules()?);
-    crate::call::put(&match c.op.as_str() {
+    fleet_base::call::put(&match c.op.as_str() {
         "main-state" => health::main_state(&runs, rules.partial, rules.stale_hours)?,
         "pr-stuck" => health::pr_stuck(&runs, rules.stale_hours)?,
         op => return Err(format!("no op {op}")),
@@ -300,11 +300,6 @@ fn runs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
                 Ok(text) => emit(text.trim_end()),
                 Err(rc) => return Ok(rc),
             }
-        }
-        "gate-ci" => {
-            between(c, 4, 6)?;
-            let opt = |i: usize| c.words.get(i).map_or("-", String::as_str);
-            emit(runs::gate_ci(&p, w(0), w(1), w(2), w(3), opt(4), opt(5)));
         }
         op => return Err(format!("no op {op}")),
     }
@@ -335,7 +330,7 @@ mod tests {
     use super::*;
 
     fn run_args(a: &[&str]) -> i32 {
-        run(&crate::call::strs(a))
+        run(&fleet_base::call::strs(a))
     }
 
     #[test]

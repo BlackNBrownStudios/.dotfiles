@@ -1,13 +1,13 @@
-//! The one parse of a plan's `## Phases` checklist, which `.local/lib/plan-phases.sh` reaches through
+//! The one parse of a plan's `## Phases` checklist, which bash callers reach through
 //! the `agent-queue store` plan ops (queue/planfile.rs). `- [x]` landed and `- [-]` deferred count
 //! as done, `- [ ]` does not; only unindented items are phases. A superseded plan's open phases
 //! are another plan's now: they count as done and list as deferred. A phase line ends in the id of
 //! the board row that stands for it, `<!-- row:<code>-<N> -->`, which `add --plan` writes
 //! (queue/planstamp.rs); it is no part of the phase's name.
 
-use crate::ere::{self, Ere};
-use crate::json::{self, Value};
 use crate::text::records;
+use fleet_base::ere::{self, Ere};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -108,16 +108,28 @@ pub fn has_phases(text: &str) -> bool {
     records(text).any(|l| l.strip_prefix("## ").is_some_and(heads_phases))
 }
 
-/// Each checklist line of the `## Phases` sections: its line number from 0, its mark and name.
-fn checklist(text: &str) -> impl Iterator<Item = (usize, u8, &str)> {
+/// Each line inside a `## Phases` section, its line number from 0; no `## ` heading, the
+/// section's own or the one that ends it, is a line of it.
+fn section(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut inp = false;
-    records(text).enumerate().filter_map(move |(i, l)| {
+    records(text).enumerate().filter(move |(_, l)| {
         if let Some(h) = l.strip_prefix("## ") {
             inp = heads_phases(h);
-            return None;
+            return false;
         }
-        tick(l).filter(|_| inp).map(|(mark, name)| (i, mark, name))
+        inp
     })
+}
+
+/// The lines of the `## Phases` sections, prose under a phase too: where a plan names the PRs
+/// that landed its phases (sessions/proof.rs).
+pub fn section_lines(text: &str) -> Vec<&str> {
+    section(text).map(|(_, l)| l).collect()
+}
+
+/// Each checklist line of the `## Phases` sections: its line number from 0, its mark and name.
+fn checklist(text: &str) -> impl Iterator<Item = (usize, u8, &str)> {
+    section(text).filter_map(|(i, l)| tick(l).map(|(mark, name)| (i, mark, name)))
 }
 
 /// The awk's list mode over a plan's text: each phase in file order. With `sup`, an open phase
@@ -499,7 +511,10 @@ pub fn board_epics(feed: &str, tags: &[String]) -> HashMap<String, String> {
         let Ok((v, _)) = v else { break };
         for r in v.at("done").items().iter().chain(v.at("rows").items()) {
             let id = r.at("id");
-            if r.at("type").as_str() != Some("epic") || !id.truthy() || id.as_str() == Some("") {
+            if !agent_core::rows::is_epic(r.at("type").as_str())
+                || !id.truthy()
+                || id.as_str() == Some("")
+            {
                 continue;
             }
             let was = r
@@ -877,7 +892,7 @@ pub fn open(file: &str, home: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_stub_follows_its_plan_into_the_archive() {
@@ -894,6 +909,17 @@ mod tests {
         assert_eq!(canon(&at("_live/stub.md"), "/h"), old);
         assert_eq!(canon(&at("_live/old.md"), "/h"), old);
         assert_eq!(canon(&at("_live/none.md"), "/h"), at("_live/none.md"));
+    }
+
+    #[test]
+    fn the_section_lines_leave_out_both_headings() {
+        let text = "# p\n#1 above\n## Phases (#2)\n- [x] P1 (#3)\n  landed in #4\n## Results #5\n#6\n## Phases\n- [ ] P2\n";
+        assert_eq!(
+            section_lines(text),
+            ["- [x] P1 (#3)", "  landed in #4", "- [ ] P2"],
+            "a PR in the heading after the section is not a phase's"
+        );
+        assert!(section_lines("# p\n## Phasesless\n- [ ] x\n").is_empty());
     }
 
     fn plan(s: &Scratch, name: &str, body: &str) -> String {
@@ -1166,15 +1192,15 @@ mod tests {
             phase_title(
                 bare.as_deref(),
                 "3",
-                "Run the gate on `scripts/ci-gate.sh --lane"
+                "Run the gate on `scripts/suite.sh --lane"
             ),
             "Run the gate on (P3)"
         );
         assert_eq!(title_cut("Fix the (very long) parser", 15), "Fix the");
         // NEGATIVE CONTROL: closed spans stay whole, and a name that is one open span stays as it is
         assert_eq!(
-            phase_title(bare.as_deref(), "3", "Gate (P2 first) on `ci-gate.sh`"),
-            "Gate (P2 first) on `ci-gate.sh` (P3)"
+            phase_title(bare.as_deref(), "3", "Gate (P2 first) on `suite.sh`"),
+            "Gate (P2 first) on `suite.sh` (P3)"
         );
         assert_eq!(title_balance("(all of it"), "(all of it");
     }

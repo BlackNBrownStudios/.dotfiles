@@ -3,9 +3,9 @@
 //! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
 use super::state;
-use crate::clock;
 use crate::store::{drop, set};
 use agent_core::asks::{find, Ask};
+use fleet_base::clock;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::io::Write;
@@ -87,7 +87,7 @@ impl Ran {
 }
 
 /// Run `words` (a program and its arguments); stdout captured, stderr passed through unless quiet. A test's held
-/// script answers it as it answers `crate::output` (test_util::calls).
+/// script answers it as it answers `fleet_base::output` (test_util::calls).
 pub fn run(words: &[&str], o: &Opt) -> Ran {
     let Some((prog, args)) = words.split_first() else {
         return Ran::none(EX_NO_RUN);
@@ -118,10 +118,10 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
             Stdio::inherit()
         });
     #[cfg(test)]
-    if let Some(o) = crate::test_util::calls::ran(&mut cmd) {
+    if let Some(o) = fleet_base::test_util::calls::ran(&mut cmd) {
         return ran_of(o);
     }
-    let Ok(mut child) = crate::spawn(&mut cmd) else {
+    let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
         return Ran::none(EX_NO_RUN);
     };
     // A thread feeds stdin, so a child that answers before it has read all of it cannot stall.
@@ -169,7 +169,7 @@ pub fn plain(words: &[&str]) -> Ran {
 /// Run the shared bash file `rel` (`lib/mem0.sh`, `bin/fleet-host-panel`, under this checkout's
 /// `.local`) as a program, so what stays bash keeps one home.
 pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
-    let file = match crate::front::local() {
+    let file = match fleet_base::checkout::local() {
         Ok(l) => l.join(rel).to_string_lossy().into_owned(),
         Err(e) => {
             eprintln!("agent-ask: {e}");
@@ -184,7 +184,7 @@ pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
 /// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
 pub fn dispatch_wake(why: &str) {
     use crate::queue::itemevent::{wake, WAKE_LIB};
-    match crate::front::local() {
+    match fleet_base::checkout::local() {
         Ok(l) => wake(&l.join("lib").join(WAKE_LIB).to_string_lossy(), "wake", why),
         Err(e) => eprintln!("dispatch wake: {e}"),
     }
@@ -294,7 +294,7 @@ impl Ctx {
 
     /// The settings, and ask-judge.conf's `conf` keys.
     pub fn load(conf: &[&str]) -> Result<Ctx, String> {
-        let bin = crate::front::local()?.join("bin");
+        let bin = fleet_base::checkout::local()?.join("bin");
         let mut vars: HashMap<String, String> = Self::defaults(&bin).into_iter().collect();
         for (k, v) in std::env::vars() {
             if k.starts_with("AGENT_ASK_") && (!v.is_empty() || !vars.contains_key(&k)) {
@@ -303,7 +303,7 @@ impl Ctx {
         }
         use agent_core::shlib::{colour, judge_words};
         let shared = [
-            ("EX_BUDGET", crate::EX_TEMPFAIL.to_string()),
+            ("EX_BUDGET", fleet_base::EX_TEMPFAIL.to_string()),
             ("JUDGE_HARD_STOPS", judge_words("HARD_STOPS")),
             ("JUDGE_HUMAN_CRITERIA", judge_words("HUMAN_CRITERIA")),
             ("JUDGE_LEVELS", judge_words("LEVELS")),
@@ -369,32 +369,46 @@ fn parse_defaults(text: &str, mut known: Vec<(String, String)>) -> Vec<(String, 
     out
 }
 
-/// The `agent-queue ask-holds` read: the items held behind an ask, and whether the read worked.
+/// The `agent-queue ask-holds` read: the items held behind an ask, the items carrying one as their merge
+/// ask, and whether the read worked.
 /// An empty read must not show every queue-held ask as free, so a closer with no human acts only
 /// when `read` is true.
 pub struct Queue {
     pub read: bool,
     /// `(slug, ask id, releasing options)` each.
     pub holds: Vec<(String, String, String)>,
+    /// `(slug, ask id)` each: an item that records the ask as its `merge_ask`, so it carries the answer
+    /// (dispatch reads the approve from the ask) without being held on it.
+    pub carries: Vec<(String, String)>,
 }
 
 impl Queue {
     fn load(queue_cmd: &str) -> Queue {
         let r = run(&with(queue_cmd, &["ask-holds"]), &Opt::quiet());
-        let holds = r
-            .out
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|l| {
-                let mut c = l.splitn(3, '\t');
-                let mut next = || c.next().unwrap_or("").to_string();
-                (next(), next(), next())
-            })
-            .collect();
+        let (mut holds, mut carries) = (Vec::new(), Vec::new());
+        for l in r.out.lines().filter(|l| !l.is_empty()) {
+            let mut c = l.splitn(4, '\t');
+            let mut next = || c.next().unwrap_or("").to_string();
+            let (slug, ask, opts, kind) = (next(), next(), next(), next());
+            if kind == "merge_ask" {
+                carries.push((slug, ask));
+            } else {
+                holds.push((slug, ask, opts));
+            }
+        }
         Queue {
             read: r.ok(),
             holds,
+            carries,
         }
+    }
+
+    /// The item that carries ask `id`'s answer as its merge ask, if one does.
+    pub fn carrier(&self, id: &str) -> Option<&str> {
+        self.carries
+            .iter()
+            .find(|(_, a)| a == id)
+            .map(|(slug, _)| slug.as_str())
     }
 
     /// Whether an active queue item is held behind ask `id`.
@@ -487,7 +501,7 @@ impl Env {
             });
         let conf = format!("{agents}/{id}.conf");
         let conf = std::path::Path::new(&conf);
-        let on = match crate::front::settings() {
+        let on = match fleet_base::checkout::settings() {
             Ok(s) => s.runner_enabled(id, conf),
             Err(e) => {
                 eprintln!(
@@ -564,14 +578,18 @@ mod tests {
 
     #[test]
     fn the_queue_holds_by_whole_id_from_one_read_and_an_unread_queue_holds_nothing() {
-        use crate::test_util::{logging_stub, Scratch};
+        use fleet_base::test_util::{logging_stub, Scratch};
         let s = Scratch::new("holds");
         let q = Queue::load(&logging_stub(
             &s.0,
             0,
-            "fix-menu\tK1\tyes|go\nship\tK1\t\nother\tK12\tok\n",
+            "fix-menu\tK1\tyes|go\nship\tK1\t\nother\tK12\tok\nreview\tM1\t\tmerge_ask\n",
         ));
         assert!(q.read);
+        // A merge ask's item carries it and is not held on it.
+        assert_eq!(q.carrier("M1"), Some("review"));
+        assert!(!q.waits("M1") && q.carrier("K1").is_none());
+        assert_eq!(q.holds.len(), 3);
         assert!(q.waits("K1") && q.waits("K12"));
         assert!(!q.waits("K") && !q.waits("fix-menu"));
         assert_eq!(q.holds[1], ("ship".into(), "K1".into(), String::new()));

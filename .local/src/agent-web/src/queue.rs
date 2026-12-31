@@ -254,11 +254,10 @@ pub fn routes() -> Router<Shared> {
 }
 
 /// A table row: its item (`item_view`) plus `start` (its place in the start order, ready items
-/// only), whether it is stuck (`state_word`, `stuck`; why is the qt table's title cell, flow::items) and the cells the row's own columns hold (`Row::val`, what a filter on them matches):
+/// only), whether it is stuck (`state_word`, `stuck`; why is the qt table's title cell, flow::items) and the cells its task row holds (`tasks::queue_row`, what a filter on them matches):
 /// `waits_for`, `source`, `row_id`, `ci` (a review row's PR as the PR store has it, else its own session's PR CI state) and `ci_tone` (its hue,
 /// `vocab::tone`).
 pub(crate) fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
-    use hub_core::table::Row;
     let mut v = item_view(r.item, now);
     if let Some(n) = r.start {
         v["start"] = n.into();
@@ -267,21 +266,18 @@ pub(crate) fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serd
     if r.stuck() {
         v["stuck"] = true.into();
     }
-    for (key, col) in [
-        ("waits_for", "hold"),
-        ("source", "from"),
-        ("row_id", "row"),
-        ("ci", "ci"),
+    let ci = r.ci();
+    for (key, val) in [
+        ("waits_for", r.hold()),
+        ("source", r.item.source().map(str::to_string)),
+        ("row_id", r.item.board_row().map(|(_, id)| id.to_string())),
+        ("ci", ci.clone()),
     ] {
-        if let Some(t) = r.val(col).shown() {
+        if let Some(t) = val {
             v[key] = t.into();
         }
     }
-    if let Some(l) = r
-        .val("ci")
-        .shown()
-        .and_then(|c| hub_core::vocab::tone(&[], &c))
-    {
+    if let Some(l) = ci.and_then(|c| hub_core::vocab::tone(&[], &c)) {
         v["ci_tone"] = serde_json::to_value(l).unwrap_or_default();
     }
     v
@@ -330,7 +326,7 @@ pub async fn read_candidates() -> ApiResult<Arc<Candidates>> {
     let path = hub_core::boards::candidates_file();
     let at = hub_queue::snapshot_key(&path);
     let read = async move {
-        tokio::task::spawn_blocking(move || hub_queue::candidates(&path))
+        tokio::task::spawn_blocking(move || hub_queue::candidates_here(&path))
             .await
             .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
             .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))

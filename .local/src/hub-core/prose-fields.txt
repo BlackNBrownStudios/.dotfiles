@@ -114,6 +114,7 @@ key driver
 key due
 key due_at
 key due_on
+key dup # the row id a dup-closed row folded into (tasks.rs)
 key effect_mode
 key ended
 key ended_at
@@ -315,6 +316,7 @@ key route
 key route_key
 key route_model
 key route_transport
+key row # the row id a waiting line was filed as (intake_review.rs Line)
 key row_id
 key row_ids
 key row_text # a board row as typed, tags and all; its title and summary are read from it (tasks.rs)
@@ -395,6 +397,7 @@ key tok_open # the tool rows opened on the tokens section, each a path like Bash
 key tool
 key tools
 key total
+key trace # the intake trace id a waiting line joins, read on open (intake_review.rs Line)
 key tree
 key ts
 key unchecked
@@ -431,5 +434,6 @@ key work # a work class from spend-work/classes, a spend cut's facet value (cost
 key worker
 key workflow
 key workflows
+key writer # who wrote a waiting line: its #from/ tag or the inbox step's by (intake_review.rs Line)
 key written
 

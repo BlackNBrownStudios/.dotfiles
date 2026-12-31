@@ -255,8 +255,14 @@ fn owner_human_from_a_session_takes_only_a_row_with_a_capability_key() {
         c.output().unwrap()
     };
     let session = [("AGENT_QUEUE_ITEM", "ar-9")];
+    // Its own exit status (4), so fleet-dispatch's sheet asks for the key, never offers the move again (ar-12358).
     let refused = |o: &Output, why: &str| {
-        assert!(!o.status.success(), "taken: {}", err(o));
+        assert_eq!(
+            o.status.code(),
+            Some(4),
+            "taken or failed otherwise: {}",
+            err(o)
+        );
         assert!(err(o).contains(why), "{}", err(o));
     };
     let before = h.sheet();

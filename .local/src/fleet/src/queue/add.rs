@@ -15,11 +15,11 @@ use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
 use super::{gatetag, takes, writers};
-use crate::call::{Call, EX_TEMPFAIL};
-use crate::front;
 use crate::store::caller::Caller;
 use agent_core::admission::Table;
 use agent_core::forge::pr_ref;
+use fleet_base::call::{Call, EX_TEMPFAIL};
+use fleet_base::checkout;
 use project_map::Registry;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ const DESK_START_MIN: &str = "10"; // mechanism: the hold world's --desk-start-m
 /// A --running add with this caller: whose kind, item, session and tool decide its pulls.
 impl Caller {
     /// The human, in an interactive Claude session (not a terminal).
-    fn human_session(&self) -> bool {
+    pub fn human_session(&self) -> bool {
         self.human() && self.claude && !self.headless
     }
 
@@ -64,11 +64,19 @@ impl Caller {
         from == "human" && self.human() && self.item.is_empty()
     }
 
-    /// The `from` of a --running record that names no --from or --want (ar-4154).
-    fn running_from(&self) -> String {
-        if !self.item.is_empty() {
-            format!("item:{}", self.item)
-        } else if !self.session.is_empty() {
+    /// The `from` of a --running record that names no --from or --want (ar-4154): the claude found
+    /// above the caller, else the ids `fleet-host-run` forwards (`env_session`, `env_item`), since a
+    /// worker's process tree shows no claude above sshd (ar-11257). As in [`Caller::who`], they only
+    /// ever name a session, never clear one.
+    fn running_from(&self, env_session: &str, env_item: &str) -> String {
+        let (item, session) = if self.claude {
+            (self.item.clone(), self.session.clone())
+        } else {
+            (self.works(env_item), self.who(env_session, ""))
+        };
+        if !item.is_empty() {
+            format!("item:{item}")
+        } else if !session.is_empty() {
             "session".into()
         } else {
             "human".into()
@@ -168,7 +176,7 @@ fn flag(b: bool) -> String {
 /// A bash probe's stdout, its trailing newlines cut as `$(...)` cuts them; its stderr is the
 /// caller's, so a refusal it prints reaches the human.
 pub(super) fn probe(prog: &Path, args: &[&str]) -> (i32, String) {
-    match crate::output(
+    match fleet_base::output(
         Command::new(prog)
             .args(args)
             .stdin(Stdio::null())
@@ -283,7 +291,12 @@ fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
 }
 
 /// A `from` the queue knows (add_check_args).
+/// A control character (a newline) would write a frontmatter line of its own, and the env's
+/// `AGENT_QUEUE_ITEM` reaches here as `item:<slug>` (running_from), so neither path may carry one.
 fn from_known(from: &str) -> bool {
+    if from.chars().any(char::is_control) {
+        return false;
+    }
     let after = |p: &str| from.strip_prefix(p).is_some_and(|r| !r.is_empty());
     let board = from
         .strip_prefix("board:")
@@ -344,13 +357,13 @@ fn drop_phase_env() {
 /// when it is agent-queue and its file is still there, else the one in that bin, for a verb run inside
 /// another tool (crate::kept, hub.rs) or after a deploy removed this file. Both are found from the binary, never from a path baked in at build time.
 pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
-    entry_of(&front::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
+    entry_of(&checkout::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
 }
 
 /// [`own_entry`] of the binary that is or was at EXE (ar-11429: a deploy removed the target folder under an hour-long
 /// merge queue wait, and its stamp's in-process agent-queue could not find its checkout).
 fn entry_of(exe: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let bin = front::local_of(exe)?.join("bin");
+    let bin = checkout::local_of(exe)?.join("bin");
     let name = super::TOOL.name;
     if exe.file_name().is_some_and(|f| f == name) && exe.is_file() {
         return Ok((exe.to_path_buf(), bin));
@@ -648,7 +661,8 @@ fn check(
         return no(format!("--weight is heavy or light, not {}", a.weight));
     }
     if a.running && !a.from_given && a.want.is_empty() {
-        a.from = caller.running_from();
+        let env = |k| crate::env_set(k).unwrap_or_default();
+        a.from = caller.running_from(&env("CLAUDE_CODE_SESSION_ID"), &env("AGENT_QUEUE_ITEM"));
     }
     if !from_known(&a.from) {
         return no(format!("--from is human, session, shepherd, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board:<project>:<key>, not {}", a.from));
@@ -928,7 +942,7 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         if store::header(&f, "overlaps").is_some_and(|v| !v.is_empty()) {
             return;
         }
-        let set = crate::status(
+        let set = fleet_base::status(
             Command::new(&s.entry)
                 .args(["set", o, &format!("overlaps={slug}")])
                 .stdin(Stdio::null())
@@ -949,7 +963,7 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         return;
     };
     let msg = format!("agent-queue: {slug} (a session started by hand) works a row like this item's ({o}): agent-queue show {slug}. Check its work before you build the same thing.");
-    let sent = crate::status(
+    let sent = fleet_base::status(
         Command::new("agent-panel")
             .args(["send", "--wait", "0", "--pane", &pane, &msg])
             .stdin(Stdio::null())
@@ -964,7 +978,7 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
 
 /// The pane of session `sid` on this machine, when it is not waiting on a dialog.
 fn pane_of(sid: &str) -> Option<String> {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new("agent-panel")
             .args(["list", "--json"])
             .stdin(Stdio::null())
@@ -972,7 +986,7 @@ fn pane_of(sid: &str) -> Option<String> {
     )
     .ok()?;
     String::from_utf8_lossy(&o.stdout).lines().find_map(|l| {
-        let v = crate::json::parse(l)?;
+        let v = fleet_base::json::parse(l)?;
         let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
         (s("session_id") == sid && s("status") != "waiting" && s("host").is_empty())
             .then(|| s("pane"))
@@ -989,14 +1003,14 @@ mod tests {
     /// a removed file is `front::exe_path`'s test; the timed-out wait's stamp is `land::queue::waits`'.
     #[test]
     fn a_binary_deleted_under_its_run_still_finds_its_checkouts_agent_queue_ar_11429() {
-        let s = crate::test_util::Scratch::new("own-entry");
+        let s = fleet_base::test_util::Scratch::new("own-entry");
         let (release, bin) = (
             s.0.join(".local/src/target/release"),
             s.0.join(".local/bin"),
         );
         std::fs::create_dir_all(s.0.join(".local/lib")).unwrap();
         let (land, queue) = (release.join("agent-land"), release.join("agent-queue"));
-        crate::test_util::write(&queue, "");
+        fleet_base::test_util::write(&queue, "");
         let want = Ok((bin.join("agent-queue"), bin.clone()));
         // a live agent-queue is its own entry; any other tool runs its checkout's
         assert_eq!(entry_of(&queue), Ok((queue.clone(), bin.clone())));
@@ -1090,6 +1104,7 @@ mod tests {
         assert!(!from_known("board:x"));
         assert!(!from_known("auto:"));
         assert!(!from_known("bot"));
+        assert!(!from_known("item:x\nsession: forged"));
         assert!(item_line("item: ar-1.p2"));
         assert!(!item_line("item: Ar-1"));
     }
@@ -1120,10 +1135,35 @@ mod tests {
         assert!(c(r#"{"kind":"dispatch"}"#).pull());
         assert!(!c(r#"{"kind":"human","item":"ar-1"}"#).at_hand("human"));
         assert_eq!(
-            c(r#"{"kind":"dispatch","item":"ar-1"}"#).running_from(),
+            c(r#"{"kind":"dispatch","item":"ar-1"}"#).running_from("", ""),
             "item:ar-1"
         );
         assert!(human.hand("human", true) && !human.hand("session", true));
+    }
+
+    #[test]
+    fn a_running_from_with_no_claude_found_is_the_forwarded_ids_and_a_claude_found_keeps_its_own() {
+        let from = |j: &str, s: &str, i: &str| Caller::parse(j).running_from(s, i);
+        // over ssh (fleet-host-run, ar-11257): the worker's tree shows no claude, only the forwarded ids
+        let ssh = r#"{"kind":"human"}"#;
+        assert_eq!(from(ssh, "s1", "ar-9"), "item:ar-9");
+        assert_eq!(from(ssh, "s1", ""), "session");
+        assert_eq!(from(ssh, "", ""), "human");
+        // a claude found decides: the environment neither names another item nor makes it a session
+        let own = r#"{"kind":"human","claude":true,"session":"s1"}"#;
+        assert_eq!(from(own, "s2", "ar-9"), "session");
+        assert_eq!(
+            from(r#"{"kind":"human","claude":true}"#, "s2", "ar-9"),
+            "human"
+        );
+        assert_eq!(
+            from(
+                r#"{"kind":"session","claude":true,"item":"ar-1"}"#,
+                "",
+                "ar-9"
+            ),
+            "item:ar-1"
+        );
     }
 
     #[test]

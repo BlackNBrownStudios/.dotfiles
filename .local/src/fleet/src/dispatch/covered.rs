@@ -4,10 +4,10 @@
 
 use super::sys;
 use super::walk::Workers;
-use crate::call::say;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::switches;
 use crate::text::head_tag;
+use fleet_base::call::say;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -122,20 +122,20 @@ pub fn verb(_: &[String]) -> i32 {
 
 /// Each of `names` the walk leaves rows of out by the project's own gates, with why, in their order:
 /// no lab project of DISPATCH_PROFILES, no lab stage, no repo mapped, no checkout here, or a draft,
-/// which lists only its stage rollup rows and the rows under them. A failed read is an Err, never
-/// "no lab stage" for a project that has one.
-pub(super) fn unlisted_projects(names: &[&str]) -> Result<Vec<(String, String)>, String> {
+/// which lists only its stage rollup rows and the rows under them. The last field says it is a draft.
+/// A failed read is an Err, never "no lab stage" for a project that has one.
+pub(super) fn unlisted_projects(names: &[&str]) -> Result<Vec<(String, String, bool)>, String> {
     let stages = crate::env_set("LAB_STAGES").unwrap_or_default();
     let ladder: Vec<&str> = stages.split_whitespace().collect();
     if ladder.is_empty() {
         return Err("unlisted_projects: no lab stages (notes projects --stages)".into());
     }
     let profiles = crate::env_set("DISPATCH_PROFILES").unwrap_or_default();
-    let mut why: Vec<(String, String)> = names
+    let mut why: Vec<(String, String, bool)> = names
         .iter()
         .map(|n| {
             let w = format!("it is no lab project of profile {profiles} (notes projects)");
-            (n.to_string(), w)
+            (n.to_string(), w, false)
         })
         .collect();
     let map = project_map::Registry::from_path(&sys::map_path());
@@ -150,7 +150,7 @@ pub(super) fn unlisted_projects(names: &[&str]) -> Result<Vec<(String, String)>,
             let mut f = l.split('\t');
             let (name, sheet) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
             // one already listed in full by an earlier profile stays listed
-            let Some(slot) = why.iter_mut().find(|(n, w)| n == name && !w.is_empty()) else {
+            let Some(slot) = why.iter_mut().find(|(n, w, _)| n == name && !w.is_empty()) else {
                 continue;
             };
             let page = front_page(sheet).ok_or_else(|| {
@@ -158,20 +158,24 @@ pub(super) fn unlisted_projects(names: &[&str]) -> Result<Vec<(String, String)>,
             })?;
             let stage = page_stage(&page, &ladder);
             let repo = map.as_ref().and_then(|m| m.repo_path(name));
+            slot.2 = false;
             slot.1 = match (stage, repo) {
                 (None, _) => format!("it has no lab stage ({})", ladder.join(", ")),
                 (_, None) => "its project map names no repo".to_string(),
                 (_, Some(r)) if !Path::new(r).is_dir() => {
                     format!("no checkout of {r} on {}", crate::hosts::short_name())
                 }
-                (Some(s), _) if !dispatchable(s, &ladder) => format!(
-                    "it is a draft (stage {s}): only its stage rollup rows and the rows under them dispatch"
-                ),
+                (Some(s), _) if !dispatchable(s, &ladder) => {
+                    slot.2 = true;
+                    format!(
+                        "it is a draft (stage {s}): only its stage rollup rows and the rows under them dispatch"
+                    )
+                }
                 _ => String::new(),
             };
         }
     }
-    why.retain(|(_, w)| !w.is_empty());
+    why.retain(|(_, w, _)| !w.is_empty());
     Ok(why)
 }
 

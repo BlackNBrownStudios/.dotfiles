@@ -7,11 +7,11 @@
 
 use super::addcheck::{self, Checks};
 use super::admitops::v;
-use super::cli::{read_shared, EX_NO};
+use super::cli::{read_shared, QueueCall, EX_NO};
 use super::{hold, owners};
-use crate::call::Call;
-use crate::clock;
 use crate::machine::Machine;
+use fleet_base::call::Call;
+use fleet_base::clock;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 
@@ -165,7 +165,7 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
 #[cfg(test)]
 mod tests {
     use super::super::cli::run;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn exit(dir: &std::path::Path, args: &[&str]) -> i32 {
         let mut v: Vec<String> = args.iter().map(|a| a.to_string()).collect();
@@ -190,7 +190,7 @@ mod tests {
             addcheck::EX_OWNED
         );
         assert_eq!(check(&["--story-board", "ar", "--story-row", "ar-2"]), 0);
-        assert_eq!(check(&["--nope", "x"]), crate::call::EX_USAGE);
+        assert_eq!(check(&["--nope", "x"]), fleet_base::call::EX_USAGE);
     }
 
     /// A queue lock that stays busy: the check could not run, so the call stops as the bash `|| die

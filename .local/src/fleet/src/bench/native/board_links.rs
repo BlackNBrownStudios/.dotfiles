@@ -18,8 +18,8 @@
 use super::conf;
 use super::io::Cache;
 use crate::bench::chain::rowkey;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 /// The object as one compact JSON line, or None when the board feed cannot be read.
@@ -185,7 +185,7 @@ fn orphans(r: &Reads, rows: &[&Value], byid: &HashMap<&str, Vec<&Value>>) -> Opt
         for o in byid.get(s.as_str()).into_iter().flatten() {
             let key = format!("{}:{s}", o.at("project").text());
             if *o.at("automation") != Value::Bool(false)
-                && o.at("type").as_str() != Some("epic")
+                && !agent_core::rows::is_epic(o.at("type").as_str())
                 && own.as_deref() != Some(key.as_str())
                 && !worked.contains(&key)
             {
