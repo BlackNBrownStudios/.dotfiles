@@ -220,7 +220,8 @@ case "$url" in */pulls/9 | */pulls/10) cat "$NOTES_FIXTURE/fj.pr" ;; *) exit 22 
   rm -rf "$co/.forgejo"
   git -C "$co" remote remove forgejo
   gh_script 'echo "gh $*" >> "$NOTES_FIXTURE/calls.log"; echo MERGED'
-  run agent-queue glue pr-state "$ref" --now
+  # The checkout's own: the read finds forgejo-token beside its binary, which the sandbox's copy has none of.
+  run "$REPO_ROOT/.local/bin/agent-queue" glue pr-state "$ref" --now
   assert_success
   assert_output OPEN
   run item_brief "$it" claude
@@ -232,7 +233,7 @@ case "$url" in */pulls/9 | */pulls/10) cat "$NOTES_FIXTURE/fj.pr" ;; *) exit 22 
   assert_equal "$(agent-queue show pr-o-game-12 --json | jq -r .state)" queued
   # Once this PR merges, its own forge supplies the proof, with no mirror lookup.
   fj_pr merged
-  run agent-queue glue pr-state "$ref" --now
+  run "$REPO_ROOT/.local/bin/agent-queue" glue pr-state "$ref" --now
   assert_success
   assert_output MERGED
 }
