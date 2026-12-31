@@ -1,5 +1,4 @@
-//! `kblab setting set` and `end` on a `who: human` key: the real kblab, `settings` script and
-//! agent-core CLI, on a registry and a store in a temp dir (ar-11144).
+//! `kblab setting set` and `end` on a `who: human` key: the real kblab and `settings` CLI, on a registry and a store in a temp dir (ar-11144).
 
 use agent_core::scratch::Scratch;
 use std::os::unix::fs::symlink;
@@ -18,34 +17,33 @@ impl Sandbox {
         let dir = Scratch::new(&format!("kblab-setting-{tag}"));
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         std::fs::write(dir.join("registry.json"), REGISTRY).unwrap();
-        let settings = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/bin/settings");
-        symlink(settings, dir.join("bin/settings")).unwrap();
-        let core = Path::new(env!("CARGO_BIN_EXE_kblab"))
+        let settings = Path::new(env!("CARGO_BIN_EXE_kblab"))
             .with_file_name("examples")
-            .join("agent-core");
+            .join("settings");
         assert!(
-            core.exists(),
+            settings.exists(),
             "{} is not built: run cargo test with no --test, which builds the examples",
-            core.display()
+            settings.display()
         );
-        symlink(core, dir.join("bin/agent-core")).unwrap();
+        symlink(settings, dir.join("bin/settings")).unwrap();
         Sandbox(dir)
     }
 
     /// `kblab setting <words>`, with `session` the only agent variable in its env.
     fn setting(&self, words: &[&str], session: Option<(&str, &str)>) -> Output {
         let path = std::env::var("PATH").unwrap();
-        Command::new(env!("CARGO_BIN_EXE_kblab"))
-            .arg("setting")
-            .args(words)
-            .env_clear()
-            .env("PATH", format!("{}/bin:{path}", self.0.display()))
-            .env("HOME", self.0.as_os_str())
-            .env("SETTINGS_REGISTRY", self.0.join("registry.json"))
-            .env("SETTINGS_OVERRIDES", self.0.join("overrides"))
-            .envs(session)
-            .output()
-            .unwrap()
+        fleet_base::output(
+            Command::new(env!("CARGO_BIN_EXE_kblab"))
+                .arg("setting")
+                .args(words)
+                .env_clear()
+                .env("PATH", format!("{}/bin:{path}", self.0.display()))
+                .env("HOME", self.0.as_os_str())
+                .env("SETTINGS_REGISTRY", self.0.join("registry.json"))
+                .env("SETTINGS_OVERRIDES", self.0.join("overrides"))
+                .envs(session),
+        )
+        .unwrap()
     }
 
     fn file(&self, name: &str) -> String {

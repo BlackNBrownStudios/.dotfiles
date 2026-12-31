@@ -1,0 +1,5 @@
+auth	1	the human must answer now: a 2FA code, passkey, CAPTCHA or Allow prompt
+legal	2	partner and developer program sign-ups, agreements, tax, bank, content ratings
+release	3	console steps a release waits on: first upload, app record, depot or branch, review submit
+listing	4	store text, art, screenshots
+other	5	setup, exploration, anything else (the default)

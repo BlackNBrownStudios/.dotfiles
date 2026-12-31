@@ -28,7 +28,7 @@ pub(super) fn human_typed(line: &str) -> bool {
 
 /// The words of a message the human sent while the session worked. The harness queues it and
 /// delivers it mid-turn as a `queued_command` attachment, never as a user entry, so read only as
-/// a user entry an answer typed mid-turn was refused (ar-5269: 'ok yes' in session dde1b8cd). A
+/// a user entry an answer typed mid-turn was refused ('ok yes' was one). A
 /// task notice or a peer's message queued the same way names another origin and is not theirs.
 pub(super) fn queued_prompt(line: &str) -> Option<String> {
     if !line.contains("\"queued_command\"") {
@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn harness_text_follows_the_table() {
         // Each table line opens a prompt nobody typed; another session's idle notice is one
-        // (ar-3487: two cancelled an ask as the human's reply).
+        // (a cancelled ask must not read as the human's reply).
         let mut n = 0;
         for h in crate::prefixes::harness_prefixes() {
             let line =

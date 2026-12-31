@@ -5,13 +5,11 @@
 use super::{hold::World, owners::Item};
 use fleet_base::test_util::{write, Scratch};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// A program at `p` that runs `body` under sh.
 pub fn script(p: &Path, body: &str) -> String {
-    write(p, &format!("#!/bin/sh\n{body}\n"));
-    fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+    agent_core::exec_stub::write_exec(p, &format!("#!/bin/sh\n{body}\n"));
     p.display().to_string()
 }
 

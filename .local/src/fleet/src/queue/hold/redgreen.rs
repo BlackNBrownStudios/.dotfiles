@@ -115,6 +115,7 @@ impl Eval<'_> {
         let out = if rc == 0 { out } else { String::new() };
         if rc == 0 || rc == 1 {
             let _ = fs::create_dir_all(&self.w.pr_cache);
+            // lossy: a cache; a lost one is asked again on the next read
             let _ = agent_core::files::replace_private(&f, out.as_bytes());
         }
         out

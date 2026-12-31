@@ -979,16 +979,17 @@ fn lint(rows: &[String]) -> bool {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
-    let mut lint = Command::new(format!("{root}/.local/bin/comms-lint"))
-        .args(["--channel", "phone", "-"])
-        .env(
-            "COMMS_CHANNELS",
-            format!("{root}/.config/comms-lint/channels.toml"),
-        )
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut lint = fleet_base::spawn(
+        Command::new(format!("{root}/.local/bin/comms-lint"))
+            .args(["--channel", "phone", "-"])
+            .env(
+                "COMMS_CHANNELS",
+                format!("{root}/.config/comms-lint/channels.toml"),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null()),
+    )
+    .unwrap();
     let mut stdin = lint.stdin.take().unwrap();
     stdin.write_all(rows.join("\n").as_bytes()).unwrap();
     drop(stdin);

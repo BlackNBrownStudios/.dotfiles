@@ -83,7 +83,7 @@ impl Reads {
 }
 
 /// An earlier run of the item was OOM-killed on this machine: `oom:` lists it.
-fn oom_here(it: &Value, me: &str) -> bool {
+pub(super) fn oom_here(it: &Value, me: &str) -> bool {
     let oom = it.at("oom").as_str().unwrap_or("");
     !me.is_empty() && oom.split(' ').any(|h| h == me)
 }
@@ -127,8 +127,8 @@ fn holds(p: &Placer, host: &str, r: &Reads, chit: &mut i64) -> Option<Hold> {
         return None;
     }
     if let Some(mut why) = p.own_checkout_why() {
-        // A stack on another repo's PR is never placed (host_agent), so no worker could take it.
-        if !p.stacked_elsewhere() {
+        // An item stacked on a PR of an unmapped repo is no worker's to take.
+        if !p.stray {
             why += ", and no fleet worker with one takes it now";
         }
         return Some(Hold::new(why, "no checkout here", "checkout"));
@@ -158,7 +158,7 @@ fn pick(p: &mut Placer, items: Vec<Value>, r: &Reads) -> Picked {
         full: true,
         ..Picked::default()
     };
-    for it in items {
+    for mut it in items {
         p.take(it.clone());
         let need = i64::from(item_units(&it));
         let agent = p.host_agent();
@@ -189,6 +189,8 @@ fn pick(p: &mut Placer, items: Vec<Value>, r: &Reads) -> Picked {
             _ => {}
         }
         let Some(hold) = hold else {
+            // The checkout its worktree is cut in, which queue.sh marks when its pool is full.
+            it.put("cut_dir", Value::Str(p.dir.clone()));
             out.item = Some((it, host));
             return out;
         };
@@ -316,7 +318,7 @@ fn pick_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::super::lease::Lease;
-    use super::super::route::tests::{placer, repo_at};
+    use super::super::route::tests::{map_at, placer, repo_at};
     use super::*;
 
     fn v(s: &str) -> Value {
@@ -343,6 +345,18 @@ mod tests {
         p.t.maps.remove("probe");
         p.t.set("var", "units_free", units_free);
         p
+    }
+
+    #[test]
+    fn a_picked_stacked_item_carries_its_pr_s_checkout_for_the_full_pool_mark() {
+        let mut p = here_only("3");
+        // A path every machine has stands for the PR's repo; the project's own is not cloned here.
+        let map =
+            r#"{"paths":{"/nowhere":"dot","/":"app"},"trackers":{"app":{"github":"o/other"}}}"#;
+        map_at(&mut p, map);
+        let it = r#"{"slug":"a","project":"dot","stacked_on":"b=o/other#1"}"#;
+        let got = pick(&mut p, items(&[it]), &reads(""));
+        assert_eq!(key_text(&got.item.unwrap().0, "cut_dir"), "/");
     }
 
     #[test]

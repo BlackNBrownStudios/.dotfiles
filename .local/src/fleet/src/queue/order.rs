@@ -210,7 +210,7 @@ pub(crate) fn str_or_empty<'a>(it: &'a Value, k: &str) -> Result<&'a str, String
 }
 
 /// jq's `$` at a test's end: the end, or just before a final newline.
-fn strip_nl(s: &str) -> &str {
+pub(crate) fn strip_nl(s: &str) -> &str {
     s.strip_suffix('\n').unwrap_or(s)
 }
 
@@ -769,6 +769,7 @@ fn write_cache(
     }
     for (d, key) in keep {
         let v = counts_value(fresh.get(d).unwrap_or(&Counts::new())).to_json();
+        // lossy: the cache; the next listing counts that day again
         let _ =
             agent_core::files::replace(&Path::new(cd).join(d), format!("{key}\n{cfg_text}\n{v}\n"));
     }

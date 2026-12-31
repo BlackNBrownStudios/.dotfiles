@@ -176,7 +176,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries // "", .note] | join("|")')" 'review||PR o/game#12 is worked by queue item land-fix-crash'
   # NEGATIVE CONTROL: a step that lands another PR is no owner of this one, so the lander starts
   agent-queue set land-fix-crash 'title=land o/game#13 once the forge answers' >/dev/null
-  run cmd_reap
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
 }
 
@@ -197,7 +197,7 @@ load 'fleet_dispatch_reap_pr'
   run agent-queue move land-private running
   assert_failure
   fix_ended "$h1" PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   assert_equal "$(agent-queue show land-private --json | jq -r .state)" queued
   # The merge alone lets it start.

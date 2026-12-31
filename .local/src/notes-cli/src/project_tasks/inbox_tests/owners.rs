@@ -12,7 +12,7 @@ fn queue(v: &Vault, rc: i32) -> String {
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n[ {rc} = 3 ] && printf '%s\\tfix-item\\trunning\\t\\n' \"$3\"\nexit {rc}\n",
         asked.display()
     );
-    crate::exec_stub::write_exec(&bin, &script);
+    agent_core::exec_stub::write_exec(&bin, &script);
     bin.to_string_lossy().into_owned()
 }
 

@@ -59,6 +59,7 @@ impl Eval<'_> {
             .filter(|_| rc == 0)
             .and_then(|l| fs::metadata(l).ok()?.modified().ok());
         let _ = fs::create_dir_all(&self.w.pr_cache);
+        // lossy: a PR state cache; a lost one is asked again on the next read
         let _ = fs::write(&f, format!("{state}\n"));
         if let Some(t) = listed {
             let _ = fs::File::options()

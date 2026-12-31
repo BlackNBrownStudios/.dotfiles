@@ -464,15 +464,7 @@ fn a_promote_that_keeps_the_mtime_is_a_new_snapshot() {
     let f = dir.join("candidates.jsonl");
     std::fs::write(&f, "a\n").unwrap();
     let before = snapshot_key(&f).unwrap();
-    let t = dir.join("candidates.jsonl.1");
-    std::fs::write(&t, "").unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(&t)
-        .unwrap()
-        .set_modified(before.0)
-        .unwrap();
-    std::fs::rename(&t, &f).unwrap();
+    agent_core::files::replace_stamped(&f, b"", before.0).unwrap();
     let after = snapshot_key(&f).unwrap();
     assert_eq!(after.0, before.0, "touch -r kept the pass's mtime");
     assert_ne!(after, before, "the rename is still a new key");

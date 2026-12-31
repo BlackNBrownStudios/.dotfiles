@@ -9,11 +9,12 @@ use super::hold;
 use super::owners;
 use super::plan;
 use super::planfile;
+use super::planrefresh;
 use super::planrun::{By, Run, R};
 use super::planscan;
 use super::plantakes::{self, Worked};
 use super::store;
-use super::story;
+use super::story::{self, Notes};
 use super::writers;
 use crate::plans;
 use fleet_base::ere::Ere;
@@ -105,32 +106,51 @@ fn marked_holder(
         .map(|it| it.slug.clone())
 }
 
+/// Where a board row sits: (project, profile, lane).
+pub(super) type Place = (String, String, String);
+
+/// The [`Place`] of board row `r`.
+pub(super) fn place_of(r: &Value) -> Place {
+    // jq's `// ""`: a null or missing field is empty, not the word.
+    let get = |k: &str| match r.at(k).text().as_str() {
+        "null" => String::new(),
+        t => t.to_string(),
+    };
+    let lane = match get("owner") {
+        l if l.is_empty() => "agent".into(),
+        l => l,
+    };
+    (r.at("project").text(), get("profile"), lane)
+}
+
+/// Row `id`'s details made `brief`: the exit of the notes call and what it said.
+pub(super) fn brief_row(
+    n: &dyn Notes,
+    (proj, prof, lane): &Place,
+    id: &str,
+    brief: &str,
+) -> (i32, String) {
+    let brief = format!("--brief={brief}");
+    let mut args: Vec<&str> = vec!["ptask", proj];
+    if lane == "agent" {
+        args.extend(["--owner", "agent"]);
+    }
+    args.extend(["edit", id, "--allow-unbriefed", &brief]);
+    story::merged(n, prof, &args)
+}
+
 impl Run<'_> {
     /// plan_row_where: (project, profile, lane) of a row on the board this add read.
     pub(super) fn row_where(&self, id: &str) -> (String, String, String) {
         let Some(b) = &self.board else {
             return Default::default();
         };
-        for r in b.at("rows").items() {
-            if r.at("id").text() == id {
-                // jq's `// ""`: a null or missing field is empty, not the word.
-                let get = |k: &str| match r.at(k).text().as_str() {
-                    "null" => String::new(),
-                    t => t.to_string(),
-                };
-                let lane = get("owner");
-                return (
-                    r.at("project").text(),
-                    get("profile"),
-                    if lane.is_empty() {
-                        "agent".into()
-                    } else {
-                        lane
-                    },
-                );
-            }
-        }
-        Default::default()
+        b.at("rows")
+            .items()
+            .iter()
+            .find(|r| r.at("id").text() == id)
+            .map(place_of)
+            .unwrap_or_default()
     }
 
     /// phase_picked: the group is queued, as no --phase was given or it names one of `phases`.
@@ -414,6 +434,7 @@ impl Run<'_> {
         if self.fresh.is_empty() && self.narrow.is_empty() {
             self.raise_rows(); // a mark added to a filed plan is the whole point of this re-add
             self.stamp();
+            self.refresh_rows(); // so is an edited line
             return Err(addops::die(self.nothing_fresh()));
         }
         for s in &self.fresh {
@@ -653,6 +674,18 @@ impl Run<'_> {
         }
     }
 
+    /// The open rows whose plan line was edited since they were filed, briefed again (planrefresh.rs). Not
+    /// one the narrowing briefs.
+    pub(super) fn refresh_rows(&self) {
+        let Some(b) = &self.board else { return };
+        let skip = self
+            .narrow
+            .iter()
+            .filter_map(|(s, _)| self.rowof.get(s).cloned())
+            .collect();
+        planrefresh::refresh(self.n, b, &self.planf, &self.rows, &skip, self.a.dry);
+    }
+
     /// Each row [`Self::narrow_rows`] narrowed or moved gets the brief its lines built and its P label, once
     /// the phases are filed and its waiters gated: the brief is what tells a later add the row was split.
     /// A row in `keep` keeps its brief, so the next add sees the split again (ar-12634).
@@ -685,16 +718,10 @@ impl Run<'_> {
             } else {
                 proj
             };
-            let brief = format!(
-                "--brief={}",
-                self.nbrief.get(s).cloned().unwrap_or_default()
-            );
-            let mut args: Vec<&str> = vec!["ptask", &proj];
-            if lane == "agent" {
-                args.extend(["--owner", "agent"]);
-            }
-            args.extend(["edit", id, "--allow-unbriefed", &brief]);
-            let (rc, out) = story::merged(self.n, &prof, &args);
+            let at = (proj, prof, lane);
+            let brief = self.nbrief.get(s).cloned().unwrap_or_default();
+            let (rc, out) = brief_row(self.n, &at, id, &brief);
+            let (proj, prof, lane) = at;
             if rc != 0 {
                 return Err(addops::die(format!(
                     "row {id} holds phases {was} of {planf}, which gives {s} phases {ph} now, and its brief was not {past}: {} (its phases are filed; add the plan again to {verb} it)",
@@ -712,7 +739,7 @@ impl Run<'_> {
 /// none when no line names them. The row's goal: and check: lines that plan::goal_check wrote go
 /// with it, so a narrowed row's goal names its phases now; a goal or check written by hand stays,
 /// and then the brief's line of that key is left out.
-fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
+pub(super) fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
     let lines = planscan::detail_lines(d);
     let hand = |k: &str| {
         lines

@@ -53,6 +53,13 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("REDS_DAYS", "7"),
     ("TRIAGE_ITEMS_CMD", "queue_view --state all"),
     ("TRIAGE_RED_CMD", "bench_red_items"),
+    ("TRIAGE_FIX_TRIES", "2"),
+    ("TRIAGE_ESCALATE_MODEL", "opus"),
+    (
+        "TRIAGE_HELD_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-held",
+    ),
+    ("TRIAGE_HOLD_CMD", "stage_free promote"),
     (
         "TRIAGE_RED_SINCE_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since",
@@ -93,6 +100,13 @@ pub const FIXED: &[(&str, &str)] = &[
     ("BENCH_GUARD_RECUR", "2"),
     ("BENCH_GUARD_SEEN", "3"),
     ("TRIAGE_WATCH_AFTER", "1800"),
+    // triage: the window a cause's fix items are counted in
+    ("TRIAGE_FIX_DAYS", "7"),
+    // triage: a cause whose ask was cancelled (not by triage) is not asked again this long after the cancel
+    ("TRIAGE_ASK_HOLD_SEC", "86400"),
+    // triage: the latest a red fix's proves_at counts after the item closed, and the days back a CronJob's fix is read
+    ("TRIAGE_PROVES_MAX", "86400"),
+    ("TRIAGE_PROVES_DAYS", "35"),
     // the merged PRs `sections` covers
     ("BENCH_SECTIONS_DAYS", "7"),
     // sections the scorecard prints, by gate hours
@@ -165,12 +179,16 @@ pub const FIXED: &[(&str, &str)] = &[
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
-/// (board-keys, triage-routes, main-state) or fleet-dispatch's: `KEY` and its default as written there.
+/// (board-keys, triage-routes, main-state): `KEY` and its default as written there.
 pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("KPI_BOARD", "agent-runtime"),
     (
         "TRIAGE_REDS_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-reds",
+    ),
+    (
+        "TRIAGE_SPENT_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-spent",
     ),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
@@ -245,7 +263,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("RULES_CHANGED_BATCH", "50"),
     // the code that holds a gate (a refusal, a deny, a block or a route to the human), under GATE_ROOT
     // (rules_gates.rs)
-    ("GATE_TOOLS", ".local/bin/agent-propose .local/bin/agent-hold .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate .local/src/fleet/src/land/run .local/src/fleet/src/stop_hook"),
+    ("GATE_TOOLS", ".local/src/fleet/src/propose.rs .local/src/fleet/src/hold .local/src/fleet/src/dispatch/entry.rs .local/src/fleet/src/land/gate .local/src/fleet/src/land/run .local/src/fleet/src/stop_hook"),
     // a pending ask older than this is stale
     ("ASK_STALE_DAYS", "14"),
     // the registry systems, each with the skill that names it
@@ -410,7 +428,8 @@ pub fn get(key: &str) -> String {
     if let Some((_, v)) = FIXED.iter().find(|(k, _)| *k == key) {
         return (*v).to_string();
     }
-    if let Some(v) = std::env::var(key).ok().filter(|v| !v.is_empty()) {
+    // fleet_base::var: a test's held script sets a setting for its own thread
+    if let Some(v) = Some(fleet_base::var(key)).filter(|v| !v.is_empty()) {
         return v;
     }
     DEFAULTS
@@ -585,7 +604,6 @@ mod tests {
             "../../lib/board-keys.sh",
             "../../lib/triage-routes.sh",
             "../../lib/main-state.sh",
-            "../fleet-dispatch/fleet-dispatch",
         ]
         .iter()
         .map(|f| std::fs::read_to_string(crate_dir.join(f)).unwrap())
@@ -598,11 +616,6 @@ mod tests {
                 "{key}: one lib line, with this default"
             );
         }
-        let plans = &libs[3];
-        assert!(plans.contains(&format!(
-            "\nPLAN_QUIET_MIN={} ",
-            crate::planlinks::QUIET_MIN
-        )));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
         assert!(text.contains(&format!("\nDONE_KEYS_MODELS={DONE_KEYS_MODELS}\n")));
     }

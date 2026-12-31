@@ -6,7 +6,7 @@ use super::*;
 /// A stand-in agent-queue whose `overlaps` says item `phase-p2` holds every row it is asked about.
 fn queue(v: &Vault) -> String {
     let bin = v.root.join("agent-queue");
-    crate::exec_stub::write_exec(
+    agent_core::exec_stub::write_exec(
         &bin,
         "#!/bin/sh\n[ \"$1\" = overlaps ] || exit 2; shift\nfor a; do printf '%s\\tphase-p2\\tqueued\\t\\n' \"$a\"; done\n",
     );

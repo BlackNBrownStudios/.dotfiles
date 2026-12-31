@@ -1,13 +1,13 @@
 //! The human-only table of capabilities.md (its `## The human's` section), for the Rust readers:
 //! agent-ask's `capability-keys` verb and its post check, and `agent-core capabilities`, which
 //! `.local/lib/capabilities.sh`'s wrappers call for fleet-dispatch's judge. A key means the act its row
-//! names, not whatever its name suggests (ar-7495).
+//! names, not whatever its name suggests.
 
 use std::path::Path;
 
 /// The exit status of `notes ptask <p> owner <id> human` when its human door refuses a session's move
 /// for want of a key of this table, so a caller tells that from any other failure: fleet-dispatch's
-/// decision sheet then asks the human for the key instead of offering the same move again (ar-12358).
+/// decision sheet then asks the human for the key instead of offering the same move again.
 pub const NO_KEY_EXIT: i32 = 4; // mechanism: a protocol code between two tools, no operator choice
 
 /// Each row of the table in `doc` as `(key, action)`, in order; none when `doc` cannot be read.

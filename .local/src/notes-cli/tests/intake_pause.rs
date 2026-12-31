@@ -8,8 +8,6 @@ use std::process::{Command, Output};
 #[path = "support/caller.rs"]
 mod caller;
 use caller::as_writer;
-#[path = "support/exec_stub.rs"]
-mod exec_stub;
 
 struct Home(Scratch);
 
@@ -46,7 +44,7 @@ impl Home {
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let stub = bin.join("project-stage-check");
-        exec_stub::write_exec(&stub, "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n");
+        agent_core::exec_stub::write_exec(&stub, "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n");
         Home(root)
     }
 
@@ -76,7 +74,7 @@ impl Home {
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("AGENTCTL_NAME");
         as_writer(&mut c, env);
-        c.output().unwrap()
+        fleet_base::output(&mut c).unwrap()
     }
 
     /// `ptask demo --owner agent add` of a ready row: its brief passes the agent rows' door, so only the

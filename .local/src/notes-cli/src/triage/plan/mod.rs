@@ -307,9 +307,12 @@ impl Plan {
             return 0;
         }
         let unit = format!("agentctl@{NAME}.service");
-        let ok = Command::new("systemctl")
-            .args(["--user", "start", "--no-block", &unit])
-            .status();
+        let ok = fleet_base::status(Command::new("systemctl").args([
+            "--user",
+            "start",
+            "--no-block",
+            &unit,
+        ]));
         if ok.is_ok_and(|s| s.success()) {
             return 0;
         }
@@ -475,11 +478,12 @@ impl Plan {
         } else {
             Stdio::null()
         };
-        let s = Command::new(&self.notes)
-            .args(args)
-            .stdout(Stdio::null())
-            .stderr(err)
-            .status();
+        let s = fleet_base::status(
+            Command::new(&self.notes)
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(err),
+        );
         s.map_or(127, |s| s.code().unwrap_or(1))
     }
 
@@ -491,11 +495,11 @@ impl Plan {
     /// Tell the runner what the pass is on (`agentctl report`), a best effort.
     fn report(&self, kv: &str) {
         let mut c = Command::new("agentctl");
-        let _ = c
-            .args(["report", "--name", &self.name, kv])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = fleet_base::status(
+            c.args(["report", "--name", &self.name, kv])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
     }
 
     /// A line of the log, on stderr like the runner's `say`.
@@ -511,7 +515,7 @@ impl Plan {
         1
     }
 
-    /// A reason for a verdict that is not a clean one (`proof_why`), once each.
+    /// A reason for a verdict that is not a clean one (a `why:` of the outcome line), once each.
     fn why(&mut self, msg: &str) {
         if !msg.is_empty() && !self.whys.iter().any(|w| w == msg) {
             self.whys.push(msg.to_string());

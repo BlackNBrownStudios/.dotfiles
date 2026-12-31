@@ -97,6 +97,11 @@ pub fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
+/// True when `cmd` runs and exits 0, its output shown: bash's `if cmd; then`.
+pub fn succeeds(cmd: &mut std::process::Command) -> bool {
+    status(cmd).is_ok_and(|s| s.success())
+}
+
 /// `$k`, empty when unset or not unicode. A test's held script may set it for its own thread (`test_util::calls`).
 pub fn var(k: &str) -> String {
     #[cfg(any(test, feature = "fixtures"))]
@@ -137,7 +142,6 @@ pub mod test_util {
     /// A command at `<dir>/stub` that appends its words to `<dir>/stub.log`, prints `out` and exits
     /// `rc`; its path, for a setting that names a command (`AGENT_ASK_QUEUE_CMD`).
     pub fn logging_stub(dir: &Path, rc: i32, out: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let (cmd, log, body) = (dir.join("stub"), dir.join("stub.log"), dir.join("stub.out"));
         write(&body, out);
         let script = format!(
@@ -145,8 +149,7 @@ pub mod test_util {
             log.display(),
             body.display()
         );
-        write(&cmd, &script);
-        fs::set_permissions(&cmd, fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(&cmd, &script);
         cmd.to_string_lossy().into_owned()
     }
 

@@ -155,7 +155,6 @@ fn compare(c: &Ctx, top: &str, path: &str, head: &str, base: &str) -> Option<Pin
 mod tests {
     use super::*;
     use fleet_base::test_util::Scratch;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn only_a_gitlink_the_head_sets_is_a_pin() {
@@ -199,8 +198,7 @@ mod tests {
         };
         let (tool, said_env) = (format!("{top}/forge-pr"), format!("{top}/env"));
         let script = format!("#!/bin/sh\necho \"$1 $GIT_TERMINAL_PROMPT\" >'{said_env}'\n");
-        std::fs::write(&tool, script).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(std::path::Path::new(&tool), &script);
         let lacks = "1".repeat(40);
         assert_eq!(compare(&c, &top, "sub", &lacks, &a), Some(Pin::Unread));
         assert_eq!(std::fs::read_to_string(&said_env).unwrap(), "fetch 0\n");
@@ -224,8 +222,7 @@ mod tests {
     fn pins_back(x: &fleet_base::test_util::sub::Sub, at: &str, clone: bool) -> Gate {
         x.at("", &["update-ref", "refs/remotes/origin/main", "main"]);
         let tool = x.s.0.join("forge-pr");
-        std::fs::write(&tool, "#!/bin/sh\ngit -C \"$2\" fetch -q origin\n").unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(&tool, "#!/bin/sh\ngit -C \"$2\" fetch -q origin\n");
         let _c = x.script(at);
         gate(&Ctx {
             base: "main".into(),

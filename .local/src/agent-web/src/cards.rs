@@ -65,7 +65,7 @@ const COLD_WAIT: Duration = Duration::from_millis(250); // mechanism: a page ans
 /// How often the widget and the push read every card, at most. Their readers are machines (the
 /// phone widget about every 15 s, agent-mqtt-publish every 45 s, hub-figure on each fleet host
 /// every 60 s), and each full read reruns every tab's stale source, so with no page open they
-/// held agent-web at about 1 core and peaked at 4 to 7.5 (ar-8484). One full read costs about
+/// held agent-web at about 1 core and peaked at 4 to 7.5. One full read costs about
 /// 90 CPU-seconds of CLIs (`fleet-bench reds` and `models`, `settings`, agent-queue), so at this
 /// floor it averages about 0.3 core. Inside it they answer the last full read; an open page reads
 /// its own sources at their floors.
@@ -449,7 +449,7 @@ impl Sources {
 
     /// Every source card: Needs you and Main red, then the grid (`cards::with_bar` puts them in
     /// `cards::ORDER`). The Sessions card's Need you is the sessions Home's Needs you stands for
-    /// (`Home::waiting_sessions`), so the two cards come from one build and read one number (ar-8059).
+    /// (`Home::waiting_sessions`), so the two cards come from one build and read one number.
     fn draw(&self) -> Vec<Card> {
         let mut queue = self
             .queue
@@ -569,7 +569,7 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
 /// Home's four reads and what waits on them (the Home build, handed to `landed` as it lands, and
 /// `releases` on the queue's items) beside the `rest`. Home judges its parts against the clock when
 /// it is built, so it never waits on the rest: one cold source there read a running fleet state as
-/// stopped (ar-11320).
+/// stopped.
 async fn gathered<R: Future<Output = Src<Arc<Releases>>>>(
     four: impl Future<Output = HomeSrcs>,
     rest: impl Future<Output = Sources>,
@@ -698,7 +698,7 @@ mod tests {
 
     /// With no page open the cards are the only reader of Home's parts, one `READ_EVERY` or more
     /// apart. Answered the parts kept from the read before, `home::build` judged a fleet state a
-    /// cycle old against now, the Needs you card failed, and its figures dropped (ar-11316).
+    /// cycle old against now, the Needs you card failed, and its figures dropped.
     #[tokio::test(start_paused = true)]
     async fn a_cards_read_after_an_idle_cycle_does_not_judge_its_state_as_stopped() {
         let (_events, rx) = tokio::sync::broadcast::channel(4);
@@ -841,7 +841,7 @@ mod tests {
     }
 
     /// A costs read that never lands holds back the full read, never Home: it is built, and the
-    /// widget answers its Needs you, while that read is still pending (ar-11320).
+    /// widget answers its Needs you, while that read is still pending.
     #[tokio::test(start_paused = true)]
     async fn home_is_built_while_a_source_it_does_not_take_is_cold() {
         let now = hub_core::jobs::now();

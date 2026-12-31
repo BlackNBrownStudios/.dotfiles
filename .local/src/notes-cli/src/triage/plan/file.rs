@@ -505,11 +505,12 @@ impl Plan {
             &["--", raw][..],
         ]
         .concat();
-        let o = Command::new(&self.notes)
-            .args(&argv)
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::piped())
-            .output();
+        let o = fleet_base::output(
+            Command::new(&self.notes)
+                .args(&argv)
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::piped()),
+        );
         // A failed edit is this pass's fault or the board's, not the row's: no refusal on the record.
         let failed = match o {
             Ok(o) if o.status.success() => None,
@@ -612,7 +613,7 @@ mod tests {
         let stub = dir.join("notes");
         let calls = dir.join("calls");
         let body = format!("#!/bin/sh\necho \"$*\" >>'{}'\n[ \"$1\" = ptask ] && [ \"$4\" = file ] && {{ echo '{err}' >&2; exit {rc}; }}\nexit 0\n", calls.display());
-        crate::exec_stub::write_exec(&stub, &body);
+        agent_core::exec_stub::write_exec(&stub, &body);
         let p = Plan {
             notes: stub.display().to_string(),
             board: json!({"rows": []}),

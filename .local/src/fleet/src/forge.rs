@@ -5,9 +5,8 @@
 //! - `hosts`: so_forgejo_hosts, the listed hosts as one line with no newline.
 //! - `forge-remote CHECKOUT`: `<remote> HOST/OWNER/REPO`;
 //!   forge-remote fails 1 for GitHub, 2 for Forgejo-canonical with no remote on a listed host.
+//! - `ref-forge REF CHECKOUT`: the PR's HOST/OWNER/REPO, rc 1 on GitHub, 2 when unlisted.
 //! - `marked`, `canonical CHECKOUT`: exit 0 or 1. `repo-name`, `failover-file CHECKOUT`.
-//! - `checkout-key MAP CHECKOUT`: so_checkout_store_key, the key the PR store lists the checkout's repo
-//!   under, rc 1 when it has none. MAP is the project map whose `forges.forgejo` names the store's Forgejo host.
 //! - `auth REPO`: the token on stdout; rc 1 no token, rc 2 a host not listed, why on stderr.
 //! - `get REPO PATH [CURL ARG...]`: one call, curl's stderr and exit code, the body on stdout.
 //! - `pages REPO PATH [MAX]`: every item, one JSON array.
@@ -22,13 +21,13 @@
 
 use fleet_base::EX_USAGE;
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use agent_core::forge::api::{self, Client, Curl, Fail};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 fn usage(msg: &str) -> i32 {
-    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, checkout-key, auth, get, pages, pr, pr-files, pr-lines, checks, comments)");
+    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, ref-forge, marked, canonical, repo-name, failover-file, auth, get, pages, pr, pr-files, pr-lines, checks, comments)");
     EX_USAGE
 }
 
@@ -180,6 +179,19 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
                 },
             )
         }
+        "ref-forge" => {
+            need(verb, rest, 2)?;
+            let repo = remote::ref_forge(
+                &rest[0],
+                &rest[1],
+                &Hosts::from_env(),
+                &state(),
+                &crate::map_path(),
+            )
+            .map_err(|why| why as i32)?;
+            println!("{repo}");
+            Ok(0)
+        }
         "marked" => one().map(|()| ok(remote::marked(&rest[0]))),
         "canonical" => one().map(|()| ok(remote::canonical(&rest[0], &state()))),
         "repo-name" => {
@@ -197,27 +209,8 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
             println!("{}", remote::failover_file(&rest[0], &state()).display());
             Ok(0)
         }
-        _ => store_verb(verb, rest),
+        _ => api_verb(verb, rest),
     }
-}
-
-/// A verb that reads a PR-store key off the project map MAP (its first argument); any other goes
-/// to [`api_verb`].
-fn store_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
-    if verb != "checkout-key" {
-        return api_verb(verb, rest);
-    }
-    need(verb, rest, 2)?;
-    let (map, arg) = (Path::new(&rest[0]), &rest[1]);
-    let hosts = Hosts::from_env();
-    let found = remote::checkout_store_key(arg, &hosts, &remote::state_dir(), map);
-    Ok(match found {
-        Some(k) => {
-            println!("{k}");
-            0
-        }
-        None => 1,
-    })
 }
 
 /// A verb that calls the API for `REPO` (its first argument); any other is a usage error.

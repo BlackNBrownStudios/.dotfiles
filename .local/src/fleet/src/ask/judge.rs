@@ -5,6 +5,7 @@ use super::floor;
 use super::learn;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use crate::store::text::oneline;
+use crate::text::cut_bytes;
 use agent_core::asks::Ask;
 use fleet_base::json;
 use std::path::{Path, PathBuf};
@@ -127,7 +128,11 @@ pub fn verdict_text(env: &Env, a: &Ask) -> String {
 
 /// The verdict's keys, saved to `<file>.first` before a second judge pass replaces them.
 pub fn verdict_save(env: &Env, file: &Path) {
-    let _ = std::fs::write(first_of(file), verdict_text(env, &env.ask(file)));
+    let first = first_of(file);
+    agent_core::files::report_write(
+        &first,
+        std::fs::write(&first, verdict_text(env, &env.ask(file))),
+    );
 }
 
 /// Replace the ask's verdict with `saved`, lines as `verdict_text` writes them.
@@ -173,8 +178,8 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mem0 = env.ctx.s("AGENT_ASK_MEM0_CMD");
     let hits = if mem0.is_empty() {
-        sys::shared(
-            "lib/mem0.sh",
+        sys::mem0(
+            None,
             &["search", "-n", "3", "--", &q],
             &Opt {
                 env: &[("MEM0_TRIES", "1"), ("MEM0_TIMEOUT", "5")],
@@ -216,15 +221,6 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
         .map(|l| l.chars().take(WIDTH).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// The first `n` bytes of `s`, cut at a character.
-fn head(s: &str, n: usize) -> &str {
-    let mut end = n.min(s.len());
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
 }
 
 /// A verdict string as `jq -r` prints it.
@@ -283,7 +279,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
         Err(rc) => return rc,
     };
     let Some(verdict) = derive(&out) else {
-        let why = format!("the reply had no verdict: {}", head(&out, 200));
+        let why = format!("the reply had no verdict: {}", cut_bytes(&out, 200));
         record(env, &f, "error", "", &why, &cid, &[]);
         eprintln!("agent-ask: no judge verdict for {id}");
         return 1;
@@ -467,7 +463,7 @@ fn call_model(env: &Env, f: &Path, id: &str, prompt: &str, cid: &str) -> Result<
             f,
             "error",
             "",
-            &format!("call failed (exit {}): {}", r.code, head(&r.err, 200)),
+            &format!("call failed (exit {}): {}", r.code, cut_bytes(&r.err, 200)),
             cid,
             &[],
         );
@@ -650,9 +646,9 @@ fn guard_hold(
         .or_else(|| stale_wait(ask, given, met, reason).map(|h| ("grounded", h)))
 }
 
-/// The line fleet-triage's spent ask puts before the watch's own output (`triage_watch_now`).
+/// The line fleet-triage's spent ask puts before the watch's own output (asks.rs `watch_now`).
 const WATCH_NOW: &str = "What the watch says now:";
-/// What `triage_watch_now` prints for a red whose watch has no output to quote.
+/// What asks.rs `watch_now` prints for a red whose watch has no output to quote.
 const NO_OUTPUT: &str = "(no watch output)";
 
 /// A `wait` on a triage red rests on the watch's output now, never on the owner's note of a past
@@ -884,12 +880,6 @@ mod tests {
     fn open_reads_a_pending_line_anywhere() {
         assert!(open(&Ask::parse("id: a\nstatus: pending\n")));
         assert!(!open(&Ask::parse("id: a\nstatus: answered\n")));
-    }
-
-    #[test]
-    fn a_head_stops_at_a_character() {
-        assert_eq!(head("aé", 2), "a");
-        assert_eq!(head("abc", 9), "abc");
     }
 
     #[test]

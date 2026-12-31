@@ -18,7 +18,7 @@ setup() {
   export TMUX_SERVERS_DIR="$REPO_ROOT/.config/tmux-servers"
   TMX="$REPO_ROOT/.local/bin/tmx"
   WORLD="$REPO_ROOT/.local/bin/tmux-world"
-  WT="$REPO_ROOT/.local/src/tmux/worktree.sh"
+  WT="$REPO_ROOT/.local/bin/wt"
   AQ="$REPO_ROOT/.local/bin/agent-queue"
   PLAYGROUND="$HOME/dev/bnb/games/engine/unity-core-playground"
   mkdir -p "$PLAYGROUND" "$HOME/.notes/lab"
