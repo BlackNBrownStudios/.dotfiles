@@ -77,8 +77,8 @@ pub fn main(args: &[String]) -> i32 {
         else {
             return 0;
         };
-        let (id, project, cmd) = fields(line);
-        return run_resume(&env, dry, &id, &project, &cmd);
+        let (id, project, cmd, answer) = fields(line);
+        return run_resume(&env, dry, &id, &project, &cmd, &answer);
     }
     resume_all(&env, dry, &list)
 }
@@ -113,11 +113,11 @@ fn parse(args: &[String]) -> Result<(bool, String), i32> {
 fn resume_all(env: &Env, dry: bool, list: &str) -> i32 {
     let (mut n, mut failed) = (0, 0);
     for line in list.lines() {
-        let (id, project, cmd) = fields(line);
+        let (id, project, cmd, answer) = fields(line);
         if id.is_empty() {
             continue;
         }
-        match run_resume(env, dry, &id, &project, &cmd) {
+        match run_resume(env, dry, &id, &project, &cmd, &answer) {
             0 => n += 1,
             EX_TEMPFAIL => {}
             _ => failed = 1,
@@ -129,12 +129,28 @@ fn resume_all(env: &Env, dry: bool, list: &str) -> i32 {
     failed
 }
 
-/// A `resumable` line's id, project and command, its tabs read as `read` with IFS=tab reads them:
-/// a run of tabs is one separator.
-fn fields(line: &str) -> (String, String, String) {
+/// A `resumable` line's id, project, command and answer, its tabs read as `read` with IFS=tab reads
+/// them: a run of tabs is one separator.
+fn fields(line: &str) -> (String, String, String, String) {
     let mut f = line.split('\t').filter(|s| !s.is_empty());
     let mut next = || f.next().unwrap_or_default().to_string();
-    (next(), next(), next())
+    (next(), next(), next(), next())
+}
+
+/// A model resume's prompt and item brief: the asker's resume, then the human's answer. The resume
+/// was written before the answer, usually for the recommended option, so without the answer a `skip`
+/// still ran the recommended steps (ask sHDfkW). The answer goes after the resume, never before, so
+/// a resume that is a slash command still starts with its command, and on the same line, since the
+/// prompt and the queue brief are read as one line.
+fn brief(id: &str, resume: &str, answer: &str) -> String {
+    if answer.is_empty() {
+        return resume.to_string();
+    }
+    format!(
+        "{resume} (The human answered ask {id}: {answer}. The text before this was written before \
+         that answer; where it assumes another option, act on this answer instead: `agent-ask show \
+         {id}` has its options and notes.)"
+    )
 }
 
 /// The first line of `text` that starts `key:`, after the colon and its spaces (sed's `/^key: */`).
@@ -145,7 +161,7 @@ fn line_field(text: &str, key: &str) -> String {
         .unwrap_or_default()
 }
 
-fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
+fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str, answer: &str) -> i32 {
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let mut cmd = cmd.to_string();
     let mut start = false;
@@ -178,6 +194,10 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
     };
     if off {
         return EX_TEMPFAIL;
+    }
+    // A `run:` command is handed the ask id and reads its own answer; a model resume is told it.
+    if shell.is_none() {
+        cmd = brief(id, &cmd, answer);
     }
     let mut slug = format!("{TOOL}-{id}");
     if dry {
@@ -790,9 +810,20 @@ mod tests {
     fn resumable_fields_collapse_tab_runs() {
         assert_eq!(
             fields("a1\tp\trun: x\tanswer"),
-            ("a1".into(), "p".into(), "run: x".into())
+            ("a1".into(), "p".into(), "run: x".into(), "answer".into())
         );
+        assert_eq!(fields("a1\tp\trun: x").3, "");
         assert_eq!(line_field("id: 1\ntask:  ar-2\ntask: no", "task"), "ar-2");
+    }
+
+    #[test]
+    fn a_model_resume_brief_carries_the_answer_after_the_resume() {
+        let b = brief("sHDfkW", "/drive s25", "skip");
+        assert!(b.starts_with("/drive s25 ("), "{b}");
+        assert!(!b.contains('\n'), "{b}");
+        assert!(b.contains("The human answered ask sHDfkW: skip."), "{b}");
+        // NEGATIVE CONTROL: no answer leaves the resume as written
+        assert_eq!(brief("a1", "/drive s25", ""), "/drive s25");
     }
 
     #[test]
