@@ -96,6 +96,22 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
     env_set(&format!("XDG_{kind}_HOME")).map_or_else(|| home.join(dot), PathBuf::from)
 }
 
+/// claude-acct's cache dir: CLAUDE_ACCT_CACHE, else `${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct`.
+pub fn cache_dir(home: &Path) -> PathBuf {
+    env_set("CLAUDE_ACCT_CACHE").map_or_else(
+        || xdg("CACHE", ".cache", home).join("claude-acct"),
+        PathBuf::from,
+    )
+}
+
+/// `claude-acct gateway`'s snapshot in the cache dir, when no `--out` names another file.
+const GATEWAY_FILE: &str = "gateway.json";
+
+/// Where `claude-acct gateway` writes its snapshot by default; hub-core's Costs tab reads it here.
+pub fn gateway_snapshot(home: &Path) -> PathBuf {
+    cache_dir(home).join(GATEWAY_FILE)
+}
+
 /// The pace settings in PACE's order (each readable, else exit 1), and where the slack comes from.
 fn pace_settings(local: &Path) -> Result<(Vec<String>, String), i32> {
     let s = settings_of(local).ok_or(1)?;
@@ -150,10 +166,7 @@ impl Env {
                 .map_or(0, |d| d.as_secs() as i64),
         };
         let probe = Probe {
-            cache: env_set("CLAUDE_ACCT_CACHE").map_or_else(
-                || xdg("CACHE", ".cache", &home).join("claude-acct"),
-                PathBuf::from,
-            ),
+            cache: cache_dir(&home),
             ttl: seconds("CLAUDE_ACCT_TTL", TTL).map_err(fail)?,
             harnesses: env_set("CLAUDE_ACCT_HARNESSES").map_or_else(
                 || xdg("CONFIG", ".config", &home).join("agentctl/harnesses.json"),
@@ -468,7 +481,7 @@ fn snapshot_sources(env: &Env) -> Value {
 fn gateway(env: &Env, args: &[String]) -> i32 {
     const USAGE: &str = "claude-acct gateway [--out FILE]";
     let out = match args {
-        [] => env.probe.cache.join("gateway.json"),
+        [] => env.probe.cache.join(GATEWAY_FILE),
         [flag] if flag == "--out" => return need(USAGE),
         [flag, f, ..] if flag == "--out" => PathBuf::from(f),
         _ => {

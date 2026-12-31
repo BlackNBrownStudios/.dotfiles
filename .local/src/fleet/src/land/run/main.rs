@@ -140,7 +140,7 @@ impl Land {
             outage: outage::Outage::default(),
             handoff_off: false,
             armed: false,
-            cut_from: String::new(),
+            start_dir: std::env::current_dir().map_or(String::new(), |d| d.display().to_string()),
             clone_dir: String::new(),
             home_dir: String::new(),
             cut_tree: String::new(),

@@ -254,7 +254,9 @@ fn pass_steps(c: &Call) -> Result<i32, String> {
     let rc = said(c, file, files::replace(file, &log));
     // the second in a row only, once a streak: the third and later page nothing
     if rc == 0 && stopped && pass_log::steps_cut(&log) == 2 {
-        cut_page(host, &log, &pass_log::slowest(steps, open), secs);
+        let slow = pass_log::slowest(steps, Some(open.max(0) as u64));
+        let slow = slow.map_or(String::new(), |s| format!("{} {}s", s.name, s.secs));
+        cut_page(host, &log, &slow, secs);
     }
     Ok(rc)
 }

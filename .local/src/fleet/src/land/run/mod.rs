@@ -160,8 +160,9 @@ struct Land {
     handoff_off: bool,
     /// The PR is proven the item's, so an unmerged end takes its auto-merge off.
     armed: bool,
-    /// The checkout agent-land cut a worktree from, and its own clone: the landing sits in one it made.
-    cut_from: String,
+    /// The folder this run started in, where a fresh run starts too (ar-12589).
+    start_dir: String,
+    /// Its own clone: the landing sits in one it made.
     clone_dir: String,
     /// The clone the project map named, and the worktree cut from it at the PR's head.
     home_dir: String,

@@ -1037,10 +1037,7 @@ fn committed_today(repo: &str) -> bool {
 
 /// The kind registry; the Err is the exit for one that does not parse.
 pub(super) fn load_kinds() -> Result<Kinds, i32> {
-    let file = PathBuf::from(sys::or_home(
-        "DISPATCH_KINDS",
-        ".config/fleet-dispatch/kinds.json",
-    ));
+    let file = crate::kinds::path();
     if std::fs::File::open(&file).is_err() {
         say(
             sys::TOOL,

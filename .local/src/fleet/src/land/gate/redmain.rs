@@ -4,7 +4,8 @@
 //! (ar-10273). While a red reads that the PR's changed files do not fix (they name the test file or its subject) and the
 //! PR's own pull_request run has not passed since the red began (hub-cases --head), the land does not enqueue: the entry
 //! reads the ledger again once a QUEUE_POLL, up to RED_MAIN_WAIT s, then exits EX_TEMPFAIL naming each red test. A later
-//! pass of the test on that base or a newer one clears it. No hub-cases, an unreadable ledger or unreadable files hold
+//! pass of the test on that base or a newer one clears it, or, once `<remote>/<base>` deleted or renamed its file, a
+//! later run of its tier with no file of that name (--tip). No hub-cases, an unreadable ledger or unreadable files hold
 //! nothing (a worker machine has no ledger): a line says so and the land goes on.
 
 use std::process::Command;
@@ -46,6 +47,8 @@ pub fn gate(c: &Ctx, again: bool, left: u64, poll: u64, files: &str) -> Gate {
     if !c.cross {
         cmd.args(["--head", &c.head_ref]);
     }
+    // git in this checkout names the test files the base deleted or renamed since a red began.
+    cmd.args(["--tip", &c.onto()]);
     let (rc, out, err) = piped(cmd.args(["--files", "-"]), &format!("{changed}\n"));
     match rc {
         0 => {

@@ -3,10 +3,12 @@
 //! whether it moves in the start order. agent-web serves it over a stage's board-joined rows
 //! (`tasks::all`) with its search and pager, the hub TUI over its queue read's rows
 //! (`tasks::queue_row`); each draws it with its page drawer, and each keeps the opened row's detail
-//! and its actions, which act on the row's key.
+//! and its actions, which act on the row's key; which rows an opened item offers is [`actions`].
+
+use std::collections::BTreeMap;
 
 use crate::links::{Kind as LinkKind, Link};
-use crate::queue::{QueueRow, State};
+use crate::queue::{Item, QueueRow, State};
 use crate::table::{Row as _, Summary};
 use crate::tasks::{self, Row};
 use crate::view::{Cell, Col, Row as ViewRow, Run, Table, Tone};
@@ -285,6 +287,28 @@ fn pr(r: &Row) -> Cell {
         _ if r.unproven => Cell::tone("! none", Tone::Warn),
         _ => dash(),
     }
+}
+
+/// The rows an opened item offers, for both hubs: the pipeline's `actions` for its state (the
+/// rail's `actions`, by state id), less a Reopen on a close that did not fail (agent-queue refuses
+/// to reopen an ok close without `--unland`, which is no button's call) and a Wire to task on an
+/// item that has a board row (agent-queue link refuses one whose `row:` or `from: board:` names a
+/// row, fleet `hold::item_row`).
+pub fn actions(by_state: &BTreeMap<String, Vec<String>>, i: &Item) -> Vec<String> {
+    let key = serde_json::to_value(i.state)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+    let said = |s: &Option<String>| s.as_deref().map(str::trim).unwrap_or_default().to_string();
+    let from = said(&i.from);
+    let has_row =
+        !said(&i.row_id).is_empty() || from.strip_prefix("board:").is_some_and(|r| !r.is_empty());
+    let failed = i.status.as_deref() == Some("failed");
+    (by_state.get(&key).into_iter().flatten())
+        .filter(|n| n.as_str() != "item-reopen" || failed)
+        .filter(|n| n.as_str() != "item-link" || !has_row)
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
