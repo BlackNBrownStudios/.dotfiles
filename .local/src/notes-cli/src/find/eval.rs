@@ -15,7 +15,7 @@ const EVAL_DEPTH: usize = 50;
 
 /// One eval case: a query and the notes that should answer it (vault-relative path suffixes,
 /// `.md` optional), or none, meaning no note should match every word.
-struct Case {
+pub(super) struct Case {
     query: String,
     expect: Vec<String>,
 }

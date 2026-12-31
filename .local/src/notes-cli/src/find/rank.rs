@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 const K1: f64 = 1.2;
 
-pub(super) const B: f64 = 0.75;
+const B: f64 = 0.75;
 
 /// Weight of a word reached through an alias group, a prefix or a typo fix, against 1.0 for
 /// the word as typed.

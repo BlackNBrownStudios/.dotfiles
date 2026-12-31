@@ -29,7 +29,7 @@ use serde::Serialize;
 use agent_core::conf::{assignments, kv, langfuse_sessions, secret};
 
 use crate::costs::DAY;
-use crate::display::{read, Shown};
+use crate::display::Shown;
 use crate::jobs::systemd::AGENTCTL_PREFIX;
 use crate::jobs::{self, Job, State};
 

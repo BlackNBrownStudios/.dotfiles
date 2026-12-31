@@ -1,7 +1,7 @@
-use super::docs::{parse_docs, sections, Doc};
+use super::docs::{parse_docs, Doc};
 use super::eval::{read_cases, stated_together, Floor};
 use super::query::stem;
-use super::rank::{edit_distance, expand, B, PHRASE_BOOST};
+use super::rank::{edit_distance, expand, PHRASE_BOOST};
 use super::*;
 use std::collections::HashMap;
 use std::fs;

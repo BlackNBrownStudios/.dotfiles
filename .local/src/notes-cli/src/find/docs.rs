@@ -103,7 +103,7 @@ fn add(tf: &mut TermMap, text: &str, w: f64) -> usize {
 
 /// The `## ` section starts of a page, as (line index, byte offset) pairs, outside code fences
 /// and after the front matter. A page with fewer than two gets none: it is scored whole.
-pub(super) fn sections(content: &str, body_at: usize) -> Vec<(usize, usize)> {
+fn sections(content: &str, body_at: usize) -> Vec<(usize, usize)> {
     let mut out: Vec<(usize, usize)> = headings(content, body_at)
         .iter()
         .filter(|h| h.level == 2)
