@@ -65,7 +65,7 @@ The rules:
    at REV, and a listed file changed since REV may not have more code lines (allowed_lines: no blank or comment line)
    than it has at REV, whatever the title; no list at REV skips the rule and says so. Why: tree_scans.bats lets a
    listed file be any length, so a path added or a listed file grown would let bash grow; the list only shrinks
-   (ar-11685, ar-12984). The counts are read from git here, never pinned in the
+   (ar-11685, ar-12984). A listed path with no file at REV allows no new file there: a port may leave its line. The counts are read from git here, never pinned in the
    list: a pinned count a PR on main lowered failed every queued PR that grew the file within the old one (ar-12511).
 
 --bash-left REV prints the port's one progress figure, which no rule gates: `bash_left=` the code lines (code_line) of
@@ -533,7 +533,8 @@ def self_test():
     ratio pass; over the bar, a change porting over it fails though the ratio falls; a change writing a
     bad conf line fails, and a bad or missing conf at the base skips. Rule 6: a path added to the allowed
     list or a listed file with more code lines than at the base fails, a dropped path, a cut file, a grown
-    file the list does not name and a deleted listed file pass, and no list at the base skips."""
+    file the list does not name and a deleted listed file pass, a new file at a listed path the base has
+    no file for fails, and no list at the base skips."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -697,7 +698,11 @@ def allowed_finding(root, base, changed):
                    "write the file in Rust")
     for p in sorted((now & changed) - set(added)):
         head, then = read_at(root, p), read_at(root, p, base)
-        if head is None or then is None:
+        if head is None:
+            continue
+        if then is None:
+            out.append(f"allowed: {p} is new, at a path {ALLOWED} still names from a deleted file. "
+                       "Write it in Rust; the freed path allows no new bash")
             continue
         n, b = allowed_lines(head), allowed_lines(then)
         if n > b:
@@ -735,6 +740,13 @@ def allowed_cases(d, put, run, against, commit, checks):
     put(".local/bin/b", sh(60))
     put(ALLOWED, "# long files, fewer\n.local/bin/b\n")
     checks.append(("a dropped path passes", against() == 0))
+    os.remove(os.path.join(d, ".local/bin/b"))
+    commit("b deleted, its line kept")
+    put(".local/bin/b", sh(5))
+    rc, out = run("--base", "HEAD", "--title", "fix: x")
+    checks.append(("a new file at a listed path whose file the base deleted fails, a fix too",
+                   rc == 1 and ".local/bin/b is new, at a path" in out))
+    os.remove(os.path.join(d, ".local/bin/b"))
 
 
 def bash_left_cases(put, run, commit, checks):

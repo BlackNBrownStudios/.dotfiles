@@ -3,7 +3,7 @@
 # only fleet-bootstrap and work-deploy. tests/integ/tree_scans.bats fails an agent-system bash file of any size that is
 # not here, and tests/lint-port-ratchet.py rule 6 fails a path added here, or a listed file with more code lines than
 # it has at the base (counts come from git, so a merge on main never moves a queued PR's bar, ar-12511). A port that
-# deletes a file drops its line in the same PR: the scan fails a listed path with no file, which a new file could take.
+# deletes a file may leave its line: rule 6 fails a new file at a listed path the base has no file for.
 .claude/hooks/codex-item-stop.sh
 .claude/hooks/item-first-edit.sh
 .claude/hooks/manual-mode-investigate.sh

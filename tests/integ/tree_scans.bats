@@ -128,11 +128,11 @@ setup() {
 # (docs/architecture.md "Rust or bash" holds the rule; ar-8548, ar-10973, ar-10692). The verdict
 # lives in the file, so a port that deletes a file deletes its verdict and edits no shared doc.
 # It also prints each file of any size whose verdict is not `Bash: not agent system`, unless
-# <root>/tests/bash-allowed.list, the shrink-only list of today's agent-system bash, names it; each listed
-# path with no tracked file (drop its line, or a new file could take the freed path); and BASH_BOOT, the
-# first-stage script plan harmonic-moth P2 adds, over BASH_BOOT_MAX code lines (ar-12984). The list holds
-# paths, no counts: that a listed file does not grow is tests/lint-port-ratchet.py rule 6, against the base,
-# so a merge on main moves no queued PR's bar (ar-12511).
+# <root>/tests/bash-allowed.list, the shrink-only list of today's agent-system bash, names it; and BASH_BOOT,
+# the first-stage script plan harmonic-moth P2 adds, over BASH_BOOT_MAX code lines (ar-12984). The list holds
+# paths, no counts: that a listed file does not grow, and that no new file takes a deleted file's listed path,
+# is tests/lint-port-ratchet.py rule 6, against the base, so a merge on main moves no queued PR's bar (ar-12511)
+# and a port that deletes a file may leave its line.
 BASH_BOOT=.local/bin/fleet-bootstrap BASH_BOOT_MAX=40
 rust_or_bash_gaps() {
   local root=$1 f n listed tracked
@@ -160,10 +160,6 @@ rust_or_bash_gaps() {
       echo "agent-system bash not on tests/bash-allowed.list: $f"
     fi
   done <<<"$tracked"
-  while read -r f; do
-    [ -n "$f" ] || continue
-    grep -qxF -- "$f" <<<"$tracked" || echo "listed in tests/bash-allowed.list but no tracked file, drop its line: $f"
-  done <<<"$listed"
 }
 
 @test "Rust or bash: every agent-system bash file carries one well-formed verdict line" {
@@ -206,9 +202,9 @@ rust_or_bash_gaps() {
 }
 
 # The negative control: agent-system bash of one code line that the list does not name fails, whatever its
-# verdict says, and so does bootstrap; a tool outside the agent system and a listed file pass, however long;
-# a listed path with no file fails (a new file could take it); the first stage passes at its cap and fails
-# one line over (ar-12984).
+# verdict says, and so does bootstrap; a tool outside the agent system and a listed file pass, however long,
+# and a listed path with no file leaves nothing to fix; the first stage passes at its cap and fails one line
+# over (ar-12984).
 @test "the Rust or bash check fails agent-system bash of any size that is not on the list (ar-12984)" {
   local fix="$BATS_TEST_TMPDIR/repo" d=.local/src/t/lib end='| carried by: stays | system: dispatch' f40 f41
   mkdir -p "$fix/$d" "$fix/tests" "$fix/.local/bin"
@@ -227,8 +223,7 @@ rust_or_bash_gaps() {
   assert_output --partial "file:.local/bin/fleet-bootstrap"
   assert_equal "$(grep -v '^file:' <<<"$output")" "agent-system bash not on tests/bash-allowed.list: $d/boot.sh
 agent-system bash not on tests/bash-allowed.list: $d/one.sh
-agent-system bash not on tests/bash-allowed.list: $d/owed.sh
-listed in tests/bash-allowed.list but no tracked file, drop its line: $d/gone.sh"
+agent-system bash not on tests/bash-allowed.list: $d/owed.sh"
   printf '%s\n' '#!/usr/bin/env bash' "$f41" "# Rust or bash: Bash: bootstrap, first stage $end" >"$fix/.local/bin/fleet-bootstrap"
   printf '%s\n' "$d/listed.sh" >"$fix/tests/bash-allowed.list"
   git -C "$fix" rm -qf "$d/one.sh" "$d/owed.sh" "$d/boot.sh"
