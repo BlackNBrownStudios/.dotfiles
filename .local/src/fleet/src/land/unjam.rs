@@ -535,7 +535,7 @@ impl Facts {
             None => return Ok(()),
         };
         self.lacks.push(format!(
-            "{} changed {what} after its head was committed at {began} ({}..{}): {rebuild}",
+            "{} changed {what}, after its head was committed at {began} ({}..{}): {rebuild}",
             at.base,
             &from[..from.len().min(8)],
             &to[..to.len().min(8)]
