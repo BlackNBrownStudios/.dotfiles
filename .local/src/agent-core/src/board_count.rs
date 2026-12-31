@@ -483,13 +483,28 @@ mod tests {
         let c = a_count();
         assert_eq!(
             c.words().unwrap(),
-            "3 next, 5 planned, 2 scheduled, 3 human, 1 stuck, 1 started"
+            "2 next, 5 planned, 2 scheduled, 3 human, 1 stuck, 1 unsorted, 1 started"
         );
         assert_eq!(c.open, 14, "dm-2 is started, so it is not open");
         let groups = c.sorted.unwrap().groups();
         let open: usize = groups.iter().filter(|g| g.0 != STARTED).map(|g| g.1).sum();
         assert_eq!(open, c.open);
         assert_eq!(groups.iter().map(|g| g.1).sum::<usize>(), 15);
+    }
+
+    #[test]
+    fn a_row_missing_from_dispatch_is_unsorted_and_cannot_inflate_next() {
+        let record = a_record();
+        let by = record.by_row();
+        let rows = [
+            ("dm-1", place(false, "demo", "dm-1", Some(&by))),
+            ("dm-new", place(false, "demo", "dm-new", Some(&by))),
+        ];
+        assert_eq!(rows[1].1, Some(group(UNSORTED, UNSORTED, "")));
+        let c = counted(&rows, Ok(record.as_of));
+        let s = c.sorted.as_ref().unwrap();
+        assert_eq!((c.open, s.next, s.unsorted), (2, 1, 1));
+        assert!(c.words().unwrap().contains("1 unsorted"));
     }
 
     #[test]
@@ -518,7 +533,8 @@ mod tests {
     #[test]
     fn every_reason_with_words_has_a_group_and_an_unknown_one_is_stuck() {
         let of = [
-            (NEXT, &[QUEUED, UNSORTED][..]),
+            (NEXT, &[QUEUED][..]),
+            (UNSORTED, &[UNSORTED]),
             (
                 PLANNED,
                 &[
