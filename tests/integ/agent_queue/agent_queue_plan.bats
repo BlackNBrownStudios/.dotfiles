@@ -221,7 +221,7 @@ load 'common'
   refute_output --partial "unbound variable"
 }
 
-@test "add --plan: an epic: new proposal holds the chain in triage, refuses it dropped or unproposed, and is written into the plan once filed" {
+@test "add --plan: an epic: new proposal holds the chain in triage but not the phase --keep names, refuses it dropped or unproposed, and is written into the plan once filed (ar-12624)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
   sed -i '1a epic: new epic(ui): a lobby' "$SANDBOX/my-plan.md"
@@ -252,11 +252,14 @@ load 'common'
   assert_output --partial 'could not be read'
   rm "$NOTES_FIXTURE/trace.fail"
   echo '{"action":"added","text":"epic(ui): a lobby #plan/my-plan"}' > "$NOTES_FIXTURE/trace"
-  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  # The hand session builds phase 2 (plan-approved's --keep): the hold files that one running, no other.
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 2
   [ "$status" -eq 5 ]
   assert_output --partial 'waits on its epic: new proposal'
+  assert_output --partial 'phase 2 is kept on this session'
+  [ "$(field "$(item running my-plan-p2)" phases)" = 2 ]
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued")" ]
-  ! grep -qF -- '--owner agent add' "$NOTES_FIXTURE/calls.log"
+  refute_output --partial 'my-plan-p4'
   echo '{"action":"dropped","text":"epic(ui): a lobby #plan/my-plan","why":"a fix, not a capability"}' >> "$NOTES_FIXTURE/trace"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
   assert_failure
@@ -265,9 +268,11 @@ load 'common'
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
   assert_success
   grep -q '^epic: new' "$SANDBOX/my-plan.md"
+  # The add after the verdict carries no --keep, and still never queues phase 2 beside its session.
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   assert_success
-  [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
+  [ "$(ls "$AGENT_QUEUE_DIR"/*/*my-plan-p2.md | wc -l)" -eq 1 ]
+  [ -n "$(item running my-plan-p2)" ]
   grep -qx 'epic: lv-50' "$SANDBOX/my-plan.md"
 }
 
@@ -552,6 +557,10 @@ EOF2
   run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
   assert_success
   assert_line --regexp '^would queue m-p4	phases 4	after -$'
+  # A run of one phase's sub-phases is read as those phases (ar-12455), not left to make the plan unreadable.
+  printf '## Phases\n\n- [ ] 1. One\n- [ ] 1a. A\n- [ ] 1b. B\n- [ ] 1c. C\n- [ ] 2. Two (after 1a-1c; needs their output)\n' > "$SANDBOX/m.md"
+  run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
+  assert_success
   printf '## Phases\n\n- [ ] 1. One\n- [ ] 1b. Tidy (after the release)\n- [ ] 2. Two\n' > "$SANDBOX/m.md"
   run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
   assert_success
@@ -568,6 +577,7 @@ EOF2
   bad "Four (after 2; needs the same file as 2)" "2; needs the same file as 2) waits on a shared file"
   bad "Four (after 2; needs foo() helper)" "2; needs foo() has a parenthesis inside the marker"
   bad "Four (after 2 and 3)" "2 and 3) does not parse"
+  bad "Four (after 3-1; needs x)" "3-1; needs x) holds a range this cannot read"
   # A wait on another plan's phase, a PR or a row names no phase of this one, and is no prose either (ar-11241).
   bad "Four (after outreach Phase 2)" "(after outreach Phase 2) names no phase number"
   bad "Four (after #6784; needs its build_run)" "(after #6784; needs its build_run) names no phase number"

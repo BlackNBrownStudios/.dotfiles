@@ -7,7 +7,7 @@
 Four counts, read from the tracked tree at head and at REV (tests/lint.sh passes its rule-5 base: a PR's
 merge commit's first parent in CI, else the merge base with origin/main):
 
-- bridge: in the fleet crate (.local/src/fleet/src, not a test file or module by .local/lib/rust_tests.py),
+- bridge: in the fleet crates (.local/src/fleet/src and .local/src/fleet-base/src, not a test file or module by .local/lib/rust_tests.py),
   a shell script that sources its `$0`/`$1` (`. "$1" && fn`), or a bash file named in a string literal
   (LIB_LITERAL): where Rust crosses into a bash lib, or runs a bash script. Counted per lib (its
   basename), and per crate file for a sourcing script whose lib comes from elsewhere.
@@ -60,17 +60,22 @@ The rules:
    Rust lines per script line deleted. Covers every port PR, since rule 3 sees only the tool dirs of its `port` lines. A
    change that deletes no bash is no port and is not measured. Why: the parked ports repeated helpers and kept bash, and
    rule 3 did not see them (plan how-is-our-bash-misty-quasar, 2026-12-29).
-6. oversize: OVERSIZE, the bash files over 40 code lines that are not bootstrap with each one's code lines, may not
-   name a path it does not name at REV or raise a path's count, whatever the title; no list at REV skips the rule and
-   says so. Why: tests/integ/tree_scans.bats lets a listed file be as long as its count, so a path added or a count
-   raised would let bash grow; the list only shrinks (ar-11685).
+6. oversize: OVERSIZE, the paths of the bash files over 40 code lines that are not bootstrap, may not name a path it
+   does not name at REV, and a listed file changed since REV may not have more code lines (oversize_lines: no blank or
+   comment line, tests/integ/tree_scans.bats's count) than it has at REV, whatever the title; no list at REV skips the
+   rule and says so. Why: tree_scans.bats lets a listed file be any length, so a path added or a listed file grown
+   would let bash grow; the list only shrinks (ar-11685). The counts are read from git here, never pinned in the
+   list: a pinned count a PR on main lowered failed every queued PR that grew the file within the old one (ar-12511).
 
 --bash-left REV prints the port's one progress figure, which no rule gates: `bash_left=` the code lines (code_line) of
 every tracked bash file (is_shell) at REV whose `# Rust or bash:` line does not say "not agent system", tests and links
-left out; `bash_left_note=` its `start` line of RATIO_CONF at REV and how many bash files carry no verdict line; then one
-`unmarked <code lines> <path>` line for each of those, which are not counted and so are listed, so none can hide.
-fleet-bench reads it as the `bash_left` KPI (BENCH_BASH_LEFT_CMD). Why: every figure before it had its own base, so a
-different percentage each day said nothing (plan how-is-our-bash-misty-quasar P6).
+left out; `bash_left_note=` its `start` line of RATIO_CONF at REV and how many bash files carry no verdict line;
+`code_total=` the code lines of every tracked bash, Python and Rust file at REV (a Rust test file or test module, tests
+and links left out), and `code_total_note=` its `total` line of RATIO_CONF; then one `unmarked <code lines> <path>`
+line for each bash file with no verdict, which bash_left does not count and so lists, so none can hide. fleet-bench
+reads them as the `bash_left` and `code_total` KPIs (BENCH_BASH_LEFT_CMD). Why: every figure before bash_left had its
+own base, so a different percentage each day said nothing (plan how-is-our-bash-misty-quasar P6); and bash_left falls
+when one bash line becomes four of Rust, which code_total shows as growth (plan are-we-doing-propre-tingly-lighthouse P2).
 
 What retires each site left is the port plan's business (its phases), not this file's. --self-test runs
 the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error, a missing
@@ -89,7 +94,7 @@ from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scrat
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
-CRATE = ".local/src/fleet/src/"
+CRATE = (".local/src/fleet/src/", ".local/src/fleet-base/src/")
 TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench", "judge-eval",
          "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd", "agentctl-session-outcomes",
          "day-log")
@@ -150,14 +155,19 @@ def crate_code_lines(root, files, rev=None, under=CRATE):
         if not path.startswith(under) or not path.endswith(".rs") or is_rust_test_file(path):
             continue
         text = read_at(root, path, rev)
-        if text is None:
-            continue
-        lines = text.splitlines()
-        for i, line in enumerate(lines):
-            if heads_test_module(lines, i):
-                break
-            if code_line(line):
+        if text is not None:
+            for line in rust_code_lines(text):
                 yield path, line
+
+
+def rust_code_lines(text):
+    """The code lines of a Rust file's text above its test module."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if heads_test_module(lines, i):
+            break
+        if code_line(line):
+            yield line
 
 
 def bridge_sites(root, files, rev=None):
@@ -249,8 +259,8 @@ def tool_cases(root, files, rev=None):
 
 def ratio_conf(text):
     """RATIO_CONF -> (ratio, floor, {tool: (bash code lines at start, rust code lines at start, crate dir)}, size,
-    (bash_left at the port's start, its date) or None)."""
-    ratio, floor, ports, size, start = None, 0, {}, None, None
+    (bash_left at the port's start, its date) or None, (code_total at the port's start, its date) or None)."""
+    ratio, floor, ports, size, start, total = None, 0, {}, None, None, None
     for raw in text.splitlines():
         w = raw.split("#", 1)[0].split()
         if w[:1] == ["ratio"] and len(w) == 2:
@@ -261,39 +271,54 @@ def ratio_conf(text):
             size = float(w[1])
         elif w[:1] == ["port"] and len(w) == 5 and w[1] in TOOLS:
             ports[w[1]] = (int(w[2]), int(w[3]), w[4].rstrip("/") + "/")
-        elif w[:1] == ["start"] and len(w) == 3 and re.fullmatch(r"\d{4}-\d\d-\d\d", w[2]):
-            start = (int(w[1]), w[2])
+        elif w[:1] in (["start"], ["total"]) and len(w) == 3 and re.fullmatch(r"\d{4}-\d\d-\d\d", w[2]):
+            if w[0] == "start":
+                start = (int(w[1]), w[2])
+            else:
+                total = (int(w[1]), w[2])
         elif w:
-            raise ValueError(f"{RATIO_CONF}: not 'ratio <r>', 'size <r>', 'floor <n>', 'start <lines> <YYYY-MM-DD>' "
-                             f"or 'port <tool> <bash> <rust> <dir>': {raw.strip()}")
-    return ratio, floor, ports, size, start
+            raise ValueError(f"{RATIO_CONF}: not 'ratio <r>', 'size <r>', 'floor <n>', 'start <lines> <YYYY-MM-DD>', "
+                             f"'total <lines> <YYYY-MM-DD>' or 'port <tool> <bash> <rust> <dir>': {raw.strip()}")
+    return ratio, floor, ports, size, start, total
 
 
-def bash_left(root, rev):
-    """(code lines of agent-system bash at <rev>, [(code lines, path)] of the bash files with no verdict line)."""
-    left, unmarked = 0, []
+def port_figures(root, rev):
+    """(code lines of agent-system bash at <rev>, [(code lines, path)] of the bash files with no verdict line,
+    code lines of every bash, Python and Rust file at <rev>), tests left out of both counts."""
+    left, unmarked, total = 0, [], 0
     for path, text in texts_at(root, rev):
-        if path.startswith("tests/") or path.endswith(".bats") or "/tests/" in path or "/test/" in path or not is_shell(path, text):
+        if path.startswith("tests/") or path.endswith(".bats") or "/tests/" in path or "/test/" in path:
+            continue
+        if path.endswith(".rs"):
+            total += 0 if is_rust_test_file(path) else sum(1 for _ in rust_code_lines(text))
+            continue
+        shell = is_shell(path, text)
+        if not (shell or is_python(path, text)):
             continue
         n = sum(1 for ln in text.splitlines() if code_line(ln))
+        total += n
+        if not shell:
+            continue
         verdict = re.search(r"^# Rust or bash: (.*)$", text, re.M)
         if verdict is None:
             unmarked.append((n, path))
         elif "not agent system" not in verdict.group(1):
             left += n
-    return left, sorted(unmarked, key=lambda u: (-u[0], u[1]))
+    return left, sorted(unmarked, key=lambda u: (-u[0], u[1])), total
 
 
 def print_bash_left(root, rev):
     """--bash-left's lines; 2 when the tree or the conf at <rev> cannot be read."""
     try:
-        left, unmarked = bash_left(root, rev)
-        start = ratio_conf(read_at(root, RATIO_CONF, rev) or "")[4]
+        left, unmarked, total = port_figures(root, rev)
+        start, total_start = ratio_conf(read_at(root, RATIO_CONF, rev) or "")[4:]
     except (subprocess.CalledProcessError, ValueError) as e:
         print(f"port-ratchet: --bash-left {rev}: {e}", file=sys.stderr)
         return 2
     since = f"start {start[0]} on {start[1]}" if start else f"no start line in {RATIO_CONF}"
+    total_since = f"start {total_start[0]} on {total_start[1]}" if total_start else f"no total line in {RATIO_CONF}"
     print(f"bash_left={left}\nbash_left_note={since}; {len(unmarked)} bash files with no verdict line, not counted")
+    print(f"code_total={total}\ncode_total_note={total_since}")
     for n, path in unmarked:
         print(f"unmarked {n} {path}")
     return 0
@@ -339,7 +364,7 @@ def ratio_findings(root, base, files, now_c, then_c):
     if text is None:
         return out, f"no {RATIO_CONF} at {base}, the ratio rule skipped"
     try:
-        ratio, floor, ports, size, _ = ratio_conf(text)
+        ratio, floor, ports, size, _, _ = ratio_conf(text)
     except ValueError as e:
         return out, f"{e} (at {base}), the ratio rule skipped"
     if ratio is None:
@@ -487,7 +512,8 @@ def self_test():
     deleted fails where the same Rust with bash deleted, Rust under the floor, test code and a lowered
     ratio pass; over the bar, a change porting over it fails though the ratio falls; a change writing a
     bad conf line fails, and a bad or missing conf at the base skips. Rule 6: a path added to the oversize
-    list or a count raised fails, a dropped path or lowered count passes, and no list at the base skips."""
+    list or a listed file with more code lines than at the base fails, a dropped path, a cut file, a grown
+    file the list does not name and a deleted listed file pass, and no list at the base skips."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -597,7 +623,9 @@ def self_test():
         put(drs, "")
         put(".local/src/fleet/src/dispatch/tests.rs", code(12))
         put(".local/src/fleet/src/dispatch/n.rs", "#[cfg(test)]\nmod tests {\n" + code(12) + "}\n")
-        checks.append(("a test file and a test module are not counted", against() == 0))
+        put(".local/src/fleet-base/src/lib.rs",
+            '#[cfg(any(test, feature = "fixtures"))]\npub mod test_util {\n    fn f() { g("lib/a.sh"); }\n}\n')
+        checks.append(("a test file, a test module and a fixtures module are not counted", against() == 0))
         put(drs, code(16))
         put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
         commit("over")
@@ -616,7 +644,7 @@ def self_test():
         commit("bad conf")
         rc, out = run("--base", "HEAD")
         checks.append(("a bad ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
-        oversize_cases(put, run, against, commit, checks)
+        oversize_cases(d, put, run, against, commit, checks)
         bash_left_cases(put, run, commit, checks)
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -627,63 +655,94 @@ def self_test():
 
 
 def oversize_paths(text):
-    """OVERSIZE's `<path> <count>` lines -> {path: count}; a line with no number counts as unbounded."""
-    out = {}
-    for ln in (text or "").splitlines():
-        w = ln.split()
-        if w and not ln.startswith("#"):
-            out[w[0]] = int(w[1]) if len(w) > 1 and w[1].isdigit() else float("inf")
-    return out
+    """OVERSIZE's paths, one a line, comments left out."""
+    return {ln.split()[0] for ln in (text or "").splitlines() if ln.strip() and not ln.startswith("#")}
 
 
-def oversize_finding(root, base):
-    """(finding or None, skip note or None) for rule 6."""
+def oversize_lines(text):
+    """A bash file's code lines as tree_scans.bats counts them: not blank, not a comment."""
+    return sum(1 for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
+
+
+def oversize_finding(root, base, changed):
+    """(findings, skip note or None) for rule 6."""
     was = read_at(root, OVERSIZE, base)
     if was is None:
-        return None, f"no {OVERSIZE} at {base}, the oversize rule skipped"
-    now, then = oversize_paths(read_at(root, OVERSIZE)), oversize_paths(was)
-    grew = sorted(p for p, n in now.items() if n > then.get(p, -1))
-    if grew:
-        return (f"oversize: {OVERSIZE} gains or raises {', '.join(grew)}. The list only shrinks: "
-                "write the file in Rust, cut it to 40 code lines, or mark it bootstrap"), None
-    return None, None
+        return [], f"no {OVERSIZE} at {base}, the oversize rule skipped"
+    now = oversize_paths(read_at(root, OVERSIZE))
+    out = []
+    added = sorted(now - oversize_paths(was))
+    if added:
+        out.append(f"oversize: {OVERSIZE} gains {', '.join(added)}. The list only shrinks: "
+                   "write the file in Rust, cut it to 40 code lines, or mark it bootstrap")
+    for p in sorted((now & changed) - set(added)):
+        head, then = read_at(root, p), read_at(root, p, base)
+        if head is None or then is None:
+            continue
+        n, b = oversize_lines(head), oversize_lines(then)
+        if n > b:
+            out.append(f"oversize: {p} has {n} code lines, {b} at {base}. A file {OVERSIZE} lists only shrinks: "
+                       "write the change in Rust, or cut as many lines as it adds")
+    return out, None
 
 
-def oversize_cases(put, run, against, commit, checks):
+def oversize_cases(d, put, run, against, commit, checks):
     """self_test's cases for rule 6."""
     rc, out = run("--base", "HEAD")
     checks.append(("no oversize list at the base skips rule 6, saying so", rc == 0 and "the oversize rule skipped" in out))
-    put(OVERSIZE, "# long files\n.local/bin/a 50\n.local/bin/b 60\n")
+    def sh(n, extra=""):
+        return "#!/usr/bin/env bash\n# a comment\n\n" + "".join(f"x={i}\n" for i in range(n)) + extra
+    put(".local/bin/a", sh(50))
+    put(".local/bin/b", sh(60))
+    put(".local/bin/u", sh(45))
+    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b\n")
     commit("list")
-    put(OVERSIZE, "# long files\n.local/bin/a 50\n.local/bin/b 60\n.local/bin/c 41\n")
+    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b\n.local/bin/c\n")
     rc, out = run("--base", "HEAD", "--title", "fix: x")
-    checks.append(("a path added to the oversize list fails, a fix too", rc == 1 and "raises .local/bin/c" in out))
-    put(OVERSIZE, "# long files\n.local/bin/a 51\n.local/bin/b 60\n")
-    rc, out = run("--base", "HEAD")
-    checks.append(("a count raised on the oversize list fails", rc == 1 and "raises .local/bin/a" in out))
-    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b 60\n")
-    checks.append(("a count dropped from a line fails", against() == 1))
-    put(OVERSIZE, "# long files, fewer\n.local/bin/b 55\n")
-    checks.append(("a path dropped or a count lowered passes", against() == 0))
+    checks.append(("a path added to the oversize list fails, a fix too", rc == 1 and "gains .local/bin/c" in out))
+    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b\n")
+    put(".local/bin/a", sh(51))
+    rc, out = run("--base", "HEAD", "--title", "fix: x")
+    checks.append(("a listed file with a code line more than at the base fails, a fix too",
+                   rc == 1 and ".local/bin/a has 51 code lines, 50 at HEAD" in out))
+    put(".local/bin/a", sh(50, "# one more comment\n\n"))
+    put(".local/bin/u", sh(46))
+    checks.append(("comments and blanks added to a listed file, or a grown file the list does not name, pass", against() == 0))
+    put(".local/bin/a", sh(49))
+    os.remove(os.path.join(d, ".local/bin/b"))
+    put(OVERSIZE, "# long files, fewer\n.local/bin/a\n.local/bin/b\n")
+    checks.append(("a cut listed file and a deleted one whose line stays pass", against() == 0))
+    put(".local/bin/b", sh(60))
+    put(OVERSIZE, "# long files, fewer\n.local/bin/b\n")
+    checks.append(("a dropped path passes", against() == 0))
 
 
 def bash_left_cases(put, run, commit, checks):
     """self_test's cases for --bash-left, on top of the tree the rules' cases left."""
     end = " | carried by: stays | system: dispatch\n"
-    put(RATIO_CONF, "ratio 7.5\nstart 900 2026-12-17\n")
+    put(RATIO_CONF, "ratio 7.5\nstart 900 2026-12-17\ntotal 5000 2026-12-17\n")
     commit("start")
     rc, before = run("--bash-left", "HEAD")
     base = int(before.split("\n", 1)[0].removeprefix("bash_left=")) if rc == 0 else -1
+    total = int(re.search(r"^code_total=(\d+)$", before, re.M).group(1)) if rc == 0 else -1
     put(".local/bin/glue", "#!/usr/bin/env bash\n# a comment\n\nx=1\n// a heredoc line is no code line\ny=2\n# Rust or bash: Bash: glue" + end)
     put(".local/bin/mine.sh", "x=1\ny=2\n# Rust or bash: Bash: not agent system (desktop)" + end)
     put(".config/unmarked.sh", "x=1\ny=2\nz=3\n")
     put(".local/src/t/tests/case.sh", "x=1\n# Rust or bash: Bash: glue" + end)
     put(".local/bin/notes.txt", "x=1\n# Rust or bash: Bash: glue" + end)
+    put(".local/bin/p.py", "#!/usr/bin/env python3\n# a comment\n\nx = 1\ny = 2\n")
+    put("tests/t.py", "x = 1\n")
+    put(".local/src/c/src/lib.rs", "// a comment\n\nfn a() {}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n")
+    put(".local/src/c/src/m/tests.rs", "fn t() {}\n")
+    put(".local/src/c/tests/it.rs", "fn t() {}\n")
     commit("bash left")
     rc, out = run("--bash-left", "HEAD")
     checks.append(("bash_left counts the glue file's code lines only, and lists the unmarked one",
                    rc == 0 and base >= 0 and out.startswith(f"bash_left={base + 2}\nbash_left_note=start 900 on 2026-12-17; ")
                    and "unmarked 3 .config/unmarked.sh\n" in out))
+    # bash 2 + 2 + 3 (glue, not agent system, unmarked), Python 2, Rust 1; tests, test modules, comments and blanks none
+    checks.append(("code_total counts the code lines of bash, Python and Rust only, beside its start",
+                   rc == 0 and total >= 0 and f"\ncode_total={total + 10}\ncode_total_note=start 5000 on 2026-12-17\n" in out))
     checks.append(("bash_left with no such revision exits 2", run("--bash-left", "nosuchrev")[0] == 2))
 
 
@@ -783,8 +842,8 @@ def main():
     out += found
     if skipped:
         print(f"port-ratchet: {skipped}")
-    found, skipped = oversize_finding(root, a.base)
-    out += [found] if found else []
+    found, skipped = oversize_finding(root, a.base, changed)
+    out += found
     if skipped:
         print(f"port-ratchet: {skipped}")
     for line in out:

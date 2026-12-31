@@ -4,8 +4,8 @@
 use std::process::{Command, Stdio};
 
 use super::{explain, input, named, print_value, record, replace, Held};
-use crate::json::Value;
 use crate::run::{Call, Exit};
+use fleet_base::json::Value;
 
 const PRINT_RULE: &str = "You are running headless on a timer with no human present. Never enter plan mode, never write a plan file, and never ask for approval - there is nobody to answer. Execute the task directly and report what you did.";
 const SESSION_RULE: &str = "You are a scheduled run in a tmux window that a human may attach to. Nobody is waiting on you when you start: never enter plan mode, never write a plan file, and never ask for approval. Execute the task directly and report what you did. If a human types to you, answer them.";
@@ -23,7 +23,7 @@ pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
 
 /// `agent-core sandbox hold`, which keeps a plain clone's commondir in place while a sandboxed lane runs.
 fn hold_cmd() -> Command {
-    let core = crate::front::own_exe()
+    let core = fleet_base::checkout::own_exe()
         .map(|e| e.with_file_name("agent-core"))
         .unwrap_or_else(|_| "agent-core".into());
     let mut c = Command::new(core);
@@ -59,7 +59,7 @@ fn flags(call: &Call, held: &Held, print: bool) -> Result<(Vec<String>, bool), E
     if call.sandbox.is_some() {
         add(&["--settings", &held.claude_settings]);
     }
-    let schema = crate::var("AGENT_SCHEMA");
+    let schema = fleet_base::var("AGENT_SCHEMA");
     let cap = crate::budget::call_usd();
     if print && !cap.is_empty() {
         add(&["--max-budget-usd", &cap]);
@@ -67,13 +67,13 @@ fn flags(call: &Call, held: &Held, print: bool) -> Result<(Vec<String>, bool), E
     if print && !schema.is_empty() {
         let compact = std::fs::read_to_string(&schema)
             .ok()
-            .and_then(|t| crate::json::parse(&t))
+            .and_then(|t| fleet_base::json::parse(&t))
             .map(|v| v.to_json())
             .unwrap_or_default();
         add(&["--json-schema", &compact]);
     }
     std::env::remove_var("CLAUDE_CODE_DISABLE_CLAUDE_MDS");
-    let lean = print && crate::var("AGENT_CALL_CONTEXT") == "lean";
+    let lean = print && fleet_base::var("AGENT_CALL_CONTEXT") == "lean";
     if lean {
         let tools = if schema.is_empty() {
             ""

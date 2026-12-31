@@ -3,8 +3,8 @@
 use super::stage::{self, Ask};
 use super::stage_route::{completed, item_facts};
 use super::{key_text, sys};
-use crate::json::{self, Value};
 use agent_core::factory::{Factory, Facts, DONE, LAND};
+use fleet_base::json::{self, Value};
 
 #[derive(Debug, PartialEq)]
 pub enum Next {
@@ -69,7 +69,7 @@ pub fn verb(args: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            crate::call::say(sys::TOOL, &format!("stage-finish: {e}"));
+            fleet_base::call::say(sys::TOOL, &format!("stage-finish: {e}"));
             1
         }
     }
@@ -233,7 +233,7 @@ fn completion_arguments(
     it: &Value,
 ) -> Result<(Ask, Facts), String> {
     if a.head.is_empty() {
-        a.head = crate::sha1::hex(key_text(it, "task").as_bytes());
+        a.head = fleet_base::sha1::hex(key_text(it, "task").as_bytes());
     }
     if !stage::is_head(&a.head) {
         return Err("--head must be a commit SHA".into());

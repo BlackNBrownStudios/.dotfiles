@@ -5,14 +5,14 @@
 //! `fleet-host-run` program, and the verdict caches under `--cache`.
 
 use super::token::run_with_stdin;
-use crate::clock;
 use crate::env_set;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::queue;
 use agent_core::files::with_suffix;
 use agent_core::names::basename;
 use agent_core::prom::Unread;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -524,10 +524,7 @@ impl Probe {
         }
         self.put(&cache, &r.why);
         if r.held > 0 {
-            let tmp = with_suffix(&until_file, &format!(".{}", std::process::id()));
-            if fs::write(&tmp, format!("{}\n", now + r.held)).is_ok() {
-                let _ = fs::rename(&tmp, &until_file);
-            }
+            let _ = agent_core::files::replace(&until_file, format!("{}\n", now + r.held));
         } else {
             let _ = fs::remove_file(&until_file);
         }
@@ -637,7 +634,7 @@ impl Probe {
             "usage-source",
             name,
         ];
-        let (rc, out) = crate::code_and_out(
+        let (rc, out) = fleet_base::code_and_out(
             Command::new(&self.host_run)
                 .args(args)
                 .stdin(Stdio::null())
@@ -657,7 +654,7 @@ impl Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn rpd_count_reads_a_count_written_with_a_fraction() {

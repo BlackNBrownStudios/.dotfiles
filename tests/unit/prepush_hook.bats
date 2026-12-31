@@ -269,12 +269,16 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 # may have the rustup proxy only, or a listed but partial toolchain). A test never installs one.
 have_toolchain() { "$REPO/tests/rust.sh" --toolchain-ready; }
 
+# The tests/ files realrepo copies beside tests/lint*: what the lint helpers import or run, and the fixtures they read.
+REALREPO_TESTS=(cpus.sh ratchet_git.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-changed.sh rust-inputs.txt rust-toolchain)
 # realrepo: the repo's real lint and rust tools over a one-crate fixture.
 realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  for f in lint.sh cpus.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-changed.sh rust-inputs.txt rust-toolchain; do
+  # every lint helper by its name, so a new one needs no edit here
+  cp -r "$REPO"/tests/lint* "$W/tests/"
+  for f in "${REALREPO_TESTS[@]}"; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
@@ -287,6 +291,8 @@ realrepo() {
   printf 'layer 1 agent-queue\nmodule agent-queue queue\n' >"$W/.config/shape-grow/coupling.conf"
   : >"$W/.local/src/fleet/src/queue.rs"
   printf '@test "x" { true; }\n' >"$W/tests/unit/x.bats"
+  # one built front's link, so the built-copy lint (RULE 19) enumerates a front here too
+  ln -s ../src/target/release/agent-queue "$W/.local/bin/agent-queue"
   printf '#!/usr/bin/env bash\n[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0\n' >"$W/.local/src/tmux/editor.sh"
   printf '[package]\nname = "neg"\nversion = "0.1.0"\nedition = "2021"\n' >"$W/.local/src/neg/Cargo.toml"
   printf 'fn main() {\n    println!("hi");\n}\n' >"$W/.local/src/neg/src/main.rs"
@@ -350,6 +356,37 @@ realrepo() {
   printf 'run "%s/tests/lint.sh" --only x\nrun "%s/tests/lint.sh"\nrun "%s/tests/lint.sh" shellcheck\nrun "%s"/tests/lint.sh --only x\n' '$REPO' '$REPO' '$REPO' '$REPO' >"$BATS_TEST_TMPDIR/bad.bats"
   run whole_tree "$BATS_TEST_TMPDIR"
   [[ $(grep -c 'bad.bats:' <<<"$output") == 4 ]]
+}
+
+# A file lint.sh runs that realrepo leaves out fails the realrepo cases only in the merge queue, where every file runs.
+# Read: tests/ paths on lint.sh's code lines (not comments or echo lines) and the modules a tests/lint*.py imports
+# from tests/; regular files only (a directory such as tests/vendor is one lint.sh excludes), and a data file a helper
+# opens by its own default path is not read.
+@test "realrepo copies every tests/ file lint.sh runs or a lint helper imports" {
+  # uncopied <root>: those files under <root>/tests that realrepo leaves out
+  uncopied() {
+    local f
+    while read -r f; do
+      [ -f "$1/$f" ] || continue
+      case ${f#tests/} in lint*) continue ;; esac
+      [[ " ${REALREPO_TESTS[*]} " == *" ${f#tests/} "* ]] || echo "$f"
+    done < <({
+      grep -vE '^[[:space:]]*(#|echo )' "$1/tests/lint.sh" | grep -oE 'tests/[A-Za-z0-9_./-]+' | sed 's/[.]$//'
+      cat "$1"/tests/lint*.py 2>/dev/null | sed -nE 's/^(from ([A-Za-z0-9_]+) import|import ([A-Za-z0-9_]+)).*/tests\/\2\3.py/p'
+    } | sort -u)
+  }
+  run uncopied "$REPO"
+  assert_success
+  assert_output ''
+  # Negative control: a run helper and an imported module outside the glob and the list are named; a lint* file,
+  # a comment, an echo line and a stdlib import are not.
+  local p="$BATS_TEST_TMPDIR/plant"
+  mkdir -p "$p/tests"
+  : >"$p/tests/not-copied.sh"; : >"$p/tests/lint-new.awk"; : >"$p/tests/in-comment.sh"; : >"$p/tests/new_util.py"
+  printf 'bash tests/not-copied.sh\nawk -f tests/lint-new.awk x\n# tests/in-comment.sh\necho "see tests/in-comment.sh"\n' >"$p/tests/lint.sh"
+  printf 'import os\nfrom new_util import x\n' >"$p/tests/lint-new.py"
+  run uncopied "$p"
+  assert_output "$(printf 'tests/new_util.py\ntests/not-copied.sh')"
 }
 
 @test "lint.sh fails on a missing shellcheck only when it is required" {
@@ -542,6 +579,25 @@ PY
   assert_success
   grep -q "rustup toolchain install $tc --profile minimal -c clippy,rustfmt" "$CALLS"
   if command -v flock >/dev/null; then [ -e "$RUSTUP_HOME/dotfiles-install.lock" ]; fi
+}
+
+@test "tests/rust.sh refuses a clippy sort_by hit and a raw fs::rename under fleet's clippy.toml, naming the crate, and passes a move marked as one" {
+  have_toolchain || skip "the pinned rust toolchain is not installed here; the rust job runs tests/rust.sh itself"
+  realrepo
+  gate() { run --separate-stderr bash -c "cd '$W' && RUST_TESTS=0 tests/rust.sh .local/src/neg"; }
+  printf 'fn main() {\n    let mut v = vec!["a", "bb"];\n    v.sort_by(|a, b| a.len().cmp(&b.len()));\n    println!("{v:?}");\n}\n' >"$W/.local/src/neg/src/main.rs"
+  gate
+  assert_failure
+  [[ "$stderr" == *"cargo clippy: neg FAILED"* ]] || fail "$stderr"
+  # fleet's ban on a hand-rolled temp-and-rename (ar-12364): a raw rename fails, a move marked as one passes
+  cp "$REPO/.local/src/fleet/clippy.toml" "$W/.local/src/neg/clippy.toml"
+  printf 'fn main() {\n    let _ = std::fs::rename("a.tmp", "a");\n}\n' >"$W/.local/src/neg/src/main.rs"
+  gate
+  assert_failure
+  [[ "$stderr" == *"cargo clippy: neg FAILED"* ]] || fail "$stderr"
+  printf '#[allow(clippy::disallowed_methods, reason = "a move")]\nfn main() {\n    let _ = std::fs::rename("a", "b");\n}\n' >"$W/.local/src/neg/src/main.rs"
+  gate
+  assert_success
 }
 
 @test "a misformatted line is refused through the real cargo fmt, and a formatted one passes with nothing built" {

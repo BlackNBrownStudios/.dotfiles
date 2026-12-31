@@ -5,9 +5,9 @@
 //! the board row that stands for it, `<!-- row:<code>-<N> -->`, which `add --plan` writes
 //! (queue/planstamp.rs); it is no part of the phase's name.
 
-use crate::ere::{self, Ere};
-use crate::json::{self, Value};
 use crate::text::records;
+use fleet_base::ere::{self, Ere};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -892,7 +892,7 @@ pub fn open(file: &str, home: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_stub_follows_its_plan_into_the_archive() {
@@ -1192,15 +1192,15 @@ mod tests {
             phase_title(
                 bare.as_deref(),
                 "3",
-                "Run the gate on `scripts/ci-gate.sh --lane"
+                "Run the gate on `scripts/suite.sh --lane"
             ),
             "Run the gate on (P3)"
         );
         assert_eq!(title_cut("Fix the (very long) parser", 15), "Fix the");
         // NEGATIVE CONTROL: closed spans stay whole, and a name that is one open span stays as it is
         assert_eq!(
-            phase_title(bare.as_deref(), "3", "Gate (P2 first) on `ci-gate.sh`"),
-            "Gate (P2 first) on `ci-gate.sh` (P3)"
+            phase_title(bare.as_deref(), "3", "Gate (P2 first) on `suite.sh`"),
+            "Gate (P2 first) on `suite.sh` (P3)"
         );
         assert_eq!(title_balance("(all of it"), "(all of it");
     }

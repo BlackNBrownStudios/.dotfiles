@@ -6,10 +6,10 @@
 //! The caps a call runs on come from its environment (BUDGET_CALL_USD, BUDGET_DAY_USD,
 //! MAX_CALLS_HOUR), an empty one read as unset, else the DEFAULT_* below.
 
-use crate::clock::today;
-use crate::json;
 use crate::proof::{self, Env};
-use crate::var;
+use fleet_base::clock::today;
+use fleet_base::json;
+use fleet_base::var;
 use std::path::PathBuf;
 
 /// The most one print call may spend: claude's --max-budget-usd.
@@ -154,9 +154,9 @@ pub fn spent(name: &str) -> (String, i64) {
     let Ok(text) = std::fs::read_to_string(crate::calls::path()) else {
         return ("0".into(), 0);
     };
-    let now = crate::clock::now();
-    let day = crate::clock::local_day(now);
-    let since = crate::clock::local_is(now - 3600);
+    let now = fleet_base::clock::now();
+    let day = fleet_base::clock::local_day(now);
+    let since = fleet_base::clock::local_is(now - 3600);
     let (mut usd, mut calls) = (0.0, 0);
     for c in text.lines().filter_map(json::parse) {
         if c.at("agent").as_str() != Some(name) {
@@ -218,7 +218,7 @@ pub fn page(env: &Env, name: &str, why: &str) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let Ok(mut child) = crate::spawn(&mut cmd) else {
+    let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
         return;
     };
     if let Some(d) = seen.parent() {

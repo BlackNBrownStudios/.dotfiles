@@ -177,7 +177,6 @@ fn names_repo(repo: &str, slug: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     /// A repo under the temp dir with one commit per subject, the first tagged v1.0.0.
     fn repo(tag: &str, subjects: &[&str]) -> PathBuf {
@@ -189,25 +188,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let run = |args: &[&str]| {
-            let ok = Command::new("git")
-                .arg("-C")
-                .arg(&dir)
-                .args([
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "commit.gpgsign=false",
-                    "-c",
-                    "tag.gpgsign=false",
-                ])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            agent_core::git_fixture::git(&dir, args);
         };
         run(&["init", "-q", "-b", "main"]);
         for (i, s) in subjects.iter().enumerate() {

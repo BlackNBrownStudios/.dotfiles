@@ -23,9 +23,9 @@ use super::load::{machine_why, pending_load, reading};
 use super::op::{flags, int, Ops};
 use super::pace::{acct_pick, gate_id, num, other_room, units_on, Pick};
 use super::place::Table;
-use crate::call::{emit, need, say, Call};
-use crate::clock;
-use crate::json::{self, text, tonumber, Value};
+use fleet_base::call::{emit, need, say, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, text, tonumber, Value};
 use std::path::Path;
 
 /// The load ops' flags, live-held's, and headroom's own.
@@ -496,14 +496,7 @@ fn headroom_op(c: &Call) -> Result<i32, String> {
 /// beside it is renamed into place or removed, so a pass killed in its read leaves no temp in the synced
 /// store (ar-10960).
 fn write_file(file: &str, body: &str) -> bool {
-    let tmp = format!("{file}.{}", std::process::id());
-    let ok = std::fs::write(&tmp, body)
-        .and_then(|()| std::fs::rename(&tmp, file))
-        .is_ok();
-    if !ok {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    ok
+    agent_core::files::replace(std::path::Path::new(file), body).is_ok()
 }
 
 /// `headroom-write`: the headroom read now with the pass's held items, written whole beside the

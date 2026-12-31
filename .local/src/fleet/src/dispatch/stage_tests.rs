@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::dispatch::{stage_finish, stage_route};
-use crate::json::{self, Value};
-use crate::test_util::calls::Script;
 use agent_core::factory::{Facts, Route, When, LAND};
+use fleet_base::json::{self, Value};
+use fleet_base::test_util::calls::Script;
 use std::path::Path;
 
 const ROOT: &str = "fix-crash";

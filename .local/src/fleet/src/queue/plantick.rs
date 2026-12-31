@@ -14,10 +14,10 @@ use super::plan;
 use super::planfile;
 use super::planscan::{self, Landed};
 use super::setverbs;
-use crate::json::{self, Value};
 use crate::planlinks::Feeds;
 use crate::plans::{self, Pick};
 use agent_core::names::basename;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -74,7 +74,7 @@ fn rewrite<T>(
 
 /// plan-tick-taken: each open phase of `plans` whose board rows other work closed, settled so ([`settled`]),
 /// a line said for each. One board read takes every row: None when it failed, and then nothing is written.
-/// Why: plans approved before the cutover sat in plans_unqueued for the human to file or drop, with
+/// Why: plans sat in plans_unqueued for the human to file or drop, with
 /// phases whose rows other work had already landed (ar-11546); a line whose own row another plan's takes
 /// closed, or the human dropped, stayed open and add --plan filed it again (ar-11961).
 pub(crate) fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>> {
@@ -83,7 +83,9 @@ pub(crate) fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>>
         .map(|p| (p, row_ids(&plans::phase_list(p))))
         .filter(|l| !l.1.is_empty())
         .collect();
-    let closed = closes_of(lists.iter().flat_map(|l| l.1.clone()), &|ids| f.board(ids))?;
+    let closed = closes_of(lists.iter().flat_map(|l| l.1.clone()), &|ids| {
+        f.board(&crate::planlinks::by_id(ids))
+    })?;
     let mut said = Vec::new();
     for (plan, _) in lists {
         match planfile::rewrite_bytes(plan, false, |text| Ok(settled(text, plan, &closed, false))) {
@@ -418,9 +420,9 @@ mod tests {
     // ar-11546: a phase is ticked only when every row it takes closed done.
     #[test]
     fn a_phase_whose_taken_rows_all_closed_done_is_ticked_with_their_proof() {
-        let s = crate::test_util::Scratch::new("plantick-taken");
+        let s = fleet_base::test_util::Scratch::new("plantick-taken");
         let plan = s.0.join("p.md");
-        crate::test_util::write(
+        fleet_base::test_util::write(
             &plan,
             "## Phases\n- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five\n- [ ] P6 six, takes gm-10\n",
         );

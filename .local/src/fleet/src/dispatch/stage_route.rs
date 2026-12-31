@@ -2,7 +2,7 @@
 
 use agent_core::factory::{Factory, Facts, Forge, Route, Size};
 
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// The first matching route for an output this stage can produce.
 pub fn completed<'a>(def: &'a Factory, stage: &str, facts: &Facts) -> Result<&'a Route, String> {
@@ -161,10 +161,10 @@ mod tests {
     #[test]
     fn run_limit_is_read_from_the_definition_and_root_record() {
         let mut def = definition();
-        let root = crate::json::parse(r#"{"stage_runs_review":"4"}"#).unwrap();
+        let root = fleet_base::json::parse(r#"{"stage_runs_review":"4"}"#).unwrap();
         assert_eq!(next_run(&def, REVIEW, &Value::Null).unwrap(), 1);
         assert_eq!(next_run(&def, REVIEW, &root).unwrap(), 5);
-        let full = crate::json::parse(r#"{"stage_runs_review":"5"}"#).unwrap();
+        let full = fleet_base::json::parse(r#"{"stage_runs_review":"5"}"#).unwrap();
         assert!(next_run(&def, REVIEW, &full)
             .unwrap_err()
             .contains("max_runs 5"));
@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn root_facts_read_known_fields_and_task_size_without_inventing_missing_facts() {
-        let root = crate::json::parse(
+        let root = fleet_base::json::parse(
             r##"{"project":"dotfiles","type":"feat","task":"change #size/m","tier":"3","pr_forge":"github"}"##,
         ).unwrap();
         let facts = item_facts(&root);
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn explicit_facts_accept_the_closed_typed_fact_set() {
-        let value = crate::json::parse(
+        let value = fleet_base::json::parse(
             r#"{"project":"game","kind":"fix","size":"xl","tier":2,"forge":"forgejo","work_level":"critical","paths":["Assets/Game.cs"],"gate_label":false,"reviewed":true,"verdict":"pass","draw":10,"unproven":false}"#,
         ).unwrap();
         let facts = facts_from_json(&value).unwrap();
@@ -234,7 +234,7 @@ mod tests {
             ..Facts::default()
         };
         let encoded = facts.json().unwrap();
-        let value = crate::json::parse(&encoded).unwrap();
+        let value = fleet_base::json::parse(&encoded).unwrap();
         assert!(value.get("tier").is_none());
         assert!(value.get("kind").is_none());
         let restored = facts_from_json(&value).unwrap();
@@ -266,7 +266,7 @@ mod tests {
             r#"{"draw":1.5}"#,
             r#"{"draw":4294967296}"#,
         ] {
-            let value = crate::json::parse(text).unwrap();
+            let value = fleet_base::json::parse(text).unwrap();
             assert!(facts_from_json(&value).is_err(), "{text}");
         }
     }

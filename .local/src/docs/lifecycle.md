@@ -8,12 +8,12 @@ Work enters at any step. A small fix is a row and never needs a brief. The table
 
 | Step | It exists when | Template | Check |
 | --- | --- | --- | --- |
-| idea | a row in `<lab>/ideas.md`, or an open `decide(` row | the task row, `~/.local/src/notes-cli/README.md` | `kblab inbox file <p>` |
+| idea | a row in `<lab>/ideas.md`, or an open `decide(` row | the task row, `~/.local/src/notes-cli/docs/board.md` | `kblab inbox file <p>` |
 | brief | a file in `<lab>/docs/briefs/`, with an `Epic:` line once its epic is filed | `~/.claude/skills/one-pager/SKILL.md` | its head lines are present |
 | plan | a plan whose `epic:` line names the epic | `~/.local/src/docs/planning.md` | `agent-queue plan-standard` |
-| epic | an `epic(<system>):` row on the project sheet | the task row, `~/.local/src/notes-cli/README.md` | `notes doctor --projects` |
-| rows | its `#of/` children, and their queue items | the task row, `~/.local/src/notes-cli/README.md` | `notes ptask` |
-| landed | every leaf closed with merge proof | `~/.local/bin/agent-land` | `~/.local/lib/agent-merge-proof.sh` |
+| epic | an `epic(<system>):` row on the project sheet | the task row, `~/.local/src/notes-cli/docs/board.md` | `notes doctor --projects` |
+| rows | its `#of/` children, and their queue items | the task row, `~/.local/src/notes-cli/docs/board.md` | `notes ptask` |
+| landed | every leaf closed with merge proof | `~/.local/bin/agent-land` | `agent-core merge-proof` |
 | verified | the epic closed on proof of its outcome | `kblab board done <p> --proof` | `ptask done` refuses a PR alone |
 
 These steps map onto the arrows of the work flow (`ARCHITECTURE.md` "Words", the list in the pipeline): idea, brief, plan and epic come before it or enter it as wants through the inbox and the `intake` arrow; `rows` is the board (`QUEUE.md` "Board"), which the `promote` arrow turns into queue items that `dispatch` starts; `landed` is the `land` arrow; and `verified` follows done, when the epic closes on proof.
@@ -49,6 +49,10 @@ Never one long-lived session holding the whole epic: its context grows until it 
 Every artifact points at its epic: a plan's lowercase `epic: <id>` line, a brief's `Epic: <id>` head line, a row's `#of/<id>`, a queue item through its row. The reverse links are derived, never written down. `fleet-bench epics --json` is the one reader that derives them, with each epic's step, its ETA and how that ETA ran. `hub_core::epics` types it, and `hub_core::page` joins it with the stage check and the shipped versions into the opened card, read for one project only when its card is opened: `hub projects --page NAME`, agent-web `/api/projects/{name}/page`.
 
 A plan also names the board rows it answers on a lowercase `rows: <id>, <id>` line, a request row such as the human's `ucp-134`. When the plan's last phase lands, `kblab land merge --plan` closes each of them that is still open with the PR as proof, as it closes the item's own row; a row it cannot close is a line with the command, never a failed landing.
+
+## Who merges a PR
+
+Other docs link here. A PR merges through `kblab land merge <N>` (agent-land). The session that opened it runs that once its checks are green. When the session is gone and its item sits in `review/`, `kblab dispatch reap` owns the PR (`own_parked_pr`, `.local/src/fleet/src/dispatch/parked.rs`): green, a headless agent-land with no session, then, if that does not land it, a lander session that lands or closes it; red, a fix-ci session, which pushes fixes and never merges, so the next green reap lands it; conflicting with its base, the lander, told to merge the base in first. After `DISPATCH_FIX_TRIES` tries of either, one ask goes to the human. A green PR waits for the human instead (`human_merges_pr`, `dispatch/mergeask.rs`) when its item is tagged `legal-pr` or `auth-pr` (it gets a merge ask, and lands once they approve), stamped `pr_owner: human`, or holds `held_prs`; a red one still gets fix-ci.
 
 ## Merged is not done
 

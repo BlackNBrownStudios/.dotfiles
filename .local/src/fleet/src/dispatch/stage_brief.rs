@@ -3,7 +3,7 @@
 use super::Ask;
 use crate::dispatch::sys::split_ref;
 use crate::dispatch::{key_text, shell_text};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// ` --plan <file> --phase '<line>'` when the item holds one open phase of a plan, else nothing.
 pub fn plan_land_args(it: &Value) -> String {
@@ -101,7 +101,7 @@ pub fn brief(a: &Ask, vslug: &str, land: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     const HEAD: &str = "0123456789abcdef";
     #[test]
     fn plan_land_args_names_one_open_phase_and_quotes_its_name() {
@@ -112,7 +112,7 @@ mod tests {
             "# P\n\n## Phases\n- [x] one done\n- [ ] it's two\n- [ ] three\n",
         );
         let it = |ph: &str| {
-            crate::json::parse(&format!(r#"{{"plan":"{}","phases":{ph}}}"#, plan.display()))
+            fleet_base::json::parse(&format!(r#"{{"plan":"{}","phases":{ph}}}"#, plan.display()))
                 .unwrap()
         };
         assert_eq!(

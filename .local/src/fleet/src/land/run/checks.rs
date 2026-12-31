@@ -1,12 +1,12 @@
 //! The checks step: the wait for the PR's checks to run green on the head, on GitHub or Forgejo.
 
 use super::{names, Gate, Land};
-use crate::json::{self, Value};
 use crate::land::checks::TIMED_OUT;
 use crate::land::gate::ctx::last;
 use crate::land::gate::fail;
 use crate::land::plumb::{lastline, net_error};
 use crate::pr_ci::{Checks, Settings};
+use fleet_base::json::{self, Value};
 
 /// The wait: its tries at a head with no check, and the second it gives up at.
 pub(super) struct Wait {
@@ -445,9 +445,8 @@ impl Land {
         Ok(Read::None)
     }
 
-    /// FAILED checks: one whose workflow has a newer run on HEAD is superseded. The edit that adds the gate line re-runs
-    /// Checks, and a watch read seconds later still sees the old red (unity-core-playground#2492 lost the landing slot
-    /// that way). An unreadable look leaves the red as the verdict.
+    /// FAILED checks: one whose workflow has a newer run on HEAD is superseded. A body edit re-runs Checks, and a watch
+    /// read seconds later still sees the old red (unity-core-playground#2492). An unreadable look leaves the red as the verdict.
     fn failed_or_replaced(&mut self, failed: &str) -> Gate<Read> {
         // gh exits non-zero while a check fails, so a read that printed JSON still has its answer.
         let query = r#"map(select(.bucket == "fail"))"#;

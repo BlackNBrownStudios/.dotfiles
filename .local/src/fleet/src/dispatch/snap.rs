@@ -8,10 +8,10 @@
 
 use super::op::{lines, Ops};
 use super::sys;
-use crate::call::{need, Call};
 use crate::hosts;
-use crate::json::{self, Value};
 use crate::queue::add::queue_dir;
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -38,8 +38,7 @@ pub(super) fn cached(
     if rc != 0 {
         return (rc, String::new());
     }
-    let part = dir.join(format!("part.{name}.{key}.{}", std::process::id()));
-    if std::fs::write(&part, &text).is_err() || std::fs::rename(&part, &file).is_err() {
+    if agent_core::files::replace(&file, &text).is_err() {
         return (1, String::new());
     }
     // One copy a command: an older key is never keyed again, and a long kick kept 59 copies and 376 MiB
@@ -221,7 +220,7 @@ pub(super) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::cell::Cell;
 
     #[test]

@@ -58,12 +58,13 @@ impl Merges {
 }
 
 /// That OID is on REMOTE/BASE in this checkout's graph. A test's held script answers it as `merge-proof <remote> <base>
-/// <oid>` (`test_util::calls`): agent_core runs its git outside `crate::output`.
+/// <oid>` (`test_util::calls`): agent_core runs its git outside `fleet_base::output`.
 fn merge_proof(remote: &str, base: &str, oid: &str) -> Result<String, String> {
     #[cfg(test)]
-    if let Some(r) =
-        crate::test_util::calls::answer("merge-proof", &crate::call::strs(&[remote, base, oid]))
-    {
+    if let Some(r) = fleet_base::test_util::calls::answer(
+        "merge-proof",
+        &fleet_base::call::strs(&[remote, base, oid]),
+    ) {
         return if r.rc == 0 { Ok(r.out) } else { Err(r.err) };
     }
     evidence_proof(".", remote, base, oid)
@@ -155,11 +156,7 @@ impl Land {
             "DOTFILES_AUTOPULL",
             &format!("{}/dotfiles-autopull", self.c.land_bin),
         );
-        let from = if self.cut_from.is_empty() {
-            "."
-        } else {
-            &self.cut_from
-        };
+        let from = self.cut_from().unwrap_or(".");
         let (_, out, _) = run(Command::new(tool).args(["--now", from, "--bg"]));
         for l in out.lines() {
             println!("live: {l}");
@@ -203,14 +200,14 @@ impl Land {
     /// The PR on its item, and what the item line says beside it.
     // gate: none
     pub(super) fn record_item(&mut self) -> Gate<String> {
-        let sid = crate::var("CLAUDE_CODE_SESSION_ID");
+        let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
         let item = self.c.item.clone();
         match self.c.done_as.as_str() {
             "" => {
                 // The validate session that landed it, and any lander that is not the item's worker, are in landed_by,
                 // never in the item's sessions: a coordinator listed there would park the item on its own ask.
                 let validates =
-                    crate::var("AGENT_QUEUE_ITEM").starts_with(&validate_slug(&item, ""));
+                    fleet_base::var("AGENT_QUEUE_ITEM").starts_with(&validate_slug(&item, ""));
                 if !sid.is_empty()
                     && !validates
                     && !self.c.other_session()
@@ -525,7 +522,7 @@ mod tests {
         // NEGATIVE CONTROL: the bash partial record read "o/r#42 o/r#9" as one ref, so so_pr_dir died on '$2: unbound
         // variable' and open_pr= went out empty, clearing o/r#9 (ar-11107, ar-11487). The store's half, the edit
         // applied to the list, is openpr.rs's test.
-        let s = crate::test_util::Scratch::new("land-next-open");
+        let s = fleet_base::test_util::Scratch::new("land-next-open");
         let tool = s.0.join("forge-pr");
         std::fs::write(&tool, "#!/bin/sh\n[ \"$1\" = dir ] && exit 0\necho OPEN\n").unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -533,7 +530,7 @@ mod tests {
         l.c.land_bin = s.0.display().to_string();
         l.c.pr_ref = "o/r#42".into();
         l.c.partial = true;
-        l.c.it = crate::json::parse(r#"{"open_pr":"o/r#42 o/r#9"}"#).unwrap();
+        l.c.it = fleet_base::json::parse(r#"{"open_pr":"o/r#42 o/r#9"}"#).unwrap();
         let merged = |rest: &[(&str, Option<&str>)]| {
             let mut v = vec![("o/r#42".to_string(), Some("aa".to_string()))];
             v.extend(

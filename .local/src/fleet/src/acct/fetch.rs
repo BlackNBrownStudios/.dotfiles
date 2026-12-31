@@ -13,7 +13,7 @@ use super::sources::{self, Conf, Source};
 use super::token;
 use super::usage::{self, Inputs};
 use crate::env_set;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -265,14 +265,8 @@ impl Reader<'_> {
     /// `body` written to `<cache>/<file>` through a temp file beside it, so a reader never sees half
     /// of it; false when it could not be.
     fn keep(&self, file: &str, body: &str) -> bool {
-        let tmp = agent_core::files::temp_beside(&self.cache().join(file));
-        let ok = fs::create_dir_all(self.cache()).is_ok()
-            && fs::write(&tmp, body).is_ok()
-            && fs::rename(&tmp, self.cache().join(file)).is_ok();
-        if !ok {
-            let _ = fs::remove_file(&tmp);
-        }
-        ok
+        fs::create_dir_all(self.cache()).is_ok()
+            && agent_core::files::replace(&self.cache().join(file), body).is_ok()
     }
 
     /// Account `name`'s windows, in the usage endpoint's shape. The usage endpoint refuses the
@@ -285,7 +279,7 @@ impl Reader<'_> {
         if let Some(t) = fresh(&self.cache().join(&file), self.probe.ttl) {
             return Some(t);
         }
-        let ctx = Ctx::new(&crate::front::local().ok()?);
+        let ctx = Ctx::new(&fleet_base::checkout::local().ok()?);
         let tok = token::token_of(&ctx, name)?;
         let Some(body) = probe_body(self.probe.harnesses().as_ref()) else {
             eprintln!(
@@ -328,7 +322,7 @@ impl Reader<'_> {
         fs::create_dir_all(self.cache()).ok()?;
         let bound = env_set("CLAUDE_ACCT_AGY_TIMEOUT").unwrap_or_else(|| "30".into()); // mechanism: a guard on a hung agy call
         let agy = env_set("CLAUDE_ACCT_AGY").unwrap_or_else(|| "agy".into());
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new("timeout")
                 .args([
                     "-k",
@@ -769,8 +763,8 @@ pub(crate) fn mtime(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
     use agent_core::prom::Unread;
+    use fleet_base::test_util::{write, Scratch};
     use std::cell::RefCell;
     use std::rc::Rc;
 

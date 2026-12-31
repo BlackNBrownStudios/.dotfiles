@@ -5,8 +5,8 @@
 //! lost-held --dir PANES                  `<server>/<session>` and `sid:<id>` of each lost Claude (settle.sh restoring)
 
 use super::op::{lines, Ops};
-use crate::call::{need, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[("lost-held", &["--dir"], 0, lost_held_op)];
@@ -154,6 +154,10 @@ pub enum Kept {
 
 /// world_lost's record step: `<dir>/<server>.json` into `<dir>/<server>.lost.json`. Returns the
 /// Claude count of the dead server and what was kept.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves a dead server record to its lost name"
+)]
 pub fn lost_merge(dir: &Path, server: &str) -> (usize, std::io::Result<Kept>) {
     let rec = dir.join(format!("{server}.json"));
     let lost = dir.join(format!("{server}.lost.json"));
@@ -176,13 +180,9 @@ pub fn lost_merge(dir: &Path, server: &str) -> (usize, std::io::Result<Kept>) {
         );
     }
     let kept = match merge(&new_text, &old_text) {
-        Some(text) => {
-            let tmp = dir.join(format!("{server}.lost.json.new"));
-            std::fs::write(&tmp, text)
-                .and_then(|()| std::fs::rename(&tmp, &lost))
-                .and_then(|()| std::fs::remove_file(&rec))
-                .map(|()| Kept::Merged)
-        }
+        Some(text) => agent_core::files::replace(&lost, text)
+            .and_then(|()| std::fs::remove_file(&rec))
+            .map(|()| Kept::Merged),
         None => std::fs::rename(&rec, &lost).map(|()| Kept::Moved { replaced: true }),
     };
     (n, kept)
@@ -196,7 +196,7 @@ fn lost_held_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn held_lists_each_lost_claude_or_the_whole_server_when_unreadable() {

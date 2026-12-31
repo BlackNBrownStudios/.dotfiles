@@ -6,7 +6,7 @@ use super::ctx::{text, Ctx};
 use super::{fail, Gate, Stop};
 use crate::dispatch::stage::Ask;
 use crate::dispatch::stage_finish::{self, Next};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// Route a completed stage with the item's facts and this landing's known forge and tier.
 pub fn advance(c: &Ctx, def: &Factory, source: &str, verdict: &str) -> Gate<Next> {

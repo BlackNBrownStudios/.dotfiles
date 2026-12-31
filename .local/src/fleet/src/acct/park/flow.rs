@@ -110,7 +110,7 @@ fn find_server(env: &Env, r: &mut Run) -> Result<(), i32> {
             .into_iter()
             .filter(|s| {
                 if r.pane_t.is_empty() {
-                    agent_core::tmux::has_session(s, &r.session, crate::status)
+                    agent_core::tmux::has_session(s, &r.session, fleet_base::status)
                 } else {
                     sys::pane_session(s, &r.pane_t).is_some()
                 }
@@ -128,7 +128,7 @@ fn find_server(env: &Env, r: &mut Run) -> Result<(), i32> {
             .ok_or_else(|| r.refuse(&format!("no such pane on server {}", r.server)))?;
         r.session = s;
     }
-    if !agent_core::tmux::has_session(&r.server, &r.session, crate::status) {
+    if !agent_core::tmux::has_session(&r.server, &r.session, fleet_base::status) {
         return Err(r.refuse(&format!("no such session on server {}", r.server)));
     }
     if !r.window.is_empty() && !sys::has_window(&r.server, &r.session, &r.window) {
@@ -401,6 +401,10 @@ fn ledger_of(r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Parked {
 
 /// Write the ledger beside the live one, type /exit and wait for the claude to go, then move the
 /// ledger into place. A refusal leaves the pane as it was.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "commits the ledger parked::stage wrote, once the claude has exited"
+)]
 fn exit_claude(env: &Env, r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Result<(), i32> {
     if !sys::leave_mode(&env.libs(), &r.server, &f.pane) {
         return Err(r.refuse(&format!(

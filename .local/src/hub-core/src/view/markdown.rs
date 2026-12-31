@@ -52,6 +52,7 @@ fn parts(list: &[Part], out: &mut Vec<String>) {
                     .collect(),
             ),
             Part::Table(t) => block(out, table(t)),
+            Part::Pre { text } => block(out, vec![format!("```\n{text}\n```")]),
             Part::Fold { name, parts: p, .. } => {
                 block(out, vec![format!("### {}", name.full())]);
                 parts(p, out);
@@ -173,7 +174,7 @@ mod tests {
                             label: Shown::name("Queued"),
                             value: Shown::name("4"),
                             hue: "c1",
-                            sub: vec![],
+                            ..Tile::default()
                         }],
                     },
                     Part::Keys { keys: "r refresh" },

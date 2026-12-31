@@ -13,8 +13,9 @@ use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
+use crate::plans;
 use crate::queue::planscan::realpath_m;
-use crate::{plans, signals};
+use fleet_base::signals;
 
 /// The PR as the landing first reads it, the branch name last: it may hold a space.
 const PR_FIELDS: &str = "state,baseRefName,url,headRefOid,isCrossRepository,headRefName";
@@ -50,7 +51,7 @@ pub(super) fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, Strin
 
 /// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
 fn git_config(pairs: &[(&str, &str)]) {
-    let n = crate::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
+    let n = fleet_base::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
     for (key, value) in config_env(n, pairs) {
         std::env::set_var(key, value);
     }
@@ -139,7 +140,7 @@ impl Land {
             outage: outage::Outage::default(),
             handoff_off: false,
             armed: false,
-            cut_from: String::new(),
+            start_dir: std::env::current_dir().map_or(String::new(), |d| d.display().to_string()),
             clone_dir: String::new(),
             home_dir: String::new(),
             cut_tree: String::new(),
@@ -251,7 +252,7 @@ impl Land {
         }
         let why = format!(
             "{} is not a usable git checkout ({}): agent-land reads the checkout for the head, the forge remote and the merge proof",
-            crate::var("PWD"),
+            fleet_base::var("PWD"),
             lastline(&err)
         );
         if self.c.repo.is_empty() {
@@ -312,7 +313,7 @@ impl Land {
             // gate: none
             return die(format!("no plan file: {}", c.plan));
         }
-        if let Some((canon, _)) = plans::pointer(&c.plan, &crate::var("HOME")) {
+        if let Some((canon, _)) = plans::pointer(&c.plan, &fleet_base::var("HOME")) {
             c.stub = std::mem::replace(&mut c.plan, realpath_m(&canon));
             println!(
                 "plan: {} is a pointer stub; its phases are in {}",
@@ -401,7 +402,7 @@ impl Land {
         // A refused handoff is tried once, so the second run has no --handoff: queued already, it waits for the merge, a
         // removal or the cap, reading its entry from the first run's --since. A --partial landing waits on: handed off,
         // its PR would merge with partial: unset (mark_partial), and reap would close the item (ar-11411).
-        let since = (crate::clock::now_f64() as i64).to_string();
+        let since = (fleet_base::clock::now_f64() as i64).to_string();
         let r = loop {
             let handoff = (!self.c.partial && self.handoff_armed())
                 .then(|| self.waited())
@@ -472,7 +473,7 @@ impl Land {
             k.queue_poll.to_string(),
             k.queue_tries.to_string(),
         );
-        let busy = crate::EX_TEMPFAIL.to_string();
+        let busy = fleet_base::EX_TEMPFAIL.to_string();
         let mut flags = vec![
             "--base", &c.base, "--method", &c.method, "--wait", &wait, "--poll", &poll,
         ];
@@ -579,7 +580,7 @@ mod tests {
     /// A Forgejo dry run names the forge and reads no token: no rbw, no API call, only fj-detect.
     #[test]
     fn a_forgejo_dry_run_finds_its_forge_and_reads_no_token() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.ok("fj-detect", "origin forgejo.example/o/r\n");
         let mut l = super::super::tests::scripted(&s, "");
         l.c.dry = true;
@@ -597,7 +598,7 @@ mod tests {
     /// its reason, before any GitHub read.
     #[test]
     fn a_refused_forge_detect_stops_the_landing_with_its_reason() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         let why = "/hc is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists (elsewhere.example): add the Forgejo remote, or list its host in nightly-measure.conf";
         s.on("fj-detect", 1, &format!("{why}\n"), "");
         let mut l = super::super::tests::scripted(&s, "");
@@ -613,7 +614,7 @@ mod tests {
 
     #[test]
     fn a_pr_already_merged_is_recorded_with_no_gate_check_or_second_merge() {
-        let c = crate::test_util::calls::Script::new();
+        let c = fleet_base::test_util::calls::Script::new();
         c.ok("outage-recall", "");
         let mut l = super::super::tests::scripted(&c, "");
         l.c.item = "ship".into();

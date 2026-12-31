@@ -2,7 +2,7 @@
 //! for agent-web's Board tab and the hub TUI's. `notes` is the sheets' only writer, so this
 //! module never opens a sheet: it reads the feed through a `Runner` and writes with
 //! `notes ptask ... --exact`, which matches the row's raw line byte for byte and writes nothing
-//! when the row changed since the read (design: notes-cli README, "The task feed").
+//! when the row changed since the read (design: notes-cli docs/feed.md).
 
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +26,7 @@ pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
 use agent_core::board_count::{
-    unstarted, GROUPS, NEXT, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK,
+    unstarted, GROUPS, NEXT, OFF_BOARD, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK,
 };
 
 pub use agent_core::board_count::RowGroup;
@@ -114,6 +114,9 @@ pub struct Row {
     /// What hangs under an epic row, from the rows' `parent` links; set by [`Feed::titles`].
     /// None on a row that is not an epic.
     pub children: Option<Children>,
+    /// On a split row (dispatch's reason `child`), the open rows under it by `of/<id>`, which
+    /// [`Row::when`] words; set by [`Feed::split_waits`].
+    pub under: Vec<Under>,
     /// How many rows it hangs under by `parent` links (0 at a root), and its place in the
     /// project's tree (`tree_order`); set by [`Feed::titles`].
     pub depth: usize,
@@ -124,6 +127,17 @@ pub struct Row {
     pub closed: Option<String>,
     /// The PRs its marker names.
     pub prs: Vec<String>,
+    /// The id of the row a dup close folded it into, which owns the work now (`notes board
+    /// --json --id` and the feed send it on a closed row).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dup: Option<String>,
+    /// Its detail lines as written (`was: <words>`), which only a row's page reads.
+    #[serde(
+        default,
+        skip_serializing,
+        deserialize_with = "crate::display::read::notes_kept"
+    )]
+    pub details: Vec<Shown>,
     /// `YYYY-MM-DD` the row should close at the project's net weight rate, after every row
     /// ranked ahead of it (`sheet_view::forecast`, over fleet-bench's `throughput::row_days`). Never in the sheet.
     pub forecast: Option<String>,
@@ -341,7 +355,7 @@ impl Row {
         (section_order(self.section_id.as_deref()), self.rank)
     }
 
-    /// Who does the row: its `#owner/` tag, else the human (notes-cli README, "The task row",
+    /// Who does the row: its `#owner/` tag, else the human (notes-cli docs/board.md, "The task row",
     /// owner). The `mine` and `open` chips and the OWNER column read this.
     pub fn who(&self) -> &str {
         self.owner.as_deref().unwrap_or_default()
@@ -349,12 +363,12 @@ impl Row {
 
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
     /// started, never an epic nor held, or an agent row on the agent board, one that cannot start
-    /// yet included.
+    /// yet included, unless its project is off.
     /// The Tasks card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.who() {
             "human" => self.state != "done" && !self.is_epic() && !self.held(),
-            "agent" => self.on_agent_board(),
+            "agent" => self.on_agent_board() && !self.group.as_ref().is_some_and(RowGroup::is_off),
             _ => false,
         }
     }
@@ -395,13 +409,16 @@ impl Row {
         g.filter(|_| self.on_agent_board())
     }
 
-    /// Why an agent row has not started, None on one that is worked or waits on nothing.
-    fn waits_on(&self) -> Option<String> {
+    /// Why an agent row has not started, None on one that is worked or waits on nothing; a split
+    /// row goes on with where its open rows are.
+    pub fn waits_on(&self) -> Option<String> {
         self.in_group()?;
-        self.group
-            .as_ref()
-            .map(RowGroup::words)
-            .filter(|w| !w.is_empty())
+        let words = (self.group.as_ref().map(RowGroup::words)).filter(|w| !w.is_empty())?;
+        if self.under.is_empty() {
+            return Some(words);
+        }
+        let under: Vec<String> = self.under.iter().map(Under::words).collect();
+        Some(format!("{words}: {}", under.join("; ")))
     }
 
     /// The STATE cell: an agent row's group, `held` or `parked` for an open row in none, else the
@@ -492,7 +509,7 @@ impl crate::table::Row for Row {
     // that add up to it; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
         "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, STARTED, "epics", TREE,
-        "done",
+        "done", OFF_BOARD,
     ];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("mine", "your open tasks"),
@@ -511,7 +528,7 @@ impl crate::table::Row for Row {
         (SCHEDULED, "it starts by itself on that day"),
         (
             ON_HUMAN,
-            "only you move it: your answer, a secret, or a project you switched off",
+            "only you move it: your answer, a secret, a start, or a project not set up for agents",
         ),
         (STUCK, "nothing will move it until an agent repairs it"),
         (STARTED, "a session is on it, or its PR is open"),
@@ -521,10 +538,10 @@ impl crate::table::Row for Row {
             "every open task, yours and the agents', under its epic",
         ),
         ("done", "closed tasks, newest first"),
-    ];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
-        (ON_HUMAN, crate::vocab::Level::Warn),
-        (STUCK, crate::vocab::Level::Warn),
+        (
+            OFF_BOARD,
+            "its project is off or a draft: not on the board, back when the project is on",
+        ),
     ];
     const FACETS: &'static [&'static str] = &[
         "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
@@ -622,7 +639,9 @@ impl crate::table::Row for Row {
                 .any(|r| !r.sheet.is_empty() && r.on_agent_board() && r.group.is_none())
     }
 
-    /// A bare word searches where the row lives and its whole line, so `#tag` still finds it.
+    /// A bare word searches where the row lives, its whole line, so `#tag` still finds it, its
+    /// title and tags (a queue item's own, which no line holds), and the slug of the item working
+    /// it, so a slug names its item at any stage.
     fn text(&self) -> String {
         let project = self.project.as_deref().unwrap_or_default();
         let line = if self.raw_line.is_empty() {
@@ -630,7 +649,13 @@ impl crate::table::Row for Row {
         } else {
             &self.raw_line
         };
-        format!("{}/{project}\n{line}", self.profile).to_lowercase()
+        let slug = self.queue_item.as_deref().unwrap_or_default();
+        let (title, tags) = (self.title.full(), self.tags.join(" "));
+        format!(
+            "{}/{project}\n{line}\n{title}\n{tags}\n{slug}",
+            self.profile
+        )
+        .to_lowercase()
     }
 
     /// The epic cell opens the epic's row; an epic's rows cell opens the rows under it.
@@ -684,9 +709,15 @@ impl crate::table::Row for Row {
                 .map_or(Val::None, |v| Val::Text(release_order(v))),
             // Most open rows first under a descending sort, not the words' alphabet.
             "rows" => self.children.map_or(Val::None, |c| Val::Num(c.open as f64)),
+            // The first (descending) click reads what starts next: the lowest place first.
+            "order" => self.order.map_or(Val::None, |n| Val::Num(-(n as f64))),
             "tree" => Val::Text(self.tree.clone()),
             _ => self.val(col),
         }
+    }
+
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        matches!(chip, ON_HUMAN | STUCK).then_some(crate::vocab::Level::Warn)
     }
 }
 
@@ -1001,6 +1032,7 @@ pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
         chrono::Utc::now().timestamp(),
     );
     f.titles(&crate::plans::home());
+    f.split_waits();
     for r in focus {
         match f.focus.iter_mut().find(|c| c.profile == r.profile) {
             Some(c) => c.open += 1,
@@ -1421,6 +1453,8 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
 }
 
 mod action;
+mod by_id;
+pub use by_id::{row_by_id, rows_by_id};
 pub mod count;
 mod groups;
 pub use groups::entries;
@@ -1428,8 +1462,8 @@ mod join;
 #[cfg(test)]
 mod one_type;
 pub use join::{
-    all, candidate_row, finished, preset, queue_row, stage_counts, stage_of, with_queue, Sources,
-    ACTIVE, LABELS, PRESET_STAGES, SOURCED,
+    all, candidate_row, finished, preset, queue_counts, queue_row, stage_counts, stage_of,
+    with_queue, Sources, ACTIVE, LABELS, PRESET_STAGES, SOURCED,
 };
 mod sprints;
 pub use sprints::*;
@@ -1446,4 +1480,6 @@ mod tagged_tests;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod under;
+pub use under::Under;
 pub mod waiting;

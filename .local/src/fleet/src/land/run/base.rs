@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 
 use super::{Gate, Land};
-use crate::json::Value;
 use crate::land::gate::ctx::{git, git_ok, run, word};
 use crate::land::gate::{fail, Stop};
 use crate::land::plumb::lastline;
+use fleet_base::json::Value;
 
 /// The commit message trailer of a merge-up pushed for a base that changed lines near the head's own: this head's
 /// landing is in flight, so another waits its turn (landing_blocker).
@@ -41,7 +41,7 @@ pub(super) fn policy_of(lines: &str) -> Policy {
         let line = lines.lines().rfind(|l| l.split(' ').next() == Some(key));
         line.map(|l| l[key.len()..].trim())
     };
-    let names = of("required_names").and_then(crate::json::parse);
+    let names = of("required_names").and_then(fleet_base::json::parse);
     let names = names.as_ref().map_or(&[][..], Value::items);
     Policy {
         strict: of("strict").is_none_or(|v| v == "yes"),
@@ -261,14 +261,7 @@ impl Land {
             }
             own = own_files("HEAD", &onto).filter(|f| !f.is_empty())?;
         }
-        let list = self
-            .c
-            .op(
-                "pr-open-pending",
-                &[],
-                &[&self.c.base, &self.c.remote, super::QUEUE_STATUSES],
-            )
-            .ok()?;
+        let list = self.c.op("pr-open-pending", &[], &[&self.c.base]).ok()?;
         for line in list.lines() {
             let (n, oid) = (word(line, 0), word(line, 1));
             let here = git_ok(&["cat-file", "-e", &format!("{oid}^{{commit}}")]);
@@ -603,7 +596,7 @@ mod moves;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_trial_merge_is_1_on_a_content_conflict_and_0_when_clean() {

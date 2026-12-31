@@ -12,7 +12,8 @@
 // "Stop and cancel" }); opts.on keeps only the rows on that record (a page that names a state's
 // rows before they are read); opts.pick a param's choices, drawn as a select in place of its input
 // (a move's accounts); opts.draw the page's own redraw of the part holding the bar, run in place of
-// redrawing the bar alone (a part drawn differently while armed). A row's other params are inputs
+// redrawing the bar alone (a part drawn differently while armed); opts.draft the params a row starts
+// armed with, typed already; opts.invalidates the reads its run drops (mutate's). A row's other params are inputs
 // while it is armed, and its Yes stays disabled until every required one is typed. The bar keeps
 // its state by key (a stable id of the record, never its changing text), so a page that redraws it
 // mid-confirm keeps the confirm, and a refused run keeps it too, with what was typed.
@@ -66,7 +67,7 @@ function abInner(key) {
   if (!AB.rows) {
     return AB.err ? abErr() + `<button class="btn sm" data-abretry${AB.read ? " disabled>Retrying" : ">Retry"}</button>` : "";
   }
-  const busy = mutating(abPend(key)), a = AB.armed[key], m = AB.msg[key];
+  const busy = mutating(abPend(key)), a = AB.armed[key];
   const label = (r) => esc(abLabel(b, r));
   let h;
   if (a) {
@@ -86,8 +87,15 @@ function abInner(key) {
     h = b.names.map(abRow).filter((r) => r && (!b.opts.on || r.on === b.opts.on)).map((r) =>
       `<button class="btn sm${r.danger ? " danger" : ""}" data-abn="${esc(r.name)}" title="${esc(r.describe)}" ${busy ? "disabled" : ""}>${label(r)}</button>`).join(" ");
   }
-  if (m) h += m.err ? errPanel(m.text, { cls: "msg" }) : `<div class="msg">${esc(m.text)}</div>`;
-  return h;
+  return h + abMsg(key);
+}
+
+// What a bar last said: its error panel, or its message and the run output under it. A page that
+// shows the answer with no bar left (Resend once the spool is empty) draws it through this too.
+function abMsg(key) {
+  const m = AB.msg[key];
+  if (!m) return "";
+  return m.err ? errPanel(m.text, { cls: "msg" }) : `<div class="msg">${esc(m.text)}</div>${m.out ? `<pre class="joblog">${esc(m.out)}</pre>` : ""}`;
 }
 
 // A page's redraw of a part that holds a bar: an armed row's input being typed into keeps its
@@ -142,12 +150,12 @@ async function abRun(key) {
   const given = { ...(AB.vals[key] || {}), ...b.fixed }, body = { confirm: true };
   for (const p of r.params) if (String(given[p.name] || "").trim()) body[p.name] = given[p.name];
   const what = `${abLabel(b, r)}${body.target ? ` (${body.target})` : ""}`;
-  const run = mutate({ action: r.name, params: body, pending: abPend(key), throws: true });
+  const run = mutate({ action: r.name, params: body, pending: abPend(key), invalidates: b.opts.invalidates, throws: true });
   AB.msg[key] = { text: `${what}: running.` };
   abRedraw(key);
   try {
     const out = await run;
-    AB.msg[key] = { text: `${what}: done.${out && out.output ? "\n" + out.output : ""}` };
+    AB.msg[key] = { text: `${what}: done.`, out: out && out.output };
     delete AB.armed[key];
     delete AB.vals[key];
   } catch (e) {
@@ -172,6 +180,7 @@ function abPress(key, d) {
     if (!r) return;
     delete AB.msg[key];
     AB.armed[key] = { name: r.name, twice: false };
+    if (AB.bars[key].opts.draft && !AB.vals[key]) AB.vals[key] = { ...AB.bars[key].opts.draft };
     // A row that asks nothing runs on the press, unless it needs a param the record does not
     // give: then it arms, so the reader can type it (Add label).
     const typed = r.params.some((p) => p.required && !(p.name in AB.bars[key].fixed));

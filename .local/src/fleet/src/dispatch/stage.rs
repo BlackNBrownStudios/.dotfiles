@@ -5,9 +5,9 @@ use agent_core::factory::{self, Factory, REVIEW};
 
 #[path = "stage_brief.rs"]
 mod prompt;
-use crate::call::say;
 use crate::dispatch::key_text;
-use crate::json::Value;
+use fleet_base::call::say;
+use fleet_base::json::Value;
 pub use prompt::{brief, fj_pr_read, plan_land_args};
 
 /// The bash verb's refusal of a call it cannot read: a shell's usage exit.
@@ -330,7 +330,7 @@ pub fn validate_slug(item: &str, head: &str) -> String {
 
 /// The first 6 hex of `sha1sum <<<"$1"`: the text's SHA-1 with the newline a here-string adds.
 pub fn hash6(s: &str) -> String {
-    crate::sha1::hex(format!("{s}\n").as_bytes())[..6].to_string()
+    fleet_base::sha1::hex(format!("{s}\n").as_bytes())[..6].to_string()
 }
 
 #[cfg(test)]

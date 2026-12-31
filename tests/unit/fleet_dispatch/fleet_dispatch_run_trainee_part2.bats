@@ -5,6 +5,7 @@
 # fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
 
 load 'fleet_dispatch_run_trainee'
+load 'fleet_dispatch_refused'
 
 @test "trainee floor: a batch review whose start failed stays queued and the next pass starts it on the floor, filing no second one (ar-3788)" {
   trainee_ready
@@ -78,6 +79,7 @@ load 'fleet_dispatch_run_trainee'
   # Room returns: the next batch is filed and started on claude at the reviewer lane's model.
   agent-queue move "$b" done --status ok >/dev/null
   agent-queue move w-1 done --status ok >/dev/null
+  retry_open_asks
   agent-queue move w-2 running >/dev/null; agent-queue move w-2 review >/dev/null
   acct "main:ok"
   TRAINEE_LANE="$lane$fb}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run

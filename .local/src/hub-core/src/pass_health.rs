@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use agent_core::fmt::dur_secs;
+use fleet_tools::dispatch::pass_log;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -59,7 +60,8 @@ pub struct Pass {
     pub started: u64,
     /// Its slowest step; for a stopped pass the step it was in counts, named after the one before.
     pub slowest: Option<Step>,
-    /// How many of this host's passes in a row, newest back, stopped: 0 when the last one ended.
+    /// How many of this host's passes in a row, newest back, stopped having started nothing
+    /// (`pass_log::steps_cut`, the count fleet-dispatch pages on): 0 when the last one ended.
     pub stops_in_row: usize,
     /// STOPS_RED or more stops in a row, not stale: the holder cannot finish a pass (red on every
     /// surface).
@@ -87,45 +89,14 @@ pub fn path() -> PathBuf {
     agent_core::store::dispatch_dir().join("pass-steps.jsonl")
 }
 
-/// The steps of a steps line, `reap wait 50s, ..., headroom, candidates and hosts 19s`: a step ends
-/// at its `<N>s`, so a comma inside a step's name stays in the name.
-pub fn steps(line: &str) -> Vec<Step> {
-    let (mut out, mut name) = (vec![], String::new());
-    for part in line.split(", ") {
-        if !name.is_empty() {
-            name.push_str(", ");
-        }
-        name.push_str(part);
-        let timed = name.rsplit_once(' ').and_then(|(n, t)| {
-            let secs = t.strip_suffix('s')?.parse::<u64>().ok()?;
-            Some((n.to_string(), secs))
-        });
-        if let Some((n, secs)) = timed {
-            out.push(Step {
-                name: Shown::name(&n),
-                secs,
-            });
-            name.clear();
-        }
-    }
-    out
-}
-
-/// The slowest step of a line; a stopped pass's open step counts, named after the step before it.
+/// The slowest step of a line (`pass_log::slowest`); a stopped pass's open step counts.
 fn slowest(v: &Value) -> Option<Step> {
-    let mut all = steps(v["steps"].as_str().unwrap_or_default());
-    if v["stopped"] == true {
-        let open = v["open"].as_u64().unwrap_or(0);
-        let name = all.last().map_or("the first step".into(), |s| {
-            format!("the step after {}", s.name.full())
-        });
-        all.push(Step {
-            name: Shown::name(&name),
-            secs: open,
-        });
-    }
-    // The first of the slowest: max_by_key keeps the last of equals, so reverse first.
-    all.into_iter().rev().max_by_key(|s| s.secs)
+    let open = (v["stopped"] == true).then(|| v["open"].as_u64().unwrap_or(0));
+    let s = pass_log::slowest(v["steps"].as_str().unwrap_or_default(), open)?;
+    Some(Step {
+        name: Shown::name(&s.name),
+        secs: s.secs,
+    })
 }
 
 /// The held counts of a steps line, None when it carries none (a stopped pass, an older line).
@@ -147,8 +118,8 @@ fn held(v: &Value) -> Option<Vec<Held>> {
     )
 }
 
-/// The holder's last pass from the file's text: the newest line, and that host's lines before it
-/// for the stops in a row. None when no line parses.
+/// The holder's last pass from the file's text: the newest line, and the stops in a row of its
+/// host. None when no line parses.
 pub fn last(text: &str) -> Option<Pass> {
     let mut lines = text
         .lines()
@@ -158,16 +129,12 @@ pub fn last(text: &str) -> Option<Pass> {
     let host = v["host"].as_str().unwrap_or_default().to_string();
     let stopped = v["stopped"] == true;
     let older: Vec<Value> = lines.collect();
-    let stops_in_row = if stopped {
-        let before = older
-            .iter()
-            .filter(|l| l["host"].as_str() == Some(host.as_str()))
-            .take_while(|l| l["stopped"] == true)
-            .count();
-        before + 1
-    } else {
-        0
-    };
+    // only the lines that parse: one torn or conflicted line must not hide the stops
+    let parsed: Vec<&str> = text
+        .lines()
+        .filter(|l| serde_json::from_str::<Value>(l).is_ok())
+        .collect();
+    let stops_in_row = pass_log::steps_cut(&parsed.join("\n"));
     // The newest pass that ended says what is held now; a stopped one counted nothing, so it is
     // passed over. An ended line with no count (headroom unread, an older line) holds none: an
     // older pass's count is not today's.
@@ -254,19 +221,19 @@ pub(crate) fn says(p: &Pass, now: i64) -> (Level, String) {
 pub(crate) mod tests {
     use super::*;
 
-    /// The store's file on 2026-12-17, lines 193 to 197 as written: razer-laptop's last pass before
-    /// the lease moved (a line older than the outcome field), then ctl-hel1's four, each stopped
-    /// by its unit, three at 1800 s.
+    /// The store's file on 2026-12-17, lines 193 to 197: razer-laptop's last pass before the lease
+    /// moved (a line older than the outcome field), then ctl-hel1's four, each stopped by its unit,
+    /// three at 1800 s, with the `started` 0 the writer now records.
     pub(crate) const STOPPED_ON_HEL1: &str = concat!(
         r#"{"ts":"2026-12-17T10:35:59-08:00","host":"razer-laptop","secs":257,"stopped":false,"steps":"reap wait 0s, reap rows 1s, reap jobs 0s, reap settle-after 14s, reap ask-held 0s, reap landed 1s, reap sessions 23s, reap replays 0s, reap orphans 2s, reap held rows 2s, reap answered gates 2s, reap moved gates 1s, reap plans 5s, reap epics 3s, scan 1s, gates 1s, pulled 1s, jobs 0s, triage 38s, beside 3s, pace 0s, room 15s, hosts 1s, candidates 9s, asks 1s, preempt 0s, top-ups 3s, floors 16s, queue (0 started) 20s, fill 35s, rest (0 started) 16s, share 10s, exits 0s, route 14s, adopt 0s, judge 0s, headroom, candidates and hosts 19s","open":0}"#,
         "\n",
-        r#"{"ts":"2026-12-17T11:16:47-08:00","host":"ctl-hel1","secs":1800,"stopped":true,"steps":"reap wait 2s, reap rows 120s, reap jobs 30s, reap settle-after 574s, reap ask-held 39s, reap landed 62s, reap sessions 558s, reap replays 3s, reap orphans 85s, reap held rows 72s, reap answered gates 120s, reap moved gates 63s","open":68}"#,
+        r#"{"ts":"2026-12-17T11:16:47-08:00","host":"ctl-hel1","secs":1800,"stopped":true,"steps":"reap wait 2s, reap rows 120s, reap jobs 30s, reap settle-after 574s, reap ask-held 39s, reap landed 62s, reap sessions 558s, reap replays 3s, reap orphans 85s, reap held rows 72s, reap answered gates 120s, reap moved gates 63s","open":68,"started":0}"#,
         "\n",
-        r#"{"ts":"2026-12-17T11:21:56-08:00","host":"ctl-hel1","secs":292,"stopped":true,"steps":"reap wait 4s, reap rows 146s, reap jobs 18s","open":98}"#,
+        r#"{"ts":"2026-12-17T11:21:56-08:00","host":"ctl-hel1","secs":292,"stopped":true,"steps":"reap wait 4s, reap rows 146s, reap jobs 18s","open":98,"started":0}"#,
         "\n",
-        r#"{"ts":"2026-12-17T12:25:37-08:00","host":"ctl-hel1","secs":1800,"stopped":true,"steps":"reap wait 2s, reap rows 36s, reap jobs 11s, reap settle-after 567s, reap ask-held 9s, reap landed 15s, reap sessions 177s, reap replays 1s, reap orphans 67s, reap held rows 140s, reap answered gates 120s, reap moved gates 179s","open":469}"#,
+        r#"{"ts":"2026-12-17T12:25:37-08:00","host":"ctl-hel1","secs":1800,"stopped":true,"steps":"reap wait 2s, reap rows 36s, reap jobs 11s, reap settle-after 567s, reap ask-held 9s, reap landed 15s, reap sessions 177s, reap replays 1s, reap orphans 67s, reap held rows 140s, reap answered gates 120s, reap moved gates 179s","open":469,"started":0}"#,
         "\n",
-        r#"{"ts":"2026-12-17T12:56:26-08:00","host":"ctl-hel1","secs":1802,"stopped":true,"steps":"reap wait 7s, reap rows 51s, reap jobs 10s, reap settle-after 483s, reap ask-held 52s, reap landed 178s, reap sessions 774s, reap replays 2s, reap orphans 75s, reap held rows 29s, reap answered gates 63s, reap moved gates 48s","open":15}"#,
+        r#"{"ts":"2026-12-17T12:56:26-08:00","host":"ctl-hel1","secs":1802,"stopped":true,"steps":"reap wait 7s, reap rows 51s, reap jobs 10s, reap settle-after 483s, reap ask-held 52s, reap landed 178s, reap sessions 774s, reap replays 2s, reap orphans 75s, reap held rows 29s, reap answered gates 63s, reap moved gates 48s","open":15,"started":0}"#,
         "\n",
     );
 
@@ -307,21 +274,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_step_ends_at_its_seconds_so_a_comma_in_its_name_stays() {
-        let s = steps("reap wait 50s, queue (5 started) 140s, headroom, candidates and hosts 19s");
-        let names: Vec<_> = s.iter().map(|s| (s.name.full(), s.secs)).collect();
-        assert_eq!(
-            names,
-            [
-                ("reap wait", 50),
-                ("queue (5 started)", 140),
-                ("headroom, candidates and hosts", 19)
-            ]
-        );
-        assert_eq!(steps(""), []);
-    }
-
-    #[test]
     fn the_newest_line_is_the_holder_and_its_stops_in_a_row_count_back_to_a_finished_one() {
         let p = last(STOPPED_ON_HEL1).unwrap();
         assert_eq!(
@@ -344,8 +296,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_stop_that_started_work_is_no_stop_in_a_row_so_the_hub_agrees_with_the_page() {
+        let started =
+            STOPPED_ON_HEL1.replace(r#""open":15,"started":0}"#, r#""open":15,"started":2}"#);
+        let p = last(&started).unwrap();
+        assert_eq!((p.stopped, p.stops_in_row, p.red), (true, 0, false));
+        // NEGATIVE CONTROL: the same pass starting nothing is the fourth stop in a row
+        let p = last(STOPPED_ON_HEL1).unwrap();
+        assert_eq!((p.stops_in_row, p.red), (4, true));
+    }
+
+    #[test]
+    fn a_line_that_does_not_parse_leaves_the_stops_in_a_row() {
+        let torn = STOPPED_ON_HEL1.replacen('\n', "\n<<<<<<< conflict\n", 2);
+        let p = last(&torn).unwrap();
+        assert_eq!((p.stops_in_row, p.red), (4, true));
+    }
+
+    #[test]
     fn a_stopped_pass_whose_open_step_ran_longest_names_it_after_the_step_before() {
-        let one = r#"{"ts":"2026-12-17T12:00:00-08:00","host":"ctl-hel1","secs":1800,"stopped":true,"steps":"reap wait 4s, reap rows 146s","open":1650}"#;
+        let one = r#"{"ts":"2026-12-17T12:00:00-08:00","host":"ctl-hel1","secs":1800,"stopped":true,"steps":"reap wait 4s, reap rows 146s","open":1650,"started":0}"#;
         let p = last(one).unwrap();
         assert_eq!(p.stops_in_row, 1);
         let s = p.slowest.unwrap();

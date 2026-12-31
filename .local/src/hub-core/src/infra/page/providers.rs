@@ -1,13 +1,14 @@
 //! Infra's Providers section described once (`view`): the head with the count of providers not
-//! ok in their worst verdict's tone, every open incident or unread feed on its own line under it,
-//! then one row a provider, problems first. hub-tui's `pagedraw.rs` and agent-web's `page.js` only
+//! ok in their worst verdict's tone, a state tile per provider not ok (its incidents under it) and
+//! one that counts the ok rest, then one row a provider, problems first. hub-tui's `pagedraw.rs` and agent-web's `page.js` only
 //! draw it. No answer, or provider-status not answering, says so and draws no rows, so a missing
 //! answer never reads as all clear (dashboards.md rule 6).
 
 use crate::display::Shown;
 use crate::providers::{Provider, Providers};
 use crate::table::{Row as _, Val, View};
-use crate::view::{Cell, Col, Head, Part, Row, Section, Table, Tone};
+use crate::view::{Cell, Col, Head, Part, Row, Run, Section, Table, Tile, Tone};
+use crate::vocab::Level;
 
 use super::{link, pre, table_id};
 
@@ -22,12 +23,59 @@ pub fn providers_section(p: Option<&Providers>, v: &View) -> Section {
     };
     let tone = Tone::level(p.level());
     let open = p.open().len();
-    let mut parts = Part::lines(p.says().iter().map(String::as_str), tone);
-    // No rows: its says line is the whole answer, never an empty table.
-    if !p.rows.is_empty() {
-        parts.push(Part::table(table(&p.rows, v)));
-    }
+    // No rows: its says line (why it was not read) is the whole answer, never an empty table.
+    let parts = if p.error.is_some() || p.rows.is_empty() {
+        Part::lines(p.says().iter().map(String::as_str), tone)
+    } else {
+        vec![
+            Part::Tiles {
+                tiles: tiles(&p.rows),
+            },
+            Part::table(table(&p.rows, v)),
+        ]
+    };
     section(tone, (open > 0).then(|| open.to_string()), parts)
+}
+
+/// A tile per provider not ok, worst first, its state word over its incidents and opening the
+/// first incident's page (else the provider's status page); then one that counts and names the
+/// ok rest.
+fn tiles(rows: &[Provider]) -> Vec<Tile> {
+    let (ok, mut off): (Vec<&Provider>, Vec<&Provider>) =
+        rows.iter().partition(|r| r.level() == Level::Ok);
+    off.sort_by_key(|r| r.level());
+    let mut tiles: Vec<Tile> = off
+        .iter()
+        .map(|r| {
+            let says: Vec<String> = r
+                .incidents
+                .iter()
+                .map(|i| format!("{} ({})", i.name.full(), i.severity))
+                .collect();
+            let href = r.incidents.iter().find_map(|i| i.url.clone());
+            let page = (!r.page.is_empty()).then(|| r.page.clone());
+            let word = match r.state.as_str() {
+                "unreachable" => "feed not read",
+                s => s,
+            };
+            Tile {
+                sub: (!says.is_empty())
+                    .then(|| Run::new(&says.join(", "), Tone::Dim))
+                    .into_iter()
+                    .collect(),
+                href: href.or(page),
+                ..Tile::figure(&r.provider, word, Tone::verdict(r.level()))
+            }
+        })
+        .collect();
+    if !ok.is_empty() {
+        let names: Vec<&str> = ok.iter().map(|r| r.provider.as_str()).collect();
+        tiles.push(Tile {
+            sub: vec![Run::new(&names.join(", "), Tone::Dim)],
+            ..Tile::figure("ok", &ok.len().to_string(), Tone::Ok)
+        });
+    }
+    tiles
 }
 
 fn section(tone: Tone, count: Option<String>, parts: Vec<Part>) -> Section {
@@ -113,9 +161,22 @@ mod tests {
         let s = providers_section(Some(&answer()), &View::default());
         let h = s.head.as_ref().unwrap();
         assert_eq!((h.count.as_deref(), h.tone), (Some("1"), Tone::Bad));
-        assert!(
-            matches!(&s.parts[0], Part::Line { runs } if runs[0].text.full() == "GitHub: Actions down (critical)")
+        let Part::Tiles { tiles } = &s.parts[0] else {
+            panic!("no tiles")
+        };
+        let shown: Vec<_> = tiles
+            .iter()
+            .map(|t| (t.label.full(), t.value.full(), t.tone, t.href.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("GitHub", "incident", Tone::Bad, Some("https://stspg.io/x")),
+                ("ok", "1", Tone::Ok, None),
+            ]
         );
+        assert_eq!(tiles[0].sub[0].text.full(), "Actions down (critical)");
+        assert_eq!(tiles[1].sub[0].text.full(), "Claude");
         let t = table_of(&s);
         assert_eq!((t.pre, t.id), ("v", "infra-v"));
         let first: Vec<_> = t.rows[0].cells.iter().map(|c| c.value.as_str()).collect();

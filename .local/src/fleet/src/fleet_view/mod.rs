@@ -11,6 +11,8 @@
 //! answer`; enable and disable are left out on purpose, they change durable schedule state.
 
 use crate::panel::{self, Palette, G_ATTN as ATTN, G_BUSY as BUSY, G_IDLE as IDLE, G_OK as OK};
+use agent_core::lines::clip;
+use fleet_base::{clock, field};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -85,7 +87,7 @@ struct View {
 
 impl View {
     fn new() -> View {
-        let home = crate::var("HOME");
+        let home = fleet_base::var("HOME");
         View {
             c: panel::palette(),
             now: agent_core::now(),
@@ -180,7 +182,7 @@ impl View {
             } else if !next.is_empty() {
                 format!(
                     "next {}",
-                    unix(next).map(crate::clock::local_hm).unwrap_or_default()
+                    unix(next).map(clock::local_hm).unwrap_or_default()
                 )
             } else {
                 String::new()
@@ -271,8 +273,8 @@ impl View {
         if text.is_empty() {
             return out + &self.hint("nothing pending");
         }
-        for l in text.lines().filter(|l| !crate::field(l, 0).is_empty()) {
-            let f = |i| crate::field(l, i);
+        for l in text.lines().filter(|l| !field(l, 0).is_empty()) {
+            let f = |i| field(l, i);
             let kind = if f(4).is_empty() { "question" } else { f(4) };
             let opts = if f(6).is_empty() {
                 String::new()
@@ -311,12 +313,11 @@ impl View {
             "fleet/state.json",
         ))
         .unwrap_or_default();
-        let parsed = crate::json::parse(&doc);
+        let parsed = fleet_base::json::parse(&doc);
         let buckets = buckets(parsed.as_ref());
         let mut any = false;
         for l in text.lines() {
-            let (target, glyph, project) =
-                (crate::field(l, 0), crate::field(l, 1), crate::field(l, 2));
+            let (target, glyph, project) = (field(l, 0), field(l, 1), field(l, 2));
             if target.is_empty()
                 || (!here.is_empty() && target.split(':').next() == Some(here.as_str()))
             {
@@ -338,7 +339,7 @@ impl View {
             } else {
                 c.dim
             };
-            let summary: String = crate::field(l, 3).chars().take(44).collect();
+            let summary: String = field(l, 3).chars().take(44).collect();
             let disp = format!(
                 "  {col}{glyph} {target:<18}{off} {bcol}{b:<8}{off} {dim}{project:<14}{off} {dim}{summary}{off}",
                 off = c.off,
@@ -410,7 +411,7 @@ fn or_dash(s: &str) -> &str {
 
 /// A command's stdout, empty when it fails to start; stderr dropped.
 fn stdout(cmd: &mut Command) -> String {
-    crate::code_and_out(cmd.stderr(Stdio::null())).1
+    fleet_base::code_and_out(cmd.stderr(Stdio::null())).1
 }
 
 /// The sorted stems of the files in `dir` named `<stem>.<ext>`.
@@ -475,15 +476,6 @@ fn strip_stamp(l: &str) -> &str {
     }
 }
 
-/// `s` cut to `w` characters, the last an ellipsis when it was longer.
-fn clip(s: &str, w: usize) -> String {
-    if s.chars().count() <= w {
-        return s.to_string();
-    }
-    let head: String = s.chars().take(w.saturating_sub(1)).collect();
-    format!("{head}\u{2026}")
-}
-
 /// A watch manifest's `description:`, inline or a block scalar joined into one line.
 fn yaml_desc(manifest: &str) -> String {
     let mut block: Option<Vec<&str>> = None;
@@ -514,7 +506,7 @@ fn window(cmd: &str) {
     c.args(["new-window", cmd])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::status(&mut c);
+    let _ = fleet_base::status(&mut c);
 }
 
 /// `kblab runner OP NAME`, for a runner row only: a run row's id is no roster name.
@@ -530,7 +522,7 @@ fn runner_op(kind: &str, op: &str, name: &str) {
     c.args(["runner", op, name, "--yes"])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::status(&mut c);
+    let _ = fleet_base::status(&mut c);
 }
 
 fn journal(name: &str) {
@@ -554,7 +546,7 @@ fn enter(kind: &str, id: &str, target: &str) {
         }
         "runner" => journal(id),
         "agent" => {
-            let _ = crate::status(Command::new("agent-panel").args(["jump", target]));
+            let _ = fleet_base::status(Command::new("agent-panel").args(["jump", target]));
         }
         _ => {}
     }
@@ -562,7 +554,7 @@ fn enter(kind: &str, id: &str, target: &str) {
 
 /// The fzf header, re-read on every load so a view left open shows when its rows were read.
 fn header_line() -> String {
-    let t = crate::clock::local_clock(agent_core::now());
+    let t = clock::local_clock(agent_core::now());
     format!(
         "loaded {t}{DOT}r refresh{DOT}enter act{DOT}s/x/R start/stop/restart{DOT}l logs{DOT}? keys"
     )
@@ -595,7 +587,7 @@ fn pick(v: &View) -> i32 {
     }
     let mut cmd = Command::new("fzf");
     cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::null());
-    match crate::spawn(&mut cmd) {
+    match fleet_base::spawn(&mut cmd) {
         Ok(mut child) => {
             if let Some(mut w) = child.stdin.take() {
                 let _ = std::io::Write::write_all(&mut w, v.list().as_bytes());
@@ -636,15 +628,15 @@ fn here_session() -> String {
 }
 
 /// Each session's bucket by target, from the fleet state document.
-fn buckets(doc: Option<&crate::json::Value>) -> HashMap<&str, &str> {
+fn buckets(doc: Option<&fleet_base::json::Value>) -> HashMap<&str, &str> {
     doc.map(|v| {
         v.at("sessions")
             .items()
             .iter()
             .map(|s| {
                 (
-                    crate::json::field(s, "target"),
-                    crate::json::field(s, "bucket"),
+                    fleet_base::json::field(s, "target"),
+                    fleet_base::json::field(s, "bucket"),
                 )
             })
             .collect()
@@ -734,7 +726,7 @@ mod tests {
     fn clip_keeps_a_short_string_and_ellipsizes_a_long_one() {
         assert_eq!(clip("short", 10), "short");
         assert_eq!(clip("exactly10!", 10), "exactly10!");
-        assert_eq!(clip("abcdefghijkl", 5), "abcd\u{2026}");
+        assert_eq!(clip("abcdefghijkl", 6), "abc...");
     }
 
     #[test]

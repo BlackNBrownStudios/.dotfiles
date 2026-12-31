@@ -87,7 +87,7 @@ fn read_rows(
                 rowf.display()
             )
         })?;
-    let board = crate::json::parse(&board).unwrap_or_default();
+    let board = fleet_base::json::parse(&board).unwrap_or_default();
     for line in text.lines() {
         let mut f = line.splitn(4, '\t');
         let (rboard, rid) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
@@ -119,7 +119,7 @@ fn legacy_row(n: &Night, r: &Row, summary: &str) -> Result<i32, String> {
             "pass {PASS_SLUG} starved: board row {} on {} filed {}, never started ({summary})",
             r.id,
             r.board,
-            crate::clock::local_day(r.filed)
+            fleet_base::clock::local_day(r.filed)
         ));
     }
     let said = format!(
@@ -132,8 +132,8 @@ fn legacy_row(n: &Night, r: &Row, summary: &str) -> Result<i32, String> {
 }
 
 /// `first(.rows[]? | select(.project == $p and .id == $k) | .state) // empty`.
-fn row_state(board: &crate::json::Value, project: &str, id: &str) -> String {
-    use crate::json::Value;
+fn row_state(board: &fleet_base::json::Value, project: &str, id: &str) -> String {
+    use fleet_base::json::Value;
     let row = board
         .get("rows")
         .map(Value::items)
@@ -161,7 +161,7 @@ fn area(n: &Night, a: &str, words: &str, skill: &str, row: Option<&Row>, t: &mut
     // ask) is the queue's own choice, not starvation.
     if state == "queued" && json_field(&item, "hold").is_empty() {
         let queued = json_field(&item, "queued");
-        match crate::clock::epoch_of(&queued).filter(|_| !queued.is_empty()) {
+        match fleet_base::clock::epoch_of(&queued).filter(|_| !queued.is_empty()) {
             None => {
                 return t.bad.push(format!(
                     "pass {slug} has no readable queued time ('{queued}'), cannot judge starvation"
@@ -181,7 +181,7 @@ fn area(n: &Night, a: &str, words: &str, skill: &str, row: Option<&Row>, t: &mut
     }
     if let Some(r) = row {
         if r.state == "open" && n.starved(r.filed) {
-            let day = crate::clock::local_day(r.filed);
+            let day = fleet_base::clock::local_day(r.filed);
             return t.bad.push(format!(
                 "pass {slug} starved: board row {} on {} filed {day}, never started",
                 r.id, r.board
@@ -205,7 +205,7 @@ fn area(n: &Night, a: &str, words: &str, skill: &str, row: Option<&Row>, t: &mut
 /// `${dir/#$HOME/\~}`.
 fn tilde(dir: &std::path::Path) -> String {
     let d = dir.display().to_string();
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     match d.strip_prefix(&home) {
         Some(rest) if !home.is_empty() => format!("~{rest}"),
         _ => d,
@@ -314,7 +314,7 @@ fn verdict(n: &Night, mut t: Tally, summary: &str) -> Result<i32, String> {
             }
         };
         if n.starved(since) {
-            let day = crate::clock::local_day(since);
+            let day = fleet_base::clock::local_day(since);
             t.bad.push(format!(
                 "passes held by the board's intake every night since {day}"
             ));

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use super::{base, crates, entries, Ctx};
+use crate::deploy::stow;
 
 /// `input` is the bash's unlinked_tools: "<name><TAB><built path>" per installer tool with nothing at
 /// ~/.local/bin/<name>.
@@ -51,6 +52,10 @@ fn home_links(c: &Ctx) -> Vec<(PathBuf, String)> {
 }
 
 /// Point `link` at `target`, replacing it in one rename so no read finds it missing.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "swaps a new symlink in over the old one"
+)]
 fn relink(link: &Path, target: &str) -> std::io::Result<()> {
     let name = base(link);
     let tmp = link.with_file_name(format!(".{name}.relink-{}", std::process::id()));
@@ -97,7 +102,7 @@ fn relink_moved(c: &Ctx) {
 /// is in place and no link, tracked or in ~/.local/bin, points into it, so no command loses its binary.
 fn prune_member_targets(c: &Ctx) {
     let mut used = Vec::new();
-    for (_, t) in crates::crate_links(&c.public) {
+    for (_, t) in stow::crate_links(&c.public) {
         if !agent_core::paths::executable(&t) {
             return;
         }
@@ -116,7 +121,9 @@ fn prune_member_targets(c: &Ctx) {
             c.build_dir.join("target/.local/src").join(&name),
             c.build_dir.join("after/target/.local/src").join(&name),
         ];
-        if !doomed.iter().any(|d| d.is_dir()) || !crates::ws_member(&c.public, &name) {
+        if !doomed.iter().any(|d| d.is_dir())
+            || !stow::ws_member(&c.public.to_string_lossy(), &name)
+        {
             continue;
         }
         let inside = format!("{}/target/", dir.display());

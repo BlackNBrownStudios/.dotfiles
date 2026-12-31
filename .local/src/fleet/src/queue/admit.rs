@@ -4,7 +4,7 @@
 //! admission.rs (`pull_ok`); the caller's signals, the project map and the notes filing are read by
 //! the add's steps (add.rs, addsteps.rs), which pass their answers in.
 
-use crate::{clock, json};
+use fleet_base::{clock, json};
 use std::path::Path;
 
 /// An add the board takes instead: nothing queued, exit 5.
@@ -228,17 +228,6 @@ pub fn land_objects(head: &str) -> Vec<String> {
     out
 }
 
-/// The last `<key>=` value of an agentctl conf, its quotes dropped (`sed -n 's/^K=//p' | tail -1 |
-/// tr -d "\"'"`).
-fn conf_value(conf: &str, key: &str) -> String {
-    let pre = format!("{key}=");
-    conf.lines()
-        .filter_map(|l| l.strip_prefix(&pre))
-        .next_back()
-        .unwrap_or("")
-        .replace(['"', '\''], "")
-}
-
 /// A `--mode job` add's command is one agentctl runner and its arguments, which `agentctl start
 /// <runner> -- <args>` takes word for word. Refused: no command, a runner with no conf in
 /// `conf_dir`, a KIND=call runner (its caller starts it), a KIND=persistent one (no run ends), one
@@ -271,7 +260,14 @@ pub fn job_check(run: &str, running: &str, conf_dir: &Path) -> Result<(), String
             conf.display()
         ));
     };
-    let (eff, kind) = (conf_value(&text, "EFFECT"), conf_value(&text, "KIND"));
+    let home = agent_core::session::home();
+    let mut kv = agent_core::conf::kv(
+        &text,
+        &["EFFECT", "KIND", "RESTART"],
+        &home.to_string_lossy(),
+    );
+    let mut take = |k: &str| kv.remove(k).unwrap_or_default();
+    let (eff, kind, rst) = (take("EFFECT"), take("KIND"), take("RESTART"));
     if kind == "call" {
         return Err(format!(
             "--run: {name} is KIND=call, started by its caller, not by a job item"
@@ -286,7 +282,6 @@ pub fn job_check(run: &str, running: &str, conf_dir: &Path) -> Result<(), String
         let e = if eff.is_empty() { "unset" } else { &eff };
         return Err(format!("--run: {name} has EFFECT={e}, and a job item runs no model: only an EFFECT=none runner"));
     }
-    let rst = conf_value(&text, "RESTART");
     if !rst.is_empty() && rst != "no" {
         return Err(format!("--run: {name} has RESTART={rst}, and a restart runs with no arguments (the stop report removes them): only a RESTART=no runner"));
     }
@@ -702,12 +697,12 @@ mod tests {
     }
 
     fn conf(dir: &Path, name: &str, body: &str) {
-        crate::test_util::write(&dir.join(format!("{name}.conf")), body);
+        fleet_base::test_util::write(&dir.join(format!("{name}.conf")), body);
     }
 
     #[test]
     fn a_job_runs_one_runner_that_runs_no_model() {
-        let s = crate::test_util::Scratch::new("admit-job");
+        let s = fleet_base::test_util::Scratch::new("admit-job");
         let d = &s.0;
         conf(d, "ok", "KIND=oneshot\nEFFECT=\"none\"\nRESTART='no'\n");
         conf(d, "model", "EFFECT=read\n");
@@ -716,6 +711,12 @@ mod tests {
         conf(d, "persist", "KIND=persistent\nEFFECT=none\n");
         conf(d, "retry", "EFFECT=none\nRESTART=on-failure\n");
         conf(d, "last", "EFFECT=read\nEFFECT=none\n");
+        // read as the shell sources it, where a line-prefix scan saw `none # ...` or nothing
+        conf(
+            d,
+            "noted",
+            "EFFECT=none # runs no model\nexport RESTART=on-failure\n",
+        );
         assert_eq!(job_check("ok --x y", "", d), Ok(()));
         assert_eq!(job_check("last", "", d), Ok(()), "the last line wins");
         let no = |run: &str, running: &str, want: &str| {
@@ -731,11 +732,12 @@ mod tests {
         no("model", "", "EFFECT=read");
         no("unset", "", "EFFECT=unset");
         no("retry", "", "RESTART=on-failure");
+        no("noted", "", "RESTART=on-failure");
     }
 
     #[test]
     fn mode_and_run_agree_and_a_bare_job_takes_its_command_as_text() {
-        let s = crate::test_util::Scratch::new("admit-mode");
+        let s = fleet_base::test_util::Scratch::new("admit-mode");
         let d = &s.0;
         conf(d, "ok", "EFFECT=none\n");
         assert_eq!(job_admit("oneshot", "", "", "", d), Ok(None));
