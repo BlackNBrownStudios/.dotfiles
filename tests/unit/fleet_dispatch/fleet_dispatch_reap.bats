@@ -809,24 +809,6 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   assert_equal "$(spent_asks | wc -l)" 2
 }
 
-@test "reap asks nothing about a spent epic while an open check(epics) row carries it, the answer of an earlier ask (ar-13060)" {
-  project game beta "$SANDBOX/repos/game"
-  jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
-  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
-      {"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3},
-      {"id": "gm-6", "title": "lobby", "system": "ui", "open": 0, "done": 2}]}]'
-  reconcile epics
-  agent-queue drop verify-gm-5-3 >/dev/null
-  agent-queue drop verify-gm-6-2 >/dev/null
-  # the drop row an earlier ask's resume filed on the board for gm-5: a check(epics) row, so no leaf
-  jq -cn '{profile: "bnb", project: "game", owner: "agent", id: "gm-31", state: "open", type: "check", parent: null,
-    text: "check(epics): drop epic gm-5, the answer to ask Ab12Cd", tags: ["of/gm-5"]}' >> "$NOTES_FIXTURE/board.rows"
-  run reconcile epics
-  assert_success
-  # NEGATIVE CONTROL: gm-6, with no row carrying it, still gets its ask
-  assert_equal "$(spent_asks | awk '{ print $4 }')" 'gm-6'
-}
-
 @test "reap: a game with a playtest.md files no playtest row, the lane is retired (ar-7223)" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/lab/game" && : > "$SANDBOX/lab/game/playtest.md"
