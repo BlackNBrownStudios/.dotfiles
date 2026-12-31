@@ -1,7 +1,7 @@
 //! fleet-sessions' fact reads that call nothing back into the pass: the pending asks and which of
 //! them a session owns, holds or was handed (`pending_asks`, `asks_for`, `item_asks`, `held_asks`,
 //! `handed_asks`, `parked_of`), the pane reads (`heavy_panes`, `restored_panes`, `quiet_before`,
-//! `parked_lines` with `park_pane_gone`) and the stores' roots (`store_tops`). The CI health
+//! `parked_lines` with `park_pane_gone`, `vacated_lines`) and the stores' roots (`store_tops`). The CI health
 //! reads (`main_state`, `pr_stuck`) are health.rs's, over the one streak rule in src/streaks.rs.
 
 use crate::acct::park::sys::tmux_read;
@@ -411,6 +411,60 @@ pub fn parked_lines(panel: &str, dir: &Path) -> String {
     out
 }
 
+/// The local agent-panel lines, each one whose pane its tmux server no longer lists while that
+/// server lists another pane in its window (`target`) re-marked `status: gone`, so it buckets PARKED:
+/// its claude is gone and the window is another session's, so a nudge or an unpark sent there
+/// would reach the wrong conversation (ar-12715, 2026-12-30: %1280 read STALLED while
+/// dotfiles-agent-26:1 ran %4023). A gone pane whose window no live pane holds keeps its line
+/// (STALLED as before), and a server that lists no pane decides nothing. One `list-panes` per
+/// server; every other line is passed through as read.
+pub fn vacated_lines(panel: &str) -> String {
+    let mut lists: HashMap<String, String> = HashMap::new();
+    vacated_in(panel, &mut |srv| {
+        lists
+            .entry(srv.to_string())
+            .or_insert_with(|| {
+                let fmt = [
+                    "list-panes",
+                    "-a",
+                    "-F",
+                    "#{pane_id} #{session_name}:#{window_index}",
+                ];
+                tmux_read(srv, &fmt).unwrap_or_default()
+            })
+            .clone()
+    })
+}
+
+/// [`vacated_lines`] with each server's `<pane id> <session>:<window>` lines from `panes`.
+fn vacated_in(panel: &str, panes: &mut dyn FnMut(&str) -> String) -> String {
+    let mut out = String::new();
+    for line in panel.lines() {
+        let gone = crate::json::parse(line).filter(|r| {
+            let (pane, target) = (r.at("pane").text(), r.at("target").text());
+            let (Some((srv, id)), Some((_, window))) =
+                (pane.split_once('/'), target.split_once('/'))
+            else {
+                return false;
+            };
+            let list = panes(srv);
+            let listed: Vec<(&str, &str)> =
+                records(&list).filter_map(|l| l.split_once(' ')).collect();
+            !listed.iter().any(|(p, _)| *p == id) && listed.iter().any(|(_, w)| *w == window)
+        });
+        match gone {
+            Some(mut r) => {
+                r.put("status", Value::Str("gone".into()));
+                out.push_str(&r.to_json());
+            }
+            None => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    out.truncate(out.trim_end_matches('\n').len());
+    out
+}
+
 // --- stores -------------------------------------------------------------------------------
 
 /// `:<root>:<root>:` of the stores (the agent store, the notes vault) that are repo roots, for
@@ -657,6 +711,28 @@ mod tests {
             "a ledger with no id says null, as jq did"
         );
         assert_eq!(v.at("idle_since").f(), 0.0);
+    }
+
+    #[test]
+    fn a_gone_pane_whose_window_holds_another_pane_is_marked_gone_and_nothing_else_is() {
+        // ar-12715, 2026-12-30: %1280 read STALLED while its window ran %4023.
+        let row = r#"{"target":"lab/a:1","pane":"lab/%7","status":"idle","session_id":"sid-9"}"#;
+        let other = r#"{"target":"lab/b:2","pane":"lab/%3","status":"busy","session_id":"sid-3"}"#;
+        let panel = format!("{row}\n{other}");
+        let run = |list: &str| vacated_in(&panel, &mut |_| list.to_string());
+        let out = run("%8 a:1\n%3 b:2\n");
+        let v = json::parse(out.lines().next().unwrap()).unwrap();
+        assert_eq!(v.at("status").as_str(), Some("gone"));
+        assert_eq!(
+            out.lines().nth(1),
+            Some(other),
+            "a live row passes through as read"
+        );
+        // NEGATIVE CONTROLS: its pane still listed, a gone pane on a window no live pane holds
+        // (both died with it), and a server that lists nothing all decide nothing
+        assert_eq!(run("%7 a:1\n%8 a:1\n%3 b:2\n"), panel);
+        assert_eq!(run("%3 b:2\n"), panel);
+        assert_eq!(run(""), panel);
     }
 
     #[test]
