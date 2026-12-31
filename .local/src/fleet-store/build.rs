@@ -16,6 +16,7 @@ const BOARD_KEYS: [(&str, &str); 5] = [
 ];
 
 fn main() {
+    // set-by: cargo, for a build script
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     bash_vals::bash_vals(&crate_dir.join("../../lib/board-keys.sh"), &BOARD_KEYS);
 }
