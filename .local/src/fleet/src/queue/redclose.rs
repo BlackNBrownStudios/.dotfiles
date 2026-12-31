@@ -1,5 +1,5 @@
-//! `red-close-check --slug <s>`: the two checks of a red item's done ok, run before the queue lock (moveverbs.rs
-//! move_), the watch's then the cause's; each refusal exits 6 (AQ_EX_WATCH_OPEN), so reap and the shepherd park
+//! `red-close-check --slug <s>`: the three checks of a red item's done ok, run before the queue lock (moveverbs.rs
+//! move_), the watch's, the unit's, then the cause's; each refusal exits 6 (AQ_EX_WATCH_OPEN), so reap and the shepherd park
 //! the item in review and close it on the first pass after its red clears.
 //!
 //! The watch check: a red item for a Sentinel watch (item_watch) closes ok only while the watch reads OK on a
@@ -17,6 +17,12 @@
 //! triage reads it as a try too and it needs proves_at the same way. The list takes seconds, hence before the
 //! lock; one that cannot be read is said on stderr and lets the close through, as a watch not known here does.
 //!
+//! The unit check: a red item for triage's fix(unit) row (item_unit, `fix(unit): <unit> failed...`) closes ok only once
+//! systemctl no longer lists its unit as failed, merged: and proves_at: or not, since the cause check alone let one close
+//! while the unit still read failed (ar-13034). The list is the one reader fleet-bench's triage reads too
+//! (failed_units.rs); one that cannot be read is said on stderr and lets the close
+//! through, as an unread cause list does. agent-land's watch-gate refuses on it too.
+//!
 //! A CronJob's alert clears only on the job's next run (ar-10954), so a merged close of one with no proves_at: takes
 //! that run's time from Prometheus (`alert_clears`, read before the lock; close.rs proves_stamp writes it with the close),
 //! and the refusal of an unmerged one names it. Any other alert clears once its rule's longest range window has aged
@@ -32,8 +38,8 @@
 //!
 //! The ops agent-land and fleet-dispatch call (item JSON on stdin):
 //! - `watch-gate [--pr <owner/repo#N>]`: agent-land's watch gates (gate/item.rs) after the merge: the watch of
-//!   each cause the item took over, each of ADOPT_WATCHES for an item adopt-prs filed, then the item's own watch (see
-//!   watch_gate). Notes on stdout, each left-to-triage line on stderr; exit 1 refused, the reason its last stdout line.
+//!   each cause the item took over, each of ADOPT_WATCHES for an item adopt-prs filed, the item's failed unit, then
+//!   the item's own watch (see watch_gate). Notes on stdout, each left-to-triage line on stderr; exit 1 refused, the reason its last stdout line.
 //! - `json-watch` -> the watch of a red item for a Sentinel watch, else nothing; exit 0.
 //! - `adopt-watches` (no stdin) -> ADOPT_WATCHES, space-separated, for fleet-dispatch's adopt_due and adopt_recheck.
 
@@ -78,6 +84,11 @@ pub(crate) trait Progs {
     fn rules(&self, _alert: &str) -> Option<String> {
         None
     }
+    /// The failed user units, `<unit> TAB <Result> TAB <LoadState> TAB <Transient>` a line; None when systemctl
+    /// cannot list them.
+    fn failed_units(&self) -> Option<String> {
+        None
+    }
 }
 
 pub(crate) struct Real;
@@ -107,6 +118,10 @@ impl Progs for Real {
         let base = agent_core::prom::config("CC_PROM_URL")?;
         let params = [("type", "alert"), ("rule_name[]", alert)];
         agent_core::prom::api(&base, "rules", &params).ok()
+    }
+
+    fn failed_units(&self) -> Option<String> {
+        crate::failed_units::read(&["systemctl".into()])
     }
 }
 
@@ -214,7 +229,8 @@ enum Said {
 /// line saying under whom (ar-5973). First, never refusing: an item that took over another red's cause (fix-red
 /// section 6 tags it cause:) resolves that red's watch with this PR too, so a watch probed daily reads the fix now
 /// (ar-9891); and an item adopt-prs filed (tag adopt) rechecks each of ADOPT_WATCHES, so the watch drops the PR it
-/// owned now (ar-9842); a recheck, since that merge is no fix of the watch. Returns the refusal, if any, and the notes.
+/// owned now (ar-9842); a recheck, since that merge is no fix of the watch. A red item for a failed unit refuses while
+/// systemctl still lists the unit as failed (unit_held). Returns the refusal, if any, and the notes.
 fn watch_gate(
     item: &Value,
     pr: &str,
@@ -233,6 +249,14 @@ fn watch_gate(
                     "agent-land: {out} (this adopted PR's watch, left to triage)"
                 )),
             });
+        }
+    }
+    let title = json_red(item).1;
+    if let Some(u) = item_unit(&tags, &title) {
+        match unit_held(p, u) {
+            Ok(Some(why)) => return (Some(why), said),
+            Ok(None) => {}
+            Err(why) => said.push(Said::Err(format!("agent-land: {why}"))),
         }
     }
     if own.is_empty() {
@@ -310,7 +334,7 @@ fn cause_key<'a>(list: &'a str, h: &str) -> Option<&'a str> {
     })
 }
 
-/// red-close-check: both checks of the item `--slug` names, their lines on stderr.
+/// red-close-check: the checks of the item `--slug` names, their lines on stderr.
 fn close_check(c: &Call) -> Result<i32, String> {
     let slug = c.need("--slug")?;
     let dir = Path::new(c.need("--dir")?);
@@ -528,14 +552,35 @@ fn alert_subject(title: &str) -> Option<&str> {
     (name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.bytes().all(ok)).then_some(name)
 }
 
-/// Both checks: the exit and the stderr lines.
+/// The three checks, watch, unit, cause: the exit and the stderr lines.
 fn check(i: &Red, p: &dyn Progs, causes: &Causes) -> (i32, Vec<String>) {
     let mut said = Vec::new();
-    let rc = watch_check(i, p, &mut said);
-    if rc != 0 {
-        return (rc, said);
+    for rc in [watch_check(i, p, &mut said), unit_check(i, p, &mut said)] {
+        if rc != 0 {
+            return (rc, said);
+        }
     }
     (cause_check(i, p, causes, &mut said), said)
+}
+
+/// The unit check: a red item for a failed unit is refused while systemctl still lists the unit as failed.
+fn unit_check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
+    let Some(u) = item_unit(&i.tags, &i.title) else {
+        return 0;
+    };
+    match unit_held(p, u) {
+        Ok(None) => 0,
+        Err(why) => {
+            said.push(format!("agent-queue: {why}"));
+            0
+        }
+        Ok(Some(why)) => {
+            let slug = i.slug;
+            said.push(format!("agent-queue: {slug} is a red item for unit {u}, and done ok would say that red is gone: {why}. Start it again once its fix is live (systemctl --user start {u}) and close it once it no longer reads failed, or leave it in review (agent-queue move {slug} review) until then"));
+            // gate: aq-unit-close
+            EX_WATCH_OPEN
+        }
+    }
 }
 
 fn watch_check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
@@ -604,6 +649,25 @@ fn item_watch(tags: &str, title: &str) -> Option<String> {
         return None;
     }
     key_watch(&Ere::new(WATCH_KEY_ERE), title).filter(|w| !w.is_empty())
+}
+
+/// item_unit: the unit of a `red` item for triage's fix(unit) row, whose title is `fix(unit): <unit> failed...`
+/// (bench/triage.rs unit_rows), else none.
+fn item_unit<'a>(tags: &str, title: &'a str) -> Option<&'a str> {
+    if !has_word(tags, "red") {
+        return None;
+    }
+    title.strip_prefix("fix(unit): ")?.split_whitespace().next()
+}
+
+/// unit_held: why the close of unit `u`'s red is held while systemctl lists `u` as failed, Ok(None) once it does not,
+/// Err the note when the list cannot be read (the close goes on).
+fn unit_held(p: &dyn Progs, u: &str) -> Result<Option<String>, String> {
+    let list = p.failed_units().ok_or_else(|| {
+        format!("unit {u} not checked (systemctl --user cannot list the failed units)")
+    })?;
+    Ok(crate::failed_units::result_of(&list, u)
+        .map(|res| format!("systemctl --user still lists unit {u} as failed ({res})")))
 }
 
 /// errored: whether a red item's title is a watch's ERROR row (routes::watch_error_title), `check(watch): <w> errored
@@ -861,6 +925,10 @@ mod tests {
             let (rc, out) = self.run("rules", &[alert], false);
             (rc == 0).then_some(out)
         }
+        fn failed_units(&self) -> Option<String> {
+            let (rc, out) = self.run("failed-units", &[], false);
+            (rc == 0).then_some(out)
+        }
     }
 
     fn fake(path: &[&'static str], rules: &[(&'static str, i32, &'static str)]) -> Fake {
@@ -1021,6 +1089,67 @@ mod tests {
         assert_eq!(
             check(&red("cause:runner-y", "t"), &p, &no_file()),
             (0, vec![])
+        );
+    }
+
+    const UNIT: &str = "fix(unit): git-sync-notes.service failed: exit-code";
+    const FAILED: &str =
+        "other.timer\tdone\tloaded\tno\ngit-sync-notes.service\texit-code\tloaded\tno\n";
+
+    #[test]
+    fn a_unit_red_closes_only_once_its_unit_is_not_failed() {
+        // ar-13034: merged, so the cause check passes; the unit still failed refuses.
+        let item = Red {
+            merged: "abc".into(),
+            ..red("red cause:c9", UNIT)
+        };
+        let failed = fake(&[], &[("failed-units", 0, FAILED)]);
+        let (rc, said) = check(&item, &failed, &no_file());
+        assert_eq!(rc, EX_WATCH_OPEN);
+        assert!(
+            said[0].starts_with("agent-queue: fix-w is a red item for unit git-sync-notes.service, and done ok would say that red is gone: systemctl --user still lists unit git-sync-notes.service as failed (exit-code)."),
+            "{said:?}"
+        );
+        // The same item closes once the unit is off the list.
+        let cleared = fake(
+            &[],
+            &[("failed-units", 0, "other.timer\tdone\tloaded\tno\n")],
+        );
+        assert_eq!(check(&item, &cleared, &no_file()), (0, vec![]));
+        // A list that cannot be read is said and lets the close through.
+        let unread = fake(&[], &[("failed-units", 1, "")]);
+        assert_eq!(
+            check(&item, &unread, &no_file()),
+            (0, vec!["agent-queue: unit git-sync-notes.service not checked (systemctl --user cannot list the failed units)".to_string()])
+        );
+        // NEGATIVE CONTROL: no red tag, or a red of another kind, never reads the list.
+        let quiet = fake(&[], &[("failed-units", 0, FAILED)]);
+        assert_eq!(
+            check(&red("cleanup", UNIT), &quiet, &no_file()),
+            (0, vec![])
+        );
+        let runner = Red {
+            merged: "abc".into(),
+            ..red("red cause:c9", "fix(runner): git-sync-notes is STALLED")
+        };
+        assert_eq!(check(&runner, &quiet, &no_file()), (0, vec![]));
+        assert!(quiet.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_watch_gate_refuses_a_unit_red_while_its_unit_is_failed() {
+        let failed = fake(&[], &[("failed-units", 0, FAILED)]);
+        let (why, _) = gate("red", UNIT, "o/r#42", &failed);
+        assert_eq!(
+            why.as_deref(),
+            Some("systemctl --user still lists unit git-sync-notes.service as failed (exit-code)")
+        );
+        let cleared = fake(&[], &[("failed-units", 0, "")]);
+        assert_eq!(gate("red", UNIT, "o/r#42", &cleared), (None, vec![]));
+        let unread = fake(&[], &[("failed-units", 1, "")]);
+        assert_eq!(
+            gate("red", UNIT, "o/r#42", &unread),
+            (None, vec![Said::Err("agent-land: unit git-sync-notes.service not checked (systemctl --user cannot list the failed units)".into())])
         );
     }
 
