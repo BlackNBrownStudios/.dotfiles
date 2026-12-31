@@ -58,7 +58,7 @@ load 'common'
   assert_equal "$(jq -rs 'map("\(.slug) \(.owner)") | join(",")' <<<"$("$SUBJECT" reds --json)")" 'a b,b c,c null,d null'
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 0
-  # NEGATIVE CONTROL: closes whose PR never merged are no close cause_backs counts, so no loop either
+  # NEGATIVE CONTROL: closes whose PR never merged are no close triage-backs counts, so no loop either
   watch pend OK -100 normal
   red_item e done 'check(watch): pend tripped since 2026-11-01, expected: pend' -90000 -86400 r#5 - failed
   red_item f done 'check(watch): pend tripped since 2026-11-01, expected: pend' -50000 -40000 r#6 - failed

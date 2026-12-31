@@ -1,7 +1,11 @@
 //! the ptask, row and knowledge subcommand handlers
 
 use super::*;
+use crate::agent_sheet::Lane;
+use crate::cli::{DomainCmd, KnowledgeCmd, PtaskCmd, RowCmd, TagArgs};
+use crate::project_tasks::Pick;
 use agent_core::cli::Logger;
+use anyhow::bail;
 use config::Profile;
 
 /// `notes row parse|types|id` ([`row_cmd`]) is one of them.

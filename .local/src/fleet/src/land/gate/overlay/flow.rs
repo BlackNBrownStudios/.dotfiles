@@ -563,12 +563,12 @@ fn a_head_that_deletes_a_file_a_public_doc_still_names_is_refused_with_no_privat
         why.contains("deletes what a public doc still names"),
         "{why}"
     );
-    for name in [".local/lib/canary.py", "canary.py"] {
-        assert!(
-            why.contains(&format!("docs: public docs/run.md:4 names `{name}`")),
-            "{why}"
-        );
-    }
+    assert!(
+        why.contains("docs: public docs/run.md:4 names `.local/lib/canary.py`"),
+        "{why}"
+    );
+    // ar-12879: a plain stem is a name other tools share, so the path names the file, never `canary.py` alone.
+    assert!(!why.contains("names `canary.py`"), "{why}");
     assert!(!why.contains("Forgejo"), "{why}");
 }
 

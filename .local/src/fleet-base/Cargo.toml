@@ -15,5 +15,5 @@ agent-core = { path = "../agent-core" }
 agent-core = { path = "../agent-core", features = ["scratch"] }
 
 [features]
-# `test_util`, for a dependent crate's tests; its `Scratch` is agent-core's.
-fixtures = ["agent-core/scratch"]
+# `test_util`, for a dependent crate's tests; its `Scratch` is agent-core's, and agent-core's `git_fixture` builds a test's git repos.
+fixtures = ["agent-core/scratch", "agent-core/git_fixture"]

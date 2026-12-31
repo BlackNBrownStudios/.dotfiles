@@ -6,10 +6,9 @@
 use fleet_base::json::{self, Value};
 
 pub struct Notes<'a> {
-    /// board_orphan_started's rows, one a line; None when the board or the queue cannot be read
+    /// board_orphan_started's line, as its one reading words it (orphans.rs `Started::note`), "" for
+    /// none; None when the board, the queue or the sightings cannot be read
     pub orphans: Option<&'a str>,
-    /// the store sync probe's red line, when it ran and said one
-    pub behind: &'a str,
     /// oldest_requested's `{project, id, since, h}`, and `via` for a split request
     pub oldest: Option<Value>,
     /// board_links' `{orphans, blocked}`
@@ -92,21 +91,11 @@ pub fn lines(n: &Notes) -> String {
 fn orphans(n: &Notes, put: &mut impl FnMut(String)) {
     match n.orphans.map(|t| t.trim_end_matches('\n')) {
         None => put(
-            "board_orphan_started: the board or the queue unreadable, so its rows are not named"
+            "board_orphan_started: the board, the queue or the sightings unreadable, so its rows are not named"
                 .into(),
         ),
         Some("") => {}
-        Some(_) if !n.behind.is_empty() => put(format!(
-            "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): {}",
-            n.behind
-        )),
-        Some(rows) => put(format!(
-            "board_orphan_started: {}",
-            rows.split('\n')
-                .collect::<Vec<_>>()
-                .join(",")
-                .replace(',', ", ")
-        )),
+        Some(line) => put(line.to_string()),
     }
 }
 
@@ -242,7 +231,6 @@ mod tests {
     fn base<'a>() -> Notes<'a> {
         Notes {
             orphans: Some(""),
-            behind: "",
             oldest: None,
             links: None,
             plans_unqueued: "",
@@ -262,7 +250,7 @@ mod tests {
         n.orphans = None;
         assert_eq!(
             lines(&n),
-            "board_orphan_started: the board or the queue unreadable, so its rows are not named\n\
+            "board_orphan_started: the board, the queue or the sightings unreadable, so its rows are not named\n\
              request_to_live_h: the done items or the release graph (hub releases --json) unreadable\n"
         );
         n.orphans = Some("");
@@ -270,14 +258,10 @@ mod tests {
     }
 
     #[test]
-    fn orphan_rows_join_or_give_way_to_a_store_sync_that_is_behind() {
+    fn the_orphan_line_passes_through_as_its_reading_words_it() {
         let mut n = base();
-        n.orphans = Some("game:g-5\nbnb:b-1\n");
+        n.orphans = Some("board_orphan_started: game:g-5, bnb:b-1\n");
         assert!(lines(&n).starts_with("board_orphan_started: game:g-5, bnb:b-1\n"));
-        n.behind = "notes store sync stuck: a merge conflict";
-        assert!(lines(&n).starts_with(
-            "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): notes store sync stuck: a merge conflict\n"
-        ));
     }
 
     #[test]

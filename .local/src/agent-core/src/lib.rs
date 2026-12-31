@@ -32,7 +32,7 @@ pub mod files;
 pub mod fleet_state;
 pub mod fmt;
 pub mod forge;
-#[cfg(any(test, feature = "fixtures"))]
+#[cfg(any(test, feature = "git_fixture"))]
 pub mod git_fixture;
 pub mod heap;
 pub mod launch_ready;
