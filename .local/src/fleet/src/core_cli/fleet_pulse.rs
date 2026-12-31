@@ -211,10 +211,9 @@ fn paste_lines(os: &str) -> Result<String, String> {
     }
 }
 
-fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
-    let home = PathBuf::from(var("HOME"));
-    let env_file = fs::read_to_string(conf_path(&home, "env")).unwrap_or_default();
-    // flag, then the environment, then the machine-local env file
+/// The identity and the endpoint: each from its flag, then the environment, then the machine-local env file.
+fn resolve(o: &mut Opts, home: &Path) -> Result<(), String> {
+    let env_file = fs::read_to_string(conf_path(home, "env")).unwrap_or_default();
     let pick = |flag: &str, key: &str| -> String {
         [
             flag.to_string(),
@@ -228,8 +227,7 @@ fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
     if o.name.is_empty() {
         let own = pick("", "FLEET_NAME");
         o.name = if own.is_empty() {
-            let uname = crate::hosts::host_name();
-            host_key(&uname, &pick("", "FLEET_NAME_MAP"))
+            host_key(&crate::hosts::host_name(), &pick("", "FLEET_NAME_MAP"))
         } else {
             own
         };
@@ -242,35 +240,52 @@ fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
     if o.gatus.is_empty() {
         return Err("no fleet endpoint: pass --gatus URL or set GATUS_BASE".into());
     }
+    o.token_file = pick(&o.token_file, "FLEET_TOKEN_FILE");
     kebab("--name", &o.name)?;
-    kebab("--group", &o.group)?;
+    kebab("--group", &o.group)
+}
+
+/// The token: stdin for `-`, else the named file, else ~/.config/fleet-pulse/token.
+fn read_token(file: &str, home: &Path) -> Result<String, String> {
+    if file == "-" {
+        let mut s = String::new();
+        std::io::stdin()
+            .read_to_string(&mut s)
+            .map_err(|e| e.to_string())?;
+        return Ok(s);
+    }
+    let p = if file.is_empty() {
+        conf_path(home, "token")
+    } else {
+        PathBuf::from(file)
+    };
+    fs::read_to_string(&p).map_err(|e| format!("token file {}: {e}", p.display()))
+}
+
+/// What the probe's reply means: only a 200 lets the config be written.
+fn verdict(key: &str, code: Option<u32>) -> Result<(), String> {
+    match code {
+        Some(200) => Ok(()),
+        Some(404) => Err(format!("{key} is not declared in gatus (HTTP 404): check --group and --name against apps/gatus-fleet/config.yaml; nothing written")),
+        Some(c) => Err(format!("{key} check-in got HTTP {c}; nothing written")),
+        None => Err(format!("{key} check-in got no reply; nothing written")),
+    }
+}
+
+fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
+    let home = PathBuf::from(var("HOME"));
+    resolve(&mut o, &home)?;
     let os = if o.os.is_empty() {
         detect_os().to_string()
     } else {
         o.os.clone()
     };
     let lines = paste_lines(&os)?;
-    o.token_file = pick(&o.token_file, "FLEET_TOKEN_FILE");
-    let token = match o.token_file.as_str() {
-        "-" => {
-            let mut s = String::new();
-            std::io::stdin()
-                .read_to_string(&mut s)
-                .map_err(|e| e.to_string())?;
-            s
-        }
-        f => {
-            let p = if f.is_empty() {
-                conf_path(&home, "token")
-            } else {
-                PathBuf::from(f)
-            };
-            fs::read_to_string(&p).map_err(|e| format!("token file {}: {e}", p.display()))?
-        }
-    };
+    let token = read_token(&o.token_file, &home)?;
     let conf = curl_conf(&o.gatus, &o.group, &o.name, token.trim())?;
+    let target = conf_path(&home, "curl.conf");
     let dest = if o.out.is_empty() {
-        conf_path(&home, "curl.conf")
+        target.clone()
     } else {
         PathBuf::from(&o.out)
     };
@@ -281,23 +296,14 @@ fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
     let reply = fleet_base::output(Command::new(curl).arg("-K").arg(&probe));
     let _ = fs::remove_file(&probe);
     let reply = reply.map_err(|e| format!("curl: {e}"))?;
-    let code = reply_code(&String::from_utf8_lossy(&reply.stdout));
     let key = format!("{}_{}", o.group, o.name);
-    match code {
-        Some(200) => println!("fleet-pulse: {key} answered HTTP 200"),
-        Some(404) => {
-            return Err(format!("{key} is not declared in gatus (HTTP 404): check --group and --name against apps/gatus-fleet/config.yaml; nothing written"))
-        }
-        c => {
-            return Err(format!("{key} check-in got {}; nothing written", c.map_or("no reply".to_string(), |c| format!("HTTP {c}"))))
-        }
-    }
+    verdict(&key, reply_code(&String::from_utf8_lossy(&reply.stdout)))?;
+    println!("fleet-pulse: {key} answered HTTP 200");
     if o.probe_only {
         return Ok(());
     }
     write_private(&dest, &conf)?;
     println!("fleet-pulse: wrote {} (mode 600)", dest.display());
-    let target = conf_path(&home, "curl.conf");
     if dest != target {
         println!(
             "# on the machine: copy {} to {} (mode 600)",
