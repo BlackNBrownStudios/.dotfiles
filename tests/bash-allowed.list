@@ -9,7 +9,6 @@
 .claude/hooks/manual-mode-investigate.sh
 .config/shared-hooks/ask-settle.sh
 .config/shared-hooks/claude-telemetry.sh
-.config/shared-hooks/project-name.sh
 .config/shared-hooks/worktree-create.sh
 .config/shared-hooks/worktree-remove.sh
 .local/bin/agent-web-record
@@ -31,7 +30,6 @@
 .local/bin/machine-role
 .local/bin/plan-epic-answer
 .local/bin/pr-land
-.local/bin/project-map-doctor
 .local/bin/rbw-put
 .local/bin/rgs
 .local/bin/store-sync
@@ -107,12 +105,9 @@
 .local/src/fleet-triage/lib/triage.sh
 .local/src/installation_scripts/lib/first-link.sh
 .local/src/store-sync/backup-pace.sh
-.local/src/store-sync/feed-pulled.sh
 .local/src/store-sync/fresh.sh
 .local/src/store-sync/gc.sh
 .local/src/store-sync/join.sh
-.local/src/store-sync/merge-item.sh
-.local/src/store-sync/renumber.sh
 .local/src/store-sync/settle.sh
 .local/src/store-sync/turn.sh
 .local/src/tmux/_skeleton.sh
