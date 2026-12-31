@@ -139,7 +139,7 @@ AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
 # shellcheck source=../src/dotfiles-autopull/lib/ci-bins.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/ci-bins.sh"   # ci_bins, compiles_here
 # shellcheck source=../src/dotfiles-autopull/lib/after-round.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/after-round.sh"   # after_round, after_head, after_installed
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/after-round.sh"   # after_round, after_head, after_installed, round_end_why
 # shellcheck source=../src/dotfiles-autopull/lib/serving.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/serving.sh"   # served_crates
 # shellcheck source=../src/dotfiles-autopull/lib/served.sh
@@ -509,7 +509,7 @@ build_key() {
 # its wait comes out of its budget and is logged when it waited, and it returns 75 when the wait leaves it none. An after build
 # that gave way returns 77.
 build_crate() {
-  local left=$AFTER_SECS built CRATE_NEED='' bin pkg rc why args=() t0=$SECONDS
+  local left=$AFTER_SECS built CRATE_NEED='' bin pkg rc args=() t0=$SECONDS
   built=$(built_key_file "$2" "$1")
   cd "$1" || return 1
   crate_built "$1" "$2" "$5" "$6" && return 0
@@ -538,13 +538,7 @@ build_crate() {
     wait "$!"
     rc=$?
     # Its last line names what it gave way to (stop_after), for round_end_why.
-    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || {
-      why=$(cat "$AFTER_YIELD" 2>/dev/null)
-      rm -f "$AFTER_PID" "$AFTER_YIELD"
-      mkdir -p "$2" && echo stopped >>"$built.stops"
-      printf '%s\n' "${why:-a staged build}"
-      return 77
-    }
+    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { cat "$AFTER_YIELD"; rm -f "$AFTER_PID" "$AFTER_YIELD"; mkdir -p "$2" && echo stopped >>"$built.stops"; return 77; }
     rm -f "$AFTER_PID" "$AFTER_YIELD" "$built.stops"
   else
     building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
@@ -552,18 +546,6 @@ build_crate() {
   fi
   [ "$rc" -ne 0 ] || { mkdir -p "$2" && printf '%s\n' "$5 $6" >"$built"; }
   return "$rc"
-}
-
-# round_end_why <rc> <bins> [to] -> why an after round ends at this crate: it gave way to <to>, a staged build or the served
-# crates at a newer head (77; the pass that stopped it runs the next round once it lets the pass lock go, after_pass, or the
-# round's own loop does, served_preempt), or it waited past AFTER_SECS for a build job or room (75, 76), which each crate left
-# would wait again.
-round_end_why() {
-  if [ "$1" -eq 77 ]; then
-    echo "the build of $2 gave way to ${3:-a staged build}, and the next round finishes it"
-  else
-    echo "$(build_slot_why "$1") past ${AFTER_SECS}s, $2 not rebuilt and the round ends"
-  fi
 }
 
 # staged_waits: a staged build that has something to compile is waiting for its turn now (its pid is alive).
