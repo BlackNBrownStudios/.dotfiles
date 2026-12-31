@@ -15,7 +15,7 @@ bats_require_minimum_version 1.5.0
   assert_success
   assert_output --partial 'landing: 1 projects scored'
   [ "$(head -c 6 "$AGENTCTL_STATE_DIR/landing-score/last-outcome")" = WORKED ]
-  [ "$(wc -l < "$FLEET_BENCH_DIR/landing.jsonl")" -eq 1 ]
+  [ "$(wc -l < "$FLEET_BENCH_DIR/landing.jsonl")" -eq 1 ]   # the bench dir did not exist: the score made it
 
   : > "$SANDBOX/items.json"
   AGENTCTL_NAME=landing-score BENCH_NOW=$T0 run "$SUBJECT" landing score

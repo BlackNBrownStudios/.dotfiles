@@ -110,10 +110,13 @@ fn scored(dir: &std::path::Path) -> Result<(usize, String), String> {
     let scores = landing::score(&items, now);
     let text: String = scores.iter().map(|s| s.to_json() + "\n").collect();
     let path = dir.join(landing::FILE);
-    let wrote = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
+    let wrote = std::fs::create_dir_all(dir)
+        .and_then(|_| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+        })
         .and_then(|mut f| f.write_all(text.as_bytes()));
     wrote.map_err(|e| format!("landing score: {}: {e}", path.display()))?;
     let shown = scores.iter().filter(|s| s.shown()).count();
