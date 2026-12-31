@@ -15,6 +15,11 @@ use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::process::{Command, Stdio};
 
+/// The open row `ptask file` says the line joined (`  twin of open row <id>`), empty when none.
+fn twin_of(out: &str) -> String {
+    first_group(out, "^  twin of open row ([a-z][a-z0-9]*-[0-9][0-9]*)$").unwrap_or_default()
+}
+
 /// The planned row's `ptask file` arguments, its split rows and its size.
 pub(super) struct Filing {
     args: Vec<String>,
@@ -198,9 +203,7 @@ impl Plan {
         // A written row's marker, or the open row a twin joined: then the work is already on the board.
         let id = row_id(&o.out);
         if id.is_empty() {
-            let twin = first_group(&o.out, "^  twin of open row ([a-z][a-z0-9]*-[0-9][0-9]*)$")
-                .unwrap_or_default();
-            return self.twin_joined(&twin, from, text);
+            return self.twin_joined(&twin_of(&o.out), from, text);
         }
         self.n.planned += 1;
         let split_why = self.add_splits(p, &id, field(row, "owner"), text, &f.rows);

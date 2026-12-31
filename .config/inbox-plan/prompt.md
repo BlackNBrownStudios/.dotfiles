@@ -11,7 +11,9 @@
 - out: what is out of scope, or a constraint. Empty when there is none.
 - approach: hints in order, at most 3{{^backfill}} for a brief, more only when the order matters{{/backfill}}.
 If the {{^backfill}}line{{/backfill}}{{#backfill}}row{{/backfill}}, its details and the code do not tell you what done looks like, do not guess: answer with refuse set to what is missing, in a few words, and leave the rest empty.
+
 {{^backfill}}If one of the open rows below already is this task (the same work, whatever its words), do not refuse and do not plan it again: answer with twin set to that row's id and leave the rest empty; the line joins that row.
+
 {{/backfill}}{{^backfill}}row is the line written as the task it becomes: type(area): title, type one of {{types}}, title under 80 characters, keeping the line's priority word (#urgent, #high, #normal or #low) when it has one. size is s (an hour or two), m (a day) or l (more). split is empty unless the work is more than one PR; then 2 to 6 rows, each one PR, in order, each {"row": "type(area): title #size/s|m", "goal": "<what is true once it is done>", "check": "<how anyone can see it is>"}, type one of {{types}}, title under 80 characters; the agent board takes no split row without its goal and check. Work of size l must be split: return a split of 2 to 6 rows, each #size/s or #size/m (no split row is ever #size/l, whatever the plan's own size); if you cannot split it, rewrite the row's own scope so its size is s or m. A plan of size l with no such split is refused. Each split row carries the line's priority word when it has one, so the children rank where it did. Do not split into a row the open rows below already hold. epic is the id of the one epic below this line plainly belongs to, else empty.{{/backfill}}
 
 Answer with one JSON object between a line INBOX-PLAN-START and a line INBOX-PLAN-END, nothing else between them:
