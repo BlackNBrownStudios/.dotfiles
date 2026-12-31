@@ -189,6 +189,8 @@ struct Trees<'a> {
     /// The command paths the landing adds or deletes (`calls::changed`), read for private callers at every pair.
     changed: Vec<String>,
     seen: HashMap<(String, String), BTreeSet<String>>,
+    /// Set once a CI build of the base tip's own inputs fit it (`ci_core`), the proof `behind` asks for.
+    base_fit: std::cell::Cell<bool>,
 }
 
 impl Drop for Trees<'_> {
@@ -249,6 +251,7 @@ impl<'a> Trees<'a> {
             suites,
             changed,
             seen: HashMap::new(),
+            base_fit: std::cell::Cell::new(false),
         };
         let clone = |from: &str, to: &str| {
             git(&[
@@ -514,44 +517,60 @@ impl<'a> Trees<'a> {
                 ),
             );
         }
+        let mut stand_in = None;
         for id in &ids {
-            match self.fits(rev, id) {
-                Ok(core) => {
-                    self.conf.say(format!(
-                        "overlay: agent-core at {} is tests.yml run {id}'s build of the same inputs, so it builds nothing here",
-                        cut(rev)
-                    ));
-                    return Ok(core);
+            let (core, built) = match self.fetched(id) {
+                Ok(got) => got,
+                Err(e) => {
+                    whys.push(format!("run {id}: {e}"));
+                    continue;
                 }
-                Err(e) => whys.push(format!("run {id}: {e}")),
-            }
-        }
-        if let Some(id) = head_run.filter(|_| self.behind(rev)) {
-            match self.fetched(id.as_str()) {
-                Ok((core, _)) => {
-                    self.conf.say(format!(
-                        "overlay: agent-core at {} is the head's tests.yml run {id}, built before main's newest commits, which {}'s own build covers, so it builds nothing here",
-                        cut(rev),
-                        cut(&self.base)
-                    ));
-                    return Ok(core);
+            };
+            if let Err(e) = same_inputs(&self.path("pub"), rev, &built) {
+                whys.push(format!("run {id}: {e}"));
+                if head_run.as_ref() == Some(id) {
+                    stand_in = Some((id, core));
                 }
-                Err(e) => whys.push(format!("the head's run {id}: {e}")),
+                continue;
             }
+            self.conf.say(format!(
+                "overlay: agent-core at {} is tests.yml run {id}'s build of the same inputs, so it builds nothing here",
+                cut(rev)
+            ));
+            if rev == self.base {
+                self.base_fit.set(true);
+            }
+            return Ok(core);
         }
-        Err(whys.join("; "))
+        match stand_in.filter(|_| self.behind(rev)) {
+            Some((id, core)) => self.stand_in(rev, id, core),
+            None => Err(whys.join("; ")),
+        }
     }
 
-    /// Whether REV is the head merged with a base tip whose own CI build fit (`core` keeps it as `core.<base>`), so the
-    /// head's run may stand for it. Why: a PR run builds the head merged with the main of its moment, and an input both
-    /// sides touch (the one `.local/src/fleet` tree) gets a new id in each merge-up, so on a main that keeps touching fleet
-    /// the merge-up was stale again by the time CI built it and #7854 failed 3 runs (ar-12798). What that build lacks is
-    /// main's newer commits, and each of those passed the merge queue, whose build of the base tip fit; the queue's own run
-    /// then tests the head and main together.
+    /// Whether REV is the head merged with a base tip whose own CI build fit (`base_fit`), so the head's run may stand
+    /// for it. Why: a PR run builds the head merged with the main of its moment, and an input both sides touch (the one
+    /// `.local/src/fleet` tree) gets a new id in each merge-up, so on a main that keeps touching fleet the merge-up was
+    /// stale again by the time CI built it and #7854 failed 3 runs (ar-12798). What that build lacks is main's newer
+    /// commits, and each of those passed the merge queue, whose build of the base tip fit; the queue's own run then tests
+    /// the head and main together. The base is read first (`checked`), so with it unread this is false and the gate
+    /// refuses.
     fn behind(&self, rev: &str) -> bool {
-        rev != self.c.head
-            && rev != self.base
-            && self.dir.join(format!("core.{}", self.base)).is_file()
+        rev != self.c.head && rev != self.base && self.base_fit.get()
+    }
+
+    /// The head's run ID's CORE for REV (`behind`), kept for the base tip too, so both sides of the comparison run one
+    /// build and a red that only main's newer agent-core clears reads on both, never as the head's.
+    fn stand_in(&self, rev: &str, id: &str, core: PathBuf) -> Result<PathBuf, String> {
+        let base = self.dir.join(format!("core.{}", self.base));
+        std::fs::copy(&core, &base)
+            .map_err(|e| format!("keeping the head's run {id} for the base tip: {e}"))?;
+        self.conf.say(format!(
+            "overlay: agent-core at {} and at the base tip {} is the head's tests.yml run {id}, built before main's newest commits, which the tip's own build covers, so it builds nothing here",
+            cut(rev),
+            cut(&self.base)
+        ));
+        Ok(core)
     }
 
     /// What a refusal for REV, which no CI build fits, asks for. A base tip other than main's has no run of its own:
@@ -560,7 +579,7 @@ impl<'a> Trees<'a> {
     /// run (`base_run`); any other tree's run is the head's, or comes once a head behind its base merges it.
     fn remedy(&self, rev: &str) -> String {
         if rev != self.base || self.c.base == QUEUED {
-            return format!("re-run agent-land once tests.yml on the head has built it; a head behind {} merges it and pushes first, so CI builds the tree that lands", self.c.onto());
+            return format!("re-run agent-land once tests.yml has built the head and, for a head behind {}, the merge queue has built its tip", self.c.onto());
         }
         self.base_run()
     }
@@ -583,13 +602,6 @@ impl<'a> Trees<'a> {
                 Err(e) => format!("starting tests.yml on {branch} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
             },
         }
-    }
-
-    /// Run ID's agent-core, downloaded once a gate, when its fleet-bin.ids are REV's inputs and it runs here.
-    fn fits(&self, rev: &str, id: &str) -> Result<PathBuf, String> {
-        let (core, ids) = self.fetched(id)?;
-        same_inputs(&self.path("pub"), rev, &ids)?;
-        Ok(core)
     }
 
     /// Run ID's agent-core, downloaded once a gate, and its fleet-bin.ids, when it was built for this machine and runs.

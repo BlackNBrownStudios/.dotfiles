@@ -827,7 +827,7 @@ fn no_ci(s: &Script) {
 
 /// The gate's refusal for REV, whose agent-core no CI build fits for WHY: it names the remedy and built nothing.
 fn no_build(rev: &str, why: &str) -> String {
-    format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml on the head has built it; a head behind origin/main merges it and pushes first, so CI builds the tree that lands", short(rev))
+    format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml has built the head and, for a head behind origin/main, the merge queue has built its tip", short(rev))
 }
 
 #[test]
@@ -1011,7 +1011,7 @@ fn a_head_behind_a_main_that_moved_fleet_again_lands_on_the_heads_run_when_the_b
         "{said}"
     );
     assert!(
-        said.contains("is the head's tests.yml run 11, built before main's newest commits"),
+        said.contains(&format!("and at the base tip {} is the head's tests.yml run 11, built before main's newest commits", short(&base))),
         "{said}"
     );
     assert!(
@@ -1023,22 +1023,30 @@ fn a_head_behind_a_main_that_moved_fleet_again_lands_on_the_heads_run_when_the_b
 
 #[test]
 fn a_head_behind_main_whose_base_tip_has_no_build_of_its_own_is_still_refused() {
-    // ar-12798: the head's run stands in only for main's commits that a build of the base tip covers.
+    // ar-12798: the head's run stands in only for main's commits that a fitting build of the base tip covers. Main moves
+    // without the fleet crate, so the base tip needs no build and none fit it; the head's run fetches but built other
+    // inputs.
     let mut f = Fx::new("ov-ci-stale-nobase");
-    let (_, head_fleet, base, head) = both_touch_fleet(&f);
+    core_head(&f);
+    let public = f.public.clone();
+    g(&public, &["checkout", "-q", "main"]);
+    put(&format!("{public}/other"), "main moves\n");
+    g(&public, &["add", "-A"]);
+    g(&public, &["commit", "-qm", "main moves"]);
+    g(&public, &["push", "-q", "origin", "main"]);
+    g(&public, &["checkout", "-q", "pr-42"]);
+    g(&public, &["fetch", "-q", "origin"]);
+    let head = g(&public, &["rev-parse", "HEAD"]);
     let s = script();
-    ci_run_on(&s, &base, "12", "0".repeat(40));
-    ci_run_on(&s, &head, "11", head_fleet);
+    ci_run_on(&s, &head, "11", "0".repeat(40));
     s.ok("actions/workflows/tests.yml", "");
     let why = f.refused();
     assert!(
-        why.starts_with(&format!(
-            "overlay: agent-core at {} has no CI build",
-            short(&base)
-        )),
+        why.contains("has no CI build of the same inputs (run 11: .local/src/fleet is"),
         "{why}"
     );
-    assert!(!why.contains("the head's run"), "{why}");
+    assert!(!why.contains("the head's tests.yml run"), "{why}");
+    assert_eq!(s.count("run download 11 "), 1);
 }
 
 /// The PR goes onto port/x, a port branch that holds the fleet crate and the suite that runs agent-core (`core_head`),
