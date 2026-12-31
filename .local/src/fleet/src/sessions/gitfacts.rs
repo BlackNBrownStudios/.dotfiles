@@ -188,8 +188,7 @@ pub fn pr_of_head(
     };
     let rows = store_rows(p, dir)?;
     let own: Vec<String> = own.split_whitespace().map(str::to_string).collect();
-    let tracked: Vec<&str> = [branch, up].into_iter().filter(|b| !b.is_empty()).collect();
-    if let Some(hit) = prs::head_row(&rows, dir, &head, &own, &tracked) {
+    if let Some(hit) = prs::head_row(&rows, dir, &head, &own) {
         return Some(hit);
     }
     let named: Vec<&String> = rows
