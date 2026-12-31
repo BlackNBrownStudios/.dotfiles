@@ -28,10 +28,6 @@ const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
 pub const REPO: &str = "BlackNBrownStudios/.dotfiles";
 
-/// The one base whose tip the merge queue builds, so a tests.yml run of its own fits it; any other base gets one
-/// (`Trees::base_run`).
-const QUEUED: &str = "main";
-
 /// The search for the open private PR whose first Item: line names the landing's item, under the owner given.
 pub type Search = Box<dyn Fn(&Ctx, &str) -> Result<Option<String>, String>>;
 
@@ -592,13 +588,15 @@ impl<'a> Trees<'a> {
         Ok(core)
     }
 
-    /// What a refusal for REV, which no CI build fits, asks for. A base tip other than main's has no run of its own:
-    /// tests.yml has no push trigger and only main has a merge queue, so its tip's runs are its own PR's, which built it
-    /// merged with main and never fit (#7745 onto port/dispatch-switch at 4b3e8018, ar-12663). For it the gate gets a
-    /// run (`base_run`); any other tree's run is the head's, or comes once a head behind its base merges it.
+    /// What a refusal for REV, which no CI build fits, asks for. tests.yml has no push trigger, so a base tip may have
+    /// no run of its own: a port branch's tip has only its own PR's, which built it merged with main and never fit
+    /// (#7745 onto port/dispatch-switch at 4b3e8018, ar-12663), and main's tip has none when it was merged around the
+    /// queue and main-fronts.yml found its fronts cached, as it starts tests.yml only on a miss (#7809 stalled three times
+    /// on 2026-12-31, ar-12958). For any base tip the gate gets a run (`base_run`); any other tree's run is the head's, or
+    /// comes once a head behind its base merges it.
     fn remedy(&self, rev: &str) -> String {
-        if rev != self.base || self.c.base == QUEUED {
-            return format!("re-run agent-land once tests.yml has built the head and, for a head behind {}, the merge queue has built its tip", self.c.onto());
+        if rev != self.base {
+            return format!("re-run agent-land once tests.yml has built the head and, for a head behind {}, its tip", self.c.onto());
         }
         self.base_run()
     }

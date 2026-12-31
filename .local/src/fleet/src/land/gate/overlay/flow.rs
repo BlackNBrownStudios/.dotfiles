@@ -909,7 +909,7 @@ fn no_ci(s: &Script) {
 
 /// The gate's refusal for REV, whose agent-core no CI build fits for WHY: it names the remedy and built nothing.
 fn no_build(rev: &str, why: &str) -> String {
-    format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml has built the head and, for a head behind origin/main, the merge queue has built its tip", short(rev))
+    format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml has built the head and, for a head behind origin/main, its tip", short(rev))
 }
 
 #[test]
@@ -1177,6 +1177,43 @@ fn a_head_behind_main_whose_base_tip_has_no_build_of_its_own_is_still_refused() 
     );
     assert!(!why.contains("the head's tests.yml run"), "{why}");
     assert_eq!(s.count("run download 11 "), 1);
+}
+
+#[test]
+fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_running_build_named() {
+    // ar-12958: main's tip merged around the queue had no tests.yml run when main-fronts.yml found its fronts cached, and
+    // the gate refused #7809 three times asking for a merge queue build that nothing starts. Once that run is green it
+    // fits the tip, and the head behind lands on it (`a_head_behind_main_lands_the_base_tips_ci_build_...`).
+    for (answer, remedy) in [
+        ("", "the gate started tests.yml on main (workflow_dispatch), which builds its tip {t}: re-run agent-land once it is green (`gh run list -R o/r -w tests.yml -b main`)"),
+        ("31 in_progress ", "tests.yml run 31 on main is building its tip {t} (in_progress): re-run agent-land once it is green"),
+    ] {
+        let mut f = Fx::new("ov-main-nobuild");
+        core_head(&f);
+        let base = main_takes(
+            &f,
+            &[
+                (".local/src/fleet/Cargo.toml", "[package]\n"),
+                ("other", "main moves\n"),
+            ],
+        );
+        let s = script();
+        s.ok("event=workflow_dispatch", answer);
+        s.ok("tests.yml/dispatches", "");
+        no_ci(&s);
+        let t = short(&base);
+        let want = format!(
+            "overlay: agent-core at {t} has no CI build of the same inputs (no tests.yml run on {t}, the base tip or the PR's head kept a fleet-bin artifact), and the gate builds none here, nothing touched: {}",
+            remedy.replace("{t}", t)
+        );
+        assert_eq!(f.refused(), want);
+        let started = usize::from(answer.is_empty());
+        assert_eq!(
+            s.count("api -X POST repos/o/r/actions/workflows/tests.yml/dispatches -f ref=main"),
+            started
+        );
+        assert!(f.clones_gone());
+    }
 }
 
 /// The PR goes onto port/x, a port branch that holds the fleet crate and the suite that runs agent-core (`core_head`),
