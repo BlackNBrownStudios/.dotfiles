@@ -1,5 +1,5 @@
 //! The one queue item builder for this crate's tests: `item(slug, state)` and a setter per field a
-//! test sets, or `parsed(line)` for an item read through `parse` as agent-queue prints it. A test
+//! test sets, `task(slug, state, project)` for the common project-and-task shape, or `parsed(line)` for an item read through `parse` as agent-queue prints it. A test
 //! module builds its items here, never with a private `item()` of its own.
 
 use super::{parse, Item, State};
@@ -13,6 +13,14 @@ pub fn item(slug: &str, state: State) -> Item {
         state,
         ..Item::default()
     }
+}
+
+/// An item of `project` whose task reads "Do <slug>.", the shape most tests that join items to
+/// projects or rows start from.
+pub fn task(slug: &str, state: State, project: &str) -> Item {
+    item(slug, state)
+        .project(project)
+        .text(format!("Do {slug}."))
 }
 
 /// One line as `agent-queue list --json` prints it, read through `parse`, so `title` is worded.
@@ -95,9 +103,11 @@ impl Item {
         parsed(serde_json::to_value(self).unwrap())
     }
 
-    /// A header this builder has no setter for (`agent`, `trainee`), as agent-queue prints it.
-    pub fn header(mut self, key: &str, value: &str) -> Self {
-        self.extra.insert(key.into(), Value::from(value));
+    /// Headers this builder has no setter for (`agent`, `trainee`), as agent-queue prints them.
+    pub fn headers(mut self, pairs: &[(&str, &str)]) -> Self {
+        for (key, value) in pairs {
+            self.extra.insert((*key).into(), Value::from(*value));
+        }
         self
     }
 }

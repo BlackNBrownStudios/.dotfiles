@@ -2,7 +2,14 @@ use super::*;
 use crate::queue::{fixture::item, State};
 use serde_json::json;
 
-const QUEUED: &str = "2026-11-21T10:00:00Z";
+/// A dotfiles item as agent-queue lists it, queued at 10:00; `.parsed()` reads it as `list` would.
+fn listed(slug: &str, state: State, priority: &str, task: &str) -> queue::Item {
+    item(slug, state)
+        .priority(priority)
+        .project("dotfiles")
+        .text(task)
+        .queued("2026-11-21T10:00:00Z")
+}
 const NOW: i64 = 1_794_000_000; // mechanism: the fixed test clock, no operator choice
 
 /// The chain's reads with no snapshot, no board feed and the fixture registry, nothing held.
@@ -86,12 +93,7 @@ fn a_session_is_titled_by_its_queue_item() {
     s["item"] = json!({"slug": "w1", "is": "own"});
     let bar = built(
         json!([s]),
-        vec![item("w1", State::Running)
-            .priority("high")
-            .project("dotfiles")
-            .text("feat(hub): the item words")
-            .queued(QUEUED)
-            .parsed()],
+        vec![listed("w1", State::Running, "high", "feat(hub): the item words").parsed()],
     );
     assert_eq!(bar.sessions[0].task, "the item words");
     assert_eq!(bar.sessions[0].queue_item, "w1");
@@ -119,29 +121,18 @@ fn a_session_carries_its_host_harness_model_and_trainee() {
     let mut st = state(json!([here, codex, trn, ran, fresh]));
     st["host"] = json!("workstation");
     let items = vec![
-        item("cx", State::Running)
-            .priority("high")
-            .project("dotfiles")
-            .text("fix(x): a thing")
-            .queued(QUEUED)
-            .header("agent", "codex")
-            .header("model", "sol")
+        listed("cx", State::Running, "high", "fix(x): a thing")
+            .headers(&[("agent", "codex"), ("model", "sol")])
             .parsed(),
-        item("tr", State::Running)
-            .priority("high")
-            .project("dotfiles")
-            .text("fix(x): a thing")
-            .queued(QUEUED)
-            .header("agent", "opencode-go")
-            .header("model", "qwen")
-            .header("trainee", "opencode-go:qwen")
+        listed("tr", State::Running, "high", "fix(x): a thing")
+            .headers(&[
+                ("agent", "opencode-go"),
+                ("model", "qwen"),
+                ("trainee", "opencode-go:qwen"),
+            ])
             .parsed(),
-        item("op", State::Running)
-            .priority("high")
-            .project("dotfiles")
-            .text("fix(x): a thing")
-            .queued(QUEUED)
-            .header("model", "opus")
+        listed("op", State::Running, "high", "fix(x): a thing")
+            .headers(&[("model", "opus")])
             .parsed(),
     ];
     let bar = build(
@@ -220,23 +211,9 @@ fn machines_bar(slots_age: i64) -> Bar {
         {"name": "hp-victus", "max_live": 2, "free": 2}]);
     let mut items: Vec<queue::Item> = ["a", "b", "c", "d", "e", "orphan"]
         .iter()
-        .map(|slug| {
-            item(slug, State::Running)
-                .priority("high")
-                .project("dotfiles")
-                .text("fix(x): a")
-                .queued(QUEUED)
-                .parsed()
-        })
+        .map(|slug| listed(slug, State::Running, "high", "fix(x): a").parsed())
         .collect();
-    items.push(
-        item("f", State::Done)
-            .priority("high")
-            .project("dotfiles")
-            .text("fix(x): f")
-            .queued(QUEUED)
-            .parsed(),
-    );
+    items.push(listed("f", State::Done, "high", "fix(x): f").parsed());
     build(
         &st,
         Ok(items),
@@ -313,12 +290,7 @@ fn no_unheld_count_while_a_host_is_not_read() {
     // A host the pass could not read: its sessions' items would look unheld, so no count is made.
     let mut st = state(json!([]));
     st["silent"] = json!([{"host": "razer-laptop", "why": "ssh timed out"}]);
-    let items = vec![item("x", State::Running)
-        .priority("high")
-        .project("dotfiles")
-        .text("fix(x): x")
-        .queued(QUEUED)
-        .parsed()];
+    let items = vec![listed("x", State::Running, "high", "fix(x): x").parsed()];
     let quiet = build(
         &st,
         Ok(items.clone()),
@@ -497,30 +469,16 @@ fn a_silent_worker_is_named_beside_the_rows_that_remain() {
 #[test]
 fn ready_items_keep_agent_queues_order_and_count_by_priority() {
     let items = vec![
-        item("u", State::Queued)
-            .priority("urgent")
-            .project("dotfiles")
-            .text("check(alert): HomelabCronJobFailed freqtrade")
-            .queued(QUEUED)
-            .parsed(),
-        item("h", State::Queued)
-            .priority("high")
-            .project("dotfiles")
-            .text("chore(tests): finish fix-skip")
-            .queued(QUEUED)
-            .parsed(),
-        item("r", State::Running)
-            .priority("urgent")
-            .project("dotfiles")
-            .text("not ready")
-            .queued(QUEUED)
-            .parsed(),
-        item("l", State::Queued)
-            .priority("low")
-            .project("dotfiles")
-            .text("docs: low one")
-            .queued(QUEUED)
-            .parsed(),
+        listed(
+            "u",
+            State::Queued,
+            "urgent",
+            "check(alert): HomelabCronJobFailed freqtrade",
+        )
+        .parsed(),
+        listed("h", State::Queued, "high", "chore(tests): finish fix-skip").parsed(),
+        listed("r", State::Running, "urgent", "not ready").parsed(),
+        listed("l", State::Queued, "low", "docs: low one").parsed(),
     ];
     let bar = built(json!([]), items);
     assert_eq!(bar.ready.total, 3);
@@ -536,14 +494,7 @@ fn ready_items_keep_agent_queues_order_and_count_by_priority() {
 #[test]
 fn only_the_first_ready_items_are_sent_but_all_are_counted() {
     let items: Vec<_> = (0..READY_SENT + 5)
-        .map(|n| {
-            item(&format!("i{n}"), State::Queued)
-                .priority("high")
-                .project("dotfiles")
-                .text("fix(x): a thing")
-                .queued(QUEUED)
-                .parsed()
-        })
+        .map(|n| listed(&format!("i{n}"), State::Queued, "high", "fix(x): a thing").parsed())
         .collect();
     let bar = built(json!([]), items);
     assert_eq!(bar.ready.total, READY_SENT + 5);
@@ -641,12 +592,7 @@ fn a_source_that_failed_is_named_and_leaves_its_part_empty() {
 fn the_document_carries_the_chain_from_the_one_rail() {
     let bar = built(
         json!([]),
-        vec![item("a", State::Running)
-            .priority("high")
-            .project("dotfiles")
-            .text("fix(x): a")
-            .queued(QUEUED)
-            .parsed()],
+        vec![listed("a", State::Running, "high", "fix(x): a").parsed()],
     );
     let keys: Vec<&str> = bar.chain.nodes.iter().map(|n| n.key.as_str()).collect();
     assert_eq!(

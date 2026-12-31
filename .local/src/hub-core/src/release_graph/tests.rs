@@ -133,6 +133,17 @@ fn pr(
     }
 }
 
+/// An item whose PR landed: merged and finished, owned by `session`, filed from `row`.
+fn landed(slug: &str, project: &str, pr: &str, session: &str, row: &str) -> Item {
+    item(slug, State::Queued)
+        .project(project)
+        .pr(pr)
+        .session(session)
+        .row(row)
+        .merge("abc")
+        .finished("2026-11-10T12:00:00Z")
+}
+
 fn run(repo: &str, id: u64, branch: &str, sha: &str, created: &str) -> Run {
     Run {
         repo: repo.into(),
@@ -251,21 +262,15 @@ fn an_owner_is_the_live_session_else_the_session_whose_item_landed_the_pr() {
         ),
     ];
     let items = vec![
-        item("a", State::Queued)
-            .project("app")
-            .pr("Acme/app#7")
-            .session("lab:app-agent-1")
-            .row("agent-runtime:ar-1")
-            .merge("abc")
-            .finished("2026-11-10T12:00:00Z"),
+        landed(
+            "a",
+            "app",
+            "Acme/app#7",
+            "lab:app-agent-1",
+            "agent-runtime:ar-1",
+        ),
         // A bare ref reads through the project's one repo.
-        item("b", State::Queued)
-            .project("infra")
-            .pr("8")
-            .session("lab:infra-agent-2")
-            .row("home:h-2")
-            .merge("abc")
-            .finished("2026-11-10T12:00:00Z"),
+        landed("b", "infra", "8", "lab:infra-agent-2", "home:h-2"),
     ];
     let reg = registry();
     let lines = HashMap::new();
@@ -312,13 +317,13 @@ fn a_run_is_the_release_its_deploy_names_else_the_tag_it_ran_on() {
     let mut ch = channel("web", vec![("v1.2.0", "ok", 300)], None);
     ch.deploys.history[0].url = Some("https://github.com/Acme/app/actions/runs/55".into());
     let chans = vec![ch];
-    let items = vec![item("a", State::Queued)
-        .project("app")
-        .pr("Acme/app#7")
-        .session("lab:s")
-        .row("agent-runtime:ar-1")
-        .merge("abc")
-        .finished("2026-11-10T12:00:00Z")];
+    let items = vec![landed(
+        "a",
+        "app",
+        "Acme/app#7",
+        "lab:s",
+        "agent-runtime:ar-1",
+    )];
     let live = HashMap::new();
     let g = Graph::new(Inputs {
         lines: &lines,
@@ -617,37 +622,13 @@ fn check_names_each_store_that_disagrees_and_nothing_it_cannot_judge() {
         None,
     )];
     let mut items = vec![
-        item("a", State::Queued)
-            .project("app")
-            .pr("Acme/app#7 Acme/app#8")
-            .session("lab:s")
-            .row("r:1")
-            .merge("abc")
-            .finished("2026-11-10T12:00:00Z"),
+        landed("a", "app", "Acme/app#7 Acme/app#8", "lab:s", "r:1"),
         // Two bare refs on one item are one item.
-        item("b", State::Queued)
-            .project("multi")
-            .pr("#3 #4")
-            .session("lab:s")
-            .row("r:2")
-            .merge("abc")
-            .finished("2026-11-10T12:00:00Z"),
+        landed("b", "multi", "#3 #4", "lab:s", "r:2"),
         // One repo on two forges reads a bare ref through it.
-        item("d", State::Queued)
-            .project("mirror")
-            .pr("#5")
-            .session("lab:s")
-            .row("r:4")
-            .merge("abc")
-            .finished("2026-11-10T12:00:00Z"),
+        landed("d", "mirror", "#5", "lab:s", "r:4"),
         // A repo the store does not hold is not judged.
-        item("c", State::Queued)
-            .project("app")
-            .pr("Elsewhere/x#1")
-            .session("lab:s")
-            .row("r:3")
-            .merge("abc")
-            .finished("2026-11-10T12:00:00Z"),
+        landed("c", "app", "Elsewhere/x#1", "lab:s", "r:3"),
     ];
     for it in &mut items {
         it.finished = Some(
@@ -933,13 +914,13 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
             ..human(15)
         },
     ];
-    let mut items = vec![item("a", State::Queued)
-        .project("app")
-        .pr("Acme/app#11")
-        .session("lab:s")
-        .row("agent-runtime:ar-1")
-        .merge("abc")
-        .finished("2026-11-10T12:00:00Z")];
+    let mut items = vec![landed(
+        "a",
+        "app",
+        "Acme/app#11",
+        "lab:s",
+        "agent-runtime:ar-1",
+    )];
     items[0].finished = Some(ts(now - 10));
     let links = app_links(since);
     let deploy_run = |id, conclusion: &str| Run {
@@ -1050,13 +1031,13 @@ fn a_pr_on_no_items_record_reaches_its_item_by_its_body() {
         ..pr("Acme/app", n, "x", "2026-11-05T00:00:00Z", None, None)
     };
     let prs = vec![named(16, "a"), named(17, "gone")];
-    let mut items = vec![item("a", State::Queued)
-        .project("app")
-        .pr("Acme/app#11")
-        .session("lab:s")
-        .row("agent-runtime:ar-1")
-        .merge("abc")
-        .finished("2026-11-10T12:00:00Z")];
+    let mut items = vec![landed(
+        "a",
+        "app",
+        "Acme/app#11",
+        "lab:s",
+        "agent-runtime:ar-1",
+    )];
     items[0].finished = Some(
         chrono::DateTime::from_timestamp(now - 10, 0)
             .unwrap()
@@ -1100,7 +1081,7 @@ fn a_pr_on_no_items_record_reaches_its_item_by_its_body() {
 fn mapping_items() -> Vec<Item> {
     let bare = |slug: &str, pr: &str| Item {
         row_id: None,
-        ..item(slug, "app", pr, "lab:s", "")
+        ..landed(slug, "app", pr, "lab:s", "")
     };
     let promoted = |slug: &str, pr: &str, row: &str| Item {
         from: Some(format!("board:{row}")),
@@ -1118,13 +1099,7 @@ fn mapping_items() -> Vec<Item> {
     vec![
         // 20: the human item has no row, the adopt item that also names it does.
         bare("human-20", "Acme/app#20"),
-        item("adopt-20", State::Queued)
-            .project("app")
-            .pr("Acme/app#20")
-            .session("lab:s")
-            .row("app:a-20")
-            .merge("abc")
-            .finished("2026-11-10T12:00:00Z"),
+        landed("adopt-20", "app", "Acme/app#20", "lab:s", "app:a-20"),
         // 21: a land item carries its rows on takes: and has no row:.
         Item {
             takes: Some("app:a-21 app:a-22".into()),

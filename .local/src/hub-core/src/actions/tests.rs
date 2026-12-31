@@ -39,8 +39,6 @@ fn a_search_for_an_item_id_finds_the_action_whose_shown_line_dropped_it() {
 
 use chrono::FixedOffset;
 
-const TASK: &str = "Do the thing\nmore";
-
 const SHEPHERD: &str = "## 2026-10-24 (pass 4)
 - buckets: STALLED 1, WORKING 11
 
@@ -420,28 +418,24 @@ fn only_failed_and_stalled_runs_are_actions() {
     assert_eq!(a[0].text, "fleet-dispatch FAILED: result exit-code, exit 1");
 }
 
+/// A dotfiles item queued and started at `at`, its task two lines long.
+fn filed(slug: &str, at: &str) -> Item {
+    item(slug, State::Queued)
+        .project("dotfiles")
+        .queued(at)
+        .started(at)
+        .text("Do the thing\nmore")
+}
+
 #[test]
 fn queue_items_give_queued_by_source_and_finished_but_not_started() {
     let items = [
-        item("a", State::Queued)
-            .project("dotfiles")
-            .queued("2026-11-04T10:00:00Z")
-            .started("2026-11-04T10:00:00Z")
-            .text(TASK),
-        item("b", State::Queued)
-            .project("dotfiles")
-            .origin("board:dotfiles:x")
-            .queued("2026-11-04T11:00:00Z")
-            .started("2026-11-04T11:00:00Z")
-            .text(TASK),
-        item("c", State::Queued)
-            .project("dotfiles")
+        filed("a", "2026-11-04T10:00:00Z"),
+        filed("b", "2026-11-04T11:00:00Z").origin("board:dotfiles:x"),
+        filed("c", "2026-11-04T12:00:00Z")
             .origin("shepherd")
-            .queued("2026-11-04T12:00:00Z")
-            .started("2026-11-04T12:00:00Z")
             .finished("2026-11-04T13:00:00Z")
-            .status("ok")
-            .text(TASK),
+            .status("ok"),
     ];
     let a = from_queue(&items);
     let got: Vec<(&str, &str)> = a
@@ -591,11 +585,7 @@ fn gather_merges_every_ledger_newest_first_from_the_cutoff() {
     std::fs::write(&p.notify_log, NOTIFY).unwrap();
     std::fs::write(&p.runs, RUNS).unwrap();
     std::fs::write(&p.audit, AUDIT).unwrap();
-    let items = [item("a", State::Queued)
-        .project("dotfiles")
-        .queued("2026-11-04T16:30:00Z")
-        .started("2026-11-04T16:30:00Z")
-        .text(TASK)];
+    let items = [filed("a", "2026-11-04T16:30:00Z")];
     let g = gather(&p, 0, &items);
     assert!(
         g.actions.windows(2).all(|w| w[0].at >= w[1].at),
