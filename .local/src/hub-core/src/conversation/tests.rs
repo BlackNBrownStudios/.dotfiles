@@ -2,19 +2,13 @@ use super::*;
 use std::path::PathBuf;
 
 /// Stores and a registry under a directory of their own, removed with it.
-struct Kept(PathBuf);
-
-impl Drop for Kept {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).ok();
-    }
-}
+struct Kept(agent_core::scratch::Scratch);
 
 impl Kept {
     fn new(tag: &str) -> Kept {
-        let dir = std::env::temp_dir().join(format!("conversation-{}-{tag}", std::process::id()));
-        std::fs::remove_dir_all(&dir).ok();
-        Kept(dir)
+        Kept(agent_core::scratch::Scratch::new(&format!(
+            "conversation-{tag}"
+        )))
     }
 
     fn write(&self, rel: &str, body: &str) -> PathBuf {

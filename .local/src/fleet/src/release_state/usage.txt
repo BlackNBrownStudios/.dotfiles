@@ -27,3 +27,8 @@
                                         <tagger> pairs; --line prints {from, cutter, note};
                                         --fetch reads remote tags first
 
+  release-state creds [--app] [play <entry> <scope>] [asc <entry>] [key <entry>]
+                                        one JSON object of read-only store credentials from
+                                        rbw for the bash store tools: per store named {token,
+                                        entry} (the entry without its key) or {value}, else
+                                        {why}; --app reads refresh's own play and asc app keys

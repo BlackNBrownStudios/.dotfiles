@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use agent_core::conf::{kv, langfuse_sessions};
+use agent_core::settings::{self, Settings};
 
 use super::{tail, ts, Eval, Paths};
 use crate::costs::DAY;
@@ -121,15 +122,15 @@ impl Conf {
     }
 }
 
-/// One runner's conf, for the keys the tab shows.
-pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path) -> Conf {
+/// One runner's conf, for the keys the tab shows. `on` is the settings layer's answer
+/// (`Settings::runner_on`), never the conf's ENABLED line, which an override outranks.
+pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path, on: bool) -> Conf {
     let kv = kv(
         text,
         &[
             "LANE",
             "DESCRIPTION",
             "SCHEDULE",
-            "ENABLED",
             "INBOX",
             "KIND",
             "ROLE",
@@ -150,7 +151,7 @@ pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path) -> Conf {
         lane: get("LANE"),
         description: Shown::note(&get("DESCRIPTION")),
         schedule: get("SCHEDULE"),
-        enabled: get("ENABLED") != "no",
+        enabled: on,
         inbox: kv
             .get("INBOX")
             .filter(|v| !v.is_empty())
@@ -324,8 +325,13 @@ pub(crate) fn calls_of(
         .collect()
 }
 
-pub(crate) fn read_confs(dir: &Path, state: &Path) -> (Vec<Conf>, Vec<String>) {
+pub(crate) fn read_confs(
+    dir: &Path,
+    state: &Path,
+    layer: &settings::Paths,
+) -> (Vec<Conf>, Vec<String>) {
     let home = agent_core::paths::home_or_empty_string();
+    let layer = Settings::load_or_empty(layer.clone());
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) => return (vec![], vec![format!("{}: {e}", dir.display())]),
@@ -341,9 +347,32 @@ pub(crate) fn read_confs(dir: &Path, state: &Path) -> (Vec<Conf>, Vec<String>) {
             continue;
         };
         match std::fs::read_to_string(&p) {
-            Ok(t) => out.push(parse_conf(name, &t, &home, state)),
+            Ok(t) => out.push(parse_conf(
+                name,
+                &t,
+                &home,
+                state,
+                layer.runner_on(name, &p),
+            )),
             Err(e) => errors.push(format!("{}: {e}", p.display())),
         }
     }
     (out, errors)
+}
+
+/// The settings layer this machine reads.
+pub(crate) fn layer() -> settings::Paths {
+    settings::Paths::from_env(&settings::checkout(
+        &agent_core::session::home().join(".local"),
+    ))
+}
+
+/// Runner `name`'s conf.
+pub(super) fn conf_path(paths: &Paths, name: &str) -> PathBuf {
+    paths.agents.join(format!("{name}.conf"))
+}
+
+/// Whether runner `name` is on.
+pub(super) fn is_on(paths: &Paths, name: &str) -> bool {
+    Settings::load_or_empty(paths.settings.clone()).runner_on(name, &conf_path(paths, name))
 }

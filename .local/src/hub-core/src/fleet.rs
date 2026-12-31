@@ -27,6 +27,7 @@ use chrono::{DateTime, Local, TimeZone};
 use serde::Serialize;
 
 use agent_core::conf::{assignments, kv, langfuse_sessions, secret};
+use agent_core::settings;
 
 use crate::costs::DAY;
 use crate::display::Shown;
@@ -49,8 +50,8 @@ pub use judges::{
     RunnerScore, Score, ASK_FILTERS,
 };
 pub use registry::{calls, parse_conf, parse_role, Call, Calls, Conf, Registry};
-pub(crate) use registry::{calls_of, parse_call, read_confs};
-use registry::{read_calls, read_roles, registry};
+pub(crate) use registry::{calls_of, layer, parse_call, read_confs};
+use registry::{conf_path, is_on, read_calls, read_roles, registry};
 pub use workers::{activity_parts, parse_activity, workers, Outcome, Worker};
 use workers::{dress, last_activity, read_held, spent_24h};
 pub(crate) use workers::{word_ok, ACTIVITY_TAIL};
@@ -61,6 +62,8 @@ const WEEK: i64 = 7 * DAY;
 pub struct Paths {
     /// agentctl's runner configs, one `<name>.conf` each (agentctl's `CONFIG_DIR`).
     pub agents: PathBuf,
+    /// The settings layer whose override turns a runner on or off over its conf.
+    pub settings: settings::Paths,
     pub jobs: jobs::Paths,
     pub dispatch: PathBuf,
     /// agentctl's role files, `<role>.role` each.
@@ -83,6 +86,7 @@ impl Paths {
         let jobs = jobs::Paths::from_env();
         Paths {
             agents: home.join(".config/agentctl/agents"),
+            settings: layer(),
             roles: home.join(".config/agentctl/roles"),
             calls: std::env::var_os("AGENTCTL_CALLS")
                 .filter(|v| !v.is_empty())
@@ -125,7 +129,7 @@ pub fn files(paths: &Paths) -> Fleet {
 pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
     let at = jobs::now();
     let mut errors = vec![];
-    let (confs, e) = read_confs(&paths.agents, &paths.jobs.agentctl);
+    let (confs, e) = read_confs(&paths.agents, &paths.jobs.agentctl, &paths.settings);
     errors.extend(e.into_iter().map(|e| format!("workers: {e}")));
     let (runs, e) = jobs::agentctl_runs(&paths.jobs, at - WEEK);
     errors.extend(e.into_iter().map(|e| format!("workers: {e}")));

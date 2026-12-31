@@ -315,8 +315,9 @@ fn summary(r: &Runner, now: i64) -> Section {
             }],
         });
     }
-    // A KIND=call conf runs only when its caller calls it, so it has no pass to start or stop.
-    let verbs = matches!(r.registry.kind.as_str(), "" | "oneshot" | "persistent");
+    // A KIND=call conf runs only when its caller calls it, and agentctl refuses a conf with no KIND, so
+    // neither has a pass to start or stop.
+    let verbs = matches!(r.registry.kind.as_str(), "oneshot" | "persistent");
     parts.push(Part::Ctl(Ctl::new(
         if verbs { RUNNER_CTL } else { RELOAD_CTL },
         &r.runner,
@@ -352,13 +353,6 @@ fn summary_tiles(r: &Runner, now: i64) -> Part {
         "off" => ("b-parked", String::new()),
         _ => ("c1", String::new()),
     };
-    let state_sub = if !state.1.is_empty() {
-        state.1
-    } else if r.enabled {
-        String::new()
-    } else {
-        "disabled in its conf".into()
-    };
     let day = &r.calls.day;
     let failed = Run::new(
         &format!("{} failed", r.failed_total),
@@ -374,7 +368,7 @@ fn summary_tiles(r: &Runner, now: i64) -> Part {
     };
     Part::Tiles {
         tiles: vec![
-            tile("state", &r.state, state.0, sub(&state_sub)),
+            tile("state", &r.state, state.0, sub(&state.1)),
             tile(
                 "next",
                 &r.next.map_or("-".into(), |t| clock(t, now)),
@@ -1255,23 +1249,31 @@ fn steps_parts(steps: &[Step], o: &RunnerOpts, now: i64) -> Vec<Part> {
 }
 
 /// One intake step: when, its action (amber when left or refused) and id, from and to, the line
-/// and the row it became, why, and its writer.
+/// and the row it became, why, and its writer. The id and the row it became open the task page.
 fn step_row(s: &Step, now: i64) -> Row {
     let to = if s.to.is_empty() || s.to == s.from {
         String::new()
     } else {
         format!(" -> {}", s.to)
     };
+    let task = |text: &str| Run {
+        href: s
+            .id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(|id| Link::to(Kind::Row, id).href()),
+        ..Run::new(text, Tone::Dim)
+    };
     let row = s
         .row
         .as_ref()
         .filter(|r| r.full() != s.text.full())
-        .map(|r| Run::new(&format!("=> {}", r.text()), Tone::Dim));
+        .map(|r| task(&format!("=> {}", r.text())));
     let warm = matches!(s.verb.as_str(), "left" | "refused");
     Row::of(vec![
         Cell::new(&super::ts(&s.ts).map_or("-".into(), |x| clock(x, now))),
         Cell {
-            more: s.id.iter().map(|id| Run::new(id, Tone::Dim)).collect(),
+            more: s.id.as_deref().map(task).into_iter().collect(),
             ..Cell::tone(&s.verb, Tone::warn_if(warm, Tone::Plain))
         },
         Cell::tone(&format!("{}{to}", s.from), Tone::Dim),
