@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # checkout-guard.py: a checkout stow deploys stays on its default branch. The repos are fixtures
-# built here; the hook only reads git state. .githooks/post-checkout is the record of a move that
+# built here; the hook only reads git state. .githooks/post-checkout (a link to fleet-shepherd, shepherd/checkout.rs) is the record of a move that
 # got past it, run by a real checkout in the fixture.
 
 setup() {
@@ -81,4 +81,15 @@ allowed() { assert_success; assert_output ''; }
   run cut -f4 "$T/ledger/checkout-moves.tsv"
   assert_output --partial 'session abcdef01 item some-item'
   assert_output --partial 'git'
+}
+
+@test "a host with no binary skips the dangling hook link, and the checkout goes through" {
+  export FLEET_SHEPHERD_DIR="$T/ledger"
+  mkdir "$T/hooks"
+  ln -s "$T/no-such-binary" "$T/hooks/post-checkout"
+  g -C "$T/dots" config core.hooksPath "$T/hooks"
+  run git -C "$T/dots" checkout -q --detach origin/fix/x
+  assert_success
+  assert_output ''
+  [ ! -e "$T/ledger/checkout-moves.tsv" ]
 }
