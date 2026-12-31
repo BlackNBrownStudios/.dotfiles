@@ -212,7 +212,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/stop-post.d/85-sync-plans.sh"
+            "command": "~/.local/bin/sessions sync-plans"
           }
         ]
       },
@@ -378,7 +378,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/pre-stop-checks.sh",
+            "command": "~/.local/bin/sessions stop",
             "timeout": 1200
           }
         ]

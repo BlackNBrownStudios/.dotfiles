@@ -595,6 +595,33 @@ rule_layers() {
   fi
 }
 
+# RULE 19: an extern "C" declaration of a Linux-only symbol (memfd_create, inotify, pidfd, epoll...) carries a Linux
+# cfg. macOS has no such symbol, so one ungated line fails the whole crate's link there: the mac-mini built no fleet
+# tool from 2026-12-28, and its git-credential-forgejo answered nothing (hc-2515). CI builds only Linux, so this is
+# the check that holds the mac build; tests/lint-linux-ffi.awk is the match. The planted files are the controls.
+rule_linux_ffi() {
+  lf_plant=$(mktemp -d "$T/plant.XXXXXX")
+  printf '%s\n' 'extern "C" {' '    fn dup2(from: i32, to: i32) -> i32;' '    fn memfd_create(name: *const c_char, flags: u32) -> i32;' '}' >"$lf_plant/bad.rs"
+  printf '%s\n' '#[cfg(target_os = "linux")]' 'extern "C" {' '    fn inotify_init1(flags: i32) -> i32;' '}' \
+    '#[cfg(not(target_os = "linux"))]' 'extern "C" {' '    fn dup2(from: i32, to: i32) -> i32;' '}' >"$lf_plant/good.rs"
+  printf '%s\n' '//! doc' '#![cfg(target_os = "linux")]' 'extern "C" {' '    fn pidfd_open(pid: i32, flags: u32) -> i32;' '}' >"$lf_plant/module.rs"
+  printf '%s\n' '#[cfg(not(target_os = "linux"))]' 'extern "C" {' '    fn epoll_create1(flags: i32) -> i32;' '}' >"$lf_plant/negated.rs"
+  if [ "$(awk -f tests/lint-linux-ffi.awk "$lf_plant/bad.rs" "$lf_plant/negated.rs" | wc -l)" -ne 2 ]; then
+    echo "house-rules: FAILED - the Linux-FFI match missed a planted ungated declaration (tests/lint-linux-ffi.awk is broken)" >&2
+    rc=1
+  elif [ -n "$(awk -f tests/lint-linux-ffi.awk "$lf_plant/good.rs" "$lf_plant/module.rs")" ]; then
+    echo "house-rules: FAILED - the Linux-FFI match took a planted gated declaration (tests/lint-linux-ffi.awk is broken)" >&2
+    rc=1
+  elif lf_hits=$(git grep -lz 'extern "C"' -- '*.rs' ':!tests/vendor' | xargs -0 -r awk -f tests/lint-linux-ffi.awk) && [ -n "$lf_hits" ]; then
+    echo "house-rules: FAILED - a Linux-only symbol is declared with no Linux cfg, so the crate cannot link on macOS:" >&2
+    printf '%s\n' "$lf_hits" | sed 's/^/  /' >&2
+    echo '  Put #[cfg(target_os = "linux")] on its extern "C" block (or #![cfg(target_os = "linux")] on its module) and give macOS its own path. See tests/lint.sh rule 21.' >&2
+    rc=1
+  else
+    echo "house-rules: every Linux-only extern symbol is behind a Linux cfg"
+  fi
+}
+
 # ── shellcheck ───────────────────────────────────────────────────────────────
 # One batch, named by the index of its first file. With LINT_DEADLINE (epoch seconds; tests.yml's lint job sets it under
 # its timeout) a batch gets only the time left, and one that meets the deadline leaves a .stopped file: a stall then
@@ -667,13 +694,31 @@ rule_built_copy() {
   fi
 }
 
+# RULE 21: the fleet's small helpers have one home each (epic ar-10964, P11): no raw epoch read of the system clock, no
+# second days_from_civil or stdout_of, and no $HOME read that falls back to empty outside the home module of each.
+# tests/lint-helpers.py holds the rule and its homes; its --self-test plants each copy and is the negative control.
+rule_helpers() {
+  local hp_hits
+  if ! tests/lint-helpers.py --self-test; then
+    echo "house-rules: FAILED - the helper lint's controls (tests/lint-helpers.py is broken)" >&2
+    rc=1
+  elif ! hp_hits=$(tests/lint-helpers.py); then
+    echo "house-rules: FAILED - a small helper is written again outside its home:" >&2
+    printf '%s\n' "$hp_hits" | sed 's/^/  /' >&2
+    echo "  Call the home the line names (tests/lint-helpers.py lists them). See tests/lint.sh rule 21." >&2
+    rc=1
+  else
+    echo "house-rules: every small helper (clock read, days_from_civil, stdout_of, empty HOME) is read from its home"
+  fi
+}
+
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
-rules dispatch-dir redirect-order fork-loop built-copy
-py_rules dead-code port-ratchet old-names layers
+rules dispatch-dir redirect-order fork-loop built-copy linux-ffi
+py_rules dead-code port-ratchet old-names layers helpers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }

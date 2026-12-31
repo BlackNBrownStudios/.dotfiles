@@ -331,8 +331,7 @@ impl Sources {
     }
 }
 pub fn dreams(start: f64, end: f64) -> Value {
-    let path =
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/log/dream.log");
+    let path = agent_core::paths::home_or_empty().join(".local/log/dream.log");
     let mut nights = BTreeMap::<String, f64>::new();
     let mut at = None;
     for line in std::fs::read_to_string(path).unwrap_or_default().lines() {

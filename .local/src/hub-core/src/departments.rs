@@ -117,7 +117,7 @@ pub struct Paths {
 impl Paths {
     /// The deployed homes; `AGENTCTL_STATE_DIR` moves the runner state, as its writers read it.
     pub fn from_env() -> Paths {
-        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        let home = agent_core::paths::home_or_empty();
         Paths {
             catalog: home.join(".config/agentctl/departments.tsv"),
             agents: home.join(".config/agentctl/agents"),

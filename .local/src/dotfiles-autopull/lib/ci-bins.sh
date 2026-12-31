@@ -110,6 +110,9 @@ ci_or_kept() {
   [ "$1" != after ] || CI_BINS_MISS=''
   # shellcheck disable=SC2086 # bins is a list of names
   if ci_bins "$rev" "$BUILD_TREE/target/$rel/release" "$(built_key "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel")" $bins; then
+    # The stamp a cargo success leaves (build_crate): these files are the build at this key, so a served crate CI put in
+    # place reads current (served_preempt) and cargo does not build it again.
+    printf '%s\n' "$key $bins" >"$(built_key "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel")"
     for b in $bins; do new+="$crate/target/release/$b"$'\n' CI_TOOK+=" $b "; done
     [ "$1" != after ] || after_installed "$new"
     BUILT+=$new

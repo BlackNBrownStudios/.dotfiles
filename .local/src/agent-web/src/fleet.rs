@@ -1,20 +1,22 @@
 //! Sessions' Runners inner tab: hub-core's `fleet`, shared with the TUI. The files are read on
 //! every request, so a file event shows at once; judge-eval's answer, the one slow part (seconds),
 //! is kept (`Cache`) and handed in, waited on cold at most `COLD_WAIT`. A runner's page
-//! (`/api/fleet/runner?name=`) is read only when it is opened, from the same judge-eval read. The accounts, tokens and Langfuse are the Costs tab's (costs.rs).
+//! (`/api/fleet/runner?name=`) is read only when it is opened, from the same judge-eval read.
+//! Both go out as hub-core's sections (`fleet::page`), which page.js and the TUI draw alike. The
+//! accounts, tokens and Langfuse are the Costs tab's (costs.rs).
 //! The answer judge's verdicts are a table of their own under the `v` key prefix (`vq`, `vs`,
 //! `vsort`, `vdir`), on the ask-judge runner page.
 
-use hub_core::fleet::{self, who::Who, AskVerdict, Fleet, Paths};
+use hub_core::fleet::{self, page, who::Who, AskVerdict, Fleet, Paths};
+use hub_core::jobs::page::log_title;
 use hub_core::table::View;
 use serde::Deserialize;
-use serde_json::Value;
 
 use std::time::Duration;
 use tokio::sync::broadcast;
 
 use crate::cache::{self, failed, off, within, EventCache, Keep};
-use crate::infra::{paged, with_tables, ViewQuery};
+use crate::infra::ViewQuery;
 use crate::Shared;
 
 /// The files that reach the page as a `fleet` event (watcher.rs `classify`): the run ledger and
@@ -142,46 +144,24 @@ pub async fn get(s: Shared, q: FleetQuery) -> String {
     render(f, &q)
 }
 
-/// The Fleet with its `who` rows cut to the view and the controls that drew them (`table`). The
-/// verdict lists are the judges' runner pages' (`runner`), so they go out empty here.
-fn render(mut f: Fleet, q: &FleetQuery) -> String {
-    f.judge.verdicts.clear();
-    f.dispatch.recent.clear();
+/// The Runners list as hub-core describes it (`fleet::page::runners_page`), its rows cut to the
+/// view under the `r` keys; the TUI draws the same sections.
+fn render(f: Fleet, q: &FleetQuery) -> String {
     let view = View::new::<Who>(&q.rq, &q.rs, &q.rsort, &q.rdir);
-    let all = std::mem::take(&mut f.who);
-    let (rows, table) = view.summary(&all);
-    let out = serde_json::to_value(&f).map(|mut v| {
-        v["who"] = serde_json::json!(rows);
-        v["table"] = serde_json::json!(table);
-        v
-    });
-    out.and_then(|v| serde_json::to_string(&v))
-        .unwrap_or_else(|e| failed(&["workers", "who"], e.to_string()))
+    serde_json::to_string(&serde_json::json!({ "page": page::runners_page(&f, &view, f.at) }))
+        .unwrap_or_else(|e| failed(&["page"], e.to_string()))
 }
 
 /// How many rows a page of each list on a runner's page holds: a glance at the runner's record,
-/// not a long list. The runs, the activity, the calls, the per-rule eval and the answer judge's
-/// cells and the intake steps are tables (`RUNNER_TABLES`) paged at this; the conf draws the rest
-/// in place on its "+N more". The judges' verdicts are their first page, cut here: the
-/// full lists are `judge-eval` and `~/.agent/dispatch/verdicts.jsonl`. Holds a runner
-/// page under three screens at 1400x900 (tests/agent-web/phone/fixtures.mjs reads this line).
-/// Live data, 2026-11-15, every list drawn: inbox-triage 4,955 px, shepherd 3,310; at 3 the
-/// fixtures read ask-judge 2,380 (the tallest), at 4 it was 2,606, too close to 2,700. Revisit
-/// when a list's row height or the page's sections change. Web only: the hub TUI scrolls the
-/// whole page.
+/// not a long list. The runs, the activity, the calls, the per-rule eval, the answer judge's
+/// cells and the intake steps are tables (`page::RUNNER_TABLES`) paged at this; the conf is folded.
+/// The judges' verdicts are their first page, cut here: the full lists are `judge-eval` and
+/// `~/.agent/dispatch/verdicts.jsonl`. Holds a runner page under three screens at 1400x900
+/// (tests/agent-web/phone/fixtures.mjs reads this line). Live data, 2026-11-15, every list drawn:
+/// inbox-triage 4,955 px, shepherd 3,310; at 3 the fixtures read ask-judge 2,380 (the tallest), at
+/// 4 it was 2,606, too close to 2,700. Revisit when a list's row height or the page's sections
+/// change. Web only: the hub TUI scrolls the whole page.
 pub const RUNNER_ROWS: usize = 3;
-
-/// A runner page's lists (`#sessions/runners/<name>`) and the prefix of each one's view keys in
-/// the URL, beside the Sessions table's plain ones, Runners' `r` and the verdicts' `v`; fleet.js
-/// `RUNNER_TABLES` is written from it.
-pub const RUNNER_TABLES: [(&str, &str); 6] = [
-    ("runs", "ur"),
-    ("activity", "ua"),
-    ("recent_calls", "uc"),
-    ("rules", "ue"),
-    ("cells", "uj"),
-    ("steps", "us"),
-];
 
 /// One runner's page, read only when `#sessions/runners/<name>` opens, its lists under their own
 /// views. An unknown name is the caller's 404. A judge's page takes judge-eval from `judge_eval`,
@@ -199,69 +179,29 @@ pub async fn runner(s: Shared, q: RunnerQuery) -> Result<String, String> {
         }
         _ => {}
     }
-    Ok(page(&r, &q.view))
+    Ok(runner_json(&r, &q.view))
 }
 
-/// The runner page's JSON: the reader's fields and `shown` (`RUNNER_ROWS`, the conf's cap), so the
-/// page holds no copy of the cap.
-#[derive(serde::Serialize)]
-struct Page<'a> {
-    #[serde(flatten)]
-    runner: &'a fleet::runner::Runner,
-    shown: usize,
-}
-
-/// The page, its lists sent once: as tables under their own view keys (`RUNNER_TABLES`), each a
-/// page of `RUNNER_ROWS`, not also as the reader's fields.
-fn page(r: &fleet::runner::Runner, q: &ViewQuery) -> String {
-    let rules = r.registry.eval.as_ref().map_or(&[][..], |e| &e.rules[..]);
-    let cells = match &r.extras {
-        fleet::runner::Extras::AskJudge { judge } => &judge.cells[..],
-        _ => &[],
-    };
-    let steps = match &r.extras {
-        fleet::runner::Extras::Ingest { steps, .. } => &steps[..],
-        _ => &[],
-    };
-    let [runs, activity, calls, rules_t, cells_t, steps_t] = RUNNER_TABLES;
-    let p = Page {
-        runner: r,
-        shown: RUNNER_ROWS,
-    };
-    with_tables(
-        &p,
-        [
-            (runs.0, paged(&r.runs, q, runs.1, RUNNER_ROWS)),
-            (activity.0, paged(&r.activity, q, activity.1, RUNNER_ROWS)),
-            (calls.0, paged(&r.calls.recent, q, calls.1, RUNNER_ROWS)),
-            (rules_t.0, paged(rules, q, rules_t.1, RUNNER_ROWS)),
-            (cells_t.0, paged(cells, q, cells_t.1, RUNNER_ROWS)),
-            (steps_t.0, paged(steps, q, steps_t.1, RUNNER_ROWS)),
-        ],
-        |o| {
-            // The lists inside a field of the page, which `with_tables` removes only at the top.
-            for [field, part, list] in [
-                ["calls", "", "recent"],
-                ["registry", "eval", "rules"],
-                ["extras", "judge", "cells"],
-                ["extras", "", "steps"],
-            ] {
-                let mut v = o.get_mut(field);
-                if !part.is_empty() {
-                    v = v.and_then(|v| v.get_mut(part));
-                }
-                if let Some(m) = v.and_then(Value::as_object_mut) {
-                    m.remove(list);
-                }
-            }
-        },
-    )
+/// The runner page's JSON: hub-core's sections (`page::runner_page`), and the runs its runs table
+/// shows, each with its log pane's title, so a click on a run's row opens its log.
+fn runner_json(r: &fleet::runner::Runner, q: &ViewQuery) -> String {
+    let o = page::RunnerOpts::of(q, RUNNER_ROWS);
+    let runs = page::runs_shown(r, &o);
+    let titles: Vec<String> = runs.iter().map(|j| log_title(j, r.at)).collect();
+    serde_json::to_string(&serde_json::json!({
+        "name": r.runner,
+        "page": page::runner_page(r, &o, r.at),
+        "runs": runs,
+        "titles": titles,
+    }))
+    .unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() }).to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use hub_core::display::Shown;
+    use serde_json::Value;
 
     fn row(tier: u8, who: &str, state: &str) -> Who {
         Who {
@@ -285,33 +225,46 @@ mod tests {
         }
     }
 
-    fn who_of(s: &str) -> serde_json::Value {
-        serde_json::from_str(s).unwrap()
+    fn read(q: &FleetQuery) -> Value {
+        serde_json::from_str(&render(fleet(), q)).unwrap()
     }
 
-    fn read(q: &FleetQuery) -> serde_json::Value {
-        who_of(&render(fleet(), q))
+    /// The runners table's part in the list's one section.
+    fn runners(v: &Value) -> &Value {
+        let parts = v["page"][0]["parts"].as_array().unwrap();
+        parts
+            .iter()
+            .find(|p| p["kind"] == "table" && p["id"] == page::RUNNERS_ID)
+            .unwrap()
     }
 
     #[test]
     fn each_row_links_its_runner_page_on_sessions_runners() {
         let v = read(&FleetQuery::default());
-        assert_eq!(v["who"].as_array().unwrap().len(), 2);
-        assert_eq!(v["table"]["shown"], 2);
+        let t = runners(&v);
+        assert_eq!(t["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(t["view"]["shown"], 2);
         assert_eq!(
-            v["table"]["links"],
-            serde_json::json!([{"who": "#sessions/runners/shepherd"}, {"who": "#sessions/runners/briefing"}])
+            t["rows"][0]["cells"][1]["href"],
+            "#sessions/runners/shepherd"
+        );
+        assert_eq!(
+            t["rows"][1]["cells"][1]["href"],
+            "#sessions/runners/briefing"
         );
     }
 
     #[test]
-    fn the_runners_read_carries_no_verdict_list() {
+    fn the_runners_read_sends_only_the_page() {
         let mut f = fleet();
         f.judge.verdicts = vec![AskVerdict::default(); 4];
         f.dispatch.recent = vec![fleet::Verdict::default(); 3];
-        let v = who_of(&render(f, &FleetQuery::default()));
-        assert_eq!(v["judge"]["verdicts"], serde_json::json!([]));
-        assert_eq!(v["dispatch"]["recent"], serde_json::json!([]));
+        let v: Value = serde_json::from_str(&render(f, &FleetQuery::default())).unwrap();
+        assert_eq!(
+            v.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["page"],
+            "no verdict list and no second copy of the rows"
+        );
     }
 
     #[test]
@@ -345,66 +298,54 @@ mod tests {
             rs: "failed".into(),
             ..FleetQuery::default()
         });
-        assert_eq!(v["who"].as_array().unwrap().len(), 1);
-        assert_eq!(v["who"][0]["who"], "briefing");
-        assert_eq!(v["table"]["links"][0]["who"], "#sessions/runners/briefing");
+        let t = runners(&v);
+        assert_eq!(t["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(t["rows"][0]["key"], "briefing");
         let v = read(&FleetQuery {
             rq: "shep".into(),
             ..FleetQuery::default()
         });
-        assert_eq!(v["who"][0]["who"], "shepherd");
+        assert_eq!(runners(&v)["rows"][0]["key"], "shepherd");
     }
 
     #[test]
-    fn a_runner_page_sends_each_list_as_a_table_under_its_own_keys() {
-        let line = |i: usize| fleet::Outcome {
-            verdict: if i.is_multiple_of(4) {
-                "FAILED"
-            } else {
-                "WORKED"
-            }
-            .into(),
-            ok: Some(!i.is_multiple_of(4)),
-            at: Some(i as i64),
-            text: Shown::default(),
+    fn a_runner_page_sends_its_sections_and_the_shown_runs_with_their_log_titles() {
+        use hub_core::jobs::{Job, Source, State};
+        let run = |i: i64| Job {
+            ok: Some(i % 4 != 0),
+            started: Some(i),
+            ..Job::new(Source::Agentctl, "inbox-triage", State::Done)
         };
         let r = fleet::runner::Runner {
             runner: "inbox-triage".into(),
-            activity: (0..20).map(line).collect(),
-            calls: fleet::runner::PageCalls {
-                recent: vec![Default::default(); 5],
-                ..Default::default()
-            },
+            runs: (0..20).map(run).collect(),
+            at: 100,
             ..Default::default()
         };
-        let q: ViewQuery = [("uaq".to_string(), "outcome:FAILED".to_string())].into();
-        let v: Value = serde_json::from_str(&page(&r, &q)).unwrap();
+        let q: ViewQuery = [("urpg".to_string(), "2".to_string())].into();
+        let v: Value = serde_json::from_str(&runner_json(&r, &q)).unwrap();
         assert_eq!(v["name"], "inbox-triage");
-        assert_eq!(v["shown"], RUNNER_ROWS);
-        let a = &v["tables"]["activity"];
-        let rows = a["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), RUNNER_ROWS, "a page of the five FAILED lines");
-        assert!(rows.iter().all(|x| x["word"] == "FAILED"), "{rows:?}");
-        assert_eq!(
-            (a["table"]["shown"].as_u64(), a["table"]["total"].as_u64()),
-            (Some(5), Some(20))
-        );
-        assert_eq!(
-            v["tables"]["recent_calls"]["rows"]
-                .as_array()
-                .unwrap()
-                .len(),
-            RUNNER_ROWS,
-            "another list's keys leave it whole"
-        );
-        for (name, _) in RUNNER_TABLES {
-            assert!(v["tables"][name]["table"].is_object(), "{name}");
-        }
-        assert!(v.get("activity").is_none() && v.get("runs").is_none());
+        assert_eq!(v["page"][0]["id"], "runner");
+        let runs = v["runs"].as_array().unwrap();
+        assert_eq!(runs.len(), RUNNER_ROWS, "the second page of the runs");
+        assert_eq!(v["titles"].as_array().unwrap().len(), RUNNER_ROWS);
+        let table = v["page"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "runs")
+            .and_then(|s| s["parts"].as_array())
+            .and_then(|p| p.iter().find(|p| p["kind"] == "table"))
+            .unwrap();
+        let rows = table["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), runs.len(), "a row per run sent, in its order");
+        let started = runs[0]["started"].to_string();
         assert!(
-            v["calls"].get("recent").is_none(),
-            "sent once, as its table"
+            rows[0]["key"]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!("|{started}")),
+            "a row keyed by its run: {rows:?}"
         );
-        assert!(v["calls"]["day"].is_object());
     }
 }

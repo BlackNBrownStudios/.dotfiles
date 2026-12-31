@@ -114,14 +114,14 @@ fn stages() -> String {
     fleet_base::code_and_out(&mut cmd).1.trim().to_string()
 }
 
-fn stdout_of(args: &[&str]) -> String {
+fn stdout_or_empty(args: &[&str]) -> String {
     let mut cmd = Command::new(args[0]);
     cmd.args(&args[1..]);
     fleet_base::code_and_out(&mut cmd).1
 }
 
 fn list(drafts: bool) -> String {
-    let stats = stdout_of(&["notes", "projects", "--stats"]);
+    let stats = stdout_or_empty(&["notes", "projects", "--stats"]);
     rows(&stats, &stages(), drafts, &panel::palette())
 }
 
@@ -333,7 +333,7 @@ fn choose(prompt: &str, choices: &str) -> Option<String> {
 fn new() -> i32 {
     let Some(profile) = choose(
         "new project in > ",
-        &stdout_of(&["notes", "config", "--profiles"]),
+        &stdout_or_empty(&["notes", "config", "--profiles"]),
     ) else {
         return 0;
     };

@@ -399,75 +399,9 @@ fn notes(lines: impl IntoIterator<Item = String>) -> Vec<Shown> {
 }
 
 fn infra(i: &Inputs) -> Area {
-    let mut level = Level::Ok;
-    let mut parts: Vec<String> = vec![];
-    let mut details: Vec<String> = vec![];
-    match &i.watches {
-        None => {
-            level = Level::Warn;
-            parts.push("the watches could not be read".into());
-        }
-        Some(ws) => {
-            let green = ws.iter().filter(|w| w.state == "OK").count();
-            parts.push(format!("{green} of {} watches green", ws.len()));
-            let (new, stale): (Vec<&Watch>, Vec<&Watch>) = ws
-                .iter()
-                .filter(|w| matches!(w.state.as_str(), "TRIP" | "ERROR"))
-                .partition(|w| w.since.is_some_and(|s| s >= i.since));
-            if !new.is_empty() {
-                let loud = new
-                    .iter()
-                    .any(|w| crate::alerts::sev_hue(&w.severity) == home::Level::Red);
-                level = level.max(if loud { Level::Bad } else { Level::Warn });
-                parts.push(format!(
-                    "{} since {}",
-                    plural(new.len(), "new trip", "new trips"),
-                    clock(i.since)
-                ));
-                details.extend(new.iter().map(|w| {
-                    let what = if w.state == "ERROR" {
-                        "cannot check"
-                    } else {
-                        "tripped"
-                    };
-                    let at = w
-                        .since
-                        .map_or_else(String::new, |s| format!(" at {}", clock(s)));
-                    format!("{} {what}{at}", w.watch)
-                }));
-            }
-            if !stale.is_empty() {
-                let named: Vec<String> = stale
-                    .iter()
-                    .map(|w| match w.since {
-                        Some(s) => format!("{} {}", w.watch, age(i.now - s)),
-                        None => w.watch.clone(),
-                    })
-                    .collect();
-                parts.push(format!(
-                    "{} ({})",
-                    plural(stale.len(), "stale red", "stale reds"),
-                    names(&named, 3)
-                ));
-            }
-        }
-    }
-    let chips: Vec<String> = i
-        .home
-        .exceptions()
-        .map(|c| {
-            level = level.max(match c.level {
-                home::Level::Red => Level::Bad,
-                _ => Level::Warn,
-            });
-            let word = match c.level {
-                home::Level::Red => "red",
-                home::Level::Warn => "warn",
-                _ => crate::reading::NO_DATA,
-            };
-            format!("{} {word}", c.domain)
-        })
-        .collect();
+    let (mut level, mut parts, mut details) = watch_lines(i);
+    let (chips_level, chips) = domain_chips(&i.home);
+    level = level.max(chips_level);
     if !chips.is_empty() {
         parts.push(format!("domains {}", chips.join(", ")));
     }
@@ -486,6 +420,84 @@ fn infra(i: &Inputs) -> Area {
         details: notes(details),
         link: "#infra",
     }
+}
+
+/// The watches' level, line parts and detail lines: how many are green, each new trip since
+/// `i.since` (loud when its severity is red), and the stale reds by name.
+fn watch_lines(i: &Inputs) -> (Level, Vec<String>, Vec<String>) {
+    let Some(ws) = &i.watches else {
+        return (
+            Level::Warn,
+            vec!["the watches could not be read".into()],
+            vec![],
+        );
+    };
+    let mut level = Level::Ok;
+    let mut details: Vec<String> = vec![];
+    let green = ws.iter().filter(|w| w.state == "OK").count();
+    let mut parts = vec![format!("{green} of {} watches green", ws.len())];
+    let (new, stale): (Vec<&Watch>, Vec<&Watch>) = ws
+        .iter()
+        .filter(|w| matches!(w.state.as_str(), "TRIP" | "ERROR"))
+        .partition(|w| w.since.is_some_and(|s| s >= i.since));
+    if !new.is_empty() {
+        let loud = new
+            .iter()
+            .any(|w| crate::alerts::sev_hue(&w.severity) == home::Level::Red);
+        level = if loud { Level::Bad } else { Level::Warn };
+        parts.push(format!(
+            "{} since {}",
+            plural(new.len(), "new trip", "new trips"),
+            clock(i.since)
+        ));
+        details.extend(new.iter().map(|w| {
+            let what = if w.state == "ERROR" {
+                "cannot check"
+            } else {
+                "tripped"
+            };
+            let at = w
+                .since
+                .map_or_else(String::new, |s| format!(" at {}", clock(s)));
+            format!("{} {what}{at}", w.watch)
+        }));
+    }
+    if !stale.is_empty() {
+        let named: Vec<String> = stale
+            .iter()
+            .map(|w| match w.since {
+                Some(s) => format!("{} {}", w.watch, age(i.now - s)),
+                None => w.watch.clone(),
+            })
+            .collect();
+        parts.push(format!(
+            "{} ({})",
+            plural(stale.len(), "stale red", "stale reds"),
+            names(&named, 3)
+        ));
+    }
+    (level, parts, details)
+}
+
+/// Each domain Home flags, "<domain> red|warn", and the worst level among them.
+fn domain_chips(home: &Home) -> (Level, Vec<String>) {
+    let mut level = Level::Ok;
+    let chips = home
+        .exceptions()
+        .map(|c| {
+            level = level.max(match c.level {
+                home::Level::Red => Level::Bad,
+                _ => Level::Warn,
+            });
+            let word = match c.level {
+                home::Level::Red => "red",
+                home::Level::Warn => "warn",
+                _ => crate::reading::NO_DATA,
+            };
+            format!("{} {word}", c.domain)
+        })
+        .collect();
+    (level, chips)
 }
 
 /// "N working, N need you, N stalled" as the Sessions card splits the live sessions: Need you is
@@ -1323,33 +1335,11 @@ fn mail_stats(comms: &std::path::Path) -> Option<Shown> {
 /// The inputs, with Home's from `home`, which runs beside the done list and the Prometheus read.
 fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)) -> Inputs {
     use crate::session_actions::System;
-    let home_dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let home_dir = agent_core::paths::home_or_empty();
     let mut errors = vec![];
     let (state, queue, home, done, sources) = std::thread::scope(|s| {
-        let sources = s.spawn(|| {
-            crate::prom::base()
-                .and_then(|b| crate::prom::instant(&b, crate::burn::ACCOUNTS))
-                .and_then(|series| {
-                    let b = crate::burn::build(&series, crate::burn::Drip::default(), now);
-                    match b.stale {
-                        Some(note) => Err(note.to_string()),
-                        None => Ok(b.accounts),
-                    }
-                })
-        });
-        let done = s.spawn(move || {
-            queue::list_since(&System, "done", &date_before(since, 0)).map(|items| {
-                items
-                    .into_iter()
-                    .filter(|it| {
-                        it.finished
-                            .as_deref()
-                            .and_then(crate::fleet::ts)
-                            .is_some_and(|f| f >= since)
-                    })
-                    .collect::<Vec<_>>()
-            })
-        });
+        let sources = s.spawn(|| burn_sources(now));
+        let done = s.spawn(move || done_since(since));
         let (state, queue, home) = home();
         (
             state,
@@ -1372,38 +1362,9 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
     let sources = sources
         .map_err(|e| errors.push(format!("claude-acct sources: {e}")))
         .ok();
-
-    let (wdir, wstate) = crate::fleet::runner::watch_dirs(&home_dir.to_string_lossy(), |k| {
-        std::env::var(k).unwrap_or_default()
-    });
-    let watches = crate::fleet::runner::watches(&wdir, &wstate)
-        .map_err(|e| errors.push(format!("watches: {e}")))
-        .ok();
-
-    let (runs, run_errors) = jobs::agentctl_runs(&jobs::Paths::from_env(), since);
-    let runs = runs
-        .into_iter()
-        .filter(|j| j.state == jobs::State::Done)
-        .collect();
-    errors.extend(run_errors);
-
-    let calls_path = crate::fleet::Paths::from_env().calls;
-    let calls = std::fs::read_to_string(&calls_path)
-        .map(|t| crate::costs::calls(&t, since))
-        .map_err(|e| errors.push(format!("{}: {e}", calls_path.display())))
-        .ok();
-
-    let today = date_before(now, 0);
-    let dir = crate::boards::daylog_dir();
-    let all: Vec<String> = crate::boards::days(&dir)
-        .into_iter()
-        .filter(|d| *d < today)
-        .collect();
-    let days = all[all.len().saturating_sub(AVG_DAYS + 1)..]
-        .iter()
-        .filter_map(|d| crate::boards::record(&dir, Some(d)).map(|r| (d.clone(), r)))
-        .collect();
-
+    let watches = read_watches(&home_dir, &mut errors);
+    let runs = finished_runs(since, &mut errors);
+    let calls = read_calls(since, &mut errors);
     Inputs {
         now,
         since,
@@ -1413,7 +1374,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         host: host_issues(&home_dir.join(".cache/system-health"), since),
         runs: Some(runs),
         calls,
-        days,
+        days: past_days(now),
         done,
         landed_items,
         releases,
@@ -1425,6 +1386,77 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         errors: Shown::notes(errors),
         home,
     }
+}
+
+/// The Claude accounts' burn, read from Prometheus; a stale read is an error.
+fn burn_sources(now: i64) -> Result<Vec<Account>, String> {
+    crate::prom::base()
+        .and_then(|b| crate::prom::instant(&b, crate::burn::ACCOUNTS))
+        .and_then(|series| {
+            let b = crate::burn::build(&series, crate::burn::Drip::default(), now);
+            match b.stale {
+                Some(note) => Err(note.to_string()),
+                None => Ok(b.accounts),
+            }
+        })
+}
+
+/// The queue items that finished at or after `since`.
+fn done_since(since: i64) -> Result<Vec<Item>, String> {
+    use crate::session_actions::System;
+    queue::list_since(&System, "done", &date_before(since, 0)).map(|items| {
+        items
+            .into_iter()
+            .filter(|it| {
+                it.finished
+                    .as_deref()
+                    .and_then(crate::fleet::ts)
+                    .is_some_and(|f| f >= since)
+            })
+            .collect::<Vec<_>>()
+    })
+}
+
+/// sentinel's watches, None and an error line when unread.
+fn read_watches(home_dir: &Path, errors: &mut Vec<String>) -> Option<Vec<Watch>> {
+    let (wdir, wstate) = crate::fleet::runner::watch_dirs(&home_dir.to_string_lossy(), |k| {
+        std::env::var(k).unwrap_or_default()
+    });
+    crate::fleet::runner::watches(&wdir, &wstate)
+        .map_err(|e| errors.push(format!("watches: {e}")))
+        .ok()
+}
+
+/// The agentctl runs that finished since `since`; each unread run dir is an error line.
+fn finished_runs(since: i64, errors: &mut Vec<String>) -> Vec<Job> {
+    let (runs, run_errors) = jobs::agentctl_runs(&jobs::Paths::from_env(), since);
+    errors.extend(run_errors);
+    runs.into_iter()
+        .filter(|j| j.state == jobs::State::Done)
+        .collect()
+}
+
+/// The agentctl calls made since `since`, None and an error line when the log is unread.
+fn read_calls(since: i64, errors: &mut Vec<String>) -> Option<Vec<Call>> {
+    let calls_path = crate::fleet::Paths::from_env().calls;
+    std::fs::read_to_string(&calls_path)
+        .map(|t| crate::costs::calls(&t, since))
+        .map_err(|e| errors.push(format!("{}: {e}", calls_path.display())))
+        .ok()
+}
+
+/// The day-log records of the `AVG_DAYS + 1` days before today, oldest first.
+fn past_days(now: i64) -> Vec<(String, Value)> {
+    let today = date_before(now, 0);
+    let dir = crate::boards::daylog_dir();
+    let all: Vec<String> = crate::boards::days(&dir)
+        .into_iter()
+        .filter(|d| *d < today)
+        .collect();
+    all[all.len().saturating_sub(AVG_DAYS + 1)..]
+        .iter()
+        .filter_map(|d| crate::boards::record(&dir, Some(d)).map(|r| (d.clone(), r)))
+        .collect()
 }
 
 #[cfg(test)]

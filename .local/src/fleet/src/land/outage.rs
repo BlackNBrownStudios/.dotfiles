@@ -98,7 +98,7 @@ fn quiet_secs(given: &str) -> u64 {
 }
 
 fn cut(sha: &str) -> &str {
-    sha.get(..12).unwrap_or(sha)
+    crate::text::prefix(sha, 12)
 }
 
 /// The open incidents in provider-status's `--json GitHub` output; None when it holds no ok or
