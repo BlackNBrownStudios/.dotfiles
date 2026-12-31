@@ -22,7 +22,7 @@ pub(crate) const PATH: &str = "/widget/setup";
 /// row here; a new domain is a card in `hub_core::cards` first.
 const WIDGETS: &[(&str, &str)] = &[
     // The top bar's work pod, left to right (.config/noctalia/config.toml).
-    ("Chain", "needs,inbox,board,queue,sessions,ci,done"),
+    ("Chain", "inbox,needs,board,queue,sessions,ci,done"),
     ("Bar", "bar"),
     ("Flow", "flow,board"),
     ("Ops", "red,ci,alerts,health"),
@@ -189,5 +189,22 @@ mod tests {
                 assert!(hub_core::cards::ORDER.contains(&id), "{name}: no card {c}");
             }
         }
+    }
+
+    /// The Chain view is the bar's pod, so the bar figures it lists keep the bar's order.
+    #[test]
+    fn the_chain_view_keeps_the_bars_order() {
+        let order = hub_core::cards::ORDER;
+        let bar = order.iter().position(|c| *c == "trader").unwrap();
+        let (_, cards) = WIDGETS.iter().find(|(name, _)| *name == "Chain").unwrap();
+        let at: Vec<_> = cards
+            .split(',')
+            .filter_map(|c| {
+                order[..bar]
+                    .iter()
+                    .position(|o| *o == hub_core::cards::id(c))
+            })
+            .collect();
+        assert!(at.len() > 1 && at.is_sorted(), "{cards}");
     }
 }
