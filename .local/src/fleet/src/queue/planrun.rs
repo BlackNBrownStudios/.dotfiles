@@ -1017,7 +1017,7 @@ mod tests {
         let gate = super::super::tags::board_tag(&r.at, None).unwrap_or_default();
         let n = Fake::new(&[
             ("propose", 0, title),
-            ("--owner agent add", 0, "- [ ] x <!-- id:ar-9 -->"),
+            ("--owner agent add", 0, "<!-- id:ar-9 -->"),
         ]);
         let task = r.task();
         let f = Filing {
