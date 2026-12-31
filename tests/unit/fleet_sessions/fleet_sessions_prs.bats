@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions PR rows end to end, the command-line proofs left: a sibling-repo PR, a Forgejo or mirror clone's PR store, a stacked branch inside another open PR. The store ops and reads they drive (pr_of_head, pr_made_here, repo_prs, session_prs, sibling_pr, landing_of, store_fill, sync_facts) are Rust tests in src/sessions/gitfacts.rs, proof.rs, fills.rs, own_prs.rs and prs_store.rs (ar-10985, ar-11844).
+# fleet-sessions PR rows end to end, the command-line proofs left: a sibling-repo PR, a Forgejo or mirror clone's PR store, a stacked branch inside another open PR. The store ops and reads they drive (pr_of_head, pr_made_here, repo_prs, session_prs, sibling_pr, store_fill, sync_facts) are Rust tests in src/sessions/gitfacts.rs, proof.rs, fills.rs, own_prs.rs and prs_store.rs (ar-10985, ar-11844).
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 
 load 'common'
@@ -80,14 +80,14 @@ load 'common'
   echo c > "$SANDBOX/wt/c.txt"; "${g[@]}" add c.txt; "${g[@]}" commit -q -m c
   top="$("${g[@]}" rev-parse HEAD)"
   "${g[@]}" checkout -q feat/a
-  # Checks green, and the PR's gate runs on its own branch feat/x, not the session's feat/a
-  ledger feat/x "[$(gate 'Tests (affected)' in_progress - "$mid" 5)]"; open_pr PASS
+  # the PR's checks still run on its own branch feat/x, not the session's feat/a
+  ledger feat/x '[]'
   # stack_pr <state> <head> [<state> <head>]: newest first, as the store lists them
   stack_pr() {
     local n=12
     : > "$LEDGER_DIR/prs.tsv"
     while [ $# -gt 0 ]; do
-      printf 'feat/x\t%s\t%s\tPASS\t%s\t-\n' "$n" "$1" "$2" >> "$LEDGER_DIR/prs.tsv"
+      printf 'feat/x\t%s\t%s\tPENDING\t%s\t-\n' "$n" "$1" "$2" >> "$LEDGER_DIR/prs.tsv"
       n=$((n - 1)); shift 2
     done
   }

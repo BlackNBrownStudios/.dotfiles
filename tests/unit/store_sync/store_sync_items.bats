@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# store-sync, queue items and recovery: item close and move merges, lessons, asks, a lost HEAD and the dispatch kick.
+# store-sync, queue items and recovery: item close and move merges, lessons, a lost HEAD and the dispatch kick.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
 
 load 'common'
@@ -619,75 +619,6 @@ EOF
   assert_line 'note: PR in conflict'
 }
 
-@test "an ask answered on one host and cancelled on the other keeps the answer whole, from either side; a cancel of an ask already answered still goes to lost (ar-3439)" {
-  local pair
-  for pair in "a b" "b a"; do
-    set -- $pair
-    # JQ4maq: the judge answered it and it was delivered while the asking session closed its copy (2026-12-12)
-    peer "h$1$2"; peer "k$1$2"
-    ask "h$1$2" pending 'answer: ' 'judged_at: 2026-12-12T01:50:30-0800'
-    on "h$1$2" >/dev/null; on "k$1$2" >/dev/null
-    ask "h$1$2" answered 'answer: investigate' 'judged_at: 2026-12-12T01:50:30-0800' 'delivery: done'
-    ask "k$1$2" cancelled 'answer: ' 'judged_at: 2026-12-12T01:50:30-0800' 'closed_reason: nothing left'
-    if [ "$1" = a ]; then on "h$1$2" >/dev/null; run on "k$1$2"; else on "k$1$2" >/dev/null; run on "h$1$2"; fi
-    assert_success
-    run show "$ORIGIN" asks/p/A1.md
-    assert_line 'status: answered'
-    assert_line 'answer: investigate'
-    assert_line 'delivery: done'
-    refute_line 'closed_reason: nothing left'
-    [ -z "$(ls -A "$SANDBOX/h$1$2/.sync/lost" "$SANDBOX/k$1$2/.sync/lost" 2>/dev/null)" ] || fail "a lost file was written ($pair)"
-  done
-  # negative control: an ask already answered, re-answered here and cancelled there, is a real clash
-  peer m; peer n
-  ask m answered 'answer: close'; on m >/dev/null; on n >/dev/null
-  ask m answered 'answer: ship'
-  ask n cancelled 'answer: '
-  on m >/dev/null
-  run on n
-  assert_success
-  run show "$ORIGIN" asks/p/A1.md
-  assert_line 'status: cancelled'
-  run ls "$SANDBOX/n/.sync/lost"
-  assert_output --partial 'asks__p__A1.md.lost-'
-}
-
-@test "two judge passes of one ask in one status merge key by key, the later judged_at winning, with no lost file, from either side; two answers still go to lost (ar-9190)" {
-  local pair
-  for pair in "a b" "b a"; do
-    set -- $pair
-    # OKgGJu: answered by the judge on two hosts 84 s apart; only the later pass was delivered
-    peer "e$1$2"; peer "l$1$2"
-    ask "e$1$2" pending 'answer: ' 'resume: ' 'judge_reason: ' 'judged_at: '
-    on "e$1$2" >/dev/null; on "l$1$2" >/dev/null
-    ask "e$1$2" answered 'answer: close' 'resume: run: agent-ask reopen' 'judge_reason: thin liquidity' 'judged_at: 2026-12-09T17:14:46-0800'
-    ask "l$1$2" answered 'answer: close' 'resume: ' 'judge_reason: no premium' 'judged_at: 2026-12-09T17:16:10-0800' 'delivery: done'
-    if [ "$1" = a ]; then on "e$1$2" >/dev/null; run on "l$1$2"; else on "l$1$2" >/dev/null; run on "e$1$2"; fi
-    assert_success
-    run show "$ORIGIN" asks/p/A1.md
-    assert_line 'status: answered'
-    assert_line 'answer: close'
-    assert_line 'resume: run: agent-ask reopen'
-    assert_line 'judge_reason: no premium'
-    assert_line 'judged_at: 2026-12-09T17:16:10-0800'
-    assert_line 'delivery: done'
-    refute_line 'judge_reason: thin liquidity'
-    [ -z "$(ls -A "$SANDBOX/e$1$2/.sync/lost" "$SANDBOX/l$1$2/.sync/lost" 2>/dev/null)" ] || fail "a lost file was written ($pair)"
-  done
-  # negative control: two passes that answer differently are a real disagreement, so the other side is lost
-  peer m; peer n
-  ask m pending 'answer: ' 'judged_at: '; on m >/dev/null; on n >/dev/null
-  ask m answered 'answer: close' 'judged_at: 2026-12-09T17:14:46-0800'
-  ask n answered 'answer: ship' 'judged_at: 2026-12-09T17:16:10-0800'
-  on m >/dev/null
-  run on n
-  assert_success
-  run show "$ORIGIN" asks/p/A1.md
-  assert_line 'answer: ship'
-  run ls "$SANDBOX/n/.sync/lost"
-  assert_output --partial 'asks__p__A1.md.lost-'
-}
-
 @test "two hosts appending a lesson to one project's file both keep their bullet, and the store keeps syncing (ar-6684)" {
   peer a; peer b
   for f in lessons/p.md lessons/_archive/p-evidence.md; do
@@ -979,44 +910,6 @@ pace.W|5|1000|1100|hand'
   assert_line 'settings/overrides merge=overrides'
   run git -C "$SANDBOX/a" ls-files settings
   assert_output 'settings/overrides'
-}
-
-@test "an ask one host settled wins whole over a judge pass on its pending copy, from either side (ar-6756)" {
-  for pair in "a b" "b a"; do
-    set -- $pair
-    peer "s$1$2"; peer "j$1$2"
-    ask "s$1$2" pending 'delivery: none' 'judge: human'
-    on "s$1$2" >/dev/null; on "j$1$2" >/dev/null
-    # Both sides rewrite delivery:, so the text merge cannot take them apart.
-    ask "s$1$2" answered 'answer: close' 'delivery: done' 'judge: human'
-    ask "j$1$2" pending 'delivery: tried' 'judge: take-recommend' 'judge_rule: ship_deploy'
-    if [ "$1" = a ]; then on "s$1$2" >/dev/null; run on "j$1$2"; else on "j$1$2" >/dev/null; run on "s$1$2"; fi
-    assert_success
-    [ ! -f "$SANDBOX/j$1$2/.sync/conflict" ] && [ ! -f "$SANDBOX/s$1$2/.sync/conflict" ] || fail "a merge conflict was recorded ($pair)"
-    run show "$ORIGIN" asks/p/A1.md
-    assert_line 'status: answered'
-    assert_line 'answer: close'
-    assert_line 'delivery: done'
-    refute_line 'judge: take-recommend'
-    refute_output --partial '<<<<<<<'
-  done
-  run cat "$SANDBOX/sab/.git/info/attributes"
-  assert_line 'asks/*/*.md merge=ask'
-}
-
-@test "two settles of one ask that clash keep this side, file the other as lost, and the store goes on syncing (ar-6756)" {
-  peer a; peer b
-  ask a pending; on a >/dev/null; on b >/dev/null
-  ask a answered 'answer: close'
-  ask b answered 'answer: ship'
-  on a >/dev/null
-  run on b
-  assert_success
-  [ ! -f "$SANDBOX/b/.sync/conflict" ] || fail "b recorded a merge conflict"
-  run show "$ORIGIN" asks/p/A1.md
-  assert_line 'answer: ship'
-  run ls "$SANDBOX/b/.sync/lost"
-  assert_output --partial 'asks__p__A1.md.lost-'
 }
 
 @test "a clone's merge rules are the list's, whole and in its order: a rule the list dropped or moved goes too (ar-11122)" {

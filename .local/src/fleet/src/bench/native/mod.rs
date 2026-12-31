@@ -44,4 +44,5 @@ pub use kpi_run::kpi_now;
 pub use ops::answer;
 pub use plan_links::plan_notes;
 pub use release::release_notes;
+pub(crate) use review::outcome;
 pub use verbs::VERBS;

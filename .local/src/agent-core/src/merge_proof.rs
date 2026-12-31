@@ -1,8 +1,8 @@
 //! A repo's default branch as the fleet reads it offline, and the proof that a commit is on it:
 //! `merge_proof_ref`, `merge_proof_branch` and `merge_proof` with an evidence commit
-//! ([`evidence_proof`]) of `.local/lib/agent-merge-proof.sh`, for the Rust tools (fleet, notes-cli).
-//! The bash stays for hosts with no fleet binary; `tests/fixtures/merge-proof-refs.tsv` holds the
-//! two to one default branch (this module's test and `tests/unit/agent_merge_proof_parity.bats`).
+//! ([`evidence_proof`]). The one reader: Rust tools call it in process, bash and Python through
+//! `agent-core merge-proof ref|branch REPO` (fleet's core_cli/merge_proof.rs).
+//! `tests/fixtures/merge-proof-refs.tsv` holds the two to one default branch (this module's test).
 
 use crate::files::{flock_within, Mode};
 use crate::forge::remote::git;
@@ -78,6 +78,103 @@ pub fn evidence_proof(
         "evidence commit {} is an ancestor of {remote}/{branch}",
         short.trim()
     ))
+}
+
+/// What [`merge_proof`] found. `Refused` is a hard error (exit 2): the question could not be asked or
+/// the evidence is wrong, which is never "no evidence yet".
+#[derive(Debug, PartialEq)]
+pub enum Proof {
+    /// The printable, recordable proof.
+    Proved(String),
+    /// Nothing on the branch names the ticket: retryable (exit 1).
+    NoEvidence(String),
+    Refused(String),
+}
+
+/// A ticket ref with its zero padding off the number: FAC-018 is FAC-18, FAC-00 is FAC-0, a bare
+/// number is left alone.
+pub fn normalize_ref(r: &str) -> String {
+    let Some(dash) = r.find('-') else {
+        return r.to_string();
+    };
+    let (head, rest) = r.split_at(dash + 1);
+    if dash == 0 || !head[..dash].bytes().all(|b| b.is_ascii_alphabetic()) {
+        return r.to_string();
+    }
+    let zeros = rest.bytes().take_while(|&b| b == b'0').count();
+    let after_digit = rest.as_bytes().get(zeros).is_some_and(u8::is_ascii_digit);
+    let strip = if zeros >= 1 && after_digit {
+        zeros
+    } else {
+        zeros.saturating_sub(1)
+    };
+    format!("{head}{}", &rest[strip..])
+}
+
+/// merge_proof: is the work of ticket `ticket` on `<remote>/<branch>`? With `evidence`, a commit that
+/// must be an ancestor of it ([`evidence_proof`]); without, a commit there naming the ref as a whole
+/// word (FAC-18 is not FAC-180, 559 is not 1559). The ref must be plain: it goes into a regex.
+pub fn merge_proof(repo: &str, remote: &str, ticket: &str, branch: &str, evidence: &str) -> Proof {
+    let remote = if remote.is_empty() { "origin" } else { remote };
+    let ticket = normalize_ref(ticket);
+    let plain = !ticket.is_empty()
+        && ticket
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !plain {
+        return Proof::Refused(format!(
+            "merge_proof: refusing ref '{ticket}' - not a plain ticket ref"
+        ));
+    }
+    if !evidence.is_empty() {
+        return match evidence_proof(repo, remote, branch, evidence) {
+            Ok(p) => Proof::Proved(p),
+            Err(why) => Proof::Refused(why),
+        };
+    }
+    if git(repo, &["rev-parse", "--git-dir"]).is_none() {
+        return Proof::Refused(format!("merge_proof: '{repo}' is not a git repository"));
+    }
+    fetch_branch(repo, remote, branch);
+    let tip = format!("refs/remotes/{remote}/{branch}");
+    if git(repo, &["rev-parse", "--verify", "--quiet", &tip]).is_none() {
+        return Proof::Refused(format!(
+            "merge_proof: no {remote}/{branch} in {repo}: cannot prove anything"
+        ));
+    }
+    let pat = format!("(^|[^0-9A-Za-z_-]){ticket}([^0-9]|$)");
+    let grep = format!("--grep={pat}");
+    let on = format!("{remote}/{branch}");
+    let args = ["log", "-E", &grep, "--format=%h %s", "-1", &on];
+    match git(repo, &args).filter(|h| !h.is_empty()) {
+        Some(hit) => Proof::Proved(format!(
+            "{on} carries a commit naming {ticket}: {}",
+            hit.trim_end()
+        )),
+        None => Proof::NoEvidence(format!("no evidence on {on} that {ticket} shipped")),
+    }
+}
+
+/// The read-back of a tracker write: `rc` and `out` are what the caller's own read of the ticket
+/// said. Only `done` (case and whitespace aside) from a command that succeeded confirms the write.
+pub fn readback(label: &str, rc: i32, out: &str) -> Result<String, String> {
+    let said: String = out
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_lowercase();
+    if rc != 0 {
+        return Err(format!(
+            "merge_proof_readback: {label} - read-back command failed (rc={rc}); write NOT confirmed"
+        ));
+    }
+    if said != "done" {
+        let shown = if said.is_empty() { "<empty>" } else { &said };
+        return Err(format!(
+            "merge_proof_readback: {label} - tracker reports '{shown}', not done; write NOT confirmed"
+        ));
+    }
+    Ok(format!("read-back confirms {label} is done"))
 }
 
 /// repo_fetch (origin-repo.sh) of one branch: on the repo's turn (`fetch-<name>.lock`, the lock file
@@ -218,6 +315,69 @@ mod tests {
     }
 
     #[test]
+    fn a_ref_loses_its_zero_padding_and_a_bare_number_keeps_it() {
+        assert_eq!(normalize_ref("FAC-018"), "FAC-18");
+        assert_eq!(normalize_ref("FAC-18"), "FAC-18");
+        assert_eq!(normalize_ref("FAC-0"), "FAC-0");
+        assert_eq!(normalize_ref("FAC-00"), "FAC-0");
+        assert_eq!(normalize_ref("559"), "559");
+        assert_eq!(normalize_ref("0559"), "0559");
+    }
+
+    #[test]
+    fn a_ticket_is_proved_by_a_whole_word_commit_and_never_by_a_longer_number() {
+        let root = std::env::temp_dir().join(format!("ticket-proof-{}", std::process::id()));
+        let (up, dir) = (root.join("up"), root.join("clone"));
+        repo(&up, "", "");
+        run(&up, &["branch", "-M", "main"]);
+        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        run(
+            &up,
+            &[
+                &id[..],
+                &[
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "fix FAC-180 and 1559",
+                ],
+            ]
+            .concat(),
+        );
+        repo(&dir, "", "");
+        let (u, d) = (up.to_str().unwrap(), dir.to_str().unwrap());
+        run(&dir, &["remote", "add", "origin", u]);
+        let p = |t: &str| merge_proof(d, "origin", t, "main", "");
+        assert!(matches!(p("FAC-18"), Proof::NoEvidence(_)));
+        assert!(matches!(p("559"), Proof::NoEvidence(_)));
+        assert!(
+            matches!(p("FAC-180"), Proof::Proved(m) if m.starts_with("origin/main carries a commit naming FAC-180: "))
+        );
+        assert!(matches!(p("FAC-0180"), Proof::Proved(_)));
+        // NEGATIVE CONTROLS: a regex in the ref, a missing branch, no repo.
+        assert!(matches!(p("FAC-1.*"), Proof::Refused(_)));
+        assert!(
+            matches!(merge_proof(d, "origin", "FAC-180", "gone", ""), Proof::Refused(m) if m.contains("cannot prove anything"))
+        );
+        assert!(matches!(
+            merge_proof("/nonexistent", "origin", "FAC-180", "main", ""),
+            Proof::Refused(_)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_a_successful_read_of_done_confirms_a_write() {
+        assert!(readback("T-1", 0, " Done\n").is_ok());
+        assert!(readback("T-1", 0, "open")
+            .unwrap_err()
+            .contains("'open', not done"));
+        assert!(readback("T-1", 0, "").unwrap_err().contains("<empty>"));
+        assert!(readback("T-1", 1, "done").unwrap_err().contains("rc=1"));
+    }
+
+    #[test]
     fn the_fetch_lock_is_named_as_wt_names_the_repo() {
         assert_eq!(lock_name("/home/k/.dotfiles/.git"), "dotfiles");
         assert_eq!(lock_name("/srv/r/my.repo/.git/"), "my_repo");
@@ -225,10 +385,9 @@ mod tests {
         assert_eq!(lock_name("/srv/r/x.git"), "x_git");
     }
 
-    /// The shared fixture: tests/unit/agent_merge_proof_parity.bats reads the same rows through
-    /// agent-merge-proof.sh (`-` is the empty argument or the no-answer).
+    /// The fixture's rows (`-` is the empty argument or the no-answer).
     #[test]
-    fn every_fixture_row_answers_as_the_shell_does() {
+    fn every_fixture_row_answers_as_listed() {
         let rows = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../tests/fixtures/merge-proof-refs.tsv"
