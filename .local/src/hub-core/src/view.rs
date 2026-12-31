@@ -114,6 +114,14 @@ impl Tone {
         }
     }
 
+    /// A verdict's tone: ok is green, where a plain figure's ok (`level`) is not.
+    pub fn verdict(l: crate::vocab::Level) -> Tone {
+        match l {
+            crate::vocab::Level::Ok => Tone::Ok,
+            l => Tone::level(l),
+        }
+    }
+
     /// Warn when `on`, else `or`.
     pub fn warn_if(on: bool, or: Tone) -> Tone {
         if on {
@@ -425,13 +433,60 @@ impl Run {
     }
 }
 
-/// A KPI tile: its label, its figure, its hue (`c1`..`c4`, `c-other`) and the runs under it.
-#[derive(Serialize, Debug)]
+/// A KPI tile: its label, its figure, its hue (`c1`..`c4`, `c-other`) and the runs under it. A
+/// verdict `tone` (ok, warn, bad) hues the figure in place of `hue`; `href` is the page that
+/// explains it, which the web's tile opens.
+#[derive(Serialize, Debug, Default)]
 pub struct Tile {
     pub label: Shown,
     pub value: Shown,
     pub hue: &'static str,
+    #[serde(skip_serializing_if = "Tile::unjudged")]
+    pub tone: Tone,
     pub sub: Vec<Run>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+}
+
+impl Tile {
+    /// A system's state: its name, its state word in its hue, why under it (none when empty), and
+    /// the page that explains it. No data is grey, never green.
+    pub fn state(name: &str, l: crate::home::Level, why: &str, href: Option<String>) -> Tile {
+        Tile {
+            label: Shown::name(name),
+            value: Shown::name(&l.word().to_lowercase()),
+            hue: "c-other",
+            tone: Tone::verdict(l.into()),
+            sub: (!why.is_empty())
+                .then(|| Run::new(why, Tone::Dim))
+                .into_iter()
+                .collect(),
+            href,
+        }
+    }
+
+    /// A figure: its name, its value in the verdict's tone, and a plain note under it.
+    pub fn figure(label: &str, value: &str, tone: Tone) -> Tile {
+        Tile {
+            label: Shown::name(label),
+            value: Shown::note_kept(value),
+            hue: "c-other",
+            tone,
+            ..Tile::default()
+        }
+    }
+
+    /// The same, with a note under the value.
+    pub fn noted(self, note: &str) -> Tile {
+        Tile {
+            sub: vec![Run::new(note, Tone::Dim)],
+            ..self
+        }
+    }
+
+    fn unjudged(t: &Tone) -> bool {
+        !matches!(t, Tone::Ok | Tone::Warn | Tone::Bad)
+    }
 }
 
 /// A row of choices, each a value of one view key; `hotkey` steps it in the terminal.
@@ -511,6 +566,10 @@ pub struct Col {
     /// A table with no view's title column: the web stamps its rows as phone cards under it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lead: bool,
+    /// How a phone card draws the column (`lead`, `status`, `glance`; empty waits for a tap), from the table's one
+    /// `PhoneTable` (`PhoneTable::roled`), so the web's card renderer reads it as it does a Summary column's `role`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub role: &'static str,
 }
 
 impl Col {

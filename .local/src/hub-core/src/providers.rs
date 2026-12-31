@@ -98,8 +98,6 @@ impl Row for Provider {
             "its status feed could not be read, so it is not known to be up",
         ),
     ];
-    const TONES: &'static [(&'static str, Level)] =
-        &[("incident", Level::Bad), ("unreachable", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -128,6 +126,14 @@ impl Row for Provider {
             _ => None,
         }?;
         (!url.is_empty()).then(|| Link::Url(url.to_string()))
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        match chip {
+            "incident" => Some(Level::Bad),
+            "unreachable" => Some(Level::Warn),
+            _ => None,
+        }
     }
 }
 

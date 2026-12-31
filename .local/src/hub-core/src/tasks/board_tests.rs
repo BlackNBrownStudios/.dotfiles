@@ -121,7 +121,10 @@ fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
             section_id: Some("epics".into()),
             ..grouped(NEXT, "", "")
         },
+        // Its project is off: on its own chip, and in no open count.
+        grouped(OFF_BOARD, "off", ""),
     ];
+    assert!(!rows[9].on_board() && rows[1].on_board());
     let chips = View::new::<Row>("", "", "", "").states(&rows);
     for (chip, n) in [
         (NEXT, 1),
@@ -130,6 +133,7 @@ fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
         (STUCK, 1),
         (SCHEDULED, 1),
         (STARTED, 1),
+        (OFF_BOARD, 1),
         (OPEN_ROWS, 5),
     ] {
         let counted = chips.iter().find(|c| c.state == chip).map(|c| c.n);
@@ -193,7 +197,7 @@ fn a_group_dispatch_could_not_give_has_no_chip_and_says_why_but_a_true_0_shows()
         )),
         [stats, why]
     );
-    let sorted = serde_json::json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0});
+    let sorted = serde_json::json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0, "off": 0});
     assert_eq!(says(feed(serde_json::json!({ "sorted": sorted }))), [stats]);
 }
 

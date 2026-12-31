@@ -88,7 +88,6 @@ impl Ctx {
             needs_nudge_min: w("FLEET_SHEPHERD_NEEDS_NUDGE_MIN")?,
             limit_idle: w("FLEET_SHEPHERD_LIMIT_IDLE")?,
             landing_wait_min: w("FLEET_SHEPHERD_LANDING_WAIT_MIN")?,
-            critical_min: w("FLEET_SHEPHERD_CRITICAL_MIN")?,
             ghost_age_h: w("FLEET_SHEPHERD_GHOST_AGE_H")?,
             parked_dir: agent_core::store::env_dir("CLAUDE_ACCT_PARKED_DIR", "parked"),
             debounce_min,

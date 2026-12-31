@@ -44,9 +44,6 @@ caller_headless() { caller_load; [ "$CALLER_HEADLESS" = true ]; }
 # caller_in_session -> some Claude session runs this, the human's own or an agent's, or the caller works a queue item.
 caller_in_session() { caller_load; [ "$CALLER_CLAUDE" = true ] || [ -n "$CALLER_ITEM" ]; }
 
-# caller_human_session -> the caller is the human, in an interactive Claude session (not a terminal).
-caller_human_session() { caller_load; [ "$CALLER_KIND" = human ] && [ "$CALLER_CLAUDE" = true ] && [ "$CALLER_HEADLESS" != true ]; }
-
 # caller_item -> the item, on stdout, empty when there is none.
 caller_item() { caller_load; printf '%s' "$CALLER_ITEM"; }
 

@@ -221,7 +221,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/plan-approved.sh",
+            "command": "~/.local/bin/agent-queue plan-approved",
             "timeout": 120
           }
         ]
@@ -272,7 +272,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/plan-standard.sh"
+            "command": "~/.local/bin/agent-queue plan-standard"
           }
         ]
       },
@@ -352,7 +352,7 @@
           },
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/plan-standard.sh"
+            "command": "~/.local/bin/agent-queue plan-standard"
           },
           {
             "type": "command",

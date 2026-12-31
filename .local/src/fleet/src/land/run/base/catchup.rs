@@ -280,6 +280,24 @@ fn behind_before_the_checks_with_the_heads_run_live_but_a_conflict_exits_3_befor
     assert!(recorded(&s).contains("behind origin/main by 2 and merging it conflicts"));
 }
 
+/// ar-12396: the merge-up's conflict names the paths it left unmerged, read before the abort clears them.
+#[test]
+fn a_merge_up_that_conflicts_records_the_unmerged_paths() {
+    let s = Script::new();
+    s.on(MERGE, 1, "", "CONFLICT (content): Merge conflict in f");
+    s.ok("diff --name-only --diff-filter=U", "f\ng/h.rs");
+    s.ok(ABORT, "");
+    behind(&s, &["2"]);
+    repo(&s);
+    assert_eq!(landing(&s, LOOSE).catch_up_before(), Err(Stop::Exit(3)));
+    assert!(
+        recorded(&s).contains("behind origin/main by 2 and merging it conflicts in f, g/h.rs --")
+    );
+    let log = s.log();
+    let at = |n: &str| log.iter().position(|l| l.contains(n)).expect(n);
+    assert!(at("--diff-filter=U") < at(ABORT));
+}
+
 #[test]
 fn behind_before_the_checks_and_the_merge_conflicts_exits_3_aborted_with_nothing_pushed() {
     let s = Script::new();
@@ -503,7 +521,7 @@ fn strict_no_wait(rc: i32, list: &str) {
 
 #[test]
 fn strict_base_with_no_landing_in_flight_waits_for_none_ar_7346_ar_9892() {
-    // pr-open-pending lists no row for this PR, a draft, an EXPECTED status or a queue-wait status (its own test:
+    // pr-open-pending lists no row for this PR, a draft or an EXPECTED status (its own test:
     // land::checks a_pr_is_in_flight_on_an_open_check_run_a_pending_status_or_no_check_yet)
     strict_no_wait(0, "");
 }

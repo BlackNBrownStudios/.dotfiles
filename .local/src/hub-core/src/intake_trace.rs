@@ -753,8 +753,6 @@ impl Row for Line {
     const LEAD: &'static str = "line";
     const GLANCE: &'static [&'static str] = &["when", "state", "reached"];
     const STATUS: &'static str = "state";
-    const TONES: &'static [(&'static str, Level)] =
-        &[("refused", Level::Bad), ("left", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| Val::Text(s.to_string());
@@ -792,6 +790,14 @@ impl Row for Line {
         .collect::<Vec<_>>()
         .join("\n")
         .to_lowercase()
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        match chip {
+            "refused" => Some(Level::Bad),
+            "left" => Some(Level::Warn),
+            _ => None,
+        }
     }
 }
 
@@ -914,7 +920,7 @@ mod tests {
                 .and_then(|s| s.link.as_ref())
                 .map(Link::href)
         };
-        assert_eq!(href("row").as_deref(), Some("#tasks?q=id:=de-1"));
+        assert_eq!(href("row").as_deref(), Some("#projects/rows/de-1"));
         assert_eq!(href("item").as_deref(), Some("#flow/de-1"));
         assert_eq!(href("pr"), Some(Link::to(Kind::PrRuns, "o/r#9").href()));
     }

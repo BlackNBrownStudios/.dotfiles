@@ -578,7 +578,7 @@ pub(super) fn similar_where<'a>(
 /// `{id, percent, text, kind, owner}`. Reads only: the triager shows a model these few rows
 /// ([`closest`]), not the board, so a twin missing here is filed again. With `epic` it is the
 /// [`shortlist`], on both lanes whatever `lane` is, printed by [`print_hits`]: for an epic, the
-/// open epics and live plans most like it too, which plan-standard.sh holds an `epic: new` to.
+/// open epics and live plans most like it too, which agent-queue plan-standard holds an `epic: new` to.
 /// The arguments of `ptask similar`.
 #[derive(clap::Args)]
 pub struct SimilarArgs {

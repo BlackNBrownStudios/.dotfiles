@@ -595,7 +595,7 @@ judge_n() {
   [ -n "$f" ] || fail "no chain item for P2"
   assert_equal "$(qfield "$f" plan) $(qfield "$f" phases) $(qfield "$f" from) $(qfield "$f" priority)" "$(realpath "$SANDBOX/pp.md") 2 auto:plan-row low"
   assert_equal "$PROMOTED" pp-p2
-  assert_equal "$(plan_rows "$SANDBOX/pp.md")" gm-7
+  assert_equal "$(agent-queue store plan-rows -- "$SANDBOX/pp.md")" gm-7
   grep -qF -- '- [/] plan pp' "$NOTES_FIXTURE/rows.game.agent" || fail "the plan row is not left started"
   # A row whose plan is gone is handed back with a failed verdict, never queued as one item for every phase.
   row game agent 'plan gone' '- [ ] plan gone: run its open phases <!-- id:gm-8 -->'
@@ -616,7 +616,7 @@ judge_n() {
   assert_failure
   assert_output --partial 'row un-started, recorded failed: every phase of'
   grep -qF -- '- [ ] plan one' "$NOTES_FIXTURE/rows.game.agent" || fail "an all-landed plan row was left started"
-  [ -z "$(plan_rows "$SANDBOX/one.md")" ] || fail "an all-landed plan got a rows: line"
+  [ -z "$(agent-queue store plan-rows -- "$SANDBOX/one.md")" ] || fail "an all-landed plan got a rows: line"
 }
 
 # lifecycle.md "Taking an epic on" (take_epic). NEGATIVE CONTROL: before ar-2977 the human's Start
@@ -667,7 +667,7 @@ judge_n() {
   printf '# ep\n\nepic: gm-20\n\n## Phases\n\n- [ ] P1 one\n' > "$PLAN_DIRS/wait.md"
   run epic_take repeat
   assert_failure
-  assert_output --partial 'waits on the human: its plan wait.md has no approval in the last 30 days'
+  assert_output --partial 'waits on the human: its plan wait.md has no approval on record'
   rm "$PLAN_DIRS/wait.md"
   approved_plan ep gone-session "- [x] one\n- [ ] two"
   sed -i 's/^# Plan$/# Plan\n\nepic: gm-20/' "$SANDBOX/ep.md"

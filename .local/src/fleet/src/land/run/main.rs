@@ -139,7 +139,7 @@ impl Land {
             outage: outage::Outage::default(),
             handoff_off: false,
             armed: false,
-            cut_from: String::new(),
+            start_dir: std::env::current_dir().map_or(String::new(), |d| d.display().to_string()),
             clone_dir: String::new(),
             home_dir: String::new(),
             cut_tree: String::new(),
@@ -413,7 +413,13 @@ impl Land {
         };
         match r.rc {
             0 => {}
-            CONFLICTED => return handoff::conflicted(&self.c, &last(&r)),
+            CONFLICTED => {
+                let why = match super::base::paths_in(&self.base_conflicts()) {
+                    paths if paths.is_empty() => last(&r),
+                    paths => format!("{}; with {} it conflicts{paths}", last(&r), self.c.onto()),
+                };
+                return handoff::conflicted(&self.c, &why);
+            }
             _ => return handoff::failed(&self.c, &last(&r)),
         }
         self.mark_partial()?;

@@ -123,7 +123,7 @@ pub fn agy_runs() -> String {
     })
 }
 
-/// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (run-types.sh).
+/// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (fleet-dispatch sets the same).
 pub fn run_types() -> String {
     crate::env_set("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
         crate::front::local()
@@ -265,7 +265,7 @@ pub fn queue_items(args: &[&str]) -> Option<Vec<Value>> {
 
 /// `notes board --json`, or its rows `ids` whatever version or state they are in; None when it was not read.
 pub fn board(ids: &[String]) -> Option<Value> {
-    json::parse(&Commands.board(ids)?)
+    json::parse(&Commands.board(&crate::planlinks::by_id(ids))?)
 }
 
 /// `agent-queue <args> >/dev/null`: its exit, its stderr shown.

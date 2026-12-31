@@ -19,7 +19,7 @@ use super::{Feed, Row};
 use crate::display::Shown;
 use crate::intake_review::Line;
 use crate::queue::{Candidate, Item, State};
-use agent_core::board_count::{row_key, STARTED};
+use agent_core::board_count::{row_key, OFF_BOARD, STARTED};
 
 /// The label vocabulary of a task, one name each, as a query key (`stage:running`): the columns
 /// `tasks::Row` answers that name a label. Any other tag stays `tag:<x>`.
@@ -328,7 +328,7 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
     Some(match stage {
         // The agent rows with no queue item, one that cannot start yet included; never one its
         // sheet marks as worked with no live item behind it.
-        "backlog" => format!("stage:backlog owner:agent -state:{STARTED}"),
+        "backlog" => format!("stage:backlog owner:agent -state:{STARTED} -state:{OFF_BOARD}"),
         "done" => format!("stage:done closed:{today}"),
         "active" => ACTIVE.map(|s| format!("stage:{s}")).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
@@ -351,6 +351,22 @@ pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<Str
             Some((s.to_string(), n as u64))
         })
         .collect()
+}
+
+/// The rail's queue-state counts ([`stage_counts`]) over the queue's items alone: a queue stage's
+/// rows are its live items, one per board row (`by_row`), whether or not the feed carries the row,
+/// and an inbox line, a candidate or a done item moves none of them. So every surface that holds
+/// the queue (the bar's chain, the hub, agent-web) counts the list agent-web's Flow table shows
+/// (ar-12766).
+pub fn queue_counts(items: &[Item]) -> std::collections::BTreeMap<String, u64> {
+    let rows = all(&Sources {
+        feed: &Feed::default(),
+        items,
+        inbox: &[],
+        candidates: &[],
+        done_since: i64::MAX,
+    });
+    stage_counts(&rows, "")
 }
 
 /// An item row's queue facts, joined on the item's slug: its start place, its minutes in state

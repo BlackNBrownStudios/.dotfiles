@@ -16,10 +16,6 @@ const HOST_JOBS: &str = "50"; // mechanism: the sample every host is judged on
 /// A group with no job in the week before the day ended is a retired host, not a quiet one.
 const HOST_IDLE_S: i64 = 7 * 86_400; // mechanism: a week, the window the record's week view reads
 
-/// How long the GitHub reads of one night may wait out a rate limit (`GH_APP_WAIT_UNTIL`,
-/// .local/bin/gh), one deadline for them all: one refused read makes a repo's CI partial. A spent
-/// budget resets within the hour, so one hour covers a budget spent before the reads began.
-pub(super) const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 /// What the wait leaves of the runner step's STEP_TIMEOUT (agentctl-steps exports it) for the reads and
 /// the record after them: a step killed mid-wait loses the whole night, a refused read only one repo's CI.
 const READS_S: i64 = 3000; // mechanism: measured, 42 min was the longest of 24 nights (2026-12-12)
@@ -42,7 +38,8 @@ struct Day<'a> {
 impl Day<'_> {
     /// `day`, midnight to midnight here, its GitHub reads waiting from now, in a step that `began` then.
     fn of(day: &str, began: i64) -> Result<Day<'_>, String> {
-        let hour = crate::clock::now() + GH_WAIT_S;
+        // One deadline for the night's GitHub reads: one refused read makes a repo's CI partial.
+        let hour = crate::clock::now() + crate::GH_WAIT_S;
         let step = crate::var("STEP_TIMEOUT").parse::<i64>().ok();
         Ok(Day {
             day,
@@ -160,7 +157,7 @@ impl Drop for Scratch {
 }
 
 /// scripts/ci/ci-cost.py as the base branch has it, so a stale checkout never measures. It runs from
-/// that branch's whole scripts/ tree, because it loads files beside it (test/train.py). The cache
+/// that branch's whole scripts/ tree, because it loads files beside it (test/gh_client.py). The cache
 /// only serves a retry of the same day, so a finished read removes it.
 fn cost(clone: &str, base: &str, day: &Day) -> Result<Value, String> {
     let from = format!("origin/{base}");

@@ -65,6 +65,9 @@ load 'dotfiles_autopull'
 @test "the BEHIND grace covers the lock wait, the pass, one it gave way to and each held pass (ar-10550)" {
   run "$PULL" --flight-secs
   assert_output 6000
+  # the same passes, counted: how many foreground passes deploy-step runs while a cut build holds the checkout (ar-12450)
+  run "$PULL" --passes
+  assert_output 5
 }
 
 @test "a tool the installer lists and this home never linked is built and linked, and a failed build links nothing (ar-10550)" {
@@ -581,6 +584,23 @@ LANDING
   refute_output --partial 'the front kblab has no binary yet'
 }
 
+@test "an after build TERM'd from outside is no failed build: it is said as stopped, recorded as no failure, and the next round builds it (ar-12646)" {
+  rust_tool fleet agent-queue 500 front
+  rust_tool kblab kblab 500 front
+  sed -i "2i case \" \$* \" in *' --bin kblab '*) [ ! -e \"\$SANDBOX/cargo.term\" ] || { rm \"\$SANDBOX/cargo.term\"; kill -TERM \$\$; } ;; esac" "$SANDBOX/bin/cargo"
+  touch "$SANDBOX/cargo.builds" "$SANDBOX/cargo.term"
+  rm "$PUB/.local/src/target/release/kblab"
+  run "$PULL" --after-round
+  assert_success
+  assert_line --partial '~: the build of kblab was stopped by a TERM from outside autopull (exit 143), not rebuilt, and the next after round builds it'
+  refute_line --partial 'cargo build of kblab failed'
+  run grep -F kblab "$XDG_CACHE_HOME/dotfiles-autopull/build/after/failed"
+  assert_failure
+  run "$PULL" --after-round
+  assert_success
+  assert_line '~: rebuilt kblab (cargo build --release)'
+}
+
 @test "a pane on a binary of a member's deleted old target is respawned on the workspace build (ar-10965)" {
   rust_tool hub-tui hub 500
   export DOTFILES_AUTOPULL_PROC="$SANDBOX/proc"
@@ -1006,6 +1026,93 @@ STUB
   assert_output --partial 'built from f=v1 '
   run cat "$PUB/.local/src/target/release/hub"
   assert_output --partial 'built from f=v2 '
+}
+
+@test "a merge a pass pulls while an after build waits for its slot is in the binary it builds, and a move to a built key compiles nothing (ar-12618)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  rust_tool agent-web agent-web 500
+  add_upstream pub tests/rust-inputs.txt '.local/src/agent-web f'
+  git -C "$PUB" pull -q --ff-only
+  touch "$SANDBOX/cargo.builds"
+  # Another build holds every job, so build_slot waits in its poll; the sleep stub is the event.
+  printf '#!/bin/sh\n[ ! -p "%s/slot.wait" ] || { echo >"%s/slot.wait"; read -r _ <"%s/slot.go"; }\nexit 0\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/sleep"
+  chmod +x "$SANDBOX/bin/sleep"
+  mkfifo "$SANDBOX/slot.wait" "$SANDBOX/slot.go"
+  hold_build "$(build_dir)"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
+  local round=$!
+  read -r _ <"$SANDBOX/slot.wait"
+  rm "$SANDBOX/slot.wait"
+  merge pub v2
+  git -C "$PUB" pull -q --ff-only
+  exec {HELD}>&-
+  echo >"$SANDBOX/slot.go"
+  wait "$round"
+  run cat "$PUB/.local/src/target/release/agent-web"
+  assert_output --partial 'built from f=v2 '
+  # Negative control: built-key holds v2's key, so a move back to v2's Rust inputs during the next slot wait compiles nothing.
+  merge pub v3
+  git -C "$PUB" pull -q --ff-only
+  : >"$NOTES_FIXTURE/calls.log"
+  mkfifo "$SANDBOX/slot.wait"
+  hold_build "$(build_dir)"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
+  round=$!
+  read -r _ <"$SANDBOX/slot.wait"
+  rm "$SANDBOX/slot.wait"
+  merge pub v2
+  add_upstream pub docs/x.md note
+  git -C "$PUB" pull -q --ff-only
+  exec {HELD}>&-
+  echo >"$SANDBOX/slot.go"
+  wait "$round"
+  assert_not_called 'cargo build'
+  # A build that fails after moving during its slot wait records the post-wait head in failed.
+  touch "$SANDBOX/cargo.fail"
+  merge pub v3
+  git -C "$PUB" pull -q --ff-only
+  mkfifo "$SANDBOX/slot.wait"
+  hold_build "$(build_dir)"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
+  round=$!
+  read -r _ <"$SANDBOX/slot.wait"
+  rm "$SANDBOX/slot.wait"
+  merge pub v4
+  git -C "$PUB" pull -q --ff-only
+  exec {HELD}>&-
+  echo >"$SANDBOX/slot.go"
+  wait "$round"
+  assert_equal "$(awk '{print $1}' "$(build_dir)/after/failed")" "$(head_of "$PUB")"
+}
+
+@test "a round builds the crate a running unit serves first, and again at a merge it pulled meanwhile before the next crate (ar-12448)" {
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  # hub sorts after agent-web, so the unit, not the order of the tools, puts it first.
+  rust_tool agent-web agent-web 500
+  rust_tool hub hub 500
+  unit hub active 1000
+  touch "$SANDBOX/cargo.builds"
+  mkfifo "$SANDBOX/after.started" "$SANDBOX/after.go"
+  sed -i "2i case \" \$* \" in *' --bin hub '*) [ ! -p \"$SANDBOX/after.started\" ] || { echo >\"$SANDBOX/after.started\"; read -r _ <\"$SANDBOX/after.go\"; } ;; esac" "$SANDBOX/bin/cargo"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 &
+  local round=$!
+  read -r _ <"$SANDBOX/after.started"
+  rm "$SANDBOX/after.started"
+  merge pub v2
+  git -C "$PUB" pull -q --ff-only
+  echo >"$SANDBOX/after.go"
+  wait "$round"
+  run cat "$PUB/.local/src/target/release/hub"
+  assert_output --partial 'built from f=v2 '
+  run cat "$PUB/.local/src/target/release/agent-web"
+  assert_output --partial 'built from f=v2 '
+  run grep -E -- '--bin (agent-web|hub) ' "$NOTES_FIXTURE/calls.log"
+  assert_equal "${#lines[@]}" 3
+  assert_line --index 0 --partial '--bin hub '
+  assert_line --index 1 --partial '--bin hub '
+  assert_line --index 2 --partial '--bin agent-web '
 }
 
 @test "an after build moves a home link off a member's old target before it restarts the unit, so the unit runs the new build (ar-12217)" {

@@ -65,6 +65,7 @@ pub mod outcomes;
 pub mod pane_guard;
 pub mod panel;
 pub mod planlinks;
+pub mod planrules;
 pub mod plans;
 pub mod pmap;
 pub mod pr_ci;
@@ -97,6 +98,7 @@ pub mod shepherd;
 pub mod signals;
 pub mod sms;
 pub mod stage_check;
+pub mod stage_hold;
 pub mod steps;
 pub mod stopped_line;
 pub mod store;
@@ -120,6 +122,10 @@ pub mod wt;
 /// other module.
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
+
+/// How long a job's GitHub reads may wait out a rate limit (`GH_APP_WAIT_UNTIL`, .local/bin/gh): a spent budget
+/// resets within the hour, so one hour covers any back-off. day-log's nightly reads and every deploy-step step use it.
+pub const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
 /// pause: the busy window is one fork-to-exec of another thread, short unless that thread is
@@ -709,6 +715,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::disallowed_methods, reason = "the test renames a source file")]
     fn the_hash_moves_on_an_edit_a_rename_and_a_new_lib_and_not_on_another_file() {
         let s = Scratch::new("hash");
         let (dir, _) = checkout(&s.0);

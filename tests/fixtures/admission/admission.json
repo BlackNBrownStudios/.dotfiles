@@ -173,22 +173,12 @@
       "active": true
     },
     {
-      "id": "notes-pause-story",
+      "id": "notes-continue",
       "layer": "notes-cli",
-      "who": "agent-queue",
-      "trigger": "origin agent-queue: the board's copy of an item already started",
+      "who": "a live queue item's session (the item notes reads off the writer, never a tag it types), a plan's phase writer, agent-queue's story row, any writer of `ptask split`",
+      "trigger": "a row whose writer's item is queued, running, in review or done today; a vouched origin plan or agent-queue; the rows `ptask split <id> --as` writes in the write that closes their parent",
       "skips": "pause",
-      "reason": "no new work",
-      "owner": "human",
-      "active": true
-    },
-    {
-      "id": "notes-pause-plan",
-      "layer": "notes-cli",
-      "who": "a plan's phase writer",
-      "trigger": "origin plan: a phase row of a plan already approved",
-      "skips": "pause",
-      "reason": "no new work",
+      "reason": "a follow-up, phase, story row or split continues work already under way, so it is no new want; a paused board holds new wants only (the human, 2026-12-07; ask aTS9DB). It replaces notes-pause-story, notes-pause-plan and notes-pause-split (plan structured-popping-wozniak)",
       "owner": "human",
       "active": true
     },
@@ -199,16 +189,6 @@
       "trigger": "a #why/<slug> whose priority-reasons.tsv level is urgent (not quick-fault): a fault happening now",
       "skips": "pause",
       "reason": "no pause may stop a session filing a critical row (the human, 2026-12-06); a #why/ at high still waits",
-      "owner": "human",
-      "active": true
-    },
-    {
-      "id": "notes-pause-split",
-      "layer": "notes-cli",
-      "who": "any writer of `ptask split`",
-      "trigger": "the rows `ptask split <id> --as` writes, in the same write that closes their parent row",
-      "skips": "pause",
-      "reason": "a split replaces work already on the board, so it is no new want (ar-7823)",
       "owner": "human",
       "active": true
     },

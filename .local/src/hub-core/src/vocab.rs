@@ -94,6 +94,14 @@ pub const TILES: &[(&str, &str)] = &[
     // Queue's running and on-a-PR picks.
     ("all", "ALL"),
     ("stuck", "STUCK"),
+    // Reports' unread past the stream's week.
+    ("moved", "MOVED TO ARCHIVE"),
+    // Projects' Ladder: the stage gate, the filer and the kinds it files.
+    ("gate", "GATE"),
+    ("filer", "FILER"),
+    ("kinds", "KINDS"),
+    // Runners' sentinel watches that tripped.
+    ("tripped", "TRIPPED"),
 ];
 
 /// The label of the [`TILES`] entry `key`. A key that is not there is a typo in the caller, so
@@ -164,8 +172,8 @@ const TONES: &[(&str, Level)] = &[
     ("overdue", Level::Bad),
 ];
 
-/// The hue of one state word: a table's own `overrides` first (`table::Row::TONES`), then
-/// [`TONES`]; `None` is plain.
+/// The hue of one state word: the caller's own `overrides` first (a project's states, a held
+/// runner), then [`TONES`]; `None` is plain.
 pub fn tone(overrides: &[(&str, Level)], word: &str) -> Option<Level> {
     let find = |t: &[(&str, Level)]| {
         t.iter()

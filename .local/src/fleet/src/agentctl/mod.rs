@@ -1,14 +1,18 @@
-//! agentctl's conf loader and read verbs: `agent-core agentctl <verb>`, which `.local/bin/agentctl` runs for
-//! `list`, `status`, `skill`, `enabled`, `stage-free`, `catch-up`, `liveness`, `logs` and its conf reads. The
-//! write and unit verbs (`start`, `reload`, `report`, ...) stay in that bash until plan
-//! pasted-content-id-4566-leet-tools-shimmying-penguin P28 ports them; they read a conf through `conf`.
+//! agentctl, the runners' tool: `.local/bin/agentctl` links to its front (`src/bin/agentctl.rs`), whose
+//! verbs are [`cli::main`]. The conf loader is `conf`; the read verbs `list` and `liveness`; the unit
+//! verbs (`start`, `stop`, `enable`, `logs`, `budget`, ...) `control`, the timers `reload`, and the status
+//! contract (`report`, the units' start and stop hooks) `report`.
 //!
 //! [`Env`] is what every verb reads: the conf and state dirs, the lanes and the settings, each from the
 //! variable the bash read (`AGENTCTL_CONF_DIR`, `AGENTCTL_STATE_DIR`, `AGENTCTL_LANES_FILE`, ...).
 
+pub mod cli;
 pub(crate) mod conf;
+pub(crate) mod control;
 pub(crate) mod list;
 pub(crate) mod liveness;
+pub(crate) mod reload;
+pub(crate) mod report;
 pub(crate) mod unit;
 
 pub(crate) use crate::acct::route::digits as count;

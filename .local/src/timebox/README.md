@@ -11,15 +11,17 @@ background. The Waybar module both renders the live countdown and, on each poll,
 
 ## Layout
 
-- `crates/timebox-core` - pure logic (state machine, computed elapsed, recurring laps,
+Two members of the `.local/src` Cargo workspace, which owns their lockfile, release profile and target:
+
+- `.local/src/timebox-core` - pure logic (state machine, computed elapsed, recurring laps,
   stats, the JSONL event log). Reused verbatim by the future HTTP API / web backend.
-- `crates/timebox-cli` - the `timebox` binary: CLI + the Waybar `status --json` module. It shares the logger, the SIGPIPE reset and `~` expansion with notes-cli through the `agent-core` path dependency (feature `cli`), so the repo checkout must hold `.local/src/agent-core` to build it.
+- `.local/src/timebox` (this directory) - the `timebox` binary: CLI + the Waybar `status --json` module. It shares the logger, the SIGPIPE reset and `~` expansion with notes-cli through the `agent-core` path dependency (feature `cli`), so the repo checkout must hold `.local/src/agent-core` to build it.
 
 ## Install
 
 ```sh
-cargo build --release
-ln -sf "$PWD/target/release/timebox" ~/.local/bin/timebox
+cargo build --release --bin timebox
+ln -sf "$(realpath ../target/release/timebox)" ~/.local/bin/timebox
 ```
 
 Or let the dotfiles installer do it: `build_local_rust_tools()` in
