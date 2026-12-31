@@ -59,10 +59,26 @@ until git merge-base --is-ancestor "$2" HEAD 2>/dev/null; do
   i=$((i + 1))
   dotfiles-autopull --now "$1" >/dev/null
 done"#; // mechanism: the host's shell script
-/// Live first: the checkout holds the merge after its shape's pull. Its own call, so the step's exit code is never
-/// mistaken for this check's. $1 the checkout, $2 the merge, $3 the pull.
+/// A repo that is not stowed: a merge its upstream holds is fast-forwarded to ([`FF`]); one only a fetched remote
+/// branch other than the upstream holds merged into a base this checkout does not follow, so it is live there and
+/// the step runs in the checkout as it is, with BASE naming that branch. Why: platform's checkout follows develop, and
+/// #2037's step, merged into main (the branch prod Flux reconciles), could never be live by HEAD (2026-12-31).
+/// A checkout with no upstream (a detached HEAD) never reads another branch as the base; it fails in [`FF`].
+const OTHER_BASE: &str = r#"git merge-base --is-ancestor "$2" HEAD 2>/dev/null || {
+  GIT_TERMINAL_PROMPT=0 git fetch -q 2>&1
+  up=$(git rev-parse -q --verify --symbolic-full-name '@{u}' 2>/dev/null)
+  if [ -n "$up" ] && ! git merge-base --is-ancestor "$2" "$up" 2>/dev/null; then
+    BASE=$(git for-each-ref --contains "$2" --format='%(refname)' refs/remotes | grep -v '/HEAD$' | head -n 1)
+  fi
+  [ -n "$BASE" ] || FF_CMD
+}"#; // mechanism: the host's shell script
+/// Live first: the checkout holds the merge after its shape's pull, or the pull named the BASE branch that holds it
+/// ([`OTHER_BASE`]). Its own call, so the step's exit code is never mistaken for this check's. $1 the checkout,
+/// $2 the merge, $3 the pull.
 const LIVE: &str = r#"cd "$1" || { echo "no checkout at $1"; exit 1; }
+BASE=''
 eval "$3"
+if [ -n "$BASE" ]; then echo "merge $2 is on ${BASE#refs/remotes/}, a base $1 does not follow; the step runs in the checkout at $(git rev-parse --short HEAD)"; exit 0; fi
 git merge-base --is-ancestor "$2" HEAD 2>/dev/null || { echo "$1 is at $(git rev-parse --short HEAD 2>/dev/null), not at or past merge $2"; exit 1; }"#; // mechanism: the host's shell script
 /// One step line in the checkout: $1 the checkout, $2 the command line, $3 the epoch its GitHub reads wait out a
 /// rate limit to (`GH_APP_WAIT_UNTIL`, .local/bin/gh). A step runs with no session, so a back-off waits rather than
@@ -134,7 +150,7 @@ pub fn job(slug: &str, task: &str) -> Result<Job, String> {
         }
         let pull = match agent_core::names::basename(repo) {
             ".dotfiles" | ".dotfiles-private" => AUTOPULL.to_string(),
-            _ => format!(r#"git merge-base --is-ancestor "$2" HEAD 2>/dev/null || {FF}"#),
+            _ => OTHER_BASE.replace("FF_CMD", FF),
         };
         return Ok(Job {
             repo: repo.into(),

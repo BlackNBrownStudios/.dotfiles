@@ -150,6 +150,30 @@ task() { printf 'Run the step.\n%s#42 (merge %s) left this step for once its cha
   assert [ ! -e "$CHECKOUT/ran.txt" ]
 }
 
+# platform's checkout follows develop; #2037 merged into main, so its step was never live by HEAD (2026-12-31).
+@test "an After deploy: step merged into a base the checkout does not follow is live on that branch and runs in the checkout as it is" {
+  upstream > /dev/null
+  head=$(git -C "$CHECKOUT" rev-parse HEAD)
+  git -C "$SANDBOX/other" checkout -q -b prod
+  git -C "$SANDBOX/other" -c user.name=t -c user.email=t@t commit -q --allow-empty -m prod-only
+  git -C "$SANDBOX/other" push -q origin prod
+  merge=$(git -C "$SANDBOX/other" rev-parse HEAD)
+  task 'touch ran.txt' "$merge" o/r
+  run "$STEP_BIN" after-deploy-42-x
+  assert_success
+  assert_output --partial "merge $merge is on origin/prod, a base $CHECKOUT does not follow"
+  assert [ -e "$CHECKOUT/ran.txt" ]
+  # a step merged elsewhere leaves the checkout's own branch where it was
+  assert_equal "$(git -C "$CHECKOUT" rev-parse HEAD)" "$head"
+  # NEGATIVE CONTROL: a detached checkout has no upstream to tell the base by, so it fails as before
+  rm "$CHECKOUT/ran.txt"
+  git -C "$CHECKOUT" checkout -q --detach
+  run "$STEP_BIN" after-deploy-42-x
+  assert_failure 1
+  assert_output --partial "$CHECKOUT does not fast-forward to its upstream"
+  assert [ ! -e "$CHECKOUT/ran.txt" ]
+}
+
 @test "no slug, no item, no step line or no tools lease holder is FAILED before anything runs" {
   run "$STEP_BIN"
   assert_failure 1
