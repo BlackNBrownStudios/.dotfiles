@@ -1136,9 +1136,9 @@ const CARD_ORDER = ids("ORDER");
 // The Overview (hub_core::cards::overview): each section's cards by cards::SECTION, here in ORDER, over the vitals and a Directory of two systems.
 const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
 const overview = [["work", "Work"], ["agents", "Agents"], ["ops", "Ops"]].map(([site, title]) => ({ site, title, cards: CARD_ORDER.filter((t) => SECTION.get(t) === site).map(byTab) }));
-const openingStrip = [
-  ["Health", "11 of 12", "bad", "#infra"], ["Providers", "2", "warn", "#infra/providers"], ["Needs you", "5", "warn", "#home"],
-  ["Inbox", "6", "ok", "#flow"], ["Projects", "-", "neutral", "#projects"], ["Up next", "9", "ok", "#flow"],
+export const openingStrip = [
+  ["Health", "11 of 12", "bad", "#infra"], ["Providers", "2", "warn", "#infra/providers"], ["Inbox", "6", "ok", "#flow"],
+  ["Needs you", "5", "warn", "#home"], ["Projects", "-", "neutral", "#projects"], ["Up next", "9", "ok", "#flow"],
   ["Running", "7", "ok", "#flow"], ["CI", "4", "bad", "#ci"], ["Done today", "62", "ok", "#flow"],
 ].map(([label, value, tone, link]) => ({label: shown("title", label), value: shown("note", value), sub: [], hue: "c-other", tone, href: link}));
 const opening = (site) => ({strip: openingStrip, sections: overview.filter((s) => site === "kblab" || s.site === site)});

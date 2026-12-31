@@ -437,9 +437,25 @@ pub fn build(
     pod_cpu: &[Series],
     pod_mem: &[Series],
 ) -> HostNow {
+    let inv = Inventory(inventory);
+    HostNow {
+        devices: devices(sensors),
+        pods: pod_rows(pods, pod_cpu, pod_mem),
+        processes_total: inv.of("node_processes_total").first().and_then(|s| s.value),
+        inventory: !inventory.is_empty(),
+        services: inv.services(),
+        containers: inv.containers(),
+        processes: inv.processes(),
+        sessions: inv.sessions(),
+        unread: BTreeMap::new(),
+    }
+}
+
+/// Each pod with its cores and memory, the busiest first.
+fn pod_rows(pods: &[Series], pod_cpu: &[Series], pod_mem: &[Series]) -> Vec<Pod> {
     let pod_key = |s: &Series| format!("{}/{}", s.label("namespace"), s.label("pod"));
     let (cpu, mem) = (by(pod_cpu, pod_key), by(pod_mem, pod_key));
-    let mut pod_rows: Vec<Pod> = pods
+    let mut out: Vec<Pod> = pods
         .iter()
         .map(|s| {
             let k = pod_key(s);
@@ -451,116 +467,140 @@ pub fn build(
             }
         })
         .collect();
-    busiest(&mut pod_rows, |p| (p.cpu, p.mem, &p.pod));
+    busiest(&mut out, |p| (p.cpu, p.mem, &p.pod));
+    out
+}
 
-    let of = |name: &str| -> Vec<&Series> {
-        inventory
+/// The host inventory collector's series, by metric name.
+struct Inventory<'a>(&'a [Series]);
+
+impl<'a> Inventory<'a> {
+    /// The series of one metric.
+    fn of(&self, name: &str) -> Vec<&'a Series> {
+        self.0
             .iter()
             .filter(|s| s.label("__name__") == name)
             .collect()
-    };
-    let one = |name: &str, key: &str| -> BTreeMap<String, f64> {
-        by(of(name), |s| s.label(key).to_string())
-    };
-    let (pcpu, pmem, pn) = (
-        one("node_process_cpu_cores", "comm"),
-        one("node_process_resident_bytes", "comm"),
-        one("node_process_count", "comm"),
-    );
-    let mut names: Vec<&String> = pcpu.keys().chain(pmem.keys()).chain(pn.keys()).collect();
-    names.sort();
-    names.dedup();
-    let mut processes: Vec<Proc> = names
-        .into_iter()
-        .map(|n| Proc {
-            process: n.clone(),
-            cpu: pcpu.get(n).copied(),
-            mem: pmem.get(n).copied(),
-            count: pn.get(n).copied(),
-            ..Default::default()
-        })
-        .collect();
-    busiest(&mut processes, |p| (p.cpu, p.mem, &p.process));
-
-    let mut images: BTreeMap<String, String> = BTreeMap::new();
-    for s in of("node_docker_container_cpu_cores")
-        .into_iter()
-        .chain(of("node_docker_container_memory_bytes"))
-    {
-        images.insert(s.label("name").into(), s.label("image").into());
     }
-    let (ccpu, cmem) = (
-        one("node_docker_container_cpu_cores", "name"),
-        one("node_docker_container_memory_bytes", "name"),
-    );
-    let mut containers: Vec<Proc> = images
-        .into_iter()
-        .map(|(name, image)| Proc {
-            cpu: ccpu.get(&name).copied(),
-            mem: cmem.get(&name).copied(),
-            process: name,
-            image,
-            count: None,
-        })
-        .collect();
-    busiest(&mut containers, |p| (p.cpu, p.mem, &p.process));
 
-    let mut services: Vec<String> = of("node_service_running")
-        .iter()
-        .filter(|s| s.value == Some(1.0))
-        .map(|s| s.label("unit").trim_end_matches(".service").to_string())
-        .collect();
-    services.sort();
-    services.dedup();
-    let mut who: BTreeMap<String, (String, String)> = BTreeMap::new();
-    for s in of("node_agent_scope_cpu_cores")
-        .into_iter()
-        .chain(of("node_agent_scope_resident_bytes"))
-    {
-        who.insert(
-            s.label("scope").into(),
-            (s.label("project").into(), s.label("item").into()),
+    /// One metric's values summed by one label.
+    fn one(&self, name: &str, key: &str) -> BTreeMap<String, f64> {
+        by(self.of(name), |s| s.label(key).to_string())
+    }
+
+    /// Each process name with its cores, memory and count, the busiest first.
+    fn processes(&self) -> Vec<Proc> {
+        let (pcpu, pmem, pn) = (
+            self.one("node_process_cpu_cores", "comm"),
+            self.one("node_process_resident_bytes", "comm"),
+            self.one("node_process_count", "comm"),
         );
+        let mut names: Vec<&String> = pcpu.keys().chain(pmem.keys()).chain(pn.keys()).collect();
+        names.sort();
+        names.dedup();
+        let mut out: Vec<Proc> = names
+            .into_iter()
+            .map(|n| Proc {
+                process: n.clone(),
+                cpu: pcpu.get(n).copied(),
+                mem: pmem.get(n).copied(),
+                count: pn.get(n).copied(),
+                ..Default::default()
+            })
+            .collect();
+        busiest(&mut out, |p| (p.cpu, p.mem, &p.process));
+        out
     }
-    let (scpu, smem) = (
-        one("node_agent_scope_cpu_cores", "scope"),
-        one("node_agent_scope_resident_bytes", "scope"),
-    );
-    let mut tests: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
-    for s in of("node_agent_scope_test_cpu_cores") {
-        if let Some(v) = s.value.filter(|v| v.is_finite()) {
-            tests
-                .entry(s.label("scope").into())
-                .or_default()
-                .push((s.label("comm").into(), v));
+
+    /// Each docker container with its image, cores and memory, the busiest first.
+    fn containers(&self) -> Vec<Proc> {
+        let mut images: BTreeMap<String, String> = BTreeMap::new();
+        for s in self
+            .of("node_docker_container_cpu_cores")
+            .into_iter()
+            .chain(self.of("node_docker_container_memory_bytes"))
+        {
+            images.insert(s.label("name").into(), s.label("image").into());
         }
+        let (ccpu, cmem) = (
+            self.one("node_docker_container_cpu_cores", "name"),
+            self.one("node_docker_container_memory_bytes", "name"),
+        );
+        let mut out: Vec<Proc> = images
+            .into_iter()
+            .map(|(name, image)| Proc {
+                cpu: ccpu.get(&name).copied(),
+                mem: cmem.get(&name).copied(),
+                process: name,
+                image,
+                count: None,
+            })
+            .collect();
+        busiest(&mut out, |p| (p.cpu, p.mem, &p.process));
+        out
     }
-    let mut sessions: Vec<Session> = who
-        .into_iter()
-        .map(|(scope, (project, item))| {
-            let mut t = tests.remove(&scope).unwrap_or_default();
-            t.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-            Session {
-                cpu: scpu.get(&scope).copied(),
-                mem: smem.get(&scope).copied(),
-                tests: tests_line(&t),
-                project,
-                queue_item: item,
+
+    /// The systemd services running, by name without `.service`.
+    fn services(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .of("node_service_running")
+            .iter()
+            .filter(|s| s.value == Some(1.0))
+            .map(|s| s.label("unit").trim_end_matches(".service").to_string())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Each agent session's scope with its project, item, cores, memory and test commands, the
+    /// busiest first.
+    fn sessions(&self) -> Vec<Session> {
+        let mut who: BTreeMap<String, (String, String)> = BTreeMap::new();
+        for s in self
+            .of("node_agent_scope_cpu_cores")
+            .into_iter()
+            .chain(self.of("node_agent_scope_resident_bytes"))
+        {
+            who.insert(
+                s.label("scope").into(),
+                (s.label("project").into(), s.label("item").into()),
+            );
+        }
+        let (scpu, smem) = (
+            self.one("node_agent_scope_cpu_cores", "scope"),
+            self.one("node_agent_scope_resident_bytes", "scope"),
+        );
+        let mut tests = self.scope_tests();
+        let mut out: Vec<Session> = who
+            .into_iter()
+            .map(|(scope, (project, item))| {
+                let mut t = tests.remove(&scope).unwrap_or_default();
+                t.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+                Session {
+                    cpu: scpu.get(&scope).copied(),
+                    mem: smem.get(&scope).copied(),
+                    tests: tests_line(&t),
+                    project,
+                    queue_item: item,
+                }
+            })
+            .collect();
+        busiest(&mut out, |x| (x.cpu, x.mem, &x.project));
+        out
+    }
+
+    /// Each scope's test commands with the cores each used.
+    fn scope_tests(&self) -> BTreeMap<String, Vec<(String, f64)>> {
+        let mut out: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
+        for s in self.of("node_agent_scope_test_cpu_cores") {
+            if let Some(v) = s.value.filter(|v| v.is_finite()) {
+                out.entry(s.label("scope").into())
+                    .or_default()
+                    .push((s.label("comm").into(), v));
             }
-        })
-        .collect();
-    busiest(&mut sessions, |x| (x.cpu, x.mem, &x.project));
-    let total = of("node_processes_total");
-    HostNow {
-        devices: devices(sensors),
-        pods: pod_rows,
-        processes_total: total.first().and_then(|s| s.value),
-        inventory: !inventory.is_empty(),
-        services,
-        containers,
-        processes,
-        sessions,
-        unread: BTreeMap::new(),
+        }
+        out
     }
 }
 

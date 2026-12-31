@@ -6,7 +6,7 @@ load 'common'
 
 @test "a failing PR check stops before the after-gate fetch and the merge, naming the check" {
   printf 'Checks\tfail\t1m\n' >"$NOTES_FIXTURE/checks.out"
-  printf 'Checks\n' >"$NOTES_FIXTURE/checks.failed"
+  printf '%s\n' '["Checks"]' >"$NOTES_FIXTURE/checks.failed"
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'checks failed: Checks'
@@ -19,7 +19,7 @@ load 'common'
 
 @test "a red whose job lost its runner names the machine and its boot after the check (ar-7471)" {
   printf 'Checks\tfail\t1m\n' >"$NOTES_FIXTURE/checks.out"
-  printf 'Checks\n' >"$NOTES_FIXTURE/checks.failed"
+  printf '%s\n' '["Checks"]' >"$NOTES_FIXTURE/checks.failed"
   printf '%s\n' '{"statusCheckRollup":[{"name":"Checks","workflowName":"Checks","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/1/job/137130856490"}]}' >"$NOTES_FIXTURE/checks.rollup"
   # ci-lost-runner: logs its args, prints its line (ci_lost_runner.bats tests what it reads)
   printf '%s\n' '#!/bin/bash' 'echo "$*" >>"$NOTES_FIXTURE/lost.args"' 'echo "rust: lost its runner arc-a on deskslim-1, which rebooted at Dec 2 09:04 (5m ago) while the job ran"' >"$BATS_TEST_TMPDIR/lost"
@@ -77,7 +77,7 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
 
 @test "a check that fails while others are pending stops at checks at that read, naming it" {
   printf '%s\n' pending $'Checks\tfail\t1m' >"$NOTES_FIXTURE/checks.seq"
-  printf 'Checks\n' >"$NOTES_FIXTURE/checks.failed"
+  printf '%s\n' '["Checks"]' >"$NOTES_FIXTURE/checks.failed"
   clock_sleep
   run "$LAND" 42 --item ship
   assert_failure 1
