@@ -28,15 +28,24 @@
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
-# shellcheck source=../../.local/lib/fleet-pulse-roster.sh
-. "$here/../../.local/lib/fleet-pulse-roster.sh"
 
-# The endpoint is machine-local (this repo is public - keep it out of it):
-#   GATUS_BASE=https://fleet.your.lan   in ~/.config/fleet-pulse/env
-fleet_pulse_env
+# The machines figures are the Health card's, and the fleet settings and roster are
+# `hub-figure fleet_pulse`'s; a test points this at a stub.
+FIGURE="${FLEET_PULSE_FIGURE:-$here/../../.local/bin/hub-figure}"
 
-# Who is counted (ROSTER) and how the bar draws it (FLEET_PULSE_DISPLAY) both come from
-# $GATUS_BASE/roster, rendered from the home-config inventory (fleet-pulse-roster.sh).
+# The endpoint (machine-local, this repo is public: GATUS_BASE=https://fleet.your.lan in
+# ~/.config/fleet-pulse/env), the stale window, and who is counted (ROSTER) and how the bar
+# draws it (PULSE_DISPLAY), from $GATUS_BASE/roster, rendered from the home-config inventory.
+# One read of the fleet crate's src/figure/pulse.rs, which keeps the defaults and the roster
+# cache for both bars. It exits 1, roster empty, when no roster was ever fetched.
+GATUS_BASE="" STALE_AFTER="" PULSE_ROSTER="" PULSE_DISPLAY=""
+{ IFS= read -r GATUS_BASE; IFS= read -r STALE_AFTER; IFS= read -r PULSE_ROSTER; IFS= read -r PULSE_DISPLAY; } \
+    < <("$FIGURE" fleet_pulse 2>/dev/null)
+if [[ -z "$GATUS_BASE" ]]; then
+    printf '{"text": "%s", "tooltip": "%s", "class": "%s"}\n' "fleet?" "hub-figure fleet_pulse gave no settings" "unknown"
+    exit 0
+fi
+
 # The tooltip always lists everyone. A healthy fleet is the icon alone; a token that
 # is not up adds its labeled dot. Only the unhappy ones, because four dots cost 180px
 # and pushed the clock off a 1920 screen. Ordered, space-separated tokens:
@@ -60,9 +69,6 @@ ICON=$'\U000F0430' # nf-md-pulse
 C_GRN="#a6e34a" # bright green
 C_YEL="#ffcc2f" # bright gold - the amber that now actually shows
 C_RED="#ef5734" # orange-red
-
-# The machines figures are the Health card's; a test points this at a stub.
-FIGURE="${FLEET_PULSE_FIGURE:-$here/../../.local/bin/hub-figure}"
 
 emit() { # text_color class tooltip
     printf '{"text": "<span color=\x27%s\x27>%s</span>", "tooltip": "%s", "class": "%s"}\n' \
@@ -97,13 +103,11 @@ rows="$(echo "$json" | jq -r '
     | [$e.name, ($e.group // ""), (($r.success // false) | tostring), ($r.timestamp // "")] | @tsv
 ' 2>/dev/null)"
 
-# The roster is fetched only once the API answers, so an unreachable host costs one
-# timeout, not two. With no roster ever fetched, fall back to whoever the API knows
-# about. That cannot see a never-enrolled host, so the tooltip says as much rather
+# With no roster ever fetched, fall back to whoever the API knows about. That cannot see a never-enrolled host, so the tooltip says as much rather
 # than quietly reporting on a subset.
 note=""
-if fleet_pulse_roster_load "$GATUS_BASE"; then
-    ROSTER="$FLEET_PULSE_ROSTER"
+if [[ -n "$PULSE_ROSTER" ]]; then
+    ROSTER="$PULSE_ROSTER"
 else
     ROSTER="$(cut -f1 <<< "$rows" | tr '\n' ' ')"
     note="\\n  (no roster from ${GATUS_BASE}/roster: reporting hosts only)"
@@ -222,7 +226,7 @@ else cls="degraded"; icon_col="$C_YEL"; fi
 ghosts=()
 text="$(printf "<span color='%s'>%s</span>" "$icon_col" "$ICON")"
 transient=()
-for tok in $FLEET_PULSE_DISPLAY; do
+for tok in $PULSE_DISPLAY; do
     lbl="${tok#*=}"; key="${tok%%=*}"
     if [[ "$key" == "~"* ]]; then
         key="${key#"~"}"; transient+=("$key")
