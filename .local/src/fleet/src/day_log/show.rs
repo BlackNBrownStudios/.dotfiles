@@ -2,10 +2,10 @@
 //! what, the spend, the flow and the timeline.
 
 use super::epoch;
-use crate::json::{self, Value};
 use agent_core::fmt;
 use agent_core::forge::OPEN_DAYS;
 use agent_core::lines::clip;
+use fleet_base::json::{self, Value};
 
 /// `"\(.)"`: a string as itself, anything else as JSON.
 fn s(v: &Value) -> String {
@@ -24,12 +24,12 @@ fn or(v: &Value, alt: &str) -> String {
 fn hm(v: &Value) -> String {
     let Some(t) = v.as_str() else {
         return match v.as_f64() {
-            Some(t) => crate::clock::local_clock(t as i64),
+            Some(t) => fleet_base::clock::local_clock(t as i64),
             None => "-".into(),
         };
     };
     match epoch(t).filter(|_| t.ends_with('Z')) {
-        Some(e) => crate::clock::local_clock(e as i64),
+        Some(e) => fleet_base::clock::local_clock(e as i64),
         None => t.chars().skip(11).take(5).collect(),
     }
 }
@@ -459,7 +459,7 @@ fn headline(passes: &[&Value]) -> String {
 /// night had, and says all ok when it had none.
 fn night(p: &mut Page, runners: &Value) {
     let passes: Vec<&Value> = runners.at("passes").items().iter().collect();
-    let clock = |v: &Value| crate::clock::local_clock(v.f() as i64);
+    let clock = |v: &Value| fleet_base::clock::local_clock(v.f() as i64);
     let cost = |of: &[&Value]| {
         let priced: Vec<f64> = of
             .iter()

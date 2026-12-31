@@ -2,7 +2,7 @@
 //! (`trainee`), and the per-agent tally (`work.by_agent`), all from `agent-queue list`.
 
 use super::{epoch, filled, items_mut, or_null, run_lines, seam};
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The tally's columns, zero until a PR or a row counts.

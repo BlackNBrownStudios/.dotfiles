@@ -6,8 +6,8 @@
 
 use super::*;
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 use std::rc::Rc;
 
 /// A gate's conf with every default and no override: its checkout DIR, the private checkout PRIVATE, its clones under
@@ -43,7 +43,7 @@ const BATS: &str = "#!/bin/sh\n[ \"$1\" = --tap ] && shift\nexec sh \"$1\"\n";
 const ORIGIN: &str = "https://forge.example/kblack0610/.dotfiles-private.git";
 
 fn put(path: &str, body: &str) {
-    crate::test_util::write(Path::new(path), body);
+    fleet_base::test_util::write(Path::new(path), body);
 }
 
 fn exe(path: &str, body: &str) {
@@ -58,7 +58,7 @@ fn g(dir: &str, args: &[&str]) -> String {
     git(&all).unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")))
 }
 
-/// A script for one case: a call through `crate::output` to the sandbox repos' git, the real forge-pr fetch, the
+/// A script for one case: a call through `fleet_base::output` to the sandbox repos' git, the real forge-pr fetch, the
 /// CI agent-core the gate copied in or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
 fn script() -> Script {
     let s = Script::new();
@@ -295,10 +295,10 @@ fn a_gate_killed_past_its_trap_leaves_nothing_a_dead_gates_dir_and_any_other_ove
 ) {
     let mut f = Fx::new("ov-sweep");
     f.private_main("a\nb\n");
-    let mut gone = crate::spawn(&mut Command::new("true")).unwrap();
+    let mut gone = fleet_base::spawn(&mut Command::new("true")).unwrap();
     let dead = gone.id();
     gone.wait().unwrap();
-    let mut live = crate::spawn(Command::new("tail").args(["-f", "/dev/null"])).unwrap();
+    let mut live = fleet_base::spawn(Command::new("tail").args(["-f", "/dev/null"])).unwrap();
     let root = f.root();
     let (dead_dir, other, live_dir) = (
         root.join(format!("overlay.{dead}")),

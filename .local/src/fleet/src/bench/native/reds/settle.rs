@@ -185,7 +185,7 @@ pub fn watch_cleared_op(n: &str, now: i64) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_watch_row_stays_until_its_watch_reads_ok_past_the_hold() {

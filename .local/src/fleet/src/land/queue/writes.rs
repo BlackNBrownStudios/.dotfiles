@@ -3,7 +3,7 @@
 
 use super::waits::{answer, HEAD};
 use super::*;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 /// The entry read (ENTRY_QUERY) a dequeue, a disarm and a drop make.
 const ENTRY: &str = "id state isInMergeQueue";
