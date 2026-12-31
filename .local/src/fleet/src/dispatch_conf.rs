@@ -1,6 +1,6 @@
 //! The dispatch tuning a native verb reads, as the bash entry's `dispatch_conf_load` sets it: a
 //! `DISPATCH_*` value from the environment, else its live `dispatch.*` setting, else the first bare
-//! `KEY=value` line of fleet-dispatch.conf (.local/lib/dispatch-conf.sh holds the bash side). A key
+//! `KEY=value` line of fleet-dispatch.conf. A key
 //! the code needs and none of them sets is a refusal that names the conf, exit 78, never a default:
 //! the conf is the one home of the tuning. A top module, with [`dir`], because fleet-bench and
 //! agent-queue's settle-after read both too.
@@ -111,6 +111,21 @@ impl Conf {
         v.trim()
             .parse()
             .map_err(|_| format!("{key} is {v:?}, not a whole number"))
+    }
+
+    /// MAX_LOAD, the load per core a pace holds: DISPATCH_MAX_LOAD scaled by the machine level, as the
+    /// bash entry scales it (`level_scale`). No `MAX_LOAD` in the environment overrides it, as none does
+    /// the entry's, so the pace gate and the room read one figure.
+    pub fn max_load(&self) -> Result<String, String> {
+        let v = self.need("DISPATCH_MAX_LOAD")?;
+        let scaled = agent_core::machine_mode::level_scale(&[("DISPATCH_MAX_LOAD", &v)]);
+        Ok(scaled.into_iter().next().unwrap_or(v))
+    }
+
+    /// WAKE_SETTLE_MIN, the minutes a start takes to settle: the setting `pace.WAKE_SETTLE_MIN`, as the
+    /// bash entry reads it.
+    pub fn wake_settle_min(&self) -> Result<String, String> {
+        fleet_base::checkout::settings()?.get("pace.WAKE_SETTLE_MIN")
     }
 
     /// The launch-line prefix that says which model the names `opus` and `sonnet` mean in a session

@@ -93,7 +93,7 @@ use axum::{Json, Router};
 use hub_core::home::{Home, Need};
 use hub_core::session_actions::{self as actions, Fail, Failure};
 use hub_core::session_table::{self, Live};
-use hub_core::table::{self, Summary, View};
+use hub_core::table::{self, View};
 use hub_core::{boards, conversation, transcript};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};

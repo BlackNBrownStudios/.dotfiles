@@ -3,7 +3,7 @@
 #
 # forge-pr.sh - read one PR from the forge its repo lives on: so_pr_view (gh for a GitHub repo, Forgejo's
 # API in gh's shape for a Forgejo one), so_branch_prs, so_pr_dir and the so_forgejo_* calls under them.
-# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo and so_pr_dir, agent-core on PATH.
+# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_pr_dir, agent-core on PATH.
 
 _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
 # shellcheck source=origin-repo.sh
@@ -62,13 +62,14 @@ so_pr_view() {
     [[ ",$3," != *,comments,* ]] || cm=$(so_forgejo_comments "$repo" "$n" 2>/dev/null) || return 1
     # On stdin, never --argjson: a PR's comments have no size cap (one argv entry caps at 128 KB).
     printf '%s\n' "$pr" "$ci" "$cm" | jq -rs ".[0] + ({statusCheckRollup: .[1], comments: .[2]} | with_entries(select(.value != null))) | $4"
-  elif [[ "$1" == */*#* ]]; then so_gh_pr_view "$(so_repo_here "$2" "${1%#*}" && echo 1)" "$n" "$3" "$4" -R "${1%#*}"
+  elif [[ "$1" == */*#* ]]; then so_gh_pr_view "$(so_repo_remote "$2" "${1%#*}" >/dev/null && echo 1)" "$n" "$3" "$4" -R "${1%#*}"
   else [ -n "$2" ] && (cd "$2" && so_gh_pr_view 1 "$n" "$3" "$4")
   fi
 }
 
 # so_ref_forgejo <ref> <checkout> -> HOST/OWNER/REPO to read <ref> on, with so_forgejo_repo's rc (1: gh); any
 # code past 2 (3, 127: an unbuilt fleet-forge) is a forge it could not read, never gh.
+# A host/owner/repo#N ref keeps its listed host even without a checkout; an unlisted host is unread (rc 2).
 # A ref is the owner/repo of its PR's URL, case and all, so a remote of <checkout> whose URL names exactly
 # that repo names the ref's forge, whichever forge the checkout lands on now: .dotfiles-private flipped to
 # Forgejo and its GitHub-era ref Kblack0610/.dotfiles-private#1488 was read as Forgejo PR 1488, so reap
@@ -79,38 +80,9 @@ so_pr_view() {
 # exactly, or one remotes on both forges name, and a bare number are read where the checkout lands (so_forgejo_repo).
 # A GitHub-named ref on a Forgejo-canonical clone with no Forgejo remote stays rc 2, unread: a mirror-only
 # clone cannot tell a pre-flip PR from a mirror ref (agent_queue_job_front.bats, "a Forgejo-canonical PR").
-# With no checkout there is no remote, so the project map names the forge (so_map_forgejo): audio is not
+# With no checkout there is no remote, so the project map names the forge (fleet-forge ref-forge): audio is not
 # cloned on razer-laptop, and its kblack0610/audio#20 went to gh, "Could not resolve to a Repository" (au-33).
-so_ref_forgejo() {
-  local url host hosts fj='' gh=''
-  if [[ "$1" == */*#* ]] && [ -n "$2" ]; then
-    hosts=" $(so_forgejo_hosts) " || return 3
-    while read -r _ url; do
-      [ "$(url_repo "$url")" = "${1%#*}" ] || continue
-      host=$(url_host "$url")
-      if [ -n "$host" ] && [[ "$hosts" == *" $host "* ]]; then fj="$host/${1%#*}"
-      elif [ -n "$host" ] && host_is_github "$host"; then gh=1; fi
-    done < <(git -C "$2" config --get-regexp '^remote\..*\.url$' 2>/dev/null)
-    if [ -n "$fj" ] && [ -z "$gh" ]; then printf '%s\n' "$fj"; return 0; fi
-    if [ -z "$fj" ] && [ -n "$gh" ]; then so_forgejo_repo "$2" >/dev/null || { local rc=$?; [ "$rc" = 1 ] || return "$(( rc == 2 ? 2 : 3 ))"; }; return 1; fi
-  fi
-  if [[ "$1" == */*#* ]] && [ -z "$2" ]; then so_map_forgejo "${1%#*}"; return; fi
-  so_forgejo_repo "$2"
-}
-
-# so_map_forgejo <owner/repo> -> HOST/OWNER/REPO when a tracker of the project map (`agent-core project
-# map-file`) has that `forgejo` slug exactly, on its forges.forgejo
-# host and that host is on so_forgejo_hosts; rc 1 otherwise (gh). Exact, and listed hosts only, as
-# so_ref_forgejo matches remotes: case is the forge's mark.
-so_map_forgejo() {
-  local map out hosts
-  map=$(agent-core project map-file 2>/dev/null) && [ -f "$map" ] || return 1
-  out=$(jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
-    | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null) || return 1
-  hosts=$(so_forgejo_hosts) || return 3
-  [[ " $hosts " == *" ${out%%/*} "* ]] || return 1
-  printf '%s\n' "$out"
-}
+so_ref_forgejo() { fleet_forge ref-forge "$1" "$2" || { local rc=$?; return "$(( rc > 2 ? 3 : rc ))"; }; }
 
 # so_forgejo_pages <repo> <path?query> <pages> -> the pages of a list, up to <pages>, each a JSON array on its own
 # line; fails when a page cannot be read. Page 1 first, and when it is full the rest at once: one at a time,
@@ -178,7 +150,7 @@ so_branch_prs() {
 # so_gh_pr_view <known> <N> <fields> <jq> [gh args] -- so_pr_view's gh read. Fails 3 when gh answers that
 # the PR does not exist, so a caller does not wait on it as on a forge that did not answer: ar-77's pr:
 # named kblack0610/dotfiles#802, and land_orphan waited on it silently on every pass (ar-4702). A repo gh
-# cannot resolve is missing only when <known> is empty (so_repo_here): for a repo the fleet works in,
+# cannot resolve is missing only when <known> is empty (so_repo_remote): for a repo the fleet works in,
 # GitHub says the same to a token that cannot see it. Else 1, gh's reason on stderr: kept, a rate-limit back-off
 # failed watch-companion-loop resolve with "reading <ref> failed: " and nothing after it (the step #7754 left, 2026-12-30).
 so_gh_pr_view() {
@@ -200,9 +172,6 @@ so_repo_remote() {
   return 1
 }
 
-# so_repo_here <checkout> <owner/repo> -- a remote of <checkout> is that repo (so_repo_remote).
-so_repo_here() { so_repo_remote "$@" >/dev/null; }
-
 # so_pr_files [--lines] <owner/repo> <N> [checkout] [remote] -> every path PR <N> changes, a rename's old path too, one a line,
 # with --lines each as `<lines added and deleted> TAB <path>` (`-` when the forge or git gives no count, a binary file),
 # read on the PR's own forge (so_ref_forgejo, over the checkout given or so_pr_dir's): Forgejo's API when its repo
@@ -217,7 +186,7 @@ so_pr_files() {
   local repo rc=0 lines='' verb=pr-files SO_FORGEJO_GATE_TRIES=1
   [ "${1:-}" != --lines ] || { lines=1 verb=pr-lines; shift; }
   repo=$(so_ref_forgejo "$1#$2" "${3:-$(so_pr_dir "$1#$2" "")}") || rc=$?
-  [ "$rc" != 0 ] || [ "${repo#*/}" = "$1" ] || rc=1
+  [ "$rc" != 0 ] || [ "${repo#*/}" = "$1" ] || [ "$repo" = "$1" ] || rc=1
   case $rc in
     0) fleet_forge "$verb" "$repo" "$2" ;;
     1) so_gh_pr_files ${lines:+--lines} "$@" ;;
@@ -271,9 +240,9 @@ so_gh_pr_files() {
 # may differ from Forgejo's (so_pr_view). Needs agent-core on PATH.
 so_pr_dir() {
   local dir repo
-  [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || agent-core project repo-path "$2"; return; }
-  repo=${BASH_REMATCH[1],,}
-  dir=$(agent-core project repo-path "$(agent-core project of-repos-json "${BASH_REMATCH[1]}" | jq -r '.[]')")
+  [[ "$1" =~ ^([^/]+/)?[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || agent-core project repo-path "$2"; return; }
+  repo=${BASH_REMATCH[2],,}
+  dir=$(agent-core project repo-path "$(agent-core project of-repos-json "${BASH_REMATCH[2]}" | jq -r '.[]')")
   [ -n "$dir" ] || return 0
   ! so_dir_repo "$dir" "$repo" || printf '%s\n' "$dir"
 }

@@ -28,7 +28,7 @@ The intake role of `fleet-lead` (Binks). `fleet-dispatch` keeps the agent-queue 
 
 Promote (board row to queue item) and dispatch (queue item to session) are two of the work flow's four arrows; the arrows, loops back and exits are `~/.config/agentctl/ARCHITECTURE.md` "Words".
 
-The verb list with every flag is `fleet-dispatch --help` (the header of `.local/src/fleet-dispatch/fleet-dispatch`); `kblab dispatch` wraps the common ones (`list`, `promote`, `reap`, `restore`, `run`, `verdicts`). The numbers below that have no conf key are constants in `.local/src/fleet/src/dispatch_constants.rs`.
+The verb list with every flag is `fleet-dispatch --help` (`usage` in `.local/src/fleet/src/dispatch/entry.rs`); `kblab dispatch` wraps the common ones (`list`, `promote`, `reap`, `restore`, `run`, `verdicts`). The numbers below that have no conf key are constants in `.local/src/fleet/src/dispatch_constants.rs`.
 
 ## Scope and triggers
 

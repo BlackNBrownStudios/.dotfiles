@@ -383,7 +383,9 @@ fn note(draft: &str) -> i32 {
     if body.last() != Some(&b'\n') {
         block.push(b'\n');
     }
-    let _ = f.write_all(&block);
+    if let Err(e) = f.write_all(&block) {
+        return crate::die(TOOL, &format!("cannot write {}: {e}", note.display()));
+    }
     println!("{}", note.display());
     0
 }

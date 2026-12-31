@@ -51,6 +51,7 @@ fn pick(c: &Ctx, shown: &Path, sid: &str, prompt: &str) -> Option<Option<String>
                 if retry.exists() {
                     return Some(None);
                 }
+                // lossy: a missing marker only spends the retry again on the next prompt
                 let _ = std::fs::write(retry, "");
                 let _ = std::fs::remove_file(shown.join(format!("{sid}.done")));
                 return None;

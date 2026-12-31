@@ -6,8 +6,6 @@
 # is the most urgent, in every caller; a caller that wants the other polarity compares the other way.
 #
 #   prio_rank <word>           the rank of urgent|high|normal|low, rc 1 and nothing for any other word
-#   prio_text_rank_set <text>  the rank of the `#<word>` tag in a row's text, set in PRIO (no subshell);
-#                              untagged is row_default's
 #
 # Variables: PRIO_WORDS (the array, in rank order), PRIO_ALT (urgent|high|normal|low, for a regex),
 # PRIO_LIST (urgent, high, normal or low, for a message), PRIO_RANK_JSON (the {word: rank} object, for
@@ -45,17 +43,6 @@ prio_rank() {
     [ "${PRIO_WORDS[i]}" != "$1" ] || { echo "$i"; return 0; }
   done
   return 1
-}
-
-# The words are tried in rank order, the default's own word skipped, so a row tagged #low and #normal
-# is low, as the first tag found by rank, and no tag is the default.
-prio_text_rank_set() {
-  local i
-  PRIO=$PRIO_DEFAULT_RANK
-  for i in "${!PRIO_WORDS[@]}"; do
-    [ "$i" != "$PRIO_DEFAULT_RANK" ] || continue
-    case "$1" in *"#${PRIO_WORDS[i]}"*) PRIO=$i; return 0 ;; esac
-  done
 }
 
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

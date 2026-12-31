@@ -27,11 +27,6 @@ in_lib() { bash -c '. "$1"; shift; eval "$1"' _ "$PRIO_LIB" "$1"; }
   assert_output ''
 }
 
-@test "prio_text_rank_set reads the tag: the first word by rank, no tag is normal, #normal is no tag" {
-  run in_lib 'r() { prio_text_rank_set "$1"; echo "$PRIO"; }; r "- [ ] a row #high"; r "a row"; r "x #low #normal"; r "x #low #urgent"; r "x #normal"'
-  assert_output $'1\n2\n3\n0\n2'
-}
-
 @test "the jq rank object ranks as the shell does" {
   run in_lib 'jq -nr --argjson rank "$PRIO_RANK_JSON" "[\"low\",\"urgent\",\"bogus\"] | map(\$rank[.] // 9) | join(\",\")"'
   assert_output '3,0,9'
@@ -53,8 +48,8 @@ in_lib() { bash -c '. "$1"; shift; eval "$1"' _ "$PRIO_LIB" "$1"; }
 
 @test "a table with other words is what every function reads (a negative control for the real one)" {
   printf '{"words":["hot","cold"],"row_default":"cold"}\n' > "$BATS_TEST_TMPDIR/p.json"
-  run bash -c 'PRIORITIES_FILE=$2 . "$1"; prio_rank cold; prio_rank urgent || echo none; prio_text_rank_set "x #hot"; echo "$PRIO"; prio_text_rank_set "x"; echo "$PRIO"' _ "$PRIO_LIB" "$BATS_TEST_TMPDIR/p.json"
-  assert_output $'1\nnone\n0\n1'
+  run bash -c 'PRIORITIES_FILE=$2 . "$1"; prio_rank cold; prio_rank urgent || echo none' _ "$PRIO_LIB" "$BATS_TEST_TMPDIR/p.json"
+  assert_output $'1\nnone'
 }
 
 @test "exit-codes.sh is the sysexits the fleet exits with" {

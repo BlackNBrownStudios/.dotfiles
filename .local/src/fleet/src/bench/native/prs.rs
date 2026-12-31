@@ -413,7 +413,7 @@ fn asked(items: &mut [Value]) {
 /// parked-PR owner judges it (queue::hold::resource_held): that owner leaves its PR parked with no lander
 /// until the hold frees, so the PR waits on the hold, not an agent (`prs::orphan`, ar-12197).
 fn held(items: &mut [Value]) {
-    let bin = crate::stage_hold::hold_bin();
+    let bin = crate::stage_hold::HOLD_BIN;
     for i in items.iter_mut() {
         let tags = i.str_at("tags").to_string();
         if i.at("state").as_str() != Some("review")
@@ -423,7 +423,7 @@ fn held(items: &mut [Value]) {
         {
             continue;
         }
-        if let Some(why) = crate::queue::hold::resource_held(&bin, &tags, i.str_at("file")) {
+        if let Some(why) = crate::queue::hold::resource_held(bin, &tags, i.str_at("file")) {
             i.put("held", Value::Str(why));
         }
     }
