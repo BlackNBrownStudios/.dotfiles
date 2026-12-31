@@ -13,6 +13,7 @@ use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
+use crate::land::queue::HAND_REMOVED;
 use crate::plans;
 use crate::queue::planscan::realpath_m;
 use fleet_base::signals;
@@ -421,6 +422,7 @@ impl Land {
                 };
                 return handoff::conflicted(&self.c, &why);
             }
+            HAND_REMOVED => return handoff::hand_removed(&self.c, &last(&r)),
             _ => return handoff::failed(&self.c, &last(&r)),
         }
         self.mark_partial()?;
