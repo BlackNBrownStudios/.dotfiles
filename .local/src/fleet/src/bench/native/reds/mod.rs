@@ -36,7 +36,7 @@ pub use hold::{ci_moved, commit_paths, reds as hold_reds, Ledger};
 pub use settle::{alerts_held, watch_cleared_op};
 
 /// The queue items of the last REDS_DAYS, read once for a triage pass (`reds-queue`).
-pub fn queue(now: i64) -> Result<Vec<crate::json::Value>, String> {
+pub fn queue(now: i64) -> Result<Vec<fleet_base::json::Value>, String> {
     gather::queue_items(&io::Cache::open()?, now)
 }
 
