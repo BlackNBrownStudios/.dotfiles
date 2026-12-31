@@ -54,7 +54,7 @@ print(s["with"]["name"], "of", s["with"]["path"] + ",", "whole" if "steps.junit.
   run junit_bundle "$WF"
   assert_success
   assert_output 'junit.${{ github.run_attempt }} of junit, whole and before the edit'
-  grep -qF 'format!("junit.{attempt}")' "$BATS_TEST_DIRNAME/../../.local/src/hub-core/src/junit.rs"
+  grep -qF 'format!("junit.{attempt}")' "$BATS_TEST_DIRNAME/../../.local/src/hub-core/src/junit/fetch.rs"
   # Negative control: the upload taken out is named.
   sed '/^      - name: Upload every JUnit as one artifact$/,/^          retention-days: 14$/d' "$WF" >"$BATS_TEST_TMPDIR/nobundle.yml"
   run junit_bundle "$BATS_TEST_TMPDIR/nobundle.yml"
