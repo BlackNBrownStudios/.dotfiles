@@ -76,7 +76,7 @@ fn read(c: &Ctx, again: bool, left: u64, poll: u64, changed: &str) -> Gate {
         1 => red(c, again, left, poll, &format!("{out}{err}")),
         rc if rc > 128 => {
             eprintln!("agent-land: red-main: the ledger read was interrupted (hub-cases killed by signal {}), and an unread ledger is not a green {base}, so #{pr} is not enqueued. Nothing merged: re-run agent-land", rc - 128);
-            Err(Stop::Exit(crate::EX_TEMPFAIL))
+            Err(Stop::Exit(fleet_base::EX_TEMPFAIL))
         }
         _ => {
             let why = format!(
@@ -118,7 +118,7 @@ fn red(c: &Ctx, again: bool, left: u64, poll: u64, tests: &str) -> Gate {
     if left == 0 {
         eprintln!("{tests}");
         eprintln!("agent-land: red-main: {base} is red on the test above and #{pr} changes neither its file nor its subject, and its own run has not passed that test since, so it is not enqueued (it would fail the same way and cancel the entries behind it). Nothing merged: re-run once a fix lands, or put the fix in this PR");
-        return Err(Stop::Exit(crate::EX_TEMPFAIL));
+        return Err(Stop::Exit(fleet_base::EX_TEMPFAIL));
     }
     if !again {
         println!("{tests}");
@@ -132,7 +132,7 @@ fn red(c: &Ctx, again: bool, left: u64, poll: u64, tests: &str) -> Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::calls::Script;
+    use fleet_base::test_util::calls::Script;
 
     const RED: &str = "a.bats: x failed on the merge queue runs of #1, #2 built on d72bc04a";
 
@@ -154,12 +154,12 @@ mod tests {
         // ar-12648: the read before said red; a SIGTERM to hub-cases enqueued the PR.
         assert_eq!(
             read(&ctx(), true, 600, 30, "docs/x.md"),
-            Err(Stop::Exit(crate::EX_TEMPFAIL))
+            Err(Stop::Exit(fleet_base::EX_TEMPFAIL))
         );
         // A first read killed the same way is no unreadable ledger either.
         assert_eq!(
             read(&ctx(), false, 600, 30, "docs/x.md"),
-            Err(Stop::Exit(crate::EX_TEMPFAIL))
+            Err(Stop::Exit(fleet_base::EX_TEMPFAIL))
         );
         assert!(s.log().iter().all(|l| !l.contains("pr-queued-id")));
     }
@@ -179,7 +179,7 @@ mod tests {
         );
         assert_eq!(
             read(&ctx(), true, 0, 30, "docs/x.md"),
-            Err(Stop::Exit(crate::EX_TEMPFAIL))
+            Err(Stop::Exit(fleet_base::EX_TEMPFAIL))
         );
         // Negative control: no read said red yet, so an unreadable ledger (a worker machine) holds nothing.
         assert_eq!(read(&ctx(), false, 600, 30, "docs/x.md"), Ok(()));

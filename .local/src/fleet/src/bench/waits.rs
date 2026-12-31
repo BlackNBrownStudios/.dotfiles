@@ -4,7 +4,7 @@
 
 use super::pipeline::epoch;
 use super::vals::{add, cnt, entry_key, s};
-use crate::json::{self, or_dash, Value};
+use fleet_base::json::{self, or_dash, Value};
 use std::collections::{BTreeSet, HashMap};
 
 /// jq's `max` over values: the last largest in jq order, null of none.
@@ -37,7 +37,7 @@ fn kind(js: &[&Value], to: i64) -> Value {
         ("n", cnt(js.iter().filter(ran).count())),
         ("queued", cnt(js.iter().filter(queued).count())),
         ("unrun", cnt(js.iter().filter(unrun).count())),
-        ("max", crate::json::num_or_null(max.map(|m| m as f64))),
+        ("max", fleet_base::json::num_or_null(max.map(|m| m as f64))),
     ])
 }
 
@@ -225,7 +225,7 @@ mod tests {
         )
         .unwrap();
         let runs = json::parse(r#"[{"id":1,"branch":"feat"},{"id":3,"branch":null}]"#).unwrap();
-        let to = crate::clock::epoch("2026-12-19T10:05:00").unwrap();
+        let to = fleet_base::clock::epoch("2026-12-19T10:05:00").unwrap();
         let d = waits(&jobs, &runs, to, "test", "o/r");
         assert_eq!(
             d.to_json(),

@@ -2,7 +2,7 @@
 //! GitHub's answers. These were agent_land_merge_queue.bats cases; the wait's logic on a scripted World is `tests`.
 
 use super::*;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 pub(crate) const HEAD: &str = "0123456789abcdef";
 /// The wait's read (WAIT_QUERY), apart from the entry read of a dequeue or a disarm.

@@ -128,7 +128,7 @@ fn deleted_names(log: &str) -> Vec<String> {
 
 fn on_path(name: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    crate::var("PATH").split(':').any(|d| {
+    fleet_base::var("PATH").split(':').any(|d| {
         let dir = if d.is_empty() { "." } else { d };
         Path::new(dir)
             .join(name)
@@ -182,7 +182,7 @@ fn command_lines(repos: &[String], home: &str, skills: &Path) -> Vec<String> {
 }
 
 pub fn main(_args: &[String]) -> i32 {
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     let Some(hc) = hosts::inventory_repo() else {
         return fail("no home-config checkout in the project map");
     };
@@ -195,7 +195,7 @@ pub fn main(_args: &[String]) -> i32 {
     }
     let aliases_path: PathBuf = match crate::env_set("KNOWLEDGE_RETIRED_ALIASES") {
         Some(p) => p.into(),
-        None => match crate::front::local() {
+        None => match fleet_base::checkout::local() {
             Ok(l) => l.join("../.config/notes/retired-aliases.tsv"),
             Err(e) => return fail(&e),
         },

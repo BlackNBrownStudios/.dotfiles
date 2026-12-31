@@ -9,10 +9,10 @@
 use super::planfile;
 use super::planstandard::{hook_out, plan_project};
 use super::story::{Notes, Real};
-use crate::json::{self, Value};
 use crate::plans;
-use crate::signals;
 use crate::store::caller::Caller;
+use fleet_base::json::{self, Value};
+use fleet_base::signals;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -113,9 +113,10 @@ fn plan_path(v: &Value) -> Option<String> {
 fn run_add(words: &[&str]) -> Added {
     use std::os::unix::process::ExitStatusExt;
     signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
-    let exe = crate::front::own_exe().map_or("agent-queue".into(), |p| p.display().to_string());
+    let exe =
+        fleet_base::checkout::own_exe().map_or("agent-queue".into(), |p| p.display().to_string());
     let t0 = Instant::now();
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("timeout")
             .args(["-k", "5", CHAIN_ADD_TIMEOUT, &exe, "add"])
             .args(words)

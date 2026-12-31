@@ -93,7 +93,7 @@ pub fn cli(args: &[String]) -> i32 {
 
 /// kblab, the asks' front: `$QUESTIONS_KBLAB`, else the deployed one.
 fn kblab() -> Command {
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     Command::new(crate::var_or(
         "QUESTIONS_KBLAB",
         &format!("{home}/.local/bin/kblab"),
@@ -106,7 +106,7 @@ fn state_file() -> PathBuf {
         return f.into();
     }
     let base = crate::env_set("XDG_STATE_HOME")
-        .unwrap_or_else(|| format!("{}/.local/state", crate::var("HOME")));
+        .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
     PathBuf::from(base).join("fleet/state.json")
 }
 
@@ -114,7 +114,7 @@ fn state_file() -> PathBuf {
 fn needs() -> String {
     let mut cmd = Command::new(crate::var_or("QUESTIONS_NEEDS", "hub-figure"));
     cmd.arg("needs_headline").stderr(Stdio::null());
-    let (_, out) = crate::code_and_out(&mut cmd);
+    let (_, out) = fleet_base::code_and_out(&mut cmd);
     let n = out.trim_end_matches('\n');
     if n.is_empty() {
         "?".into()
@@ -161,10 +161,10 @@ struct Ask {
 fn ask_load(id: &str) -> Ask {
     let mut cmd = kblab();
     cmd.args(["ask", "file", id]).stderr(Stdio::null());
-    let (_, text) = crate::code_and_out(&mut cmd);
+    let (_, text) = fleet_base::code_and_out(&mut cmd);
     let mut a = Ask::default();
     let (mut project, mut session) = (String::new(), String::new());
-    let now = crate::clock::utc_z(crate::clock::now());
+    let now = fleet_base::clock::utc_z(fleet_base::clock::now());
     for line in text.lines() {
         let (k, v) = line.split_once(": ").unwrap_or((line, line));
         match k {
@@ -200,7 +200,7 @@ fn run_err(mut cmd: Command, both: bool) -> (i32, String) {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    match crate::output(&mut cmd) {
+    match fleet_base::output(&mut cmd) {
         Ok(o) => {
             let mut t = String::new();
             if both {
@@ -252,7 +252,7 @@ impl State {
             file: crate::env_set("QUESTIONS_STATE").map(PathBuf::from),
             parked: crate::env_set("QUESTIONS_PARKED").map(PathBuf::from),
             bg: crate::env_set("QUESTIONS_BG").is_some(),
-            answered: crate::var("QUESTIONS_ANSWERED"),
+            answered: fleet_base::var("QUESTIONS_ANSWERED"),
             me: panel::me(PANEL),
             c: panel::palette(),
         }
@@ -601,7 +601,7 @@ impl State {
         }
         let mut cmd = Command::new("agent-panel");
         cmd.args(["dialog", t, "--options"]).stderr(Stdio::null());
-        let (_, text) = crate::code_and_out(&mut cmd);
+        let (_, text) = fleet_base::code_and_out(&mut cmd);
         let opts: Vec<[&str; 3]> = text
             .lines()
             .map(|l| {
@@ -707,10 +707,10 @@ impl State {
         let Ok(text) = std::fs::read_to_string(&snap) else {
             return String::new();
         };
-        crate::signals::catch(&[
-            crate::signals::SIGTERM,
-            crate::signals::SIGHUP,
-            crate::signals::SIGINT,
+        fleet_base::signals::catch(&[
+            fleet_base::signals::SIGTERM,
+            fleet_base::signals::SIGHUP,
+            fleet_base::signals::SIGINT,
         ]);
         let [mode, opt, sid, seen] = split4(text.lines().next().unwrap_or(""));
         let bg = State {
@@ -720,7 +720,7 @@ impl State {
         let typed = if mode == "typing" { q } else { "" };
         let out = bg.dialog_send(&opt, &sid, &seen, typed);
         let _ = std::fs::remove_file(&snap);
-        if crate::signals::caught().is_some() {
+        if fleet_base::signals::caught().is_some() {
             std::process::exit(143);
         }
         out
@@ -731,7 +731,7 @@ impl State {
     fn delivered(&self, id: &str) -> String {
         let mut cmd = kblab();
         cmd.args(["ask", "wait", id]).stderr(Stdio::null());
-        let (_, d) = crate::code_and_out(&mut cmd);
+        let (_, d) = fleet_base::code_and_out(&mut cmd);
         let a = ask_load(id);
         let bg = State {
             bg: true,
@@ -855,7 +855,7 @@ fn card(args: &[&str]) -> i32 {
         Some(t) => {
             let mut cmd = Command::new("agent-panel");
             cmd.args(["dialog", t]).stderr(Stdio::null());
-            if crate::status(&mut cmd).is_ok_and(|s| s.success()) {
+            if fleet_base::status(&mut cmd).is_ok_and(|s| s.success()) {
                 return 0;
             }
             crate::out(&prompt_card(t));
@@ -864,7 +864,7 @@ fn card(args: &[&str]) -> i32 {
         None => {
             let mut cmd = kblab();
             cmd.arg("ask").arg("show").args(args);
-            crate::status(&mut cmd).map_or(127, crate::rc_of)
+            fleet_base::status(&mut cmd).map_or(127, crate::rc_of)
         }
     }
 }
@@ -884,14 +884,14 @@ fn session_lines(t: &str) -> String {
     let mut out = String::new();
     let doc = std::fs::read_to_string(state_file())
         .ok()
-        .and_then(|d| crate::json::parse(&d));
+        .and_then(|d| fleet_base::json::parse(&d));
     if let Some(d) = doc {
-        let show = |v: &crate::json::Value| match v {
-            crate::json::Value::Null => "null".to_string(),
+        let show = |v: &fleet_base::json::Value| match v {
+            fleet_base::json::Value::Null => "null".to_string(),
             v => v.text(),
         };
-        let or_dash = |v: &crate::json::Value| {
-            if matches!(v, crate::json::Value::Null) {
+        let or_dash = |v: &fleet_base::json::Value| {
+            if matches!(v, fleet_base::json::Value::Null) {
                 "-".into()
             } else {
                 v.text()
@@ -940,7 +940,7 @@ fn pane_tail(t: &str) -> String {
     let mut cmd = Command::new("tmux");
     cmd.args(["-L", world, "capture-pane", "-p", "-J", "-t", local])
         .stderr(Stdio::null());
-    let (_, pane) = crate::code_and_out(&mut cmd);
+    let (_, pane) = fleet_base::code_and_out(&mut cmd);
     let lines: Vec<&str> = pane.lines().map(str::trim_end).collect();
     if let Some(last) = lines.iter().rposition(|l| !l.is_empty()) {
         let from = last.saturating_sub(29);
@@ -974,8 +974,8 @@ fn pick() -> i32 {
     {
         return fail(format!("{}: {e}", dir.display()));
     }
-    use crate::signals::{SIGHUP, SIGINT, SIGTERM};
-    crate::signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
+    use fleet_base::signals::{SIGHUP, SIGINT, SIGTERM};
+    fleet_base::signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
     let (state, parked) = (dir.join("state"), dir.join("parked"));
     for f in [&state, &parked] {
         if let Err(e) = std::fs::write(f, "") {
@@ -991,7 +991,7 @@ fn pick() -> i32 {
     let args = fzf_args(&st, &saved, layout);
     let mut cmd = Command::new("fzf");
     cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::null());
-    let rc = match crate::spawn(&mut cmd) {
+    let rc = match fleet_base::spawn(&mut cmd) {
         Ok(mut child) => {
             if let Some(mut w) = child.stdin.take() {
                 let _ = std::io::Write::write_all(&mut w, st.parked_filter(&saved).as_bytes());

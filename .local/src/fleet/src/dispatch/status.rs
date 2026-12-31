@@ -4,8 +4,8 @@
 //! registry and agent-hold (stage-hold.sh); the fleet state document is live_sessions.rs. The
 //! starved probe (starved.rs) reads `kept` and `row_state_failing` natively.
 
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// kept_read: the snapshot's text while it is under `min` minutes old (`find -mmin -<min>`) and not
@@ -141,7 +141,7 @@ pub fn stage_line(row: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn kept_reads_a_fresh_nonempty_snapshot_only() {

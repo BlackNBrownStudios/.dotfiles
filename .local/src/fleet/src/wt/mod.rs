@@ -42,7 +42,7 @@ pub(crate) fn git_fed(
     c.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = crate::spawn(&mut c).ok()?;
+    let mut child = fleet_base::spawn(&mut c).ok()?;
     let mut stdin = child.stdin.take()?;
     let text = input.to_string();
     // A writer thread, so a walk that prints more than the pipe holds never deadlocks on its input.
@@ -62,7 +62,7 @@ pub(crate) mod fixture {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    pub use crate::test_util::Scratch;
+    pub use fleet_base::test_util::Scratch;
 
     pub fn run(dir: &Path, args: &[&str]) -> String {
         let mut c = Command::new("git");
@@ -71,7 +71,7 @@ pub(crate) mod fixture {
             c.env(format!("{k}_NAME"), "t")
                 .env(format!("{k}_EMAIL"), "t@example.com");
         }
-        let out = crate::output(&mut c).unwrap();
+        let out = fleet_base::output(&mut c).unwrap();
         assert!(
             out.status.success(),
             "git {args:?}: {}",

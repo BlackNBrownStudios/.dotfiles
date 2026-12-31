@@ -11,7 +11,8 @@ use std::process::{Command, Stdio};
 /// What panel_warn did: say it on stderr and on the tmux status line.
 pub fn warn(msg: &str) {
     eprintln!("{PANEL}: {msg}");
-    let _ = crate::status(state::tmux(None).args(["display-message", &format!("{PANEL}: {msg}")]));
+    let _ =
+        fleet_base::status(state::tmux(None).args(["display-message", &format!("{PANEL}: {msg}")]));
 }
 
 /// A git call in `dir` with `env`, its stdout sent to stderr (the verb's stdout is its answer).
@@ -22,7 +23,7 @@ fn git_loud(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
     if let Ok(fd) = std::io::stderr().as_fd().try_clone_to_owned() {
         c.stdout(Stdio::from(fd));
     }
-    crate::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 
 const NO_SMUDGE: [(&str, &str); 1] = [("GIT_LFS_SKIP_SMUDGE", "1")];

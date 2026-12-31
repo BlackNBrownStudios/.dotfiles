@@ -10,7 +10,7 @@ pub fn on(srv: &str, args: &[&str]) -> Option<String> {
         c.args(["-L", srv]);
     }
     c.args(args).stdin(Stdio::null()).stderr(Stdio::null());
-    crate::output(&mut c)
+    fleet_base::output(&mut c)
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -28,7 +28,7 @@ pub fn out(srv: &str, args: &[&str]) -> String {
 
 /// Whether session `sess` exists on `srv`, matched exactly.
 pub fn has(srv: &str, sess: &str) -> bool {
-    agent_core::tmux::has_session(srv, sess, |c| crate::output(c).map(|o| o.status))
+    agent_core::tmux::has_session(srv, sess, |c| fleet_base::output(c).map(|o| o.status))
 }
 
 /// The tmux the caller sits in, with no `-L` ($TMUX names it).
@@ -44,8 +44,8 @@ pub fn say(text: &str) {
 /// The live servers, sorted (agent-core's socket scan); a held test names them in `TEST_LIVE`.
 pub fn live() -> Vec<String> {
     #[cfg(test)]
-    if crate::test_util::calls::held() {
-        return crate::var("TEST_LIVE")
+    if fleet_base::test_util::calls::held() {
+        return fleet_base::var("TEST_LIVE")
             .split_whitespace()
             .map(str::to_string)
             .collect();
@@ -79,10 +79,10 @@ pub fn line(words: &[&str]) -> String {
 /// Run `cmd` on this terminal and return its exit.
 pub fn tty(cmd: &mut Command) -> i32 {
     #[cfg(test)]
-    if let Some(o) = crate::test_util::calls::ran(cmd) {
+    if let Some(o) = fleet_base::test_util::calls::ran(cmd) {
         return o.status.code().unwrap_or(1);
     }
-    crate::status(cmd).map(crate::rc_of).unwrap_or(127)
+    fleet_base::status(cmd).map(crate::rc_of).unwrap_or(127)
 }
 
 /// Become `cmd` (bash's exec); only a failed exec returns. A test runs it as [`tty`] does.
@@ -101,7 +101,7 @@ pub fn exec(cmd: &mut Command) -> i32 {
 /// A program on PATH, as `command -v` finds it.
 pub fn has_program(name: &str) -> bool {
     #[cfg(test)]
-    if crate::test_util::calls::held() {
+    if fleet_base::test_util::calls::held() {
         return crate::env_set(&format!("TEST_HAS_{name}")).is_some();
     }
     crate::which(name).is_some()
@@ -109,7 +109,7 @@ pub fn has_program(name: &str) -> bool {
 
 /// This program's own path, for the commands it hands to tmux to run later.
 pub fn own() -> String {
-    crate::front::own_path()
+    fleet_base::checkout::own_path()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "tmx".into())
 }
@@ -117,7 +117,7 @@ pub fn own() -> String {
 /// Whether stdin is a terminal (bash's `[ -t 0 ]`); a held test answers by `TEST_TTY`.
 pub fn stdin_tty() -> bool {
     #[cfg(test)]
-    if crate::test_util::calls::held() {
+    if fleet_base::test_util::calls::held() {
         return crate::env_set("TEST_TTY").is_some();
     }
     std::io::IsTerminal::is_terminal(&std::io::stdin())
@@ -125,7 +125,7 @@ pub fn stdin_tty() -> bool {
 
 /// `cmd`'s stdout lines when it exited 0, else none.
 pub fn lines_of(cmd: &mut Command) -> Vec<String> {
-    crate::output(cmd.stderr(Stdio::null()))
+    fleet_base::output(cmd.stderr(Stdio::null()))
         .ok()
         .filter(|o| o.status.success())
         .map(|o| {
@@ -140,9 +140,9 @@ pub fn lines_of(cmd: &mut Command) -> Vec<String> {
 /// `$XDG_STATE_HOME/tmx/<sub>` (agent-core's state home); a held test reads the script's variables.
 pub fn state(sub: &str) -> std::path::PathBuf {
     #[cfg(test)]
-    if crate::test_util::calls::held() {
+    if fleet_base::test_util::calls::held() {
         let home = crate::env_set("XDG_STATE_HOME")
-            .unwrap_or_else(|| format!("{}/.local/state", crate::var("HOME")));
+            .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME")));
         return std::path::Path::new(&home).join("tmx").join(sub);
     }
     agent_core::paths::state_home().join("tmx").join(sub)
@@ -169,13 +169,14 @@ pub fn fed(cmd: &mut Command, input: &str) -> String {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        if let Some(r) = crate::test_util::calls::answer_in(&program, &args, Some(input.as_bytes()))
+        if let Some(r) =
+            fleet_base::test_util::calls::answer_in(&program, &args, Some(input.as_bytes()))
         {
             return if r.rc == 0 { r.out } else { String::new() };
         }
     }
     use std::io::Write;
-    let Ok(mut child) = crate::spawn(cmd.stdin(Stdio::piped()).stdout(Stdio::piped())) else {
+    let Ok(mut child) = fleet_base::spawn(cmd.stdin(Stdio::piped()).stdout(Stdio::piped())) else {
         return String::new();
     };
     if let Some(mut w) = child.stdin.take() {
@@ -191,8 +192,8 @@ pub fn fed(cmd: &mut Command, input: &str) -> String {
 /// `TEST_PEERS`.
 pub fn peers() -> Vec<String> {
     #[cfg(test)]
-    if crate::test_util::calls::held() {
-        return crate::var("TEST_PEERS")
+    if fleet_base::test_util::calls::held() {
+        return fleet_base::var("TEST_PEERS")
             .split_whitespace()
             .map(str::to_string)
             .collect();

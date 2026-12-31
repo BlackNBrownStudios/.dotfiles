@@ -1,8 +1,8 @@
 //! The report as a table, one block per lane: what `judge-eval` prints without `--json`.
 
 use super::score::tern;
-use crate::json::{head, num, sort_by, Value};
 use agent_core::fmt::usd_places;
+use fleet_base::json::{head, num, sort_by, Value};
 
 /// `-` for null, else the value as jq's `tostring` writes it.
 fn n(v: &Value) -> String {

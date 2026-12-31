@@ -30,9 +30,9 @@ use std::time::Instant;
 use super::cli::{words, NO_ANSWER};
 use super::plumb::{lastline, net_error};
 use super::pr::{fj_send, gh, pause, Pr, PR_FLAGS};
-use crate::call::strs;
-use crate::call::{emit, need, whole, Call};
-use crate::json::{self, Value};
+use fleet_base::call::strs;
+use fleet_base::call::{emit, need, whole, Call};
+use fleet_base::json::{self, Value};
 
 /// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (gate_op merge-conflicted).
 const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the base
@@ -885,9 +885,9 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<(i32, String), String> {
         // queued, exit 0.
         let first = match c.flag("--since") {
             Some(_) => whole::<i64>(c, "--since")?,
-            None => crate::clock::now_f64() as i64,
+            None => fleet_base::clock::now_f64() as i64,
         };
-        let since = crate::clock::utc_z(first - 120);
+        let since = fleet_base::clock::utc_z(first - 120);
         if let Some(line) = headred::refusal(pr, base, head) {
             return Ok((NO_ANSWER, line));
         }

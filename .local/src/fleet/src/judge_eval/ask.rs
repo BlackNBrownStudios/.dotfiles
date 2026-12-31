@@ -6,10 +6,10 @@ use super::cli::{ask_report, print};
 use super::score::tern;
 use super::text::{cut, lpad, p, pad};
 use super::{Confs, TOOL};
-use crate::clock;
-use crate::json::{sort_by, Value};
 use crate::queue::asktool::Post;
 use crate::said::say;
+use fleet_base::clock;
+use fleet_base::json::{sort_by, Value};
 use std::collections::HashMap;
 
 /// The rows `log` prints when no `--limit` is given.
@@ -348,12 +348,12 @@ fn judged(
     let level = c.at("level").text();
     if let Some(b) = b.filter(|_| !under) {
         if narrow.is_empty() {
-            let n = crate::json::num(scored(c));
+            let n = fleet_base::json::num(scored(c));
             (
                 "candidate",
                 format!(
                     "low bound {plo}% past the {}% bar over {n} scored",
-                    crate::json::num(b)
+                    fleet_base::json::num(b)
                 ),
             )
         } else {
@@ -381,7 +381,7 @@ fn judged(
     } else if scored(c) == 0.0 {
         ("below", "no scored answers yet".to_string())
     } else {
-        let b = crate::json::num(b.unwrap_or(0.0));
+        let b = fleet_base::json::num(b.unwrap_or(0.0));
         ("below", format!("low bound {plo}% under the {b}% bar"))
     }
 }
@@ -406,7 +406,7 @@ fn asked() -> Vec<String> {
 fn promote_ask(c: &Value, demote_list: &str) -> Result<String, String> {
     let t = |k: &str| c.at(k).text();
     let (ty, level, tp, lo, bar) = (t("type"), t("level"), t("tp"), t("precision_lo"), t("bar"));
-    let n = crate::json::num(scored(c));
+    let n = fleet_base::json::num(scored(c));
     let demoted = c.at("demoted").truthy();
     let approve = if demoted {
         format!("a session deletes the {ty}@{level} line in the demote list, so the judge answers that cell on its own again")
@@ -557,7 +557,10 @@ fn promote_text(out: Vec<Value>) -> String {
         [
             pad(&t("type"), 24),
             pad(&t("level"), 9),
-            lpad(&format!("{}/{}", t("tp"), crate::json::num(scored(&c))), 7),
+            lpad(
+                &format!("{}/{}", t("tp"), fleet_base::json::num(scored(&c))),
+                7,
+            ),
             lpad(&prec, 18),
             lpad(&bar, 5),
             format!("  {}{demoted}: {}", t("status"), t("why")),
@@ -573,7 +576,7 @@ fn promote_text(out: Vec<Value>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn cell(ty: &str, level: &str, tp: u32, fp: u32, lo: f64, live: bool) -> Value {
         parse(&format!(

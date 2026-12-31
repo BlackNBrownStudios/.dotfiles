@@ -16,7 +16,8 @@ mod tests;
 
 pub use cli::cli;
 
-pub(crate) use crate::text::{blank, find};
+pub(crate) use crate::text::find;
+pub(crate) use fleet_base::clock::c_space;
 use std::collections::HashMap;
 
 /// The bytes a key hashes: the first line, whitespace runs as one space, trimmed.
@@ -64,7 +65,7 @@ impl Doc {
 }
 
 pub(crate) fn nonblank(s: &[u8]) -> bool {
-    s.iter().any(|&b| !blank(b))
+    s.iter().any(|&b| !c_space(b))
 }
 
 /// The records awk reads: split on newline, no empty record after a final one.
@@ -113,7 +114,7 @@ fn day_heading(s: &[u8]) -> bool {
         p += 2;
     }
     let skip = |mut p: usize| {
-        while s.get(p).is_some_and(|&b| blank(b)) {
+        while s.get(p).is_some_and(|&b| c_space(b)) {
             p += 1;
         }
         p
@@ -160,7 +161,7 @@ fn dated_bullet(s: &[u8]) -> bool {
 pub(crate) fn squeeze(s: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len());
     for &b in s {
-        if blank(b) {
+        if c_space(b) {
             if out.last() != Some(&b' ') {
                 out.push(b' ');
             }
@@ -393,7 +394,7 @@ pub(crate) fn cut(s: &[u8]) -> Vec<u8> {
             continue;
         }
         let pre = &s[..i - 1];
-        let word = &pre[pre.iter().rposition(|&b| blank(b)).map_or(0, |w| w + 1)..];
+        let word = &pre[pre.iter().rposition(|&b| c_space(b)).map_or(0, |w| w + 1)..];
         let word: Vec<u8> = lower(word).collect();
         if matches!(&word[..], b"e.g" | b"i.e" | b"vs" | b"etc" | b"cf") {
             continue;
@@ -408,10 +409,10 @@ pub(crate) fn cut(s: &[u8]) -> Vec<u8> {
         return s[..if p > 0 { p } else { q }].to_vec();
     }
     let mut c = s[..197].to_vec();
-    if let Some(last) = c.iter().rposition(|&b| blank(b)) {
+    if let Some(last) = c.iter().rposition(|&b| c_space(b)) {
         let from = c[..last]
             .iter()
-            .rposition(|&b| !blank(b))
+            .rposition(|&b| !c_space(b))
             .map_or(0, |b| b + 1);
         c.truncate(from);
     }
