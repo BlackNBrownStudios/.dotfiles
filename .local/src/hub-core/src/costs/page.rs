@@ -145,6 +145,11 @@ fn fleet_tile(b: &Board) -> Tile {
     }
 }
 
+/// A row of tiles as a part.
+fn tiles(tiles: Vec<Tile>) -> Part {
+    Part::Tiles { tiles }
+}
+
 /// When each source last read, a stale one warned, and the Grafana link.
 fn as_of(b: &Board) -> Part {
     let mut runs = vec![Run::new("as of:", Tone::Dim)];
@@ -459,7 +464,11 @@ fn spend(b: &Board) -> Built {
         out.push(Part::line("stale: no snapshot for yesterday", Tone::Warn));
     }
     if !h.last_day.is_empty() {
-        out.push(Part::labelled("Last day ", &h.last_day, Tone::Plain));
+        out.push(tiles(vec![Tile::figure(
+            "Last day",
+            &h.last_day,
+            Tone::Plain,
+        )]));
     }
     out.extend(spend_charts(b));
     out.push(periods(h));
@@ -1261,19 +1270,16 @@ fn budget(b: &Board) -> Built {
         ));
         out.extend(Part::lines(u.needs.iter().map(Shown::full), Tone::Warn));
     }
-    let groups: Vec<String> = u
+    let groups = u
         .groups
         .iter()
         .map(|g| {
-            format!(
-                "{} {} so far, {} by month end",
-                g.name.full(),
-                g.spent.full(),
-                g.month
-            )
+            Tile::figure(g.name.full(), g.spent.full(), Tone::Plain)
+                .noted(&format!("so far, {} by month end", g.month))
         })
         .collect();
-    out.push(Part::labelled("By group ", &groups.join("; "), Tone::Plain));
+    out.push(Part::line("By group", Tone::Dim));
+    out.push(tiles(groups));
     let rows = u
         .rows
         .iter()
@@ -1312,16 +1318,15 @@ fn budget(b: &Board) -> Built {
         empty: Some(Shown::note_kept("no bill read")),
         ..Default::default()
     }));
-    let shares: Vec<String> = u
+    let shares: Vec<Tile> = u
         .by_project
         .iter()
-        .map(|x| format!("{} {}", x.project, x.usd.full()))
+        .map(|x| Tile::figure(&x.project, x.usd.full(), Tone::Plain))
         .collect();
-    out.push(Part::labelled(
-        "By project ",
-        &shares.join(", "),
-        Tone::Plain,
-    ));
+    if !shares.is_empty() {
+        out.push(Part::line("By project", Tone::Dim));
+        out.push(tiles(shares));
+    }
     let lanes: Vec<&str> = u.by_lane.iter().map(Shown::full).collect();
     out.push(Part::labelled("By lane ", &lanes.join(", "), Tone::Plain));
     (h, out)

@@ -5,6 +5,8 @@
 //! and agent-core's `is_linked_checkout` says whether the directory is a linked worktree.
 
 use super::deliver::{answer_row, answer_said, live_row};
+use super::due::{project_codes, row_named};
+use super::named::board_of_row;
 use super::route::{add_reopen, reopen_sessions};
 use super::sys::{self, Env, Opt};
 use super::{session, EX_BAD_CALL, EX_MISSING};
@@ -247,10 +249,58 @@ fn item_field(env: &Env, slug: &str, key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The board row the answer's item takes, as `<board>:<id>`: a returned asking item's (`row:`, else its
+/// `from: board:`), or the task itself when it is a row id with no item. None for an asker still active
+/// (it works the row, so the owner check already sees it), one that closed ok (its row is closed), one
+/// with no row, and an ask with no task.
+fn asker_row(env: &Env, ask: &Ask) -> Option<String> {
+    let task = ask.get("task");
+    if task.is_empty() {
+        return None;
+    }
+    let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
+    let r = sys::run(&sys::with(q, &["show", task, "--json"]), &Opt::quiet());
+    let Some(v) = crate::json::parse(&r.out).filter(|_| r.ok()) else {
+        let is_row = row_named(&project_codes(), task).as_deref() == Some(task);
+        return is_row.then(|| format!("{}:{task}", board_of_row(ask, task)));
+    };
+    let f = |k: &str| v.at(k).as_str().unwrap_or_default().to_string();
+    if f("state") != "done" || f("status") == "ok" {
+        return None;
+    }
+    let row = match f("row") {
+        r if !r.is_empty() => r,
+        _ => f("from").strip_prefix("board:")?.to_string(),
+    };
+    row.contains(':').then_some(row)
+}
+
+/// The filed item takes its asker's row (`agent-queue link --free`, as agent-land does for a Task: line),
+/// so the queue's owner check sees that row worked while the answer is carried out. Unlinked, a fill
+/// promoted the row as a second item beside it: ar-10968 next to ask-kd2j9y tripped queue-held
+/// (ar-12478). A row another active item works is left alone, and the item gets its own story row.
+fn link_row(env: &Env, ask: &Ask, slug: &str) {
+    let Some(row) = asker_row(env, ask) else {
+        return;
+    };
+    let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
+    let r = sys::run(
+        &sys::with(q, &["link", slug, row.as_str(), "--free"]),
+        &Opt::quiet(),
+    );
+    if !r.ok() {
+        eprintln!(
+            "{}: {slug} is not linked to row {row} ({}): agent-queue link {slug} {row} --free",
+            ask.get("id"),
+            last_line(&r)
+        );
+    }
+}
+
 /// The queue item session `sid` carries the answer out under: a running item from ask:<id> with
-/// origin ask and its own story row (agent-queue file_story), its task the decision, claimed by the
-/// session. One this ask already filed (a re-answer's second reopen) is reused, or, when queued, left
-/// to the queue. The item is the record of the work the answer decides: the session lands it, or
+/// origin ask and its asker's row (link_row), else its own story row (agent-queue file_story), its
+/// task the decision, claimed by the session. One this ask already filed (a re-answer's second
+/// reopen) is reused, or, when queued, left to the queue. The item is the record of the work the answer decides: the session lands it, or
 /// closes it ok when the answer needs no change, and one that ends with it still running is settled
 /// failed by reap, whose settle_row un-starts the row for a fresh session. Why (ar-4670): KERild
 /// (judge: split) reopened its shepherd session with no item, the session closed without building
@@ -274,6 +324,7 @@ fn answer_item(env: &Env, ask: &Ask, sid: &str) -> Item {
     }
     match file_item(env, ask, &slug) {
         Some(slug) => {
+            link_row(env, ask, &slug);
             claim_item(env, id, &slug, sid);
             Item::Active(Some(slug))
         }
@@ -515,6 +566,40 @@ mod tests {
         let a = Ask::parse("id: A1\nclaude_session: s1234567\nclaude_session: t9876543\n");
         assert_eq!(slot(&a, "s1234567"), "ask-A1");
         assert_eq!(slot(&a, "t9876543"), "ask-A1-t98765");
+    }
+
+    /// ar-12478: ask-kd2j9y carried ask KD2j9Y's answer with no row:, so the owner check saw row ar-10968
+    /// free and a fill promoted it as a second item beside it, which tripped queue-held.
+    #[test]
+    fn the_answers_item_takes_its_askers_row_and_a_closed_or_rowless_asker_gives_none() {
+        use crate::test_util::{logging_stub, stub_last_call, Scratch};
+        let last = |task: &str, shown: &str| {
+            let s = Scratch::new("askrow");
+            let queue = logging_stub(&s.0, 0, shown);
+            let env = Env::for_test(s.0.join("asks"), &[("AGENT_ASK_QUEUE_CMD", &queue)]);
+            link_row(
+                &env,
+                &Ask::parse(&format!("id: A1\ntask: {task}\n")),
+                "ask-A1",
+            );
+            stub_last_call(&s.0)
+        };
+        let returned = r#"{"state":"done","status":"cancelled","from":"board:demo:ar-77"}"#;
+        assert_eq!(last("ar-77", returned), "link ask-A1 demo:ar-77 --free");
+        let moved =
+            r#"{"state":"done","status":"failed","row":"demo:ar-78","from":"board:demo:ar-77"}"#;
+        assert_eq!(last("ar-77", moved), "link ask-A1 demo:ar-78 --free");
+        // NEGATIVE CONTROLS: an asker still active works the row itself, one that closed ok has a closed
+        // row, one came from no board row, an ask with no task item links nothing
+        let review = r#"{"state":"review","row":"demo:ar-78"}"#;
+        assert_eq!(last("ar-77", review), "show ar-77 --json");
+        let ok = r#"{"state":"done","status":"ok","from":"board:demo:ar-77"}"#;
+        assert_eq!(last("ar-77", ok), "show ar-77 --json");
+        assert_eq!(
+            last("ar-77", r#"{"state":"running","from":"hand"}"#),
+            "show ar-77 --json"
+        );
+        assert_eq!(last("", returned), "");
     }
 
     #[test]
