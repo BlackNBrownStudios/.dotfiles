@@ -380,9 +380,9 @@ impl Plan {
             crate::sheet::TASKS,
             field(r, "text")
         );
-        crate::project_tasks::twins(&rows, field(row, "text"), None)
-            .any(|l| crate::md::row_id(l).as_deref() == Some(twin.as_str()))
-            .then_some(twin)
+        let confirmed = crate::project_tasks::twins(&rows, field(row, "text"), None)
+            .any(|l| crate::md::row_id(l).as_deref() == Some(twin.as_str()));
+        confirmed.then_some(twin)
     }
 
     /// The model's output for `row`, its prompt rendered and the project's checkout added; Err is

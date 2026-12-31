@@ -234,7 +234,14 @@ impl Plan {
         }
         let why = format!("inbox-plan: twin of open row {twin}");
         let mut argv = vec![
-            "ptask", from, "--exact", "file", "--dup", twin, "--why", &why,
+            "ptask",
+            from,
+            "--exact",
+            "file",
+            "--dup",
+            twin,
+            "--why",
+            why.as_str(),
         ];
         if field(row, "owner") == "agent" {
             argv.extend(["--owner", "agent"]);
