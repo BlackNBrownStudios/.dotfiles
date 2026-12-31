@@ -59,7 +59,7 @@ fn in_tmux() -> bool {
 
 /// `<checkout>/.local/<rel>` of the checkout this binary is built in, else `rel`'s base name on PATH.
 fn local_tool(rel: &str) -> String {
-    crate::front::local()
+    fleet_base::checkout::local()
         .map(|l| l.join(rel).display().to_string())
         .unwrap_or_else(|_| rel.rsplit('/').next().unwrap_or(rel).to_string())
 }
@@ -442,7 +442,7 @@ fn base_of(main: &str, pin: &str) -> Result<String, String> {
 /// Reset the idle tree at `path` onto `base` (`recycle`), or cut a fresh one there.
 fn cut(main: &str, path: &str, n: &str, kind: &str, base: &str) -> Result<(), String> {
     if kind == "recycle" {
-        let me = crate::front::own_exe()
+        let me = fleet_base::checkout::own_exe()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "agent-core".into());
         if !ok(&mut creds(&[&me, "wt", "recycle", path, n, base])) {
