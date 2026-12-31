@@ -1,7 +1,7 @@
 //! The git config that carries this host's credentials to a git child, as `GIT_CONFIG_*` variables
 //! after the ones the caller set: GitHub's ssh URLs turned to https (gh's token then answers), and a
 //! listed Forgejo host's credential helper that asks this checkout's forgejo-token. agent-land,
-//! the stage check's mirror fetch and `agent-core forge creds` build theirs here. origin-repo.sh's
+//! the stage check's mirror fetch, wave-roll's tag fetch and `agent-core forge creds` build theirs here. origin-repo.sh's
 //! github_over_https and so_forgejo_git_env are the bash twins wt and the hooks still use (P13e).
 
 /// The ssh spellings of a GitHub URL that `url.https://github.com/.insteadOf` turns to https.
@@ -61,6 +61,20 @@ pub fn helper_pairs(hosts: &[&str], helper: &str) -> Vec<(String, String)> {
             [(key.clone(), String::new()), (key, helper.to_string())]
         })
         .collect()
+}
+
+/// so_forgejo_git_env: the variables that give each of HOSTS the bot token's helper, after the
+/// caller's; none with no hosts or no token on file.
+pub fn forgejo_env(hosts: &[&str]) -> Vec<(String, String)> {
+    let Some(helper) = forgejo_helper().filter(|_| !hosts.is_empty()) else {
+        return Vec::new();
+    };
+    let pairs = helper_pairs(hosts, &helper);
+    let pairs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    config_env(caller_count(), &pairs)
 }
 
 /// host_creds: the variables a git child needs to reach GitHub over gh's token (when `gh_token`,

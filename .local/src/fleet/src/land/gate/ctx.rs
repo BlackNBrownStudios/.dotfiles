@@ -177,12 +177,7 @@ impl Ctx {
 
     /// The store op OP with the landing's PR: its stdout, or the last line saying why not.
     pub fn op(&self, op: &str, flags: &[&str], words: &[&str]) -> Result<String, String> {
-        let r = self.op_ran(op, flags, words);
-        if r.rc == 0 {
-            Ok(r.out.trim_end_matches('\n').to_string())
-        } else {
-            Err(last(&r))
-        }
+        told(self.op_ran(op, flags, words))
     }
 
     /// [`Ctx::op`] with its exit, for an op whose exits differ.
@@ -256,7 +251,7 @@ impl Ctx {
     /// GitHub's reads a diff too big for GitHub from this checkout (agent-core forge gh-files).
     pub fn files(&self) -> Result<String, String> {
         if !self.fj.is_empty() {
-            return self.op("pr-files", &[], &[]);
+            return self.fj_files();
         }
         let repo = self.nwo().unwrap_or(&self.pr_ref);
         self.forge_pr(&["gh-files", repo, &self.pr, ".", &self.remote])
@@ -435,6 +430,15 @@ pub fn opt(lead: &str, value: &str) -> String {
         String::new()
     } else {
         format!("{lead}{value}")
+    }
+}
+
+/// A call's stdout without its trailing newlines, or the last line saying why not.
+pub fn told(r: Ran) -> Result<String, String> {
+    if r.rc == 0 {
+        Ok(r.out.trim_end_matches('\n').to_string())
+    } else {
+        Err(last(&r))
     }
 }
 

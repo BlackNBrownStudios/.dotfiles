@@ -5,7 +5,7 @@
 pub fn conf_kind(name: &str) -> Option<String> {
     let paths = crate::fleet::Paths::from_env();
     let text = std::fs::read_to_string(paths.agents.join(format!("{name}.conf"))).ok()?;
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let kind = crate::fleet::parse_conf(name, &text, &home, &paths.jobs.agentctl).kind;
     Some(if kind.is_empty() {
         "oneshot".into()

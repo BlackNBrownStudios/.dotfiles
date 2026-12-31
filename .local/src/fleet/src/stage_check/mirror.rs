@@ -101,22 +101,12 @@ fn fetch(m: &str, url: &str, refspec: &str, forgejo: &str) -> bool {
     )
 }
 
-/// The git config a fetch of URL needs here, as `GIT_CONFIG_*` pairs after the caller's: on the
-/// Forgejo host, with a bot token on file, the credential helper that asks this checkout's
-/// forgejo-token (crate::git_creds). A
-/// GitHub URL is https already, so it needs none (host_creds only turns ssh remotes to https).
+/// The git config a fetch of URL needs here: on the Forgejo host, the bot token's credential helper
+/// ([`crate::git_creds::forgejo_env`]). A GitHub URL is https already, so it needs none (host_creds only
+/// turns ssh remotes to https).
 fn creds(url: &str, forgejo: &str) -> Vec<(String, String)> {
-    use crate::git_creds::{caller_count, config_env, forgejo_helper, helper_pairs};
     if forgejo.is_empty() || !url.starts_with(&format!("https://{forgejo}/")) {
         return Vec::new();
     }
-    let Some(helper) = forgejo_helper() else {
-        return Vec::new();
-    };
-    let pairs = helper_pairs(&[forgejo], &helper);
-    let pairs: Vec<(&str, &str)> = pairs
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
-    config_env(caller_count(), &pairs)
+    crate::git_creds::forgejo_env(&[forgejo])
 }
