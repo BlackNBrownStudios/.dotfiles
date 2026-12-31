@@ -1,6 +1,6 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
 //! (`land::pr::gh`, its stdin logged after `<<< `), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op),
-//! every program run through `crate::output` or `land::gate::ctx::piped` (git, forge-pr, comms-lint, agent-land's
+//! every program run through `crate::output` or `land::gate::ctx::piped` (git, agent-core forge, comms-lint, agent-land's
 //! `notes` board reads and closes, the caller read `agent-panel caller --json`, each logged by its file name) and unjam's y/N
 //! (`tty <question>`) made on its thread answers from the script in place of running, and agent-land's waits
 //! (`land::pr::pause`) return at once. Each call

@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 use agent_core::forge::remote::{url_repo, Hosts};
 
 use super::{Gate, Land};
-use crate::land::gate::ctx::{git, git_ok, run, Ctx};
+use crate::land::gate::ctx::{git, git_ok, Ctx};
 use crate::land::gate::{die, fail, Stop};
 use crate::land::plumb::{head_worktree, lastline};
 use fleet_base::json::{self, Value};
@@ -177,7 +177,7 @@ fn unlock((top, file): &(String, String)) {
 fn make_clone(c: &Ctx, repo: &str, dir: &str) -> Result<(), String> {
     if !Path::new(dir).join(".git").exists() {
         let url = format!("https://github.com/{repo}.git");
-        let (rc, out, err) = run(&mut c.forge_cmd(&[
+        let crate::ask::sys::Ran { code, out, err } = c.forge(&[
             "creds",
             "git",
             "clone",
@@ -186,8 +186,8 @@ fn make_clone(c: &Ctx, repo: &str, dir: &str) -> Result<(), String> {
             "--sparse",
             &url,
             dir,
-        ]));
-        if rc != 0 {
+        ]);
+        if code != 0 {
             let _ = std::fs::remove_dir_all(dir);
             return Err(format!(
                 "cloning {repo} for it failed: {}",

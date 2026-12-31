@@ -1,0 +1,17 @@
+fleet-node drill lease-page - prove the holder-down page live: a holder that stops renewing a
+pinned lease is paged urgent from this machine within 7 min, and its next renew clears the page.
+
+  fleet-node drill lease-page [--lease NAME] [--dry-run]
+
+It never touches the fleet or tools lease, so any peer runs it, an agent session included. It drills a
+scratch pinned lease (default `drill`) held by a scratch holder, drill-holder, whose renews run here from
+a scratch store dir, while this machine renews the scratch lease against the real store.
+  1. A heads-up page says the urgent drill page follows.
+  2. drill-holder takes the scratch lease once, then stops renewing.
+  3. This machine renews on the timer's cadence until fleet-lease pages urgent; PASS when the page is in
+     agent-notify's ledger within 420 s of drill-holder's renew.
+  4. drill-holder renews once more, and this machine's next renew must clear the page.
+--dry-run runs the preconditions only, with no page and no write.
+Knobs: DRILL_RENEW_S (60), DRILL_MAX_RENEWS (420 / DRILL_RENEW_S), FLEET_LEASE_BIN (this checkout's
+fleet-lease), FLEET_LEASE_NOTIFY (agent-notify).
+Runbook: docs/operations/fleet-failover.md.

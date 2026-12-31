@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# cpu-temp.sh: read_tctl, which fleet-assess sources and which runs the one reader, `boot-cause tctl`. Fake
+# cpu-temp.sh: read_tctl, which the dispatch probe sources and which runs the one reader, `boot-cause tctl`. Fake
 # hwmon and thermal trees under BOOT_CAUSE_HWMON and BOOT_CAUSE_THERMAL, never the real sysfs.
 
 setup() {
