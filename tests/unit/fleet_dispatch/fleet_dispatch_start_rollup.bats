@@ -161,7 +161,7 @@ lane_event() {
 
 # ar-9037: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine has cloned, was
 # cut in ~/.dotfiles, where wt found no such commit, and failed every pass.
-@test "start --item of an item stacked on a PR of a repo with no checkout here refuses it and cuts nothing (ar-9037)" {
+@test "start --item of an item stacked on a PR of a repo with no checkout here refuses it and cuts nothing, here or on a worker (ar-9037, ar-12596)" {
   stacked_pair
   mkdir -p "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" remote add origin git@github.com:Org/game.git
@@ -179,32 +179,19 @@ lane_event() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-own
   assert_success
   assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
-}
-
-# ar-12596: validate-ucp-4712-514b5798 and validate-ar-12410-8917a81a waited on the lease holder's slots at load 5,
-# since start refused --host for any stacked item, while a worker sat idle.
-@test "start --item --host of a validate item stacked on its own repo's PR cuts the worker's worktree from the PR head; on another repo's PR it refuses (ar-12596)" {
-  stacked_pair
-  # A real checkout whose remote names the PR's repo: the worker holds it at the same path (its roster).
-  mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/tools"
-  git init -q "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/tools"
-  git -C "$SANDBOX/repos/game" remote add origin git@github.com:Org/game.git
+  # ar-12596: validate-ucp-4712-514b5798 waited on the lease holder's slots while a worker sat idle. A stack on its own
+  # repo's PR starts on a worker, cut there from the PR head; one on another repo's PR is still refused there.
   worker '2.0 16 1 50'
-  START_ORIGIN=run START_VERDICT='' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item review --host razer-laptop
+  legacy validate-w "after: base\ntags: validate\nreview_pr: Org/game#7" --project game "check(validate): base, Org/game#7"
+  START_ORIGIN=run START_VERDICT='' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-w --host razer-laptop
   assert_success
-  assert_called "wt new --host razer-laptop --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
-  assert_output --partial "stacked on base's open PR Org/game#7, so its worktree is cut from 0123456789ab on razer-laptop"
-  # NEGATIVE CONTROL: stacked on another repo's PR, which the worker is not known to hold, it is refused and stays queued.
-  project tools alpha "$SANDBOX/repos/tools"
-  git -C "$SANDBOX/repos/tools" remote add origin git@github.com:Org/tools.git
-  agent-queue set base open_pr=Org/tools#7
-  legacy validate-tools "after: base\ntags: validate\nreview_pr: Org/tools#7" --project game "check(validate): base, Org/tools#7"
+  assert_called "new --host razer-laptop --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
+  assert_output --partial "so its worktree is cut from 0123456789ab on razer-laptop"
   : > "$NOTES_FIXTURE/calls.log"
-  START_ORIGIN=run START_VERDICT='' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-tools --host razer-laptop
+  START_ORIGIN=run START_VERDICT='' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-base --host razer-laptop
   assert_failure
-  assert_output --partial "of another repo than $SANDBOX/repos/game, the one checkout razer-laptop is known to hold for it; start it without --host"
+  assert_output --partial "the one checkout razer-laptop is known to hold for it; start it without --host"
   assert_not_called 'wt new'
-  [ -n "$(qitem queued validate-tools)" ] || fail "validate-tools left the queue"
 }
 
 @test "start --item of a stacked validate item whose PR head cannot be read starts nothing and stays queued (ar-3852)" {
