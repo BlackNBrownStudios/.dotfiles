@@ -10,6 +10,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/ci_runs_on'
+  load '../helpers/crate_embeds'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
   # gate is the aggregate. queue-guard runs on a merge queue run alone, so gate cannot need it (a
   # skip would read red); its failure skips the root jobs, and gate reads image skipped (guarded_roots). queue-bin-base feeds fail-before alone.
@@ -208,6 +209,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
     for t in $rest; do
       t=${t#!}
       case $t in
+        @notes) ;;
         */) [ -n "$(git ls-files -- "tests/${t}*.bats")" ] || bad+=" dir:$t" ;;
         *) [ -f "tests/$t" ] || bad+=" file:$t" ;;
       esac
@@ -243,8 +245,10 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   cd "$BATS_TEST_DIRNAME/../.."
   while read -r path rest; do
     [ -n "$path" ] || continue
-    # A <dir>/ key has no basename to name; its targets are listed by hand.
+    # A <dir>/ key has no basename to name; its targets are listed by hand. An @notes key is a file the notes
+    # binary embeds, pinned for that, not for the tests that name it.
     case $path in */) continue ;; esac
+    [ "$rest" != @notes ] || continue
     re="^[^#]*(^|[^A-Za-z0-9._-])$(sed 's/[.]/[.]/g' <<<"${path##*/}")(\$|[^A-Za-z0-9._-])"
     while read -r f; do
       [ -n "$f" ] || continue
@@ -738,19 +742,81 @@ PY
   assert_output 'ui/x.bats: outside the tiers the shards run'
 }
 
-# The shards run only the files a PR picks, so each crate the notes binary links pins every file with a
-# real-notes case: a notes change runs them on its PR, as the notes job did (ar-11786).
-@test "every crate notes links pins every bats file that needs the real notes" {
-  local crate files f missing=''
-  cd "$BATS_TEST_DIRNAME/.."
-  files=$(shopt -s nullglob && { ./needs.sh notes */*.bats */*/*.bats; grep -l '^ *if \[ -n "\${NOTES_BIN' */*.bats */*/*.bats; } | sort -u)
-  [ -n "$files" ] || fail "needs.sh found no real-notes file"
-  for crate in notes-cli $(sed -n 's/^\([a-z-]*\) *= *{ *path *= *"\.\.\/\([a-z-]*\)".*/\2/p' ../.local/src/notes-cli/Cargo.toml | sort -u); do
-    for f in $files; do
-      grep -qE "^\.local/src/$crate/ .*( |^)$f( |$)" pins.txt || missing+=" $crate:$f"
+# notes_pin_misses <pins>: each crate the notes binary links and each file it embeds (crate_embeds) that no
+# <pins> key with the @notes target covers, one a line. The shards run only the files a PR picks, so a change to
+# one must pick the real-notes cases, as the notes job did by running them on every PR (ar-11786).
+notes_pin_misses() {
+  local root=$BATS_TEST_DIRNAME/../.. c
+  python3 -I - "$1" 3< <(cd "$root" && {
+    for c in notes-cli $(sed -n 's/^\([a-z-]*\) *= *{ *path *= *"\.\.\/\([a-z-]*\)".*/\2/p' .local/src/notes-cli/Cargo.toml); do
+      echo ".local/src/$c/"
     done
-  done
-  [ -z "$missing" ] || fail "notes crates that do not pin a real-notes file in tests/pins.txt:$missing"
+    crate_embeds .local/src/notes-cli
+  } | sort -u) <<'PY'
+import os, sys
+keys = [l.split()[0] for l in open(sys.argv[1]) if l.strip() and not l.startswith("#") and "@notes" in l.split("#")[0].split()[1:]]
+for p in os.fdopen(3).read().split():
+    if not any(p == k or (k.endswith("/") and p.startswith(k)) for k in keys):
+        print(p)
+PY
+}
+
+@test "every crate notes links and every file it embeds pins the real-notes cases" {
+  local pins=$BATS_TEST_DIRNAME/../pins.txt
+  run notes_pin_misses "$pins"
+  assert_success
+  assert_output ''
+  # Negative controls: an embedded file's key dropped, and a linked crate's.
+  grep -vx '\.local/lib/judge\.sh  @notes' "$pins" >"$BATS_TEST_TMPDIR/file.txt"
+  run notes_pin_misses "$BATS_TEST_TMPDIR/file.txt"
+  assert_output '.local/lib/judge.sh'
+  grep -vx '\.local/src/agent-core/  @notes' "$pins" >"$BATS_TEST_TMPDIR/crate.txt"
+  run notes_pin_misses "$BATS_TEST_TMPDIR/crate.txt"
+  assert_output --partial '.local/src/agent-core/'$'\n'
+}
+
+# A pull request that changes a file notes embeds runs every real-notes file in that tier and nothing else from the pin.
+@test "an @notes pin picks every file with a real-notes case" {
+  local real=$BATS_TEST_DIRNAME/../..
+  git init -q "$BATS_TEST_TMPDIR/r" && cd "$BATS_TEST_TMPDIR/r"
+  git config user.email t@t && git config user.name t
+  mkdir -p tests/unit/sub .local/lib
+  cp "$real/tests/pr-files.sh" "$real/tests/needs.sh" tests/ && : >tests/broad.txt
+  printf '.local/lib/judge.sh  @notes\n' >tests/pins.txt
+  printf '@test "a" {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >tests/unit/sub/real.bats
+  printf '@test "a" {\n  if [ -n "${NOTES_BIN:-}" ]; then :; fi\n}\n' >tests/unit/cond.bats
+  printf '@test "a" { true; }\n' >tests/unit/plain.bats
+  echo 1 >.local/lib/judge.sh && echo 1 >.local/lib/other.sh
+  git add -A && git commit -qm base
+  echo 2 >.local/lib/judge.sh && git commit -qam judge
+  run tests/pr-files.sh unit HEAD~1
+  assert_success
+  assert_output "unit/cond.bats"$'\n'"unit/sub/real.bats"
+  # Negative control: a path with no pin picks nothing.
+  echo 2 >.local/lib/other.sh && git commit -qam other
+  run tests/pr-files.sh unit HEAD~1
+  assert_success
+  assert_output ''
+}
+
+# NOTES_BIN names the real notes the harness built, and every fast shard exports it (tests/Makefile), so a
+# script that read it as its own override ran the real notes where its test stubbed notes on PATH:
+# integ/notes_find.bats failed in the merge queue (ar-11786). No script outside tests/ and CI reads it.
+notes_bin_readers() {
+  git -C "$1" grep -lw NOTES_BIN -- ':!tests/' ':!.github/' ':!*.md' ':!.local/src/notes-cli/tests/' ':!.config/shape-grow/'
+}
+
+@test "no shipped script reads NOTES_BIN" {
+  run notes_bin_readers "$BATS_TEST_DIRNAME/../.."
+  assert_output ''
+  # Negative control: a script that reads it is named; a test that does is not.
+  local r=$BATS_TEST_TMPDIR/r
+  mkdir -p "$r/.local/src/tmux" "$r/tests" && git init -q "$r"
+  echo 'n="${NOTES_BIN:-notes}"' >"$r/.local/src/tmux/x.sh"
+  echo 'n="${NOTES_BIN:-notes}"' >"$r/tests/x.bats"
+  git -C "$r" add -A
+  run notes_bin_readers "$r"
+  assert_output '.local/src/tmux/x.sh'
 }
 
 @test "needs.sh reads a helper's guard at any depth, with one .bash suffix (ar-11390)" {

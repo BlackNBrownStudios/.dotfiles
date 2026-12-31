@@ -8,61 +8,26 @@ bats_require_minimum_version 1.5.0
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/crate_embeds'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
 }
 
-# embed_misses <yml> <job> <crate> [fleet-bin.sh]: each file that <crate> or a path dependency of it,
-# at any depth, reads at build time and the binary key (the step with id bin of job <job> in workflow
-# <yml>, or of the composite action <yml>, where <job> is -) does not hash, one
-# a line (ar-8588): a change to such a file would restore a stale binary. Read at build time is the
-# literal path of an include_str! or include_bytes!, resolved from its source file as rustc does, or a
-# literal "../" path in a build.rs naming a file, resolved from the crate (fleet's board-keys.sh). A
-# path built by concat! or env! is not seen. A key pattern is a hashFiles glob; its last match wins.
-# A key from the key step (queue-bin-save's) hashes fleet-bin.sh inputs instead: each covers itself and,
-# as a folder, everything under it.
+# embed_misses <yml> <job> <crate> [fleet-bin.sh]: each file <crate> reads at build time (crate_embeds) that the
+# binary key of job <job> in workflow <yml> does not hash, one a line (ar-8588): a change to such a file would
+# restore a stale binary. The key is the key step's (queue-bin-save's), which hashes fleet-bin.sh inputs: each
+# covers itself and, as a folder, everything under it.
 embed_misses() {
   local fb=${4:-$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh}
-  python3 -I - "$1" "$2" "$3" "$BATS_TEST_DIRNAME/../.." <<<"$(cd "$BATS_TEST_DIRNAME/../.." && "$fb" inputs)" 3<&0 <<'PY'
+  python3 -I - "$1" "$2" 3< <(cd "$BATS_TEST_DIRNAME/../.." && "$fb" inputs) 4< <(crate_embeds "$3") <<'PY'
 import os, re, sys, yaml
-yml, job, crate, root = sys.argv[1:]
-doc = yaml.safe_load(open(yml))
-steps = doc["runs"]["steps"] if job == "-" else doc["jobs"][job]["steps"]
+yml, job = sys.argv[1:]
+steps = yaml.safe_load(open(yml))["jobs"][job]["steps"]
 key = next(s["with"]["key"] for s in steps if s.get("id") == "bin")
-def rx(p):
-    g = re.escape(p).replace(r"\*\*", "\0").replace(r"\*", "[^/]*").replace("\0", ".*").replace(r"\?", "[^/]")
-    return re.compile(g + r"\Z")
-if key == "${{ steps.key.outputs.key }}":
-    pats = [(False, re.compile(re.escape(p) + r"(/.*)?\Z")) for p in os.fdopen(3).read().split()]
-else:
-    pats = [(p.startswith("!"), rx(p.lstrip("!"))) for call in re.findall(r"hashFiles\(([^)]*)\)", key)
-            for p in re.findall(r"'([^']*)'", call)]
-crates, todo = [], [crate]
-while todo:
-    c = os.path.normpath(todo.pop())
-    if c in crates:
-        continue
-    crates.append(c)
-    text = re.sub(r"#.*", "", open(os.path.join(root, c, "Cargo.toml")).read())
-    todo += [d for p in re.findall(r'path *= *"([^"]*)"', text)
-             if os.path.isfile(os.path.join(root, d := os.path.join(c, p), "Cargo.toml"))]
-embeds = set()
-for c in crates:
-    for d, subs, files in os.walk(os.path.join(root, c)):
-        subs[:] = [s for s in subs if s != "target"]
-        for f in (f for f in files if f.endswith(".rs")):
-            for p in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]*)"', open(os.path.join(d, f)).read()):
-                embeds.add(os.path.relpath(os.path.normpath(os.path.join(d, p)), root))
-    build = os.path.join(root, c, "build.rs")
-    if os.path.isfile(build):
-        for p in re.findall(r'"(\.\./[^"]*)"', open(build).read()):
-            if os.path.isfile(f := os.path.normpath(os.path.join(root, c, p))):
-                embeds.add(os.path.relpath(f, root))
-for e in sorted(embeds):
-    hashed = False
-    for neg, r in pats:
-        if r.match(e):
-            hashed = not neg
-    if not hashed:
+if key != "${{ steps.key.outputs.key }}":
+    sys.exit(f"{job}: the bin step's key is {key}, not the key step's")
+pats = [re.compile(re.escape(p) + r"(/.*)?\Z") for p in os.fdopen(3).read().split()]
+for e in os.fdopen(4).read().split():
+    if not any(r.match(e) for r in pats):
         print(e)
 PY
 }

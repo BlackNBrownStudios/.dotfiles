@@ -2,13 +2,14 @@
 # needs.sh notes|toolchain <bats file>...: print each file with a case that skips without that, exit 0 when
 # any does: the guard is in the file, or in a helper it loads at any depth (`load 'common'`, a path from the loading file's
 # directory) where it reaches the file (guarded, below). One call takes every file, and reads a helper's guard once.
-#   notes      the real notes binary (NOTES_BIN). Matched at a line's start, so a quoted guard does not count.
+#   notes      the real notes binary (NOTES_BIN): a skip without it, or an `if` that runs it when set (day_log.bats).
+#              Matched at a line's start, so a quoted guard does not count.
 #   toolchain  the pinned rust toolchain (tests/rust.sh --toolchain-ready, prepush_hook.bats).
 # Read by tests.yml's fix step (what fail-before's job loads) and by ci_gate.bats' lint (every notes file
 # runs in a fast shard, which has NOTES_BIN). Why one home: the lint read only the file itself, so the split inbox-triage
 # files, guarded by their common.bash, ran in no job and a removed verb stayed green (ar-11167).
 case "${1:-}" in
-  notes) guard='^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN' ;;
+  notes) guard='^ *(\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN|if \[ -n "\$\{NOTES_BIN:-\}" \];)' ;;
   toolchain) guard='^[^#]*"\$REPO/tests/rust\.sh" --toolchain-ready' ;;
   *) guard="" ;;
 esac
