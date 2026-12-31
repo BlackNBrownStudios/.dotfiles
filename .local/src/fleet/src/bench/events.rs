@@ -24,9 +24,9 @@
 //! [`dispatch_starts`] reads the other events fleet-bench counts here: each session fleet-dispatch
 //! started (dispatch startrun.rs `started`), which close_to_start_p90_s counts as starts (ar-12677).
 
-use super::churn::{session_id, set};
+use super::churn::session_id;
 use agent_core::lines::fold_line;
-use fleet_base::json::{self, Value};
+use fleet_base::json::{self, set, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
