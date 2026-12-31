@@ -267,8 +267,7 @@ fn append(dir: &Path, name: &str, file: &str, text: &str, day: &str) -> Result<b
     }
     let path = dir.join(file);
     // Only a missing file is empty: an unreadable one must not get a second header.
-    let have = agent_core::files::read_or_empty(&path)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let have = md::read_or_empty(&path)?;
     let line = format!("- {text}");
     if have
         .lines()
@@ -563,8 +562,7 @@ fn close(p: &Profile, log: &Logger, project: &str, text: &str, proof: &str) -> R
     let dir = projects::project_dir(p, project)?;
     let path = dir.join(IMPROVEMENTS);
     let _lock = md::lock_file(&p.state_dir.join("improvements.lock"))?;
-    let have = agent_core::files::read_or_empty(&path)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let have = md::read_or_empty(&path)?;
     let i = match pick_line(&have, &text) {
         Ok(i) => i,
         Err(why) => {

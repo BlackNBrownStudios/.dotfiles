@@ -57,9 +57,7 @@ fn process_month(p: &Profile, log: &Logger, year: i32, month: u32, dry_run: bool
     // Build/append monthly summary (dedup by ### date).
     let monthly_dir = p.monthly.join(format!("{year:04}"));
     let monthly_path = monthly_dir.join(format!("{month_str}.md"));
-    // Only a missing archive is empty: an unreadable one would take every day a second time.
-    let existing = agent_core::files::read_or_empty(&monthly_path)
-        .with_context(|| format!("reading {}", monthly_path.display()))?;
+    let existing = crate::md::read_or_empty(&monthly_path)?; // unreadable: no day added twice
 
     let mut appended = 0usize;
     let mut buf = String::new();
