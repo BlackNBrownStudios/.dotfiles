@@ -62,7 +62,7 @@ help:
 	@echo "  make test-unit    sourced-function tests"
 	@echo "  make test-integ   --verb contract tests"
 	@echo "  make lint         shellcheck + house rules over tracked shell scripts"
-	@echo "  make test-rust    cargo test/clippy/fmt over the tracked Rust crates (CRATES=<dirs> for some, CLIPPY=0 skips clippy, RUST_JOBS=<n> gates n at once)"
+	@echo "  make test-rust    cargo test/clippy/fmt over the tracked Rust crates (CRATES=<dirs> for some, CLIPPY=0 skips clippy, CLIPPY=shared lints the crates in one run, RUST_JOBS=<n> gates n at once)"
 	@echo ""
 	@echo "container-only (real tmux servers; NEVER runs on this machine):"
 	@echo "  make test-ui      the tmux ui tier, inside docker (UI_FILES=\"ui/a.bats ...\" for some)"

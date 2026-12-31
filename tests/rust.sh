@@ -17,8 +17,10 @@
 # ---------
 # cargo test and cargo fmt (a member of the .local/src workspace checks only itself) block on every run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut, and the
 # tests part of tests.yml's rust job, whose lint part runs clippy beside it, so a lint reds the pull request, not main). Clippy is a full second compile. The members of a workspace share
-# one cargo test (cargo_runs); clippy and fmt take each member alone.
+# one cargo test (cargo_runs); clippy and fmt take each member alone. CLIPPY=shared, a pull request's lint
+# part, lints the members one cargo test shares in one run: alone, each lints the crates it uses again (311 s for 11 crates).
 CLIPPY="${CLIPPY:-1}"
+case $CLIPPY in 0 | 1 | shared) ;; *) echo "rust: CLIPPY must be 0, 1 or shared, got '$CLIPPY'" >&2; exit 1 ;; esac
 # RUST_TESTS=0 skips cargo test: .githooks/pre-push and the rust job's lint part run only the lint steps.
 RUST_TESTS="${RUST_TESTS:-1}"
 
@@ -208,7 +210,7 @@ cargo_step() {
 # labels <crate dir>... -> their names joined by +
 labels() { local c; for c in "$@"; do basename "$c"; done | paste -sd+ -; }
 
-# gate_run <crate dir>...: test the crates of one cargo run together, then clippy and fmt each alone. Exit 1
+# gate_run <crate dir>...: test the crates of one cargo run together, then clippy (CLIPPY=shared: together too) and fmt each alone. Exit 1
 # when any step failed; the other steps still run and report.
 gate_run() {
   local label rc=0 args=(--manifest-path "$1/Cargo.toml") p c all
@@ -225,6 +227,11 @@ gate_run() {
   # tests of the whole run (cargo test has no --keep-going); clippy below then names each such crate.
   if [ "$RUST_TESTS" = 1 ]; then
     cargo_step test "$label" PASSED "${args[@]}" --locked --quiet --no-fail-fast || rc=1
+  fi
+
+  # A member using a feature only another one turns on passes here; the merge queue's clippy of each alone catches it.
+  if [ "$CLIPPY" = shared ]; then
+    cargo_step clippy "$label" clean "${args[@]}" --locked --all-targets --quiet -- -D warnings || rc=1
   fi
 
   for c in "$@"; do

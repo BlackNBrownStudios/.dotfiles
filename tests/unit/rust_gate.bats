@@ -120,6 +120,29 @@ members() {
   assert_output --partial "cargo clippy: b clean"
 }
 
+@test "CLIPPY=shared lints the members of one cargo test in one run, a member with default features in its own, and fmt still takes each alone" {
+  members
+  CLIPPY=shared RUST_TESTS=0 run gate
+  assert_success
+  assert_line "stub clippy c -p a -p b-pkg"
+  assert_output --partial "ran clippy:a+b,fmt:a,fmt:b"
+  STUB_FAIL_STEP="clippy c" CLIPPY=shared RUST_TESTS=0 run gate
+  assert_failure 1
+  assert_output --partial "cargo clippy: a+b FAILED"
+  assert_output --partial "cargo fmt: b clean"
+  printf '[features]\ndefault = ["front"]\nfront = []\n' >>"$W/c/b/Cargo.toml"
+  CLIPPY=shared RUST_TESTS=0 run gate
+  assert_success
+  assert_output --partial "ran clippy:a,fmt:a,clippy:b,fmt:b"
+}
+
+@test "a CLIPPY that is not 0, 1 or shared is refused, never read as no lint" {
+  CLIPPY=share run gate
+  assert_failure 1
+  assert_output --partial "CLIPPY must be 0, 1 or shared"
+  refute_output --partial "stub"
+}
+
 @test "--packages names the packages of the run that tested a crate, and refuses a crate that was not picked" {
   members
   run bash -c 'cd "$1" && tests/rust.sh --packages c/b c/a c/b' _ "$W"
