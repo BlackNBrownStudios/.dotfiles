@@ -22,7 +22,7 @@ use super::{branch, git_bytes, git_ok, git_text, nul_split};
 use crate::wt::repo::editor_open;
 use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 const TOOL: &str = "dirty-mains";
 /// A change younger than this is someone mid-edit.
@@ -234,9 +234,7 @@ pub fn run(args: &[String]) -> i32 {
     let Some(paths) = map_paths(&map) else {
         return crate::die(TOOL, &format!("cannot read the paths of {map}"));
     };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let now = agent_core::now();
     let mut found = 0;
     for repo in paths.iter().filter(|p| !p.is_empty()) {
         let Some((trips, info)) = report(repo, now) else {

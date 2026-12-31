@@ -81,13 +81,7 @@ fn stashes(repo: &str, rest: &[&str]) -> Outcome {
         ["--days", ..] => return Err("--days needs a number".into()),
         [other, ..] => return Err(format!("unknown argument: {other}")),
     };
-    let cut = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs()),
-    )
-    .unwrap_or(0)
-    .saturating_sub(days.saturating_mul(86_400));
+    let cut = agent_core::now().saturating_sub(days.saturating_mul(86_400));
     let listing =
         git_text(repo, &["stash", "list", "--format=%H %ct %gs"], &[]).unwrap_or_default();
     let mut parked = 0;
