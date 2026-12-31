@@ -12,18 +12,21 @@ pub(super) struct Counts {
     lessons_kb: u64,
     chains: usize,
     pub(super) knowledge: Value,
+    /// Tonight's docs over a cap, longest first (stock::DOCS_OVER); None when no list was taken.
+    over_cap: Option<Vec<String>>,
 }
 
 impl Counts {
     pub(super) fn summary(&self) -> String {
         format!(
-            "skills {}, global docs {}, restated pairs {}, lessons {} KB, correction chains {}, knowledge {}",
+            "skills {}, global docs {}, restated pairs {}, lessons {} KB, correction chains {}, knowledge {}, docs over cap {}",
             self.skills,
             self.docs,
             self.dups,
             self.lessons_kb,
             self.chains,
-            self.knowledge.text()
+            self.knowledge.text(),
+            self.over_cap.as_ref().map_or("?".into(), |d| d.len().to_string())
         )
     }
 
@@ -49,8 +52,22 @@ impl Counts {
         .into_iter()
         .filter(|(_, n, _)| n.as_str() != "0")
         .map(|(a, _, words)| (a, words))
+        .chain(self.over_cap.as_deref().and_then(largest))
         .collect()
     }
+}
+
+/// The over-cap area: its pass takes the largest doc each night, so its words name that one doc.
+fn largest(docs: &[String]) -> Option<(&'static str, String)> {
+    let mut f = docs.first()?.splitn(4, ' ');
+    let (repo, words, past, path) = (f.next()?, f.next()?, f.next()?, f.next()?);
+    Some((
+        "over-cap",
+        format!(
+            "docs over cap {}, the largest {path} in {repo} ({words} words, {past} past the paragraph cap)",
+            docs.len()
+        ),
+    ))
 }
 
 /// Take every count, writing each baseline file: Err for a count that could not be taken.
@@ -73,6 +90,14 @@ pub(super) fn take(n: &Night) -> Result<Counts, String> {
         lessons_kb,
         chains,
         knowledge,
+        over_cap: std::fs::read_to_string(n.at(stock::DOCS_OVER))
+            .ok()
+            .map(|t| {
+                t.lines()
+                    .filter(|l| !l.is_empty())
+                    .map(String::from)
+                    .collect()
+            }),
     })
 }
 
