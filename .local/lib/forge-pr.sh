@@ -62,7 +62,7 @@ so_pr_view() {
     [[ ",$3," != *,comments,* ]] || cm=$(so_forgejo_comments "$repo" "$n" 2>/dev/null) || return 1
     # On stdin, never --argjson: a PR's comments have no size cap (one argv entry caps at 128 KB).
     printf '%s\n' "$pr" "$ci" "$cm" | jq -rs ".[0] + ({statusCheckRollup: .[1], comments: .[2]} | with_entries(select(.value != null))) | $4"
-  elif [[ "$1" == */*#* ]]; then so_gh_pr_view "$(so_repo_here "$2" "${1%#*}" && echo 1)" "$n" "$3" "$4" -R "${1%#*}"
+  elif [[ "$1" == */*#* ]]; then so_gh_pr_view "$(so_repo_remote "$2" "${1%#*}" >/dev/null && echo 1)" "$n" "$3" "$4" -R "${1%#*}"
   else [ -n "$2" ] && (cd "$2" && so_gh_pr_view 1 "$n" "$3" "$4")
   fi
 }
@@ -150,7 +150,7 @@ so_branch_prs() {
 # so_gh_pr_view <known> <N> <fields> <jq> [gh args] -- so_pr_view's gh read. Fails 3 when gh answers that
 # the PR does not exist, so a caller does not wait on it as on a forge that did not answer: ar-77's pr:
 # named kblack0610/dotfiles#802, and land_orphan waited on it silently on every pass (ar-4702). A repo gh
-# cannot resolve is missing only when <known> is empty (so_repo_here): for a repo the fleet works in,
+# cannot resolve is missing only when <known> is empty (so_repo_remote): for a repo the fleet works in,
 # GitHub says the same to a token that cannot see it. Else 1, gh's reason on stderr: kept, a rate-limit back-off
 # failed watch-companion-loop resolve with "reading <ref> failed: " and nothing after it (the step #7754 left, 2026-12-30).
 so_gh_pr_view() {
@@ -171,9 +171,6 @@ so_repo_remote() {
   done
   return 1
 }
-
-# so_repo_here <checkout> <owner/repo> -- a remote of <checkout> is that repo (so_repo_remote).
-so_repo_here() { so_repo_remote "$@" >/dev/null; }
 
 # so_pr_files [--lines] <owner/repo> <N> [checkout] [remote] -> every path PR <N> changes, a rename's old path too, one a line,
 # with --lines each as `<lines added and deleted> TAB <path>` (`-` when the forge or git gives no count, a binary file),
