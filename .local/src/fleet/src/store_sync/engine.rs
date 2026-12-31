@@ -65,7 +65,47 @@ pub(super) fn die(msg: &str) -> Exit {
     Exit(EX_DIE)
 }
 
+/// A store's clone, its sync dir, its conf, its ssh key, its `--now` paths and its write locks.
+type Layout = (
+    PathBuf,
+    PathBuf,
+    Option<PathBuf>,
+    String,
+    Vec<String>,
+    Vec<PathBuf>,
+);
+
+/// Where the store `name` lives on this machine.
+fn layout(name: &str, home: &Path) -> R<Layout> {
+    let key = |k: &str| {
+        crate::env_set("STORE_SYNC_SSH_KEY")
+            .unwrap_or_else(|| home.join(".ssh").join(k).to_string_lossy().into_owned())
+    };
+    match name {
+        "agent" => {
+            let s = agent_core::store::root();
+            let conf = crate::env_set("STORE_SYNC_CONF")
+                .map_or_else(|| home.join(".config/agentctl/store.env"), PathBuf::from);
+            let now = AGENT_NOW.iter().map(|p| p.to_string()).collect();
+            let sd = s.join(".sync");
+            Ok((s, sd, Some(conf), key("id_agent_sync"), now, vec![]))
+        }
+        "notes" => {
+            let s = crate::env_set("NOTES_DIR").map_or_else(|| home.join(".notes"), PathBuf::from);
+            let state = home.join(".local/state/notes");
+            let locks = NOTES_LOCKS
+                .iter()
+                .map(|(vault, f)| if *vault { s.join(f) } else { state.join(f) })
+                .collect();
+            let sd = home.join(".local/state/notes-sync");
+            Ok((s, sd, None, key("id_notes_sync"), vec![".".into()], locks))
+        }
+        n => Err(die(&format!("unknown store '{n}' (agent or notes)"))),
+    }
+}
+
 /// One run's state.
+#[derive(Default)]
 pub(super) struct Run {
     pub ctx: Ctx,
     /// The agent store's env file of remote URLs; the notes clone keeps its own remotes.
@@ -101,38 +141,7 @@ impl Run {
     /// A run of the store `name`.
     pub fn new(name: &str) -> R<Run> {
         let home = PathBuf::from(fleet_base::var("HOME"));
-        let state = home.join(".local/state/notes");
-        let key = |k: &str| {
-            crate::env_set("STORE_SYNC_SSH_KEY")
-                .unwrap_or_else(|| home.join(".ssh").join(k).to_string_lossy().into_owned())
-        };
-        let (store, sync_dir, conf, key, now, locks) = match name {
-            "agent" => {
-                let s = agent_core::store::root();
-                let conf = crate::env_set("STORE_SYNC_CONF")
-                    .map_or_else(|| home.join(".config/agentctl/store.env"), PathBuf::from);
-                let now = AGENT_NOW.iter().map(|p| p.to_string()).collect();
-                (
-                    s.clone(),
-                    s.join(".sync"),
-                    Some(conf),
-                    key("id_agent_sync"),
-                    now,
-                    vec![],
-                )
-            }
-            "notes" => {
-                let s =
-                    crate::env_set("NOTES_DIR").map_or_else(|| home.join(".notes"), PathBuf::from);
-                let locks = NOTES_LOCKS
-                    .iter()
-                    .map(|(vault, f)| if *vault { s.join(f) } else { state.join(f) })
-                    .collect();
-                let sd = home.join(".local/state/notes-sync");
-                (s, sd, None, key("id_notes_sync"), vec![".".into()], locks)
-            }
-            n => return Err(die(&format!("unknown store '{n}' (agent or notes)"))),
-        };
+        let (store, sync_dir, conf, key, now_paths, write_locks) = layout(name, &home)?;
         let ctx = Ctx {
             store,
             sync_dir,
@@ -144,25 +153,12 @@ impl Run {
             conf,
             key,
             needs_join: name == "agent",
-            now_paths: now,
-            write_locks: locks,
+            now_paths,
+            write_locks,
             lock_wait: crate::env_i64("STORE_SYNC_LOCK_WAIT_S", LOCK_WAIT_S as i64).max(0) as u64,
             mode: "all",
             paths: vec![".".into()],
-            no_backup: false,
-            primary: String::new(),
-            backup: String::new(),
-            sync_lock: None,
-            held: Vec::new(),
-            due: None,
-            snap: None,
-            down: HashSet::new(),
-            why: HashMap::new(),
-            merge_err: String::new(),
-            conflict_files: String::new(),
-            push_err: String::new(),
-            fetch_err: String::new(),
-            push_race: false,
+            ..Run::default()
         })
     }
 

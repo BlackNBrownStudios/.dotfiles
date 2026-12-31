@@ -59,6 +59,18 @@ fn without_rows(old: &str, kept: &str, rm: &HashSet<String>) -> (String, usize) 
     (out, n)
 }
 
+/// `git diff-index -z --raw` output as (path, new mode, new blob), one per entry.
+fn raw_entries(raw: &str) -> Vec<(&str, &str, &str)> {
+    let f: Vec<&str> = raw.split('\0').collect();
+    f.chunks(2)
+        .filter_map(|c| {
+            let m: Vec<&str> = c.first()?.split_whitespace().collect();
+            Some((*c.get(1)?, *m.get(1)?, *m.get(3)?))
+        })
+        .filter(|(p, _, _)| !p.is_empty())
+        .collect()
+}
+
 impl Run {
     pub fn cmd_join(&mut self, args: &[String]) -> R<i32> {
         if let Some(a) = args.first() {
@@ -70,50 +82,14 @@ impl Run {
                 "the {n} store has no join: its clone already syncs as a peer"
             )));
         }
-        self.load_conf();
-        let url = match self.primary.is_empty() {
-            false => self.primary.clone(),
-            true => self
-                .out(&["remote", "get-url", "origin"])
-                .unwrap_or_default(),
-        };
-        if url.is_empty() {
-            let conf = self
-                .conf
-                .as_deref()
-                .map(|c| c.display().to_string())
-                .unwrap_or_default();
-            return Err(die(&format!("no origin: set STORE_PRIMARY_URL in {conf}")));
-        }
+        let url = self.join_url()?;
         let stamp = fleet_base::clock::local_stamp(fleet_base::clock::now()).replace('-', "");
         let store = self.store();
         if self.ctx.store.join(".git").is_dir() && self.join_in_place(&url)? {
             return Ok(0);
         }
         let new = PathBuf::from(format!("{store}.peer-new-{stamp}"));
-        let mut c = super::remote::net("origin", &self.key, true);
-        c.args(["clone", "-q", "--single-branch", "-b", "master", &url])
-            .arg(&new);
-        let (_, out) = super::engine::both(&mut c);
-        if !new.join(".git").is_dir() {
-            let _ = std::fs::remove_dir_all(&new);
-            let why = last_line(&out);
-            let why = if why.is_empty() {
-                String::new()
-            } else {
-                format!(": {why}")
-            };
-            return Err(die(&format!("clone of {url} failed{why}")));
-        }
-        let no_lease = self.ctx.store.join(".sync/no-lease");
-        if no_lease.is_file() {
-            let carried = std::fs::create_dir_all(new.join(".sync"))
-                .and_then(|_| std::fs::copy(&no_lease, new.join(".sync/no-lease")));
-            if carried.is_err() {
-                let _ = std::fs::remove_dir_all(&new);
-                return Err(die(&format!("could not carry {store}/.sync/no-lease into the new clone; {store} is unchanged")));
-            }
-        }
+        self.clone_into(&url, &new)?;
         let mut moved = None;
         if self.ctx.store.exists() {
             let aside = PathBuf::from(format!("{store}.pre-peer-{stamp}"));
@@ -140,6 +116,55 @@ impl Run {
             self.short_head()
         ));
         Ok(0)
+    }
+
+    /// Origin's URL: the conf's, else the clone's own remote.
+    fn join_url(&mut self) -> R<String> {
+        self.load_conf();
+        let url = match self.primary.is_empty() {
+            false => self.primary.clone(),
+            true => self
+                .out(&["remote", "get-url", "origin"])
+                .unwrap_or_default(),
+        };
+        if url.is_empty() {
+            let conf = self
+                .conf
+                .as_deref()
+                .map(|c| c.display().to_string())
+                .unwrap_or_default();
+            return Err(die(&format!("no origin: set STORE_PRIMARY_URL in {conf}")));
+        }
+        Ok(url)
+    }
+
+    /// Clone origin's master into `new`, with the store's no-lease marker carried over.
+    fn clone_into(&self, url: &str, new: &Path) -> R {
+        let mut c = super::remote::net("origin", &self.key, true);
+        c.args(["clone", "-q", "--single-branch", "-b", "master", url])
+            .arg(new);
+        let (_, out) = super::engine::both(&mut c);
+        if !new.join(".git").is_dir() {
+            let _ = std::fs::remove_dir_all(new);
+            let why = last_line(&out);
+            let why = if why.is_empty() {
+                String::new()
+            } else {
+                format!(": {why}")
+            };
+            return Err(die(&format!("clone of {url} failed{why}")));
+        }
+        let no_lease = self.ctx.store.join(".sync/no-lease");
+        if no_lease.is_file() {
+            let carried = std::fs::create_dir_all(new.join(".sync"))
+                .and_then(|_| std::fs::copy(&no_lease, new.join(".sync/no-lease")));
+            if carried.is_err() {
+                let _ = std::fs::remove_dir_all(new);
+                let store = self.store();
+                return Err(die(&format!("could not carry {store}/.sync/no-lease into the new clone; {store} is unchanged")));
+            }
+        }
+        Ok(())
     }
 
     /// A clean clone origin's master contains fast-forwards to it and joins in place: true when it did.
@@ -377,15 +402,7 @@ impl Run {
                 ],
             )
             .unwrap_or_default();
-        let f: Vec<&str> = raw.split('\0').collect();
-        let files: Vec<(&str, &str, &str)> = f
-            .chunks(2)
-            .filter_map(|c| {
-                let m: Vec<&str> = c.first()?.split_whitespace().collect();
-                Some((*c.get(1)?, *m.get(1)?, *m.get(3)?))
-            })
-            .filter(|(p, _, _)| !p.is_empty())
-            .collect();
+        let files = raw_entries(&raw);
         if files.is_empty() {
             return Some(0);
         }
@@ -406,8 +423,20 @@ impl Run {
         let diff = self.out(&a).unwrap_or_default();
         let names: HashSet<&str> = files.iter().map(|f| f.0).collect();
         let rm = removed_rows(&diff, &names);
+        self.drop_rows(idx, tip, &files, &rm)
+    }
+
+    /// Write each file of `files` less the rows `rm` names for it into the index; the rows dropped, None
+    /// when a blob cannot be read.
+    fn drop_rows(
+        &self,
+        idx: &Path,
+        tip: &str,
+        files: &[(&str, &str, &str)],
+        rm: &HashMap<String, HashSet<String>>,
+    ) -> Option<usize> {
         let mut rows = 0;
-        for (p, mode, sha) in &files {
+        for (p, mode, sha) in files {
             let Some(gone) = rm.get(*p) else { continue };
             let kept = self
                 .out(&["cat-file", "-p", &format!("{tip}:{p}")])

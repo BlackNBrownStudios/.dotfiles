@@ -3,7 +3,6 @@
 use super::engine::{close_inherited, die, Exit, Run, R};
 use super::{drivers, renumber};
 
-const USAGE: &str = include_str!("usage.txt");
 /// git's own auto gc threshold, which `gc` runs at while it turns auto gc off for every other git.
 const GC_AUTO: &str = "6700"; // mechanism: git's default threshold, not an operator choice
 
@@ -35,7 +34,7 @@ fn main(args: &[String]) -> R<i32> {
     let tail = rest.get(1..).unwrap_or_default();
     match verb {
         "-h" | "--help" => {
-            print!("{USAGE}");
+            print!("{}", include_str!("usage.txt"));
             Ok(0)
         }
         v if v.starts_with("merge-") => {

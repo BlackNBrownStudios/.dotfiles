@@ -13,6 +13,7 @@ pub mod drivers;
 mod engine;
 pub mod feed;
 mod fresh;
+mod git_lock;
 mod join;
 mod merge;
 pub mod merge_ask;
@@ -34,6 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// One store-sync run's state.
+#[derive(Default)]
 pub struct Ctx {
     pub store: PathBuf,
     pub sync_dir: PathBuf,

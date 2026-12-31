@@ -1,7 +1,10 @@
 //! A sync: commit, then for each remote fetch, merge and push in rounds until every reachable one holds HEAD,
 //! and the verdict line store-sync-age reads (COMPLETE means origin holds HEAD).
 
-use std::process::{Command, Stdio};
+use std::process::Command;
+
+use crate::dispatch::sys::SCOPE;
+use crate::shepherd::sys::quiet;
 use std::time::Instant;
 
 use super::engine::{die, last_line, stamp, Exit, Run, EXIT_NO_COMMIT, R};
@@ -53,12 +56,6 @@ fn cgroup(text: &str) -> Option<&str> {
     text.lines().find_map(|l| l.strip_prefix("0::"))
 }
 
-fn quiet_cmd(c: &mut Command) -> &mut Command {
-    c.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-}
-
 impl Run {
     /// The remote holds HEAD: backup its snapshot of HEAD's tree, origin HEAD itself.
     pub fn at_head(&mut self, r: &str) -> bool {
@@ -85,23 +82,16 @@ impl Run {
         argv.extend(["--store".into(), self.ctx.name.clone()]);
         argv.extend(fwd.iter().map(|a| a.to_string()));
         if cg.ends_with(".service") {
-            let mut c = Command::new("systemd-run");
-            c.args([
-                "--user",
-                "--scope",
-                "--expand-environment=no",
-                "--quiet",
-                "--collect",
-            ])
-            .args(&argv);
-            if fleet_base::status(quiet_cmd(&mut c)).is_ok_and(|s| s.success()) {
+            let mut c = Command::new(SCOPE[0]);
+            c.args(&SCOPE[1..]).args(&argv);
+            if quiet(c) == 0 {
                 return Ok(0);
             }
             self.log(&format!("WARN: systemd-run gave the background sync no scope; it runs in {cg}, whose stop may kill it"));
         }
         let mut c = Command::new(&argv[0]);
         c.args(&argv[1..]);
-        let _ = fleet_base::status(quiet_cmd(&mut c));
+        quiet(c);
         Ok(0)
     }
 
@@ -240,47 +230,9 @@ impl Run {
         let (mut round, mut stuck, start) = (0, 0, Instant::now());
         while stuck < TRIES {
             round += 1;
-            let (mut again, mut raced) = (false, false);
-            for r in &rs {
-                if self.down.contains(*r) {
-                    continue;
-                }
-                if *r == "backup"
-                    && self.has_remote("origin")
-                    && !self.down.contains("origin")
-                    && !self.at_head("origin")
-                    && stuck < TRIES - 1
-                {
-                    again = true;
-                    continue;
-                }
-                match self.sync_paced(r) {
-                    1 => {
-                        self.down.insert(r.to_string());
-                        self.why.insert(r.to_string(), self.fetch_err.clone());
-                    }
-                    2 => {
-                        let f = if self.conflict_files.is_empty() {
-                            "the same files as last time"
-                        } else {
-                            &self.conflict_files
-                        };
-                        self.log(&format!("ERROR: merging {r} conflicts in {f}; resolve by hand in {} (local commits kept, nothing pushed)", self.store()));
-                        return Ok(1);
-                    }
-                    3 => {
-                        again = true;
-                        let why = if self.push_err.is_empty() {
-                            "could not merge".into()
-                        } else {
-                            self.push_err.clone()
-                        };
-                        self.why.insert(r.to_string(), why);
-                        raced |= *r == "origin" && self.push_race;
-                    }
-                    _ => {}
-                }
-            }
+            let Some((mut again, raced)) = self.round(&rs, stuck) else {
+                return Ok(1);
+            };
             if !again {
                 again = rs
                     .iter()
@@ -292,6 +244,53 @@ impl Run {
             stuck = next_stuck(stuck, raced, start.elapsed().as_secs() >= PUSH_RACE_S);
         }
         Ok(self.verdict(round))
+    }
+
+    /// One round over the remotes: whether another is due, and whether origin's push lost a race. None
+    /// when a merge conflicts, which ends the run.
+    fn round(&mut self, rs: &[&'static str], stuck: u32) -> Option<(bool, bool)> {
+        let (mut again, mut raced) = (false, false);
+        for r in rs {
+            if self.down.contains(*r) {
+                continue;
+            }
+            if *r == "backup"
+                && self.has_remote("origin")
+                && !self.down.contains("origin")
+                && !self.at_head("origin")
+                && stuck < TRIES - 1
+            {
+                again = true;
+                continue;
+            }
+            match self.sync_paced(r) {
+                1 => {
+                    self.down.insert(r.to_string());
+                    self.why.insert(r.to_string(), self.fetch_err.clone());
+                }
+                2 => {
+                    let f = if self.conflict_files.is_empty() {
+                        "the same files as last time"
+                    } else {
+                        &self.conflict_files
+                    };
+                    self.log(&format!("ERROR: merging {r} conflicts in {f}; resolve by hand in {} (local commits kept, nothing pushed)", self.store()));
+                    return None;
+                }
+                3 => {
+                    again = true;
+                    let why = if self.push_err.is_empty() {
+                        "could not merge".into()
+                    } else {
+                        self.push_err.clone()
+                    };
+                    self.why.insert(r.to_string(), why);
+                    raced |= *r == "origin" && self.push_race;
+                }
+                _ => {}
+            }
+        }
+        Some((again, raced))
     }
 
     fn verdict(&mut self, round: u32) -> i32 {
@@ -418,7 +417,8 @@ impl Run {
         }
         let held = crate::which("fleet-lease").is_some_and(|l| {
             let mut c = Command::new(l);
-            fleet_base::status(quiet_cmd(c.arg("held"))).is_ok_and(|s| s.success())
+            c.arg("held");
+            quiet(c) == 0
         });
         if !held {
             return;
@@ -445,9 +445,8 @@ impl Run {
             return;
         };
         let mut c = Command::new(a);
-        if !fleet_base::status(quiet_cmd(c.args(["reload", "--if-stale"])))
-            .is_ok_and(|s| s.success())
-        {
+        c.args(["reload", "--if-stale"]);
+        if quiet(c) != 0 {
             self.log("WARN: settings/overrides changed and agentctl reload --if-stale failed; run it by hand");
         }
     }

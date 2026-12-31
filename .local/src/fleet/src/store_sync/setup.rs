@@ -2,7 +2,7 @@
 //! merge rules and drivers, its machine-local excludes; and its repair under the sync lock: stale git locks,
 //! interrupted packs, the reflog, and a HEAD an unclean shutdown broke.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::engine::{both, last_line, Exit, Run, BRANCH, EXIT_NO_COMMIT, R};
@@ -88,18 +88,6 @@ fn notes_rules() -> Vec<String> {
     r
 }
 
-/// A shared bash lib: the checkout's beside this binary, else the deployed dotfiles' (the phone's build).
-pub(super) fn lib(name: &str) -> PathBuf {
-    fleet_base::checkout::local()
-        .unwrap_or_else(|_| {
-            let d = crate::env_set("DOTFILES")
-                .unwrap_or_else(|| format!("{}/.dotfiles", fleet_base::var("HOME")));
-            PathBuf::from(d).join(".local")
-        })
-        .join("lib")
-        .join(name)
-}
-
 impl Run {
     /// STORE_PRIMARY_URL and STORE_BACKUP_URL from the conf; the notes clone has none.
     pub fn load_conf(&mut self) {
@@ -135,33 +123,7 @@ impl Run {
     /// conflicted on every merge (~43 a day, ar-3364).
     pub fn apply_merge_drivers(&self) -> R {
         let conflict = self.sync_file("conflict");
-        let attrs = self.out(&[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "info/attributes",
-        ]);
-        let rules: Vec<String> = if self.ctx.name == "agent" {
-            AGENT_ATTRIBUTES
-                .lines()
-                .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                .map(String::from)
-                .collect()
-        } else {
-            notes_rules()
-        };
-        if let Some(attrs) = attrs.map(PathBuf::from) {
-            if let Some(d) = attrs.parent() {
-                let _ = std::fs::create_dir_all(d);
-            }
-            let want = rules.join("\n");
-            let have = std::fs::read_to_string(&attrs).unwrap_or_default();
-            if have.trim_end_matches('\n') != want
-                && agent_core::files::replace(&attrs, format!("{want}\n")).is_ok()
-            {
-                let _ = std::fs::remove_file(&conflict);
-            }
-        }
+        self.apply_attributes(&conflict);
         // A requeue of the only running item empties running/ into queued/, which git reads as a directory
         // rename, so a peer's new running item merged beside it was moved into queued/ with it (ar-3439,
         // ar-4898). Queue state is the directory a file sits in: no merge here may move one.
@@ -200,6 +162,38 @@ impl Run {
             }
         }
         Ok(())
+    }
+
+    /// The store's merge rules in the clone's info/attributes; a change clears a recorded conflict, which
+    /// the new rules may settle.
+    fn apply_attributes(&self, conflict: &Path) {
+        let attrs = self.out(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/attributes",
+        ]);
+        let rules: Vec<String> = if self.ctx.name == "agent" {
+            AGENT_ATTRIBUTES
+                .lines()
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(String::from)
+                .collect()
+        } else {
+            notes_rules()
+        };
+        if let Some(attrs) = attrs.map(PathBuf::from) {
+            if let Some(d) = attrs.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let want = rules.join("\n");
+            let have = std::fs::read_to_string(&attrs).unwrap_or_default();
+            if have.trim_end_matches('\n') != want
+                && agent_core::files::replace(&attrs, format!("{want}\n")).is_ok()
+            {
+                let _ = std::fs::remove_file(conflict);
+            }
+        }
     }
 
     /// The agent store's machine-local paths in this clone's info/exclude.
@@ -279,7 +273,7 @@ impl Run {
     /// branch's, mid-fetch a remote branch's, and every commit or fetch after it fails on "cannot lock ref"
     /// (~/.notes, 2026-11-20, ar-2940). A killed gc leaves objects/maintenance.lock, and every auto gc after it
     /// exits 0 having done nothing: hp-victus's store grew from about 2G to 72G in a week (ar-10933). Run under
-    /// the sync lock; which lock is dead is git_lock_clear's rule (lib/git-locks.sh).
+    /// the sync lock; which lock is dead is [`super::git_lock::clear`]'s rule.
     pub fn clear_stale_lock(&self) {
         let git = self.ctx.store.join(".git");
         let mut locks = vec![
@@ -293,16 +287,10 @@ impl Run {
                 .iter()
                 .map(|r| git.join(format!("refs/remotes/{r}/{BRANCH}.lock"))),
         );
-        let libf = lib("git-locks.sh");
         for lk in locks.iter().filter(|l| l.exists()) {
-            let mut c = Command::new("bash");
-            c.args(["-c", ". \"$1\"; git_lock_clear \"$2\"", "_"])
-                .arg(&libf)
-                .arg(lk)
-                .stderr(std::process::Stdio::null());
-            let (rc, out) = fleet_base::code_and_out(&mut c);
-            if rc != 1 {
-                self.log(&format!("WARN: {}", out.trim_end_matches('\n')));
+            let (gone, why) = super::git_lock::clear(lk);
+            if gone {
+                self.log(&format!("WARN: {why}"));
             }
         }
     }

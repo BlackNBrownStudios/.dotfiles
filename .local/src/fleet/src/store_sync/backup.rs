@@ -138,37 +138,9 @@ impl Run {
 
     /// Push backup a snapshot of HEAD: 0 when it holds one, 1 unreachable (fetch_err), 3 refused (push_err).
     pub fn backup_snapshot(&mut self) -> i32 {
-        let (ok, out) = self.net(
-            "backup",
-            &[
-                "ls-remote",
-                "backup",
-                "refs/heads/snapshot",
-                "refs/heads/master",
-            ],
-        );
-        if !ok {
-            self.fetch_err = last_line(&out);
-            return 1;
-        }
-        let tip = sha_of(&out, "refs/heads/snapshot");
-        let (from, parent) = match tip.is_empty() {
-            false => ("snapshot", tip.clone()),
-            true => ("master", sha_of(&out, "refs/heads/master")),
-        };
-        if !parent.is_empty() && !self.ok(&["cat-file", "-e", &format!("{parent}^{{commit}}")]) {
-            let (ok, out) = self.net(
-                "backup",
-                &["fetch", "-q", "backup", &format!("refs/heads/{from}")],
-            );
-            if !ok {
-                self.fetch_err = last_line(&out);
-                return 1;
-            }
-        }
-        match tip.is_empty() {
-            false => self.ok(&["update-ref", SNAPSHOT, &tip]),
-            true => self.ok(&["update-ref", "-d", SNAPSHOT]),
+        let (tip, parent) = match self.backup_tips() {
+            Ok(t) => t,
+            Err(rc) => return rc,
         };
         let Some(tree) = self.snapshot_tree() else {
             self.push_err = "git could not build the snapshot's tree".into();
@@ -196,15 +168,59 @@ impl Run {
                 format!("backup's snapshot is of {s}, which this clone has not merged yet");
             return 3;
         }
+        self.push_snapshot(&tree, &parent)
+    }
+
+    /// Backup's snapshot tip (empty before the first) and the parent a new snapshot takes: that tip, else
+    /// backup's frozen master. Either is fetched when this clone lacks it, and refs/store-sync/snapshot
+    /// set to the tip. Err is the run's exit, the cause in fetch_err.
+    fn backup_tips(&mut self) -> Result<(String, String), i32> {
+        let (ok, out) = self.net(
+            "backup",
+            &[
+                "ls-remote",
+                "backup",
+                "refs/heads/snapshot",
+                "refs/heads/master",
+            ],
+        );
+        if !ok {
+            self.fetch_err = last_line(&out);
+            return Err(1);
+        }
+        let tip = sha_of(&out, "refs/heads/snapshot");
+        let (from, parent) = match tip.is_empty() {
+            false => ("snapshot", tip.clone()),
+            true => ("master", sha_of(&out, "refs/heads/master")),
+        };
+        if !parent.is_empty() && !self.ok(&["cat-file", "-e", &format!("{parent}^{{commit}}")]) {
+            let (ok, out) = self.net(
+                "backup",
+                &["fetch", "-q", "backup", &format!("refs/heads/{from}")],
+            );
+            if !ok {
+                self.fetch_err = last_line(&out);
+                return Err(1);
+            }
+        }
+        match tip.is_empty() {
+            false => self.ok(&["update-ref", SNAPSHOT, &tip]),
+            true => self.ok(&["update-ref", "-d", SNAPSHOT]),
+        };
+        Ok((tip, parent))
+    }
+
+    /// Commit `tree` as the snapshot of HEAD on `parent` and push it to backup's snapshot branch.
+    fn push_snapshot(&mut self, tree: &str, parent: &str) -> i32 {
         let subject = format!(
             "{} store-sync: snapshot of {}",
             self.ctx.host,
             self.short_head()
         );
         let trailer = format!("Snapshot-Of: {}", self.rev("HEAD"));
-        let mut a = vec!["commit-tree", &tree];
+        let mut a = vec!["commit-tree", tree];
         if !parent.is_empty() {
-            a.extend(["-p", &parent]);
+            a.extend(["-p", parent]);
         }
         a.extend(["-m", &subject, "-m", &trailer]);
         let Some(c) = self.out(&a) else {
