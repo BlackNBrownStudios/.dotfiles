@@ -235,11 +235,11 @@ fn a_failed_watch_or_socket_is_on_screen_and_the_tick_reads_the_boards() {
     a.fleet_read.busy = true;
     a.handle(Msg::Tick);
     assert!(
-        !a.boards_read.busy && a.boards_stale,
+        !a.board_reads.full.busy && a.board_reads.stale,
         "on Runners the tick only marks the boards to read"
     );
     a.sessions_go("sessions");
-    assert!(a.boards_read.busy, "the tick stood in for the watch");
+    assert!(a.board_reads.full.busy, "the tick stood in for the watch");
 }
 
 #[test]
@@ -248,26 +248,26 @@ fn a_board_file_change_reads_the_boards_only_where_they_are_drawn() {
     // that does, which reads it once on showing.
     let mut a = runners_app();
     a.handle(Msg::BoardFiles);
-    assert!(!a.boards_read.busy && a.boards_stale, "Runners");
+    assert!(!a.board_reads.full.busy && a.board_reads.stale, "Runners");
     a.sessions_go("shepherd");
-    assert!(!a.boards_read.busy, "Shepherd");
+    assert!(!a.board_reads.full.busy, "Shepherd");
     a.sessions_go("sessions");
     assert!(
-        a.boards_read.busy && !a.boards_stale,
+        a.board_reads.full.busy && !a.board_reads.stale,
         "the Sessions inner tab reads it"
     );
     // Negative control: on Home a change is read at once.
     let mut h = app(Tab::Home);
     h.handle(Msg::BoardFiles);
-    assert!(h.boards_read.busy && !h.boards_stale);
+    assert!(h.board_reads.full.busy && !h.board_reads.stale);
     // Flow's done detail draws today's merges by hour from the day record.
     let mut f = app(Tab::Flow);
     f.handle(Msg::BoardFiles);
-    assert!(f.boards_read.busy && !f.boards_stale, "Flow");
+    assert!(f.board_reads.full.busy && !f.board_reads.stale, "Flow");
     let mut i = app(Tab::Infra);
     i.handle(Msg::BoardFiles);
     i.go(Tab::Log);
-    assert!(i.boards_read.busy, "a tab switch catches up");
+    assert!(i.board_reads.full.busy, "a tab switch catches up");
 }
 
 #[test]
@@ -277,25 +277,35 @@ fn a_session_or_ask_change_reads_the_watch_alone_at_most_once_per_gap() {
     let mut a = app(Tab::Home);
     a.boards = Some(boards());
     a.handle(Msg::SessionFiles);
-    assert!(a.watch_read.busy && !a.boards_read.busy, "the watch alone");
+    assert!(
+        a.board_reads.watch.busy && !a.board_reads.full.busy,
+        "the watch alone"
+    );
     a.handle(Msg::Watch(Box::new(boards().watch)));
-    assert!(!a.watch_read.busy, "the read landed");
+    assert!(!a.board_reads.watch.busy, "the read landed");
     // Changes inside the gap arm one wake and start nothing.
     a.handle(Msg::FleetFiles);
     a.handle(Msg::SessionFiles);
-    assert!(!a.watch_read.busy && a.watch_read.armed, "held to the gap");
+    assert!(
+        !a.board_reads.watch.busy && a.board_reads.watch.armed,
+        "held to the gap"
+    );
     // The wake, once the gap has passed, reads once.
-    a.watch_read.last = a.watch_read.last.and_then(|t| t.checked_sub(WATCH_GAP));
+    a.board_reads.watch.last = a
+        .board_reads
+        .watch
+        .last
+        .and_then(|t| t.checked_sub(WATCH_GAP));
     a.handle(Msg::WatchDue);
     assert!(
-        a.watch_read.busy && !a.watch_read.armed,
+        a.board_reads.watch.busy && !a.board_reads.watch.armed,
         "read at the gap's end"
     );
     // Negative control: a page that draws no boards reads nothing and catches up on showing.
     let mut r = runners_app();
     r.boards = Some(boards());
     r.handle(Msg::FleetFiles);
-    assert!(!r.watch_read.busy && !r.boards_read.busy && r.boards_stale);
+    assert!(!r.board_reads.watch.busy && !r.board_reads.full.busy && r.board_reads.stale);
 }
 
 #[test]

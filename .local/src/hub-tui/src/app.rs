@@ -604,29 +604,6 @@ impl Read {
         self.busy = false;
         std::mem::take(&mut self.again)
     }
-    /// A read file events ask for, at most one per `gap`: true when the caller may start it now
-    /// (`want` still says whether one runs). Inside the gap it arms one `wake` for the gap's end,
-    /// and every request until then rides on it; the woken read clears `armed` and asks again.
-    pub(crate) fn paced(&mut self, gap: Duration, tx: &Sender<Msg>, wake: Msg) -> bool {
-        if self.armed {
-            return false;
-        }
-        let left = self
-            .last
-            .map_or(Duration::ZERO, |t| gap.saturating_sub(t.elapsed()));
-        if left.is_zero() {
-            self.last = Some(std::time::Instant::now());
-            return true;
-        }
-        self.armed = true;
-        let tx = tx.clone();
-        // A deadline, not a poll: nothing signals the gap ending, so one timer per burst.
-        std::thread::spawn(move || {
-            std::thread::sleep(left);
-            let _ = tx.send(wake);
-        });
-        false
-    }
 }
 
 /// The polled reads: the Settings tab's (`SETTINGS_REFRESH`);
@@ -840,11 +817,7 @@ pub struct App {
     infra_read: Read,
     jobs_read: Read,
     feed_read: Read,
-    boards_read: Read,
-    /// The fleet watch read alone, for a session, state or ask change (`read_watch`).
-    watch_read: Read,
-    /// A board file changed while no page shown draws it (`boards_shown`): read it when one shows.
-    boards_stale: bool,
+    board_reads: boardread::BoardReads,
     reds_read: Read,
     deliverables_read: Read,
     ladder_read: Read,
@@ -901,6 +874,7 @@ mod handle;
 
 mod keys;
 
+mod boardread;
 mod draw;
 mod entered;
 mod queuedue;
@@ -1081,9 +1055,7 @@ impl App {
             infra_read: Read::default(),
             jobs_read: Read::default(),
             feed_read: Read::default(),
-            boards_read: Read::default(),
-            watch_read: Read::default(),
-            boards_stale: false,
+            board_reads: boardread::BoardReads::default(),
             reds_read: Read::default(),
             deliverables_read: Read::default(),
             ladder_read: Read::default(),

@@ -20,51 +20,20 @@ impl App {
         if self.boards_shown() {
             self.read_boards();
         } else {
-            self.boards_stale = true;
-        }
-    }
-
-    /// The fleet state, watch.log or an ask changed: read the watch now when the page shown draws
-    /// the boards, else the whole boards once one does.
-    pub(super) fn fleet_changed(&mut self) {
-        if self.boards_shown() {
-            self.read_watch();
-        } else {
-            self.boards_stale = true;
-        }
-    }
-
-    /// The fleet watch alone, for a change that moves only it (`Msg::FleetFiles`,
-    /// `Msg::SessionFiles`): at most one per `WATCH_GAP`, and never the day records, which
-    /// such a change leaves as they were. Before the first boards read, that read covers it.
-    pub(super) fn read_watch(&mut self) {
-        if self.boards.is_none() {
-            self.read_boards();
-            return;
-        }
-        if !self.watch_read.paced(WATCH_GAP, &self.tx, Msg::WatchDue) {
-            return;
-        }
-        if self.watch_read.want() {
-            let tx = self.tx.clone();
-            let f = self.files.clone();
-            std::thread::spawn(move || {
-                let w = boards::watch(&f.state, &f.watch_log(), &actions::System);
-                let _ = tx.send(Msg::Watch(Box::new(w)));
-            });
+            self.board_reads.stale = true;
         }
     }
 
     /// The page now shown draws the boards: read them if a change came while none did.
     pub(super) fn boards_catch_up(&mut self) {
-        if self.boards_stale && self.boards_shown() {
+        if self.board_reads.stale && self.boards_shown() {
             self.read_boards();
         }
     }
 
     pub fn read_boards(&mut self) {
-        self.boards_stale = false;
-        if self.boards_read.want() {
+        self.board_reads.stale = false;
+        if self.board_reads.full.want() {
             let tx = self.tx.clone();
             let f = self.files.clone();
             let day = self.day.clone();

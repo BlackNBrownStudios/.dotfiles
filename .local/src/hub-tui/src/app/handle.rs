@@ -151,7 +151,7 @@ impl App {
             Msg::Boards(b) => {
                 self.controls.read(&b.watch.state);
                 self.boards = Some(*b);
-                if self.boards_read.done() {
+                if self.board_reads.full.done() {
                     self.read_boards();
                 }
             }
@@ -160,12 +160,12 @@ impl App {
                 if let Some(b) = self.boards.as_mut() {
                     b.watch = *w;
                 }
-                if self.watch_read.done() {
+                if self.board_reads.watch.done() {
                     self.read_watch();
                 }
             }
             Msg::WatchDue => {
-                self.watch_read.armed = false;
+                self.board_reads.watch.armed = false;
                 self.read_watch();
             }
             Msg::Costs(c) => {
