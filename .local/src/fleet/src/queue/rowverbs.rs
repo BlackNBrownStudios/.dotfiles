@@ -497,9 +497,8 @@ mod tests {
     #[test]
     fn rehome_moves_the_items_on_the_id_of_the_board_it_left() {
         let item = |slug: &str, row: &str| owners::Item {
-            slug: slug.into(),
             row: row.into(),
-            ..owners::Item::default()
+            ..crate::queue::fixture::owned(slug, "")
         };
         let items = [
             item("a", "Old:AR-5"),

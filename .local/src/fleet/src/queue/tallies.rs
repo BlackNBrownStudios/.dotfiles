@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn owner_check_all_lists_each_owner_once_ranked_with_a_step_marked() {
         let it =
-            |st: &str, head: &str| owners::Item::parse(st, &format!("{head}\n---\nt")).unwrap();
+            |st: &str, head: &str| crate::queue::fixture::parsed(st, &format!("{head}\n"), "t");
         let items = [
             it(
                 "review",

@@ -11,7 +11,7 @@ The homes: the clock is agent-core `now`/`now_secs` and fleet-base `clock::since
 second with the test seam); `$HOME` is agent-core's `paths::home_or_empty` (`home_or_empty_string`) and `session::home`.
 A mtime read (`t.duration_since(UNIX_EPOCH)` on a file's time) is no clock read and is not matched.
 
-Test builders (epic ar-12361, P10): a hub-core fn that makes a queue `Item` from its default or from `parse` is
+Test builders (epic ar-12361, P10): a hub-core fn or closure that makes a queue `Item` from its default or from `parse` is
 hub-core's `queue/fixture.rs`; fleet's owner-item builders and queue item file writers belong in
 fleet's `queue/fixture.rs` (`item_file`). A helper that calls the fixture is fine; another crate's `Item` is listed.
 """
@@ -32,8 +32,11 @@ STDOUT = re.compile(r'\bfn\s+stdout_of\b')
 HOME = re.compile(r'env\s*::\s*var(?:_os)?\s*\(\s*"HOME"\s*\)\s*\.\s*unwrap_or_default')
 QITEM = re.compile(r'\bfn\s+\w+\s*\([^)]*\)\s*->\s*(?:crate\s*::\s*)?(?:queue\s*::\s*)?Item\s*\{\s*'
                    r'(?:Item\s*\{[^{}]*\.\.\s*(?:Item|Default)\s*::\s*default\s*\(\s*\)|(?:crate\s*::\s*)?(?:queue\s*::\s*)?parse\s*\()')
-QCLOSURE = re.compile(r'\blet\s+\w+\s*=\s*\|[^|]*\|\s*(?:crate\s*::\s*)?(?:queue\s*::\s*)?Item\s*\{[^{}]*\.\.\s*'
-                      r'(?:(?:(?:crate\s*::\s*)?(?:queue\s*::\s*)?Item|Default)\s*::\s*)default\s*\(\s*\)')
+QCLOSURE = re.compile(r'\|[^|\n]*\|\s*(?:\{\s*(?:let\s+(?:mut\s+)?\w+\s*=\s*)?)?'
+                      r'(?:crate\s*::\s*)?(?:(?:queue|owners)\s*::\s*)?Item\s*\{[^{}]*\.\.\s*'
+                      r'(?:(?:(?:crate\s*::\s*)?(?:(?:queue|owners)\s*::\s*)?Item|Default)\s*::\s*)default\s*\(\s*\)')
+QPARSECLOSURE = re.compile(r'\|[^|\n]*\|\s*(?:\{\s*)?(?:owners\s*::\s*)?Item\s*::\s*parse\s*\('
+                           r'[^,]+,\s*&?\s*format!\s*\(')
 QFILE = re.compile(r'\b(?:write|file)\s*\([^;]*?"slug: (?:\{\w+\}|[^\s\\"]+)\\n[^";]*?---')
 QTEXT = re.compile(r'\blet\s+\w+\s*=\s*format!\s*\(\s*"slug: [^";]*?---')
 QOWNER = re.compile(r'(?m)^(?P<indent>[ \t]*)fn\s+\w+\s*\([^)]*\)\s*->\s*(?:owners\s*::\s*)?Item\s*\{'
@@ -51,13 +54,17 @@ RULES = (
     # releases/page/flags.rs builds app_flags::Item, another type of that name.
     ('queue-item', QITEM, {'hub-core/src/queue/fixture.rs', 'hub-core/src/releases/page/flags.rs'},
      'a queue item builder of its own: build it with crate::queue::fixture::item (or parsed)', 'hub-core/src/'),
-    # project_lists.rs builds outbound::Item and release_lists.rs app_flags::Item, other types of that name.
+    # outbound.rs and project_lists.rs build outbound::Item, release_lists.rs app_flags::Item.
     ('queue-item-closure', QCLOSURE,
      {'hub-core/src/queue/fixture.rs', 'hub-core/src/releases/page/flags.rs', 'hub-core/src/project_lists.rs',
-      'hub-core/src/release_lists.rs'},
+      'hub-core/src/release_lists.rs', 'hub-core/src/outbound.rs'},
      'a queue item builder closure of its own: build it with crate::queue::fixture::item and its setters', 'hub-core/src/'),
     ('queue-owner-item', QOWNER, {'fleet/src/queue/fixture.rs'},
      'a queue item builder of its own: use crate::queue::fixture::owned or parsed', 'fleet/src/queue/'),
+    ('queue-owner-closure', QCLOSURE, {'fleet/src/queue/fixture.rs'},
+     'a queue item builder closure of its own: use crate::queue::fixture::owned', 'fleet/src/queue/'),
+    ('queue-owner-parse-closure', QPARSECLOSURE, {'fleet/src/queue/fixture.rs'},
+     'a queue item parser closure of its own: use crate::queue::fixture::parsed', 'fleet/src/queue/'),
     ('queue-item-text', QTEXT, {'fleet/src/queue/fixture.rs'},
      'an item text builder of its own: use crate::queue::fixture::text', 'fleet/src/queue/'),
     ('queue-item-file', QFILE, {'fleet/src/queue/fixture.rs'},
@@ -95,10 +102,22 @@ def run_controls():
                                'fn t() { let item = |tags: &str| queue::Item {\n        tags: tags.into(),\n        ..Default::default()\n    }; }\n'),
         'queue-item-closure-typed': ('hub-core/src/y/tests.rs',
                                      'fn t() { let on = |s: &str| Item { slug: s.into(), ..Item::default() }; }\n'),
+        'queue-item-map': ('hub-core/src/x/tests.rs',
+                           'fn t() { rows.into_iter().map(|(state, slug)| Item { slug: slug.into(), state, ..Item::default() }).collect(); }\n'),
+        'queue-item-closure-block': ('hub-core/src/x/tests.rs',
+                                     'fn t() { let item = |slug: &str, set: fn(&mut Item)| { let mut i = Item { slug: slug.into(), ..Item::default() }; set(&mut i); i }; }\n'),
+        'queue-item-closure-dyn': ('hub-core/src/x/tests.rs',
+                                   'fn t() { let item = |state: State, f: &dyn Fn(&mut Item)| { let mut i = Item { state, ..Item::default() }; f(&mut i); i }; }\n'),
         'queue-item-text': ('fleet/src/queue/x.rs',
                             'fn item(slug: &str) { let head = format!("slug: {slug}\\nstatus: ok\\n---\\nx\\n"); write(p, head); }\n'),
         'queue-owner-default': ('fleet/src/queue/x.rs',
                                 'fn item(slug: &str) -> owners::Item { owners::Item { slug: slug.into(), ..owners::Item::default() } }\n'),
+        'queue-owner-closure': ('fleet/src/queue/x.rs',
+                                'fn t() { let item = |slug: &str| owners::Item { slug: slug.into(), ..owners::Item::default() }; }\n'),
+        'queue-owner-closure-block': ('fleet/src/queue/x.rs',
+                                      'fn t() { let held = |task: &str| { let it = Item { task: task.into(), ..Item::default() }; it.holds_plan("/p") }; }\n'),
+        'queue-owner-parse-closure': ('fleet/src/queue/x.rs',
+                                     'fn t() { let it = |st: &str, head: &str| owners::Item::parse(st, &format!("{head}\\n---\\nt")).unwrap(); }\n'),
         'queue-item-literal': ('fleet/src/queue/x.rs',
                                'fn item(p: &Path) { std::fs::write(p, "slug: a\\n---\\nx\\n"); }\n'),
         'queue-item-renamed': ('fleet/src/queue/x.rs',
@@ -114,6 +133,9 @@ def run_controls():
              # a helper over the fixture builds no item of its own
              'fn held(slug: &str) -> Item {\n    Item {\n        tags: "x".into(),\n        ..item(slug, State::Queued)\n    }\n}\n'
              'fn c() { let it = |s: &str| fixture::item(s, State::Queued).tags("x"); }\n'
+             'fn e() { rows.into_iter().map(|(state, slug)| fixture::item(slug, state).project("p")).collect(); }\n'
+             'fn f() { let it = |s: &str, set: fn(&mut Item)| { let mut i = fixture::item(s, State::Review); set(&mut i); i }; }\n'
+             'fn g() { let held = |task: &str| { let it = Item { task: task.into(), ..fixture::owned("", "") }; it.holds_plan("/p") }; }\n'
              'fn d(p: &Path, slug: &str) { fixture::item_file(p, slug, "status: ok\\n", ""); }\n')
     bad = []
     with tempfile.TemporaryDirectory() as d:

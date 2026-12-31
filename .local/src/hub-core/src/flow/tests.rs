@@ -1024,11 +1024,7 @@ fn a_queue_that_could_not_be_listed_reads_dash_never_zero() {
 #[test]
 fn on_a_pr_says_why_its_items_wait() {
     let item = |slug: &str, set: fn(&mut Item)| {
-        let mut i = Item {
-            slug: slug.into(),
-            state: State::Review,
-            ..Item::default()
-        };
+        let mut i = crate::queue::fixture::item(slug, State::Review);
         set(&mut i);
         i
     };

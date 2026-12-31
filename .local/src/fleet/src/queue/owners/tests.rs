@@ -633,7 +633,7 @@ fn a_phase_reference_starts_a_word_and_a_cited_path_after_it_is_not_held() {
     let held = |task: &str| {
         let it = Item {
             task: task.into(),
-            ..Item::default()
+            ..crate::queue::fixture::owned("", "")
         };
         it.holds_plan("/b/p.md")
     };

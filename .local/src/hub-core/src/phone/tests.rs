@@ -174,12 +174,7 @@ fn state() -> Value {
 fn queue_of(items: Vec<(State, &str)>) -> Queue {
     let items = items
         .into_iter()
-        .map(|(state, slug)| Item {
-            slug: slug.into(),
-            project: "p".into(),
-            state,
-            ..Item::default()
-        })
+        .map(|(state, slug)| item(slug, state).project("p"))
         .collect();
     Queue {
         items,
