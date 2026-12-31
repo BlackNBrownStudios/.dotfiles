@@ -40,11 +40,11 @@ after_head() {
   key=$(build_key "$rev")
 }
 
-# after_slot <ref> <dir> <target dir> <rel> <bins> -> build_one's after crate holds its build_slot turn (next: it goes once the
+# after_slot <ref> <dir> <target dir> <rel> <bins> -> build_in_tree's after crate holds its build_slot turn (next: it goes once the
 # deploy has built, build_admit) and build_at's rev, synced and key are those of <ref> once it got it (after_head), unless
 # the crate is built at the key it read (crate_built), which takes no turn. A head that moved to a crate this round failed
 # at, or that CI's binaries cover (ci_or_kept), sets skip=crate. build_slot's rc when no turn came.
-# shellcheck disable=SC2034 # build_one reads skip
+# shellcheck disable=SC2034 # build_in_tree reads skip
 after_slot() {
   local was=$rev
   crate_built "$2" "$3" "$key" "$5" && return 0

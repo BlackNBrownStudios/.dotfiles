@@ -422,7 +422,7 @@ build_at() {
       continue
     fi
     out='' skip=''
-    build_one "$1" "$2" "$rel" "$bins" "$member"
+    build_in_tree "$1" "$2" "$rel" "$bins" "$member"
     rc=$?
     [ "$skip" != crate ] || continue
     [ "$skip" != round ] || return 0
@@ -452,12 +452,12 @@ build_at() {
   done </dev/null
 }
 
-# build_one <ref> <class> <rel> <bins> <member> -> build_crate's rc for build_at's crate in the build tree at build_at's rev, its
+# build_in_tree <ref> <class> <rel> <bins> <member> -> build_crate's rc for build_at's crate in the build tree at build_at's rev, its
 # output in build_at's out; skip=crate when nothing is built (a crate the rev does not track, a hand-built tool in an untracked
 # dir, or a moved after head's failed or CI build: after_slot), skip=round when the build tree could not be set (announced, the
 # round ends). An after build holds its build_slot turn from after_slot to its end here, so it builds the head of the moment
 # it got that turn (ar-12618).
-build_one() {
+build_in_tree() {
   local rc=0
   [ "$2" != after ] || after_slot "$1" "$BUILD_TREE/src/${5:-$3}" "$BUILD_TREE/target/$3" "$3" "$4" || rc=$?
   if [ "$rc" -ne 0 ] || [ -n "$skip" ]; then
