@@ -75,3 +75,29 @@ dreams/trial.tsv merge=union
 handoffs/*.md merge=union
 # A watch is edited by hand, so two edits of its same lines are a person's call: a text merge, said outright.
 watches/* merge=text
+
+# What only the timer's bulk pass commits (`store-sync --bulk`, store-sync.service, ar-12658): the logs that grow
+# by appends and the snapshots a minute's timer rewrites. Every plain sync (fleet-dispatch's start and worker
+# pushes, fresh, a sync by hand) committed each of them whole, about 13k commits and 90 GB of blobs a day
+# (2026-12-30: watch.log 25 MB x 1,104, a sessions.jsonl 18 MB x 1,555); the write hook's paths (NOW_PATHS:
+# queue, asks, intake, plans...) never match a line here, so no coordination write waits on a bulk pass.
+shepherd/*.log store-sync=bulk
+shepherd/*.jsonl store-sync=bulk
+shepherd/log.md store-sync=bulk
+shepherd/watch.state store-sync=bulk
+sessions/index.tsv store-sync=bulk
+sessions/*/sessions.jsonl store-sync=bulk
+model-lane/*.jsonl store-sync=bulk
+dispatch/*.jsonl store-sync=bulk
+dispatch/log.md store-sync=bulk
+prs/*.jsonl store-sync=bulk
+prs/sync.json store-sync=bulk
+audit/*.jsonl store-sync=bulk
+bench/*.jsonl store-sync=bulk
+bench/progress.d/* store-sync=bulk
+bench/chain.*.tsv store-sync=bulk
+outcomes/**/*.jsonl store-sync=bulk
+lessons/_delivered/*.tsv store-sync=bulk
+telemetry/*.jsonl store-sync=bulk
+daylog/*.json store-sync=bulk
+anchors/*.md store-sync=bulk
