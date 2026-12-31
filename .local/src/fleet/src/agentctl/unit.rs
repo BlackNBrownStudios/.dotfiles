@@ -2,7 +2,6 @@
 //! (agent-hold) and the singleton leases (fleet-lease). Each runs the program the bash ran, with the
 //! same arguments, so its stubs and its fixtures read the same.
 
-use super::Env;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
