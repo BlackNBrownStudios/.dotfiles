@@ -364,16 +364,18 @@ label = "ubuntu-*"'
   assert_equal "$(jq -c '.repos | keys' "$PRS/sync.json")" '["o/game"]'
 }
 
-@test "PR store: a map with no Forgejo host reads no repo list, so a pass keeps the Forgejo entries and names none None/ (ar-12844)" {
-  fj_list o/fj
+@test "PR store: a map with no Forgejo host reads its GitHub repos and keeps every Forgejo entry, named none None/ (ar-12844)" {
+  echo '["o/fj"]' > "$KD/forgejo_repos"
   fj_page | fj_serve 1
   "$SUBJECT"
-  assert_equal "$(jq -c '.repos | keys' "$PRS/sync.json")" '["fj.test/o/fj"]'
+  assert_equal "$(jq -c '.repos | keys' "$PRS/sync.json")" '["fj.test/o/fj","o/empty","o/game"]'
   jq 'del(.forges)' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
-  run "$SUBJECT"
-  assert_output --partial 'no repo list: the feed lists Forgejo repos'
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  assert_output --partial 'no forges.forgejo host'
   refute_output --partial 'left the list'
-  assert_equal "$(jq -c '.repos | keys' "$PRS/sync.json")" '["fj.test/o/fj"]'
+  assert_equal "$(jq -c '.repos | keys' "$PRS/sync.json")" '["fj.test/o/fj","o/empty","o/game"]'
+  assert_equal "$(jq -r '.repos["o/game"].synced_at' "$PRS/sync.json")" 2025-11-06T12:10:00Z
 }
 
 @test "ledger sync: a pass drops the entry and error of a repo no longer on the list, and never prunes a forge whose list is empty" {

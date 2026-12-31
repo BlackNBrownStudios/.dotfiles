@@ -6,6 +6,7 @@ A part of .local/bin/schedules-sync, which keeps `main` and the usage text; a pa
 import importlib.util
 import json
 import os
+import sys
 
 from .base import parse_iso, read_sync, wait_s, when
 from .config import (
@@ -39,9 +40,9 @@ def read_repos(exporter=None, pmap=None):
     `forgejo_repos` on the project map's `forges.forgejo` host, then the GitHub slug of each tracker
     with `prsOnly` (forge prs-only), a work or client repo only the PR store reads. A repo's base is
     the branch of the tracker that names it on that forge, else main. `exporter` is sync.json's
-    entry, read there when not given. OSError when the map is unreadable, no feed ever answered, or the
-    feed lists Forgejo repos and the map names no Forgejo host: a list of `None/owner/repo` names let
-    a pass prune every real Forgejo PR store entry (a replaced map, ar-12844)."""
+    entry, read there when not given. OSError when the map is unreadable or no feed ever answered. A
+    map with no Forgejo host lists no Forgejo repo, with a warning: named `None/owner/repo` they let a
+    pass prune every real Forgejo PR store entry (a replaced map, ar-12844), and GitHub still reads."""
     exporter = read_sync("exporter") if exporter is None else exporter
     if "repos" not in exporter:
         raise OSError(f"no CI repo list: the exporter feed has never answered ({SYNC})")
@@ -53,10 +54,12 @@ def read_repos(exporter=None, pmap=None):
                      if str(t.get(forge) or "").lower() == repo.lower() and t.get("branch")), "main")
 
     host = (pmap.get("forges") or {}).get("forgejo")
-    if exporter.get("forgejo_repos") and not host:
-        raise OSError(f"the feed lists Forgejo repos and {PROJECT_MAP} names no forges.forgejo host")
-    out =[("github", r, base("github", r), None) for r in exporter.get("repos") or []]
-    out += [("forgejo", r, base("forgejo", r), host) for r in exporter.get("forgejo_repos") or []]
+    fj_repos = exporter.get("forgejo_repos") or []
+    if fj_repos and not host:
+        print(f"schedules-sync: no forges.forgejo host in {PROJECT_MAP}: its {len(fj_repos)} Forgejo repos are not read", file=sys.stderr)
+        fj_repos = []
+    out = [("github", r, base("github", r), None) for r in exporter.get("repos") or []]
+    out += [("forgejo", r, base("forgejo", r), host) for r in fj_repos]
     ci = {r.lower() for f, r, _, _ in out if f == "github"}  # a CI repo reads its PRs already
     out += [(PRS_ONLY, t["github"], base("github", t["github"]), None) for t in trackers
             if t.get("prsOnly") and t.get("github") and t["github"].lower() not in ci]
