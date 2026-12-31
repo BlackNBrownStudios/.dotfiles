@@ -86,6 +86,11 @@ pub fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
+/// True when `cmd` runs and exits 0, its output shown: bash's `if cmd; then`.
+pub fn succeeds(cmd: &mut std::process::Command) -> bool {
+    status(cmd).is_ok_and(|s| s.success())
+}
+
 /// `$k`, empty when unset or not unicode. A test's held script may set it for its own thread (`test_util::calls`).
 pub fn var(k: &str) -> String {
     #[cfg(any(test, feature = "fixtures"))]

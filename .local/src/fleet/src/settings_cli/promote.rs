@@ -8,6 +8,7 @@ use crate::checkout_work::git;
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
 use agent_core::settings::{promote::edited, Settings};
 use fleet_base::json::{self, Value};
+use fleet_base::succeeds;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -137,11 +138,6 @@ fn plan(cx: &Cx, s: &Settings, key: &str) -> Result<Vec<(String, String, String)
         out.push(("line+".into(), s.conf_key(grp, key), s.conf_path(grp, key)));
     }
     Ok(out)
-}
-
-/// A git command run with its output shown, as bash's plain call; true when it exits 0.
-fn ok(cmd: &mut Command) -> bool {
-    fleet_base::status(cmd).is_ok_and(|s| s.success())
 }
 
 impl<'a> Promote<'a> {
@@ -313,14 +309,14 @@ impl<'a> Promote<'a> {
         let top = Path::new(&r.top);
         let wt = self.wt(&r.top);
         let trunk = base.split_once('/').map_or(base.as_str(), |(_, b)| b);
-        if !ok(git(top).args(["fetch", "-q", &r.remote, trunk])) {
+        if !succeeds(git(top).args(["fetch", "-q", &r.remote, trunk])) {
             return self.fail(format!("cannot fetch {base}"));
         }
-        if !ok(git(top)
-            .args(["worktree", "add", "-q", "-b", branch])
+        let mut cut = git(top);
+        cut.args(["worktree", "add", "-q", "-b", branch])
             .arg(&wt)
-            .arg(base))
-        {
+            .arg(base);
+        if !succeeds(&mut cut) {
             return self.fail(format!("cannot cut {branch} from {base} in {} (a branch of that name is left from an earlier promote: delete it)", r.top));
         }
         for e in edits.iter().filter(|e| e.top == r.top) {
@@ -335,9 +331,9 @@ impl<'a> Promote<'a> {
                     format!("cannot promote {key} in {} at {base}: {why}", e.rel),
                 );
             }
-            ok(git(&wt).args(["add", "--", &e.rel]));
+            succeeds(git(&wt).args(["add", "--", &e.rel]));
         }
-        if !ok(git(&wt).args(["commit", "-q", "-m", &self.title])) {
+        if !succeeds(git(&wt).args(["commit", "-q", "-m", &self.title])) {
             return self.undo(
                 top,
                 &wt,
@@ -347,7 +343,7 @@ impl<'a> Promote<'a> {
                 ),
             );
         }
-        if !ok(git(&wt).args(["push", "-q", "-u", &r.remote, branch])) {
+        if !succeeds(git(&wt).args(["push", "-q", "-u", &r.remote, branch])) {
             return self.undo(
                 top,
                 &wt,
