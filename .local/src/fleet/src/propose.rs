@@ -422,7 +422,7 @@ impl Store {
             }
             return Ok(0);
         }
-        let id = fleet_base::sha256::hex(a.key.as_bytes())[..12].to_string();
+        let id = agent_core::sha256::hex(a.key.as_bytes())[..12].to_string();
         let expires = epoch_of(&format!("+{} days", self.ttl))
             .map(utc_z)
             .unwrap_or_default();
