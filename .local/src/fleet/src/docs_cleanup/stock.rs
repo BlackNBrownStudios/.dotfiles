@@ -57,10 +57,8 @@ pub(super) fn scan_and_publish(n: &Night) {
 
 /// One repo list's scan: shape-grow's exit, or 2 when the scan could not run.
 fn scan(n: &Night, err: &File) -> i32 {
-    let home = PathBuf::from(crate::var("HOME"));
-    let repos = crate::env_set("COPY_STOCK_REPOS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config/agentctl/copy-stock-repos"));
+    let home = PathBuf::from(fleet_base::var("HOME"));
+    let repos = home.join(".config/agentctl/copy-stock-repos");
     let root = crate::env_set("COPY_STOCK_MIRRORS")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".cache/agentctl/copy-stock"));
@@ -123,7 +121,7 @@ fn over_docs(n: &Night, err: &File, mirrors: &[(String, PathBuf)]) -> Result<(),
         if let Ok(e) = err.try_clone() {
             sg.stderr(e);
         }
-        let (rc, out) = crate::code_and_out(&mut sg);
+        let (rc, out) = fleet_base::code_and_out(&mut sg);
         if rc != 0 {
             return Err(say(
                 err,
@@ -166,8 +164,13 @@ impl Fetch<'_> {
                 return Err(2);
             }
         }
+        let auth = self.auth(url);
         let mut git = Command::new("timeout");
-        git.arg(FETCH_HANG_S).arg("git").args(self.auth(url));
+        git.arg(FETCH_HANG_S).arg("git").args(&auth);
+        if let (false, Some(hosts)) = (auth.is_empty(), &self.hosts) {
+            // The helper reads the list this scan resolved, the conf's included, so it needs no fleet-forge.
+            git.env("SO_FORGEJO_HOSTS", &hosts.0);
+        }
         git.arg("-C")
             .arg(m)
             .args(["fetch", "-q", "--depth", "1", "--no-tags"]);
@@ -219,7 +222,7 @@ fn fills(host: &str) -> bool {
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let Ok(mut child) = crate::spawn(&mut c) else {
+    let Ok(mut child) = fleet_base::spawn(&mut c) else {
         return false;
     };
     if let Some(mut stdin) = child.stdin.take() {
@@ -235,7 +238,7 @@ fn run_into(cmd: &mut Command, err: &File, out: Option<File>) -> i32 {
     };
     let o: Stdio = out.map_or_else(|| o.into(), Into::into);
     cmd.stdin(Stdio::null()).stdout(o).stderr(e);
-    crate::status(cmd).map_or(127, crate::rc_of)
+    fleet_base::status(cmd).map_or(127, crate::rc_of)
 }
 
 /// A line in the scan's error file; 2, the exit of a scan that could not run.

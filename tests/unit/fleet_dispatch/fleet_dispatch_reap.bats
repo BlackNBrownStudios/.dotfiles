@@ -309,15 +309,25 @@ esac; exit 0'
   assert_equal "$(adds)" 1
 }
 
-@test "reconcile_plans leaves the loose rows of a plan its session holds: the file unchanged, nothing filed (ar-9122)" {
+@test "reconcile_plans takes the loose rows of a plan its session holds, and files nothing on it (ar-12660)" {
   in_flight_loose_plan
   stub agent-ask 'echo gone-session'
   local before; before="$(cat "$SANDBOX/orphan.md")"
   run reconcile_plans
   assert_success
   assert_equal "$(adds)" 0
-  assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
-  # NEGATIVE CONTROL: the session gone, the same pass takes the row
+  grep -qxF -- '- [ ] P3 close out ar-91: fix(x): found under the epic (takes ar-91) (independent)' "$SANDBOX/orphan.md"
+  grep -q 'to orphan.md; its session holds it, so none is filed' "$FLEET_DISPATCH_JOURNAL"
+  # the KPI reads 0: the phase takes the row
+  run plans_loose
+  assert_success
+  assert_output ''
+  # a second pass adds no second line
+  run reconcile_plans
+  assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
+  assert_equal "$(adds)" 0
+  # NEGATIVE CONTROL: the same row under the plan once its session is gone is taken and filed
+  printf '%s\n' "$before" > "$SANDBOX/orphan.md"
   stub agent-ask 'echo other-session'
   run reconcile_plans
   assert_equal "$(adds)" 1
@@ -595,7 +605,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug)" 'verify-gm-5-4'
   # a returned item keeps the slug spent
-  agent-queue return verify-gm-5-4 --why 'not now' >/dev/null
+  agent-queue return verify-gm-5-4 --class hand --why 'not now' >/dev/null
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued,held | jq -r .slug)" ''
 }
@@ -765,7 +775,7 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   agent-queue drop verify-gm-5-3 >/dev/null
   agent-queue move verify-gm-6-2 done --status ok >/dev/null
   printf '7\tfix(ui): lobby join button #p:game #of/gm-6\n' > "$NOTES_FIXTURE/outbox"
-  agent-queue return verify-gm-7-4 --why 'not now' >/dev/null
+  agent-queue return verify-gm-7-4 --class hand --why 'not now' >/dev/null
   agent-queue move verify-gm-8-1 done --status ok >/dev/null
   run reconcile_epics
   assert_success

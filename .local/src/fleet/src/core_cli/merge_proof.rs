@@ -72,9 +72,9 @@ mod tests {
     fn a_path_with_no_repo_has_no_answer_and_a_bad_call_is_usage() {
         assert_eq!(code(&["ref", "/nonexistent/repo"]), 1);
         assert_eq!(code(&["branch", "/nonexistent/repo"]), 1);
-        assert_eq!(code(&["ref"]), crate::EX_USAGE);
-        assert_eq!(code(&["tip", "."]), crate::EX_USAGE);
-        assert_eq!(code(&["check", "."]), crate::EX_USAGE);
+        assert_eq!(code(&["ref"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["tip", "."]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["check", "."]), fleet_base::EX_USAGE);
     }
 
     #[test]

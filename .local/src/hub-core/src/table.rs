@@ -521,6 +521,15 @@ pub fn detail_json<D: Serialize, R: Row + Serialize>(
     serde_json::to_string(&v).map_err(|e| e.to_string())
 }
 
+/// List `name`'s place in a page's roster of `(name, view-key prefix)` lists, the first when
+/// none is named so.
+pub fn place(roster: &[(&str, &str)], name: &str) -> usize {
+    roster
+        .iter()
+        .position(|(n, _)| *n == name)
+        .unwrap_or_default()
+}
+
 /// Keeps page `page` (from 1; past the last reads the last) of `per` rows of a view and lays the
 /// summary's links beside them. A view that fits on one page is left whole and unpaged.
 pub fn page<R: Row>(rows: &mut Vec<&R>, table: &mut Summary, page: usize, per: usize) {
@@ -571,7 +580,12 @@ pub fn legend_pairs(l: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 pub fn legend<R: Row>() -> Option<String> {
-    let parts: Vec<String> = R::LEGEND.iter().map(|(w, m)| format!("{w}: {m}")).collect();
+    legend_of(R::LEGEND)
+}
+
+/// [`legend`] of a table whose words are not a `Row`'s (the hub TUI's Flow chips).
+pub fn legend_of(l: &[(&str, &str)]) -> Option<String> {
+    let parts: Vec<String> = l.iter().map(|(w, m)| format!("{w}: {m}")).collect();
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
@@ -853,15 +867,11 @@ impl View {
         }
     }
 
-    /// The TUI's `f`: the next state chip, back to every row after the last. A table that hides
-    /// its empty chips steps with `cycle_shown`, which has the rows.
-    pub fn cycle_state<R: Row>(&mut self) {
-        debug_assert!(
-            !R::HIDE_EMPTY,
-            "{} hides empty chips: use cycle_shown",
-            R::COLUMNS[0]
-        );
-        self.state = next_of(&R::STATES[1.min(R::STATES.len())..], &self.state);
+    /// The TUI's `f`: the next of `chips` (a table's state chips, the first, every row, left
+    /// out), back to every row after the last. A table that hides its empty chips steps with
+    /// `cycle_shown`, which has the rows.
+    pub fn cycle_state(&mut self, chips: &[&str]) {
+        self.state = next_of(chips, &self.state);
     }
 
     /// `f` over the chips `states` draws for these rows, so a hidden empty chip is never stepped on.
@@ -871,9 +881,10 @@ impl View {
         self.state = next_of(&shown, &self.state);
     }
 
-    /// The TUI's `s`: sort by the next column, descending, back to the table's order after the last.
-    pub fn cycle_sort<R: Row>(&mut self) {
-        self.sort = next_of(R::COLUMNS, &self.sort);
+    /// The TUI's `s`: sort by the next of `cols`, descending, back to the table's order after the
+    /// last.
+    pub fn cycle_sort(&mut self, cols: &[&str]) {
+        self.sort = next_of(cols, &self.sort);
         self.dir = Dir::Desc;
     }
 
@@ -1225,20 +1236,20 @@ mod tests {
     #[test]
     fn the_tui_keys_cycle_and_come_back_to_the_start() {
         let mut v = View::default();
-        v.cycle_state::<T>();
+        v.cycle_state(&T::STATES[1..]);
         assert_eq!(v.state, "live");
-        v.cycle_state::<T>();
-        v.cycle_state::<T>();
+        v.cycle_state(&T::STATES[1..]);
+        v.cycle_state(&T::STATES[1..]);
         assert!(v.state.is_empty());
         v.flip();
         assert!(v.is_default(), "no sort, nothing to flip");
         for c in T::COLUMNS {
-            v.cycle_sort::<T>();
+            v.cycle_sort(T::COLUMNS);
             assert_eq!(v.sort, *c);
         }
         v.flip();
         assert_eq!(v.dir, Dir::Asc);
-        v.cycle_sort::<T>();
+        v.cycle_sort(T::COLUMNS);
         assert!(v.is_default());
     }
 

@@ -7,12 +7,13 @@
 
 use super::op::{item, line, Ops};
 use super::pace::{cluster_login, has_tag, words_name};
+use super::stack::cut_dir;
 use super::trainee_gate::repo_path;
 use super::{grants, key_text, sys};
-use crate::call::need;
 use crate::dispatch_constants::setting;
 use crate::hosts::lease_holder;
-use crate::json::Value;
+use fleet_base::call::need;
+use fleet_base::json::Value;
 
 const CLUSTER: &str = "cluster login";
 const SSH: &str = "fleet ssh";
@@ -142,7 +143,8 @@ impl Lease {
         let mut causes = self.named(it);
         let mut grant = String::new();
         if !causes.contains(&CLUSTER) && !causes.contains(&SSH) {
-            let dir = repo_path(&self.map, &key_text(it, "project"));
+            let own = repo_path(&self.map, &key_text(it, "project"));
+            let dir = cut_dir(&self.map, it, &own).unwrap_or(own);
             if let Some(g) = (self.grant)(&dir) {
                 causes.push(GRANT);
                 grant = g;
@@ -169,7 +171,7 @@ pub(crate) const OPS: &Ops = &[("lease-why", &["--host"], 0, |c| {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()

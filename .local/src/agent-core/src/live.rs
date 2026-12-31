@@ -187,14 +187,12 @@ mod tests {
     use std::fs;
 
     struct Sandbox {
-        root: PathBuf,
+        root: crate::scratch::Scratch,
     }
 
     impl Sandbox {
         fn new(tag: &str) -> Sandbox {
-            let root =
-                std::env::temp_dir().join(format!("agent-core-live-{tag}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&root);
+            let root = crate::scratch::Scratch::new(&format!("agent-core-live-{tag}"));
             fs::create_dir_all(root.join("home")).unwrap();
             fs::create_dir_all(root.join("proc")).unwrap();
             Sandbox { root }
@@ -223,12 +221,6 @@ mod tests {
             let f = d.join(name);
             fs::write(&f, body).unwrap();
             f
-        }
-    }
-
-    impl Drop for Sandbox {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.root);
         }
     }
 

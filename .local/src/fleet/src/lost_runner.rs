@@ -3,7 +3,7 @@
 //! booted. One line a lost job and nothing for a red that lost none, so a caller (agent-land on a red
 //! check, fix-ci step 2) appends the output as it is.
 //!
-//! A job lost its runner when one of its failure annotations matches `LOST_RUNNER_RE` ("The
+//! A job lost its runner when one of its failure annotations matches `LOST_RE` ("The
 //! self-hosted runner: X lost communication with the server", "The runner has received a shutdown
 //! signal"). The machine is the node `kube_pod_info` names for the runner's pod (an ARC runner's name
 //! is its pod's), else the host `github_runner_state` gives the runner; its boot is
@@ -12,19 +12,19 @@
 //! seen up (its old boot's last scrape) before the job ended, since GitHub ends a lost job minutes
 //! after the runner goes quiet (ms-a2, 2026-12-30: down 20:14, job ended 20:23, booted 20:24 UTC, a
 //! house power cut; ar-12615). A last boot before the start says the machine stayed up and the
-//! runner went. `LOST_RUNNER_RE` is a POSIX ERE (no `\d`, `\s` or `(?i)`). `<owner/repo>` may be gh's `{owner}/{repo}`; a job id of `-`
+//! runner went. `LOST_RE` is a POSIX ERE (no `\d`, `\s` or `(?i)`). `<owner/repo>` may be gh's `{owner}/{repo}`; a job id of `-`
 //! (a check that is no job) is skipped.
 //! Why: deskslim-1 rebooted at 09:04 on 2026-12-02 and cut every job on it; the reds read "lost
 //! communication" and nothing named the machine or the reboot (ar-7471).
 
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use agent_core::fmt::dur_secs;
 use agent_core::prom;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::process::Command;
 
-const DEFAULT_RE: &str = "lost communication with the server|runner has received a shutdown signal";
+const LOST_RE: &str = "lost communication with the server|runner has received a shutdown signal";
 const OWN_EXIT: &str = "^Process completed with exit code [0-9]+[.]?$";
 
 /// A machine's boot by host (`cc:host_instance`) and by node name (`node_uname_info`), so a k8s node
@@ -35,7 +35,7 @@ const BOOT_SERIES: &str = "node_boot_time_seconds * on (instance) group_left (ho
 fn gh_api(path: &str, extra: &[&str]) -> Option<String> {
     let mut cmd = Command::new("gh");
     cmd.arg("api").arg(path).args(extra);
-    let out = crate::output(&mut cmd).ok()?;
+    let out = fleet_base::output(&mut cmd).ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -294,7 +294,7 @@ pub fn main(args: &[String]) -> i32 {
         eprintln!("usage: ci-lost-runner <owner/repo> <job id>[,<job id>...]");
         return 2;
     };
-    let re = Ere::new(&std::env::var("LOST_RUNNER_RE").unwrap_or_else(|_| DEFAULT_RE.to_string()));
+    let re = Ere::new(LOST_RE);
     let now = clock::now_f64() as i64;
     let mut last = None;
     for id in ids.split(',').flat_map(|s| s.split_whitespace()) {

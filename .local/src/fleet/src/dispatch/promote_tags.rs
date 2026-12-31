@@ -4,7 +4,7 @@
 use super::board::strip_box;
 use crate::ask::scope::TAG as WORKFLOW_SCOPE;
 use crate::board_keys::BOARD_TAGS_ERE;
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 
 /// Each row hashtag that gives its item a tag. `#requested` puts the item in the requested class
 /// (classes.json); `#needs/cluster` routes it to the machine with the cluster login and rbw; the other
@@ -28,7 +28,7 @@ fn untagged(text: &str) -> &str {
 
 /// The task promote gives a row's item: the row's words, its checkbox and leading #tags cut, so a row
 /// filed as `#from/fleet-bench check(alert): ...` gives an item whose title starts with its key, which
-/// brief.rs's cause_line, spent-asks' red_family and triage_kind read.
+/// brief.rs's cause_line and triage/asks.rs red_family and family.rs kind read.
 pub(super) fn row_task(text: &str) -> String {
     untagged(strip_box(text)).to_string()
 }
@@ -108,7 +108,7 @@ pub(super) fn bake_days(details: &str) -> Option<i64> {
 
 /// The row's `#at/` tag for the minute `t` falls in, rounded up so it never clears before the wait is over.
 pub(super) fn at_tag(t: i64) -> String {
-    let m = crate::clock::local_minute(t + 59);
+    let m = fleet_base::clock::local_minute(t + 59);
     let (day, time) = m.split_once('T').unwrap_or((&m, ""));
     format!("at/{day}/{}", time.replace(':', ""))
 }
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn an_at_tag_rounds_up_to_the_minute() {
-        let t = crate::clock::local_epoch("2026-12-02T10:00").unwrap();
+        let t = fleet_base::clock::local_epoch("2026-12-02T10:00").unwrap();
         assert_eq!(at_tag(t), "at/2026-12-02/1000");
         assert_eq!(at_tag(t + 1), "at/2026-12-02/1001");
     }

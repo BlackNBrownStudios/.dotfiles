@@ -49,6 +49,38 @@ gh_head() {
   assert_output --partial '/fix-ci o/game#2'
 }
 
+# ar-12812: 21 of the 29 PRs pr-blocked named on 2026-12-31 sat in conflict owned by an item returned to its board row,
+# which waits on that row's gate, and adopt-prs took no PR with an owner. Each now gets a keeper that fixes it, lands nothing.
+@test "adopt-prs: a blocked PR of an item returned to its row gets a fix-ci keeper for that item, once per head" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  local h=0123456789abcdef0123456789abcdef01234567 back='{"slug":"ar-1","state":"done","returned":"agent-runtime:ar-1"}'
+  # owned <ref> <checks> <mergeable> <owner> -- stranded()'s blocked PR, owned as fleet-bench's owners reads it
+  owned() { stranded "$1" "$2" "$3" "" blocked; jq -c --argjson o "$4" 'if .ref == $r then .owner = $o else . end' --arg r "$1" "$SANDBOX/prs.jsonl" > "$SANDBOX/prs.tmp"; mv "$SANDBOX/prs.tmp" "$SANDBOX/prs.jsonl"; }
+  owned o/game#4 SUCCESS CONFLICTING "$back"
+  owned o/game#5 FAILURE MERGEABLE "$back"
+  # NEGATIVE CONTROLS: a live owner works its PR, and a held returned item's PR stays parked
+  owned o/game#6 FAILURE CONFLICTING '{"slug":"ar-2","state":"running"}'
+  owned o/game#7 FAILURE CONFLICTING '{"slug":"ar-3","state":"done","returned":"agent-runtime:ar-3","held":"hold/x"}'
+  gh_head
+  run adopt_prs
+  assert_success
+  assert_output --partial 'adopted o/game#4 as pr-o-game-4-keep-0123456 (fix-ci for ar-1)'
+  assert_equal "$(agent-queue show pr-o-game-4-keep-0123456 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries, .keeps, .from] | join("|")')" "queued|o/game#4|fix|1 $h conflict|ar-1|auto:adopt"
+  assert_equal "$(agent-queue show pr-o-game-5-keep-0123456 --json | jq -r '[.state, .pr_owner, .fix_tries, .keeps] | join("|")')" "queued|fix|1 $h|ar-1"
+  refute_output --partial 'o/game#6'
+  refute_output --partial 'o/game#7'
+  # Its session fixes the conflict and is told the returned item lands it, never a lander
+  run item_brief "$(agent-queue show pr-o-game-4-keep-0123456 --json)" claude
+  assert_output --partial '/fix-ci o/game#4'
+  assert_output --partial 'its item ar-1 went back to its board row'
+  assert_output --partial 'Never close the PR either: ar-1 lands it'
+  refute_output --partial 'the human merges it'
+  # once per head: the same report adopts nothing more
+  run adopt_prs
+  refute_output --partial 'adopted'
+}
+
 @test "adopt-prs: a stranded PR that changes .github/workflows is stamped needs:workflow-scope, one too big for GitHub's files list from the checkout, one that does not is not (ar-8572)" {
   # #23's diff is too big for GitHub to list (422 not_available): so_gh_pr_files reads base...head from the project's
   # clone, whose remote is named o/game so so_pr_dir trusts it; its head adds a workflow.

@@ -80,20 +80,26 @@ ci_download() {
   ls -1dt "$BUILD_DIR/ci"/* | tail -n +3 | while IFS= read -r old; do rm -rf "$old"; done
 }
 
-# ci_bins <rev> <dir> <bin>... -> 0 with each <bin> of CI's deploy build of <rev> in <dir>; else 1, and CI_BINS_WHY.
+# built_key <dir> <target dir> -> the file build_crate (dotfiles-autopull) stamps the last build of <dir> in: one per member or crate, since
+# members share a target dir, so dropping one (ci_bins) leaves the others' builds current.
+built_key() { printf '%s/built-key.%s\n' "$2" "${1##*/}"; }
+
+# ci_bins <rev> <dir> <stamp> <bin>... -> 0 with each <bin> of CI's deploy build of <rev> in <dir>, and <stamp> (built_key
+# of the crate they are) gone; else 1, and CI_BINS_WHY.
 ci_bins() {
-  local into=$2 b
+  local into=$2 stamp=$3 b
   ci_build "$1" || return 1
-  shift 2
+  shift 3
   ci_has "$@" || return 1
   # cargo's stamp says these files are its own build of another key (build_crate): with CI's in their place it is not.
-  mkdir -p "$into" && rm -f "$into"/../built-key.* || { CI_BINS_WHY="$into cannot be written"; return 1; }
+  # Only this crate's: another member's in the shared target dir still names what cargo built there.
+  mkdir -p "$into" && rm -f "$stamp" || { CI_BINS_WHY="$into cannot be written"; return 1; }
   for b in "$@"; do
     install -m 755 "$CI_BINS_DIR/$b" "$into/$b" || { CI_BINS_WHY="$b could not be copied"; return 1; }
   done
 }
 
-# ci_or_kept staged|after -> true when build_at is done with its crate (its locals rev, rel, crate and bins): CI's build of
+# ci_or_kept staged|after -> true when build_at is done with its crate (its locals rev, rel, crate, member and bins): CI's build of
 # it is in place, or the binary on disk stays, since this machine compiles nothing or CI is still building <rev>
 # (ci_running) and the crate is a workspace member (CI never builds a hand-made one). False: cargo builds it.
 # shellcheck disable=SC2154 # build_at's locals
@@ -103,7 +109,10 @@ ci_or_kept() {
   # 4c746910 missed at 15:29, CI's build landed at 15:34, and the round still compiled hub at 15:35 (2026-12-30, ar-12463).
   [ "$1" != after ] || CI_BINS_MISS=''
   # shellcheck disable=SC2086 # bins is a list of names
-  if ci_bins "$rev" "$BUILD_TREE/target/$rel/release" $bins; then
+  if ci_bins "$rev" "$BUILD_TREE/target/$rel/release" "$(built_key "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel")" $bins; then
+    # The stamp a cargo success leaves (build_crate): these files are the build at this key, so a served crate CI put in
+    # place reads current (served_preempt) and cargo does not build it again.
+    printf '%s\n' "$key $bins" >"$(built_key "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel")"
     for b in $bins; do new+="$crate/target/release/$b"$'\n' CI_TOOK+=" $b "; done
     [ "$1" != after ] || after_installed "$new"
     BUILT+=$new

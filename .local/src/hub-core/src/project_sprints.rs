@@ -208,7 +208,7 @@ pub fn last_scores(cards: &[Card]) -> Vec<LastScore> {
                 profile: c.profile.clone(),
                 project: c.project.clone(),
                 version: w.version.clone(),
-                line: w.line.clone(),
+                line: Shown::note(&w.line),
             })
         })
         .collect()
@@ -332,7 +332,7 @@ mod tests {
             project: "game".into(),
             last_window: Some(LastWindow {
                 version: "v0.5.6".into(),
-                line: Shown::note("score"),
+                line: "score".into(),
             }),
             ..Default::default()
         };

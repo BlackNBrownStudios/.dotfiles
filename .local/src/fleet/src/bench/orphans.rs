@@ -2,16 +2,19 @@
 //! (`orphan-held`). Shared links_rules.rs finds the orphaned rows; these take its
 //! rows as a JSON array (`--rows`) or the chain-links lines on stdin. The
 //! sightings code also keeps ready_unstarted_h's first sightings (ready.rs), under its own name.
-//! `stores_behind` is the store sync gate.
+//! `started` is board_orphan_started's one reader: the count kpi, chain and ledger print and the
+//! line naming its rows under the chain table are both one call of it (`store orphan-held`), so one
+//! run cannot print three values (ar-12833: null in kpi, 1 in chain, 0 in ledger on 2026-12-31).
+//! `stores_behind` is the store sync gate it applies.
 //! board_orphan_started joins the queue (~/.agent) and the board (~/.notes), each synced across hosts
 //! on its own, so while one is behind, a row closed on another host reads as a started row no item
 //! owns: store-sync-fresh's red, not an orphan, so the KPI reads `?` (ar-6517: razer-laptop's notes
 //! sync stopped 2026-12-02 11:08 to 16:54, and rows closed on cachyos tripped it twice). The probe
 //! runs only for a count of 1 or more, as it reaches every worker.
 
-use crate::clock::epoch;
-use crate::json::{self, Value};
 use agent_core::files::{flock_within, Mode};
+use fleet_base::clock::epoch;
+use fleet_base::json::{self, Value};
 use std::fs::{self, OpenOptions};
 use std::path::Path;
 
@@ -165,6 +168,58 @@ fn sight(s: &Sight, rows: &[String], wait: u64) -> Result<Vec<(String, f64)>, St
     Ok(all)
 }
 
+/// One reading of board_orphan_started: the rows held past the reap's grace, or the store sync
+/// that is behind, while the rows cannot be told from rows closed on another host.
+#[derive(Debug, PartialEq)]
+pub enum Started {
+    Rows(Vec<String>),
+    Behind(String),
+}
+
+/// The words before a sync's red line, in the note under the table and on stderr.
+const BEHIND_NOTE: &str =
+    "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): ";
+
+impl Started {
+    /// The count the KPI prints: how many rows, `?` while a store sync is behind.
+    pub fn count(&self) -> String {
+        match self {
+            Started::Rows(r) => r.len().to_string(),
+            Started::Behind(_) => "?".into(),
+        }
+    }
+
+    /// The line under the chain table: the rows it counts, or the sync that is behind; nothing for none.
+    pub fn note(&self) -> String {
+        match self {
+            Started::Rows(r) if r.is_empty() => String::new(),
+            Started::Rows(r) => format!("board_orphan_started: {}\n", r.join(", ")),
+            Started::Behind(l) => format!("{BEHIND_NOTE}{l}\n"),
+        }
+    }
+}
+
+/// board_orphan_started's one reader: `rows` held past the reap's grace ([`held`], `keep` the same),
+/// and with `probe` (BENCH_SYNC_CMD) a count of 1 or more is [`Started::Behind`] while a store sync is
+/// behind. The probe runs only then, as it reaches every worker; `cache` keeps its answer a pass.
+pub fn started(
+    s: &Sight,
+    rows: &[String],
+    keep: Option<u64>,
+    probe: Option<&str>,
+    cache: Option<&Path>,
+) -> Result<Started, String> {
+    let held = held(s, rows, keep)?;
+    let behind = match probe {
+        Some(p) if !held.is_empty() => stores_behind(p, cache),
+        _ => String::new(),
+    };
+    Ok(match behind.is_empty() {
+        true => Started::Rows(held),
+        false => Started::Behind(behind),
+    })
+}
+
 /// The file under the read cache that holds one pass's answer, so the probe's ssh to each worker
 /// runs once a pass.
 const BEHIND_CACHE: &str = "stores-behind";
@@ -177,7 +232,7 @@ const BEHIND_REDS: [&str; 3] = ["store sync stuck", "store sync stale", "store s
 /// run with stdout and stderr as one text. Only exit 1 with a red line is a sync behind: any other
 /// failure is a probe that could not say, so the rows still count. Each answer says why on stderr.
 /// With `cache` (the pass's read cache dir) the first answer is kept there and read back after.
-pub fn stores_behind(probe: &str, cache: Option<&Path>) -> String {
+fn stores_behind(probe: &str, cache: Option<&Path>) -> String {
     let kept = cache.map(|d| d.join(BEHIND_CACHE));
     if let Some(f) = kept.as_ref().filter(|f| f.exists()) {
         return read(f);
@@ -214,7 +269,7 @@ fn behind_of(probe: &str, rc: i32, out: &str) -> (String, Option<String>) {
     match red.filter(|_| rc == 1) {
         Some(l) => (
             l.to_string(),
-            Some(format!("board_orphan_started: not counted while a store sync is behind (store-sync-fresh): {l}")),
+            Some(format!("{BEHIND_NOTE}{l}")),
         ),
         None if rc == 0 => (String::new(), None),
         None => (
@@ -227,7 +282,7 @@ fn behind_of(probe: &str, rc: i32, out: &str) -> (String, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{logging_stub, stub_last_call, write, Scratch};
+    use fleet_base::test_util::{logging_stub, stub_last_call, write, Scratch};
 
     #[test]
     fn behind_of_reads_a_sync_behind_only_from_exit_1_with_a_red_line() {
@@ -381,5 +436,31 @@ mod tests {
             Some(1)
         )
         .is_err());
+    }
+
+    #[test]
+    fn started_gives_the_count_and_the_note_one_reading() {
+        let s = Scratch::new("orphan-started");
+        let (bin, cache) = (s.0.join("bin"), s.0.join("cache"));
+        let at = |now| sight_at(&s.0, now);
+        let stub = logging_stub(&bin, 1, "notes store sync stuck: a merge conflict\n");
+        // nothing held yet: no rows, and the probe is not asked
+        let none = started(&at(1000), &rows(&["p:1"]), Some(5), Some(&stub), None).unwrap();
+        assert_eq!((none.count(), none.note()), ("0".into(), String::new()));
+        assert_eq!(stub_last_call(&bin), "");
+        let held = started(&at(1040), &rows(&["p:1"]), Some(5), None, None).unwrap();
+        assert_eq!(held, Started::Rows(rows(&["p:1"])));
+        assert_eq!(
+            (held.count(), held.note()),
+            ("1".into(), "board_orphan_started: p:1\n".into())
+        );
+        // a sync behind turns the same rows into no reading, in the count and the note alike
+        fs::create_dir_all(&cache).unwrap();
+        let behind = started(&at(1041), &rows(&["p:1"]), None, Some(&stub), Some(&cache)).unwrap();
+        assert_eq!(behind.count(), "?");
+        assert_eq!(
+            behind.note(),
+            "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): notes store sync stuck: a merge conflict\n"
+        );
     }
 }

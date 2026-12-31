@@ -2,9 +2,9 @@
 //! no session logging it.
 
 use super::{window_start, Ctx, Inputs, Pair};
-use crate::clock::epoch;
-use crate::json::Value;
 use agent_core::transcript::model_alias as alias;
+use fleet_base::clock::epoch;
+use fleet_base::json::Value;
 use std::collections::BTreeMap;
 
 /// Since when a report split `by` counts subagent runs: only by role, and not by class, which no
@@ -30,15 +30,23 @@ pub(super) fn subagent_pairs(ctx: &Ctx, i: &Inputs) -> BTreeMap<Pair, usize> {
     let Some(since) = subagents_since(i.by, i.now, i.days) else {
         return out;
     };
-    for run in ctx.o.values().flat_map(|row| subagent_runs(row, since)) {
+    let runs = ctx
+        .o
+        .values()
+        .flat_map(|row| subagent_runs(row, since).map(move |r| (row, r)));
+    for (row, run) in runs {
         let role = run.at("type").as_str().filter(|t| !t.is_empty());
-        let pair = (
-            Some(alias(&run.at("model").text())),
-            ctx.rt.default.clone(),
-            None,
-            Some(role.unwrap_or("_unscoped").to_string()),
-            ctx.ln.then(|| "unrouted".to_string()),
-        );
+        let pair = Pair {
+            model: Some(alias(&run.at("model").text())),
+            run_type: ctx.rt.default.clone(),
+            class: None,
+            role: Some(role.unwrap_or("_unscoped").to_string()),
+            lane: ctx.ln.then(|| "unrouted".to_string()),
+            harness: ctx.hn.then(|| ctx.rt.harness(row).to_string()),
+            account: ctx
+                .ac
+                .then(|| super::text_or(row.at("account"), "unrecorded")),
+        };
         *out.entry(pair).or_insert(0) += 1;
     }
     out
@@ -48,7 +56,7 @@ pub(super) fn subagent_pairs(ctx: &Ctx, i: &Inputs) -> BTreeMap<Pair, usize> {
 mod tests {
     use super::super::models_json;
     use super::super::tests::{inputs, rt, v};
-    use crate::json::Value;
+    use fleet_base::json::Value;
 
     #[test]
     fn a_role_split_counts_each_subagent_run_once_under_its_agent_type() {

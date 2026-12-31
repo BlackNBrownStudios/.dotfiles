@@ -3,7 +3,7 @@
 //! object's last member in the indent or one-line style that member uses; nothing is written
 //! unless the result parses equal to the edit made on the parsed registry.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// A member's value that should hold an object does not.
 const NOT_OBJECT: &str = "the registry holds a non-object where an object was expected";

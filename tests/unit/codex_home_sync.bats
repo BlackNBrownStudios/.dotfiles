@@ -77,7 +77,7 @@ J
     assert_output --partial "/.claude/hooks/$g"
   done
   run jq -r '.hooks.Stop[].hooks[].command' "$PUB/.config/codex/hooks.json"
-  assert_output "$(printf '%s\n' 'bash $HOME/.claude/hooks/pre-stop-checks.sh --checks-only' 'bash $HOME/.claude/hooks/codex-item-stop.sh')"
+  assert_output "$(printf '%s\n' '$HOME/.local/bin/sessions stop --checks-only' 'bash $HOME/.claude/hooks/codex-item-stop.sh')"
 }
 
 # deny <entry>... -- a Claude settings.json whose permissions.deny holds these entries.

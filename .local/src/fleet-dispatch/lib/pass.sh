@@ -55,7 +55,7 @@ pass_clear() { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0 PASS_PACED=0; }
 # in room.jsonl beside passes.jsonl (fleet src/dispatch/pass_lines.rs; its fields: docs/contract.md): the items nothing
 # holds, and room the starts that fit them (route.rs fits, room-fits). fleet-bench close_to_start_p90_s reads
 # it: was a start owed after a close (ar-8065). Written once the read's picks are known (room_flush); a queue that does
-# not parse writes nothing. Sets the caller's locals room_line and room_picks (main declares them per verb).
+# not parse writes nothing. Sets the caller's locals room_line and room_picks (main declares them per verb, kick_serve its own).
 room_record() {
   room_flush
   local fits='' runnable='' free=$2 wake=${KICK_WAKE:-} PLACE_QUEUE=$1 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0
@@ -441,12 +441,10 @@ kick_start() {
 }
 
 # kick_serves -- rc 0 when round_wait reads a wake beside a round's launches (kick_serve): in a kick that is no dry
-# run, not inside a serve (whose own launches are waited plainly; a wake during them is the round's next serve),
-# not in a floor's round (FLOOR_QUIET: it starts past the gates on units of its own).
+# run, not inside a serve (whose own launches are waited plainly; a wake during them is the round's next serve).
 kick_serves() {
   [ "${KICK:-0}" = 1 ] || return 1   # mechanism: KICK is cmd_kick's own mark, never a setting
-  [ "$DRY" != 1 ] && [ -z "${KICK_SERVING:-}" ] || return 1
-  [ "${FLOOR_QUIET:-0}" != 1 ]   # mechanism: a floor's own mark (start_items), never a setting
+  [ "$DRY" != 1 ] && [ -z "${KICK_SERVING:-}" ]
 }
 
 # kick_serve -- round_wait's read of a wake that landed while its round's launches run: the same reads as a kick
@@ -464,14 +462,21 @@ kick_serves() {
 # this round serves no more: a pass waits on the lock (it ends the kick's rounds, which leave the wake unread for the
 # pass or the unit's rewake) or the dispatch hold stands; rc 2 when its launches failed DISPATCH_LAUNCH_FAIL_RUN in a
 # row, which stops the round it serves beside as its own would (start_items).
-kick_serve() {
+# Its room read is a line of its own (room_record's locals), flushed as it returns: the round's own line stays pending until
+# the round's launches settle, so a pick of the round a hold then kept still comes off it (room_pick_back). Why: the serve's
+# read flushed the round's line before those launches ended, so a read whose every pick was held wrote its room with held
+# null and, with the next read none, its closes read unserved (2026-12-30 17:08 to 17:11 on razer, ar-12677); and the
+# round's pick-backs came off the serve's line.
+kick_serve() { local room_line='' room_picks='' room_base='' room_held='' rc; kick_serve_read; rc=$?; room_flush "$rc"; return "$rc"; }
+
+# kick_serve_read -- kick_serve's reads and starts, its rc.
+kick_serve_read() {
   local live room items i words why   # live: pass_room's, kept out of the round's own
   # A launch of the round that failed before the serve gives its units back only once round_wait returns
   # (start_round_one), so the serve takes them again from the fresh read (round_wait's rcs).
-  local slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=0
   local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: " room_reads=''   # round_of: the round it serves beside; room_reads: its own label's
   # The round's own per-pass state (pass_reset) is its, not the serve's.
-  local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
+  local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM='' slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=0
   local -a NO_ROUTE=()
   ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1
@@ -596,15 +601,7 @@ cmd_run() {
   unpark_pr_waits
   pass_room; pass_mark "room$(room_said)"; [ "$DRY" = 1 ] || { hosts_probe_write; pass_mark hosts; candidates_write || true; pass_mark candidates; }
   early_promote; pass_mark promote   # the one promote, before the queue pass reads the queue
-  # The trainee floor starts past a full fleet before the queue order buries what it holds: each trainee's row
-  # and a due batch review (trainee_floor_start, queued or promoted from the board in the same step). With room,
-  # each start takes one of it, so the pass starts no more than before; a park, a hold or an error ends the pass
-  # here. An open sprint's urgent rows, reds and chain successors start first in pass_order, through the full gate.
-  local frc fbefore=${STARTED:-0}
-  trainee_floor_start; frc=$?
-  case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac
-  room=$(( room - ${STARTED:-0} + fbefore )); [ "$room" -ge 0 ] || room=0
-  pass_mark floors
+  # An open sprint's urgent rows, reds and chain successors start first in pass_order, through the full gate.
   if [ "$room" -le 0 ]; then
     local full="$live run units held, none free (this machine's memory room $(host_free "$FLEET_HOST"))$([ -z "$(probed_workers)" ] || echo ', every fleet worker full')"
     # No red, chain or sprint floor goes past a full fleet: their items start first once room frees (pass_order),

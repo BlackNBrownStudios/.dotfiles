@@ -9,9 +9,9 @@ use super::health::{self, Rules};
 use super::pass::Pass;
 use super::{git, tasks};
 use crate::claude_end::claude_end;
-use crate::ere;
-use crate::json;
 use crate::queue::redclose::{self, Progs};
+use fleet_base::ere;
+use fleet_base::json;
 use std::io::Write;
 use std::path::Path;
 
@@ -159,7 +159,7 @@ pub fn edited_work_blockers(p: &Pass, rules: &Rules, rule: &Rule, e: &Edits) -> 
             own: "",
             tops: e.tops,
         };
-        let f = read_fields(&gitfacts::git_facts(p, &checkout), 14, &[' ', '\t', '\n']);
+        let f = read_fields(&gitfacts::git_facts(p, &checkout), 15, &[' ', '\t', '\n']);
         let red = if f[4] == "MERGED" {
             merged_red(p, rules, e, dir, &f[3])
         } else {
@@ -189,7 +189,7 @@ fn merged_red(p: &Pass, rules: &Rules, e: &Edits, dir: &str, pr: &str) -> Option
 }
 
 /// edited_work_blockers' rule over each edited repository but the cwd's and the stores':
-/// `read` gives a repository's 13 git facts and its main red (`-` for none).
+/// `read` gives a repository's 15 git facts and its main red (`-` for none).
 fn edited_with(
     rule: &Rule,
     e: &Edits,
@@ -209,7 +209,7 @@ fn edited_with(
         let facts = |idle: &str| {
             let head: [&str; 18] = [
                 "idle", "0", "0", "0", idle, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &red,
-                "1/1", "-", &f[9], "-", &f[13],
+                "1/1", "-", &f[9], "-", &f[14],
             ];
             // Positions 19 to 27 are unknown here; 28 is the PR's draft flag.
             let mut words = head.map(str::to_string).to_vec();
@@ -259,14 +259,14 @@ pub(crate) fn watch_wait_text(
                 && pr.truthy()
                 && pr.as_str() != Some("")
         });
-        let Some(w) = running
+        let Some((w, item)) = running
             .as_ref()
-            .and_then(redclose::json_watch)
-            .filter(|w| !w.is_empty())
+            .and_then(|v| redclose::json_watch(v).map(|w| (w, v)))
+            .filter(|(w, _)| !w.is_empty())
         else {
             continue;
         };
-        if !redclose::watch_close_held(progs, st, &w, "") {
+        if !redclose::watch_close_held(progs, st, &w, redclose::json_errored(item), "") {
             continue;
         }
         let waits =
@@ -280,7 +280,7 @@ pub(crate) fn watch_wait_text(
 mod tests {
     use super::*;
     use crate::claude_end::End;
-    use std::process::Command;
+    use agent_core::git_fixture::git;
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("stops-{name}-{}", std::process::id()));
@@ -549,9 +549,7 @@ mod tests {
     /// `git init` of `dir`, its toplevel as git prints it.
     fn git_init(dir: &Path) -> String {
         std::fs::create_dir_all(dir).unwrap();
-        let ok = crate::status(Command::new("git").args(["init", "-q"]).arg(dir))
-            .is_ok_and(|s| s.success());
-        assert!(ok, "git init {}", dir.display());
+        git(dir, &["init", "-q"]);
         crate::sessions::waits::top_of(&dir.to_string_lossy()).unwrap()
     }
 
@@ -581,11 +579,11 @@ mod tests {
     ) -> impl FnMut(&str) -> (Vec<String>, String) + 'a {
         move |dir| {
             seen.push(dir.to_string());
-            (read_fields(facts, 14, &[' ']), red.to_string())
+            (read_fields(facts, 15, &[' ']), red.to_string())
         }
     }
 
-    const DIRTY: &str = "1 1 0 - - - 1 branch 0 no - - 0 changed.txt";
+    const DIRTY: &str = "1 1 0 - - - 1 branch 0 no - - 0 - changed.txt";
 
     #[test]
     fn a_merged_pr_main_red_blames_stalls_the_edited_repo() {
@@ -593,7 +591,7 @@ mod tests {
         let other = git_init(&d.join("other"));
         let cwd = git_init(&d.join("cwd"));
         let edited = format!("{other}/file");
-        let merged = "1 0 0 9 MERGED PASS 1 branch 0 no - - 0 -";
+        let merged = "1 0 0 9 MERGED PASS 1 branch 0 no - - 0 - -";
         let mut seen = Vec::new();
         let out = edited_with(
             &bucket_rule(),
@@ -620,10 +618,10 @@ mod tests {
             git_init(&d.join("b")),
             git_init(&d.join("cwd")),
         );
-        let pending = "1 0 1 9 OPEN PENDING 1 branch 0 no - - 0 -";
+        let pending = "1 0 1 9 OPEN PENDING 1 branch 0 no - - 0 - -";
         let mut read = |dir: &str| {
             let f = if dir == a { pending } else { DIRTY };
-            (read_fields(f, 14, &[' ']), "-".to_string())
+            (read_fields(f, 15, &[' ']), "-".to_string())
         };
         let one = format!("{a}/file");
         assert_eq!(
@@ -698,34 +696,12 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
-    /// git in `dir` as a test user, file-protocol submodules allowed.
-    fn sh(dir: &Path, args: &[&str]) {
-        let ok = crate::status(
-            Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-                .args([
-                    "-c",
-                    "commit.gpgsign=false",
-                    "-c",
-                    "protocol.file.allow=always",
-                ])
-                .args(args)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null()),
-        )
-        .is_ok_and(|s| s.success());
-        assert!(ok, "git {args:?} in {}", dir.display());
-    }
-
     /// A worktree under a scratch `$HOME/.worktrees` (dirty_paths reads such a tree as a worktree)
     /// whose submodule pin another writer staged and whose `tracked` file is edited, and a lib dir
     /// whose panel lib sources the real one under that HOME without touching this process's HOME: (lib, tree,
     /// submodule).
     fn foreign_pin_worktree(
-        s: &crate::test_util::Scratch,
+        s: &fleet_base::test_util::Scratch,
     ) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
         let home = s.0.join("home");
         let (sub, bare, d) = (
@@ -734,28 +710,36 @@ mod tests {
             home.join(".worktrees/other"),
         );
         std::fs::create_dir_all(home.join(".worktrees")).unwrap();
-        sh(&s.0, &["init", "-q", sub.to_str().unwrap()]);
-        sh(&sub, &["commit", "-q", "--allow-empty", "-m", "one"]);
-        sh(&s.0, &["init", "-q", "--bare", bare.to_str().unwrap()]);
-        sh(
+        git(&s.0, &["init", "-q", sub.to_str().unwrap()]);
+        git(&sub, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&s.0, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+        git(
             &s.0,
             &["clone", "-q", bare.to_str().unwrap(), d.to_str().unwrap()],
         );
-        sh(
+        git(
             &d,
-            &["submodule", "add", "-q", sub.to_str().unwrap(), "module"],
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                sub.to_str().unwrap(),
+                "module",
+            ],
         );
         std::fs::write(d.join("tracked"), "original\n").unwrap();
-        sh(&d, &["add", "tracked"]);
-        sh(&d, &["commit", "-qm", "init"]);
-        sh(&d, &["push", "-q", "origin", "HEAD:main"]);
-        sh(&d, &["fetch", "-q", "origin"]);
+        git(&d, &["add", "tracked"]);
+        git(&d, &["commit", "-qm", "init"]);
+        git(&d, &["push", "-q", "origin", "HEAD:main"]);
+        git(&d, &["fetch", "-q", "origin"]);
         // Another writer stages a pin bump.
-        sh(&sub, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        git(&sub, &["commit", "-q", "--allow-empty", "-m", "two"]);
         let module = d.join("module");
-        sh(&module, &["fetch", "-q", "origin"]);
-        sh(&module, &["checkout", "-q", "--detach", "origin/HEAD"]);
-        sh(&d, &["add", "module"]);
+        git(&module, &["fetch", "-q", "origin"]);
+        git(&module, &["checkout", "-q", "--detach", "origin/HEAD"]);
+        git(&d, &["add", "module"]);
         std::fs::write(d.join("tracked"), "x\n").unwrap();
         (home.join(".worktrees"), d, module)
     }
@@ -764,7 +748,7 @@ mod tests {
     // own, is not its dirt; the edited file beside it, or an edit inside the submodule, is.
     #[test]
     fn edited_work_skips_a_foreign_submodule_pin_but_not_an_edit_beside_or_inside_it() {
-        let s = crate::test_util::Scratch::new("stops-foreign-pin");
+        let s = fleet_base::test_util::Scratch::new("stops-foreign-pin");
         let (worktrees, d, module) = foreign_pin_worktree(&s);
         let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
         std::fs::create_dir_all(&pass_dir).unwrap();
@@ -791,7 +775,7 @@ mod tests {
         let out = edited(&tracked);
         let beside = format!("unlanded work in {ds}: 1 dirty file(s) (tracked)");
         assert!(out.contains(&beside), "{out}");
-        sh(&d, &["checkout", "-q", "tracked"]);
+        git(&d, &["checkout", "-q", "tracked"]);
         assert_eq!(edited(&tracked), "", "the pin alone holds nothing");
         let out = edited(&format!("{tracked}\n{ds}/module/inside"));
         let inside = format!("unlanded work in {ds}: 1 dirty file(s) (module)");

@@ -8,8 +8,8 @@
 use super::git::{self, pass_fill};
 use super::pass::Pass;
 use super::prs_store;
-use crate::json::{self, Value};
 use agent_core::forge::remote::{self, state_dir, Hosts};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -36,7 +36,7 @@ pub fn store_refresh(p: &Pass, key: &str) {
     let failed = p.file(&format!("refreshed_{}.failed", file_key(key)));
     if !f.exists() {
         let _ = std::fs::write(&f, "");
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new(p.sync)
                 .args(["sync-prs", "--wait", key])
                 .stdin(Stdio::null()),
@@ -80,7 +80,7 @@ pub fn repo_prs(p: &Pass, key: &str) -> Result<String, i32> {
 
 /// repo_prs's read into `f` (empty unless it answered), and its rc as pr_store returns it.
 fn repo_prs_fill(sync: &str, key: &str, f: &Path) -> i32 {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(sync)
             .args(["prs", key, "--checks"])
             .stdin(Stdio::null())
@@ -104,7 +104,7 @@ pub fn prs_prefetch(p: &Pass) {
     if p.close_self {
         return;
     }
-    let Ok(o) = crate::output(
+    let Ok(o) = fleet_base::output(
         Command::new(p.sync)
             .args(["prs", "all", "--checks", "--by-repo"])
             .stdin(Stdio::null())
@@ -172,7 +172,7 @@ fn store_fill(p: &Pass, repo: &str, key: &str, dir: &str) -> String {
 /// be read.
 pub fn board_feed(cache: &str) -> String {
     pass_fill(&Path::new(cache).join("board.json"), || {
-        crate::output(
+        fleet_base::output(
             Command::new("notes")
                 .args(["board", "--json"])
                 .stdin(Stdio::null())
@@ -188,7 +188,8 @@ pub fn board_feed(cache: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use agent_core::git_fixture::git;
+    use fleet_base::test_util::Scratch;
 
     pub(crate) fn pass<'a>(cache: &'a str, sync: &'a str) -> Pass<'a> {
         Pass {
@@ -223,11 +224,10 @@ pub(crate) mod tests {
 
     /// A git checkout at `dir/name` whose origin is `origin`.
     pub(crate) fn clone_of(dir: &Path, name: &str, origin: &str) -> String {
-        let g = dir.join(name).to_string_lossy().into_owned();
-        assert!(crate::status(Command::new("git").args(["init", "-q", &g])).is_ok());
-        let add = ["-C", &g, "remote", "add", "origin", origin];
-        assert!(crate::status(Command::new("git").args(add)).is_ok());
-        g
+        let g = dir.join(name);
+        git(dir, &["init", "-q", name]);
+        git(&g, &["remote", "add", "origin", origin]);
+        g.to_string_lossy().into_owned()
     }
 
     #[test]
@@ -327,19 +327,7 @@ pub(crate) mod tests {
         let key = format!("{c}/k");
         store_fill(&p, "h.example/o/r", &key, c);
         assert!(!Path::new(&format!("{key}.failed")).exists());
-        let gh = &s.0.join("gh");
-        std::fs::create_dir_all(gh).unwrap();
-        let g = gh.to_string_lossy().into_owned();
-        assert!(crate::status(Command::new("git").args(["init", "-q", &g])).is_ok());
-        assert!(crate::status(Command::new("git").args([
-            "-C",
-            &g,
-            "remote",
-            "add",
-            "origin",
-            "git@github.com:o/r.git"
-        ]))
-        .is_ok());
+        let g = clone_of(&s.0, "gh", "git@github.com:o/r.git");
         store_fill(&p, "o/r", &key, &g);
         assert!(Path::new(&format!("{key}.failed")).exists());
     }
@@ -354,23 +342,18 @@ pub(crate) mod tests {
         let c = &s.0.to_string_lossy().into_owned();
         let p = pass(c, &ss);
         let key = format!("{c}/k");
-        let wt = s.0.join("wt");
-        std::fs::create_dir_all(&wt).unwrap();
-        let w = wt.to_string_lossy().into_owned();
-        let origin = |url: &str| {
-            assert!(crate::status(Command::new("git").args(["init", "-q", &w])).is_ok());
-            let _ =
-                crate::status(Command::new("git").args(["-C", &w, "remote", "remove", "origin"]));
-            assert!(crate::status(
-                Command::new("git").args(["-C", &w, "remote", "add", "origin", url])
-            )
-            .is_ok());
-        };
-        origin("ssh://git@forge-primary.example.lan:2222/o/.agent.git");
+        let w = clone_of(
+            &s.0,
+            "wt",
+            "ssh://git@forge-primary.example.lan:2222/o/.agent.git",
+        );
         assert_eq!(store_fill(&p, "o/.agent", &key, &w), "");
         assert!(!Path::new(&format!("{key}.failed")).exists());
         // NEGATIVE CONTROL: the same repo on github.com the store does not list is named
-        origin("git@github.com:o/.agent.git");
+        git(
+            &w,
+            &["remote", "set-url", "origin", "git@github.com:o/.agent.git"],
+        );
         store_fill(&p, "o/.agent", &key, &w);
         assert!(Path::new(&format!("{key}.failed")).exists());
     }

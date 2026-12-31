@@ -2,8 +2,8 @@
 //! (first-run done), and `~/.claude/plans` is a link to `_live` in the plans store.
 
 use super::accounts::Ctx;
-use crate::clock;
 use crate::deploy::is_link;
+use fleet_base::clock;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -57,7 +57,7 @@ pub fn readlink_f(p: &Path) -> Option<PathBuf> {
 }
 
 /// `ln -sfn target at`: the link replaces whatever non-dir is at `at`.
-fn link_over(target: &Path, at: &Path) -> std::io::Result<()> {
+pub(crate) fn link_over(target: &Path, at: &Path) -> std::io::Result<()> {
     if is_link(at) || at.is_file() {
         fs::remove_file(at)?;
     }
@@ -100,7 +100,7 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
 /// `plans-store [--init]`: Claude Code writes plans to `~/.claude/plans`; the one store is `_live`
 /// in the plans store, which store-sync versions and carries to peers, and `~/.claude/plans` is a
 /// link to it. A project's entry in `<plans store>/<project>/` is a relative link `../_live/<name>`
-/// (85-sync-plans.sh), so it resolves in every clone. A machine links only once `_live` exists,
+/// (stop_hook/plans.rs), so it resolves in every clone. A machine links only once `_live` exists,
 /// which on a peer means git brought it; the first machine passes `--init`. Two machines each
 /// creating `_live` would collide on every plan name in the merge. Exit 1 when it cannot.
 pub fn plans_store(c: &Ctx, init: bool) -> i32 {
@@ -259,18 +259,18 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
         return;
     }
     let text = String::from_utf8(text).unwrap_or_default();
-    let done = crate::json::parse(&text).is_some_and(|v| match v {
-        crate::json::Value::Obj(kv) => kv
+    let done = fleet_base::json::parse(&text).is_some_and(|v| match v {
+        fleet_base::json::Value::Obj(kv) => kv
             .iter()
             .rev()
             .find(|(k, _)| k == "hasCompletedOnboarding")
-            .is_some_and(|(_, v)| *v == crate::json::Value::Bool(true)),
+            .is_some_and(|(_, v)| *v == fleet_base::json::Value::Bool(true)),
         _ => false,
     });
     if done {
         return;
     }
-    let Some(new) = crate::json::set_top_key(&text, "hasCompletedOnboarding", "true") else {
+    let Some(new) = fleet_base::json::set_top_key(&text, "hasCompletedOnboarding", "true") else {
         eprintln!(
             "claude-acct: {name}: {} is not JSON, first-run left as is",
             f.display()
@@ -412,7 +412,7 @@ fn park(name: &str, dir: &Path, e: &str, day: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn ctx(root: &Path) -> Ctx {
         Ctx {
@@ -471,12 +471,15 @@ mod tests {
         symlink(&real, c.home.join(".claude.json")).unwrap();
         first_run_done(&c, "main", "");
         assert!(is_link(c.home.join(".claude.json")));
-        let v = crate::json::parse(&fs::read_to_string(&real).unwrap()).unwrap();
+        let v = fleet_base::json::parse(&fs::read_to_string(&real).unwrap()).unwrap();
         assert_eq!(
             v.get("hasCompletedOnboarding"),
-            Some(&crate::json::Value::Bool(true))
+            Some(&fleet_base::json::Value::Bool(true))
         );
-        assert_eq!(v.get("numStartups"), Some(&crate::json::Value::Num(1.0)));
+        assert_eq!(
+            v.get("numStartups"),
+            Some(&fleet_base::json::Value::Num(1.0))
+        );
     }
 
     #[test]

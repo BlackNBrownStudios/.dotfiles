@@ -8,15 +8,49 @@
 # Why: #7249 changed forge-pr.sh's PR files jq, its PR ran no agent_land file, and the merge queue failed
 # agent_land_body_shape.bats (run 52521015586, ar-11991).
 .local/lib/forge-pr.sh  unit/agent_land/ unit/forge_pr.bats unit/fleet_dispatch/fleet_dispatch_adopt.bats unit/fleet_dispatch/fleet_dispatch_rank.bats unit/fleet_dispatch/fleet_dispatch_skip_events.bats unit/fleet_bench/fleet_bench_review.bats unit/fleet_bench/fleet_bench_rules_changed.bats integ/agent_queue/agent_queue_forge.bats integ/forge_failover.bats unit/origin_repo.bats unit/session_outcomes/session_outcomes_scores.bats unit/fleet_bench/fleet_bench_epic_idle.bats unit/fleet_bench/fleet_bench_findings.bats unit/fleet_bench/fleet_bench_holder.bats unit/fleet_bench/fleet_bench_improve.bats unit/fleet_bench/fleet_bench_kpi.bats unit/fleet_bench/fleet_bench_ledger.bats unit/fleet_bench/fleet_bench_models.bats unit/fleet_bench/fleet_bench_ready_unstarted.bats unit/fleet_bench/fleet_bench_bottleneck.bats
-.local/bin/forge-pr    unit/agent_land/ unit/forge_pr.bats unit/fleet_dispatch/fleet_dispatch_adopt.bats unit/fleet_dispatch/fleet_dispatch_rank.bats unit/fleet_dispatch/fleet_dispatch_skip_events.bats unit/fleet_dispatch/fleet_dispatch_start_rollup.bats unit/fleet_bench/fleet_bench_review.bats unit/fleet_bench/fleet_bench_rules_changed.bats integ/agent_queue/agent_queue_forge.bats integ/forge_failover.bats unit/origin_repo.bats unit/session_outcomes/session_outcomes_scores.bats unit/fleet_bench/fleet_bench_epic_idle.bats unit/fleet_bench/fleet_bench_findings.bats unit/fleet_bench/fleet_bench_holder.bats unit/fleet_bench/fleet_bench_improve.bats unit/fleet_bench/fleet_bench_kpi.bats unit/fleet_bench/fleet_bench_ledger.bats unit/fleet_bench/fleet_bench_models.bats unit/fleet_bench/fleet_bench_ready_unstarted.bats unit/fleet_bench/fleet_bench_bottleneck.bats
+.local/bin/forge-pr    unit/agent_land/ unit/forge_pr.bats unit/fleet_dispatch/fleet_dispatch_adopt.bats unit/fleet_dispatch/fleet_dispatch_rank.bats unit/fleet_dispatch/fleet_dispatch_skip_events.bats unit/fleet_dispatch/fleet_dispatch_start_rollup.bats unit/fleet_bench/fleet_bench_review.bats unit/fleet_bench/fleet_bench_rules_changed.bats integ/agent_queue/agent_queue_forge.bats integ/forge_failover.bats unit/origin_repo.bats unit/session_outcomes/session_outcomes_scores.bats unit/fleet_bench/fleet_bench_epic_idle.bats unit/fleet_bench/fleet_bench_findings.bats unit/fleet_bench/fleet_bench_holder.bats unit/fleet_bench/fleet_bench_improve.bats unit/fleet_bench/fleet_bench_kpi.bats unit/fleet_bench/fleet_bench_ledger.bats unit/fleet_bench/fleet_bench_models.bats unit/fleet_bench/fleet_bench_ready_unstarted.bats unit/fleet_bench/fleet_bench_bottleneck.bats unit/worktree/worktree_new.bats
 # A <dir>/ key is every path under it. Why: #7458 changed agent-web page.js and kept two stale alerts.test.mjs regexes; its PR ran no node test, the merge queue did (ar-12194).
 .local/src/agent-web/static/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_figures.bats
 tests/agent-web/  unit/agent_web_queue.bats unit/agent_web_md.bats unit/waybar_figures.bats
+# @notes is every unit and integ file with a real-notes case (tests/needs.sh notes). The shards run only the files a PR picks, so a crate the notes binary links and each file it embeds runs them; unit/ci_gate.bats holds that list to crate_embeds. Why: #7461 folded the notes job, which ran them on every PR, into the shards (ar-11786).
+.local/src/notes-cli/  @notes
+.local/src/agent-core/  @notes
+.local/src/project-map/  @notes
+.local/src/fleet/  @notes
+.local/src/fleet-base/  @notes
+.local/src/Cargo.toml  @notes
+.config/agent-panel/  @notes
+.config/agent-stores/  @notes
+.config/comms-lint/  @notes
+.config/inbox-triage/rules/  @notes
+.config/machine-mode/  @notes
+.config/priority/  @notes
+.config/shared-hooks/project-name.sh  @notes
+.local/lib/agent-proof.sh  @notes
+.local/lib/board-keys.sh  @notes
+.local/lib/chain-kpis.conf  @notes
+.local/lib/cpu-temp.sh  @notes
+.local/lib/end-reasons.conf  @notes
+.local/lib/exit-codes.sh  @notes
+.local/lib/human-ask.sh  @notes
+.local/lib/judge.sh  @notes
+.local/lib/pr-ci.sh  @notes
+.local/src/tmux/panel-palette.sh  @notes
+tests/fixtures/admission/admission.json  @notes
+tests/fixtures/agent-board.tsv  @notes
+tests/fixtures/at-gates.tsv  @notes
+tests/fixtures/factory/factory/factory.json  @notes
+tests/fixtures/fix-human-stamp.tsv  @notes
+tests/fixtures/human-merges-pr.tsv  @notes
+tests/fixtures/time-use-commands.tsv  @notes
+tests/fixtures/typed-prompts.tsv  @notes
 # Why: a dotfiles-autopull change ran none of its integ files on its PR, only in the merge queue (ar-12621); dotfiles_drift runs its --flight-secs.
-.local/src/dotfiles-autopull/  integ/dotfiles_autopull.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_units.bats integ/dotfiles_autopull_ci_bins.bats
-tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_units.bats integ/dotfiles_autopull_ci_bins.bats
-.local/bin/dotfiles-autopull  integ/dotfiles_autopull.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_units.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_drift.bats !unit/agent_land/agent_land_body_shape.bats !unit/agent_land/agent_land_gates.bats !unit/agent_land/agent_land_partial_after_merge.bats !unit/agentctl_deploy_step.bats !unit/fleet_dispatch/fleet_dispatch_reap_ended_part5.bats !unit/fleet_dispatch/fleet_dispatch_restore.bats !unit/fleet_node.bats !unit/install_rust_tools.bats !unit/ci_gate.bats
+.local/src/dotfiles-autopull/  integ/dotfiles_autopull.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_units.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_autopull_stuck.bats
+tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_units.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_autopull_stuck.bats
+.local/bin/dotfiles-autopull  integ/dotfiles_autopull.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_units.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_autopull_stuck.bats integ/dotfiles_drift.bats !unit/agent_land/agent_land_body_shape.bats !unit/agent_land/agent_land_gates.bats !unit/agent_land/agent_land_partial_after_merge.bats !unit/agentctl_deploy_step.bats !unit/fleet_dispatch/fleet_dispatch_reap_ended_part5.bats !unit/fleet_dispatch/fleet_dispatch_restore.bats !unit/fleet_node.bats !unit/install_rust_tools.bats !unit/ci_gate.bats
 # Why: #7656 changed main-bins.yml's download step, its PR ran no test of it, and every queued PR failed on it (ar-12590); ci_gate.bats failed 3 PRs in the queue the same way (2026-12-30).
 .github/  unit/artifact_download_action.bats unit/ci_gate.bats
 # Why: fleet_stages.bats reads the reasons in bucket.rs; it failed 3 PRs only in the merge queue (2026-12-30).
 .local/src/fleet/src/sessions/  unit/fleet_stages.bats
+# Why: #7757 cut the triage ops from ops.rs while triage.sh still called them; its PR ran no triage test, and it failed the merge queue twice (run 52893459916, ar-12255).
+.local/src/fleet/src/bench/native/ops.rs  unit/fleet_bench/fleet_bench_triage_rows.bats

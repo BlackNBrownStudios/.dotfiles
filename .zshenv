@@ -7,7 +7,12 @@
 # worktree's bin) keeps its place. typeset -U keeps a later prepend from listing a dir twice.
 typeset -U path PATH
 zsh_tool_path=("$HOME/.local/bin" "$HOME/.cargo/bin")
+# On a Mac, Homebrew's bin goes ahead of /bin too: an ssh command shell never runs path_helper, and
+# /bin/bash is 3.2, which the fleet's bash scripts cannot run (local -A, mapfile; hc-2522).
+[[ -d /opt/homebrew/bin ]] && zsh_tool_path+=(/opt/homebrew/bin)
 path=(${zsh_tool_path:|path} $path)
+# Maestro (mobile UI tests) installs here by hand, on the Macs that run those tests.
+[[ -d "$HOME/.maestro/bin" ]] && path+=("$HOME/.maestro/bin")
 # A machine that keeps SOPS-encrypted cloud creds (the workstation's DigitalOcean and Spaces keys) has a
 # loader at this path, outside both repos; every zsh, agent sessions too, gets them from here. A shell
 # that already has the token (a child of one that loaded it, or a caller's own) skips the decrypt.

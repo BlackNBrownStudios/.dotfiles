@@ -634,7 +634,7 @@ fn exec_capped(
     } else {
         fill_caller_ids(child, cmd);
     }
-    let mut child = child.spawn().map_err(not_run)?;
+    let mut child = fleet_base::spawn(child).map_err(not_run)?;
     // Written beside the wait, so input larger than the pipe never blocks the read of the
     // output. A command that exits before it reads all of it (a refusal) breaks the pipe; its
     // exit and what it said are the answer, so that error is dropped.
@@ -958,7 +958,7 @@ mod tests {
     fn caller_probe() {
         const ME: &str = "session_actions::tests::caller_probe";
         let id = |k: &str| std::env::var(k).unwrap_or_default();
-        let me = std::env::current_exe().unwrap();
+        let me = fleet_base::checkout::own_exe().unwrap();
         let me = me.to_str().unwrap();
         let probe = |head: &str| argv(&[head, "--exact", ME, "--ignored", "--nocapture"]);
         let next = |step: &str| {
@@ -1002,7 +1002,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn probe_row(as_caller: bool) -> String {
         use std::os::unix::process::CommandExt;
-        let mut claude = Command::new(std::env::current_exe().unwrap());
+        let mut claude = Command::new(fleet_base::checkout::own_exe().unwrap());
         claude
             .arg0("claude")
             .args(["--exact", "session_actions::tests::caller_probe"])
@@ -1015,7 +1015,7 @@ mod tests {
         if as_caller {
             claude.env("CALLER_PROBE_AS_CALLER", "1");
         }
-        let out = claude.output().unwrap();
+        let out = fleet_base::output(&mut claude).unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 

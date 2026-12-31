@@ -3,6 +3,15 @@
 //! `2h28m` read the same everywhere. It lives in agent-core, the crate every one of them already
 //! builds from, so a surface reaches it with no new dependency; the page's `ui.js` cannot call it, so `fmt-vectors.json` is the one reading both are tested against; a copy elsewhere fails the `number-formatters` Owners row (`fact-owners check`, run by `tests/unit/fleet_states_doc.bats`).
 
+/// The string, or `-` for an empty one.
+pub fn dash(s: &str) -> &str {
+    if s.is_empty() {
+        "-"
+    } else {
+        s
+    }
+}
+
 /// Dollars as the views show them: cents under $100, whole dollars above. [`usd_est`] is the
 /// second form, for an estimate, not a measured price.
 pub fn usd(c: f64) -> String {

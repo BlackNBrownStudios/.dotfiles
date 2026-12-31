@@ -4,7 +4,7 @@
 //! outcomes, and the knowledge notes that mention the project); the sheet's numbers come from
 //! [`crate::projects::space_head`]. Open asks and queue items are not read here: their owners
 //! are `agent-ask` and `agent-queue`, which `hub_core::space` joins in (one writer, one reader
-//! per fact). Layout and field list: README "Projects", "The project page".
+//! per fact). Layout and field list: notes-cli docs/projects.md, "The JSON readers".
 
 use std::fs;
 use std::path::{Path, PathBuf};

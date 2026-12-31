@@ -476,41 +476,20 @@ mod tests {
     }
 
     struct Fx {
-        dir: tempdir::Dir,
-    }
-
-    mod tempdir {
-        use std::path::{Path, PathBuf};
-        pub struct Dir(PathBuf);
-        impl Dir {
-            pub fn new(tag: &str) -> Dir {
-                let p = std::env::temp_dir().join(format!("caller-{tag}-{}", std::process::id()));
-                let _ = std::fs::remove_dir_all(&p);
-                std::fs::create_dir_all(&p).unwrap();
-                Dir(p)
-            }
-            pub fn path(&self) -> &Path {
-                &self.0
-            }
-        }
-        impl Drop for Dir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
+        dir: crate::scratch::Scratch,
     }
 
     impl Fx {
         fn new(tag: &str) -> Fx {
             Fx {
-                dir: tempdir::Dir::new(tag),
+                dir: crate::scratch::Scratch::new(&format!("caller-{tag}")),
             }
         }
         fn proc(&self) -> PathBuf {
-            self.dir.path().join("proc")
+            self.dir.0.as_path().join("proc")
         }
         fn queue(&self) -> PathBuf {
-            crate::store::under(self.dir.path(), "queue")
+            crate::store::under(self.dir.0.as_path(), "queue")
         }
         /// One process: its comm, parent, argv, cgroup and environment.
         fn add(&self, pid: u32, comm: &str, ppid: u32, argv: &[&str], cgroup: &str, env: &[&str]) {
@@ -542,7 +521,7 @@ mod tests {
             derive(
                 &self.proc(),
                 start,
-                self.dir.path(),
+                self.dir.0.as_path(),
                 HUMAN_UNITS,
                 HOST_PID_NS,
             )
@@ -703,7 +682,7 @@ mod tests {
             &["AGENT_QUEUE_ITEM=ar-1"],
         );
         f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
-        let sd = f.dir.path().join(".claude").join("sessions");
+        let sd = f.dir.0.as_path().join(".claude").join("sessions");
         fs::create_dir_all(&sd).unwrap();
         fs::write(
             sd.join("5.json"),

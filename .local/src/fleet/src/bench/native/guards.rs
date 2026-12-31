@@ -4,8 +4,8 @@
 //! reader can tell a quiet guard from a record too young to say. A missing record reads as none.
 
 use super::{conf, io};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::ops::ControlFlow;
 use std::path::Path;
 
@@ -107,7 +107,7 @@ fn read(p: &Path) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     }
     let mut lines = Vec::new();
-    crate::jsonl::lines(p, |l| {
+    fleet_base::jsonl::lines(p, |l| {
         lines.push(l.to_string());
         ControlFlow::Continue(())
     })?;
