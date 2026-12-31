@@ -63,7 +63,7 @@ pub fn run(p: &Profile, log: &Logger, date: Option<&str>, force: bool) -> Result
     let log_path = p.continuous.join(format!("{month}.md"));
     ensure_header(&log_path, month)?;
 
-    let existing = fs::read_to_string(&log_path).unwrap_or_default();
+    let existing = md::read_or_empty(&log_path)?; // unreadable: no day added twice
     if existing.contains(&format!("### {date_s}")) && !force {
         log.info(
             "summarize",

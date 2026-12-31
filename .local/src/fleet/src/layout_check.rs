@@ -4,8 +4,8 @@
 //! Exit 2 is a usage error or a path that is not the root of a git repo. The rules it checks are
 //! numbered in layout.md; `usage.txt` lists the gaps.
 
-use crate::ere::{self, Ere};
 use agent_core::forge::remote::git;
+use fleet_base::ere::{self, Ere};
 use std::collections::BTreeSet;
 
 const USAGE: &str = include_str!("layout_check_usage.txt");
@@ -297,7 +297,7 @@ mod tests {
         for args in [vec!["init", "-q"], vec!["add", "-A"]] {
             let mut cmd = Command::new("git");
             cmd.arg("-C").arg(d).args(args);
-            assert!(crate::output(&mut cmd).unwrap().status.success());
+            assert!(fleet_base::output(&mut cmd).unwrap().status.success());
         }
         let found = check_repo(d, None);
         let _ = std::fs::remove_dir_all(&dir);

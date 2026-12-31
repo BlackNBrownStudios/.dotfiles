@@ -392,9 +392,11 @@ mod tests {
         assert_eq!((a.summary.as_str(), a.mode), ("tool: Read", Mode::Manual));
         fs::write(&p, lines.join("\n")).unwrap();
         row(&p);
-        // A line that is not UTF-8 empties the whole read, as it does `read`.
-        fs::write(&p, b"{\"type\":\"user\"}\n\xff\n").unwrap();
+        // A line that is not UTF-8 is no event, and the same row comes either way.
+        fs::write(&p, b"\xff\n").unwrap();
         assert_eq!(row(&p).summary, "(no events)");
+        fs::write(&p, b"\xff\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{}}]}}\n").unwrap();
+        assert_eq!(row(&p).summary, "tool: Read");
         fs::remove_file(&p).ok();
         row(Path::new("/no/such/file.jsonl"));
     }

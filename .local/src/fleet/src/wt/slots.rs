@@ -28,7 +28,7 @@ pub(crate) fn lock_dir() -> PathBuf {
         || {
             PathBuf::from(
                 crate::env_set("XDG_STATE_HOME")
-                    .unwrap_or_else(|| format!("{}/.local/state", crate::var("HOME"))),
+                    .unwrap_or_else(|| format!("{}/.local/state", fleet_base::var("HOME"))),
             )
             .join("wt")
         },
@@ -49,7 +49,7 @@ fn alive(pid: &str) -> bool {
     }
     !pid.is_empty()
         && pid.bytes().all(|b| b.is_ascii_digit())
-        && crate::status(std::process::Command::new("kill").args(["-0", pid]))
+        && fleet_base::status(std::process::Command::new("kill").args(["-0", pid]))
             .is_ok_and(|s| s.success())
 }
 

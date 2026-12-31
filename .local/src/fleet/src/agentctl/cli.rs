@@ -16,7 +16,7 @@ pub fn main(args: &[String]) -> i32 {
             print!("{}", include_str!("help.txt"));
             0
         }
-        ["list" | "status" | "skill" | "enabled" | "stage-free" | "liveness" | "catch-up", ..] => {
+        ["list" | "status" | "skill" | "enabled" | "liveness" | "catch-up", ..] => {
             read(&env, &a)
         }
         ["report", ..] => report::report(&env, &args[1..]),
@@ -71,14 +71,6 @@ fn read(env: &Env, a: &[&str]) -> i32 {
         ["skill"] => ac::die("usage: agentctl skill <name> | --dangling"),
         ["enabled", name, ..] => enabled(env, name),
         ["enabled"] => ac::die("usage: agentctl enabled <name>"),
-        ["stage-free", name, ..] => match unit::stage_held(env, name) {
-            Some(h) => {
-                eprintln!("{name}: its stage is held ({h}); the start is skipped until the hold is released");
-                1
-            }
-            None => 0,
-        },
-        ["stage-free"] => ac::die("usage: agentctl stage-free <name>"),
         ["liveness"] | ["liveness", "--peek"] => {
             let (lines, rc) = liveness::liveness(env, a.len() > 1);
             print_lines(lines);

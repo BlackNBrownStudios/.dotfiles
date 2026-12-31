@@ -2,9 +2,9 @@
 //! no session logging it.
 
 use super::{window_start, Ctx, Inputs, Pair};
-use crate::clock::epoch;
-use crate::json::Value;
 use agent_core::transcript::model_alias as alias;
+use fleet_base::clock::epoch;
+use fleet_base::json::Value;
 use std::collections::BTreeMap;
 
 /// Since when a report split `by` counts subagent runs: only by role, and not by class, which no
@@ -48,7 +48,7 @@ pub(super) fn subagent_pairs(ctx: &Ctx, i: &Inputs) -> BTreeMap<Pair, usize> {
 mod tests {
     use super::super::models_json;
     use super::super::tests::{inputs, rt, v};
-    use crate::json::Value;
+    use fleet_base::json::Value;
 
     #[test]
     fn a_role_split_counts_each_subagent_run_once_under_its_agent_type() {

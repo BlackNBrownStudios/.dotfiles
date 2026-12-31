@@ -12,10 +12,10 @@ use super::picks::unsigned_rule;
 use super::rowstate_group::{self as group, Group};
 use super::stalled::Id;
 use super::suggest::Keys;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::links_rules::{started_owner, Started};
 use agent_core::board_count::DEAD_GATE;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A row's latest in-force verdict, when it holds the row.
@@ -1004,7 +1004,7 @@ fn shown(row: &Value, s: &State) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::field;
+    use fleet_base::json::field;
 
     /// `key state live move` of each row, in the report's order.
     fn read(facts: &Facts, rows: &str) -> Vec<String> {

@@ -3,9 +3,9 @@
 //! under the scratch root.
 
 use super::*;
-use crate::clock::utc_iso;
-use crate::test_util::calls::Script;
-use crate::test_util::{write, Scratch};
+use fleet_base::clock::utc_iso;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::{write, Scratch};
 
 struct Fx {
     s: Scratch,
@@ -57,7 +57,7 @@ impl Fx {
             c.build_scope = root.join("build-scope");
             c.gh = true;
             c.item = String::new();
-            c.now = crate::clock::now();
+            c.now = fleet_base::clock::now();
         });
         Fx { s, script, c }
     }

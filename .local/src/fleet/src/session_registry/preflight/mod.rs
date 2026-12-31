@@ -15,8 +15,8 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::json::{self, Value};
 use agent_core::store;
+use fleet_base::json::{self, Value};
 
 /// One size budget, here and nowhere else. Past Claude Code's ~10 KB hook-output cap the whole
 /// output is saved to a file and the model gets a 2 KB preview (2026-11-02: the anchor header and
@@ -88,7 +88,7 @@ impl Ctx {
                 .map(|d| d.display().to_string())
                 .unwrap_or_default()
         });
-        let local = crate::front::local()?;
+        let local = fleet_base::checkout::local()?;
         let reg = crate::registry();
         let state = if start { fleet_state(&local) } else { None };
         let hooks = local.join("../.config/shared-hooks");
@@ -137,8 +137,8 @@ impl Ctx {
             hooks: PathBuf::new(),
             build_scope: PathBuf::new(),
             gh: false,
-            item: crate::var("AGENT_QUEUE_ITEM"),
-            now: crate::clock::now(),
+            item: fleet_base::var("AGENT_QUEUE_ITEM"),
+            now: fleet_base::clock::now(),
         }
     }
 
@@ -198,7 +198,7 @@ pub(super) fn answer(event: &str, context: &str) -> String {
 
 /// A program's stdout, empty when it fails or is missing.
 pub(super) fn out_of(cmd: &mut Command) -> String {
-    let (rc, out) = crate::code_and_out(cmd);
+    let (rc, out) = fleet_base::code_and_out(cmd);
     if rc == 0 {
         out
     } else {
@@ -222,7 +222,7 @@ fn session_start(c: &Ctx) -> Option<String> {
     if !c.sid.is_empty() {
         // The session's first snapshot, kept across resume and compaction.
         let script = c.hooks.join("stop-session-changes.py");
-        let _ = crate::output(
+        let _ = fleet_base::output(
             Command::new("python3")
                 .arg(script)
                 .args(["start", &c.dir, &c.sid]),

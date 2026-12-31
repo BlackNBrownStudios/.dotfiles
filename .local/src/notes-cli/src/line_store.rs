@@ -5,7 +5,7 @@
 //! the file's text and returns new text, so the caller owns the lock, the write and the event.
 
 use crate::md;
-use crate::project_tasks::{Pick, Writer};
+use crate::project_tasks::Pick;
 use crate::sheet::{self, InboxLine};
 use chrono::NaiveDate;
 
@@ -61,11 +61,6 @@ pub(crate) struct Dropped {
     pub by: String,
     /// Its place among the lines of its section when it was dropped.
     pub at: usize,
-}
-
-/// Who a drop is stamped by, from the environment ([`Writer::stamp_name`]).
-pub(crate) fn who() -> String {
-    Writer::from_env(None).stamp_name()
 }
 
 /// `edit --to`'s words as one trimmed line; none is refused, since `<store> drop` takes a line out.
