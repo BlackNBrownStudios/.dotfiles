@@ -647,26 +647,49 @@ impl<'a> Trees<'a> {
                     "-D",
                     &into.display().to_string(),
                 ])
-                .map(|_| ())
-            })
-            .map_err(|e| format!("downloading its fleet-bin: {e}"))?;
+                .map_err(|e| format!("downloading its fleet-bin: {e}"))?;
+                kept_whole(into)
+            })?;
         }
-        let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
-            .map_err(|_| "its fleet-bin has no fleet-bin.ids".to_string())?;
-        let arch = ids
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or_default()
-            .trim();
-        if arch != std::env::consts::ARCH {
-            return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
-        }
-        let core = got.join("agent-core");
-        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("its agent-core: {e}"))?;
-        super::ctx::out_or_why(Command::new(&core).arg("--version"))
-            .map_err(|e| format!("its agent-core --version failed: {e}"))?;
-        Ok((core, ids))
+        let ids = fleet_ids(&got)?;
+        built_here(&ids)?;
+        Ok((got.join("agent-core"), ids))
+    }
+}
+
+/// Whether the fleet-bin downloaded in DIR may be kept for every gate on the machine: it has its fleet-bin.ids and, when
+/// built for this machine, an agent-core that runs. Why: a download can exit 0 short (ar-12659), and a short copy kept
+/// would refuse every landing of its run (ar-13078 review). One built elsewhere is kept, since it is refused the same way
+/// whenever it is downloaded.
+fn kept_whole(dir: &Path) -> Result<(), String> {
+    if built_here(&fleet_ids(dir)?).is_err() {
+        return Ok(());
+    }
+    let core = dir.join("agent-core");
+    std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("its agent-core: {e}"))?;
+    super::ctx::out_or_why(Command::new(&core).arg("--version"))
+        .map(|_| ())
+        .map_err(|e| format!("its agent-core --version failed: {e}"))
+}
+
+/// The fleet-bin.ids of the fleet-bin in DIR.
+fn fleet_ids(dir: &Path) -> Result<String, String> {
+    std::fs::read_to_string(dir.join("fleet-bin.ids"))
+        .map_err(|_| "its fleet-bin has no fleet-bin.ids".to_string())
+}
+
+/// Whether IDS (`fleet-bin.sh ids`, its first line the machine) were built for this machine; Err says where they were.
+fn built_here(ids: &str) -> Result<(), String> {
+    let arch = ids
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default()
+        .trim();
+    if arch == std::env::consts::ARCH {
+        Ok(())
+    } else {
+        Err(format!("built on {arch}, not {}", std::env::consts::ARCH))
     }
 }
 

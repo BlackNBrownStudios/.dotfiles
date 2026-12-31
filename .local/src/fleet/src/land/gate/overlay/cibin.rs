@@ -11,7 +11,7 @@ pub const DIR: &str = "ci-bin";
 const KEEP: Duration = Duration::from_secs(24 * 3600);
 
 /// Run ID's fleet-bin in INTO, hard links to the machine's one copy under ROOT/ci-bin/ID, which DOWNLOAD fills (given an
-/// empty directory) when no gate has. The copy is read and written only under its lock, so a second gate waits for the
+/// empty directory) when no gate has, and kept only when DOWNLOAD says it is whole. The copy is read and written only under its lock, so a second gate waits for the
 /// first one's download (bounded by the gate's guard on it) and then links what that one fetched. Err says why.
 pub fn fetch(
     root: &Path,

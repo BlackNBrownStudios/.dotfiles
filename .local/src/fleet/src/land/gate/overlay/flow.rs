@@ -1071,6 +1071,28 @@ fn a_download_the_guard_cut_is_refused_naming_the_limit_never_with_an_empty_erro
 }
 
 #[test]
+fn a_short_download_is_never_kept_for_the_next_landing() {
+    // ar-13078 review: gh can exit 0 with fleet-bin.ids and no agent-core (ar-12659); kept, it would refuse every
+    // landing of its run for a day.
+    let mut f = Fx::new("ov-ci-short");
+    core_head(&f);
+    let s = script();
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    s.effect("run download 11 ", |args| {
+        let ids = format!("{}\n", std::env::consts::ARCH);
+        put(&format!("{}/fleet-bin.ids", args.last().unwrap()), &ids);
+    });
+    s.ok("actions/workflows/tests.yml", "");
+    let why = f.refused();
+    assert!(why.contains("run 11: its agent-core: "), "{why}");
+    f.refused();
+    assert_eq!(s.count("run download 11 "), 2);
+    assert!(!f.root().join(cibin::DIR).join("11").exists());
+}
+
+#[test]
 fn a_ci_build_of_other_inputs_is_never_taken_the_gate_refuses_saying_why() {
     // ar-11875, ar-12458
     let mut f = Fx::new("ov-ci-other");
