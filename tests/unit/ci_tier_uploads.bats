@@ -80,15 +80,15 @@ for j, v in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
   run pool_handoffs "$WF"
   assert_success
   assert_output ''
-  # Negative control: the notes binary uploaded again is named.
+  # Negative control: the base's fronts uploaded from their pool job are named.
   python3 -I - "$WF" >"$BATS_TEST_TMPDIR/upload.yml" <<'PY'
 import sys, yaml
 doc = yaml.safe_load(open(sys.argv[1]))
-doc["jobs"]["notes-bin"]["steps"].append({"uses": "actions/upload-artifact@v4", "with": {"name": "notes-bin", "path": "x"}})
+doc["jobs"]["queue-bin-base"]["steps"].append({"uses": "actions/upload-artifact@v4", "with": {"name": "fleet-bin-base", "path": "x"}})
 yaml.safe_dump(doc, sys.stdout)
 PY
   run pool_handoffs "$BATS_TEST_TMPDIR/upload.yml"
-  assert_line 'notes-bin: notes-bin'
+  assert_line 'queue-bin-base: fleet-bin-base'
 }
 
 # pool_unlimited <wf>: "<job>: <artifact>" for each upload off the GitHub-hosted runners with no time limit
@@ -117,18 +117,18 @@ handoff_limits() {
 for j, v in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
     for s in v.get("steps", []):
         w = s.get("with", {})
-        if s.get("uses") == "./.github/actions/cargo-cache" and w.get("name") in ("notes-bin", "fleet-bin-base"):
+        if s.get("uses") == "./.github/actions/cargo-cache" and w.get("name") == "fleet-bin-base":
             print(j + ":", w.get("mode", "restore"), w["name"], s.get("timeout-minutes", "none"))' "$1"
 }
 
 @test "a stalled handoff between pool jobs fails its own step in 2 minutes, not at the job's cap (ar-11057)" {
   run handoff_limits "$WF"
   assert_success
-  assert_output "$(printf '%s\n' 'queue-bin-base: save fleet-bin-base 2' 'notes-bin: save notes-bin 2' 'notes: restore notes-bin 2' 'fail-before: restore fleet-bin-base 2')"
+  assert_output "$(printf '%s\n' 'queue-bin-base: save fleet-bin-base 2' 'fail-before: restore fleet-bin-base 2')"
   # Negative control: a save with no limit of its own reads none.
-  awk '/^      - name: Save the notes binary$/ { u = 1 } u && /^        timeout-minutes: / { u = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/nolimit.yml"
+  awk '/^      - name: Save the base.s front binaries$/ { u = 1 } u && /^        timeout-minutes: / { u = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/nolimit.yml"
   run handoff_limits "$BATS_TEST_TMPDIR/nolimit.yml"
-  assert_line 'notes-bin: save notes-bin none'
+  assert_line 'queue-bin-base: save fleet-bin-base none'
 }
 
 # base_fronts_fault <wf>: whether fail-before stops, before it reaches a verdict, on base fronts that were
@@ -155,22 +155,22 @@ print("stops" if stop is not None and get < stop < verdict else "goes on to a ve
   assert_output 'goes on to a verdict'
 }
 
-# front_upload <wf>: "<runner> <step limit>" for the job that uploads the fleet-bin artifact, "none"
+# front_upload <wf>: "<artifact> <runner> <step limit>" for each upload of fleet-bin or test-bin, "none"
 # for a step with no limit
 front_upload() {
   python3 -I -c 'import sys, yaml
 for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values():
     for s in j.get("steps", []):
-        if s.get("uses", "").startswith("actions/upload-artifact@") and s["with"]["name"] == "fleet-bin":
-            print(j["runs-on"], s.get("timeout-minutes", "none"))' "$1"
+        if s.get("uses", "").startswith("actions/upload-artifact@") and s["with"]["name"] in ("fleet-bin", "test-bin"):
+            print(s["with"]["name"], j["runs-on"], s.get("timeout-minutes", "none"))' "$1"
 }
 
-@test "the fleet fronts upload from a GitHub-hosted runner under their own limit, not over the home uplink (ar-11145)" {
+@test "the fleet fronts and the test programs upload from a GitHub-hosted runner under their own limit, not over the home uplink (ar-11145)" {
   # From a pool pod the upload stalled into the job's 10-minute cap, and every bats tier skipped
   # (runs 50964185952 and 50965376810).
   run front_upload "$WF"
   assert_success
-  assert_output 'ubuntu-24.04 2'
+  assert_output "$(printf '%s\n' 'fleet-bin ubuntu-24.04 2' 'test-bin ubuntu-24.04 2')"
   # Negative controls: the job back on the pool, and the upload with no limit of its own.
   awk '/^  queue-bin:$/ { q = 1 } q && /^    runs-on: / { print "    runs-on: *pool"; q = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pool.yml"
   run front_upload "$BATS_TEST_TMPDIR/pool.yml"
@@ -178,7 +178,8 @@ for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values():
   assert_output --partial 'vars.LINUX_RUNNER_LIGHT'
   awk '/^      - name: Upload the fronts$/ { u = 1 } u && /^        timeout-minutes: / { u = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/nolimit.yml"
   run front_upload "$BATS_TEST_TMPDIR/nolimit.yml"
-  assert_output 'ubuntu-24.04 none'
+  assert_line 'fleet-bin ubuntu-24.04 none'
+  assert_line 'test-bin ubuntu-24.04 2'
 }
 
 # save_faults <wf>: each queue-bin-save step that has no limit of its own, one a line; then whether the

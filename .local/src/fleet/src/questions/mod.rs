@@ -251,7 +251,7 @@ impl State {
         State {
             file: crate::env_set("QUESTIONS_STATE").map(PathBuf::from),
             parked: crate::env_set("QUESTIONS_PARKED").map(PathBuf::from),
-            bg: crate::env_set("QUESTIONS_BG").is_some(),
+            bg: false,
             answered: fleet_base::var("QUESTIONS_ANSWERED"),
             me: panel::me(PANEL),
             c: panel::palette(),

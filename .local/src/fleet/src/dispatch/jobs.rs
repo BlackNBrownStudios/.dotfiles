@@ -159,7 +159,10 @@ fn claim_and_start(it: &Value, slug: &str, name: &str, args: &[String]) {
         return;
     }
     // A runner already running, or holding an earlier start's arguments, is a wait: the item goes back as it was.
-    sys::queue(&["move", slug, "queued", "--if", "running"]).run();
+    sys::queue(&[
+        "move", slug, "queued", "--cause", "deferred", "--if", "running",
+    ])
+    .run();
     let tags = key_text(it, "tags");
     if !tags.is_empty() {
         sys::queue(&["set", slug, &format!("tags={tags}")]).run();

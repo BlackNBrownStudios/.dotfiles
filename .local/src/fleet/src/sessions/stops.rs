@@ -259,14 +259,14 @@ pub(crate) fn watch_wait_text(
                 && pr.truthy()
                 && pr.as_str() != Some("")
         });
-        let Some(w) = running
+        let Some((w, item)) = running
             .as_ref()
-            .and_then(redclose::json_watch)
-            .filter(|w| !w.is_empty())
+            .and_then(|v| redclose::json_watch(v).map(|w| (w, v)))
+            .filter(|(w, _)| !w.is_empty())
         else {
             continue;
         };
-        if !redclose::watch_close_held(progs, st, &w, "") {
+        if !redclose::watch_close_held(progs, st, &w, redclose::json_errored(item), "") {
             continue;
         }
         let waits =

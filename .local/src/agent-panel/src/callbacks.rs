@@ -120,7 +120,7 @@ pub enum MoveKey {
 /// list. A grab out of another sort starts the custom order from the rows as shown.
 pub fn run_move(key: MoveKey, target: &str, map_file: &Path) -> Result<()> {
     let moving = std::env::var("FZF_PROMPT").is_ok_and(|p| p.starts_with(fzf::PROMPT_MOVING));
-    let query = std::env::var("FZF_QUERY").unwrap_or_default();
+    let query = std::env::var("FZF_QUERY").unwrap_or_default(); // set-by: fzf, for each bound command
     let Some(step) = move_step(key, moving, target)? else {
         return Ok(());
     };
