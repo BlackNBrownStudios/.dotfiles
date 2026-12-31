@@ -1,6 +1,6 @@
 //! `red-close-check --slug <s>`: the three checks of a red item's done ok, run before the queue lock (moveverbs.rs
-//! move_), the watch's, the unit's, then the cause's; each refusal exits 6 (AQ_EX_WATCH_OPEN), so reap and the shepherd park
-//! the item in review and close it on the first pass after its red clears.
+//! move_), the watch's, the unit's (redclose/unit.rs), then the cause's; each refusal exits 6 (AQ_EX_WATCH_OPEN), so
+//! reap and the shepherd park the item in review and close it on the first pass after its red clears.
 //!
 //! The watch check: a red item for a Sentinel watch (item_watch) closes ok only while the watch reads OK on a
 //! recheck (watch_probe), not known here, quarantined under an owner, or routed to `alert` or `owned:<row>`
@@ -17,8 +17,6 @@
 //! triage reads it as a try too and it needs proves_at the same way. The list takes seconds, hence before the
 //! lock; one that cannot be read is said on stderr and lets the close through, as a watch not known here does.
 //!
-//! The unit check: a red item for a failed unit closes ok only once systemctl no longer lists it (redclose/unit.rs).
-//!
 //! A CronJob's alert clears only on the job's next run (ar-10954), so a merged close of one with no proves_at: takes
 //! that run's time from Prometheus (`alert_clears`, read before the lock; close.rs proves_stamp writes it with the close),
 //! and the refusal of an unmerged one names it. Any other alert clears once its rule's longest range window has aged
@@ -34,8 +32,8 @@
 //!
 //! The ops agent-land and fleet-dispatch call (item JSON on stdin):
 //! - `watch-gate [--pr <owner/repo#N>]`: agent-land's watch gates (gate/item.rs) after the merge: the watch of
-//!   each cause the item took over, each of ADOPT_WATCHES for an item adopt-prs filed, the item's failed unit, then
-//!   the item's own watch (see watch_gate). Notes on stdout, each left-to-triage line on stderr; exit 1 refused, the reason its last stdout line.
+//!   each cause the item took over, each of ADOPT_WATCHES for an item adopt-prs filed, its failed unit, then its own
+//!   watch (see watch_gate). Notes on stdout, each left-to-triage line on stderr; exit 1 refused, the reason its last stdout line.
 //! - `json-watch` -> the watch of a red item for a Sentinel watch, else nothing; exit 0.
 //! - `adopt-watches` (no stdin) -> ADOPT_WATCHES, space-separated, for fleet-dispatch's adopt_due and adopt_recheck.
 
@@ -52,7 +50,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod unit;
-
 pub(crate) const OPS: [(&str, &[&str]); 4] = [
     ("red-close-check", &["--slug", "--held"]),
     ("watch-gate", &["--pr"]),
@@ -82,11 +79,8 @@ pub(crate) trait Progs {
     fn rules(&self, _alert: &str) -> Option<String> {
         None
     }
-    /// The failed user units, `<unit> TAB <Result> TAB <LoadState> TAB <Transient>` a line; None when systemctl
-    /// cannot list them.
-    fn failed_units(&self) -> Option<String> {
-        None
-    }
+    /// The failed user units (crate::failed_units::read); None when systemctl cannot list them.
+    fn failed_units(&self) -> Option<String>;
 }
 
 pub(crate) struct Real;
@@ -119,7 +113,7 @@ impl Progs for Real {
     }
 
     fn failed_units(&self) -> Option<String> {
-        crate::failed_units::read(&["systemctl".into()])
+        crate::failed_units::read(&["systemctl".to_string()])
     }
 }
 
@@ -227,8 +221,8 @@ enum Said {
 /// line saying under whom (ar-5973). First, never refusing: an item that took over another red's cause (fix-red
 /// section 6 tags it cause:) resolves that red's watch with this PR too, so a watch probed daily reads the fix now
 /// (ar-9891); and an item adopt-prs filed (tag adopt) rechecks each of ADOPT_WATCHES, so the watch drops the PR it
-/// owned now (ar-9842); a recheck, since that merge is no fix of the watch. A red item for a failed unit refuses while
-/// systemctl still lists the unit as failed (unit_held). Returns the refusal, if any, and the notes.
+/// owned now (ar-9842); a recheck, since that merge is no fix of the watch. A failed unit's red refuses (redclose/unit.rs).
+/// Returns the refusal, if any, and the notes.
 fn watch_gate(
     item: &Value,
     pr: &str,
@@ -548,12 +542,63 @@ fn alert_subject(title: &str) -> Option<&str> {
 /// The three checks, watch, unit, cause: the exit and the stderr lines.
 fn check(i: &Red, p: &dyn Progs, causes: &Causes) -> (i32, Vec<String>) {
     let mut said = Vec::new();
-    for rc in [watch_check(i, p, &mut said), unit_check(i, p, &mut said)] {
-        if rc != 0 {
-            return (rc, said);
-        }
+    let mut rc = watch_check(i, p, &mut said);
+    if rc == 0 {
+        rc = unit::check(i, p, &mut said);
     }
-    (cause_check(i, p, causes, &mut said), said)
+    if rc == 0 {
+        rc = cause_check(i, p, causes, &mut said);
+    }
+    (rc, said)
+}
+
+fn watch_check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
+    let Some(w) = item_watch(&i.tags, &i.title) else {
+        return 0;
+    };
+    if let Some(r) = route_owned(p, &w) {
+        said.push(format!(
+            "agent-queue: watch {w} routes to {r}, so its close is not probed"
+        ));
+        return 0;
+    }
+    let (rc, out) = probe(p, "recheck", &w, "", errored(&i.title));
+    if rc == EX_TEMPFAIL {
+        said.push(format!("agent-queue: {out}"));
+        return EX_TEMPFAIL;
+    }
+    if rc == 0 {
+        if !out.ends_with(" OK") {
+            said.push(format!("agent-queue: {out}"));
+        }
+        return 0;
+    }
+    let slug = i.slug;
+    said.push(format!("agent-queue: {slug} is a red item for watch {w}, and done ok would say that red is gone: {out}. Land its fix with agent-land <N>, which resolves the watch with the PR and closes the item once it reads OK; a PR that fixed one KPI of a many-KPI watch leaves the item in review (agent-queue move {slug} review) until the watch reads OK"));
+    // gate: aq-watch-close
+    EX_WATCH_OPEN
+}
+
+fn cause_check(i: &Red, p: &dyn Progs, causes: &Causes, said: &mut Vec<String>) -> i32 {
+    let cs = cause_needs(i);
+    if cs.is_empty() {
+        return 0;
+    }
+    let slug = i.slug;
+    let Some(out) = red_causes(p, causes) else {
+        said.push(format!("agent-queue: {slug}'s cause {} not checked (fleet-triage triage --causes could not be read)", cs.join(" ")));
+        return 0;
+    };
+    let Some(c) = listed(&out, &cs) else {
+        return 0;
+    };
+    let at = match alert_clears(i, p, clock::now()) {
+        Ok(Some((at, what))) => format!("{at}, {what}"),
+        _ => "<UTC, e.g. 2026-11-22T12:00:00Z>".into(),
+    };
+    said.push(format!("agent-queue: {slug} is a red item whose cause {c} triage still lists, and done ok with no merge would say that red is gone. Set when its probe can first read the fix (agent-queue set {slug} proves_at={at}) and close it again, or leave it in review (agent-queue move {slug} review) until the red clears"));
+    // gate: aq-red-close
+    EX_WATCH_OPEN
 }
 
 /// The first of `cs` the list names: each line's words before its first tab, in order.

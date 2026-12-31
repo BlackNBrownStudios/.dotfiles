@@ -26,55 +26,6 @@ pub(super) fn check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
     }
 }
 
-fn watch_check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
-    let Some(w) = item_watch(&i.tags, &i.title) else {
-        return 0;
-    };
-    if let Some(r) = route_owned(p, &w) {
-        said.push(format!(
-            "agent-queue: watch {w} routes to {r}, so its close is not probed"
-        ));
-        return 0;
-    }
-    let (rc, out) = probe(p, "recheck", &w, "", errored(&i.title));
-    if rc == EX_TEMPFAIL {
-        said.push(format!("agent-queue: {out}"));
-        return EX_TEMPFAIL;
-    }
-    if rc == 0 {
-        if !out.ends_with(" OK") {
-            said.push(format!("agent-queue: {out}"));
-        }
-        return 0;
-    }
-    let slug = i.slug;
-    said.push(format!("agent-queue: {slug} is a red item for watch {w}, and done ok would say that red is gone: {out}. Land its fix with agent-land <N>, which resolves the watch with the PR and closes the item once it reads OK; a PR that fixed one KPI of a many-KPI watch leaves the item in review (agent-queue move {slug} review) until the watch reads OK"));
-    // gate: aq-watch-close
-    EX_WATCH_OPEN
-}
-
-fn cause_check(i: &Red, p: &dyn Progs, causes: &Causes, said: &mut Vec<String>) -> i32 {
-    let cs = cause_needs(i);
-    if cs.is_empty() {
-        return 0;
-    }
-    let slug = i.slug;
-    let Some(out) = red_causes(p, causes) else {
-        said.push(format!("agent-queue: {slug}'s cause {} not checked (fleet-triage triage --causes could not be read)", cs.join(" ")));
-        return 0;
-    };
-    let Some(c) = listed(&out, &cs) else {
-        return 0;
-    };
-    let at = match alert_clears(i, p, clock::now()) {
-        Ok(Some((at, what))) => format!("{at}, {what}"),
-        _ => "<UTC, e.g. 2026-11-22T12:00:00Z>".into(),
-    };
-    said.push(format!("agent-queue: {slug} is a red item whose cause {c} triage still lists, and done ok with no merge would say that red is gone. Set when its probe can first read the fix (agent-queue set {slug} proves_at={at}) and close it again, or leave it in review (agent-queue move {slug} review) until the red clears"));
-    // gate: aq-red-close
-    EX_WATCH_OPEN
-}
-
 /// watch_gate's unit check: the refusal while systemctl lists the item's unit as failed; a list that cannot be read is a
 /// note in `said`, and the landing goes on.
 pub(super) fn gate(tags: &str, title: &str, p: &dyn Progs, said: &mut Vec<Said>) -> Option<String> {
