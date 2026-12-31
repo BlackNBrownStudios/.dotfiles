@@ -139,7 +139,7 @@ pub fn flock(path: &Path) -> std::io::Result<File> {
 
 /// Flock `f` within `secs`. The flock blocks in a thread and this waits on its answer, so the
 /// timeout is the channel's, with no polling. A wait that runs out leaves that thread blocked
-/// until the process exits; the caller exits on Busy, or waits with [`flock_polled`] to go on.
+/// until the process exits; the caller exits on Busy, or waits with [`flock_polled`] to go on (callers that go on after a timeout today: merge_proof, figure, hosts, park/sys).
 pub fn flock_within(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<File>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -159,11 +159,11 @@ pub fn flock_within(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<Fi
 const FLOCK_POLL: Duration = Duration::from_millis(50);
 
 /// Flock `f` within `secs` and leave no thread behind: for a caller that goes on after a timeout
-/// (a [`flock_within`] thread would take the lock later and hold it past its use). flock(2) has no
+/// (a [`flock_within`] thread stays blocked and takes the lock later, briefly stalling the next locker). flock(2) has no
 /// timed form and nothing signals a release, so this retries a non-blocking lock every
 /// [`FLOCK_POLL`] until the deadline; the one loop, bounded by `secs`.
 pub fn flock_polled(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<File>> {
-    let deadline = Instant::now() + Duration::from_secs(secs);
+    let deadline = Instant::now().checked_add(Duration::from_secs(secs));
     loop {
         let r = match mode {
             Mode::Shared => f.try_lock_shared(),
@@ -172,7 +172,9 @@ pub fn flock_polled(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<Fi
         match r {
             Ok(()) => return Ok(Some(f)),
             Err(TryLockError::Error(e)) => return Err(e),
-            Err(TryLockError::WouldBlock) if Instant::now() >= deadline => return Ok(None),
+            Err(TryLockError::WouldBlock) if deadline.is_some_and(|d| Instant::now() >= d) => {
+                return Ok(None)
+            }
             Err(TryLockError::WouldBlock) => std::thread::sleep(FLOCK_POLL),
         }
     }

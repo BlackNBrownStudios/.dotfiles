@@ -12,7 +12,7 @@ load 'main'
 }
 
 @test "dispatch reads room --json: no slack override, no prose parse, and starved asks once for both its reads" {
-  run grep -nE '^[^/]*(CLAUDE_ACCT_PACE_SLACK_PCT|claude-acct room($|[^ ]| [^-])|#claude-acct: )' "$REPO_ROOT"/.local/src/fleet/src/dispatch/*.rs
+  run grep -rnE --include='*.rs' 'CLAUDE_ACCT_PACE_SLACK_PCT|claude-acct room($|[^ ]| [^-])|#claude-acct: ' "$REPO_ROOT"/.local/src/fleet/src/dispatch
   assert_failure
   queued_item old high "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)"
   acct main:pace

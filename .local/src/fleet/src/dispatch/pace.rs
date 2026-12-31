@@ -62,8 +62,8 @@ fn each(v: &Value) -> Vec<&Value> {
     }
 }
 
-/// Whether a source some harness of the map spends (its `source`) has room in the `claude-acct room
-/// --json` answer (`rows`): a source of the answer whose `room.ok` is true and whose name a harness
+/// Whether a source some harness of the map spends (its `source`) has room in the
+/// `claude-acct room --json` answer (`rows`): a source of the answer whose `room.ok` is true and whose name a harness
 /// names. A map or an answer that does not parse has none.
 pub fn other_room(rows: &Value, map: &Value) -> bool {
     let spent: Vec<&Value> = each(map.at("harnesses"))
