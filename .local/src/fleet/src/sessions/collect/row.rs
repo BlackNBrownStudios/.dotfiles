@@ -382,8 +382,26 @@ impl<'a> Row<'a> {
                 self.set("xr", "-");
             } else {
                 self.set_all(
-                    &["xr", "pr", "state", "ci", "oid", "conflicts", "draft"],
-                    vec![xr, xpr, "OPEN".into(), xci, xoid, "-".into(), xdraft],
+                    &[
+                        "xr",
+                        "pr",
+                        "state",
+                        "ci",
+                        "oid",
+                        "conflicts",
+                        "draft",
+                        "held",
+                    ],
+                    vec![
+                        xr,
+                        xpr,
+                        "OPEN".into(),
+                        xci,
+                        xoid,
+                        "-".into(),
+                        xdraft,
+                        "-".into(),
+                    ],
                 );
             }
         }
@@ -398,8 +416,8 @@ impl<'a> Row<'a> {
         // one STALLED.
         if self.local() && g && in_checkout(self.v("cwd"), ctx.off) {
             self.set_all(
-                &["ahead", "pr", "state", "ci", "oid", "inpr", "draft"],
-                ["0", "-", "-", "-", "-", "1", "0"]
+                &["ahead", "pr", "state", "ci", "oid", "inpr", "draft", "held"],
+                ["0", "-", "-", "-", "-", "1", "0", "-"]
                     .map(String::from)
                     .to_vec(),
             );
@@ -440,8 +458,8 @@ impl<'a> Row<'a> {
                     self.set("ahead", "0");
                 }
                 self.set_all(
-                    &["pr", "state", "ci", "oid", "draft"],
-                    ["-", "-", "-", "-", "0"].map(String::from).to_vec(),
+                    &["pr", "state", "ci", "oid", "draft", "held"],
+                    ["-", "-", "-", "-", "0", "-"].map(String::from).to_vec(),
                 );
             }
             Some("conflict") => self.set("conflicts", "-"),
@@ -794,7 +812,7 @@ fn tab_cells(v: &Value) -> Vec<String> {
 }
 
 /// The git facts' cells, in git_facts' order.
-const GIT_CELLS: [&str; 14] = [
+const GIT_CELLS: [&str; 15] = [
     "g",
     "dirty",
     "ahead",
@@ -808,6 +826,7 @@ const GIT_CELLS: [&str; 14] = [
     "fork",
     "oid",
     "draft",
+    "held",
     "names",
 ];
 

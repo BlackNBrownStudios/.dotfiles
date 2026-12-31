@@ -511,7 +511,7 @@ impl App {
             let pipes = self.tab == Tab::Infra;
             std::thread::spawn(move || {
                 let join = builds::Join {
-                    runner: runner.as_ref(),
+                    snapshot: hub_core::releases::snapshot(runner.as_ref()),
                     items: &items,
                 };
                 let b = builds::read(&paths, Some(join), jobs::now());
