@@ -690,7 +690,7 @@ fn the_pass_rate_counts_each_finished_attempt_and_leaves_out_runs_that_said_neit
     assert_eq!(tests.pass, 28);
     // The startup failure counts as red but is not timed: 6 of the 7 have a time.
     assert_eq!(tests.runs, 6);
-    assert_eq!(verdict(None), None);
+    assert_eq!(agent_core::ci::verdict(None), None);
 }
 
 #[test]
@@ -1095,4 +1095,12 @@ fn an_opened_run_is_summary_then_jobs_and_a_run_with_no_page_has_no_other_sectio
 fn a_past_eta_reads_how_far_over_it_is() {
     assert_eq!(eta_text(None, NOW), "-");
     assert_eq!(eta_text(Some(NOW - 720), NOW), "+12m");
+}
+
+#[test]
+fn a_run_waiting_on_approval_is_queued_never_red() {
+    assert_eq!(state_of("completed", Some("action_required")), "queued");
+    assert_eq!(state_of("completed", Some("startup_failure")), "red");
+    // NEGATIVE CONTROL: a cancel is neither red nor waiting.
+    assert_eq!(state_of("completed", Some("cancelled")), "other");
 }

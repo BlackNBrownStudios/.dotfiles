@@ -13,9 +13,10 @@ use super::reds::live;
 use super::{conf, launches, reads, room};
 use crate::ask::sys::Opt;
 use crate::bench::{ledger, own_reads, rules, vals, verbs, worktrees};
-use crate::ere::Ere;
-use crate::json::{self, Value};
-use crate::{clock, hosts};
+use crate::hosts;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -35,7 +36,7 @@ fn roster(launches: usize) -> String {
     let oneshot = Ere::new(r#"^KIND=["']?oneshot"#);
     let schedule = Ere::new(r#"^SCHEDULE=["']?[^"' ]"#);
     let failed = Ere::new("^(FAILED|STALLED)");
-    let settings = crate::front::settings().ok();
+    let settings = fleet_base::checkout::settings().ok();
     for c in live::confs() {
         let body = io::text(&c);
         let any = |re: &Ere| body.lines().any(|l| re.is_match(l));

@@ -1,6 +1,6 @@
 //! The routes coverage read: unrouted SKILL lines, watches and runners, then owned routes whose row is not open.
 use super::{rows_of, Ctx};
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::process::{Command, Stdio};
 
 impl Ctx {
@@ -38,7 +38,7 @@ impl Ctx {
         if owned.is_empty() {
             return out;
         }
-        let feed = crate::output(
+        let feed = fleet_base::output(
             Command::new(&self.notes)
                 .args(&ids)
                 .stdin(Stdio::null())
@@ -64,7 +64,7 @@ pub fn owned_closed(pairs: &str, feed: &str) -> String {
             (f.next().unwrap_or(""), f.next().unwrap_or(""))
         })
         .collect();
-    let values: Result<Vec<Value>, _> = crate::json::stream(feed)
+    let values: Result<Vec<Value>, _> = fleet_base::json::stream(feed)
         .map(|r| r.map(|(v, _)| v))
         .collect();
     // `jq -e '.rows | type == "array"'`: every value indexable, the last one's rows an array

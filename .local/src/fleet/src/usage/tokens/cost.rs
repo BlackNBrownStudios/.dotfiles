@@ -1,7 +1,7 @@
 //! The cost check: a reply or a landed task against what the same kind of model cost on clean days, whichever model
 //! ran then, so a new model is compared from its first day. A day that trips is no baseline for a later one.
 use super::load;
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::PathBuf,

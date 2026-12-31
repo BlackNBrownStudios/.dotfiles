@@ -8,8 +8,8 @@ use super::super::tests::{scripted, HANDED, HANDOFF, PR_MERGE, REFUSED};
 use super::super::Land;
 use crate::land::gate::Stop;
 use crate::land::queue::waits::HEAD;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 use std::time::{Duration, Instant};
 
 const PR_VIEW: &str = "agent-land-store pr-view";
@@ -40,7 +40,7 @@ fn world(session: &str, ops: &[(i32, &str)]) -> World {
 /// has waited 5 s by the merge: past it in the queue wait, as the bats clock file read from the red-main step on.
 fn landing(s: &Script, partial: bool) -> Land {
     let mut l = scripted(s, "queue yes");
-    l.argv = crate::call::strs(&["42", "--item", "ship"]);
+    l.argv = fleet_base::call::strs(&["42", "--item", "ship"]);
     (l.c.item, l.c.pr_ref, l.c.head) = ("ship".into(), "o/r#42".into(), HEAD.into());
     l.c.method = "--squash".into();
     l.c.partial = partial;

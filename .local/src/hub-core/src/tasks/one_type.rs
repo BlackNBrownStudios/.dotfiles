@@ -12,16 +12,10 @@ const TASK_COLUMNS: [&str; 9] = [
 
 /// A row type that names two of [`TASK_COLUMNS`] and is not a task, or is one whose reader has not
 /// moved yet. Each carries its reason; the list only shrinks.
-const NOT_YET_ONE: [(&str, &str); 2] = [
-    (
-        "SessionRow",
-        "a tmux session, not a task: it names the item it runs",
-    ),
-    (
-        "QueueRow",
-        "the hub TUI Queue tab still draws it; the TUI moves to tasks::Row in the follow-up",
-    ),
-];
+const NOT_YET_ONE: [(&str, &str); 1] = [(
+    "SessionRow",
+    "a tmux session, not a task: it names the item it runs",
+)];
 
 /// Every `.rs` source under `dir`, but this file, whose sample impls are not real ones.
 fn sources(dir: &Path, out: &mut Vec<String>) {

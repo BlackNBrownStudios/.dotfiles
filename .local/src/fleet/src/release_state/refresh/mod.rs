@@ -16,10 +16,10 @@ mod stores;
 
 use super::prov::Line;
 use super::{facts, scope, tags};
-pub(super) use crate::json::truthy_text as txt;
-use crate::json::{self, Value};
 use crate::machine::Machine;
 use agent_core::files::{flock_within, Mode};
+pub(super) use fleet_base::json::truthy_text as txt;
+use fleet_base::json::{self, Value};
 use project_map::Registry;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -86,7 +86,7 @@ pub fn verb(args: &[String]) -> i32 {
     let env = crate::proof::Env::from_env();
     match refresh(args) {
         Ok(summary) => {
-            crate::call::emit(&summary);
+            fleet_base::call::emit(&summary);
             // Every pass rewrites the snapshot, so a written one is the artifact; drift is check's.
             crate::proof::outcome(&env, NAME, "WORKED", &summary, &[]);
             0
@@ -115,7 +115,10 @@ fn targets(map: &Path, only: &[String]) -> Result<(Registry, Vec<(String, Value)
     let unreadable = || format!("cannot read the targets in {}", map.display());
     let doc = json::parse(&raw).ok_or_else(unreadable)?;
     let reg = Registry::parse(&raw).ok_or_else(unreadable)?;
-    let mut machine = Machine::new(Some(crate::var("PROJECT_MACHINE_PROFILE")), &facts::quiet);
+    let mut machine = Machine::new(
+        Some(fleet_base::var("PROJECT_MACHINE_PROFILE")),
+        &facts::quiet,
+    );
     let mut out = Vec::new();
     for (p, tr) in doc.at("trackers").entries() {
         if !matches!(tr, Value::Obj(_)) || !machine.sees(&reg, p) {
@@ -253,9 +256,9 @@ fn snapshot(
     for p in projects {
         releases.put(p, history::history(run, p));
     }
-    let now = crate::clock::now();
+    let now = fleet_base::clock::now();
     Value::obj(vec![
-        ("generated_at", json::text(&crate::clock::utc_z(now))),
+        ("generated_at", json::text(&fleet_base::clock::utc_z(now))),
         ("generated_epoch", Value::Num(now as f64)),
         ("rows", Value::Arr(all)),
         ("releases", releases),

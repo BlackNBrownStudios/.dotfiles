@@ -24,10 +24,10 @@ use super::{
     cli, closerows, gate, handplan, hold, outcome, owners, phaseresolve, plantick, redclose, store,
     story, takes, writers,
 };
-use crate::call::{Call, EX_TEMPFAIL};
-use crate::clock;
-use crate::ere::Ere;
 use crate::store::set::{pair, write_header, Pair};
+use fleet_base::call::{Call, EX_TEMPFAIL};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -838,7 +838,7 @@ fn file_lane(run: &str, o: &str, c: &str, why: &str) {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if !crate::status(&mut cmd).is_ok_and(|st| st.success()) {
+    if !fleet_base::status(&mut cmd).is_ok_and(|st| st.success()) {
         eprintln!("agent-queue: model-lane outcome {run} {o} --cause {c} failed");
     }
 }
@@ -1060,7 +1060,7 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<String, i32> {
 
 /// settle-after <slug> in a process of its own, the lock gone: a failed close settles the items after it.
 fn settle_after(s: &Setting, slug: &str) {
-    let ok = crate::status(Command::new(s.entry()).args(["settle-after", slug]))
+    let ok = fleet_base::status(Command::new(s.entry()).args(["settle-after", slug]))
         .is_ok_and(|st| st.success());
     if !ok {
         eprintln!("agent-queue: the items after {slug} were not settled; fleet-dispatch reap runs agent-queue settle-after --all again");
@@ -1405,10 +1405,10 @@ mod tests {
     // it; a job item, a started one or one a session worked before it was requeued goes as it did.
     #[test]
     fn a_queued_item_no_session_owns_does_not_leave_the_queue_unowned() {
-        let s = crate::test_util::Scratch::new("unowned-review");
+        let s = fleet_base::test_util::Scratch::new("unowned-review");
         let item = |head: &str| {
             let f = s.0.join("queued/1-a.md");
-            crate::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
+            fleet_base::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
             f
         };
         let bare = item("pr: o/r#1\n");
@@ -1434,10 +1434,10 @@ mod tests {
     // ar-11125: the gates are read before the lock, so the lock holds a start to the headers they were read for.
     #[test]
     fn a_start_is_held_by_its_verdict_and_by_headers_changed_since_it() {
-        let s = crate::test_util::Scratch::new("start-held");
+        let s = fleet_base::test_util::Scratch::new("start-held");
         let item = |head: &str| {
             let f = s.0.join("queued/1-a.md");
-            crate::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
+            fleet_base::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
             f
         };
         let judged = |refused: Option<&str>| Judged {
@@ -1466,7 +1466,7 @@ mod tests {
         assert_eq!(held(&on_row, "queued", Some(&j)).as_deref(), changed);
         j.rows = vec!["ar-1".into()];
         assert_eq!(held(&on_row, "queued", Some(&j)), None);
-        crate::test_util::write(
+        fleet_base::test_util::write(
             &s.0.join("running/2-o.md"),
             "slug: o\nrow: ar:ar-1\n---\nb\n",
         );

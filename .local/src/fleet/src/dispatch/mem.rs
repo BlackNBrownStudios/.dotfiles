@@ -4,9 +4,9 @@
 
 use super::hosts::mem_figure;
 use crate::ask::sys::{run, Opt};
-use crate::clock;
 use crate::hosts::{lease_held, lease_tool};
 use agent_core::fmt::noun;
+use fleet_base::clock;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -472,7 +472,7 @@ pub(crate) fn cpu_slots(load: f64, cores: f64, booked: f64, unseen: f64, k: &Kno
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn knobs() -> Knobs {
         Knobs {

@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use super::ledger::{Bill, Fee};
 use super::{r2, UNATTRIBUTED};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// Seconds per reader; each is one HTTP call or two.
 const READ_TIMEOUT: &str = "30";
@@ -168,7 +168,7 @@ fn litellm(line: &mut Line, cx: &Ctx) -> Result<(), String> {
     (line.cap, line.spent) = (cap, Some(spent));
     line.projected = Some(cap.map_or(p, |c| capped(p, c, spent)));
     if let Some(reset) = get("resets_timestamp_seconds").filter(|t| *t != 0.0) {
-        let reset = crate::clock::day_of((reset / 86400.0).floor() as i64);
+        let reset = fleet_base::clock::day_of((reset / 86400.0).floor() as i64);
         let (y, m) = cx.month;
         let next = format!("{:04}-{:02}-01", y + m / 12, m % 12 + 1);
         if reset != next {
@@ -294,7 +294,7 @@ fn run_json(argv: &[&str]) -> Result<Value, String> {
     let cmd0 = argv[0];
     let mut cmd = Command::new("timeout");
     cmd.arg(READ_TIMEOUT).args(argv).stdin(Stdio::null());
-    let out = crate::output(&mut cmd).map_err(|e| format!("{cmd0} did not run: {e}"))?;
+    let out = fleet_base::output(&mut cmd).map_err(|e| format!("{cmd0} did not run: {e}"))?;
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);
     match out.status.code() {
