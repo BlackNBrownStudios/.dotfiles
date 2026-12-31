@@ -419,7 +419,7 @@ fn runner_with(
     let home = agent_core::paths::home_or_empty_string();
     let text = conf_text(paths, name)?;
     let state = &paths.jobs.agentctl;
-    let c = parse_conf(name, &text, &home, state);
+    let c = parse_conf(name, &text, &home, state, is_on(paths, name));
     let keys = kv(&text, &["SENTINEL_WATCHES", "SENTINEL_STATE"], &home);
     let key = |k: &str| keys.get(k).cloned().unwrap_or_default();
     let detail = c.extras_block.clone();
@@ -467,7 +467,7 @@ fn runner_with(
 
 /// The runner's conf file as text; a missing one says no runner has that name.
 fn conf_text(paths: &Paths, name: &str) -> Result<String, String> {
-    let path = paths.agents.join(format!("{name}.conf"));
+    let path = conf_path(paths, name);
     std::fs::read_to_string(&path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => format!("no runner named {name}"),
         _ => format!("{}: {e}", path.display()),
@@ -914,6 +914,12 @@ mod tests {
         }
         let paths = Paths {
             agents: root.join("agents"),
+            settings: agent_core::settings::Paths {
+                registry: root.join("settings.json"),
+                overrides: root.join("overrides"),
+                repo: root.clone(),
+                now: 1,
+            },
             roles: root.join("roles"),
             calls: state.join("calls.jsonl"),
             jobs: jobs::Paths {

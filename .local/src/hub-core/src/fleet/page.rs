@@ -315,8 +315,9 @@ fn summary(r: &Runner, now: i64) -> Section {
             }],
         });
     }
-    // A KIND=call conf runs only when its caller calls it, so it has no pass to start or stop.
-    let verbs = matches!(r.registry.kind.as_str(), "" | "oneshot" | "persistent");
+    // A KIND=call conf runs only when its caller calls it, and agentctl refuses a conf with no KIND, so
+    // neither has a pass to start or stop.
+    let verbs = matches!(r.registry.kind.as_str(), "oneshot" | "persistent");
     parts.push(Part::Ctl(Ctl::new(
         if verbs { RUNNER_CTL } else { RELOAD_CTL },
         &r.runner,
@@ -352,13 +353,6 @@ fn summary_tiles(r: &Runner, now: i64) -> Part {
         "off" => ("b-parked", String::new()),
         _ => ("c1", String::new()),
     };
-    let state_sub = if !state.1.is_empty() {
-        state.1
-    } else if r.enabled {
-        String::new()
-    } else {
-        "disabled in its conf".into()
-    };
     let day = &r.calls.day;
     let failed = Run::new(
         &format!("{} failed", r.failed_total),
@@ -374,7 +368,7 @@ fn summary_tiles(r: &Runner, now: i64) -> Part {
     };
     Part::Tiles {
         tiles: vec![
-            tile("state", &r.state, state.0, sub(&state_sub)),
+            tile("state", &r.state, state.0, sub(&state.1)),
             tile(
                 "next",
                 &r.next.map_or("-".into(), |t| clock(t, now)),
