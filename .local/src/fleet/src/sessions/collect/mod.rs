@@ -700,7 +700,7 @@ mod tests {
             health: "GREEN",
             consent: "-",
         };
-        let wait = landing::pr_wait(&q.row("a"), &pr, "", &base);
+        let wait = landing::pr_wait(&q.row("a"), &pr, "", &base, std::path::Path::new("/none"));
         assert_eq!(wait, "failed validate-a-1");
     }
 

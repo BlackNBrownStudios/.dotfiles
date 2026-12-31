@@ -49,6 +49,7 @@ pub struct Rule {
 ///                [<landers: its own running items own_parked_pr stamped pr_owner: land (handoffs.rs item_landers), comma-separated, or ->]
 ///                [<asked: 1 when its last turn ended asking the human (the panel's asks_human: a question, a step for them, an open dialog), else 0 or ->]
 ///                [<draft: 1 when the PR is a draft (the PR store's draft, gitfacts Pr), else 0 or empty>]
+///                [<held: the head branch of the open PR when it only holds HEAD and is not this session's (gitfacts.rs Pr::held), or ->]
 ///   -> "<bucket> <reason>"
 /// ```
 ///
@@ -191,6 +192,9 @@ impl Facts {
     fn draft(&self) -> bool {
         self.raw(28) == "1"
     }
+    fn held(&self) -> &str {
+        self.or_dash(29)
+    }
 
     /// These facts with position `n` set to `v` (a missing position in between reads empty).
     pub(crate) fn with(&self, n: usize, v: &str) -> Facts {
@@ -255,6 +259,18 @@ pub fn handed_off(item: &str, pr: &str, dirty: &str, in_pr: &str, job: &str) -> 
         && dirty == "0"
         && in_pr == "1"
         && no_waiter(job)
+}
+
+/// The open PR only holds this session's HEAD and another branch heads it (`held`), and nothing
+/// here is outside it: its red and conflict are the head-branch owner's (ar-12625: dotfiles #7589
+/// held four phase sessions STALLED whose parts were pushed to its shared branch). Not while its CI
+/// runs and it does not conflict: a stacked base still waits on the PR built on it (ar-82).
+fn held_off(f: &Facts) -> bool {
+    f.held() != "-"
+        && (f.ci() != "PENDING" || f.or_dash(16) == "yes")
+        && f.dirty() == "0"
+        && f.in_pr() == "1"
+        && no_waiter(f.job())
 }
 
 /// An `own:<slugs>` answer without its lander slugs, `-` when none is left, any other answer as
@@ -416,9 +432,15 @@ fn no_pr_bucket(f: &Facts) -> String {
 fn open_bucket(f: &Facts) -> String {
     let (pr, dirty, in_pr, item, phases, next) =
         (f.pr(), f.dirty(), f.in_pr(), f.item(), f.phases(), f.next());
-    if handed_off(item, pr, dirty, in_pr, f.job()) {
+    let held = held_off(f);
+    if held || handed_off(item, pr, dirty, in_pr, f.job()) {
         let slug = before_first(after_first(item, ":"), " ");
-        let why = if item.starts_with("handed:row:") {
+        let why = if held {
+            format!(
+                "PR #{pr} holds this work, its head branch {} owns it",
+                f.held()
+            )
+        } else if item.starts_with("handed:row:") {
             let row = slug.strip_prefix("row:").unwrap_or(slug);
             format!("PR #{pr} handed back to board row {row}, which owns it")
         } else if item.starts_with("handed:") {
@@ -589,7 +611,8 @@ fn ask_bucket(f: &Facts, rule: &Rule) -> String {
 /// An open PR that conflicts with its base: the bucket when nothing else holds it (its CI green, or
 /// unknown on a quiet session), else the clause every other reason carries.
 fn conflicts(f: &Facts, rule: &Rule) -> ControlFlow<String, &'static str> {
-    if f.state() != "OPEN" || f.or_dash(16) != "yes" {
+    // A held PR's conflict is its head-branch owner's to merge up, not even a clause here.
+    if f.state() != "OPEN" || f.or_dash(16) != "yes" || held_off(f) {
         return Continue("");
     }
     if conflict_ready(f, rule) && !pr_owned_elsewhere(f) {
@@ -772,7 +795,9 @@ fn merged_blockers(f: &Facts, w: &mut Blockers) {
 
 fn open_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
     let (pr, dirty, in_pr, item, wait) = (f.pr(), f.dirty(), f.in_pr(), f.item(), f.wait_on());
-    if handed_off(item, pr, dirty, in_pr, f.job()) {
+    if held_off(f) {
+        w.merged = true;
+    } else if handed_off(item, pr, dirty, in_pr, f.job()) {
         w.merged = true;
         // Its own item parked in review leaves merging the base in to this session, so a conflict that reads
         // STALLED (conflicts) keeps it: dotfiles-agent-14 read STALLED with PR #6116 conflicting and parked for
@@ -984,6 +1009,45 @@ pub(crate) mod tests {
             "STALLED PR #9 open, no checks, not merged"
         );
         assert!(work_blockers("", &clear, &r).contains("PR #9 open, no checks"));
+    }
+
+    /// ar-12625, dotfiles #7589 on 2026-12-30: phase sessions whose parts were pushed to the shared
+    /// branch port/dispatch-switch read its red and conflict as STALLED.
+    #[test]
+    fn a_shared_pr_held_by_another_branch_stalls_only_its_owner() {
+        let r = rule();
+        let held = |line: &str| at(line, &[(14, "1/1"), (29, "port/dispatch-switch")]);
+        let why = "PR #7589 holds this work, its head branch port/dispatch-switch owns it";
+        let red = held("idle 0 0 0 60 1 0 0 7589 OPEN FAIL 1 - - - no");
+        assert_eq!(session_bucket(&red, &r), format!("DONE {why}"));
+        assert!(session_finished(&red, &r));
+        assert_eq!(work_blockers("", &red, &r), "");
+        let conflict = held("idle 0 0 0 60 1 0 0 7589 OPEN PASS 1 - - - yes");
+        assert_eq!(session_bucket(&conflict, &r), format!("DONE {why}"));
+        assert_eq!(work_blockers("", &conflict, &r), "");
+        let next = conflict.with(14, "1/2").with(15, "P2");
+        assert_eq!(
+            session_bucket(&next, &r),
+            format!("LANDED {why}, next phase: P2")
+        );
+        // NEGATIVE CONTROL: while the held PR's CI runs, the session still waits on it (ar-82).
+        let running = held("idle 0 0 0 60 1 0 0 7589 OPEN PENDING 1 - - - no");
+        assert!(!session_bucket(&running, &r).contains("holds this work"));
+        let green = held("idle 0 0 0 60 1 0 0 7589 OPEN PASS 1 - - - no");
+        assert_eq!(session_bucket(&green, &r), format!("DONE {why}"));
+        // NEGATIVE CONTROLS: the owner (no held branch) stalls on the same PR, and work here
+        // outside the PR keeps the red this session's.
+        let own = red.with(29, "-");
+        assert_eq!(session_bucket(&own, &r), "STALLED PR #7589 CI red");
+        let own = conflict.with(29, "-");
+        assert_eq!(
+            session_bucket(&own, &r),
+            "STALLED PR #7589 conflicts with the default branch"
+        );
+        let dirty = red.with(7, "2");
+        assert_eq!(session_bucket(&dirty, &r), "STALLED PR #7589 CI red");
+        let after = red.with(12, "0");
+        assert_eq!(session_bucket(&after, &r), "STALLED PR #7589 CI red");
     }
 
     #[test]
