@@ -55,7 +55,7 @@ pass_clear() { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0 PASS_PACED=0; }
 # in room.jsonl beside passes.jsonl (fleet src/dispatch/pass_lines.rs; its fields: docs/contract.md): the items nothing
 # holds, and room the starts that fit them (route.rs fits, room-fits). fleet-bench close_to_start_p90_s reads
 # it: was a start owed after a close (ar-8065). Written once the read's picks are known (room_flush); a queue that does
-# not parse writes nothing. Sets the caller's locals room_line and room_picks (main declares them per verb).
+# not parse writes nothing. Sets the caller's locals room_line and room_picks (main declares them per verb, kick_serve its own).
 room_record() {
   room_flush
   local fits='' runnable='' free=$2 wake=${KICK_WAKE:-} PLACE_QUEUE=$1 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0
@@ -462,14 +462,21 @@ kick_serves() {
 # this round serves no more: a pass waits on the lock (it ends the kick's rounds, which leave the wake unread for the
 # pass or the unit's rewake) or the dispatch hold stands; rc 2 when its launches failed DISPATCH_LAUNCH_FAIL_RUN in a
 # row, which stops the round it serves beside as its own would (start_items).
-kick_serve() {
+# Its room read is a line of its own (room_record's locals), flushed as it returns: the round's own line stays pending until
+# the round's launches settle, so a pick of the round a hold then kept still comes off it (room_pick_back). Why: the serve's
+# read flushed the round's line before those launches ended, so a read whose every pick was held wrote its room with held
+# null and, with the next read none, its closes read unserved (2026-12-30 17:08 to 17:11 on razer, ar-12677); and the
+# round's pick-backs came off the serve's line.
+kick_serve() { local room_line='' room_picks='' room_base='' room_held='' rc; kick_serve_read; rc=$?; room_flush "$rc"; return "$rc"; }
+
+# kick_serve_read -- kick_serve's reads and starts, its rc.
+kick_serve_read() {
   local live room items i words why   # live: pass_room's, kept out of the round's own
   # A launch of the round that failed before the serve gives its units back only once round_wait returns
   # (start_round_one), so the serve takes them again from the fresh read (round_wait's rcs).
-  local slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=0
   local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: " room_reads=''   # round_of: the round it serves beside; room_reads: its own label's
   # The round's own per-pass state (pass_reset) is its, not the serve's.
-  local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
+  local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM='' slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=0
   local -a NO_ROUTE=()
   ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1
