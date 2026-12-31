@@ -413,6 +413,21 @@ fn dequeue(c: &Ctx, vslug: &str, poll: u64) -> String {
     }
 }
 
+/// Note the findings on the owner, and when `stage` names the author's stage, resume it as a reject.
+fn send_back(
+    c: &Ctx,
+    item: &str,
+    note: &str,
+    def: &agent_core::factory::Factory,
+    stage: Option<&str>,
+) -> Result<(), String> {
+    c.aq_do(&["set", item, note])?;
+    match stage {
+        Some(stage) => crate::dispatch::stage_finish::resume(item, def, stage, Some("reject")),
+        None => Ok(()),
+    }
+}
+
 /// The PR out of the merge queue, its owner back in the queue with the findings, and the landing stopped: the author
 /// item, else the item that owns the PR over it (pr_owner_over), sent back only from review, so one author works the
 /// findings.
@@ -442,19 +457,8 @@ fn failed(
     );
     let (item, requeue) = findings_owner(c);
     let item = &item;
-    let mut back = c.aq_do(&["set", item, &note]);
     let requeue = requeue && stage.is_some();
-    if requeue {
-        back = back.and_then(|()| {
-            crate::dispatch::stage_finish::resume(
-                item,
-                def,
-                stage.unwrap_or_default(),
-                Some("reject"),
-            )
-        });
-    }
-    if let Err(e) = back {
+    if let Err(e) = send_back(c, item, &note, def, stage.filter(|_| requeue)) {
         // gate: al-verdict-gate
         return fail(
             "validate",
