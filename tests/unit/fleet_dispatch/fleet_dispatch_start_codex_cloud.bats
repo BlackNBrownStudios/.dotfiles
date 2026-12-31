@@ -432,8 +432,9 @@ load 'common'
   export SETTINGS_REGISTRY="$SANDBOX/none/settings.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
   assert_success
-  # negative control: a verb that reads its conf (dispatch.* settings lay over it) refuses the missing registry
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" status
+  # negative control: a verb that reads its conf (dispatch.* settings lay over it) refuses the missing registry; status
+  # was never a verb, and the deleted entry read its conf before it looked at the verb (P239d)
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" candidates
   assert_failure 78
   assert_output --partial "cannot read the settings registry $SETTINGS_REGISTRY"
 }

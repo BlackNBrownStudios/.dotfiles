@@ -885,8 +885,9 @@ picks() {
   (walk_env; export TRIAGE_ROUTES; dispatch_store picks --room "$2" <<<"$1")
 }
 
-# all_open -> candidates without the judged filter: every open, eligible row.
-all_open() { VERDICTS=/dev/null cmd_candidates; }
+# all_open -> candidates without the judged filter: every open, eligible row. The verb's head pins VERDICTS, so this
+# drives its walk (boardreads.rs candidates) with an empty judged part instead.
+all_open() { load_pool_idle; (export OFF_SAY=1; walk_store open ''); }
 
 # unjudged_rows -> the rows the judge has yet to read, a JSON line each, as a dry fill lists them.
 unjudged_rows() { cmd_fill --dry-run --json | jq -c 'select(.state == "unjudged")'; }

@@ -84,7 +84,8 @@ cmd_sprint_stalled() { "$REPO_ROOT/.local/bin/fleet-dispatch" sprint-stalled; }
 cmd_requested_stalled() { "$REPO_ROOT/.local/bin/fleet-dispatch" requested-stalled; }
 cmd_row_state() { "$REPO_ROOT/.local/bin/fleet-dispatch" row-state "$@"; }
 cmd_fill() { "$REPO_ROOT/.local/bin/fleet-dispatch" fill "$@"; }
-start_session() { "$REPO_ROOT/.local/bin/fleet-dispatch" start "$@"; }
+# A dry pass hands its start --dry, as the deleted core.sh start_session did (startargs.rs reads it).
+start_session() { [ "${DRY:-0}" != 1 ] || set -- --dry "$@"; "$REPO_ROOT/.local/bin/fleet-dispatch" start "$@"; }
 starved_run() { "$REPO_ROOT/.local/bin/fleet-dispatch" starved; }
 judged_keys() { dispatch_store judged-keys; }
 # load_gates -- GATES_OUT and GATE_ST/GATE_WHY once a test, as the deleted entry's load_gates set them (store gates, walkload.rs).
@@ -92,7 +93,7 @@ load_gates() {
   [ -z "${GATES_LOADED:-}" ] || return 0
   declare -gA GATE_ST=() GATE_WHY=()
   local out t s w
-  out=$(dispatch_store gates --hold "${DISPATCH_AGENT_HOLD:-$REPO_ROOT/.local/bin/agent-hold}") || { GATES_FAILED=${out:-store gates failed}; out=''; }
+  out=$(dispatch_store gates --hold "${DISPATCH_AGENT_HOLD:-$REPO_ROOT/.local/bin/agent-hold}") || { GATES_FAILED=${out:-store gates failed}; out=''; echo "fleet-dispatch: $GATES_FAILED, so no board row starts this pass" >&2; }
   GATES_LOADED=1 GATES_OUT=$out
   while IFS=$'\x1f' read -r t s w _; do [ -z "$t" ] || GATE_ST[$t]=$s GATE_WHY[$t]=$w; done <<<"${out#*"$ROW_RS"}"
 }

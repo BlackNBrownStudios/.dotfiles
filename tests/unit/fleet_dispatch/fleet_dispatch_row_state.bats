@@ -184,11 +184,12 @@ contract_board() {
   row game agent gb-2 "- [ ] fix(game): the jump polish $T <!-- id:gb-2 -->"
   verdict game agent gb-1 dispatch S 1 jump
   verdict game agent gb-2 dispatch S 1 jump
-  # The gates frame is the pass's read, once a pass before any report (pass.sh): load it here, so the count is the report's.
+  # The gates frame is the pass's read, once a pass before any report (switch.rs load_gates): load it here and drive the
+  # report's store op over it, so the count is the report's (the row-state verb reads the gates first, its own pass).
   GATES_LOADED=''; load_gates
   export GATES_LOADED GATES_OUT GATES_FAILED
   : > "$NOTES_FIXTURE/calls.log"
-  run cmd_row_state --dry-run
+  run row_state_read row-state -- --dry-run
   assert_success
   # The walks read the board: gb-2 waits behind gb-1, which only the ranked walk over the rows can say.
   assert_line '  gb-2 (game): waits, owner the row ahead in its area: gb-1 ranks ahead of it in area game/jump, and fill starts one row an area'

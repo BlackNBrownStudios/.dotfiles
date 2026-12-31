@@ -807,7 +807,7 @@ not json'
   # The judge calls the small row L and the large one S: the tags win.
   verdict game agent gm-1 dispatch L 1 one
   verdict game agent gm-2 dispatch S 1 two
-  run picks "$(VERDICTS=/dev/null cmd_candidates)" 2
+  run picks "$(all_open)" 2
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" gm-1
   run cmd_suggest --json
   assert_equal "$(jq -r 'select(.key == "gm-2") | .blocked | join("; ")' <<<"$output")" 'size/l: too big for a pick'

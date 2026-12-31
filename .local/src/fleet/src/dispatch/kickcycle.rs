@@ -89,3 +89,23 @@ pub fn trainee_load(_pass: &mut Pass) -> Result<i32, String> {
     std::env::set_var("TRAINEE_CONF", if object { r.out.as_str() } else { "{}" });
     Ok(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn items_the_order_cannot_read_start_in_queue_order_and_none_is_dropped() {
+        let q = crate::json::values(r#"{"slug":"b","tags":["red"]} {"slug":"a","tags":"red"}"#);
+        let out = pass_order(&Pass::default(), &q);
+        let slugs: Vec<String> = crate::json::values(&out)
+            .iter()
+            .map(|v| v.at("slug").text())
+            .collect();
+        assert_eq!(slugs, ["b", "a"]);
+        // NEGATIVE CONTROL: items that read are ordered, the red first
+        let ok = crate::json::values(r#"{"slug":"b"} {"slug":"a","tags":"red"}"#);
+        let out = pass_order(&Pass::default(), &ok);
+        assert_eq!(crate::json::values(&out)[0].at("slug").text(), "a");
+    }
+}
