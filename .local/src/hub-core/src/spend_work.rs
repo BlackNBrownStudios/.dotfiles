@@ -3,8 +3,6 @@
 //! `.config/spend-work/classes` it meets; the file's header is the format. Content is data: the
 //! class names and the map live in that file, and the copy built in here is only its default.
 
-use std::path::PathBuf;
-
 use serde::{Deserialize, Serialize};
 
 use crate::queue::{self, Item};
@@ -176,8 +174,7 @@ impl Classes {
     /// `$HOME/.config/spend-work/classes`, else the shipped map. A file that cannot be read or
     /// parsed is the shipped map with the reason, so the tab names it instead of hiding it.
     pub fn load() -> (Classes, Option<String>) {
-        let path = PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-            .join(".config/spend-work/classes");
+        let path = agent_core::paths::home_or_empty().join(".config/spend-work/classes");
         match std::fs::read_to_string(&path) {
             Ok(t) => match Classes::parse(&t) {
                 Ok(c) => (c, None),

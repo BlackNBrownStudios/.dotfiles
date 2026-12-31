@@ -1307,7 +1307,7 @@ pub fn read_with(
 ) -> Schedules {
     let at = jobs::now();
     let off = Local::now().offset().local_minus_utc();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let mut errors = vec![];
     let mut rows = vec![];
 
