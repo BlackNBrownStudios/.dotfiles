@@ -6,7 +6,6 @@
 
 use crate::acct::park::sys::tmux_read;
 use crate::text::records;
-use agent_core::cmd::stdout_of;
 use agent_core::parked::{self, Parked};
 pub(super) use fleet_base::json::values;
 use fleet_base::json::Value;
