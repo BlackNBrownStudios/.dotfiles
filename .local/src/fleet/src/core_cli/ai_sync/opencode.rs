@@ -39,13 +39,12 @@ pub(super) fn sync(p: &Paths, s: &mut Said) {
     }
     let mut written: Vec<String> = Vec::new();
     // Agents: the files directly in agents/, as Claude reads them.
-    let mut top: Vec<PathBuf> = agents
+    let top: Vec<PathBuf> = agents
         .files
         .iter()
         .filter(|f| md(f) && f.parent() == Some(src.join("agents").as_path()))
         .cloned()
         .collect();
-    top.sort();
     for f in top {
         let name = f
             .file_name()

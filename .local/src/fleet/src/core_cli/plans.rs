@@ -156,7 +156,7 @@ fn exists_or_link(p: &Path) -> bool {
 }
 
 /// `ln -sfn target link`.
-fn relink(link: &Path, target: &str) -> std::io::Result<()> {
+pub(super) fn relink(link: &Path, target: &str) -> std::io::Result<()> {
     let _ = fs::remove_file(link);
     std::os::unix::fs::symlink(target, link)
 }

@@ -18,17 +18,13 @@ use std::process::{Command, Stdio};
 use agent_core::paths::executable;
 use fleet_base::json::{self, Value};
 
+use super::super::plans::relink;
 use super::rules::NOT_PREFIX;
 use super::{Paths, Said};
 
 pub(super) fn sync(p: &Paths, s: &mut Said) {
     link_skills(p, s);
-    if let Err(e) = render_hooks(p, s) {
-        s.fail(e[0].clone());
-        for l in &e[1..] {
-            s.err(l.clone());
-        }
-    }
+    render_hooks(p, s);
     if let Err(e) = render_rules(p, s) {
         s.fail(e);
     }
@@ -103,8 +99,7 @@ fn link_skills(p: &Paths, s: &mut Said) {
             continue;
         }
         if std::fs::read_link(&t).ok().as_deref() != Some(from.as_path()) {
-            let _ = std::fs::remove_file(&t);
-            if let Err(e) = std::os::unix::fs::symlink(&from, &t) {
+            if let Err(e) = relink(&t, &from.to_string_lossy()) {
                 s.fail(format!("  Codex skills: {}: {e}", t.display()));
                 continue;
             }
@@ -147,18 +142,18 @@ pub(super) fn scripts(command: &str) -> Vec<&str> {
         .collect()
 }
 
-/// hooks.json rendered; on failure its lines, the first the reason.
-fn render_hooks(p: &Paths, s: &mut Said) -> Result<(), Vec<String>> {
+/// hooks.json rendered, or a failed line and the old file left.
+fn render_hooks(p: &Paths, s: &mut Said) {
     let src = &p.codex_hooks_src;
-    let mut v = std::fs::read_to_string(src)
+    let Some(mut v) = std::fs::read_to_string(src)
         .ok()
         .and_then(|t| json::parse(&t))
-        .ok_or_else(|| {
-            vec![format!(
-                "Codex hooks: {} is not JSON; hooks.json left as it is",
-                src.display()
-            )]
-        })?;
+    else {
+        return s.fail(format!(
+            "Codex hooks: {} is not JSON; hooks.json left as it is",
+            src.display()
+        ));
+    };
     fill_home(&mut v, &p.home.to_string_lossy());
     let hooks = v.at("hooks");
     let missing: Vec<String> = hooks
@@ -171,18 +166,17 @@ fn render_hooks(p: &Paths, s: &mut Said) -> Result<(), Vec<String>> {
         .map(|path| format!("  {path}"))
         .collect();
     if !missing.is_empty() {
-        let mut lines = vec!["Codex hooks: not written, these scripts are not there:".to_string()];
-        lines.extend(missing);
-        return Err(lines);
+        s.fail("Codex hooks: not written, these scripts are not there:");
+        return missing.into_iter().for_each(|l| s.err(l));
     }
     let dst = p.codex_home.join("hooks.json");
     let _ = std::fs::create_dir_all(&p.codex_home);
-    agent_core::files::replace(&dst, format!("{}\n", v.to_pretty())).map_err(|e| {
-        vec![format!(
+    if let Err(e) = agent_core::files::replace(&dst, format!("{}\n", v.to_pretty())) {
+        return s.fail(format!(
             "Codex hooks: could not write {}: {e}",
             dst.display()
-        )]
-    })?;
+        ));
+    }
     let mut events: Vec<&str> = hooks.entries().iter().map(|(k, _)| k.as_str()).collect();
     events.sort_unstable();
     s.out(format!(
@@ -190,7 +184,6 @@ fn render_hooks(p: &Paths, s: &mut Said) -> Result<(), Vec<String>> {
         dst.display(),
         events.join(", ")
     ));
-    Ok(())
 }
 
 /// One Claude deny read as a prefix rule.

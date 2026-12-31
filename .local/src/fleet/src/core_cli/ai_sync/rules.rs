@@ -290,6 +290,16 @@ fn write_json(path: &Path, v: &Value) -> Result<(), String> {
         .map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
+/// `v` as `write_json` writes it, but replacing the path itself, link or not, as the old sync's `mv`
+/// did: agy's own files are never stow links.
+fn replace_json(path: &Path, v: &Value) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    agent_core::files::replace(path, format!("{}\n", v.to_pretty()))
+        .map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
 /// Python's truth, as the old sync read these fields: also false for 0, "", [] and {}.
 fn py_truthy(v: &Value) -> bool {
     match v {
@@ -322,11 +332,7 @@ fn agy_skills(path: &Path, corpus: &str) -> Result<(), String> {
         .collect();
     keep.push(Value::obj(vec![("path", Value::Str(corpus.into()))]));
     cur.put("entries", Value::Arr(keep));
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    agent_core::files::replace(path, format!("{}\n", cur.to_pretty()))
-        .map_err(|e| format!("could not write {}: {e}", path.display()))
+    replace_json(path, &cur)
 }
 
 /// The rule agy reads for one Claude `Bash(...)` deny: `command(<words>)`, none for an entry that
@@ -402,11 +408,7 @@ fn agy_deny(p: &Paths) -> Result<usize, String> {
         Value::Arr(rules.into_iter().map(Value::Str).collect()),
     );
     cur.put("permissions", perms);
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    agent_core::files::replace(path, format!("{}\n", cur.to_pretty()))
-        .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    replace_json(path, &cur)?;
     Ok(n)
 }
 
