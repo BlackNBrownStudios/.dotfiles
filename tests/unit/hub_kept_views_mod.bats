@@ -15,7 +15,9 @@ setup() {
 
 # declared FILE NAME ATTRS: exit 0 when FILE declares `mod NAME;` on a line of its own, outside any
 # block comment, with exactly the attributes ATTRS ("" for none, else one line such as `#[cfg(test)]`)
-# above it, and has no inner `#![cfg` that gates the whole file; else print why and exit 1.
+# above it, and has no inner `#![cfg` that gates the whole file; else print why and exit 1. Between the
+# `mod` and the item before it (a line ending in `;`, `{` or `}`) only blank lines, `//` comments and
+# whole one-line attributes may stand: any other line fails, so no attribute hides above it.
 declared() {
   awk -v name="$2" -v want="$3" '
     function count(s, pat,   n) { n = 0; while ((i = index(s, pat)) > 0) { n++; s = substr(s, i + length(pat)) } return n }
@@ -23,7 +25,8 @@ declared() {
     {
       line[NR] = $0
       if ($0 == "mod " name ";" && depth == 0) at = NR
-      depth += count($0, "/*") - count($0, "*/")
+      code = $0; gsub(/"([^"\\]|\\.)*"/, "", code); sub(/\/\/.*/, "", code)
+      depth += count(code, "/*") - count(code, "*/")
     }
     END {
       if (inner) { print FILENAME ": an inner #![cfg] gates the whole file"; exit 1 }
@@ -32,8 +35,9 @@ declared() {
       for (j = at - 1; j > 0; j--) {
         l = line[j]; sub(/^[[:space:]]+/, "", l)
         if (l == "" || l ~ /^\/\//) continue
-        if (l ~ /^#\[/) { attrs = l (attrs == "" ? "" : "\n" attrs); continue }
-        break
+        if (l ~ /^#\[.*\]$/) { attrs = l (attrs == "" ? "" : "\n" attrs); continue }
+        if (l !~ /^#/ && l ~ /[;{}]$/) break
+        print FILENAME ": line " j " above `mod " name ";` is neither an item end, a comment nor a one-line attribute: " l; exit 1
       }
       if (attrs != want) { print FILENAME ": `mod " name ";` has attributes [" attrs "], want [" want "]"; exit 1 }
     }' "$1"
@@ -52,11 +56,15 @@ declared() {
 @test "kept views: a dropped, commented, gated or wrapped declaration fails" {
   f="$BATS_TEST_TMPDIR/tests.rs"
   for body in 'mod entered;' '// mod kept_views;' '    mod kept_views;' $'#[cfg(any())]\nmod kept_views;' \
-    $'#[cfg(any())]\n/// doc\nmod kept_views;' $'/*\nmod kept_views;\n*/' $'#![cfg(any())]\nmod kept_views;'; do
+    $'#[cfg(any())]\n/// doc\nmod kept_views;' $'/*\nmod kept_views;\n*/' $'#![cfg(any())]\nmod kept_views;' \
+    $'#[cfg(\n    any()\n)]\nmod kept_views;' $'#[cfg(any())]\n/* x */\nmod kept_views;'; do
     printf '%s\n' "$body" >"$f"
     run declared "$f" kept_views ''
     assert_failure
   done
+  printf '%s\n' '// reads src/*.rs, "/*"' 'mod entered;' 'mod kept_views;' >"$f"
+  run declared "$f" kept_views ''
+  assert_success
   printf 'mod tests;\n' >"$f"
   run declared "$f" tests '#[cfg(test)]'
   assert_failure
