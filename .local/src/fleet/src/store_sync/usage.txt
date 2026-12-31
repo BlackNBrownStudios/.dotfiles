@@ -1,6 +1,6 @@
 store-sync - keep this machine's clone of a store and the shared remote one in step.
 
-  store-sync [--store agent|notes] [--now] [--bg] [--no-backup]  commit, merge origin, push it, then push backup a snapshot (not with --no-backup)
+  store-sync [--store agent|notes] [--now|--bulk] [--bg] [--no-backup]  commit, merge origin, push it, then push backup a snapshot (not with --no-backup)
   store-sync join                                  make this agent-store clone a peer (once per machine), carrying a replaced store's own writes
   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition and on a show that finds no item)
   store-sync [--store notes] fresh                 exit 0 once this clone holds origin as of now, merging with backup left out when it does not (fleet-dispatch fill and reap)
@@ -12,8 +12,10 @@ store-sync - keep this machine's clone of a store and the shared remote one in s
 
 Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue, agent-ask and agent-hold run
 `--now --bg` after each write, which commits the coordination paths (NOW_PATHS), plus any dirty
-file the merge also changes, and pushes at once; store-sync.timer runs the bulk pass, and a bulk
-pass that finds the lock busy leaves .sync/bulk-want for the next --now sync to carry. notes is
+file the merge also changes, and pushes at once. A plain sync (fleet-dispatch's pushes, fresh) commits
+every path but the bulk ones (agent.attributes, `store-sync=bulk`: the growing logs and per-minute
+snapshots); only store-sync.timer's bulk pass (--bulk) commits those, and a bulk pass that finds the
+lock busy leaves .sync/bulk-want for the next --now sync to carry. notes is
 ~/.notes: `notes-sync` runs it for notes-watch (each saved note), notes-mqtt and notes-ntfy (a
 push from elsewhere) and git-sync-notes.timer. origin is Forgejo, the one remote a sync merges
 from. backup is GitHub, a write-only off-site copy: each sync pushes it a snapshot commit of HEAD's

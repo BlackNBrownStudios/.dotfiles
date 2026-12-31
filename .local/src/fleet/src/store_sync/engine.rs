@@ -22,6 +22,9 @@ const BACKUP_ALERT_AFTER_S: i64 = 3600; // mechanism: the page's grace, the bash
 /// committed or on disk, and the next sync pushes it.
 const LOCK_WAIT_S: u64 = 300; // mechanism: a bound on one sync's wait behind another; STORE_SYNC_LOCK_WAIT_S lets a test shorten it
 
+/// What a plain sync leaves to the timer's bulk pass: the paths agent.attributes tags `store-sync=bulk` (ar-12658).
+const BULK_EXCLUDE: &str = ":(exclude,attr:store-sync=bulk)"; // mechanism: a git pathspec, the attribute agent.attributes sets
+
 /// What a write hook (--now) commits in the agent store: the coordination state (intake: the per-host ledger
 /// `notes log` reads; quarantine: Sentinel's, taken on any machine; holds: agent-hold's, whose release waited on
 /// a starved bulk pass for an hour on 2026-12-08, ar-8390; watch-requests: a peer's Sentinel verb and the
@@ -116,7 +119,7 @@ pub(super) struct Run {
     pub now_paths: Vec<String>,
     pub write_locks: Vec<PathBuf>,
     pub lock_wait: u64,
-    /// `all` (the bulk pass) or `now` (a write hook's).
+    /// `all` (a plain sync, every path but the bulk ones), `bulk` (the timer's, every path) or `now` (a write hook's).
     pub mode: &'static str,
     pub paths: Vec<String>,
     /// Leave backup to the timer's bulk pass (`--no-backup`, the whole-store fresh).
@@ -157,7 +160,7 @@ impl Run {
             write_locks,
             lock_wait: crate::env_i64("STORE_SYNC_LOCK_WAIT_S", LOCK_WAIT_S as i64).max(0) as u64,
             mode: "all",
-            paths: vec![".".into()],
+            paths: vec![".".into(), BULK_EXCLUDE.into()],
             ..Run::default()
         })
     }

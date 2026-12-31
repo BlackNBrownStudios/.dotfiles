@@ -245,8 +245,10 @@ impl Run {
         let have: Vec<&str> = paths
             .iter()
             .map(String::as_str)
+            // A pathspec with magic (a plain sync's bulk exclude) names no file: it only narrows the `.` beside it.
             .filter(|p| {
-                self.ctx.store.join(p).exists()
+                p.starts_with(":(")
+                    || self.ctx.store.join(p).exists()
                     || self.ok(&["ls-files", "--error-unmatch", "--", p])
             })
             .collect();
@@ -314,7 +316,7 @@ impl Run {
                     std::fs::remove_file(e.path()).or_else(|_| std::fs::remove_dir_all(e.path()));
             }
         }
-        if self.mode != "all" {
+        if self.mode != "bulk" {
             return;
         }
         let mut c = Command::new("git");

@@ -46,7 +46,7 @@ impl Run {
             true => f,
             false => {
                 let mut next = "the next sync pushes this write";
-                if self.mode == "all" {
+                if self.mode == "bulk" {
                     let _ = std::fs::write(self.sync_file("bulk-want"), "");
                     next = "the first sync through it carries this pass's paths";
                 }
@@ -64,7 +64,7 @@ impl Run {
         drop(wait);
         if self.mode == "now" && self.sync_file("bulk-want").exists() {
             self.log("BULK: a bulk pass asked for a turn (.sync/bulk-want); this --now sync commits every path");
-            self.mode = "all";
+            self.mode = "bulk";
             self.paths = vec![".".into()];
         }
         Ok(())
@@ -72,7 +72,7 @@ impl Run {
 
     /// A bulk pass got its turn: no later --now sync needs to carry its paths.
     pub fn bulk_done(&self) {
-        if self.mode == "all" {
+        if self.mode == "bulk" {
             let _ = std::fs::remove_file(self.sync_file("bulk-want"));
         }
     }

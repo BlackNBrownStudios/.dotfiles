@@ -97,7 +97,7 @@ impl Run {
         Ok(0)
     }
 
-    /// `store-sync [--now] [--bg] [--no-backup]`: the sync.
+    /// `store-sync [--now|--bulk] [--bg] [--no-backup]`: the sync.
     pub fn cmd_sync(&mut self, args: &[String]) -> R<i32> {
         let (mut bg, mut fwd) = (false, Vec::new());
         for a in args {
@@ -106,6 +106,11 @@ impl Run {
                     self.mode = "now";
                     self.paths = self.now_paths.clone();
                     fwd.push("--now");
+                }
+                "--bulk" => {
+                    self.mode = "bulk";
+                    self.paths = vec![".".into()];
+                    fwd.push("--bulk");
                 }
                 "--bg" => {
                     bg = true;
