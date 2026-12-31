@@ -270,11 +270,15 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 have_toolchain() { "$REPO/tests/rust.sh" --toolchain-ready; }
 
 # realrepo: the repo's real lint and rust tools over a one-crate fixture.
+# The tests/ files realrepo copies beside tests/lint*: what the lint helpers import or run, and the fixtures they read.
+REALREPO_TESTS=(cpus.sh ratchet_git.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-changed.sh rust-inputs.txt rust-toolchain)
 realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  for f in lint.sh cpus.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-changed.sh rust-inputs.txt rust-toolchain; do
+  # every lint helper by its name, so a new one needs no edit here: #7876 added lint-linux-ffi.awk and the queue failed on it (ar-12806)
+  cp "$REPO"/tests/lint* "$W/tests/"
+  for f in "${REALREPO_TESTS[@]}"; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
@@ -350,6 +354,30 @@ realrepo() {
   printf 'run "%s/tests/lint.sh" --only x\nrun "%s/tests/lint.sh"\nrun "%s/tests/lint.sh" shellcheck\nrun "%s"/tests/lint.sh --only x\n' '$REPO' '$REPO' '$REPO' '$REPO' >"$BATS_TEST_TMPDIR/bad.bats"
   run whole_tree "$BATS_TEST_TMPDIR"
   [[ $(grep -c 'bad.bats:' <<<"$output") == 4 ]]
+}
+
+# A helper lint.sh runs that realrepo leaves out fails these cases only in the merge queue, where every file runs:
+# #7876's lint-linux-ffi.awk did (run 52938867569, ar-12806).
+@test "realrepo copies every tests/ file lint.sh runs" {
+  # uncopied <root>: the files under <root>/tests that <root>/tests/lint.sh names on a code line and realrepo leaves out
+  uncopied() {
+    local f
+    while read -r f; do
+      [ -f "$1/$f" ] || continue
+      case ${f#tests/} in lint*) continue ;; esac
+      [[ " ${REALREPO_TESTS[*]} " == *" ${f#tests/} "* ]] || echo "$f"
+    done < <(grep -vE '^[[:space:]]*(#|echo )' "$1/tests/lint.sh" | grep -oE 'tests/[A-Za-z0-9_./-]+' | sed 's/[.]$//' | sort -u)
+  }
+  run uncopied "$REPO"
+  assert_success
+  assert_output ''
+  # Negative control: a helper outside the glob and the list is named; one inside the glob, a comment and an echo are not.
+  local p="$BATS_TEST_TMPDIR/plant"
+  mkdir -p "$p/tests"
+  : >"$p/tests/not-copied.sh"; : >"$p/tests/lint-new.awk"; : >"$p/tests/in-comment.sh"
+  printf 'bash tests/not-copied.sh\nawk -f tests/lint-new.awk x\n# tests/in-comment.sh\necho "see tests/in-comment.sh"\n' >"$p/tests/lint.sh"
+  run uncopied "$p"
+  assert_output 'tests/not-copied.sh'
 }
 
 @test "lint.sh fails on a missing shellcheck only when it is required" {
