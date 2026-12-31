@@ -21,9 +21,14 @@ const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (`private_main`) at
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
-/// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit. measured: a download of the
-/// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
-const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
+/// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit and the refusal says it timed
+/// out. measured: a download of the 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28); `ARTIFACT` holds one of
+/// its programs.
+const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download
+/// The tests.yml artifact that holds agent-core and fleet-bin.ids alone (queue-bin's "Upload agent-core for the overlay
+/// gate"). Why: the gate downloaded all of fleet-bin for them, 214M by 2026-12-31, which passed `CI_TIMEOUT` at load 48
+/// and refused #7998 three times with an empty reason (ar-13023).
+const ARTIFACT: &str = "fleet-core";
 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
 pub const REPO: &str = "BlackNBrownStudios/.dotfiles";
@@ -493,7 +498,7 @@ impl<'a> Trees<'a> {
             })
     }
 
-    /// The agent-core a tests.yml run on REV, the base tip or the PR's head built (queue-bin's `fleet-bin` artifact) from
+    /// The agent-core a tests.yml run on REV, the base tip or the PR's head built (queue-bin's `ARTIFACT`) from
     /// the inputs REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and
     /// each must be REV's (`same_inputs`), so a CI build of other inputs is never taken. Every run is tried in that order
     /// and the first that fits is taken; with none, a landed tree behind a base tip whose own build fit takes the head's
@@ -529,7 +534,7 @@ impl<'a> Trees<'a> {
             whys.insert(
                 0,
                 format!(
-                    "no tests.yml run on {}, the base tip or the PR's head kept a fleet-bin artifact",
+                    "no tests.yml run on {}, the base tip or the PR's head kept a {ARTIFACT} artifact",
                     cut(rev)
                 ),
             );
@@ -635,14 +640,14 @@ impl<'a> Trees<'a> {
                 "-R",
                 &self.conf.repo,
                 "-n",
-                "fleet-bin",
+                ARTIFACT,
                 "-D",
                 &got.display().to_string(),
             ])
-            .map_err(|e| format!("downloading its fleet-bin: {e}"))?;
+            .map_err(|e| format!("downloading its {ARTIFACT}: {e}"))?;
         }
         let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
-            .map_err(|_| "its fleet-bin has no fleet-bin.ids".to_string())?;
+            .map_err(|_| format!("its {ARTIFACT} has no fleet-bin.ids"))?;
         let arch = ids
             .lines()
             .find(|l| !l.trim().is_empty())
@@ -664,14 +669,24 @@ impl<'a> Trees<'a> {
 fn gh(args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
-        return if r.rc == 0 {
-            Ok(r.out)
-        } else {
-            Err(lastline(&format!("{}{}", r.out, r.err)).to_string())
-        };
+        return guarded(r.rc, &r.out, &r.err);
     }
-    let mut cmd = Command::new("timeout");
-    super::ctx::out_or_why(cmd.arg(CI_TIMEOUT).arg("gh").args(args))
+    let (rc, out, err) = run(Command::new("timeout")
+        .arg(CI_TIMEOUT)
+        .arg("gh")
+        .args(args)
+        .stdin(std::process::Stdio::null()));
+    guarded(rc, &out, &err)
+}
+
+/// A guarded call's exit RC as its OUT or why it failed. `timeout` exits 124 and says nothing when the guard cuts the
+/// call, so that reads as timed out, never as an empty reason (ar-13023).
+fn guarded(rc: i32, out: &str, err: &str) -> Result<String, String> {
+    match rc {
+        0 => Ok(out.to_string()),
+        124 => Err(format!("timed out after {CI_TIMEOUT}s")),
+        _ => Err(lastline(if err.is_empty() { out } else { err }).to_string()),
+    }
 }
 
 /// Whether IDS (`fleet-bin.sh ids`: the machine, which `fetched` checks, then "<input> <git id>" a line, the first the
@@ -717,7 +732,7 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact, None when none did; Err when the runs
+/// The newest tests.yml run on SHA that kept an unexpired `ARTIFACT`, None when none did; Err when the runs
 /// could not be read.
 fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
     let repo = &conf.repo;
@@ -733,7 +748,7 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
         .find(|id| {
             gh(&[
                 "api",
-                &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
+                &format!("repos/{repo}/actions/runs/{id}/artifacts?name={ARTIFACT}"),
                 "--jq",
                 ".artifacts[] | select(.expired | not) | .id",
             ])

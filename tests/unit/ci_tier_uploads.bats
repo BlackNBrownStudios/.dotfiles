@@ -155,13 +155,13 @@ print("stops" if stop is not None and get < stop < verdict else "goes on to a ve
   assert_output 'goes on to a verdict'
 }
 
-# front_upload <wf>: "<artifact> <runner> <step limit>" for each upload of fleet-bin or test-bin, "none"
+# front_upload <wf>: "<artifact> <runner> <step limit>" for each upload of fleet-bin, fleet-core or test-bin, "none"
 # for a step with no limit
 front_upload() {
   python3 -I -c 'import sys, yaml
 for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values():
     for s in j.get("steps", []):
-        if s.get("uses", "").startswith("actions/upload-artifact@") and s["with"]["name"] in ("fleet-bin", "test-bin"):
+        if s.get("uses", "").startswith("actions/upload-artifact@") and s["with"]["name"] in ("fleet-bin", "fleet-core", "test-bin"):
             print(s["with"]["name"], j["runs-on"], s.get("timeout-minutes", "none"))' "$1"
 }
 
@@ -170,7 +170,7 @@ for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values():
   # (runs 50964185952 and 50965376810).
   run front_upload "$WF"
   assert_success
-  assert_output "$(printf '%s\n' 'fleet-bin ubuntu-24.04 2' 'test-bin ubuntu-24.04 2')"
+  assert_output "$(printf '%s\n' 'fleet-bin ubuntu-24.04 2' 'fleet-core ubuntu-24.04 2' 'test-bin ubuntu-24.04 2')"
   # Negative controls: the job back on the pool, and the upload with no limit of its own.
   awk '/^  queue-bin:$/ { q = 1 } q && /^    runs-on: / { print "    runs-on: *pool"; q = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pool.yml"
   run front_upload "$BATS_TEST_TMPDIR/pool.yml"

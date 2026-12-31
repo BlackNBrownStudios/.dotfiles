@@ -925,7 +925,7 @@ fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_is_refused_naming_t
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     let (got, said) = f.land();
     let why = format!(
-        "no tests.yml run on {}, the base tip or the PR's head kept a fleet-bin artifact",
+        "no tests.yml run on {}, the base tip or the PR's head kept a fleet-core artifact",
         short(&head)
     );
     assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
@@ -999,7 +999,7 @@ fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not
     assert!(why.contains("nothing touched: re-run agent-land"), "{why}");
 }
 
-/// gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the inputs it
+/// gh finds tests.yml run 11 on the head, whose fleet-core artifact holds an agent-core and the git ids of the inputs it
 /// was built from: the head's fleet crate (or FLEET when given) and fleet-bin.sh, which the sandbox lacks.
 fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
     let head = g(&f.public, &["rev-parse", "HEAD"]);
@@ -1011,7 +1011,7 @@ fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
     s.ok("actions/workflows/tests.yml", "");
 }
 
-/// tests.yml run ID on SHA kept a fleet-bin artifact built from FLEET, the git id of `.local/src/fleet`.
+/// tests.yml run ID on SHA kept a fleet-core artifact built from FLEET, the git id of `.local/src/fleet`.
 fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
     s.ok(&format!("runs?head_sha={sha}"), id);
     s.ok(&format!("runs/{id}/artifacts"), "5");
@@ -1020,7 +1020,7 @@ fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
     });
 }
 
-/// A fleet-bin artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
+/// A fleet-core artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
 fn artifact(d: &str, fleet: &str) {
     exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
     let ids = format!(
@@ -1047,7 +1047,26 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
         said.contains("the queue doc suites pass with #42"),
         "{said}"
     );
-    assert_eq!(s.count("run download 11 -R o/r -n fleet-bin -D "), 1);
+    // ar-13023: the small artifact alone, never all of fleet-bin.
+    assert_eq!(s.count("run download 11 -R o/r -n fleet-core -D "), 1);
+    assert_eq!(s.count("fleet-bin"), 0);
+}
+
+#[test]
+fn a_download_the_guard_cuts_is_refused_saying_it_timed_out_never_with_an_empty_reason() {
+    // ar-13023: `timeout` exits 124 and prints nothing, so #7998 was refused three times with
+    // "downloading its fleet-bin: " and no reason.
+    let mut f = Fx::new("ov-ci-timeout");
+    core_head(&f);
+    let s = script();
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts?name=fleet-core", "5");
+    s.on("run download 11 -R o/r -n fleet-core -D ", 124, "", "");
+    s.ok("actions/workflows/tests.yml", "");
+    let (got, _) = f.land();
+    let why = format!("run 11: downloading its fleet-core: timed out after {CI_TIMEOUT}s");
+    assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
 }
 
 #[test]

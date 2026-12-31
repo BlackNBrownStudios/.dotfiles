@@ -849,6 +849,19 @@ jobs:
           overwrite: true
           # A --failed rerun reuses this artifact, so it outlives a PR parked a day (ar-8803).
           retention-days: 14
+      # The one program agent-land's overlay gate runs and the ids it checks, apart from the fronts: it fetched all of
+      # fleet-bin for them, 214 MB by 2026-12-31, and that download passed its 120 s guard (ar-13023).
+      - name: Upload agent-core for the overlay gate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        timeout-minutes: 2
+        with:
+          name: fleet-core
+          path: |
+            .local/src/target/release/agent-core
+            .local/src/target/release/fleet-bin.ids
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
       # Under target/debug, where the cases read them; main-fronts.yml and the private repo read the fronts' layout.
       - name: Upload notes and agent-panel
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
