@@ -817,10 +817,7 @@ mod tests {
         let (d, proc) = (dir("wait"), dir("proc"));
         let mark = d.path().join(".pass-wait");
         assert!(!waiting_in(d.path(), proc.path()), "no mark");
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = agent_core::now_secs();
         // Started 100 s before now, the mark written now: the pass that wrote it.
         proc_with(
             proc.path(),

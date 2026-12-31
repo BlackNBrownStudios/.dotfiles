@@ -708,9 +708,7 @@ pub(crate) fn start_round_pick(pass: &mut Pass) -> Result<i32, String> {
     let dir = base.join(format!(
         "pick-share-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos())
+        fleet_base::clock::since_epoch().as_nanos()
     ));
     // none made: each read runs live
     pass.round.pick_share = std::fs::create_dir_all(&dir).ok().map(|()| dir.clone());

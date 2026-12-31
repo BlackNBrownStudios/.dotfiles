@@ -225,9 +225,7 @@ fn reconcile_loose(unheld: &[Value], ledger: &planlinks::Ledger, home: &str) -> 
 /// `<epoch>\t<why>` in plans-unfiled/<plan name>: the last filing of the plan that failed or was held.
 fn unfiled_mark(plan: &str, why: &str) {
     let dir = planlinks::unfiled_dir();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    let now = agent_core::now_secs();
     let _ = std::fs::create_dir_all(&dir).and_then(|()| {
         std::fs::write(
             format!("{dir}/{}", basename(plan)),

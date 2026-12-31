@@ -304,9 +304,7 @@ fn round_dir(pass: &Pass, tag: &str) -> std::io::Result<PathBuf> {
     } else {
         PathBuf::from(&pass.pace.scratch)
     };
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
+    let nanos = fleet_base::clock::since_epoch().as_nanos();
     let dir = base.join(format!("{tag}-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&dir).map(|()| dir)
 }
