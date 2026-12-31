@@ -8,6 +8,7 @@ use super::{die, fail, git, Gate, Trees};
 use crate::land::gate::ctx::last;
 use crate::land::gate::validate::{protected_list, HUMANS_TURN};
 use crate::land::plumb::{lastline, origin_url};
+use crate::land::protected::Ask;
 use crate::pr_ci::{Checks, Settings};
 use agent_core::forge::remote::url_host;
 use fleet_base::json::{self, Value};
@@ -53,24 +54,21 @@ fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<
         })?;
     let c = t.c;
     let (list, project) = (protected_list(c), c.of("project"));
-    let flags = [
-        "--base",
-        "main",
-        "--remote",
-        "overlay",
-        "--item",
-        &c.item,
-        "--project",
-        &project,
-        "--list",
-        &list,
-    ];
+    let ask = Ask {
+        pr: them[0],
+        pr_ref: them[3],
+        base: "main",
+        remote: "overlay",
+        item: &c.item,
+        project: &project,
+        list: &list,
+    };
     let git_dir = format!("{rows}/.git");
     let env = [
         ("GIT_DIR", git_dir.as_str()),
         ("GIT_WORK_TREE", rows.as_str()),
     ];
-    let r = c.op_about(them, ("protected-gate", &flags, &[]), &env);
+    let r = c.protected_gate(them, &ask, &env);
     let said = lastline(r.out.trim_end_matches('\n')).to_string();
     Ok(match r.rc {
         0 => None,
@@ -85,7 +83,7 @@ fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<
 /// Why THEM's checks on HEAD are not green, None when they are.
 // gate: none
 fn checks(t: &Trees, them: [&str; 4], head: &str) -> Gate<Option<String>> {
-    let r = t.c.op_about(them, ("pr-head-checks", &[], &[head]), &[]);
+    let r = t.c.head_checks_of(them, head);
     if r.rc != 0 {
         return Ok(Some(format!("its checks could not be read: {}", last(&r))));
     }
@@ -107,7 +105,7 @@ fn workflow(text: &str) -> Option<&str> {
         .filter(|n| !n.is_empty())
 }
 
-/// STATUSES (`pr-head-checks`' array) all green but those of the workflow named EXCUSED, else why not.
+/// STATUSES (`head_checks`' array) all green but those of the workflow named EXCUSED, else why not.
 fn unready(statuses: &str, excused: Option<&str>) -> Result<(), String> {
     let all = json::parse(statuses).ok_or_else(|| "its checks do not read as JSON".to_string())?;
     let excused = excused.map(|n| format!("{n} / "));

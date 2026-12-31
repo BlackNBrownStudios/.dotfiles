@@ -1,20 +1,14 @@
 use super::*;
+use agent_core::scratch::Scratch;
 
 struct Sandbox {
-    root: PathBuf,
+    root: Scratch,
     p: Profile,
     log: Logger,
 }
 
-impl Drop for Sandbox {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
 fn sandbox(tag: &str) -> Sandbox {
-    let root = std::env::temp_dir().join(format!("notes-shape-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let root = Scratch::new(&format!("notes-shape-{tag}"));
     let mut p = config::test_profile(&root.to_string_lossy());
     let projects = root.join("lab/projects/current");
     fs::create_dir_all(&projects).unwrap();
@@ -83,7 +77,6 @@ fn a_sprints_dir_is_in_the_shape_and_a_cut_moves_an_old_window_there_first() {
         (1, 1, 1),
         "{w:?}"
     );
-    let _ = fs::remove_dir_all(&s.root);
 }
 
 #[test]
@@ -484,7 +477,6 @@ fn an_alpha_project_releases_at_the_bump_its_closed_rows_derive() {
         read("README.md")
     );
     assert!(dir.join("versions/v0.3.0.md").exists());
-    let _ = fs::remove_dir_all(&s.root);
 }
 
 /// A cut scores the window against its snapshot in the frozen note and opens the next
@@ -581,7 +573,6 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
         "{frozen}"
     );
     assert!(!dir.join("sprints/v0.3.1.md").exists());
-    let _ = fs::remove_dir_all(&s.root);
 }
 
 /// A version is due its stage's cadence after the last cut, and only with closed rows; a
@@ -683,7 +674,6 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
         r.due && !r.backlog,
         "a week past a target is not a window behind the cadence"
     );
-    let _ = fs::remove_dir_all(&s.root);
 }
 
 #[test]
@@ -1070,7 +1060,6 @@ fn a_target_gives_a_never_cut_project_no_due_day() {
     // NEGATIVE CONTROL: never cut with nothing closed has nothing to backfill
     let empty = release_due(&dir, 7, 0, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
     assert_eq!((empty.due, empty.backlog), (false, false));
-    let _ = fs::remove_dir_all(&s.root);
 }
 
 // `no brief` counts an open agent row with no goal+check; a briefed row, an item: story, an

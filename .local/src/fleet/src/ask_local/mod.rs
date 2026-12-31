@@ -2,7 +2,7 @@
 //! 4060 Ti). Which gateway, model and key come from the agent-run route gateway-local (private
 //! overlay); that route has no fallback, so a down model fails here instead of spilling onto a paid
 //! one. The call is `agentctl-run --harness raw -p`, which owns the route, the key, the request and
-//! the error text (agent-run harnesses/raw.sh). `--free` tries one public call on the free route
+//! the error text (agentctl-run's raw harness). `--free` tries one public call on the free route
 //! when the local model is down, paced by the ledger in [`free`].
 //! Exit: 0 answered, 1 the call failed (down, refused, empty or bad JSON), 2 cannot start.
 
@@ -382,9 +382,7 @@ impl Session<'_> {
         // the reply cap over-estimates prose and holds for most input; the gateway route still
         // refuses a real overrun.
         let need = messages_json(msgs).len() as u64 / 2 + self.o.max_tokens;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
+        let now = fleet_base::clock::now();
         if let Err(why) = free::admit(&free::ledger_path(), now, need) {
             eprintln!("ask-local: --free skipped, {why}");
             return Err(Stop::Failed(String::new()));

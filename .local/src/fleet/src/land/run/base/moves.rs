@@ -164,7 +164,7 @@ fn the_base_moves_on_again_on_the_heads_files_and_the_re_checked_head_goes_red_i
         .ok(WATCH, "")
         .on(WATCH, 1, "Checks\tfail\t1m\n", "");
     s.ok("completedAt,link", "[]")
-        .ok("--json name,bucket -q", "Checks");
+        .ok("--json name,bucket -q", r#"["Checks"]"#);
     s.ok("event,createdAt,startedAt", "[]")
         .ok("statusCheckRollup", r#"{"statusCheckRollup":[]}"#);
     s.ok("ci-lost-runner", "");

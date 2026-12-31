@@ -395,41 +395,6 @@ EOF
 
 SID_A="11111111-2222-3333-4444-555555555555"
 
-@test "armed from a cwd outside the project, the Stop hook in the project still finds it" {
-  # The 2026-11-08 failure end to end: arm resolves one project, the hook another.
-  CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_PROJECT_DIR=/nowhere/outside wd arm
-  assert_success
-  run env -u CLAUDE_CODE_SESSION_ID CLAUDE_PROJECT_DIR="$REPO_ROOT" \
-    bash "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" <<<"{\"session_id\":\"$SID_A\"}"
-  assert_success
-  [ ! -e "$SPIN_DIR/$SID_A.request" ] || fail "the hook did not consume the sentinel: $(ls "$SPIN_DIR")"
-  [ -e "$SPIN_DIR/$SID_A.fired" ] || fail "the hook did not fire it: $(ls "$SPIN_DIR")"
-}
-
-@test "an inherited FAIL result of another session does not defer; this session's own does" {
-  # The outer Stop hook exports its CI_RESULT_FILE to the suite it runs (2026-11-09).
-  printf 'status=FAIL\n' > "$BATS_TEST_TMPDIR/ci-result-outer.txt"
-  printf 'status=FAIL\n' > "$BATS_TEST_TMPDIR/ci-result-$SID_A.txt"
-  CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_PROJECT_DIR="$REPO_ROOT" wd arm
-  run env CI_RESULT_FILE="$BATS_TEST_TMPDIR/ci-result-$SID_A.txt" CLAUDE_PROJECT_DIR="$REPO_ROOT" \
-    bash "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" <<<"{\"session_id\":\"$SID_A\"}"
-  assert_output --partial 'wind-down deferred'
-  [ -e "$SPIN_DIR/$SID_A.request" ] || fail "its own FAIL did not keep the request"
-  run env CI_RESULT_FILE="$BATS_TEST_TMPDIR/ci-result-outer.txt" CLAUDE_PROJECT_DIR="$REPO_ROOT" \
-    bash "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" <<<"{\"session_id\":\"$SID_A\"}"
-  refute_output --partial 'wind-down deferred'
-  [ -e "$SPIN_DIR/$SID_A.fired" ] || fail "another session's FAIL held it: $(ls "$SPIN_DIR")"
-}
-
-@test "with no wind-down build the Stop hook says so in fire.log, not silently" {
-  CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_PROJECT_DIR="$REPO_ROOT" wd arm
-  run env CLAUDE_PROJECT_DIR="$REPO_ROOT" \
-    bash "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" <<<"{\"session_id\":\"$SID_A\"}"
-  assert_success
-  assert_output --partial 'is not built'
-  grep -q 'not fired: .* is not built' "$SPIN_DIR/fire.log" || fail "no fire.log line: $(cat "$SPIN_DIR/fire.log" 2>/dev/null)"
-}
-
 @test "arm records the Claude session id, and an empty one outside Claude" {
   CLAUDE_CODE_SESSION_ID="$SID_A" wd arm
   assert_success

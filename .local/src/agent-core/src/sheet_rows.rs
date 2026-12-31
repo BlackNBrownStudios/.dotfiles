@@ -107,7 +107,7 @@ pub fn board_row_open(notes: &Path, id: &str) -> bool {
 /// True when the board row `id` is found ticked done: `[x]` with a `done:` marker and no `dropped:`
 /// or `dup:` one, on any sheet or its version files (`<notes>/lab/**/*.md`, `employment/**`, the
 /// outbox). A row dropped, deduplicated, edited or gone is no proof its step was done, so an ask
-/// waiting on it is left to the human (ar-12069).
+/// waiting on it is left to the human.
 pub fn board_row_done(notes: &Path, id: &str) -> bool {
     let done = |l: &str| {
         let t = l.trim_start();
@@ -175,7 +175,7 @@ pub fn ask_gate_open(notes: &Path, id: &str, pick: &str) -> bool {
 
 /// The board id of the open row `ask_row_open` finds for the ask `id`: what an item held on that
 /// ask waits on, by the id the human sees. A row inbox-triage retitled keeps the ask only on its
-/// `was:` line, so the id is the row's own (ar-10523). None for no open row, or one with no id yet.
+/// `was:` line, so the id is the row's own. None for no open row, or one with no id yet.
 pub fn ask_row_id(notes: &Path, id: &str) -> Option<String> {
     let needle = format!("(agent-ask {id};");
     find_open_row(notes, &|head, t| {

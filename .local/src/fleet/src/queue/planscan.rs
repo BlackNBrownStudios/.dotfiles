@@ -50,7 +50,7 @@ pub(crate) fn realpath_m(p: &str) -> String {
 /// A path with a leading `~` made the home directory.
 pub(crate) fn expand_home(p: &str) -> String {
     match p.strip_prefix('~') {
-        Some(rest) => format!("{}{rest}", std::env::var("HOME").unwrap_or_default()),
+        Some(rest) => format!("{}{rest}", agent_core::paths::home_or_empty_string()),
         None => p.to_string(),
     }
 }
@@ -231,7 +231,7 @@ fn rows_of(rec: &Rec, lists: &mut Lists) -> Vec<Landed> {
 /// The boxes one done item's close landed, the ones plantick::tick writes. A pointer stub is one phase
 /// of its canonical plan, whatever number named the stub.
 pub(super) fn landed_by(text: &str) -> Vec<Landed> {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     record(text)
         .filter(|_| mentions_phase(text))
         .map_or_else(Vec::new, |r| rows_of(&r, &mut Lists::new()))

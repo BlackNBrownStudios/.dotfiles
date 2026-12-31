@@ -292,8 +292,8 @@ impl<N: Net> Client<N> {
     /// exist: `pulls/N` is Forgejo's own 404 (JSON with a `.message`; a proxy's is not) while the
     /// repo's pull list still reads, since Forgejo also answers 404 for a private repo the token
     /// cannot see. The forge lost home-config ~#940-960 and bnb-game-servers #47-48 (merged
-    /// 2026-11-14; the PR store still holds them), and each one failed a whole fleet-bench review
-    /// (ar-5951). The stderr of a read that worked is passed on too.
+    /// 2026-11-14; the PR store still holds them), and each one failed a whole fleet-bench review.
+    /// The stderr of a read that worked is passed on too.
     pub fn pr(&mut self, repo: &str, n: &str) -> Result<(Pr, String), Fail> {
         let r = self.get(repo, &format!("pulls/{n}"), &[]);
         let err = String::from_utf8_lossy(&r.err).into_owned();
@@ -586,7 +586,7 @@ fn jq_cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
 /// post, the highest id; pr_ci.rs then keeps only each context's newest run. The combined
 /// commits/SHA/status keeps whichever post came last, so on home-config PR #1521 (head 1fbd16c8)
 /// run 5863 re-posted its red zomboid-scripts at 13:18:59, after run 5864's green at 13:14:08, and
-/// agent-land refused a head whose newer run was green (2026-11-25, ar-5884). The order is jq's
+/// agent-land refused a head whose newer run was green (2026-11-25). The order is jq's
 /// `group_by([.context, ._run])`. Fails on a status with no string `status`.
 pub fn checks(statuses: &[Value]) -> Result<Vec<Check>, String> {
     let mut keyed: Vec<(Value, &Value)> = statuses
@@ -876,7 +876,7 @@ mod tests {
 
     #[test]
     fn comments_read_the_whole_list_in_one_call_in_ghs_shape() {
-        // ar-10706: adopt_close_decision finds the close comment by body and createdAt. Forgejo answers
+        // adopt_close_decision finds the close comment by body and createdAt. Forgejo answers
         // every comment at once, so a list longer than PAGE is still one call with no page in its URL.
         let mut api: Vec<Value> = (0..PAGE + 10)
             .map(|i| json!({"id": i, "body": "x", "created_at": "t", "user": {"login": "u"}}))

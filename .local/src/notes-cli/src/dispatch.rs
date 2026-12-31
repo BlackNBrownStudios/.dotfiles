@@ -2,6 +2,11 @@
 //! the profile and exits with the handler's code. A handler returns the process exit code.
 
 use crate::agent_sheet::Lane;
+use crate::cli::{
+    Cmd, CommsCmd, FocusCmd, MeetingCmd, ProjectsArgs, PtaskCmd, PtaskInboxCmd, ZettelCmd,
+};
+use crate::inbox_cmd::InboxCmd;
+use crate::outbox_cmd::OutboxCmd;
 use crate::project_tasks::Pick;
 use crate::{
     archive, backfill, backlog, board, comms, config, daily, doctor, find, focus, focus_move,
@@ -10,8 +15,6 @@ use crate::{
 };
 use crate::{
     ptask_add, ptask_close, ptask_move, ptask_reopen, ptask_tag, read_stdin, summarize_nightly,
-    Cmd, CommsCmd, FocusCmd, InboxCmd, MeetingCmd, OutboxCmd, ProjectsArgs, PtaskCmd,
-    PtaskInboxCmd, ZettelCmd,
 };
 use anyhow::{bail, Result};
 
@@ -68,7 +71,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         cmd @ Cmd::Log { .. } => cmd_log(prof, cmd)?,
         Cmd::Phone { sub } => phone::run(prof, log, sub)?,
         Cmd::Improve(a) => improve::run(prof, log, a)?,
-        Cmd::Ingest { sub } => crate::ingest_sub(prof, log, sub)?,
+        Cmd::Ingest { sub } => crate::ingest_cmd::run(prof, log, sub)?,
         Cmd::Inbox { sub } => cmd_inbox(prof, log, sub)?,
         Cmd::Knowledge { sub } => crate::knowledge_cmd(prof, log, sub)?,
         Cmd::Zettel { sub } => match sub {
@@ -108,7 +111,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         }
         Cmd::Projects(a) => cmd_projects(prof, log, a)?,
         Cmd::Comms { sub } => cmd_comms(prof, log, sub)?,
-        Cmd::Row { .. } | Cmd::InboxTriage(_) => unreachable!("handled before the profile"),
+        Cmd::Row { .. } | Cmd::InboxTriage(_) | Cmd::InboxPlan(_) => unreachable!("run first"),
         Cmd::SheetSweep {
             path,
             stdin,

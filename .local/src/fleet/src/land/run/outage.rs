@@ -5,6 +5,7 @@
 use super::base::Up;
 use super::checks::Wait;
 use super::{Gate, Land};
+use crate::kept::Ran;
 use crate::land::gate::ctx::git;
 use crate::land::gate::fail;
 
@@ -37,7 +38,7 @@ impl Land {
             return Ok(false);
         }
         // An error is no answer: neither an ok nor an incident row was read.
-        let inc = match self.c.op("outage-incident", &[], &[]) {
+        let inc = match self.c.outage_incident() {
             Err(_) if self.outage.open.is_empty() => return Ok(false),
             Err(_) => self.outage.open.clone(),
             Ok(none) if none.is_empty() => {
@@ -75,7 +76,7 @@ impl Land {
             println!("outage: the merge-up push starts the head's run");
             return Ok(());
         }
-        let got = self.c.op_ran("pr-reopen", &[], &[]);
+        let got = self.c.reopen();
         if got.rc != 0 {
             // gate: none
             return fail("checks", got.out.trim_end());
@@ -87,9 +88,8 @@ impl Land {
         Ok(())
     }
 
-    /// An outage op's answer, or its why as STEP's cause.
-    fn outage_op(&self, step: &'static str, op: &str, args: &[&str]) -> Gate<String> {
-        let got = self.queue_op(op, args);
+    /// An outage call's answer, or its why as STEP's cause.
+    fn outage_said(step: &'static str, got: Ran) -> Gate<String> {
         let out = got.out.trim_end_matches('\n');
         if got.rc == 0 {
             return Ok(out.to_string());
@@ -121,15 +121,10 @@ impl Land {
         let runs = self
             .head_open_runs()
             .or_else(|e| fail("outage", format!("reading the head's runs: {e}")))?;
-        let args = [
-            "--remote",
-            &remote,
-            "--head-ref",
-            &self.c.head_ref,
-            "--open-runs",
-            &runs.to_string(),
-        ];
-        let out = self.outage_op("outage", "outage-gate", &args)?;
+        let got = self
+            .c
+            .outage_gate(&remote, &self.c.head_ref, &runs.to_string());
+        let out = Self::outage_said("outage", got)?;
         (self.outage.files, self.outage.inc) = split(&out);
         println!("outage: GitHub: {}", self.outage.inc);
         Ok(())
@@ -143,15 +138,8 @@ impl Land {
         let tip = || git(&["rev-parse", &onto]);
         // gate: none
         let bsha = tip().or_else(|_| fail(STEP, format!("git rev-parse {onto} failed")))?;
-        let args = [
-            "--head",
-            &self.here(),
-            "--base-sha",
-            &bsha,
-            "--files",
-            &self.outage.files,
-        ];
-        let out = self.outage_op(STEP, "outage-run", &args)?;
+        let got = self.c.outage_run(&self.here(), &bsha, &self.outage.files);
+        let out = Self::outage_said(STEP, got)?;
         (self.outage.tests, self.outage.worker) = split(&out);
         let tests = if self.outage.tests.is_empty() {
             "?"
@@ -176,25 +164,15 @@ impl Land {
 
     pub(super) fn outage_note(&mut self) -> Gate {
         let o = &self.outage;
-        let args = [
-            "--incident",
-            &o.inc,
-            "--worker",
-            &o.worker,
-            "--tests",
-            &o.tests,
-        ];
-        self.outage.line = self.outage_op("outage-run", "outage-note", &args)?;
+        let got = self.c.outage_note(&o.inc, &o.worker, &o.tests);
+        self.outage.line = Self::outage_said("outage-run", got)?;
         println!("outage: {}", self.outage.line);
         Ok(())
     }
 
     /// The step that runs the workflow the merge went past: its slug, tags, label, title and detail.
     pub(super) fn outage_steps(&self, merged: &str) -> Vec<String> {
-        let got = self.queue_op(
-            "outage-record",
-            &["--merged", merged, "--line", &self.outage.line],
-        );
+        let got = self.c.outage_record(merged, &self.outage.line);
         got.out.lines().map(str::to_string).collect()
     }
 }

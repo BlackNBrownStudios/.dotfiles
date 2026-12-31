@@ -102,7 +102,7 @@ fn answers(server: &str) -> Result<bool, String> {
 /// Does `server` (`$TMUX`'s own, or the default socket, when empty) have a session named exactly
 /// `session` (`has-session -t =<session>`, so `d` does not match `dev`)? False too when `run` could
 /// not run tmux. `run` runs the command, so a caller keeps its own spawn policy (the
-/// fleet's `fleet_base::status` retries ETXTBSY, ar-10332). The one copy: claude-acct's park and the
+/// fleet's `fleet_base::status` retries ETXTBSY). The one copy: claude-acct's park and the
 /// shepherd's pass session call it.
 pub fn has_session(
     server: &str,
@@ -150,7 +150,7 @@ pub fn servers() -> (Vec<String>, Vec<String>) {
 }
 
 /// All panes across every server, and one line per live server whose `list-panes` failed: its
-/// panes are missing, so a list built on this is not whole (ar-916). Empty, with no gap, when
+/// panes are missing, so a list built on this is not whole. Empty, with no gap, when
 /// tmux isn't running.
 pub fn list_panes() -> (Vec<Pane>, Vec<String>) {
     let (servers, mut gaps) = servers();
@@ -305,10 +305,7 @@ fn tmx_path() -> PathBuf {
             .map(|d| d.join("tmx"))
             .find(|c| c.is_file())
     });
-    on_path.unwrap_or_else(|| {
-        let home = std::env::var_os("HOME").unwrap_or_default();
-        PathBuf::from(home).join(".local/bin/tmx")
-    })
+    on_path.unwrap_or_else(|| crate::paths::home_or_empty().join(".local/bin/tmx"))
 }
 
 #[cfg(test)]

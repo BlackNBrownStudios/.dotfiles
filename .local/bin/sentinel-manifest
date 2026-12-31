@@ -30,6 +30,8 @@ Verbs
   validate FILE  exit non-zero with a reason if the manifest is unparseable,
                  is missing fields its probe type requires, or (for command
                  watches) carries an expect_cmd that is not valid bash.
+                 Exit 3 with `unreadable:` when the project registry cannot
+                 establish membership; callers keep the watch's state.
   validate --strict FILE
                  the above, plus the four legibility fields (what/why/where/
                  action), an explicit expiry (`null` for a standing
@@ -1020,6 +1022,26 @@ def confirm_errors(doc):
     ]
 
 
+def project_validation(doc, strict):
+    """Runtime membership misses may be an incomplete registry; strict writes reject typos."""
+    project = scalar(doc.get("project"))
+    if "project" in doc and not project:
+        return ["project is empty; leave it out for a fleet-wide watch"], None
+    if not project:
+        return [], None
+    try:
+        known = canonical_projects()
+    except (OSError, ValueError, AttributeError) as exc:
+        reason = f"cannot check project: {project_map_path()} is unreadable ({exc})"
+    else:
+        if known is None or project in known:
+            return [], None
+        if strict:
+            return [f"project {project!r} is not a canonical project in {project_map_path()}"], None
+        reason = f"{project_map_path()} is unreadable for project {project!r}: project is missing"
+    return ([reason], None) if strict else ([], reason)
+
+
 def cmd_validate(path, strict=False):
     try:
         doc = load(path)
@@ -1123,27 +1145,16 @@ def cmd_validate(path, strict=False):
     if confirm and not (confirm.isdigit() and int(confirm) >= 1):
         errors.append(f"confirm {confirm!r} is not a whole number of probes (1 or more)")
 
-    # `project:` files the watch under one project on the Alerts tab and the Projects card;
-    # none means fleet-wide. A name the registry does not hold would file it under a project
-    # nothing else knows, so it is refused (another spelling too: the facet matches project keys).
-    project = scalar(doc.get("project"))
-    if "project" in doc and not project:
-        errors.append("project is empty; leave it out for a fleet-wide watch")
-    elif project:
-        try:
-            known = canonical_projects()
-        except (OSError, ValueError, AttributeError) as exc:
-            errors.append(f"cannot check project: {project_map_path()} is unreadable ({exc})")
-            known = None
-        if known is not None and project not in known:
-            errors.append(
-                f"project {project!r} is not a canonical project in {project_map_path()}"
-            )
+    project_errors, unreadable = project_validation(doc, strict)
+    errors.extend(project_errors)
 
     if errors:
         for err in errors:
             print(f"invalid: {err}", file=sys.stderr)
         return 1
+    if unreadable:
+        print(f"unreadable: {unreadable}", file=sys.stderr)
+        return 3
     return 0
 
 

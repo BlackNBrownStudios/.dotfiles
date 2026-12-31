@@ -1,4 +1,4 @@
-//! The checks wait on a Forgejo head: one `pr-head-checks` read a pending poll while a status runs, each context by its
+//! The checks wait on a Forgejo head: one `head_checks` read a pending poll while a status runs, each context by its
 //! newest run, a lost connection or the proxy's refusal read again, and the base's required statuses. The op prints
 //! agent-core `forge::api::checks` rows, whose newest post per context and run, paging and proxy retries are tested
 //! there. These were agent_land_forgejo.bats and agent_land_checks.bats cases.

@@ -102,7 +102,7 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
 
 /// What a human entry answered. Each entry sees the session's text since the last one; one sent
 /// right after another, with no session entry between (a paste, then "yes"), sees what that one
-/// saw, not nothing. A session entry ends that, so an old ask is never carried forward (ar-12586).
+/// saw, not nothing. A session entry ends that, so an old ask is never carried forward.
 #[derive(Default)]
 struct Shown {
     /// The session's text since the last human entry.
@@ -284,7 +284,7 @@ mod tests {
                 11,
                 r#""type":"attachment","attachment":{"type":"queued_command","prompt":"park AbC123","commandMode":"prompt","origin":{"kind":"peer","name":"dotfiles-9"}}"#,
             ),
-            // What the human sent while the session worked is theirs (ar-5269).
+            // What the human sent while the session worked is theirs.
             at(
                 12,
                 r#""type":"attachment","attachment":{"type":"queued_command","prompt":"ok yes","commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true}"#,
