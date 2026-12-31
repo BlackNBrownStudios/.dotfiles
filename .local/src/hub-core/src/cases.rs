@@ -37,6 +37,7 @@ use crate::display::{Notes, Shown};
 use crate::junit::{self, PickRun};
 use turns::{Turn, Turns};
 
+mod load;
 mod turns;
 
 /// The ledger's columns, in order. A reader skips lines that start with `#`.
@@ -329,71 +330,14 @@ pub fn load_run(dir: &Path, run: &PickRun, bundle: bool) -> Outcome {
     let mut rows = vec![];
     let mut left = Left::default();
     for art in arts {
-        let name = art
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_string();
-        let tier = junit::tier_of(&name, &globs);
-        let meta_path = art.join("meta.json");
-        let at = Row {
-            tier: tier.clone(),
-            ..base(run)
-        };
-        if meta_path.is_file() {
-            match from_meta(&art, &meta_path, &at, &mut left) {
-                Ok(r) => rows.extend(r),
-                Err(e) => return Outcome::Refused(format!("{name}: {e}")),
-            }
-            continue;
-        }
-        let mut files = vec![];
-        junit::reports(&art, 3, &mut files);
-        if files.is_empty() {
-            continue;
-        }
-        let nunit = files
-            .iter()
-            .any(|f| f.file_name().is_some_and(|n| n == "results.xml"));
-        if nunit && !bundle {
-            return Outcome::Refused(format!(
-                "{name}: Unity results with no meta.json, so no tested commit to key them on"
-            ));
-        }
-        for f in files {
-            let dirname = f
-                .parent()
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_str())
-                .unwrap_or_default()
-                .to_string();
-            let tier = match dirname.rsplit('-').next() {
-                Some("PlayMode") if nunit => "playmode".to_string(),
-                Some("EditMode") if nunit => "editmode".to_string(),
-                _ => tier.clone(),
-            };
-            let at = Row {
-                tier,
-                dir: dirname,
-                source: if nunit { "bundle" } else { "report" }.into(),
-                ..at.clone()
-            };
-            match std::fs::read_to_string(&f)
-                .map_err(|e| e.to_string())
-                .and_then(|x| rows_of(&x, &at.tier, &at))
-            {
-                Ok((mut r, l)) => {
-                    left.cases += l;
-                    if nunit {
-                        let role = bundle_role(&r);
-                        r.iter_mut().for_each(|x| x.role = role.into());
-                    }
-                    rows.extend(r);
-                }
-                Err(_) => left.files += 1,
-            }
+        if let Err(e) = load::artifact_rows(&art, run, bundle, &globs, &mut rows, &mut left) {
+            return Outcome::Refused(e);
         }
     }
+    loaded_run(rows, left)
+}
+
+fn loaded_run(rows: Vec<Row>, left: Left) -> Outcome {
     if rows.is_empty() && left == Left::default() {
         return Outcome::None;
     }
@@ -520,10 +464,7 @@ fn with_ext(root: &Path, repo: &str, exts: &[&str]) -> Vec<PathBuf> {
 
 /// The rows of one ledger file.
 pub fn read_file(path: &Path) -> Result<Vec<Row>, String> {
-    let out = Command::new("gzip")
-        .arg("-dc")
-        .arg(path)
-        .output()
+    let out = fleet_base::output(Command::new("gzip").arg("-dc").arg(path))
         .map_err(|e| format!("gzip: {e}"))?;
     if !out.status.success() {
         return Err(format!(
@@ -541,12 +482,13 @@ pub fn read_file(path: &Path) -> Result<Vec<Row>, String> {
 /// Writes `text` gzipped to `path` whole or not at all, through [`agent_core::files::replace`].
 /// The input is fed from its own thread, so gzip never blocks on a full stdout pipe while this writes.
 fn gzip_to(path: &Path, text: &str) -> Result<(), String> {
-    let mut child = Command::new("gzip")
-        .arg("-c")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("gzip: {e}"))?;
+    let mut child = fleet_base::spawn(
+        Command::new("gzip")
+            .arg("-c")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped()),
+    )
+    .map_err(|e| format!("gzip: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("gzip: no stdin")?;
     let (wrote, out) = std::thread::scope(|s| {
         let feed = s.spawn(move || stdin.write_all(text.as_bytes()));

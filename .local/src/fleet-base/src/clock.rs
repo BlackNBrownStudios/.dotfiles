@@ -27,11 +27,17 @@ extern "C" {
 /// Whole seconds since the epoch, now: agent-core's one clock.
 pub use agent_core::now;
 
-/// The epoch in nanoseconds: a run id or a scratch name that two calls in one second must not share.
-pub fn nanos() -> u128 {
+/// The time since the epoch, zero on a clock before 1970: the one raw system-clock read of the fleet crates, so the sub-second
+/// readers (a run id, a scratch name, a timestamp with nanoseconds) and the whole-second ones share it.
+pub fn since_epoch() -> std::time::Duration {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
+        .unwrap_or_default()
+}
+
+/// The epoch in nanoseconds: a run id or a scratch name that two calls in one second must not share.
+pub fn nanos() -> u128 {
+    since_epoch().as_nanos()
 }
 
 /// jq's `now`: seconds since the epoch with their fraction, for a port of a jq that compares against it.
@@ -40,9 +46,7 @@ pub fn now_f64() -> f64 {
     if let Some(t) = crate::test_util::calls::tick() {
         return t as f64;
     }
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
+    since_epoch().as_secs_f64()
 }
 
 fn broken_down(t: i64, local: bool) -> Tm {
@@ -221,6 +225,8 @@ pub fn stamp_epoch(s: &str) -> Option<i64> {
 /// - `@N`: the epoch itself;
 /// - `YYYY-MM-DD`, alone (its midnight) or with a clock after a `T` or a space;
 /// - `now`, `today`, `yesterday` or `tomorrow`, alone (this moment, a day back or on) or with a clock;
+/// - a weekday in any case, three letters or more of its name, alone (its midnight) or with a clock: today when
+///   today is that day, else the next one;
 /// - a clock alone, today's: `HH:MM[:SS[.digits]]`, then `Z`, `UTC`, `+HH`, `+HHMM` or `+HH:MM`, or no zone;
 /// - `[+-]N <unit> [ago]`, a unit of `sec`, `second`, `min`, `minute`, `hour`, `day` (24 hours) or `week`, or
 ///   its plural.
@@ -245,6 +251,13 @@ fn epoch_from(s: &str, now: i64) -> Option<i64> {
         };
     }
     let (word, clock) = s.split_once(' ').unwrap_or((s, ""));
+    if let Some(on) = days_to_weekday(word, now) {
+        let [y, m, d] = local_ymd(now);
+        return match clock {
+            "" => civil_epoch([y, m, d + on], [0; 3]),
+            clock => clock_on([y, m, d + on], clock),
+        };
+    }
     let days = match word {
         "now" | "today" => 0,
         "yesterday" => -1,
@@ -309,6 +322,24 @@ fn zone_secs(zone: &str) -> Option<i64> {
     (hour < 24 && min < 60).then_some(sign * (hour * 3600 + min * 60))
 }
 
+/// The days from `now`'s local day to the weekday `word` names, 0 when it is that day.
+fn days_to_weekday(word: &str, now: i64) -> Option<i64> {
+    const DAYS: [&str; 7] = [
+        "sunday",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+    ];
+    let word = word.to_ascii_lowercase();
+    let day = DAYS
+        .iter()
+        .position(|d| word.len() >= 3 && d.starts_with(&word))?;
+    Some((day as i64 - i64::from(broken_down(now, true).wday)).rem_euclid(7))
+}
+
 /// The seconds of `[+-]N <unit> [ago]`, below 0 for a time gone.
 fn span(s: &str) -> Option<i64> {
     let (s, sign) = s.strip_suffix(" ago").map_or((s, 1), |s| (s, -1));
@@ -369,6 +400,11 @@ pub fn local_clock(t: i64) -> String {
     format!("{:02}:{:02}", tm.hour, tm.min)
 }
 
+/// `date +%H:%M:%S` for `t`, in the local zone: `13:00:05`.
+pub fn local_clock_s(t: i64) -> String {
+    iso(t, true)[11..19].to_string()
+}
+
 /// `date -d @t '+%a %b %-d %H:%M'` in the local zone, English names as `local_hm`: `Mon Dec 7 13:00`.
 pub fn local_day_hm(t: i64) -> String {
     const MONTHS: [&str; 12] = [
@@ -378,6 +414,13 @@ pub fn local_day_hm(t: i64) -> String {
     let day = weekday(tm.wday);
     let mon = MONTHS.get(tm.mon as usize).copied().unwrap_or("?");
     format!("{day} {mon} {} {:02}:{:02}", tm.mday, tm.hour, tm.min)
+}
+
+/// `date -d @t '+%a %d %H:%M'` in the local zone, English names as `local_hm`: `Mon 07 13:00`.
+pub fn local_wd_hm(t: i64) -> String {
+    let tm = broken_down(t, true);
+    let day = weekday(tm.wday);
+    format!("{day} {:02} {:02}:{:02}", tm.mday, tm.hour, tm.min)
 }
 
 /// `date -d @t '+%m-%d %H:%M'` (and jq's `strflocaltime("%m-%d %H:%M")`) in the local zone.
@@ -739,8 +782,28 @@ mod tests {
     }
 
     #[test]
+    fn epoch_of_reads_a_weekday_as_today_or_the_next_one() {
+        let now = 1_733_605_205;
+        for on in 0..7 {
+            let t = now + on * 86_400;
+            let (name, day) = (weekday(broken_down(t, true).wday), local_day(t));
+            let at = |clock: &str| local_epoch(&format!("{day}T{clock}"));
+            assert_eq!(epoch_from(name, now), at("00:00"), "{name}");
+            let late = format!("{} 22:00", name.to_lowercase());
+            assert_eq!(epoch_from(&late, now), at("22:00"), "{late}");
+        }
+        for (short, full) in [("tues", "Tuesday"), ("THU", "thursday")] {
+            assert_eq!(epoch_from(short, now), epoch_from(full, now), "{short}");
+        }
+    }
+
+    #[test]
     fn epoch_of_refuses_what_is_no_time() {
         for s in [
+            "tu 22:00",
+            "month",
+            "tue noon",
+            "Tue Dec 7 13:00",
             "",
             "@",
             "@soon",

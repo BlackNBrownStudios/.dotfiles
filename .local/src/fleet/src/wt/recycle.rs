@@ -1,6 +1,6 @@
 //! `wt new` puts an idle worktree on a new branch: [`recycle`]. Ported from worktree-rows.sh's
 //! wt_recycle and wt_fill_unfilled (P7c, ar-12271). Network git calls run over the caller's
-//! credentials: worktree-new.sh runs this verb under `host_creds`, which sets the git config env.
+//! credentials: [`super::new::prepare`] runs this verb under `forge-pr creds` (host_creds), which sets the git config env.
 
 use super::repo::{self, stamp_now};
 use super::state::{self, PANEL};
@@ -59,7 +59,7 @@ fn fill_unfilled(path: &str, heads: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Take each new submodule commit from the MAIN checkout's copy first. `wt_prepare`'s fetch already
+/// Take each new submodule commit from the MAIN checkout's copy first. `new::prepare`'s fetch already
 /// brought it there (git fetches submodules on demand when a pointer moves), but every worktree has its
 /// own submodule store, so `update` went back to the network for it: ~1s of ssh to github for
 /// unity-core, against 8ms locally. Anything the main copy lacks is left to `update`.
@@ -89,6 +89,19 @@ const LFS_CHANGED: &str = r#"
       [ -z "$(git diff --name-only --diff-filter=d "$old" HEAD)" ] && exit 0
       git diff --name-only -z --diff-filter=d "$old" HEAD |
         xargs -0 git lfs checkout -- >/dev/null 2>&1 || true"#;
+
+/// [`recycle`] as a verb: its exit code, its failure warned.
+pub fn run(path: &str, n: &str, base: &str) -> i32 {
+    match recycle(path, n, base) {
+        Ok(()) => 0,
+        Err(e) => {
+            if !e.is_empty() {
+                warn(&e);
+            }
+            1
+        }
+    }
+}
 
 /// Put the idle worktree `path` (slot `n`) on a new branch at `base`, in place rather than reap + add:
 /// the tree is clean, so a switch loses nothing tracked, and the ignored build state (Unity's Library/,

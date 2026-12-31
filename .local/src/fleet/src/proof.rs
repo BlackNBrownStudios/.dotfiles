@@ -198,7 +198,7 @@ impl Watch {
     }
 }
 
-/// `whys` with repeats dropped, first seen first: a runner's reasons as proof_why collected them.
+/// `whys` with repeats dropped, first seen first: a runner's reasons as it gave them.
 fn distinct(whys: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for w in whys {
@@ -334,6 +334,14 @@ pub fn outcome(env: &Env, name: &str, verdict: &str, words: &str, whys: &[String
         report(env, name, verdict, "", &whys);
     } else {
         report(env, name, verdict, words, whys);
+    }
+}
+
+/// [`outcome`] for the runner running this pass ($AGENTCTL_NAME), nothing outside agentctl.
+pub fn runner_outcome(verdict: &str, words: &str) {
+    let env = Env::from_env();
+    if !env.name.is_empty() {
+        outcome(&env, &env.name, verdict, words, &[]);
     }
 }
 

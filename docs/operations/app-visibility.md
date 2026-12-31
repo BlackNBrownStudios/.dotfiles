@@ -20,7 +20,7 @@ The short answer: no, the apps do not share one view set. Every app with a proje
 | hub TUI | App page: `detail` in `hub-tui/src/releases.rs`, drawing `releases::page::app` and `releases::page::status` (hub-core) with `app_flags_line` | S, R, B and A by project watch; F is a line pointing at agent-web, no flag data |
 | hub TUI | Releases > Flags (layout id `flags`, `flags_lines`) | a pointer to agent-web only, no flag directory |
 | hub TUI | Project page, Releases section `p-apps` (`open_lines` in `hub-tui/src/projtab.rs`) and the head badges in `hub-core/src/page.rs` | R and S in the `p-apps` table (no flags column); R, S and A as head lines |
-| agent-web | App page: `appDetail`, `appStatus`, `appFlags` in `agent-web/static/releases.js`, drawing the same hub-core sections (routes `releases_app` and `/api/releases/app` in `agent-web/src/main.rs`) | S, R, B, F, A by project watch |
+| agent-web | App page: `appDetail`, `appStatus`, `appFlags` in `agent-web/static/releases.js`, drawing the same hub-core sections (handler `releases_app` in `agent-web/src/views.rs`, route `/api/releases/app` in `agent-web/src/routes.rs`) | S, R, B, F, A by project watch |
 | agent-web | Project page, Releases section `p-apps` (`pReleases`, `pFlagCell` in `agent-web/static/projects.js`) | R, F, S and A badges |
 | agent-web | Alerts tab (`agent-web/static/alerts.js`, layout id `alerts`) | A by watch |
 | phone | `cards::releases` and `cards::alerts` in `hub-core/src/cards.rs`, `projects` in `hub-core/src/phone.rs` | one Releases card row per app that is not calm, a Projects row per project in flight, an alert count |

@@ -6,7 +6,7 @@
 //! Its `fleet-dispatch store` op (candidates.rs OPS):
 //! suggest [-- --json | -- --write F]   stdin `gates GS GS idle`; a line a row, JSON lines under --json, or those lines written whole to F (the candidates snapshot)
 
-use super::{board, candidates, picks, rowfacts, sys, verbs};
+use super::{board, candidates, rowfacts, sys, verbs};
 use crate::board_keys::{BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 use crate::triage_files;
 use fleet_base::call::{emit, say, Call};
@@ -254,19 +254,6 @@ impl Facts {
 
     pub(super) fn triage_queued(&self, row: &Value) -> bool {
         self.triage_title(row).is_some()
-    }
-
-    /// Whether the verdict `d` in force keeps row `c` from the trainee floor: a failure, a gated
-    /// row's compliance skip no sign-off lifts, or another row's skip that still covers its text.
-    pub(super) fn holds_back(&self, c: &Value, d: &Value) -> bool {
-        let said = field(d, "verdict");
-        if said == "failed" {
-            return true;
-        }
-        if c.at("gated") == &Value::Bool(true) {
-            return picks::unsigned(c, d);
-        }
-        said == "skip" && candidates::usable(said, field(d, "rule"), &self.rules) && covers(d, c)
     }
 
     /// ROW_JQ's row_area: the first game of its project the row's text names before the trailing

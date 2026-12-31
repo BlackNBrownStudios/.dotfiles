@@ -1,9 +1,8 @@
-//! agent-panel — cross-platform tmux chooser for Claude/AI agents.
+//! agent-panel - cross-platform tmux chooser for Claude/AI agents.
 //!
 //! Lists every tmux window running a Claude agent, grouped by project, with a
-//! live status glyph and an fzf preview. Replaces the old Linux-only bash
-//! `agent-chooser.sh` + `agent-preview.sh`: process ancestry comes from
-//! `ps -axo pid=,ppid=` (portable to macOS/BSD + Linux) instead of `/proc`.
+//! live status glyph and an fzf preview. Process ancestry comes from
+//! `ps -axo pid=,ppid=` (portable to macOS, BSD and Linux).
 
 use std::path::PathBuf;
 
@@ -40,9 +39,6 @@ enum Cmd {
         #[arg(long)]
         parked: bool,
     },
-    /// Exit 0 when the transcript's last word asks the human something (a question, a step for
-    /// them to take, or an open dialog), else 1. The Stop check that makes a session file its ask.
-    AsksHuman { transcript: PathBuf },
     /// Print a transcript's closed time by what it waited on, as one JSON object. The nightly
     /// session-outcomes run reads this, so the rule lives only in `time_use`.
     TimeUse { transcript: PathBuf },
@@ -185,13 +181,6 @@ fn main() -> anyhow::Result<()> {
         None => chooser::run_interactive(cli.query.as_deref()),
         Some(Cmd::Next) => chooser::run_next(),
         Some(Cmd::List { json, parked }) => chooser::run_list(json, parked),
-        Some(Cmd::AsksHuman { transcript }) => {
-            std::process::exit(if agent_core::transcript::asks_human_at(&transcript) {
-                0
-            } else {
-                1
-            })
-        }
         Some(Cmd::TimeUse { transcript }) => {
             println!(
                 "{}",

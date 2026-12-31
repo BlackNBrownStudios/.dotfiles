@@ -969,7 +969,7 @@ fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_
     assert!(session().inboxes_row(&epic, &[]));
     let e = add(&session(), &epic, Some("/nonexistent/systems")).expect_err("no code");
     assert!(e.contains("no `code`"), "{e}");
-    for r in [root, root2, v.root.clone()] {
+    for r in [root, root2, v.root.0.clone()] {
         let _ = fs::remove_dir_all(r);
     }
 }

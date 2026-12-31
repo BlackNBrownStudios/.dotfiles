@@ -2,8 +2,8 @@
 //! under contention an arena of its own, up to eight a core, and keeps what is freed in that arena.
 //! agent-web refreshes each reader on a blocking-pool thread and the hub TUI on a thread of its
 //! own, so the freed memory spread over tens of arenas and stayed resident: on 2026-12-07 an
-//! agent-web probe held 340 MB live in 1011 MB of arenas (agent-web-bug-bash-1207), and on
-//! 2026-12-08 razer's hub held 1055 MB of its 1394 MB RSS in eighteen 64 MB arena heaps (ar-8352).
+//! agent-web probe held 340 MB live in 1011 MB of arenas, and on
+//! 2026-12-08 razer's hub held 1055 MB of its 1394 MB RSS in eighteen 64 MB arena heaps.
 //! With two arenas agent-web held the same live memory in 531 MB, flat, at the same latency.
 
 /// How many malloc arenas the process may use.

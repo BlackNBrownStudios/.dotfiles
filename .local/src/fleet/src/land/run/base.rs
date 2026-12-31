@@ -92,11 +92,7 @@ impl Land {
         if self.policy.is_none() {
             let lines = match self.c.nwo() {
                 None => String::new(),
-                Some(repo) => {
-                    self.c
-                        .op_shown("branch-policy", &[], &[repo, &self.c.base])
-                        .out
-                }
+                Some(repo) => self.c.branch_policy(repo, &self.c.base).out,
             };
             self.policy = Some(policy_of(&lines));
         }
@@ -220,7 +216,7 @@ impl Land {
 
     /// Take the PR out of the base's merge queue, whether it is in it or not (GH006 refuses a push to a queued head).
     pub(super) fn dequeue(&self) -> bool {
-        let got = self.queue_op("pr-dequeue", &[]);
+        let got = self.c.dequeue(&self.c.base);
         print!("{}", got.out);
         got.rc == 0
     }
@@ -261,7 +257,7 @@ impl Land {
             }
             own = own_files("HEAD", &onto).filter(|f| !f.is_empty())?;
         }
-        let list = self.c.op("pr-open-pending", &[], &[&self.c.base]).ok()?;
+        let list = self.c.open_pending(&self.c.base).ok()?;
         for line in list.lines() {
             let (n, oid) = (word(line, 0), word(line, 1));
             let here = git_ok(&["cat-file", "-e", &format!("{oid}^{{commit}}")]);
@@ -333,11 +329,9 @@ impl Land {
     fn await_mergeable(&self) {
         let head = self.here();
         for _ in 0..self.k.tries {
-            let view = self.c.op(
-                "pr-view",
-                &[],
-                &["headRefOid,mergeable", r#".headRefOid + " " + .mergeable"#],
-            );
+            let view = self
+                .c
+                .view("headRefOid,mergeable", r#".headRefOid + " " + .mergeable"#);
             let view = view.unwrap_or_default();
             if view
                 .strip_prefix(&head)
@@ -390,7 +384,7 @@ impl Land {
             if self.strict_checks() {
                 return false;
             }
-            let Ok(all) = self.c.op("pr-head-checks", &[], &[&self.here()]) else {
+            let Ok(all) = self.c.head_checks(&self.here()) else {
                 return true;
             };
             return super::checks::Ci::of_statuses(&all).live;

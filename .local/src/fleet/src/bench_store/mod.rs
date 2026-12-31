@@ -9,7 +9,8 @@ use crate::env_set;
 use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
-/// bash's `now`: `BENCH_NOW`, else the clock.
+/// bash's `now`, strict: `BENCH_NOW`, else the clock, and a `BENCH_NOW` that is no epoch is an error (the lenient read,
+/// which takes the clock for one, is `bench::native::now`).
 pub(crate) fn now() -> Result<i64, String> {
     match env_set("BENCH_NOW") {
         Some(v) => v.parse().map_err(|_| format!("BENCH_NOW is no epoch: {v}")),

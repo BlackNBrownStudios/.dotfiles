@@ -49,7 +49,7 @@ pub fn cli(args: &[String]) -> i32 {
         a.get(i)
             .copied()
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| fail(&format!("{}: {what} missing", get(0))))
+            .ok_or_else(|| panel::fail("projects-finder", &format!("{}: {what} missing", get(0))))
     };
     let r = (|| -> Result<i32, i32> {
         Ok(match get(0) {
@@ -69,6 +69,7 @@ pub fn cli(args: &[String]) -> i32 {
                 None => 1,
             },
             "--key" => {
+                // set-by: fzf, for each bound command (FZF_INPUT_STATE, FZF_PROMPT, FZF_QUERY)
                 let typing = fleet_base::var("FZF_INPUT_STATE") == "enabled";
                 let drafts = fleet_base::var("FZF_PROMPT").starts_with("all");
                 let query = !fleet_base::var("FZF_QUERY").is_empty();
@@ -87,42 +88,41 @@ pub fn cli(args: &[String]) -> i32 {
                 crate::out(USAGE);
                 0
             }
-            v => fail(&format!("unknown verb: {v} (try --help)")),
+            v => panel::fail(
+                "projects-finder",
+                &format!("unknown verb: {v} (try --help)"),
+            ),
         })
     })();
     r.unwrap_or_else(|rc| rc)
 }
 
-fn fail(msg: &str) -> i32 {
-    panel::warn("projects-finder", msg);
-    1
-}
-
 /// The first of `cmds` not on PATH, said.
 fn need_all(cmds: &[&str]) -> Result<(), i32> {
     match cmds.iter().find(|c| crate::which(c).is_none()) {
-        Some(c) => Err(fail(&format!("{c} is not on PATH"))),
+        Some(c) => Err(panel::fail(
+            "projects-finder",
+            &format!("{c} is not on PATH"),
+        )),
         None => Ok(()),
     }
 }
 
-/// The ladder, least to most real: PROJECTS_STAGES, else notes-cli's one definition.
+/// The ladder, least to most real: notes-cli's one definition.
 fn stages() -> String {
-    crate::env_set("PROJECTS_STAGES").unwrap_or_else(|| {
-        let mut cmd = Command::new("notes");
-        cmd.args(["projects", "--stages"]).stderr(Stdio::null());
-        fleet_base::code_and_out(&mut cmd).1.trim().to_string()
-    })
+    let mut cmd = Command::new("notes");
+    cmd.args(["projects", "--stages"]).stderr(Stdio::null());
+    fleet_base::code_and_out(&mut cmd).1.trim().to_string()
 }
 
-fn stdout_of(args: &[&str]) -> String {
+fn stdout_or_empty(args: &[&str]) -> String {
     let mut cmd = Command::new(args[0]);
     cmd.args(&args[1..]);
     fleet_base::code_and_out(&mut cmd).1
 }
 
 fn list(drafts: bool) -> String {
-    let stats = stdout_of(&["notes", "projects", "--stats"]);
+    let stats = stdout_or_empty(&["notes", "projects", "--stats"]);
     rows(&stats, &stages(), drafts, &panel::palette())
 }
 
@@ -334,7 +334,7 @@ fn choose(prompt: &str, choices: &str) -> Option<String> {
 fn new() -> i32 {
     let Some(profile) = choose(
         "new project in > ",
-        &stdout_of(&["notes", "config", "--profiles"]),
+        &stdout_or_empty(&["notes", "config", "--profiles"]),
     ) else {
         return 0;
     };
@@ -453,7 +453,7 @@ fn pick() -> i32 {
     let q = panel::me(PANEL);
     let layout = match panel::layout_args(PANEL, "side", &format!("{q} --layout")) {
         Ok(l) => l,
-        Err(e) => return fail(&e),
+        Err(e) => return panel::fail("projects-finder", &e),
     };
     let mut cmd = Command::new("fzf");
     cmd.args(&panel::FZF_BASE[..5])
@@ -471,7 +471,7 @@ fn pick() -> i32 {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
-        return fail("fzf would not start");
+        return panel::fail("projects-finder", "fzf would not start");
     };
     if let Some(mut w) = child.stdin.take() {
         let _ = std::io::Write::write_all(&mut w, list(false).as_bytes());

@@ -2,11 +2,35 @@
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
+
+/// A new empty directory under the temp dir, mode 0700, named `<prefix>.<pid>.<n>`.
+pub fn private_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let mut d = fs::DirBuilder::new();
+    d.mode(0o700);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{prefix}.{}.{n}", std::process::id()));
+        match d.create(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            r => return r.map(|()| dir),
+        }
+    }
+}
+
+/// Seconds since `p` was written; `None` when it is not there.
+pub fn written_ago(p: &Path) -> Option<i64> {
+    let m = fs::metadata(p).ok()?.modified().ok()?;
+    let at = m
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    Some(crate::now() - at)
+}
 
 /// `text` added to the end of `path`, which is created when it is not there.
 pub fn append(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
@@ -71,6 +95,10 @@ pub fn replace_stamped(file: &Path, bytes: &[u8], at: SystemTime) -> std::io::Re
 /// The one temp-and-rename: a new temp beside `file` (made with `mode` and chmodded to it when
 /// one is given, else the umask's default as `fs::write` makes it), filled, stamped with `at` when
 /// one is given, renamed over `file`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the one temp-and-rename every replace goes through"
+)]
 fn fill_and_rename(
     file: &Path,
     bytes: &[u8],

@@ -43,7 +43,7 @@
         "lanes": "the agent board, and a human-sheet row only when the judge picks it for the board worker (a row it skips stays on the sheet, exit hold)",
         "passes": "the human's own Start on a row",
         "ledger": {"stage": "promote", "actions": ["promoted", "held", "refused"], "forward": [{"action": "promoted"}]},
-        "folds": ["fill", "pull-after", "take_epic", "trainee floor", "admission"]
+        "folds": ["fill", "pull-after", "take_epic", "admission"]
       },
       {
         "id": "dispatch",
