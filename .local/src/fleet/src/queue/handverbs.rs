@@ -336,6 +336,7 @@ fn requeue_locked(
     let m = Move {
         slug: slug.to_string(),
         to: "queued".into(),
+        cause: "held".into(),
         ..Move::default()
     };
     match move_locked(s, &m, ends) {

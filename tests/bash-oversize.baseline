@@ -14,8 +14,6 @@
 .local/bin/ask-sweep
 .local/bin/boot-cause
 .local/bin/coord-watch
-.local/bin/dirty-mains
-.local/bin/dirty-park
 .local/bin/dotfiles-autopull
 .local/bin/dotfiles-deploy
 .local/bin/dotfiles-drift
@@ -98,7 +96,6 @@
 .local/src/store-sync/twins.sh
 .local/src/tmux/lib/worktree-archive.sh
 .local/src/tmux/lib/worktree-done.sh
-.local/src/tmux/lib/worktree-orphans.sh
 .local/src/tmux/lib/worktree-reap.sh
 .local/src/tmux/panel-lib.sh
 .local/src/tmux/worktree.sh

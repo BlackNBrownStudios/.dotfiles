@@ -467,8 +467,8 @@ pub fn parse_when(s: &str) -> Result<DateTime<FixedOffset>, String> {
 }
 
 /// Run a parsed `notes log --steps`, which `cmd_dispatch` matched on `Cmd::Log { steps: true }`.
-pub fn run(p: &crate::config::Profile, cmd: crate::Cmd) -> anyhow::Result<i32> {
-    let crate::Cmd::Log { json, window, .. } = cmd else {
+pub fn run(p: &crate::config::Profile, cmd: crate::cli::Cmd) -> anyhow::Result<i32> {
+    let crate::cli::Cmd::Log { json, window, .. } = cmd else {
         unreachable!("dispatched on Cmd::Log")
     };
     if let Err(why) = crate::stages::registry() {
@@ -1264,7 +1264,7 @@ mod tests {
     #[test]
     fn a_step_window_needs_steps() {
         let parse = |a: &[&str]| {
-            <crate::Cli as clap::Parser>::try_parse_from(["notes", "log"].iter().chain(a))
+            <crate::cli::Cli as clap::Parser>::try_parse_from(["notes", "log"].iter().chain(a))
         };
         assert!(parse(&["--from", "2026-11-24"]).is_err());
         assert!(parse(&["--to", "2026-11-24"]).is_err());

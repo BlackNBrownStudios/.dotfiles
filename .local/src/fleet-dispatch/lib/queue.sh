@@ -254,9 +254,9 @@ held_settle() {
 # lines: a session there that closes its item before then conflicts, as before ar-3439, so the window is the
 # round's slowest launch past its own (a launch is 15 to 60 s; a session takes minutes to close). Why waves in one
 # round, not a round a wave: a 9-start pass ran two rounds, and the second's push and pull cost 62 s of its 398 s
-# (razer 2026-12-14, ar-9668).
+# (razer 2026-12-14, ar-9668). The before push runs beside the local launches; a worker pick waits on it (ar-12689).
 start_round_run() {
-  local d i a rc stop=0 h post='' rs_t=$SECONDS wave why served serve=1   # served, serve: round_wait's, kept across waves
+  local d i a rc stop=0 h post='' push_pid='' rs_t=$SECONDS wave why served serve=1   # served, serve: round_wait's, kept across waves
   local -a pids rcs pre=() todo
   local -A pull=() left=() rs=() w_bad=()   # w_bad: launch_note's, a host whose launch failed this round
   if ! d=$(scratch_mktemp -d); then
@@ -265,26 +265,25 @@ start_round_run() {
     return 1
   fi
   for i in "${!r_it[@]}"; do [ -z "${r_host[i]}" ] || pre+=("${r_slug[i]}"); done
-  [ "$DRY" = 1 ] || [ "${#pre[@]}" -eq 0 ] || round_push "before their panes" "${pre[*]}" "each session reads its item once a sync carries it"
+  [ "$DRY" = 1 ] || [ "${#pre[@]}" -eq 0 ] || { round_push "before their panes" "${pre[*]}" "each session reads its item once a sync carries it" & push_pid=$!; }
   round_mark push_before
-  todo=("${!r_it[@]}")
+  for a in '' 1; do for i in "${!r_it[@]}"; do [ "${r_host[i]:+1}" != "$a" ] || todo+=("$i"); done; done   # local picks first
   while [ "${#todo[@]}" -gt 0 ]; do
     wave=${#todo[@]}
     if { [ "${STARTED:-0}" -eq 0 ] && ! launch_trusted; } || [ "$fails" -gt 0 ]; then   # mechanism: no start counted yet is none
-      [ "$wave" -le $(( fail_run - fails )) ] || wave=$(( fail_run - fails ))
-      [ "$wave" -ge 1 ] || wave=1
+      wave=$(( fail_run - fails < 1 ? 1 : (fail_run - fails < wave ? fail_run - fails : wave) ))
     fi
     for i in "${todo[@]:0:wave}"; do
+      [ -z "${r_host[i]}" ] || [ -z "$push_pid" ] || wait "$push_pid" 2>/dev/null   # a worker pick waits for the push
       start_item_launch "$i" "$d" &
       left[$!]=$i
     done
     round_wait
     round_mark launches
     for i in "${todo[@]:0:wave}"; do
-      rc=${rcs[i]}
       cat "$d/$i.out" 2>/dev/null; cat "$d/$i.err" >&2 2>/dev/null
-      start_round_one "$i" "$rc" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
-      [ "$rc" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || { pull[${r_host[i]}]+=" ${r_slug[i]}"; post+=" ${r_slug[i]}"; }
+      start_round_one "$i" "${rcs[i]}" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
+      [ "${rcs[i]}" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || { pull[${r_host[i]}]+=" ${r_slug[i]}"; post+=" ${r_slug[i]}"; }
     done
     round_mark finish
     todo=("${todo[@]:wave}")
@@ -299,6 +298,7 @@ start_round_run() {
     for a in r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model r_paced; do unset "${a}[$i]"; done
   done
   pids=()
+  [ -z "$push_pid" ] || wait "$push_pid" 2>/dev/null   # the before push alone: a bare wait would reap a serving round's outer launches
   [ "${#pull[@]}" -eq 0 ] || round_push "after their starts" "${post# }" "its worker's pull below reads each one"
   round_mark push_after
   for h in "${!pull[@]}"; do round_pull "$h" "${pull[$h]}" "$d/pull.$h" & pids+=("$!"); done
