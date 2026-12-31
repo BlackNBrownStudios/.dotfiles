@@ -1037,6 +1037,10 @@ setup_keyd() {
     sudo install -Dm644 "$src" "$dst"
     log_info "Installed keyd config to $dst"
 
+    # The packaged unit never restarts keyd after a crash (hc-2492).
+    sudo install -Dm644 "$HOME/.dotfiles/.config/keyd/restart.conf" /etc/systemd/system/keyd.service.d/restart.conf
+    sudo systemctl daemon-reload
+
     sudo systemctl enable --now keyd
     sudo keyd reload &>/dev/null || true
     log_info "keyd enabled and reloaded"

@@ -267,18 +267,19 @@ EOF
 # #6691 put every crate on one target/, so clippy of each member waited for the tests in one pod: p90 12 min of a
 # 9.5 min budget (ar-10888). Clippy stays on every pull request: a lint only main checked reached main red.
 @test "a pull request's rust job tests and lints in two parts at once, and main's one part does both and saves the cache (ar-10888)" {
-  local ev want
-  want=$(printf '%s\n' 'tests: CLIPPY=0 [Phone render harness] [Tilecast schema]' 'lint: RUST_TESTS=0')
-  for ev in pull_request merge_group; do
-    run rust_parts "$WF" "$ev"
-    assert_success
-    assert_output "$want"
-  done
+  local ev tests='tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
+  run rust_parts "$WF" pull_request
+  assert_success
+  assert_output "$tests"$'\n''lint: RUST_TESTS=0'
+  # Off a pull request clippy takes each crate alone: the shared run hides a feature only another crate turns on.
+  run rust_parts "$WF" merge_group
+  assert_success
+  assert_output "$tests"$'\n''lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1'
   # Only a part that builds for both saves: the other's dependencies would be missing from every later restore.
   for ev in schedule workflow_dispatch; do
     run rust_parts "$WF" "$ev"
     assert_success
-    assert_output 'all: everything [Phone render harness] [Tilecast schema] [Save cargo]'
+    assert_output 'all: CLIPPY_PER_CRATE=1 [Phone render harness] [Tilecast schema] [Save cargo]'
   done
   # Negative controls: one serial part on a pull request (it would save too), no clippy in any part, and a save from a part are each seen.
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"all\"]'/" "$WF" >"$BATS_TEST_TMPDIR/serial.yml"
@@ -289,7 +290,11 @@ EOF
   assert_output 'tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
   sed "s/'\[\"all\"\]'/'[\"tests\", \"lint\"]'/; s/ && matrix.part == 'all'//" "$WF" >"$BATS_TEST_TMPDIR/partsave.yml"
   run rust_parts "$BATS_TEST_TMPDIR/partsave.yml" schedule
-  assert_line 'lint: RUST_TESTS=0 [Save cargo]'
+  assert_line 'lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1 [Save cargo]'
+  # And a workflow that lost the per-crate setting.
+  sed '/^          PER_CRATE: /d' "$WF" >"$BATS_TEST_TMPDIR/shared.yml"
+  run rust_parts "$BATS_TEST_TMPDIR/shared.yml" merge_group
+  assert_line 'lint: RUST_TESTS=0'
 }
 
 @test "every tests.yml job but the hosted queue-bin, fast and lint runs where the one &pool or &job-pod anchor says" {
@@ -558,7 +563,7 @@ kinds() {
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job runs in editors: some of its files run bun or nvim. lint loads it too, the stage the hosted cache holds.
-  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full,chosen' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
+  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full,chosen' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust chosen' 'ui full')"
   # The fail-before kind is picked once, in the image job's fix step: editors, or rust when a changed file reads NOTES_BIN or needs the toolchain. The fail-before job and the base's seed take it from there.
   run grep -cF 'fixkind=editors' "$WF"
   assert_output 1
@@ -566,6 +571,9 @@ kinds() {
   assert_output 1
   run grep -cE "TEST_IMAGE_KIND: \\$\\{\\{ (needs\\.image\\.outputs\\.fail-before-kind|steps\\.fix\\.outputs\\.kind) \\}\\}" "$WF"
   assert_output 2
+  # The rust job's lint part needs the toolchain alone, its other parts the phone harness's chromium too.
+  run grep -cF "TEST_IMAGE_KIND: \${{ matrix.part == 'lint' && 'rust' || 'full' }}" "$WF"
+  assert_output 1
   # Each branch is a Dockerfile stage, so a typo cannot hide behind the "chosen" label.
   run grep -cE '^FROM .* AS (rust|editors)$' "$BATS_TEST_DIRNAME/../Dockerfile"
   assert_output 2
