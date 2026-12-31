@@ -20,13 +20,13 @@ pub struct Phase {
     pub row: Option<String>,
 }
 
-const ROW_MARK: &str = "<!-- row:";
-const MARK_END: &str = " -->";
+pub(crate) const ROW_MARK: &str = "<!-- row:";
+pub(crate) const MARK_END: &str = " -->";
 
 /// A phase line's text around its row mark, and the mark's id: `(before, id, after)`, the spaces
 /// before the mark in neither part. A landed tick writes its proof after the mark. The last mark on
-/// the line is the one; a mark in a code span is words about marks. merge-plan.awk's `mark` reads it so.
-fn row_mark(l: &str) -> Option<(&str, &str, &str)> {
+/// the line is the one; a mark in a code span is words about marks. store_sync::merge_plan's `mark` reads it so.
+pub(crate) fn row_mark(l: &str) -> Option<(&str, &str, &str)> {
     l.rmatch_indices(ROW_MARK).find_map(|(i, _)| {
         let before = &l[..i];
         let (id, after) = l[i + ROW_MARK.len()..].split_once(MARK_END)?;
