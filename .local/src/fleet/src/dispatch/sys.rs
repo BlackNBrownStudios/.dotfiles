@@ -61,21 +61,41 @@ pub(crate) fn no_inherit(argv: &[&str]) -> Command {
         }
         cmd.env_remove("RUNTIME_DIRECTORY");
     }
-    // SAFETY: close_range is one async-signal-safe syscall and the closure allocates nothing, as
-    // a pre_exec hook between fork and exec must.
+    // SAFETY: the hook makes only async-signal-safe calls and allocates nothing, as a pre_exec hook
+    // between fork and exec must.
     unsafe {
         cmd.pre_exec(|| {
-            close_range(3, u32::MAX, CLOSE_RANGE_CLOEXEC);
+            cloexec_from(3);
             Ok(())
         });
     }
     cmd
 }
 
-extern "C" {
-    fn close_range(first: u32, last: u32, flags: i32) -> i32;
+/// Marks every descriptor from `first` up close-on-exec: one close_range call on Linux.
+#[cfg(target_os = "linux")]
+unsafe fn cloexec_from(first: u32) {
+    extern "C" {
+        fn close_range(first: u32, last: u32, flags: i32) -> i32;
+    }
+    const CLOSE_RANGE_CLOEXEC: i32 = 4; // mechanism: the kernel's flag bit, linux/close_range.h
+    close_range(first, u32::MAX, CLOSE_RANGE_CLOEXEC);
 }
-const CLOSE_RANGE_CLOEXEC: i32 = 4; // mechanism: the kernel's flag bit, linux/close_range.h
+
+/// Marks every descriptor from `first` up close-on-exec: macOS has no close_range, so fcntl on each
+/// descriptor under the table size.
+#[cfg(not(target_os = "linux"))]
+unsafe fn cloexec_from(first: u32) {
+    extern "C" {
+        fn getdtablesize() -> i32;
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    const F_SETFD: i32 = 2; // mechanism: POSIX fcntl.h
+    const FD_CLOEXEC: i32 = 1; // mechanism: POSIX fcntl.h
+    for fd in first as i32..getdtablesize() {
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+    }
+}
 
 fn under_home(rel: &str) -> String {
     agent_core::session::home().join(rel).display().to_string()
