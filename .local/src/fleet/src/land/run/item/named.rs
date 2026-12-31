@@ -4,9 +4,9 @@
 
 use super::super::tests::{checkout, refused, scripted};
 use super::super::Land;
-use crate::json;
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
+use fleet_base::json;
+use fleet_base::test_util::calls::Script;
 
 /// The merge commit the landing proved, and the proof its row closes with.
 const OID: &str = "fedcba9876543210fedcba9876543210fedcba98";

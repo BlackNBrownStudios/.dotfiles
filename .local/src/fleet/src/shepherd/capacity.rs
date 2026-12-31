@@ -5,7 +5,7 @@
 
 use super::sys;
 use crate::board_keys::{NOTES_ADD_OUTBOX, NOTES_ADD_TWIN};
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// The board that owns runner capacity: the runners and their scale sets live in home-config.
@@ -113,7 +113,7 @@ mod tests {
     use crate::board_keys::NOTES_ADD_GATED;
 
     fn finding(class: &str, over: bool) -> Value {
-        crate::json::parse(&format!(
+        fleet_base::json::parse(&format!(
             r#"{{"rule":"starved","scope":"pool:macos","decision_class":"{class}","evidence":{{"numbers":{{"waiting":5,"busy":1,"slots":1,"labels":"macos,self-hosted,unity-mac","runners":1}}}},"conclusion":"demand is over the matching slots' capacity","repos":["unity-core-playground"],"over_capacity":{over},"fact":"starved pool:macos @1798528806"}}"#
         ))
         .unwrap()

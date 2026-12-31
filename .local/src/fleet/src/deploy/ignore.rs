@@ -3,7 +3,7 @@
 //! a `/` matches the path from the repo root, written `/<prefix>`; any other matches one component.
 //! A directory that matches prunes everything under it. The ignore file itself is always ignored.
 
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 use std::collections::HashMap;
 
 /// stow's built-in list, for a repo with no `.stow-local-ignore`.

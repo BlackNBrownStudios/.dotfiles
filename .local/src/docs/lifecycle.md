@@ -8,11 +8,11 @@ Work enters at any step. A small fix is a row and never needs a brief. The table
 
 | Step | It exists when | Template | Check |
 | --- | --- | --- | --- |
-| idea | a row in `<lab>/ideas.md`, or an open `decide(` row | the task row, `~/.local/src/notes-cli/README.md` | `kblab inbox file <p>` |
+| idea | a row in `<lab>/ideas.md`, or an open `decide(` row | the task row, `~/.local/src/notes-cli/docs/board.md` | `kblab inbox file <p>` |
 | brief | a file in `<lab>/docs/briefs/`, with an `Epic:` line once its epic is filed | `~/.claude/skills/one-pager/SKILL.md` | its head lines are present |
 | plan | a plan whose `epic:` line names the epic | `~/.local/src/docs/planning.md` | `agent-queue plan-standard` |
-| epic | an `epic(<system>):` row on the project sheet | the task row, `~/.local/src/notes-cli/README.md` | `notes doctor --projects` |
-| rows | its `#of/` children, and their queue items | the task row, `~/.local/src/notes-cli/README.md` | `notes ptask` |
+| epic | an `epic(<system>):` row on the project sheet | the task row, `~/.local/src/notes-cli/docs/board.md` | `notes doctor --projects` |
+| rows | its `#of/` children, and their queue items | the task row, `~/.local/src/notes-cli/docs/board.md` | `notes ptask` |
 | landed | every leaf closed with merge proof | `~/.local/bin/agent-land` | `agent-core merge-proof` |
 | verified | the epic closed on proof of its outcome | `kblab board done <p> --proof` | `ptask done` refuses a PR alone |
 

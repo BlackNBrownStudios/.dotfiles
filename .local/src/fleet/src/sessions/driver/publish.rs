@@ -6,9 +6,9 @@ use super::super::collect::text_of;
 use super::super::views::{self, str_val};
 use super::lease_held;
 use crate::ask::sys::{self, Opt};
-use crate::json::{self, Value};
-use crate::promtext::{gauge, Series};
-use crate::signals;
+use fleet_base::json::{self, Value};
+use fleet_base::promtext::{gauge, Series};
+use fleet_base::signals;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -34,7 +34,7 @@ pub fn all(state: &Path, roster: &str) {
 /// Write fleet_sessions.prom where this machine has a collector; a document that cannot be read
 /// leaves the last good file.
 fn metrics(doc: Option<&Value>) {
-    let Some(dir) = crate::promtext::textfile_dir() else {
+    let Some(dir) = fleet_base::promtext::textfile_dir() else {
         return;
     };
     let wrote = doc.is_some_and(|d| {
@@ -269,7 +269,7 @@ fn options(server: &str, windows: &[Window], staged: &str) -> Vec<String> {
 /// One tmux call per server; a server it cannot reach is skipped and the next tick tries again.
 fn tmux(doc: &Value) {
     let windows = windows(doc);
-    let libs = crate::front::local().map(|l| l.join("lib"));
+    let libs = fleet_base::checkout::local().map(|l| l.join("lib"));
     let found = libs.map(|l| crate::acct::park::sys::tmux_servers(&l));
     let mut servers: BTreeSet<String> = found.unwrap_or_default().into_iter().collect();
     servers.extend(windows.iter().map(|w| w.server.to_string()));

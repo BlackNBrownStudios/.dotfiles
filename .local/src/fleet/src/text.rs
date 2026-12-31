@@ -1,8 +1,9 @@
 //! Shell idioms the ported bash read by, one copy for every tool: `$(cat f)`, the `none` an empty
 //! list prints, `grep -F` in bytes ([`find`]), a shell text read without its comments
-//! ([`uncomment`]), `[[:space:]]` ([`blank`]), a name byte ([`ident`]), awk's records, a lab
-//! page's stage tag ([`head_tag`]) and `echo` to a reader that may close early ([`say`]).
+//! ([`uncomment`]), a name byte ([`ident`]), awk's records, a lab page's stage tag ([`head_tag`])
+//! and `echo` to a reader that may close early ([`say`]).
 
+use fleet_base::clock::c_space;
 use std::io::Write;
 use std::path::Path;
 
@@ -68,7 +69,7 @@ pub fn uncomment(text: &[u8]) -> Vec<u8> {
 
 /// The code part of one line, or None for a whole comment line.
 fn code_of(line: &[u8]) -> Option<&[u8]> {
-    if line.iter().find(|b| !blank(**b)) == Some(&b'#') {
+    if line.iter().find(|b| !c_space(**b)) == Some(&b'#') {
         return None;
     }
     let mut quote = 0u8;
@@ -87,7 +88,7 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
             }
         } else if c == b'"' || c == b'\'' {
             quote = c;
-        } else if c == b'#' && i > 0 && blank(line[i - 1]) {
+        } else if c == b'#' && i > 0 && c_space(line[i - 1]) {
             return Some(&line[..i]);
         }
         i += 1;
@@ -97,7 +98,7 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
 
 /// `blank` on a char: awk's `[[:space:]]`, jq's `\s`.
 pub fn is_space(c: char) -> bool {
-    c.is_ascii() && blank(c as u8)
+    c.is_ascii() && c_space(c as u8)
 }
 
 /// `text` on stdout as the verb goes, so a later exit keeps what was said; a reader that closed early
@@ -105,11 +106,6 @@ pub fn is_space(c: char) -> bool {
 pub fn say(text: impl AsRef<[u8]>) {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(text.as_ref()).and_then(|()| out.flush());
-}
-
-/// POSIX `[[:space:]]` in the C locale: space, tab, newline, vertical tab, form feed, carriage return.
-pub fn blank(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 
 /// `[A-Za-z0-9_]`: a byte a shell or C name goes on with.

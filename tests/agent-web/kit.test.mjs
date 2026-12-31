@@ -76,7 +76,7 @@ test("the dialog is a bottom sheet at the phone width ui.js names, with 16px fie
   assert.match(read("tokens.css"), /--fs-lg: 16px;/, "--fs-lg is the 16px the phone fields need");
 });
 
-// components.css: the primitives every site draws (README.md, Components), and agent-web on them.
+// components.css: the primitives every site draws (CONTRACT.md, Components), and agent-web on them.
 const awDir = new URL("../../.local/src/agent-web/", import.meta.url);
 
 // A sheet's rules as [selector, body, in a phone block]; one level of @media, as the kit and app.css write them.

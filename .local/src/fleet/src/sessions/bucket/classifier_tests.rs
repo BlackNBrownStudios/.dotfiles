@@ -793,6 +793,11 @@ fn a_parked_session_is_parked_whatever_its_facts_so_it_is_never_nudged() {
         b(&conf(), "parked 0 2 1 99 1 4 0 9 OPEN PASS 1 - 1/3 x yes"),
         "PARKED claude exited to save usage; claude-acct unpark resumes it"
     );
+    // ar-12715: a pane gone with another session on its window (facts::vacated_lines) loses the same way
+    assert_eq!(
+        b(&conf(), "gone 0 2 1 99 1 4 0 9 OPEN PASS 1 - 1/3 x yes"),
+        "PARKED its pane is gone and its window holds another session; nothing to nudge or unpark"
+    );
 }
 
 #[test]

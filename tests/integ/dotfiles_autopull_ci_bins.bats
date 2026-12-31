@@ -40,6 +40,8 @@ case "$*" in
   'run download 7 '*)
     while [ $# -gt 0 ]; do case $1 in -n) name=$2 ;; -D) dir=$2 ;; esac; shift; done
     mkdir -p "$dir" && cp "$SANDBOX/artifact/$name"/* "$dir/" ;;
+  'api repos/'*'/actions/workflows/main-bins.yml/runs?'*)
+    [ ! -f "$SANDBOX/runs.json" ] || jq -r "$4" "$SANDBOX/runs.json" ;;
 esac
 STUB
   chmod +x "$SANDBOX/bin/gh"
@@ -133,6 +135,50 @@ compile_no() {
   assert_output --partial 'CI has no build of it yet'
 }
 
+# ci_open <commit> [head branch] [head repository id]: main-bins.yml's run of <commit> on main is still in progress
+ci_open() {
+  jq -n --arg c "$1" --arg b "${2:-main}" --argjson r "${3:-1}" '{workflow_runs: [{id: 9, status: "in_progress", head_sha: $c, head_branch: $b, repository: {id: 1}, head_repository: {id: $r}}]}' >"$SANDBOX/runs.json"
+}
+
+@test "a machine that compiles runs no cargo while CI's run of the commit is building it, holds the checkout, and moves once the build is there" {
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
+  merge pub v2
+  ci_open "$(head_of "$SANDBOX/pub-up")"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial "not updated to $(head_of "$SANDBOX/pub-up" | cut -c1-8) yet, the binary on disk stays: CI's run 9 is still building it"
+  assert_line --regexp "main stays at [0-9a-f]{8} until CI's build of [0-9a-f]{8} can be installed \\(CI's run 9 is still building it\\); a pass runs when CI's run 9 ends\$"
+  assert_equal "$(cat "$PUB/f")" v1
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
+  ci_built agent-queue
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line "~: installed agent-queue (CI's build)"
+  assert_equal "$(cat "$PUB/f")" v2
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
+}
+
+# NEGATIVE CONTROL of the wait: an open run of another commit, or a fork's, holds nothing
+@test "a machine that compiles builds with cargo when the open run is of another commit or a fork's main" {
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
+  merge pub v2
+  ci_open "$(head_of "$SANDBOX/pub-up")" main 2
+  run "$PULL" --now "$PUB"
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_equal "$(cat "$PUB/f")" v2
+  merge pub v3
+  ci_open "$(git -C "$SANDBOX/pub-up" rev-parse HEAD^)"
+  run "$PULL" --now "$PUB"
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_equal "$(cat "$PUB/f")" v3
+}
+
 @test "an artifact by the right name from a pull request's run, or a fork's branch named main, or a queue run thrown out, is not installed" {
   rust_tool fleet agent-queue 500 front
   inputs
@@ -168,6 +214,26 @@ compile_no() {
   merge pub v2
   run "$PULL" --now "$PUB"
   assert_line '~: rebuilt agent-queue (cargo build --release)'
+}
+
+@test "CI's build of one member drops only that member's stamp, so a later pass at the same Rust compiles no other" {
+  rust_tool fleet agent-queue 500 front
+  rust_tool zed zq 500 front
+  touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
+  merge pub v2
+  ci_built zq
+  run "$PULL" --now "$PUB"
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_line "~: installed zq (CI's build)"
+  assert [ -s "$(build_dir)/target/.local/src/built-key.fleet" ]
+  assert [ ! -e "$(build_dir)/target/.local/src/built-key.zed" ]
+  : >"$NOTES_FIXTURE/calls.log"
+  add_upstream pub other x
+  run "$PULL" --now "$PUB"
+  assert_success
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
 }
 
 # no_load <ldd line>: ldd here answers it for CI's build

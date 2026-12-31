@@ -121,7 +121,7 @@ fn seen(srv: &str, sess: &str) {
     if dir.is_empty() || std::fs::create_dir_all(tm::state("sessions")).is_err() {
         return;
     }
-    let now = crate::clock::now_f64() as i64;
+    let now = fleet_base::clock::now_f64() as i64;
     let _ = replace(
         &seen_file(srv, sess),
         format!("{now}\t{srv}\t{sess}\t{dir}\n"),
@@ -131,7 +131,7 @@ fn seen(srv: &str, sess: &str) {
 /// (epoch, server, session, dir) of each session seen and closed since, newest first. A record past
 /// the window is deleted; one whose directory is gone or whose world is hidden is skipped.
 fn closed() -> Vec<Closed> {
-    let cut = crate::clock::now_f64() as i64 - RECENT_DAYS * 86400;
+    let cut = fleet_base::clock::now_f64() as i64 - RECENT_DAYS * 86400;
     let mut v = Vec::new();
     for e in std::fs::read_dir(tm::state("sessions"))
         .into_iter()
@@ -166,12 +166,12 @@ fn closed() -> Vec<Closed> {
 
 fn display(r: &Closed) -> String {
     let dir = agent_core::paths::tilde_in(
-        std::path::Path::new(&crate::var("HOME")),
+        std::path::Path::new(&fleet_base::var("HOME")),
         std::path::Path::new(&r.3),
     );
     format!(
         "{:<4} {}/{}  {dir}",
-        agent_core::fmt::idle_min((crate::clock::now_f64() as i64 - r.0) / 60),
+        agent_core::fmt::idle_min((fleet_base::clock::now_f64() as i64 - r.0) / 60),
         r.1,
         r.2
     )
@@ -268,7 +268,7 @@ pub fn recent(arg: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{calls::Script, Scratch};
+    use fleet_base::test_util::{calls::Script, Scratch};
 
     fn state(s: &Script, d: &Scratch) {
         s.env("XDG_STATE_HOME", &d.0.display().to_string())

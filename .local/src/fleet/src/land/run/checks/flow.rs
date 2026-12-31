@@ -5,7 +5,7 @@
 use super::super::tests::{checkout, scripted};
 use crate::land::checks::TIMED_OUT;
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 /// The watch op (`pr-checks-watch`, `gh pr checks --watch` under a timeout).
 pub(in crate::land::run) const WATCH: &str = "pr-checks-watch";

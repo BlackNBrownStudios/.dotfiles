@@ -7,8 +7,8 @@
 use std::process::{Command, Stdio};
 
 use super::{explain, input, print_value, replace};
-use crate::json::{self, Value};
 use crate::run::{die, Call, Exit};
+use fleet_base::json::{self, Value};
 
 fn config() -> String {
     crate::env_set("OPENCODE_CONFIG").unwrap_or_else(|| {

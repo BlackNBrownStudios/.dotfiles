@@ -7,6 +7,7 @@
 //! edit can remove is not a restriction. The role is the abstraction and claude is one
 //! implementation of it. Contract: .local/src/agent-run/docs/contract.md.
 
+use fleet_base::var;
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -88,14 +89,16 @@ pub(crate) fn listing(dir: &Path, suffix: &str) -> String {
 
 /// The repo's agent-run dir (its scrub list and shipped routes).
 pub(crate) fn lib_dir() -> Option<PathBuf> {
-    crate::front::local().ok().map(|l| l.join("src/agent-run"))
+    fleet_base::checkout::local()
+        .ok()
+        .map(|l| l.join("src/agent-run"))
 }
 
 /// Whether `f` is a readable JSON file.
 pub(crate) fn json_file(f: &str) -> bool {
     std::fs::read_to_string(f)
         .ok()
-        .and_then(|t| crate::json::parse(&t))
+        .and_then(|t| fleet_base::json::parse(&t))
         .is_some()
 }
 
@@ -134,7 +137,7 @@ fn parse(argv: &[String]) -> Result<Flags, Exit> {
             it.next()
                 .filter(|v| !v.is_empty())
                 .cloned()
-                .ok_or_else(|| Exit(crate::EX_USAGE, format!("{name} needs a value")))
+                .ok_or_else(|| Exit(fleet_base::EX_USAGE, format!("{name} needs a value")))
         };
         match a.as_str() {
             "--agent" => f.agent = value(a)?,
@@ -248,18 +251,14 @@ fn set(k: &str, v: &str) {
 
 fn run(argv: &[String]) -> Result<i32, Exit> {
     let mut f = parse(argv)?;
-    let mut role_name = crate::env_set("ROLE").unwrap_or_else(|| crate::var("AGENTCTL_ROLE"));
+    let mut role_name = crate::env_set("ROLE").unwrap_or_else(|| var("AGENTCTL_ROLE"));
     // MODEL is the conf key (environment on a supervised runner); AGENTCTL_MODEL, the per-call
     // override, wins over it.
-    let mut model = crate::env_set("AGENTCTL_MODEL").unwrap_or_else(|| crate::var("MODEL"));
-    let mut harness = [
-        f.harness.clone(),
-        crate::var("HARNESS"),
-        crate::var("AGENTCTL_HARNESS"),
-    ]
-    .into_iter()
-    .find(|h| !h.is_empty())
-    .unwrap_or_else(|| "claude".into());
+    let mut model = crate::env_set("AGENTCTL_MODEL").unwrap_or_else(|| var("MODEL"));
+    let mut harness = [f.harness.clone(), var("HARNESS"), var("AGENTCTL_HARNESS")]
+        .into_iter()
+        .find(|h| !h.is_empty())
+        .unwrap_or_else(|| "claude".into());
     stdin_prompt(&mut f.args);
     // A parent agent's, which only the agent load below may set for this call.
     std::env::remove_var("AGENT_CALL_CONTEXT");
@@ -332,7 +331,7 @@ fn refuse(role: &str, harness: &str, why: &str) -> Exit {
 fn enforce(
     harness: &str,
     call: &Call,
-    lane: Option<&crate::json::Value>,
+    lane: Option<&fleet_base::json::Value>,
 ) -> Result<harness::Held, Exit> {
     if let Err(why) = harness::supports(harness, call) {
         if !why.is_empty() {
@@ -395,7 +394,7 @@ fn launch(
     }
     crate::budget::check(&env, &[]).map_err(|line| {
         eprintln!("{line}");
-        Exit(crate::EX_TEMPFAIL, String::new())
+        Exit(fleet_base::EX_TEMPFAIL, String::new())
     })?;
     harness::exec(harness, &call, held)
 }
@@ -495,9 +494,8 @@ fn call_flags(f: &Flags, harness: &str) -> Result<(), Exit> {
 /// where it came from is kept, so the audit line does not report every conf route as --route.
 /// Returns the declared route and where it came from.
 fn declare_and_scrub() -> Result<(String, &'static str), Exit> {
-    let declared_route = crate::env_set("AGENTCTL_ROUTE").unwrap_or_else(|| crate::var("ROUTE"));
-    let declared_class =
-        crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| crate::var("DATA_CLASS"));
+    let declared_route = crate::env_set("AGENTCTL_ROUTE").unwrap_or_else(|| var("ROUTE"));
+    let declared_class = crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| var("DATA_CLASS"));
     let from = match () {
         _ if crate::env_set("AGENTCTL_ROUTE").is_some() => "--route / $AGENTCTL_ROUTE",
         _ if crate::env_set("ROUTE").is_some() => "$ROUTE (agent .conf)",
@@ -575,7 +573,7 @@ fn explain(
                 v
             }
         };
-        s += &format!("schema:      {}\n", or_none(crate::var("AGENT_SCHEMA")));
+        s += &format!("schema:      {}\n", or_none(var("AGENT_SCHEMA")));
         s += &format!("delay rules: {}\n", or_none(a.delay_rules.clone()));
         s += &format!("call log:    {}\n", crate::calls::path().display());
     }
@@ -596,7 +594,7 @@ fn explain(
         Some(file) => format!("sandbox:     {}  ({file})\n", r.sandbox_profile),
         None => "sandbox:     (none - this lane runs unsandboxed)\n".into(),
     };
-    s += &route.explain(&crate::var("ROUTE_FROM"), class)?;
+    s += &route.explain(&var("ROUTE_FROM"), class)?;
     Ok(s)
 }
 
@@ -607,7 +605,7 @@ fn excludes(r: &Role) -> String {
         "" => "excludes:    (none - this role may run on ANY model family)".to_string(),
         "author" => format!(
             "excludes:    author -> {}",
-            role::family_of(&crate::var("AGENT_AUTHOR_FAMILY"))
+            role::family_of(&var("AGENT_AUTHOR_FAMILY"))
         ),
         e => format!("excludes:    {e}"),
     };
@@ -623,7 +621,7 @@ fn excludes(r: &Role) -> String {
 fn resolve(args: &[String]) -> i32 {
     let [harness, role_name, model, declared] = args else {
         eprintln!("{USAGE}");
-        return crate::EX_USAGE;
+        return fleet_base::EX_USAGE;
     };
     let (role, role_error) = match role_name.as_str() {
         "" => (Role::default(), String::new()),
@@ -647,10 +645,10 @@ fn resolve(args: &[String]) -> i32 {
         m if m.is_empty() => get("ROUTE_MODEL_CLAUDE"),
         m => m,
     };
-    let or_null = |s: &str| crate::json::str_or_null(s);
-    let out = crate::json::Value::obj(vec![
+    let or_null = |s: &str| fleet_base::json::str_or_null(s);
+    let out = fleet_base::json::Value::obj(vec![
         ("model", or_null(model)),
-        ("route", crate::json::Value::Str(name.clone())),
+        ("route", fleet_base::json::Value::Str(name.clone())),
         ("route_transport", or_null(&get("ROUTE_TRANSPORT"))),
         ("route_model", or_null(&rmodel)),
         ("route_key", or_null(&get("ROUTE_KEY_SOURCE"))),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# claude-acct usage sources (store usage, src/acct/fetch.rs): the gateway rows of sources.conf (teams, keys, route budgets), the gateway snapshot, models, and check pace and underuse.
+# claude-acct usage sources (store usage, src/acct/fetch.rs): the gateway rows of sources.conf (teams, keys, route budgets), the gateway snapshot, models, and check pace.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
 
 bats_require_minimum_version 1.5.0
@@ -74,11 +74,9 @@ load 'common'
   touch -d '@1' "$XDG_CACHE_HOME/claude-acct/host-ws.failed"
   CLAUDE_ACCT_HOST=razer FLEET_HOST=ws run --separate-stderr "$ACCT" status --json
   [ "$(field codex .state <<<"$output")" = ok ]
-  # a name no row has is a fault, for usage-source and the underuse watch
+  # a name no row has is a fault for usage-source
   run --separate-stderr "$ACCT" usage-source nosuch
   assert_failure 3
-  CLAUDE_ACCT_HOST=razer run --separate-stderr "$ACCT" check underuse nosuch
-  assert_output 'not a paced source: nosuch'
   # the shipped file has razer-laptop ask the workstation for both agy rows
   run grep -cE '^agy(-3p)? .* host=cachyos-x8664-main( |$)' "$REPO_ROOT/.config/claude-acct/sources"
   assert_output 2
@@ -221,43 +219,6 @@ load 'common'
   run --separate-stderr "$ACCT" check pace
   assert_failure 1
   assert_output 'over pace: codex pace, res reserve'
-}
-
-@test "check underuse: a paced source near its reset with its use far under the week gone trips; far from the reset, or near pace, it is quiet" {
-  src_setup
-  week main 30 84
-  budget sk-lazer key 40 100
-  budget team team 40 100
-  budget sk-res key 5 20
-  # 84h left: half the week gone, 10% used, but the reset is far off
-  rollout 10 0 84
-  run --separate-stderr "$ACCT" check underuse codex
-  assert_success
-  assert_output 'no source under-used near its reset (1 sources)'
-  # 24h left, 85% of the week gone, 10% used: the rest is lost at the reset
-  rollout 10 0 24
-  rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  run --separate-stderr "$ACCT" check underuse codex
-  assert_failure 1
-  assert_output 'under-used near its reset: codex 10% used, 85% of its week gone, resets in 24h'
-  # dollar budgets are not paced, so the default set is codex alone
-  run --separate-stderr "$ACCT" check underuse
-  assert_failure 1
-  assert_output --partial 'codex 10% used'
-  # 24h left and 70% used: within UNDERUSE_GAP_PCT of the week gone
-  rollout 70 0 24
-  rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  run --separate-stderr "$ACCT" check underuse codex
-  assert_success
-  # a reset already past reads as a fresh window with no reset (the codex source), so nothing is lost
-  rollout 10 0 -1
-  rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
-  run --separate-stderr "$ACCT" check underuse codex
-  assert_success
-  # a name that is no paced source is nothing read
-  run --separate-stderr "$ACCT" check underuse lazer
-  assert_failure 1
-  assert_output 'not a paced source: lazer'
 }
 
 @test "check pace: a source marked alert=off never trips it, and dispatch still keeps to its room" {

@@ -86,7 +86,7 @@ impl Eval<'_> {
 mod tests {
     use super::super::tests::{item, world};
     use super::super::{gate, Eval, Hold};
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     // ar-11105: a failed review closes its validate item ok with the PR still open.
     #[test]

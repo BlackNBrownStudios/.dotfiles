@@ -2,8 +2,8 @@
 //! machines table and the job kinds table, and Runners' waiting jobs, in `layout.rs`'s order. A
 //! word, a figure or a column of these sections is written here; hub-tui's `pagedraw.rs` and
 //! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`),
-//! Providers is its own read's (`providers_section`), a machine page's lists are `machine`'s and the
-//! CI runners section is `ci.rs`.
+//! Providers is its own read's (`providers_section`), a machine page's lists are `machine`'s, the
+//! CI runners section is `ci.rs`, and Local Unity is the jobs ledger's count as one tile.
 
 use crate::machine_page::GIB;
 use agent_core::fmt::{counted, dur_secs, pct};
@@ -45,11 +45,11 @@ pub struct Opts {
 }
 
 mod ci;
-pub use ci::PODS;
+pub use ci::{phone_tables, PODS};
 
 /// The sections this module describes, by layout id: the rest of Infra is drawn by its own code
 /// until its phase moves it here.
-pub const SECTIONS: [&str; 4] = ["machines", "pools", "ci", "waiting"];
+pub const SECTIONS: [&str; 5] = ["machines", "pools", "ci", "waiting", "local"];
 
 /// The named sections of Infra this module describes, in the given order; an id it does not
 /// describe is left out, so a hub passes its inner tab's sections as they are.
@@ -68,11 +68,27 @@ pub fn page_of(i: &Infra, o: &Opts, now: i64, ids: &[&'static str]) -> Vec<Secti
                         "Waiting for a runner",
                     ))],
                 ),
+                "local" => (
+                    None,
+                    vec![Part::Tiles {
+                        tiles: vec![local(i)],
+                    }],
+                ),
                 _ => return None,
             };
             Some(Section { id, head, parts })
         })
         .collect()
+}
+
+/// Local Unity: the day's failed local gates as one tile named for them, linking to the Jobs view
+/// of them (`jobs::unity_failed_line`, set by `infra::gather`); a ledger not read yet says so,
+/// never 0.
+fn local(i: &Infra) -> Tile {
+    i.ci.local
+        .clone()
+        .unwrap_or_else(crate::jobs::unity_unread)
+        .tile()
 }
 
 /// The element id of each table this module describes, by `TABLES` name: the web's bar routes its
@@ -197,9 +213,10 @@ fn space_cols(sp: &Space) -> Vec<Col> {
         .iter()
         .filter_map(|k| {
             let name = *sp.labels.get(*k)?;
-            let num = !matches!(*k, "machine" | "runaway");
+            let num = !matches!(*k, "machine" | "state" | "runaway");
             let drop = match *k {
                 "machine" => 0,
+                "state" => 13,
                 "free" => 1,
                 "runaway" => 2,
                 "mem" => 3,
@@ -208,7 +225,9 @@ fn space_cols(sp: &Space) -> Vec<Col> {
                 "disk" => 15,
                 _ => 5,
             };
-            Some(Col::new(k, name, num, drop))
+            let col = Col::new(k, name, num, drop);
+            // Free is a bare count of cores, so a phone card words it.
+            Some(if *k == "free" { col.named() } else { col })
         })
         .collect();
     for c in cols.iter_mut() {
@@ -402,8 +421,9 @@ fn pools_table(rows: &[Pool], v: &View) -> Table {
     let (shown, t) = v.summary(rows);
     let cols = vec![
         Col::new("pool", "kind", false, 0),
+        Col::new("state", "state", false, 10),
         Col::new("running", "running", true, 2),
-        Col::new("waiting", "waiting", true, 1),
+        Col::new("waiting", "waiting", true, 1).named(),
         Col::new("oldest", "oldest", true, 3),
         Col::new("done_1h", "done 1h", true, 8),
         Col::new("done_5h", "done 5h", true, 9),
@@ -424,6 +444,7 @@ fn pools_table(rows: &[Pool], v: &View) -> Table {
                     href: link(&t, i, "pool"),
                     ..Cell::new(&p.pool)
                 },
+                pool_state_cell(p),
                 Cell::new(&p.val("running").shown().unwrap_or_else(|| "-".into())),
                 Cell::tone(
                     &num(p.waiting),
@@ -450,6 +471,17 @@ fn pools_table(rows: &[Pool], v: &View) -> Table {
         view: Some(t),
         ..Table::default()
     }
+}
+
+/// A job kind's state: amber while it waits or is off, muted when idle or unread.
+fn pool_state_cell(p: &Pool) -> Cell {
+    let word = p.state();
+    let tone = match word {
+        "waiting" | "off" => Tone::Warn,
+        "running" => Tone::Plain,
+        _ => Tone::Dim,
+    };
+    Cell::tone(word, tone)
 }
 
 /// How many workflows wait and, while no filter hides one, the jobs in them: a row is a group of

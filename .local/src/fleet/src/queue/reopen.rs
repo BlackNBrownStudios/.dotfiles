@@ -35,8 +35,8 @@ use super::reads::locked;
 use super::setrows::{agent_lane, split};
 use super::setverbs::{env, exclusive, find, transition};
 use super::{gate, hold, store, takes, writers};
-use crate::clock;
 use crate::store::set::{pair, Pair};
+use fleet_base::clock;
 use std::path::{Path, PathBuf};
 
 const REOPEN_USAGE: &str =
@@ -706,9 +706,9 @@ mod tests {
 
     #[test]
     fn a_returned_close_reopens_to_queued_with_its_pr_and_branch() {
-        let s = crate::test_util::Scratch::new("reopen-returned");
+        let s = fleet_base::test_util::Scratch::new("reopen-returned");
         let f = s.0.join("done/2026-12-29/a.md");
-        crate::test_util::write(
+        fleet_base::test_util::write(
             &f,
             "slug: a\nstatus: cancelled\nend_reason: returned\ncancelled_by: reap\nfinished: 2026-12-29T10:00:00Z\npr: o/r#7\nbranch: b\nstarted: 2026-12-28T10:00:00Z\nsession: s1\n---\nt\n",
         );
@@ -729,7 +729,7 @@ mod tests {
         assert!(pairs.iter().any(|(k, _)| k == "requeued"), "{pairs:?}");
         // Not returned and not failed: still new work under the slug.
         let ok = s.0.join("done/2026-12-29/b.md");
-        crate::test_util::write(&ok, "slug: b\nstatus: cancelled\n---\nt\n");
+        fleet_base::test_util::write(&ok, "slug: b\nstatus: cancelled\n---\nt\n");
         assert!(reopen_fields(
             &Reopen {
                 slug: "b".into(),

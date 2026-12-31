@@ -13,7 +13,7 @@ const ARGS_PENDING_S: i64 = 60; // mechanism: how stale an unread argument file 
 
 /// `systemctl --user ARGS` with its output shown, and its exit code.
 fn systemctl(args: &[&str]) -> i32 {
-    crate::status(Command::new("systemctl").arg("--user").args(args))
+    fleet_base::status(Command::new("systemctl").arg("--user").args(args))
         .map_or(1, |s| s.code().unwrap_or(1))
 }
 
@@ -63,7 +63,7 @@ fn write_args(env: &Env, name: &str, args: &[String]) -> Result<(), String> {
         ));
     }
     let f = env.state(name, "args");
-    if f.exists() && crate::clock::now() - super::mtime(&f).unwrap_or(0) < ARGS_PENDING_S {
+    if f.exists() && fleet_base::clock::now() - super::mtime(&f).unwrap_or(0) < ARGS_PENDING_S {
         return Err(format!("{name} has a start's arguments not yet read (under {ARGS_PENDING_S}s old): a start with arguments waits for it"));
     }
     let text: String = args.iter().map(|a| format!("{a}\n")).collect();
@@ -126,13 +126,13 @@ pub(crate) fn restart(env: &Env, name: &str) -> i32 {
 
 /// The sibling `settings` tool of this checkout, the one writer of an override.
 fn settings_bin() -> Result<PathBuf, String> {
-    crate::front::local().map(|l| l.join("bin/settings"))
+    fleet_base::checkout::local().map(|l| l.join("bin/settings"))
 }
 
 /// Run `settings ARGS` quietly; Err with `fail` when it does not succeed.
 fn settings(args: &[&str], fail: &str) -> Result<(), String> {
     let bin = settings_bin()?;
-    let ok = crate::status(
+    let ok = fleet_base::status(
         Command::new(bin)
             .args(args)
             .stdout(std::process::Stdio::null()),
@@ -235,7 +235,7 @@ pub(crate) fn logs(env: &Env, args: &[String]) -> i32 {
         return die(&format!("cannot run tail: {}", cmd.exec()));
     }
     cmd.args(["-n", "50"]).args(&files);
-    crate::status(&mut cmd).map_or(1, |s| s.code().unwrap_or(1))
+    fleet_base::status(&mut cmd).map_or(1, |s| s.code().unwrap_or(1))
 }
 
 /// One `budget` row from the conf's budget keys and calls.jsonl; None for a name with no keys and no
@@ -295,7 +295,7 @@ pub(crate) fn budget(env: &Env, args: &[String]) -> i32 {
     let wrote = fs::create_dir_all(&dir).and_then(|()| {
         fs::write(
             dir.join("budget-raise"),
-            format!("{} {day} {hour}\n", crate::clock::today()),
+            format!("{} {day} {hour}\n", fleet_base::clock::today()),
         )
     });
     if let Err(e) = wrote {

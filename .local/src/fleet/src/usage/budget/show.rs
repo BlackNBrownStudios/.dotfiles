@@ -1,6 +1,6 @@
 //! The budget as text: the totals, one row per bill, and the split.
 
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// Whole dollars with thousands separators, `-` for none.
 pub(super) fn money(v: Option<f64>) -> String {
