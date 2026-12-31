@@ -145,7 +145,7 @@ impl Run {
             }
             for manifest in sorted(skill_files(&root)) {
                 let dir = dirname(&manifest);
-                match owner.entry(basename(&dir)) {
+                match owner.entry(basename(&dir).to_string()) {
                     Entry::Occupied(mut e) => {
                         println!(
                             "CONFLICT  {}  defined in BOTH {} and {dir} - skipped, resolve by hand",

@@ -136,11 +136,6 @@ fn route_rows(report: &str, file: &str, dry: bool) -> i32 {
     0
 }
 
-/// A row's tags as the board kept them.
-fn tags(r: &Value) -> Vec<String> {
-    sheet::tags(r)
-}
-
 fn open_or_doing(r: &Value) -> bool {
     matches!(key_text(r, "state").as_str(), "open" | "doing")
 }
@@ -409,7 +404,7 @@ fn outbox_copy(board: &Value, slug: &str, me: &str, prof: &str) -> Vec<String> {
         .iter()
         .filter(|r| {
             let id = key_text(r, "id");
-            let t: Vec<String> = tags(r).iter().map(|t| t.to_lowercase()).collect();
+            let t: Vec<String> = sheet::tags(r).iter().map(|t| t.to_lowercase()).collect();
             !matches!(r.at("id"), Value::Null)
                 && id != me
                 && open_or_doing(r)

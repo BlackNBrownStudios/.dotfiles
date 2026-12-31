@@ -2,7 +2,7 @@
 //! (first-run done), and `~/.claude/plans` is a link to `_live` in the plans store.
 
 use super::accounts::Ctx;
-use crate::deploy::is_link;
+use crate::deploy::{is_link, present};
 use fleet_base::clock;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -34,11 +34,6 @@ const SHARED: [&str; 16] = [
 /// Shared dirs keyed by pid: an account's own copy is merged into main, not parked, since its files
 /// belong to sessions running right now and pids cannot collide.
 const MERGE: [&str; 1] = ["sessions"];
-
-/// `-e`, following links, or a dangling link (`-e || -L`).
-fn present(p: &Path) -> bool {
-    p.exists() || is_link(p)
-}
 
 /// `readlink -f`: every link followed; the last part may be missing.
 pub fn readlink_f(p: &Path) -> Option<PathBuf> {
