@@ -67,15 +67,16 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/routing.rs` | `route` | branch | routes an item to a harness: the trainee ladder, pinned runs, claude by default | harnesses | keep |
 | `.local/src/fleet/src/dispatch/routing.rs` | `sandbox_why` | branch | a sandboxed harness takes only a promoted class or a trainee row | item_match | keep |
 | `.local/src/fleet/src/dispatch/gateway.rs` | `wrap` | branch | a trainee or direct run is followed by direct-land | judged_by | ar-3981 |
-| `.local/src/fleet-dispatch/lib/pace.sh` | `gate` | branch | a trainee pass skips the gate that holds the others | item_match | keep |
+| `.local/src/fleet-dispatch/lib/pace.sh` | `gate` | branch | ordinary starts obey the shared account and machine gate | item_match | keep |
 | `.local/src/fleet/src/dispatch/provscan.rs` | `scanned` | branch | a trainee or direct run that ended on the provider holds its harness | end_reason, ladder_provider_end | ar-3981, ar-11966 |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `pass_reset` | name | clears the pass's NO_ROUTE list | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `claude_only_skip` | branch | drops the claude_only_of items while no account has room (ar-8640) | item_match | keep |
-| `.local/src/fleet-dispatch/lib/queue.sh` | `prep_floor` | branch | names the floor a start runs on: the claude floors, a trainee run on a sandboxed harness, the trainee and batch passes | item_match | keep |
+| `.local/src/fleet-dispatch/lib/queue.sh` | `pick_item` | branch | loads the trainee lane and gateway state before routing the queue items | item_match | keep |
+| `.local/src/fleet-dispatch/lib/queue.sh` | `prep_floor` | branch | names the claude floors and routed harness runs, including a trainee run reviewed through its PR | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `start_item_done` | branch | a start routed off claude records `routed=<harness>`; a claude start on a floor marks the pass a floor pass | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `start_item_launch` | branch | a claude start runs on its account, another harness with its model | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/queue.sh` | `start_item_prep` | branch | starts on claude by default and on a gateway harness when routed; a trainee pass reads an account refusal as its rows | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/queue.sh` | `start_items` | branch | a pass with no route retries through the SPRINT, TRAINEE, BATCH and OTHER floor flags | item_match | keep |
+| `.local/src/fleet-dispatch/lib/queue.sh` | `start_item_prep` | branch | starts on claude by default and on a gateway harness when routed; unreadable account usage holds the start | harnesses | keep |
+| `.local/src/fleet-dispatch/lib/queue.sh` | `start_items` | branch | a pass with no route reports its held items and retries through the remaining floor flags | item_match | keep |
 | `.local/src/fleet-dispatch/lib/restore.sh` | `restore_world` | branch | restores only a running claude item | liveness | keep |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `claude_rows` | branch | reap reads the panel rows whose harness is claude | liveness | ar-3981 |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `process_gone` | branch | the reap witness for a run type whose liveness is `process`: past the grace, no process_match process holds the item | liveness | done |
