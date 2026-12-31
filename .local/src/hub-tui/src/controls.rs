@@ -60,7 +60,7 @@ pub struct Controls {
     /// The open action menu: a session's actions, or a stopped timer's Reload; while it is open
     /// every key is its.
     pub menu: Option<Menu>,
-    /// The action now running, as "move lab/x:1".
+    /// The action now running, as "park session lab/x:1".
     pub running: Option<String>,
     /// The last action's answer: its output, or why it failed or was refused.
     pub said: Option<Result<String, String>>,
