@@ -934,7 +934,7 @@ fn agent(a: &Args, mut at: Place) -> Result<i32, String> {
     out(format!(
         "#{n}: merging past the queue on the human's yes (ask {id})"
     ));
-    let rc = force(&at, &[n.clone()], &[f]);
+    let rc = force(&at, std::slice::from_ref(n), &[f]);
     Ok(rc)
 }
 
