@@ -19,11 +19,9 @@ fn ppid_of(pid: &str) -> String {
         .unwrap_or_default()
 }
 
-/// `session:window pane_id` of the pane of this tmux server that runs session `id`, found by
-/// walking up from its Claude process to a pane's shell. None outside tmux or for no pane.
-pub(crate) fn session_pane(id: &str) -> Option<String> {
+/// `pane_pid session:window pane_id` of every pane of this tmux server; None outside tmux.
+fn panes() -> Option<String> {
     crate::env_set("TMUX")?;
-    let pid = reg::live_of_id(id)?.pid.clone();
     let mut cmd = Command::new("tmux");
     cmd.args([
         "list-panes",
@@ -33,17 +31,22 @@ pub(crate) fn session_pane(id: &str) -> Option<String> {
     ])
     .stderr(Stdio::null());
     let (rc, panes) = crate::code_and_out(&mut cmd);
-    if rc != 0 {
-        return None;
-    }
-    let mut p = pid;
-    for _ in 0..PANE_DEPTH {
+    (rc == 0).then_some(panes)
+}
+
+/// The one of `panes` that Claude process `pid` runs in, found by walking up from it to a pane's
+/// shell: how many parents up that was, `session:window`, and the pane id. A session name can hold a
+/// space, so the pane id is read from the right.
+fn pane_of_pid(panes: &str, pid: &str) -> Option<(usize, String, String)> {
+    let mut p = pid.to_string();
+    for up in 0..PANE_DEPTH {
         if p.is_empty() || p == "0" || p == "1" {
             return None;
         }
         if let Some(hit) = panes.lines().find_map(|l| {
             let (pp, rest) = l.split_once(' ')?;
-            (pp == p).then(|| rest.to_string())
+            let (win, pane) = rest.rsplit_once(' ')?;
+            (pp == p).then(|| (up, win.to_string(), pane.to_string()))
         }) {
             return Some(hit);
         }
@@ -52,9 +55,29 @@ pub(crate) fn session_pane(id: &str) -> Option<String> {
     None
 }
 
+/// `session:window` and the pane id of the pane of this tmux server that runs session `id`. None
+/// outside tmux or for no pane.
+pub(crate) fn session_pane(id: &str) -> Option<(String, String)> {
+    pane_of_pid(&panes()?, &reg::live_of_id(id)?.pid).map(|(_, win, pane)| (win, pane))
+}
+
+/// The id of the live session that runs in pane `pane` (`%7`) of this tmux server: the one nearest
+/// the pane's shell, since a `claude -p` that session started is live in the same pane too.
+pub(crate) fn pane_session(pane: &str) -> Option<String> {
+    let panes = panes()?;
+    reg::live()
+        .iter()
+        .filter_map(|l| {
+            let (up, _, at) = pane_of_pid(&panes, &l.pid)?;
+            (at == pane).then_some((up, l))
+        })
+        .min_by_key(|(up, _)| *up)
+        .map(|(_, l)| l.id.clone())
+}
+
 /// `session:window` of the pane that runs session `id`.
 pub(crate) fn session_window(id: &str) -> Option<String> {
-    session_pane(id).map(|at| at.split(' ').next().unwrap_or("").to_string())
+    session_pane(id).map(|(win, _)| win)
 }
 
 pub(super) fn tmux(args: &[&str]) -> bool {

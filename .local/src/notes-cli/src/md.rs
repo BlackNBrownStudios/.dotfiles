@@ -70,25 +70,9 @@ pub(crate) fn lock_file(path: &Path) -> Result<FileLock> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let f = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-        .with_context(|| format!("opening lock {}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        // SAFETY: flock on a descriptor this function owns; the lock ends when `f` closes.
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            anyhow::bail!(
-                "locking {}: {}",
-                path.display(),
-                std::io::Error::last_os_error()
-            );
-        }
-    }
-    Ok(FileLock(f))
+    agent_core::files::flock(path)
+        .map(FileLock)
+        .with_context(|| format!("locking {}", path.display()))
 }
 
 /// Marks the start of a generated rollup block inside a section (today: only `## Focus`).

@@ -1085,13 +1085,16 @@ impl App {
         }
     }
 
-    /// The candidates are fleet-dispatch's snapshot, read in a worker on entering the Flow tab,
-    /// on `r` there and after a queue action (a promote takes its row out of the file).
+    /// The candidates are fleet-dispatch's snapshot on the lease holder, read in a worker on
+    /// entering the Flow tab, on `r` there and after a queue action (a promote takes its row out
+    /// of the file).
     pub fn read_candidates(&mut self) {
         if self.candidates_read.want() {
             let (tx, path) = (self.tx.clone(), self.files.candidates.clone());
+            let runner = self.runner.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Candidates(hub_core::queue::candidates(&path)));
+                let c = hub_core::queue::candidates(runner.as_ref(), &path);
+                let _ = tx.send(Msg::Candidates(c));
             });
         }
     }

@@ -117,10 +117,8 @@ fn bare_assignment(w: &str) -> bool {
 }
 
 /// True when any word names agent-queue or kblab, by name or path: behind a NAME=VALUE word, env or
-/// timeout, or inside a bash -c string. Read from every word, not the first: a form this missed ran on the
-/// worker with no session, and an agent's cancel there read as the human's (ar-11225). A word that only
-/// mentions one matches too, and is harmless: that command gets ids it does not read. A script file, or
-/// one on stdin, that runs agent-queue is not seen here (agent-queue's contract.md).
+/// timeout, or inside a bash -c string (ar-11225). A word that only mentions one matches too, and is
+/// harmless: that command gets an item it does not read. Gates only AGENT_QUEUE_ITEM (`identity`).
 fn is_queue(cmd: &[String]) -> bool {
     let joined = cmd.join(" ");
     let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
@@ -131,19 +129,17 @@ fn is_queue(cmd: &[String]) -> bool {
     })
 }
 
-/// The caller's queue identity as quoted env assignments, for a call that names the queue (`is_queue`),
-/// so a worker add lists this session and its own cancel there is not refused as the human's (ar-5070).
-/// Any other command gets none: a forwarded AGENT_QUEUE_ITEM would make a hand `fleet-dispatch start` a
-/// dispatch pull. A tmux server such a call boots drops them (.tmux.conf).
+/// The caller's queue identity as quoted env assignments, so a worker add lists this session and its own
+/// cancel there is not refused as the human's (ar-5070). The session goes with every call: a script file,
+/// a script on stdin or agent-land reaches agent-queue without naming it, and read as the human (ar-11256).
+/// The item goes only with a call that names the queue (`is_queue`): a process that holds it reads as that
+/// item's worker (dispatch closers, agent-land's implied item). A tmux server a call boots drops both (.tmux.conf).
 pub fn identity(cmd: &[String], e: &Env) -> String {
-    if !is_queue(cmd) {
-        return String::new();
-    }
     let mut ids = vec![];
     if !e.queue_session.is_empty() {
         ids.push(format!("CLAUDE_CODE_SESSION_ID={}", e.queue_session));
     }
-    if !e.queue_item.is_empty() {
+    if !e.queue_item.is_empty() && is_queue(cmd) {
         ids.push(format!("AGENT_QUEUE_ITEM={}", e.queue_item));
     }
     quoted(&ids)
@@ -182,14 +178,14 @@ pub fn ssh_argv(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> Vec<Str
 }
 
 /// The call on this machine, as ssh runs it on a worker: ~/.local/bin first on PATH, a UTF-8 LANG when none
-/// is set, outside the caller's tmux client (a login over ssh is in none), and the queue identity only for
-/// a call that names the queue (`is_queue`).
+/// is set, outside the caller's tmux client (a login over ssh is in none), and the queue identity as
+/// `identity` sends it: the session always, the item only for a call that names the queue.
 pub fn here_argv(cmd: &[String], e: &Env) -> Vec<String> {
     let mut v: Vec<String> = ["env", "-u", "TMUX", "-u", "TMUX_PANE"]
         .map(String::from)
         .into();
     if !is_queue(cmd) {
-        v.extend(["-u", "AGENT_QUEUE_ITEM", "-u", "CLAUDE_CODE_SESSION_ID"].map(String::from));
+        v.extend(["-u", "AGENT_QUEUE_ITEM"].map(String::from));
     }
     let lang = if e.lang.is_empty() {
         "C.UTF-8"
@@ -419,7 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_identity_goes_to_agent_queue_alone() {
+    fn the_session_goes_with_every_call_and_the_item_with_a_queue_call_alone() {
         let e = Env {
             queue_session: "s1".into(),
             queue_item: "it's".into(),
@@ -429,8 +425,23 @@ mod tests {
             identity(&w(&["/x/agent-queue"]), &e),
             r"'CLAUDE_CODE_SESSION_ID=s1' 'AGENT_QUEUE_ITEM=it'\''s' "
         );
-        // NEGATIVE CONTROL: any other command, and a caller with none
-        assert_eq!(identity(&w(&["fleet-dispatch"]), &e), "");
+        // A script, bash -s or agent-land reaches agent-queue unnamed: the session still goes (ar-11256).
+        for cmd in [
+            &["bash", "/tmp/x.sh"][..],
+            &["bash", "-s"],
+            &["agent-land", "7"],
+        ] {
+            assert_eq!(
+                identity(&w(cmd), &e),
+                "'CLAUDE_CODE_SESSION_ID=s1' ",
+                "{cmd:?}"
+            );
+        }
+        // NEGATIVE CONTROL: the item never goes to a command that names no queue tool, nor any id from a caller with none
+        assert_eq!(
+            identity(&w(&["fleet-dispatch"]), &e),
+            "'CLAUDE_CODE_SESSION_ID=s1' "
+        );
         assert_eq!(identity(&w(&["agent-queue"]), &env()), "");
     }
 
@@ -487,14 +498,14 @@ mod tests {
     }
 
     #[test]
-    fn the_call_here_drops_tmux_and_the_queue_identity_unless_it_is_agent_queue() {
+    fn the_call_here_drops_tmux_and_the_item_unless_it_is_agent_queue() {
         let e = Env {
             lang: "en_US.UTF-8".into(),
             ..env()
         };
         assert_eq!(
             here_argv(&w(&["true"]), &e).join(" "),
-            "env -u TMUX -u TMUX_PANE -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID PATH=/h/.local/bin:/bin LANG=en_US.UTF-8 true"
+            "env -u TMUX -u TMUX_PANE -u AGENT_QUEUE_ITEM PATH=/h/.local/bin:/bin LANG=en_US.UTF-8 true"
         );
         let q = here_argv(&w(&["agent-queue", "show"]), &env());
         assert_eq!(

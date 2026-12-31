@@ -40,10 +40,10 @@ const SHOWN_NOT_RUN: [&str; 19] = [
 ];
 
 /// True when every word of `gate` is a whole argument of `cmd` (a path ending in it counts, and
-/// `--recheck=1` for `--recheck`), so `gate-line.py --repo x --recheck` matches and
-/// `tail -f ci-gate.sh.log` or an editor on the script do not. A word needs a space or `=` after
-/// it, so the line's last word is not one: `bash ci-gate.sh` with no arguments reads as the gate
-/// time-use.conf names, not as a queue wait (ar-7461).
+/// `--recheck=1` for `--recheck`), so `agent-land 12 --item x` matches and `tail -f agent-land.log`
+/// or an editor on the script do not. A word needs a space or `=` after it, so the line's last word
+/// is not one: a gate with no arguments reads as the gate time-use.conf names, not as a queue wait
+/// (ar-7461).
 fn queue_match(cmd: &str, gate: &str) -> bool {
     let c = format!(" {cmd}");
     if SHOWN_NOT_RUN
@@ -209,7 +209,7 @@ pub fn queue_gates<'a>(procs: &'a [(String, String)], gates: &str) -> Vec<&'a (S
 }
 
 /// The pattern `pgrep [opts] <pattern>` matches against command lines (an option that takes a
-/// value, -u -U -g -G -P -s -t -n -o, is skipped with it), so `pgrep -f 'gate-and-land.sh 2200'`
+/// value, -u -U -g -G -P -s -t -n -o, is skipped with it), so `pgrep -f 'agent-land 2200'`
 /// names one session's gate and not every gate's. None when the word is not literal text (a $var,
 /// $(...) or backtick the shell expanded) or no pattern parses: such a loop names no gate.
 fn pgrep_pattern(cmd: &str) -> Option<String> {
@@ -239,12 +239,12 @@ fn ps_args() -> Vec<(String, String)> {
 /// on one of `gates`' texts and a process of that text is alive (`queue_match`, so a pgrep and a
 /// `-c` line holding the loop's text do not count), `ended` when such a loop is open and no process
 /// of its text is alive, else nothing. The gate is the session's own, started apart from the loop
-/// (a gate-and-land.sh before its PR exists): time-use.conf reads the loop as `jobs`, and
+/// (an agent-land run in the background): time-use.conf reads the loop as `jobs`, and
 /// live_wait finds the gate only inside this claude's tree (ar-2121). A loop on a gate that has
 /// ended never exits, as pgrep -f matches the shell running it: ended (ar-5157). A pattern holds a
 /// gate's text or matches it; one that matches the bare text matches every session's gate, so with
 /// `cwd` it counts only a process whose cwd is in `cwd`'s checkout, while one with more in it
-/// (`'gate-and-land.sh 2200'`) counts a process of any session.
+/// (`'agent-land 2200'`) counts a process of any session.
 pub fn watched_gate(tx: &str, gates: &str, cwd: Option<&str>) -> Option<&'static str> {
     let text = fs::read(tx)
         .ok()
@@ -407,28 +407,25 @@ mod tests {
     use super::*;
     use crate::test_util::{write, Scratch, TIME_USE_CONF};
 
-    const GATES: &str = "gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land";
+    const GATES: &str = "land-gate.sh|gate-run.sh|line-wait.py --recheck|agent-land";
 
     #[test]
     fn queue_match_wants_whole_arguments() {
+        assert!(queue_match("bash /x/land-gate.sh 12", "land-gate.sh"));
         assert!(queue_match(
-            "bash /x/gate-and-land.sh 12",
-            "gate-and-land.sh"
+            "python3 line-wait.py --repo x --recheck 1",
+            "line-wait.py --recheck"
         ));
         assert!(queue_match(
-            "python3 gate-line.py --repo x --recheck 1",
-            "gate-line.py --recheck"
+            "python3 line-wait.py --recheck=1 x",
+            "line-wait.py --recheck"
         ));
-        assert!(queue_match(
-            "python3 gate-line.py --recheck=1 x",
-            "gate-line.py --recheck"
-        ));
-        assert!(!queue_match("tail -f ci-gate.sh.log", "ci-gate.sh"));
-        assert!(!queue_match("vim gate-and-land.sh x", "gate-and-land.sh"));
-        assert!(!queue_match("bash ci-gate.sh.bak", "ci-gate.sh"));
+        assert!(!queue_match("tail -f gate-run.sh.log", "gate-run.sh"));
+        assert!(!queue_match("vim land-gate.sh x", "land-gate.sh"));
+        assert!(!queue_match("bash gate-run.sh.bak", "gate-run.sh"));
         assert!(!queue_match(
-            "python3 gate-line.py --repo x",
-            "gate-line.py --recheck"
+            "python3 line-wait.py --repo x",
+            "line-wait.py --recheck"
         ));
         assert!(queue_gate("/usr/bin/agent-land 7 --item x", GATES));
         assert!(!queue_gate("bash run.sh", GATES));
@@ -437,23 +434,20 @@ mod tests {
             "a blank gate text names no gate"
         );
         assert!(
-            !queue_match("bash ci-gate.sh", "ci-gate.sh"),
+            !queue_match("bash gate-run.sh", "gate-run.sh"),
             "the last word needs a space or = after it"
         );
         assert!(!queue_match("git log --grep agent-land", "agent-land"));
         assert!(!queue_match("watch -n5 pgrep -f agent-land", "agent-land"));
         assert!(!queue_match(
-            "python3 gate-line.py --check",
-            "gate-line.py --recheck"
+            "python3 line-wait.py --check",
+            "line-wait.py --recheck"
         ));
         assert!(!queue_match(
-            "tail -f scripts/test/ci-gate.sh",
-            "ci-gate.sh"
+            "tail -f scripts/test/gate-run.sh",
+            "gate-run.sh"
         ));
-        assert!(!queue_match(
-            "shellcheck gate-and-land.sh",
-            "gate-and-land.sh"
-        ));
+        assert!(!queue_match("shellcheck land-gate.sh", "land-gate.sh"));
         assert!(!queue_match("ugrep agent-land logs", "agent-land"));
         assert!(queue_match(
             "bash /home/u/.local/bin/agent-land 2421 --item x",
@@ -473,7 +467,7 @@ mod tests {
     #[test]
     fn wait_procs_drops_claude_and_shell_texts() {
         let procs =
-            "1\tclaude --x\n2\t/home/u/.local/bin/claude --resume hi\n3\tbash -c 'gate-and-land.sh 1'\n\
+            "1\tclaude --x\n2\t/home/u/.local/bin/claude --resume hi\n3\tbash -c 'land-gate.sh 1'\n\
                      4\tgit -c a=b clone x\n5\tbats tests\n6\t\n";
         let got = wait_procs(procs, "");
         let pids: Vec<&str> = got.iter().map(|(p, _)| p.as_str()).collect();
@@ -505,7 +499,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            live_wait(&p(&["bats x", "gate-and-land.sh 3"]), GATES, c),
+            live_wait(&p(&["bats x", "land-gate.sh 3"]), GATES, c),
             Some("queue")
         );
         assert_eq!(
@@ -562,19 +556,19 @@ mod tests {
 
     #[test]
     fn a_worker_rows_live_wait_reads_from_the_processes_its_worker_listed() {
-        // ar-7461, 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its
-        // gate-and-land.sh ran under a Monitor. A worker's own /proc read: fleet_hosts.bats wp_wait.
+        // ar-7461: a worker session read STALLED while its gate ran under a Monitor. A worker's own
+        // /proc read: fleet_hosts.bats wp_wait.
         let s = Scratch::new("waits-worker");
         let conf = s.0.join("time-use.conf");
-        write(&conf, "gate ci-gate.sh\n");
+        write(&conf, "gate gate-run.sh\n");
         let c = conf.to_str().unwrap();
-        // the cwd names a path on the worker: nothing here is read; `bash ci-gate.sh` with no
+        // the cwd names a path on the worker: nothing here is read; `bash gate-run.sh` with no
         // argument after it is the conf's gate, not a queue wait
         let ci =
-            r#"{"procs":[[14,60,"bash scripts/test/ci-gate.sh"]],"alone":true,"log_min":null}"#;
+            r#"{"procs":[[14,60,"bash scripts/test/gate-run.sh"]],"alone":true,"log_min":null}"#;
         assert_eq!(live_wait(&wait_procs("", ci), GATES, c), Some("gate"));
         // negative control: only a claude and a -c line
-        let none = r#"{"procs":[[12,5,"claude --x"],[13,9,"zsh -c gate-and-land.sh"]],"alone":true,"log_min":null}"#;
+        let none = r#"{"procs":[[12,5,"claude --x"],[13,9,"zsh -c land-gate.sh"]],"alone":true,"log_min":null}"#;
         assert_eq!(live_wait(&wait_procs("", none), GATES, c), None);
     }
 
@@ -682,67 +676,64 @@ mod tests {
         // checkout's: probes.rs session_procs_reads_a_real_gate_in_its_checkout.
         let s = Scratch::new("waits-checkout");
         let conf = s.0.join("time-use.conf");
-        write(&conf, "gate ci-gate.sh\ntest bats\n");
+        write(&conf, "gate gate-run.sh\ntest bats\n");
         let c = conf.to_str().unwrap();
         assert_eq!(
-            wait_of(&["x bash scripts/test/ci-gate.sh"], GATES, c),
+            wait_of(&["x bash scripts/test/gate-run.sh"], GATES, c),
             Some("queue")
         );
         // negative controls: the session's own claude (its dispatch prompt names the gate), and a
         // shell that only holds the script text after -c
         assert_eq!(
-            wait_of(&["claude bash scripts/test/ci-gate.sh"], GATES, c),
+            wait_of(&["claude bash scripts/test/gate-run.sh"], GATES, c),
             None
         );
         assert_eq!(
-            wait_of(&["bash -c sleep 60; : scripts/test/ci-gate.sh"], GATES, c),
+            wait_of(&["bash -c sleep 60; : scripts/test/gate-run.sh"], GATES, c),
             None
         );
-        // ar-2244, 2026-11-13: a silent agent-land waiting on its checks or the landing slot
+        // ar-2244, 2026-11-13: a silent agent-land waiting on its checks
         write(&conf, "gate agent-land\n");
         assert_eq!(
             wait_of(&["x bash agent-land 2421 --item x"], GATES, c),
             Some("queue")
         );
         assert_eq!(wait_of(&["claude bash agent-land"], GATES, c), None);
-        // ar-2346: a gate-and-land.sh or gate-line.py --recheck is queue; a gate the conf names that is
-        // not queue-shaped stays a gate, and gate-line.py without --recheck is neither
+        // ar-2346: a queue gate is queue; a gate the conf names that is not queue-shaped stays a
+        // gate, and a queue gate's script without its word (--recheck) is neither
         write(&conf, "gate gh-run-wait\n");
         assert_eq!(
             wait_of(&["bash gh-run-wait 12 checks"], GATES, c),
             Some("gate")
         );
         assert_eq!(
-            wait_of(&["x bash scripts/test/gate-and-land.sh"], GATES, c),
+            wait_of(&["x bash scripts/test/land-gate.sh"], GATES, c),
             Some("queue")
         );
-        let recheck = ["x bash gate-line.py --recheck"];
+        let recheck = ["x bash line-wait.py --recheck"];
         assert_eq!(wait_of(&recheck, GATES, c), Some("queue"));
         // the queue wait does not depend on the conf being readable, and FLEET_QUEUE_GATES replaces the default
         assert_eq!(wait_of(&recheck, GATES, "/nonexistent"), Some("queue"));
         assert_eq!(wait_of(&recheck, "nothing-like-it", c), None);
-        assert_eq!(wait_of(&["x bash gate-line.py --check"], GATES, c), None);
+        assert_eq!(wait_of(&["x bash line-wait.py --check"], GATES, c), None);
     }
 
     #[test]
     fn pgrep_pattern_reads_the_literal_word() {
         let cases = [
             (
-                "until ! pgrep -f 'gate-and-land.sh 12'; do sleep 2; done",
-                Some("gate-and-land.sh 12"),
+                "until ! pgrep -f 'land-gate.sh 12'; do sleep 2; done",
+                Some("land-gate.sh 12"),
             ),
             (
                 "while pgrep -fa \"agent-land 7\" >/dev/null; do :; done",
                 Some("agent-land 7"),
             ),
             (
-                "until ! pgrep -u kb -f gate-and-land.sh; do :; done",
-                Some("gate-and-land.sh"),
+                "until ! pgrep -u kb -f land-gate.sh; do :; done",
+                Some("land-gate.sh"),
             ),
-            (
-                "until ! pgrep -f \"gate-and-land.sh $PR\"; do :; done",
-                None,
-            ),
+            ("until ! pgrep -f \"land-gate.sh $PR\"; do :; done", None),
             ("until ! pgrep -f \"$(cat gate.pid)\"; do :; done", None),
             ("sleep 5", None),
         ];
