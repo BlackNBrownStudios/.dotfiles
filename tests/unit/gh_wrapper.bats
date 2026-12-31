@@ -931,3 +931,30 @@ SH
   assert_success
   assert_equal "$(tail -n 1 "$BATS_TEST_TMPDIR/cache-dirs")" "$XDG_CACHE_HOME"
 }
+
+# A caller's timeout signals the wrapper's whole group mid-download; the bash wrapper's EXIT trap removed the
+# cache then, and nothing sweeps gh-cache.* later. The stub says its group on a fifo once the entry is written,
+# then blocks until the signal ends it.
+@test "a run log read killed mid-download by its caller's timeout still removes its private gh cache" {
+  mkfifo "$BATS_TEST_TMPDIR/ready"
+  cat > "$STUB/slow-gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in 'api rate_limit'*) exit 0 ;; esac
+mkdir -p "$XDG_CACHE_HOME/gh" && echo zip > "$XDG_CACHE_HOME/gh/run-log-7-1.zip"
+ps -o pgid= $$ | tr -d ' ' > "$BATS_TEST_TMPDIR/ready"
+exec sleep 300
+SH
+  chmod +x "$STUB/slow-gh"
+  export GH_REAL="$STUB/slow-gh" TMPDIR="$BATS_TEST_TMPDIR/tmp"
+  mkdir -p "$TMPDIR"
+  local sig pg rc
+  for sig in TERM HUP; do # INT: bash starts a background job with it ignored, so the stub would not die
+    setsid "$WRAP" run view 7 -R other/x --log > /dev/null &
+    read -r pg < "$BATS_TEST_TMPDIR/ready"
+    assert_equal "$(ls "$TMPDIR" | wc -l)" 1
+    kill -"$sig" -- "-$pg"
+    rc=0; wait "$!" || rc=$?
+    assert_equal "$rc" "$((128 + $(kill -l "$sig")))"
+    assert_equal "$(ls "$TMPDIR" | wc -l)" 0
+  done
+}

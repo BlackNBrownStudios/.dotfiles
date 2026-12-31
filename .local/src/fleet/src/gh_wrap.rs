@@ -665,7 +665,11 @@ impl Gh {
         } else {
             Stdio::inherit()
         });
-        match fleet_base::output(&mut c) {
+        let ran = fleet_base::output(&mut c);
+        if let Some(n) = fleet_base::signals::caught() {
+            self.exit(128 + n);
+        }
+        match ran {
             Ok(o) => Ran {
                 rc: crate::rc_of(o.status),
                 out: cap_out.then_some(o.stdout),
@@ -1287,6 +1291,11 @@ fn run(gh: &mut Gh) -> i32 {
         && gh.args.iter().any(|a| a == "--log" || a == "--log-failed")
     {
         gh.lcache = agent_core::files::private_temp_dir("gh-cache").ok();
+        // A caller's timeout signals the whole group: the real gh dies, and exec_once exits through
+        // Gh::exit, which removes the cache. Default handling would end this process first and leave
+        // a whole run's log zip in tmpfs, which nothing sweeps.
+        use fleet_base::signals::{catch, SIGHUP, SIGINT, SIGTERM};
+        catch(&[SIGHUP, SIGINT, SIGTERM]);
     }
     let rc = if !gh.tok.is_empty() {
         via_app(gh, &owner, &okey, abkt)
