@@ -784,7 +784,7 @@ EOF
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority low >/dev/null
   # negative control: the whole chain is queued, so a second add refuses and writes nothing
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority low
-  assert_failure; assert_output --partial "the phases of $SANDBOX/pp.md are already queued"
+  assert_failure 9; assert_output --partial "nothing was added: the phases of $SANDBOX/pp.md are on the board or in the queue already"
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 2 ]
   # The plan grew to a chain of four, and an add from before the queue held no gated work left its
   # first two items queued, pp-p2 after pp-p1 (it stopped on a lock it timed out on, ar-2922).
