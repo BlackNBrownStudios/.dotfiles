@@ -27,12 +27,7 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
         }
     }
     for n in &rail.nodes {
-        let level = match &n.count {
-            None => Level::Nodata,
-            Some(_) if n.stopped => Level::Red,
-            Some(_) if n.hot => Level::Warn,
-            Some(_) => Level::Ok,
-        };
+        let level = node_level(n);
         let value = n.count.clone().unwrap_or_else(|| NO_DATA.into());
         levels.push(level);
         // Under a deliberate hold the count is drawn grey, and the card is not judged by it.
@@ -41,7 +36,13 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
         } else {
             level
         };
-        c = c.part(&crate::reading::upper_first(n.label.full()), value, drawn);
+        let link = Some(c.link.clone());
+        c = c.part_to(
+            &crate::reading::upper_first(n.label.full()),
+            value,
+            drawn,
+            link,
+        );
     }
     // The stage registry or the snapshot unread is said, never Flowing.
     let unread = rail.error.as_ref().or(rail.stages_error.as_ref());
@@ -61,6 +62,15 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
     levels.extend(head.iter().map(|h| h.level));
     c.level = worst_of(&levels);
     c.rows("Flow", head.into_iter().collect())
+}
+
+fn node_level(n: &crate::flow::Node) -> Level {
+    match &n.count {
+        None => Level::Nodata,
+        Some(_) if n.stopped => Level::Red,
+        Some(_) if n.hot => Level::Warn,
+        Some(_) => Level::Ok,
+    }
 }
 
 /// Inbox: the rail's inbox node as a card, the phone's Chain view (the top bar's inbox chip, which
