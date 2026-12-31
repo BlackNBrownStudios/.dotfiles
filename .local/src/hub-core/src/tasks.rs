@@ -537,10 +537,6 @@ impl crate::table::Row for Row {
             "its project is off or a draft: not on the board, back when the project is on",
         ),
     ];
-    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
-        (ON_HUMAN, crate::vocab::Level::Warn),
-        (STUCK, crate::vocab::Level::Warn),
-    ];
     const FACETS: &'static [&'static str] = &[
         "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
         "source",
@@ -702,6 +698,10 @@ impl crate::table::Row for Row {
             "tree" => Val::Text(self.tree.clone()),
             _ => self.val(col),
         }
+    }
+
+    fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
+        matches!(chip, ON_HUMAN | STUCK).then_some(crate::vocab::Level::Warn)
     }
 }
 
@@ -1445,8 +1445,8 @@ mod join;
 #[cfg(test)]
 mod one_type;
 pub use join::{
-    all, candidate_row, finished, preset, queue_row, stage_counts, stage_of, with_queue, Sources,
-    ACTIVE, LABELS, PRESET_STAGES, SOURCED,
+    all, candidate_row, finished, preset, queue_counts, queue_row, stage_counts, stage_of,
+    with_queue, Sources, ACTIVE, LABELS, PRESET_STAGES, SOURCED,
 };
 mod sprints;
 pub use sprints::*;
