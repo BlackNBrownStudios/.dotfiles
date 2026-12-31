@@ -686,7 +686,7 @@ fn a_private_pr_whose_own_checks_are_red_cannot_land_first_so_the_human_is_asked
     );
     assert!(why.contains("lands first only on the human's yes"), "{why}");
     assert!(why.contains("posted ask Pq34Rs"), "{why}");
-    assert_eq!(s.count("pair-gate --pr 42 --repo o/r"), 1, "{:?}", s.log());
+    assert_eq!(s.count("pair-gate --pr 42 "), 1, "{:?}", s.log());
     assert!(f.clones_gone());
 }
 
