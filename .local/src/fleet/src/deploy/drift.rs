@@ -172,15 +172,6 @@ fn check_mirror(f: &mut Vec<Finding>, pubr: &str, privr: &str) {
     }
 }
 
-/// `[ a -ef b ]`: the same file, by device and inode.
-fn same_file(a: &str, b: &str) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (std::fs::metadata(a), std::fs::metadata(b)) {
-        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
-        _ => false,
-    }
-}
-
 fn check_links(f: &mut Vec<Finding>, repo: &str, name: &str) {
     if !is_repo_root(repo) {
         return;
@@ -202,7 +193,7 @@ fn check_links(f: &mut Vec<Finding>, repo: &str, name: &str) {
             } else {
                 "not linked into $HOME (stow has not run)"
             }
-        } else if !same_file(&target, &format!("{repo}/{src}")) {
+        } else if !fleet_base::same_file(&target, &format!("{repo}/{src}")) {
             "served by a copy, so merges to it do not deploy"
         } else {
             continue;
