@@ -131,9 +131,6 @@ fn parse(args: &[&str]) -> Result<Opts, String> {
             other => return Err(format!("new: unknown arg: {other}")),
         }
     }
-    if !o.host.is_empty() && !o.pin.is_empty() {
-        return Err("--base does not go with --host".into());
-    }
     Ok(o)
 }
 
@@ -214,7 +211,7 @@ pub fn new(args: &[&str]) -> i32 {
 fn run_new(args: &[&str]) -> Result<(), String> {
     let o = parse(args)?;
     if !o.host.is_empty() {
-        return remote(&o.host, &o.dir);
+        return remote(&o.host, &o.dir, &o.pin);
     }
     let main = main_of(&o.dir)?;
     let repo = state::session_name(&main);
@@ -292,11 +289,15 @@ fn staged(cmd: &str) -> std::io::Result<(String, String)> {
 
 /// `new` on a fleet worker: the same verb runs there over ssh (`fleet-host-run`), detached (a remote
 /// session has no client here to focus), on the same tmux server, with `WT_NEW_CMD` passed as its
-/// environment. `dir` is a path on the worker. Prints the session name the worker printed.
-fn remote(host: &str, dir: &str) -> Result<(), String> {
+/// environment. `dir` is a path on the worker; `pin` is `--base`, which the worker's own fetch must
+/// reach. Prints the session name the worker printed.
+fn remote(host: &str, dir: &str, pin: &str) -> Result<(), String> {
     let mut c = Command::new(crate::hosts::host_run());
     let env = format!("WT_NEW_CMD={}", new_cmd());
     c.args([host, env.as_str(), "wt", "new", "--detach", "-c", dir]);
+    if !pin.is_empty() {
+        c.args(["--base", pin]);
+    }
     if let Some(s) = crate::env_set("WT_SERVER") {
         c.args(["--server", s.as_str()]);
     }

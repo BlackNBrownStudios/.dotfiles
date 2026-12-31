@@ -20,6 +20,7 @@ pub mod board_count;
 pub mod board_feed;
 pub mod caller;
 pub mod capabilities;
+pub mod ci;
 #[cfg(feature = "cli")]
 pub mod cli;
 pub mod cmd;
@@ -30,6 +31,8 @@ pub mod files;
 pub mod fleet_state;
 pub mod fmt;
 pub mod forge;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod git_fixture;
 pub mod heap;
 pub mod launch_ready;
 pub mod lines;
