@@ -635,7 +635,10 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
     match m.to.as_str() {
         "queued" => {
             let mut pairs = queued_stamps(f, &now);
-            pairs.extend(requeue_pairs(m, f, &now, || {
+            let after_open = |after: &str| {
+                world(s).is_ok_and(|w| hold::Eval::new(&w).first_open(after).is_some())
+            };
+            pairs.extend(requeue_pairs(m, f, &now, after_open, || {
                 super::setverbs::caller().human()
             }));
             write(f, &pairs, &REQUEUE_DROPS)?

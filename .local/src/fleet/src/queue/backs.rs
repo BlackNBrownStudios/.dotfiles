@@ -23,17 +23,19 @@ pub(super) fn backs_with(f: &Path, kind: &str, class: &str, now: &str) -> Option
 }
 
 /// A requeue's header writes for its back: `requeue_cause:` and `backs:`, none for an item never started.
-/// `human` is asked only for a started item: it spawns the caller lookup.
+/// `human` is asked only for a started item: it spawns the caller lookup. `after_open` is asked only of a
+/// non-empty `after:` when no --cause or at: hold classes the requeue: it reads the queue and the board.
 pub(super) fn requeue_pairs(
     m: &Move,
     f: &Path,
     now: &str,
+    after_open: impl FnOnce(&str) -> bool,
     human: impl FnOnce() -> bool,
 ) -> Vec<Pair> {
     if store::field(f, "started").is_empty() {
         return Vec::new();
     }
-    let class = requeue_class(m, f, now, human());
+    let class = requeue_class(m, f, now, after_open, human());
     match backs_with(f, "requeue", &class, now) {
         Some(backs) => vec![pair("requeue_cause", &class), pair("backs", &backs)],
         None => Vec::new(),
@@ -41,14 +43,24 @@ pub(super) fn requeue_pairs(
 }
 
 /// The class a requeue records (`requeue_cause:`): its --cause, else `deferred` behind an at: hold still ahead
-/// (deferred_cause), else its --end, else `hand` for the human's own, else `unclassed`: no class, the counted
-/// defect (fleet-bench repeat_starts_unclassed).
-fn requeue_class(m: &Move, f: &Path, now: &str, human: bool) -> String {
+/// (deferred_cause) or an after: prerequisite still open (`after_open`, hold.rs first_open; ucp-5031 went back
+/// behind ucp-5030, ar-12957), else its --end, else `hand` for the human's own, else `unclassed`: no class, the
+/// counted defect (fleet-bench repeat_starts_unclassed).
+fn requeue_class(
+    m: &Move,
+    f: &Path,
+    now: &str,
+    after_open: impl FnOnce(&str) -> bool,
+    human: bool,
+) -> String {
     // The move stamps queued: now, so an at: hold reads from now, as the lane outcome after the move reads it.
     let tags = store::field(f, "tags");
     let cause = deferred_cause(&m.to, &m.cause, &tags, now, now);
+    let after = store::field(f, "after");
     let class = if !cause.is_empty() {
         cause
+    } else if !after.is_empty() && after_open(&after) {
+        "deferred"
     } else if !m.end.is_empty() {
         m.end.as_str()
     } else if human {
@@ -130,14 +142,45 @@ mod tests {
             backs_with(&f, "requeue", "fix-ci", "t1").as_deref(),
             Some("requeue/fix-ci@t1")
         );
+        let shut = |_: &str| -> bool { panic!("no after: to ask") };
         assert_eq!(
-            requeue_class(&m("conflict", "cut"), &f, "t1", false),
+            requeue_class(&m("conflict", "cut"), &f, "t1", shut, false),
             "conflict"
         );
-        assert_eq!(requeue_class(&m("", "cut"), &f, "t1", false), "cut");
-        assert_eq!(requeue_class(&m("", ""), &f, "t1", true), "hand");
-        assert_eq!(requeue_class(&m("", ""), &f, "t1", false), "unclassed");
-        assert_eq!(requeue_pairs(&m("", ""), &f, "t1", || false).len(), 2);
+        assert_eq!(requeue_class(&m("", "cut"), &f, "t1", shut, false), "cut");
+        assert_eq!(requeue_class(&m("", ""), &f, "t1", shut, true), "hand");
+        assert_eq!(
+            requeue_class(&m("", ""), &f, "t1", shut, false),
+            "unclassed"
+        );
+        assert_eq!(requeue_pairs(&m("", ""), &f, "t1", shut, || false).len(), 2);
+        // ar-12957: a started item put back behind an open after: waits on it, a deferral, not a defect.
+        at("started: then\nafter: ucp-5030\n");
+        let open = |a: &str| a == "ucp-5030";
+        assert_eq!(requeue_class(&m("", ""), &f, "t1", open, false), "deferred");
+        assert_eq!(
+            requeue_pairs(&m("", ""), &f, "t1", open, || false),
+            vec![
+                pair("requeue_cause", "deferred"),
+                pair("backs", "requeue/deferred@t1")
+            ]
+        );
+        assert_eq!(
+            requeue_class(
+                &m("conflict", ""),
+                &f,
+                "t1",
+                |_: &str| panic!("asked"),
+                false
+            ),
+            "conflict"
+        );
+        let done = |_: &str| false;
+        assert_eq!(requeue_class(&m("", "cut"), &f, "t1", done, false), "cut");
+        assert_eq!(
+            requeue_class(&m("", ""), &f, "t1", done, false),
+            "unclassed"
+        );
         at("started: then\nbacks: requeue/land@t0\n");
         assert_eq!(
             backs_with(&f, "return", "hand", "t1").as_deref(),
@@ -145,7 +188,14 @@ mod tests {
         );
         at("first_started: then\n");
         assert_eq!(backs_with(&f, "requeue", "hand", "t1"), None);
-        assert!(requeue_pairs(&m("", ""), &f, "t1", || panic!("asked")).is_empty());
+        assert!(requeue_pairs(
+            &m("", ""),
+            &f,
+            "t1",
+            |_: &str| panic!("asked"),
+            || { panic!("asked") }
+        )
+        .is_empty());
         std::fs::remove_file(&f).unwrap();
     }
 }
