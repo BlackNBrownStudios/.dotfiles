@@ -75,6 +75,8 @@ WHAT IT DOES
      --missing point it at the row's source, so autopull relinks it in the pass that pulls.
      A repair that moves a shared ~/.claude entry (settings.json, hooks, ...) also re-shares
      every account home (claude-acct link's share step), which links one hop to the old file.
+     Then it rewrites the old file with its own bytes (new inode): a running Claude session
+     watches that file, not the link, and re-reads its settings through the moved link.
 
 The tracked source always wins. When the physical copy differs it is backed up first,
 under $XDG_STATE_HOME/dotfiles-deploy/backup/<stamp>/, because its content exists in no

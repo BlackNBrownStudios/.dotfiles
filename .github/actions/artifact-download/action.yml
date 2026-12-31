@@ -7,8 +7,14 @@ description: >-
   a download that fails twice still fails the job. An artifact drops the mode bits: the caller sets them.
 inputs:
   name:
-    description: the artifact's name
-    required: true
+    description: the artifact's name; empty with pattern set downloads every artifact the pattern matches
+    default: ''
+  pattern:
+    description: a glob over artifact names, read when name is empty
+    default: ''
+  merge-multiple:
+    description: put the artifacts a pattern matches in one directory instead of one each
+    default: 'false'
   path:
     description: where its files go; empty is the workspace
     default: ''
@@ -21,11 +27,20 @@ inputs:
 runs:
   using: composite
   steps:
+    # An empty name and pattern would download every artifact of the run and pass.
+    - shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        PATTERN: ${{ inputs.pattern }}
+      run: |
+        [ -n "$NAME$PATTERN" ] || { echo "::error::artifact-download needs a name or a pattern"; exit 1; }
     - id: download
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       continue-on-error: true
       with:
         name: ${{ inputs.name }}
+        pattern: ${{ inputs.pattern }}
+        merge-multiple: ${{ inputs.merge-multiple }}
         path: ${{ inputs.path }}
         run-id: ${{ inputs.run-id }}
         github-token: ${{ inputs.github-token }}
@@ -33,6 +48,8 @@ runs:
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       with:
         name: ${{ inputs.name }}
+        pattern: ${{ inputs.pattern }}
+        merge-multiple: ${{ inputs.merge-multiple }}
         path: ${{ inputs.path }}
         run-id: ${{ inputs.run-id }}
         github-token: ${{ inputs.github-token }}
