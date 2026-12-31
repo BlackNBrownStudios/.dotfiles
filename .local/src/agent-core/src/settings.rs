@@ -202,9 +202,14 @@ fn conf_line(file: &Path, name: &str, drop: &[char]) -> Option<String> {
     })
 }
 
-/// CONF's ENABLED line's value, quotes and spaces dropped; None when it has no such line.
+/// CONF's ENABLED value as sourcing the conf sets it (a comment dropped, a later line winning), less
+/// any spaces; None when it has no such line.
 pub fn conf_enabled_line(conf: &Path) -> Option<String> {
-    conf_line(conf, "ENABLED", &['"', '\'', ' '])
+    let text = std::fs::read_to_string(conf).ok()?;
+    let home = crate::session::home();
+    crate::conf::kv(&text, &["ENABLED"], &home.to_string_lossy())
+        .remove("ENABLED")
+        .map(|v| v.replace(' ', ""))
 }
 
 /// CONF's ENABLED value; empty when it has no such line or cannot be read.
@@ -325,10 +330,13 @@ impl Settings {
         }
     }
 
-    /// `load`, else [`Settings::empty`] when the registry cannot be read: a runner's switch needs
-    /// no registry row, so its override still counts.
+    /// `load`, else no registry row but a runner's switch when the registry cannot be read: the
+    /// switch needs no row, so its override still counts.
     pub fn load_or_empty(paths: Paths) -> Settings {
-        Settings::load(paths.clone()).unwrap_or_else(|_| Settings::empty(paths))
+        Settings::load(paths.clone()).unwrap_or_else(|_| Settings {
+            switch: Some(switch_row()),
+            ..Settings::empty(paths)
+        })
     }
 
     /// `load` at the paths the environment names, `repo` the caller's checkout.

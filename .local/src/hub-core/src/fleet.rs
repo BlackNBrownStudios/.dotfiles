@@ -956,22 +956,6 @@ fn is_on(paths: &Paths, name: &str, conf: &Path) -> bool {
     Settings::load_or_empty(paths.settings.clone()).runner_on(name, conf)
 }
 
-/// Each runner whose name starts with `prefix` and whether it is on, by name; Err names the first
-/// conf that cannot be read.
-pub fn switches(paths: &Paths, prefix: &str) -> Result<Vec<(String, bool)>, String> {
-    let (confs, errors) = read_confs(&paths.agents, &paths.jobs.agentctl, &paths.settings);
-    if let Some(e) = errors.into_iter().next() {
-        return Err(e);
-    }
-    let mut out: Vec<(String, bool)> = confs
-        .into_iter()
-        .filter(|c| c.runner.starts_with(prefix))
-        .map(|c| (c.runner, c.enabled))
-        .collect();
-    out.sort();
-    Ok(out)
-}
-
 /// One activity.log line, `[<iso time>] outcome=<WORD> <detail>` (agent-proof.sh).
 pub fn parse_activity(line: &str) -> Option<Outcome> {
     let (at, word, text) = activity_parts(line)?;

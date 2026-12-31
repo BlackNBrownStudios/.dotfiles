@@ -5,7 +5,7 @@
 //! - outbox: `notes outbox show --json` (`outbox::doc`)
 //! - inbox: each project's `## Inbox` count from `notes board --json` (`tasks::feed`)
 //! - queue: `agent-queue admission --json`, what can start and the adds sent to the board this week
-//! - runners: the inbox-* runners' switches (`fleet::switches`)
+//! - runners: the inbox-* runners' switches (`agentctl::switches`)
 
 use std::collections::BTreeMap;
 
@@ -54,7 +54,7 @@ pub(crate) fn json<T: for<'de> Deserialize<'de>>(argv: &[&str], out: &str) -> Re
 
 /// The intake runners' switches, as `read` takes them.
 pub fn switches() -> Result<Vec<(String, bool)>, String> {
-    crate::fleet::switches(&crate::fleet::Paths::from_env(), RUNNER_PREFIX)
+    fleet_tools::agentctl::switches(RUNNER_PREFIX)
 }
 
 pub fn read(runner: &dyn Runner, runners: Result<Vec<(String, bool)>, String>) -> Intake {

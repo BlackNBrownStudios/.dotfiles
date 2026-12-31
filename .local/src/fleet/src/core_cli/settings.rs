@@ -333,7 +333,9 @@ mod tests {
             a.text
         };
         assert_eq!(read(Some("NAME=x\nENABLED=no\n")), "no\n");
-        assert_eq!(read(Some("ENABLED=\"yes\"\nENABLED=no\n")), "yes\n");
+        // as sourcing the conf sets it: a later line wins, a comment is no part of the value
+        assert_eq!(read(Some("ENABLED=\"yes\"\nENABLED=no\n")), "no\n");
+        assert_eq!(read(Some("ENABLED=yes # note\n")), "yes\n");
         assert_eq!(read(Some("ENABLED=' no '\n")), "no\n");
         assert_eq!(read(Some("NAME=x\n")), "");
         assert_eq!(read(None), "");

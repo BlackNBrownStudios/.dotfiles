@@ -750,18 +750,26 @@ fn an_override_turns_a_runner_off_over_its_conf() {
         repo: dir.clone(),
         now: 10,
     };
-    let on = |n: &str, on: bool| (n.to_string(), on);
+    let read = || {
+        let (confs, errors) = read_confs(&paths.agents, &paths.jobs.agentctl, &paths.settings);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut on: Vec<(String, bool)> =
+            confs.into_iter().map(|c| (c.runner, c.enabled)).collect();
+        on.sort();
+        on
+    };
+    let want = |triage: bool| {
+        [
+            ("dream", true),
+            ("inbox-size", false),
+            ("inbox-triage", triage),
+        ]
+        .map(|(n, on)| (n.to_string(), on))
+    };
     // NEGATIVE CONTROL: with no override the conf's own line decides.
-    assert_eq!(
-        switches(&paths, "inbox-"),
-        Ok(vec![on("inbox-size", false), on("inbox-triage", true)])
-    );
+    assert_eq!(read(), want(true));
     put("overrides", "runner.inbox-triage.ENABLED|no|1||me\n");
-    assert_eq!(
-        switches(&paths, "inbox-"),
-        Ok(vec![on("inbox-size", false), on("inbox-triage", false)])
-    );
-    assert_eq!(switches(&paths, "dream"), Ok(vec![on("dream", true)]));
+    assert_eq!(read(), want(false));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

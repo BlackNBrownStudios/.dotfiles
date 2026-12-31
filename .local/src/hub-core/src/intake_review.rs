@@ -8,7 +8,7 @@
 //! - when each came in and why it stayed: the chain event log, through `intake_trace`
 //! - kept answers: `notes inbox-triage --report --json`, worded by the triager (`says`)
 //! - inbox switches: `notes projects --switches`, a project at `inbox off` is left by every sweep
-//! - the runner: `inbox-triage`'s switch (`fleet::switches`)
+//! - the runner: `inbox-triage`'s switch (`agentctl::switches`)
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
@@ -141,7 +141,7 @@ pub struct Inbox {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Review {
     pub lines: Vec<Line>,
-    /// The inbox-triage runner's live switch (`fleet::switches`: the settings override over its
+    /// The inbox-triage runner's live switch (`agentctl::switches`: the settings override over its
     /// conf), none when that could not be read.
     pub runner_on: Option<bool>,
     /// The projects a line may move to, the board's own.
@@ -286,10 +286,7 @@ fn board(
 }
 
 pub fn read(runner: &dyn Runner) -> Review {
-    read_with(
-        runner,
-        crate::fleet::switches(&crate::fleet::Paths::from_env(), RUNNER),
-    )
+    read_with(runner, fleet_tools::agentctl::switches(RUNNER))
 }
 
 /// `read`, with the triager's switch given.
