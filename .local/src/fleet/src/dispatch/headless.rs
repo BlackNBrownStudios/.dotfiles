@@ -1,8 +1,8 @@
 //! headless_land: a green parked PR is landed by agent-land with no lander session: 21 lander sessions on
 //! 15 items (47 USD in 7 days to 2026-12-11) only ran agent-land on a PR already green (ar-9032, ar-9102).
 //! agent-land starts as the transient user service fleet-land-<slug>, the item is stamped `headless_land:
-//! <head> <host>`, and this answers at once: a merge-queue landing waits p50 973 s, p99 5263 s, past any
-//! reap's lock (#5698 ran it inline and closed). agent-land moves the item to done itself, or parks it on
+//! <head> <host>`, and this answers at once: its gates and checks run past any reap's lock (#5698 ran it
+//! inline and closed). agent-land moves the item to done itself, or parks it on
 //! its validate item.
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):

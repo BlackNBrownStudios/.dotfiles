@@ -107,7 +107,6 @@ const TABLES: &[&Ops] = &[
     super::reads::OPS,
     super::record::OPS,
     crate::dispatch::scope::OPS,
-    super::queued::OPS,
 ];
 
 fn dispatch(c: &Call) -> Result<i32, String> {

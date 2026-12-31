@@ -1,16 +1,14 @@
-//! Whether a GitHub PR of an item's `pr:` waits in its base's merge queue, which merges it with no
-//! session, so a lander started on it only waits out its landing (#6861 at position 73 of 102,
-//! 2026-12-22, ar-11443). Two readers: `fleet-dispatch store pr-queued` < item exits 0 while one waits,
-//! else 1, and merge_queue_parked (parked.rs), and the pick holds a lander item queued before its PR
-//! entered the queue (`held`, gate `merge-queue`). A Forgejo PR, one whose forge cannot be read and a
-//! bare number are in none. For pr-queued a GitHub read that fails reads as queued, so one bad answer
-//! costs the item a pass, never a land try; for the pick it reads as not queued, so a forge outage never
-//! holds every lander (its lander waits on the queue itself).
+//! Where a GitHub PR of an item's `pr:` stands with its base's merge queue, which merges it with no session, so a lander
+//! started on it has nothing to do (#6861 at position 73 of 102, 2026-12-22, ar-11443). Two readers: `standing`, for
+//! own_parked_pr (parked.rs), and the pick, which holds a lander item queued before its PR entered the queue (`held`,
+//! gate `merge-queue`). A Forgejo PR, one whose forge cannot be read and a bare number are in none. A GitHub read that
+//! fails is None for `standing`, so one bad answer costs the item a pass, never a try; for the pick it reads as not
+//! queued, so a forge outage never holds every lander.
 
 use super::snap::cached;
 use super::sys::{forge_pr, is_repo_ref, logline, pr_dir};
 use crate::dispatch::key_text;
-use crate::dispatch::op::{item, verdict, Ops};
+use crate::land::queue::headred::{self, Standing};
 use crate::land::queue::in_queue;
 use fleet_base::json::Value;
 use std::collections::hash_map::DefaultHasher;
@@ -24,32 +22,40 @@ fn refs(it: &Value) -> Vec<String> {
     named.map(String::from).collect()
 }
 
+/// Whether the PR is on GitHub: as pr_fj (lib/core.sh), 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot
+/// read.
+fn on_github(pr: &str, project: &str) -> bool {
+    let read = forge_pr(&["ref-forge", pr, &pr_dir(pr, project)], false);
+    matches!(read.code, 1 | 2)
+}
+
 /// Whether the GitHub PR is queued: Ok(false) for a PR on no GitHub forge, Err with gh's words for a
 /// read that failed.
 fn queued(pr: &str, project: &str) -> Result<bool, String> {
-    // As pr_fj (lib/core.sh): 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot read.
-    if !matches!(
-        forge_pr(&["ref-forge", pr, &pr_dir(pr, project)], false).code,
-        1 | 2
-    ) {
-        return Ok(false);
+    if on_github(pr, project) {
+        in_queue(pr)
+    } else {
+        Ok(false)
     }
-    in_queue(pr)
 }
 
-/// Whether a GitHub PR of the item's `pr:` waits in its merge queue; a read that fails reads as queued.
-pub(super) fn pr_queued(it: &Value) -> bool {
+/// Where the first GitHub PR of the item's `pr:` that is not free to land stands with its merge queue at HEAD, else Free;
+/// None for a read that failed, logged.
+pub(super) fn standing(it: &Value, head: &str) -> Option<Standing> {
     let project = key_text(it, "project");
-    refs(it).iter().any(|pr| waits(pr, &project))
-}
-
-fn waits(pr: &str, project: &str) -> bool {
-    queued(pr, project).unwrap_or_else(|why| {
-        logline(&format!(
-            "pr-queued: whether {pr} is in its merge queue could not be read ({why}), so its item waits a pass"
-        ));
-        true
-    })
+    for pr in refs(it).iter().filter(|pr| on_github(pr, &project)) {
+        match headred::standing(pr, head) {
+            Ok(Standing::Free) => {}
+            Ok(at) => return Some(at),
+            Err(why) => {
+                logline(&format!(
+                    "merge queue: whether {pr} is in its merge queue could not be read ({why}), so its item waits a pass"
+                ));
+                return None;
+            }
+        }
+    }
+    Some(Standing::Free)
 }
 
 /// Whether the pick asks about the item: a queued lander (`pr_owner: land`) whose last landing met no
@@ -107,8 +113,6 @@ pub(super) fn held(scratch: &str, queued_items: &[Value]) -> HashMap<String, Str
         .map(|(slug, pr)| (slug.to_string(), pr.to_string()))
         .collect()
 }
-
-pub(crate) const OPS: &Ops = &[("pr-queued", &[], 0, |c| Ok(verdict(pr_queued(&item(c)?))))];
 
 #[cfg(test)]
 mod tests {
