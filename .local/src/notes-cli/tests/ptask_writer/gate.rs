@@ -317,7 +317,7 @@ fn with_triage_off_a_verify_pass_files_its_own_gap_under_its_epic_and_the_gate_h
     let add = |item: &str, row: &str| {
         let mut c = h.cmd(&["ptask", "demo", "--owner", "agent", "add", row]);
         as_writer(&mut c, &[("AGENT_QUEUE_ITEM", item), TRIAGE_OFF]);
-        c.output().unwrap()
+        fleet_base::output(&mut c).unwrap()
     };
     // The verify pass's gap under its epic passes the gate, as it does when triage files it (ar-6520).
     let gap = "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1";

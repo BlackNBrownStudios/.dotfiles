@@ -131,7 +131,7 @@ fn due(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sessions::git::tests::sh;
+    use agent_core::git_fixture::git;
 
     const TODAY: &str = "2026-12-22";
     const PAST: &str = "2026-12-21";
@@ -143,9 +143,9 @@ mod tests {
         for d in ["shop", "duel"] {
             let r = s.0.join(d);
             std::fs::create_dir_all(&r).unwrap();
-            sh(&r, &["init", "-q"]);
-            sh(&r, &["commit", "-q", "--allow-empty", "-m", "a"]);
-            sh(&r, &["tag", "v1.2.3"]);
+            git(&r, &["init", "-q"]);
+            git(&r, &["commit", "-q", "--allow-empty", "-m", "a"]);
+            git(&r, &["tag", "v1.2.3"]);
         }
         let p = s.0.display();
         let reg = Registry::parse(&format!(

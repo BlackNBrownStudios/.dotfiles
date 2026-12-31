@@ -295,12 +295,4 @@ so_forgejo_git_env() {
   export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
 }
 
-# so_checkout_store_key CHECKOUT - the PR-store key of the repo CHECKOUT lands on (so_forgejo_repo, the rule
-# agent-land shares): its Forgejo repo under the store's host, else origin's (store_name). rc 1, and nothing,
-# when there is none: no origin, or a Forgejo-canonical clone with no Forgejo remote (a mirror-only clone,
-# whose PRs the store does not hold). fleet-sessions, worktree gc and fleet-bench rules --changed read a
-# checkout's PRs from the store under this key (agent-core forge::remote checkout_store_key).
-so_checkout_store_key() {
-  [ -n "${1:-}" ] && fleet_forge checkout-key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$1"
-}
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

@@ -228,7 +228,15 @@ fn held_for_watch(dir: &Path, slug: &str, it: &Value) -> bool {
     else {
         return false;
     };
-    json_watch(it).is_some_and(|w| watch_close_held(&redclose::Real, &sentinel_state(), &w, epoch))
+    json_watch(it).is_some_and(|w| {
+        watch_close_held(
+            &redclose::Real,
+            &sentinel_state(),
+            &w,
+            redclose::json_errored(it),
+            epoch,
+        )
+    })
 }
 
 /// reap_red_causes: this pass's red causes list (`$DIR/red-causes`) when the item's close reads one, for its

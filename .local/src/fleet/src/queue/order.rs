@@ -210,7 +210,7 @@ pub(crate) fn str_or_empty<'a>(it: &'a Value, k: &str) -> Result<&'a str, String
 }
 
 /// jq's `$` at a test's end: the end, or just before a final newline.
-fn strip_nl(s: &str) -> &str {
+pub(crate) fn strip_nl(s: &str) -> &str {
     s.strip_suffix('\n').unwrap_or(s)
 }
 

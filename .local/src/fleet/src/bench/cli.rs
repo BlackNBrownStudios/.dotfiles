@@ -219,7 +219,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         }
         _ if findings_cmd::op(c)? => {}
         _ if sample_op(c)? || bash_fns::op(c)? => {}
-        _ if super::causes::op(c)? || super::reds_ops::op(c)? || report::op(c)? => {}
+        _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "churn" | "inflow" => return events_cmd::op(c),
         "sources-brief" | "sizes" => return sources_cmd::op(c),
