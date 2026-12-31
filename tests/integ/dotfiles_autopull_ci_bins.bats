@@ -32,6 +32,11 @@ case "$*" in
   'api repos/'*'/actions/artifacts?name=deploy-bin-'*)
     name=${2#*name=} name=${name%%&*}
     [ ! -d "$SANDBOX/artifact/$name" ] || jq -r "$4" "$SANDBOX/artifacts.json" ;;
+  'api repos/'*'/actions/workflows/main-bins.yml/runs'*)
+    [ ! -f "$SANDBOX/runs.json" ] || jq -r "$4" "$SANDBOX/runs.json" ;;
+  'run view 8 '*)
+    # CI's run 8 is open until the test writes to its fifo
+    read -r _ <"$SANDBOX/run8" && echo 'completed https://github.test/runs/8 success' ;;
   'run download 7 '*)
     while [ $# -gt 0 ]; do case $1 in -n) name=$2 ;; -D) dir=$2 ;; esac; shift; done
     mkdir -p "$dir" && cp "$SANDBOX/artifact/$name"/* "$dir/" ;;
@@ -85,6 +90,31 @@ compile_no() {
   assert_equal "$(cat "$PUB/f")" v2
   run "$PUB/.local/src/target/release/agent-queue"
   assert_output 'CI agent-queue'
+}
+
+@test "with DOTFILES_COMPILE=no a held checkout moves once CI's open run publishes its build, with no landing or shell between" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  compile_no
+  merge pub v2
+  # CI's run 8 of main-bins.yml is still building origin's main
+  jq -n --arg c "$(git -C "$SANDBOX/pub-up" rev-parse HEAD)" '{workflow_runs: [{id: 8, status: "in_progress", head_sha: $c,
+    head_branch: "gh-readonly-queue/main/pr-2-abc", repository: {id: 1}, head_repository: {id: 1}}]}' >"$SANDBOX/runs.json"
+  mkfifo "$SANDBOX/run8"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp "main stays at [0-9a-f]{8} until CI's build of [0-9a-f]{8} can be installed \\(CI has no build of it yet\\); a pass runs when CI's run 8 ends\$"
+  assert_equal "$(cat "$PUB/f")" v1
+  # the run publishes its build and ends; nothing else runs a pass
+  ci_built agent-queue
+  timeout 60 bash -c 'echo done >"$1"' _ "$SANDBOX/run8"
+  # The waiter and the pass it requests hold bg.lock shared until they end, so taking it exclusive awaits them with no timer.
+  timeout 60 flock -x "$XDG_CACHE_HOME/dotfiles-autopull/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v2
+  run "$PUB/.local/src/target/release/agent-queue"
+  assert_output 'CI agent-queue'
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
 }
 
 # NEGATIVE CONTROL of the hold: a machine that compiles builds it and moves
@@ -248,6 +278,21 @@ ci_build_alone() {
   CI_BINS_MISS=''
   ci_build HEAD
   assert_equal "$(ls "$BUILD_DIR/ci" | sort)" "$(printf '%s\n' "${CI_BINS_DIR##*/}" used | sort)"
+}
+
+@test "an after crate asks CI again when an earlier crate of its round found no build, a staged one does not (ar-12463)" {
+  inputs
+  setup_gh
+  ! ci_build_alone
+  assert_equal "$CI_BINS_WHY" 'CI has no build of it yet'
+  ci_built agent-queue
+  compiles_here() { :; }
+  log() { :; }
+  after_installed() { :; }
+  local rev=HEAD rel=q crate=q bins=agent-queue BUILD_TREE="$SANDBOX/tree"
+  ! ci_or_kept staged
+  ci_or_kept after
+  assert_equal "$("$BUILD_TREE/target/q/release/agent-queue")" 'CI agent-queue'
 }
 
 @test "the key covers each file a change to which runs the deploy build in a pull request" {
