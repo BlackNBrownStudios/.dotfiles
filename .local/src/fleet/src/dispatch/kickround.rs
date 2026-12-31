@@ -459,25 +459,9 @@ pub fn pick_item(pass: &mut Pass, items: &[Value]) -> Result<i32, String> {
 
 fn pick_read(pass: &mut Pass, items: &[Value]) -> Result<i32, String> {
     pick_prep(pass, items)?;
-    let floors = format!(
-        "{}{}",
-        u8::from(pass.round.trainee_pass),
-        u8::from(pass.round.batch_pass)
-    );
     let now = fleet_base::clock::now().to_string();
     let fresh = pass.pace.ask_fresh_h.clone();
-    let records = place_store(
-        pass,
-        &[
-            "pick-item",
-            "--now",
-            &now,
-            "--fresh-h",
-            &fresh,
-            "--floor",
-            &floors,
-        ],
-    );
+    let records = place_store(pass, &["pick-item", "--now", &now, "--fresh-h", &fresh]);
     // a store op that failed: fail closed, no whole pick record, no start
     let f = pick_records(pass, &records.unwrap_or_default())?;
     let r = &mut pass.round;
