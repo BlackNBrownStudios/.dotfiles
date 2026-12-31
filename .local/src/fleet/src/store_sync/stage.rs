@@ -19,47 +19,43 @@ pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
 /// The untracked files and nested checkouts under a pathspec that follows.
 const LS_UNTRACKED: [&str; 5] = ["ls-files", "-z", "-o", "--exclude-standard", "--"];
 
+/// What the WARN for a nested checkout says after its path.
+const KEPT_OUT: &str =
+    "is a nested git checkout, kept out by info/exclude (drop its line once moved)";
+
 /// 0 when the paths are staged; 1 when the add failed ADD_TRIES times, or a nested checkout could not be kept out
 /// (staged, it would be the gitlink), with the cause in sync.log.
 fn stage(ctx: &Ctx, paths: &[&str]) -> i32 {
-    let listed = ctx.run(&[&LS_UNTRACKED[..], paths].concat(), None);
-    let nested = listed.as_deref().map(nested_checkouts);
-    let why = match nested.as_deref().map(|n| exclude(ctx, n)) {
-        None => "git ls-files failed".to_string(),
-        Some(Err(e)) => format!("info/exclude not written: {e}"),
-        Some(Ok(())) => String::new(),
-    };
-    if !why.is_empty() {
-        ctx.log(
-            true,
-            &format!("ERROR: no nested-checkout check ({why}); nothing staged"),
-        );
-        return 1;
-    }
-    for p in nested.unwrap_or_default() {
-        let msg = format!("WARN: {p} is a nested git checkout, kept out by info/exclude");
-        ctx.log(
-            true,
-            &format!("{msg}: delete its line there once it is moved"),
-        );
+    match keep_out(ctx, paths) {
+        Ok(nested) => nested
+            .iter()
+            .for_each(|p| ctx.log(true, &format!("WARN: {p} {KEPT_OUT}"))),
+        Err(e) => {
+            ctx.log(true, &format!("ERROR: {e}, so nothing is staged"));
+            return 1;
+        }
     }
     let add = [&["add", "-A", "--"][..], paths].concat();
     i32::from(!(0..ADD_TRIES).any(|_| ctx.run(&add, None).is_some()))
 }
 
-/// Each path, as `/<path>/` with its glob characters escaped, appended to the clone's info/exclude.
-fn exclude(ctx: &Ctx, nested: &[String]) -> std::io::Result<()> {
+/// The nested checkouts under `paths`, each now in the clone's info/exclude as `/<path>/`, its globs escaped.
+fn keep_out(ctx: &Ctx, paths: &[&str]) -> Result<Vec<String>, String> {
+    let listed = ctx.run(&[&LS_UNTRACKED[..], paths].concat(), None);
+    let nested = nested_checkouts(&listed.ok_or("git ls-files failed")?);
     if nested.is_empty() {
-        return Ok(());
+        return Ok(nested);
     }
     let dir = ctx.text(&["rev-parse", "--absolute-git-dir"], None);
-    let info = std::path::Path::new(&dir.ok_or(std::io::ErrorKind::NotFound)?).join("info");
-    std::fs::create_dir_all(&info)?;
+    let info = std::path::Path::new(&dir.ok_or("git found no git dir")?).join("info");
     let mut text = std::fs::read_to_string(info.join("exclude")).unwrap_or_default();
-    for p in nested {
+    for p in &nested {
         text = format!("{}\n/{}/\n", text.trim_end_matches('\n'), escape_glob(p));
     }
-    std::fs::write(info.join("exclude"), text)
+    let wrote =
+        std::fs::create_dir_all(&info).and_then(|()| std::fs::write(info.join("exclude"), text));
+    wrote.map_err(|e| format!("info/exclude not written: {e}"))?;
+    Ok(nested)
 }
 
 /// `p` as a literal gitignore path: each `*`, `?`, `[` and backslash behind a backslash.
