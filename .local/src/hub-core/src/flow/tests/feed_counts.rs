@@ -1,5 +1,5 @@
 //! The rail's inbox and backlog nodes read the board feed ([`Board`]), never fleet-bench's
-//! snapshot of it nor the list counts handed in (ar-8423). The bar said 96 waiting for ten
+//! snapshot of it (ar-8423). The bar said 96 waiting for ten
 //! minutes while the inbox page said 84 (2026-12-19): the snapshot is a copy up to 10 minutes old.
 use super::*;
 
@@ -13,37 +13,17 @@ fn live() -> Board {
 
 #[test]
 fn the_inbox_and_backlog_read_the_feed_never_the_snapshot() {
-    use crate::tasks;
-    let today = "2026-12-07";
-    let (rows, items) = listed_tasks(today);
-    let counts = tasks::stage_counts(&rows, today);
-    for k in SOURCED {
-        assert!(!counts.contains_key(k), "{k} has no list count: {counts:?}");
-    }
-    // A list count handed in must not win either.
-    let mut handed = counts;
-    handed.extend([("inbox", 99), ("backlog", 99)].map(|(k, n)| (k.to_string(), n)));
+    let (_, items) = listed_tasks("2026-12-07");
     let q = Queue {
         items,
         ..Queue::default()
     };
     let read = Ok(Some(pipe(1.0)));
-    let rail = Rail::build_counted(Some(&q), Some(&read), live(), &stages(), 0, Some(&handed));
+    let rail = Rail::build(Some(&q), Some(&read), live(), &stages(), 0);
     assert_eq!(node_at(&rail, "inbox").count.as_deref(), Some("84"));
     assert_eq!(node_at(&rail, "backlog").count.as_deref(), Some("156"));
-    let bare = Rail::build(Some(&q), Some(&read), live(), &stages(), 0);
-    for k in ["inbox", "backlog"] {
-        assert_eq!(node_at(&rail, k).count, node_at(&bare, k).count, "{k}");
-    }
-    // NEGATIVE CONTROL: with no feed they say `-`, never the snapshot's 4 and 312 nor the list's 99.
-    let none = Rail::build_counted(
-        Some(&q),
-        Some(&read),
-        Board::default(),
-        &stages(),
-        0,
-        Some(&handed),
-    );
+    // NEGATIVE CONTROL: with no feed they say `-`, never the snapshot's 4 and 312.
+    let none = Rail::build(Some(&q), Some(&read), Board::default(), &stages(), 0);
     assert_eq!(node_at(&none, "inbox").count, None);
     assert_eq!(node_at(&none, "backlog").count, None);
 }
@@ -89,25 +69,14 @@ fn board_of_reads_the_feeds_inbox_total_and_backlog() {
 
 #[test]
 fn a_failed_board_feed_leaves_the_queue_counted_and_the_feed_states_unknown() {
-    use crate::tasks;
-    let today = "2026-12-07";
-    // The board feed failed: only the queue's own rows are listed, and no feed counts.
-    let (mut rows, items) = listed_tasks(today);
-    rows.retain(|r| r.queue_item.is_some());
-    let counts = tasks::stage_counts(&rows, today);
+    // The board feed failed: the queue states still count the queue's own rows, and no feed counts.
+    let (_, items) = listed_tasks("2026-12-07");
     let q = Queue {
         items,
         ..Queue::default()
     };
     let read = Ok(Some(pipe(1.0)));
-    let rail = Rail::build_counted(
-        Some(&q),
-        Some(&read),
-        Board::default(),
-        &stages(),
-        0,
-        Some(&counts),
-    );
+    let rail = Rail::build(Some(&q), Some(&read), Board::default(), &stages(), 0);
     for k in ["queued", "running", "review"] {
         assert_eq!(node_at(&rail, k).count.as_deref(), Some("1"), "{k}");
     }

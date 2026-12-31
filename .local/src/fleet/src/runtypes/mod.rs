@@ -7,7 +7,7 @@
 pub mod check;
 
 use crate::ask::sys::{run, Opt};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 pub struct RunTypes {
     file: String,
@@ -23,7 +23,7 @@ impl RunTypes {
     }
 
     pub(crate) fn parse(file: &str, text: &str) -> Option<RunTypes> {
-        let Value::Obj(types) = crate::json::parse(text)?.at("run_types").clone() else {
+        let Value::Obj(types) = fleet_base::json::parse(text)?.at("run_types").clone() else {
             return None;
         };
         types
@@ -186,7 +186,8 @@ impl RunTypes {
                 answer.code
             ));
         }
-        crate::json::parse(answer.out.trim()).ok_or_else(|| "run-types: jq returned no JSON".into())
+        fleet_base::json::parse(answer.out.trim())
+            .ok_or_else(|| "run-types: jq returned no JSON".into())
     }
 
     pub fn file(&self) -> &str {
@@ -248,7 +249,7 @@ mod tests {
     fn modes_use_profile_expressions_independently_of_file_order() {
         let rt = RunTypes::parse("rt", RT).unwrap();
         let items =
-            crate::json::parse(r#"[{"from":"canary","trainee":"yes"},{"trainee":"yes"},{}]"#)
+            fleet_base::json::parse(r#"[{"from":"canary","trainee":"yes"},{"trainee":"yes"},{}]"#)
                 .unwrap();
         assert_eq!(rt.mode_indices("canary", &items).unwrap().to_json(), "[0]");
         assert_eq!(

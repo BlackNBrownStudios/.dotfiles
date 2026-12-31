@@ -44,7 +44,7 @@ pub fn run(p: &Profile, log: &Logger, cmd: StoreCmd, now: DateTime<FixedOffset>)
             Ok(0)
         }
         StoreCmd::Drop { id, why } => {
-            let by = crate::line_store::who();
+            let by = agent_core::caller::stamp();
             let e = drop(p, log, &id, &why, &by, now)?;
             println!("dropped {id}: {}", e.dropped);
             refresh_inbox(p, log);

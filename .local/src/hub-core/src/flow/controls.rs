@@ -14,7 +14,7 @@ use crate::display::Shown;
 use crate::pass_health::Pass;
 use crate::settings_page::ProjectRow;
 use crate::table::Summary;
-use crate::view::{Cell, Col, Ctl, Flip, Head, Opt, Part, Row, Run, Section, Table, Tone};
+use crate::view::{Cell, Col, Ctl, Flip, Head, Opt, Part, Row, Run, Section, Table, Tile, Tone};
 
 pub const NOW_ID: &str = "dispatch-now";
 pub const LIMITS_ID: &str = "dispatch-limits";
@@ -95,6 +95,17 @@ fn pass(p: &Pass, now: i64) -> Vec<Part> {
 /// `-` for a count agent-queue did not send, never a zero.
 fn count(n: Option<usize>) -> String {
     n.map_or("-".into(), |n| n.to_string())
+}
+
+/// One queue count as a tile; a warn tone hues the figure.
+fn count_tile(label: &str, value: String, tone: Tone) -> Tile {
+    Tile {
+        label: Shown::name(label),
+        value: Shown::name(&value),
+        hue: "c-other",
+        tone,
+        ..Tile::default()
+    }
 }
 
 fn limit(l: &Limit) -> Row {
@@ -190,15 +201,21 @@ pub fn now(d: &DispatchNow, at: i64) -> Section {
         parts.push(Part::line(&format!("Held: {}", h.full()), Tone::Warn));
     }
     parts.push(match (&d.counts, &d.counts_error) {
-        (Some(c), _) => Part::line(
-            &format!(
-                "{} ready, {} held by a gate, {} waiting on an ask",
-                count(c.ready),
-                count(c.held),
-                c.asks
-            ),
-            Tone::Plain,
-        ),
+        (Some(c), _) => Part::Tiles {
+            tiles: vec![
+                count_tile("Ready", count(c.ready), Tone::Plain),
+                count_tile(
+                    "Held by a gate",
+                    count(c.held),
+                    Tone::warn_if(c.held.is_some_and(|n| n > 0), Tone::Plain),
+                ),
+                count_tile(
+                    "Waiting on an ask",
+                    c.asks.to_string(),
+                    Tone::warn_if(c.asks > 0, Tone::Plain),
+                ),
+            ],
+        },
         (None, Some(e)) => Part::line(e.full(), Tone::Bad),
         (None, None) => Part::line("The queue was not read.", Tone::Bad),
     });

@@ -5,7 +5,7 @@
 use super::{flags_only, need, print, stdin_value, values_of, whole, Call, Fail};
 use crate::bench::kpi;
 use crate::bench::waits;
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// The ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {

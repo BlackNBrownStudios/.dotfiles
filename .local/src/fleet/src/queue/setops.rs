@@ -3,7 +3,7 @@
 //! place_plan; src/queue/rowverbs.rs).
 
 use super::{hold, store, writers};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// A comma or space list as its words, each once, joined by single spaces (word_list).
@@ -320,7 +320,7 @@ pub fn chain_of(queued_dir: &Path, slug: &str, file: &str) -> Vec<(String, Strin
 mod tests {
     use super::*;
     use crate::queue::writers::fixture::{item, world};
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn snap(items: &[(&str, &str, &str)]) -> Vec<Row> {
         let body: Vec<String> = items

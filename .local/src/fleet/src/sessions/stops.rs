@@ -9,9 +9,9 @@ use super::health::{self, Rules};
 use super::pass::Pass;
 use super::{git, tasks};
 use crate::claude_end::claude_end;
-use crate::ere;
-use crate::json;
 use crate::queue::redclose::{self, Progs};
+use fleet_base::ere;
+use fleet_base::json;
 use std::io::Write;
 use std::path::Path;
 
@@ -159,7 +159,7 @@ pub fn edited_work_blockers(p: &Pass, rules: &Rules, rule: &Rule, e: &Edits) -> 
             own: "",
             tops: e.tops,
         };
-        let f = read_fields(&gitfacts::git_facts(p, &checkout), 13, &[' ', '\t', '\n']);
+        let f = read_fields(&gitfacts::git_facts(p, &checkout), 14, &[' ', '\t', '\n']);
         let red = if f[4] == "MERGED" {
             merged_red(p, rules, e, dir, &f[3])
         } else {
@@ -207,11 +207,15 @@ fn edited_with(
         }
         let (f, red) = read(&dir);
         let facts = |idle: &str| {
-            let words: [&str; 18] = [
+            let head: [&str; 18] = [
                 "idle", "0", "0", "0", idle, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &red,
-                "1/1", "-", &f[9], "-", &f[12],
+                "1/1", "-", &f[9], "-", &f[13],
             ];
-            Facts::new(&words.map(str::to_string))
+            // Positions 19 to 27 are unknown here; 28 is the PR's draft flag.
+            let mut words = head.map(str::to_string).to_vec();
+            words.resize(27, String::new());
+            words.push(f[12].clone());
+            Facts::new(&words)
         };
         let why = bucket::work_blockers("", &facts("30"), rule);
         if why.is_empty() {
@@ -545,7 +549,7 @@ mod tests {
     /// `git init` of `dir`, its toplevel as git prints it.
     fn git_init(dir: &Path) -> String {
         std::fs::create_dir_all(dir).unwrap();
-        let ok = crate::status(Command::new("git").args(["init", "-q"]).arg(dir))
+        let ok = fleet_base::status(Command::new("git").args(["init", "-q"]).arg(dir))
             .is_ok_and(|s| s.success());
         assert!(ok, "git init {}", dir.display());
         crate::sessions::waits::top_of(&dir.to_string_lossy()).unwrap()
@@ -577,11 +581,11 @@ mod tests {
     ) -> impl FnMut(&str) -> (Vec<String>, String) + 'a {
         move |dir| {
             seen.push(dir.to_string());
-            (read_fields(facts, 13, &[' ']), red.to_string())
+            (read_fields(facts, 14, &[' ']), red.to_string())
         }
     }
 
-    const DIRTY: &str = "1 1 0 - - - 1 branch 0 no - - changed.txt";
+    const DIRTY: &str = "1 1 0 - - - 1 branch 0 no - - 0 changed.txt";
 
     #[test]
     fn a_merged_pr_main_red_blames_stalls_the_edited_repo() {
@@ -589,7 +593,7 @@ mod tests {
         let other = git_init(&d.join("other"));
         let cwd = git_init(&d.join("cwd"));
         let edited = format!("{other}/file");
-        let merged = "1 0 0 9 MERGED PASS 1 branch 0 no - - -";
+        let merged = "1 0 0 9 MERGED PASS 1 branch 0 no - - 0 -";
         let mut seen = Vec::new();
         let out = edited_with(
             &bucket_rule(),
@@ -616,10 +620,10 @@ mod tests {
             git_init(&d.join("b")),
             git_init(&d.join("cwd")),
         );
-        let pending = "1 0 1 9 OPEN PENDING 1 branch 0 no - - -";
+        let pending = "1 0 1 9 OPEN PENDING 1 branch 0 no - - 0 -";
         let mut read = |dir: &str| {
             let f = if dir == a { pending } else { DIRTY };
-            (read_fields(f, 13, &[' ']), "-".to_string())
+            (read_fields(f, 14, &[' ']), "-".to_string())
         };
         let one = format!("{a}/file");
         assert_eq!(
@@ -696,7 +700,7 @@ mod tests {
 
     /// git in `dir` as a test user, file-protocol submodules allowed.
     fn sh(dir: &Path, args: &[&str]) {
-        let ok = crate::status(
+        let ok = fleet_base::status(
             Command::new("git")
                 .arg("-C")
                 .arg(dir)
@@ -721,7 +725,7 @@ mod tests {
     /// whose panel lib sources the real one under that HOME without touching this process's HOME: (lib, tree,
     /// submodule).
     fn foreign_pin_worktree(
-        s: &crate::test_util::Scratch,
+        s: &fleet_base::test_util::Scratch,
     ) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
         let home = s.0.join("home");
         let (sub, bare, d) = (
@@ -760,7 +764,7 @@ mod tests {
     // own, is not its dirt; the edited file beside it, or an edit inside the submodule, is.
     #[test]
     fn edited_work_skips_a_foreign_submodule_pin_but_not_an_edit_beside_or_inside_it() {
-        let s = crate::test_util::Scratch::new("stops-foreign-pin");
+        let s = fleet_base::test_util::Scratch::new("stops-foreign-pin");
         let (worktrees, d, module) = foreign_pin_worktree(&s);
         let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
         std::fs::create_dir_all(&pass_dir).unwrap();

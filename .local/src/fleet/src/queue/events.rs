@@ -160,7 +160,7 @@ pub fn taken() -> Result<Vec<Ask>, i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write as file, Scratch};
+    use fleet_base::test_util::{write as file, Scratch};
 
     #[test]
     fn each_event_is_taken_once_and_a_start_only_while_its_item_is_queued() {

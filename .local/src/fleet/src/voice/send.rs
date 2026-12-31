@@ -2,7 +2,7 @@
 //! one-pane guard, or queued and started as a new session. What it says is kept, in order, so the
 //! picker can show it as a toast once its window is gone.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -65,7 +65,7 @@ fn run(cmd: &mut Command, stdin: Option<&str>) -> (i32, String, String) {
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
-    let Ok(mut child) = crate::spawn(cmd) else {
+    let Ok(mut child) = fleet_base::spawn(cmd) else {
         return (127, String::new(), String::new());
     };
     if let (Some(text), Some(mut w)) = (stdin, child.stdin.take()) {
@@ -83,7 +83,7 @@ fn run(cmd: &mut Command, stdin: Option<&str>) -> (i32, String, String) {
 
 /// The `agent-panel list --json` rows; a read with a gap (exit 3) still gives the agents it saw.
 pub fn panel_rows() -> Vec<Value> {
-    match crate::code_and_out(Command::new("agent-panel").args(["list", "--json"])) {
+    match fleet_base::code_and_out(Command::new("agent-panel").args(["list", "--json"])) {
         (0 | 3, out) => json::values(&out),
         _ => Vec::new(),
     }

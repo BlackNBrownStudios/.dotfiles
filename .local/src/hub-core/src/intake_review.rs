@@ -111,6 +111,16 @@ pub struct Line {
     /// No dry run or apply reads it: its project is switched `#inbox/off`, or it waits on an
     /// agent sheet (`UNREAD_OWNER`); `held` says which.
     pub off: bool,
+    /// Who wrote it: its `#from/<who>` tag, else whoever the record says put it in the inbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer: Option<String>,
+    /// Its line's id in the intake trace (`intake_trace::Line::id`, what `/api/log/intake`'s
+    /// `id:=` names), so an opened line reads its steps; none when the record's window holds none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace: Option<String>,
+    /// The board row the record says its words were filed as, which the opened line links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
 }
 
 impl Line {
@@ -222,7 +232,77 @@ fn traced(lines: &mut [Line], folds: &[String], trace: &[intake_trace::Line]) {
         if l.held.is_none() {
             l.held = t.and_then(|t| t.stopped.clone());
         }
+        l.writer = writer_of(&l.raw_line, t);
+        l.trace = t.map(|t| t.id.clone());
+        // A trace line takes its row's id once a row step is in it (`intake_trace::line`).
+        l.row = t
+            .filter(|t| t.steps.iter().any(|s| s.phase == "row"))
+            .map(|t| t.id.clone());
     }
+}
+
+/// Who wrote a line: the session its `#from/<who>` tag names, else who the record says captured it.
+fn writer_of(raw: &str, trace: Option<&intake_trace::Line>) -> Option<String> {
+    let tagged = raw
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("#from/"));
+    tagged
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            trace?
+                .steps
+                .iter()
+                .find(|s| s.phase == "inbox" && !s.by.is_empty())
+                .map(|s| s.by.clone())
+        })
+}
+
+/// One open row a line's words come close to: `notes ptask <p> similar --json`'s fields.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Twin {
+    /// Its row id, empty for an `--epic` row with none yet.
+    pub id: String,
+    pub percent: u32,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub text: Shown,
+    /// `human` or `agent`: whose sheet it is on.
+    pub owner: String,
+}
+
+/// The open rows of `project` a line's words come close to, read when the line is opened. It is
+/// the shortlist `kblab board add` checks a new row against (`similar --epic`: the rows of both
+/// lanes, best first), so a twin here is the row filing the line would duplicate.
+pub fn twins(
+    runner: &dyn Runner,
+    profile: &str,
+    project: &str,
+    text: &str,
+) -> Result<Vec<Twin>, String> {
+    if !crate::projects::safe_name(profile) || !crate::projects::safe_name(project) {
+        return Err(format!("no project {profile}/{project}"));
+    }
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    // The words go after `--`, so a line that starts with `-` stays words.
+    let argv: Vec<String> = [
+        "notes",
+        "ptask",
+        project,
+        "--profile",
+        profile,
+        "similar",
+        "--epic",
+        "--json",
+        "--",
+        text,
+    ]
+    .map(String::from)
+    .into();
+    let what = format!("notes ptask {project} similar");
+    let out = runner.run(&argv).map_err(|e| format!("{what}: {e}"))?;
+    serde_json::from_str(&out).map_err(|e| format!("{what}: {e}"))
 }
 
 /// The waiting lines and the board's projects from one feed read: each project's switch (one per
@@ -262,6 +342,9 @@ fn board(
                 since: None,
                 hash: None,
                 says: None,
+                writer: None,
+                trace: None,
+                row: None,
             }
         })
         .collect();
@@ -392,6 +475,8 @@ mod tests {
         "\n",
         r#"{"ts":"2026-11-30T11:00:00-08:00","action":"left","from":"agent-runtime","text":"P6 intake review","why":"daily cap","by":"inbox-triage"}"#,
         "\n",
+        r#"{"ts":"2026-11-30T08:00:00-08:00","action":"filed","from":"outbox","to":"game","lane":"human","text":"jump","id":"ga-7","by":"inbox-triage"}"#,
+        "\n",
     );
 
     fn all_readers<'a>(
@@ -468,6 +553,53 @@ mod tests {
             "its capture, not the later left"
         );
         assert_eq!(r.lines[2].since, None, "no record in the window");
+    }
+
+    #[test]
+    fn an_opened_line_names_its_writer_its_trace_and_the_row_it_was_filed_as() {
+        let r = read(&fake(&all_readers(Ok(KEPT))));
+        let got: Vec<(Option<&str>, Option<&str>, Option<&str>)> = (r.lines.iter())
+            .map(|l| (l.writer.as_deref(), l.trace.as_deref(), l.row.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Some("human"), Some("fix waybar chip"), None),
+                (Some("ar-12"), None, None),
+                (None, None, None),
+                (Some("human"), Some("p6 intake review"), None),
+                (None, Some("ga-7"), Some("ga-7")),
+                (None, None, None),
+            ],
+            "the #from/ tag names the writer with no record; a filed line names its row"
+        );
+    }
+
+    #[test]
+    fn twins_are_the_shortlist_add_checks_and_a_bad_name_runs_nothing() {
+        let argv = "notes ptask game --profile home similar --epic --json -- -jump higher";
+        let out =
+            r#"[{"id":"ga-7","percent":82,"text":"jump higher","kind":"row","owner":"human"}]"#;
+        let got = twins(&fake(&[(argv, Ok(out))]), "home", "game", "-jump higher");
+        assert_eq!(
+            got,
+            Ok(vec![Twin {
+                id: "ga-7".into(),
+                percent: 82,
+                text: Shown::note("jump higher"),
+                owner: "human".into(),
+            }])
+        );
+        let none = fake(&[]);
+        assert_eq!(twins(&none, "home", "game", "  "), Ok(vec![]));
+        assert!(twins(&none, "home", "--all", "x").is_err());
+        let err = twins(
+            &fake(&[(argv, Err("no sheet"))]),
+            "home",
+            "game",
+            "-jump higher",
+        );
+        assert_eq!(err, Err("notes ptask game similar: no sheet".into()));
     }
 
     #[test]

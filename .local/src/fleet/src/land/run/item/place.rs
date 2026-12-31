@@ -12,10 +12,10 @@ use super::super::main::{config_env, forge_config};
 use super::super::place::unmapped;
 use super::super::tests::{checkout, failed, scripted, BODY, HEAD};
 use super::super::Land;
-use crate::json::{self, Value};
 use crate::land::gate::Stop;
-use crate::test_util::calls::Script;
-use crate::test_util::Scratch;
+use fleet_base::json::{self, Value};
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::Scratch;
 
 /// The read of the superseded PR (closed_pr), of when this one merged, and of this one's body (read_body).
 const SUP: &str = "state,headRefOid,body,createdAt";
@@ -359,7 +359,7 @@ fn repo_from_another_repos_checkout_enters_the_mapped_clone_then_the_worktree_on
     assert_eq!(l.head_wt(), Ok(()));
     assert_eq!(s.log().last().unwrap(), &format!("cd {held}"));
     // the tree was found, not cut: nothing to take away
-    assert_eq!((l.cut_from.as_str(), s.count("worktree add")), ("", 0));
+    assert_eq!((l.cut_from(), s.count("worktree add")), (None, 0));
 }
 
 /// ar-11102: a headless land finds no worktree for a branch built on another host. The tree goes however the landing
@@ -384,12 +384,39 @@ fn a_pr_branch_no_worktree_holds_lands_from_a_worktree_cut_at_its_head_which_the
     );
     assert_eq!(s.log().last().unwrap(), &format!("cd {tree}"));
     // the live step's autopull and a fresh run start in the clone, never in the tree this run removes
-    assert_eq!((l.cut_from.as_str(), l.c.clone), (clone.as_str(), true));
+    assert_eq!((l.cut_from(), l.c.clone), (Some(clone.as_str()), true));
     l.leave();
     assert_eq!(
         s.log().last().unwrap(),
         &format!("git -C {clone} worktree remove --force {tree}")
     );
+}
+
+/// ar-12589: #7755's landing began outside a checkout, cut a tree from the mapped clone, and restarted on new code in
+/// that clone, which is on main: the fresh run read main's head and quit with "HEAD ... is not the PR's head". The
+/// fresh run starts where the first one did, so it enters the clone and cuts its own tree as the first did.
+#[test]
+fn a_fresh_run_starts_in_the_folder_the_landing_began_in_never_the_clone_it_cut_a_tree_from() {
+    let scratch = Scratch::new("land-restart-dir");
+    let s = Script::new();
+    let root = scratch.0.join("worktrees").display().to_string();
+    std::fs::create_dir_all(format!("{root}/r-land-42-{}", std::process::id())).unwrap();
+    s.env("WT_ROOT", &root)
+        .ok("git worktree list --porcelain", "")
+        .ok("git worktree add", "");
+    let out = scratch.0.join("out").display().to_string();
+    std::fs::create_dir_all(&out).unwrap();
+    let (mut l, clone) = mapped(&s, &scratch);
+    l.start_dir = out.clone();
+    assert_eq!(l.head_wt(), Ok(()));
+    assert_eq!(l.cut_from(), Some(clone.as_str()));
+    let cmd = l.fresh_cmd(Vec::new());
+    assert_eq!(cmd.get_current_dir(), Some(Path::new(&out)));
+    let pwd = cmd
+        .get_envs()
+        .find(|(k, _)| *k == "PWD")
+        .and_then(|(_, v)| v);
+    assert_eq!(pwd, Some(std::ffi::OsStr::new(&out)));
 }
 
 /// ar-8499: a submodule fetch would pull every pin into a sparse clone.
@@ -417,7 +444,7 @@ fn every_git_of_a_landing_reads_the_superproject_only_after_the_callers_own_conf
 #[test]
 fn repo_takes_owner_slash_repo_only() {
     let s = Script::new();
-    let read = Args::read(&mut crate::call::strs(&[
+    let read = Args::read(&mut fleet_base::call::strs(&[
         "42", "--repo", "o", "--item", "ship",
     ]));
     let why = match read {

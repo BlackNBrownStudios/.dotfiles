@@ -3,8 +3,8 @@
 //! no answer leaves the hold as it was.
 
 use super::{body, has_word, phase_brief, plan_row_plan, run, Eval};
-use crate::clock;
 use crate::queue::{board, store};
+use fleet_base::clock;
 use std::collections::BTreeSet;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -126,7 +126,7 @@ mod tests {
     use super::super::tests::{script, world};
     use super::super::{Hold, World};
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const WHY: &str = "settings_answers.bats passes on main since run 9 (5e0ca856)";
     const RED: &str = "fix(tests): settings_answers.bats is red on main #why/red-main";

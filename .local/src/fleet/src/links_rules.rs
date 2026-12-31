@@ -1,9 +1,9 @@
 //! Shared ownership and landed-epic rules for dispatch and bench.
 
-use crate::call::{emit, need, Call};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::queue::owners::Item;
+use fleet_base::call::{emit, need, Call};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;
 
 /// A row field as jq's `. // ""` reads it, joined by `sep` when it is an array.

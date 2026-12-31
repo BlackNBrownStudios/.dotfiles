@@ -6,8 +6,8 @@
 
 use super::git::{self, pass_fill};
 pub use super::pass::Pass;
-use crate::json::{self, Value};
 use crate::pr_ci::job_unstarted;
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -79,7 +79,7 @@ pub fn main_runs(sync: &str, repo: &str, branch: Option<&str>) -> Result<String,
     if let Some(b) = branch {
         cmd.args(["--branch", b]);
     }
-    let out = crate::output(&mut cmd).map_err(|e| (1, e.to_string()))?;
+    let out = fleet_base::output(&mut cmd).map_err(|e| (1, e.to_string()))?;
     let why = String::from_utf8_lossy(&out.stderr).into_owned();
     match out.status.code() {
         Some(0) => {}
@@ -212,7 +212,7 @@ fn job_ids(jobs: &str) -> impl Iterator<Item = &str> {
 
 /// gh's answer in `dir`'s repo (`cd dir && gh api <path> -q <q>`), None when gh fails.
 fn gh_api(dir: &str, path: &str, q: &str) -> Option<String> {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("gh")
             .args(["api", path, "-q", q])
             .current_dir(dir)
@@ -323,7 +323,7 @@ mod tests {
         use super::super::fills::tests::{calls, pass, sync};
         use super::super::git::tests::{forgejo_clone, seed_forge};
         use super::super::health::tests::forgejo_red_main;
-        let s = crate::test_util::Scratch::new("runs-fj");
+        let s = fleet_base::test_util::Scratch::new("runs-fj");
         let (wt, _) = forgejo_clone(&s);
         let d = wt.to_str().unwrap();
         forgejo_red_main(&s, &wt);
@@ -335,7 +335,7 @@ mod tests {
             ),
         );
         let runs = |forge: &str| {
-            let c = crate::test_util::Scratch::new("runs-fj-pass");
+            let c = fleet_base::test_util::Scratch::new("runs-fj-pass");
             let cache = c.0.to_str().unwrap();
             seed_forge(cache, d, forge);
             let rows = branch_runs(&pass(cache, &ss), d, "master").unwrap();

@@ -5,8 +5,8 @@
 //! roadmap cannot be read, or is not one JSON array, is left out and named on stderr.
 
 use super::sources_read::{read_cached, words};
-use crate::json::Value;
 use crate::plans;
+use fleet_base::json::Value;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -76,7 +76,7 @@ fn stats_rows(
     project: Option<&str>,
 ) -> Option<Vec<(String, String, String)>> {
     let (0, text) = read else { return None };
-    let Value::Arr(all) = crate::json::parse(text)? else {
+    let Value::Arr(all) = fleet_base::json::parse(text)? else {
         return None;
     };
     Some(
@@ -116,7 +116,7 @@ fn roadmaps(cmd: &str, rows: &[(String, String, String)]) -> Vec<Option<Value>> 
 fn roadmap(cmd: &str, project: &str) -> Option<Value> {
     let w = words(cmd);
     let (prog, args) = w.split_first()?;
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new(prog)
             .args(args)
             .args([project, "--json"])
@@ -125,7 +125,8 @@ fn roadmap(cmd: &str, project: &str) -> Option<Value> {
     )
     .ok()
     .filter(|o| o.status.success())?;
-    crate::json::parse(&String::from_utf8_lossy(&o.stdout)).filter(|v| matches!(v, Value::Arr(_)))
+    fleet_base::json::parse(&String::from_utf8_lossy(&o.stdout))
+        .filter(|v| matches!(v, Value::Arr(_)))
 }
 
 /// One project's object: the roadmap, the open ideas (`- [ ]` lines of `<dir>/ideas.md`) and each
@@ -179,7 +180,7 @@ fn briefs(dir: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn stub(s: &Scratch, name: &str, body: &str) -> String {
         use std::os::unix::fs::PermissionsExt;
@@ -278,7 +279,7 @@ mod tests {
         let cache = s.0.join("cache");
         std::fs::create_dir_all(&cache).unwrap();
         // bash's bench_read of `notes projects --stats --json game` left this answer
-        let key = crate::sha1::hex(b"notes\0projects\0--stats\0--json\0game\0");
+        let key = fleet_base::sha1::hex(b"notes\0projects\0--stats\0--json\0game\0");
         std::fs::write(
             cache.join(format!("read.{key}.out")),
             r#"[{"name":"game"}]"#,
