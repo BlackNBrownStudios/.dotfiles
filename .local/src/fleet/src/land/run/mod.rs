@@ -29,7 +29,6 @@ use super::gate::ctx::{cut, git, run, Ctx};
 use super::gate::{self, fail, Gate, Stop};
 use super::plumb::{lastline, push_why};
 use super::pr;
-use crate::kept::Ran;
 use fleet_base::json::Value;
 
 /// The base conflicts with the head, or moved under it in the head's own files.
@@ -308,14 +307,6 @@ impl Land {
             &["pr", "view", &self.c.pr],
             &["--json", "statusCheckRollup"],
         )
-    }
-
-    /// The store op OP with the PR's base, for the merge queue and the outage, its stderr shown as it goes: a worker
-    /// run's progress and the end of a failing test are there.
-    fn queue_op(&self, op: &str, args: &[&str]) -> Ran {
-        let mut flags = vec!["--base", self.c.base.as_str()];
-        flags.extend(args);
-        self.c.op_shown(op, &flags, &[])
     }
 
     /// Whether HEAD holds one of PATHS.

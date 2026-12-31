@@ -1,5 +1,7 @@
 [Unit]
 Description=Apply the machine mode of the day part that has begun (machine-mode clock)
+# machine-mode is a fleet release bin: a host that builds none has no reader of the mode, so the tick is skipped there.
+ConditionPathExists=%h/.local/src/target/release/machine-mode
 
 [Service]
 Type=oneshot

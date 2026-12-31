@@ -90,6 +90,19 @@ const LFS_CHANGED: &str = r#"
       git diff --name-only -z --diff-filter=d "$old" HEAD |
         xargs -0 git lfs checkout -- >/dev/null 2>&1 || true"#;
 
+/// [`recycle`] as a verb: its exit code, its failure warned.
+pub fn run(path: &str, n: &str, base: &str) -> i32 {
+    match recycle(path, n, base) {
+        Ok(()) => 0,
+        Err(e) => {
+            if !e.is_empty() {
+                warn(&e);
+            }
+            1
+        }
+    }
+}
+
 /// Put the idle worktree `path` (slot `n`) on a new branch at `base`, in place rather than reap + add:
 /// the tree is clean, so a switch loses nothing tracked, and the ignored build state (Unity's Library/,
 /// node_modules) survives, which is minutes saved per agent. The branch it was on goes the way `reap`

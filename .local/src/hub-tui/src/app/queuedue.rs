@@ -1,4 +1,4 @@
-//! The queue read a held memo defers (ar-9437): a write under the queue dir lists the queue only
+//! The queue read a held memo defers: a write under the queue dir lists the queue only
 //! once the memo's kept list lapses, and the hub's own writes show at once (`Memo::hold`).
 
 use super::*;
@@ -7,7 +7,7 @@ impl App {
     /// A write under the queue dir: read the queue now, unless the runner's memo is held (`tui`)
     /// and keeps a list that has not lapsed. Then one `Msg::QueueDue` comes when that list
     /// lapses, however many writes arrive meanwhile, and reads it then: the hub lists the queue
-    /// at most once per memo TTL, where it listed on every write.
+    /// at most once per memo TTL.
     pub(super) fn queue_files(&mut self) {
         if self.queue_read.armed {
             return;
