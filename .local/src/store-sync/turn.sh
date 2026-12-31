@@ -28,10 +28,8 @@ sync_lock() {
     flock -w "$LOCK_WAIT_S" 9 || { log "SKIP: another sync held the lock past ${LOCK_WAIT_S}s; $next"; exit 0; }
   fi
   [ "$mode" = now ] && exec 8>&-
-  if [ "$mode" = now ] && [ -e "$SYNC_DIR/bulk-want" ]; then
-    log "BULK: a bulk pass asked for a turn (.sync/bulk-want); this --now sync commits every path"
-    mode=bulk paths=(.)
-  fi
+  [ "$mode" = now ] && [ -e "$SYNC_DIR/bulk-want" ] \
+    && { log "BULK: a bulk pass asked for a turn (.sync/bulk-want); this --now sync commits every path"; mode=bulk paths=(.); }
   return 0
 }
 
