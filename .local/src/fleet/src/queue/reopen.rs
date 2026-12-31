@@ -762,9 +762,9 @@ mod tests {
         let (kept, dead) = dead_afters("gone", |a| st(a).into());
         assert_eq!((kept.as_deref(), dead.len()), (Some(""), 1));
         assert_eq!(dead_afters("open met", |a| st(a).into()), (None, vec![]));
-        let s = crate::test_util::Scratch::new("reopen-after");
+        let s = fleet_base::test_util::Scratch::new("reopen-after");
         let f = s.0.join("done/2026-12-29/a.md");
-        crate::test_util::write(
+        fleet_base::test_util::write(
             &f,
             "slug: a\nstatus: cancelled\nend_reason: returned\nafter: gone\n---\nt\n",
         );
