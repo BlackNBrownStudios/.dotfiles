@@ -240,18 +240,7 @@ pub(crate) fn pr_repo(line: &str) -> Option<String> {
 pub(crate) fn test_repo(root: &Path) -> [String; 3] {
     let _ = std::fs::remove_dir_all(root);
     std::fs::create_dir_all(root).unwrap();
-    let git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    };
+    let git = |args: &[&str]| agent_core::git_fixture::git(root, args);
     git(&["init", "-q"]);
     let commit = |m: &str| {
         git(&["commit", "-q", "--allow-empty", "-m", m]);

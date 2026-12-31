@@ -142,6 +142,29 @@ pub fn who() -> String {
         .unwrap_or_default()
 }
 
+/// The one word a drop is stamped by (an ask's `closed_by:`, a notes line store's `## Dropped`
+/// stamp), for this process: [`stamp_of`] its derived caller and its `AGENTCTL_NAME`.
+pub fn stamp() -> String {
+    stamp_of(&current(), std::env::var("AGENTCTL_NAME").ok().as_deref())
+}
+
+/// The one word a drop is stamped by: `human` at a terminal with no agent ancestor, else the queue
+/// item the caller works, else `agent` under an agent CLI, else the runner's `runner` name
+/// (`AGENTCTL_NAME`, honoured only with no agent ancestor so a session never claims a runner's
+/// name), else its service unit, else `agent`.
+pub fn stamp_of(c: &Caller, runner: Option<&str>) -> String {
+    let named = |v: &str| Some(v.trim().to_string()).filter(|v| !v.is_empty());
+    match c.kind {
+        Kind::Human if !c.claude => "human".into(),
+        _ if !c.item.is_empty() => c.item.clone(),
+        _ if c.claude => "agent".into(),
+        _ => runner
+            .and_then(named)
+            .or_else(|| named(&c.unit))
+            .unwrap_or_else(|| "agent".into()),
+    }
+}
+
 /// The last `/` part of a path, as jq's `split("/") | last` (its null for "" compares and joins as
 /// "" does here).
 pub fn base(arg: &str) -> &str {
@@ -435,6 +458,33 @@ pub fn current() -> Caller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drop_is_stamped_human_item_runner_or_agent() {
+        let c = |kind, item: &str, claude, unit: &str| Caller {
+            kind,
+            item: item.into(),
+            session: String::new(),
+            claude,
+            headless: false,
+            tool: String::new(),
+            unit: unit.into(),
+            origin: String::new(),
+        };
+        let run = Some("inbox-triage");
+        let svc = "agentctl@inbox-triage.service";
+        assert_eq!(stamp_of(&c(Kind::Human, "", false, ""), run), "human");
+        // The human's own claude session is an agent, never the human.
+        assert_eq!(stamp_of(&c(Kind::Human, "", true, ""), None), "agent");
+        assert_eq!(stamp_of(&c(Kind::Session, "ar-1", true, ""), run), "ar-1");
+        assert_eq!(stamp_of(&c(Kind::Session, "", true, svc), run), "agent");
+        assert_eq!(
+            stamp_of(&c(Kind::Machine, "", false, svc), run),
+            "inbox-triage"
+        );
+        assert_eq!(stamp_of(&c(Kind::Machine, "", false, svc), Some(" ")), svc);
+        assert_eq!(stamp_of(&c(Kind::Unknown, "", false, ""), None), "agent");
+    }
 
     struct Fx {
         dir: tempdir::Dir,

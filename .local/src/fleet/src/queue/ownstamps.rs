@@ -28,7 +28,7 @@ pub(super) fn own_stamps(file: &Path, sid: &str) -> Vec<String> {
 
 /// The item's own dispatched run, closing or moving item FILE, goes on its `sessions:`. Dispatch claims that
 /// id only after the pane is open, on its own clone, so a run that closes its item first (ar-11269) would
-/// leave a copy naming no session: `show --sid` would exit 3 and 91-item-open would block the Stop. The run
+/// leave a copy naming no session: `show --sid` would exit 3 and the Stop hook's item-open step would block. The run
 /// is the caller with AGENT_QUEUE_ITEM naming the item and AGENT_QUEUE_SID its own id; a claude started from
 /// that pane inherits both under another CLAUDE_CODE_SESSION_ID and is not stamped.
 pub(super) fn stamp_own_run(file: &Path) -> Result<(), i32> {

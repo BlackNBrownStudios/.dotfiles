@@ -1,5 +1,5 @@
 //! project-map: add a project to the registry in one step, and list the forge each registered
-//! checkout lands on. Usage: notes-cli README, "Projects".
+//! checkout lands on. Usage: notes-cli docs/projects.md, "Project verbs".
 //!
 //! `add`: `--repo` makes the project part of a registered repo, `--repo-dir` makes it that
 //! checkout; with neither, a key `paths` already holds gains its type and lab, or the project has
