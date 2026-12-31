@@ -23,6 +23,17 @@ fn the_id_opens_the_task_page_by_its_key() {
         item.link("id").map(|l| l.href()),
         Some("#projects/rows/hand-fix".to_string())
     );
+    let empty_id = Row {
+        id: Some(String::new()),
+        queue_item: Some("hand-fix".into()),
+        ..Row::default()
+    };
+    assert_eq!(
+        empty_id.link("id").map(|l| l.href()),
+        Some("#projects/rows/hand-fix".to_string()),
+        "an empty id falls to the item's slug, as key() does"
+    );
+    assert_eq!(empty_id.key(), "hand-fix");
     assert!(Row::default().link("id").is_none());
     assert!(
         row.link("title").is_none(),

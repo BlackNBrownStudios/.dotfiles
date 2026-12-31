@@ -299,10 +299,9 @@ async function closeSheetRow(id, project) {
 function needRow(n) {
   const k = needKey(n), open = hst.open.has(k);
   const at = n.since ? ` title="${new Date(n.since * 1e3).toISOString()}"` : "";
-  const task = needTask(n), text = clamp2(esc(n.text.text), shownFull(n.text));
   const row = `<tr class="jr${open ? " sel" : ""}" data-need="${esc(k)}"><td class="n">${n.rank}</td><td>${esc(n.label)}</td>` +
     `<td>${esc(n.project) || "-"}</td><td class="n"${at}>${n.since ? waited(n.since) : "-"}</td>` +
-    `<td class="wrap muted">${n.holds ? clamp2(esc(n.holds), n.holds) : "-"}</td><td class="wrap">${task ? `<a class="tl" href="${esc(task)}">${text}</a>` : text}</td></tr>`;
+    `<td class="wrap muted">${n.holds ? clamp2(esc(n.holds), n.holds) : "-"}</td><td class="wrap">${clamp2(esc(n.text.text), shownFull(n.text))}</td></tr>`;
   return open ? `${row}<tr class="wdet"><td colspan="6">${needAnswer(n) || needCard(n)}</td></tr>` : row;
 }
 
@@ -437,7 +436,7 @@ $("home").addEventListener("click", (e) => {
   const card = e.target.closest(".kb-card[data-t], .kb-card[data-id]");
   if (card) { answerCard(card, e).then(refreshHome); return; }
   const row = e.target.closest("tr.jr[data-need]");
-  if (row && !t.closest("a")) {
+  if (row) {
     if (!hst.open.delete(row.dataset.need)) hst.open.add(row.dataset.need);
     renderHome();
     return;
