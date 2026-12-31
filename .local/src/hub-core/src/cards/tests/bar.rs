@@ -103,8 +103,43 @@ fn bar_keeps_every_pill_when_sources_are_still_reading() {
 fn bar_is_the_last_order_entry_and_no_grid_card() {
     let g = grid(&Reads::default());
     let tabs: Vec<_> = g.iter().map(|c| c.tab).collect();
-    assert_eq!(tabs, ORDER[2..ORDER.len() - 1]);
+    let own = |c: &&&str| !["needs", "red", "bar"].contains(*c);
+    assert_eq!(tabs, ORDER.iter().filter(own).copied().collect::<Vec<_>>());
     assert_eq!(ORDER.last(), Some(&"bar"));
+}
+
+/// The card that carries each bar figure: its own, or for a Flow stage the stage's card.
+fn home_of(label: &str) -> &'static str {
+    match label {
+        "Health" => "health",
+        "Providers" => "providers",
+        "Needs you" => "needs",
+        "Inbox" => "inbox",
+        "Projects" => "projects",
+        "Up next" | "Running" => "queue",
+        "CI" => "ci",
+        "Done today" => "done",
+        "Trader" => "trader",
+        other => panic!("{other}: a bar figure with no card, give it a place in ORDER"),
+    }
+}
+
+#[test]
+fn the_card_order_opens_on_the_bars_figures_in_the_bars_order() {
+    let bar = crate::cards::bar(&fixture());
+    let mut lead: Vec<&str> = bar.parts.iter().map(|p| home_of(p.label.full())).collect();
+    lead.dedup();
+    assert_eq!(ORDER[..lead.len()], lead);
+}
+
+#[test]
+fn a_widgets_cards_come_out_in_order_whatever_order_they_were_built_in() {
+    let mut cards = grid(&Reads::default());
+    cards.push(Card::reading("red", "Main red"));
+    cards.push(Card::reading("needs", "Needs you"));
+    cards.reverse();
+    let tabs: Vec<_> = with_bar(cards).iter().map(|c| c.tab).collect();
+    assert_eq!(tabs, ORDER);
 }
 
 #[test]

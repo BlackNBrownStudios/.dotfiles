@@ -93,7 +93,7 @@ sprints="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_
   .cards[] | select(.sprint_says != null)
   | ({"ok": $g, "warn": $y, "bad": $r}[.state_level // ""] // $d) as $h
   | "\(.name | esc)  \(.sprint_says | esc)  <span color=\"\($h)\">\(st | esc)</span>"' <<< "$raw")"
-read -r flying total errors next planned scheduled stuck < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
+read -r flying total errors next planned scheduled stuck < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_lab_projects // "-"),
   (.errors | length), (.board.sorted | .next // "-", .planned // "-", .scheduled // "-", .stuck // 0)] | @tsv' <<< "$raw")
 
 # The Board block: the agent rows nobody has started (what the OPEN columns add up to), then the groups that add

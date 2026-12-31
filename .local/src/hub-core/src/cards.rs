@@ -1059,30 +1059,44 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
     }))
 }
 
-/// Projects: the lab projects and which have work in flight. Who waits on the human is Needs
-/// you's fact, never counted here (one reader per fact), and the per-project hot count is the
-/// Projects tab's.
+/// Projects: the agent rows not started and the groups they fall in, the bar's Projects chip
+/// (`agent_core::board_count::BoardCount`, counted once by notes), then the lab projects and which
+/// have work in flight. What the human must do is Needs you's fact; On you here is the rows held
+/// up by it. The per-project hot count is the Projects tab's.
 pub fn projects(p: &crate::projects::Projects) -> Card {
     let cards = &p.cards;
     let mut c = Card::new(
         "projects",
         "Projects",
-        "lab projects with their board slice and queue (notes projects --stats); growing is the \
-         projects whose board filed more points than it closed in the last 7 days (day-log)",
-    )
-    .part(
-        "In flight",
-        cards.iter().filter(|c| c.in_flight()).count(),
-        Level::Ok,
-    )
-    .part(
-        "Sprints",
-        cards
-            .iter()
-            .filter(|c| crate::projects::sprint_says(c).is_some())
-            .count(),
-        Level::Ok,
+        "agent rows not started, by why they wait (the board feed), and the lab projects (notes \
+         projects --stats); growing is the projects whose board filed more points than it closed \
+         in the last 7 days (day-log)",
     );
+    if let Some(s) = p.board.as_ref().and_then(|b| b.sorted.as_ref()) {
+        c = c
+            .part("Next", s.next, Level::Ok)
+            .part("Planned", s.planned, Level::Ok)
+            .part("Scheduled", s.scheduled, Level::Ok)
+            .part("On you", s.human, Level::Ok);
+        if s.stuck > 0 {
+            c = c.part("Stuck", s.stuck, Level::Warn);
+        }
+    }
+    c = c
+        .part("Lab projects", cards.len(), Level::Ok)
+        .part(
+            "In flight",
+            cards.iter().filter(|c| c.in_flight()).count(),
+            Level::Ok,
+        )
+        .part(
+            "Sprints",
+            cards
+                .iter()
+                .filter(|c| crate::projects::sprint_says(c).is_some())
+                .count(),
+            Level::Ok,
+        );
     // The board's growth, per project (`board_flow`): left out when no day-log record carries
     // points, since a count of none read is not a count of zero.
     if cards.iter().any(|c| c.board_7d.is_some()) {
@@ -1091,8 +1105,13 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     }
     // Every project counted is one green: a bar of one segment would repeat the big number.
     c.level = worst(0, 0, cards.len());
-    c.big = Shown::note(&cards.len().to_string());
-    c.unit = "lab projects".into();
+    // A board not read, or its groups not sorted, is unknown at warn, never 0 (the chip's rule).
+    c.big = Shown::note(&p.board.as_ref().map_or("?".into(), |b| b.open.to_string()));
+    c.unit = "not started".into();
+    let sorted = p.board.as_ref().is_some_and(|b| b.sorted.is_some());
+    if !sorted && c.level == Level::Ok {
+        c.level = Level::Warn;
+    }
     if !p.errors.is_empty() {
         c.error = Some(Shown::note(&crate::display::Shown::joined(&p.errors, "; ")));
         if c.level == Level::Ok {
@@ -1285,51 +1304,62 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     )
 }
 
-/// The card order on every surface: the widgets take it whole, the Overview by section. Needs you
-/// and Main red lead; after Health, Flow sums the work chain on one card and the cards follow it,
-/// inbox to done (`chain.rs`, the Home head's order); Trader sits beside Costs, money in beside
-/// money out.
+/// The card order on every surface: the widgets take it whole, the Overview by section. The desktop
+/// bar's figures lead in the bar's order (`strip`, then Trader), each on its own card, Up next and
+/// Running both on Queue; the cards the bar has no figure for follow (`tests/bar.rs` holds the two
+/// together).
 pub const ORDER: &[&str] = &[
-    "needs",
-    "red",
     "health",
     "providers",
-    "flow",
+    "needs",
     "inbox",
-    "board",
+    "projects",
     "queue",
-    "sessions",
     "ci",
     "done",
+    "trader",
+    "flow",
+    "board",
+    "sessions",
+    "red",
     "alerts",
     "costs",
-    "trader",
     "releases",
     "schedules",
-    "projects",
     "bar",
 ];
+
+/// `cards` in `ORDER`, whatever order their readers built them in; an id `ORDER` lacks goes last.
+pub fn ordered(mut cards: Vec<Card>) -> Vec<Card> {
+    cards.sort_by_key(|c| {
+        ORDER
+            .iter()
+            .position(|o| *o == c.tab)
+            .unwrap_or(ORDER.len())
+    });
+    cards
+}
 
 /// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
 /// site's headline cards as that site's section, linking down to it). One row per `ORDER` card,
 /// so a section is a filter of the one order and never a second list; the hostnames stay in
 /// home-config `config/sites.yaml`. A `WIDGET_ONLY` card has no row.
 pub const SECTION: &[(&str, &str)] = &[
-    ("needs", "work"),
-    ("red", "ops"),
     ("health", "ops"),
     ("providers", "ops"),
-    ("flow", "agents"),
-    ("board", "work"),
+    ("needs", "work"),
+    ("projects", "work"),
     ("queue", "agents"),
-    ("sessions", "agents"),
     ("ci", "ops"),
     ("done", "agents"),
+    ("flow", "agents"),
+    ("board", "work"),
+    ("sessions", "agents"),
+    ("red", "ops"),
     ("alerts", "ops"),
     ("costs", "agents"),
     ("releases", "ops"),
     ("schedules", "ops"),
-    ("projects", "work"),
 ];
 
 /// Cards only the phone widget draws: Bar's status pills, Trader's paper P&L (ar-7320 P4) and
@@ -1420,8 +1450,8 @@ pub fn pick(cards: Vec<Card>, names: &[&str]) -> Vec<Card> {
         .collect()
 }
 
-/// The grid, `ORDER` after Needs you and Main red: a card per tab, `reading` until its read
-/// answers and `failed` when it could not.
+/// The grid, in `ORDER`, without Needs you and Main red (Home's read draws them): a card per tab,
+/// `reading` until its read answers and `failed` when it could not.
 pub fn grid(r: &Reads) -> Vec<Card> {
     fn one<T: ?Sized>(
         g: Got<'_, T>,
@@ -1445,7 +1475,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
                 .map(|g| g.map(|rel| rel.deploys_today(crate::text::local_day_start(r.now)))),
         ),
     };
-    vec![
+    ordered(vec![
         one(r.infra, "health", "Health", |i| {
             with_fleet(health(i), r.fleet)
         }),
@@ -1472,7 +1502,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.releases, "releases", "Releases", releases),
         one(r.schedules, "schedules", "Schedules", schedules),
         one(r.projects, "projects", "Projects", projects),
-    ]
+    ])
 }
 
 #[cfg(test)]

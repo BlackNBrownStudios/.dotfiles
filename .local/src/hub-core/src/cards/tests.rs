@@ -739,6 +739,71 @@ fn schedules_say_an_unread_fleet_bench_red_as_a_count_that_opens_alerts() {
     assert_eq!(c.error, None);
 }
 
+/// The board's count with `next` rows that can start, 5 planned, 2 scheduled, 4 on the human and
+/// `stuck` stuck.
+fn board_of(next: usize, stuck: usize) -> agent_core::board_count::BoardCount {
+    agent_core::board_count::BoardCount {
+        open: next + 5 + 2 + 4 + stuck,
+        sorted: Some(agent_core::board_count::Sorted {
+            next,
+            planned: 5,
+            scheduled: 2,
+            human: 4,
+            stuck,
+            ..Default::default()
+        }),
+        why: None,
+    }
+}
+
+#[test]
+fn projects_headline_and_groups_are_the_bars_board_count() {
+    let of = |board| {
+        projects(&crate::projects::Projects {
+            cards: vec![Default::default(); 2],
+            board,
+            ..Default::default()
+        })
+    };
+    let parts = |c: &Card| -> Vec<(String, String)> {
+        c.parts
+            .iter()
+            .take_while(|p| p.label != "In flight")
+            .map(|p| (p.label.full().into(), p.value.full().into()))
+            .collect()
+    };
+    let own = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+        v.iter().map(|(l, n)| ((*l).into(), (*n).into())).collect()
+    };
+    let c = of(Some(board_of(3, 1)));
+    assert_eq!((c.big.full(), c.unit.as_str()), ("15", "not started"));
+    assert_eq!(c.level, Level::Ok);
+    assert_eq!(
+        parts(&c),
+        own(&[
+            ("Next", "3"),
+            ("Planned", "5"),
+            ("Scheduled", "2"),
+            ("On you", "4"),
+            ("Stuck", "1"),
+            ("Lab projects", "2"),
+        ])
+    );
+    // Stuck shows only when there are any, as on the chip.
+    assert!(parts(&of(Some(board_of(3, 0))))
+        .iter()
+        .all(|(l, _)| l != "Stuck"));
+    // Groups dispatch could not sort: the total still shows, at warn, and no group reads 0.
+    let mut unsorted = board_of(3, 0);
+    unsorted.sorted = None;
+    let c = of(Some(unsorted));
+    assert_eq!((c.big.full(), c.level), ("14", Level::Warn));
+    assert_eq!(parts(&c), own(&[("Lab projects", "2")]));
+    // A board not read is unknown, never 0.
+    let c = of(None);
+    assert_eq!((c.big.full(), c.level), ("?", Level::Warn));
+}
+
 #[test]
 fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     let p = |name: &str, waiting: usize, hot: usize, running: usize| crate::projects::Card {
@@ -755,6 +820,7 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
             p("binks", 2, 1, 0),
             p("busy", 0, 0, 3),
         ],
+        board: Some(board_of(3, 0)),
         ..Default::default()
     };
     let c = projects(&ps);
@@ -1256,7 +1322,7 @@ fn every_card_sits_in_exactly_one_overview_section() {
         .map(|s| in_section(s).count())
         .sum();
     assert_eq!(all, ORDER.len() - WIDGET_ONLY.len());
-    assert_eq!(in_section("ops").next(), Some("red"));
+    assert_eq!(in_section("ops").next(), Some("health"));
 }
 
 #[test]
@@ -1278,7 +1344,7 @@ fn the_overview_is_work_agents_then_ops_red_first() {
         "{:?}",
         ids(0)
     );
-    assert_eq!(ids(1), ["flow", "queue", "sessions", "done", "costs"]);
+    assert_eq!(ids(1), ["queue", "done", "flow", "sessions", "costs"]);
     assert_eq!(ids(2)[0], "ci", "the red card leads its section");
     assert!(
         !ids(2).contains(&"red"),
@@ -1315,7 +1381,7 @@ fn a_section_holds_only_its_own_sites_cards() {
     let ids: Vec<_> = site(&all, "work").iter().map(|c| c.tab).collect();
     assert_eq!(
         ids,
-        ["needs", "board", "projects"],
+        ["needs", "projects", "board"],
         "work's cards, in ORDER"
     );
 }

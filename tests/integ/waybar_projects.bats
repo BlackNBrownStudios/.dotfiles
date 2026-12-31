@@ -62,7 +62,7 @@ feed() {
         reasons: [], dates: []}},
       board_human: 0, board_profiles: [], board_epics: 0}
     | .figures = (if $e == [] then {projects_in_flight: ([.cards[] | select(.in_flight)] | length),
-        projects_headline: (.cards | length), projects_sprints: ([.cards[] | select(.sprint_says != null)] | length)}
+        projects_lab_projects: (.cards | length), projects_sprints: ([.cards[] | select(.sprint_says != null)] | length)}
       else {} end)' > "$FX/projects.json"
 }
 
@@ -135,7 +135,7 @@ Not running: done, base</tt>"
 # figures that differ from the cards print as sent.
 @test "the counts are the Projects card figures, never a count of the cards" {
   feed '[]' "$(card web alpha 21/60 5 2 1)" "$(card shop prod 13/25 4 0 0)"
-  jq '.figures = {projects_in_flight: 7, projects_headline: 30, projects_sprints: 0}' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
+  jq '.figures = {projects_in_flight: 7, projects_lab_projects: 30, projects_sprints: 0}' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Projects</b>  7 in flight, 30 total"
