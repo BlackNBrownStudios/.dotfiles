@@ -1,6 +1,6 @@
 # fleet-triage: acting on the numbers
 
-`fleet-triage` (`.local/src/fleet-triage/`, Rust parts in `.local/src/fleet/src/triage/`) is the acting half of fleet-bench: it files board rows and queues fixes, where fleet-bench only counts. It sources fleet-bench's entry, so every `BENCH_*` and `TRIAGE_*` setting reads the same; the defaults are in `.local/src/fleet-bench/fleet-bench`. Flags: `fleet-triage --help`. `kblab triage run` and `kblab triage list` wrap `triage` and `improve list`.
+`fleet-triage` (a Rust binary, `.local/src/fleet/src/triage/`) is the acting half of fleet-bench: it files board rows and queues fixes, where fleet-bench only counts. It reads every `BENCH_*` and `TRIAGE_*` setting the way fleet-bench does: the environment when set, else the default in `.local/src/fleet/src/bench/native/conf.rs` or `triage/defaults.conf`. Flags: `fleet-triage --help`. `kblab triage run` and `kblab triage list` wrap `triage` and `improve list`.
 
 ## improve: one KPI at a time
 

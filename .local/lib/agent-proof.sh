@@ -82,12 +82,6 @@ proof_changed() { _proof_core changed "$_AGENT_PROOF_T0" "$_AGENT_PROOF_PRE"; }
 # The order (FAILED, plan-mode STALLED, BLOCKED, WORKED, NOOP, STALLED) and why: Watch::verdict.
 proof_verdict() { _proof_core verdict "${1:-}" "${2:-0}" "$_AGENT_PROOF_T0" "$_AGENT_PROOF_PRE"; }
 
-# proof_state_dir - the one state dir, $AGENTCTL_STATE_DIR (agentctl@.service exports it); keep this
-# expression identical to .local/bin/agentctl's (they once disagreed, and verdicts went where no reader looked).
-proof_state_dir() {
-  printf '%s' "${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"
-}
-
 # proof_report NAME VERDICT [DETAIL] - publish the verdict where readers look: last-outcome,
 # bad_streak, the standing hold and activity.log (proof::report says what each is for). A FAILED,
 # STALLED or BLOCKED line ends `why: unrecorded` (a runner with a reason uses proof_outcome). This and the other writers below return 0 as their bash bodies

@@ -58,24 +58,6 @@ fn token(marker: &str, k: &str) -> String {
     String::new()
 }
 
-/// The rows of board_key_rows lines as bash keeps them (file, line, text, raw, cause, origin), so
-/// a caller in bash hands over the board it read.
-pub fn key_lines(text: &str) -> Vec<Row> {
-    text.lines()
-        .filter(|l| !l.is_empty())
-        .map(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            let at = |i: usize| f.get(i).copied().unwrap_or("").to_string();
-            Row {
-                text: at(2),
-                raw: at(3),
-                cause: at(4),
-                origin: at(5),
-            }
-        })
-        .collect()
-}
-
 /// board_key_rows of a `notes ptask <board> list --all`.
 pub fn rows(list: &str) -> Vec<Row> {
     let tags = Ere::new(BOARD_TAGS_ERE);
@@ -385,7 +367,7 @@ pub fn members(feed: &Value) -> Vec<(String, String)> {
 
 /// What a board upsert did: board_upsert's UPSERT_* counts, the keys a live item or an open row
 /// holds, and the keys whose write failed.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub added: u32,
     pub edited: u32,

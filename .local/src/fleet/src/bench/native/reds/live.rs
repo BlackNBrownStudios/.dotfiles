@@ -11,7 +11,7 @@ use fleet_base::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-/// The agentctl state dir, in agentctl's precedence (agent-proof.sh proof_state_dir).
+/// The agentctl state dir, in agentctl's precedence (proof.rs Env::state_dir).
 pub fn state_dir() -> PathBuf {
     crate::proof::Env::from_env().state_dir
 }
