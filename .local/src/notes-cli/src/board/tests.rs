@@ -1388,7 +1388,7 @@ fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
             .find(|r| r.wire.id.as_deref() == Some(id))
             .map(|r| {
                 (
-                    r.wire.priority.as_str(),
+                    r.wire.priority.clone(),
                     r.lifted.clone().map(|l| (l.prio, l.by)),
                     r.wire.rank,
                 )
