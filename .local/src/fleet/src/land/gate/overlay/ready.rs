@@ -83,8 +83,8 @@ pub(super) fn stuck(t: &Trees, ppr: &str, head: &str) -> Gate<Option<Vec<String>
     })
 }
 
-/// The human's yes to the public PR landing before PPR, whose head is HEAD and whose checks REDS are red: the line naming
-/// their yes, else the refusal. PPR must still be able to land right after (its protected files), and the yes covers
+/// The human's yes to the public PR landing before PPR, whose head is HEAD and whose checks REDS are red (named in the
+/// refusal, not the ask, so a yes outlives a change in which checks are red): the line naming their yes, else the refusal. PPR must still be able to land right after (its protected files), and the yes covers
 /// the public head and HEAD alone, so a new push of either asks again.
 pub(super) fn agreed(
     t: &Trees,
@@ -107,7 +107,8 @@ pub(super) fn agreed(
     let project = c.of("project");
     let what = format!("#{pr} lands before {ppr}, whose own checks are red");
     let question = format!("Land dotfiles #{pr} before {ppr}, whose own checks are red?");
-    let shown = format!("Red on {ppr} at {}: {}", cut(head), reds.join(", "));
+    // The heads alone, never the red list: a re-run that reads other reds on the same heads keeps the human's yes.
+    let shown = format!("Public head {}, private head {}", cut(&c.head), cut(head));
     let diff = format!(":pair {} {head}", c.head);
     let r = c.pair_gate(&Change {
         what: &what,
