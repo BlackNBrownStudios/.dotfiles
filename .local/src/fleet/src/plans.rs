@@ -387,6 +387,20 @@ fn pointed(rest: &str) -> Option<&str> {
     rest[1..run].rfind(".md").map(|i| &rest[..i + 4])
 }
 
+/// A pointer stub's shape, whether or not the plan it names is still there: at most 40 lines, the
+/// first 8 holding `Phase N of <path>.md`; `(N, path)` as written.
+pub fn stub_line(text: &str) -> Option<(u64, &str)> {
+    if text.matches('\n').count() > 40 {
+        return None;
+    }
+    records(text).take(8).find_map(|l| {
+        let rest = l.strip_prefix("Phase ")?;
+        let d = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let path = pointed(rest[d..].strip_prefix(" of ").filter(|_| d > 0)?)?;
+        Some((rest[..d].parse::<u64>().ok()?, path))
+    })
+}
+
 /// `(canonical plan, N)` when `file` is a pointer stub, a file of at most 40 lines
 /// whose first 8 hold a line `Phase N of <path>.md` (agent-queue writes one into ~/.claude*/plans/)
 /// whose plan exists (`~` read as `home`); else None. The queue items name the canonical plan and
@@ -394,15 +408,7 @@ fn pointed(rest: &str) -> Option<&str> {
 /// sessions with a stub read LANDED, next phase, while their phases were queue items.
 pub fn pointer(file: &str, home: &str) -> Option<(String, u64)> {
     let text = read(file)?;
-    if text.matches('\n').count() > 40 {
-        return None;
-    }
-    let (n, path) = records(&text).take(8).find_map(|l| {
-        let rest = l.strip_prefix("Phase ")?;
-        let d = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let path = pointed(rest[d..].strip_prefix(" of ").filter(|_| d > 0)?)?;
-        Some((rest[..d].parse::<u64>().ok()?, path))
-    })?;
+    let (n, path) = stub_line(&text)?;
     let path = match path.strip_prefix('~') {
         Some(r) => format!("{home}{r}"),
         None => path.to_string(),

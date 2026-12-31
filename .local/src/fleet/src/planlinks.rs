@@ -468,11 +468,13 @@ fn failure(note: &str) -> Option<String> {
 
 /// The reason of a plan whose only owner is a filing record: reconcile_plans filed it once and will
 /// not again, and no task or row of it is left.
-pub const FILED_ONCE: &str =
-    "filed once, but no live task, row or session holds it now: its filing record is all that is left";
+/// reconcile_plans leaves it, so the reason names the two ways out.
+pub const FILED_ONCE: &str = "filed once, but no live task, row or session holds it now: \
+     queue its open phases (agent-queue add --plan) or mark them dropped (- [-])";
 
 /// The reason of a plan with no checklist whose session left nothing on record.
-pub const BARE: &str = "no Phases list, and its session ended with no task and no Results";
+pub const BARE: &str = "no Phases list, and its session ended with no task and no Results: \
+     add the Results it reached, or a Phases list to queue";
 
 /// The reason of a plan whose open window has queued none of its `n` open phases.
 fn window_why(n: usize) -> String {
@@ -488,11 +490,11 @@ enum Work {
 }
 
 /// The work of `plan`, None when it has none to lose: no file, a pointer stub (the plan it names has
-/// its own approval), superseded, every phase closed or dropped, or no checklist with a Results
+/// its own approval, and one whose plan is gone holds no work of its own), superseded, every phase closed or dropped, or no checklist with a Results
 /// section or Changes that say nothing changes.
-fn work(plan: &str, home: &str) -> Option<Work> {
+fn work(plan: &str) -> Option<Work> {
     let text = plans::read(plan)?;
-    if plans::pointer(plan, home).is_some() || plans::superseded(plan) {
+    if plans::stub_line(&text).is_some() || plans::superseded(plan) {
         return None;
     }
     let phases = plans::phases(plan, true);
@@ -520,11 +522,10 @@ pub fn unfiled(
     filed: &str,
     unfiled: &str,
 ) -> Option<Vec<Unfiled>> {
-    let home = agent_core::session::home().display().to_string();
     let lost: Vec<(Value, Option<String>)> = newest_held(l, f, recent)?
         .into_iter()
         .filter_map(|(e, held)| {
-            let why = match (work(&text_at(&e, "plan"), &home)?, held) {
+            let why = match (work(&text_at(&e, "plan"))?, held) {
                 (Work::Phases { open, marked }, true) => {
                     (open >= 2 && !marked).then(|| window_why(open))?
                 }
@@ -1226,6 +1227,9 @@ mod tests {
         assert!(count(&s, &[("b.md", &results, "gone")], &fake(NO_ROWS), "").is_empty());
         let question = "# Q\n\n## Changes\n\nNone: it answers a question.\n";
         assert!(count(&s, &[("b.md", question, "gone")], &fake(NO_ROWS), "").is_empty());
+        // a pointer stub holds no work of its own, even when the plan it names is gone
+        let stub = "# S\n\nPhase 2 of ~/.agent/plans/_live/gone-for-good.md: the rest\n";
+        assert!(count(&s, &[("b.md", stub, "gone")], &fake(NO_ROWS), "").is_empty());
     }
 
     #[test]
