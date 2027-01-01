@@ -57,7 +57,7 @@ function directoryHtml() {
 }
 
 // A vital's state as its pill, by its tone: neutral is a row with no reading.
-const vitalPill = (tone) => (tone === "neutral" ? statePill("no data") : statePill(tone === "ok" ? "on target" : "off target", tone));
+const vitalPill = (tone) => (tone === "neutral" ? statePill(NO_DATA) : statePill(tone === "ok" ? "on target" : "off target", tone));
 // The vitals as one line: the tally (warn while any is off or unread), the Grafana trend, and the
 // off rows folded under it, open until the reader folds them (dashboards rules 3 and 4). The trend
 // link sits beside the fold, never in its summary, so following it does not toggle the fold.
