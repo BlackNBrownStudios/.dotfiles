@@ -296,7 +296,7 @@ impl<'a> Queue<'a> {
 
     /// An item with no row whose return files it one, by the return's own rule (humanwork
     /// return_files_row: hold::files_row_kind, on a project with a lab sheet): an ask's follow-up, a
-    /// hand add. A job (a deploy step, a check) also needs its `run`, since a row cannot carry its
+    /// hand add, an adopted PR. A job (a deploy step, a check) also needs its `run`, since a row cannot carry its
     /// command: the promote reopens the same job with it (owners::carries_work).
     fn row_filed(&self, it: &Value) -> bool {
         (key_text(it, "mode") != "job" || has(it, &["run"]))
@@ -417,7 +417,7 @@ impl<'a> Queue<'a> {
     ///   the verdict starts it;
     /// - a land step on the PR its pair's validate reviewed (REVIEWED_PR): admit queues it held
     ///   (`queue_holds`), the reap leaves it (OPEN_PR), and that PR's merge starts it;
-    /// - a machine filer's item with no row (no return files one, hold::files_row_kind) on a dated
+    /// - a machine filer's item with no row (no return files one but adopt-prs', hold::files_row_kind) on a dated
     ///   `at:` or a PR still open: the clock or the merge starts it, and a return would drop the gate
     ///   its filer files it again without. Any other hold on one (a pause, an rbw entry, a file, an
     ///   ask) waits on a person or a step, so it counts.
@@ -835,14 +835,36 @@ mod tests {
         assert_eq!(q(&items).roots()[0].1, gate);
     }
 
+    /// dotfiles-private#903's adopt item and freqtrade#29's keeper, each parked by its session with an `after:`
+    /// and requeued for its next try, sat queued with no row and tripped queue-held (ar-13416).
     #[test]
-    fn a_machine_filer_files_a_row_only_behind_an_ask_where_its_item_has_no_other_home() {
-        for from in ["auto:adopt", "auto:validate", "auto:epics"] {
+    fn an_adopted_pr_with_no_row_behind_an_open_after_returns_to_a_new_row() {
+        let adopt = |more: &str| {
+            format!(r##"{{"row":"","from":"auto:adopt","tags":"adopt","pr":"h/o/r#903"{more}}}"##)
+        };
+        let items = [
+            it("pr-o-r-903", "after ar-13048", &adopt("")),
+            it(
+                "pr-o-r-29-keep-e60b47c",
+                "after hc-2505",
+                &adopt(r#","keeps":"tr-717""#),
+            ),
+            // none of these: no lab sheet, a filer that files its item again
+            it("nosheet", "after ar-1", &adopt(r#","project":"nosheet""#)),
+            it("red", "after ar-1", r#"{"row":"","from":"auto:red"}"#),
+        ];
+        assert_eq!(roots(&items), ["pr-o-r-903", "pr-o-r-29-keep-e60b47c"]);
+    }
+
+    #[test]
+    fn a_machine_filer_files_a_row_only_behind_an_ask_but_adopt_behind_any_gate() {
+        for from in ["auto:validate", "auto:epics"] {
             assert!(
                 hold::files_row_kind(from, true) && !hold::files_row_kind(from, false),
                 "{from}"
             );
         }
+        assert!(hold::files_row_kind("auto:adopt", false));
         assert!(!hold::files_row_kind("auto:red", true));
         assert!(hold::files_row_kind("session", false));
     }

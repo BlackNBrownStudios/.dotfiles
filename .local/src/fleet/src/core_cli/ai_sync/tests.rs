@@ -252,20 +252,6 @@ fn old_managed_tables_and_dead_feature_keys_go_the_humans_features_stay() {
     );
 }
 
-#[test]
-fn a_config_toml_or_owned_file_that_cannot_be_read_fails_and_config_toml_is_left_as_it_is() {
-    for bad in ["home/.codex/config.toml", "owned.toml"] {
-        let h = Home::new("unreadable");
-        h.write("home/.codex/config.toml", "mine = 1\n");
-        fs::write(h.p(bad), b"mine = \"\xff\"\n").unwrap();
-        let was = fs::read(h.p("home/.codex/config.toml")).unwrap();
-        let s = h.rules();
-        assert!(s.failed, "{bad}");
-        assert!(s.first_err().contains("unreadable"), "{}", text(&s));
-        assert_eq!(fs::read(h.p("home/.codex/config.toml")).unwrap(), was);
-    }
-}
-
 // -- rules: opencode
 
 #[test]
@@ -363,6 +349,49 @@ fn a_linked_agents_md_and_opencode_json_are_written_through_their_links() {
         .unwrap()
         .file_type()
         .is_symlink());
+}
+
+#[test]
+fn an_autopull_run_leaves_opencodes_linked_files_to_the_pull_and_the_checkout_clean() {
+    use agent_core::git_fixture::git;
+    let h = Home::new("auto-linked");
+    let repo = opencode_repo(&h, "tracked rules");
+    let mut s = Said::default();
+    rules::sync(&h.paths(), true, &mut s);
+    let s = ok(s);
+    assert_eq!(
+        h.read("private-overlay/.config/opencode/AGENTS.md"),
+        "tracked rules\n"
+    );
+    assert!(!repo.join(".config/opencode/opencode.json").exists());
+    assert!(text(&s).contains("came with the private checkout's pull"));
+    git(&repo, &["diff", "--exit-code"]);
+    assert_eq!(h.read("home/.codex/AGENTS.md"), "rules\n");
+}
+
+// -- rules: codex's config.toml
+
+#[test]
+fn a_codex_config_that_cannot_be_read_is_left_whole() {
+    let h = Home::new("bad-utf8");
+    let body = b"# caf\xe9\n[projects.\"/x\"]\ntrust_level = \"trusted\"\n";
+    fs::write(h.p("home/.codex/config.toml"), body).unwrap();
+    let s = h.rules();
+    assert!(
+        s.failed && text(&s).contains("config.toml: unreadable"),
+        "{}",
+        text(&s)
+    );
+    assert_eq!(fs::read(h.p("home/.codex/config.toml")).unwrap(), body);
+}
+
+#[test]
+fn the_codex_config_is_written_for_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Home::new("private-config");
+    ok(h.rules());
+    let m = fs::metadata(h.p("home/.codex/config.toml")).unwrap();
+    assert_eq!(m.permissions().mode() & 0o777, 0o600);
 }
 
 // -- rules: agy

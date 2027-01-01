@@ -17,10 +17,11 @@ use std::path::{Path, PathBuf};
 use agent_core::paths::executable;
 use fleet_base::json::{self, Value};
 
-use super::super::autopull::{capped, merged};
+use super::super::autopull::capped;
 use super::super::plans::relink;
 use super::rules::NOT_PREFIX;
 use super::{Paths, Said};
+use crate::joined;
 
 pub(super) fn sync(p: &Paths, s: &mut Said) {
     link_skills(p, s);
@@ -330,7 +331,7 @@ fn install_checked(p: &Paths, codex: &Path, dst: &Path, body: &str) -> Result<()
             tmp.display()
         ));
     }
-    let (rc, _) = merged(&mut capped(
+    let (rc, _) = joined(&mut capped(
         p.child_secs,
         &codex.to_string_lossy(),
         &[

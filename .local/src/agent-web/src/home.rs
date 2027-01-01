@@ -122,7 +122,7 @@ pub(super) async fn home_picks(
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
-/// The Overview's vitals: `hub_core::vitals` over the cached infra read; a Prometheus that did
+/// A Home's vitals: `hub_core::vitals` over the cached infra read, a tile a question; a Prometheus that did
 /// not answer is a 502 the page says, never a blank.
 pub(super) async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     let infra = s.infra.infra().await;
@@ -131,7 +131,8 @@ pub(super) async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serd
         return Err(bad(StatusCode::BAD_GATEWAY, format!("Prometheus: {why}")));
     }
     Ok(Json(serde_json::json!({
-        "vitals": hub_core::vitals::read(&infra),
+        "vitals": hub_core::vitals::read(&infra)
+            .map(|v| serde_json::json!({ "head": v.head, "all_ok": v.all_ok, "tiles": v.tiles() })),
         "grafana": hub_core::infra::grafana(),
     })))
 }

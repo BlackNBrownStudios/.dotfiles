@@ -2,6 +2,7 @@
 
 use super::*;
 use agent_core::board_feed::{LastWindow, TargetWork};
+use agent_core::day::{self, Day};
 
 /// `notes projects --version-of <name>` - print the version currently OPEN: what the
 /// project is working towards. NOT the last version shipped. With `--cut`, the number a
@@ -92,7 +93,7 @@ pub(super) fn shipped_notes(dir: &Path, v: V) -> [String; 2] {
 
 /// A project's releases: the open version, every later version an open row on either lane is
 /// aimed at, then the shipped ones, newest first.
-pub(super) fn roadmap(dir: &Path, today: chrono::NaiveDate) -> Vec<Release> {
+pub(super) fn roadmap(dir: &Path, today: Day) -> Vec<Release> {
     let human = read_or_empty(sheet_path(dir));
     let cur = sheet_version(&human);
     let Some(c) = cur else {
@@ -143,7 +144,7 @@ pub(super) fn roadmap_tsv(releases: &[Release]) -> String {
 /// versions and, per release, its goal, closes, scope growth, leaf rows and epics.
 pub fn show_roadmap(p: &Profile, name: &str, json: bool) -> Result<()> {
     let dir = project_dir(p, name)?;
-    let releases = roadmap(&dir, chrono::Local::now().date_naive());
+    let releases = roadmap(&dir, day::today());
     if json {
         println!("{}", serde_json::to_string(&releases)?);
         return Ok(());
@@ -359,7 +360,7 @@ pub(crate) struct ReleaseDue {
 /// The day of `dir`'s last cut: the newest `rolled:` stamp across its `versions/` notes. Only
 /// when no note carries one (all frozen before stamps) is the newest note's mtime the date: a
 /// rewrite drags an mtime forward, so it never outranks a stamp.
-pub(super) fn last_cut(dir: &Path) -> Option<chrono::NaiveDate> {
+pub(super) fn last_cut(dir: &Path) -> Option<Day> {
     let notes = version_notes(&dir.join("versions"));
     let stamped = notes
         .iter()
@@ -396,7 +397,7 @@ pub(super) fn rolled_stamps(text: &str) -> Vec<i64> {
 }
 
 /// The local calendar day of a unix epoch.
-pub(super) fn epoch_day(epoch: i64) -> Option<chrono::NaiveDate> {
+pub(super) fn epoch_day(epoch: i64) -> Option<Day> {
     chrono::DateTime::from_timestamp(epoch, 0).map(|t| t.with_timezone(&chrono::Local).date_naive())
 }
 
@@ -410,10 +411,10 @@ pub(super) fn release_due(
     ix: &crate::epics::Index,
     cur: Option<V>,
     target: Option<super::fields::Target>,
-    today: chrono::NaiveDate,
+    today: Day,
 ) -> ReleaseDue {
     let last = last_cut(dir);
-    let by_cadence = last.map(|d| d + chrono::Duration::days(cadence_days));
+    let by_cadence = last.map(|d| day::add(d, cadence_days));
     // `window::due_on` returns a target day alone for a project never cut; here that stays no
     // due day, because its history is rebuilt first.
     let due_on = cur
@@ -433,8 +434,7 @@ pub(super) fn release_due(
     // A short window (a day in playtest week) is not "a cadence behind" after two quiet days:
     // the backfill splits by week, so a backlog is more than a week of work.
     let span = cadence_days.max(BACKLOG_FLOOR_DAYS);
-    let backlog =
-        due && (never_cut || by_cadence.is_some_and(|d| d + chrono::Duration::days(span) <= today));
+    let backlog = due && (never_cut || by_cadence.is_some_and(|d| day::add(d, span) <= today));
     ReleaseDue {
         cadence_days,
         last_cut: last.map(|d| d.to_string()),
@@ -454,7 +454,7 @@ pub(super) fn split_status_date(line: &str) -> (String, String) {
         .and_then(|r| r.get(..11))
         .filter(|d| d.ends_with('_'))
         .map(|d| &d[..10])
-        .filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok());
+        .filter(|d| day::parse(d).is_some());
     match date {
         Some(d) => {
             let rest = line[12..]
@@ -524,7 +524,7 @@ pub(super) fn target_work_of(
     to: V,
     progress: &Progress,
     ix: &crate::epics::Index,
-    today: chrono::NaiveDate,
+    today: Day,
 ) -> TargetWork {
     let mut w = TargetWork::default();
     add_progress(&mut w, progress);
@@ -675,13 +675,7 @@ impl Progress {
         self.by_kind.entry(kind.to_string()).or_default()
     }
 
-    pub(super) fn close(
-        &mut self,
-        kind: &str,
-        on: Option<chrono::NaiveDate>,
-        weight: u32,
-        today: chrono::NaiveDate,
-    ) {
+    pub(super) fn close(&mut self, kind: &str, on: Option<Day>, weight: u32, today: Day) {
         let Some(day) = on else {
             return;
         };
@@ -704,15 +698,15 @@ impl Progress {
     }
 
     /// Count a row filed in the last 28 days toward scope growth.
-    pub(super) fn filed(&mut self, line: &str, weight: u32, today: chrono::NaiveDate) {
+    pub(super) fn filed(&mut self, line: &str, weight: u32, today: Day) {
         self.filed_as(line, None, weight, today);
     }
 
     /// [`Progress::filed`] for a row whose kind its [`LeafRow`] already read: a row's text is
     /// parsed once, not once per count.
-    fn filed_as(&mut self, line: &str, kind: Option<&str>, weight: u32, today: chrono::NaiveDate) {
+    fn filed_as(&mut self, line: &str, kind: Option<&str>, weight: u32, today: Day) {
         let on = project_tasks::filed_on(line)
-            .and_then(|d| chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok())
+            .and_then(|d| day::parse(&d))
             .or_else(|| md::find_since(line, today));
         if on.is_some_and(|d| (0..28).contains(&(today - d).num_days())) {
             self.filed_weight_28d += weight;
@@ -729,7 +723,7 @@ impl Progress {
         cur: Option<V>,
         ver: Option<V>,
         ix: &crate::epics::Index,
-        today: chrono::NaiveDate,
+        today: Day,
     ) {
         let lines: Vec<&str> = content.lines().collect();
         for (_, l) in sheet::open_rows(content) {
@@ -774,7 +768,7 @@ impl Progress {
         &mut self,
         rows: impl Iterator<Item = &'a str>,
         ix: &crate::epics::Index,
-        today: chrono::NaiveDate,
+        today: Day,
     ) {
         for l in rows.filter(|l| !md::is_dropped(l) && ix.counts(l)) {
             let row = LeafRow::of(l);
@@ -796,24 +790,14 @@ impl Progress {
     /// The version note: its archived `## Done rows` (and the sheet's `## Sheet done rows`)
     /// count as closed, and its frozen
     /// `## Proof` table dates the closes that predate the `done:` stamp.
-    pub(super) fn note(
-        &mut self,
-        content: &str,
-        ix: &crate::epics::Index,
-        today: chrono::NaiveDate,
-    ) {
+    pub(super) fn note(&mut self, content: &str, ix: &crate::epics::Index, today: Day) {
         let done = project_tasks::note_done_rows(content);
         self.closed(done.iter().map(String::as_str), ix, today);
         self.proof(content, ix, today);
     }
 
     /// Date the closes of a note's frozen `## Proof` table, which predate the `done:` stamp.
-    pub(super) fn proof(
-        &mut self,
-        content: &str,
-        ix: &crate::epics::Index,
-        today: chrono::NaiveDate,
-    ) {
+    pub(super) fn proof(&mut self, content: &str, ix: &crate::epics::Index, today: Day) {
         let lines: Vec<&str> = content.lines().collect();
         let Some(span) = md::section_span(&lines, "Proof") else {
             return;
@@ -832,7 +816,7 @@ impl Progress {
             if !ix.counts(task) {
                 continue;
             }
-            if let Ok(d) = chrono::NaiveDate::parse_from_str(when, "%Y-%m-%d") {
+            if let Some(d) = day::parse(when) {
                 self.close(&row_kind(task), Some(d), size_weight(task), today);
             }
         }
@@ -846,7 +830,7 @@ pub(crate) fn progress_of(
     cur: Option<V>,
     ver: Option<V>,
     ix: &crate::epics::Index,
-    today: chrono::NaiveDate,
+    today: Day,
 ) -> Progress {
     let mut pr = Progress::default();
     pr.sheet(
@@ -874,7 +858,7 @@ pub(super) fn project_progress(
     dir: &Path,
     cur: Option<V>,
     ix: &crate::epics::Index,
-    today: chrono::NaiveDate,
+    today: Day,
 ) -> Progress {
     let mut pr = progress_of(dir, cur, cur, ix, today);
     for v in cur.map(|c| shipped_versions(dir, c)).unwrap_or_default() {
@@ -885,11 +869,7 @@ pub(super) fn project_progress(
 
 /// The closed rows of a shipped version, from its frozen notes, with their `## Proof` dates.
 /// A row in both counts once.
-pub(super) fn shipped_progress(
-    notes: &[String],
-    ix: &crate::epics::Index,
-    today: chrono::NaiveDate,
-) -> Progress {
+pub(super) fn shipped_progress(notes: &[String], ix: &crate::epics::Index, today: Day) -> Progress {
     let mut seen = std::collections::HashSet::new();
     let mut pr = Progress::default();
     pr.closed(
@@ -949,7 +929,7 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
     let summary = dir.join("summary.md");
     let note = summary_status(dir);
     let (status_date, status) = split_status_date(&note.headline);
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let stage = stage_of(dir).unwrap_or_default();
     let progress = project_progress(dir, cur, &ix, today);
     let cadence = cadence_for_dir(dir, &stage);
@@ -1009,8 +989,8 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
 /// The days of `dir`'s cuts, oldest first: each `versions/` note's `<!-- rolled:EPOCH -->` stamp.
 /// A note with no stamp (frozen before stamps) has no date here, since its mtime moves on a
 /// rewrite.
-pub(super) fn cut_days(dir: &Path) -> Vec<chrono::NaiveDate> {
-    let mut days: Vec<chrono::NaiveDate> = version_notes(&dir.join("versions"))
+pub(super) fn cut_days(dir: &Path) -> Vec<Day> {
+    let mut days: Vec<Day> = version_notes(&dir.join("versions"))
         .iter()
         .filter_map(|(_, path)| {
             let stamp = rolled_stamps(&fs::read_to_string(path).ok()?)
@@ -1025,7 +1005,7 @@ pub(super) fn cut_days(dir: &Path) -> Vec<chrono::NaiveDate> {
 }
 
 /// Median days between the last `window` cuts; None with fewer than two dated cuts.
-pub(super) fn measured_cadence(days: &[chrono::NaiveDate], window: usize) -> Option<i64> {
+pub(super) fn measured_cadence(days: &[Day], window: usize) -> Option<i64> {
     let tail = &days[days.len().saturating_sub(window + 1)..];
     let mut gaps: Vec<i64> = tail.windows(2).map(|w| (w[1] - w[0]).num_days()).collect();
     if gaps.is_empty() {
@@ -1043,7 +1023,7 @@ pub(super) const CADENCE_WINDOW: usize = 8;
 /// measured. [`crate::project_space`] adds the files and joins the rest.
 pub(crate) fn space_head(profile: &str, name: &str, dir: &Path) -> serde_json::Value {
     let s = project_stats(profile, name, dir);
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let cuts = cut_days(dir);
     serde_json::json!({
         "stage": s.stage,
