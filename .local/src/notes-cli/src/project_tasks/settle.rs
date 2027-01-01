@@ -1,6 +1,7 @@
 //! epic proof, settling children, rewriting and re-briefing rows
 
 use super::*;
+use agent_core::day::Day;
 use std::ops::ControlFlow;
 
 /// Move the `#after/<id>` gate of every open row on the project's live sheets off `id`, a row that
@@ -335,7 +336,7 @@ pub(super) fn close_spent_parents(
     log: &Logger,
     name: &str,
     mut parent: Option<String>,
-    day: chrono::NaiveDate,
+    day: Day,
     dup: Option<&str>,
 ) -> Result<()> {
     let mut name = name.to_string();

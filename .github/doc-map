@@ -18,3 +18,6 @@
 # The list store verbs: the registry and its check.
 .config/notes/stores.json .local/src/docs/stores.md
 .local/bin/store-verbs-check .local/src/docs/stores.md
+# The fleet lease and the store sync: their design docs beside the queue's code.
+.local/src/fleet/src/lease/* .local/src/agent-queue/docs/lease.md
+.local/bin/store-sync .local/src/agent-queue/docs/store.md

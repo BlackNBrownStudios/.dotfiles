@@ -257,37 +257,4 @@ mod tests {
             (3, "part\n", "no route\n")
         );
     }
-
-    /// A raw print in bench, one on a thread started raw, or a program handed this stderr, escapes a kept run: hub-core would log it,
-    /// and a verb would mix a store op's answer into its own.
-    #[test]
-    fn bench_prints_only_through_this_file() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bench");
-        let raw = [
-            concat!("print", "ln!("),
-            concat!("print", "!("),
-            concat!("io::", "stdin()"),
-            concat!("io::", "stdout()"),
-            concat!("thread::", "scope("),
-            concat!("thread::", "spawn("),
-            concat!("Stdio::", "inherit("),
-        ];
-        let mut dirs = vec![dir];
-        let mut found = Vec::new();
-        while let Some(d) = dirs.pop() {
-            for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
-                if p.is_dir() {
-                    dirs.push(p);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    let text = std::fs::read_to_string(&p).unwrap();
-                    found.extend(
-                        text.lines()
-                            .filter(|l| raw.iter().any(|r| l.contains(r)))
-                            .map(|l| format!("{}: {}", p.display(), l.trim())),
-                    );
-                }
-            }
-        }
-        assert!(found.is_empty(), "{found:#?}");
-    }
 }

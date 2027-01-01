@@ -66,10 +66,11 @@ impl Ctx {
         told(self.head_checks_ran(sha))
     }
 
-    /// The open PRs on BASE other than this one whose run is in flight, one `NUMBER HEAD-OID` a line.
-    pub fn open_pending(&self, base: &str) -> Result<String, String> {
+    /// The open PRs on BASE other than this one whose run is in flight, one `NUMBER HEAD-OID` a line, as
+    /// another landing read them up to SECS seconds ago.
+    pub fn open_pending(&self, base: &str, secs: u64) -> Result<String, String> {
         told(self.read(self.own(), "pr-open-pending", &[base], |pr, _| {
-            checks::open_pending(pr, base)
+            checks::open_pending(pr, base, secs)
         }))
     }
 }

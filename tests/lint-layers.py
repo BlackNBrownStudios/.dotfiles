@@ -2,8 +2,7 @@
 """A fleet tool's Rust imports no tool in a higher layer, runs no fleet tool's binary and sources no bash lib, and
 fleet, fleet-store and fleet-base run no program for what std and their own modules do: tests/lint.sh rule 18.
 
-The layers are .config/shape-grow/coupling.conf's (stores < actors < observers), the same table shape-grow holds the
-bash call edges to. A tool's Rust is the module its `module <tool> <dir>...` line names under .local/src/fleet/src/
+The layers are .config/shape-grow/coupling.conf's (stores < actors < observers). A tool's Rust is the module its `module <tool> <dir>...` line names under .local/src/fleet/src/
 or .local/src/fleet-store/src/ (`<dir>/` and `<dir>.rs`), its test code left out (a `#[cfg(test)] mod` block or file). Three edges are read:
 
 - import: every `crate::<dir>` path in it, a `use` or an inline path, and each name in a `crate::{...}` group, that

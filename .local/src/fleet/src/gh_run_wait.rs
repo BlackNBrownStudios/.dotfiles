@@ -19,7 +19,7 @@
 //!
 //! Why it polls: nothing a process can block on tells it a run finished (a workflow_run webhook needs a
 //! public endpoint), and `gh run watch` is denied by block-poll.py for reading the API every 3s. Each
-//! `gh run view` spends one call from the actions REST bucket (fleet-assess gh_budget), so the cadence
+//! read spends one call from the actions REST bucket (fleet-assess gh_budget), so the cadence
 //! is slow: one read a minute, then a fifth of the time waited, up to five minutes (gh_wrap::poll_gap).
 //!
 //! Exit: 0 success, neutral or skipped (with --started: the run started); 1 any other conclusion; 2
@@ -120,21 +120,14 @@ enum Read {
 /// with that attempt and its status (never its conclusion, which is not the answer) in the
 /// conclusion's place.
 fn gh_read(id: &str, attempt: u64) -> Read {
+    let run = format!("repos/{{owner}}/{{repo}}/actions/runs/{id}");
     let jq = format!(
-        r#"if (.attempt // 1) < {attempt} then "requested \(.url) attempt \(.attempt // 1), \(.status)" else "\(.status) \(.url) \(.conclusion)" end"#
+        r#"(.run_attempt // 1) as $n | if $n < {attempt} then "requested \(.html_url) attempt \($n), \(.status)" else "\(.status) \(.html_url) \(.conclusion // "")" end"#
     );
     let mut cmd = Command::new("gh");
-    cmd.args([
-        "run",
-        "view",
-        id,
-        "--json",
-        "attempt,status,conclusion,url",
-        "--jq",
-        &jq,
-    ])
-    .stdin(Stdio::inherit())
-    .stderr(Stdio::inherit());
+    cmd.args(["api", &run, "--jq", &jq])
+        .stdin(Stdio::inherit())
+        .stderr(Stdio::inherit());
     match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => Read::Line(String::from_utf8_lossy(&o.stdout).into_owned()),
         Ok(o) if fleet_base::rc_of(o.status) == fleet_base::EX_TEMPFAIL => Read::Deferred,

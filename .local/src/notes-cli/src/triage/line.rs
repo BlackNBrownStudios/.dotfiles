@@ -5,6 +5,7 @@
 
 use super::model::clean;
 use super::{field, run_cmd, Out, Pass, EX_NO_PROJECT};
+use agent_core::day;
 use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::process::Command;
@@ -603,7 +604,7 @@ impl Pass {
         if ty != "decide" {
             return true;
         }
-        let proof = format!("ingest:{}", chrono::Local::now().format("%F"));
+        let proof = format!("ingest:{}", day::text(day::today()));
         self.pt(&p, &lane, &["done", id, "--proof", &proof])
     }
 

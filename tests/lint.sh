@@ -753,6 +753,34 @@ rule_helpers() {
   fi
 }
 
+# RULE 26: no script asks tmux for one key's bind (`list-keys -T <table> <key>`): tmux 3.7b shows a listing of exactly one
+# bind as a status message and leaves stdout empty, so the caller reads "not bound". Only the nightly sweep runs 3.7b, so
+# a PR's checks cannot see it (#8046, ar-13409). List the table and pick the key: bind_cmd in tests/helpers/tmux_harness.bash,
+# tmux_bind_rows in .local/bin/keys. The planted lines are the controls: two it must catch, five it must pass.
+rule_one_key_bind() {
+  local ok_re='^[^#]*list-keys[^|;#)]*[[:space:]]-T[[:space:]]+[^][:space:]|;)'"'"']+[[:space:]]+(--[[:space:]]|[^][:space:]|;&<>)}#\\0-9-]|[0-9]([^<>]|$))' ok_hits ok_rc=0
+  if [ "$(grep -cE "$ok_re" <<<$'  t list-keys -T prefix "$1" | sed p\n  tmux -S "$s" list-keys -T "$w" -- "$k" 2>/dev/null')" != 2 ]; then
+    echo "house-rules: FAILED - the one-key-bind match missed a planted line (tests/lint.sh rule 26 is broken)" >&2
+    rc=1
+  elif grep -E "$ok_re" <<<$'  t list-keys -T root | bind_cmd "$1"\n  tmux list-keys -N -T "$t" 2>/dev/null |\n  run tmux list-keys -T prefix\n  x="$(tmux list-keys -T root)" y=1\n  list-keys) echo "bind-key -T prefix K x" ;;'; then
+    echo "house-rules: FAILED - the one-key-bind match took a planted good line (tests/lint.sh rule 26 is broken)" >&2
+    rc=1
+  fi
+  [ "$rc" -eq 0 ] || return
+  ok_hits=$(git grep -nE "$ok_re" -- ':!tests/vendor' ':!*.md' ':!tests/lint.sh') || ok_rc=$?
+  if [ "$ok_rc" -gt 1 ]; then
+    echo "house-rules: FAILED - the one-key-bind scan did not run cleanly (git grep status $ok_rc)" >&2
+    rc=1
+  elif [ "$ok_rc" -eq 0 ]; then
+    echo "house-rules: FAILED - a script asks tmux for one key's bind, which tmux 3.7b does not print:" >&2
+    printf '%s\n' "$ok_hits" | sed 's/^/  /' >&2
+    echo "  List the whole table and pick the key (bind_cmd in tests/helpers/tmux_harness.bash). See tests/lint.sh rule 26." >&2
+    rc=1
+  else
+    echo "house-rules: no script asks tmux for one key's bind"
+  fi
+}
+
 # RULE 24: Rust test code writes a fake program through agent_core::exec_stub::write_exec (fleet-base's `fixtures`
 # turns it on for fleet), never by setting an exec mode itself: a stub written by hand races another test's fork into
 # ETXTBSY (seen on #6257), which write_exec waits out (P36 of ar-12361 folded about twenty copies). It reads every
@@ -804,7 +832,7 @@ rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules untraced-source
 py_rules mktemp-owner
-rules redirect-order fork-loop built-copy linux-ffi scratch-copy raw-git exec-stub
+rules redirect-order fork-loop built-copy linux-ffi scratch-copy raw-git one-key-bind exec-stub
 py_rules dead-code port-ratchet old-names layers doc-paths helpers lost-io
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
