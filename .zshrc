@@ -186,8 +186,11 @@ export PATH="$BUN_INSTALL/bin:$PATH"
 
 # Keep ~/.dotfiles current across machines: throttled (6h), ff-only, silent.
 # Fully detached subshell so it never blocks startup or prints job-control noise.
+# A work machine carries work-deploy in its place (docs/operations/work-machine.md).
 if [[ -o interactive ]] && command -v dotfiles-autopull >/dev/null 2>&1; then
   (dotfiles-autopull &) >/dev/null 2>&1
+elif [[ -o interactive ]] && command -v work-deploy >/dev/null 2>&1; then
+  (mkdir -p "$HOME/.cache" && work-deploy --apply --quiet >>"$HOME/.cache/work-deploy.log" 2>&1 &) >/dev/null 2>&1
 fi
 
 # Bitbucket Cloud headless auth (API token; app passwords deprecated)

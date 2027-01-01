@@ -12,7 +12,7 @@
 //! forge-guard landed them (2026-12-31, ar-12969).
 
 use super::{die, fail, git, Gate, Trees};
-use crate::ask::consent::Change;
+use crate::ask::consent::{self, Change};
 use crate::land::gate::ctx::{cut, last};
 use crate::land::gate::validate::{protected_list, HUMANS_TURN};
 use crate::land::plumb::{lastline, origin_url};
@@ -109,7 +109,7 @@ pub(super) fn agreed(
     let question = format!("Land dotfiles #{pr} before {ppr}, whose own checks are red?");
     // The heads alone, never the red list: a re-run that reads other reds on the same heads keeps the human's yes.
     let shown = format!("Public head {}, private head {}", cut(&c.head), cut(head));
-    let diff = format!(":pair {} {head}", c.head);
+    let diff = consent::heads(&c.head, head);
     let r = c.pair_gate(&Change {
         what: &what,
         of: &of,
