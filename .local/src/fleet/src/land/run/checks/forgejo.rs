@@ -139,7 +139,6 @@ fn a_red_its_own_contexts_newer_run_replaces_waits_a_pending_poll_and_lands_on_t
     )
     .ok(READ, GREEN);
     let mut l = forgejo(&s, "");
-    l.k.pending_poll = 60;
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(READ), 2);
     assert_eq!(s.sleeps(), ["sleep 60"]);

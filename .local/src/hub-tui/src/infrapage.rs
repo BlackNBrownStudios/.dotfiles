@@ -3,10 +3,9 @@
 //! gives it one set of keys (Esc back, `o` its Grafana board, Left/Right another inner tab), so
 //! a third page is a variant here and its draw module, not a copy of the app's fields.
 
-use std::path::Path;
-
 use hub_core::alerts::Alert;
 use hub_core::infra::Infra;
+use hub_core::job_archive::JobArchive;
 use hub_core::links::{self, Kind, Link};
 use hub_core::machine_page::{self, MachinePage};
 use hub_core::pool_page::{self, PoolPage};
@@ -89,7 +88,13 @@ impl InfraPage {
     }
 
     /// The page read now: hub_core's reader for its kind, from the Infra rows last read.
-    pub fn read(&self, infra: &Infra, firing: Option<&[Alert]>, jobs: &Path, now: u64) -> Self {
+    pub fn read(
+        &self,
+        infra: &Infra,
+        firing: Option<&[Alert]>,
+        jobs: &JobArchive,
+        now: u64,
+    ) -> Self {
         match self {
             Self::Machine(h, _) => {
                 let alerts = firing.ok_or_else(|| "the alerts have not answered yet".to_string());
