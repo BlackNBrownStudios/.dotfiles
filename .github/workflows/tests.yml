@@ -746,7 +746,8 @@ jobs:
         env:
           SKIP: ${{ matrix.part == 'tests' && 'CLIPPY=0' || matrix.part == 'lint' && 'RUST_TESTS=0' || '' }}
           PER_CRATE: ${{ github.event_name != 'pull_request' && matrix.part != 'tests' && 'CLIPPY_PER_CRATE=1' || '' }}
-        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"} ${PER_CRATE:+"$PER_CRATE"}
+          MAC: ${{ matrix.part != 'tests' && 'MAC_CHECK=1' || '' }}  # the macOS type check (tests/rust.sh, ar-13239)
+        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"} ${PER_CRATE:+"$PER_CRATE"} ${MAC:+"$MAC"}
       # The pre-push hook's cases that build a crate need the toolchain the fast image lacks. About 30 s.
       - name: Pre-push hook cases that need the toolchain
         if: matrix.part != 'tests'
@@ -760,12 +761,17 @@ jobs:
           packages=$(tests/rust.sh --packages .local/src/agent-web "${crates[@]}")
           tests/docker.sh --run env GATE_PACKAGES="$packages" \
             node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
+      # The next step's pinned archive: Forgejo is asked only on a miss (a moved pin, an evicted entry) (ar-13227).
+      - name: Tilecast archive
+        if: matrix.part != 'lint'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tests/.tilecast
+          key: tilecast-${{ hashFiles('tests/agent-web/tilecast.rev') }}
       # /widget.json's document (hub_core::widget_doc) checked against the Tilecast format's schema
-      # at the commit the script pins, with that repo's own checker. About 10 s.
+      # at the commit tests/agent-web/tilecast.rev pins, with that repo's own checker. About 10 s.
       - name: Tilecast schema
         if: matrix.part != 'lint'
-        env:
-          TILECAST_READ_TOKEN: ${{ secrets.TILECAST_READ_TOKEN }}
         run: |
           mapfile -t crates <"$RUNNER_TEMP/crates"
           packages=$(tests/rust.sh --packages .local/src/hub-core "${crates[@]}")
@@ -876,16 +882,24 @@ jobs:
           overwrite: true
           retention-days: 14
 
-  # queue-bin's fronts into the LAN registry for fail-before and the private repo's jobs, on the schedule and a
+  # queue-bin's fronts and notes into the LAN registry for fail-before and the private repo's jobs, on the schedule and a
   # manual run (main-fronts.yml copies a queue run's after the merge). Each step has its own limit inside the
   # job's (ci_tier_uploads.bats). measured: 1008 restores p99 21 s, 131 saves p99 14 s; 93 home-pool fleet-bin
   # downloads under load (250 runs, 2026-12-31) p50 113 s, p99 204 s, max 223 s (ar-13079).
   queue-bin-save:
-    name: fleet fronts in the registry
+    name: ${{ matrix.set }} in the registry
     needs: queue-bin
     if: ${{ !cancelled() && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
     runs-on: *pool
     timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {set: fronts, name: fleet-bin, artifact: fleet-bin, path: .local/src/target/release}
+          - {set: notes, name: notes-bin, artifact: test-bin, path: .local/src/target/debug}
+    env:
+      FLEET_BIN_SET: ${{ matrix.set }}   # what fleet-bin.sh's key and fronts name
     steps:
       - *group-alive
       # Text only, capped and run once more, as in image (ar-10713); the key reads git ids, which blob:none keeps.
@@ -913,7 +927,7 @@ jobs:
         timeout-minutes: 1
         uses: ./.github/actions/cargo-cache
         with:
-          name: fleet-bin
+          name: ${{ matrix.name }}
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
@@ -926,18 +940,24 @@ jobs:
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/queue-bin
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
       - name: Download the front binaries again after a stalled pull
         id: fronts-again
         if: steps.bin.outputs.cache-hit != 'true' && steps.fronts.outcome != 'success'
         timeout-minutes: 4
         uses: ./.github/actions/queue-bin
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
       - name: Save the front binaries
         if: steps.fronts.outcome == 'success' || steps.fronts-again.outcome == 'success'
         timeout-minutes: 2
         uses: ./.github/actions/cargo-cache
         with:
           mode: save
-          name: fleet-bin
+          name: ${{ matrix.name }}
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
