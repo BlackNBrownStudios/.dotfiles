@@ -184,6 +184,16 @@ impl Rows {
         Ok(Rows::of_slim(o, values(c)?, tokens::kpi_rows(tk)))
     }
 
+    /// The rows of outcome rows, claimed CI rows and the token snapshots under `tk`, slimmed as
+    /// `load` slims them.
+    pub fn of(o: Vec<Value>, c: Vec<Value>, tk: &Path) -> Rows {
+        Rows::of_slim(
+            o.into_iter().map(|v| slim(v, &OUTCOME)).collect(),
+            c,
+            tokens::kpi_rows(tk),
+        )
+    }
+
     /// The tests' rows, slimmed as `load` slims them, so a KPI that reads a field `OUTCOME` drops
     /// fails its own test.
     #[cfg(test)]

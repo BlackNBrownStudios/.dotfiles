@@ -170,11 +170,17 @@ mod tests {
         for held in [
             r#"{"bucket":"NEEDS","reason":"1 pending ask(s), carrying on"}"#,
             r#"{"bucket":"CHAT","in_plan_mode":true,"idle_min":29}"#,
+            r#"{"bucket":"CHAT","in_plan_mode":false,"idle_min":900}"#,
             r#"{"bucket":"STALLED","takeover_paged":false}"#,
             r#"{"bucket":"WORKING","takeover_paged":true,"open_job":"ci"}"#,
+            r#"{"bucket":"WORKING","open_job":"gate"}"#,
         ] {
             assert_eq!(live_of(held), 1, "{held}");
         }
+        // a document without the idle line frees no plan-mode session
+        let plan = r#"{"sessions":[{"bucket":"CHAT","in_plan_mode":true,"idle_min":2655}]}"#;
+        let plan = json::parse(plan).unwrap();
+        assert_eq!(live(&plan).unwrap().len(), 1);
     }
 
     #[test]
@@ -201,6 +207,17 @@ mod tests {
             r#"{"live":3,"needs":1,"working":1,"dispatch":2,"stalled":1}"#
         );
         assert_eq!(counts(&json::parse("{}").unwrap()), None);
+        // each wait on the human is a need; a landing waiter is neither live nor one; a NEEDS
+        // session carrying on past its ask is at work
+        let d = doc(r#"{"bucket":"CHAT","in_plan_mode":true,"idle_min":30},
+               {"bucket":"STALLED","takeover_paged":true},
+               {"bucket":"NEEDS","reason":"1 pending ask(s)","open_job":"queue"},
+               {"bucket":"WORKING","open_job":"queue"},
+               {"bucket":"NEEDS","reason":"1 pending ask(s), carrying on"}"#);
+        assert_eq!(
+            counts(&d).unwrap().to_json(),
+            r#"{"live":1,"needs":2,"working":1,"dispatch":0,"stalled":0}"#
+        );
     }
 
     #[test]
@@ -209,9 +226,13 @@ mod tests {
             r#"{"bucket":"NEEDS","item":{"slug":"a","is":"own","also":["b"]}},
                {"bucket":"NEEDS","item":"c"},
                {"bucket":"NEEDS","item":{"slug":"moved","is":"moved"}},
+               {"bucket":"WORKING","open_job":"queue","item":{"slug":"landing","is":"own","row":null}},
+               {"bucket":"WORKING","open_job":"queue","item":{"slug":"went","is":"moved"}},
+               {"bucket":"WORKING","open_job":"gate","item":{"slug":"gated","is":"own"}},
+               {"bucket":"NEEDS","reason":"1 pending ask(s), carrying on","item":{"slug":"on","is":"own"}},
                {"bucket":"WORKING","item":{"slug":"busy","is":"own"}}"#,
         );
-        assert_eq!(freed_items(&d), ["a", "b", "c"]);
+        assert_eq!(freed_items(&d), ["a", "b", "c", "landing"]);
     }
 
     #[test]
