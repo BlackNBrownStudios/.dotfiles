@@ -25,9 +25,10 @@ use crate::config::{Profile, INBOX_DIR};
 use crate::knowledge_gate::body;
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use agent_core::paths::subdirs;
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, FixedOffset, Local, NaiveDate};
+use chrono::{DateTime, FixedOffset, Local};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -185,8 +186,8 @@ fn refresh_inbox(p: &Profile, log: &Logger) {
     }
 }
 
-fn parse_day(s: &str) -> Result<NaiveDate> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").with_context(|| format!("'{s}' is not YYYY-MM-DD"))
+fn parse_day(s: &str) -> Result<Day> {
+    day::parse(s).with_context(|| format!("'{s}' is not YYYY-MM-DD"))
 }
 
 fn stamp(t: DateTime<FixedOffset>) -> String {
@@ -195,31 +196,27 @@ fn stamp(t: DateTime<FixedOffset>) -> String {
 
 // ---- where a day lives ----
 
-fn day_name(day: NaiveDate) -> String {
-    day.format("%Y-%m-%d").to_string()
+fn inbox_live(p: &Profile, day: Day) -> PathBuf {
+    p.inbox().join(day::text(day))
 }
 
-fn inbox_live(p: &Profile, day: NaiveDate) -> PathBuf {
-    p.inbox().join(day_name(day))
-}
-
-fn inbox_archived(p: &Profile, day: NaiveDate) -> PathBuf {
+fn inbox_archived(p: &Profile, day: Day) -> PathBuf {
     p.inbox()
         .join(ARCHIVE)
-        .join(day.format("%Y-%m").to_string())
-        .join(day_name(day))
+        .join(day::text_as(day, "%Y-%m"))
+        .join(day::text(day))
 }
 
-fn refs_live(p: &Profile, day: NaiveDate) -> PathBuf {
-    p.refs.join(day_name(day))
+fn refs_live(p: &Profile, day: Day) -> PathBuf {
+    p.refs.join(day::text(day))
 }
 
-fn refs_archived(p: &Profile, day: NaiveDate) -> PathBuf {
+fn refs_archived(p: &Profile, day: Day) -> PathBuf {
     p.refs
         .join(ARCHIVE)
-        .join(day.format("%Y").to_string())
-        .join(day.format("%Y-%m").to_string())
-        .join(day_name(day))
+        .join(day::text_as(day, "%Y"))
+        .join(day::text_as(day, "%Y-%m"))
+        .join(day::text(day))
 }
 
 /// `live`, unless only `old` exists: where a read finds a day and a new write goes.
@@ -233,12 +230,12 @@ fn resolve(live: PathBuf, old: PathBuf) -> PathBuf {
 
 /// The folder that holds `day`'s reports: `inbox/<date>/`, else the archive folder when only
 /// that exists, else `inbox/<date>/` (where a new write goes).
-pub fn inbox_day_dir(p: &Profile, day: NaiveDate) -> PathBuf {
+pub fn inbox_day_dir(p: &Profile, day: Day) -> PathBuf {
     resolve(inbox_live(p, day), inbox_archived(p, day))
 }
 
 /// The same for `day`'s refs folder (digests and captures).
-fn refs_day_dir(p: &Profile, day: NaiveDate) -> PathBuf {
+fn refs_day_dir(p: &Profile, day: Day) -> PathBuf {
     resolve(refs_live(p, day), refs_archived(p, day))
 }
 
@@ -256,10 +253,10 @@ pub fn moved_targets(p: &Profile, target: &str) -> Vec<String> {
     let Some((date, tail)) = rest.split_once('/') else {
         return Vec::new();
     };
-    let Ok(day) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
+    let Some(day) = day::parse(date) else {
         return Vec::new();
     };
-    let (year, month) = (day.format("%Y"), day.format("%Y-%m"));
+    let (year, month) = (day::text_as(day, "%Y"), day::text_as(day, "%Y-%m"));
     vec![
         format!("{}/{ARCHIVE}/{year}/{month}/{date}/{tail}", p.refs_rel),
         format!("{INBOX_DIR}/{date}/{tail}"),
@@ -276,12 +273,12 @@ fn rooted_target(root: &Path, rel_root: &str, path: &Path) -> String {
 
 /// The wikilink target of `day`'s refs index, in the folder it is written to (an archived day's
 /// index lives in the archive).
-pub fn index_target(p: &Profile, day: NaiveDate) -> String {
+pub fn index_target(p: &Profile, day: Day) -> String {
     rooted_target(&p.refs, &p.refs_rel, &refs_day_dir(p, day).join(INDEX))
 }
 
 /// The subfolders of `dir` named for a day, as `(day, dir)`.
-fn dated(dir: &Path) -> Vec<(NaiveDate, PathBuf)> {
+fn dated(dir: &Path) -> Vec<(Day, PathBuf)> {
     fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -289,7 +286,7 @@ fn dated(dir: &Path) -> Vec<(NaiveDate, PathBuf)> {
         .filter(|e| e.path().is_dir())
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            Some((NaiveDate::parse_from_str(&name, "%Y-%m-%d").ok()?, e.path()))
+            Some((day::parse(&name)?, e.path()))
         })
         .collect()
 }
@@ -299,12 +296,12 @@ fn dated(dir: &Path) -> Vec<(NaiveDate, PathBuf)> {
 /// the inbox (`YYYY-MM`). A day split between a live and an archived folder (the nightly left a
 /// differing file behind, or a write made the live one again) appears once per folder, so a
 /// reader sees every file; a writer picks the one folder through the `*_day_dir` resolvers.
-fn days_in(root: &Path, levels: usize) -> Vec<(NaiveDate, PathBuf)> {
+fn days_in(root: &Path, levels: usize) -> Vec<(Day, PathBuf)> {
     let mut tiers = vec![root.join(ARCHIVE)];
     for _ in 0..levels {
         tiers = tiers.iter().flat_map(|d| subdirs(d)).collect();
     }
-    let mut out: Vec<(NaiveDate, PathBuf)> = tiers.iter().flat_map(|d| dated(d)).collect();
+    let mut out: Vec<(Day, PathBuf)> = tiers.iter().flat_map(|d| dated(d)).collect();
     out.extend(dated(root));
     out.sort();
     out
@@ -376,7 +373,7 @@ impl Kind {
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub kind: Kind,
-    pub day: NaiveDate,
+    pub day: Day,
     pub stem: String,
     pub path: PathBuf,
     pub title: String,
@@ -392,7 +389,7 @@ pub struct Entry {
 
 impl Entry {
     fn id(&self) -> String {
-        format!("{}-{}", self.day.format("%Y-%m-%d"), self.stem)
+        format!("{}-{}", day::text(self.day), self.stem)
     }
 
     fn unread(&self) -> bool {
@@ -401,9 +398,9 @@ impl Entry {
 
     /// In the stream: today's, or an unread report under [`STREAM_DAYS`] old. Everything else
     /// is the archive.
-    fn stream(&self, today: NaiveDate) -> bool {
+    fn stream(&self, today: Day) -> bool {
         self.day == today
-            || (self.unread() && (today - self.day).num_days() < STREAM_DAYS && self.day <= today)
+            || (self.unread() && day::between(self.day, today) < STREAM_DAYS && self.day <= today)
     }
 
     /// The wikilink target: the root-relative path, so an archived day links where it is.
@@ -414,11 +411,11 @@ impl Entry {
         }
     }
 
-    fn json(&self, p: &Profile, today: NaiveDate) -> Value {
+    fn json(&self, p: &Profile, today: Day) -> Value {
         json!({
             "id": self.id(),
             "kind": self.kind.word(),
-            "date": self.day.format("%Y-%m-%d").to_string(),
+            "date": day::text(self.day),
             "slug": self.stem,
             "title": self.title,
             "summary": self.summary,
@@ -458,7 +455,7 @@ fn mtime(path: &Path) -> String {
 }
 
 /// The entry for `path` in `day`'s folder, classed by its frontmatter.
-fn entry(day: NaiveDate, path: &Path) -> Option<Entry> {
+fn entry(day: Day, path: &Path) -> Option<Entry> {
     let stem = path.file_stem()?.to_str()?.to_string();
     let content = fs::read_to_string(path).ok()?;
     let fm = frontmatter(&content).unwrap_or_default();
@@ -514,7 +511,7 @@ fn entry(day: NaiveDate, path: &Path) -> Option<Entry> {
 }
 
 /// Every file in `dir` but the index, as entries of `day`, sorted by stem.
-fn dir_entries(day: NaiveDate, dir: &Path) -> Vec<Entry> {
+fn dir_entries(day: Day, dir: &Path) -> Vec<Entry> {
     let mut out: Vec<Entry> = fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -530,7 +527,7 @@ fn dir_entries(day: NaiveDate, dir: &Path) -> Vec<Entry> {
 
 /// The digests and captures in a refs day folder. A report left there is [`migrate`]'s to move,
 /// so it is neither indexed nor listed.
-fn refs_entries(day: NaiveDate, dir: &Path) -> Vec<Entry> {
+fn refs_entries(day: Day, dir: &Path) -> Vec<Entry> {
     let mut out = dir_entries(day, dir);
     out.retain(|e| e.kind != Kind::Report);
     out
@@ -544,11 +541,11 @@ fn label(s: &str) -> String {
 }
 
 /// A refs day's `_index.md` text, built from its entries: Digests, then Your notes.
-pub fn index_text(p: &Profile, day: NaiveDate, all: &[Entry]) -> String {
+pub fn index_text(p: &Profile, day: Day, all: &[Entry]) -> String {
     let link = |e: &Entry| format!("- [[{}|{}]]", e.target(p), label(&e.title));
     let mut s = format!(
         "---\ngenerated: true\ntags: [refs]\n---\n\n# Refs {}\n\nBuilt by `notes link-refs` from this folder; edits here are overwritten.\n",
-        day.format("%Y-%m-%d")
+        day::text(day)
     );
     let (mut digests, mut notes) = (Vec::new(), Vec::new());
     for e in all {
@@ -573,8 +570,8 @@ pub fn index_text(p: &Profile, day: NaiveDate, all: &[Entry]) -> String {
 /// [`STREAM_DAYS`] old), unread ones that need the human first, then newest first. Each is the
 /// report's link, its summary's first line, and its day when that is not `today`. Read live
 /// from the folders, as every reader here is, so the page needs no copy of the list.
-pub fn inbox_lines(p: &Profile, today: NaiveDate) -> Vec<String> {
-    let since = today - chrono::Duration::days(STREAM_DAYS);
+pub fn inbox_lines(p: &Profile, today: Day) -> Vec<String> {
+    let since = day::add(today, -STREAM_DAYS);
     let mut shown: Vec<Entry> = list(p, Some(since), false, false)
         .into_iter()
         .filter(|e| e.stream(today))
@@ -589,7 +586,7 @@ pub fn inbox_lines(p: &Profile, today: NaiveDate) -> Vec<String> {
                 l.push_str(" (needs you)");
             }
             if e.day != today {
-                l.push_str(&format!(" ({})", e.day.format("%m-%d")));
+                l.push_str(&format!(" ({})", day::text_as(e.day, "%m-%d")));
             }
             match e.lead() {
                 "" => l,
@@ -604,7 +601,7 @@ pub(crate) const LOCK: &str = "report";
 
 /// Rebuild refs `day`'s `_index.md` when its folder exists, writing only on a change, and return
 /// the day's entries (empty when there is no folder).
-pub fn rebuild_index(p: &Profile, day: NaiveDate) -> Result<Vec<Entry>> {
+pub fn rebuild_index(p: &Profile, day: Day) -> Result<Vec<Entry>> {
     let dir = refs_day_dir(p, day);
     if !dir.is_dir() {
         return Ok(Vec::new());
@@ -625,7 +622,7 @@ pub struct New {
     pub title: String,
     pub summary: String,
     pub body: String,
-    pub day: NaiveDate,
+    pub day: Day,
     pub slug: Option<String>,
     pub needs_you: bool,
     pub from: String,
@@ -776,7 +773,7 @@ pub fn add(
         fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         md::write_atomic(&path, &render(&e, &body))?;
     }
-    let id = format!("{}-{slug}", new.day.format("%Y-%m-%d"));
+    let id = format!("{}-{slug}", day::text(new.day));
     log.info("report", &format!("filed {id}"));
     Ok((path, id))
 }
@@ -811,8 +808,8 @@ fn kept_on_revision(path: &Path, at: &str) -> Result<(String, String)> {
 /// Reports across every inbox day folder, newest day first and newest first within a day.
 /// `since` keeps days on or after it, `unread` only unread reports, `all` adds the refs digests
 /// and captures.
-pub fn list(p: &Profile, since: Option<NaiveDate>, unread: bool, all: bool) -> Vec<Entry> {
-    let keep = |d: &NaiveDate| since.is_none_or(|s| *d >= s);
+pub fn list(p: &Profile, since: Option<Day>, unread: bool, all: bool) -> Vec<Entry> {
+    let keep = |d: &Day| since.is_none_or(|s| *d >= s);
     let mut out: Vec<Entry> = days_in(&p.inbox(), 1)
         .into_iter()
         .filter(|(d, _)| keep(d))
@@ -945,7 +942,7 @@ fn settle_day(log: &Logger, dir: &Path, to: &Path) -> bool {
 /// folder more than [`REFS_LIVE_DAYS`] old into `refs/archive/YYYY/YYYY-MM/`. Idempotent: a
 /// second run finds nothing live to move. `dry_run` only counts. Links to a moved day resolve
 /// through [`moved_targets`] and the readers walk the archive, so nothing else changes.
-pub fn archive_past(p: &Profile, log: &Logger, today: NaiveDate, dry_run: bool) -> Result<Moved> {
+pub fn archive_past(p: &Profile, log: &Logger, today: Day, dry_run: bool) -> Result<Moved> {
     let _lock = p.lock(LOCK)?;
     let mut moved = Moved::default();
     for (day, dir) in dated(&p.inbox()).into_iter().filter(|(d, _)| *d < today) {
@@ -953,7 +950,7 @@ pub fn archive_past(p: &Profile, log: &Logger, today: NaiveDate, dry_run: bool) 
             moved.inbox += 1;
         }
     }
-    let cutoff = today - chrono::Duration::days(REFS_LIVE_DAYS);
+    let cutoff = day::add(today, -REFS_LIVE_DAYS);
     for (day, dir) in dated(&p.refs).into_iter().filter(|(d, _)| *d < cutoff) {
         if dry_run || settle_day(log, &dir, &refs_archived(p, day)) {
             moved.refs += 1;
@@ -971,7 +968,7 @@ pub fn archive_past(p: &Profile, log: &Logger, today: NaiveDate, dry_run: bool) 
 /// the folder a report is in. A conflict is warned, never fatal. `notes summarize` and
 /// `report archive` run it. `dry_run` only counts the archive.
 pub fn archive_today(p: &Profile, log: &Logger, dry_run: bool) -> Result<Moved> {
-    let today = Local::now().date_naive();
+    let today = day::today();
     if dry_run {
         return archive_past(p, log, today, true);
     }
@@ -1019,9 +1016,9 @@ impl Migrated {
 /// inbox (`inbox/<date>/`), then archive the past days. Each touched refs day gets its index
 /// rebuilt without the reports, or loses the folder when only the index was left. Idempotent: a
 /// second run finds no report in refs.
-pub fn migrate(p: &Profile, log: &Logger, today: NaiveDate) -> Result<Migrated> {
+pub fn migrate(p: &Profile, log: &Logger, today: Day) -> Result<Migrated> {
     let mut m = Migrated::default();
-    let mut touched: Vec<(NaiveDate, PathBuf)> = Vec::new();
+    let mut touched: Vec<(Day, PathBuf)> = Vec::new();
     {
         let _lock = p.lock(LOCK)?;
         for (day, dir) in days_in(&p.refs, 2) {

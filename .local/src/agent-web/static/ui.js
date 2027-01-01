@@ -383,6 +383,8 @@ const statePill = (word, level) => {
   const w = word == null ? "" : String(word);
   return w ? cchip(`state${level ? ` ${level}` : ""}`, esc(w[0].toUpperCase() + w.slice(1))) : "-";
 };
+// A line led by a state (ui.md rule 8): its pill (html), then what it says (html). Small text (`.cline`) never holds one.
+const stateLine = (pill, html) => `<div class="stline">${pill} ${html}</div>`;
 // A word in a status pill (ui.md rule 6): sentence case, whatever case the vocabulary sends it in.
 const pillWord = (w) => { const t = String(w ?? "").toLowerCase(); return t[0] ? t[0].toUpperCase() + t.slice(1) : t; };
 // The card's title (text) and its chips (html); tip is the title's tooltip.
