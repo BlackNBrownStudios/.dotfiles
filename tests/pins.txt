@@ -26,6 +26,7 @@ tests/fixtures/waybar-widest.tsv  integ/waybar_width.bats integ/waybar_printer.b
 .config/agent-panel/  @notes
 .config/agent-stores/  @notes
 .config/comms-lint/  @notes
+.config/fleet-dispatch/kinds.json  @notes
 .config/inbox-triage/rules/  @notes
 .config/machine-mode/  @notes
 .config/priority/  @notes
@@ -71,10 +72,12 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 # The command line a restored session starts with (#7302, #7464).
 .local/src/fleet/src/dispatch/claude_start.rs  unit/fleet_dispatch/fleet_dispatch_restore.bats
 # Which held items go back to their rows (#7325, #7485, #7887).
-.local/src/fleet/src/dispatch/heldrows.rs  unit/fleet_dispatch/fleet_dispatch_reap_settle_part5.bats
+.local/src/fleet/src/dispatch/heldrows.rs  unit/fleet_dispatch/fleet_dispatch_reap_settle_part4.bats
 # The row route (#7357, #7552).
 .local/src/fleet/src/dispatch/rowstate_contract.rs  unit/fleet_dispatch/fleet_dispatch_capability.bats
 # agent-queue's owner checks on another machine (#7575, #8012), its moves and returns (#7190, #7669), and what may enter the queue (#7523, #7575).
 .local/src/fleet/src/queue/  unit/fleet_hosts.bats integ/agent_queue/agent_queue_move.bats integ/agent_queue/agent_queue_intake.bats
 # The house rules run on fixture repos (#7817, #7876). The ! files only name lint.sh.
 tests/lint.sh  unit/prepush_hook.bats unit/lint_base.bats !integ/lint_files.bats !integ/shell_test_harness_replaces.bats !unit/fleet_dispatch/fleet_dispatch_start_harness.bats
+# Why: a file a crate newly embeds is listed in rust-inputs.txt and needs its @notes row here; #8161 added one with no row, its PR ran no ci_gate.bats, and only the merge queue failed it (ar-13136).
+tests/rust-inputs.txt  unit/ci_gate.bats integ/tree_scans.bats unit/prepush_hook.bats !unit/fleet_bin.bats !integ/dotfiles_autopull_ci_bins.bats !integ/dotfiles_autopull_part2.bats
