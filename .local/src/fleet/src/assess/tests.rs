@@ -49,18 +49,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn sh(dir: &Path, args: &[&str]) {
-    let ok = fleet_base::output(
-        Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
-            .arg(dir)
-            .args(args),
-    )
-    .unwrap();
-    assert!(
-        ok.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&ok.stderr)
-    );
+    agent_core::git_fixture::git(dir, args);
 }
 
 /// Each git command in turn, in `dir`.

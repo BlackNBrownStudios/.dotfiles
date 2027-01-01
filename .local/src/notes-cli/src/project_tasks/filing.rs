@@ -1,6 +1,9 @@
 //! the inbox, intake refusals, filing a row and its ids
 
 use super::*;
+use kind_check::{followup_row_refusal, self_filed_refusal, SHARED_RED_FILER};
+
+mod kind_check;
 use crate::admission;
 
 /// The tag a human's want carries on the agent board, put there by the writer.
@@ -477,13 +480,7 @@ pub(super) fn intake_refusal(
     if lane != Lane::Agent {
         return Ok(None);
     }
-    let gate = if writer.gated() {
-        crate::gate::refusal(canon, row, want)?.filter(|_| {
-            !crate::gate::pass_admits(p, writer.from.as_deref(), row) && !writer.verifies_epic(row)
-        })
-    } else {
-        None
-    };
+    let gate = self_filed_refusal(p, canon, row, want, writer)?;
     let why = gate.or_else(|| {
         writer
             .held_by_pause()
@@ -527,11 +524,19 @@ pub(super) fn followup_refusal(
     // improvement and leaves a paused board's line in the inbox (route.sh `file_routed`), so a split
     // with one unevidenced row is refused by the gate even on a paused board.
     for row in &rows {
-        // A plan phase's pass and a verify pass's gap under its epic pass the gate
-        // (gate::pass_admits); a paused board holds both.
-        if let Some(why) =
-            crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated && !health)
-        {
+        if ungated || crate::gate::shared_red_line(&line.text, row, SHARED_RED_FILER) {
+            continue;
+        }
+        let why = followup_row_refusal(
+            dest,
+            &canon,
+            &line.text,
+            row,
+            from.as_deref(),
+            how.want,
+            health,
+        )?;
+        if let Some(why) = why {
             if !crate::gate::pass_admits(p, from.as_deref(), row) {
                 return Ok(Some(why));
             }
@@ -742,7 +747,7 @@ pub(super) fn new_rows(
     let ix = (!parents.is_empty()).then(|| crate::epics::Parents::of(p, proj_dir, &parents));
     let mut block = Vec::new();
     for (k, text) in texts.iter().enumerate() {
-        let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
+        let typed = md::one_priority(&format!("- [ ] {}", row_words(text)?));
         let typed = crate::reasons::priced(&typed)?;
         crate::reasons::refuse_bad("", &typed)?;
         crate::split_phase::refuse_row_text(&typed)?;

@@ -24,6 +24,7 @@ from .base import (
     project_of,
     ROOTS,
     _TTY,
+    turn_of,
     YEL,
 )
 
@@ -125,12 +126,10 @@ def cmd_search(a):
                 if not all(w in hay for w in words):
                     continue
             rec = parse_line(line)
-            if not rec or rec.get("type") not in ("user", "assistant"):
+            turn = turn_of(rec) if rec else None
+            if not turn:
                 continue
-            msg = rec.get("message")
-            if not isinstance(msg, dict):
-                continue
-            role = msg.get("role", rec.get("type"))
+            role, content = turn
             if a.role and role != a.role:
                 continue
             ts = rec.get("timestamp", "")
@@ -141,7 +140,7 @@ def cmd_search(a):
             proj = project_of(rec, path)
             if a.project and a.project.lower() not in proj.lower():
                 continue
-            text = blocks_to_text(msg.get("content"), include_thinking=a.thinking)
+            text = blocks_to_text(content, include_thinking=a.thinking)
             if not matcher.search(text):
                 continue
             results.append((ts, proj, role, path.stem, text))

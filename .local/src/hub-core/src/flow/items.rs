@@ -257,7 +257,7 @@ pub fn table(rows: &[&Row], chip: &str, view: Option<Summary>, only: &str) -> Ta
         .map(|r| ViewRow {
             cells: cols.iter().map(|c| cell(c.key, r)).collect(),
             drag: drag && r.stage == "queued" && r.order.is_some(),
-            key: r.queue_item.clone().or_else(|| r.id.clone()),
+            key: r.queue_item.clone().or_else(|| r.wire.id.clone()),
             ..ViewRow::default()
         })
         .collect();
@@ -290,15 +290,15 @@ fn cell(key: &str, r: &Row) -> Cell {
     match key {
         "order" => Cell::new(&r.order.map_or(String::new(), |n| n.to_string())),
         "title" => title(r),
-        "project" => match r.project.as_deref().filter(|p| !p.is_empty()) {
+        "project" => match r.wire.project.as_deref().filter(|p| !p.is_empty()) {
             Some(p) => Cell {
                 href: Some(Link::to(LinkKind::Project, p).href()),
                 ..Cell::new(p)
             },
             None => dash(),
         },
-        "priority" if r.priority == "urgent" => Cell::tone(&r.priority, Tone::Warn),
-        "priority" => or_dash(Some(&r.priority)),
+        "priority" if r.wire.priority == "urgent" => Cell::tone(&r.wire.priority, Tone::Warn),
+        "priority" => or_dash(Some(&r.wire.priority)),
         "hold" => match &r.hold {
             Some(h) if !h.full().is_empty() => Cell {
                 tip: Some(h.clone()),
@@ -360,7 +360,7 @@ fn status(r: &Row) -> Cell {
         Some(s @ ("ok" | "done")) => Cell::tone(s, Tone::Ok),
         Some(s @ "failed") => Cell::tone(s, Tone::Bad),
         Some(s) if !s.is_empty() => Cell::new(s),
-        _ => or_dash(Some(&r.state)),
+        _ => or_dash(Some(&r.wire.state)),
     }
 }
 
@@ -402,13 +402,17 @@ pub fn actions(by_state: &BTreeMap<String, Vec<String>>, i: &Item) -> Vec<String
 mod tests {
     use super::*;
     use crate::display::Shown;
+    use agent_core::board_feed;
 
     fn row(slug: &str, stage: &str) -> Row {
         Row {
+            wire: board_feed::Row {
+                project: Some("dotfiles".into()),
+                priority: "urgent".into(),
+                ..Default::default()
+            },
             queue_item: Some(slug.into()),
             title: Shown::name(&format!("task {slug}")),
-            project: Some("dotfiles".into()),
-            priority: "urgent".into(),
             stage: stage.into(),
             order: Some(1),
             ..Row::default()

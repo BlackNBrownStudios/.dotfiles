@@ -371,19 +371,38 @@ fn verify_slug(
     board: &Value,
     e: &Landed,
 ) -> Result<(String, Option<String>), String> {
-    let mut slug = format!("verify-{}-{}", e.id, e.done);
+    let show = |slug: &str| {
+        let r = sys::queue_read(&["show", slug, "--json"]);
+        r.ok().then_some(r.out)
+    };
+    next_slug(
+        &format!("verify-{}-{}", e.id, e.done),
+        show,
+        || parked::fix_tries("reconcile_epics"),
+        || gaps_live(pass, seen, board, &e.profile, &e.id),
+    )
+}
+
+/// verify_slug's rule over its reads: `show` is an item's JSON, None when the queue never held the slug; `tries`
+/// is DISPATCH_FIX_TRIES, None when it does not read; `live` is whether anything live carries the epic's gaps.
+fn next_slug(
+    first: &str,
+    show: impl Fn(&str) -> Option<String>,
+    tries: impl Fn() -> Option<i64>,
+    mut live: impl FnMut() -> bool,
+) -> Result<(String, Option<String>), String> {
+    let mut slug = first.to_string();
     let mut again = None;
     let mut try_n: i64 = 1;
     loop {
-        let r = sys::queue_read(&["show", &slug, "--json"]);
-        if !r.ok() {
+        let Some(shown) = show(&slug) else {
             return Ok((slug, again));
-        }
+        };
         try_n += 1;
-        if !matches!(parked::fix_tries("reconcile_epics"), Some(t) if try_n <= t) {
+        if !matches!(tries(), Some(t) if try_n <= t) {
             return Err(slug);
         }
-        let Some(it) = json::parse(&r.out) else {
+        let Some(it) = json::parse(&shown) else {
             return Err(slug);
         };
         let st = format!(
@@ -397,16 +416,14 @@ fn verify_slug(
         let died = st.starts_with("done failed")
             && head.starts_with("session ")
             && head["session ".len()..].contains(REAP_DIED_NOTE);
-        if died
-            || (st == "done cancelled returned" && !gaps_live(pass, seen, board, &e.profile, &e.id))
-        {
+        if died || (st == "done cancelled returned" && !live()) {
             again = None;
-        } else if st.starts_with("done ok") && !gaps_live(pass, seen, board, &e.profile, &e.id) {
+        } else if st.starts_with("done ok") && !live() {
             again = Some(slug.clone());
         } else {
             return Err(slug);
         }
-        slug = format!("verify-{}-{}-t{try_n}", e.id, e.done);
+        slug = format!("{first}-t{try_n}");
     }
 }
 
@@ -472,6 +489,61 @@ mod tests {
         assert!(!row_of(&board(drop), "mkt-46"));
         assert!(!row_of(&board(drop), "mkt-3"));
         assert!(!row_of(&board(""), "mkt-34"));
+    }
+
+    /// The next slug when the queue holds `items` (slug, its fields) and DISPATCH_FIX_TRIES is `tries`.
+    fn next(items: &[(&str, &str)], tries: Option<i64>, live: bool) -> Result<String, String> {
+        let show = |slug: &str| {
+            let it = items.iter().find(|(s, _)| *s == slug)?;
+            Some(format!("{{{}}}", it.1))
+        };
+        next_slug("verify-gm-5-3", show, || tries, || live).map(|(slug, again)| match again {
+            Some(last) => format!("{slug} after {last}"),
+            None => slug,
+        })
+    }
+
+    const DIED: &str = r#""state":"done","status":"failed","note":"session game-agent-3 ended before it closed the item (end_reason: stopped)""#;
+
+    #[test]
+    fn a_check_whose_session_died_runs_again_until_the_tries_are_spent() {
+        let (one, two) = (("verify-gm-5-3", DIED), ("verify-gm-5-3-t2", DIED));
+        assert_eq!(next(&[], Some(2), false).unwrap(), "verify-gm-5-3");
+        // the death found nothing, so a live gap does not hold the next try
+        assert_eq!(next(&[one], Some(2), true).unwrap(), "verify-gm-5-3-t2");
+        assert_eq!(
+            next(&[one, two], Some(2), false).unwrap_err(),
+            "verify-gm-5-3-t2"
+        );
+        assert_eq!(
+            next(&[one, two], Some(3), false).unwrap(),
+            "verify-gm-5-3-t3"
+        );
+        assert_eq!(next(&[one], None, false).unwrap_err(), "verify-gm-5-3");
+    }
+
+    #[test]
+    fn a_closed_check_runs_again_only_while_nothing_live_carries_its_gaps() {
+        let next = |fields: &str, live| next(&[("verify-gm-5-3", fields)], Some(2), live);
+        let ok = r#""state":"done","status":"ok""#;
+        assert_eq!(
+            next(ok, false).unwrap(),
+            "verify-gm-5-3-t2 after verify-gm-5-3"
+        );
+        assert!(next(ok, true).is_err());
+        let returned = r#""state":"done","status":"cancelled","end_reason":"returned""#;
+        assert_eq!(next(returned, false).unwrap(), "verify-gm-5-3-t2");
+        assert!(next(returned, true).is_err());
+        // NEGATIVE CONTROLS: these stay spent with no gap live
+        for spent in [
+            r#""state":"queued""#,
+            r#""state":"done","status":"cancelled""#,
+            // the death is an older run's
+            r#""state":"done","status":"failed","note":"PR o/r#1 closed unmerged; session game-agent-4 ended; was: session game-agent-4 ended before it closed the item""#,
+            "not json",
+        ] {
+            assert!(next(spent, false).is_err(), "{spent}");
+        }
     }
 
     #[test]

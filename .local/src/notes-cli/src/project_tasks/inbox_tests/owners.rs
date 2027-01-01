@@ -52,7 +52,7 @@ fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
     .unwrap()
 }
 
-const RED: &str = "fix(ci): the PR checks are red #size/s #high #why/red-main";
+const RED: &str = "fix(red): the PR checks are red #size/s #high #why/red-main";
 
 #[test]
 fn a_filing_whose_cause_a_live_item_owns_is_refused_and_names_the_rows_of_that_cause() {
@@ -61,7 +61,7 @@ fn a_filing_whose_cause_a_live_item_owns_is_refused_and_names_the_rows_of_that_c
     assert_eq!(add(&v, &bench("red:abc", None), RED), 0);
     let path = v.root.join("projects/scratch/README.md");
     let done = board(&v)
-        .replace("- [ ] fix(ci)", "- [x] fix(ci)")
+        .replace("- [ ] fix(red)", "- [x] fix(red)")
         .replace("<!-- cause:", "<!-- id:sc-7 cause:");
     fs::write(&path, &done).unwrap();
     let w = Writer {
@@ -88,7 +88,7 @@ fn a_filing_whose_pr_a_live_item_owns_is_refused() {
         .for_pr(Some("BlackNBrownStudios/.dotfiles#5902"))
         .unwrap();
     assert_eq!(add(&v, &w, RED), 3);
-    assert!(!board(&v).contains("fix(ci)"), "{}", board(&v));
+    assert!(!board(&v).contains("fix(red)"), "{}", board(&v));
     assert!(
         asked(&v).contains("--pr\nBlackNBrownStudios/.dotfiles#5902"),
         "{}",
@@ -101,7 +101,7 @@ fn a_filing_no_live_item_owns_files() {
     // Negative control: the same filing, a queue that says no owner.
     let v = vault("owner-none", "", "");
     assert_eq!(add(&v, &bench("red:abc", Some(queue(&v, 0))), RED), 0);
-    assert!(board(&v).contains("fix(ci)"), "{}", board(&v));
+    assert!(board(&v).contains("fix(red)"), "{}", board(&v));
     assert!(asked(&v).contains("--cause\nred:abc"), "{}", asked(&v));
 }
 
@@ -114,11 +114,11 @@ fn a_queue_that_cannot_answer_is_warned_about_and_the_row_files() {
         add(
             &v,
             &missing,
-            "fix(ci): another red #size/s #high #why/red-main"
+            "fix(red): another red #size/s #high #why/red-main"
         ),
         0
     );
-    assert_eq!(board(&v).matches("fix(ci)").count(), 2, "{}", board(&v));
+    assert_eq!(board(&v).matches("fix(red)").count(), 2, "{}", board(&v));
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn a_person_or_a_filing_with_no_cause_or_pr_is_never_asked() {
         add(
             &v,
             &plain,
-            "fix(ci): a red with no cause #size/s #high #why/red-main"
+            "fix(red): a red with no cause #size/s #high #why/red-main"
         ),
         0
     );

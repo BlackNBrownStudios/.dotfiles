@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::board_feed;
 
 #[test]
 fn read_sessions_now_fills_everything_the_tab_draws() {
@@ -827,11 +828,14 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
     assert!(screen(&mut a, 160, 60).contains("Reading the work..."));
     let today = chrono::Local::now().format("%Y-%m-%dT09:30").to_string();
     let row = |status: &str, what: &str, when: String| hub_core::tasks::Row {
+        wire: board_feed::Row {
+            state: "done".into(),
+            project: Some("notes".into()),
+            ..Default::default()
+        },
         stage: "done".into(),
-        state: "done".into(),
         status: Some(status.into()),
         finished: Some(when),
-        project: Some("notes".into()),
         title: hub_core::display::Shown::name(what),
         ..Default::default()
     };
