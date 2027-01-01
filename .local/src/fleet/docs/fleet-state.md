@@ -43,7 +43,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | `plan_file`, `phases_done`, `phases_total`, `next_phase`, `phases`, `finished`, `blockers[]` | its plan; `blockers[]` is every reason `finished` is false, empty when it is true |
 | `nudged`, `escalated`, `owners[]`, `dispatch`, `labels[]`, `activity` | what the shepherd and dispatch did, its labels, its activity word |
 | `fact` | the key the shepherd nudges once per (see below) |
-| `asks`, `parked_asks`, `own_asks` | its pending asks, how many of those the human parked, and every unanswered ask it or an earlier session of its item filed |
+| `asks`, `parked_asks`, `own_asks` | its pending asks, how many of those the human parked, and every unanswered ask it or an earlier session of its item filed, or anyone filed for its item (the ask's `task:`) |
 | `prs[]` | `{repo, number, state, merged_at}` for each PR its own `gh pr create` or `gh pr merge` printed; `state` null when the repo's list did not reach it |
 | `time`, `active_min` | where its minutes went (see below) |
 | `compactions`, `topic`, `doing`, `said`, `account` | agent-panel's summary (`topic`), its last tool call (`<Tool>: <description>`, never a Bash command), its last text, clipped |

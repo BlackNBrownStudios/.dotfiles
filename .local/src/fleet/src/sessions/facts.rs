@@ -160,9 +160,11 @@ pub fn held_asks(pending: &str, items: &str, rel: &str) -> String {
     joined(out)
 }
 
-/// The pending asks the item's earlier sessions filed (its `sessions:`, in order, before `me`), one
-/// id per line, skipping a session a panel row shows live: it owns its ask (ar-4650). `rel` is
-/// item_of's answer (`own:`), `panel` the agent-panel rows (JSON lines).
+/// The pending asks that hold an item running here, one id per line: each one filed for it (`task`),
+/// whoever filed it (ar-13235: #8053 waited on XQIhlH, asked by a session that never ran its item, and
+/// its session read STALLED and was nudged to land it), and each one its earlier sessions filed (its
+/// `sessions:`, in order, before `me`), skipping a session a panel row shows live: it owns its ask
+/// (ar-4650). `rel` is item_of's answer (`own:`), `panel` the agent-panel rows (JSON lines).
 pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -> String {
     let Some(own) = own_list(rel, &["own"]) else {
         return String::new();
@@ -175,7 +177,15 @@ pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -
         .collect();
     let items = values(items);
     let mut sib = BTreeSet::new();
+    let mut out = String::new();
     for item in owned(&items, &own) {
+        let slug = item.at("slug").as_str().unwrap_or("");
+        for l in records(pending) {
+            let c: Vec<&str> = l.split('\t').collect();
+            if !slug.is_empty() && c.get(3) == Some(&slug) {
+                out.push_str(&format!("{}\n", c[1]));
+            }
+        }
         let list: Vec<&str> = item
             .at("sessions")
             .as_str()
@@ -191,7 +201,8 @@ pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -
                 .map(|s| s.to_string()),
         );
     }
-    sib.iter().map(|s| asks_for(pending, s)).collect()
+    out.extend(sib.iter().map(|s| asks_for(pending, s)));
+    out
 }
 
 /// `<slug>=<ask id>` of each item running here (`own:`) that waits on one of `ids`, the session's own
@@ -598,6 +609,11 @@ mod tests {
             item_asks(p, items, "moved:a moved on (done)", "sid-me", ""),
             ""
         );
+        // filed for the item by a session that never ran it, live or not; one filed for another item is not
+        let p = "sid-out\tFor1\t\ta\nsid-out\tFor2\t\tb\nsid-out\tNone1\t\t\n";
+        let panel = r#"{"session_id":"sid-out"}"#;
+        assert_eq!(item_asks(p, items, "own:a", "sid-me", panel), "For1\n");
+        assert_eq!(item_asks(p, items, "-", "sid-me", panel), "");
     }
 
     #[test]

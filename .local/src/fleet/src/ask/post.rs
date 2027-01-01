@@ -1113,7 +1113,54 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     if scope_question(&p) {
         scope::requeue(env, &p.blocker)?;
     }
+    if p.task.is_empty() && var("AGENT_QUEUE_ITEM").is_empty() {
+        p.task = pr_item(env, &p).unwrap_or_default();
+    }
     Ok(p)
+}
+
+/// The one running item that owns the PR a session's question names, so the ask is filed for it and the
+/// session on that PR reads as waiting on the answer (ar-13235). Running only: an ask filed for an item
+/// in review would park it off its PR, which is also why a script's merge ask names no task (mergeask.rs).
+fn pr_item(env: &Env, p: &Post) -> Option<String> {
+    if p.owner.is_empty() || p.kind != "question" || p.file_answer {
+        return None;
+    }
+    let pr = question_pr(&p.question, || agent_core::forge::remote::origin_repo("."))?;
+    let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
+    let r = run(&sys::with(q, &["owner-check", "--pr", &pr]), &Opt::quiet());
+    running_owner(&r.out)
+}
+
+/// The slug of the only running item in owner-check's `<pr>\t<slug>\t<state>\t<session>` rows.
+fn running_owner(rows: &str) -> Option<String> {
+    let mut slugs = rows.lines().filter_map(|l| {
+        let c: Vec<&str> = l.split('\t').collect();
+        (c.get(2) == Some(&"running")).then(|| c[1].to_string())
+    });
+    let one = slugs.next()?;
+    slugs.next().is_none().then_some(one)
+}
+
+/// The one PR a question names, as `<owner>/<repo>#<N>`; a bare `#<N>` is in `here`, the asker's repo.
+/// None for no PR, or more than one: the ask is then about no single item.
+fn question_pr(question: &str, here: impl Fn() -> String) -> Option<String> {
+    let mut prs: Vec<String> = question
+        .split_whitespace()
+        .filter_map(|w| {
+            let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !"#._".contains(c));
+            let w = w.trim_end_matches(|c: char| !c.is_ascii_digit());
+            let full = if w.starts_with('#') {
+                format!("{}{w}", here())
+            } else {
+                w.to_string()
+            };
+            agent_core::md::is_pr_ref(&full).then_some(full)
+        })
+        .collect();
+    prs.sort();
+    prs.dedup();
+    (prs.len() == 1).then(|| prs.remove(0))
 }
 
 /// A post carrying a `--set` that a join onto an ask with this `set` and `options` would drop: a set is
@@ -1207,6 +1254,32 @@ pub fn post(env: &Env, words: &[String]) -> Out {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_question_naming_one_pr_gives_its_full_ref_and_any_other_none() {
+        let of = |q: &str| question_pr(q, || "o/.dots".into());
+        let dots = Some("o/.dots#8053".to_string());
+        assert_eq!(of("Rework phase 3, or merge PR #8053 as built?"), dots);
+        assert_eq!(of("Merge #8053?"), dots);
+        assert_eq!(of("Merge o/.dots#8053 (#8053) now?"), dots);
+        assert_eq!(of("Merge x/y#7 now?"), Some("x/y#7".into()));
+        // NEGATIVE CONTROLS: two PRs, a repo with no owner, a heading mark, no PR, no repo here
+        assert_eq!(of("Merge #1 or #2?"), None);
+        assert_eq!(of("Merge dots#8053?"), None);
+        assert_eq!(of("Keep the # mark?"), None);
+        assert_eq!(of("Which one?"), None);
+        assert_eq!(question_pr("Merge #1?", String::new), None);
+    }
+
+    #[test]
+    fn only_a_single_running_owner_takes_the_ask() {
+        let run = "o/r#1\tar-1\trunning\tlab:a\n";
+        assert_eq!(running_owner(run), Some("ar-1".into()));
+        assert_eq!(running_owner(&run.replace("running", "review")), None);
+        let two = format!("{run}o/r#1\tar-2\trunning\tlab:b\n");
+        assert_eq!(running_owner(&two), None);
+        assert_eq!(running_owner(""), None);
+    }
+
     #[test]
     fn the_one_option_whose_note_names_an_open_row_waits_on_it() {
         use fleet_base::test_util::{write, Scratch};

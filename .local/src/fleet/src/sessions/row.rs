@@ -181,7 +181,7 @@ fn ids(text: &str) -> Vec<String> {
 
 /// The row's item (item_of, joined with `solo`, the claudes in its tmux session) and its asks.
 /// Every ask this session filed and nobody answered (`own`), the ones a queue item carries on
-/// included, and its item's earlier sessions' (item_asks): the session may close (bucket), and the
+/// included, and those filed for its item or by its earlier sessions (item_asks): the session may close (bucket), and the
 /// close verdict says whether its window must stay open for the answer (the close step "its own
 /// asks are its only blockers"). `ids` are those still its own, held_asks' too: a live item that
 /// took one over carries it (handed_asks, ar-764), and a doc+ask item's ask is its deliverable,
