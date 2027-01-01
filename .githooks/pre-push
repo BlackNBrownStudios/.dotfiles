@@ -172,3 +172,4 @@ if [ "$rc" -ne 0 ]; then
 fi
 echo "pre-push: ok in $((SECONDS - started))s" >&2
 exit 0
+# Rust or bash: Bash: not agent system (this repo's copy of CI's offline lint before a push, as any developer's hook) | carried by: stays | system: none

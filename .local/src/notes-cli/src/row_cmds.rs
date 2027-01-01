@@ -25,7 +25,7 @@ pub(super) fn row_cmd(sub: &RowCmd) -> Result<()> {
     let mut out = std::io::stdout().lock();
     match sub {
         RowCmd::Parse => {
-            each_stdin_line(|line| writeln!(out, "{}", projects::row_parse_tsv(line)))?
+            each_stdin_line(|line| writeln!(out, "{}", crate::md::row_parse_tsv(line)))?
         }
         RowCmd::Id => each_stdin_line(|line| match md::row_id(line) {
             Some(id) => writeln!(out, "{id}"),
@@ -34,7 +34,7 @@ pub(super) fn row_cmd(sub: &RowCmd) -> Result<()> {
         RowCmd::Types => writeln!(
             out,
             "{}",
-            projects::filer_types().collect::<Vec<_>>().join(" ")
+            crate::md::filer_types().collect::<Vec<_>>().join(" ")
         )?,
     }
     Ok(())
@@ -86,7 +86,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             gate,
             retired,
         } => {
-            let gate = gate.as_deref().map(knowledge_gate::load).transpose()?;
+            let gate = knowledge_gate::or_pass(gate.as_deref(), &file)?;
             let gone = knowledge_retired::load(retired.as_deref())?;
             knowledge::apply(prof, log, &file, started, dry_run, gate.as_ref(), &gone)?;
             0

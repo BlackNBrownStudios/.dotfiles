@@ -12,8 +12,6 @@ row_close() {
   [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   dispatch_store close-row -- "$1" ${2:+"$2"} <<<"$it"
 }
-# done_rows_settle -- row_settle for each item done-rows lists: the first sweep of the reap and of route's settle
-done_rows_settle() { local s; while IFS= read -r s; do row_settle "$s" </dev/null; done < <(dispatch_store done-rows); }
 # orphan_sweep -- the orphan sweep with the reap's limits (orphans.rs unstart-orphans)
 orphan_sweep() {
   dispatch_store unstart-orphans --grace "$DISPATCH_REAP_GRACE" --orphan-hours "$DISPATCH_ORPHAN_HOURS" \

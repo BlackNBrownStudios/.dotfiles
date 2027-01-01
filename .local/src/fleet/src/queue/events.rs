@@ -125,6 +125,10 @@ fn take(dir: &Path) -> Vec<Ask> {
     out
 }
 
+fn is_review(dir: &Path, slug: &str) -> bool {
+    matches!(gate::find_item(dir, slug), Ok(Some(f)) if store::is_review(&f))
+}
+
 fn queued(dir: &Path, slug: &str) -> bool {
     matches!(gate::find_item(dir, slug), Ok(Some(f)) if store::state_of(dir, &f.to_string_lossy()) == "queued")
 }
@@ -134,7 +138,7 @@ fn is_event(e: &DirEntry) -> bool {
 }
 
 /// What was asked since the last call, each event handed over once; a start asked before the dispatch hold
-/// went up is dropped here, its item queued. The store is synced only when one was taken, as every kick
+/// went up is dropped here, its item queued, unless it is a review the hold does not keep. The store is synced only when one was taken, as every kick
 /// asks. Err is an exit code, its why already said.
 pub fn taken() -> Result<Vec<Ask>, i32> {
     let s = setting()?;
@@ -149,9 +153,12 @@ pub fn taken() -> Result<Vec<Ask>, i32> {
     crate::store::sync_after(&s.dir);
     let is_start = |a: &Ask| matches!(a, Ask::Start(_));
     if taken.iter().any(is_start) {
-        if let Some(why) = dispatch_held(&world(&s)?, "a start asked for") {
+        let w = world(&s)?;
+        if let Some(why) = dispatch_held(&w, "a start asked for", false) {
             eprintln!("{why}");
-            taken.retain(|a| !is_start(a));
+            let review = |a: &Ask| matches!(a, Ask::Start(slug) if is_review(&s.dir, slug));
+            let past = taken.iter().any(review) && dispatch_held(&w, "a review", true).is_none();
+            taken.retain(|a| !is_start(a) || (past && review(a)));
         }
     }
     Ok(taken)

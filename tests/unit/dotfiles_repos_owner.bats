@@ -14,6 +14,7 @@ setup() {
     .local/bin/fleet-bootstrap
     .local/bin/termux-bins
     .local/bin/termux-fleet-onboard
+    .local/bin/work-deploy
     .local/src/fzf/dev.sh
     .local/src/installation_scripts/bootstrap.sh
     .local/src/installation_scripts/base_functions.sh

@@ -46,7 +46,7 @@ const DEFECT_WORDS: &[&str] = &[
 /// its own. Text already typed keeps its words, cut to the title limit like any other.
 pub(crate) fn proposed_row(text: &str, project: &str) -> String {
     let words = bare_words(text);
-    if let Some((ty, area, title)) = projects::row_prefix(&words) {
+    if let Some((ty, area, title)) = md::row_prefix(&words) {
         return format!("{ty}({area}): {}", cut(title));
     }
     let (phase, rest) = plan_phase(&words);
@@ -95,9 +95,7 @@ fn untyped_rows(board: &str, project: &str) -> Vec<(String, String)> {
         .lines()
         .enumerate()
         .filter(|(_, line)| {
-            line.starts_with("- [")
-                && md::is_open_task(line)
-                && projects::row_type_area(line).is_none()
+            line.starts_with("- [") && md::is_open_task(line) && md::row_type_area(line).is_none()
         })
         .map(|(i, line)| {
             let key =
@@ -157,7 +155,7 @@ fn strip_bracket(text: &str) -> &str {
 
 /// `(type, area, title)` for words with no well-formed prefix.
 fn classify<'a>(text: &'a str, area: &str) -> (&'a str, String, &'a str) {
-    if let Some((ty, a, title)) = projects::row_prefix(text) {
+    if let Some((ty, a, title)) = md::row_prefix(text) {
         return (ty, a.to_string(), title);
     }
     if let Some((label, title)) = text
@@ -180,7 +178,7 @@ fn classify<'a>(text: &'a str, area: &str) -> (&'a str, String, &'a str) {
 /// The row type a label names: one of the filer types (never `epic`), or a near miss.
 fn label_type(word: &str) -> Option<&'static str> {
     let word = word.to_lowercase();
-    projects::filer_types().find(|t| *t == word).or_else(|| {
+    md::filer_types().find(|t| *t == word).or_else(|| {
         LABEL_TYPES
             .iter()
             .find(|(w, _)| *w == word)
@@ -216,7 +214,7 @@ fn default_area(project: &str) -> String {
 /// `word` as the grammar's one lowercase kebab word, when it can be one.
 fn kebab(word: &str) -> Option<String> {
     let w = word.to_lowercase().replace('_', "-");
-    projects::is_area(&w).then_some(w)
+    md::is_area(&w).then_some(w)
 }
 
 /// `title` within the grammar's limit, cut at a word. The filer keeps the whole title: `edit --was`
@@ -261,7 +259,7 @@ mod tests {
         ] {
             let row = proposed_row(text, "media_player_fleet");
             assert!(
-                projects::row_type_area(&format!("- [ ] {row}")).is_some(),
+                md::row_type_area(&format!("- [ ] {row}")).is_some(),
                 "{text} -> {row}"
             );
             assert!(!row.starts_with("epic("), "{row}");
@@ -333,7 +331,7 @@ mod tests {
             format!("fix(ui): {}", "word ".repeat(40)),
         ] {
             let row = proposed_row(&text, "ar");
-            let title = projects::row_title(&format!("- [ ] {row}"));
+            let title = md::row_title(&format!("- [ ] {row}"));
             assert!(title.chars().count() <= projects::TITLE_MAX, "{row}");
             assert!(row.ends_with("word"), "{row}");
         }

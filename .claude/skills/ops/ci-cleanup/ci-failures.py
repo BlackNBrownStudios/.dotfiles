@@ -9,11 +9,15 @@ Reads the finished GitHub Actions runs created in the N days (default 3) ending 
 run ledger (`schedules-sync runs`, synced every 10 minutes, so the last
 pass's runs are the newest it has), and for every red run each attempt's jobs from the job
 archive (`schedules-sync jobs`; an earlier attempt of a re-run is not in it, so that one is read
-from gh and counted in jobs_from_gh), each failed job's check-run annotations and, when those say
-nothing but an exit code, its `--log-failed` output. Each failed job gets:
+from gh and counted in jobs_from_gh), each red attempt's failed test cases from its junit artifacts
+(`hub-cases failed`, hub_core::junit's reader), each failed job's check-run annotations and, when
+those say nothing but an exit code, its `--log-failed` output. Each failed job gets:
 
 - a signature: workflow file / job / failed step :: the line that says what broke, with numbers,
-  SHAs and workspace paths normalized so the same failure on two branches groups as one. The file,
+  SHAs and workspace paths normalized so the same failure on two branches groups as one. For a test
+  or check red whose attempt's junit holds a failed case of the job's tier (the artifact's tier is a
+  word of the job name) and which is that tier's one red root job in the attempt, the line is that case's name and what its message says failed, and its
+  message and stack are the errors (`case` names it); else the line is the annotations' or the log's. The file,
   not the run's name: a workflow with a `run-name` names each run by its inputs (unity-core-playground's
   "Tests (affected)", "Tests (all)"), so the name would split one failure into one signature per input;
 - a bucket: infra (runner lost or killed, disk, network, rate limit, host key), timeout,
@@ -35,7 +39,8 @@ reads only that cache, the ledger and the archive. A job GitHub stored no log fo
 logs_missing. An attempt's jobs list GitHub answers with a 5xx, while it answers that the attempt
 itself concluded success, is listed in unserved and read again by the next pass: a green attempt
 holds no red job, so every red count stays exact and only a green@sha lead from it can be missing.
-On any other gh error, an archive that cannot be read,
+A junit read that fails (`hub-cases failed` exits non-zero) is not kept and leaves its jobs to the
+annotations and the log, never PARTIAL. On any other gh error, an archive that cannot be read,
 or a ledger that is stale or does not sync the repo, the script stops fetching, reports what it has, says PARTIAL with the first read that failed (`partial_why` in --json) and exits 3.
 A ledger down for every repo (schedules-sync exit 5) prints that read on stderr as `unreadable: <why>`, so a Sentinel probe reads it as no reading.
 """
@@ -67,6 +72,8 @@ INFRA = [
     (r"error sending request: Post \"https?://[^\s\"/]+:10250/exec/", "kubelet exec failed (container hook)"),
     # The job container was gone from its pod when a step's exec reached the kubelet: dotfiles job 163750429854 (ar-12680).
     (r"unable to upgrade connection: container not found \(\"job\"\)", "job container gone from its pod (container hook)"),
+    # The container hook got no connection to the kube API (the k3s service address): dotfiles job 141995487422 (ar-13017).
+    (r"connect ECONNREFUSED 10\.43\.0\.1:443\b", "kube API refused (container hook)"),
 ]
 # Steps that are red until something else finishes, by design (unity-core-playground's Checks fails
 # "Merge gate line" until the PR body names a green gate for its tree): the [pending] steps of the run
@@ -100,6 +107,8 @@ SCHEDULES_SYNC = os.environ.get("SCHEDULES_SYNC", "schedules-sync")
 # feed, no sync pass): it read nothing about this repo. playground-gate-spread tripped on it with no
 # failure spread (2026-12-11, ar-9126).
 LEDGER_DOWN = 5
+# The one reader of a run's junit (hub_core::junit, through `hub-cases failed`); a test points it at a stand-in.
+HUB_CASES = os.environ.get("HUB_CASES", "hub-cases")
 # An attempt's jobs per page read from gh: GitHub's default. A bigger page can be one GitHub never
 # serves: kblack0610-lab/.dotfiles run 47977256956 attempt 2 (65 jobs) answered 502 to every
 # per_page=65 or 100 read and served pages of 50 and 30 (ar-2940). schedules-sync's JOBS_PAGE is the
@@ -151,6 +160,7 @@ class Source:
         self.repo, self.cache, self.offline = repo, cache, offline
         # partial: the first reason a read failed (the counts are low from there on), else None
         self.partial, self.since, self.archived, self.from_gh, self.logs_missing = None, None, None, 0, []
+        self.junits = {}  # (run, attempt) -> its failed cases, so a read that failed is asked once a pass
         self.unserved = []  # each "gh <args>: <error>" of a green attempt's jobs list GitHub would not serve
         os.makedirs(cache, exist_ok=True)
 
@@ -271,6 +281,34 @@ class Source:
         return self.cached(f"ann-{job['id']}.json",
                            lambda: self.gh("api", f"repos/{self.repo}/check-runs/{job['id']}/annotations")) or []
 
+    def junit(self, run, attempt):
+        """The attempt's failed test cases (tier, suite, name, fullname, message) from its junit
+        artifacts, read by hub_core::junit through `hub-cases failed`: [] when it uploaded none.
+        A failed read is not PARTIAL: its jobs are read from annotations and the log, as before."""
+        rid = run["databaseId"]
+        if (rid, attempt) in self.junits:
+            return self.junits[(rid, attempt)]
+
+        def fetch():
+            got = subprocess.run([HUB_CASES, "failed", "--repo", self.repo, "--run", str(rid), "--attempt", str(attempt)],
+                                 capture_output=True, text=True)
+            if got.returncode != 0:
+                print(f"hub-cases failed {rid} {attempt}: {' '.join((got.stderr or '').split())[:200]}", file=sys.stderr)
+                raise Unserved()
+            try:
+                json.loads(got.stdout)  # a reply that is not JSON is a failed read, never a traceback
+            except ValueError:
+                print(f"hub-cases failed {rid} {attempt}: not JSON: {' '.join(got.stdout.split())[:200]}", file=sys.stderr)
+                raise Unserved()
+            return got.stdout
+        try:
+            got = self.cached(f"junit-{rid}-{attempt}.json", fetch) or []
+        except OSError as e:
+            print(f"hub-cases: {e}", file=sys.stderr)
+            got = []
+        self.junits[(rid, attempt)] = got
+        return got
+
     def log(self, job):
         try:
             return self.cached(f"log-{job['id']}.txt",
@@ -311,7 +349,29 @@ def read_log(text):
     return (errors[0] if errors else (out[-1] if out else "")), errors[:5], code
 
 
-def record(src, run, attempt, job):
+def job_case(cases, job, jobs):
+    """The first failed case of the job's tier: an artifact's tier (`junit-unit-0` is unit) is a
+    word of the name of the job that uploaded it ("fast tier (unit 1/2)", "PlayMode 1"). Only when
+    the job is the one red root job of that tier in the attempt: two red shards of a tier cannot say
+    which uploaded which failure, and a job that started after another red job ended (a gate, read
+    as derived) uploaded none, so both keep their annotations and log."""
+    def words(j):
+        return set(re.findall(r"[a-z0-9]+", j["name"].lower()))
+
+    red = [j for j in jobs if j.get("conclusion") in ("failure", "timed_out")]
+
+    def downstream(j):
+        start = parse_time(j.get("started_at"))
+        return any(o is not j and o.get("completed_at") and start and parse_time(o["completed_at"]) <= start for o in red)
+    roots = [j for j in red if not downstream(j)]
+    if job not in roots:
+        return None
+    mine = words(job)
+    return next((c for c in cases if c.get("tier", "").lower() in mine
+                 and sum(c["tier"].lower() in words(j) for j in roots) == 1), None)
+
+
+def record(src, run, attempt, job, jobs):
     failed = [s["name"] for s in job.get("steps") or [] if s.get("conclusion") in ("failure", "timed_out")]
     notes = [a.get("message", "") for a in src.annotations(job) if a.get("annotation_level") == "failure"]
     said = [n for n in notes if not GENERIC.match(n.strip())]
@@ -330,6 +390,17 @@ def record(src, run, attempt, job):
         # The annotation that names the cause is the signature, not a generic one GitHub lists first
         # ("Executing the custom container implementation failed" leads every hook failure, ar-10238).
         line = next((n for n in said if hit and re.search(hit[0], n, re.I)), line)
+    specific = bool(said or errors)
+    # A test or check red whose junit names a failed case is that case: its name is the line and its
+    # message and stack the errors. Infra and timeout keep their line; the bucket is read as before.
+    case = job_case(src.junit(run, attempt), job, jobs) if bucket is None else None
+    if case:
+        name = case.get("fullname") or f"{case['suite']}: {case['name']}"
+        text = [l.strip() for l in case.get("message", "").splitlines() if l.strip()]
+        # bats leads with "(in test file x.bats, line N)"; the line after it is what failed
+        said_line = next((l for l in text if not l.startswith("(in test file")), "")
+        line, errors = (f"{name}: {said_line}" if said_line else name), text[:5]
+        specific = True  # the case says what broke, so it is never read as derived
     step = failed[0] if failed else "(no failed step)"
     return {
         "run": run["databaseId"], "attempt": attempt, "url": job.get("html_url") or run.get("url"),
@@ -337,7 +408,8 @@ def record(src, run, attempt, job):
         "created": run["createdAt"], "job": job["name"], "job_key": normalize(job["name"]), "step": step,
         "runner": job.get("runner_name"), "started": job.get("started_at"), "completed": job.get("completed_at"),
         "line": line, "errors": errors, "exit_code": code, "why": why, "bucket": bucket,
-        "specific": bool(said or errors), "signature": f"{run['workflowKey']} / {normalize(job['name'])} / {step} :: {normalize(line)}",
+        "case": name if case else None,
+        "specific": specific, "signature": f"{run['workflowKey']} / {normalize(job['name'])} / {step} :: {normalize(line)}",
     }
 
 
@@ -359,7 +431,7 @@ def finish_buckets(records, pending):
         if not r["bucket"] and any(fnmatch.fnmatchcase(r["step"].lower(), g) for g in pending):
             r["bucket"], r["why"] = "pending", PENDING_WHY
         elif not r["bucket"]:
-            test = TEST_STEP.search(r["step"]) or any(re.search(r"\bFAIL\b|\bFailed\b", e) for e in r["errors"])
+            test = r.get("case") or TEST_STEP.search(r["step"]) or any(re.search(r"\bFAIL\b|\bFailed\b", e) for e in r["errors"])
             r["bucket"] = "test" if test else "check"
 
 
@@ -384,7 +456,7 @@ def collect(src, runs, pending):
                 if job.get("conclusion") == "success":
                     greens.add(key)
                 elif is_red and job.get("conclusion") in ("failure", "timed_out"):
-                    records.append(record(src, run, attempt, job))
+                    records.append(record(src, run, attempt, job, jobs))
     finish_buckets(records, pending)
     for r in records:
         r["green_sha"] = (r["workflow_key"], r["sha"], r["job"]) in greens
@@ -395,7 +467,7 @@ def record_stub(run, attempt):
     return {"run": run["databaseId"], "attempt": attempt, "url": run.get("url"), "workflow": run["workflowName"], "workflow_key": run["workflowKey"],
             "branch": run["headBranch"], "sha": run["headSha"], "created": run["createdAt"], "job": "(no jobs)",
             "job_key": "(no jobs)", "step": "(startup)", "runner": None, "started": None, "completed": None,
-            "line": "startup failure", "errors": [], "exit_code": None, "specific": True,
+            "line": "startup failure", "errors": [], "exit_code": None, "case": None, "specific": True,
             "signature": f"{run['workflowKey']} / (no jobs) / (startup) :: startup failure"}
 
 

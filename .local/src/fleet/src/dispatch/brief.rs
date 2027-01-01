@@ -9,7 +9,6 @@
 
 use super::closers::BoardRow;
 use super::ladder::{harness_flag, harness_map};
-use super::lanepick::row_head;
 use super::locks::{partial_rest, words};
 use super::op::{item, text_out, verdict, Ops};
 use super::reapclose::red_retried;
@@ -18,7 +17,7 @@ use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::{kind_or, Gate};
 use super::validate::{fj_pr_read, plan_land_args};
-use super::walkload::Kinds;
+use super::walkload::{Kinds, RowHead};
 use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::ask::cli;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
@@ -26,7 +25,8 @@ use crate::dispatch_conf::Conf;
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
 use crate::queue::setlink::ref_id;
 use crate::row_tags::human_approves;
-use fleet_base::call::{need, say};
+use agent_core::md;
+use fleet_base::call::need;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
@@ -299,12 +299,14 @@ fn pr_line(it: &Value) -> Option<String> {
     Some(format!("An earlier run of this item merged {said} as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on {last}."))
 }
 
-/// What a `fix_tries:` or `land_tries:` stamp (`<n> <head> [conflict]`) and its item say of the PR.
+/// What a `fix_tries:` or `land_tries:` stamp (`<n> <head> [conflict|queue]`) and its item say of the PR.
 struct Try {
     pr: String,
     n: String,
     head: String,
     conflict: bool,
+    /// Its merge queue dropped it on failed checks.
+    dropped: bool,
     /// The head its forge read at this start, when it moved off the stamped one (now_head).
     moved: Option<String>,
 }
@@ -315,7 +317,7 @@ impl Try {
         let stamp = key_text(it, key);
         let mut w = stamp.split(' ');
         let mut next = || w.next().unwrap_or("").to_string();
-        let (n, head, conflict) = (next(), next(), next() == "conflict");
+        let (n, head, why) = (next(), next(), next());
         let pr = if own.is_empty() {
             key_text(it, "pr")
         } else {
@@ -326,7 +328,8 @@ impl Try {
             pr,
             n,
             head,
-            conflict,
+            conflict: why == "conflict",
+            dropped: why == "queue",
             moved,
         }
     }
@@ -683,6 +686,12 @@ impl Start<'_> {
                 "conflict",
                 " Merge its base into its branch and resolve the conflicts first, then fix any red.",
             )
+        } else if t.dropped {
+            (
+                format!("green on its own checks, but its base's merge queue dropped it on failed checks{at}"),
+                "red",
+                " The red is in the queue's run of it, not in its own checks: read that run (gh run list --event merge_group, the branch gh-readonly-queue/<base>/pr-<number>-...), which tested the PR on its base and the PRs ahead of it. Merge the base in, fix what then fails, and push: the queue never takes this same head again.",
+            )
         } else {
             (format!("red{at}"), "red", "")
         };
@@ -763,22 +772,16 @@ impl Start<'_> {
     }
 
     /// Whether the item measures only, so it closes on a report, not a PR: a `measure` tag, or a headline
-    /// that opens with measure or re-measure after its type. The headline is read by `notes row parse`,
-    /// the one row grammar; a parse that fails says so, since the item is then briefed as a PR item with
-    /// no diff to merge (ar-793's re-measure, ar-1079).
+    /// that opens with measure or re-measure after its type. The headline is read by the row grammar
+    /// (`agent_core::md`) (ar-793's re-measure, ar-1079).
     fn measures(&self) -> bool {
         if self.tagged("measure") {
             return true;
         }
-        let head = format!("{}\n", first_line(self.it));
-        let r = sys::read(&["notes", "row", "parse"], Some(&head));
-        if !r.ok() {
-            say(sys::TOOL, &format!("item_brief {}: notes row parse failed, so a measure headline is briefed as a PR item", self.slug));
-        }
-        let line = r.out.lines().next().unwrap_or("");
-        let f: Vec<&str> = line.split('\t').collect();
-        f.get(3) == Some(&"1")
-            && Ere::new("^(re-?)?measure([^a-z0-9_]|$)").is_match(&f[2].to_lowercase())
+        let head = first_line(self.it);
+        md::row_type_area(&head).is_some()
+            && Ere::new("^(re-?)?measure([^a-z0-9_]|$)")
+                .is_match(&md::row_title(&head).to_lowercase())
     }
 
     fn tier3(&self) -> bool {
@@ -800,7 +803,7 @@ impl Start<'_> {
         let kinds = Kinds::load(Path::new(
             &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
         ))?;
-        let mut kind = kind_or(self.it, |text| row_head(text).kind);
+        let mut kind = kind_or(self.it, |text| RowHead::of(text).kind);
         let known = kinds.get(&kind);
         let mut entry = known.map(|k| k.entry.clone()).unwrap_or_default();
         if entry.is_empty() {
@@ -1066,6 +1069,10 @@ mod tests {
         assert!(out.starts_with("/fix-ci 7\n"));
         assert!(out.contains("Its PR 7 is red at 0123456789ab and"));
         assert!(out.contains("fix-ci try 1 of 2."));
+        let dropped = r#"{"slug":"s","pr":"7","fix_tries":"1 abc queue"}"#;
+        let out = said(dropped, "codex", |s| s.fix_ci());
+        assert!(out.contains("its base's merge queue dropped it on failed checks at abc"));
+        assert!(out.contains("gh run list --event merge_group"));
         let conflict = r#"{"slug":"s","pr":"7","own_pr":"8","fix_tries":"2 abc conflict"}"#;
         let out = said(conflict, "codex", |s| s.fix_ci());
         assert!(out.starts_with("Read ~/.claude/skills/fix-ci/SKILL.md and follow it for PR 8."));

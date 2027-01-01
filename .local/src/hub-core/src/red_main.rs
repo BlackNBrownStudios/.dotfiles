@@ -119,10 +119,9 @@ pub fn gone_files(name_status: &str) -> BTreeSet<String> {
 /// `dir`; empty when git cannot say (a sha this clone lacks), so the red stays.
 pub fn gone_since(dir: &Path, tip: &str, sha: &str) -> BTreeSet<String> {
     fleet_base::output(
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args([
+        agent_core::forge::remote::git_cmd(
+            dir,
+            &[
                 "diff",
                 "--name-status",
                 "-M",
@@ -130,8 +129,9 @@ pub fn gone_since(dir: &Path, tip: &str, sha: &str) -> BTreeSet<String> {
                 sha,
                 tip,
                 "--",
-            ])
-            .stderr(std::process::Stdio::null()),
+            ],
+        )
+        .stderr(std::process::Stdio::null()),
     )
     .ok()
     .filter(|o| o.status.success())
