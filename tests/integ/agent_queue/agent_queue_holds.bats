@@ -1005,6 +1005,25 @@ p6 "
   assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "1|6"
 }
 
+# A cold listing waited on one repo's open-PR list after another: 79% of 3.3 s (ar-13221). Each stub list waits for the
+# other to start, so lists read in turn both time out and every PR falls to its own view.
+@test "a cold list reads the open-PR lists of two repos at once" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  mkfifo "$SANDBOX/a" "$SANDBOX/b"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"
+case \"\$2 \$4\" in
+  'list Org/a') timeout 20 sh -c 'echo x > \"\$1/a\"; read -r _ < \"\$1/b\"' sh \"$SANDBOX\" && echo 1 ;;
+  'list Org/b') timeout 20 sh -c 'read -r _ < \"\$1/a\"; echo x > \"\$1/b\"' sh \"$SANDBOX\" && echo 2 ;;
+  *) exit 1 ;;
+esac"
+  legacy p1 "tags: pr:Org/a#1" --project game "p1"
+  legacy p2 "tags: pr:Org/b#2" --project game "p2"
+  run bash -c "'$AQ' list --json | jq -r '\"\(.slug) \(.hold // \"\")\"' | sort"
+  assert_output "p1 pr:Org/a#1 not merged
+p2 pr:Org/b#2 not merged"
+  assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "2|0"
+}
+
 # 2026-12-16: a cold open-PR list was 7.9 s of a project page read (ar-9980). `list --cached` answers from the list it has and refreshes behind the read.
 @test "list --cached answers from a stale open-PR list without waiting on gh, and the detached refresh replaces it (negative control: a plain list waits)" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
