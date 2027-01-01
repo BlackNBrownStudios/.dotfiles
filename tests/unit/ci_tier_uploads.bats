@@ -170,7 +170,7 @@ for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values():
   # (runs 50964185952 and 50965376810).
   run front_upload "$WF"
   assert_success
-  assert_output "$(printf '%s\n' 'fleet-bin ubuntu-24.04 2' 'agent-core ubuntu-24.04 2' 'test-bin ubuntu-24.04 2')"
+  assert_output "$(printf '%s\n' 'agent-core ubuntu-24.04 2' 'fleet-bin ubuntu-24.04 2' 'test-bin ubuntu-24.04 2')"
   # Negative controls: the job back on the pool, and the upload with no limit of its own.
   awk '/^  queue-bin:$/ { q = 1 } q && /^    runs-on: / { print "    runs-on: *pool"; q = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pool.yml"
   run front_upload "$BATS_TEST_TMPDIR/pool.yml"
