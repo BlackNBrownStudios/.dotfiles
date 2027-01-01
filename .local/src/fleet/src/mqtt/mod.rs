@@ -19,6 +19,7 @@ use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -38,8 +39,6 @@ updated_epoch, duration_s (null while one runs) and outcome_code (0 ok, 1 warn, 
 none is recorded), and watch since_epoch.
 Triggers: agentctl after every status write (--runner), sentinel on a watch state change,
 agent-mqtt-publish.timer (--full, every 5 minutes) and agent-mqtt-bar.timer (--bar, every minute).
-A broker that cannot be reached exits 0 until it has been down past expire_after (15 minutes),
-then 1: the next run resends everything, so only an outage HA shows fails the unit.
 Broker comes from ~/.config/agent-mqtt.env (private overlay); with none set this is a no-op.";
 
 /// The hidden mode a detached slow reader runs in: `--land-read <secs> <read file> <cmd...>`.
@@ -59,12 +58,6 @@ const READER_TTL: i64 = 45; // mechanism: under the state timer's minute
 const LOCK_WAIT: u64 = 20; // mechanism: under the unit's TimeoutStartSec
 /// A --runner run's: two --runner runs back to back, well under agentctl's 5s hook budget (ar-8477).
 const RUNNER_LOCK_WAIT: u64 = 2; // mechanism: under agentctl's 5s budget
-/// The cache file of the current broker outage (broker_missed); a run that reaches the broker
-/// deletes it. A miss younger than EXPIRE_AFTER exits 0: the next tick republishes everything, and
-/// an outage that old is one HA shows (its expire_after counts from the last good send, up to a
-/// tick before the first miss, so the unit turns red up to a tick after HA does). Two misses
-/// in 14 days on razer (2026-12-30 20:10, 12-31 13:46) each cleared on the next tick (ar-13053).
-const BROKER_DOWN: &str = "broker-down";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -970,10 +963,14 @@ impl Ctx {
     }
 
     /// One retained publish, retried RETRIES more times: a retained publish is idempotent, so a
-    /// repeat cannot act twice, and a refused connection and a timeout look alike.
+    /// repeat cannot act twice, and a refused connection and a timeout look alike. The payload goes
+    /// on stdin (`-s`), never as `-m <payload>`: Linux refuses one argument of 128 KiB or more, and
+    /// `hub projects --json` passed 150 KB, so the exec failed before it connected (ar-13053).
+    /// The last try's stderr reaches the journal, so a failed run names its cause.
     fn publish(&self, addr: &str, topic: &str, payload: &str) -> bool {
         (0..=self.retries).any(|i| {
             self.backoff(i);
+            let last = i == self.retries && !self.quiet;
             let mut c = Command::new("timeout");
             c.args([
                 &self.pub_timeout,
@@ -983,14 +980,29 @@ impl Ctx {
                 "-p",
                 &self.port,
             ])
-            .args(["-q", "1", "-r", "-t", topic, "-m", payload])
-            .stdin(Stdio::null())
-            .stderr(if i == self.retries && !self.quiet {
+            .args(["-q", "1", "-r", "-t", topic])
+            // An empty payload deletes a retained topic: -n is mosquitto_pub's null message.
+            .arg(if payload.is_empty() { "-n" } else { "-s" })
+            .stdin(Stdio::piped())
+            .stderr(if last {
                 Stdio::inherit()
             } else {
                 Stdio::null()
             });
-            fleet_base::status(&mut c).is_ok_and(|s| s.success())
+            let mut child = match fleet_base::spawn(&mut c) {
+                Ok(child) => child,
+                Err(e) => {
+                    if last {
+                        self.say(&format!("cannot run mosquitto_pub: {e}"));
+                    }
+                    return false;
+                }
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                // A publish that fails exits without reading; its exit status is the verdict.
+                let _ = stdin.write_all(payload.as_bytes());
+            }
+            child.wait().is_ok_and(|s| s.success())
         })
     }
 
@@ -1018,6 +1030,7 @@ impl Ctx {
             }
             reloaded = topic.ends_with("/config");
             if !self.publish(addr, &topic, &payload) {
+                self.say(&format!("publish failed ({}:{})", self.host, self.port));
                 return Err(());
             }
             let _ = fs::write(&f, &payload);
@@ -1078,7 +1091,8 @@ impl Ctx {
             return 0;
         };
         let Some(addr) = self.broker_addr() else {
-            return self.broker_missed(&format!("cannot resolve broker {}", self.host));
+            self.say(&format!("cannot resolve broker {}", self.host));
+            return 1;
         };
         let mut want = HashSet::new();
         let mut sent = 0;
@@ -1089,47 +1103,10 @@ impl Ctx {
             .and_then(|_| self.send_pending(&addr, &mut want, &mut sent))
             .is_err()
         {
-            return self.broker_missed(&format!(
-                "publish failed ({}:{}; a refusal prints mosquitto_pub's error above, a timeout nothing)",
-                self.host, self.port
-            ));
-        }
-        if sent > 0 {
-            // A run whose lines were all cached reached no broker, so it cannot end an outage.
-            let _ = fs::remove_file(self.cache.join(BROKER_DOWN));
+            return 1;
         }
         self.say(&format!("{}: {sent} message(s) sent", self.mode.word()));
         0
-    }
-
-    /// A run that could not reach the broker: 0 while the outage is younger than EXPIRE_AFTER, 1
-    /// once it is older. BROKER_DOWN holds the outage's first miss and its mtime is the last one; a
-    /// last miss older than EXPIRE_AFTER (the machine slept or was off) starts a new outage, so a
-    /// wake before the network is up does not read as hours of outage.
-    fn broker_missed(&self, why: &str) -> i32 {
-        let f = self.cache.join(BROKER_DOWN);
-        let now = clock::now();
-        let first = Some(&f)
-            .filter(|f| young(f, EXPIRE_AFTER))
-            .and_then(|f| cat(f).parse::<i64>().ok())
-            .unwrap_or(now);
-        if fs::write(&f, first.to_string()).is_err() {
-            // With no record every miss reads as the first, so the unit could never fail.
-            self.say(&format!(
-                "{why}; cannot record the outage in {}",
-                f.display()
-            ));
-            return 1;
-        }
-        let down = now - first;
-        if down < EXPIRE_AFTER {
-            self.say(&format!(
-                "{why}; broker down {down}s, under {EXPIRE_AFTER}s, so the next run resends"
-            ));
-            return 0;
-        }
-        self.say(&format!("{why}; broker down {down}s, past {EXPIRE_AFTER}s"));
-        1
     }
 
     /// Deletions: an empty retained payload removes both the HA entity (config topic) and the
@@ -1155,6 +1132,7 @@ impl Ctx {
                 continue;
             }
             if !self.publish(addr, &topic, "") {
+                self.say(&format!("publish failed ({}:{})", self.host, self.port));
                 return Err(());
             }
             let _ = fs::remove_file(&f);
