@@ -77,7 +77,7 @@ function abInner(key) {
       const name = esc(`${p.name} (${p.required ? "required" : "optional"})`), vs = b.opts.pick?.[p.name];
       if (vs) return `<select class="abin" data-abin="${esc(p.name)}" aria-label="${name}"><option value="">${name}</option>${vs.map((v) =>
         `<option${vals[p.name] === v ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
-      return `<input class="abin" data-abin="${esc(p.name)}" value="${esc(vals[p.name] || "")}" placeholder="${name}" aria-label="${name}">`;
+      return `<input class="abin" data-abin="${esc(p.name)}"${p.kind === "number" ? ' inputmode="decimal"' : ""} value="${esc(vals[p.name] || "")}" placeholder="${name}" aria-label="${name}">`;
     }).join(" ");
     const ask = b.opts.ask ? esc(b.opts.ask) : `${label(r)}? This will ${esc(r.describe)}.`;
     h = `<span class="capask">${[(a.twice ? "Sure? " : "") + ask, inputs,
@@ -147,7 +147,8 @@ async function abRun(key) {
   const missing = abMissing(key);
   if (missing.length) { AB.msg[key] = { text: `Type ${missing.join(" and ")} first.`, err: true }; abRedraw(key); return; }
   // Only the row's own params: one bar can hold a runner's rows and the all-runners Reload.
-  const given = { ...(AB.vals[key] || {}), ...b.fixed }, body = { confirm: true };
+  const typed = Object.entries(AB.vals[key] || {}).map(([k, v]) => [k, String(v || "").trim()]);
+  const given = { ...Object.fromEntries(typed), ...b.fixed }, body = { confirm: true };
   for (const p of r.params) if (String(given[p.name] || "").trim()) body[p.name] = given[p.name];
   const what = `${abLabel(b, r)}${body.target ? ` (${body.target})` : ""}`;
   const run = mutate({ action: r.name, params: body, pending: abPend(key), invalidates: b.opts.invalidates, throws: true });
@@ -168,13 +169,16 @@ async function abRun(key) {
   if (b.after) b.after();
 }
 
+// Bar `key` starts clean: nothing armed, typed or said.
+const abForget = (key) => { for (const kept of [AB.armed, AB.vals, AB.msg]) delete kept[key]; };
+
 // A press on bar `key`: d is the button's dataset (abn picks a row, abgo is its Yes, abno Cancel,
 // abretry reads the rows again after a failed read).
 function abPress(key, d) {
   if (d.abretry !== undefined) { abLoad(); abRedrawAll(); return; }
   if (!AB.bars[key]) return;
   // Cancel drops what was typed too, so it never lands in the next row armed here.
-  if (d.abno !== undefined) { delete AB.armed[key]; delete AB.vals[key]; delete AB.msg[key]; }
+  if (d.abno !== undefined) abForget(key);
   else if (d.abn) {
     const r = abRow(d.abn);
     if (!r) return;

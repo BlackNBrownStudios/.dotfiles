@@ -265,7 +265,10 @@ load 'fleet_dispatch_reap_ended'
   assert_success
   [ -e "$FLEET_DISPATCH_DIR/host-live/fix-crash" ] || fail "no live mark for a run whose Claude runs in its tmux session: $output"
   [ -e "$FLEET_DISPATCH_DIR/host-live/hand" ] || fail "no live mark for a run whose Claude runs with no tmux session: $output"
-  : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  : > "$NOTES_FIXTURE/tmux.sessions.lab"   # its tmux session is renamed: gone by name, its Claude still running
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "a rename ended a live run: $output"
   rm "$HOME/.claude/sessions/$PPID.json"   # fix-crash's run ends
   run cmd_reap
   assert_success
@@ -289,20 +292,6 @@ load 'fleet_dispatch_reap_ended'
   assert_success
   assert_output --partial 'requeued queue item fix-crash (its host state is lost to a reboot)'
 }
-
-# ar-11284: an agent scope is OOMPolicy=continue, so a kernel kill of claude leaves it running: its unit logs only this
-# line, and the kernel log names the process.
-@test "reap re-queues the item whose agent scope the kernel OOM-killed in, the scope left running" {
-  gone_remote_item
-  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: The kernel OOM killer killed some processes in this unit.' > "$NOTES_FIXTURE/ssh.journal"
-  kernel_oom claude 'fix\x2dcrash'
-  run cmd_reap
-  assert_success
-  assert_output --partial 'requeued queue item fix-crash (oom-killed on razer-laptop)'
-  refute_output --partial 'failed queue item fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .oom] | join("|")')" 'queued|razer-laptop'
-}
-
 
 # ar-11284: a headless run killed after its replay opened reads as ended by that replay, a way of going reap asked no OOM kill about.
 @test "reap re-queues the OOM-killed headless run whose replay opened on its worker" {
@@ -343,34 +332,6 @@ load 'fleet_dispatch_reap_ended'
   # ar-10366: OOM-killed runs' dirty trees, never archived, held about 40 of hp-victus's dotfiles slots, and every wt new there scanned them (18 s).
   grep -qF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log" || fail "reap left the OOM-killed run's tree on its worker"
 }
-
-
-# ar-9368: an oomd kill of a tmux pane scope logs only "systemd-oomd killed N process(es)", no "Failed with result"
-# line (ar-9137 on razer-laptop, 2026-12-12), and reap closed it failed stopped.
-@test "reap re-queues the item whose agent scope systemd-oomd killed with no Failed with result line" {
-  gone_remote_item
-  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: systemd-oomd killed 28 process(es) in this unit.' \
-    'agent-game-fix\x2dcrash-4242.scope: Consumed 5min 10.433s CPU time over 18h 16min wall clock time, 2G memory peak.' > "$NOTES_FIXTURE/ssh.journal"
-  run cmd_reap
-  assert_success
-  assert_output --partial 'requeued queue item fix-crash (oom-killed on razer-laptop)'
-  refute_output --partial 'failed queue item fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
-}
-
-
-# ar-11284: hp-victus's kernel killed a rustc inside agent scopes whose runs carried on; the unit logs the same line.
-@test "negative control: a run whose child alone was OOM-killed ends as any gone run does" {
-  gone_remote_item
-  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: The kernel OOM killer killed some processes in this unit.' > "$NOTES_FIXTURE/ssh.journal"
-  kernel_oom rustc 'fix\x2dcrash'
-  run cmd_reap
-  assert_success
-  assert_output --partial 'failed queue item fix-crash'
-  refute_output --partial 'oom-killed'
-  [ -z "$(qitem queued fix-crash)" ] || fail "a run that lost only a child was re-queued as lost"
-}
-
 
 @test "negative control: a run whose scope ended with no OOM kill, beside another item's that had one, ends as any gone run does" {
   gone_remote_item

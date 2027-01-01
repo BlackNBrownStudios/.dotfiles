@@ -1,5 +1,4 @@
-//! The registry upsert, as the bash hook's tests pinned it: an unparseable line
-//! survives verbatim, only this session's old line and this host's dead-transcript lines go.
+//! What a Stop registers, and that its row is added to the project's registry with no other changed.
 
 use super::*;
 use fleet_base::test_util::{write, Scratch};
@@ -26,11 +25,6 @@ impl Sb {
     fn transcript(&self, body: &str) {
         write(&self.p("self.jsonl"), &format!("{body}\n"));
     }
-    fn live(&self) -> String {
-        let l = self.p("live.jsonl");
-        write(&l, "");
-        l.to_string_lossy().into_owned()
-    }
     fn hook(&self) -> Hook {
         Hook {
             sid: "self".into(),
@@ -48,120 +42,43 @@ impl Sb {
         self.p("store/alpha/sessions.jsonl")
     }
     fn run(&self, h: &Hook) {
-        h.register(&self.p("store"), 1000);
+        h.register(&self.p("store"), 1000).unwrap();
     }
     fn rows(&self) -> Vec<Value> {
-        fs::read_to_string(self.reg())
-            .unwrap()
-            .lines()
-            .filter_map(json::parse)
-            .collect()
+        file::rows(&self.reg()).unwrap()
     }
     fn col(&self, k: &str) -> Vec<String> {
         self.rows().iter().map(|v| v.at(k).text()).collect()
     }
-    fn temps(&self) -> usize {
-        fs::read_dir(self.p("store/alpha"))
-            .unwrap()
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with(".sessions.jsonl.")
-            })
-            .count()
-    }
 }
 
 #[test]
-fn drops_own_old_line_and_this_hosts_dead_transcripts_keeps_the_rest_verbatim() {
-    let sb = Sb::new("reg-drop");
-    let (live, t) = (sb.live(), sb.hook().transcript);
-    let nots = r#"{"session_id":"nots", "title":"no transcript field"}"#;
-    write(
-        &sb.reg(),
-        &format!(
-            "{{\"session_id\":\"keep\",\"transcript\":\"{live}\",\"title\":\"kept\",\"host\":\"here\"}}\n\
-         {{\"session_id\":\"gone\",\"transcript\":\"/nonexistent/x.jsonl\",\"host\":\"here\"}}\n\
-         {{\"session_id\":\"self\",\"transcript\":\"{t}\",\"title\":\"stale\"}}\n{nots}\n"
-        ),
+fn a_stop_adds_its_row_to_its_own_hosts_segment_and_changes_no_other() {
+    let sb = Sb::new("reg-add");
+    let old = concat!(
+        r#"{"session_id":"gone", "transcript":"/nonexistent/x.jsonl","host":"here"}"#,
+        "\nnot json {\n",
+        r#"{"session_id":"self","updated":1,"title":"stale"}"#,
+        "\n"
     );
+    write(&sb.reg(), old);
     sb.run(&sb.hook());
-    assert_eq!(sb.col("session_id"), ["keep", "nots", "self"]);
-    let body = fs::read_to_string(sb.reg()).unwrap();
-    assert!(!body.contains("\"title\":\"stale\""));
-    assert!(body.lines().any(|l| l == nots), "kept byte for byte");
-    assert_eq!(sb.temps(), 0);
+    assert!(file::text(&sb.reg()).unwrap().starts_with(old));
+    assert_eq!(sb.col("session_id"), ["gone", "self"]);
+    assert_eq!(sb.rows()[1].at("title").text(), "");
+    let live = fs::read_to_string(sb.p("store/alpha/sessions.d/live-here.jsonl")).unwrap();
+    assert_eq!(live.lines().count(), 1);
+    assert_eq!(sb.rows()[1].at("host").text(), "here");
 }
 
 #[test]
-fn another_hosts_rows_and_rows_with_no_host_survive() {
-    let sb = Sb::new("reg-hosts");
-    write(
-        &sb.reg(),
-        concat!(
-            r#"{"session_id":"razer","transcript":"/nonexistent/r.jsonl","host":"razer"}"#,
-            "\n",
-            r#"{"session_id":"legacy","transcript":"/nonexistent/l.jsonl"}"#,
-            "\n",
-            r#"{"session_id":"mine","transcript":"/nonexistent/m.jsonl","host":"here"}"#,
-            "\n"
-        ),
-    );
-    sb.run(&sb.hook());
-    assert_eq!(sb.col("session_id"), ["razer", "legacy", "self"]);
-}
-
-#[test]
-fn a_host_that_cannot_be_named_prunes_nothing_and_stamps_no_host() {
-    let sb = Sb::new("reg-nohost");
-    write(
-        &sb.reg(),
-        "{\"session_id\":\"mine\",\"transcript\":\"/nonexistent/m.jsonl\",\"host\":\"here\"}\n",
-    );
-    sb.run(&Hook {
-        host: String::new(),
-        ..sb.hook()
-    });
-    let has: Vec<(String, bool)> = sb
-        .rows()
-        .iter()
-        .map(|v| (v.at("session_id").text(), v.get("host").is_some()))
-        .collect();
-    assert_eq!(has, [("mine".into(), true), ("self".into(), false)]);
-}
-
-#[test]
-fn a_stop_stamps_this_machines_host() {
-    let sb = Sb::new("reg-host");
-    sb.run(&sb.hook());
-    assert_eq!(sb.col("host"), ["here"]);
-}
-
-#[test]
-fn an_unparseable_line_survives_in_place() {
-    let sb = Sb::new("reg-unparse");
-    let live = sb.live();
-    write(
-        &sb.reg(),
-        &format!("not json {{\n{{\"session_id\":\"after\",\"transcript\":\"{live}\"}}\n42\n"),
-    );
-    sb.run(&sb.hook());
-    let body = fs::read_to_string(sb.reg()).unwrap();
-    let lines: Vec<&str> = body.lines().collect();
-    assert_eq!((lines[0], lines[2]), ("not json {", "42"));
-    assert!(body.contains("\"session_id\":\"after\"") && body.contains("\"session_id\":\"self\""));
-}
-
-// ar-2779: a failed pass once swapped in a registry of only this row. A write that cannot land
-// (the registry path is a directory) leaves it as it was and no temp beside it.
-#[test]
-fn a_failed_rewrite_leaves_the_registry_as_it_was_and_no_temp() {
+fn a_row_that_cannot_be_written_is_an_error() {
     let sb = Sb::new("reg-fail");
-    fs::create_dir_all(sb.reg().join("held")).unwrap();
-    sb.run(&sb.hook());
-    assert!(sb.reg().join("held").is_dir());
-    assert_eq!(sb.temps(), 0);
+    let host = String::new();
+    let nameless = Hook { host, ..sb.hook() };
+    assert!(nameless.register(&sb.p("store"), 1000).is_err());
+    write(&sb.p("store/alpha/sessions.d"), "not a directory");
+    assert!(sb.hook().register(&sb.p("store"), 1000).is_err());
 }
 
 #[test]
@@ -185,7 +102,7 @@ fn a_stop_after_its_worktree_is_reaped_stays_under_the_recorded_project() {
 fn the_first_stop_creates_the_registry_with_one_line() {
     let sb = Sb::new("reg-first");
     sb.run(&sb.hook());
-    assert_eq!(fs::read_to_string(sb.reg()).unwrap().lines().count(), 1);
+    assert_eq!(file::text(&sb.reg()).unwrap().lines().count(), 1);
 }
 
 #[test]
@@ -193,7 +110,7 @@ fn a_read_only_headless_session_is_not_registered() {
     let sb = Sb::new("reg-headless");
     sb.transcript(r#"{"type":"user","entrypoint":"sdk-cli","message":{"content":"q"}}"#);
     sb.run(&sb.hook());
-    assert!(!sb.reg().exists());
+    assert!(file::files(&sb.p("store"), "").all().unwrap().is_empty());
 }
 
 #[test]
@@ -240,7 +157,7 @@ fn a_read_only_agentctl_runner_is_registered_with_its_runner_name() {
 }
 
 #[test]
-fn a_runners_second_stop_replaces_its_row_and_keeps_the_runner_name() {
+fn a_runners_second_stop_answers_for_it_and_keeps_the_runner_name() {
     let sb = Sb::new("reg-runner2");
     let h = Hook {
         agentctl: "shepherd".into(),

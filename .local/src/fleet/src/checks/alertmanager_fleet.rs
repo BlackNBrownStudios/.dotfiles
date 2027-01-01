@@ -12,6 +12,8 @@
 //! A CI job-wait alert (ForgejoJobQueuedTooLong, one per job) is named by its runner label set, not
 //! its job_name: triage keys a cause on the line, so one full pool is one red, not one per waiting
 //! job (9 items for one docker pool on 2026-12-22, ar-11295). Alerts on separate hosts stay separate.
+//! A pod alert is named by the pod's workload and its node for the same reason (12 items for one
+//! fault on 2026-12-31, ar-13352).
 //! A silenced fleet=fix alert never trips the watch (no page, no red), but its name is written to
 //! <state dir>/alertmanager-fleet.silenced, a file the loop keeps on OK (it deletes .out): alerts-held
 //! (reds/settle.rs) reads it, so a silenced blind alert still holds the open check(alert) rows (ar-11354).
@@ -211,16 +213,18 @@ fn silenced_names(alerts: &[Value]) -> Vec<String> {
     names
 }
 
-/// One alert's `<alertname> <subject>[ <kind>]<TAB><startsAt epoch or empty>` line; Err where the
+/// One alert's `<alertname> <subject>[ <node>][ <kind>]<TAB><startsAt epoch or empty>` line; Err where the
 /// bash jq failed on it (an element or label set that is no object, a subject or kind that is no
 /// string).
 fn row(a: &Value) -> Result<String, String> {
     let labels = json::index(a, "labels")?;
     let name = json::index(labels, "alertname")?.text();
-    let subj = match subject(labels) {
+    let (subj, node) = subject(labels);
+    let subj = match subj {
         Value::Str(s) => spaces_to(&s, "_"),
         v => return Err(not_string(&v)),
     };
+    let node = node.map_or(String::new(), |n| format!(" {}", spaces_to(&n, "_")));
     let kind = match labels.at("kind") {
         Value::Str(k) => format!(" {k}"),
         k if !k.truthy() => String::new(),
@@ -231,7 +235,7 @@ fn row(a: &Value) -> Result<String, String> {
         s if !s.truthy() => String::new(),
         s => return Err(not_string(s)),
     };
-    Ok(format!("{name} {subj}{kind}\t{start}"))
+    Ok(format!("{name} {subj}{node}{kind}\t{start}"))
 }
 
 /// jq's error for a non-string `test`.
@@ -239,8 +243,9 @@ fn not_string(v: &Value) -> String {
     format!("{} cannot be matched, as it is not a string", v.kind())
 }
 
-/// The alert's subject: the first truthy label of the bash jq's `//` chain, `-` when none is.
-fn subject(labels: &Value) -> Value {
+/// The alert's subject: the first truthy label of the bash jq's `//` chain, `-` when none is; and
+/// the pod's node when the pod is that subject and the alert has one.
+fn subject(labels: &Value) -> (Value, Option<String>) {
     let first = |keys: &str| {
         keys.split(' ')
             .map(|k| labels.at(k))
@@ -252,32 +257,35 @@ fn subject(labels: &Value) -> Value {
         .filter(|v| v.truthy())
         .cloned();
     let bot = Some(labels.at("bot")).filter(|v| v.truthy()).cloned();
-    let pod = match labels.at("pod") {
-        Value::Str(p) => Some(Value::Str(pod_workload(p))),
-        _ => None,
-    };
-    first(SUBJECT_HEAD)
-        .or(node_exporter)
-        .or(bot)
-        .or(pod)
-        .or_else(|| first(SUBJECT_TAIL))
-        .unwrap_or_else(|| Value::Str("-".into()))
+    if let Some(named) = first(SUBJECT_HEAD).or(node_exporter).or(bot) {
+        return (named, None);
+    }
+    if let Value::Str(pod) = labels.at("pod") {
+        let node = match labels.at("node") {
+            Value::Str(n) if !n.is_empty() => Some(n.clone()),
+            _ => None,
+        };
+        return (Value::Str(pod_workload(pod)), node);
+    }
+    let rest = first(SUBJECT_TAIL).unwrap_or_else(|| Value::Str("-".into()));
+    (rest, None)
 }
 
-/// `sub("-[bcdfghjklmnpqrstvwxz2456789]{6,10}-[bcdfghjklmnpqrstvwxz2456789]{5}$"; "")`: a pod
-/// name less its ReplicaSet hash and pod suffix, so every pod of one workload is one subject.
+/// `sub("(-[bcdfghjklmnpqrstvwxz2456789]{5,10})?-[bcdfghjklmnpqrstvwxz2456789]{5}$"; "")`: a pod name
+/// less its pod suffix, and its ReplicaSet hash or a generated Job's 5-character suffix (a KEDA
+/// ScaledJob's pod) when it has one, so every pod of one workload is one subject and a replacement
+/// pod is the same red (ar-13085, ar-13352).
 fn pod_workload(pod: &str) -> String {
     let b = pod.as_bytes();
     let n = b.len();
     let ok = |c: &u8| POD_CHARS.contains(c);
-    if n < 13 || !b[n - 5..].iter().all(ok) || b[n - 6] != b'-' {
+    if n < 7 || !b[n - 5..].iter().all(ok) || b[n - 6] != b'-' {
         return pod.to_string();
     }
     let hash = b[..n - 6].iter().rev().take_while(|c| ok(c)).count();
-    let dash = (n - 6).checked_sub(hash + 1);
-    match dash {
-        Some(d) if (6..=10).contains(&hash) && b[d] == b'-' => pod[..d].to_string(),
-        _ => pod.to_string(),
+    match (n - 6).checked_sub(hash + 1) {
+        Some(d) if (5..=10).contains(&hash) && b[d] == b'-' => pod[..d].to_string(),
+        _ => pod[..n - 6].to_string(),
     }
 }
 
@@ -379,17 +387,24 @@ mod tests {
     }
 
     #[test]
-    fn a_pod_is_named_by_its_workload_only_with_a_whole_hash_and_suffix() {
-        assert_eq!(
-            pod_workload("kube-state-metrics-7c9d8f6b5d-x2k4p"),
-            "kube-state-metrics"
-        );
-        assert_eq!(pod_workload("web-x2k4p"), "web-x2k4p");
-        assert_eq!(pod_workload("web-7c9d8-x2k4p"), "web-7c9d8-x2k4p");
-        assert_eq!(
-            pod_workload("web-7c9d8f6b5d22-x2k4p"),
-            "web-7c9d8f6b5d22-x2k4p"
-        );
+    fn a_pod_is_named_by_its_workload_less_its_suffix_and_a_whole_hash() {
+        for (pod, want) in [
+            ("kube-state-metrics-7c9d8f6b5d-x2k4p", "kube-state-metrics"),
+            // a DaemonSet's pod, then the one that replaced it (ar-13085)
+            ("agent-x7k2p", "agent"),
+            ("agent-m4qzd", "agent"),
+            // a KEDA ScaledJob's pod: the Job's suffix, then the pod's (ar-13352)
+            ("forgejo-runner-mx2mv-dx8l5", "forgejo-runner"),
+            // NEGATIVE CONTROLS: a part too short or too long for a hash stays, and so do a
+            // StatefulSet's number, a plain word and a bare suffix
+            ("web-7c9d-x2k4p", "web-7c9d"),
+            ("web-7c9d8f6b5d22-x2k4p", "web-7c9d8f6b5d22"),
+            ("loki-0", "loki-0"),
+            ("node-agent", "node-agent"),
+            ("x2k4p", "x2k4p"),
+        ] {
+            assert_eq!(pod_workload(pod), want);
+        }
     }
 
     #[test]
@@ -402,6 +417,14 @@ mod tests {
         assert_eq!(row(&a[0]).unwrap(), "A razer_laptop disk\t1797138000");
         assert_eq!(row(&a[1]).unwrap(), "B docker\t");
         assert_eq!(row(&a[2]).unwrap(), "C -\t");
+        let pods = alerts(
+            r#"[{"labels":{"alertname":"P","pod":"agent-x7k2p","node":"n1","kind":"disk"}},
+                {"labels":{"alertname":"P","pod":"agent-x7k2p","node":""}},
+                {"labels":{"alertname":"P","pod":"agent-x7k2p","node":"n1","host":"h1"}}]"#,
+        );
+        assert_eq!(row(&pods[0]).unwrap(), "P agent n1 disk\t");
+        assert_eq!(row(&pods[1]).unwrap(), "P agent\t");
+        assert_eq!(row(&pods[2]).unwrap(), "P h1\t");
         assert!(row(&Value::Num(1.0)).is_err());
         assert!(row(&alerts(r#"[{"labels":{"alertname":"D","host":5}}]"#)[0]).is_err());
     }

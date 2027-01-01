@@ -102,6 +102,7 @@ pub const CELLS: &[&str] = &[
     "iat",
     "age",
     "asked",
+    "dialog",
     "draft",
     "held",
 ];
@@ -680,6 +681,7 @@ const COLS: &[Col] = {
         Or("parkn", "0"),
         WaitProject,
         Or("iat", "-"),
+        Or("dialog", "-"),
         Or("outn", "0"),
     ]
 };

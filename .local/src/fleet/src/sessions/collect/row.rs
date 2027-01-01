@@ -714,9 +714,9 @@ impl<'a> Row<'a> {
 }
 
 /// The panel row's own cells, in panel_cells' order.
-const PANEL_CELLS: [&str; 18] = [
+const PANEL_CELLS: [&str; 19] = [
     "target", "pane", "status", "plan", "sid", "cwd", "since", "ctx", "planf", "started", "cpid",
-    "host", "cwin", "shown", "mman", "wwait", "wend", "asked",
+    "host", "cwin", "shown", "mman", "wwait", "wend", "asked", "dialog",
 ];
 
 /// The panel row's own cells (PANEL_CELLS): a number a source left empty or null is 0, a text a
@@ -766,6 +766,7 @@ fn panel_cells(v: &Value) -> Vec<String> {
         wwait,
         wend,
         bit(v.at("asks_human").truthy()),
+        or_dash(s(v.at("dialog"))),
     ]
 }
 
