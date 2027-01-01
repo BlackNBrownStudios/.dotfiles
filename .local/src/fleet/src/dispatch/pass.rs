@@ -465,7 +465,7 @@ fn pass_prelude(pass: &mut Pass) -> Result<(), String> {
     if !pass.dry {
         // This pass counts its own holds (pass_held); a kick shares pass_reset, so not there.
         let held = super::kickprep::pass_held_file();
-        agent_core::files::report_write(&held, std::fs::write(&held, ""));
+        agent_core::files::report_write(held.as_ref(), std::fs::write(&held, ""));
         triage_pass(pass);
         mark(pass, "triage");
     }
