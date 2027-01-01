@@ -76,12 +76,8 @@ pub fn refuse_work(tool: &str) -> Option<i32> {
 
 /// `git -C dir args`: its stdout when it exits 0, stderr dropped.
 pub fn git(dir: &str, args: &[&str]) -> Option<Vec<u8>> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+    let mut cmd = agent_core::forge::remote::git_cmd(dir, args);
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
     match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => Some(o.stdout),
         _ => None,

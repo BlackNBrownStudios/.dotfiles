@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 
 use super::Ctx;
 use crate::store_remote as remote;
+use agent_core::forge::remote::git_cmd;
 
 /// The die code, outside a sync's own 1 and 3.
 pub(super) const EX_DIE: i32 = 2; // mechanism: store-sync's die code, the exit its callers read
@@ -189,11 +190,8 @@ impl Run {
 
     /// A git in the store whose auto maintenance expires no reflog (remote::NO_DETACHED_EXPIRE).
     pub fn g(&self) -> Command {
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(&self.ctx.store)
-            .args(remote::NO_DETACHED_EXPIRE)
-            .stdin(Stdio::null());
+        let mut c = git_cmd(&self.ctx.store, &remote::NO_DETACHED_EXPIRE);
+        c.stdin(Stdio::null());
         c
     }
 

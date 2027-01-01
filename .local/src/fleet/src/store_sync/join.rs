@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 
 use super::engine::{die, last_line, Run, R};
 use super::merge::Merged;
+use agent_core::forge::remote::git_cmd;
 
 const CARRY_REF: &str = "refs/store-sync/carry";
 
@@ -317,10 +318,8 @@ impl Run {
     /// Stage the old store's work tree on `idx`, retried while a writer races the add.
     fn carry_add(&self, old: &Path, idx: &Path) -> bool {
         (0..super::setup::ADD_TRIES).any(|_| {
-            let mut c = Command::new("git");
-            c.arg("-C")
-                .arg(old)
-                .arg(format!("--git-dir={}/.git", self.store()))
+            let mut c = git_cmd(old, &[]);
+            c.arg(format!("--git-dir={}/.git", self.store()))
                 .arg(format!("--work-tree={}", old.display()))
                 .args(["add", "-A", "."])
                 .env("GIT_INDEX_FILE", idx)

@@ -3,7 +3,8 @@
 //! interrupted packs, the reflog, and a HEAD an unclean shutdown broke.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use agent_core::forge::remote::git_cmd;
 
 use super::engine::{both, last_line, Exit, Run, BRANCH, EXIT_NO_COMMIT, R};
 
@@ -319,11 +320,8 @@ impl Run {
         if self.mode != "bulk" {
             return;
         }
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(&self.ctx.store)
-            .args(["reflog", "expire", "--all"])
-            .stdout(std::process::Stdio::null());
+        let mut c = git_cmd(&self.ctx.store, &["reflog", "expire", "--all"]);
+        c.stdout(std::process::Stdio::null());
         let (ok, err) = both(&mut c);
         if !ok {
             let err = err.trim_end_matches('\n');

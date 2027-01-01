@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{print_lines, usage};
+use agent_core::forge::remote::git_cmd;
 use agent_core::session::{home, subagent_transcript_in};
 use fleet_base::ere::{re_quote, Ere};
 use fleet_base::json;
@@ -73,11 +74,7 @@ fn session_root(home: Option<&Path>, sid: &str) -> Result<PathBuf, String> {
 /// sha alone, as a worktree's basename can name the very plan the blind agent must not see. A copy
 /// made before is reused; a failed one leaves nothing behind. A rev is never an option (`--output=x`).
 fn snapshot(root: &Path, repo: &Path, rev: &str) -> Out {
-    let git = || {
-        let mut c = Command::new("git");
-        c.arg("-C").arg(repo);
-        c
-    };
+    let git = || git_cmd(repo, &[]);
     let spec = format!("{rev}^{{commit}}");
     let sha = Some(rev)
         .filter(|r| !r.starts_with('-'))
