@@ -3,10 +3,10 @@
 //! lines carry tokens and no cost_usd: dollar caps do not bind it, MAX_CALLS_HOUR does.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
-use super::{explain, input, named, prompt, record, replace, Held};
-use crate::run::{die, role::family_of, Call, Exit};
+use super::{explain, input, made, named, prompt, record, replace, Held};
+use crate::run::{die, env::CallEnv, role::family_of, Call, Exit};
 use fleet_base::json::{self, Value};
 
 fn bin() -> String {
@@ -46,14 +46,14 @@ pub(super) fn sandbox(call: &Call, profile: &Value) -> Result<Held, String> {
 
 /// One -c override each, pinning the run to ROLE_MCP's set: every enabled server outside it off,
 /// and each server in it with a command defined.
-fn mcp_flags(file: &Path) -> Vec<String> {
+fn mcp_flags(file: &Path, env: &CallEnv) -> Vec<String> {
     let set = std::fs::read_to_string(file)
         .ok()
         .and_then(|t| json::parse(&t))
         .unwrap_or(Value::Null);
     let servers = set.at("mcpServers");
     let (_, listed) = fleet_base::code_and_out(
-        Command::new(bin())
+        env.command(bin())
             .args(["mcp", "list", "--json"])
             .stderr(Stdio::null()),
     );
@@ -163,7 +163,7 @@ fn flags(call: &Call, held: &Held, model: &str, schema: &str) -> Result<Vec<Stri
         add(&["--disable", "multi_agent"]);
     }
     if let Some(f) = role.mcp_file()? {
-        for o in mcp_flags(&f) {
+        for o in mcp_flags(&f, &call.env) {
             add(&["-c", &o]);
         }
     }
@@ -175,12 +175,12 @@ fn flags(call: &Call, held: &Held, model: &str, schema: &str) -> Result<Vec<Stri
 }
 
 pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
-    let model = fleet_base::var("ANTHROPIC_MODEL");
+    let model = call.env.get("ANTHROPIC_MODEL");
     if !model.is_empty() && family_of(&model) != "openai" {
         eprintln!("agentctl-run: model '{model}' is not a Codex model; set MODEL to an OpenAI id for HARNESS=codex.");
         return Ok(2);
     }
-    let schema = fleet_base::var("AGENT_SCHEMA");
+    let schema = call.env.get("AGENT_SCHEMA");
     let flags = flags(call, held, &model, &schema)?;
     // Callers speak claude's dialect (-p "<prompt>"): the prompt goes in on stdin.
     let (text, rest) = prompt(&call.args);
@@ -188,9 +188,9 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
         return Ok(explain("codex", &[flags, rest].concat()));
     }
     let stdin = input(&text).map_err(|e| die(format!("no stdin for codex: {e}")))?;
-    let mut cmd = Command::new(bin());
+    let mut cmd = call.env.command(bin());
     cmd.arg("exec");
-    if named() {
+    if named(call) {
         cmd.arg("--json")
             .args(&flags)
             .args(&rest)
@@ -199,7 +199,7 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
             .stderr(Stdio::null());
         let has_schema = !schema.is_empty();
         return Ok(record(
-            "codex",
+            made(call, "codex", model.clone()),
             cmd,
             Some(&|out: &str| fold(out, &model, has_schema)),
         ));
@@ -214,6 +214,23 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mcp_list_is_read_with_the_call_s_environment() {
+        use fleet_base::test_util::{calls::Script, write, Scratch};
+        let t = Script::new();
+        t.env("CODEX_BIN", "codex").ok(
+            "codex mcp list --json",
+            r#"[{"name":"extra","enabled":true},{"name":"off","enabled":false}]"#,
+        );
+        let d = Scratch::new("run-codex-mcp");
+        let f = d.join("none.json");
+        write(&f, r#"{"mcpServers":{}}"#);
+        assert_eq!(
+            mcp_flags(&f, &CallEnv::default()),
+            ["mcp_servers.extra.enabled=false"]
+        );
+    }
 
     #[test]
     fn the_fold_takes_the_last_message_and_uncached_input() {

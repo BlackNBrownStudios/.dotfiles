@@ -48,3 +48,4 @@ case "${1:-toggle}" in
     status) status ;;
     *) echo "Usage: $0 {toggle|enable|disable|status}" ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -28,3 +28,4 @@ fzf --no-height --no-tmux --reverse --with-nth 2.. --ansi \
     --bind 'enter:execute:gh gist edit {1}' \
     --preview 'GH_FORCE_TTY=$FZF_PREVIEW_COLUMNS gh gist view {1}' \
     --preview-window bottom:60% --preview-border line
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

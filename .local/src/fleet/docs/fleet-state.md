@@ -91,6 +91,7 @@ The same read is published beside the document as `worker-panel.json` (`{at, ttl
 | `kblab session list` (`list_view`, `sessions/views.rs`) | `generated_epoch` (past `FLEET_STATE_STALE_SECS` exits 1 naming `--fresh`), `vocab.buckets`, `main`, `shared`, the list columns per session |
 | hub-core `session_table::count` (the one session count) | `sessions` less the fleet's own, by bucket and host, and `silent`; `?/?` when unreadable or stale |
 | the Sessions card (hub-core `cards::sessions`) | the live rows less the fleet's own and the parked, and `silent` (Missing machines) |
+| `claude-acct` (`src/acct/lives.rs:others`, other machines' sessions on an account) | `generated_epoch` and `silent` (stale, or a silent machine: no working cost is published), and per session with a `host`: `account`, `harness`, `activity`, `idle_min`, `model` |
 | `fleet-bench sample` (agent-core `fleet_state.rs:fresh`) | `generated_epoch` (stale makes the sample BLOCKED), and per session its progress fields |
 | `sessions preflight` (`fleet/src/session_registry/preflight/`) | `vocab`, and per session `session_id`, `cwd`, `project`, `host`, `bucket` |
 | hub and agent-web Sessions tab | the whole document, plus `~/.agent/shepherd/watch.log` for the change feed |

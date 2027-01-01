@@ -23,3 +23,4 @@ if git diff-tree --no-commit-id --name-only -r HEAD | grep -xF "$SYNC_PATH" >/de
         exit 1
     fi
 fi
+# Rust or bash: Rust: it only re-runs the AI config sync, which moves to Rust and runs from autopull | carried by: ar-13005 (moth P18) | system: notes
