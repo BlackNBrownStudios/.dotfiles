@@ -66,7 +66,7 @@ fn at_soon(line: &str, today: Day) -> bool {
     !head.contains("#after/")
         && at_gate::tags(head).any(|at| {
             at_gate::opens(at, today)
-                .is_some_and(|t| day::between(today, t.date()) <= rank::DUE_SOON_DAYS)
+                .is_some_and(|t| day::between(today, day::of(t)) <= rank::DUE_SOON_DAYS)
         })
 }
 
@@ -424,8 +424,9 @@ pub(crate) fn old_done(content: &str, ctx: &Ctx) -> Vec<std::ops::Range<usize>> 
 /// `sweep_grace_hours` of it have passed, else yesterday. What counts as [`old_done`] in the
 /// feed, so a row that ages out at midnight is not a fault before the 04:30 sweep rolls it;
 /// the sweep itself rolls against today.
-pub(crate) fn swept_day(now: chrono::NaiveDateTime, shape: &SheetShape) -> Day {
-    (now - chrono::Duration::hours(shape.sweep_grace_hours.clamp(0, 24))).date()
+pub(crate) fn swept_day(now: jiff::civil::DateTime, shape: &SheetShape) -> Day {
+    let grace = shape.sweep_grace_hours.clamp(0, 24);
+    day::of(now - jiff::SignedDuration::from_hours(grace))
 }
 
 /// How many closed rows of `content` (its open version `open`) the feed counts as old at `now`:
@@ -433,7 +434,7 @@ pub(crate) fn swept_day(now: chrono::NaiveDateTime, shape: &SheetShape) -> Day {
 pub(crate) fn old_done_at(
     content: &str,
     open: Option<V>,
-    now: chrono::NaiveDateTime,
+    now: jiff::civil::DateTime,
     shape: SheetShape,
 ) -> usize {
     let ctx = Ctx {
@@ -941,7 +942,7 @@ Version: v0.12.1
     fn old_done_waits_for_the_sweep_hour() {
         let s = "# d\nVersion: v0.12.1\n\n## Tasks\n- [x] aged <!-- done:2026-11-02 -->\n";
         let at = |t: &str| {
-            let now = chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M").unwrap();
+            let now = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M", t).unwrap();
             old_done_at(s, ctx().open, now, ctx().shape)
         };
         assert_eq!(at("2026-11-09 00:05"), 0, "before the sweep");
@@ -981,7 +982,7 @@ mod at_tests {
         let moment = |l: &str| at_gate::dated(l).map(|t| t.to_string());
         assert_eq!(
             moment("- [ ] cut #urgent #at/2026-11-19/1400 <!-- id:x-1 -->").as_deref(),
-            Some("2026-11-19 14:00:00")
+            Some("2026-11-19T14:00:00")
         );
         assert_eq!(moment("- [ ] timed #at/0600"), None, "no date, no moment");
         assert_eq!(moment("- [ ] bad #at/2026-11-19/2560"), None);

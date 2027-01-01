@@ -115,7 +115,7 @@ impl Event {
     pub fn new(action: &str, from: &str, to: &str, text: &str) -> Self {
         let (item, session, runner) = derived();
         Event {
-            ts: chrono::Local::now().to_rfc3339(),
+            ts: crate::moment::now_text(),
             action: action.into(),
             from: from.into(),
             to: to.into(),

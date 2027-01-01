@@ -670,7 +670,7 @@ fn title(row: &str) -> &str {
 fn on_a_paused_board_a_live_items_follow_up_files_and_a_new_want_still_waits() {
     let h = Home::new();
     h.pause();
-    let done_today = format!("done/{}", chrono::Local::now().format("%Y-%m-%d"));
+    let done_today = format!("done/{}", agent_core::day::text(agent_core::day::today()));
     let items = [
         ("running", "dm-10"),
         ("review", "dm-11"),
