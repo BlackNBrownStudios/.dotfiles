@@ -161,6 +161,8 @@ mod reapplans;
 mod reconcile;
 pub mod restorepull;
 pub mod settle;
+#[cfg(test)]
+mod settle_flow_tests;
 mod settle_state;
 pub mod settle_tree;
 pub mod switch;

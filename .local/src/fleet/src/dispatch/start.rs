@@ -72,7 +72,7 @@ fn comments_with(it: &Value, ended: &dyn Fn(&str, &str) -> Vec<String>) -> Vec<S
 /// The audit log, which names every hold ever placed; one that cannot be read names none, so a
 /// comment prints as it was written.
 fn audit_log() -> String {
-    std::fs::read_to_string(agent_core::audit::path()).unwrap_or_default()
+    agent_core::audit::read().unwrap_or_default()
 }
 
 /// The holds `text` names as `hold <name>`, `hold:<name>` or `hold/<name>`, each once, that stood when
