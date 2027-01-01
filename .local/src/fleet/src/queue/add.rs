@@ -361,7 +361,7 @@ pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
 }
 
 /// [`own_entry`] of the binary that is or was at EXE (ar-11429: a deploy removed the target folder under an hour-long
-/// merge queue wait, and its stamp's in-process agent-queue could not find its checkout).
+/// landing, and its in-process agent-queue could not find its checkout).
 fn entry_of(exe: &Path) -> Result<(PathBuf, PathBuf), String> {
     let bin = checkout::local_of(exe)?.join("bin");
     let name = super::TOOL.name;
@@ -992,9 +992,8 @@ fn pane_of(sid: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// ar-11429: a deploy removed the target folder under an hour-long merge queue wait, and the stall stamp's
-    /// in-process agent-queue could not find its checkout, so the item was left without one. `/proc/self/exe`'s text for
-    /// a removed file is `front::exe_path`'s test; the timed-out wait's stamp is `land::queue::waits`'.
+    /// ar-11429: a deploy removed the target folder under an hour-long landing, and its in-process agent-queue could not
+    /// find its checkout. `/proc/self/exe`'s text for a removed file is `front::exe_path`'s test.
     #[test]
     fn a_binary_deleted_under_its_run_still_finds_its_checkouts_agent_queue_ar_11429() {
         let s = fleet_base::test_util::Scratch::new("own-entry");

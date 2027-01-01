@@ -416,7 +416,9 @@ fn send_back(
     def: &agent_core::factory::Factory,
     stage: Option<&str>,
 ) -> Result<(), String> {
-    c.aq_do(&["set", item, note])?;
+    // The dequeue before this is the verdict's, not a person's hold on the PR (dispatch/queued.rs standing).
+    let ours = format!("dequeued={}", c.head);
+    c.aq_do(&["set", item, note, &ours])?;
     match stage {
         Some(stage) => crate::dispatch::stage_finish::resume(item, def, stage, Some("reject")),
         None => Ok(()),

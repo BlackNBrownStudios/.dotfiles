@@ -299,12 +299,14 @@ fn pr_line(it: &Value) -> Option<String> {
     Some(format!("An earlier run of this item merged {said} as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on {last}."))
 }
 
-/// What a `fix_tries:` or `land_tries:` stamp (`<n> <head> [conflict]`) and its item say of the PR.
+/// What a `fix_tries:` or `land_tries:` stamp (`<n> <head> [conflict|queue]`) and its item say of the PR.
 struct Try {
     pr: String,
     n: String,
     head: String,
     conflict: bool,
+    /// Its merge queue dropped it on failed checks.
+    dropped: bool,
     /// The head its forge read at this start, when it moved off the stamped one (now_head).
     moved: Option<String>,
 }
@@ -315,7 +317,7 @@ impl Try {
         let stamp = key_text(it, key);
         let mut w = stamp.split(' ');
         let mut next = || w.next().unwrap_or("").to_string();
-        let (n, head, conflict) = (next(), next(), next() == "conflict");
+        let (n, head, why) = (next(), next(), next());
         let pr = if own.is_empty() {
             key_text(it, "pr")
         } else {
@@ -326,7 +328,8 @@ impl Try {
             pr,
             n,
             head,
-            conflict,
+            conflict: why == "conflict",
+            dropped: why == "queue",
             moved,
         }
     }
@@ -687,6 +690,12 @@ impl Start<'_> {
                 format!("in conflict with its base{at}{whose}"),
                 "conflict",
                 " Merge its base into its branch and resolve the conflicts first, then fix any red.",
+            )
+        } else if t.dropped {
+            (
+                format!("green on its own checks, but its base's merge queue dropped it on failed checks{at}"),
+                "red",
+                " The red is in the queue's run of it, not in its own checks: read that run (gh run list --event merge_group, the branch gh-readonly-queue/<base>/pr-<number>-...), which tested the PR on its base and the PRs ahead of it. Merge the base in, fix what then fails, and push: the queue never takes this same head again.",
             )
         } else {
             (format!("red{at}"), "red", "")
@@ -1065,6 +1074,10 @@ mod tests {
         assert!(out.starts_with("/fix-ci 7\n"));
         assert!(out.contains("Its PR 7 is red at 0123456789ab and"));
         assert!(out.contains("fix-ci try 1 of 2."));
+        let dropped = r#"{"slug":"s","pr":"7","fix_tries":"1 abc queue"}"#;
+        let out = said(dropped, "codex", |s| s.fix_ci());
+        assert!(out.contains("its base's merge queue dropped it on failed checks at abc"));
+        assert!(out.contains("gh run list --event merge_group"));
         let conflict = r#"{"slug":"s","pr":"7","own_pr":"8","fix_tries":"2 abc conflict"}"#;
         let out = said(conflict, "codex", |s| s.fix_ci());
         assert!(out.starts_with("Read ~/.claude/skills/fix-ci/SKILL.md and follow it for PR 8."));

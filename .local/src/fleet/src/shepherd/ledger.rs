@@ -47,11 +47,15 @@ pub fn note(ctx: &Ctx, text: &str) {
     let _ = log(ctx, text);
 }
 
-/// `log [--heading] <text>`, `log -` (a line per stdin line), `log --rundown <title> < body`.
+/// `log [--heading] <text>`, `log -` (a line per stdin line), `log --rundown <title> < body`,
+/// `log --answer <title> < body`.
 pub fn log_op(ctx: &Ctx, words: &[String]) -> i32 {
     let mut words = words;
     if words.first().is_some_and(|w| w == "--rundown") {
-        return rundown(ctx, &words[1..].join(" "));
+        return record(ctx, Kind::Rundown, &words[1..].join(" "));
+    }
+    if words.first().is_some_and(|w| w == "--answer") {
+        return record(ctx, Kind::Answer, &words[1..].join(" "));
     }
     let heading = words.first().is_some_and(|w| w == "--heading");
     if heading {
@@ -88,53 +92,108 @@ pub fn log_op(ctx: &Ctx, words: &[String]) -> i32 {
     }
 }
 
-/// One record per rundown or chat answer. The body is read before anything is written, so an
-/// empty one leaves no file and no log line. The human's requests go in here, not in the body:
+/// Which record `log --rundown` or `log --answer` keeps: its directory under the ledger, the verb
+/// that names it in log.md and in the usage error, and whether it carries the human's requests.
+#[derive(Clone, Copy)]
+enum Kind {
+    Rundown,
+    Answer,
+}
+
+impl Kind {
+    fn dir(self) -> &'static str {
+        match self {
+            Kind::Rundown => "rundowns",
+            Kind::Answer => "answers",
+        }
+    }
+    fn verb(self) -> &'static str {
+        match self {
+            Kind::Rundown => "rundown",
+            Kind::Answer => "answer",
+        }
+    }
+}
+
+/// One record per rundown or per chat answer, in its own directory: `requests::last_rundown` and the
+/// rundown channel's lint read `rundowns/` only, so an answer there would reset the requests window
+/// and fail the Done, Next and Needs you check (ar-12978). The body is read before anything is
+/// written, so an empty one leaves no file and no log line. A rundown carries the human's requests:
 /// the 22:50Z rundown of 2026-11-04 was a narrow answer that left out the CI cleanup they had just
 /// asked for. They are read before the new file exists, because requests.rs counts finished ones
-/// from the last rundown.
-fn rundown(ctx: &Ctx, title: &str) -> i32 {
+/// from the last rundown. An answer carries none: it is not a rundown, and it must not move that
+/// window.
+fn record(ctx: &Ctx, kind: Kind, title: &str) -> i32 {
+    let verb = kind.verb();
     if title.is_empty() {
-        return die("usage: fleet-shepherd log --rundown <title> < body");
+        return die(&format!(
+            "usage: fleet-shepherd log --{verb} <title> < body"
+        ));
     }
     let mut body = String::new();
     let _ = std::io::stdin().read_to_string(&mut body);
     let body = body.trim_end_matches('\n');
     if body.chars().all(char::is_whitespace) {
-        return die("log --rundown: the body comes on stdin and was empty");
+        return die(&format!(
+            "log --{verb}: the body comes on stdin and was empty"
+        ));
     }
-    let requests = super::requests::text(ctx, now()).map_or_else(
-        |e| format!("## Your requests\n\nUnreadable, so this record does not say what the human is waiting on: {e}"),
-        |t| t.trim_end_matches('\n').to_string(),
-    );
-    let t = now();
+    let requests = match kind {
+        Kind::Rundown => Some(super::requests::text(ctx, now()).map_or_else(
+            |e| format!("## Your requests\n\nUnreadable, so this record does not say what the human is waiting on: {e}"),
+            |t| t.trim_end_matches('\n').to_string(),
+        )),
+        Kind::Answer => None,
+    };
+    match write_record(ctx, kind, title, body, requests.as_deref(), now()) {
+        Ok(f) => {
+            println!("{}", f.display());
+            0
+        }
+        Err(e) => die(&e),
+    }
+}
+
+/// Write the record file for time `t` under the kind's directory, then point at it from log.md.
+/// `requests` is the block a rundown opens with; an answer passes none.
+fn write_record(
+    ctx: &Ctx,
+    kind: Kind,
+    title: &str,
+    body: &str,
+    requests: Option<&str>,
+    t: i64,
+) -> Result<std::path::PathBuf, String> {
     let stamp = day_stamp(t);
     let iso = utc_iso(t);
     let name = format!("{}T{}{}Z", &iso[..10], &iso[11..13], &iso[14..16]);
-    let dir = ctx.ledger.join("rundowns");
-    if std::fs::create_dir_all(&dir).is_err() {
-        return die(&format!("cannot create {}", dir.display()));
-    }
+    let dir = ctx.ledger.join(kind.dir());
+    std::fs::create_dir_all(&dir).map_err(|_| format!("cannot create {}", dir.display()))?;
     let mut f = dir.join(format!("{name}.md"));
     let mut n = 1;
     while f.exists() {
         n += 1;
         f = dir.join(format!("{name}-{n}.md"));
     }
-    let text = format!("# {title}\n\n{stamp}\n\n{requests}\n\n{body}\n");
-    if sys::replace(&f, &text).is_err() {
-        return die(&format!("cannot write {}", f.display()));
-    }
+    let text = match requests {
+        Some(r) => format!("# {title}\n\n{stamp}\n\n{r}\n\n{body}\n"),
+        None => format!("# {title}\n\n{stamp}\n\n{body}\n"),
+    };
+    sys::replace(&f, &text).map_err(|_| format!("cannot write {}", f.display()))?;
     let file = f
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let _ = sys::append(
         &ctx.ledger.join("log.md"),
-        format!("- {}: rundown: {title} (rundowns/{file})\n", line_stamp(t)),
+        format!(
+            "- {}: {}: {title} ({}/{file})\n",
+            line_stamp(t),
+            kind.verb(),
+            kind.dir()
+        ),
     );
-    println!("{}", f.display());
-    0
+    Ok(f)
 }
 
 /// The lease: `<holder> <epoch> <session id>`. The runner exports FLEET_SHEPHERD_HOLDER=runner to
@@ -335,6 +394,47 @@ mod tests {
         assert_eq!(utc_iso(t)[..16].to_string(), "2026-12-17T21:30");
         assert_eq!(line_stamp(t), "21:30 UTC 12-17");
         assert_eq!(day_stamp(t), "2026-12-17 21:30 UTC");
+    }
+
+    #[test]
+    fn an_answer_lands_outside_rundowns_and_leaves_the_requests_window() {
+        let s = fleet_base::test_util::Scratch::new("ledger-answer");
+        let ctx = crate::shepherd::cli::tests::ctx(&s.0);
+        let t = 1_797_543_000;
+        let rd = write_record(
+            &ctx,
+            Kind::Rundown,
+            "fleet",
+            "3 working.",
+            Some("## Your requests"),
+            t,
+        )
+        .unwrap();
+        let before = crate::queue::requests::last_rundown(&ctx.ledger);
+        assert!(before.is_some());
+        let ans = write_record(
+            &ctx,
+            Kind::Answer,
+            "what is agent-48 doing",
+            "On it.",
+            None,
+            t + 60,
+        )
+        .unwrap();
+        assert_eq!(ans, ctx.ledger.join("answers/2026-12-17T2131Z.md"));
+        assert_eq!(
+            std::fs::read_to_string(&ans).unwrap(),
+            "# what is agent-48 doing\n\n2026-12-17 21:31 UTC\n\nOn it.\n"
+        );
+        assert_eq!(crate::queue::requests::last_rundown(&ctx.ledger), before);
+        let in_rundowns: Vec<_> = std::fs::read_dir(ctx.ledger.join("rundowns"))
+            .unwrap()
+            .collect();
+        assert_eq!(in_rundowns.len(), 1);
+        assert!(rd.starts_with(ctx.ledger.join("rundowns")));
+        let log = std::fs::read_to_string(ctx.ledger.join("log.md")).unwrap();
+        assert!(log.contains("answer: what is agent-48 doing (answers/2026-12-17T2131Z.md)"));
+        assert!(log.contains("rundown: fleet (rundowns/2026-12-17T2130Z.md)"));
     }
 
     #[test]

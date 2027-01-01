@@ -14,7 +14,7 @@ use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
-use crate::land::queue::{Merge, HAND_REMOVED};
+use crate::land::queue::{Merge, QUEUED};
 use crate::plans;
 use crate::queue::planscan::realpath_m;
 use fleet_base::signals;
@@ -24,7 +24,7 @@ const PR_FIELDS: &str = "state,baseRefName,url,headRefOid,isCrossRepository,head
 const PR_QUERY: &str = r#".state + " " + .baseRefName + " " + .url + " " + .headRefOid + " " + (.isCrossRepository | tostring) + " " + .headRefName"#;
 /// The tier an item whose own cannot be read is held to: the strictest.
 const TIER_UNREAD: &str = "3"; // mechanism: fails toward the review
-/// pr-merge's exit for a PR the queue read conflicting with its base.
+/// pr-merge's exit for an enqueued PR that conflicts with its base.
 const CONFLICTED: i32 = 3; // mechanism: as queue.rs CONFLICT
 /// A signal's exit is this and its number.
 const BY_SIGNAL: i32 = 128; // mechanism: the shell's convention
@@ -386,25 +386,10 @@ impl Land {
 
     // gate: none
     fn merge(&mut self) -> Gate {
-        // The queue wait is one op, so wait_handoff cannot run on its polls: the op exits 6 at --handoff, still queued.
-        // A refused handoff is tried once, so the second run has no --handoff: queued already, it waits for the merge, a
-        // removal or the cap, reading its entry from the first run's --since. A --partial landing waits on: handed off,
-        // its PR would merge with partial: unset (mark_partial), and reap would close the item (ar-11411).
-        let since = fleet_base::clock::now_f64() as i64;
-        let r = loop {
-            let handoff = (!self.c.partial && self.handoff_armed())
-                .then(|| self.waited())
-                .transpose()?
-                .map(|w| self.k.handoff_after as i64 - w as i64);
-            let r = self.merge_op(since, handoff);
-            if r.rc != super::handoff::HANDED_OFF {
-                break r;
-            }
-            self.wait_handoff("merge queue entry")?;
-            self.handoff_off = true; // tried once: the next run waits on
-        };
+        let r = self.merge_op();
         match r.rc {
             0 => {}
+            QUEUED => return self.queued(),
             CONFLICTED => {
                 let why = match super::base::paths_in(&self.base_conflicts()) {
                     paths if paths.is_empty() => last(&r),
@@ -412,7 +397,6 @@ impl Land {
                 };
                 return handoff::conflicted(&self.c, &why);
             }
-            HAND_REMOVED => return handoff::hand_removed(&self.c, &last(&r)),
             _ => return handoff::failed(&self.c, &last(&r)),
         }
         self.mark_partial()?;
@@ -453,29 +437,23 @@ impl Land {
         print!("{}", r.out);
     }
 
-    /// One merge: the enqueue (or the direct merge) and the queue's wait for the entry SINCE, handed off at HANDOFF
-    /// seconds.
-    fn merge_op(&mut self, since: i64, handoff: Option<i64>) -> crate::kept::Ran {
+    /// One merge: the enqueue, or the direct merge.
+    fn merge_op(&mut self) -> crate::kept::Ran {
         let queue = self.queue_base();
-        let (c, k) = (&self.c, &self.k);
+        let c = &self.c;
         let m = Merge {
             method: &c.method,
             base: &c.base,
             queue,
             cross: c.cross,
             admin: self.admin,
-            since: Some(since),
-            wait: k.wait_timeout,
-            poll: k.queue_poll,
-            item: &c.item,
-            busy: fleet_base::EX_TEMPFAIL,
-            tries: k.queue_tries,
-            handoff,
+            poll: self.k.queue_poll,
         };
         c.merge(&m, &c.head)
     }
 
-    /// A run that ends with its PR unmerged takes the auto-merge off, so GitHub never merges a later push no run gated.
+    /// A run that ends with its PR unmerged takes the auto-merge off, so GitHub never merges a later push no run gated; a
+    /// PR in the queue keeps its entry.
     fn disarm(&mut self) {
         if !self.armed || self.c.landed || self.c.pr_ref.is_empty() || !self.may_queue() {
             return;
@@ -500,7 +478,7 @@ fn pr_ref(url: &str) -> Option<String> {
 #[cfg(test)]
 mod outage_tests;
 #[cfg(test)]
-mod queue_handoff;
+mod queue_end;
 #[cfg(test)]
 mod queued;
 
