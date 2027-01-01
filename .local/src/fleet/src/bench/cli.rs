@@ -76,8 +76,6 @@ pub use fleet_base::call::EX_USAGE;
 pub(super) enum Fail {
     Usage(String),
     Read(String),
-    /// A test op's false: exit 1, saying nothing.
-    No,
 }
 
 impl From<String> for Fail {
@@ -477,7 +475,6 @@ pub fn run(args: &[String]) -> i32 {
             stream::err_line(&format!("fleet-bench: store: {e}"));
             1
         }
-        Err(Fail::No) => 1,
     }
 }
 
