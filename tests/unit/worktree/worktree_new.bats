@@ -1015,22 +1015,21 @@ EOF
   [ -f "$WT/.local/src/target/release/tool" ] && [ ! -L "$WT/.local/src/target/release/tool" ] || fail "the build is not a copy in the tree"
   assert_equal "$(git -C "$WT" status --porcelain)" ""
   # A tree's own build that runs is kept; one whose --version refuses (built against older bash) is replaced.
-  # These run the bash twin tests/fail-before.sh keeps; the Rust one's own test is deploy::tests' crate_borrow_*.
-  . "$REPO_ROOT/.local/lib/crate-links.sh"
+  # These run the verb wt prepare runs; its own test is deploy::tests' crate_borrow_*.
   build "$WT/.local/src/target/release/tool" own-build 0
-  run crate_borrow "$MAIN" "$WT"
+  run agent-core bins borrow "$MAIN" "$WT"
   assert_success
   run "$WT/.local/bin/tool"
   assert_output own-build
   build "$WT/.local/src/target/release/tool" stale-build 3
-  run crate_borrow "$MAIN" "$WT"
+  run agent-core bins borrow "$MAIN" "$WT"
   assert_success
   run "$WT/.local/bin/tool"
   assert_output main-build
   # NEGATIVE CONTROL: a main build that does not fit the tree either is copied, named, and fails the call.
   build "$MAIN/.local/src/target/release/tool" skewed-build 3
   build "$WT/.local/src/target/release/tool" stale-build 3
-  run crate_borrow "$MAIN" "$WT"
+  run agent-core bins borrow "$MAIN" "$WT"
   assert_failure
   assert_output --partial "crate_borrow: tool: the copy's --version refused"
 }

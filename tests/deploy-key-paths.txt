@@ -1,0 +1,86 @@
+# What a deploy build of the Rust tools is keyed on: one row per tracked path, `<class> <path>`. The key is
+#   { uname -sm; git ls-tree -r <rev> -- <every path below, in order>; } | git hash-object --stdin
+# read by `agent-core bins deploy-key` (what a machine fetches) and by .github/workflows/main-bins.yml (what CI builds),
+# so two commits with the same Rust share one build.
+#   crate  a workspace member's dir
+#   input  a file the build reads outside a crate dir (the non-tests rows of tests/rust-inputs.txt, and the workspace manifest and lock)
+#   build  a file that says how the build is made: the paths main-bins.yml runs on in a pull request
+# integ/tree_scans.bats keeps crate and input whole and build equal to that workflow's paths (a workflow's `paths:` cannot read a file).
+crate .local/src/agent-core
+crate .local/src/agent-panel
+crate .local/src/agent-web
+crate .local/src/fleet
+crate .local/src/fleet-base
+crate .local/src/hub-core
+crate .local/src/hub-tui
+crate .local/src/kblab
+crate .local/src/notes-cli
+crate .local/src/project-map
+crate .local/src/timebox
+crate .local/src/timebox-core
+input .local/src/Cargo.toml
+input .local/src/Cargo.lock
+input .claude/hooks/hooklib.py
+input .config/agent-ask
+input .config/agent-hold/groups.conf
+input .config/agent-panel/edit-tools.conf
+input .config/agent-panel/harness-prefixes.conf
+input .config/agent-panel/time-use.conf
+input .config/agent-panel/typed-prefixes.conf
+input .config/agent-stores/stores.json
+input .config/areas/groups
+input .config/comms-lint
+input .config/comms-lint/channels.toml
+input .config/fleet-dispatch/kinds.json
+input .config/fleet-dispatch/run-types.json
+input .config/fleet-sessions/state.conf
+input .config/inbox-triage/rules/priority-reasons.tsv
+input .config/machine-mode/hours
+input .config/machine-mode/levels
+input .config/machine-mode/modes
+input .config/priority/priorities.json
+input .config/spend-work/classes
+input docs/architecture.md
+input .local/bin/agentctl
+input .local/bin/agent-web-shot
+input .local/bin/comms-lint
+input .local/bin/settings
+input .local/lib/agent-proof.sh
+input .local/lib/agent-units.sh
+input .local/lib/agent_web_walk.py
+input .local/lib/board-keys.sh
+input .local/lib/chain-kpis.conf
+input .local/lib/cpu-temp.sh
+input .local/lib/dotfiles-repos.sh
+input .local/lib/end-reasons.conf
+input .local/lib/exit-codes.sh
+input .local/lib/fleet-hosts.sh
+input .local/lib/fleet-worker-panel.sh
+input .local/lib/gh-budget.sh
+input .local/lib/human-ask.sh
+input .local/lib/judge.sh
+input .local/lib/main-state.sh
+input .local/lib/scratch.sh
+input .local/lib/triage-routes.sh
+input .local/src/agent-core/clippy.toml
+input .local/src/agent-web/src
+input .local/src/agent-web/static
+input .local/src/clippy.toml
+input .local/src/docs/capabilities.md
+input .local/src/docs/stages.md
+input .local/src/fleet-bench
+input .local/src/fleet-triage
+input .local/src/hub-tui/src
+input .local/src/schedules-sync/schedules_sync/config.py
+input .local/src/tmux
+input .local/src/tmux/panel-palette.sh
+input .local/src/web-kit
+input .stow-local-ignore
+build .github/workflows/main-bins.yml
+build .github/actions/test-image
+build tests/Dockerfile
+build tests/cargo-ci.env
+build tests/deploy-bins.sh
+build tests/docker.sh
+build tests/rust-toolchain
+build tests/deploy-key-paths.txt

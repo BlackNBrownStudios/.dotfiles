@@ -376,7 +376,7 @@ LANDING
 
 @test "a merge that touches no Rust input leaves a built crate built, so a full slice never holds the checkout for it; one that does asks for a build's room (ar-11029)" {
   rust_tool fleet agent-queue 500 front
-  add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
+  add_upstream pub tests/deploy-key-paths.txt $'crate .local/src/fleet\ninput conf/embedded'
   add_upstream pub conf/embedded v1
   slice_fixture "$SANDBOX/cg" 9216 5800
   run "$PULL" --now "$PUB"
@@ -452,7 +452,7 @@ LANDING
   assert_failure
   printf '#!/bin/sh\ncat "%s/rustc.version"\n' "$SANDBOX" >"$HOME/.cargo/bin/rustc" && chmod +x "$HOME/.cargo/bin/rustc"
   printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
-  add_upstream pub tests/rust-inputs.txt '.local/src/agent-web conf/embedded'
+  add_upstream pub tests/deploy-key-paths.txt $'crate .local/src/agent-web\ninput conf/embedded'
   echo 'rustc 1' >"$SANDBOX/rustc.version"
   slice_fixture "$SANDBOX/cg" 9216 5800
   run "$PULL" --now "$PUB"
@@ -630,7 +630,7 @@ BODY
 @test "a staged build with nothing to compile takes no turn and runs no cargo, so a merge with no Rust input moves while builds hold every job (ar-11118)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   rust_tool fleet agent-queue 500 front
-  add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
+  add_upstream pub tests/deploy-key-paths.txt $'crate .local/src/fleet\ninput conf/embedded'
   touch "$SANDBOX/cargo.builds"
   run "$PULL" --now "$PUB"
   assert_success
@@ -1031,7 +1031,7 @@ STUB
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
   rust_tool agent-web agent-web 500
-  add_upstream pub tests/rust-inputs.txt '.local/src/agent-web f'
+  add_upstream pub tests/deploy-key-paths.txt $'crate .local/src/agent-web\ninput f'
   git -C "$PUB" pull -q --ff-only
   touch "$SANDBOX/cargo.builds"
   # Another build holds every job, so build_slot waits in its poll; the sleep stub is the event.

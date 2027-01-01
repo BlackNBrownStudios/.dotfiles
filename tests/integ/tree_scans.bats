@@ -329,19 +329,50 @@ rust_inputs_missing() {
   assert_output --partial 'stale:.local/src/c:tests/fixtures/new.txt'
 }
 
-# A link of a shape crate_target lacks is one dotfiles-autopull never builds: a merge that brings it dangles.
+# The files a deploy build is keyed on (tests/deploy-key-paths.txt, which `agent-core bins deploy-key` and main-bins.yml
+# read): every workspace member's dir and every outside path a crate names (rust-inputs.txt, less test fixtures), so a
+# change to one makes a new build; and its `build` rows are the paths main-bins.yml runs on in a pull request, since a
+# workflow's `paths:` cannot read a file.
+@test "deploy-key-paths.txt names every workspace member, every outside crate input and the paths main-bins.yml runs on" {
+  local f="$REPO_ROOT/tests/deploy-key-paths.txt" want got
+  want=$(sed -n 's/^[[:space:]]*"\([^"]*\)",\{0,1\}$/crate .local\/src\/\1/p' <(sed -n '/^members = \[/,/^\]/p' "$REPO_ROOT/.local/src/Cargo.toml"))
+  [ -n "$want" ] || fail "no workspace members read from .local/src/Cargo.toml"
+  want+=$'\n'$(grep -v '^#' "$REPO_ROOT/tests/rust-inputs.txt" | awk 'NF > 1 && $2 !~ /^tests\// { sub(/\/$/, "", $2); print "input " $2 }')
+  while IFS= read -r row; do
+    grep -qxF -- "$row" "$f" || fail "not in tests/deploy-key-paths.txt: $row"
+  done <<<"$want"
+  while read -r class p _; do
+    case $class in
+      crate | input | build) [ -n "$(git -C "$REPO_ROOT" ls-files -- "$p")" ] || fail "$class $p is not tracked" ;;
+      '' | '#'*) ;;
+      *) fail "unknown class in tests/deploy-key-paths.txt: $class" ;;
+    esac
+  done <"$f"
+  want=$(sed -n '/^  pull_request:/,/^[a-z]/ { s|/\*\*$||; s|^      - ||p; }' "$REPO_ROOT/.github/workflows/main-bins.yml" | sort)
+  got=$(awk '$1 == "build" { print $2 }' "$f" | grep -vxF tests/deploy-key-paths.txt | sort)
+  [ -n "$want" ]
+  assert_equal "$got" "$want"
+  grep -qxF -- '      - tests/deploy-key-paths.txt' "$REPO_ROOT/.github/workflows/main-bins.yml" || fail "main-bins.yml does not run on a change to tests/deploy-key-paths.txt"
+}
+
+# A link of a shape `agent-core bins crate-links` lacks is one dotfiles-autopull never builds: a merge that brings it dangles.
 @test "every tracked .local/bin link serves a tracked file, a submodule or a build some crate declares (ar-11431)" {
-  source "$REPO_ROOT/.local/lib/crate-links.sh"
-  local t link rel subs n=0
+  local t link rel subs root n=0
   subs=$(git -C "$REPO_ROOT" config -f .gitmodules --get-regexp '\.path$' | cut -d' ' -f2)
   while IFS= read -r link; do
     n=$((n + 1))
     t=$(readlink "$REPO_ROOT/$link")
     case $t in ../../*) continue ;; esac # another repo's file (ticket, the private overlay's)
-    if crate_target "$t"; then
-      crate_link_builds "$REPO_ROOT" "$link" || fail "$link links $t, which no crate builds"
-      continue
-    fi
+    case $t in
+      ../*/target/release/*)
+        root=${t%/target/release/*}
+        if [ "$root" = ../src ]; then
+          "$REPO_ROOT/.local/bin/agent-core" bins bin-crate "$REPO_ROOT" "${t##*/}" >/dev/null || fail "$link links $t, which no crate builds"
+        else
+          [ -f "$REPO_ROOT/.local/${root#../}/Cargo.toml" ] || fail "$link links $t, which no crate builds"
+        fi
+        continue ;;
+    esac
     rel=.local/${t#../}
     grep -qxF -- "$(cut -d/ -f1-3 <<<"$rel")" <<<"$subs" && continue
     [ -n "$(git -C "$REPO_ROOT" ls-files -- "$rel")" ] || fail "$link links $t, which is no tracked file and no crate build"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# dotfiles-autopull installs the binaries CI built for a commit (lib/ci-bins.sh), and a machine whose machine.env says
+# dotfiles-autopull installs the binaries CI built for a commit (agent-core bins), and a machine whose machine.env says
 # DOTFILES_COMPILE=no never runs cargo: on 2026-12-30 each merge had the workstation compile what CI had just built.
 
 bats_require_minimum_version 1.5.0
@@ -7,12 +7,12 @@ bats_require_minimum_version 1.5.0
 load 'dotfiles_autopull'
 
 # inputs: origin's main lists f as a file the Rust reads, so each merge of f is another deploy build
-inputs() { add_upstream pub tests/rust-inputs.txt 'fleet f'; }
+inputs() { add_upstream pub tests/deploy-key-paths.txt 'input f'; }
 
 # ci_built <bin>: gh has CI's deploy build of origin's main, holding <bin>, from run 7 of the merge queue
 ci_built() {
   local key
-  key=$(. "$BATS_TEST_DIRNAME/../../.local/lib/crate-links.sh" && deploy_key "$SANDBOX/pub-up" HEAD)
+  key=$("$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins deploy-key "$SANDBOX/pub-up" HEAD)
   rm -rf "$SANDBOX/artifact" && mkdir -p "$SANDBOX/artifact/deploy-bin-$key"
   printf '#!/bin/sh\necho "CI %s"\n' "$1" >"$SANDBOX/artifact/deploy-bin-$key/$1"
 }
@@ -331,15 +331,16 @@ no_load() {
   assert_equal "$(cat "$PUB/f")" v1
 }
 
-@test "a merge that changes how the build is named is found by its new name, so a machine that waits for CI moves onto it" {
+@test "a merge that changes the build's key is found by its new key, so a machine that waits for CI moves onto it" {
   rust_tool fleet agent-queue 500 front
   inputs
   setup_gh
   compile_no
-  add_upstream pub .local/lib/crate-links.sh 'deploy_key() { echo renamed; }'
   merge pub v2
-  mkdir -p "$SANDBOX/artifact/deploy-bin-renamed"
-  printf '#!/bin/sh\necho CI\n' >"$SANDBOX/artifact/deploy-bin-renamed/agent-queue"
+  local key
+  key=$("$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins deploy-key "$SANDBOX/pub-up" HEAD)
+  rm -rf "$SANDBOX/artifact" && mkdir -p "$SANDBOX/artifact/deploy-bin-$key"
+  printf '#!/bin/sh\necho CI\n' >"$SANDBOX/artifact/deploy-bin-$key/agent-queue"
   run "$PULL" --now "$PUB"
   assert_line "~: installed agent-queue (CI's build)"
   assert_equal "$(cat "$PUB/f")" v2
@@ -371,66 +372,41 @@ no_load() {
   assert_equal "$(cat "$PUB/f")" v2
 }
 
-# a bare ci_build of origin's main, with the script's globals and libs
-ci_build_alone() {
-  # shellcheck source=/dev/null
-  . "$BATS_TEST_DIRNAME/../../.local/lib/crate-links.sh"
-  # shellcheck source=/dev/null
-  . "$BATS_TEST_DIRNAME/../../.local/src/dotfiles-autopull/lib/ci-bins.sh"
-  origin_repo() { echo o/r; }
-  REPOS=("$SANDBOX/pub-up") BUILD_DIR="$SANDBOX/build"
-  ci_build HEAD
+# ci_have: `agent-core bins ci-have` for origin's main, in a build dir of its own; the key and the kept copy's dir
+ci_have() {
+  export DOTFILES_AUTOPULL_BUILD_DIR="$SANDBOX/build"
+  "$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins ci-have "$SANDBOX/pub-up" HEAD "$@"
 }
+ci_key() { "$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins deploy-key "$SANDBOX/pub-up" HEAD; }
 
-@test "a build another pass downloaded while this one waited is taken as it is, and a killed download is cleared" {
+@test "a build another pass kept while this one waited is taken as it is, and a killed download is cleared" {
   inputs
   setup_gh
   ci_built agent-queue
-  # the pass before this one leaves its build as the lock is let go
-  flock() { mkdir -p "$CI_BINS_DIR" && echo theirs >"$CI_BINS_DIR/agent-queue"; }
-  ci_build_alone
-  assert_equal "$(ls "$CI_BINS_DIR")" agent-queue
-  assert_equal "$(cat "$CI_BINS_DIR/agent-queue")" theirs
+  # the pass before this one left its build in place
+  mkdir -p "$SANDBOX/build/ci/$(ci_key)" && echo theirs >"$SANDBOX/build/ci/$(ci_key)/agent-queue"
+  chmod +x "$SANDBOX/build/ci/$(ci_key)/agent-queue"
+  run ci_have agent-queue
+  assert_success
+  assert_equal "$(cat "$SANDBOX/build/ci/$(ci_key)/agent-queue")" theirs
   run ! grep -q '^gh run download ' "$NOTES_FIXTURE/calls.log"
-  unset -f flock
   # with none there it downloads: what a killed download left goes, and of the kept builds the one used last stays
-  rm -rf "$CI_BINS_DIR" && mkdir -p "$BUILD_DIR/ci/"{used,unused,dead.new}
-  touch -d '1 hour ago' "$BUILD_DIR/ci/unused"
-  CI_BINS_MISS=''
-  ci_build HEAD
-  assert_equal "$(ls "$BUILD_DIR/ci" | sort)" "$(printf '%s\n' "${CI_BINS_DIR##*/}" used | sort)"
+  rm -rf "$SANDBOX/build/ci/$(ci_key)" && mkdir -p "$SANDBOX/build/ci/"{used,unused,dead.new}
+  touch -d '1 hour ago' "$SANDBOX/build/ci/unused"
+  run ci_have agent-queue
+  assert_success
+  assert_equal "$(ls "$SANDBOX/build/ci" | sort)" "$(printf '%s\n' "$(ci_key)" used | sort)"
 }
 
-@test "an after crate asks CI again when an earlier crate of its round found no build, a staged one does not (ar-12463)" {
+@test "CI's build is found once it lands: a miss is asked again by the next call" {
   inputs
   setup_gh
-  ! ci_build_alone
-  assert_equal "$CI_BINS_WHY" 'CI has no build of it yet'
+  run ci_have agent-queue
+  assert_failure
+  assert_output 'CI has no build of it yet'
   ci_built agent-queue
-  compiles_here() { :; }
-  log() { :; }
-  after_installed() { :; }
-  local rev=HEAD rel=q crate=q bins=agent-queue BUILD_TREE="$SANDBOX/tree"
-  ! ci_or_kept staged
-  ci_or_kept after
-  assert_equal "$("$BUILD_TREE/target/q/release/agent-queue")" 'CI agent-queue'
-}
-
-@test "the key covers each file a change to which runs the deploy build in a pull request" {
-  # shellcheck source=/dev/null
-  . "$BATS_TEST_DIRNAME/../../.local/lib/crate-links.sh"
-  local root="$BATS_TEST_DIRNAME/../.." p was
-  run build_paths "$root" HEAD
-  assert_line .github/workflows/main-bins.yml
-  assert_line tests/deploy-bins.sh
-  assert_line tests/Dockerfile
-  for p in $output; do [ -e "$root/$p" ] || fail "main-bins.yml names $p, which is not there"; done
-  add_upstream pub tests/rust-inputs.txt 'fleet f'
-  mkdir -p "$SANDBOX/pub-up/.github/workflows"
-  add_upstream pub .github/workflows/main-bins.yml "$(cat "$root/.github/workflows/main-bins.yml")"
-  was=$(deploy_key "$SANDBOX/pub-up" HEAD)
-  add_upstream pub tests/Dockerfile x
-  refute [ "$(deploy_key "$SANDBOX/pub-up" HEAD)" = "$was" ]
+  run ci_have agent-queue
+  assert_success
 }
 
 @test "with DOTFILES_COMPILE=no a local file a restore would clear does not let the checkout move without CI's build" {

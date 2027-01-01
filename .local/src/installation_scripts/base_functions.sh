@@ -480,7 +480,7 @@ install_rust() {
 
 # The local Rust tools, one name:relative-source-dir a line: the one list build_local_rust_tools
 # builds, and what readers outside the installer read. The dir is the crate's own, never the workspace
-# root its binary lands under (bin_path): home-config's fleet-worker role hashes each dir as its install
+# root its binary lands under (.local/src/target/release): home-config's fleet-worker role hashes each dir as its install
 # key, and .local/src changes with nearly every merge.
 # The list is data, local-rust-tools.list beside this file: fleet-node ready (Rust) and dotfiles-autopull
 # read the same file. Exported with the function, which a child bash runs without this file's location.
@@ -504,6 +504,18 @@ build_tool() {
     return "$rc"
 }
 
+# agent_core_bins <checkout> <verb> [args]: `agent-core bins <verb>` of <checkout>'s own build, built first (one crate, one
+# job, as fleet-bootstrap does) when it is missing or predates the verb. Not through dotfiles-autopull --build: that needs
+# this answer to know what to build.
+agent_core_bins() {
+    local d=$1 ac=${DOTFILES_AGENT_CORE:-$1/.local/src/target/release/agent-core}
+    shift
+    "$ac" bins "$@" 2>/dev/null && return 0
+    [ -r "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+    (cd "$d/.local/src" && cargo build --release -j1 -p fleet --features front --bin agent-core) >&2 || return 1
+    "$ac" bins "$@"
+}
+
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
@@ -525,20 +537,18 @@ build_local_rust_tools() {
 
     mkdir -p "$HOME/.local/bin"
 
-    # A link the checkout tracks into a crate's build (crate_links: agent-queue) is stow's to place, so
-    # it gets no ln here, only the build it dangles without.
-    # shellcheck source=../../lib/crate-links.sh
-    . "$HOME/.dotfiles/.local/lib/crate-links.sh"
+    # A link the checkout tracks into a crate's build (`agent-core bins crate-links`: agent-queue) is stow's to
+    # place, so it gets no ln here, only the build it dangles without.
     local name bin how dir names=() bins=() hows=() dirs=()
     while IFS=$'\t' read -r name bin how dir; do
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         names+=("$name") bins+=("$bin") hows+=("$how") dirs+=("$dir")
     done < <(
         local_rust_tools | while IFS=: read -r name dir; do
-            printf '%s\t%s\tln\t%s\n' "$name" "$(bin_path "$HOME/.dotfiles" "$dir" "$name")" "$HOME/.dotfiles/$dir"
+            printf '%s\t%s\tln\t%s\n' "$name" "$HOME/.dotfiles/.local/src/target/release/$name" "$HOME/.dotfiles/$dir"
         done
-        crate_links "$HOME/.dotfiles" | while IFS=$'\t' read -r name bin; do
-            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(bin_build_dir "$HOME/.dotfiles" "${bin%/target/release/*}" "${bin##*/}")"
+        agent_core_bins "$HOME/.dotfiles" crate-links "$HOME/.dotfiles" | while IFS=$'\t' read -r name bin; do
+            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(agent_core_bins "$HOME/.dotfiles" bin-build-dir "$HOME/.dotfiles" "${bin%/target/release/*}" "${bin##*/}")"
         done
     )
     [[ ${#names[@]} -gt 0 ]] || return 0

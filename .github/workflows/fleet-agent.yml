@@ -25,7 +25,6 @@ on:
       - .local/src/installation_scripts/**
       - .local/src/tmux/patched/**
       - .local/lib/build-scope.sh
-      - .local/lib/crate-links.sh
       - .local/lib/say.sh
       - .stow-local-ignore
       - tests/fleet-agent-smoke.sh
@@ -48,7 +47,6 @@ on:
       - .local/src/installation_scripts/**
       - .local/src/tmux/patched/**
       - .local/lib/build-scope.sh
-      - .local/lib/crate-links.sh
       - .local/lib/say.sh
       - .local/src/agent-panel/**
       - .local/src/agent-web/**

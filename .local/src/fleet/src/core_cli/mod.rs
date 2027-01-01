@@ -5,6 +5,7 @@
 
 mod audit;
 mod autopull;
+mod bins;
 mod budget;
 mod calls;
 mod capabilities;
@@ -40,7 +41,7 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: audit, autopull, bins, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -65,6 +66,7 @@ pub fn run(args: &[String]) -> i32 {
     let code = match group.as_str() {
         "audit" => audit::run(rest),
         "autopull" => autopull::run(rest),
+        "bins" => bins::run(rest),
         "budget" => budget::run(rest),
         "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
