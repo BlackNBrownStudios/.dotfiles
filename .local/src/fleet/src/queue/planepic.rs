@@ -242,7 +242,9 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{resume_plan, same_plan};
+    use super::{epic_home, resume_plan, same_plan};
+    use project_map::Registry;
+    use std::path::Path;
 
     #[test]
     fn a_resume_names_its_plan_whole_though_its_path_has_a_space() {
