@@ -264,7 +264,13 @@ pub fn retire(
             continue;
         }
         let pick = Pick::Exact(row.trim_end().to_string());
-        match done(p, log, name, &pick, Some(&proof), None, None, lane, None) {
+        match done(
+            RowEdit::new(p, log, name, &pick, lane),
+            Some(&proof),
+            None,
+            None,
+            None,
+        ) {
             Ok(0) => println!("retired {what} (cause {cause})"),
             Ok(rc) => {
                 eprintln!("retire: {what} not closed (exit {rc})");
@@ -283,17 +289,7 @@ pub fn retire(
 /// an open row filed before its writer stamped causes, so that writer matches and retires it by
 /// marker from then on (the one-time backfill of a writer that moves to `--cause`). Only that
 /// writer may, as only it retires ([`retire`]); a row that names a cause keeps it, unchanged.
-#[allow(clippy::too_many_arguments)]
-pub fn stamp_cause(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    lane: Lane,
-    id: &str,
-    origin: &str,
-    writer: Writer,
-) -> Result<i32> {
+pub fn stamp_cause(e: RowEdit, id: &str, origin: &str, writer: Writer) -> Result<i32> {
     if writer.name.as_deref() != Some(origin) {
         bail!(
             "only {origin} itself stamps its causes (this process is {}), so nothing was edited",
@@ -314,7 +310,7 @@ pub fn stamp_cause(
         }
         had.is_none().then(|| c.stamp(l))
     };
-    Ok(edit(p, log, name, pick, "edited", None, lane, stamp)?.0)
+    Ok(edit(e, "edited", None, stamp)?.0)
 }
 
 #[cfg(test)]

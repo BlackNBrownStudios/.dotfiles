@@ -19,9 +19,18 @@ pub fn ask<'a>(repo: &'a str, base: &'a str) -> [&'a str; 6] {
     ["hub-cases", "red-main", "--repo", repo, "--base", base]
 }
 
+/// What a read that holds nothing found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Main {
+    /// Green, fixed by this PR, or unreadable: the PR enqueues.
+    Open,
+    /// Red, and the PR sits in its merge queue already: the landing goes on, and leaves it where it is.
+    RedButQueued,
+}
+
 /// One read: Err says why the PR is not enqueued.
 // gate: al-red-main
-pub fn gate(c: &Ctx) -> Result<(), String> {
+pub fn gate(c: &Ctx) -> Result<Main, String> {
     if !crate::queue::writers::on_path("hub-cases") {
         return open("no hub-cases on this machine");
     }
@@ -32,13 +41,13 @@ pub fn gate(c: &Ctx) -> Result<(), String> {
 }
 
 /// No red main could be read: the land goes on, with a line saying why.
-fn open(why: &str) -> Result<(), String> {
+fn open(why: &str) -> Result<Main, String> {
     eprintln!("red-main: {why}, so no red main is read; enqueueing");
-    Ok(())
+    Ok(Main::Open)
 }
 
 /// The `hub-cases red-main` read of the base, the PR's CHANGED files on its stdin.
-fn read(c: &Ctx, changed: &str) -> Result<(), String> {
+fn read(c: &Ctx, changed: &str) -> Result<Main, String> {
     let (pr, base) = (&c.pr, &c.base);
     let words = ask(c.nwo().unwrap_or(&c.repo), base);
     let mut cmd = Command::new(words[0]);
@@ -51,7 +60,7 @@ fn read(c: &Ctx, changed: &str) -> Result<(), String> {
     cmd.args(["--tip", &c.onto()]);
     let (rc, out, err) = piped(cmd.args(["--files", "-"]), &format!("{changed}\n"));
     let why = match rc {
-        0 => return Ok(()),
+        0 => return Ok(Main::Open),
         1 => {
             eprintln!("{out}{err}");
             format!("{base} is red on the test above and #{pr} changes neither its file nor its subject, and its own run has not passed that test since, so it is not enqueued (it would fail the same way and cancel the entries behind it)")
@@ -67,7 +76,7 @@ fn read(c: &Ctx, changed: &str) -> Result<(), String> {
     // A re-run of a PR already queued holds nothing: the entry is in, and "not enqueued" would be false.
     if rc == 1 && c.queued_id(base).is_ok_and(|id| !id.is_empty()) {
         println!("red-main: {base} reads red, but #{pr} is already in its merge queue, so nothing is held");
-        return Ok(());
+        return Ok(Main::RedButQueued);
     }
     Err(why)
 }
@@ -78,6 +87,9 @@ mod tests {
     use fleet_base::test_util::calls::Script;
 
     const RED: &str = "a.bats: x failed on the merge queue runs of #1, #2 built on d72bc04a";
+
+    /// The read of the PR's merge queue entry, its id empty when the PR is not queued.
+    const QUEUED_ID: &str = "pr-queued-id";
 
     fn ctx() -> Ctx {
         Ctx {
@@ -93,7 +105,7 @@ mod tests {
     #[test]
     fn a_red_holds_the_pr_after_one_read() {
         let s = Script::new();
-        s.on("hub-cases", 1, RED, "");
+        s.on("hub-cases", 1, RED, "").ok(QUEUED_ID, "");
         let why = read(&ctx(), "docs/x.md").unwrap_err();
         assert!(
             why.starts_with("main is red on the test above and #42 "),
@@ -105,6 +117,13 @@ mod tests {
             "hub-cases red-main --repo o/r --base main --head pr-42 --tip origin/main --files -"
         );
         assert!(s.sleeps().is_empty());
+    }
+
+    #[test]
+    fn a_red_leaves_a_queued_pr_in_its_place() {
+        let s = Script::new();
+        s.on("hub-cases", 1, RED, "").ok(QUEUED_ID, "MQE_1");
+        assert_eq!(read(&ctx(), "docs/x.md"), Ok(Main::RedButQueued));
     }
 
     /// ar-12648: a SIGTERM to hub-cases enqueued the PR on a red main.
@@ -124,7 +143,7 @@ mod tests {
         ] {
             let s = Script::new();
             s.on("hub-cases", rc, "", err);
-            assert_eq!(read(&ctx(), "docs/x.md"), Ok(()), "{rc}");
+            assert_eq!(read(&ctx(), "docs/x.md"), Ok(Main::Open), "{rc}");
         }
     }
 }

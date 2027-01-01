@@ -151,6 +151,8 @@ struct Land {
     turn_spent: bool,
     outage: outage::Outage,
     handoff_off: bool,
+    /// The PR was in the queue when the base read red, so this run leaves it where it is.
+    keep_place: bool,
     /// The PR is proven the item's, so an unmerged end takes its auto-merge off.
     armed: bool,
     /// The folder this run started in, where a fresh run starts too (ar-12589).
@@ -359,7 +361,13 @@ impl Land {
         if !self.queue_base() {
             return Ok(());
         }
-        gate::redmain::gate(&self.c).or_else(|why| self.held_on_red(&why))
+        match gate::redmain::gate(&self.c) {
+            Ok(held) => {
+                self.keep_place = held == gate::redmain::Main::RedButQueued;
+                Ok(())
+            }
+            Err(why) => self.held_on_red(&why),
+        }
     }
 }
 
