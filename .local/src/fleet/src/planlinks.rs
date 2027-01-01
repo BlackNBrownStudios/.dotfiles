@@ -9,6 +9,7 @@ use crate::links_rules::LEAD;
 use crate::plans;
 use crate::queue::owners::Item;
 use agent_core::names::basename;
+use fleet_base::clock::stamp_epoch;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, text_at, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -354,9 +355,9 @@ fn feed_rows(board: &str) -> Option<Vec<Value>> {
 /// release carries its plan too (P1 of ar-12389 found 10 plans carried only there).
 pub const CARRY_FLAGS: [&str; 2] = ["--later", "--waiting"];
 
-/// plan_board_rows: one line per row that is not an epic and not done, its raw line and detail lines
-/// joined, for [`carried`]: the feed's `rows`, and its `later` and `waiting` ([`CARRY_FLAGS`]).
-pub fn board_rows(board: &str) -> Option<Vec<String>> {
+/// Each row that is not an epic and not done: the feed's `rows`, and its `later` and `waiting`
+/// ([`CARRY_FLAGS`]).
+fn carrying(board: &str) -> Option<Vec<Value>> {
     let feed = json::parse(board.trim())?;
     let extra = |key: &str| match feed.at(key) {
         Value::Arr(rows) => rows.clone(),
@@ -365,17 +366,22 @@ pub fn board_rows(board: &str) -> Option<Vec<String>> {
     let mut rows = feed_rows(board)?;
     rows.extend(extra("later"));
     rows.extend(extra("waiting"));
-    Some(
-        rows.iter()
-            .filter(|r| !agent_core::rows::is_epic(r.at("type").as_str()))
-            .filter(|r| r.at("state").as_str() != Some("done"))
-            .map(|r| {
-                let mut line = vec![text_at(r, "raw")];
-                line.extend(details(r));
-                line.join(" ")
-            })
-            .collect(),
-    )
+    rows.retain(|r| {
+        !agent_core::rows::is_epic(r.at("type").as_str()) && r.at("state").as_str() != Some("done")
+    });
+    Some(rows)
+}
+
+/// A row's raw line and detail lines, joined.
+fn row_line(row: &Value) -> String {
+    let mut line = vec![text_at(row, "raw")];
+    line.extend(details(row));
+    line.join(" ")
+}
+
+/// plan_board_rows: a line ([`row_line`]) for each [`carrying`] row, for [`carried`].
+pub fn board_rows(board: &str) -> Option<Vec<String>> {
+    Some(carrying(board)?.iter().map(row_line).collect())
 }
 
 /// A line names the plan `<slug>.md` as a path (`/<slug>.md`) or as the older `<slug> P<n>` title.
@@ -434,9 +440,30 @@ fn row_names(plan: &str, rows: &[String]) -> bool {
         .any(|l| line_names(l, slug))
 }
 
+/// Every open phase of `plan` has a row in `ids`, its own or one it takes. A phase that closes out a row
+/// filed before the plan is held by that row, whose text names no plan; reap ticks the phase when it
+/// closes.
+fn phases_rowed(plan: &str, ids: &HashSet<String>) -> bool {
+    let phases = plans::phases(plan, true);
+    let mut open = phases.iter().filter(|p| p.state == "open").peekable();
+    let held = |p: &plans::Phase| {
+        p.row.iter().any(|r| ids.contains(r))
+            || plans::phase_takes(&p.name).iter().any(|r| ids.contains(r))
+    };
+    open.peek().is_some() && open.all(held)
+}
+
 /// A filing record in `filed` covers every phase of `plan` open now.
 fn was_filed(plan: &str, filed: &str) -> bool {
     std::fs::read(filed).is_ok_and(|b| filed_covers(&String::from_utf8_lossy(&b), plan))
+}
+
+/// The [`carrying`] rows hold `plan`: one names it, or, once it was filed, each open phase has one
+/// ([`phases_rowed`]).
+fn rows_hold(plan: &str, filed: &str, rows: &[Value]) -> bool {
+    let lines: Vec<String> = rows.iter().map(row_line).collect();
+    let ids: HashSet<String> = rows.iter().map(|r| text_at(r, "id")).collect();
+    row_names(plan, &lines) || (was_filed(plan, filed) && phases_rowed(plan, &ids))
 }
 
 /// A plan [`unfiled`] counts, by its newest approval.
@@ -509,7 +536,8 @@ fn work(plan: &str) -> Option<Work> {
 }
 
 /// plans_unqueued's plans, oldest approval first: each approved plan with work ([`work`]) that no live
-/// task, open row (later and waiting ones too) or live session owns, named with why. A filing record
+/// task, open row (later and waiting ones too: one that names the plan, or, once it was
+/// filed, the rows its open phases carry or take, [`phases_rowed`]) or live session owns, named with why. A filing record
 /// owns nothing here, as [`carried`] lets it for reconcile_plans: its task may be long gone
 /// ([`FILED_ONCE`]). A session holds a plan unless it has two or more open phases and none carries a
 /// row id ([`window_why`]), and a plan with no checklist counts once its session ended ([`BARE`]). The
@@ -547,10 +575,10 @@ pub fn unfiled(
     if lost.is_empty() {
         return Some(Vec::new());
     }
-    let rows = board_rows(&f.board(&CARRY_FLAGS.map(String::from))?)?;
+    let rows = carrying(&f.board(&CARRY_FLAGS.map(String::from))?)?;
     let mut out: Vec<Unfiled> = lost
         .into_iter()
-        .filter(|(e, _)| !row_names(&text_at(e, "plan"), &rows))
+        .filter(|(e, _)| !rows_hold(&text_at(e, "plan"), filed, &rows))
         .map(|(e, why)| {
             let plan = text_at(&e, "plan");
             let why = why.unwrap_or_else(|| {
@@ -776,6 +804,64 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
         }
     }
     Some(untaken(found))
+}
+
+/// Minutes a row may stay loose before it counts as one reconcile_plans failed to take: two passes of its
+/// 15-minute timer. measured: 138 of 141 takes of 2026-12-25 to 31 came within 20 min of the row's last
+/// event, and the other three after 7 h or more (ar-13276)
+pub const TAKE_MIN: i64 = 30; // mechanism: two passes of fleet-dispatch's timer
+
+/// The events that put a row on the board or hand it back with no item, so can make it loose. A bookkeeping
+/// event (an edit, a tag, a skip) is not one: a repeated one would keep a stuck row young forever.
+const OPENED: [&str; 6] = [
+    "added",
+    "filed",
+    "reopened",
+    "released",
+    "unstarted",
+    "item-cancelled",
+];
+
+/// When each row was last opened, from the chain event log ([`OPENED`]).
+fn opened_at(log: &str) -> Option<HashMap<String, i64>> {
+    let mut out: HashMap<String, i64> = HashMap::new();
+    for event in json::stream(log) {
+        let (e, _) = event.ok()?;
+        if !e.at("action").as_str().is_some_and(|a| OPENED.contains(&a)) {
+            continue;
+        }
+        if let Some(t) = stamp_epoch(&text_at(&e, "ts")) {
+            let at = out.entry(text_at(&e, "id")).or_insert(t);
+            *at = t.max(*at);
+        }
+    }
+    Some(out)
+}
+
+/// The loose rows of the approved plans that reconcile_plans had time to take and did not: [`loose`] less
+/// each row opened, or whose plan was approved, under [`TAKE_MIN`] before `now`, which its next pass takes.
+/// A row with no opening event in the log is older than the log, so it counts.
+pub fn stuck(l: &Ledger, f: &dyn Feeds, home: &str, now: i64) -> Option<Vec<Value>> {
+    let rows = loose(Plans::Approved(l), f, home)?;
+    if rows.is_empty() {
+        return Some(rows);
+    }
+    let opened = opened_at(&f.log()?)?;
+    let approved: HashMap<String, i64> = by_plan(l.entries()?)
+        .into_iter()
+        .filter_map(newest)
+        .map(|e| (text_at(&e, "plan"), epoch_field(&e) as i64))
+        .collect();
+    let since = |r: &Value| {
+        let row = opened.get(&text_at(r, "row"));
+        let plan = approved.get(&text_at(r, "plan"));
+        row.max(plan).copied().unwrap_or(0)
+    };
+    Some(
+        rows.into_iter()
+            .filter(|r| now - since(r) >= TAKE_MIN * 60)
+            .collect(),
+    )
 }
 
 /// The files plans_loose reads; None when the ledger cannot be read.
@@ -1087,6 +1173,38 @@ mod tests {
     }
 
     #[test]
+    fn a_loose_row_is_stuck_only_once_two_reconcile_passes_could_have_taken_it() {
+        let s = Scratch::new("planlinks-stuck");
+        let plan = s.0.join("p.md");
+        write(&plan, PLAN);
+        let plan = plan.to_string_lossy().into_owned();
+        let opened = stamp_epoch("2026-12-31T20:29:41.027435128-08:00").unwrap();
+        let f = Fake {
+            log: r#"{"ts":"2026-12-31T12:00:00-08:00","action":"added","lane":"agent","id":"ar-91"}
+{"ts":"2026-12-31T20:29:41.027435128-08:00","action":"released","lane":"agent","id":"ar-91"}
+{"ts":"2026-12-31T21:30:00-08:00","action":"skipped","lane":"agent","id":"ar-91"}"#,
+            ..fake(&format!(r#"{{"rows":[{}]}}"#, row("ar-91", "")))
+        };
+        let count = |f: &Fake, approved: i64, now: i64| {
+            let l = ledger(&s, &[entry(approved, &plan, "a")]);
+            stuck(&l, f, "/h", now).map(|r| r.len())
+        };
+        let grace = TAKE_MIN * 60;
+        // the 2026-12-31 20:31 trip: a row two minutes old, which the next pass takes (ar-13276)
+        assert_eq!(count(&f, 1, opened + 121), Some(0));
+        // NEGATIVE CONTROL: still loose after two passes it counts, and a later skip does not make it young
+        assert_eq!(count(&f, 1, opened + grace), Some(1));
+        // an old row turns loose when a plan naming its epic is approved
+        assert_eq!(count(&f, opened + grace, opened + grace + 60), Some(0));
+        // a row the log no longer holds is old
+        let forgot = Fake {
+            log: "",
+            ..fake(&f.board)
+        };
+        assert_eq!(count(&forgot, 1, opened), Some(1));
+    }
+
+    #[test]
     fn an_item_of_the_plan_claims_what_it_filed_and_not_the_row_it_works() {
         let s = Scratch::new("planlinks-filed");
         let plan = s.0.join("done.md");
@@ -1246,6 +1364,36 @@ mod tests {
         // a pointer stub holds no work of its own, even when the plan it names is gone
         let stub = "# S\n\nPhase 2 of ~/.agent/plans/_live/gone-for-good.md: the rest\n";
         assert!(count(&s, &[("b.md", stub, "gone")], &fake(NO_ROWS), "").is_empty());
+    }
+
+    /// Six plans sat in the count with each open phase on a dated or gated row (2026-12-31).
+    #[test]
+    fn a_plan_whose_open_phases_each_carry_an_open_row_is_not_counted() {
+        let s = Scratch::new("planlinks-phase-row");
+        let plan = "# T\n\n## Phases\n\n- [x] P1 one\n\
+                    - [ ] P2 close out ar-93 (takes ar-93) <!-- row:ar-93 -->\n";
+        let filed = format!("{}\t2,3\n", s.0.join("t.md").to_string_lossy());
+        let counted = |text: &str, board: &str| {
+            count(&s, &[("t.md", text, "gone")], &fake(board), &filed).len()
+        };
+        let on = |key: &str, r: &str| format!(r#"{{"rows":[],"{key}":[{r}]}}"#);
+        let open = row("ar-93", "");
+        assert_eq!(counted(plan, &format!(r#"{{"rows":[{open}]}}"#)), 0);
+        assert_eq!(counted(plan, &on("waiting", &open)), 0);
+        assert_eq!(counted(plan, &on("later", &open)), 0);
+        // a phase with no row of its own is held by the row it takes
+        let takes = plan.replace(" <!-- row:ar-93 -->", "");
+        assert_eq!(counted(&takes, &on("waiting", &open)), 0);
+        assert_eq!(counted(&takes, NO_ROWS), 1);
+        // NEGATIVE CONTROL: no such row, another row, and a second open phase with no row
+        assert_eq!(counted(plan, NO_ROWS), 1);
+        assert_eq!(counted(plan, &on("waiting", &row("ar-9", ""))), 1);
+        let more = format!("{plan}- [ ] P3 three\n");
+        assert_eq!(counted(&more, &on("waiting", &open)), 1);
+        // and a plan never filed: reconcile_plans still has to file it
+        let waiting = on("waiting", &open);
+        let got = count(&s, &[("t.md", plan, "gone")], &fake(&waiting), "");
+        assert_eq!(got, [("t.md".to_string(), NOT_TRIED.to_string())]);
     }
 
     #[test]

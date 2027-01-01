@@ -6,6 +6,7 @@ use super::addops::die;
 use super::admit::EX_HELD;
 use super::asktool;
 use super::planfile;
+use super::planheld;
 use super::story::Notes;
 use crate::{planlinks, plans};
 use agent_core::asks::{files, Ask, Scope};
@@ -157,6 +158,7 @@ fn unproposed(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     let tail = if id.is_empty() {
         String::new()
     } else {
+        planheld::forget(plan); // the ask's approve queues it (plan-epic-answer)
         format!("; ask {id} asks the human to approve it")
     };
     Err(die(format!("{plan}: its epic: new line was never proposed: {state}{tail}: otherwise name an open epic on its epic: line, or file the epic and write its id there")))
@@ -164,7 +166,8 @@ fn unproposed(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
 
 /// plan_epic_gate: Ok to go on, Err the exit: held while the epic proposal waits in inbox-triage, refused
 /// when it was dropped, or never proposed with no approval on record (unproposed). An epic filed settles
-/// the plan's `epic:` line (unless dry); one filed, settled or in triage closes the plan's pending ask.
+/// the plan's `epic:` line (unless dry); one filed, settled or in triage closes the plan's pending ask. The
+/// caller records a held add for the reap to run again (planheld.rs); a refusal here drops that record.
 pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     let verdicts = planfile::verdicts(n, None, None, &[plan.to_string()]);
     let Some(v) = verdicts.first() else {
@@ -185,7 +188,7 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     match line {
         "pending" => {
             close_moot_ask(g, plan, "waits in inbox-triage");
-            eprintln!("agent-queue: {plan} waits on its epic: new proposal in inbox-triage (notes log --trace '{}'); its chain is not queued", plans::epic_tag(plan));
+            eprintln!("agent-queue: {plan} waits on its epic: new proposal in inbox-triage (notes log --trace '{}'); its chain is not queued until that epic is filed, then fleet-dispatch reap queues it", plans::epic_tag(plan));
             Err(EX_HELD)
         }
         "unknown" => {
@@ -194,6 +197,9 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
         }
         "none" => unproposed(n, g, plan),
         d if d.starts_with("dropped") => {
+            if !g.dry {
+                planheld::forget(plan);
+            }
             let why = d.strip_prefix("dropped").unwrap_or("").trim_start();
             Err(die(format!("{plan}: its epic: new proposal was dropped ({why}): name an open epic on its epic: line, or propose another")))
         }
