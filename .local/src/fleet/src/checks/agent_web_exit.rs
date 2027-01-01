@@ -9,7 +9,7 @@
 //!   agent-web-exit stop    append {at, host, event: "stop", result, code, status, reason}
 //!
 //! result, code and status are systemd's $SERVICE_RESULT, $EXIT_CODE and $EXIT_STATUS (null when
-//! unset). reason is the first line of the unit's stop-reason file (.local/lib/unit-stop-reason.sh),
+//! unset). reason is the first line of the unit's stop-reason file,
 //! which a planner writes just before its systemctl call; the file is removed once read, and one
 //! older than REASON_SECS is a planned stop that never reached the unit, so it is dropped unread. A
 //! null reason is a stop nobody planned: result "signal" for a kill, "oom-kill" for the kernel's. A

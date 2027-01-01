@@ -30,12 +30,11 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
-pub const OPS: [&str; 5] = [
+pub const OPS: [&str; 4] = [
     "triage-spent-write",
     "triage-spent-ask",
     "triage-red-family",
     "triage-human-key",
-    "triage-kind",
 ];
 
 /// The keys the older read keeps of each fix still waiting on its CronJob's run (ar-10954).
@@ -954,14 +953,6 @@ pub fn op(c: &Call) -> Result<i32, String> {
 /// The op's exit code and the text it prints, `input` its stdin; `c.op` is one of OPS.
 pub fn text(c: &Call, input: Input) -> Result<(i32, String), String> {
     let t = match c.op.as_str() {
-        "triage-kind" => {
-            let key = c.word(0, "a key")?;
-            let watch = Set::read()?.routes.key_watch(key);
-            match family::kind(watch.is_some(), key) {
-                "" => String::new(),
-                k => format!("{k}\n"),
-            }
-        }
         "triage-red-family" => {
             asks::red_family(&Set::read()?, c.word(0, "a key")?, c.word(1, "a cause")?)
         }

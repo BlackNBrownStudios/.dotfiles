@@ -15,7 +15,7 @@
 //! A pod alert is named by the pod's workload and its node for the same reason (12 items for one
 //! fault on 2026-12-31, ar-13352).
 //! A silenced fleet=fix alert never trips the watch (no page, no red), but its name is written to
-//! <state dir>/alertmanager-fleet.silenced, a file the loop keeps on OK (it deletes .out): alerts-held
+//! <state dir>/alertmanager-fleet.silenced, a file the loop keeps on OK (it deletes .out): `alerts_held`
 //! (reds/settle.rs) reads it, so a silenced blind alert still holds the open check(alert) rows (ar-11354).
 //!
 //! It was the bash program `.local/bin/alertmanager-fleet`, and keeps its arguments, lines, exit

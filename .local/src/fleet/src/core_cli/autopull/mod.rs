@@ -12,8 +12,6 @@
 //! - `restart`: the binary paths on stdin, as the build rounds list them: a running unit older than its
 //!   binary is restarted and its .local/bin/<unit>-deploy-check run, and a tmux pane whose own process runs a
 //!   replaced binary is respawned.
-//! - `pane-bins`: the name of each binary a tmux pane's root process runs from a build of the public
-//!   checkout, one a line: the after round builds those first (ar-12390).
 //! - `served-crates`: the crate lines on stdin (rust_crates') whose binary a pane root or an active
 //!   `<bin>.service` user unit runs, each once, in order (served.rs; served.sh orders the after round by them).
 //! - `relink`: "<name><TAB><built path>" lines on stdin, the installer's tools with no home link, each
@@ -30,7 +28,6 @@ mod restart;
 mod served;
 mod units;
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -125,29 +122,6 @@ fn capped(secs: u64, prog: &str, args: &[&str]) -> Command {
     }
 }
 
-/// Run `cmd` with stdin closed, stdout and stderr merged as `2>&1` reads them: its exit as bash reads
-/// it (127 when it could not start) and its output, trailing newlines trimmed as `$(...)` trims them.
-fn merged(cmd: &mut Command) -> (i32, String) {
-    let Ok((mut r, w)) = std::io::pipe() else {
-        return (127, String::new());
-    };
-    let Ok(w2) = w.try_clone() else {
-        return (127, String::new());
-    };
-    cmd.stdin(Stdio::null()).stdout(w).stderr(w2);
-    let child = fleet_base::spawn(cmd);
-    // The writers go with the command, so the read below ends when the child and its children exit.
-    *cmd = Command::new("true");
-    let Ok(mut child) = child else {
-        return (127, String::new());
-    };
-    let mut buf = Vec::new();
-    let _ = r.read_to_end(&mut buf);
-    let rc = child.wait().map(fleet_base::rc_of).unwrap_or(1);
-    let out = String::from_utf8_lossy(&buf);
-    (rc, out.trim_end_matches('\n').to_string())
-}
-
 /// Run `cmd` with stdin closed and stderr dropped: whether it exited 0, and its stdout.
 fn quiet(cmd: &mut Command) -> (bool, String) {
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
@@ -219,15 +193,6 @@ pub fn run(args: &[String]) -> i32 {
                 0
             },
         ),
-        ["pane-bins"] => ctx().map_or_else(
-            |rc| rc,
-            |c| {
-                for b in restart::pane_bins(&c) {
-                    println!("{b}");
-                }
-                0
-            },
-        ),
         ["served-crates"] => ctx().map_or_else(
             |rc| rc,
             |c| {
@@ -236,26 +201,13 @@ pub fn run(args: &[String]) -> i32 {
             },
         ),
         [] => usage("autopull: no verb"),
-        _ => usage("autopull: attach STEP... | restart | relink | pane-bins | served-crates"),
+        _ => usage("autopull: attach STEP... | restart | relink | served-crates"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn merged_keeps_both_streams_and_the_exit() {
-        let (rc, out) = merged(Command::new("sh").args(["-c", "echo out; echo err >&2; exit 3"]));
-        assert_eq!(rc, 3);
-        assert!(out.contains("out") && out.contains("err"), "{out}");
-        assert!(!out.ends_with('\n'));
-    }
-
-    #[test]
-    fn merged_reads_a_missing_program_as_127() {
-        assert_eq!(merged(&mut Command::new("/nonexistent/prog")).0, 127);
-    }
 
     #[test]
     fn a_bad_call_is_the_usage_error() {

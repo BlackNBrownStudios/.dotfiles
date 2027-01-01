@@ -1,6 +1,6 @@
 //! The queue's listings that run native: `list`, `next` and `show`, over the items engine (items.rs):
 //! each reads the item files under the shared queue lock, lets it go once the active files are read, and
-//! prints what the bash lib/list.sh printed. `snap`, `env` and `since_day` are also what the native stats,
+//! prints what its bash twin printed. `snap`, `env` and `since_day` are also what the native stats,
 //! mix and admission (stats.rs, tallies.rs) and place (rowverbs.rs) read the queue with.
 //!
 //! `list` reads one snapshot (`snap`): the files of the states asked for, ordered as `--order` says
@@ -151,7 +151,7 @@ pub(super) enum How<'a> {
     Order { brief: bool, feed: Option<&'a Path> },
 }
 
-/// The items of `sel` as the bash snap_json (lib/list.sh, gone in P156) read them: the files listed and the active ones read under the
+/// The items of `sel` as a listing reads them: the files listed and the active ones read under the
 /// shared lock, the done ones after it. The class config is read before the lock, as the mix has always
 /// read it.
 pub(super) fn snap(s: &Setting, env: &Env, sel: &Sel, how: &How) -> Result<Vec<Value>, i32> {

@@ -274,10 +274,8 @@ work_role() {
 }
 
 @test "a deploy binary that cannot read the machine role refuses rather than deploy" {
-  # Copied out of its checkout it finds no machine-role, so it cannot rule out a work machine.
-  load '../helpers/sandbox'
-  sandbox_share_built "$REPO_ROOT/.local/bin/skill-deploy" "$BATS_TEST_TMPDIR/skill-deploy"
-  run "$BATS_TEST_TMPDIR/skill-deploy" --dry-run
+  # A role file that is there but cannot be read (here a directory) does not rule out a work machine.
+  DOTFILES_MACHINE_ENV="$BATS_TEST_TMPDIR" run "$REPO_ROOT/.local/bin/skill-deploy" --dry-run
   assert_failure 2
   assert_output --partial 'cannot tell whether this is a work machine'
 }

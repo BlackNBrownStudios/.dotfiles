@@ -1,6 +1,5 @@
 //! `agent-core merge-proof <verb>`: a repo's default branch as the fleet reads it offline, and the
-//! proof that a ticket shipped, over [`agent_core::merge_proof`] (the rules and their test table). It
-//! replaced agent-merge-proof.sh.
+//! proof that a ticket shipped, over [`agent_core::merge_proof`] (the rules and their test table).
 //!
 //! - `ref REPO`: `<remote>/<branch>`, e.g. `origin/main`; `branch REPO`: the branch part of it.
 //!   Exit 1 and no output when nothing resolves.

@@ -5,8 +5,8 @@
 //! - `stamp CHECKOUT`, `inventory`: the roster's fetch stamp and where it is read from; exit 1 when
 //!   there is none
 //! - `fetch`: fetch the roster now, exit 1 on failure
-//! - `list`, `cap`, `ci-only`: the roster's workers, every host with agent_cpus, and the
-//!   CI-only host names, one a line (nothing when it does not read)
+//! - `list`, `ci-only`: the roster's workers and the CI-only host names, one a line (nothing when it
+//!   does not read)
 //! - `default NAME`: the default of one of those settings; exit 1 for any other name
 //! - `ssh-why HOST STDERR`: why an ssh call failed; exit 0 when the cause is lasting, 1 when passing
 //! - `run WORKER CMD...`, `ssh DEST [OPTS...] -- CMD...`: the one ssh path to a worker (`host_ssh.rs`); the command's exit, 255 for a host that did not answer
@@ -53,7 +53,6 @@ pub fn run(args: &[String]) -> i32 {
             ("inventory", []) => line(hosts::inventory(&cfg)),
             ("fetch", []) => i32::from(!hosts::fetch(&cfg, need(&cfg.timing)?.fetch_secs)),
             ("list", []) => print_lines(hosts::list(&cfg, &cfg.group).iter().map(|h| h.to_json())),
-            ("cap", []) => print_lines(hosts::cap(&cfg).iter().map(|h| h.to_json())),
             ("ci-only", []) => print_lines(hosts::ci_only(&cfg, &cfg.group, &cfg.ci_group)),
             ("default", [name]) => line(hosts::default_of(name).map(String::from)),
             ("ssh-why", [host, err]) => {

@@ -1,5 +1,4 @@
-//! `wt orphans [-n]`: end what nobody owns any more on this node, ported from
-//! `.local/src/tmux/lib/worktree-orphans.sh` (P8a, ar-12356): a Unity daemon whose editor is gone, in
+//! `wt orphans [-n]`: end what nobody owns any more on this node: a Unity daemon whose editor is gone, in
 //! any project with ProjectSettings/ (the plugin stops its gamedev-mcp-server only on a clean quit, and
 //! reap ends one only in a landed tree, ar-228), and whatever a closed tmux pane left running, of any
 //! kind (bats runs of ended sessions ran 25 hours, ar-3269). Each gets SIGTERM and `WT_SETTLE_SECS` to

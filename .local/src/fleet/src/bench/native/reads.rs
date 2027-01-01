@@ -22,7 +22,7 @@ pub(super) fn projects(cache: &Cache) -> Option<Vec<Value>> {
     (!kept.is_empty()).then_some(kept)
 }
 
-/// kpi.sh `queue_stats`: agent-queue's own stats over the last BENCH_QUEUE_DAYS days as one compact
+/// agent-queue's own stats over the last BENCH_QUEUE_DAYS days as one compact
 /// JSON line, or none when they cannot be read. The command's own status is not looked at: what it
 /// printed is what `store queue-stats` accepts or refuses.
 pub fn queue_stats(now: i64) -> Option<String> {
@@ -36,7 +36,7 @@ pub fn queue_stats(now: i64) -> Option<String> {
     }
 }
 
-/// kpi.sh `source_attr`: every claude-acct source over the last BENCH_QUEUE_DAYS days and what each
+/// Every claude-acct source over the last BENCH_QUEUE_DAYS days and what each
 /// session and landed item spent from, as compact JSON. A BENCH_PROM_TSV run replays: no point is read.
 pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
     // the scorecard's one read of it, kept in the run's read cache for the sections that follow (counts,
@@ -74,12 +74,12 @@ pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
     Ok(text)
 }
 
-/// kpi.sh `sources_json`: `source_attr` without the per-session map; none when the sources are unreadable.
+/// `source_attr` without the per-session map; none when the sources are unreadable.
 pub fn sources_brief(attr: &str) -> Option<json::Value> {
     sources::brief(&json::parse(attr)?)
 }
 
-/// kpi.sh `sizes_run`: the size calibration over BENCH_SIZES_DAYS, printed as `store sizes` prints
+/// The size calibration over BENCH_SIZES_DAYS, printed as `store sizes` prints
 /// it for `flags` (`--json`); 70 when the done queue items cannot be read.
 pub fn sizes_run(now: i64, flags: &[String], cache: &Cache) -> i32 {
     let (Ok(days), Ok(min)) = (

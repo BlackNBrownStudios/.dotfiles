@@ -1,4 +1,4 @@
-//! The git facts a session's row reads (once lib/facts.sh `git_facts` and what it calls): HEAD's PR out
+//! The git facts a session's row reads: HEAD's PR out
 //! of the pass's PR store (`pr_of_head`, `pr_for_head`, `pr_holding_head`), how far the branch is
 //! behind its base (`sync_facts`), the dirty names a reason lists (`dirty_names`), whether a HEAD
 //! past its merged PR is nothing new (`merged_inpr`), a worker's checkout read from the row it
@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Stdio;
 
-/// `dir` has the commit `sha` (once facts.sh has_commit), without a lazy fetch of a missing one.
+/// `dir` has the commit `sha`, without a lazy fetch of a missing one.
 pub fn has_commit(dir: &str, sha: &str) -> bool {
     git::git_ok_env(
         dir,

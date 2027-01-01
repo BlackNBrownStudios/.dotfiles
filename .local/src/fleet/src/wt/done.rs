@@ -1,6 +1,5 @@
 //! `wt done` and `wt gc`: kill a tree's session and reap it, safe to run from inside that session;
-//! and reap every eligible tree, naming each one kept by its state word. Ported from
-//! worktree-done.sh (P8, ar-11692).
+//! and reap every eligible tree, naming each one kept by its state word.
 //!
 //! `done` cannot report after it kills its own terminal, so the deferred reap writes to the wt
 //! store's `done.log`, as wind-down's fire does to its own.

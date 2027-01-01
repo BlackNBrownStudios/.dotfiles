@@ -479,7 +479,8 @@ rule_fork_loop() {
 # RULE 15: dead code no compiler reports, this repo's knip (ar-10441). rustc fails a crate on what it sees (dead_code,
 # and the unused_crate_dependencies and dead_code_pub_in_binary each crate root turns on, through
 # tests/rust.sh's clippy -D warnings); tests/lint-dead-code.py finds the rest: a .local/lib shell function, a library
-# pub fn, a top-level Python def with no caller outside tests, and a .local/bin tool or .local/src dir nothing names.
+# pub fn, a top-level Python def with no caller outside tests, a .local/bin tool or .local/src dir nothing names, and an
+# agent-core verb or fleet-bench store op no tracked file calls (ar-12369).
 # tests/dead-code.baseline names the ones that stay, each with why, and only shrinks. The planted repo is the control:
 # each kind's dead item must fail and its live one pass, a bin and a dir an inventory names (tests/doc_inventory.py) still dead.
 rule_dead_code() {
@@ -489,15 +490,18 @@ rule_dead_code() {
   printf '%s\n' 'def dead_py():' '    pass' 'def live_py():' '    pass' >"$df_plant/.local/lib/m.py"
   printf '%s\n' 'pub fn dead_rs() {}' 'pub fn live_rs() {}' '#[cfg(test)]' 'mod tests { fn t() { super::dead_rs(); } }' >"$df_plant/.local/src/k/src/lib.rs"
   printf '%s\n' 'fn main() { k::live_rs(); }' >"$df_plant/.local/src/k/src/main.rs"
+  mkdir -p "$df_plant/.local/src/fleet/src/core_cli"
+  printf '%s\n' 'match g {' '    "grp" => grp::run(rest),' '}' >"$df_plant/.local/src/fleet/src/core_cli/mod.rs"
+  printf '%s\n' 'fn run(rest: &[&str]) {' '    match rest {' '        ["dead-verb"] => 0,' '        ["live-verb"] => 0,' '    }' '}' >"$df_plant/.local/src/fleet/src/core_cli/grp.rs"
   printf '%s\n' x >"$df_plant/.local/src/gone/x"
-  printf '%s\n' '# dead_one is named in a comment only' 'live_one' 'live_py' 'cargo run --manifest-path .local/src/k/Cargo.toml' >"$df_plant/.local/bin/y"
+  printf '%s\n' '# dead_one is named in a comment only' 'live_one' 'live_py' 'cargo run --manifest-path .local/src/k/Cargo.toml' 'cargo run --manifest-path .local/src/fleet/Cargo.toml grp live-verb' >"$df_plant/.local/bin/y"
   printf '%s\n' x >"$df_plant/.local/bin/dead-tool"
   printf '%s\n' 'Run y.' '<!-- inventory -->' '| `dead-tool` | `gone` |' >"$df_plant/README.md"
   printf '%s\n' 'dead_one dead_py dead-tool gone' >"$df_plant/tests/t.bats"
   : >"$df_plant/none.baseline"
   git -C "$df_plant" init -q && git -C "$df_plant" add -A
   df_out=$(tests/lint-dead-code.py --root "$df_plant" --baseline "$df_plant/none.baseline" 2>&1 | cut -d: -f1 | tr '\n' ,)
-  if [ "$df_out" != "sh-fn dead_one,rs-pub dead_rs,py-fn dead_py,bin dead-tool,src-dir gone," ]; then
+  if [ "$df_out" != "sh-fn dead_one,rs-pub dead_rs,py-fn dead_py,bin dead-tool,src-dir gone,verb agent-core," ]; then
     echo "house-rules: FAILED - the dead-code lint missed a planted dead item or took a live one (tests/lint-dead-code.py is broken):" >&2
     printf '  %s\n' "$df_out" >&2
     rc=1
@@ -507,7 +511,7 @@ rule_dead_code() {
     echo "  Delete it (and its test-only cases), or the baseline line. See tests/lint.sh rule 15." >&2
     rc=1
   else
-    echo "house-rules: no dead code outside the baseline (sh-fn, rs-pub, py-fn, bin, src-dir)"
+    echo "house-rules: no dead code outside the baseline (sh-fn, rs-pub, py-fn, bin, src-dir, verb)"
   fi
 }
 

@@ -1,5 +1,4 @@
-//! The `wt` binary: the worktree panel's verbs and its picker. Ported from
-//! `.local/src/tmux/worktree.sh` (P8, ar-11692).
+//! The `wt` binary: the worktree panel's verbs and its picker.
 
 use super::run::Run;
 use super::state::PANEL;

@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::Path;
 
 /// Days after which a standing override reads as stale; SETTINGS_STALE_DAYS (a test's) overrides it.
-pub(crate) const STALE_DAYS: f64 = 14.0; // mechanism: the store judging its own overrides, moved from settings.sh unchanged
+pub(crate) const STALE_DAYS: f64 = 14.0; // mechanism: the store judging its own overrides
 
 /// SETTINGS_STALE_DAYS when set, else STALE_DAYS; Err when it is set and not a number.
 pub(crate) fn stale_days() -> Result<f64, &'static str> {
@@ -107,12 +107,12 @@ pub fn run(args: &[String]) -> i32 {
     // answer from an empty registry
     let load = || Settings::load(paths.clone());
     let a = match verb.as_str() {
-        "keys" | "has-row" | "covers" | "overrides" => match load() {
+        "keys" | "covers" | "overrides" => match load() {
             Ok(s) => ready(&s, verb, rest),
             Err(e) => Answer::fail(e),
         },
         "get" | "require" => loaded(load(), verb, rest),
-        v => quiet(v, rest, &paths).unwrap_or_else(|| plain(v, rest)),
+        v => quiet(v, rest, &paths).unwrap_or_else(|| plain(v)),
     };
     emit(a, "agent-core")
 }
@@ -160,10 +160,8 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
                 stale_days().unwrap_or(STALE_DAYS)
             ))
         }
-        "has" => Answer::code(s().has(a(0))),
         "locked" => Answer::code(s().locked(a(0))),
         "check" => Answer::refused(s().check(a(0), a(1)).err()),
-        "row-ok" => Answer::code(s().row_ok(a(0), a(1), a(2), a(3))),
         "conf-file" => Answer::text(s().conf_file(a(0)).unwrap_or_default()),
         "conf-name" => Answer::text(s().conf_name(a(0))),
         "default" => Answer::text(s().default_text(a(0))),
@@ -183,14 +181,9 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
 }
 
 /// A verb that does not read the registry.
-fn plain(verb: &str, rest: &[String]) -> Answer {
-    let a = |i| crate::nth(rest, i);
-    let line = |v: String| format!("{v}\n");
+fn plain(verb: &str) -> Answer {
     match verb {
         "agent-session" => Answer::some(settings::agent_session()),
-        "conf-enabled" => Answer::text(
-            settings::conf_enabled_line(Path::new(a(0))).map_or_else(String::new, line),
-        ),
         v => Answer::usage(&format!("settings: unknown verb '{v}'")),
     }
 }
@@ -205,7 +198,6 @@ fn ready(s: &Settings, verb: &str, rest: &[String]) -> Answer {
                 .map(|k| format!("{k}\n"))
                 .collect::<String>(),
         ),
-        "has-row" => Answer::code(s.has_row(a(0))),
         "covers" => Answer::code(s.covers(a(0))),
         _ => Answer::printed(
             s.overrides(a(0))
@@ -232,32 +224,5 @@ mod tests {
         assert_eq!(fleet_base::quoted("it's"), r"'it'\''s'");
         assert!(super::env_name("CLAUDE_ACCT_PACE_CONF"));
         assert!(!super::env_name("a; rm") && !super::env_name("") && !super::env_name("1A"));
-    }
-
-    /// `conf-enabled CONF`, the verb behind `agentctl enable` and `disable`: the ENABLED value it
-    /// reads back, quotes and spaces dropped, empty for a conf with no such line or no file.
-    #[test]
-    fn conf_enabled_reads_back_the_enabled_line() {
-        let d = std::env::temp_dir().join(format!("settings-conf-enabled.{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let read = |body: Option<&str>| {
-            let conf = d.join("runner.conf");
-            let _ = std::fs::remove_file(&conf);
-            if let Some(b) = body {
-                std::fs::write(&conf, b).unwrap();
-            }
-            let rest = [conf.display().to_string()];
-            let a = super::plain("conf-enabled", &rest);
-            assert_eq!((a.rc, a.err.as_deref()), (0, None));
-            a.text
-        };
-        assert_eq!(read(Some("NAME=x\nENABLED=no\n")), "no\n");
-        // as sourcing the conf sets it: a later line wins, a comment is no part of the value
-        assert_eq!(read(Some("ENABLED=\"yes\"\nENABLED=no\n")), "no\n");
-        assert_eq!(read(Some("ENABLED=yes # note\n")), "yes\n");
-        assert_eq!(read(Some("ENABLED=' no '\n")), "no\n");
-        assert_eq!(read(Some("NAME=x\n")), "");
-        assert_eq!(read(None), "");
-        std::fs::remove_dir_all(&d).unwrap();
     }
 }
