@@ -8,6 +8,7 @@ use super::{startfresh, sys};
 use crate::said::{carried, kept, say};
 use fleet_base::json::Value;
 use std::collections::BTreeMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -92,7 +93,10 @@ impl Tails {
     /// `f` prints nothing itself: what it says is handed to `wait`, which says it. Why: the pass beside it runs
     /// verbs with the process's stderr pointed at a file (kept.rs), and a line printed then is lost into it.
     fn beside(&mut self, f: impl FnOnce() + Send + 'static) {
-        self.running.push(std::thread::spawn(move || kept(f).1));
+        self.running.push(std::thread::spawn(move || {
+            // A tail that panics is named by the panic hook; what it said before is handed over all the same.
+            kept(|| catch_unwind(AssertUnwindSafe(f))).1
+        }));
     }
 
     /// Wait for every tail and say what each said; whether there was one.
@@ -109,7 +113,7 @@ impl Tails {
     fn ended(&mut self) -> Vec<String> {
         self.running
             .drain(..)
-            .flat_map(|t| t.join().unwrap_or_default()) // a tail that panicked said so; its starts are made either way
+            .flat_map(|t| t.join().unwrap_or_default())
             .collect()
     }
 }
@@ -387,7 +391,10 @@ mod tests {
                 s.spawn(carried(|| say("t", "its pull")));
             });
         });
-        tails.beside(|| say("t", "two"));
+        tails.beside(|| {
+            say("t", "two");
+            panic!("a tail's own panic keeps what it said");
+        });
         assert_eq!(tails.ended(), ["t: one", "t: its pull", "t: two"]);
         assert!(tails.ended().is_empty()); // NEGATIVE CONTROL: each line is handed over once
     }
