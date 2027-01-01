@@ -2,7 +2,7 @@
 //! the human's: headline, Needs you, the daily Decisions, what landed yesterday (products before
 //! fleet tooling), one line per project that moved, builds and releases, overnight, money, and one
 //! line to the second document. The agent briefing
-//! (`agents_markdown`, `--agents-md`) is what the briefing was before the split: Needs you, one
+//! (`agents_markdown`, `--agents-md`) is the long form: Needs you, one
 //! line per area (Infra, Sessions, Workers overnight, Nightly, Delivery, Costs), then the detail.
 //! `agentctl-briefing` writes both; `--json` is the same document for a surface.
 //!
@@ -13,7 +13,7 @@
 //! said in the headline's next line, never left to read as an all-clear (comms-standard).
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::{Local, TimeZone};
 use serde::Serialize;
@@ -353,7 +353,7 @@ fn decision_line(n: &Need, now: i64) -> String {
 
 /// Decisions: what waits on the human and can wait a day (`Need::is_decision`: an ask the judge
 /// levelled below critical, an approval included, or a plan approval), in Home's rank order, one line each with its pick,
-/// then the line that answers them all. `agent-ask batch` (agentctl-briefing, before this reader)
+/// then the line that answers them all. `agent-ask batch` (agentctl-briefing)
 /// parks, once per ask, what the last batch listed and nobody answered; back from that park, an
 /// ask is listed here each day until it is answered or closed.
 pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
@@ -501,7 +501,7 @@ fn domain_chips(home: &Home) -> (Level, Vec<String>) {
 }
 
 /// "N working, N need you, N stalled" as the Sessions card splits the live sessions: Need you is
-/// Home's (`Home::waiting_sessions`), so a session Home lists is in neither other count (ar-8059).
+/// Home's (`Home::waiting_sessions`), so a session Home lists is in neither other count.
 fn session_split(i: &Inputs) -> String {
     let docs = i.state["sessions"]
         .as_array()
@@ -1036,8 +1036,8 @@ impl Briefing {
         s
     }
 
-    /// The file `agentctl-briefing` writes as `agents.md`: what the briefing was before the
-    /// split. Headline, Needs you, Areas, then Details.
+    /// The file `agentctl-briefing` writes as `agents.md`: the long form of the
+    /// briefing. Headline, Needs you, Areas, then Details.
     pub fn agents_markdown(&self) -> String {
         let mut s = self.top("Agent briefing", self.headline.full(), "Details");
         s += &self.needs_md();
@@ -1146,18 +1146,19 @@ impl crate::table::Row for NightRow {
     }
 }
 
-/// What `/api/briefing` sends: the night, and the head of its areas' table.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// What `/api/briefing` sends: the night (Queue a fix reads its task there), and the section
+/// both hubs draw (`home_view::night`).
+#[derive(Debug, Serialize)]
 pub struct NightPage {
     #[serde(flatten)]
     pub night: Night,
-    pub table: crate::table::Summary,
+    pub page: Vec<crate::view::Section>,
 }
 
 impl From<Night> for NightPage {
     fn from(night: Night) -> Self {
-        let (_, table) = crate::table::View::default().summary(&night.rows);
-        Self { night, table }
+        let page = vec![crate::home_view::night(Some(&night), &Default::default())];
+        Self { night, page }
     }
 }
 
@@ -1268,18 +1269,10 @@ pub fn issues(md: &str) -> Vec<String> {
 /// personal one: the roots are tried in that order and the first link kept. Read from the
 /// directories' listings.
 fn drill_links(home: &Path) -> BTreeMap<String, String> {
-    let list = |dir: PathBuf| -> Vec<String> {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect()
-    };
     let notes = home.join(".notes");
     let mut out = BTreeMap::new();
     for root in ["lab/projects/current", "lab/bnb/projects/current"] {
-        for p in list(notes.join(root)) {
+        for p in agent_core::files::names(&notes.join(root)) {
             if !out.contains_key(&p) && notes.join(root).join(&p).join("summary.md").is_file() {
                 out.insert(p.clone(), format!("[[{root}/{p}/summary]]"));
             }

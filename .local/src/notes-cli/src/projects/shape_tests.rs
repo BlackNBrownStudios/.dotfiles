@@ -986,7 +986,7 @@ fn gated(tag: &str, code: i32) -> (Sandbox, PathBuf, String) {
     fs::write(&sheet, "# demo\nVersion: v0.1.0 #dev\n\n## Tasks\n").unwrap();
     let gate = s.root.join("gate");
     let calls = s.root.join("calls");
-    crate::exec_stub::write_exec(
+    agent_core::exec_stub::write_exec(
         &gate,
         &format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\necho 'FAIL  draft  A brief'\nexit {code}\n",
@@ -1192,16 +1192,16 @@ fn row_parts_reads_as_row_kind_row_type_area_and_row_title() {
         "- [ ] ",
     ];
     for row in rows {
-        let parts = RowParts::of(row);
+        let parts = md::RowParts::of(row);
         assert_eq!(parts.kind, row_kind(row), "{row}");
         assert_eq!(
             parts.area,
-            row_type_area(row).map(|(_, a)| a).unwrap_or_default(),
+            md::row_type_area(row).map(|(_, a)| a).unwrap_or_default(),
             "{row}"
         );
-        assert_eq!(parts.title, row_title(row), "{row}");
+        assert_eq!(parts.title, md::row_title(row), "{row}");
     }
-    let typed = RowParts::of(rows[0]);
+    let typed = md::RowParts::of(rows[0]);
     assert_eq!(
         (
             typed.kind.as_str(),
@@ -1210,13 +1210,37 @@ fn row_parts_reads_as_row_kind_row_type_area_and_row_title() {
         ),
         ("feat", "ui", "menus open")
     );
-    let plain = RowParts::of(rows[6]);
+    let plain = md::RowParts::of(rows[6]);
     assert_eq!(
         (
             plain.kind.as_str(),
             plain.area.as_str(),
             plain.title.as_str()
         ),
-        (UNTYPED, "", "a plain untyped row")
+        (md::UNTYPED, "", "a plain untyped row")
     );
+}
+
+// An index that does not read is an error naming it, never rewritten as one with only the new
+// project in it.
+#[test]
+fn new_stops_on_an_unreadable_index_and_leaves_it_as_it_was() {
+    let s = sandbox("bad-index");
+    let index = s.p.project_index.clone().unwrap();
+    let bad = b"# Projects\n\n## Current\n- [[old|old]] \xff\n";
+    fs::write(&index, bad).unwrap();
+    let err = new_project(&s.p, &s.log, "demo", &Overlays::default()).unwrap_err();
+    assert!(
+        format!("{err:#}").contains(&index.display().to_string()),
+        "{err:#}"
+    );
+    assert_eq!(fs::read(&index).unwrap(), bad);
+    assert!(
+        !s.p.projects.as_ref().unwrap().join("demo").exists(),
+        "no half-made project"
+    );
+    // NEGATIVE CONTROL: a missing index still reads as empty and gets the new line.
+    fs::remove_file(&index).unwrap();
+    new_project(&s.p, &s.log, "other", &Overlays::default()).unwrap();
+    assert!(fs::read_to_string(&index).unwrap().contains("|other]]"));
 }

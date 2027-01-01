@@ -683,37 +683,14 @@ pub fn show(args: &[String]) -> i32 {
 }
 
 fn show_in(s: &Setting, slug: &str, json_out: bool, sized: bool, sid: &str) -> Result<i32, String> {
-    let dir = s.dir.as_path();
-    let world = add::world_args(s);
-    let c = add::call("find", &world, vec![])?;
-    let ch = add::call("find", &world, vec!["--held".into()])?;
-    if let Some(rc) = resolve_phases(s, &world, &c, &ch, slug)? {
-        return Ok(rc);
-    }
     let ask = Ask {
         slug,
         sid: (!sid.is_empty()).then_some(sid),
         json_out,
     };
-    // An item this clone lacks may be on origin, and a copy that does not name the --sid session is the
-    // same case: a hit never reads origin, a miss costs one fetch (ar-8035, ar-9389).
-    let first = cli::read_shared_with(&c, dir, |release| pass(&ch, dir, &ask, true, release))?;
-    let mut pass2 = match first {
+    let (shown, rc) = match read_shown(s, &ask)? {
+        Ok(got) => got,
         Err(rc) => return Ok(rc),
-        Ok(p) => p?,
-    };
-    if matches!(pass2, Pass::Stale) {
-        fresh_item(dir, slug);
-        let again = cli::read_shared_with(&c, dir, |release| pass(&ch, dir, &ask, false, release))?;
-        pass2 = match again {
-            Err(rc) => return Ok(rc),
-            Ok(p) => p?,
-        };
-    }
-    let (shown, rc) = match pass2 {
-        Pass::Rc(rc) => return Ok(rc),
-        Pass::Stale => return Ok(1),
-        Pass::Got(shown, rc) => (shown, rc),
     };
     let Some(shown) = shown else {
         return Ok(super::addops::die(format!("no item: {slug}")));
@@ -731,6 +708,54 @@ fn show_in(s: &Setting, slug: &str, json_out: bool, sized: bool, sid: &str) -> R
         }
     }
     Ok(rc)
+}
+
+/// The copy `show` reads for `ask`, none when there is none, with the exit it ends on; `Err` is an
+/// exit said already. An active plan item's phases resolve first.
+fn read_shown(s: &Setting, ask: &Ask) -> Result<Result<(Option<Shown>, i32), i32>, String> {
+    let (dir, slug) = (s.dir.as_path(), ask.slug);
+    let world = add::world_args(s);
+    let c = add::call("find", &world, vec![])?;
+    let ch = add::call("find", &world, vec!["--held".into()])?;
+    if let Some(rc) = resolve_phases(s, &world, &c, &ch, slug)? {
+        return Ok(Err(rc));
+    }
+    // An item this clone lacks may be on origin, and a copy that does not name the --sid session is the
+    // same case: a hit never reads origin, a miss costs one fetch (ar-8035, ar-9389).
+    let first = cli::read_shared_with(&c, dir, |release| pass(&ch, dir, ask, true, release))?;
+    let mut pass2 = match first {
+        Err(rc) => return Ok(Err(rc)),
+        Ok(p) => p?,
+    };
+    if matches!(pass2, Pass::Stale) {
+        fresh_item(dir, slug);
+        let again = cli::read_shared_with(&c, dir, |release| pass(&ch, dir, ask, false, release))?;
+        pass2 = match again {
+            Err(rc) => return Ok(Err(rc)),
+            Ok(p) => p?,
+        };
+    }
+    Ok(match pass2 {
+        Pass::Rc(rc) => Err(rc),
+        Pass::Stale => Err(1),
+        Pass::Got(shown, rc) => Ok((shown, rc)),
+    })
+}
+
+/// Item `slug` as `show <slug> --json` prints it, read in process; None wherever that exits non-zero
+/// (no item, an unreadable queue, a bad setting).
+pub(super) fn item_json(slug: &str) -> Option<Value> {
+    env().ok()?;
+    let s = setting().ok()?;
+    let ask = Ask {
+        slug,
+        sid: None,
+        json_out: true,
+    };
+    match read_shown(&s, &ask) {
+        Ok(Ok((Some(Shown::Json(v)), 0))) => Some(v),
+        _ => None,
+    }
 }
 
 /// The shared-lock read: find the item (`any` finished copy), and when it is the copy asked for, load what

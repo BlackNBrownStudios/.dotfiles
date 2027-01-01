@@ -1,5 +1,3 @@
-use std::process::Command;
-
 use super::*;
 
 #[test]
@@ -138,10 +136,7 @@ fn a_repo_file_line_is_a_verb_its_env_and_words_and_anything_else_refuses() {
 /// git in `dir`, which must succeed: its stdout, trimmed.
 fn sh(dir: &Path, args: &[&str]) -> String {
     let o = fleet_base::output(
-        Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        agent_core::forge::remote::git_cmd(dir, &["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(args),
     )
     .unwrap();
@@ -156,7 +151,6 @@ fn sh(dir: &Path, args: &[&str]) -> String {
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// An origin with main and refs/pull/42/head, a checkout of it on the "worker" (w1), and a
@@ -169,8 +163,8 @@ fn worker_repos(root: &Path) -> (String, String) {
     }
     sh(&origin, &["init", "-q", "--bare", "-b", "main"]);
     sh(&src, &["init", "-q", "-b", "main"]);
-    write(&src.join("tests/bootstrap.sh"), "#!/bin/sh\nexit 0\n");
-    write(
+    agent_core::exec_stub::write_exec(&src.join("tests/bootstrap.sh"), "#!/bin/sh\nexit 0\n");
+    agent_core::exec_stub::write_exec(
         &src.join("tests/docker.sh"),
         &format!(
             "#!/bin/sh\necho \"$TEST_IMAGE_KIND $* $(git rev-parse HEAD^1 HEAD^2 | paste -sd' ')\" >>'{}'\n[ ! -f '{}' ]\n",
@@ -275,11 +269,6 @@ fn pr42() -> Pr {
     }
 }
 
-/// An outage op's call: OP and its flags.
-fn op(words: &[&str]) -> Call {
-    Call::parse(&strs(words), &[]).unwrap()
-}
-
 const STATUS: &str = "provider-status --json GitHub";
 const RULES: &str = "api repos/o/r/rules/branches/main";
 const RULESET: &str = "api repos/o/r/rulesets/7 --jq .current_user_can_bypass";
@@ -293,7 +282,7 @@ fn no_open_actions_or_webhooks_incident_or_no_status_read_keeps_the_gate_before_
     let gate_of = |rc, status: &str| {
         let s = Script::new();
         s.on(STATUS, rc, status, "");
-        let got = gate(&op(&["outage-gate", "--base", "main"]), &pr42()).unwrap_err();
+        let got = gate(&pr42(), "main", "", "", "").unwrap_err();
         assert_eq!(s.log(), [STATUS], "nothing past the status page is read");
         got
     };
@@ -437,15 +426,7 @@ fn a_red_or_timed_out_run_names_its_worker_and_merges_nothing() {
 
 #[test]
 fn the_note_writes_the_outage_land_line_and_a_failed_edit_merges_nothing() {
-    let c = op(&[
-        "outage-note",
-        "--incident",
-        "Actions delayed (major)",
-        "--worker",
-        "w1",
-        "--tests",
-        "",
-    ]);
+    let note = |pr: &Pr| note(pr, "Actions delayed (major)", "w1", "");
     let s = Script::new();
     s.ok(
         "pr view 42 --json body",
@@ -453,7 +434,7 @@ fn the_note_writes_the_outage_land_line_and_a_failed_edit_merges_nothing() {
     );
     s.ok("pr edit 42 --body-file -", "");
     assert_eq!(
-        note(&c, &pr42()).as_deref(),
+        note(&pr42()).as_deref(),
         Ok("Outage-land: GitHub: Actions delayed (major), w1, ? tests")
     );
     assert_eq!(s.count("pr edit 42"), 1);
@@ -461,7 +442,7 @@ fn the_note_writes_the_outage_land_line_and_a_failed_edit_merges_nothing() {
     s.ok("pr view 42 --json body", "The change.");
     s.on("pr edit 42", 1, "", "HTTP 422: locked");
     assert_eq!(
-        note(&c, &pr42()),
+        note(&pr42()),
         Err("the Outage-land line goes in the body before the merge, and the edit failed: HTTP 422: locked".into())
     );
 }

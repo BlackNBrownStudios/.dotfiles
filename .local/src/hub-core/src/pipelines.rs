@@ -698,7 +698,7 @@ struct Standing<'a> {
 }
 
 /// A row's state and why, from its finished runs (newest first) and `Standing`. A red that failed
-/// only in setup (`Run::setup_only`, ar-8046) says nothing about the code, so the newest base run
+/// only in setup (`Run::setup_only`) says nothing about the code, so the newest base run
 /// before it decides a red, as the fleet crate's src/streaks.rs passes over it; but nothing has tested
 /// the code since, so a base run that is the newest and setup-only holds the row at amber, as a
 /// cancelled one does, and never at ok.
@@ -1316,17 +1316,6 @@ mod tests {
         // A real red newer than that green is red again.
         r.iter_mut().find(|r| r.id == 1).unwrap().setup_only = false;
         assert_eq!(row(&pipelines(&at, &r), "Tests (all)").state, "red");
-    }
-
-    /// This account's pipelines as JSON: `cargo test real_pipelines -- --ignored --nocapture`;
-    /// `SCHEDULES_STATE` and `PROJECT_MAP_FILE` point it at another state.json and registry.
-    #[test]
-    #[ignore = "reads this account's state and timers; a proof run by hand"]
-    fn real_pipelines() {
-        let b = builds::read(&builds::Paths::from_env(), None, crate::jobs::now());
-        let s = super::sources(&crate::session_actions::System);
-        let p = pipelines(&s, &b.rows);
-        println!("{}", serde_json::to_string(&p).unwrap());
     }
 
     #[test]

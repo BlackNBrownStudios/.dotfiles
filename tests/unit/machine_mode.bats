@@ -2,11 +2,11 @@
 # machine-mode: the one switch for how much of this workstation background work may use. What
 # these pin: each mode writes its level to the state file and nothing else, on any machine;
 # machine-mode never sets or lifts a dispatch hold, only reports one. The
-# clock: the real hours file covers the day once and names real modes; a new part's mode applies
+# clock (that the real hours file covers the day once is agent_core::machine_mode's test): a new part's mode applies
 # once; a hand mode holds inside its part, and past a boundary while the human is here; a quiet
 # tick exits 0, a held hand mode 75, a state file it cannot write 1 and an unreadable hours file 2
 # (the unit's result, and which it retries); machine-clock.timer fires at the start of each part of
-# the shipped hours file and is enabled. All of it runs on a host with no agent-core build.
+# the shipped hours file and is enabled.
 # agent-hold is the real one against a sandbox hold dir, so its list format is pinned too.
 
 setup() {
@@ -178,41 +178,6 @@ state() { sed -n "s/^$1=//p" "$STATE"; }
 hours_fixture() {
   export MACHINE_MODE_HOURS="$FX/hours"
   printf '# test\nday|07:00-23:00|shared|you\nnight|23:00-07:00|full|builds\n' > "$MACHINE_MODE_HOURS"
-}
-
-@test "the shipped hours cover every minute of the day exactly once, each with a listed mode" {
-  run bash -c '. "$1"
-    for h in $(seq 0 23); do for m in $(seq 0 59); do
-      t=$(printf "%02d:%02d" "$h" "$m") n=0
-      while IFS="|" read -r _ w mode _; do
-        mode_row "$mode" >/dev/null || { echo "unknown mode $mode"; exit 1; }
-        hhmm_in "$t" "$w" && n=$((n + 1))
-      done < <(hour_rows)
-      [ "$n" = 1 ] || { echo "$t is in $n parts"; exit 1; }
-    done; done' _ "$REPO_ROOT/.local/lib/machine-mode.sh"
-  assert_success
-}
-
-@test "on a host with no agent-core build the status, a switch and the clock still read and write the mode" {
-  local d keep=
-  rm -f "$SANDBOX/bin/agent-core"
-  IFS=: read -ra dirs <<< "$PATH"
-  for d in "${dirs[@]}"; do [ -x "$d/agent-core" ] || keep="${keep:+$keep:}$d"; done
-  export PATH="$keep"
-  ! command -v agent-core >/dev/null || fail "agent-core still on PATH"
-  run "$MM"
-  assert_success
-  assert_line "mode: open"
-  assert_line "level: mid"
-  run "$MM" reserved
-  assert_success
-  assert_equal "$(state MACHINE_MODE)" reserved
-  rm -f "$STATE"
-  hours_fixture
-  MACHINE_MODE_NOW=12:00 run "$MM" clock
-  assert_success
-  assert_line "mode: shared"
-  assert_equal "$(state CLOCK_PART)" day
 }
 
 @test "hours lists each part and marks the one now" {

@@ -248,7 +248,7 @@ pub struct Paths {
     /// The ids already paged, one a line, and a `repage:<id>` line for an ask re-paged once;
     /// the pager is its only writer. It lives in the `pager` store, so it moves with the fleet
     /// lease: only the holder runs `hub needs --page` (fleet-state.service), and a new holder that
-    /// read its own last-tenure copy paged again what the old one had paged (ar-7982).
+    /// read its own last-tenure copy paged again what the old one had paged.
     pub paged: PathBuf,
 }
 
@@ -292,11 +292,7 @@ pub fn run(
     if needs.is_empty() && !complete {
         return Ok(None);
     }
-    let read = |f: &Path| match std::fs::read_to_string(f) {
-        Ok(s) => Ok(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(format!("{}: {e}", f.display())),
-    };
+    let read = crate::jobs::read_or_empty;
     let cfg = config(&read(&p.config)?).map_err(|e| format!("{}: {e}", p.config.display()))?;
     let paged: HashSet<String> = read(&p.paged)?
         .lines()
@@ -557,7 +553,7 @@ mod tests {
             .is_some());
     }
 
-    /// A cut below critical waits for the daily batch like any decision (ar-12410); a critical
+    /// A cut below critical waits for the daily batch like any decision; a critical
     /// one pages. p11Rae's harm, a wait that answered it, is `judge_human_only`'s to stop.
     #[test]
     fn an_ask_that_takes_something_away_waits_for_the_batch_below_critical() {
@@ -762,25 +758,24 @@ mod tests {
         // comms-standard rule 12: the page as sent passes the page channel's lint.
         // The repo's channels file, not the stowed one: CI has no ~/.config.
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let mut c = std::process::Command::new(repo.join(".local/bin/comms-lint"))
-            .env(
-                "COMMS_CHANNELS",
-                repo.join(".config/comms-lint/channels.toml"),
-            )
-            .args([
-                "--channel",
-                "page",
-                "--priority",
-                "high",
-                "--title",
-                TITLE,
-                "-",
-            ])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut lint = std::process::Command::new(repo.join(".local/bin/comms-lint"));
+        lint.env(
+            "COMMS_CHANNELS",
+            repo.join(".config/comms-lint/channels.toml"),
+        )
+        .args([
+            "--channel",
+            "page",
+            "--priority",
+            "high",
+            "--title",
+            TITLE,
+            "-",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+        let mut c = fleet_base::spawn(&mut lint).unwrap();
         use std::io::Write;
         c.stdin
             .take()

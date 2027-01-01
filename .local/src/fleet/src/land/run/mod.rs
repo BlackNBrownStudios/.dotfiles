@@ -23,14 +23,12 @@ mod submodules;
 pub use main::main;
 
 use std::collections::HashMap;
-use std::process::Command;
 use std::time::Instant;
 
 use super::gate::ctx::{cut, git, run, Ctx};
 use super::gate::{self, fail, Gate, Stop};
 use super::plumb::{lastline, push_why};
 use super::pr;
-use crate::kept::Ran;
 use fleet_base::json::Value;
 
 /// The base conflicts with the head, or moved under it in the head's own files.
@@ -50,11 +48,9 @@ struct Knobs {
     poll: u64,
     /// Between two reads for a run that has not started, paced to the REST budget.
     queued_poll: u64,
-    /// Between two reads of a check that runs: it takes minutes.
-    pending_poll: u64,
     /// One pr-checks-watch: a check left IN_PROGRESS with conclusion SUCCESS never ends it.
     watch_timeout: u64,
-    /// One whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22), and a queue's.
+    /// One whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22).
     wait_timeout: u64,
     /// Between two reads of a merge queue entry or of a red base: neither has an event a CLI can wait on.
     queue_poll: u64,
@@ -98,7 +94,6 @@ impl Knobs {
         Knobs {
             poll: knob("CHECKS_POLL", 10),
             queued_poll: knob("CHECKS_QUEUED_POLL", 60),
-            pending_poll: 60, // mechanism: the one cadence while a check runs, paced to the App's budget
             watch_timeout: knob("CHECKS_WATCH_TIMEOUT", 600),
             wait_timeout,
             queue_poll: knob("QUEUE_POLL", 30),
@@ -311,14 +306,6 @@ impl Land {
         )
     }
 
-    /// The store op OP with the PR's base, for the merge queue and the outage, its stderr shown as it goes: a worker
-    /// run's progress and the end of a failing test are there.
-    fn queue_op(&self, op: &str, args: &[&str]) -> Ran {
-        let mut flags = vec!["--base", self.c.base.as_str()];
-        flags.extend(args);
-        self.c.op_shown(op, &flags, &[])
-    }
-
     /// Whether HEAD holds one of PATHS.
     fn has_workflows(&self, paths: &[&str]) -> bool {
         let args: Vec<&str> = ["ls-tree", "-d", "--name-only", "HEAD"]
@@ -332,7 +319,10 @@ impl Land {
     /// Push HEAD to the PR's head branch; a refusal shows the end of git's output and stops the landing.
     fn push_head(&self) -> Gate {
         let to = format!("HEAD:refs/heads/{}", self.c.head_ref);
-        let (rc, out, err) = run(Command::new("git").args(["push", "-q", &self.c.remote, &to]));
+        let (rc, out, err) = run(&mut agent_core::forge::remote::git_cmd(
+            "",
+            &["push", "-q", &self.c.remote, &to],
+        ));
         if rc == 0 {
             return Ok(());
         }
@@ -412,7 +402,7 @@ mod tests {
         }
     }
 
-    /// The pr-merge store op: the enqueue (or the direct merge) and the queue's wait.
+    /// The pr-merge store op: the enqueue, or the direct merge.
     pub const PR_MERGE: &str = "agent-land-store pr-merge";
     /// The queue's hand-off verb.
     pub const HANDOFF: &str = "agent-queue handoff";

@@ -5,7 +5,7 @@
 use super::claude_start::refuse;
 use super::hostlive::{on_host, Tmux};
 use super::op::Ops;
-use super::startrun::{detached, env, lock, St};
+use super::startrun::{detached, env, lock, start_wait, St};
 use super::sys::{self, TOOL};
 use super::{key_text, stack};
 use crate::ask::sys::{run, Opt, Ran};
@@ -83,7 +83,7 @@ fn sandboxed_with(src: &super::source_gate::Sources, h: &str, read: impl FnOnce(
         if r.code == 0
             && fleet_base::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_)))
         {
-            std::env::set_var("TRAINEE_CONF", &r.out);
+            fleet_base::exported::set("TRAINEE_CONF", &r.out);
         }
     }
     sandboxed
@@ -296,7 +296,10 @@ impl St {
         // (ar-8162).
         self.host_lock = lock(&format!("host-{host}"));
         if self.host_lock.is_none() {
-            let why = format!("another hand start on {host} held its lock for {DISPATCH_START_WAIT}s; {item} stays queued");
+            let why = format!(
+                "another hand start on {host} held its lock for {}s; {item} stays queued",
+                start_wait()
+            );
             return Err(refuse(2, &why));
         }
         let need = i64::from(super::startrows::item_units(&self.it));
@@ -511,20 +514,13 @@ impl St {
         let (srv, sess, host, h) = (&a.server, &a.session, &a.host, &a.harness);
         let trn = self.trainee();
         let size = super::lanepick::size_of(&self.it);
-        // The machine the run is on, for `host:`: the worker it was placed on, else this machine when the
-        // roster lists it. A start here that recorded none read as the next lease holder's own run once
-        // the lease moved (32 reaps in 7 days looked on the wrong machine).
-        let here = env("FLEET_HOST");
-        let listed = !here.is_empty()
-            && crate::hosts::roster()
-                .iter()
-                .any(|e| key_text(e, "name") == here);
-        let run_on = if !host.is_empty() {
-            host.clone()
-        } else if listed {
-            here
+        // The machine the run is on, for `host:`: the worker it was placed on, else this machine
+        // (hosts::start_host). FLEET_HOST alone missed a holder whose dispatch ran without it, and its
+        // items' returns from another machine killed that machine's same-named sessions (ar-13004).
+        let run_on = if host.is_empty() {
+            crate::hosts::start_host()
         } else {
-            String::new()
+            host.clone()
         };
         let mut fields = vec![
             format!("session={srv}:{sess}"),
@@ -592,7 +588,7 @@ impl St {
 
 /// This store's full sync to origin, bounded by WORKER_PULL_SECS; true when it confirmed. A full sync,
 /// never `--now`, holding store-sync's one lock, so a round pushes once for all its worker starts.
-fn store_push() -> bool {
+pub(super) fn store_push() -> bool {
     run(
         &["timeout", &WORKER_PULL_SECS.to_string(), "store-sync"],
         &Opt::silent(),
@@ -619,7 +615,7 @@ fn worker_sync(host: &str) -> Ran {
 /// The worker's store pulls, then reads each item running, each miss said: a close there before its
 /// next sync conflicts. A hand start pulls once for its item, a pass's round once a worker for all of
 /// its starts there (queue.sh round_pull).
-fn worker_pull(host: &str, items: &[&str]) {
+pub(super) fn worker_pull(host: &str, items: &[&str]) {
     if !worker_sync(host).ok() {
         let all = items.join(" ");
         say(TOOL, &format!("start: {host} could not run its store sync, so its store may not hold {all} as running; a close there before its next sync conflicts"));

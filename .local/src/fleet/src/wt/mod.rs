@@ -4,14 +4,21 @@
 //! `worktree-state.sh` (P7b, ar-12270) a tree's tmux state and why it holds work, is occupied or may be
 //! reaped ([`state`]), with the queue's claim on it ([`claim`]); and from `worktree-rows.sh` (P7c, ar-12271) the picker's
 //! rows ([`rows`]), slots and locks ([`slots`]), recycling a tree ([`recycle`]) and reaching a
-//! session ([`pane`]); and from `worktree-new.sh` (P7d, ar-12272) `wt new` itself ([`new`]). The bash of `wt` calls them as
-//! `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
+//! session ([`pane`]); and from `worktree-new.sh` (P7d, ar-12272) `wt new` itself ([`new`]); and from
+//! `worktree.sh` and its last parts (P8, ar-11692) reap and revive ([`reap`]), archive bundles
+//! ([`archive`]), done and gc ([`done`]) and the `wt` binary's verbs and picker ([`cli`]). The bats
+//! reach the plumbing as `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
 
+pub mod archive;
 pub mod claim;
+pub mod cli;
+pub mod clone;
+pub mod done;
 pub mod merged;
 pub mod new;
 pub mod orphans;
 pub mod pane;
+pub mod reap;
 pub mod recycle;
 pub mod repo;
 pub mod rows;
@@ -19,12 +26,7 @@ pub mod slots;
 pub mod state;
 
 use std::io::Write;
-use std::process::{Command, Stdio};
-
-/// One git call in `dir`: its stdout without the trailing newline, None when it fails.
-pub(crate) fn git(dir: &str, args: &[&str]) -> Option<String> {
-    agent_core::forge::remote::git(dir, args)
-}
+use std::process::Stdio;
 
 /// One git call in `dir` whose answer is its exit status alone.
 pub(crate) fn git_ok(dir: &str, args: &[&str]) -> bool {
@@ -39,8 +41,8 @@ pub(crate) fn git_fed(
     input: &str,
     env: &[(&str, &str)],
 ) -> Option<String> {
-    let mut c = Command::new("git");
-    c.arg("-C").arg(dir).args(args).envs(env.iter().copied());
+    let mut c = agent_core::forge::remote::git_cmd(dir, args);
+    c.envs(env.iter().copied());
     c.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -62,13 +64,11 @@ pub(crate) fn git_fed(
 pub(crate) mod fixture {
     //! Throwaway repos for the unit tests: a bare origin and a clone that pushed one commit.
     use std::path::{Path, PathBuf};
-    use std::process::Command;
 
     pub use fleet_base::test_util::Scratch;
 
     pub fn run(dir: &Path, args: &[&str]) -> String {
-        let mut c = Command::new("git");
-        c.arg("-C").arg(dir).args(args);
+        let mut c = agent_core::forge::remote::git_cmd(dir, args);
         for k in ["GIT_AUTHOR", "GIT_COMMITTER"] {
             c.env(format!("{k}_NAME"), "t")
                 .env(format!("{k}_EMAIL"), "t@example.com");

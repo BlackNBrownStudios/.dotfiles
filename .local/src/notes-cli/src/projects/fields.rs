@@ -142,7 +142,7 @@ pub(super) fn is_placeholder(t: &str) -> bool {
 //
 // A project's WIRING (lab profile, type, repo, path, branch, tracker ids, release epic, tag
 // glob) is a field of its `trackers.<name>` entry in project-map.json, read with
-// `project_field`. The `<!-- cockpit: -->` marker that used to carry it in `summary.md` is
+// `agent-core project field`. The `<!-- cockpit: -->` marker that used to carry it in `summary.md` is
 // retired: it was a second registry that six scripts grepped and nothing checked.
 //
 // What a person CHANGES does not belong in an HTML comment either. See the stage/group
@@ -155,7 +155,7 @@ pub(super) fn is_placeholder(t: &str) -> bool {
 /// This is a JUDGEMENT, not a derivation: a toy app and a load-bearing one both ship real
 /// git tags at similar version numbers, and only a human knows that breaking one is a
 /// shrug and breaking the other is an incident. What IS checkable is the floor: a project
-/// claiming the top rung while nothing has ever shipped. `project-map-doctor` checks that
+/// claiming the top rung while nothing has ever shipped. `project-map doctor` checks that
 /// against git, and leaves the ranking alone.
 pub(crate) const STAGES: [&str; 5] = ["draft", "dev", "alpha", "beta", "prod"];
 
@@ -199,7 +199,7 @@ pub(super) const PRIO_STRIP: [&str; 4] = ["prio/focus", "prio/high", "prio/norma
 // to run.
 //
 // This is not the `<!-- canonical: NAME -->` mistake repeated. That field drifted because
-// NOTHING checked it, not because a human could type it. `project-map-doctor` checks this
+// NOTHING checked it, not because a human could type it. `project-map doctor` checks this
 // one against a closed vocabulary, and both it and `--stage --set` run
 // `project-stage-check`, which holds a stage to its rows in `~/.local/src/docs/stages.md`.
 
@@ -389,10 +389,7 @@ pub(super) fn stage_via(
 /// Run `project-stage-check <name> --file` after a move up: its report goes to stderr, and a
 /// run that fails only says so, since the move already landed and the nightly pass files again.
 pub(super) fn stage_file(bin: &str, name: &str) {
-    match std::process::Command::new(bin)
-        .args([name, "--file"])
-        .output()
-    {
+    match fleet_base::output(std::process::Command::new(bin).args([name, "--file"])) {
         Ok(o) => {
             eprint!("{}", String::from_utf8_lossy(&o.stdout));
             if !o.status.success() {
@@ -414,10 +411,7 @@ pub(super) const STAGE_GATE_BIN: &str = "project-stage-check";
 /// anything else (missing script, unknown project, 2) says no gate ran and lets the move go:
 /// the gate lives in the dotfiles, and a machine without them still has to move a tag.
 pub(super) fn stage_gate(bin: &str, name: &str, stage: &str) -> Result<()> {
-    match std::process::Command::new(bin)
-        .args([name, "--stage", stage])
-        .output()
-    {
+    match fleet_base::output(std::process::Command::new(bin).args([name, "--stage", stage])) {
         Ok(o) if o.status.success() => {
             eprint!("{}", String::from_utf8_lossy(&o.stdout));
             Ok(())

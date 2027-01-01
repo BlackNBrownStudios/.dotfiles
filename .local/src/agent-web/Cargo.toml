@@ -11,6 +11,8 @@ path = "src/main.rs"
 [dependencies]
 agent-core = { path = "../agent-core" }
 hub-core = { path = "../hub-core" }
+# This binary's own path (fleet_base::checkout::own_path), and a test's program run through fleet_base::status.
+fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
@@ -25,6 +27,8 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 
 
 [dev-dependencies]
+# The fake program writer (agent_core::exec_stub) for the tests that run a stand-in tool.
+agent-core = { path = "../agent-core", features = ["exec_stub"] }
 # The site list fixture (hub_core::sites::TEST_LIST) and the link templates (hub_core::links::web_templates).
 hub-core = { path = "../hub-core", features = ["fixtures"] }
 tower = { version = "0.5", features = ["util"] }

@@ -1,12 +1,12 @@
-//! The merge queue writes on scripted gh: pr-dequeue, pr-disarm, a failed review's drop (pr-dequeue --failed-by) and the
-//! queue_stall stamp. These were agent_land_merge_queue.bats cases.
+//! The merge queue writes on scripted gh: dequeue, disarm, and a failed review's drop
+//! (drop_failed). These were agent_land_merge_queue.bats cases.
 
-use super::waits::{answer, HEAD};
+use super::enqueue::answer;
 use super::*;
 use fleet_base::test_util::calls::Script;
 
 /// The entry read (ENTRY_QUERY) a dequeue, a disarm and a drop make.
-const ENTRY: &str = "id state isInMergeQueue";
+const ENTRY: &str = "id state mergeable isInMergeQueue";
 const DEQUEUE_WRITE: &str = "-f id=PR_kw42 -f query=mutation($id: ID!) { dequeuePullRequest";
 const DISARM_WRITE: &str =
     "-f id=PR_kw42 -f query=mutation($id: ID!) { disablePullRequestAutoMerge";
@@ -26,12 +26,17 @@ fn entries(s: &Script, pulls: &[&str]) {
     }
 }
 
-/// OP on #42 of o/r onto main.
+/// #42 of o/r.
+fn pr42() -> Pr {
+    Pr::new(["42", "", "", "o/r#42"])
+}
+
+/// The write NAME (pr-disarm or pr-dequeue) on #42 onto main.
 fn op(name: &str) -> i32 {
-    let a = [
-        name, "--pr", "42", "--pr-ref", "o/r#42", "--base", "main", "--",
-    ];
-    dispatch(&Call::parse(&strs(&a), &[]).unwrap()).unwrap()
+    match name {
+        "pr-disarm" => disarm(&pr42(), "main"),
+        _ => dequeue(&pr42(), "main"),
+    }
 }
 
 /// ar-11115: GitHub keeps auto-merge across a push, so a PR a failed run left armed merged a later push no run gated.
@@ -121,27 +126,8 @@ fn drop_of(pulls: &[&str], write_rc: i32) -> (Script, Option<String>) {
             rc => s.on(w, rc, "", REFUSED),
         };
     }
-    let a = [
-        "pr-dequeue",
-        "--pr",
-        "42",
-        "--pr-ref",
-        "o/r#42",
-        "--base",
-        "main",
-        "--failed-by",
-        "validate-crit-01234567",
-        "--poll",
-        "30",
-        "--",
-    ];
-    let said = answer_of(&Call::parse(&strs(&a), &[]).unwrap()).unwrap();
-    assert_eq!(
-        (said.rc, said.err.as_str()),
-        (0, ""),
-        "a failed-by drop always exits 0"
-    );
-    (s, said.out)
+    let note = drop_failed(&pr42(), "main", "validate-crit-01234567", 30);
+    (s, note)
 }
 
 /// #6935 sat at the head of main's queue with review=failure until a hand dequeue (ar-11467).
@@ -184,59 +170,4 @@ fn negative_control_a_failed_review_of_a_pr_neither_queued_nor_armed_writes_noth
     let (s, note) = drop_of(&[FREE], 0);
     assert_eq!(note, None);
     assert_eq!(s.count("mutation"), 0);
-}
-
-/// ar-11415: a timed-out wait's stamp, as `queue-stall-stamp ITEM` with TRIES.
-fn stamp(item: &str, tries: u32) -> Result<(), String> {
-    let s = Stamp {
-        item,
-        base: "main",
-        busy: 75,
-        tries,
-    };
-    write_stamp(&s, HEAD)
-}
-
-#[test]
-fn a_stall_stamp_sets_the_items_queue_stall_to_its_head() {
-    let s = Script::new();
-    s.ok("agent-queue set", "");
-    assert_eq!(stamp("ship", 1), Ok(()));
-    assert_eq!(
-        s.log(),
-        [format!("agent-queue set ship queue_stall={HEAD}")]
-    );
-}
-
-#[test]
-fn a_stamp_that_fails_says_why_and_a_busy_store_is_tried_up_to_tries() {
-    let s = Script::new();
-    s.on("agent-queue set", 1, "", "agent-queue: no item nosuch\n");
-    assert_eq!(
-        stamp("nosuch", 3),
-        Err("agent-queue set exited 1: agent-queue: no item nosuch".into())
-    );
-    assert_eq!(s.count("agent-queue set"), 1);
-    let s = Script::new();
-    s.on("agent-queue set", 75, "", "store locked\n");
-    assert_eq!(
-        stamp("ship", 2),
-        Err("agent-queue set exited 75: store locked".into())
-    );
-    assert_eq!(s.count("agent-queue set"), 2);
-}
-
-#[test]
-fn negative_control_no_item_stamps_nothing() {
-    let s = Script::new();
-    stall_stamp(
-        &Stamp {
-            item: "",
-            base: "main",
-            busy: 75,
-            tries: 1,
-        },
-        HEAD,
-    );
-    assert!(s.log().is_empty());
 }

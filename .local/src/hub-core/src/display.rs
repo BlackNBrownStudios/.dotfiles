@@ -264,6 +264,15 @@ impl Shown {
         self.full.as_deref().unwrap_or(&self.text)
     }
 
+    /// Indent a child line while preserving its role and uncut words.
+    pub(crate) fn indented(&self) -> Shown {
+        Shown::fit(
+            self.role,
+            &format!("  {}", self.text()),
+            &format!("  {}", self.full()),
+        )
+    }
+
     /// No words: a part with nothing to say sends this, and a surface draws nothing for it.
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
@@ -743,19 +752,20 @@ pub(crate) mod grader {
     /// comms-lint's finding codes for `text` under `args` (`--channel ui --role next`). It panics
     /// when python3 or comms-lint cannot run, so a missing grader fails the test, never passes it.
     pub(crate) fn grade(args: &[&str], text: &str) -> Vec<String> {
-        let mut p = Command::new("python3")
-            .arg(repo().join(".local/bin/comms-lint"))
-            .args(args)
-            .arg("-")
-            .env(
-                "COMMS_CHANNELS",
-                repo().join(".config/comms-lint/channels.toml"),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("python3 must run comms-lint");
+        let mut p = fleet_base::spawn(
+            Command::new("python3")
+                .arg(repo().join(".local/bin/comms-lint"))
+                .args(args)
+                .arg("-")
+                .env(
+                    "COMMS_CHANNELS",
+                    repo().join(".config/comms-lint/channels.toml"),
+                )
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )
+        .expect("python3 must run comms-lint");
         p.stdin
             .take()
             .expect("piped stdin")
@@ -1150,8 +1160,8 @@ mod tests {
         out
     }
 
-    /// The guard's data: the field names that are keys. An `open` line, the old per-file allowance
-    /// for a raw field, is refused: every raw text field is a `Shown` now (ar-9600).
+    /// The guard's data: the field names that are keys. An `open` line, a per-file allowance
+    /// for a raw field, is refused: every raw text field is a `Shown`.
     fn parse_prose_list(list: &str) -> Vec<String> {
         let mut keys: Vec<String> = Vec::new();
         for l in list

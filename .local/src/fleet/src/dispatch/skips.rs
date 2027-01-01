@@ -29,6 +29,12 @@ fn put_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
+/// The slug's stamp set to <gate>: the skipped event for it went out (kickprep.rs item_skip).
+pub(super) fn stamp(slug: &str, gate: &str) {
+    let path = super::sys::item_skips();
+    put(Path::new(&path), slug, Some(gate), agent_core::now());
+}
+
 /// The item started: a later hold is a new gate. A slug with no stamp writes nothing.
 pub(super) fn clear(slug: &str) {
     let path = super::sys::item_skips();
@@ -75,8 +81,13 @@ fn put(path: &Path, slug: &str, gate: Option<&str>, now: i64) {
         );
         return;
     };
-    let text = fs::read_to_string(path).unwrap_or_default();
-    let _ = agent_core::files::replace(path, kept(&text, slug, gate, now));
+    let Some(text) = crate::store::read_or_set_aside(path) else {
+        return;
+    };
+    agent_core::files::report_write(
+        path,
+        agent_core::files::replace(path, kept(&text, slug, gate, now)),
+    );
 }
 
 #[cfg(test)]
@@ -111,5 +122,26 @@ mod tests {
         put(&path, "b", Some("h"), 7);
         put(&path, "a", None, 7);
         assert_eq!(fs::read_to_string(&path).unwrap(), "b\th\t7\n");
+    }
+
+    #[test]
+    fn put_sets_a_file_it_cannot_read_aside_whole_before_it_writes() {
+        let s = Scratch::new("skips-bad");
+        let path = s.0.join("item-skips.tsv");
+        let bad = b"a\tg\t7\n\xff\n";
+        fs::write(&path, bad).unwrap();
+        put(&path, "b", Some("h"), 7);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "b\th\t7\n");
+        let aside: Vec<_> = fs::read_dir(&s.0)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".item-skips.tsv.unreadable-")
+            })
+            .collect();
+        assert_eq!(aside.len(), 1, "the unread stamps are kept beside it");
+        assert_eq!(fs::read(aside[0].path()).unwrap(), bad);
     }
 }

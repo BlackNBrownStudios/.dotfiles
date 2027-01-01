@@ -102,8 +102,8 @@ pub fn api(base: &str, api: &str, params: &[(&str, &str)]) -> Result<String, Unr
     api_within(base, api, params, &timeout(TIMEOUT_SECS))
 }
 
-/// `api`, in `secs` seconds.
-fn api_within(
+/// `api`, in exactly `secs` seconds, whatever `PROM_TIMEOUT` says: for a caller that holds its own endpoint and bound.
+pub fn api_within(
     base: &str,
     api: &str,
     params: &[(&str, &str)],
@@ -160,22 +160,6 @@ pub fn vm(query: &str, at: Option<&str>) -> Result<String, Unread> {
 /// `vm` in exactly `secs` seconds, whatever `PROM_TIMEOUT` says: for a read whose guard is measured.
 pub fn vm_for(query: &str, at: Option<&str>, secs: &str) -> Result<String, Unread> {
     instant("CC_VM_URL", query, at, secs)
-}
-
-/// A range query's JSON from Prometheus: `start` and `end` epochs, `step` in seconds.
-pub fn range(query: &str, start: &str, end: &str, step: &str) -> Result<String, Unread> {
-    let params = [
-        ("query", query),
-        ("start", start),
-        ("end", end),
-        ("step", step),
-    ];
-    read(
-        "CC_PROM_URL",
-        "query_range",
-        &params,
-        &timeout(TIMEOUT_SECS),
-    )
 }
 
 /// A JSON array (or object, by its values) of label values as one PromQL `=~` alternation, each value

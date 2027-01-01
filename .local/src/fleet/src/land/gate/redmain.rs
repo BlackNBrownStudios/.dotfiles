@@ -30,6 +30,7 @@ pub fn gate(c: &Ctx, again: bool, left: u64, poll: u64, files: &str) -> Gate {
     let kept = again.then(|| std::fs::read_to_string(files).ok()).flatten();
     let changed = kept.map(Ok).unwrap_or_else(|| {
         c.files().inspect(|f| {
+            // lossy: a later read asks the forge again when the kept list is not there
             let _ = std::fs::write(files, f);
         })
     });
@@ -107,10 +108,7 @@ fn still_red(c: &Ctx, left: u64, poll: u64, why: &str) -> Gate {
 fn red(c: &Ctx, again: bool, left: u64, poll: u64, tests: &str) -> Gate {
     let (pr, base) = (&c.pr, &c.base);
     // A re-run of a PR already queued holds nothing: the entry is in, and "not enqueued" would be false.
-    let queued = || {
-        c.op("pr-queued-id", &["--base", base], &[])
-            .is_ok_and(|id| !id.is_empty())
-    };
+    let queued = || c.queued_id(base).is_ok_and(|id| !id.is_empty());
     if !again && queued() {
         println!("red-main: {base} reads red, but #{pr} is already in its merge queue, so nothing is held");
         return Ok(());

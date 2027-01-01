@@ -11,7 +11,7 @@ BACKUP_RETRY_S=1800
 # backup_due: whether this sync tries backup (status 0; BACKUP_DUE=1 holds it back). One with no failure
 # streak always; one in a streak once per BACKUP_RETRY_S, timed by the backup-tried stamp that track_backup
 # sets when a streak starts. A --now sync (cmd_sync's mode; sync_lock widens one that takes a bulk-want to
-# all) is never due and leaves the stamp alone, so the retry stays due for the bulk pass: each retry holds
+# bulk) is never due and leaves the stamp alone, so the retry stays due for the bulk pass: each retry holds
 # the sync lock for its whole upload, and on 2026-12-11 a failing GitHub push held a worker's new queue
 # items 7 minutes behind the started rows the notes sync had carried (hc-2065). Decided once per sync
 # (BACKUP_DUE), so a second round, which a merge retry or an origin merge that moved HEAD runs, keeps the
@@ -154,4 +154,4 @@ backup_verdict() {
   else echo "backup none"
   fi
 }
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: they hold the run's lock fds and call its sync in process, so they go with the entry's sync loop | carried by: outbox: store-sync's join, fresh, turn and backup-pace in Rust | system: dispatch

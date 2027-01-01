@@ -94,8 +94,8 @@ LIMIT_CLASSES = GATE_CLASSES + ("size",)
 LIMIT_MARKER = re.compile(r"(?:#|//)\s*limit\((?:" + "|".join(LIMIT_CLASSES) + r")\):\s*\S")
 LIMIT_LITERAL = re.compile(r"^\s*(?:(?:local|export|readonly|declare(?:\s+-[a-zA-Z]+)?)\s+)?([A-Z_][A-Z0-9_]*)\s*=\s*[0-9][0-9_]*(?:\.[0-9]+)?(?![\w.])")
 GATES = ".config/fleet-dispatch/gates.tsv"
-# The start-path rule's files: fleet-dispatch, the ssh layer under it, and wt, which a start runs on a worker.
-START_PATH = ("/.local/src/fleet-dispatch/", "/.local/lib/fleet-hosts.sh", "/.local/src/tmux/worktree.sh", "/.local/src/tmux/lib/worktree-")
+# The start-path rule's files: fleet-dispatch and the ssh layer under it.
+START_PATH = ("/.local/src/fleet-dispatch/", "/.local/lib/fleet-hosts.sh")
 TIME_NAME = re.compile(r"SECS|_S$|TIMEOUT|DEADLINE|WAIT")
 SHELL_DEFAULT_VALUE = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):[-=]([0-9]+(?:\.[0-9]+)?)\}")
 SHELL_LITERAL = re.compile(r"^\s*(?:(?:local|export|readonly)\s+)?([A-Z_][A-Z0-9_]*)=([0-9]+(?:\.[0-9]+)?)(?![\w.])")
@@ -415,8 +415,8 @@ def head_texts(root, files, whole):
         full = os.path.join(root, path) if whole else path
         if path.endswith(".md"):
             continue
-        # A link is counted at its target when that is scanned too (.local/bin/fleet-triage is
-        # .local/src/fleet-triage/fleet-triage); one pointing elsewhere is read through.
+        # A link is counted at its target when that is scanned too (a split tool's .local/bin link is
+        # its .local/src/<tool>/<tool> entry); one pointing elsewhere is read through.
         if os.path.islink(full) and os.path.relpath(os.path.realpath(full), root) in tracked:
             continue
         try:

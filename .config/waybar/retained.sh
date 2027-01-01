@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # the RETAINED* results are read by the chip that sources this
 # retained.sh: the newest retained agents/<host>/summary/<kind> document agent-mqtt-publish sends, for the
-# chips that lay one out (needs.sh: overview, projects.sh: projects, chain.sh, fleet_switch.sh and health.sh: bar). Sourced. A host that left the fleet
+# chips that lay one out (projects.sh: projects and overview, chain.sh, fleet_switch.sh and health.sh: bar). Sourced. A host that left the fleet
 # lease keeps its last retained copy, so the newest `as_of` wins; each line is parsed alone, so one host's
 # broken payload hides no other's document. The broker is the one the publisher sends to, from its env file.
 
@@ -21,7 +21,9 @@ retained_newest() {
   local conf="${AGENT_MQTT_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/agent-mqtt.env}" msgs age rc
   local host="${AGENT_MQTT_HOST:-}" port="${AGENT_MQTT_PORT:-}"
   RETAINED='' RETAINED_HOST='' RETAINED_AS_OF=0 RETAINED_WHY=''
-  # The env file fills what the environment leaves unset; an exported broker wins.
+  # The env file fills what the environment leaves unset; an exported broker wins, on a chip's second read
+  # too: the file sets these locals, never the caller's own.
+  local AGENT_MQTT_HOST='' AGENT_MQTT_PORT=''
   # shellcheck disable=SC1090
   [ -r "$conf" ] && . "$conf"
   host="${host:-${AGENT_MQTT_HOST:-}}" port="${port:-${AGENT_MQTT_PORT:-1883}}"

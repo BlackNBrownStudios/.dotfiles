@@ -82,9 +82,7 @@ fn read_bounded(
 ) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let name = cmd.get_program().to_string_lossy().into_owned();
-    let mut child = cmd
-        .stdout(std::process::Stdio::piped())
-        .spawn()
+    let mut child = fleet_base::spawn(cmd.stdout(std::process::Stdio::piped()))
         .map_err(|e| format!("{name}: {e}"))?;
     let mut stdout = child.stdout.take().expect("stdout is piped");
     let (tx, rx) = std::sync::mpsc::channel();
@@ -484,7 +482,7 @@ fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str) -> String) -> Vec<S
             continue;
         };
         for l in open.rows.iter().map(|r| &r.text) {
-            if crate::projects::row_type_area(l).is_none_or(|(t, _)| t != "decide") {
+            if md::row_type_area(l).is_none_or(|(t, _)| t != "decide") {
                 continue;
             }
             let Some(id) = md::row_id(l) else { continue };

@@ -517,11 +517,9 @@ pub fn run(
     Ok((pass.state, pass.said))
 }
 
-/// board_members of the board rows on stdin (board_key_rows lines): "id TAB key" for each member
-/// detail line of an open fleet-bench row, from one `notes board --json --id` read. Err when that
-/// read fails, so a caller keeps what it cannot read.
-fn members(rows: &str) -> Result<String, String> {
-    let ids: Vec<String> = upsert::key_lines(rows)
+/// board_members of rows already read.
+pub(super) fn members_of(rows: &[Row]) -> Result<String, String> {
+    let ids: Vec<String> = rows
         .iter()
         .filter(|r| r.origin == WRITER)
         .filter_map(|r| r.id().map(str::to_string))
@@ -544,51 +542,15 @@ fn members(rows: &str) -> Result<String, String> {
         .collect())
 }
 
-pub const OPS: [&str; 6] = [
-    "board-upsert",
-    "upsert-report",
-    "upsert-why",
-    "key-rows",
-    "board-members",
-    "upsert-rowless",
-];
-
-/// The members bash read (TRIAGE_MEMBERS), which it hands over in the environment.
-pub(super) fn members_env() -> String {
-    fleet_base::var("TRIAGE_MEMBERS")
-}
+pub const OPS: [&str; 3] = ["board-upsert", "upsert-report", "upsert-why"];
 
 /// The op's exit code; `c.op` is one of OPS.
 pub fn op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "board-upsert" => upsert_op(c),
         "upsert-report" => report_op(c),
-        "upsert-why" => {
-            fleet_base::call::put(upsert::why(c.word(0, "a key")?, c.word(1, "a priority")?));
-            Ok(0)
-        }
-        "key-rows" => {
-            fleet_base::call::put(&key_rows_of(
-                &c.stdin_text()?,
-                c.word(0, "a key")?,
-                &members_env(),
-            ));
-            Ok(0)
-        }
-        "board-members" => {
-            fleet_base::call::put(&members(&c.stdin_text()?)?);
-            Ok(0)
-        }
         _ => {
-            let state = State::parse(&c.stdin_text()?)?;
-            let (kind, raw, key) = (
-                c.word(0, "a kind")?,
-                c.word(1, "a raw line")?,
-                c.word(2, "a key")?,
-            );
-            if let Some(l) = upsert::rowless(kind, raw, key, &state.owned) {
-                fleet_base::call::say(WRITER, &l);
-            }
+            fleet_base::call::put(upsert::why(c.word(0, "a key")?, c.word(1, "a priority")?));
             Ok(0)
         }
     }
@@ -618,7 +580,8 @@ pub(super) fn upsert_rows(ctx: &Ctx, rows: &str) -> Result<State, (i32, Option<S
 /// board-upsert: the pass's state on stdout; 2 when the lock is held (that state's one failure),
 /// 1 when the board did not read.
 fn upsert_op(c: &Call) -> Result<i32, String> {
-    let ctx = Ctx::from_env(members_env())?;
+    // the store op files rows with no group members: only a triage pass reads them (pass.rs)
+    let ctx = Ctx::from_env(String::new())?;
     match upsert_rows(&ctx, &c.stdin_text()?) {
         Ok(state) => {
             fleet_base::call::emit(state.to_json());
@@ -634,10 +597,10 @@ fn upsert_op(c: &Call) -> Result<i32, String> {
 }
 
 /// upsert_report in process: says the pass's lines for `rows` and records its outcome; 1 when a
-/// write failed.
-pub(super) fn report_rows(state: &State, rows: &str, more: &str, part: &str) -> i32 {
+/// write or one of `ops` failed.
+pub(super) fn report_rows(state: &State, rows: &str, more: &str, part: &str, ops: &str) -> i32 {
     let due = rows.lines().filter(|l| !l.is_empty()).count();
-    let (said, verdict, words) = upsert::report(state, due, more, part);
+    let (said, verdict, words) = upsert::report(state, due, more, part, ops);
     for l in &said {
         fleet_base::call::say(WRITER, l);
     }
@@ -645,7 +608,7 @@ pub(super) fn report_rows(state: &State, rows: &str, more: &str, part: &str) -> 
     i32::from(verdict == "FAILED")
 }
 
-/// upsert-report: says the pass's lines and records its outcome; 1 when a write failed.
+/// upsert-report: says the pass's lines and records its outcome; 1 when a write or a `--failed` op failed.
 fn report_op(c: &Call) -> Result<i32, String> {
     let state = State::parse(&c.stdin_text()?)?;
     Ok(report_rows(
@@ -653,17 +616,6 @@ fn report_op(c: &Call) -> Result<i32, String> {
         c.flag("--rows").unwrap_or(""),
         c.flag("--more").unwrap_or(""),
         c.flag("--part").unwrap_or(""),
+        c.flag("--failed").unwrap_or(""),
     ))
-}
-
-/// key-rows: the board_key_rows lines of `input` that are `key`'s, as bash wrote them.
-pub(super) fn key_rows_of(input: &str, key: &str, members: &str) -> String {
-    let lines: Vec<&str> = input.lines().filter(|l| !l.is_empty()).collect();
-    let board = upsert::key_lines(input);
-    // key_lines keeps one row a line, so a row's place in `board` is its line's
-    upsert::key_rows(&board, key, members)
-        .iter()
-        .filter_map(|r| board.iter().position(|b| std::ptr::eq(b, *r)))
-        .map(|i| format!("{}\n", lines[i]))
-        .collect()
 }

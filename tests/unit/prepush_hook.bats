@@ -282,8 +282,8 @@ realrepo() {
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
-  # the tree files the real lint reads: skill-drift with its retired list (RULE 6)
-  local lib=(.config/fleet-dispatch/gates.tsv .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
+  # the tree files the real lint reads
+  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   : >"$W/tests/broad.txt"
   # the layer lint's conf (RULE 18): one tool and its module, so the rule reads a tree here too
@@ -292,6 +292,7 @@ realrepo() {
   : >"$W/.local/src/fleet/src/queue.rs"
   printf '@test "x" { true; }\n' >"$W/tests/unit/x.bats"
   # one built front's link, so the built-copy lint (RULE 19) enumerates a front here too
+  mkdir -p "$W/.local/bin"
   ln -s ../src/target/release/agent-queue "$W/.local/bin/agent-queue"
   printf '#!/usr/bin/env bash\n[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0\n' >"$W/.local/src/tmux/editor.sh"
   printf '[package]\nname = "neg"\nversion = "0.1.0"\nedition = "2021"\n' >"$W/.local/src/neg/Cargo.toml"
@@ -581,7 +582,7 @@ PY
   if command -v flock >/dev/null; then [ -e "$RUSTUP_HOME/dotfiles-install.lock" ]; fi
 }
 
-@test "tests/rust.sh refuses a clippy sort_by hit and a raw fs::rename under fleet's clippy.toml, naming the crate, and passes a move marked as one" {
+@test "tests/rust.sh refuses a clippy sort_by hit, and a raw program start or fs::rename under the inherited workspace clippy.toml, naming the crate; passes a move marked as one, and agent-core's file bans the rename alone" {
   have_toolchain || skip "the pinned rust toolchain is not installed here; the rust job runs tests/rust.sh itself"
   realrepo
   gate() { run --separate-stderr bash -c "cd '$W' && RUST_TESTS=0 tests/rust.sh .local/src/neg"; }
@@ -589,13 +590,26 @@ PY
   gate
   assert_failure
   [[ "$stderr" == *"cargo clippy: neg FAILED"* ]] || fail "$stderr"
-  # fleet's ban on a hand-rolled temp-and-rename (ar-12364): a raw rename fails, a move marked as one passes
-  cp "$REPO/.local/src/fleet/clippy.toml" "$W/.local/src/neg/clippy.toml"
+  # The workspace bans (ar-12364, ar-12729), read from the parent directory as every member on fleet-base
+  # reads them: a raw program start and a hand-rolled temp-and-rename fail, a move marked as one passes.
+  cp "$REPO/.local/src/clippy.toml" "$W/.local/src/clippy.toml"
+  printf 'fn main() {\n    let _ = std::process::Command::new("true").status();\n}\n' >"$W/.local/src/neg/src/main.rs"
+  gate
+  assert_failure
+  [[ "$stderr" == *"cargo clippy: neg FAILED"* ]] || fail "$stderr"
   printf 'fn main() {\n    let _ = std::fs::rename("a.tmp", "a");\n}\n' >"$W/.local/src/neg/src/main.rs"
   gate
   assert_failure
   [[ "$stderr" == *"cargo clippy: neg FAILED"* ]] || fail "$stderr"
   printf '#[allow(clippy::disallowed_methods, reason = "a move")]\nfn main() {\n    let _ = std::fs::rename("a", "b");\n}\n' >"$W/.local/src/neg/src/main.rs"
+  gate
+  assert_success
+  # agent-core's file, which the crates under fleet-base link to: the rename still fails, a program start passes.
+  cp "$REPO/.local/src/agent-core/clippy.toml" "$W/.local/src/neg/clippy.toml"
+  printf 'fn main() {\n    let _ = std::fs::rename("a.tmp", "a");\n}\n' >"$W/.local/src/neg/src/main.rs"
+  gate
+  assert_failure
+  printf 'fn main() {\n    let _ = std::process::Command::new("true").status();\n}\n' >"$W/.local/src/neg/src/main.rs"
   gate
   assert_success
 }

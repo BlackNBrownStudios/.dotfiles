@@ -3,18 +3,18 @@
 //! worker), [`prepare`] (wt_prepare, the slow half: fetch, then recycle or cut), [`pane`] (cmd_prepare,
 //! the first pane of a session opened inside tmux), [`hold`] (wt_hold) and [`ensure_session`].
 //!
-//! worktree.sh execs `agent-core wt new`, so the locks this run takes are held as its pid
-//! (`WT_SELF_PID`), and it reads worktree.sh's exported globals: `WT_ROOT`, `WT_LOCK_DIR`,
-//! `WT_HOLD_REASON`, `WT_SERVER` and `WT_SELF` (worktree.sh's own path, which a pane runs as
-//! `wt _prepare` so it gets those globals too: a pane starts in the tmux server's environment).
+//! The `wt` binary ([`super::cli`]) runs it, so the locks this run takes are held as its pid
+//! (`WT_SELF_PID`), and it reads the globals cli sets: `WT_ROOT`, `WT_LOCK_DIR` and `WT_SERVER`. A
+//! pane runs the binary again as `wt _prepare`: a pane starts in the tmux server's environment.
 //!
-//! Network and checkout git calls run one at a time under `forge-pr creds` (origin-repo.sh's
+//! Network and checkout git calls run one at a time under `agent-core forge creds` (origin-repo.sh's
 //! host_creds, which keeps its one home in bash), so the credentials never reach the session's
 //! environment. A tree borrows the main checkout's crate builds with `deploy::stow::crate_borrow`.
 
 use super::recycle::warn;
-use super::{git, repo, rows, slots, state};
+use super::{repo, rows, slots, state};
 use agent_core::conf::shell_quote;
+use agent_core::forge::remote::git;
 use agent_core::forge::remote::main_checkout;
 use agent_core::paths::base_name;
 use std::os::fd::AsFd;
@@ -35,7 +35,7 @@ fn die(msg: &str) -> i32 {
 
 /// A lock or claim this run holds until it drops: on every return, as the bash EXIT trap did. One
 /// left by a run killed past its drop is taken over, as its pid is dead.
-struct Held(PathBuf);
+pub(super) struct Held(pub(super) PathBuf);
 
 impl Drop for Held {
     fn drop(&mut self) {
@@ -53,33 +53,42 @@ fn tell_client(args: &[&str]) {
     );
 }
 
-fn in_tmux() -> bool {
+pub(super) fn in_tmux() -> bool {
     crate::env_set("TMUX").is_some()
 }
 
 /// `<checkout>/.local/<rel>` of the checkout this binary is built in, else `rel`'s base name on PATH.
-fn local_tool(rel: &str) -> String {
+pub(super) fn local_tool(rel: &str) -> String {
     fleet_base::checkout::local()
         .map(|l| l.join(rel).display().to_string())
         .unwrap_or_else(|_| rel.rsplit('/').next().unwrap_or(rel).to_string())
 }
 
-/// `forge-pr creds <cmd...>`: one command over this host's credentials.
-fn creds(cmd: &[&str]) -> Command {
-    let mut c = Command::new(local_tool("bin/forge-pr"));
-    c.arg("creds").args(cmd).stdin(Stdio::null());
+/// `agent-core forge creds <cmd...>`: one command over this host's credentials
+/// ([`crate::forge_pr::creds_env`]).
+pub(super) fn creds(cmd: &[&str]) -> Command {
+    let mut c = Command::new(local_tool("bin/agent-core"));
+    c.args(["forge", "creds"]).args(cmd).stdin(Stdio::null());
     c
 }
 
+/// `agent-core forge fetch DIR SECS ARGS...` under [`creds`]: the one fetch (lock, retry, cause on stdout).
+pub(super) fn fetch_cmd(main: &str, secs: &str, args: &[&str]) -> Command {
+    let core = local_tool("bin/agent-core");
+    let mut cmd = vec![core.as_str(), "forge", "fetch", main, secs];
+    cmd.extend_from_slice(args);
+    creds(&cmd)
+}
+
 /// Send a command's stdout to stderr: this verb's stdout is the session name it prints.
-fn to_stderr(c: &mut Command) -> &mut Command {
+pub(super) fn to_stderr(c: &mut Command) -> &mut Command {
     if let Ok(fd) = std::io::stderr().as_fd().try_clone_to_owned() {
         c.stdout(Stdio::from(fd));
     }
     c
 }
 
-fn ok(c: &mut Command) -> bool {
+pub(super) fn ok(c: &mut Command) -> bool {
     fleet_base::status(c).is_ok_and(|s| s.success())
 }
 
@@ -256,7 +265,8 @@ fn open_in_tmux(main: &str, path: &str, slot: &Slot, o: &Opts) -> Result<(), Str
     // The argument is its `wt run` (pane_cmd), never the command itself, which can pass tmux's limit.
     let (run, file) =
         staged(&new_cmd()).map_err(|_| format!("could not stage the pane command for {name}"))?;
-    let me = crate::env_set("WT_SELF").unwrap_or_else(|| "wt".into());
+    let me =
+        fleet_base::checkout::own_exe().map_or_else(|_| "wt".into(), |p| p.display().to_string());
     let words: [&str; 8] = [&me, "_prepare", main, path, &slot.n, kind, &run, &o.pin];
     let line: String = words.iter().map(|w| shell_quote(w) + " ").collect();
     if !ok(state::tmux(None).args([
@@ -336,6 +346,11 @@ pub fn ensure_session(name: &str, dir: &str) -> bool {
     false
 }
 
+/// The reason of wt's own git lock. Git prints it beside its own hint to unlock, so it is what the
+/// reader of a refusal acts on; [`state::foreign_lock`] tells wt's by the words before its colon.
+pub(crate) const HOLD_REASON: &str =
+    "held by wt: wt done or wt reap frees it and refuses a live session; do not unlock it or use -f -f";
+
 /// Git-lock a worktree, so that only `reap` can remove it.
 ///
 /// A reap reason binds only the callers that ask it. On 2026-11-06 a session cleaning up after its
@@ -345,18 +360,11 @@ pub fn ensure_session(name: &str, dir: &str) -> bool {
 /// --force` and `move` refuse, and `prune` skips it. Only `rm -rf` and `remove -f -f` get past, and
 /// next_slot clears what those leave.
 pub fn hold(path: &str) {
-    let reason = fleet_base::var("WT_HOLD_REASON");
-    let mut c = Command::new("git");
-    c.args([
-        "-C",
+    let mut c = agent_core::forge::remote::git_cmd(
         path,
-        "worktree",
-        "lock",
-        "--reason",
-        reason.as_str(),
-        path,
-    ])
-    .stdin(Stdio::null());
+        &["worktree", "lock", "--reason", HOLD_REASON, path],
+    );
+    c.stdin(Stdio::null());
     let Ok(o) = fleet_base::output(&mut c) else {
         return warn(&format!(
             "could not lock {}: git did not run",
@@ -383,41 +391,55 @@ pub fn hold(path: &str) {
 /// with the reason warned, when it fails.
 pub fn prepare(main: &str, path: &str, n: &str, kind: &str, pin: &str) -> bool {
     fetch(main);
+    // A recycle's checkout runs the tree's hooks, and dotfiles' post-checkout is a link to the tree's
+    // own fleet-shepherd build, so its builds are brought current before it (ar-11282).
+    if kind == "recycle" {
+        borrow(main, path);
+    }
     if let Err(m) = base_of(main, pin).and_then(|base| cut(main, path, n, kind, &base)) {
         warn(&m);
         return false;
     }
     link_vendor(main, path);
-    // A tracked link into a crate's build (dotfiles' .local/bin/agent-queue) dangles until the crate
-    // is built, so the tree borrows the main checkout's build, which dotfiles-autopull keeps current
-    // (ar-8514).
+    borrow(main, path);
+    hold(path);
+    true
+}
+
+/// A tracked link into a crate's build (dotfiles' .local/bin/agent-queue) dangles until the crate is
+/// built, so the tree borrows the main checkout's build, which dotfiles-autopull keeps current
+/// (ar-8514). A build that will not run there is warned, never fatal.
+fn borrow(main: &str, path: &str) {
     if !crate::deploy::stow::crate_borrow(Path::new(main), Path::new(path)) {
         warn(&format!(
             "a crate build named above does not run in {}; cargo build --release in its crate builds it",
             base_name(Path::new(path))
         ));
     }
-    hold(path);
-    true
+}
+
+/// The cause a failed `agent-core forge fetch` printed, as ` (<cause>)`, empty when it said none.
+pub(super) fn cause(r: std::io::Result<std::process::Output>) -> String {
+    let cause = r
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|e| e.to_string());
+    if cause.is_empty() {
+        cause
+    } else {
+        format!(" ({cause})")
+    }
 }
 
 /// Fetch the trunk remote over this host's credentials. Best-effort: an offline machine still gets
 /// a worktree, just off the last-known trunk.
 fn fetch(main: &str) {
     let remote = repo::trunk_remote(main);
-    match fleet_base::output(creds(&["repo_fetch", main, "0", &remote]).stderr(Stdio::inherit())) {
+    match fleet_base::output(fetch_cmd(main, "0", &[&remote]).stderr(Stdio::inherit())) {
         Ok(o) if o.status.success() => {}
-        r => {
-            let cause = r
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                .unwrap_or_else(|e| e.to_string());
-            let cause = if cause.is_empty() {
-                String::new()
-            } else {
-                format!(" ({cause})")
-            };
-            warn(&format!("fetch failed{cause}; cutting off the local trunk"));
-        }
+        r => warn(&format!(
+            "fetch failed{}; cutting off the local trunk",
+            cause(r)
+        )),
     }
 }
 
@@ -442,10 +464,9 @@ fn base_of(main: &str, pin: &str) -> Result<String, String> {
 /// Reset the idle tree at `path` onto `base` (`recycle`), or cut a fresh one there.
 fn cut(main: &str, path: &str, n: &str, kind: &str, base: &str) -> Result<(), String> {
     if kind == "recycle" {
-        let me = fleet_base::checkout::own_exe()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "agent-core".into());
-        if !ok(&mut creds(&[&me, "wt", "recycle", path, n, base])) {
+        // Under the host's credentials, as `wt _recycle`: `agent-core wt prepare` reaches here too.
+        let wt = local_tool("bin/wt");
+        if !ok(&mut creds(&[&wt, "_recycle", path, n, base])) {
             return Err(format!("could not reset idle worktree {path} onto {base}"));
         }
         warn(&format!(

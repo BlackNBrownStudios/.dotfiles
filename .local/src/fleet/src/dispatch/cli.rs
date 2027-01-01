@@ -23,7 +23,6 @@ const CONSTANT_OPS: &Ops = &[("constants", &["--name"], 0, |c| {
 /// Every op table, asked in this order.
 const TABLES: &[&Ops] = &[
     CONSTANT_OPS,
-    super::epicask::OPS,
     super::launch::OPS,
     super::restore::OPS,
     super::start::OPS,
@@ -65,7 +64,11 @@ const TABLES: &[&Ops] = &[
     super::partial::OPS,
     super::landed::OPS,
     super::orphans::OPS,
-    super::movedgates::OPS,
+    super::reconcile::OPS,
+    super::reapplans::OPS,
+    super::reapepics::OPS,
+    super::reap::OPS,
+    super::reaploop::OPS,
     super::inboxplan::OPS,
     super::askhome::OPS,
     super::stuck::OPS,
@@ -95,10 +98,8 @@ const TABLES: &[&Ops] = &[
     super::runnow::OPS,
     super::active::OPS,
     super::ahead::OPS,
-    super::lost::OPS,
     super::routerows::OPS,
     super::judging::OPS,
-    super::sheet::OPS,
     super::live::OPS,
     super::locks::OPS,
     super::stalled::OPS,
@@ -107,7 +108,6 @@ const TABLES: &[&Ops] = &[
     super::reads::OPS,
     super::record::OPS,
     crate::dispatch::scope::OPS,
-    super::queued::OPS,
 ];
 
 fn dispatch(c: &Call) -> Result<i32, String> {

@@ -95,6 +95,20 @@ pub fn deploy_cmd(c: &Ctx) -> Gate {
     if n == 0 {
         return Ok(());
     }
+    let watch =
+        crate::triage_files::setting("TRIAGE_ALERT_WATCH", &crate::triage_files::process_env)
+            .unwrap_or_default();
+    let agg = body::alert_watch_steps(&c.body, &watch);
+    if !agg.is_empty() {
+        // gate: al-deploy-cmd-gate
+        return fail(
+            "deploy-cmd",
+            format!(
+                "\"After deploy: {}\" reads {watch}, the aggregate alert watch, which trips while any fleet=fix alert fires, so the step fails on any other alert's red and proves nothing about this change. A red alert item is proven on its own cause (agent-land sets its proves_at, triage reads that cause); a change to the watch's probe is proven by a step that runs the probe and tests its own output. Drop the line, then edit the PR body (gh pr edit <N> --body-file <file>; no new commit) and re-run agent-land",
+                agg.join("\"; \"After deploy: ")
+            ),
+        );
+    }
     let past = body::past_holds(&c.body, fleet_base::clock::now());
     if !past.is_empty() {
         // gate: al-deploy-cmd-gate
@@ -299,7 +313,7 @@ fn foreign(c: &Ctx) -> Gate<Option<&'static str>> {
 /// merge method from a fault.
 fn on_base(onto: &str, rev: &str) -> Gate<bool> {
     let args = ["merge-base", "--is-ancestor", rev, onto];
-    match run(Command::new("git").args(args).stdin(Stdio::null())) {
+    match run(agent_core::forge::remote::git_cmd("", &args).stdin(Stdio::null())) {
         (0, ..) => Ok(true),
         (1, ..) => Ok(false),
         // gate: none
@@ -374,7 +388,7 @@ mod tests {
             s.on(&format!("--is-ancestor {rev} origin/main"), 1, "", "");
         }
         s.ok("git merge-base --is-ancestor", "")
-            .ok("forge-pr fetch", "");
+            .ok("agent-core forge fetch", "");
         s.ok(
             "git rev-list --first-parent --merges origin/main..HEAD",
             merges,
@@ -400,7 +414,7 @@ mod tests {
             &["aaaa1111^1", "cafe2222cafe2222^2"],
         );
         assert_eq!(got, Ok("--merge".into()));
-        assert_eq!(s.count("forge-pr fetch . 0 origin"), 1);
+        assert_eq!(s.count("agent-core forge fetch . 0 origin"), 1);
         assert_eq!(s.count("--is-ancestor cafe2222cafe2222^2"), 2);
         // NEGATIVE CONTROL: a merge-up of the base (second parent on it) squashes
         let (_, got) = method_of("cafe2222cafe2222\n", &[]);
@@ -414,7 +428,7 @@ mod tests {
         let off = ["aaaa1111^1", "bbbb2222^1", "bbbb2222^2"];
         let (s, got) = method_of("aaaa1111\nbbbb2222\n", &off);
         assert_eq!(got, Ok("--squash".into()));
-        assert_eq!(s.count("forge-pr"), 0);
+        assert_eq!(s.count("agent-core forge"), 0);
     }
 
     /// A landing that asked for a merge commit reads no merge: only a squash can drop a parent.

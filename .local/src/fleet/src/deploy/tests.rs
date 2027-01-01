@@ -219,12 +219,10 @@ fn crate_checkout(dir: &Path) -> std::path::PathBuf {
 
 /// A front stub at `p` that prints `name` and exits `rc` on `--version`.
 fn build(p: &Path, name: &str, rc: i32) {
-    use std::os::unix::fs::PermissionsExt;
-    fleet_base::test_util::write(
+    agent_core::exec_stub::write_exec(
         p,
         &format!("#!/bin/sh\n[ \"$1\" = --version ] && exit {rc}\necho {name}\n"),
     );
-    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]
@@ -268,6 +266,53 @@ fn crate_borrow_keeps_a_build_that_runs_and_replaces_one_that_does_not() {
     assert!(std::fs::read_to_string(&tree_bin)
         .unwrap()
         .contains("skewed-build"));
+}
+
+/// A front stub at `p` that prints `name`, and `line` on `--version` with exit 0.
+fn build_line(p: &Path, name: &str, line: &str) {
+    agent_core::exec_stub::write_exec(
+        p,
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '{line}'; exit 0; }}\necho {name}\n"
+        ),
+    );
+}
+
+#[test]
+fn crate_borrow_replaces_a_build_that_checks_no_bash_unless_it_is_froms() {
+    // An all-Rust front exits 0 on --version however old it is: a tree kept a fleet-shepherd from
+    // before .githooks/post-checkout linked to it, and every checkout there failed (ar-11282).
+    let s = fleet_base::test_util::Scratch::new("crate-borrow-none");
+    let (main, tree) = (s.0.join("main"), s.0.join("tree"));
+    let main_bin = crate_checkout(&main);
+    let tree_bin = crate_checkout(&tree);
+    let holds = |name: &str| std::fs::read_to_string(&tree_bin).unwrap().contains(name);
+    build_line(&tree_bin, "old-build", "tool 0.1.0 src old bash none");
+    // NEGATIVE CONTROL: with no build in main the tree's own is kept, and the call passes.
+    assert!(crate_borrow(&main, &tree));
+    assert!(holds("old-build"));
+    build_line(&main_bin, "main-build", "tool 0.1.0 src new bash none");
+    assert!(crate_borrow(&main, &tree));
+    assert!(
+        holds("main-build"),
+        "a bash-none build that is not main's is replaced"
+    );
+    build_line(&tree_bin, "same-build", "tool 0.1.0 src new bash none");
+    assert!(crate_borrow(&main, &tree));
+    assert!(holds("same-build"), "main's own build is kept");
+    build_line(&tree_bin, "bash-build", "tool 0.1.0 src old bash abc123");
+    assert!(crate_borrow(&main, &tree));
+    assert!(
+        holds("bash-build"),
+        "a build whose exit 0 checked its bash is kept"
+    );
+    build_line(&tree_bin, "old-build", "tool 0.1.0 src old bash none");
+    build(&main_bin, "broken-build", 3);
+    assert!(crate_borrow(&main, &tree));
+    assert!(
+        holds("old-build"),
+        "a main build that refuses never replaces one that runs"
+    );
 }
 
 #[test]
@@ -428,14 +473,16 @@ fn the_bootstrap_crate_link_lists_answer_as_stow_rs_does() {
     assert!(on_disk.contains("agent-queue\t") && !on_disk.contains("script"));
     // At a rev: the same links committed, then the checkout's own removed, so only git can answer.
     let g = |args: &[&str]| {
-        let mut cmd = std::process::Command::new("git");
         // no host hook or signing key reaches the fixture's commit
-        cmd.arg("-C").arg(&c).args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "commit.gpgsign=false",
-        ]);
+        let mut cmd = agent_core::forge::remote::git_cmd(
+            &c,
+            &[
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgsign=false",
+            ],
+        );
         cmd.args(args);
         assert!(
             fleet_base::output(&mut cmd).unwrap().status.success(),
@@ -483,7 +530,7 @@ fn members_and_bins_read_as_the_bash_reads_them() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-/// Parity: stow-link.sh's stow_link_text (first-link.sh's, before this front is built) is link_text_for:
+/// Parity: stow-link.sh's stow_link_text is link_text_for:
 /// a link beside its source, one under a folded (linked) parent, one into a sibling tree, one unresolvable.
 #[test]
 fn the_bootstrap_stow_link_answers_as_stow_rs_does() {

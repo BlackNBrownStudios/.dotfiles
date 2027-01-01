@@ -96,11 +96,9 @@ fn a_fix_counts_after_the_change_and_inside_the_window() {
 /// `git args` in `dir`, committed at `at`, with no config of this machine read.
 fn sh(dir: &Path, at: i64, args: &[&str]) {
     let date = format!("@{at} +0000");
-    let mut git = std::process::Command::new("git");
-    git.arg("-C")
-        .arg(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-        .args(args)
+    let mut git =
+        agent_core::forge::remote::git_cmd(dir, &["-c", "user.name=t", "-c", "user.email=t@t"]);
+    git.args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_DATE", &date)

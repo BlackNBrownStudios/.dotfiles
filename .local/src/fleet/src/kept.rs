@@ -1,11 +1,12 @@
 //! A fleet tool's verb run in this process as the spawned program was: its arguments in, its exit
 //! code and what it wrote out. `crate::queue::TOOL.call(&["list", "--json"]).run()` reads as
-//! `agent-queue list --json` did, with no exec and no second copy of the verb.
+//! `agent-queue list --json` did, with no exec and no second copy of the verb. A function of the crate runs the
+//! same way (`local`): agent-land's gate calls its forge writes so, with no command line built and parsed back.
 //!
 //! The capture is at the file descriptors, not the print calls: 0, 1 and 2 are pointed at files for
 //! the call and put back after it, so a line reaches the caller whether the verb printed it or a
-//! program it ran did. The environment is put back too, as a verb takes variables out of it
-//! (queue/add.rs `take_by`) that the next call must still see.
+//! program it ran did. The environment and the exported settings (`fleet_base::exported`) are put back too, as a
+//! verb takes variables out of them (queue/add.rs `take_by`) that the next call must still see.
 //!
 //! Both belong to the whole process, so a call is made while no other thread prints, reads the
 //! environment or makes one: the command-line tools, never hub-core's threads, whose reads are kept
@@ -107,17 +108,8 @@ impl Call {
     /// Run it, its stdout kept and its stderr written to this process's as the verb goes, so a
     /// call cut short still leaves its lines in the journal: `$(cmd)`.
     pub fn run_shown(self) -> Ran {
-        self.ran(false, Stderr::Shown).unwrap_or_else(|e| {
-            let r = unstarted(e);
-            eprint!("{}", r.err);
-            r
-        })
-    }
-
-    /// Run it, its stderr kept and its stdout written to this process's as the verb goes: a wait that says where
-    /// it is, whose last word is why it failed.
-    pub fn run_live(self) -> Ran {
-        self.ran(true, Stderr::Kept).unwrap_or_else(unstarted)
+        self.ran(false, Stderr::Shown)
+            .unwrap_or_else(unstarted_shown)
     }
 
     /// LIVE: stdout is this process's own, and `Ran.out` is empty.
@@ -126,53 +118,149 @@ impl Call {
         if let Some(r) = fleet_base::test_util::calls::answer(self.tool.name, &self.args) {
             return Ok(scripted(r, live, to));
         }
-        let stdin = match &self.stdin {
-            None => File::open("/dev/null")?,
-            Some(t) => {
-                let mut f = scratch()?;
-                f.write_all(t.as_bytes())?;
-                f.rewind()?;
-                f
-            }
-        };
-        let out: File = if live {
-            io::stdout().flush()?;
-            io::stdout().as_fd().try_clone_to_owned()?.into()
-        } else {
-            scratch()?
-        };
-        // One open file for both keeps one offset, so the streams interleave as they were written.
-        let err = match to {
-            Stderr::Kept => scratch()?,
-            Stderr::Joined => out.try_clone()?,
-            Stderr::Shown => io::stderr().as_fd().try_clone_to_owned()?.into(),
-        };
-        let rc = match stub(self.tool.name) {
+        let Call {
+            tool,
+            args,
+            env,
+            stdin,
+        } = self;
+        capture(stdin.as_deref(), live, to, |files| match stub(tool.name) {
             Some(p) => {
+                let [stdin, out, err] = files.map(File::try_clone);
                 let mut c = Command::new(p);
-                c.args(&self.args).envs(self.env);
-                c.stdin(stdin)
-                    .stdout(out.try_clone()?)
-                    .stderr(err.try_clone()?);
+                c.args(&args).envs(env);
+                c.stdin(stdin?).stdout(out?).stderr(err?);
                 let st = fleet_base::status(&mut c)?;
-                st.code()
-                    .unwrap_or_else(|| 128 + st.signal().unwrap_or_default())
+                Ok(st
+                    .code()
+                    .unwrap_or_else(|| 128 + st.signal().unwrap_or_default()))
             }
-            None => {
-                let _world = World::enter(&self.env, [&stdin, &out, &err])?;
-                std::panic::catch_unwind(|| (self.tool.main)(&self.args))
-                    .map_or(101, |rc| rc & 0xff)
-            }
-        };
-        Ok(Ran {
-            rc,
-            out: if live { String::new() } else { text(out)? },
-            err: match to {
-                Stderr::Kept => text(err)?,
-                Stderr::Joined | Stderr::Shown => String::new(),
-            },
+            None => in_world(&env, files, || (tool.main)(&args)),
         })
     }
+}
+
+/// Which stream of a [`Local`] goes to this process's own as it is written.
+pub enum Seen {
+    Err,
+    Out,
+}
+
+/// A function of this crate run as a call is: its streams kept as a tool's verb's are, the variables set for it
+/// alone, its stdin (empty unless given). Under a test it answers from the script as the call LINE of the program
+/// NAME, and runs only when no rule matches, as a tool's verb does.
+pub struct Local<'a> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    name: &'static str,
+    #[cfg_attr(not(test), allow(dead_code))]
+    line: Vec<String>,
+    body: Box<dyn FnOnce() -> i32 + 'a>,
+    env: Vec<(&'static str, String)>,
+    stdin: Option<String>,
+}
+
+/// BODY as a call of NAME with the words LINE, not yet run.
+pub fn local<'a>(
+    name: &'static str,
+    line: Vec<String>,
+    body: impl FnOnce() -> i32 + 'a,
+) -> Local<'a> {
+    Local {
+        name,
+        line,
+        body: Box::new(body),
+        env: Vec::new(),
+        stdin: None,
+    }
+}
+
+impl Local<'_> {
+    pub fn env(mut self, key: &'static str, value: &str) -> Self {
+        self.env.push((key, value.into()));
+        self
+    }
+
+    pub fn stdin(mut self, text: &str) -> Self {
+        self.stdin = Some(text.into());
+        self
+    }
+
+    /// [`Call::run`].
+    pub fn run(self) -> Ran {
+        self.ran(false, Stderr::Kept).unwrap_or_else(unstarted)
+    }
+
+    /// Run it with the stream SEEN written to this process's as the body goes, the other kept: stderr as
+    /// [`Call::run_shown`]; stdout for a wait that says where it is, whose last word is why it failed.
+    pub fn run_seen(self, seen: Seen) -> Ran {
+        match seen {
+            Seen::Err => self.ran(false, Stderr::Shown).map_err(unstarted_shown),
+            Seen::Out => self.ran(true, Stderr::Kept).map_err(unstarted),
+        }
+        .unwrap_or_else(|r| r)
+    }
+
+    fn ran(self, live: bool, to: Stderr) -> io::Result<Ran> {
+        #[cfg(test)]
+        if let Some(r) = fleet_base::test_util::calls::answer(self.name, &self.line) {
+            return Ok(scripted(r, live, to));
+        }
+        let Local {
+            body, env, stdin, ..
+        } = self;
+        capture(stdin.as_deref(), live, to, |files| {
+            in_world(&env, files, body)
+        })
+    }
+}
+
+/// BODY run with 0, 1 and 2 on FILES and each of ENV set, all put back after; 101 when it panicked.
+fn in_world(
+    env: &[(&str, String)],
+    files: [&File; 3],
+    body: impl FnOnce() -> i32,
+) -> io::Result<i32> {
+    let _world = World::enter(env, files)?;
+    Ok(std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).map_or(101, |rc| rc & 0xff))
+}
+
+/// What RUN left with STDIN on its 0 and its stdout and stderr where LIVE and TO send them.
+fn capture(
+    stdin: Option<&str>,
+    live: bool,
+    to: Stderr,
+    run: impl FnOnce([&File; 3]) -> io::Result<i32>,
+) -> io::Result<Ran> {
+    let stdin = match stdin {
+        None => File::open("/dev/null")?,
+        Some(t) => {
+            let mut f = scratch()?;
+            f.write_all(t.as_bytes())?;
+            f.rewind()?;
+            f
+        }
+    };
+    let out: File = if live {
+        io::stdout().flush()?;
+        io::stdout().as_fd().try_clone_to_owned()?.into()
+    } else {
+        scratch()?
+    };
+    // One open file for both keeps one offset, so the streams interleave as they were written.
+    let err = match to {
+        Stderr::Kept => scratch()?,
+        Stderr::Joined => out.try_clone()?,
+        Stderr::Shown => io::stderr().as_fd().try_clone_to_owned()?.into(),
+    };
+    let rc = run([&stdin, &out, &err])?;
+    Ok(Ran {
+        rc,
+        out: if live { String::new() } else { text(out)? },
+        err: match to {
+            Stderr::Kept => text(err)?,
+            Stderr::Joined | Stderr::Shown => String::new(),
+        },
+    })
 }
 
 /// A scripted answer (`test_util::calls`) as the call would have left it: a live call's stdout and a shown call's
@@ -204,6 +292,13 @@ fn unstarted(e: io::Error) -> Ran {
         out: String::new(),
         err: format!("the call could not start: {e}\n"),
     }
+}
+
+/// [`unstarted`], its line also on this process's stderr, as a shown call's would be.
+fn unstarted_shown(e: io::Error) -> Ran {
+    let r = unstarted(e);
+    eprint!("{}", r.err);
+    r
 }
 
 /// The program a test put in the tool's place: `$FLEET_TOOL_STUBS/<name>`, the seam bats stubs answer
@@ -259,6 +354,7 @@ fn text(mut f: File) -> io::Result<String> {
 struct World {
     stdio: [OwnedFd; 3],
     env: Vec<(OsString, OsString)>,
+    exported: fleet_base::exported::Snapshot,
 }
 
 impl World {
@@ -271,6 +367,7 @@ impl World {
                 io::stderr().as_fd().try_clone_to_owned()?,
             ],
             env: std::env::vars_os().collect(),
+            exported: fleet_base::exported::snapshot(),
         };
         for (to, f) in (0..).zip(files) {
             point(f, to)?;
@@ -285,6 +382,7 @@ impl World {
 impl Drop for World {
     fn drop(&mut self) {
         let _ = io::stdout().flush();
+        fleet_base::exported::restore(self.exported.clone());
         for (to, f) in (0..).zip(&self.stdio) {
             let _ = point(f, to);
         }
@@ -325,6 +423,8 @@ mod tests {
         assert!(fleet_base::status(&mut c).unwrap().success());
         std::env::remove_var("KEPT_OWN");
         std::env::set_var("KEPT_NEW", "1");
+        fleet_base::exported::unset("KEPT_EXPORTED");
+        fleet_base::exported::set("KEPT_EXPORTED_NEW", "1");
         print!("no newline");
         match args[0].as_str() {
             "nest" => TOOL.call(&["3"]).run().rc,
@@ -341,6 +441,7 @@ mod tests {
     fn alone() {
         std::env::set_var("KEPT_OWN", "own");
         std::env::set_var("TMPDIR", "/no/such/dir");
+        fleet_base::exported::set("KEPT_EXPORTED", "own");
         let r = TOOL.call(&["7"]).env("KEPT_ONE", "1").stdin("in\n").run();
         assert_eq!(r.rc, 7);
         assert_eq!(r.out, "own 1\nchild\nin\nno newline");
@@ -348,9 +449,25 @@ mod tests {
         assert_eq!(std::env::var("KEPT_OWN").as_deref(), Ok("own"));
         assert!(std::env::var_os("KEPT_ONE").is_none());
         assert!(std::env::var_os("KEPT_NEW").is_none());
+        assert_eq!(
+            fleet_base::exported::var_os("KEPT_EXPORTED").unwrap(),
+            "own"
+        );
+        assert!(fleet_base::exported::var_os("KEPT_EXPORTED_NEW").is_none());
 
         let r = TOOL.call(&["0"]).run_both();
         assert_eq!(r.out, "own \nown err\nchild\nchild err\nno newline");
+
+        // A function run as a call is kept the same, its borrows and all.
+        let code = String::from("4");
+        let r = local("kept", Vec::new(), || main(std::slice::from_ref(&code)))
+            .env("KEPT_ONE", "2")
+            .stdin("fn\n")
+            .run();
+        assert_eq!(r.rc, 4);
+        assert_eq!(r.out, "own 2\nchild\nfn\nno newline");
+        assert_eq!(r.err, "own err\nchild err\n");
+        assert!(std::env::var_os("KEPT_ONE").is_none());
 
         let r = TOOL.call(&["nest"]).run();
         assert_eq!((r.rc, r.out.as_str()), (3, "own \nchild\nno newline"));
@@ -363,7 +480,12 @@ mod tests {
         assert_eq!((r.rc, r.err.as_str()), (5, ""));
         assert_eq!(r.out, "own shown\nchild\nno newline");
 
-        let r = TOOL.call(&["6"]).env("KEPT_ONE", "live").run_live();
+        // stdout live, stderr kept: the path Local::run_seen(Seen::Out) takes
+        let r = TOOL
+            .call(&["6"])
+            .env("KEPT_ONE", "live")
+            .ran(true, Stderr::Kept)
+            .unwrap_or_else(unstarted);
         assert_eq!((r.rc, r.out.as_str()), (6, ""));
         assert_eq!(r.err, "own err\nchild err\n");
 
@@ -386,7 +508,7 @@ mod tests {
         assert!(out.contains("1 passed"), "it ran: {out}");
         assert!(out.contains("the process's own stdout"), "{out}");
         assert!(err.contains("the process's own stderr"), "{err}");
-        // run_live's one call wrote its stdout here; the kept ones did not.
+        // the live call wrote its stdout here; the kept ones did not.
         assert_eq!(
             out.matches("own live\nchild\nno newline").count(),
             1,

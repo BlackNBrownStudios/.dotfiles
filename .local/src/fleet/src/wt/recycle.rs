@@ -1,12 +1,12 @@
 //! `wt new` puts an idle worktree on a new branch: [`recycle`]. Ported from worktree-rows.sh's
 //! wt_recycle and wt_fill_unfilled (P7c, ar-12271). Network git calls run over the caller's
-//! credentials: [`super::new::prepare`] runs this verb under `forge-pr creds` (host_creds), which sets the git config env.
+//! credentials: [`super::new::prepare`] runs this verb under `agent-core forge creds` (host_creds), which sets the git config env.
 
 use super::repo::{self, stamp_now};
 use super::state::{self, PANEL};
-use agent_core::forge::remote::main_checkout;
+use agent_core::forge::remote::{self, git, main_checkout};
 use std::os::fd::AsFd;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// What panel_warn did: say it on stderr and on the tmux status line.
 pub fn warn(msg: &str) {
@@ -18,8 +18,8 @@ pub fn warn(msg: &str) {
 /// A git call in `dir` with `env`, its stdout sent to stderr (the verb's stdout is its answer).
 /// True when it succeeds.
 fn git_loud(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
-    let mut c = Command::new("git");
-    c.arg("-C").arg(dir).args(args).envs(env.iter().copied());
+    let mut c = remote::git_cmd(dir, args);
+    c.envs(env.iter().copied());
     if let Ok(fd) = std::io::stderr().as_fd().try_clone_to_owned() {
         c.stdout(Stdio::from(fd));
     }
@@ -37,12 +37,12 @@ fn fill_unfilled(path: &str, heads: &[String]) -> Vec<String> {
     let mut filled = Vec::new();
     for (_, sub) in repo::submodule_list(path) {
         let dir = format!("{path}/{sub}");
-        let recorded = super::git(
+        let recorded = git(
             path,
             &["rev-parse", "-q", "--verify", &format!("HEAD:{sub}")],
         );
         if repo::submodule_unfilled(&dir)
-            && super::git(&dir, &["rev-parse", "-q", "--verify", "HEAD"]) == recorded
+            && git(&dir, &["rev-parse", "-q", "--verify", "HEAD"]) == recorded
             && git_loud(&dir, &["reset", "--quiet", "--hard", "HEAD"], &NO_SMUDGE)
         {
             filled.push(sub);
@@ -90,6 +90,19 @@ const LFS_CHANGED: &str = r#"
       git diff --name-only -z --diff-filter=d "$old" HEAD |
         xargs -0 git lfs checkout -- >/dev/null 2>&1 || true"#;
 
+/// [`recycle`] as a verb: its exit code, its failure warned.
+pub fn run(path: &str, n: &str, base: &str) -> i32 {
+    match recycle(path, n, base) {
+        Ok(()) => 0,
+        Err(e) => {
+            if !e.is_empty() {
+                warn(&e);
+            }
+            1
+        }
+    }
+}
+
 /// Put the idle worktree `path` (slot `n`) on a new branch at `base`, in place rather than reap + add:
 /// the tree is clean, so a switch loses nothing tracked, and the ignored build state (Unity's Library/,
 /// node_modules) survives, which is minutes saved per agent. The branch it was on goes the way `reap`
@@ -99,7 +112,7 @@ pub fn recycle(path: &str, n: &str, base: &str) -> Result<(), String> {
     if !state::end_leftovers(path) {
         return Err(String::new());
     }
-    let old = super::git(path, &["branch", "--show-current"]).unwrap_or_default();
+    let old = git(path, &["branch", "--show-current"]).unwrap_or_default();
     let main = main_checkout(path)
         .map(|m| m.to_string_lossy().into_owned())
         .ok_or_else(|| format!("{path} is no worktree of a repo now"))?;
@@ -135,7 +148,7 @@ fn sync_submodules(path: &str, base: &str, main: &str) -> Vec<String> {
             env,
         )
     };
-    let heads: Vec<String> = super::git(
+    let heads: Vec<String> = git(
         path,
         &[
             "submodule",

@@ -11,22 +11,9 @@ use fleet_base::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-/// The agentctl state dir, in agentctl's precedence (agent-proof.sh proof_state_dir).
+/// The agentctl state dir, in agentctl's precedence (proof.rs Env::state_dir).
 pub fn state_dir() -> PathBuf {
     crate::proof::Env::from_env().state_dir
-}
-
-/// The quarantine store: `SENTINEL_QUARANTINE`, else the store's; None when neither can be read.
-pub fn quarantine_dir() -> Option<String> {
-    match std::env::var("SENTINEL_QUARANTINE")
-        .ok()
-        .filter(|v| !v.is_empty())
-    {
-        Some(d) => Some(d),
-        None => agent_core::store::dir("quarantine")
-            .ok()
-            .map(|p| p.display().to_string()),
-    }
 }
 
 /// The watch half of the reds (triage.rs WatchReds) as this run's settings give it: the routes
@@ -42,7 +29,7 @@ pub fn watch_reds() -> Result<triage::WatchReds, String> {
         .unwrap_or_default();
     Ok(triage::WatchReds {
         ctx: routes::Ctx::from_env(&routes::process_env, &watches)?,
-        quarantine: quarantine_dir().unwrap_or_default(),
+        quarantine: crate::bench::watch::quarantine_dir().unwrap_or_default(),
         off: crate::switches::off_list().ok(),
         prio: agent_core::priority::words()
             .iter()
@@ -392,7 +379,7 @@ pub fn triage_rows(now: i64, gone: &str, reds: Option<&triage::WatchReds>) -> St
     out
 }
 
-/// A triage pass's one read (`--read`, TRIAGE_LOG_READ, and its kept lines on stdin): Some(lines)
+/// A triage pass's one log read (triage/pass.rs makes it once and hands it on): Some(lines)
 /// to answer from, Some(None) when that read failed, None outside a pass.
 pub type Snap = Option<Option<String>>;
 

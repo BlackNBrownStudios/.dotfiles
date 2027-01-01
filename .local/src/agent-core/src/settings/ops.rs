@@ -1,20 +1,20 @@
-//! The rest of the settings layer's readers, and its writer of a record (the history): the body of
-//! each `agent-core settings <verb>`.
+//! The rest of the settings layer's readers: the body of each `agent-core settings <verb>`.
 
 use super::{conf_line, num, Conf, Paths, Settings};
-use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// The env a session's harness sets in its shell, one place for every CLI: Claude Code, Codex,
 /// Gemini, opencode, and a dispatched queue item. Any one of them set makes the run an agent
-/// session's (`agent-core settings shell` prints it as SETTINGS_AGENT_ENV).
+/// session's (`agent-core settings shell` prints it as SETTINGS_AGENT_ENV). The order is
+/// `caller::who`'s: the ids that name a session or item first, then the markers that only say a CLI
+/// runs (`1`).
 pub const AGENT_ENV: &[&str] = &[
     "CLAUDE_CODE_SESSION_ID",
-    "CLAUDECODE",
+    "AGENT_QUEUE_ITEM",
     "CODEX_THREAD_ID",
+    "CLAUDECODE",
     "GEMINI_CLI",
     "OPENCODE",
-    "AGENT_QUEUE_ITEM",
 ];
 
 /// `NAME=value` of the first AGENT_ENV variable set in this run; None for a hand run, or a unit's.
@@ -35,10 +35,9 @@ impl Paths {
             .map_or_else(|| ".".into(), |i| o[..i].to_string())
     }
 
-    /// SETTINGS_HISTORY, else `history.jsonl` beside the overrides: the record `settings history` reads.
+    /// `history.jsonl` beside the overrides: the record `settings history` reads.
     pub fn history(&self) -> PathBuf {
-        crate::paths::env_path("SETTINGS_HISTORY")
-            .unwrap_or_else(|| PathBuf::from(format!("{}/history.jsonl", self.dir())))
+        PathBuf::from(format!("{}/history.jsonl", self.dir()))
     }
 }
 
@@ -87,62 +86,6 @@ pub fn stale(text: &str, now: f64, max: f64) -> String {
         }
     }
     out
-}
-
-/// A string as a JSON string, for a record written in its own key order.
-fn js(s: &str) -> String {
-    Value::from(s).to_string()
-}
-
-/// `tonumber` of a non-empty field, else null.
-fn jn(s: &str) -> Result<String, String> {
-    if s.is_empty() {
-        return Ok("null".into());
-    }
-    s.parse::<serde_json::Number>()
-        .map(|n| n.to_string())
-        .map_err(|_| format!("'{s}' is not a number for the settings history"))
-}
-
-fn append(file: &Path, line: &str) -> Result<(), String> {
-    use std::io::Write;
-    if let Some(d) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(d).map_err(|e| format!("cannot make {}: {e}", d.display()))?;
-    }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file)
-        .and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()))
-        .map_err(|e| format!("cannot append to {}: {e}", file.display()))
-}
-
-/// One line appended to the history, the record `settings history` reads: OP is set, end or refused;
-/// an empty VALUE, FROM or UNTIL is null.
-pub fn log(
-    paths: &Paths,
-    op: &str,
-    key: &str,
-    value: &str,
-    from: &str,
-    until: &str,
-    by: &str,
-) -> Result<(), String> {
-    let value = if value.is_empty() {
-        "null".into()
-    } else {
-        js(value)
-    };
-    let line = format!(
-        "{{\"at\":{},\"op\":{},\"key\":{},\"value\":{value},\"from\":{},\"until\":{},\"by\":{}}}",
-        paths.now,
-        js(op),
-        js(key),
-        jn(from)?,
-        jn(until)?,
-        js(by)
-    );
-    append(&paths.history(), &line)
 }
 
 impl Settings {
@@ -230,7 +173,7 @@ impl Settings {
         format!("{}{name}", c.map_or("", |c| c.prefix.as_str()))
     }
 
-    /// The default as the old bash reader printed it: a plain conf line's value ends in a newline.
+    /// The default as the bash reader prints it: a plain conf line's value ends in a newline.
     pub fn default_text(&self, key: &str) -> String {
         let plain = self
             .rows
@@ -392,13 +335,23 @@ fn glob(g: &str, s: &str) -> bool {
     true
 }
 
+/// A settings file's text, None when it is not there yet. Any other read error (unreadable, not UTF-8)
+/// is an error: read as empty, the next write would rewrite the file without its rows.
+pub fn text_if_there(file: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(file) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", file.display())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_glob_takes_any_run_for_a_star() {
-        assert!(glob("hook.*", "hook.ask-settle"));
+        assert!(glob("hook.*", "hook.settle-hook"));
         assert!(glob("runner.*.ARCHIVE_DIR", "runner.foo.ARCHIVE_DIR"));
         assert!(!glob("runner.*.ARCHIVE_DIR", "runner.foo.NOPE"));
         assert!(glob("a*b*c", "a-b-c"));

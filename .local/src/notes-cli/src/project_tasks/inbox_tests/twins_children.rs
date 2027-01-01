@@ -518,7 +518,7 @@ fn a_was_rewrite_over_80_chars_is_cut_at_a_word_with_the_whole_title_on_a_full_l
     let s = v.read();
     let row = s.lines().find(|l| l.contains("id:sc-5")).unwrap();
     assert!(
-        projects::row_title(row).chars().count() <= projects::TITLE_MAX,
+        crate::md::row_title(row).chars().count() <= projects::TITLE_MAX,
         "{row}"
     );
     assert!(row.starts_with("- [ ] fix(ui): word word"), "{row}");
@@ -1166,7 +1166,7 @@ fn a_parent_of_an_unverified_child_closes_unverified() {
 // a dup target took the dropped row's work, so neither closes with its last child.
 fn stub_queue(v: &Vault, script: &str) {
     let bin = v.root.join("agent-queue");
-    crate::exec_stub::write_exec(&bin, script);
+    agent_core::exec_stub::write_exec(&bin, script);
     super::super::QUEUE.with(|q| *q.borrow_mut() = bin.to_string_lossy().into_owned());
 }
 

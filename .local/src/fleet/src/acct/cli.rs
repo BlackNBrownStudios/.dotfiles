@@ -162,6 +162,7 @@ impl Env {
             cache: cache_dir(&home),
             ttl: seconds("CLAUDE_ACCT_TTL", TTL).map_err(fail)?,
             harnesses: env_set("CLAUDE_ACCT_HARNESSES").map_or_else(
+                // set-by: the login session, per the XDG base dir spec (XDG_CONFIG_HOME)
                 || xdg("CONFIG", ".config", &home).join("agentctl/harnesses.json"),
                 PathBuf::from,
             ),
@@ -399,11 +400,11 @@ fn routing(home: &Path) -> (Value, String) {
         None => {
             let hc = env_set("HOME_CONFIG")
                 .map_or_else(|| home.join("dev/home/home-config"), PathBuf::from);
-            let mut git = Command::new("git");
-            git.arg("-C")
-                .arg(&hc)
-                .args(["show", "@{upstream}:apps/litellm/config.yaml"])
-                .stderr(Stdio::null());
+            let mut git = agent_core::forge::remote::git_cmd(
+                &hc,
+                &["show", "@{upstream}:apps/litellm/config.yaml"],
+            );
+            git.stderr(Stdio::null());
             let y = super::accounts::stdout_utf8(&mut git).unwrap_or_default();
             (
                 format!("{} @{{upstream}}:apps/litellm/config.yaml", hc.display()),

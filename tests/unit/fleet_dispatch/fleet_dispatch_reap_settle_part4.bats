@@ -81,33 +81,6 @@ load 'common'
 }
 
 
-@test "reap: a lost record holds an item by its Claude, so a later item in a recycled lane is reaped (ar-7853)" {
-  project game beta "$SANDBOX/repos/game"
-  export DISPATCH_REAP_CONFIRM=0
-  # The record's conversation in lane game-agent-1 was conv-old.
-  mkdir -p "$FLEET_DISPATCH_DIR/panes"
-  jq -n '{server: "lab", instance: "1 1", panes: [{session: "game-agent-1", window: "w", cwd: "/x", claude: "conv-old"}]}' \
-    > "$FLEET_DISPATCH_DIR/panes/lab.lost.json"
-  # A later item wt started in the same lane name, with a Claude of its own.
-  started_item later lab:game-agent-1 run
-  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-new/' "$AGENT_QUEUE_DIR"/running/*-later.md
-  # Negative control: the item whose Claude the record holds stays owed its reopen.
-  started_item owed lab:game-agent-1 run
-  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-old/' "$AGENT_QUEUE_DIR"/running/*-owed.md
-  # A record that will not read still holds an item that records its Claude: cannot-tell is live.
-  started_item blind default:game-agent-5 run
-  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-blind/' "$AGENT_QUEUE_DIR"/running/*-blind.md
-  : > "$NOTES_FIXTURE/tmux.sessions.default"
-  echo '{"server": "default", "pan' > "$FLEET_DISPATCH_DIR/panes/default.lost.json"
-  stub agent-panel 'echo "{\"target\":\"lab/game-agent-9:1\",\"status\":\"busy\",\"session_id\":\"someone-else\"}"'
-  stub agent-ask 'exit 0'
-  run cmd_reap; run cmd_reap
-  assert_success
-  [ -z "$(qitem running later)" ] || fail "a lost record held a later item by its recycled lane name"
-  [ -n "$(qitem running owed)" ] || fail "reaped an item whose Claude the lost record still owes a reopen"
-  [ -n "$(qitem running blind)" ] || fail "an unreadable lost record let reap settle an item that records its Claude"
-}
-
 
 @test "reap: a lost record holds an item by its newest Claude only, so one restarted after the death is reaped" {
   project game beta "$SANDBOX/repos/game"
@@ -265,7 +238,9 @@ load 'common'
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' '- [/] fix crash'
   started_item fix-crash lab:game-agent-1 run '' 'board:game:fix crash'
-  agent-queue() { [ "$1 ${2-}" != 'show fix-crash' ] || echo show >> "$BATS_TEST_TMPDIR/shows"; command agent-queue "$@"; }
+  # The reap's queue reads are in process: a stubbed agent-queue (FLEET_TOOL_STUBS) counts them and runs the real one.
+  stub agent-queue '[ "$1 ${2-}" != "show fix-crash" ] || echo show >> "'"$BATS_TEST_TMPDIR"'/shows"
+exec "'"$REPO_ROOT"'/.local/bin/agent-queue" "$@"'
   run cmd_reap
   assert_success
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed

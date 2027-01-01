@@ -46,7 +46,7 @@ mod tests {
     use super::*;
 
     /// A drawn card keeps `ROWS_SHOWN` rows: the verdict list's first, then the worst, each in its
-    /// own list and place, and counts the rest, so one long card no longer sets a grid row's height.
+    /// own list and place, and counts the rest, so one long card does not set a grid row's height.
     #[test]
     fn a_drawn_card_keeps_three_rows_worst_first_with_the_verdict_and_counts_the_rest() {
         let row = |text: &str, level| First {

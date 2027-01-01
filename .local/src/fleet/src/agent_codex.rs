@@ -1,13 +1,14 @@
 //! agent-codex: run a queue item on the Codex CLI, claim its thread, and salvage what it leaves. The
 //! usage text below is what the bare command prints.
 
+use crate::out_line as show;
 use crate::rc_of;
 use agent_core::cmd::stdout_of;
 use agent_core::forge::remote::git;
 use agent_core::merge_proof::{env_branch, env_remote, merge_proof_ref};
 use fleet_base::json::{self, Value};
 use fleet_base::{signals, var};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
 const USAGE: &str = "agent-codex - run a queue item on the Codex CLI.
@@ -72,12 +73,6 @@ fn show_line(line: &str) -> Option<String> {
     }
 }
 
-/// One line to the pane. A closed pane (EPIPE: Rust ignores SIGPIPE, so println! would panic) is
-/// dropped, so the run still records its thread and salvages.
-fn show(line: &str) {
-    let _ = writeln!(std::io::stdout(), "{line}");
-}
-
 /// `agent-queue ARGS` with stdout shut, whether it succeeded; its stderr shows.
 fn queue_ok(args: &[&str]) -> bool {
     let mut c = Command::new("agent-queue");
@@ -94,8 +89,8 @@ fn item_row(item: &str) -> Option<Value> {
 
 /// `git ARGS` with its output shown, whether it succeeded.
 fn git_ok(args: &[&str]) -> bool {
-    let mut c = Command::new("git");
-    c.args(args).stdin(Stdio::null());
+    let mut c = agent_core::forge::remote::git_cmd("", args);
+    c.stdin(Stdio::null());
     fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 

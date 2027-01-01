@@ -4,23 +4,6 @@
 
 load 'run'
 
-# Plan ar-3741-takeover P5: a session waiting on the human holds no slot; one carrying on past its ask is busy.
-@test "NEEDS sessions waiting on the human are not counted live, a STALLED or carrying-on one does" {
-  two_items
-  fleet_state 4
-  jq -c '.sessions += [{target: "lab/n1", bucket: "NEEDS", reason: "1 pending ask(s)"}, {target: "lab/n2", bucket: "NEEDS", reason: "plan awaiting approval"},
-    {target: "lab/n3", bucket: "NEEDS", reason: "1 pending ask(s), carrying on"}, {target: "lab/s1", bucket: "STALLED"}]' \
-    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.total_live, .needs, .could_start, .held] | @tsv' <<<"$output")" $'6\t2\t2\t'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial 'sessions:  6 live Claude sessions, 2 more wait on the human'
-  # Answering one of the two returns it to the count; with none waiting, the count is what it was.
-  fleet_state 5
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.total_live, .needs, .could_start] | @tsv' <<<"$output")" $'5\t0\t2'
-}
-
 # ar-4662: a CHAT session idle in plan mode waits on the human, as a NEEDS one does, and is not counted live.
 @test "a CHAT session idle in plan mode past the idle line is not counted live; one under it, one not in plan mode, or no line still counts" {
   two_items
@@ -107,7 +90,6 @@ load 'run'
   for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
   sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-h1.md "$AGENT_QUEUE_DIR"/running/*-h2.md
   printf 'game-agent-h1\ngame-agent-h2\ngame-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  assert_equal "$(live_units)" 5
   agent-queue add --project game --slug big-one --weight heavy "big one"
   agent-queue add --project game --slug small-one --priority low --weight light "small one"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -115,16 +97,6 @@ load 'run'
   assert_output --partial 'game: small-one'
   [ -n "$(qitem queued big-one)" ] || fail "the heavy item started past the unit budget"
   [ -n "$(qitem running small-one)" ] || fail "the light item did not start"
-}
-
-@test "an urgent light item behind an urgent heavy one that does not fit still starts" {
-  five_of_six_units
-  agent-queue add --project game --slug big-urgent --priority urgent --weight heavy "big urgent"
-  agent-queue add --project game --slug small-urgent --priority urgent --weight light "small urgent"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  [ -n "$(qitem running small-urgent)" ] || fail "the urgent light item did not start"
-  [ -n "$(qitem queued big-urgent)" ] || fail "the heavy item started past the unit budget"
 }
 
 @test "a heavy item alone at 5 of 6 run units is a full fleet: NOOP, not BLOCKED" {

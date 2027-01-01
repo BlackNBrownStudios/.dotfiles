@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use crate::builds::{Run, RunKey};
 use crate::display::Shown;
+use crate::job_archive::JobArchive;
 use crate::links::{Kind, Link};
 use crate::pipeline::dated;
 use crate::release_graph::{Reached, Shipment};
@@ -316,21 +317,13 @@ pub fn run_keys(app: &App, runs: &[Run], version: &str) -> Vec<RunKey> {
         .collect()
 }
 
-/// The job archive's records of `keys`, read from `path` (`builds::Paths::jobs`) a line at a
-/// time, since the archive runs to hundreds of MB: only lines that name one of the runs are
-/// parsed, each key kept as its last line wrote it. A missing archive is no records, not an error;
-/// a line that does not parse (a write in progress) is skipped. The test reads each line's
-/// `"run_id":` once (it sits near the line's start), so the archive is one pass however many runs
-/// are asked.
-pub fn records(path: &std::path::Path, keys: &[RunKey]) -> HashMap<RunKey, Record> {
-    use std::io::BufRead;
-    let mut got = HashMap::new();
+/// The job archive's records of `keys`. A missing archive is no records, not an error. Only a line
+/// whose `"run_id":` is one of the runs' is parsed: the test reads it once (it sits near the line's
+/// start), so the read is one pass however many runs are asked.
+pub fn records(archive: &JobArchive, keys: &[RunKey]) -> HashMap<RunKey, Record> {
     if keys.is_empty() {
-        return got;
+        return HashMap::new();
     }
-    let Ok(file) = std::fs::File::open(path) else {
-        return got;
-    };
     let ids: std::collections::HashSet<u64> = keys.iter().map(|k| k.id).collect();
     let run_id = |l: &str| {
         let at = l.find("\"run_id\":")? + "\"run_id\":".len();
@@ -341,17 +334,13 @@ pub fn records(path: &std::path::Path, keys: &[RunKey]) -> HashMap<RunKey, Recor
             .parse::<u64>()
             .ok()
     };
-    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
-        if !run_id(&line).is_some_and(|i| ids.contains(&i)) {
-            continue;
-        }
-        if let Ok(r) = serde_json::from_str::<Record>(&line) {
-            if keys.contains(&r.key()) {
-                got.insert(r.key(), r);
-            }
-        }
-    }
-    got
+    archive
+        .read(
+            |l| run_id(l).is_some_and(|i| ids.contains(&i)),
+            |r| keys.contains(&r.key()).then_some(r),
+        )
+        .unwrap_or_default()
+        .0
 }
 
 fn action(r: &Run, rec: Option<&Record>) -> Action {
@@ -680,6 +669,7 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::job_archive::Held;
     use crate::release_graph::RunRelease;
     use crate::releases::Release;
     use crate::run_detail::{Job, Step};
@@ -1155,7 +1145,7 @@ mod tests {
         assert_eq!(c.times[0].vs_text, "-");
     }
 
-    /// The cut run that made the tag (`Cut v<version>`, ucp#3567) is the first stage, drawn before
+    /// The cut run that made the tag (`Cut v<version>`) is the first stage, drawn before
     /// the tag, and the cut's wall starts at it; a retry stands for the failed cut before it.
     #[test]
     fn the_cut_run_is_the_first_stage_and_starts_the_wall() {
@@ -1263,25 +1253,22 @@ mod tests {
     /// The archive read keeps the asked run by its `run_id`, never a run whose id contains it.
     #[test]
     fn records_reads_the_asked_runs_by_run_id() {
-        let file =
-            std::env::temp_dir().join(format!("hub-core-release-jobs-{}", std::process::id()));
         let line = |id: u64| {
             format!(
                 r#"{{"forge":"github.com","repo":"o/app","run_id":{id},"attempt":1,"complete":true,"jobs":[]}}"#
             )
         };
-        std::fs::write(&file, [line(55), line(5), line(9)].join("\n")).unwrap();
+        let archive = Held::new([line(55), line(5), line(9)].join("\n"));
         let key = RunKey {
             forge: "github.com".into(),
             repo: "o/app".into(),
             id: 5,
             attempt: 1,
         };
-        let got = records(&file, std::slice::from_ref(&key));
-        std::fs::remove_file(&file).unwrap();
+        let got = records(&archive, std::slice::from_ref(&key));
         assert_eq!(got.keys().collect::<Vec<_>>(), vec![&key]);
         assert!(
-            records(&file, &[key]).is_empty(),
+            records(&"/nonexistent/jobs.jsonl".into(), &[key]).is_empty(),
             "a missing archive is no records"
         );
     }

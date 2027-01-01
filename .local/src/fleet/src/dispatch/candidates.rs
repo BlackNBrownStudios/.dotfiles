@@ -72,6 +72,8 @@ pub(super) struct Input<'a> {
     idle: &'a str,
     pub(super) rest: &'a str,
     board: Option<&'a str>,
+    /// The walk says the rows it leaves out (OFF_SAY), as the `candidates` command and a pass's judge read do.
+    say_off: bool,
 }
 
 impl<'a> Input<'a> {
@@ -85,6 +87,15 @@ impl<'a> Input<'a> {
             idle: next(),
             rest: next(),
             board: None,
+            say_off: false,
+        }
+    }
+
+    /// This input with the walk saying the open rows it leaves out.
+    pub(super) fn saying_off(self) -> Input<'a> {
+        Input {
+            say_off: true,
+            ..self
         }
     }
 
@@ -385,7 +396,7 @@ pub(super) fn keyed_rows(list: &str) -> String {
     out.join("\n")
 }
 
-/// project_repo_path, only when it is a checkout here.
+/// `agent-core project repo-path`, only when it is a checkout here.
 fn repo_of(map: Option<&project_map::Registry>, project: &str) -> Option<String> {
     let p = map?.repo_path(project)?;
     Path::new(p).is_dir().then(|| p.to_string())
@@ -403,12 +414,17 @@ fn pushed_as(dir: &str) -> String {
 
 /// The `notes` call of a profile; the CLI's own default when it is empty.
 pub(super) fn notes(profile: &str, words: &[&str]) -> String {
+    notes_ran(profile, words).out
+}
+
+/// [`notes`] with its exit kept, for a reader that must tell a failed read from an empty one.
+pub(super) fn notes_ran(profile: &str, words: &[&str]) -> crate::ask::sys::Ran {
     let mut w = vec!["notes"];
     if !profile.is_empty() {
         w.extend(["--profile", profile]);
     }
     w.extend_from_slice(words);
-    sys::read(&w, None).out
+    sys::read(&w, None)
 }
 
 /// What every row of a pass is read against.
@@ -526,7 +542,7 @@ impl<'a> Pass<'a> {
     ) -> Result<Pass<'a>, String> {
         // Unset is no empty list: a walk without the human-merge list would hold nothing.
         for hold in ["DISPATCH_T3_SKIP", "DISPATCH_CLEANUP_NOT"] {
-            if std::env::var_os(hold).is_none() {
+            if fleet_base::exported::var_os(hold).is_none() {
                 return Err(format!("walk: {hold} is unset"));
             }
         }
@@ -538,7 +554,7 @@ impl<'a> Pass<'a> {
         }
         Ok(Pass {
             suggest,
-            off_say: var("OFF_SAY") == "1",
+            off_say: input.say_off || var("OFF_SAY") == "1",
             gates_failed: !var("GATES_FAILED").is_empty(),
             gates: Gates::parse(input.gates),
             board: input.board,
@@ -701,12 +717,7 @@ impl<'a> Pass<'a> {
         let text = lane_rows(p, lane);
         let rows = open_rows(&text, p.draft);
         let texts: Vec<&str> = rows.iter().map(|r| r.2).collect();
-        // A board whose kinds did not read starts nothing: a switched-off kind would start otherwise.
-        let Some(kinds) = row_kinds(&texts) else {
-            let why = format!("no {lane} row of {} starts this pass", p.b.project);
-            say(sys::TOOL, &why);
-            return;
-        };
+        let kinds = row_kinds(&texts);
         let cleanup = var("DISPATCH_CLEANUP_PROJECTS")
             .split_whitespace()
             .any(|c| c == p.b.project);
@@ -844,7 +855,7 @@ impl<'a> Pass<'a> {
             return String::new();
         }
         let task = with_brief(&row_task(row.text), &x.brief);
-        let tags = row_item_tags("", row.text, &task);
+        let tags = row_item_tags(project, "", row.text, &task);
         let wait = self.locks.wait(&Work {
             project,
             id: row.key,

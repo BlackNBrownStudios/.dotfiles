@@ -59,6 +59,12 @@ pub const DELIVERABLES_REFRESH: Duration = Duration::from_secs(300);
 /// A Schedules read shells out to systemd and Prometheus for seconds, and a schedule changes by
 /// the hour: agent-web's cache keeps one this long too.
 pub const SCHEDULES_REFRESH: Duration = Duration::from_secs(60);
+/// The floor between two reads of the fleet watch a file event asked for (`Read::paced`). About
+/// 35 Claude sessions write their status file every few seconds between them and the asks are
+/// rewritten as often, while one watch read takes one to two seconds (signals' curl waits up to
+/// 2s), so with no floor the reads ran back to back: half a core (2026-12-31). The first change
+/// after a quiet spell still shows at once; `r` and a tab switch read at once too.
+pub const WATCH_GAP: Duration = Duration::from_secs(15);
 /// A setting changes by hand (agent-web or the `settings` CLI) and no file is watched, so the tick
 /// re-reads the registry this often while the tab is shown; `r` reads it at once.
 pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
@@ -142,7 +148,7 @@ impl Tab {
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
-    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it. Tasks and
+    /// off: agent-web keeps it, and `hub --tab daily` still opens it. Tasks and
     /// Scorecard are left off too (`hub_core::layout::OFF_BAR`).
     pub const SHOWN: [Tab; 13] = [
         Tab::Overview,
@@ -347,13 +353,18 @@ impl BoardFiles {
         hub_core::boards::is_release_snapshot(&self.releases, p)
     }
 
-    /// Whether a changed path is one the board tabs read (the shepherd dir holds other files).
-    pub fn is_board_file(&self, p: &Path) -> bool {
+    /// Whether a changed path is one the fleet watch reads: the fleet state, watch.log or an ask.
+    /// Only the watch is read again for it (`Msg::FleetFiles`), never the day records.
+    pub fn is_fleet_file(&self, p: &Path) -> bool {
         p == self.state
             || p == self.watch_log()
-            || p.parent() == Some(self.rundowns().as_path())
-                && p.extension().is_some_and(|e| e == "md")
             || p.starts_with(&self.asks) && p.extension().is_some_and(|e| e == "md")
+    }
+
+    /// Whether a changed path is one the board tabs read besides the watch: a kept rundown or a
+    /// day record (the shepherd dir holds other files).
+    pub fn is_board_file(&self, p: &Path) -> bool {
+        p.parent() == Some(self.rundowns().as_path()) && p.extension().is_some_and(|e| e == "md")
             || p.parent() == Some(self.daylog.as_path())
                 && p.file_name()
                     .and_then(|n| n.to_str())
@@ -412,8 +423,14 @@ pub enum Msg {
     Tick,
     /// agent-propose wrote a record.
     ProposalFiles,
-    /// A Claude session's status changed; only Home's NEEDS YOU reads it live.
+    /// A Claude session's status changed; only Home's NEEDS YOU reads it live, by a watch read.
     SessionFiles,
+    /// The fleet state, watch.log or an ask changed: the watch is read again, not the day records.
+    FleetFiles,
+    /// A watch read alone (`App::read_watch`), for the boards already read.
+    Watch(Box<Watch>),
+    /// The watch's floor (`WATCH_GAP`) ended with a read asked for inside it.
+    WatchDue,
     Proposals(Box<Result<Vec<Proposal>, String>>),
     /// Home's Since last night (hub_core::briefing::night).
     Night(Box<hub_core::briefing::Night>),
@@ -427,7 +444,7 @@ pub enum Msg {
     JobDir(PathBuf),
     /// The nightly token run wrote a snapshot (`~/.agent/token-usage`): Costs' token folds.
     TokenFiles,
-    /// The fleet state, watch.log or a day record changed.
+    /// A kept rundown or a day record changed.
     BoardFiles,
     /// `hub tab <name> [words]` asked for a page (tabreq.rs); the words name a project to open.
     Tab(Tab, Option<String>),
@@ -503,6 +520,8 @@ pub enum Msg {
     Pipeline(Result<Option<hub_core::pipeline::Pipeline>, String>),
     /// The stage registry joined to the holds, read beside the pipeline for the flow strip's arrows.
     Stages(Box<hub_core::stage_switch::Stages>),
+    /// The merge queue, read with the stages.
+    Merges(hub_core::flow::merge_queue::Queues),
     /// The machinery's actions over the last `logtab::ACTIONS_HOURS`, for Log's Actions section.
     Actions(Box<hub_core::actions::Gathered>),
     /// Log's Work table, every project's done and not done.
@@ -563,8 +582,10 @@ pub(crate) struct LogView {
 pub(crate) struct Read {
     busy: bool,
     again: bool,
-    /// A deferred read is on its way (`queue_files`), so another request arms none.
+    /// A deferred read is on its way (`queue_files`, `paced`), so another request arms none.
     armed: bool,
+    /// When the last paced read was let through (`paced`).
+    last: Option<std::time::Instant>,
 }
 
 impl Read {
@@ -635,6 +656,8 @@ impl<T> Polled<T> {
 pub struct LineRead {
     pub pipeline: Option<Result<Option<hub_core::pipeline::Pipeline>, String>>,
     pub stages: hub_core::stage_switch::Stages,
+    /// GitHub's merge queue as the PR store has it; None until the first read.
+    pub merges: Option<hub_core::flow::merge_queue::Queues>,
 }
 
 pub struct App {
@@ -741,7 +764,7 @@ pub struct App {
     night_read: Read,
     night_at: Option<std::time::Instant>,
     /// Queue a fix per area name: None while it runs, then what agent-queue answered.
-    pub fixes: hometab::Fixes,
+    pub fixes: hub_core::home_view::Fixes,
     pub prv: ProposalsView,
     pub tv: TaskView,
     /// The Projects tab's card inputs; None until the first read.
@@ -794,9 +817,7 @@ pub struct App {
     infra_read: Read,
     jobs_read: Read,
     feed_read: Read,
-    boards_read: Read,
-    /// A board file changed while no page shown draws it (`boards_shown`): read it when one shows.
-    boards_stale: bool,
+    board_reads: boardread::BoardReads,
     reds_read: Read,
     deliverables_read: Read,
     ladder_read: Read,
@@ -853,6 +874,7 @@ mod handle;
 
 mod keys;
 
+mod boardread;
 mod draw;
 mod entered;
 mod queuedue;
@@ -915,7 +937,11 @@ impl App {
         let l = &self.line;
         let feed = self.tasks.as_ref().and_then(|r| r.as_ref().ok());
         let board = hub_core::flow::Board::of(feed);
-        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), board, &l.stages, now)
+        let rail = hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), board, &l.stages, now);
+        match &l.merges {
+            Some(m) => rail.with_merge_queue(m.clone(), now),
+            None => rail,
+        }
     }
 
     /// Flow's Stats tables under the queue `q` at `now`: the stages and the lanes, as hub-core
@@ -1029,8 +1055,7 @@ impl App {
             infra_read: Read::default(),
             jobs_read: Read::default(),
             feed_read: Read::default(),
-            boards_read: Read::default(),
-            boards_stale: false,
+            board_reads: boardread::BoardReads::default(),
             reds_read: Read::default(),
             deliverables_read: Read::default(),
             ladder_read: Read::default(),
@@ -1157,7 +1182,7 @@ pub fn is_queue_file(dir: &Path, p: &Path) -> bool {
 /// agentctl's job dirs, where each run writes its `run` marker. Each is watched flat, never the
 /// tree: a job keeps its own files below its dir (an opencode lane its whole sandbox, temp dirs
 /// and all), and a recursive watch took one inotify watch per dir in it, 196k on razer, until
-/// systemd could not watch a path unit (ar-8903).
+/// systemd could not watch a path unit.
 pub fn job_dirs(agentctl: &Path) -> Vec<PathBuf> {
     agent_core::paths::subdirs(agentctl)
 }
@@ -1207,15 +1232,16 @@ fn edit_in_tmux(sheet: &str, line: usize) -> Result<String, String> {
         .ok()
         .filter(|e| !e.trim().is_empty() && !e.contains(char::is_whitespace))
         .unwrap_or_else(|| "nvim".into());
-    let ok = std::process::Command::new("tmux")
-        .args(["new-window", "-n", "sheet", "--", &editor])
-        .arg(format!("+{}", line.max(1)))
-        .arg(sheet)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+    let ok = fleet_base::status(
+        std::process::Command::new("tmux")
+            .args(["new-window", "-n", "sheet", "--", &editor])
+            .arg(format!("+{}", line.max(1)))
+            .arg(sheet)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    )
+    .is_ok_and(|s| s.success());
     if ok {
         Ok(format!("opened {sheet}:{line}"))
     } else {
@@ -1227,12 +1253,13 @@ fn edit_in_tmux(sheet: &str, line: usize) -> Result<String, String> {
 
 /// Open a URL in the desktop's browser, detached: the board never waits on it.
 fn open(url: &str) {
-    let _ = std::process::Command::new("xdg-open")
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    let _ = fleet_base::spawn(
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    );
 }
 
 /// An audit line for a change made from this terminal, under the local user (`hub_core::audit`).

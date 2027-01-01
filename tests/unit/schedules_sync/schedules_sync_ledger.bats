@@ -793,6 +793,19 @@ lrow() {
   assert_output --partial 'work: unknown option'
 }
 
+@test "work holds the job archive packed: its peak memory grows by less than half the archive's size, not the 3x a parsed archive takes (ar-12946)" {
+  mkdir -p "$(dirname "$LEDGER")"
+  echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
+  # The 2,000 finished runs the archive holds the records of.
+  seq 1000 2999 | jq -c '{forge: "github", repo: "o/game", id: ., attempt: 1, branch: "main", status: "completed",
+    conclusion: "success", created_at: "2025-11-06T09:00:00Z"}' > "$LEDGER"
+  holds_archive_packed "$SUBJECT" work o/game
+  # negative control: every run still gets its chain from the packed jobs
+  run "$SUBJECT" work o/game
+  run jq -c '[length, (map(.work_s) | unique)]' <<<"$output"
+  assert_output '[2000,[1200]]'
+}
+
 @test "work: a job cancelled while still queued waited until its cancel, and did no work (ar-11260)" {
   mkdir -p "$(dirname "$LEDGER")"
   echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
@@ -962,30 +975,22 @@ lrow() {
 @test "a pass holds the job archive packed: its peak memory grows by less than half the archive's size, not the 3x a parsed archive takes (ar-9664)" {
   game_files
   runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed success)" | page1
-  # 2,000 records of 6 jobs with 20 steps each, about 20 MB: the shape of the live archive, where steps are most of the bytes.
-  seed() {
-    mkdir -p "$(dirname "$JOBS")"
-    python3 -I - "$1" > "$JOBS" <<'PY'
-import json, sys
-step = lambda i: {"number": i, "name": f"Run step {i}", "conclusion": "success", "started_at": "2025-11-06T09:00:00Z", "completed_at": "2025-11-06T09:01:00Z"}
-job = lambda i: {"id": i, "name": f"job {i}", "conclusion": "success", "runner_name": "r1", "labels": ["self-hosted"], "created_at": "2025-11-06T09:00:00Z",
-                 "started_at": "2025-11-06T09:00:00Z", "completed_at": "2025-11-06T09:20:00Z", "url": f"https://gh/j/{i}", "steps": [step(s) for s in range(20)]}
-for r in range(int(sys.argv[1])):
-    print(json.dumps({"forge": "github", "repo": "o/game", "run_id": 1000 + r, "attempt": 1, "created_at": "2025-11-06T09:00:00Z", "source": "github",
-                      "complete": True, "fetched_at": "2025-11-06T09:30:00Z", "jobs": [job(j) for j in range(6)]}, separators=(",", ":")))
-PY
-  }
-  peak_kb() {
-    python3 -I -c 'import resource, subprocess, sys; subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL, check=True); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$SUBJECT"
-  }
-  seed 1
-  base=$(peak_kb)
-  seed 2000
-  size_kb=$(( $(stat -c %s "$JOBS") / 1024 ))
-  [ "$size_kb" -gt 15000 ]
-  full=$(peak_kb)
-  echo "archive ${size_kb} KB, peak ${base} -> ${full} KB" >&3
-  [ $(( full - base )) -lt $(( size_kb / 2 )) ]
+  holds_archive_packed "$SUBJECT"
   run jq -s 'map(select(.run_id >= 1000 and (.jobs | length) == 6)) | length' "$JOBS"
   assert_output 2000
+}
+
+@test "negative control: a job archive read with no reducer is refused, by read_jobs and by read_ledger, and reads nothing (ar-13088)" {
+  seed_archive 1
+  py() { PYTHONPATH="$REPO_ROOT/.local/src/schedules-sync" run python3 -c "from schedules_sync.ledger import *; from schedules_sync.config import JOBS_LEDGER; $1"; }
+  py 'read_jobs()'
+  assert_failure
+  assert_output --partial "missing 1 required positional argument: 'reduce'"
+  py 'read_ledger(path=JOBS_LEDGER, key=job_key)'
+  assert_failure
+  assert_output --partial 'the job archive is read by read_jobs, which takes a reducer'
+  # The same read with one: each record held as the reducer returns it.
+  py 'print(list(read_jobs(lambda r: len(r["jobs"]))[0].values()))'
+  assert_success
+  assert_output '[6]'
 }

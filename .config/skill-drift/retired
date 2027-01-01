@@ -1,6 +1,6 @@
 # Retired names: the identifiers (a command, a variable, a function, a file) a change removed, read by
 # skill-drift's WORDS check over every file git tracks in a checkout, code, tests and confs included
-# (`skill-drift --words DIR`). tests/lint.sh runs it in the public repo's PR gate; the private repo is
+# (`skill-drift --words DIR`). tests/integ/tree_scans.bats runs it in the public repo's PR gate; the private repo is
 # checked by the nightly --docs run, which scans both repos. The prose words the work flow retired
 # stay in ARCHITECTURE.md Words (`not:`), a docs-only check, since in code those words are also a
 # live subcommand (`notes ingest record`) or a sheet's Backlog.
@@ -43,3 +43,4 @@ ingest_bypass | - | 2026-12-08, ar-8168: the ingest exemption went; a watch red 
 notes-inbox-bypass | - | 2026-12-08, ar-8168: its admission.json row went with the exemption
 kblab item add --plan | kblab item plan | 2026-12-21, item plan is the one form for a plan's phases (ar-10880)
 FLEET_GH_LOW | GH_BUDGET_RESERVE | 2026-12-21, ar-11040: fleet-assess reads the gh wrapper's one reserve (lib/gh-budget.sh, ar-11760)
+regen-anchor.sh | sessions anchor | 2026-12-31, ar-13007: the anchors store writer is Rust in the fleet crate (session_registry/anchor/)

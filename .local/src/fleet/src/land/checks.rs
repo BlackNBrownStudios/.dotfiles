@@ -1,27 +1,20 @@
-//! agent-land's gh calls and check reads, as `agent-land store` ops. GitHub only: Forgejo has no run list or
-//! check watch a script reads here (its checks are `pr::head_checks`).
+//! agent-land's check reads, functions a landing calls (`gate::facts`, `gate::writes`) on its PR (`pr::Pr`). GitHub
+//! only: Forgejo has no run list or check watch a script reads here (its checks are `pr::head_checks`).
 //!
-//! - `gh [--pr-ref REF] -- ARGS...`: gh with its stderr held back unless it fails. Its stdout on success;
-//!   on a failure the stdout and the stderr each on its own stream, exit 1 (gh's own status, 8 for a pending
-//!   check, is not kept: only `pr-checks-watch` reads it).
-//! - `pr-checks-watch SECONDS POLL`: wait up to SECONDS on the PR's checks, as `gh pr checks --watch
+//! - `watch_live SECONDS POLL`: wait up to SECONDS on the PR's checks, as `gh pr checks --watch
 //!   --fail-fast` did: the last read's output on stdout; exit 0 all green, 1 a failed check or a failed read,
 //!   124 at SECONDS.
-//! - `pr-reopen`: close and reopen the PR; a failure's line on stdout, for `fail checks`, exit 1.
-//!
-//! `open_pending` is a function a landing calls (`gate::facts`), not an op: the open, non-draft PRs on BASE other
-//! than this one whose run is in flight, one `NUMBER HEAD-OID` a line; exit 1 when gh could not list them.
-//!
-//! Each op takes the landing as `--pr N --repo OWNER/REPO --fj HOST/OWNER/REPO --pr-ref OWNER/REPO#N`
-//! (`pr`'s flags), except `gh`, which takes `--pr-ref` alone. `pr-checks-watch` is read from a GitHub
-//! landing; `open_pending` has no answer to give with `--fj` set.
+//! - `reopen`: close and reopen the PR; a failure's line on stdout, for `fail checks`, exit 1.
+//! - `open_pending BASE`: the open, non-draft PRs on BASE other than this one whose run is in flight, one
+//!   `NUMBER HEAD-OID` a line; exit 1 when gh could not list them, and no answer with `fj` set.
 //!
 //! Why each piece is here:
 //! - gh's stderr is held back on a success: gh 2.105 writes an "event listen" hint to stderr on a successful
 //!   `pr view` and `api` call, which read into the PR fields and the attributed file list (2026-11-19).
 //! - gh from a checkout reaped under a running landing runs from / (`pr::reaped`, ar-9819).
 //! - The watch is the one sampling loop: GitHub sends no event the CLI can await, so a plain `gh pr checks`
-//!   (exit 8 while one is pending) runs every POLL seconds, which the gh wrapper routes to the App. The
+//!   (exit 8 while one is pending) runs every POLL seconds (the caller's `gh_wrap::poll_gap`, which slows as its
+//!   wait grows), which the gh wrapper routes to the App. The
 //!   wrapper never routes a `--watch`, so each watcher spent 4 GraphQL calls per 30 s of the human's own
 //!   budget. The clock is AGENT_LAND_CLOCK's file when set, so a test moves it without sleeping, else wall time.
 //! - A required status nobody has posted (EXPECTED) may wait on a person, so it is not in flight.
@@ -31,21 +24,10 @@ use std::time::Instant;
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use super::pr::{gh, gh_out, pause, reaped, Pr, PR_FLAGS};
+use super::pr::{gh, pause, reaped, Pr};
 use crate::kept::Ran;
-use fleet_base::call::{emit, strs, Call};
+use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
-
-/// The ops this module answers, each with the words it takes (gh takes any number).
-pub(super) const OPS: [(&str, usize); 3] = [("gh", 0), ("pr-checks-watch", 2), ("pr-reopen", 0)];
-
-/// The flags OP takes.
-pub(super) fn takes(op: &str, k: &str) -> bool {
-    match op {
-        "gh" => k == "--pr-ref",
-        _ => super::cli::arity(&OPS, op).is_some() && PR_FLAGS.contains(&k),
-    }
-}
 
 /// The exit `gh pr checks` gives while a check is pending.
 const PENDING: i32 = 8; // mechanism: gh's own exit for a pending check
@@ -131,14 +113,8 @@ impl Watch for Live<'_> {
     }
 }
 
-/// pr-checks-watch's exit: gh's own 0 and 1, `timeout`'s 124, and 1 for any other.
-fn watch_live(c: &Call, pr: &Pr) -> Result<i32, String> {
-    let secs = c.words[0]
-        .parse()
-        .map_err(|_| format!("{}: SECONDS is a whole number", c.op))?;
-    let poll = c.words[1]
-        .parse()
-        .map_err(|_| format!("{}: POLL is a whole number", c.op))?;
+/// The watch of PR's checks for up to SECS, read every POLL: gh's own 0 and 1, `timeout`'s 124, and 1 for any other.
+pub(super) fn watch_live(pr: &Pr, secs: u64, poll: u64) -> i32 {
     let mut live = Live {
         pr,
         clock: fleet_base::var("AGENT_LAND_CLOCK"),
@@ -148,15 +124,15 @@ fn watch_live(c: &Call, pr: &Pr) -> Result<i32, String> {
     if let Some(out) = out {
         emit(out.trim_end_matches('\n'));
     }
-    Ok(match rc {
+    match rc {
         0 | TIMED_OUT => rc,
         _ => NO_ANSWER,
-    })
+    }
 }
 
-/// pr-reopen: close and reopen, so GitHub sends a reopened event and starts the PR's pull_request runs
+/// Close and reopen, so GitHub sends a reopened event and starts the PR's pull_request runs
 /// (outage_retrigger). A reopen that fails leaves the PR closed, so its line names the command that reopens it.
-fn reopen(pr: &Pr) -> i32 {
+pub(super) fn reopen(pr: &Pr) -> i32 {
     match reopened(pr) {
         Ok(()) => 0,
         Err(why) => {
@@ -246,22 +222,6 @@ pub(super) fn open_pending(pr: &Pr, base: &str) -> Ran {
             .map(|row| format!("{row}\n"))
             .collect(),
     )
-}
-
-pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    let pr = Pr::of(c);
-    if c.op != "gh" {
-        let n = super::cli::arity(&OPS, &c.op).unwrap_or(0);
-        super::cli::words(c, n)?;
-    } else if c.words.is_empty() {
-        return Err(format!("{} takes gh's arguments", c.op));
-    }
-    Ok(match c.op.as_str() {
-        "gh" => gh_out(&c.words, None, &pr, true),
-        "pr-checks-watch" => watch_live(c, &pr)?,
-        "pr-reopen" => reopen(&pr),
-        op => return Err(format!("no op {op}")),
-    })
 }
 
 #[cfg(test)]
@@ -368,21 +328,6 @@ mod tests {
         // NEGATIVE CONTROL: this PR, a draft, a finished head and an EXPECTED status are never in flight.
         assert_eq!(rows(list), vec!["9 new", "10 run", "11 status"]);
         assert!(rows("[]").is_empty());
-    }
-
-    #[test]
-    fn a_call_the_op_does_not_know_is_refused() {
-        let call = |a: &[&str]| {
-            Call::parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &[]).unwrap()
-        };
-        assert!(dispatch(&call(&["gh"])).is_err());
-        assert!(dispatch(&call(&["pr-checks-watch", "--", "60"])).is_err());
-        assert!(
-            dispatch(&call(&["pr-open-pending", "--", "main"])).is_err(),
-            "now a function, not an op"
-        );
-        assert!(takes("gh", "--pr-ref") && !takes("gh", "--pr"));
-        assert!(takes("pr-reopen", "--fj") && !takes("pr-reopen", "--err"));
     }
 
     /// A reopen that fails after the close leaves the PR closed, so the line names the command that reopens it. This

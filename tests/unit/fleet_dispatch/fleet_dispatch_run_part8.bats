@@ -40,9 +40,6 @@ load 'run'
 
 @test "triage: a failed triage is named in the pass and turns a quiet pass FAILED, and the pass still runs" {
   stub fleet-triage '[ "$1" = triage ] && { echo "board unreadable"; exit 1; }; exit 0'
-  TRIAGE_FAILED='board unreadable' DRY=1
-  run settle NOOP 'nothing to do'
-  assert_output --partial 'triage failed (board unreadable); nothing to do'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'triage failed (board unreadable)'
 }
@@ -116,9 +113,8 @@ load 'run'
   # The judge call kills the pass itself, as the unit's RuntimeMaxSec does: the outermost ancestor of its command line (its
   # subshells share it). Never `pkill -o -f`: bats --jobs runs this file's tests side by side on CI, and the oldest pass on the
   # runner was another test's (ar-5747).
-  # The front (.local/bin/fleet-dispatch) execs the bash entry by its canonical path, so the pass process carries that
-  # path: pwd -P, since REPO_ROOT may reach the checkout through a symlink.
-  export PASS_CMD="$(cd "$REPO_ROOT" && pwd -P)/.local/src/fleet-dispatch/fleet-dispatch run"
+  # The front (.local/bin/fleet-dispatch) is a link to the binary, so the pass process's argv is the path this test runs.
+  export PASS_CMD="$REPO_ROOT/.local/bin/fleet-dispatch run"
   stub judge-stub 'p=$PPID pass=; while [ "$p" -gt 1 ]; do case "$(tr "\0" " " < /proc/$p/cmdline)" in *"$PASS_CMD"*) pass=$p ;; esac; p=$(sed "s/.*) //" /proc/$p/stat | cut -d" " -f2); done; kill -KILL "$pass"; sleep 5'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure 137
@@ -135,26 +131,6 @@ load 'run'
   # Negative control: no candidates step ahead of the probe.
   [[ $steps != *", candidates "*"s, room "* ]] || fail "the candidates snapshot was written before the probe: $steps"
   [ -s "$snap" ] || fail "a real pass wrote no candidates snapshot"
-}
-
-@test "a pass's tail write of the candidates snapshot runs only when the early write did not land or the judge wrote verdicts since" {
-  candidates_write() { echo candidates_write >> "$BATS_TEST_TMPDIR/writes"; }
-  CANDIDATES="$BATS_TEST_TMPDIR/candidates.jsonl" VERDICTS="$BATS_TEST_TMPDIR/verdicts.jsonl"
-  : > "$VERDICTS"; : > "$CANDIDATES"; touch -d '-1 minute' "$VERDICTS"; SECONDS=30
-  candidates_end_write
-  [ ! -e "$BATS_TEST_TMPDIR/writes" ] || fail "a quiet pass wrote the snapshot twice"
-  # A verdict the judge wrote since: the verdicts file is newer, so the tail reads the board again.
-  touch -d '+1 minute' "$VERDICTS"
-  candidates_end_write
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 1
-  # Negative control: a snapshot older than this pass (its early write failed, or the pass stopped before it) is written whole.
-  touch -d '-1 minute' "$VERDICTS" "$CANDIDATES"
-  candidates_end_write
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 2
-  # No snapshot at all, the same.
-  rm -f "$CANDIDATES"
-  candidates_end_write
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 3
 }
 
 @test "with no account room a pass routes a Sonnet-lane item to the source with room, and records the route" {

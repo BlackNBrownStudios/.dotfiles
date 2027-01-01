@@ -111,16 +111,20 @@ pub fn own_validate(c: &Ctx) -> Option<String> {
 /// The newest filed of ALL whose name starts with PREFIX and that reviews OURS; a bare PR number (pr_ref has no repo)
 /// matches by number.
 fn filed_for(all: &[Value], prefix: &str, ours: &str) -> String {
-    let bare = !ours.is_empty() && ours.bytes().all(|b| b.is_ascii_digit());
-    let matches = |it: &&Value| {
-        let pr = text(it, "review_pr").to_lowercase();
-        text(it, "slug").starts_with(prefix)
-            && (pr == ours || bare && pr.ends_with(&format!("#{ours}")))
-    };
+    let matches =
+        |it: &&Value| text(it, "slug").starts_with(prefix) && reviews(&text(it, "review_pr"), ours);
     all.iter()
         .filter(matches)
         .max_by_key(|it| text(it, "queued"))
         .map_or_else(String::new, |it| text(it, "slug"))
+}
+
+/// The PR a validate item records, REVIEW_PR, is OURS (lowercase); a bare PR number (pr_ref has no repo) matches by
+/// number.
+pub fn reviews(review_pr: &str, ours: &str) -> bool {
+    let pr = review_pr.to_lowercase();
+    let bare = !ours.is_empty() && ours.bytes().all(|b| b.is_ascii_digit());
+    pr == ours || bare && pr.ends_with(&format!("#{ours}"))
 }
 
 /// The head that would merge is SHA, or adds to it nothing but merges of the base that leave SHA's diff as it was
@@ -319,7 +323,7 @@ pub fn verdict(c: &mut Ctx, poll: u64) -> Gate {
         String::new()
     };
     let desc = json::head(&format!("{vslug}: {mark}{}", c.vnote), DESC_MAX).to_string();
-    if let Err(e) = c.op("pr-post-status", &[], &[&sha, state, review, &desc]) {
+    if let Err(e) = c.post_status(&sha, state, review, &desc) {
         // gate: al-verdict-gate
         return fail(
             "validate",
@@ -377,17 +381,8 @@ fn pr_owner_over(c: &Ctx) -> Option<(String, String)> {
 fn dequeue(c: &Ctx, vslug: &str, poll: u64) -> String {
     let pr = &c.pr;
     if c.fj.is_empty() {
-        let poll = poll.to_string();
-        let flags = [
-            "--base",
-            c.base.as_str(),
-            "--failed-by",
-            vslug,
-            "--poll",
-            &poll,
-        ];
         // Shown: its stderr says what it took off the PR.
-        let r = c.op_shown("pr-dequeue", &flags, &[]);
+        let r = c.drop_failed(&c.base, vslug, poll);
         if r.rc == 0 {
             r.out.trim_end_matches('\n').to_string()
         } else {
@@ -420,7 +415,9 @@ fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
     );
     let (item, requeue) = findings_owner(c);
     let item = &item;
-    let mut back = c.aq_do(&["set", item, &note]);
+    // The dequeue above is this verdict's, not a person's hold on the PR (dispatch/queued.rs standing).
+    let ours = format!("dequeued={}", c.head);
+    let mut back = c.aq_do(&["set", item, &note, &ours]);
     if requeue {
         back = back.and_then(|()| c.aq_do(&["move", item, "queued", "--cause", "reject"]));
     }

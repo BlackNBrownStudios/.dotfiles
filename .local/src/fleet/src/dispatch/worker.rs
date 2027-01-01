@@ -44,7 +44,9 @@ pub fn workflow_scope_held() -> bool {
     let file = setting("WORKFLOW_SCOPE_FILE", || {
         format!("{}/gh-workflow-scope", state_dir())
     });
-    let kept = std::fs::read_to_string(&file).unwrap_or_default();
+    // unreadable and unmovable: asked afresh and never written, so a failed gh call cannot write "no" over it
+    let read = crate::store::read_or_set_aside(Path::new(&file));
+    let kept = read.as_deref().unwrap_or_default();
     let mut f = kept.split_whitespace();
     let (at, was) = (
         f.next().and_then(|a| a.parse::<i64>().ok()),
@@ -64,9 +66,13 @@ pub fn workflow_scope_held() -> bool {
     } else {
         (now - ttl + retry, was)
     };
+    if read.is_none() {
+        return held;
+    }
     if let Some(dir) = Path::new(&file).parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    // lossy: a kept answer; a lost one only asks gh again on the next call
     let _ = std::fs::write(&file, format!("{at} {}\n", if held { "yes" } else { "no" }));
     held
 }
