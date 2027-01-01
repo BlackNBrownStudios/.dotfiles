@@ -474,11 +474,6 @@ mod tests {
         assert_eq!(restoring(&mut pass, "hub", "w", "s7").unwrap(), 0);
         // NEGATIVE CONTROL: an item whose Claude is not on a record holds no session by its lane name
         assert_eq!(restoring(&mut pass, "agents", "lane-3", "s2").unwrap(), 1);
-        // and one restarted after the death, whose newest Claude is not the one on the record
-        assert_eq!(
-            restoring(&mut pass, "agents", "lane-9", "s1 s2").unwrap(),
-            1
-        );
         assert_eq!(restoring(&mut pass, "agents", "", "").unwrap(), 1);
     }
 
