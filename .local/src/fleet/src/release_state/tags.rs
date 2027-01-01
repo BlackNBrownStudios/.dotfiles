@@ -699,21 +699,18 @@ fn section(text: &str, ver: &str) -> String {
 pub(super) mod tests {
     use super::*;
 
-    /// `git -C dir <args>` as a test user with no global config, a tag's creation time `at` when given.
+    /// `git -C dir <args>` in a fixture repo, a tag's creation time `at` when given.
     pub(in crate::release_state) fn sh(
         dir: &std::path::Path,
         at: Option<u64>,
         args: &[&str],
     ) -> String {
-        let mut c =
-            agent_core::forge::remote::git_cmd(dir, &["-c", "user.email=t@t", "-c", "user.name=t"]);
-        c.args(args).env("GIT_CONFIG_GLOBAL", "/dev/null");
+        use agent_core::git_fixture::{command, run};
+        let mut c = command(dir, args);
         if let Some(t) = at {
             c.env("GIT_COMMITTER_DATE", format!("@{t} +0000"));
         }
-        let out = fleet_base::output(&mut c).unwrap();
-        assert!(out.status.success(), "git {args:?}");
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
+        run(&mut c)
     }
 
     /// A tag line for first_tags: app tags out of version order by

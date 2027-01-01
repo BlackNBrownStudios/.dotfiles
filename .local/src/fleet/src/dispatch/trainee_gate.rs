@@ -751,13 +751,7 @@ mod tests {
             &["add", "-A"],
             &["commit", "-qm", "base"],
         ] {
-            let mut git = agent_core::forge::remote::git_cmd(
-                &r,
-                &["-c", "user.name=t", "-c", "user.email=t@t"],
-            );
-            git.args(["-c", "commit.gpgsign=false"]).args(a);
-            let ok = fleet_base::succeeds(&mut git);
-            assert!(ok, "git {a:?}");
+            agent_core::git_fixture::git(&r, a);
         }
         r
     }

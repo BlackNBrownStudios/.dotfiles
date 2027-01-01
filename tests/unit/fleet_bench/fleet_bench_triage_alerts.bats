@@ -81,6 +81,22 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
 }
 
 # 2026-12-07: ConvergenceDrift took 23 items in 7 days, one a host a firing, most closing as it cleared.
+@test "triage: a pod alert on many pods of one workload and node files one row, from the probe's own evidence (ar-13352)" {
+  alert_setup
+  local am="$SANDBOX/am"; mkdir -p "$am"
+  printf '#!/usr/bin/env bash\ncase "${!#}" in *Watchdog*) echo %s ;; *silenced=true*) echo "[]" ;; *) cat "%s/fleet.json" ;; esac\n' \
+    "'[{\"labels\":{\"alertname\":\"Watchdog\"}}]'" "$am" > "$am/curl"
+  chmod +x "$am/curl"
+  jq -n '[("sp2xq-t4k9w", "wwb22-7hn5c", "mx2mv-dx8l5") | {labels: {alertname: "ArcRunnerPodPendingOnNode", severity: "warning",
+      fleet: "fix", node: "msi-b550", pod: "forgejo-runner-\(.)"}}]' > "$am/fleet.json"
+  { echo 'TRIP exit 1 (want 0)'
+    PATH="$am:$PATH" SENTINEL_STATE="$am/none" "$BATS_TEST_DIRNAME/../../../.local/bin/alertmanager-fleet" --url https://am.example || [ $? = 1 ]
+  } > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_equal "$(grep '^check(alert): ' <<< "$output" | sed 's/ firing since .*//')" "check(alert): ArcRunnerPodPendingOnNode forgejo-runner/msi-b550"
+}
+
 @test "triage: an alert that came back after two closes on any host is one loop: one owner for its name, its other hosts nothing" {
   alert_setup
   local older old

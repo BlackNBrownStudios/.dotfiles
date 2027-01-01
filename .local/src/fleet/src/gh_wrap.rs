@@ -16,7 +16,8 @@
 //! stdout, as [`defer_read`]), a GH_RESERVE_CALLERS caller and, above the user's reserve, a FEED_CALLERS one
 //! run it on the user's token, any other exits 75
 //! (bucket deferred:app) and says when the App's budget returns. A caller that sets GH_APP_WAIT_UNTIL waits out
-//! a back-off or a spent budget that ends by then and reads on the App again ([`Gh::app_wait`]).
+//! a back-off or a spent budget that ends by then and reads on the App again ([`Gh::app_wait`]); the same
+//! deadline covers the user's budget ([`Gh::defer_read`], [`Gh::rate_wait`]), where a read the App is denied lands.
 //!
 //! Log: GH_CALLS_DIR/<day>.tsv, epoch, bucket (user | app:<owner> | user:app-error | user:app-denied |
 //! deferred:app | user:deferred | env), rc, caller script, $AGENT_QUEUE_ITEM, the command with values
@@ -43,7 +44,8 @@
 //! GitHub asks when it sends no Retry-After. A human at a terminal (stdin) never waits. A spent primary
 //! bucket waits until the reset the free rate_limit probe reads for that token, plus up to
 //! GH_RATE_JITTER_S so the waiters do not all fire at once, but only under a GH_RESERVE_CALLERS program
-//! and only when that reset is at most GH_RATE_WAIT_CAP_S away: any other read fails as before, and says why.
+//! with that reset at most GH_RATE_WAIT_CAP_S away, or for a caller whose GH_APP_WAIT_UNTIL it falls
+//! inside: any other read fails as before, and says why.
 //!
 //! Pace: a queue item's App reads go at once up to APP_PACE_BURST, then one per APP_PACE_S, in every process
 //! it runs ([`pace::pace_app`], GH_CALLS_DIR/app-pace), so one agent's loop cannot spend the installation's secondary
@@ -131,6 +133,12 @@ impl Knobs {
             reserve_callers: crate::var_or("GH_RESERVE_CALLERS", RESERVE_CALLERS),
         }
     }
+}
+
+/// The caller's GH_APP_WAIT_UNTIL (epoch seconds, one deadline for all its reads); None unset or not an epoch.
+fn wait_until() -> Option<i64> {
+    let until = fleet_base::var("GH_APP_WAIT_UNTIL");
+    crate::count(&until).filter(|_| until.len() <= 12)
 }
 
 /// A number below `n + 1`, for jitter: no two waiters draw the same one.
@@ -900,6 +908,10 @@ impl Gh {
         if rem >= reserve || reset <= now() || self.reserve_caller() {
             return false;
         }
+        if wait_until().is_some_and(|until| reset <= until) {
+            pause(reset - now() + 1 + below(self.k.rate_jitter_s)); // the new hour's budget answers it
+            return false;
+        }
         eprintln!(
             "gh: {rem} REST calls left, under the {reserve} kept for gates and merges; {} waits for the reset at {}",
             caller(),
@@ -942,7 +954,8 @@ impl Gh {
         let keep = self.reserve_by.clone();
         let reserve = self.reserve_caller();
         self.reserve_by = keep; // the log column names who spent the reserve, not who waited
-        if !reserve {
+        let until = wait_until();
+        if !reserve && until.is_none() {
             self.rate_why =
                 "its budget is spent, and only GH_RESERVE_CALLERS wait for the reset".into();
             return false;
@@ -963,7 +976,15 @@ impl Gh {
             self.rate_s = 0;
             return true;
         }
-        if reset - t > self.k.rate_wait_cap_s {
+        if let Some(until) = until.filter(|_| !reserve) {
+            if reset > until {
+                self.rate_why = format!(
+                    "its budget is spent until {}, past its GH_APP_WAIT_UNTIL",
+                    fleet_base::clock::local_clock(reset)
+                );
+                return false;
+            }
+        } else if reset - t > self.k.rate_wait_cap_s {
             self.rate_why = format!(
                 "its budget is spent until {}, past the {}s GH_RATE_WAIT_CAP_S",
                 fleet_base::clock::local_clock(reset),
@@ -1108,8 +1129,7 @@ impl Gh {
     /// that time is past it. A batch job that reads for minutes loses its whole result to one exit 75
     /// (ar-11280: day-log's nightly).
     fn app_wait(&self) {
-        let until = fleet_base::var("GH_APP_WAIT_UNTIL");
-        let Some(until) = crate::count(&until).filter(|_| until.len() <= 12) else {
+        let Some(until) = wait_until() else {
             return;
         };
         let Some(reset) = self.spent_reset.filter(|r| *r <= until) else {
