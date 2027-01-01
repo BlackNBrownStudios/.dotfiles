@@ -108,7 +108,9 @@ fn failed_at(record: &str, rev: &str, names: &[&str]) -> Vec<String> {
 
 pub(super) fn run(a: &[&str]) -> i32 {
     let Some(ctx) = Ctx::from_env(a) else {
-        return usage("bins build-named: run it as dotfiles-autopull --build <name>... (name at least one)");
+        return usage(
+            "bins build-named: run it as dotfiles-autopull --build <name>... (name at least one)",
+        );
     };
     let flock = crate::which("flock").is_some();
     let mut rc = 0;
@@ -154,10 +156,12 @@ impl Ctx {
 
     /// The names of `a` whose build failed at HEAD, read from this run's failure record.
     fn failed_at_head(&self, a: &[&str]) -> Vec<String> {
-        let Some(rev) = git(&self.repo, &["rev-parse", "-q", "--verify", "HEAD^{commit}"])
-            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
-            .filter(|r| !r.is_empty())
-        else {
+        let Some(rev) = git(
+            &self.repo,
+            &["rev-parse", "-q", "--verify", "HEAD^{commit}"],
+        )
+        .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+        .filter(|r| !r.is_empty()) else {
             return Vec::new();
         };
         let record = std::fs::read_to_string(&self.failed_out).unwrap_or_default();
@@ -182,7 +186,14 @@ impl Ctx {
         let head = git(&self.repo, &["rev-parse", "HEAD"])
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
             .unwrap_or_default();
-        self.say("--announce", &format!("~: {} failed to build at {}; the binary on disk is older", failed.join(" "), super::short(&head)));
+        self.say(
+            "--announce",
+            &format!(
+                "~: {} failed to build at {}; the binary on disk is older",
+                failed.join(" "),
+                super::short(&head)
+            ),
+        );
         1
     }
 }
