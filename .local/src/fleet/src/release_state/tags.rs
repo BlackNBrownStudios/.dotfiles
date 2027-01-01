@@ -1,6 +1,6 @@
 //! The tag reads release-state's native verbs, fleet-bench's release link and `agent-core project`
 //! make, and the `agent-core git-release` verbs the shell reads them by (core_cli/git_release.rs). The
-//! rules here have no shell twin since git-release.sh left bash; tests/unit/release_state*.bats pin
+//! rules here have no shell twin; tests/unit/release_state*.bats pin
 //! the verbs' output against fixtures of the same shape as the tests here.
 
 use fleet_base::ere::{glob, Ere};
@@ -26,8 +26,7 @@ pub fn release(v: &str) -> bool {
 
 /// Whether `repo` is a checkout of its own, which every git-release read needs: its `.git` is a
 /// directory, or a submodule's file naming its git dir under the parent's `.git/modules/`. A
-/// worktree's `.git` file names `.git/worktrees/` and is none. The shell asks it by
-/// `agent-core git-release checkout`.
+/// worktree's `.git` file names `.git/worktrees/` and is none.
 pub fn has_git(repo: &str) -> bool {
     if repo.is_empty() {
         return false;

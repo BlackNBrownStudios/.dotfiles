@@ -639,7 +639,12 @@ STUB
   assert_success
   run jq -c '.sandboxed_lane_pct | [.["7d"], .["28d"]]' <<<"$output"
   assert_output '[50,66.7]'
-  : > "$BENCH_CALLS"
+  # the same once the log has rotated
+  gzip -c "$BENCH_CALLS" > "$BENCH_CALLS.1.gz"; : > "$BENCH_CALLS"
+  run "$SUBJECT" kpi --json
+  run jq -c '.sandboxed_lane_pct | [.["7d"], .["28d"]]' <<<"$output"
+  assert_output '[50,66.7]'
+  rm "$BENCH_CALLS.1.gz"
   run "$SUBJECT" kpi
   assert_line '| sandboxed_lane_pct | - | - | - | - |'
 }

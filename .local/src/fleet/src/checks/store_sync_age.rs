@@ -134,7 +134,7 @@ fn add_commit_rate(log: &str, out: &mut Vec<String>) -> bool {
     for l in out.iter_mut().filter(|l| l.starts_with("unreadable:")) {
         *l = format!("agent store: {l}");
     }
-    let line = format!("store sync commits: {day} in 24 h (limit {DAY_COMMITS}) and {hour} in the last hour; what makes them: QUEUE.md, Troubleshooting");
+    let line = format!("store sync commits: {day} in 24 h (limit {DAY_COMMITS}) and {hour} in the last hour; what makes them: agent-queue docs/troubleshooting.md");
     out.insert(0, own_host(line, false));
     true
 }
@@ -312,7 +312,7 @@ fn local_age(o: &Opts, log: &str, what: &str, home: &str) -> (String, bool) {
                 fleet_base::clock::local_minute(d.as_secs() as i64).replacen('T', " ", 1)
             });
         return (
-            format!("{what}store sync stuck: a merge conflict with origin has stopped every sync since {since}; resolve it by hand (QUEUE.md, Troubleshooting)"),
+            format!("{what}store sync stuck: a merge conflict with origin has stopped every sync since {since}; resolve it by hand (agent-queue docs/troubleshooting.md)"),
             false,
         );
     }
@@ -323,7 +323,7 @@ fn local_age(o: &Opts, log: &str, what: &str, home: &str) -> (String, bool) {
         if let Some(first) = lost.first().filter(|f| Path::new(f).exists()) {
             return (
                 format!(
-                    "{what}store sync lost a side: {} item copy(s) the merge could not keep, first {}; diff each against the live item, re-apply what it should keep (agent-queue set), then delete the file (QUEUE.md, Troubleshooting)",
+                    "{what}store sync lost a side: {} item copy(s) the merge could not keep, first {}; diff each against the live item, re-apply what it should keep (agent-queue set), then delete the file (agent-queue docs/troubleshooting.md)",
                     lost.len(),
                     agent_core::paths::tilde_in(Path::new(home), Path::new(first))
                 ),

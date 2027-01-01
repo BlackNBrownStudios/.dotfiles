@@ -51,7 +51,7 @@ pub async fn kept() -> Result<Arc<Projects>, String> {
 fn shown(p: &Projects, q: &TableQuery) -> Value {
     let view = View::new::<Card>(&q.q, &q.s, &q.sort, &q.dir);
     let (cards, mut table) = view.summary(&p.cards);
-    table.links = hub_core::table::links(&cards);
+    table.beside(&cards);
     let mut out = projects::to_json(&Projects {
         cards: cards.into_iter().cloned().collect(),
         unlinked: p.unlinked.clone(),

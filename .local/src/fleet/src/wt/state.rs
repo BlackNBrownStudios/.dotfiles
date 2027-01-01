@@ -1,5 +1,5 @@
 //! A tree's tmux state across every server, the processes in it, and the reasons it still holds work,
-//! is occupied or may be reaped: ported from `.local/src/tmux/lib/worktree-state.sh` (P7b, ar-12270).
+//! is occupied or may be reaped.
 //! The queue and PR claims are [`super::claim`]'s.
 //!
 //! EVERY SERVER, not just this one. Agents run in `lab` while you sit in `hub` (tmx), so asking only

@@ -10,7 +10,7 @@ use fleet_base::json::{self, Value};
 pub(super) const SCHEMA: f64 = 2.0; // mechanism: the file format hub-core reads
 const UNREAD_SECS: i64 = 86_400; // mechanism: a day of failures is a login gone, not a blip; the watch pages on it
 /// About one heavy merge day of Actions (set for Actions pace, 2026-09-28).
-const PACE_SLACK_USD: f64 = 15.0; // mechanism: ported unchanged from agent-usage-budget.py
+const PACE_SLACK_USD: f64 = 15.0; // mechanism: the spend let through above an even pace
 const CAP_WARN: f64 = 0.9; // limit(cost): warn before the system refuses at its cap
 
 /// (project, lane) -> dollars, in the order first seen.

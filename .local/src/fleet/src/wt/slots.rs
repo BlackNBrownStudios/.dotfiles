@@ -1,5 +1,4 @@
-//! `wt new`'s slots and locks. Ported from worktree-rows.sh's wt_lock, wt_slot_take, wt_slot_drop,
-//! wt_slot_claimed, wt_slot_candidates and wt_next_slot (P7c, ar-12271).
+//! `wt new`'s slots and locks.
 //!
 //! A lock and a slot claim are each a symlink whose target is the holder's pid: `symlink` is atomic and
 //! carries the pid in the same step, where create-then-write leaves a window with a lock and no owner.

@@ -1,8 +1,8 @@
-//! The chain counts, each section on its own thread, and the pipeline snapshot's reads:
+//! The chain counts, each section on its own thread, and the pipeline snapshot's reads
+//! ([`pipeline_read`]; pipeline/ computes it):
 //!
 //! - `chain-counts --now T [--read-cache DIR]`: one `key=value` line per KPI_CHAIN entry, `?` when its
 //!   source cannot be read, in KPI_CHAIN's order. [`counts_now`] is the same count in process.
-//! - `pipeline-read --now T [--read-cache DIR]`: the pipeline snapshot (pipeline/ computes it).
 //!
 //! Every setting is conf.rs's; the fix watermark ([`counts_at`]'s `fix`) starts the links and
 //! reds_unfixed at a watch's fix.
@@ -18,24 +18,17 @@ use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const OPS: [&str; 2] = ["chain-counts", "pipeline-read"];
-
 const BOARD_KEYS: [&str; 3] = ["orphan_request_rows", "next_up_blocked", "done_inline_old"];
 
 pub(super) fn op(c: &Call) -> Option<i32> {
-    if !OPS.contains(&c.op.as_str()) {
+    if c.op != "chain-counts" {
         return None;
     }
     let result = (|| -> Result<i32, String> {
         let cache = super::ops::cache(c)?;
         let t = fleet_base::call::whole(c, "--now")?;
-        let (rc, out) = match c.op.as_str() {
-            "chain-counts" => (0, counts_now(t, &cache)),
-            "pipeline-read" => pipeline_read(t, &cache),
-            op => return Err(format!("{op}: no such op")),
-        };
-        io::out(&out);
-        Ok(rc)
+        io::out(&counts_now(t, &cache));
+        Ok(0)
     })();
     Some(result.unwrap_or_else(|e| {
         crate::stream::err_line(&format!("fleet-bench: store: {e}"));
@@ -71,7 +64,7 @@ pub(super) fn shared(t: i64, cache: &Cache) -> Cache {
     Cache::at(&cache.dir.display().to_string(), &share)
 }
 
-/// `pipeline-read`: the pipeline snapshot's status and compact JSON over its sources.
+/// The pipeline snapshot's status and compact JSON over its sources.
 pub(super) fn pipeline_read(t: i64, cache: &Cache) -> (i32, String) {
     pipeline(&Run::new(t, cache))
 }
@@ -84,7 +77,7 @@ pub(super) struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(t: i64, cache: &'a Cache) -> Run<'a> {
+    pub(super) fn new(t: i64, cache: &'a Cache) -> Run<'a> {
         Run { t, cache, fix: 0 }
     }
 

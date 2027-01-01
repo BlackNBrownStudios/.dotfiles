@@ -54,7 +54,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | `host` | null on this machine, else the worker it runs on |
 | `activity_line` | the ACTIVITY column on Fleet and Sessions: `activity` in `sessions/health.rs` names its words and their order |
 | `in_plan_mode`, `in_manual_mode`, `attached` | agent-panel's flags: plan mode, Claude's `default` (investigate-only) permission mode, its window is the one a client is looking at |
-| `open_job` | what its open background shell waits on, such as `gate`, `queue` (a gate waiting for its landing turn), `test`, `build`, `hung` (`sessions/waits.rs`) |
+| `open_job` | what its open background shell waits on, such as `gate`, `queue` (a gate waiting for its landing turn), `test`, `build`, `wait` (an event, such as `journalctl -f`), `hung` (`sessions/waits.rs`) |
 | `wait_min`, `wait_repo`, `wait_pr`, `wait_project` | a landing wait: minutes its gate has waited, and the repo, PR and project it lands when not the session's own |
 | `phase_runner`, `phase_queued` | the session running the queue item that holds its next phase; whether that item is still queued |
 | `wake` | the soonest thing that will wake it by itself, in words ("a one-shot cron <id> at Fri 04:33", "+N more"), else null |
