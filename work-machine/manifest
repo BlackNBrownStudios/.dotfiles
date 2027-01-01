@@ -1,5 +1,5 @@
 # work-machine/manifest: everything a work machine (DOTFILES_ROLE=work) carries from this repo.
-# work-deploy links these rows and removes every other dotfiles link; nothing from the private
+# work-deploy links these rows and removes a link of a row since dropped; nothing from the private
 # overlay and nothing of the agent fleet. A tool is off a work machine until a row here lists it.
 # Row forms (work-deploy --help): <path>, <dir>/ (each tracked file), <path> -> <dest>.
 
@@ -20,7 +20,6 @@
 work-machine/tmux.conf -> .tmux.conf
 # The fleet's tmux scripts stay off: world, worktree, tag, scratch and fleet panel code
 .local/src/tmux/ :!.local/src/tmux/tags.sh :!.local/src/tmux/sessionizer.sh
-.local/bin/rgs
 .local/bin/keys
 .config/kitty/
 .config/nvim/
@@ -34,8 +33,7 @@ work-machine/tmux.conf -> .tmux.conf
 .config/k9s/
 .config/lazydocker/
 
-# Keeping this machine current: autopull pulls the public repo and runs work-deploy
-.local/bin/dotfiles-autopull
+# Keeping this machine current: work-deploy pulls the public repo and links these rows (.zshrc runs it)
 .local/bin/work-deploy
 
 # Claude Code: the core rules and settings (hooks: large-read-guard and failed-output-note), and the generic skills
@@ -58,4 +56,3 @@ work-machine/CLAUDE.md -> .claude/CLAUDE.md
 .claude/skills/authoring/one-pager -> .claude/skills/one-pager
 .claude/skills/authoring/figma-use -> .claude/skills/figma-use
 .claude/skills/messaging/work-comms -> .claude/skills/work-comms
-.local/bin/machine-role

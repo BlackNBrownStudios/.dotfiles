@@ -469,37 +469,35 @@ impl Facts {
         Ok(f)
     }
 
-    /// Keep what the head changes in CI and, when it does, what its runs of the suite say. A check can be re-run on the
-    /// same head, so the re-read before the merge asks this again.
+    /// Keep what the head changes in CI and what its runs of the suite say. A check can be re-run on the same head, so
+    /// the re-read before the merge asks this again.
     fn read_ci(&mut self, at: &Place, pr: &Pr, ci: Option<String>) -> Result<(), String> {
-        let suite = match ci {
-            Some(_) => suite_runs(at, pr, &self.head)?,
-            None => None,
-        };
+        let suite = suite_runs(at, pr, &self.head)?;
         self.hold_ci(&at.repo, ci, suite);
         Ok(())
     }
 
-    /// Stop a PR that changes CI while its required check has not passed. A run by hand reports under the same check
-    /// names, skips the secret scan and can fail where the PR's own passed, so the PR's own run answers for the checks
-    /// it reports, and one by hand only for the full suite.
+    /// Hold every PR whose head has no green full run until --anyway, since the merge skips the queue's full test
+    /// (#7656), and stop one that changes CI while its required check has not passed. A run by hand reports under the
+    /// same check names, skips the secret scan and can fail where the PR's own passed, so the PR's own run answers for
+    /// the checks it reports, and one by hand only for the full suite.
     fn hold_ci(&mut self, repo: &str, ci: Option<String>, suite: Option<Suite>) {
         self.ci = ci;
-        let Some(what) = &self.ci else {
-            return;
-        };
         let (mut own, mut full) = (true, true);
         if let Some(s) = suite {
             self.unpassed.retain(|r| !s.gates.contains(r));
             own = s.own.unwrap_or(!s.full);
             full = s.full;
         }
-        if !own {
-            self.never.push(format!("it changes CI ({what}) and its own run of {SUITE} has not passed, whatever a run by hand says, so land it green or revert what broke CI"));
-        } else if !self.unpassed.is_empty() {
-            self.never.push(format!("it changes CI ({what}) and its required check has not passed, so land it green or revert what broke CI"));
-        } else if !full {
-            self.lacks.push(format!("it changes CI ({what}) and no full run passed on its head, only the smaller set a PR runs: gh workflow run {SUITE} -R {repo} --ref <its branch>, and again once that is green"));
+        if let Some(what) = &self.ci {
+            if !own {
+                self.never.push(format!("it changes CI ({what}) and its own run of {SUITE} has not passed, whatever a run by hand says, so land it green or revert what broke CI"));
+            } else if !self.unpassed.is_empty() {
+                self.never.push(format!("it changes CI ({what}) and its required check has not passed, so land it green or revert what broke CI"));
+            }
+        }
+        if !full {
+            self.lacks.push(format!("no full run passed on its head, only the smaller set a PR runs: gh workflow run {SUITE} -R {repo} --ref <its branch>, and again once that is green"));
         }
     }
 
@@ -635,8 +633,7 @@ fn suite_runs(at: &Place, pr: &Pr, head: &str) -> Result<Option<Suite>, String> 
 }
 
 /// The first of FILES, one path a line, that tests every other PR. Merging one red stops the queue for all of them
-/// (#7129, 2026-12-28), so its PR stays out until its required check passes, whatever the human says. One with no
-/// full run needs --anyway: #7656 was green on the set a PR runs and broke the queue's (2026-12-30).
+/// (#7129, 2026-12-28), so its PR stays out until its required check passes, whatever the human says.
 fn changes_ci(files: &str) -> Option<String> {
     let f = files
         .lines()

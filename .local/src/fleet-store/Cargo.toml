@@ -9,8 +9,8 @@ build = "build.rs"
 path = "src/lib.rs"
 
 [dependencies]
-# The one Ask type (agent-core asks.rs), the clock, the factory and the stages registry.
-agent-core = { path = "../agent-core" }
+# The one Ask type (agent-core asks.rs), the clock, the factory, the stages registry and the md reader (queue story files).
+agent-core = { path = "../agent-core", features = ["md"] }
 # JSON, EREs, clock, hashes, running a program: everything here that holds no fleet fact.
 fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }

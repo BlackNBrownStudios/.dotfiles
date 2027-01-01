@@ -343,6 +343,10 @@ pub struct Step {
     pub sha: Option<String>,
 }
 
+/// The `#why/` reasons of a security fix, the sec kind of `priority-reasons.tsv` (notes-cli
+/// `triage/priority.rs` `closest_reason`): an open access hole, or one exposed live now.
+pub const SECURITY_REASONS: [&str; 2] = ["why/access-hole", "why/live-exposure"];
+
 /// The prefix of an opencode session id, which a trainee run appends to an item's `sessions`.
 pub const TRAINEE_SESSION_PREFIX: &str = "ses_";
 
@@ -385,6 +389,20 @@ impl Item {
     pub fn ask_holds(&self) -> impl Iterator<Item = String> + '_ {
         self.tag_list()
             .filter_map(fleet_store::queue::gatetag::ask_id)
+    }
+
+    /// The id of its merge ask (`merge_ask: <id> <head>`, fleet `dispatch/mergeask.rs`): the
+    /// approval dispatch files for its green PR, which names the item nowhere else.
+    pub fn merge_ask(&self) -> Option<&str> {
+        self.extra_str("merge_ask")?.split_whitespace().next()
+    }
+
+    /// Whether the row it works is a security fix: its task's `#why/` reason is one of
+    /// `SECURITY_REASONS`.
+    pub fn works_security_row(&self) -> bool {
+        crate::spend_work::row_tags(&self.item_text)
+            .iter()
+            .any(|t| SECURITY_REASONS.contains(&t.as_str()))
     }
 
     /// Whether it is held on ask `id`.

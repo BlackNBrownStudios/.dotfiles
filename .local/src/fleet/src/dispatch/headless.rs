@@ -34,8 +34,8 @@ pub(crate) const OPS: &Ops = &[("headless-land", &["--held", "--remote"], 3, |c|
     })
 })];
 
-/// The start gate the bash side read (land_gate in lib/adopt.sh): a start is gated as a session's is, none
-/// under the dispatch hold or a runners hold, or this machine's own load (`why`, empty for none); under
+/// The start gate (settle_tree.rs land_gate): none while this machine goes down (its runners.<host> hold), or
+/// under its own load (`why`, empty for none); a dispatch or fleet-wide runners hold leaves a land to run; under
 /// the load with a fleet worker open (`remote`), a lander placed there lands it now instead.
 pub(super) struct Held<'a> {
     pub(super) why: &'a str,

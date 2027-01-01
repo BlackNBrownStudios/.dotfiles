@@ -14,7 +14,7 @@ chrono = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 project-map = { path = "../project-map" }
-agent-core = { path = "../agent-core", features = ["cli"] }
+agent-core = { path = "../agent-core", features = ["cli", "md"] }
 # The budget, holder-file and prompt readers, without the bash tools' fronts.
 fleet = { path = "../fleet", default-features = false }
 # The one plan reader (fleet_store::plans: live_plans asks it which plans are open), the queue, board keys, hosts and proof.

@@ -164,7 +164,7 @@ fn take(gates: &Gates) {
         .map(|r| r.or("raw", r.at("text")).text())
         .collect();
     let kinds = row_kinds(&raws.iter().map(String::as_str).collect::<Vec<_>>());
-    let (Some(kinds), Ok(verdicts)) = (kinds, latest()) else {
+    let Ok(verdicts) = latest() else {
         return;
     };
     let doc = super::verbs::judge_files().map(|f| f.1).unwrap_or_default();
