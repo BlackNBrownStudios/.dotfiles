@@ -432,3 +432,52 @@ STUB
   run fb pipeline --check held
   assert_success
 }
+
+# ar-13420: the reap returned a chain of four rowless deploy steps. Its unit's rows go to the outbox (notes exits 4),
+# which read as "got none", so only the first was filed and the three after it closed with no row.
+@test "returning a chain of rowless items files a row for each, in the outbox or on the board, each waiting on the one before (ar-13420)" {
+  story_notes
+  # chain <p>: queued items <p>1 <- <p>2 <- <p>3 with no row, the first after the live item up; calls.log starts empty.
+  chain() {
+    local n prev=up
+    for n in 1 2 3; do
+      "$AQ" add --project level --from item:up --after "$prev" --slug "$1$n" "check(deploy): adopt log $1$n" >/dev/null
+      "$AQ" set "$1$n" row= >/dev/null
+      prev=$1$n
+    done
+    : > "$NOTES_FIXTURE/calls.log"
+  }
+  adds() { grep -c '^notes ptask level --owner agent add ' "$NOTES_FIXTURE/calls.log"; }
+  "$AQ" add --project level --slug up "feat(menu): up" >/dev/null
+
+  chain step
+  echo 4 > "$NOTES_FIXTURE/story.rc"; echo 'inboxed: a line' > "$NOTES_FIXTURE/story.out"
+  # As the reap's held-rows step returns it.
+  AQ_RETURN_QUEUED=1 run "$AQ" return step1 --class wait --why "held in the queue (waits after up)"
+  assert_success
+  refute_output --partial "no board row was filed"
+  for n in 1 2 3; do assert_output --partial "step$n is returned to the outbox"; done
+  assert_equal "$(adds)" 3
+  # Each line names its item, so triage links the row it files, and waits on the item before it.
+  for n in 1 2 3; do assert_called "--detail=item: step$n"; done
+  assert_called "#after/lv-9"; assert_called "#after/step1"; assert_called "#after/step2"
+  # The wait holds while the line waits for triage. NEGATIVE CONTROL: once the line is gone with no row, it is dead.
+  echo '{"rows":[],"inbox":{"lines":[{"raw":"- [ ] x","item":"step1"}]}}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" gate after/step1 after/step2
+  assert_line --regexp '^pending +after/step1'
+  assert_line --regexp '^dead +after/step2'
+  rm "$NOTES_FIXTURE/board.json"
+
+  # A row notes files at once: each item names its own, and the next waits on that row's id.
+  rm "$NOTES_FIXTURE/story.rc" "$NOTES_FIXTURE/story.out"
+  chain row
+  AQ_RETURN_QUEUED=1 run "$AQ" return row1 --class wait --why "held in the queue (waits after up)"
+  assert_success
+  assert_equal "$(adds)" 3
+  prev=lv-9
+  for n in 1 2 3; do
+    assert_called "#after/$prev"
+    prev=$(sed -n 's/^row: .*://p' "$AGENT_QUEUE_DIR"/done/*/*-row$n.md)
+    [ -n "$prev" ] || fail "row$n names no row"
+  done
+}
