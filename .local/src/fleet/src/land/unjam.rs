@@ -47,9 +47,11 @@ const CLOSE_WAIT_S: u64 = 2; // mechanism: the pace of that retry
 const BY_SIGNAL: i32 = 128; // mechanism: the shell's exit contract
 /// The job names one line shows.
 const NAMES: usize = 4; // mechanism: the width of one line
+/// A queue that merged a PR this recently is moving. ci.md "Budgets" calls a gate past about an hour a CI bug.
+const MOVING_SECS: i64 = 3600; // mechanism: the words of one line, nothing is refused by it
 
 const PLACE_QUERY: &str = "query($o: String!, $r: String!) { repository(owner: $o, name: $r) {
-  defaultBranchRef { name target { ... on Commit { history(first: 1) { nodes { associatedPullRequests(first: 1) { nodes { number mergedAt } } } } } } }
+  defaultBranchRef { name target { ... on Commit { history(first: 20) { nodes { associatedPullRequests(first: 1) { nodes { number mergedAt timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason } } } } } } } } } }
   mergeQueue { url entries(first: 1) { totalCount nodes { enqueuedAt headCommit { oid } pullRequest { number title } } } }
   rulesets(first: 50) { nodes { databaseId enforcement rules(first: 1, type: MERGE_QUEUE) { totalCount } bypassActors(first: 20) { totalCount nodes { repositoryRoleDatabaseId repositoryRoleName actor { __typename } } } } } } }";
 
@@ -136,6 +138,8 @@ struct Place {
     queued: u64,
     front: Value,
     last: Value,
+    /// The newest of the last merges the queue itself made, Null for none: a forced one says nothing about the queue.
+    through: Value,
 }
 
 impl Place {
@@ -205,8 +209,14 @@ impl Place {
         let entries = queue.at("entries");
         self.queued = total(entries).ok_or("the queue's length was not in GitHub's answer")?;
         self.front = first(entries).clone();
-        let commit = first(base.at("target").at("history"));
-        self.last = first(commit.at("associatedPullRequests")).clone();
+        let commits = base.at("target").at("history").at("nodes").items();
+        let mut merges = commits
+            .iter()
+            .map(|c| first(c.at("associatedPullRequests")));
+        self.last = merges.clone().next().unwrap_or(&Value::Null).clone();
+        let through =
+            merges.find(|m| first(m.at("timelineItems")).at("reason").as_str() == Some("merged"));
+        self.through = through.unwrap_or(&Value::Null).clone();
         Ok(())
     }
 
@@ -370,10 +380,26 @@ impl Jobs {
         said.push(format!("{} passed", self.passed));
         format!("{}; {}", said.join(", "), self.url)
     }
+
+    /// The same jobs as bare counts, those that passed first.
+    fn counts(&self) -> String {
+        let mut said = vec![format!("{} passed", self.passed)];
+        for (jobs, what) in [
+            (&self.running, "running"),
+            (&self.waiting, "waiting"),
+            (&self.failed, "failed"),
+        ] {
+            if !jobs.is_empty() {
+                said.push(format!("{} {what}", jobs.len()));
+            }
+        }
+        said.join(", ")
+    }
 }
 
-/// The read-only report.
-fn report(at: &Place) {
+/// The read-only report. It gives back the front build's jobs, or why there are none to show.
+fn report(at: &Place) -> Result<Jobs, String> {
+    let mut front = Err("no PR is in the queue".to_string());
     let last = match at.last.at("number").text() {
         n if n.is_empty() || n == "null" => "the newest commit came from no PR".to_string(),
         n => format!("last merge #{n} {}", when(at.last.at("mergedAt"))),
@@ -390,7 +416,11 @@ fn report(at: &Place) {
             pr.at("title").text(),
             when(at.front.at("enqueuedAt"))
         ));
-        out(format!("build: {}", build(at)));
+        front = build(at);
+        out(format!(
+            "build: {}",
+            front.as_ref().map_or_else(String::clone, Jobs::line)
+        ));
         out(format!("page: {}", at.url));
     }
     out(match at.bypass {
@@ -401,12 +431,42 @@ fn report(at: &Place) {
         ),
         None => "bypass: not read, GitHub did not say who may bypass the ruleset".to_string(),
     });
+    front
+}
+
+/// What a forced merge costs: whether the queue is moving without it, the running work it throws away, and the test it
+/// skips.
+fn price(at: &Place, front: &Result<Jobs, String>) -> String {
+    let n = at.through.at("number").text();
+    let merged = at.through.at("mergedAt");
+    let moving = match merged.as_str().and_then(clock::jq_epoch) {
+        _ if !at.through.truthy() => {
+            "None of the newest merges came through the queue.".to_string()
+        }
+        None => "When the queue last merged a PR was not read.".to_string(),
+        Some(t) if clock::now_f64() as i64 - t < MOVING_SECS => {
+            format!("The queue is moving: it merged #{n} {}.", when(merged))
+        }
+        Some(_) => format!("The queue has merged nothing since #{n} {}.", when(merged)),
+    };
+    let lost = match front {
+        _ if at.queued == 0 => "No build is in flight.".to_string(),
+        Ok(j) => format!(
+            "A forced merge restarts every build in flight; the front one has {}.",
+            j.counts()
+        ),
+        Err(why) => format!("A forced merge restarts every build in flight; the front one: {why}."),
+    };
+    format!(
+        "{moving} {lost} It also skips the test against the latest {}: a bad one breaks {} for every PR behind it.",
+        at.base, at.base
+    )
 }
 
 /// What the front build waits on.
-fn build(at: &Place) -> String {
+fn build(at: &Place) -> Result<Jobs, String> {
     let Some(oid) = at.front.at("headCommit").at("oid").as_str() else {
-        return "GitHub has not made its test commit yet".into();
+        return Err("GitHub has not made its test commit yet".into());
     };
     let path = format!("repos/{}/commits/{oid}/check-runs?per_page=100", at.repo);
     let a = strs(&[
@@ -417,9 +477,9 @@ fn build(at: &Place) -> String {
         ".check_runs[] | {name, status, conclusion, details_url}",
     ]);
     match gh_text(&a, &at.pr("0")) {
-        Err(e) => format!("not read: {e}"),
-        Ok(s) if s.is_empty() => "no job has been created yet".into(),
-        Ok(s) => jobs(&s).line(),
+        Err(e) => Err(format!("not read: {e}")),
+        Ok(s) if s.is_empty() => Err("no job has been created yet".into()),
+        Ok(s) => Ok(jobs(&s)),
     }
 }
 
@@ -902,7 +962,7 @@ fn at_terminal(c: &Caller) -> bool {
 
 fn act(a: &Args) -> Result<i32, String> {
     let mut at = Place::load(&a.repo)?;
-    report(&at);
+    let front = report(&at);
     if !a.prs.is_empty() {
         at.read_required()?;
     }
@@ -912,6 +972,9 @@ fn act(a: &Args) -> Result<i32, String> {
     }
     if go.is_empty() && !a.close {
         return Err("none of these can be merged".into());
+    }
+    if !a.close {
+        out(price(&at, &front));
     }
     if !at_terminal(&Caller::load()) {
         return Err(format!(
@@ -932,7 +995,6 @@ fn act(a: &Args) -> Result<i32, String> {
     }
     at.unopened()?;
     let list = go.iter().map(|f| format!("#{}", f.n)).collect::<Vec<_>>();
-    out(format!("A forced merge skips the test against the latest {}: a bad one breaks {} for every PR behind it.", at.base, at.base));
     if !yes(&format!("Merge {} now?", list.join(", "))) {
         out("nothing was changed");
         return Ok(NO_ANSWER);
@@ -1121,6 +1183,70 @@ mod tests {
         );
     }
 
+    /// A place whose newest merges were made AGO seconds back, each by the queue ("merged") or not, two PRs queued.
+    fn merged(merges: &[(&str, i64)]) -> Place {
+        let now = clock::now_f64() as i64;
+        let rows = merges.iter().zip(5..).map(|((how, ago), n)| {
+            let at = clock::utc_z(now - ago);
+            format!(r#"{{"associatedPullRequests":{{"nodes":[{{"number":{n},"mergedAt":"{at}","timelineItems":{{"nodes":[{{"reason":"{how}"}}]}}}}]}}}}"#)
+        });
+        let rows = rows.collect::<Vec<_>>().join(",");
+        let ans = format!(
+            r#"{{"data":{{"repository":{{"defaultBranchRef":{{"name":"main","target":{{"history":{{"nodes":[{rows}]}}}}}},"mergeQueue":{{"url":"https://q","entries":{{"totalCount":2,"nodes":[]}}}},"rulesets":{{"nodes":[{{"databaseId":9,"enforcement":"ACTIVE","rules":{{"totalCount":1}}}}]}}}}}}}}"#
+        );
+        let mut at = Place::default();
+        at.read(&ans).unwrap();
+        at
+    }
+
+    #[test]
+    fn the_price_says_whether_the_queue_moves_by_its_own_merges_and_what_a_forced_one_throws_away()
+    {
+        let front = Ok(Jobs {
+            running: strs(&["unit 22"]),
+            passed: 44,
+            ..Jobs::default()
+        });
+        let moving = price(&merged(&[("merged", 120)]), &front);
+        assert!(
+            moving.starts_with("The queue is moving: it merged #5 ")
+                && moving.contains("(2m ago). "),
+            "{moving}"
+        );
+        assert!(
+            moving.ends_with("A forced merge restarts every build in flight; the front one has 44 passed, 1 running. It also skips the test against the latest main: a bad one breaks main for every PR behind it."),
+            "{moving}"
+        );
+        // the newest merge was forced, so the queue's own older one speaks
+        let forced = merged(&[("manual", 60), ("merged", 7200)]);
+        assert_eq!(forced.last.at("number").text(), "5");
+        let held = price(&forced, &front);
+        assert!(
+            held.starts_with("The queue has merged nothing since #6 ")
+                && held.contains("(2h ago). "),
+            "{held}"
+        );
+        let none = price(&merged(&[("manual", 60)]), &front);
+        assert!(
+            none.starts_with("None of the newest merges came through the queue. "),
+            "{none}"
+        );
+    }
+
+    #[test]
+    fn the_price_says_what_was_not_read_and_never_calls_that_queue_moving() {
+        let mut at = merged(&[]);
+        at.through = json::parse(r#"{"number":5,"mergedAt":null}"#).unwrap();
+        let said = price(&at, &Err("no job has been created yet".into()));
+        assert!(
+            said.starts_with("When the queue last merged a PR was not read. A forced merge restarts every build in flight; the front one: no job has been created yet. It also"),
+            "{said}"
+        );
+        at.queued = 0;
+        let said = price(&at, &Err("no PR is in the queue".into()));
+        assert!(said.contains(" No build is in flight. It also"), "{said}");
+    }
+
     #[test]
     fn the_jobs_group_by_what_they_wait_on_and_link_the_failed_run() {
         let row = |n: &str, s: &str, c: &str, run: &str| {
@@ -1137,6 +1263,10 @@ mod tests {
         assert_eq!(
             jobs(&lines.join("\n")).line(),
             "1 failed (lint), 1 waiting for a machine (unit 1), 1 running (integ), 1 passed; https://x/runs/2"
+        );
+        assert_eq!(
+            jobs(&lines.join("\n")).counts(),
+            "1 passed, 1 running, 1 waiting, 1 failed"
         );
         let many = strs(&["a", "b", "c", "d", "e", "f"]);
         assert_eq!(named(&many), "a, b, c, d and 2 more");
