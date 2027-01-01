@@ -28,7 +28,7 @@ use agent_core::cli::Logger;
 use agent_core::day::{self, Day};
 use agent_core::paths::subdirs;
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, FixedOffset, Local};
+use jiff::ZonedDateTime;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -104,7 +104,7 @@ pub enum Cmd {
 }
 
 pub fn run(p: &Profile, log: &Logger, cmd: Cmd) -> Result<i32> {
-    let now = Local::now().fixed_offset();
+    let now = &ZonedDateTime::now();
     match cmd {
         Cmd::Add {
             title,
@@ -122,7 +122,7 @@ pub fn run(p: &Profile, log: &Logger, cmd: Cmd) -> Result<i32> {
             };
             let day = match date {
                 Some(d) => parse_day(&d)?,
-                None => now.date_naive(),
+                None => day::of(now.datetime()),
             };
             let from = from
                 .or_else(|| std::env::var("AGENT_QUEUE_ITEM").ok())
@@ -151,7 +151,7 @@ pub fn run(p: &Profile, log: &Logger, cmd: Cmd) -> Result<i32> {
             let rows = list(p, since, unread, all);
             for e in &rows {
                 if json {
-                    println!("{}", e.json(p, now.date_naive()));
+                    println!("{}", e.json(p, day::of(now.datetime())));
                 } else {
                     println!("{}", e.line());
                 }
@@ -169,7 +169,7 @@ pub fn run(p: &Profile, log: &Logger, cmd: Cmd) -> Result<i32> {
             Ok(0)
         }
         Cmd::Migrate => {
-            let m = migrate(p, log, now.date_naive())?;
+            let m = migrate(p, log, day::of(now.datetime()))?;
             println!("{}", m.summary());
             refresh_inbox(p, log);
             Ok(if m.conflicts.is_empty() { 0 } else { 1 })
@@ -190,8 +190,8 @@ fn parse_day(s: &str) -> Result<Day> {
     day::parse(s).with_context(|| format!("'{s}' is not YYYY-MM-DD"))
 }
 
-fn stamp(t: DateTime<FixedOffset>) -> String {
-    t.format("%Y-%m-%dT%H:%M:%S%:z").to_string()
+fn stamp(t: &ZonedDateTime) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
 }
 
 // ---- where a day lives ----
@@ -450,7 +450,9 @@ impl Entry {
 fn mtime(path: &Path) -> String {
     fs::metadata(path)
         .and_then(|m| m.modified())
-        .map(|t| stamp(DateTime::<Local>::from(t).fixed_offset()))
+        .ok()
+        .and_then(|t| ZonedDateTime::try_from(t).ok())
+        .map(|t| stamp(&t))
         .unwrap_or_default()
 }
 
@@ -726,12 +728,7 @@ fn clean_body(body: &str) -> Result<String> {
 }
 
 /// File (or revise) a report in `inbox/<date>/`. Returns the file and the id.
-pub fn add(
-    p: &Profile,
-    log: &Logger,
-    new: &New,
-    now: DateTime<FixedOffset>,
-) -> Result<(PathBuf, String)> {
+pub fn add(p: &Profile, log: &Logger, new: &New, now: &ZonedDateTime) -> Result<(PathBuf, String)> {
     let title = new.title.trim();
     if title.is_empty() || title.contains('\n') {
         bail!("a report needs a one-line --title");
@@ -851,7 +848,7 @@ fn find(p: &Profile, id: &str) -> Result<Entry> {
 }
 
 /// Mark the report `id` read (kept as first read when it already is). Returns its file.
-pub fn read(p: &Profile, log: &Logger, id: &str, now: DateTime<FixedOffset>) -> Result<PathBuf> {
+pub fn read(p: &Profile, log: &Logger, id: &str, now: &ZonedDateTime) -> Result<PathBuf> {
     let e = find(p, id)?;
     if e.read.is_empty() {
         let _lock = p.lock(LOCK)?;

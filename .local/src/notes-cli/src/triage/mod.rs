@@ -600,7 +600,7 @@ fn now() -> i64 {
     std::env::var("INBOX_NOW")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or_else(|| chrono::Local::now().timestamp())
+        .unwrap_or_else(agent_core::now)
 }
 
 /// A row's string field, empty when it is absent or not a string.

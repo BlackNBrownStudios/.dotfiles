@@ -3,7 +3,7 @@
 //! still open at the window's end adds its current stay.
 
 use super::{Key, Row};
-use chrono::{DateTime, FixedOffset};
+use jiff::Timestamp;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
@@ -43,14 +43,10 @@ impl Stays {
         r: &mut Row,
         i: usize,
         key: &Key,
-        (since, ts, h24): (
-            DateTime<FixedOffset>,
-            DateTime<FixedOffset>,
-            DateTime<FixedOffset>,
-        ),
+        (since, ts, h24): (Timestamp, Timestamp, Timestamp),
     ) {
-        let inside = (ts - since.max(h24)).num_minutes().max(0);
-        self.dwell[i].push((ts - since).num_minutes());
+        let inside = ts.duration_since(since.max(h24)).as_mins().max(0);
+        self.dwell[i].push(ts.duration_since(since).as_mins());
         r.left_work_min_24h += inside;
         if let Key::Item(slug) = key {
             *self
@@ -66,9 +62,9 @@ impl Stays {
     /// stay added to what it left.
     pub(super) fn lanes(
         mut self,
-        at: &HashMap<Key, (&'static str, DateTime<FixedOffset>)>,
-        h24: DateTime<FixedOffset>,
-        to: DateTime<FixedOffset>,
+        at: &HashMap<Key, (&'static str, Timestamp)>,
+        h24: Timestamp,
+        to: Timestamp,
     ) -> Vec<Lane> {
         let mut out: Vec<Lane> = at
             .iter()
@@ -78,11 +74,11 @@ impl Stays {
             })
             .map(|(slug, step, since)| {
                 let mut min = self.items.remove(slug).unwrap_or_default();
-                *min.entry(step).or_default() += (to - since.max(h24)).num_minutes().max(0);
+                *min.entry(step).or_default() += to.duration_since(since.max(h24)).as_mins().max(0);
                 Lane {
                     item: slug.clone(),
                     step,
-                    here_min: (to - since).num_minutes(),
+                    here_min: to.duration_since(since).as_mins(),
                     min,
                 }
             })
@@ -100,8 +96,8 @@ impl Stays {
 mod tests {
     use super::*;
 
-    fn at(ts: &str) -> DateTime<FixedOffset> {
-        DateTime::parse_from_rfc3339(&format!("2026-11-05T{ts}:00-08:00")).unwrap()
+    fn at(ts: &str) -> Timestamp {
+        crate::moment::instant(&format!("2026-11-05T{ts}:00-08:00")).unwrap()
     }
 
     #[test]

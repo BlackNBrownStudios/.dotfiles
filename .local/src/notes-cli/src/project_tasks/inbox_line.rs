@@ -69,6 +69,6 @@ pub(crate) fn inbox_changed(p: &Profile) {
     }
     agent_core::files::report_write(
         &flag,
-        fs::write(&flag, format!("{}\n", chrono::Local::now().to_rfc3339())),
+        fs::write(&flag, format!("{}\n", crate::moment::now_text())),
     );
 }

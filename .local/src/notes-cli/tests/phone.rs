@@ -2,6 +2,7 @@
 //! the exit 3 miss that leaves the note byte-identical, two adds started together, carry-over by
 //! `notes today` and the `notes doctor` lines (phone section, daily headings).
 
+use agent_core::day;
 use agent_core::scratch::Scratch;
 use std::fs;
 use std::path::PathBuf;
@@ -25,10 +26,7 @@ impl Home {
     }
 
     fn today() -> String {
-        chrono::Local::now()
-            .date_naive()
-            .format("%Y-%m-%d")
-            .to_string()
+        day::text(day::today())
     }
 
     fn note_path(&self, date: &str) -> PathBuf {
@@ -118,6 +116,34 @@ fn every_verb_edits_the_phone_section_and_list_reads_it() {
     assert_eq!(code(&h.run(&["phone", "rm", "--exact", "buy milk"])), 0);
     assert!(!h.note().contains("buy milk"));
     assert!(h.note().contains("## Focus\n- [ ] work #high\n"));
+}
+
+/// The phone build is static and finds no zone files, so its local day comes from `TZ` as a POSIX
+/// rule, and is the UTC day under a name it cannot look up.
+#[test]
+fn add_lands_on_the_local_day_with_no_zone_files() {
+    let h = Home::new("zone");
+    let day_at =
+        |hours: i64| fleet_base::clock::utc_z(agent_core::now() + hours * 3600)[..10].to_string();
+    for (zone, ahead) in [("AAA-14", 14), ("BBB+12", -12), ("No/Such_Zone", 0)] {
+        let before = day_at(ahead);
+        let add = h
+            .cmd(&["phone", "add", zone])
+            .env("TZ", zone)
+            .output()
+            .unwrap();
+        assert_eq!(
+            code(&add),
+            0,
+            "{zone}: {}",
+            String::from_utf8_lossy(&add.stderr)
+        );
+        // Midnight in the zone may pass during the add.
+        let landed = [before, day_at(ahead)].iter().any(|d| {
+            fs::read_to_string(h.note_path(d)).is_ok_and(|n| n.contains(&format!("- [ ] {zone}\n")))
+        });
+        assert!(landed, "{zone}");
+    }
 }
 
 #[test]

@@ -11,8 +11,11 @@
 //! from the action, not the event's `stage` field, which older events lack.
 
 use crate::ingest::Event;
+use crate::moment;
 use agent_core::day;
-use chrono::{DateTime, Duration, FixedOffset};
+use jiff::civil::Time;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -264,7 +267,7 @@ fn finish_problems(r: &mut Row, notes: &HashMap<String, String>) {
     r.problems_n = r.problems.len();
     // By instant, not text: the record's offsets differ across a DST change.
     r.problems
-        .sort_by_key(|p| std::cmp::Reverse(DateTime::parse_from_rfc3339(&p.ts).ok()));
+        .sort_by_key(|p| std::cmp::Reverse(moment::instant(&p.ts)));
     r.problems.truncate(MAX_PROBLEMS);
 }
 
@@ -299,17 +302,13 @@ fn count_done(r: &mut Row, e: &Event) {
 }
 
 /// What the record holds in each step at `to`: the count, the oldest and the queue items.
-fn hold_open(
-    rows: &mut [Row],
-    at: &HashMap<Key, (&'static str, DateTime<FixedOffset>)>,
-    to: DateTime<FixedOffset>,
-) {
+fn hold_open(rows: &mut [Row], at: &HashMap<Key, (&'static str, Timestamp)>, to: Timestamp) {
     for (key, (s, since)) in at.iter().filter(|(_, (s, _))| *s != "done") {
         let Some(r) = rows.iter_mut().find(|r| r.step == *s) else {
             continue;
         };
         r.open += 1;
-        let age = (to - *since).num_minutes();
+        let age = to.duration_since(*since).as_mins();
         r.oldest_min = Some(r.oldest_min.map_or(age, |o| o.max(age)));
         if let Key::Item(slug) = key {
             r.items.push(slug.clone());
@@ -320,23 +319,19 @@ fn hold_open(
 /// Replay `events`, oldest first, over the window (`from`, `to`]: events after `to` are not
 /// read, so open and oldest are the state at `to`. The 1h and 6h figures measure back from `to`
 /// and stop at `from`; the 24h figures, dwell and problems are the whole window.
-pub fn replay(
-    events: &[Event],
-    from: DateTime<FixedOffset>,
-    to: DateTime<FixedOffset>,
-) -> (Vec<Row>, Vec<Lane>) {
-    let mut at: HashMap<Key, (&'static str, DateTime<FixedOffset>)> = HashMap::new();
+pub fn replay(events: &[Event], from: Timestamp, to: Timestamp) -> (Vec<Row>, Vec<Lane>) {
+    let mut at: HashMap<Key, (&'static str, Timestamp)> = HashMap::new();
     let mut rows = blank_rows();
     let mut stays = lanes::Stays::new(steps().len());
     let idx = |s: &str| steps().iter().position(|x| *x == s).unwrap_or(0);
-    let back = |h| (to - Duration::hours(h)).max(from);
+    let back = |h| (to - SignedDuration::from_hours(h)).max(from);
     let (h1, h6, h24) = (back(1), back(6), from);
     let mut notes: HashMap<String, String> = HashMap::new();
     let mut stories: HashSet<String> = HashSet::new();
-    let mut added: HashMap<String, DateTime<FixedOffset>> = HashMap::new();
+    let mut added: HashMap<String, Timestamp> = HashMap::new();
     let mut lead: Vec<i64> = vec![];
     for e in events {
-        let Ok(ts) = DateTime::parse_from_rfc3339(&e.ts) else {
+        let Some(ts) = moment::instant(&e.ts) else {
             continue;
         };
         if ts > to {
@@ -390,7 +385,7 @@ pub fn replay(
                         count_done(r, e);
                         if let Key::Item(i) = &m.key {
                             if s == "done" {
-                                lead.extend(added.get(i).map(|a| (ts - *a).num_minutes()));
+                                lead.extend(added.get(i).map(|a| ts.duration_since(*a).as_mins()));
                             }
                         }
                     }
@@ -431,12 +426,8 @@ fn since(events: &[Event], items: bool) -> Option<String> {
     events
         .iter()
         .filter(|e| !items || e.action.starts_with("item-"))
-        .find_map(|e| DateTime::parse_from_rfc3339(&e.ts).ok())
-        .map(|t| {
-            t.with_timezone(&chrono::Utc)
-                .format("%Y-%m-%dT%H:%M:%SZ")
-                .to_string()
-        })
+        .find_map(|e| moment::instant(&e.ts))
+        .map(|t| t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 
 /// `--from` and `--to` of `notes log --steps`: the window (from, to], `to` defaulting to now and
@@ -445,24 +436,23 @@ fn since(events: &[Event], items: bool) -> Option<String> {
 pub struct Window {
     /// The window's start: an RFC 3339 time or a YYYY-MM-DD day (its local midnight)
     #[arg(long, requires = "steps", value_parser = parse_when)]
-    pub from: Option<DateTime<FixedOffset>>,
+    pub from: Option<ZonedDateTime>,
     /// The window's end, same forms, so a bare-day --to ends at that day's midnight and leaves
     /// the day out; default now. Later events are not read, so open and oldest are the state
     /// then; the 1h and 6h figures count back from it
     #[arg(long, requires = "steps", value_parser = parse_when)]
-    pub to: Option<DateTime<FixedOffset>>,
+    pub to: Option<ZonedDateTime>,
 }
 
 /// A `--from` or `--to` value: an RFC 3339 instant, or a `YYYY-MM-DD` day read as its local
 /// midnight.
-pub fn parse_when(s: &str) -> Result<DateTime<FixedOffset>, String> {
-    if let Ok(t) = DateTime::parse_from_rfc3339(s) {
+pub fn parse_when(s: &str) -> Result<ZonedDateTime, String> {
+    if let Some(t) = moment::parse(s) {
         return Ok(t);
     }
     day::parse(s)
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .and_then(|t| t.and_local_timezone(chrono::Local).earliest())
-        .map(|t| t.fixed_offset())
+        .and_then(|d| moment::of_local(day::at(d, Time::midnight())))
+        .map(|t| t.to_zoned_datetime(TimeZone::system()))
         .ok_or_else(|| format!("`{s}` is neither an RFC 3339 time nor a YYYY-MM-DD day"))
 }
 
@@ -481,33 +471,35 @@ pub fn run(p: &crate::config::Profile, cmd: crate::cli::Cmd) -> anyhow::Result<i
 /// `{since, items_since, from, to, steps}`. The window is (`from`, `to`], `to` defaulting to now
 /// and `from` to 24 hours before `to`; a `from` after `to` exits 2.
 pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Result<i32> {
-    let to = w.to.unwrap_or_else(|| chrono::Local::now().fixed_offset());
-    let from = w.from.unwrap_or(to - Duration::hours(24));
+    let to = w.to.unwrap_or_else(ZonedDateTime::now);
+    let from = w
+        .from
+        .unwrap_or_else(|| &to - SignedDuration::from_hours(24));
     if from > to {
         eprintln!(
             "notes log --steps: --from {} is after --to {}",
-            from.to_rfc3339(),
-            to.to_rfc3339()
+            moment::text(&from),
+            moment::text(&to)
         );
         return Ok(2);
     }
     let events = crate::ingest::all(p);
-    let (rows, lanes) = replay(&events, from, to);
+    let (rows, lanes) = replay(&events, from.timestamp(), to.timestamp());
     if json {
         println!(
             "{}",
             serde_json::json!({
                 "since": since(&events, false),
                 "items_since": since(&events, true),
-                "from": from.to_rfc3339(),
-                "to": to.to_rfc3339(),
+                "from": moment::text(&from),
+                "to": moment::text(&to),
                 "steps": rows, "lanes": lanes
             })
         );
         return Ok(0);
     }
     // The column says 24h only when the window is the default one.
-    let (i, o) = if to - from == Duration::hours(24) {
+    let (i, o) = if to.duration_since(&from) == SignedDuration::from_hours(24) {
         ("in24h", "out24h")
     } else {
         ("inwin", "outwin")
@@ -546,8 +538,8 @@ pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Resul
     }
     println!(
         "minutes; window {} to {}; open is what the record holds at the end of it, from {}",
-        from.format("%Y-%m-%d %H:%M"),
-        to.format("%Y-%m-%d %H:%M"),
+        from.strftime("%Y-%m-%d %H:%M"),
+        to.strftime("%Y-%m-%d %H:%M"),
         events
             .first()
             .map_or("-", |e| e.ts.get(..16).unwrap_or(&e.ts))
@@ -577,8 +569,8 @@ mod tests {
         e
     }
 
-    fn now() -> DateTime<FixedOffset> {
-        DateTime::parse_from_rfc3339("2026-11-05T20:00:00-08:00").unwrap()
+    fn now() -> Timestamp {
+        moment::instant("2026-11-05T20:00:00-08:00").unwrap()
     }
 
     #[test]
@@ -612,11 +604,11 @@ mod tests {
 
     /// The default window: the 24 hours before `now()`.
     fn run(events: &[Event]) -> Vec<Row> {
-        replay(events, now() - Duration::hours(24), now()).0
+        replay(events, now() - SignedDuration::from_hours(24), now()).0
     }
 
-    fn at(ts: &str) -> DateTime<FixedOffset> {
-        DateTime::parse_from_rfc3339(&format!("2026-11-05T{ts}:00-08:00")).unwrap()
+    fn at(ts: &str) -> Timestamp {
+        moment::instant(&format!("2026-11-05T{ts}:00-08:00")).unwrap()
     }
 
     fn get<'a>(rows: &'a [Row], s: &str) -> &'a Row {
