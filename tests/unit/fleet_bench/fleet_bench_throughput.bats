@@ -318,7 +318,8 @@ epics_fixture() {
   printf '# Brief\n\nEpic: gm-1\n' > "$d/docs/briefs/b.md"
   printf 'epic: gm-1\n\n## Phases\n\n- [x] one\n- [ ] two\n- [ ] three\n' > "$SANDBOX/plans/p.md"
   printf '## Phases\n\n- [ ] only\n' > "$SANDBOX/other/loose.md"
-  export BENCH_PROJECTS_CMD=projects-stub BENCH_ROADMAP_CMD=roadmap-stub BENCH_ALL_ITEMS_CMD=all-items-stub
+  # BENCH_PROJECTS_CMD (every sheet counted) stays false: the epics page asks only where the projects are
+  export BENCH_PROJECT_DIRS_CMD=projects-stub BENCH_ROADMAP_CMD=roadmap-stub BENCH_ALL_ITEMS_CMD=all-items-stub
   export PLAN_DIRS="$SANDBOX/plans" RM="$SANDBOX/roadmap.json"
   jq -cn --arg d "$d" '[{name: "game", profile: "lab", dir: $d}]' > "$SANDBOX/projects.json"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/projects.json" > "$SANDBOX/bin/projects-stub"
@@ -416,7 +417,7 @@ epics_fixture() {
   BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
   run sort "$SANDBOX/roadmap.calls"
   assert_output $'game\nother'
-  # the stats read is asked for the one project too (ar-9942); a notes that filters (the stub) and one that ignores the name give its row alike
+  # the project list is asked for the one project too (ar-9942); a notes that filters (the stub) and one that ignores the name give its row alike
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ -z "$1" ] && cat "%s" || jq -c --arg n "$1" "map(select(.name == \$n))" "%s"\n' \
     "$SANDBOX/projects.calls" "$SANDBOX/projects.json" "$SANDBOX/projects.json" > "$SANDBOX/bin/projects-stub"
   : > "$SANDBOX/projects.calls"

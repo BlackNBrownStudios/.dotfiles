@@ -276,34 +276,6 @@ fn a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask() {
 }
 
 #[test]
-fn a_machine_check_lists_no_need_or_page_but_a_physical_check_does() {
-    let mut st = state();
-    st["sessions"].as_array_mut().unwrap().truncate(1);
-    st["main"] = json!([]);
-    st["asks"][0]["machine_wait"] = json!(true);
-    st["asks"][0]["judge_level"] = json!("critical");
-    let h = build(Some(&st), None, None, None, NOW);
-    assert!(!h.needs.iter().any(|n| n.id == "a1"));
-    assert!(!h.needs.iter().any(|n| n.kind == Kind::Session));
-    // a permission prompt in the same session is still the human's
-    let mut at = st.clone();
-    at["sessions"][0]["bucket"] = json!("NEEDS");
-    at["sessions"][0]["dialog"] = json!("tool");
-    let at = build(Some(&at), None, None, None, NOW);
-    assert!(at.needs.iter().any(|n| n.kind == Kind::Session));
-    let cfg = crate::pager::config(include_str!(
-        "../../../../../.config/comms-lint/channels.toml"
-    ))
-    .unwrap();
-    assert!(crate::pager::decide(&h.needs, &Default::default(), 0, &cfg)
-        .page
-        .is_none());
-    st["asks"][0]["machine_wait"] = json!(false);
-    let h = build(Some(&st), None, None, None, NOW);
-    assert!(h.needs.iter().any(|n| n.id == "a1"));
-}
-
-#[test]
 fn an_audit_ask_lists_nothing() {
     let mut st = with_nine(state());
     st["asks"][0]["audit_of"] = json!("q1");

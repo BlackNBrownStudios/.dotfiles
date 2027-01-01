@@ -66,8 +66,10 @@ pub(super) fn pace_app(calls_dir: &Path) {
         return;
     };
     let t = now();
+    // lossy: an unread file only gives each item a fresh burst, and the write below makes it readable again.
     let text = std::fs::read_to_string(&f).unwrap_or_default();
     let (wait, kept) = pace_slot(&text, &item, t);
+    // lossy: a lost slot only lets the next read go sooner; stderr here is gh's.
     let _ = write_private(&f, &kept);
     drop(lock);
     if wait > 0 {

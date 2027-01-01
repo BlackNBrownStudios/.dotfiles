@@ -185,8 +185,15 @@ const flst = { data: null, err: null, msg: {} };
 const relFlagsOn = () => st.tab === "releases" && !relDetail() && innerOf("releases", st.arg)[0] === "flags";
 
 // A flag's switch (the page's `rel-flip` control in its value cell): the value a click commits,
-// danger-styled when the flag guards auth or compliance, which asks first.
-VIEW_CTL["rel-flip"] = (c) => ` <button class="btn${c.flip.confirm ? " danger" : ""}" data-flip="${esc(c.target)}" data-to="${c.flip.to}"${c.flip.confirm ? " data-confirm" : ""}${pendingAttrs(`flip:${c.target}`, { lock: "flip" })}>${c.flip.to ? "Turn on" : "Turn off"}</button>`;
+// whose click is its confirm. A flag that guards auth or compliance is a danger bar that asks first
+// (actbar.js), keyed by the value too, so what it said leaves with the value it flipped.
+VIEW_CTL["rel-flip"] = (c) => {
+  const to = String(c.flip.to), label = c.flip.to ? "Turn on" : "Turn off", pending = `flip:${c.target}`;
+  if (!c.flip.confirm) return ` <button class="btn" data-flip="${esc(c.target)}" data-to="${to}"${pendingAttrs(pending, { lock: "flip" })}>${label}</button>`;
+  const [app, name] = c.target.split("/");
+  return " " + actBar(`${pending}:${to}`, ["flag-set"], { target: c.target, value: to }, flagsRefresh, {
+    label, pending, lock: "flip", danger: true, ask: `${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?` });
+};
 // A refused flip's words, in a row under its flag's row.
 function flagUnder(r, n) {
   const key = r.cells.find((c) => c.ctl?.ctl === "rel-flip")?.ctl.target, msg = key && flst.msg[key];
@@ -211,18 +218,15 @@ function relFlagsBlock() {
 // After a flip, the flags (every app's, or the open app's: one key) are read again.
 const flagsRefresh = () => queryStale("/api/settings/apps");
 
-// A flip is the `flag-set` action row, whose confirm is the click on a plain flag and a prompt on
-// a guarded one; then the commit is made and the page reads again (the row shows pending until
-// Flux applies it).
-async function flagsFlip(key, to, confirm) {
-  const [app, name] = key.split("/");
+// A plain flip is the `flag-set` action row: the commit is made and the page reads again (the row
+// shows pending until Flux applies it).
+async function flagsFlip(key, to) {
   if (mutating("flip")) return;
-  const ask = confirm ? `${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?` : true;
   flst.msg[key] = "";
   relst.render();
-  try { await mutate({ action: "flag-set", ask, pending: `flip:${key}`, params: { target: key, value: to }, throws: true }); }
+  try { await actSend({ action: "flag-set", pending: `flip:${key}`, params: { target: key, value: to }, throws: true }); }
   catch (e) { flst.msg[key] = e.message; }
-  if (relPage()) refreshAppFlags(); else flagsRefresh();
+  flagsRefresh();
 }
 
 // An app's page lists its own flags (/api/settings/apps?app=, hub_core::app_flags::of_app): the
@@ -230,7 +234,6 @@ async function flagsFlip(key, to, confirm) {
 // opens and at the Flags tab's cadence while it shows.
 const afst = { page: "", data: null, err: null };
 const appFlagsOn = () => st.tab === "releases" && !!relPage() && !relVer();
-const refreshAppFlags = flagsRefresh;
 
 function appFlags() {
   const d = afst.data;
@@ -276,7 +279,7 @@ function appStatus() {
 $("releases").addEventListener("click", (e) => {
   const t = e.target;
   const flip = t.closest("[data-flip]");
-  if (flip) { flagsFlip(flip.dataset.flip, flip.dataset.to, "confirm" in flip.dataset); return; }
+  if (flip) { flagsFlip(flip.dataset.flip, flip.dataset.to); return; }
   const win = t.closest("[data-flow-win]");
   if (win) { relFlowPick({ window: win.dataset.flowWin, from: "", to: "" }); return; }
   if (t.closest("a") || t.closest("button") || t.closest("summary") || t.closest("select")) return;
