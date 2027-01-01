@@ -59,21 +59,40 @@ load 'run'
   cmp -s "$SANDBOX/verdicts.before" "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a dry run wrote verdicts"
 }
 
-@test "run starts the queue head before any board row, on its repo, and the item records the session" {
-  run_room 1
+# ar-12890: every start of a multi-pick round paid the whole pick phase (p90 23 s) before its first launch; a local pick
+# now launches as it is placed. The pick's account read (`room --json`, which only a pick makes: a start carries
+# START_ORIGIN) is slowed, and each launch and each read's end is stamped.
+@test "run starts the queue head before any board row, on its repo, and the item records the session; each pick launches once it is placed, before the next pick ends (ar-12890)" {
+  run_room 2
   game_ready
   agent-queue add --project game --slug low-one --priority low "low"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides"
+  agent-queue add --project game --slug fix-sound --priority high "Fix the sound"
+  sed -i '2i if [ "$1 ${2:-}" = "room --json" ] \&\& [ -z "${START_ORIGIN:-}" ]; then command -p sleep 3; echo "pick-read-end $(date +%s.%N)" >> "$NOTES_FIXTURE/stamps.log"; fi' "$SANDBOX/bin/claude-acct"
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "wt-new $(date +%s.%N)" >> "$NOTES_FIXTURE/stamps.log"; echo "game-agent-1"'
+  # NEGATIVE CONTROL: the load gate holds the pass, so no pick launches however slow its reads
+  echo "$(( $(nproc) * 20 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'over the'
+  assert_not_called 'wt new'
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started game-agent-1: game: fix-menu'
-  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
+  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
+  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-sound"
   assert_not_called 'ptask game start fix crash on load'
   f=$(qitem running fix-menu)
   [ -n "$f" ] || fail "fix-menu is not running"
   assert_equal "$(qfield "$f" session)" lab:game-agent-1
   assert_equal "$(qfield "$f" account)" main
-  [ -n "$(qitem queued low-one)" ] || fail "only one start a pass"
+  [ -n "$(qitem queued low-one)" ] || fail "more starts than the room of 2"
+  local first last
+  first=$(awk '$1 == "wt-new" { print $2; exit }' "$NOTES_FIXTURE/stamps.log")
+  last=$(awk '$1 == "pick-read-end" { t = $2 } END { print t }' "$NOTES_FIXTURE/stamps.log")
+  [ -n "$first" ] && [ -n "$last" ] || fail "no stamps: $(cat "$NOTES_FIXTURE/stamps.log")"
+  awk -v a="$first" -v b="$last" 'BEGIN { exit !(a < b) }' || fail "the first launch ($first) came after the last pick's read ended ($last)"
 }
 
 @test "the model-lane pick reads the item's headline and #size tag, never its body or weight; the run logs the headline's area as its role (ar-10710)" {

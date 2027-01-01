@@ -7,6 +7,7 @@
 //!   hub ci hosts                  the same verdict per runner group, from the job archive
 
 use super::{filled, local, run, run_json, seam, settings, words};
+use agent_core::scratch::RunDir;
 use fleet_base::call::strs;
 use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
@@ -131,29 +132,10 @@ fn hosts(end: i64) -> Result<Value, String> {
     run_json(&seam("DAYLOG_HUB_CMD", &args)?, &[0])
 }
 
-/// A directory of this process's own, removed when it drops.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Scratch, String> {
-        use std::os::unix::fs::DirBuilderExt;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let p = std::env::temp_dir().join(format!("day-log-ci.{}.{n}", std::process::id()));
-        // private, and refused when the path is there: the tree in it is run
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&p)
-            .map_err(|e| format!("{}: {e}", p.display()))?;
-        Ok(Scratch(p))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// A directory of this process's own (private, never one already there: the tree in it is run),
+/// removed when it drops.
+fn scratch() -> Result<RunDir, String> {
+    RunDir::new("day-log-ci").map_err(|e| e.to_string())
 }
 
 /// scripts/ci/ci-cost.py as the base branch has it, so a stale checkout never measures. It runs from
@@ -171,13 +153,13 @@ fn cost(clone: &str, base: &str, day: &Day) -> Result<Value, String> {
             e => e.into(),
         });
     }
-    let tmp = Scratch::new()?;
-    let dir = tmp.0.display().to_string();
+    let tmp = scratch()?;
+    let dir = tmp.display().to_string();
     let x = run(&strs(&["tar", "-xf", "-", "-C", &dir]), &tree.out)?;
     if x.code != 0 {
         return Err(format!("scripts/ on {from}: {}", x.why()));
     }
-    let script = tmp.0.join("scripts/ci/ci-cost.py");
+    let script = tmp.join("scripts/ci/ci-cost.py");
     if !script.is_file() {
         return Err(format!("no scripts/ci/ci-cost.py on {from}"));
     }
