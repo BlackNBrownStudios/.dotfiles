@@ -406,35 +406,29 @@ STUB
   grep -qE '^row: [^ :]+:[^ ]+$' "$AGENT_QUEUE_DIR"/done/*/*-held-d.md || fail "the returned item does not name its new row"
   run fb pipeline --check held
   assert_success
-}
-
-# ar-13416: dotfiles-private#903's adopt item, parked by its session with an after: and requeued to land, sat queued
-# with no row: queue-held tripped on it and agent-queue return refused it.
-@test "an adopt-prs item with an open PR held after another goes back to a new board row with its PR, and --check held reads zero; a filer that files its item again gets none (ar-13416)" {
-  story_notes
-  mkdir -p "$SANDBOX/fb-bin"; ln -s "$AQ" "$SANDBOX/fb-bin/agent-queue"
-  fb() { PATH="$SANDBOX/fb-bin:$PATH" "$REPO_ROOT/.local/bin/fleet-bench" "$@"; }
-  "$AQ" add --project level --slug up "feat(menu): up" >/dev/null
-  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project level --from auto:adopt --tags adopt --slug pr-kblack0610-game-903 "chore(review): land PR 903" >/dev/null
-  AQ_PR_PROVEN=1 "$AQ" set pr-kblack0610-game-903 row= pr=kblack0610/game#903 after=up >/dev/null
+  # ar-13416: dotfiles-private#903's adopt-prs item, parked by its session with an after: and requeued to land, sat
+  # queued with no row: the check named it and every return was refused.
+  adopt=pr-kblack0610-game-903
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project level --from auto:adopt --tags adopt --slug "$adopt" "chore(review): land PR 903" >/dev/null
+  AQ_PR_PROVEN=1 "$AQ" set "$adopt" row= pr=kblack0610/game#903 after=up >/dev/null
   run fb pipeline --check held
   assert_failure 1
-  assert_output --partial "pr-kblack0610-game-903 (after up)"
+  assert_output --partial "$adopt (after up)"
   # NEGATIVE CONTROL: a filer that files its item again when due gets no row, so its gated return is refused.
-  "$AQ" set pr-kblack0610-game-903 from=auto:sweep >/dev/null
-  run "$AQ" return pr-kblack0610-game-903 --gate after/lv-9 --why "waits"
+  "$AQ" set "$adopt" from=auto:sweep >/dev/null
+  run "$AQ" return "$adopt" --gate after/lv-9 --why "waits"
   assert_failure
   assert_output --partial "it has no board row to carry a gate"
-  "$AQ" set pr-kblack0610-game-903 from=auto:adopt >/dev/null
+  "$AQ" set "$adopt" from=auto:adopt >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   # As the reap's held-rows step returns it.
-  AQ_RETURN_QUEUED=1 run "$AQ" return pr-kblack0610-game-903 --class wait --why "held in the queue (waits after up)"
+  AQ_RETURN_QUEUED=1 run "$AQ" return "$adopt" --class wait --why "held in the queue (waits after up)"
   assert_success
-  assert_output --partial "pr-kblack0610-game-903 is returned to its new board row"
+  assert_output --partial "$adopt is returned to its new board row"
   assert_called "#after/lv-9"
-  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-pr-kblack0610-game-903.md)
-  grep -qE '^row: [^ :]+:[^ ]+$' "$f" || fail "the returned item does not name its new row"
-  grep -qx 'pr: kblack0610/game#903' "$f" || fail "the returned item lost its PR"
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$adopt".md)
+  grep -qE '^row: [^ :]+:[^ ]+$' "$f" || fail "the returned adopt item does not name its new row"
+  grep -qx 'pr: kblack0610/game#903' "$f" || fail "the returned adopt item lost its PR"
   run fb pipeline --check held
   assert_success
 }

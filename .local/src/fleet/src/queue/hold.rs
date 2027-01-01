@@ -309,18 +309,14 @@ pub fn item_grant_names(f: &str) -> String {
     grant_names(&id, &text, &head(f, "plan"))
 }
 
-/// The machine filer whose item a return files a row for behind any gate, as a hand add's: adopt-prs files one
-/// item per PR, never again once it exists in any state (adopt.rs), so behind an `after:` with no row it sat
-/// queued, tripped queue-held and every return of it was refused (ar-13416).
+/// The machine filer whose item a return files a row for behind any gate: adopt-prs files one item per PR, never
+/// again (adopt.rs), so with no row it sat queued behind an `after:` and every return was refused (ar-13416).
 const ROW_FILER: &str = "auto:adopt";
 
-/// The machine filers whose item a return may file a row for while an ask holds it. validate files one item
-/// per head, never again once it exists in any state (validate.rs), so the row is the item's only home while
-/// the human decides (ar-12008). An epic's verify check is refiled
-/// by epic_verify_slug while tries remain, but an open story row refuses that add, so the row holds it
-/// too (verify-ucp-2079-35-t2 sat queued on ask J6myoM and tripped queue-held, ar-12626). The epic
-/// filer's other items (a plan chain, an answer follow-up) carry their own rows, so only a rowless one
-/// reaches this rule.
+/// The machine filers whose item a return files a row for only while an ask holds it. validate never files a
+/// head's item twice (validate.rs), so the row is its only home while the human decides (ar-12008). An epic's
+/// verify check is refiled while tries remain, but an open story row refuses that add, so the row holds it too
+/// (ar-12626). The epic filer's other items carry their own rows, so only a rowless one reaches this rule.
 const ASK_ROW_FILERS: [&str; 2] = ["auto:validate", "auto:epics"];
 
 /// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
