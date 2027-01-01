@@ -108,7 +108,7 @@ SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
 LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')
 # A bash call into a Rust store op: the tool run with `store`, or a wrapper that does. agent-core's
 # `store dir` and `store root` only name a path, so they are none.
-STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "_watch_store", "dispatch_store")
+STORE_WRAPPERS = ("aq_store", "acct_store", "_watch_store", "dispatch_store")
 STORE_CALL = re.compile(
     r"(?:\b(?:agent-queue|fleet-bench|fleet-sessions|claude-acct|agent-ask|fleet-shepherd|agent-land|fleet-dispatch)"
     r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s(?!\s*(?:dir|root)\b)'

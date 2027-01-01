@@ -129,7 +129,7 @@ fn u_folds_and_opens_the_tokens_fold_on_costs_and_goes_to_it_and_big_u_switches_
     assert_eq!(a.seek, None, "the section is on the page, so seek lands");
     a.handle(k(KeyCode::Char('U')));
     assert!(a.cv.tokens.day);
-    assert!(screen(&mut a, 100, 60).contains("yesterday:"));
+    assert!(screen(&mut a, 100, 60).contains("yesterday; snapshot"));
     a.handle(k(KeyCode::Char('u')));
     assert_eq!(a.cv.tokens.open, Some(false));
     // x clears the view, not the folds.
@@ -542,7 +542,7 @@ fn the_alerts_keys_switch_inner_tabs_move_open_filter_and_follow_a_fix_to_its_qu
     assert!(a.hints().contains("Enter open"), "{}", a.hints());
     // Enter opens the selected row's watch under it; j moves to the next row.
     a.handle(enter());
-    assert!(screen(&mut a, 160, 60).contains("What it checks the nightly on main"));
+    assert!(screen(&mut a, 160, 60).contains("What it checks: the nightly on main"));
     a.handle(key('j'));
     assert_eq!(
         a.av.selected(a.alerts.as_ref().unwrap())
