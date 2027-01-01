@@ -14,6 +14,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+/// The setting for how many minutes a coordinator may be gone (defaults.conf).
+const GRACE_KEY: &str = "FLEET_COORDINATOR_GONE_MIN";
 /// The label the coordinate skill sets at its start and removes before its own close.
 const LABEL: &str = "coordinator"; // mechanism: the name the skill writes
 /// The exit of a probe that could not check, apart from 1, a coordinator gone.
@@ -21,14 +23,14 @@ const UNREAD: i32 = 2; // mechanism: an exit code of the verb's contract
 
 /// The probe over this machine's ledger and state document.
 pub fn probe(now: i64) -> Shown {
-    let key = "FLEET_COORDINATOR_GONE_MIN";
     let state = agent_core::vocab::fleet_state_file();
-    view(whole(key, &ENV.value(key)).and_then(|min| gone(&LedgerPaths::here(), &state, min, now)))
+    judge(&LedgerPaths::here(), &state, &ENV.value(GRACE_KEY), now)
 }
 
 /// Exit 0 when no labelled coordinator is gone past the grace, 1 naming each one that is, 2 with an
 /// `unreadable: ` line when a source or the grace could not be read.
-fn view(found: Result<Vec<String>, String>) -> Shown {
+fn judge(l: &LedgerPaths, state: &Path, grace: &str, now: i64) -> Shown {
+    let found = whole(GRACE_KEY, grace).and_then(|min| gone(l, state, min, now));
     let (code, err) = match found {
         Ok(out) if out.is_empty() => return Shown::default(),
         Ok(out) => (
@@ -116,7 +118,7 @@ mod tests {
     use fleet_base::test_util::{write, Scratch};
 
     const T: i64 = 1_796_731_200;
-    const GRACE: i64 = 30;
+    const GRACE: &str = "30";
 
     /// A ledger with coordinators `a`, `b` and `c` labelled, `w` labelled something else, and `live`
     /// in the state document.
@@ -154,7 +156,7 @@ mod tests {
 
     fn judged(s: &Scratch) -> Shown {
         let l = LedgerPaths::under(s.join("shepherd"));
-        view(gone(&l, &s.join("state.json"), GRACE, T))
+        judge(&l, &s.join("state.json"), GRACE, T)
     }
 
     #[test]
@@ -213,6 +215,11 @@ mod tests {
         unread(&s, "watch.log");
         segment(&s, "live-h1", &line(5, "x:1  new: WORKING (-) sid=a"));
         assert_eq!(judged(&s), Shown::default());
+        // A grace that is no number checked nothing, so it is never exit 1, a coordinator gone.
+        let l = LedgerPaths::under(s.join("shepherd"));
+        let said = judge(&l, &s.join("state.json"), "soon", T);
+        assert_eq!(said.code, UNREAD);
+        assert!(said.err[0].starts_with("unreadable: FLEET_COORDINATOR_GONE_MIN"));
         for doc in ["{}", "not json"] {
             write(&s.join("state.json"), doc);
             unread(&s, "state.json");

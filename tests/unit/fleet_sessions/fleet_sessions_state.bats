@@ -422,25 +422,3 @@ seed_live() {
   assert_output 'usage: fleet-sessions mark <sid> <fact>'
   [ ! -e "$FLEET_SHEPHERD_DIR/sid-1" ]
 }
-
-@test "gone-coordinators reads the segmented watch.log, and what it cannot check is never exit 1 (ar-13451)" {
-  mkdir -p "$FLEET_SHEPHERD_DIR/labels" "${FLEET_STATE_FILE%/*}"
-  echo coordinator > "$FLEET_SHEPHERD_DIR/labels/co-1"
-  echo '{"sessions":[{"session_id":"co-1"}]}' > "$FLEET_STATE_FILE"
-  echo '2026-12-01 10:00  hub/x:1  gone sid=co-1' | "$REPO_ROOT/.local/bin/agent-core" seglog append "$FLEET_SHEPHERD_DIR/watch.log"
-  assert [ ! -e "$FLEET_SHEPHERD_DIR/watch.log" ]
-  run "$REPO_ROOT/.local/bin/fleet-sessions" gone-coordinators
-  assert_success
-  assert_output ''
-  # a setting only the passes use does not reach the probe
-  FLEET_IDLE_MIN=soon run "$REPO_ROOT/.local/bin/fleet-sessions" gone-coordinators
-  assert_success
-  FLEET_COORDINATOR_GONE_MIN=soon run "$REPO_ROOT/.local/bin/fleet-sessions" gone-coordinators
-  assert_failure 2
-  assert_output --partial 'unreadable: FLEET_COORDINATOR_GONE_MIN'
-  # NEGATIVE CONTROL: the same log with the session out of the document is a coordinator gone
-  echo '{"sessions":[]}' > "$FLEET_STATE_FILE"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" gone-coordinators
-  assert_failure 1
-  assert_output --partial 'co-1 (hub/x:1, gone 2026-12-01 10:00)'
-}
