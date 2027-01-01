@@ -20,7 +20,7 @@
 //! drift counts the queue items the record and the queue folders place apart: at another step, held
 //! by the record but gone from the queue, or queued after the record began with no event of it. A fleet
 //! worker's closes reach the lease holder's record through fleet-dispatch's worker_records, and every
-//! machine reads that record (pipeline-read, src/bench/native/chain_run.rs steps_record), so a gap that stays is an event no writer sent.
+//! machine reads that record (src/bench/native/chain_run.rs steps_record), so a gap that stays is an event no writer sent.
 //!
 //! Each step also carries score (its measure over its bound), verdict (stopped, over at 1 or more,
 //! near at 0.8 or more, ok; "-" with no bound or no measure, never ok), why (the top 3 reasons as
@@ -50,7 +50,7 @@
 //! queued (the queued step's wip), holder (the fleet lease holder now, which
 //! runs promote; null when unread)}; null when the chain event log cannot be read. Why: the promote box on the Flow rail had only a move count (plan why-doesnt-promotehave-any-gentle-graham).
 //!
-//! The reads are gathered by `store pipeline-read` (src/bench/native/chain_run.rs, the step record as the lease holder
+//! The reads are gathered by `pipeline_read` (src/bench/native/chain_run.rs, the step record as the lease holder
 //! replays it, ar-7910) and computed here, in process (src/bench/pipeline/, which also holds the stage registry
 //! check, the 24h counts over the ingest record and the intake runner's passes). Each source goes in only when
 //! its command answered, so one that did not leaves its numbers null.

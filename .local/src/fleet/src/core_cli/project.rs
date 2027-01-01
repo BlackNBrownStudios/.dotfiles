@@ -5,33 +5,27 @@
 //! - `map-file`: the registry's path; `wt-root`: where worktrees live (`$WT_ROOT`, else ~/.worktrees)
 //! - `canonical NAME`: the key NAME spells, else its last path segment without a leading dot
 //! - `lookup NAME`: the key NAME spells; exit 1 when no entry names it
-//! - `index-json`: every spelling as one `{"<spelling>": "<key>"}` object
 //! - `of-repos-json NAME...`: `{"<NAME>": "<canonical>"}` for forge repo names
-//! - `of-code CODE`: the project whose row ids carry CODE; `codes`: every code, `|`-joined
-//! - `epic-of FILE`: the project of the plan FILE's `epic: <code>-<N>` line
 //! - `board NAME`: the notes board NAME's rows go on; `slug NAME`: NAME's short name
 //! - `for-path [PATH]`: the project PATH (default the cwd) belongs to
 //! - `repo-name P`, `repo-path P`: P's repo key (else P) and its checkout path
-//! - `field P KEY`: a scalar of P's tracker; `inherited P KEY`: that, else the one value its projects share
+//! - `field P KEY`: a scalar of P's tracker
 //! - `lab-names REPO`: REPO and every project whose repo it is, mapped ones only (nothing for an unmapped REPO)
-//! - `all-keys`: every project key; `keys`: those this machine lists; `anchor-keys`: those with a directory
+//! - `keys`: the project keys this machine lists; `anchor-keys`: those with a directory
 //! - `dir-key KEY`: the key a session in KEY's directory resolves to (its repo for a pathless key)
 //! - `known NAME`: exit 0 when NAME is a key, 1 when not, 2 with no registry
 //! - `visible KEY`: exit 0 when this machine lists it; `work-machine`: exit 0 on a client's machine
-//! - `machine-profile`: this machine's notes profile (`$PROJECT_MACHINE_PROFILE` stands in)
 //! - `release-tag P`, `release-version P`: the newest shipped tag and its `v<version>`
 //! - `release-tags-since P [DAY]`: `vX.Y.Z` of each release tagged on or after DAY
 //!   (default `$RELEASE_NOTES_SINCE`, else 2026-11-11), lowest first
 //! - `version-owner P [SHIPPED [PARENT]]`: tag, parent, unread or sheet (stages.md, "Versions")
-//! - `release-cut P`: exit 0 when release-window cuts P; `checkout-missing P`: exit 0 printing the
-//!   path when no git checkout of P is there, 1 when one is
 //! - `timeline [--days N] NAME`: one JSON object of NAME's commits, PRs, CI runs and release tags in
 //!   the last N days (1 to 30, default 7), the facts hub_core::timeline joins ([`crate::timeline`]);
 //!   schedules-sync is `$SCHEDULES_SYNC`, else the one on PATH
 //!
 //! With no registry each answers by the registry-free rules: canonical and for-path by the last
 //! path segment, slug by [`project_map::slug_of`], repo-name and dir-key the name itself, lab-names
-//! REPO alone, `{}` for index-json, nothing for the rest; visible says yes, the others with an exit say no.
+//! REPO alone, nothing for the rest; visible says yes, the others with an exit say no.
 
 use super::{print_lines, usage};
 use fleet_base::json::Value;
@@ -46,8 +40,6 @@ fn answer(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<Vec<Strin
         ("canonical", [name]) => {
             vec![reg.map_or_else(|| project_map::bare_name(name), |r| r.canonical(name))]
         }
-        ("of-code", [code]) => some(reg.and_then(|r| r.of_code(code)).map(str::to_string)),
-        ("codes", []) => vec![reg.map(|r| r.codes().join("|")).unwrap_or_default()],
         ("board", [name]) => some(reg.and_then(|r| r.board(name))),
         ("slug", [name]) => vec![reg.map_or_else(|| project_map::slug_of(name), |r| r.slug(name))],
         ("for-path", [path]) => vec![for_path(reg, path)],
@@ -57,13 +49,10 @@ fn answer(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<Vec<Strin
             "WT_ROOT",
             &format!("{}/.worktrees", fleet_base::var("HOME")),
         )],
-        ("index-json", []) => vec![index_json(reg)],
         ("of-repos-json", names) => vec![of_repos_json(reg, names)],
-        ("epic-of", [file]) => some(epic_of(reg, file)),
         ("repo-name", [p]) => vec![reg.map_or(*p, |r| r.repo_name(p)).to_string()],
         ("repo-path", [p]) => some(reg.and_then(|r| r.repo_path(p)).map(str::to_string)),
         ("field", [p, k]) => full(reg.map(|r| r.field(p, k))),
-        ("inherited", [p, k]) => full(reg.map(|r| r.inherited(p, k))),
         ("lab-names", [repo]) => reg.map_or_else(
             || vec![repo.to_string()],
             |r| {
@@ -72,7 +61,6 @@ fn answer(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<Vec<Strin
                 names
             },
         ),
-        ("all-keys", []) => reg.map(Registry::keys).unwrap_or_default(),
         ("dir-key", [k]) => vec![reg
             .and_then(|r| r.pathless_repo(k))
             .unwrap_or(k)
@@ -107,7 +95,6 @@ fn machine_exits(reg: Option<&Registry>, r: &Registry, verb: &str, args: &[&str]
             let me = machine().profile();
             i32::from(!r.work_profiles().any(|p| p == me))
         }
-        ("machine-profile", []) => say(vec![machine().profile()]),
         ("keys", []) => say(visible_keys(reg)),
         ("anchor-keys", []) => say(anchor_keys(reg)),
         _ => return None,
@@ -152,13 +139,6 @@ fn release_exits(r: &Registry, verb: &str, args: &[&str]) -> Option<i32> {
             let owner = version::owner(r, &scope::cut_rows(), p, &shipped, parented);
             say(vec![format!("{owner:?}").to_lowercase()])
         }
-        ("release-cut", [p]) => i32::from(scope::cut_rows().get(p).is_none()),
-        ("checkout-missing", [p]) => {
-            if !version::checkout_missing(r, p) {
-                return Some(1);
-            }
-            say(vec![scope::repo_path(r, p)])
-        }
         _ => return None,
     })
 }
@@ -187,18 +167,6 @@ pub(crate) fn anchor_keys(reg: Option<&Registry>) -> Vec<String> {
         .collect()
 }
 
-/// The name index as one JSON object, `{}` with no registry.
-fn index_json(reg: Option<&Registry>) -> String {
-    let mut idx: Vec<(&str, &str)> = reg.into_iter().flat_map(|r| r.spellings()).collect();
-    idx.sort_unstable();
-    Value::obj(
-        idx.into_iter()
-            .map(|(s, k)| (s, Value::Str(k.into())))
-            .collect(),
-    )
-    .to_json()
-}
-
 /// `{"<name>": "<canonical>"}` for each non-empty name.
 fn of_repos_json(reg: Option<&Registry>, names: &[&str]) -> String {
     let canon = |n: &str| reg.map_or_else(|| project_map::bare_name(n), |r| r.canonical(n));
@@ -209,14 +177,6 @@ fn of_repos_json(reg: Option<&Registry>, names: &[&str]) -> String {
         }
     }
     Value::obj(m).to_json()
-}
-
-/// The project whose row code the plan's `epic: <code>-<N>` line carries.
-fn epic_of(reg: Option<&Registry>, file: &str) -> Option<String> {
-    let text = std::fs::read_to_string(file).ok()?;
-    let id = crate::plans::epic_id(&text)?;
-    let code = id.rsplit_once('-')?.0;
-    reg?.of_code(code).map(str::to_string)
 }
 
 /// The project `path` belongs to: the registry's answer, else its last path segment.

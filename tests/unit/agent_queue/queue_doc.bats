@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
-# QUEUE.md (private overlay, ~/.config/agentctl/) defines seven rows of ARCHITECTURE.md's Flows
-# table: Queue states, Admission, the Fleet lease, Doors, Outbox to
-# board, Red triage and Alert ownership. Its Proposals section is no Flows row: no watch could
+# QUEUE.md (private overlay, ~/.config/agentctl/) defines six rows of ARCHITECTURE.md's Flows
+# table: Queue states, Admission, Doors, Outbox to board, Red triage and Alert ownership; the
+# Fleet lease row is the public .local/src/agent-queue/docs/lease.md, read here beside them because
+# its lists name private runner confs. Its Proposals section is no Flows row: no watch could
 # probe it (QUEUE.md "Proposals"). Each test here reads
 # one section's enumerable facts (a state, a source, a verb, a default, a lane) and the code that
 # implements it, from the files as text, so the section cannot drift from agent-queue (its Rust, fleet src/queue),
@@ -15,6 +16,7 @@ setup() {
   PUB="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
   PRIV="${QUEUE_DOC_PRIVATE_REPO:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private}"
   DOC="$PRIV/.config/agentctl/QUEUE.md"
+  LEASE="$PUB/.local/src/agent-queue/docs/lease.md"
   [ -f "$DOC" ] || skip "no private overlay at $PRIV"
   AQ_STORE="$PUB/.local/src/fleet/src/queue/store.rs"
   AQ_ADMIT="$PUB/.local/src/fleet/src/queue/admit.rs"
@@ -68,16 +70,16 @@ native_lease_verbs() {
   # A verb (fleet src/dispatch/verbs.rs) checks the lease in its own module.
   code=$(native_lease_verbs | sort)
   [ -n "$code" ]
-  doc=$(section 'The fleet lease' | grep -m1 -oE '`fleet-dispatch run`[^(]*check the same lease' |
+  doc=$(grep -m1 -oE '`fleet-dispatch run`[^(]*check the same lease' "$LEASE" |
     grep -oE '`[a-z -]+`' | tr -d '`' | sed 's/^fleet-dispatch //' | sort)
-  [ -n "$doc" ] || { echo "QUEUE.md 'The fleet lease' lost its '\`fleet-dispatch run\`, ... check the same lease' sentence"; return 1; }
+  [ -n "$doc" ] || { echo "lease.md lost its '\`fleet-dispatch run\`, ... check the same lease' sentence"; return 1; }
   run diff <(echo "$doc") <(echo "$code")
   assert_success
 }
 
 @test "Fleet lease: the TTL and the no-network margin are fleet-lease's" {
   local body
-  body=$(section 'The fleet lease')
+  body=$(cat "$LEASE")
   [ "$(grep -oE 'TTL [0-9]+ s' <<<"$body" | grep -oE '[0-9]+')" = "$(rust_const TTL_S)" ]
   [ "$(grep -oE 'more than [0-9]+ s from expiry' <<<"$body" | grep -oE '[0-9]+')" = "$(rust_const MARGIN_S)" ]
 }
@@ -93,9 +95,9 @@ native_lease_verbs() {
   done | sed -nE 's#^ExecCondition=%h/\.local/bin/fleet-lease ([a-z0-9-]+)$#\1#p; s#^ExecStart=.*if %h/\.local/bin/fleet-lease ([a-z0-9-]+); then .*#\1#p' |
     grep -vxF -f <(echo "$verbs") | sort -u)
   [ -n "$units" ]
-  doc=$(section 'The fleet lease' | grep -m1 -oE 'A lane with no conf \([^)]*\)' |
+  doc=$(grep -m1 -oE 'A lane with no conf \([^)]*\)' "$LEASE" |
     sed -E 's/.*\(//; s/\)$//' | tr ',' '\n' | tr -d ' ' | sort)
-  [ -n "$doc" ] || { echo "QUEUE.md 'The fleet lease' lost its 'A lane with no conf (...)' list"; return 1; }
+  [ -n "$doc" ] || { echo "lease.md lost its 'A lane with no conf (...)' list"; return 1; }
   run diff <(echo "$doc") <(echo "$units")
   assert_success
 }
@@ -109,9 +111,9 @@ native_lease_verbs() {
     done
   } | grep -v '^$' | sort -u)
   [ -n "$code" ]
-  doc=$(section 'The fleet lease' | grep -m1 -oE 'the persistent singletons \([^)]*\)' |
+  doc=$(grep -m1 -oE 'the persistent singletons \([^)]*\)' "$LEASE" |
     sed -E 's/.*\(//; s/\)$//' | tr ',' '\n' | tr -d ' ' | sort)
-  [ -n "$doc" ] || { echo "QUEUE.md 'The fleet lease' lost its 'the persistent singletons (...)' list"; return 1; }
+  [ -n "$doc" ] || { echo "lease.md lost its 'the persistent singletons (...)' list"; return 1; }
   run diff <(echo "$doc") <(echo "$code")
   assert_success
 }
