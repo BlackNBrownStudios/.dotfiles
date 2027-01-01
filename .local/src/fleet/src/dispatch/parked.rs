@@ -512,7 +512,7 @@ fn queue_owner(slug: &str, it: &Value, head: &str, lander: Owner) -> Option<Owne
             logline(&format!("queue item {slug}: {why}"));
             return Some(DROPPED);
         }
-        Standing::Queued => queue_parked(slug, it, head),
+        Standing::Queued => merge_queue_parked(slug, it, head),
         Standing::ByHand(who) => taken_out(slug, it, head, &who),
     }
     None
@@ -522,7 +522,7 @@ fn queue_owner(slug: &str, it: &Value, head: &str, lander: Owner) -> Option<Owne
 /// at 7 merges an hour, spent both tries and was asked about). `headless_land:` names the head, so its merge goes to a
 /// headless agent-land, which files its After deploy: steps (merged_handoff, settle_tree.rs), whoever enqueued it. A split
 /// item's merge is its next run's to record.
-fn queue_parked(slug: &str, it: &Value, head: &str) {
+fn merge_queue_parked(slug: &str, it: &Value, head: &str) {
     let stamped = key_text(it, "headless_land").split_whitespace().next() == Some(head);
     let split = key_text(it, "partial") + &key_text(it, "later_prs");
     if !stamped && split.is_empty() {
