@@ -27,7 +27,7 @@ fn kind_of_tells_human_predicate_and_not_yet() {
     assert_eq!(kind_of("human"), Kind::Human);
     assert_eq!(kind_of("`test -f x`"), Kind::Predicate);
     assert_eq!(predicate("`test -f x`"), Some("test -f x"));
-    assert_eq!(kind_of("`regen-anchor.sh` marks it STALE"), Kind::NotYet);
+    assert_eq!(kind_of("`sessions anchor` marks it STALE"), Kind::NotYet);
     assert_eq!(kind_of(""), Kind::NotYet);
 }
 

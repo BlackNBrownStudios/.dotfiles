@@ -80,13 +80,9 @@ export DOTFILES="$PUB_STOWED" DOTFILES_PRIVATE="$PRIV_STOWED"
 REPOS=("$DOTFILES" "$DOTFILES_PRIVATE")
 # shellcheck source=../lib/machine-role.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/machine-role.sh"
-# A work machine pulls only the public checkout and attaches through work-deploy alone: no private
-# overlay, no skill-deploy, no fleet builds, runners or timers (docs/operations/work-machine.md).
-WORK=''
-if is_work_machine; then
-  WORK=1
-  REPOS=("$DOTFILES")
-fi
+# A work machine is kept current by work-deploy, which pulls and links on its own (docs/operations/work-machine.md);
+# its report goes out, its exit does not (fail-soft, above).
+is_work_machine && { "$DOTFILES/.local/bin/work-deploy" --apply --quiet; exit 0; }
 THROTTLE_SECS="${DOTFILES_AUTOPULL_INTERVAL:-21600}" # 6h
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-autopull"
 STAMP="$CACHE_DIR/last-pull"
@@ -96,7 +92,6 @@ RECALL_SECS=300 # mechanism: a guard on a hung scan; a full rebuild measured 4.7
 BENCH="${DOTFILES_BENCH:-${REPOS[0]}/.local/bin/fleet-bench}"
 BENCH_SECS=300 # mechanism: a guard on a hung read; rules --json measured 18s cold off the holder
 FETCH_SECS=60 # mechanism: a guard on a hung fetch
-DEPLOY_SECS=120 # mechanism: a guard on a hung work-deploy
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # the staged builds of one pass, which hold the pass lock and the fast-forward
 # A guard on one hung crate build after the pass, never a budget: a build's finished units are kept, so a cut one resumes.
 # On ctl-hel1 (4 cores, 1 job) hub-core's lib alone took 7.5 min after a fleet change, 2026-12-18 (ar-10369).
@@ -640,11 +635,10 @@ restart_built() { "$AGENT_CORE" bins live-paths "${REPOS[0]}" | steps restart; }
 # the request's stamp ($CACHE_DIR/after-asked) is newer than the start of the last full round that ended
 # ($CACHE_DIR/after-served), so the running one goes round once more and builds the head this pass moved
 # to; no request waits on the lock, and one whose build compiles a crate no process runs while a served crate is stale
-# stops that build, so the next round goes now (served_preempt). A missing or failing flock runs the round here. A work machine builds
-# no fleet crate in a pass. --build runs its own rounds (after_named) and serves no request.
+# stops that build, so the next round goes now (served_preempt). A missing or failing flock runs the round here.
+# --build runs its own rounds (after_named) and serves no request.
 after_build() {
   local f="$CACHE_DIR/after-asked" served="$CACHE_DIR/after-served" started asked rc
-  [ -z "$WORK" ] || return 0
   mkdir -p "$CACHE_DIR" 2>/dev/null
   write_stamp "$f" "$(date +%s%N)"
   command -v flock >/dev/null 2>&1 || { after_round; return 0; }
@@ -674,10 +668,6 @@ after_pass() {
 # minutes: built after, a pulled file stayed unlinked through every build, and the 6h dotfiles-deploy
 # probe read that gap as a red (ar-6981, #5123's files unlinked 18:22 to 18:34 on 2026-12-08).
 attach_all() {
-  if [ -n "$WORK" ]; then
-    attach_work
-    return
-  fi
   local REBUILT=''
   attach_missing
   attach_recall
@@ -686,17 +676,6 @@ attach_all() {
   steps attach wanted skills runners timers
   attach_bench
   backstop
-}
-
-# attach_work -> what work-deploy --apply --quiet printed: nothing unless it changed a link, met a
-# conflict or failed. A failure's report goes to the log. In bash, not agent-core: a work machine builds
-# no Rust (docs/operations/work-machine.md).
-attach_work() {
-  local out rc
-  out=$(capped "$DEPLOY_SECS" "${REPOS[0]}/.local/bin/work-deploy" --apply --quiet 2>&1)
-  rc=$?
-  [ "$rc" -eq 0 ] || log_report 'work-deploy --apply --quiet' "$rc" "$out"
-  [ -z "$out" ] || announce "~: $(printf '%s\n' "$out" | tail -n 1)"
 }
 
 # run_locked <flock wait flag...> -- <args...>: run this script again with <args> under the pass lock,
@@ -1017,7 +996,7 @@ pull() {
     echo "$name: $branch already current at ${head:0:8}"
     return
   fi
-  [ "$repo" != "${REPOS[0]}" ] || [ -n "$WORK" ] || stage=1
+  [ "$repo" != "${REPOS[0]}" ] || stage=1
   if ! git -C "$repo" merge-base --is-ancestor HEAD "$up" 2>/dev/null; then
     announce "$name: not fast-forwarded, $branch has local commits its upstream lacks"
     return

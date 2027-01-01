@@ -95,8 +95,8 @@ struct Repo {
     /// Each PR's own commits (one JSON object a line) and the files it changes, when not the plain default.
     commits: Vec<(&'static str, &'static str)>,
     files: Vec<(&'static str, &'static str)>,
-    /// Each read in order of the suite's runs on a PR's head, newest run first, or "404" in a repo without it; else its
-    /// own run alone, green.
+    /// Each read in order of the suite's runs on a PR's head, newest run first, or "404" in a repo without it; else a
+    /// full run and its own, both green.
     runs: Vec<(&'static str, Vec<Runs>)>,
     /// Each PR's queue entry reads in order: whether it is in the queue.
     queued: Vec<(&'static str, Vec<bool>)>,
@@ -145,7 +145,7 @@ impl Repo {
         );
         let needle = format!("workflows/tests.yml/runs?head_sha=head{n}&");
         let reads = self.runs.iter().find(|(m, _)| *m == n);
-        for list in reads.map_or(&vec![&[OWN] as Runs], |(_, l)| l) {
+        for list in reads.map_or(&vec![&[FULL, OWN] as Runs], |(_, l)| l) {
             match *list {
                 ["404"] => s.on(&needle, 1, "", "gh: Not Found (HTTP 404)\n"),
                 ["unread"] => s.ok(&needle, ""),
@@ -502,10 +502,7 @@ fn a_green_pr_that_changes_ci_needs_a_full_run_on_its_head_or_anyway() {
     {
         let s = ci_change(&[&[OWN]]);
         assert_eq!(unjam(&["8"]), 1);
-        assert!(says(
-            &s,
-            "#8 pr 8: skipped, it changes CI (.github/workflows/main-bins.yml) and no full run passed on its head"
-        ));
+        assert!(says(&s, "#8 pr 8: skipped, no full run passed on its head"));
         assert!(steps(&s).is_empty());
     }
     {
@@ -514,6 +511,37 @@ fn a_green_pr_that_changes_ci_needs_a_full_run_on_its_head_or_anyway() {
         assert_eq!(steps(&s), MERGED);
     }
     let s = ci_change(&[&[FULL, OWN]]);
+    assert_eq!(unjam(&["8"]), 0);
+    assert_eq!(steps(&s), MERGED);
+}
+
+/// The merge skips the queue's full test for every PR, not only one that changes CI: a docs-only PR green on the set a
+/// PR runs waits for a full run on its exact head, or --anyway.
+#[test]
+fn a_green_pr_that_changes_no_ci_needs_a_full_run_on_its_head_or_anyway() {
+    let plain = |reads: Runs| {
+        let mut r = Repo::new();
+        r.runs = vec![("8", vec![reads])];
+        r.script()
+    };
+    {
+        let s = plain(&[OWN]);
+        assert_eq!(unjam(&["8"]), 1);
+        assert!(says(&s, "#8 pr 8: skipped, no full run passed on its head"));
+        assert!(says(&s, "(to merge it all the same: --anyway 8)"));
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = plain(&[FULL_RED, OWN]);
+        assert_eq!(unjam(&["8"]), 1);
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = plain(&[OWN]);
+        assert_eq!(unjam(&["--anyway", "8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+    let s = plain(&[FULL, OWN]);
     assert_eq!(unjam(&["8"]), 0);
     assert_eq!(steps(&s), MERGED);
 }

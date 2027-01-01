@@ -19,7 +19,6 @@ bats_require_minimum_version 1.5.0
   red_item d done 'fix: another' -7200 -3600 - - failed night
   red_item e done 'fix: dropped' -7200 -3600 - - cancelled night
   red_item f done 'fix: no outcome row yet' -7200 -3600 o/r#9 sha9 ok night
-  for w in fine back; do parses "check(watch): $w tripped since 2026-11-01, expected: $w" check watch "$w tripped since 2026-11-01, expected: $w"; done
   # a and e ran in s1, b in s2, c and d in s3 (c after a fix-ci try); f's session has no outcome row
   jq -c '. + ({a: {sessions: "s1"}, e: {sessions: "s1"}, b: {sessions: "s2"}, c: {sessions: "s3", fix_tries: "1 abc"}, d: {sessions: "s3"}, f: {sessions: "s9"}}[.slug])' "$ITEMS" > "$ITEMS.new"
   mv "$ITEMS.new" "$ITEMS"
@@ -45,8 +44,7 @@ bats_require_minimum_version 1.5.0
   assert_output --partial "--since $(date -d "@$((T0 - 3 * 86400))" +%F)"
   refute_output --partial "--since $(date -d "@$((T0 - 7 * 86400))" +%F)"
   # an unreadable reds read leaves its column ?, never 0, and the rest still prints
-  printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/notes"
-  run "$SUBJECT" skills
+  TRIAGE_ITEMS_CMD=false run "$SUBJECT" skills
   assert_success
   assert_line '| fix-red | 2 | 1 | 1 (2/2) | 0 | 1 (2/2) | 0 (1 PRs) | 1 (1/1) | - | ? |'
   run "$SUBJECT" skills --days 0
@@ -59,7 +57,6 @@ bats_require_minimum_version 1.5.0
   export BENCH_DONE_ITEMS_CMD=items-stub
   watch fine OK -100 normal
   red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 o/r#1 sha1
-  parses 'check(watch): fine tripped since 2026-11-01, expected: fine' check watch 'fine tripped since 2026-11-01, expected: fine'
   red_item b done 'feat: a KPI claim' -7200 -3600 o/r#2 sha2 ok night
   red_item c done 'fix: a reverted fix' -7200 -3600 o/r#3 sha3 ok night
   red_item d done 'a phase' -7200 -3600 o/r#4 sha4 ok night
@@ -155,9 +152,8 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -c '[.landed, .rows[0].slug, .rows[0].source]' <<<"$output")" '[1,"i","unrecorded"]'
   # an unreadable reds read leaves the reds null, never 0, and the rest still scores
   # (the native reds read says why on stderr, kept apart so the JSON still parses)
-  printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/notes"
   bats_require_minimum_version 1.5.0
-  run --separate-stderr "$SUBJECT" landed --json
+  TRIAGE_ITEMS_CMD=false run --separate-stderr "$SUBJECT" landed --json
   assert_success
   [ -n "$stderr" ]
   assert_equal "$(jq -c '[.reds_read, (.by_target[] | select(.target == "red") | .reds_fixed)]' <<<"$output")" '[false,null]'

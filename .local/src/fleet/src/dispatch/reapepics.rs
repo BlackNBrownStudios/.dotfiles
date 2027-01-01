@@ -26,7 +26,7 @@ use super::sys::{self, TOOL};
 use super::{epicask, key_text, parked};
 use crate::dispatch_constants::REAP_DIED_NOTE;
 use crate::planlinks::{Commands, Feeds};
-use crate::queue::{addcheck::EX_OWNED, addrun::EX_FINISHED, admit::EX_GATED};
+use crate::queue::{addcheck::EX_OWNED, addrun::EX_FINISHED, admit::EX_GATED, close::VERIFY_TITLE};
 use fleet_base::call::say;
 use fleet_base::ere::{re_quote, Ere};
 use fleet_base::json::{self, text_at, Value};
@@ -208,7 +208,7 @@ fn queue_verify(
     held: &mut BTreeMap<String, Vec<String>>,
 ) -> Result<(), String> {
     let task = verify_text(pass, e, again, ev)?;
-    let title = format!("check(epics): verify {} {}", e.id, e.title);
+    let title = format!("{VERIFY_TITLE}{} {}", e.id, e.title);
     let r = sys::queue(&[
         "add",
         "--project",
@@ -304,9 +304,15 @@ fn notes(profile: &str, words: &[&str]) -> Option<String> {
 /// epic_gaps_live: true when the epic's gaps may still be live where its open count cannot see them: a line
 /// naming `#of/<id>` in the profile's outbox or any project's `## Inbox` (the sweep routes a gap's line by its
 /// `#p:`, not its epic's project), or an open or not yet resumed ask naming the epic; and when one of those
-/// reads failed, which the pass says once. False when none names it. Each read runs once a pass; the Inboxes
-/// read are those `board` counts lines in.
+/// reads failed, which the pass says once; and when an open `board` row carries `#of/<id>`. That row is no leaf
+/// when it is a `check(epics)` row, so the open count skips it: the carry-out an answered ask's resume filed
+/// (answer_resume, a board-only add when the queue held it) is one, and a second ask over it dropped mkt-34 and
+/// mkt-46 under their open drop rows, which orphan_request_rows counted (ar-13060). False when none names it.
+/// Each read runs once a pass; the Inboxes read are those `board` counts lines in.
 fn gaps_live(pass: &mut Pass, seen: &mut Seen, board: &Value, profile: &str, id: &str) -> bool {
+    if row_of(board, id) {
+        return true;
+    }
     let k = seen.outbox_of(profile);
     seen.inboxes(board);
     seen.asks_of(pass);
@@ -326,6 +332,24 @@ fn gaps_live(pass: &mut Pass, seen: &mut Seen, board: &Value, profile: &str, id:
             format!("(^|[^a-z0-9-]){id}([^a-z0-9-]|$)"),
             seen.asks.as_deref().unwrap_or(""),
         )
+}
+
+/// Whether an open row of `board` (the open board's `rows`, each with its lower-cased `tags`) is tagged `of/<id>`
+/// and is no verify of it: a verify's own story row carries the tag too, and verify_slug owns that one, as
+/// queue::close's epic_gap_filed skips it.
+fn row_of(board: &Value, id: &str) -> bool {
+    let tag = format!("of/{}", id.to_lowercase());
+    board
+        .at("rows")
+        .items()
+        .iter()
+        .filter(|r| text_at(r, "state") != "done" && !text_at(r, "text").starts_with(VERIFY_TITLE))
+        .any(|r| {
+            r.at("tags")
+                .items()
+                .iter()
+                .any(|t| t.as_str() == Some(tag.as_str()))
+        })
 }
 
 /// epic_verify_slug: the epic's next verify slug, and the one before it when that one closed ok (again_note);
@@ -426,6 +450,28 @@ mod tests {
             gated_why("agent-queue: see above"),
             "agent-queue printed no reason"
         );
+    }
+
+    #[test]
+    fn an_open_row_of_the_epic_carries_it_and_a_done_or_other_one_does_not() {
+        let board = |rows: &str| json::parse(&format!(r#"{{"rows": [{rows}]}}"#)).unwrap();
+        let drop = r#"{"id": "mkt-79", "state": "open", "text": "check(epics): drop epic mkt-34, the answer to ask FnJqtB", "tags": ["of/mkt-34"]}"#;
+        assert!(row_of(&board(drop), "mkt-34"));
+        assert!(row_of(&board(drop), "MKT-34"));
+        // NEGATIVE CONTROLS: a closed row, another epic's, and an id that only starts the same
+        assert!(!row_of(
+            &board(&drop.replace("\"open\"", "\"done\"")),
+            "mkt-34"
+        ));
+        // the epic's own verify row is verify_slug's, no carry-out
+        let verify = drop.replace(
+            "drop epic mkt-34, the answer to ask FnJqtB",
+            "verify mkt-34 visits",
+        );
+        assert!(!row_of(&board(&verify), "mkt-34"));
+        assert!(!row_of(&board(drop), "mkt-46"));
+        assert!(!row_of(&board(drop), "mkt-3"));
+        assert!(!row_of(&board(""), "mkt-34"));
     }
 
     #[test]

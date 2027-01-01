@@ -348,11 +348,12 @@ impl Need {
     }
 
     /// Whether the daily Decisions batch lists it, and Needs you and the needs pager leave it
-    /// out: a levelled ask (`levelled`) that holds no board row (`Score::rows`), or a
-    /// session waiting on a plan approval. What is not a decision waits on the human today.
+    /// out: a levelled ask (`levelled`) that holds no board row (`Score::rows`) and no security
+    /// fix (`Score::security`), or a session waiting on a plan approval. What is not a decision
+    /// waits on the human today.
     pub fn is_decision(&self) -> bool {
         match self.kind {
-            Kind::Ask => self.levelled() && self.rows() == 0,
+            Kind::Ask => self.levelled() && self.rows() == 0 && !self.security(),
             Kind::Session => self.need == NeedKind::Plan,
             _ => false,
         }
@@ -366,6 +367,10 @@ impl Need {
 
     fn rows(&self) -> u64 {
         self.score.as_ref().map_or(0, |s| s.rows)
+    }
+
+    fn security(&self) -> bool {
+        self.score.as_ref().is_some_and(|s| s.security)
     }
 
     /// Whether the needs pager may page it: an ask that is not levelled and holds a session, a

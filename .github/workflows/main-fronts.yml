@@ -20,7 +20,8 @@ jobs:
     name: fleet fronts in the registry
     if: vars.LINUX_RUNNER_LIGHT != ''
     runs-on: ${{ fromJSON(vars.LINUX_RUNNER_LIGHT) }}
-    timeout-minutes: 10
+    # The step limits (checkout 2, restore 1, two pulls 4 each, save 2) end inside it.
+    timeout-minutes: 14
     steps:
       # The actions alone: the key reads git ids, which blob:none keeps.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -64,15 +65,27 @@ jobs:
         run: |
           echo "::warning::no merge queue run tested $GITHUB_SHA; starting tests.yml on main, whose run saves its fronts"
           gh workflow run tests.yml --repo "$GITHUB_REPOSITORY" --ref main
+      # Two steps, each with its own limit, as in tests.yml's queue-bin-save (measured there: home-pool fleet-bin
+      # pulls p99 204 s, max 223 s): a composite's steps take none, so one limit would cover both of its tries.
       - name: Download the front binaries
+        id: fronts
         if: steps.run.outputs.id != ''
-        timeout-minutes: 2
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: ./.github/actions/queue-bin
+        with:
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: Download the front binaries again after a stalled pull
+        id: fronts-again
+        if: steps.run.outputs.id != '' && steps.fronts.outcome != 'success'
+        timeout-minutes: 4
         uses: ./.github/actions/queue-bin
         with:
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ github.token }}
       - name: Save the front binaries
-        if: steps.run.outputs.id != ''
+        if: steps.fronts.outcome == 'success' || steps.fronts-again.outcome == 'success'
         timeout-minutes: 2
         uses: ./.github/actions/cargo-cache
         with:
