@@ -14,13 +14,13 @@ front_up() { "$AGENT_CORE" build why 75 >/dev/null 2>&1 && { [ "${1:-}" != bins 
 # front_ready -> 0 when AGENT_CORE (build_at's local) can run build_at's builds: the one in place, else the build tree's (an
 # earlier round's, or CI's), else one built there now at build_at's rev with no turn and no cap, as fleet-bootstrap builds
 # it. So a host whose agent-core is gone or broken still builds the fix, that crate's own build installs it, and a
-# build of it that failed is not tried again for the round's next crate. `front_ready bins` also wants the bins group.
+# build of it that failed is not tried again for the round's next crate. A host that compiles nothing stops at the build tree's, and keeps its own. `front_ready bins` also wants the bins group.
 front_ready() {
-  local built="$BUILD_TREE/target/.local/src/release/agent-core"
+  local built="$BUILD_TREE/target/.local/src/release/agent-core" prev=$AGENT_CORE
   front_up "$@" && return
   [ "$AGENT_CORE" != "$built" ] && AGENT_CORE=$built || return
   front_up "$@" && return
-  machine_compiles || return
+  machine_compiles || { AGENT_CORE=$prev; return 1; }
   log "~: agent-core cannot run a build, so cargo builds it first, outside the build queue"
   sync_tree "$rev" && (cd "$BUILD_TREE/src/.local/src" && CARGO_TARGET_DIR="$BUILD_TREE/target/.local/src" capped "$left" nice -n 19 cargo build --release --quiet -p fleet --features front --bin agent-core) >>"$LOG" 2>&1 6>&-
   front_up "$@"

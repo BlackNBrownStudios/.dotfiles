@@ -337,34 +337,41 @@ broken_core() {
   printf '#!/bin/sh\nexit 64\n' >"$DOTFILES_AGENT_CORE" && chmod +x "$DOTFILES_AGENT_CORE"
 }
 
-@test "with DOTFILES_COMPILE=no and a broken agent-core the checkout stays on its old head and runs no cargo (code review, ar-12987)" {
+# broken_setup [compile_no]: origin's main is a merge ahead, and this host's agent-core is broken
+broken_setup() {
   rust_tool fleet agent-queue 500 front
   inputs
   setup_gh
-  compile_no
+  [ "${1:-}" != no ] || compile_no
   merge pub v2
   broken_core
+}
+
+@test "with DOTFILES_COMPILE=no and a broken agent-core the checkout stays on its old head and runs no cargo (code review, ar-12987)" {
+  broken_setup no
   ci_built agent-queue
   run "$PULL" --now "$PUB"
   assert_success
-  assert_line --regexp "no agent-core here can say whether CI's build of [0-9a-f]{8} is installable"
+  assert_line --regexp "no agent-core here can run a build or say whether CI's build of [0-9a-f]{8} is installable"
   assert_equal "$(cat "$PUB/f")" v1
   run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
 }
 
 @test "with DOTFILES_COMPILE=no a broken agent-core is replaced by the build tree's, with no cargo (code review, ar-12987)" {
-  rust_tool fleet agent-queue 500 front
-  inputs
-  setup_gh
-  compile_no
-  merge pub v2
+  broken_setup no
   ci_built agent-queue
   mkdir -p "$(build_dir)/target/.local/src/release"
   cp "$SANDBOX/src/target/release/agent-core" "$(build_dir)/target/.local/src/release/agent-core"
-  broken_core
   run "$PULL" --now "$PUB"
   assert_success
   run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
+@test "a broken agent-core on a host that compiles holds nothing: the checkout moves (code review, ar-12987)" {
+  broken_setup
+  run "$PULL" --now "$PUB"
+  refute_output --partial 'no agent-core here can run a build'
   assert_equal "$(cat "$PUB/f")" v2
 }
 

@@ -167,15 +167,22 @@ ci_or_kept() {
 # (`agent-core bins ci-hold`): <up> builds nowhere, or CI's build of it is not installable yet, and moved without it the fronts
 # refuse the new bash (exit 3). A machine that compiles and holds for an open CI run records it in $CI_WAITED (this pass's pid),
 # so attach_rust runs no cargo on the old head while CI builds the new one; the pass ci_wake requests when the run ends asks again.
+# A no-compile host with no agent-core that runs (64, 126, 127 from ci-hold, the build tree's tried too) stays HOLD_PASSES passes.
 ci_waits() {
-  local act msg waited wake='' out rc=0
-  out=$("$AGENT_CORE" bins ci-hold "${REPOS[0]}" "$1" "$2" "$3" "$4" "$BUILD_TREE/failed" "$CI_STATE") || rc=$?
-  # Exit 1 is "no hold". Any other failure is an agent-core that is gone, broken or from before `bins`: a host that compiles
-  # nothing cannot build the new head, so it holds, as the bash did, until one that runs is in place (fleet-bootstrap).
-  if [ "$rc" -gt 1 ] && ! machine_compiles; then
-    announce "$1: $2 stays at ${3:0:8}: no agent-core here can say whether CI's build of ${4:0:8} is installable, and this host compiles nothing; fleet-bootstrap on a host that compiles, or a CI-built agent-core in place, clears it"
-    return 0
-  fi
+  local act msg waited wake='' out core rc
+  for core in "$AGENT_CORE" "$BUILD_TREE/target/.local/src/release/agent-core"; do
+    rc=0
+    out=$("$core" bins ci-hold "${REPOS[0]}" "$1" "$2" "$3" "$4" "$BUILD_TREE/failed" "$CI_STATE") || rc=$?
+    [ "$rc" -le 1 ] && break
+  done
+  # Exit 1 is "no hold". An exit that says the core is gone or refuses the verb (126, 127, 64), not a timeout or a kill, means
+  # no agent-core runs here: a host that compiles nothing cannot build the new head, so it holds for HOLD_PASSES passes
+  # (fleet-bootstrap on a host that compiles clears it).
+  case $rc in 64 | 126 | 127)
+    ! machine_compiles && hold_checkout "$3" || return 1
+    announce "$1: $2 stays at ${3:0:8}: no agent-core here can run a build or say whether CI's build of ${4:0:8} is installable, and this host compiles nothing; fleet-bootstrap on a host that compiles clears it"
+    return 0 ;;
+  esac
   [ "$rc" -eq 0 ] || return 1
   IFS=$'\t' read -r act msg waited <<<"$out" || return 1
   case $act in
@@ -912,7 +919,7 @@ lost_tools() {
 # stays <name> <branch> <head> <up> <cut> <checkout> -> after pull's pre-merge build, succeeds, saying why, when the
 # checkout stays on its old head: a newer pass is waiting (gave_way); or the budget cut the build (<cut>), the
 # request can detach (can_detach) and the hold has room (hold_checkout); or CI holds it (ci_waits: CI is still
-# building <up>, or <up> failed to build here and on CI); or the move would leave a tool
+# building <up>, or <up> failed to build here and on CI, or a host that compiles nothing has no agent-core that runs); or the move would leave a tool
 # dangling (lost_tools), which no count of passes gets past, and which files no request of its own, since a
 # failed build fails again until main changes. Else it says when the checkout moves without the build.
 stays() {
