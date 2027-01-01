@@ -1108,4 +1108,43 @@ fn self_wait_reads_a_tail_pid_on_another_process_as_an_event_wait_and_the_row_st
     );
 }
 
+#[test]
+fn a_gate_run_of_a_bash_c_event_wait_idle_past_the_stale_limit_is_a_gate_not_stalled() {
+    // ar-13449: unity-core-agent-1 on PR #1418, 2027-01-01. The `-c` in the gate-run's argv hid its mark, so the row
+    // read by its `gh event listen` child and shepherd nudged it. Shepherd nudges a STALLED row, never a WORKING one.
+    use super::super::{row, waits};
+    let marked = "7\tfleet-sessions gate-run 14h bash -c gh event listen; x \n";
+    let below = "8\ttimeout 14h bash -c gh event listen; x \n9\tgh event listen \n";
+    let bucket = |procs: &str, class: &str| {
+        let procs = waits::wait_procs(procs, "");
+        let job = row::row_waits(
+            &row::WaitRow {
+                plan: false,
+                status: "shell",
+                doing: "-",
+                local: true,
+                me: false,
+                listed: false,
+                ojob: class,
+            },
+            || waits::live_wait(&procs, "agent-land", "/no/conf"),
+            || None,
+            || Some("wait"),
+        )
+        .ojob;
+        b(
+            &conf(),
+            &format!("shell 0 0 0 400 1 0 0 1418 OPEN PASS 1 - 2/3 x - {job}"),
+        )
+    };
+    for class in ["jobs", "none", "gate", "test", "build"] {
+        let got = bucket(&format!("{marked}{below}"), class);
+        assert_eq!(got, "WORKING shell", "{class}");
+    }
+    // negative control: the same wait with no mark goes stale
+    let got = bucket(below, "jobs");
+    assert!(got.starts_with("STALLED "), "{got}");
+    has(got, "background shell idle over 120m");
+}
+
 mod items;
