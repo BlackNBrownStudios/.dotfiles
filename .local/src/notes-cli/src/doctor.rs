@@ -1,15 +1,15 @@
 //! `notes doctor` — the "figure out exactly why issues happen" tool. It surfaces
-//! the failure modes the old silent scripts hid: summarize gaps, malformed
-//! headings, stale sync, dead links. Exit code is non-zero only on hard FAILs
-//! (broken config / missing vault root); WARNs are informational.
+//! the failure modes that are silent otherwise: summarize gaps, malformed headings, stale
+//! sync, dead links. Exit code is non-zero only on hard FAILs (broken config / missing
+//! vault root); WARNs are informational.
 
 use crate::board::{URGENT_AGE_DAYS, URGENT_PER_BOARD};
 use crate::config::Profile;
 use crate::index;
 use crate::projects;
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::Result;
-use chrono::{Duration, Local, NaiveDate};
 use std::fs;
 use std::path::Path;
 
@@ -159,8 +159,7 @@ fn check_paths(r: &mut Report, p: &Profile) {
     dir_check(r, "refs", &p.refs, true);
     dir_check(r, "continuous", &p.continuous, true);
     file_check(r, "backlog", &p.backlog);
-    // The schedule, not its pre-merge `scheduled.md` ancestor: that file was folded into
-    // `schedule.md` and renamed aside, so checking it reported a healthy vault as broken.
+    // The schedule is `schedule.md`; a vault has no `scheduled.md`.
     file_check(r, "schedule", &p.schedule);
 }
 
@@ -388,7 +387,7 @@ fn check_gaps(r: &mut Report, p: &Profile) {
     if !p.daily.is_dir() {
         return;
     }
-    let gaps = summarize_gaps(p, Local::now().date_naive());
+    let gaps = summarize_gaps(p, day::today());
     if gaps.is_empty() {
         r.add(Status::Pass, "summarize gaps", "none");
     } else {
@@ -412,8 +411,8 @@ fn check_gaps(r: &mut Report, p: &Profile) {
 
 /// Past days (before yesterday) that have content but no `### <date>` entry in their month's
 /// continuous log. Non-date files and content-free days are skipped.
-fn summarize_gaps(p: &Profile, today: NaiveDate) -> Vec<String> {
-    let cutoff = today - Duration::days(1);
+fn summarize_gaps(p: &Profile, today: Day) -> Vec<String> {
+    let cutoff = day::add(today, -1);
     let mut gaps: Vec<String> = Vec::new();
     let entries = match fs::read_dir(&p.daily) {
         Ok(e) => e,
@@ -425,9 +424,8 @@ fn summarize_gaps(p: &Profile, today: NaiveDate) -> Vec<String> {
             Some(s) => s.to_string(),
             None => continue,
         };
-        let date = match NaiveDate::parse_from_str(&stem, "%Y-%m-%d") {
-            Ok(d) => d,
-            Err(_) => continue,
+        let Some(date) = day::parse(&stem) else {
+            continue;
         };
         if date >= cutoff {
             continue; // today / yesterday aren't expected to be summarized yet
@@ -461,7 +459,7 @@ fn check_headings(r: &mut Report, p: &Profile) {
                 Some(s) => s.to_string(),
                 None => continue,
             };
-            if NaiveDate::parse_from_str(&stem, "%Y-%m-%d").is_err() {
+            if day::parse(&stem).is_none() {
                 continue;
             }
             let content = fs::read_to_string(&path).unwrap_or_default();
@@ -605,7 +603,7 @@ mod tests {
         )
         .unwrap();
 
-        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let today = day::new(2026, 12, 1).unwrap();
         assert_eq!(summarize_gaps(&p, today), vec!["2026-11-20".to_string()]);
         let _ = fs::remove_dir_all(&root);
     }

@@ -2,7 +2,7 @@
 //! (first-run done), and `~/.claude/plans` is a link to `_live` in the plans store.
 
 use super::accounts::Ctx;
-use crate::deploy::is_link;
+use crate::deploy::{is_link, present};
 use fleet_base::clock;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -34,11 +34,6 @@ const SHARED: [&str; 16] = [
 /// Shared dirs keyed by pid: an account's own copy is merged into main, not parked, since its files
 /// belong to sessions running right now and pids cannot collide.
 const MERGE: [&str; 1] = ["sessions"];
-
-/// `-e`, following links, or a dangling link (`-e || -L`).
-fn present(p: &Path) -> bool {
-    p.exists() || is_link(p)
-}
 
 /// `readlink -f`: every link followed; the last part may be missing.
 pub fn readlink_f(p: &Path) -> Option<PathBuf> {
@@ -253,12 +248,13 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
     };
     // Write through a symlinked config, never over the link; an empty file is a config not made yet.
     let Some(f) = readlink_f(&f) else { return };
-    let text = fs::read(&f).unwrap_or_default();
+    let Some(text) = crate::store::read_back(&f) else {
+        return;
+    };
     if text.is_empty() {
-        let _ = fs::write(&f, "{\"hasCompletedOnboarding\": true}\n");
+        agent_core::files::report_write(&f, fs::write(&f, "{\"hasCompletedOnboarding\": true}\n"));
         return;
     }
-    let text = String::from_utf8(text).unwrap_or_default();
     let done = fleet_base::json::parse(&text).is_some_and(|v| match v {
         fleet_base::json::Value::Obj(kv) => kv
             .iter()
@@ -277,7 +273,7 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
         );
         return;
     };
-    let _ = agent_core::files::replace_private(&f, new.as_bytes());
+    agent_core::files::report_write(&f, agent_core::files::replace_private(&f, new.as_bytes()));
 }
 
 /// `link`: the plans store first (so the accounts below share the linked store), then per account
@@ -327,10 +323,14 @@ pub fn wake_watchers(old: &Path) -> bool {
         .is_ok()
 }
 
-/// `path` (under `$HOME`) is a SHARED entry of main, the link every account home follows.
-pub fn shares(path: &str) -> bool {
-    path.strip_prefix(".claude/")
-        .is_some_and(|e| SHARED.contains(&e))
+/// The SHARED entries of main (the links every account home follows) that a repair of `path`
+/// (under `$HOME`) may move: itself, or all of them when `path` is main.
+pub fn shared_at(path: &str) -> Vec<String> {
+    SHARED
+        .iter()
+        .map(|e| format!(".claude/{e}"))
+        .filter(|e| path == ".claude" || e == path)
+        .collect()
 }
 
 /// Link the account's `e` to main's: one hop to the real file, an entry in MERGE merged into
@@ -566,7 +566,7 @@ mod tests {
             s.0.join("elsewhere"),
             "parked, never overwritten"
         );
-        assert!(!present(&bk.join("settings.json")), "replaced in place");
+        assert!(!present(bk.join("settings.json")), "replaced in place");
         // an account with no config yet gets one with first-run done
         assert_eq!(
             fs::read_to_string(alt.join(".claude.json")).unwrap(),
@@ -601,11 +601,15 @@ mod tests {
             !alt.join(".claude.json").exists(),
             "share_all marks no first run"
         );
-        assert!(shares(".claude/settings.json"));
-        assert!(shares(".claude/hooks"));
-        assert!(!shares(".claude/hooks/x.sh"));
-        assert!(!shares(".claude/fleet/settings.json"));
-        assert!(!shares(".config/settings.json"));
+        assert_eq!(
+            shared_at(".claude/settings.json"),
+            [".claude/settings.json"]
+        );
+        assert_eq!(shared_at(".claude/hooks"), [".claude/hooks"]);
+        assert_eq!(shared_at(".claude").len(), SHARED.len());
+        assert!(shared_at(".claude/hooks/x.sh").is_empty());
+        assert!(shared_at(".claude/fleet/settings.json").is_empty());
+        assert!(shared_at(".config/settings.json").is_empty());
     }
 
     #[test]

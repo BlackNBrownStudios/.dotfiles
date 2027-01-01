@@ -7,12 +7,11 @@
 //! suggest [-- --json | -- --write F]   stdin `gates GS GS idle`; a line a row, JSON lines under --json, or those lines written whole to F (the candidates snapshot)
 
 use super::{board, candidates, rowfacts, sys, verbs};
-use crate::board_keys::{BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
+use crate::board_keys::{kpi_board, BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 use crate::triage_files;
 use fleet_base::call::{emit, say, Call};
 use fleet_base::ere::{has_word, Ere};
 use fleet_base::json::{self, field, Value};
-use fleet_base::var;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::SystemTime;
@@ -137,7 +136,7 @@ impl Keys {
     }
 
     /// ROW_JQ's triage_red: a keyed row of a watch or an alert.
-    fn red(&self, title: &str) -> bool {
+    pub(super) fn red(&self, title: &str) -> bool {
         self.key.is_match(title)
             && (title.starts_with("check(alert): ") || self.watch.is_match(title))
     }
@@ -178,9 +177,8 @@ impl Facts {
     ) -> Result<(Facts, Vec<Value>), i32> {
         let verdicts = candidates::latest()?;
         let keys = Keys::new();
-        let board = var("KPI_BOARD");
-        // None of these is a watch red, so of triage_queues (lib/triage-routes.sh) only its agent
-        // route can hold. An unreadable table routes none.
+        let board = kpi_board();
+        // None of these is a watch red, so only an agent route can queue it. An unreadable table routes none.
         let titles = rows
             .clone()
             .filter(|r| field(r, "project") == board)
@@ -194,13 +192,9 @@ impl Facts {
             .filter(|t| triage_files::route_of(&table, t) == Some("agent"))
             .map(str::to_string)
             .collect();
-        let spent = var("TRIAGE_SPENT_FILE");
-        let spent = triage_files::fresh(
-            Path::new(&spent),
-            triage_files::SPENT_STALE_MIN,
-            SystemTime::now(),
-        )
-        .unwrap_or_default();
+        let spent = agent_core::paths::state_dir("TRIAGE_SPENT_FILE", "agentctl/triage-spent");
+        let spent = triage_files::fresh(&spent, triage_files::SPENT_STALE_MIN, SystemTime::now())
+            .unwrap_or_default();
         let facts = Facts {
             sig: verbs::sig()?,
             rules: crate::judge::rules(&verbs::judge_files()?.0),
@@ -328,7 +322,7 @@ impl Facts {
     }
 }
 
-/// The ask of the spent cause (lib/triage-routes.sh TRIAGE_SPENT_FILE: cause, row key, ask id,
+/// The ask of the spent cause (TRIAGE_SPENT_FILE, fleet-bench's conf.rs: cause, row key, ask id,
 /// every key of the cause) one of whose keys opens `title`; empty when no ask holds it.
 fn spent_on<'a>(spent: &'a str, title: &str) -> Option<&'a str> {
     spent.lines().find_map(|l| {
@@ -340,7 +334,7 @@ fn spent_on<'a>(spent: &'a str, title: &str) -> Option<&'a str> {
     })
 }
 
-/// RANK_JQ's `rank`: what the human asked for, sprint, cleanup, then an idle pool within a million
+/// The pass's rank: what the human asked for, sprint, cleanup, then an idle pool within a million
 /// of the feed's rank, the feed's rank, worker, kind and stage, then a tier-3 row's own order.
 pub(super) fn rank(rows: Vec<Value>) -> Vec<Value> {
     let pools = rows.iter().any(|r| !field(r, "pool_idle").is_empty());
@@ -440,5 +434,197 @@ mod tests {
         ));
         let keys: Vec<&str> = ranked.iter().map(|r| field(r, "key")).collect();
         assert_eq!(keys, ["asked", "idle", "busy", "late"]);
+    }
+
+    #[test]
+    fn a_requested_row_goes_first_then_cleanup_then_the_feed_rank() {
+        let ranked = rank(rows(
+            r#"{"key":"urgent","cleanup":1,"frank":3000001}
+               {"key":"lookalike","cleanup":1,"frank":3010001}
+               {"key":"due","cleanup":1,"frank":1010001}
+               {"key":"cleanup","cleanup":0,"frank":3020001}
+               {"key":"asked","req":0,"cleanup":1,"frank":3020000}"#,
+        ));
+        let keys: Vec<&str> = ranked.iter().map(|r| field(r, "key")).collect();
+        assert_eq!(keys, ["asked", "cleanup", "due", "urgent", "lookalike"]);
+    }
+
+    #[test]
+    fn at_one_feed_rank_the_worker_orders_then_the_stage() {
+        let ranked = rank(rows(
+            r#"{"key":"alpha-urgent","wrank":1,"frank":21000000,"stage":"alpha"}
+               {"key":"beta-high","wrank":1,"frank":21000000,"stage":"beta"}
+               {"key":"prod-high","wrank":1,"frank":21000000,"stage":"prod"}
+               {"key":"asked","wrank":0,"frank":21000000,"stage":"alpha"}"#,
+        ));
+        let keys: Vec<&str> = ranked.iter().map(|r| field(r, "key")).collect();
+        assert_eq!(keys, ["asked", "prod-high", "beta-high", "alpha-urgent"]);
+    }
+
+    #[test]
+    fn a_row_the_feed_does_not_rank_goes_last_whatever_its_tags() {
+        let ranked = rank(rows(
+            r##"{"key":"unranked","text":"- [ ] a #urgent #due1101"}
+               {"key":"urgent","frank":7,"text":"- [ ] b #urgent"}
+               {"key":"low","frank":5,"text":"- [ ] c #low"}"##,
+        ));
+        let keys: Vec<&str> = ranked.iter().map(|r| field(r, "key")).collect();
+        assert_eq!(keys, ["low", "urgent", "unranked"]);
+    }
+
+    /// The one value of `text`.
+    fn one(text: &str) -> Value {
+        rows(text).remove(0)
+    }
+
+    /// `v` with each of `fields` put over it.
+    fn with(mut v: Value, fields: &str) -> Value {
+        if let Value::Obj(o) = one(fields) {
+            for (k, x) in o {
+                v.put(&k, x);
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn a_verdict_stands_while_its_rule_the_rows_line_and_its_details_do() {
+        let f = Facts {
+            sig: "S".into(),
+            ..Facts::of(&["fits", "human"], "kpi")
+        };
+        let row = one(r#"{"project":"game","line":"L","dsig":"D","text":"- [ ] a row"}"#);
+        let skip = one(
+            r#"{"verdict":"skip","rule":"human","line":"L","dsig":"D","policy":"S","reason":"a secret"}"#,
+        );
+        // the verdict shown and whether an older policy made it
+        let read = |r: &Value, d: Option<&Value>| {
+            let j = f.judged(r.clone(), d);
+            (
+                field(&j, "verdict").to_string(),
+                j.at("stale") == &Value::Bool(true),
+            )
+        };
+        let is = |v: &str, stale: bool| (v.to_string(), stale);
+        assert_eq!(read(&row, None), is("unjudged", false));
+        assert_eq!(read(&row, Some(&skip)), is("skip", false));
+        let older = with(skip.clone(), r#"{"policy":"R"}"#);
+        assert_eq!(read(&row, Some(&older)), is("skip", true));
+        let dropped = with(older, r#"{"rule":"gone"}"#);
+        assert_eq!(read(&row, Some(&dropped)), is("unjudged", true));
+        for moved in [r#"{"line":"M"}"#, r#"{"dsig":"E"}"#] {
+            let r = with(row.clone(), moved);
+            assert_eq!(read(&r, Some(&skip)), is("unjudged", false), "{moved}");
+        }
+        // a verdict from before details were recorded holds whatever they are
+        let bare = with(skip, r#"{"dsig":null}"#);
+        assert_eq!(read(&row, Some(&bare)), is("skip", false));
+        // a row its failures hold stays held, and no policy makes that stale
+        let failed = one(r#"{"verdict":"failed","line":"M","policy":"R"}"#);
+        assert_eq!(read(&row, Some(&failed)), is("failed", false));
+    }
+
+    #[test]
+    fn an_unclear_agent_only_skip_of_a_red_dispatches_at_no_higher_a_tier() {
+        let f = Facts::of(&["unclear"], "kpi");
+        let red =
+            one(r#"{"line":"L","tier":2,"text":"- [ ] check(watch): w tripped since 2026-01-01"}"#);
+        let skip =
+            one(r#"{"verdict":"skip","rule":"unclear","line":"L","tier":2,"agent_only":true}"#);
+        assert_eq!(f.verdict(&red, Some(&skip)), "dispatch");
+        for no in [r#"{"agent_only":false}"#, r#"{"tier":3}"#] {
+            let d = with(skip.clone(), no);
+            assert_eq!(f.verdict(&red, Some(&d)), "skip", "{no}");
+        }
+        let plain = with(red, r#"{"text":"- [ ] fix(hold): a plain row"}"#);
+        assert_eq!(f.verdict(&plain, Some(&skip)), "skip");
+    }
+
+    #[test]
+    fn a_listed_row_says_each_thing_that_blocks_it() {
+        let mut f = Facts::of(&[], "kpi");
+        let blocked = |f: &Facts, row: &str| f.blocked(&one(row)).join("; ");
+        for (row, why) in [
+            (r#"{"verdict":"dispatch","size":"M"}"#, ""),
+            (
+                r#"{"off":"kind epic is off","nobody":"no worker","plan":true,"gate_wait":"on:x"}"#,
+                "kind epic is off; no worker; waits on a plan; on:x",
+            ),
+            (r#"{"size":"L"}"#, "size/l: too big for a pick"),
+            (
+                r#"{"verdict":"skip","reason":"a secret"}"#,
+                "judge: skip, a secret",
+            ),
+            (r#"{"verdict":"failed"}"#, "judge: failed"),
+            // a gate that cleared is the answer on the row: no size and no skip holds it
+            (
+                r#"{"gated":true,"size":"XL","verdict":"skip","reason":"a"}"#,
+                "",
+            ),
+            (
+                r#"{"gated":true,"verdict":"failed","reason":"twice"}"#,
+                "judge: failed, twice",
+            ),
+        ] {
+            assert_eq!(blocked(&f, row), why, "{row}");
+        }
+        // a red of triage's board is triage's to queue, or its ask's once its cause is spent
+        let red = r#"{"project":"kpi","text":"- [ ] check(alert): game Disk firing"}"#;
+        assert_eq!(blocked(&f, red), "fleet-bench triage queues it");
+        f.spent = "c\tcheck(alert): game Disk\tAsk1\t\n".into();
+        assert_eq!(
+            blocked(&f, red),
+            "fleet-bench triage spent its cause: ask Ask1 decides it"
+        );
+        f.spent = "c\tcheck(alert): game Disk\t\t\n".into();
+        assert_eq!(
+            blocked(&f, red),
+            "fleet-bench triage spent its cause: no ask holds it yet"
+        );
+        // so is a row its route queues; on another board neither is
+        f.routed.insert("fix(hold): deploy went red".into());
+        let routed = r#"{"project":"kpi","text":"- [ ] fix(hold): deploy went red"}"#;
+        assert_eq!(blocked(&f, routed), "fleet-bench triage queues it");
+        for row in [red, routed] {
+            assert_eq!(blocked(&f, &row.replace("kpi", "game")), "", "{row}");
+        }
+    }
+
+    #[test]
+    fn a_rows_area_is_the_game_its_text_names_else_the_verdicts() {
+        let f = Facts {
+            games: one(r#"{"game":["dodginballs","shapecity"]}"#),
+            ..Facts::of(&[], "kpi")
+        };
+        let d = one(r#"{"area":"Gameplay"}"#);
+        let area = |project: &str, text: &str| {
+            let c = Value::obj(vec![
+                ("project", Value::Str(project.into())),
+                ("text", Value::Str(text.into())),
+            ]);
+            f.area(&c, &d)
+        };
+        let bots = "- [ ] fix(gameplay): DodginBalls bots miss";
+        assert_eq!(area("game", bots), "dodginballs");
+        // a part of a word, the trailing comment and another project's game name none
+        assert_eq!(area("game", "- [ ] fix: shapecityish"), "gameplay");
+        assert_eq!(area("game", "- [ ] fix: x <!-- shapecity -->"), "gameplay");
+        assert_eq!(area("app", bots), "gameplay");
+    }
+
+    #[test]
+    fn a_text_line_says_auto_the_verdict_the_why_and_what_blocks() {
+        let row = one(
+            r##"{"auto":true,"verdict":"dispatch","project":"game","key":"gm-1","why":"board, #high","blocked":[]}"##,
+        );
+        assert_eq!(text_line(&row), "auto  dispatch  game gm-1  [board, #high]");
+        let held = with(
+            row,
+            r#"{"auto":false,"verdict":"skip","blocked":["a","b"]}"#,
+        );
+        assert_eq!(
+            text_line(&held),
+            "man   skip      game gm-1  [board, #high]  blocked: a; b"
+        );
     }
 }

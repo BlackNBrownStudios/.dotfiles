@@ -30,7 +30,7 @@ load 'fleet_dispatch_reap_pr'
   started_item fix-crash-p2 lab:game-agent-2 run '' 'board:game:fix crash p2'
   sed -i 's/^---$/tags: red cause:ab12cd34\n---/' "$AGENT_QUEUE_DIR"/running/*-fix-crash-p2.md
   mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '0 0\nchore(review): probe\n' > "$FLEET_DISPATCH_DIR/stuck/fix-crash-p2"   # stuck since the epoch: past its hours
-  run reap_stuck fix-crash-p2 "$(agent-queue show fix-crash-p2 --json)" "queue item fix-crash-p2: probe" "chore(review): probe"
+  run item_stuck fix-crash-p2 "$(agent-queue show fix-crash-p2 --json)" "queue item fix-crash-p2: probe" "chore(review): probe"
   assert_output "queue item fix-crash-p2 (ask $id, returned to its board row behind ask $id)"
   assert_equal "$(agent-queue show fix-crash-p2 --json | jq -r '.ask // ""')" "$id"
   assert_equal "$(grep -c '^blocker: fleet-dispatch/game:cause-ab12cd34$' "$HOME"/.agent/asks/*/*.md)" 1
@@ -38,7 +38,7 @@ load 'fleet_dispatch_reap_pr'
   # NEGATIVE CONTROL: an item with no cause keys the ask on itself, so it posts its own
   started_item lone lab:game-agent-3 run '' 'board:game:lone'
   printf '0 0\nchore(review): probe\n' > "$FLEET_DISPATCH_DIR/stuck/lone"
-  run reap_stuck lone "$(agent-queue show lone --json)" "queue item lone: probe" "chore(review): probe"
+  run item_stuck lone "$(agent-queue show lone --json)" "queue item lone: probe" "chore(review): probe"
   refute_output "queue item lone (ask $id)"
   assert_output --regexp '^queue item lone \(ask ([A-Za-z0-9_-]+), returned to its board row behind ask \1\)$'
 }
@@ -55,7 +55,7 @@ load 'fleet_dispatch_reap_pr'
   x=$(CLAUDE_CODE_SESSION_ID=else-9 agent-ask post --project game --options 'a=yes|b=no' 'something else?')
   o=$(CLAUDE_CODE_SESSION_ID=run-2 agent-ask post --project game --task other-x --options 'a=yes|b=no' 'about other-x?')
   it=$(agent-queue show fix-crash --json)
-  run item_ask fix-crash "$it"
+  run open_ask_of fix-crash "$it"
   assert_success
   assert_output ''
   # One open question per session (#990): the other-x ask closes before the run asks its own.
@@ -64,10 +64,10 @@ load 'fleet_dispatch_reap_pr'
   # post checks --project against the map agent-queue reads, so the other project is registered there.
   jq '.trackers.tools = {repo: null}' "$DISPATCH_PROJECT_MAP" > "$DISPATCH_PROJECT_MAP.tmp" && mv "$DISPATCH_PROJECT_MAP.tmp" "$DISPATCH_PROJECT_MAP"
   id=$(CLAUDE_CODE_SESSION_ID=run-2 agent-ask post --project tools --options 'land=land it|close=close it' 'land or close o/game#12?')
-  run item_ask fix-crash "$it"
+  run open_ask_of fix-crash "$it"
   assert_output "$id=land+close"
   # An ask the item names (ask:) still comes before an untagged one.
-  run item_ask fix-crash "$(jq --arg x "$x" '.ask = $x' <<<"$it")"
+  run open_ask_of fix-crash "$(jq --arg x "$x" '.ask = $x' <<<"$it")"
   assert_output "$x=a+b"
   fix_ended "$h1" PASS
   run cmd_reap
@@ -98,7 +98,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   # the answered run ended with the PR open and green: the lander's count is its own
   fix_ended "$h1" PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .fix_human] | join("|")')" "queued|land|$h1 fix"
   run item_brief "$(agent-queue show fix-crash --json)"
@@ -128,7 +128,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "done|$h2 fix"
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
   promote_back
-  fix_ended "$h2" PASS; run cmd_reap
+  fix_ended "$h2" PASS; reap_to_lander
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
   # its lander carries the stamp written out, so the hub reads its owners as this pass did
   assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h2 fix"
@@ -155,7 +155,7 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_output --partial 'review queue item fix-crash'
   fix_ended "$h1" PASS
-  run cmd_reap
+  reap_to_lander
   assert_success
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries, .pr_owner, .mode, .fix_tries // ""] | join("|")')" "queued|1 $h1|land|oneshot|"
@@ -176,7 +176,7 @@ load 'fleet_dispatch_reap_pr'
   assert_line --index 0 '/fix-ci o/game#12'
   # green again and the lander ended without landing, twice: one ask its row waits on, no row filed, then quiet
   fix_ended "$h2" PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 222222222222, try 2 of 2)'
   fix_ended "$h2" PASS
   run cmd_reap
@@ -192,7 +192,7 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 333333333333, try 1 of 2)'
   fix_ended 4444444444444444444444444444444444444444 PASS
-  run cmd_reap
+  reap_to_lander
   assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 444444444444, try 1 of 2)'
 }
 
@@ -255,7 +255,7 @@ EOF
   run item_brief "$it"
   assert_output --partial 'it is on Forgejo (git.example.test/o/game), not GitHub'
   assert_output --partial '| curl -s -K - https://git.example.test/api/v1/repos/o/game/pulls/12'
-  assert_output --partial 'git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>'
+  assert_output --partial 'git worktree add ~/.worktrees/<repo>-<dir> <head> &&'
   assert_output --partial 'POST https://git.example.test/api/v1/repos/o/game/issues/12/comments'
   # ar-10037: the close waits on the comment's 201, and a non-201 POST or PATCH fails the item naming the status (ar-11251: Forgejo answers a PATCH close 201)
   assert_output --partial "issues/12/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://git.example.test/api/v1/repos/o/game/pulls/12 with {\"state\": \"closed\"}, reading its status the same way."

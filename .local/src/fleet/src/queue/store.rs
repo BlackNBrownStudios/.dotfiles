@@ -15,7 +15,7 @@ pub fn field(file: &Path, key: &str) -> String {
     header(file, key).unwrap_or_default()
 }
 
-/// The first `key:` line of `file`'s header, its value with the leading spaces cut (fm_get); `None`
+/// The first `key:` line of `file`'s header, its value with the leading spaces cut; `None`
 /// for no such line or no readable file.
 pub fn header(file: &Path, key: &str) -> Option<String> {
     let f = fs::File::open(file).ok()?;
@@ -137,11 +137,15 @@ pub fn latest_done_of(dir: &Path, slug: &str, sid: &str) -> Option<PathBuf> {
     )
 }
 
+/// Whether the item in file `f` is a review of a PR: its tags name `validate`.
+pub fn is_review(f: &Path) -> bool {
+    field(f, "tags").split_whitespace().any(|t| t == "validate")
+}
+
 /// The PR the validate item in file `f` reviews (its `review_pr:`); empty for any other item, and for a
 /// review filed with no PR recorded. Its close says the review ended, never that the PR merged.
 pub fn reviewed_pr(f: &Path) -> String {
-    let validate = field(f, "tags").split_whitespace().any(|t| t == "validate");
-    if validate {
+    if is_review(f) {
         field(f, "review_pr")
     } else {
         String::new()
@@ -168,6 +172,14 @@ pub fn state_of(dir: &Path, file: &str) -> String {
     }
     let d = file.rsplit_once('/').map_or(file, |(d, _)| d);
     d.rsplit_once('/').map_or(d, |(_, n)| n).to_string()
+}
+
+/// Writes `text` whole to the store's record `file`, making its directory.
+pub(super) fn write_record(file: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(d) = file.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    agent_core::files::replace(file, text)
 }
 
 /// Move `file` to `state` (`done` files under `done/<day>`) and return its new path. A name

@@ -3,21 +3,24 @@
 // shared table (table.js) over the rows from `notes board --json` (/api/board, which filters and
 // sorts by the view in the showing tab's URL query): the human sheet and the agent board,
 // open ones under their sheet sections (each row's `label`) then the closed ones, each row's
-// `when` its queue state and forecast or its close day and PRs, the hub's words for both. A row opens under itself with its actions.
-// Add, start, done, drop, move (to a project or a version, an epic saying where its open children
-// go), a release sooner or later, edit (new text or words added to the end, and a detail line),
-// priority and tags go through `notes ptask --exact` with the row's raw line (the board-write action row), so
-// a row changed elsewhere since this page read it fails the write, and the page says so and
-// re-reads. Add and each action that asks for words (done, drop, move, edit, priority, tags,
-// reopen) open a dialog (ui.md rule 7); start and a release sooner or later write at once. A
-// closed row's one action is Reopen, by its id with why the close was false; notes refuses a row
-// that is no longer closed. Nothing watches the notes vault, so the tab reads when shown, after
-// each write, on resync, and on Refresh.
+// `when` its queue state and forecast or its close day and PRs, the hub's words for both. A row's
+// click opens its task page (task.js), whose head carries the row's actions; this file keeps the
+// writes and dialogs both use. Add, start, done, drop, move (to a project or a version, an epic
+// saying where its open children go), a release sooner or later, edit (new text or words added to
+// the end, and a detail line), priority and tags go through `notes ptask --exact` with the row's
+// raw line (the board-write action row), so a row changed elsewhere since the page read it fails
+// the write, and the page says so and re-reads. Add and each action that asks for words (done,
+// drop, move, edit, priority, tags, reopen) open a dialog (ui.md rule 7); start and a release
+// sooner or later write at once. A closed row's one action is Reopen, by its id with why the close
+// was false; notes refuses a row that is no longer closed. Nothing watches the notes vault, so the
+// tab reads when shown, after each write, on resync, and on Refresh.
 
 const B_OWNERS = ["human", "agent"];
 const B_PRIORITIES = ["urgent", "high", "normal", "low"];
 // The view is an opened project's Rows; every project's rows are the Tasks tab (tasks.js).
 const bScope = () => pst.open;
+// The selection's Dispatch to AI, which holds every box while it sends.
+const B_START = "board:start-picked";
 // The view's head carries its one action, New row, which opens the add dialog (bDialog): a form
 // never sits above the tiles (ui.md rule 7).
 const bst = tblTab({
@@ -28,11 +31,19 @@ const bst = tblTab({
     // `msg` is the last row action's outcome under the head, `bad` when it failed.
     feed: null, msg: "", bad: false,
     draft: { key: "", owner: "human", priority: "normal", to: "", text: "" },
-    // `sel` is the opened row (bSel); `form` the row action whose dialog is open: { kind, r }, the
-    // row as it was read. `controlsKey` is what the add dialog's fields were drawn for.
-    form: null, controlsKey: "",
+    // `form` is the row action whose dialog is open: { kind, r, say, projects }, the row as it was
+    // read. `controlsKey` is what the add dialog's fields were drawn for.
+    // `target` is the opened version New row starts with (bVersionSync).
+    form: null, controlsKey: "", target: null,
   },
   body: () => bBody(),
+  pick: {
+    scope: () => bPickScope(), lock: B_START, rows: () => bst.feed?.rows,
+    acts: (picked) => {
+      const ready = [...picked].filter(([, { row }]) => bCanStart(row)), n = ready.length;
+      return [{ id: B_START, label: n === picked.size ? "Dispatch to AI" : `Dispatch ${n} to AI`, off: !n, run: () => bStartPicked(picked, ready) }];
+    },
+  },
 });
 
 // The view moves to the place that shows it; rows read for the other scope go with the move.
@@ -41,7 +52,7 @@ function bMount(parent) {
   if (bst.scope === bScope()) return;
   bst.scope = bScope();
   if (bst.form) dialogClose(B_FORMS[bst.form.kind].id);
-  bst.feed = null; bst.err = null; bst.msg = ""; bst.sel = null; bst.form = null; bst.controlsKey = "";
+  bst.feed = null; bst.err = null; bst.msg = ""; bst.form = null; bst.controlsKey = "";
 }
 
 // `feed.rows` is the page of the view the server sent (hub_core::table::page, Board's size in
@@ -71,8 +82,7 @@ const refreshBoard = () => {
   return query(path, { stale: 0, keep: true }).catch(() => null);
 };
 
-// An opened row with an id stays open through a write that rewrites its line; one with no id
-// closes, its line being all that names it.
+// A row's key: its sheet and id, else its line, which is all that names a row with no id.
 const bSel = (r) => r.sheet + "\n" + (r.id || r.raw);
 const bProjKey = (p) => p.profile + "/" + p.project;
 const bOpt = (list, cur, label) => list.map((v) => {
@@ -86,7 +96,7 @@ const B_DLG = "b-new";
 // second one here. Refresh sits beside New row: nothing watches the notes vault (dashboards.md
 // rule 9), so a row another session wrote shows only on a read.
 const bHead = () => pageHead("p-rows", "Board", null,
-  `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row") + bWaveHead());
+  `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row"));
 
 // The projects a row can go to: none until the board is read, so New row opens before the read
 // lands (or when it fails) and fills its Project list once it does. A draft is none: dispatch
@@ -122,50 +132,16 @@ function bDialog() {
   $(B_DLG + "-body").innerHTML = bFields();
 }
 
-// A row action's outcome, under the head: done in muted text, refused in the error hue.
+// An add's or a wave's outcome, under the head: done in muted text, refused in the error hue.
 function bSay(msg, bad = false) { bst.msg = msg; bst.bad = bad; renderBoard(); }
 
 // A row button's pending id: its verb on the row (bSel, which a re-read keeps; the index does not).
 const bPend = (verb, r) => `board:${verb}:${bSel(r)}`;
-// The opened row, under its line in the table: its whole text and tags, then its actions.
-function bRow(r, i) {
-  const tags = [r.version, r.tier && "tier " + r.tier,
-    r.size && "size " + r.size, r.ask && "#ask", ...(r.tags || []).map((t) => "#" + t)]
-    .filter(Boolean).map((t) => `<span class="qtag">${esc(t)}</span>`).join("");
-  const meta = [
-    `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`,
-    "owner " + esc(r.owner), r.state === "doing" ? "<b>started</b>" : "",
-    r.since ? "since " + esc(r.since) : "", r.id ? `<code>${tblLink(tblLinks(bst.feed.table, i).id, r.id)}</code>` : "",
-    r.epic || r.parent ? "epic " + bEpic(r, i) : "",
-  ].filter(Boolean).join(", ");
-  let acts = "";
-  if (r.state === "done") {
-    // A closed row is the record: its one action is a reopen, when hub-core gives it one.
-    acts = (r.actions || []).includes("reopen") ? `<div class="opts"><button class="btn sm" data-reopen="${i}">Reopen...</button></div>` : "";
-  } else {
-    // The buttons hub-core's `Row::actions` gives this row.
-    const can = (a) => (r.actions || []).includes(a);
-    acts = `<div class="opts">` +
-      (can("start") ? `<button class="btn sm" data-start="${i}"${pendingAttrs(bPend("start", r))}>Start</button>` : "") +
-      (can("done") ? `<button class="btn sm" data-done="${i}">Done...</button>` : "") +
-      (can("promote") ? `<button class="btn sm" data-promote="${i}" title="one release sooner"${pendingAttrs(bPend("promote", r))}>Sooner</button>` : "") +
-      (can("demote") ? `<button class="btn sm" data-demote="${i}" title="one release later"${pendingAttrs(bPend("demote", r))}>Later</button>` : "") +
-      (can("move") ? `<button class="btn sm" data-move="${i}">Move...</button>` : "") +
-      (can("edit") ? `<button class="btn sm" data-edit="${i}">Edit...</button>` : "") +
-      (can("prio") ? `<button class="btn sm" data-prio="${i}">Priority...</button>` : "") +
-      (can("tag") ? `<button class="btn sm" data-tag="${i}">Tags...</button>` : "") +
-      (can("lane") ? `<button class="btn sm" data-lane="${i}" title="onto the agent board, not started"${pendingAttrs(bPend("lane", r))}>To AI lane</button>` : "") +
-      (can("drop") ? `<button class="btn sm" data-drop="${i}">Drop...</button>` : "") + `</div>`;
-  }
-  return `<div class="kb-card qitem brow"><div class="meta">${meta} ${tags}</div>` +
-    `<div class="q">${esc(r.text)}</div>${acts}</div>`;
-}
 
 // What a row is leads (its type and area, each its own filterable column), then the epic it
-// serves, then what to do about it. Version, size, tier, since and the whole line are the opened
-// row's (bRow), so the table fits the screen. Cells run in hub-core's COLUMNS order, as tblHead draws.
+// serves, then what to do about it. Version, size, tier, since and the whole line are the task
+// page's, so the table fits the screen. Cells run in hub-core's COLUMNS order, as tblHead draws.
 const B_COLS = { section: ["section"], type: ["type"], area: ["area"], title: ["title"], epic: ["epic"], priority: ["priority"], state: ["state"], when: ["when"], project: ["project"], owner: ["owner"], id: ["id"] };
-const B_SPAN = Object.keys(B_COLS).length;
 // The epics chip lists epics only (hub-core `Row::in_default` keeps them out of every other chip but an `id:=` link's),
 // each with what hangs under it: the epic, its rows (a count that opens them), priority, project, id.
 const E_COLS = { title: ["epic"], rows: ["rows", "n"], priority: ["priority"], project: ["project"], id: ["id"] };
@@ -181,40 +157,36 @@ const bDash = (v) => esc(v == null || v === "" ? "-" : v);
 // or "" when it is under none.
 const bEpic = (r, i) => r.epic || r.parent ? tblLink(tblLinks(bst.feed.table, i).epic, r.epic || r.parent) : "";
 
-// One line of the table, and the opened record under it. The title cell holds the row's title
-// and what the title leaves out (hub_core::text::title); the id opens the task's page, the epic
-// cell the epic's. The opened row has the whole line.
+// One line of the table. The title cell holds the row's title and what the title leaves out
+// (hub_core::text::title); the line and its id open the task's page, the epic cell the epic's.
 function bLine(r, i) {
-  const open = bSel(r) === bst.sel;
   const s = shownFull(r.summary);
   const sum = s ? `<div class="bsum muted">${esc(s)}</div>` : "";
   // A task under no epic says so, for triage.
-  const epic = bEpic(r, i) || `<span class="muted">no epic</span>`;
+  // A Needs you row is no task, so it is never one to triage.
+  const epic = bEpic(r, i) || (r.section === "needs" ? "-" : `<span class="muted">no epic</span>`);
   const L = tblLinks(bst.feed.table, i);
-  const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
+  return `<tr class="jr" data-row="${i}">` +
     `<td><b>${esc(r.label || "")}</b></td><td>${bDash(r.type)}</td><td>${bDash(r.area)}</td>` +
-    `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${bWavePick(r, i)}${esc(shownFull(r.title))}</div>${sum}</td>` +
+    `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
-    `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state_word)}</td><td class="bwhen">${bDash(r.when)}</td>` +
+    `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state_word)}</td><td class="bwhen">${L.when ? tblLink(L.when, r.when) : bDash(r.when)}</td>` +
     `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${tblLink(L.id, r.id || r.item)}</code></td></tr>`;
-  return open ? line + `<tr class="bopen"><td colspan="${B_SPAN}">${bRow(r, i)}</td></tr>` : line;
 }
 
 // An epic's line on the epics chip: its title, then its rows as `12 open / 4 done`, linked to
-// them (hub-core `Kind::Children`), then priority, project and id. The opened record is bLine's.
+// them (hub-core `Kind::Children`), then priority, project and id. The line opens the epic's page.
 function bEpicLine(r, i) {
-  const open = bSel(r) === bst.sel;
   const s = shownFull(r.summary);
   const sum = s ? `<div class="bsum muted">${esc(s)}</div>` : "";
   const c = r.children;
   const L = tblLinks(bst.feed.table, i);
   const rows = c ? tblLink(L.rows, `${c.open} open / ${c.done} done`) : "-";
-  const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
+  return `<tr class="jr" data-row="${i}">` +
     `<td class="btitle"><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td><td class="n">${rows}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${bDash(r.project)}</td><td><code>${tblLink(L.id, r.id || r.item)}</code></td></tr>`;
-  return open ? line + `<tr class="bopen"><td colspan="${E_ORDER.length}">${bRow(r, i)}</td></tr>` : line;
 }
 
 function bBody() {
@@ -234,7 +206,7 @@ function bBody() {
 }
 
 function renderBoard() {
-  bWaveSync();
+  bVersionSync();
   if (!$("b-tbl")) $("b-root").innerHTML = `<div id="b-tbl"></div>`;
   bDialog();
   bst.render();
@@ -259,9 +231,9 @@ const B_PATCH = {
 };
 // The keys a board write moves: the rows, the project cards' counts, the task list, Flow's backlog
 // and the up next a start feeds.
-const B_WRITES = ["/api/board", "/api/projects", "/api/tasks", "/api/tasks/backlog", "/api/tasks/queued"];
+const B_WRITES = ["/api/board", "/api/projects", "/api/tasks", "/api/tasks/backlog", "/api/tasks/queued", "/api/task/page"];
 // One board write through mutate: the row shows its new state at once, and a failure (a stale row
-// most often) puts it back and is said as notes said it, by `say` (bSay for a row action, the
+// most often) puts it back and is said as notes said it, by `say` (the task page's line for a row action, the
 // dialog's line for an add). The answer, or null.
 function bMutate(body, say, pending) {
   const same = (x) => x.raw === body.raw && x.profile === body.profile && x.project === body.project && x.owner === body.owner;
@@ -293,36 +265,20 @@ async function bAdd() {
 }
 
 $("b-root").addEventListener("click", (e) => {
-  const t = e.target, rows = bst.feed ? bst.feed.rows : [];
+  const t = e.target;
   if (t.id === "b-refresh") { bst.msg = ""; refreshBoard(); return; }
-  const d = t.dataset;
-  if (t.id === "b-wave-dispatch") { bWaveDispatch(); return; }
-  if (t.id === "b-wave-clear") { if (!mutating(B_WAVE)) { bWave.rows.clear(); bst.render(); } return; }
-  if (d.wave !== undefined) { bWaveSelect(rows[d.wave]); return; }
-  const r = rows[d.start || d.done || d.drop || d.promote || d.demote || d.move || d.edit || d.prio || d.tag || d.reopen || d.lane];
-  if (!r) {
-    if (t.closest("a")) return;
-    const line = t.closest("tr[data-row]");
-    if (!line) return;
-    const k = bSel(rows[line.dataset.row]);
-    bst.sel = bst.sel === k ? null : k;
-    bst.render();
-    return;
-  }
-  if (d.start) { bRowWrite(t, { verb: "start" }, r, "Queued: it starts when you are away."); return; }
-  if (d.lane) { bRowWrite(t, { verb: "lane", id: r.id }, r, `${r.id} is on the AI lane, not started.`); return; }
-  if (d.promote || d.demote) {
-    bRowWrite(t, { verb: d.promote ? "promote" : "demote" }, r, d.promote ? "One release sooner." : "One release later.");
-    return;
-  }
-  const kind = d.done ? "done" : d.drop ? "drop" : d.move ? "move" : d.prio ? "priority" : d.tag ? "tag" : d.reopen ? "reopen" : d.edit ? "edit" : "";
-  if (kind) bFormOpen(kind, r);
+  // A line opens the task page its id cell links to (hub-core's link for the row or its item); a
+  // row with neither has no page, and its line opens nothing.
+  if (t.closest("a")) return;
+  const line = t.closest("tr[data-row]");
+  const href = line && tblLinks(bst.feed?.table, line.dataset.row).id;
+  if (href) location.hash = href;
 });
 
-// A row button's write (Start, Sooner, Later, To AI lane): pending on the button in the click, said under the head.
-async function bRowWrite(button, body, r, okMsg) {
-  const a = await bMutate(Object.assign(body, rowTarget(r)), bSay, button.dataset.pending);
-  if (a) bSay(okMsg || a.output || "");
+// A row button's write (Start, Sooner, Later, To AI lane): pending on the button in the click, said by `say`.
+async function bRowWrite(button, body, r, okMsg, say) {
+  const a = await bMutate(Object.assign(body, rowTarget(r)), say, button.dataset.pending);
+  if (a) say(okMsg || a.output || "");
 }
 
 // A row action that asks for words opens its own dialog (ui.md rule 7), mounted once at the end of
@@ -344,7 +300,7 @@ const B_FORMS = {
 // children stay behind on a move to another project: closed, or under another row. A row has one
 // priority and one size, so picking another replaces its tag; a release is Move's. An edit is new
 // text or words added to the end (notes leaves the rest of the line as it is), and a detail line.
-function bFormFields(kind, r) {
+function bFormFields(kind, r, projects) {
   const id = B_FORMS[kind].id, kids = r.children ? r.children.open : 0;
   const input = (name, label, ph, v = "", focus = false) =>
     `<label>${label}<input id="${id}-${name}" value="${esc(v)}" placeholder="${esc(ph)}" autocomplete="off"${focus ? " autofocus" : ""}></label>`;
@@ -356,7 +312,7 @@ function bFormFields(kind, r) {
       input("in", done ? "Proof, or why it has none" : "Why, or the row it duplicates", done ? "pr:123, a URL, or why it is unverified" : "stale, superseded, moved: ideas.md, or ar-142", "", true);
   }
   if (kind === "move") {
-    const names = [...new Set(bst.feed.projects.filter(bTakesWork).map((p) => p.project))].filter((p) => p !== r.project).sort();
+    const names = [...new Set(projects.filter(bTakesWork).map((p) => p.project))].filter((p) => p !== r.project).sort();
     return row + `<label>Project<select id="${id}-dest" autofocus><option value="">this project</option>${bOpt(names, "")}</select></label>` +
       input("in", "Version", "vX.Y.Z, optional with a project") +
       (kids ? input("kids", `Its ${kids} open children`, "drop, or the row id they go under") : "");
@@ -367,7 +323,8 @@ function bFormFields(kind, r) {
     input("in", "Words", "", r.text, true) + input("detail", "Detail line", "optional");
 }
 
-function bFormOpen(kind, r) {
+// `projects` is what a move can go to: the board feed's projects (/api/board), which the caller read.
+function bFormOpen(kind, r, say, projects = []) {
   const f = B_FORMS[kind], dlg = dialogMount(f.id, f.title, "", { submit: f.submit });
   if (!dlg.dataset.wired) {
     dlg.dataset.wired = "1";
@@ -375,8 +332,8 @@ function bFormOpen(kind, r) {
     dlg.addEventListener("close", () => { if (bst.form && bst.form.kind === kind) bst.form = null; });
     if (kind === "edit") dlg.addEventListener("change", bEditHow);
   }
-  bst.form = { kind, r };
-  $(f.id + "-body").innerHTML = bFormFields(kind, r);
+  bst.form = { kind, r, say, projects };
+  $(f.id + "-body").innerHTML = bFormFields(kind, r, projects);
   dialogOpen(f.id);
 }
 
@@ -395,7 +352,7 @@ function bEditHow(e) {
 async function bFormGo() {
   const form = bst.form;
   if (!form) return;
-  const { kind, r } = form, id = B_FORMS[kind].id;
+  const { kind, r, say } = form, id = B_FORMS[kind].id;
   if (mutating(id)) return;
   const val = (n) => String($(`${id}-${n}`)?.value ?? "").trim();
   const v = val("in");
@@ -430,60 +387,41 @@ async function bFormGo() {
   dialogSay(id, "");
   // Closing the dialog leaves the write running; a refusal that comes back after it closed is said
   // under the head, since the dialog is gone.
-  const done = await bMutate(Object.assign(body, rowTarget(r)), (msg) => (bst.form === form ? dialogSay(id, msg) : bSay(msg, true)), id);
-  if (done) bSay(ok);
+  const done = await bMutate(Object.assign(body, rowTarget(r)), (msg) => (bst.form === form ? dialogSay(id, msg) : say(msg, true)), id);
+  if (done) say(ok);
   if (done && bst.form === form) { bst.form = null; dialogClose(id); }
 }
 
-const B_WAVE = "board:wave";
-const bWave = { key: "", version: "", rows: new Map() };
-const bWaveVersion = () => /^version:=(v[0-9]+\.[0-9]+\.[0-9]+)$/.exec(tblParams(st.views.projects).get("q") || "")?.[1] || "";
+// An opened version's Board: New row starts with that version as its target, and a selection belongs
+// to the project and version it was made in.
+const bVersion = () => (pst.open && /^version:=(v[0-9]+\.[0-9]+\.[0-9]+)$/.exec(tblParams(st.views.projects).get("q") || "")?.[1]) || "";
+const bPickScope = () => `board|${pst.open || ""}/${bVersion()}`;
 
-function bWaveSync() {
-  const version = pst.open ? bWaveVersion() : "";
-  const key = version ? pst.open + "/" + version : "";
-  if (mutating(B_WAVE) || key === bWave.key) return;
-  if (bst.draft.to === bWave.version) bst.draft.to = "";
-  bWave.key = key; bWave.version = version; bWave.rows.clear();
+function bVersionSync() {
+  const scope = bPickScope(), version = bVersion();
+  if (mutating(B_START) || scope === bst.target?.scope) return;
+  if (bst.target?.version && bst.draft.to === bst.target.version) bst.draft.to = "";
+  bst.target = { scope, version };
   if (version) { bst.draft.key = pst.open; bst.draft.to = version; }
 }
 
-const bWaveHere = () => bWave.key && bWave.key === pst.open + "/" + bWaveVersion();
+const bCanStart = (r) => r.type !== "epic" && r.state === "open" && (r.actions || []).includes("start");
 
-function bWaveHead() {
-  if (!bWaveHere()) return "";
-  return `<span class="muted">Wave ${esc(bWave.version)}: ${bWave.rows.size} selected</span>` +
-    `<button type="button" class="btn" id="b-wave-clear"${pendingAttrs("board:wave-clear", { lock: B_WAVE, off: !bWave.rows.size })}>Clear selection</button>` +
-    `<button type="button" class="btn" id="b-wave-dispatch"${pendingAttrs(B_WAVE, { off: !bWave.rows.size })}>Dispatch to AI</button>`;
-}
-
-const bWaveCan = (r) => bWaveHere() && bProjKey(r) === pst.open && r.version === bWave.version && r.type !== "epic" && r.state === "open" && (r.actions || []).includes("start");
-
-function bWavePick(r, i) {
-  if (!bWaveCan(r)) return "";
-  return `<input type="checkbox" data-wave="${i}" aria-label="Select ${esc(shownFull(r.title))} for wave"${bWave.rows.has(bSel(r)) ? " checked" : ""}${pendingAttrs("board:wave-select:" + bSel(r), { lock: B_WAVE })}> `;
-}
-
-function bWaveSelect(r) {
-  if (!r || mutating(B_WAVE) || !bWaveCan(r)) return;
-  const key = bSel(r);
-  if (bWave.rows.has(key)) bWave.rows.delete(key); else bWave.rows.set(key, { ...r });
-  bst.render();
-}
-
-async function bWaveDispatch() {
-  if (!bWaveHere() || mutating(B_WAVE) || !bWave.rows.size) return;
+// Every selected task dispatch may take, queued one at a time. Each is named by the line as it was
+// when ticked, so one that changed since is refused and stays selected with those not yet sent.
+async function bStartPicked(picked, ready) {
+  const scope = bPickScope(), version = bVersion();
+  if (mutating(B_START)) return;
   let sent = 0;
   try {
-    // Keep the exact lines selected: a changed task must be refused by promote.
-    for (const [key, r] of bWave.rows) {
-      const ok = await bMutate({ verb: "start", ...rowTarget(r) }, bSay, B_WAVE);
-      if (!ok) return;
-      bWave.rows.delete(key);
+    for (const [key, { row }] of ready) {
+      if (!(await bMutate({ verb: "start", ...rowTarget(row) }, bSay, B_START))) return;
+      picked.delete(key);
       sent++;
     }
-    if (bWaveHere()) bSay(`Queued ${sent} tasks for AI in ${bWave.version}.`);
+    if (scope === bPickScope()) bSay(`Queued ${sent} ${sent === 1 ? "task" : "tasks"} for AI${version ? ` in ${version}` : ""}.`);
   } finally {
     renderBoard();
+    pickDraw();
   }
 }

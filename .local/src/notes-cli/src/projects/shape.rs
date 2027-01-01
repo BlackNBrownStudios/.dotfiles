@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::agent_sheet::Lane;
+use agent_core::day::{self, Day};
 
 /// The `archived/` sibling of the current-projects dir.
 pub(super) fn archived_dir(p: &Profile) -> Option<PathBuf> {
@@ -119,15 +120,15 @@ pub(super) fn add_to_lane(
 /// Move a project's index entry from one lane to another (rewriting its link target).
 pub(super) fn move_lane(
     p: &Profile,
+    index: Option<(PathBuf, String)>,
     from: &str,
     to: &str,
     name: &str,
     new_summary: &Path,
 ) -> Result<()> {
-    let Some(idx) = &p.project_index else {
+    let Some((idx, content)) = index else {
         return Ok(()); // no index configured — the dir move is the whole story
     };
-    let content = fs::read_to_string(idx).unwrap_or_default();
     let content = remove_from_lane(&content, from, name).unwrap_or(content);
     let content = ensure_lane_placeholder(&content, from);
     let content = add_to_lane(p, &content, to, new_summary, name);
@@ -148,17 +149,14 @@ pub(super) fn check_name(name: &str) -> Result<()> {
 /// load-bearing (lab-status and lab-sync key on them), so they are verbatim. There is no
 /// wiring marker: that is the project's entry in project-map.json.
 ///
-/// There is deliberately NO `## → For the agents` section. It was the human's channel TO
-/// the agent, and it was the wrong one in the most complete way available: the session
-/// preflight read it, and it sat as the untouched placeholder in all seven live projects,
-/// while the project BOARD held 41 open items — 21 of them `#ai` — that nothing read.
-/// Scaffolding it into every new project only widened the trap, because a section that
-/// invites you to "type a want" and is then read by nothing is worse than no section.
-/// The agent lane of the project board is the channel now, and the preflight reads that.
+/// There is deliberately NO `## -> For the agents` section. The agent lane of the project
+/// board is the human's channel to the agent, and the preflight reads that; a section
+/// that invites you to "type a want" and is then read by nothing is worse than no
+/// section.
 ///
 /// There is deliberately NO `<!-- canonical: -->` line. The directory name IS the
 /// project name: project-map.json is the sole registry and the sole minter, and
-/// project-map-doctor fails if a lab directory has no entry there. Scaffolding a marker
+/// project-map doctor fails if a lab directory has no entry there. Scaffolding a marker
 /// here is what created the problem it was meant to solve -- every new project got a
 /// second, hand-editable place to declare its name, and four of them ended up naming
 /// projects the registry had never heard of.
@@ -297,15 +295,14 @@ pub fn new_project(p: &Profile, log: &Logger, name: &str, o: &Overlays) -> Resul
     };
     let dir = dir_root.join(name);
     let existed = dir.exists();
+    // Read before anything is written: an unreadable index leaves no project half made.
+    let index = if existed { None } else { read_index(p)? };
     fs::create_dir_all(&dir)?;
     let wrote = scaffold_missing(&dir, name, o)?;
 
-    if !existed {
-        if let Some(idx) = &p.project_index {
-            let content = fs::read_to_string(idx).unwrap_or_default();
-            let content = add_to_lane(p, &content, "Current", &front_page(&dir), name);
-            fs::write(idx, content)?;
-        }
+    if let Some((idx, content)) = index {
+        let content = add_to_lane(p, &content, "Current", &front_page(&dir), name);
+        fs::write(idx, content)?;
     }
     if existed && wrote.is_empty() {
         println!("{name} already has every shape file");
@@ -427,7 +424,7 @@ fn sheet_findings(name: &str, content: &str, tree: &crate::epics::Index) -> Vec<
     for f in row_findings(content, false) {
         out.push(format!("{label} {f}"));
     }
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     out.extend(untriaged_finding(content, today).map(|f| format!("{label} {f}")));
     out.extend(row_count_findings(label, content));
     let mut owners = Owners::default();
@@ -555,11 +552,11 @@ pub(crate) fn refuse_retired(old: &str, new: &str) -> anyhow::Result<()> {
 
 /// Tags nothing reads any more. Each looks meaningful on a row and changes nothing.
 /// `#ci` work is the `ci(<area>):` type; `#oneshot`, `#ai` and `#high-priority` have no reader;
-/// `#o` is the stub a mid-tag length cut left of `#of/<id>` (inbox-triage `clean`, ar-12175).
+/// `#o` is the stub a mid-tag length cut left of `#of/<id>` (inbox-triage `clean`).
 pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority", "o"];
 
 /// Retired tag families, refused on a write as well as flagged by doctor, each with what a row
-/// says instead: `#pts/<n>` (ar-12174) and `#worker/<name>` (ar-12173).
+/// says instead: `#pts/<n>` and `#worker/<name>`.
 pub(super) const RETIRED_FAMILIES: &[(&str, &str)] = &[
     ("pts", "a row's size is its #size/ tag"),
     ("worker", "dispatch takes a row by its tier and lane"),
@@ -600,18 +597,6 @@ pub(crate) fn refuse_retired_tag(old: &str, new: &str) -> anyhow::Result<()> {
     }
 }
 
-/// The work and human-only types a row title starts with (notes-cli docs/board.md, "The task row"), and
-/// THE list of row kinds: `--stats --json` counts by it and `fleet-dispatch`'s kinds.json is
-/// checked against it. A bug is a `fix` row; its severity is the row's priority tag.
-pub(crate) const ROW_TYPES: &[&str] = &[
-    "feat", "fix", "perf", "refactor", "docs", "test", "chore", "ci", "release", "research",
-    "design", "legal", "run", "decide", "check", "epic",
-];
-
-/// The [`ROW_TYPES`] of new work, never a repair: a `feat`, `chore` or `docs` row that names a
-/// crash or a token is a feature about it, so `notes improve`'s fault class skips it (ar-7912).
-pub(crate) const NEW_WORK_TYPES: &[&str] = &["feat", "chore", "docs"];
-
 /// The channels a human's want enters by (`ptask add|file --want`), and THE list: the writer
 /// stamps `#requested` on a row that names one, and records it as the ingest event's `want`.
 pub(crate) const WANT_CHANNELS: &[&str] = &[
@@ -623,7 +608,7 @@ pub(crate) const WANT_CHANNELS: &[&str] = &[
 pub(crate) const MACHINE_WANTS: &[&str] = &["outbox", "ask"];
 
 /// Is `want` (`--want`'s channel) the human's own ask? `#requested` rides on every want, so it
-/// cannot be the signal. A human's want that joins an open twin marks that row (ar-6060).
+/// cannot be the signal. A human's want that joins an open twin marks that row.
 pub(crate) fn human_channel(want: &str) -> bool {
     !MACHINE_WANTS.contains(&want)
 }
@@ -642,117 +627,12 @@ pub(crate) fn want_channel(s: &str) -> anyhow::Result<&'static str> {
         })
 }
 
-/// The `by_kind` key of a row with no well-formed `type(area):` prefix.
-pub(crate) const UNTYPED: &str = "untyped";
-
 /// A title longer than this belongs on a detail line under the row.
 pub(crate) const TITLE_MAX: usize = 80;
 
-/// The `type(area): ` prefix of a row's text, when it has a well-formed one: a known type,
-/// then one lowercase kebab word in parentheses, a colon and a space. Returns the title
-/// behind it.
-pub(super) fn split_row_prefix(text: &str) -> Option<&str> {
-    row_prefix(text).map(|(_, _, title)| title)
-}
-
 /// Does `text` open with a well-formed `type(area): ` (notes-cli docs/board.md, "The task row")?
 pub(crate) fn is_typed(text: &str) -> bool {
-    row_type_area(&format!("- [ ] {text}")).is_some()
-}
-
-/// A row line's `(type, area)`, when its text (hashtags aside) opens with a well-formed
-/// `type(area): `.
-pub(crate) fn row_type_area(line: &str) -> Option<(String, String)> {
-    row_prefix(&bare_text(line)).map(|(ty, area, _)| (ty.to_string(), area.to_string()))
-}
-
-/// A row line's text with its hashtags out: what [`row_type_area`] and [`row_title`] parse.
-/// `md::task_text` is eight tag passes over a row up to 2 KB long, so a reader of more than one
-/// of the parts takes them from one call ([`RowParts`]).
-fn bare_text(line: &str) -> String {
-    let text = md::task_text(line);
-    let bare: Vec<&str> = text
-        .split_whitespace()
-        .filter(|w| !w.starts_with('#'))
-        .collect();
-    bare.join(" ")
-}
-
-/// A row's type, area and title from one parse of its text: [`super::stats::LeafRow`] reads all
-/// three for every row of every version, and three parses of each were a third of a roadmap read
-/// (ar-10008).
-pub(crate) struct RowParts {
-    /// The row's type, or [`UNTYPED`]: `row_kind`.
-    pub kind: String,
-    /// The area of a typed row, empty for an untyped one.
-    pub area: String,
-    /// [`row_title`].
-    pub title: String,
-}
-
-impl RowParts {
-    pub(crate) fn of(line: &str) -> RowParts {
-        let bare = bare_text(line);
-        match row_prefix(&bare) {
-            Some((ty, area, title)) => RowParts {
-                kind: ty.to_string(),
-                area: area.to_string(),
-                title: title.to_string(),
-            },
-            None => RowParts {
-                kind: UNTYPED.to_string(),
-                area: String::new(),
-                title: bare,
-            },
-        }
-    }
-}
-
-/// `(type, area, title)` of a well-formed `type(area): title`.
-pub(crate) fn row_prefix(text: &str) -> Option<(&str, &str, &str)> {
-    let (ty, rest) = text.split_once('(')?;
-    let (area, title) = rest.split_once("): ")?;
-    (ROW_TYPES.contains(&ty) && is_area(area) && !title.trim().is_empty())
-        .then_some((ty, area, title))
-}
-
-/// Whether `word` is the grammar's area: one lowercase kebab word.
-pub(crate) fn is_area(word: &str) -> bool {
-    !word.is_empty()
-        && !word.starts_with('-')
-        && word
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
-/// A row's title as the grammar counts it: its text with the stamps, the hashtags and the
-/// `type(area): ` prefix taken off.
-pub(crate) fn row_title(line: &str) -> String {
-    let bare = bare_text(line);
-    split_row_prefix(&bare).unwrap_or(&bare).to_string()
-}
-
-/// One `notes row parse` line for a row or its bare text: `type area title ok`, tab-separated,
-/// `ok` 1 when the grammar parses it. An empty field prints as `-`, because a shell `read`
-/// with a tab IFS merges empty columns.
-pub(crate) fn row_parse_tsv(line: &str) -> String {
-    let title = row_title(line);
-    let title = if title.is_empty() {
-        "-".to_string()
-    } else {
-        title
-    };
-    match row_type_area(line) {
-        Some((ty, area)) => format!("{ty}\t{area}\t{title}\t1"),
-        None => format!("-\t-\t{title}\t0"),
-    }
-}
-
-/// The types a filer (a script, a prompt, `propose`) may give a row: every [`ROW_TYPES`]
-/// entry but `epic`: an epic is filed only through its own path (the triager's `epic_new`, the
-/// standing epic `notes ptask` files, or the human), never as a plain row. `notes row types` prints them.
-pub(crate) fn filer_types() -> impl Iterator<Item = &'static str> {
-    ROW_TYPES.iter().copied().filter(|t| *t != "epic")
+    md::row_type_area(&format!("- [ ] {text}")).is_some()
 }
 
 /// The findings on row `n`'s own tags (`tags`, its hashtags before the marker): a retired
@@ -856,10 +736,10 @@ pub(crate) fn row_findings(content: &str, agent: bool) -> Vec<String> {
                 .split_whitespace()
                 .filter(|w| !w.starts_with('#'))
                 .collect();
-            if split_row_prefix(&bare.join(" ")).is_none() {
+            if md::split_row_prefix(&bare.join(" ")).is_none() {
                 unprefixed.push(n);
             }
-            if row_title(line).chars().count() > TITLE_MAX {
+            if md::row_title(line).chars().count() > TITLE_MAX {
                 long.push(n);
             }
             if md::row_id(line).is_none() {
@@ -922,9 +802,9 @@ pub(crate) fn unrank_epic(old: &str, new: String) -> String {
 }
 
 /// The sheet's open rows with no priority. No writer defaults one, so an untagged row is one
-/// nobody has ranked yet, and the nightly triage gives it one the same day (human, 2026-11-09).
+/// nobody has ranked yet, and the nightly triage gives it one the same day.
 /// A doctor finding, never a write refusal: a row may be added untagged.
-pub(crate) fn untriaged_finding(content: &str, today: chrono::NaiveDate) -> Option<String> {
+pub(crate) fn untriaged_finding(content: &str, today: Day) -> Option<String> {
     let (mut rows, mut old) = (Vec::new(), 0);
     for (i, line) in content.lines().enumerate() {
         // An epic is never untriaged: it ranks as its most urgent open row.
@@ -996,7 +876,7 @@ pub(crate) fn uncapable_finding(content: &str) -> Option<String> {
                 && md::is_open_task(l)
                 && crate::agent_sheet::owner(l) == Lane::Human
                 && !crate::epics::is_epic(l)
-                && row_type_area(l).is_none_or(|(t, _)| t != "decide")
+                && md::row_type_area(l).is_none_or(|(t, _)| t != "decide")
                 && !is_ask_row(l)
                 && !md::brief_details(&lines, n - 1)
                     .iter()
@@ -1015,7 +895,7 @@ pub(crate) fn uncapable_finding(content: &str) -> Option<String> {
 /// triage filed (see [`is_triage_red`]), an ask row
 /// (`ask:<id>` marker) and an item's own story row (an `item:` detail, whose brief is the plan
 /// file). A doctor finding for a row already on a board: the door that refuses a new one with no
-/// brief is `project_tasks::unready` (ar-7752).
+/// brief is `project_tasks::unready`.
 pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
     let lines: Vec<&str> = content.lines().collect();
     let rows: Vec<usize> = lines
@@ -1049,13 +929,13 @@ fn is_brief_exempt(line: &str) -> bool {
 }
 
 /// A row an ask filed: its marker carries `ask:<id>`.
-fn is_ask_row(line: &str) -> bool {
+pub(crate) fn is_ask_row(line: &str) -> bool {
     let marker = line.find("<!--").map_or("", |i| &line[i..]);
     marker.split_whitespace().any(|t| t.starts_with("ask:"))
 }
 
 /// The rows fleet-triage files for a red: `check(watch)`, `check(alert)`, `fix(hold)`,
-/// `fix(logs)` and `fix(unit)` (its `triage_retire` list), or a watch `row:` titled
+/// `fix(logs)` and `fix(unit)` (the kinds fleet-triage's retire closes), or a watch `row:` titled
 /// `<name> flipped red <day>, expected: ...`.
 fn is_triage_red(line: &str) -> bool {
     const RED_TYPES: &[(&str, &str)] = &[
@@ -1065,7 +945,7 @@ fn is_triage_red(line: &str) -> bool {
         ("fix", "logs"),
         ("fix", "unit"),
     ];
-    if row_type_area(line).is_some_and(|(t, a)| RED_TYPES.contains(&(t.as_str(), a.as_str()))) {
+    if md::row_type_area(line).is_some_and(|(t, a)| RED_TYPES.contains(&(t.as_str(), a.as_str()))) {
         return true;
     }
     // The `, expected:` tail tells a manifest trip from a title that only says the words.

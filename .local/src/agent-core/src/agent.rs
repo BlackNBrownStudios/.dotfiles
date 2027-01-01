@@ -127,6 +127,7 @@ fn live(panes: Vec<tmux::Pane>, asking: &HashMap<String, String>) -> (Vec<Agent>
     let mut seen = HashSet::new();
     let mut agents = Vec::new();
     let mut others = Vec::new();
+    let mut footers = Vec::new();
     for pane in panes {
         let target = tmux::qualify(&pane.server, &pane.session, &pane.window_index);
         let Some(&cpid) = pane_to_claude.get(&pane.pid) else {
@@ -146,18 +147,10 @@ fn live(panes: Vec<tmux::Pane>, asking: &HashMap<String, String>) -> (Vec<Agent>
         let account = account::of_pid(&proc_root, cpid, &home, &accounts);
         let ask = asking.get(&sess.session_id).cloned();
         agents.push(claude_agent(&pane, target, cpid, sess, ask, account));
+        footers.push(pane.mode);
     }
-    fill_from_transcripts(&mut agents);
-    // After every Claude pane, so a window with a Claude in one split stays that Claude's row.
-    let now = crate::now_secs();
-    for (pane, target, xpid, harness) in others {
-        if !seen.contains(&target) {
-            if let Some(a) = harness_agent(&pane, target, xpid, harness, &proc_root, now) {
-                seen.insert(a.target.clone());
-                agents.push(a);
-            }
-        }
-    }
+    fill_from_transcripts(&mut agents, &footers);
+    add_harness_rows(&mut agents, others, seen, &proc_root);
     (agents, gaps)
 }
 
@@ -215,16 +208,38 @@ fn claude_agent(
     }
 }
 
+/// The rows of other harnesses' panes. After every Claude pane, so a window with a Claude in one
+/// split stays that Claude's row.
+fn add_harness_rows(
+    agents: &mut Vec<Agent>,
+    others: Vec<(tmux::Pane, String, u32, &'static str)>,
+    mut seen: HashSet<String>,
+    proc_root: &Path,
+) {
+    let now = crate::now_secs();
+    for (pane, target, xpid, harness) in others {
+        if !seen.contains(&target) {
+            if let Some(a) = harness_agent(&pane, target, xpid, harness, proc_root, now) {
+                seen.insert(a.target.clone());
+                agents.push(a);
+            }
+        }
+    }
+}
+
 /// Side by side (par_map), each row streams its transcript, keeping only what it reads: the
-/// summary when the pane title gave none, the mode and the plan.
-fn fill_from_transcripts(agents: &mut [Agent]) {
+/// summary when the pane title gave none, the mode and the plan. `footers` is each row's mode on
+/// its pane's footer: that turns with Shift+Tab, the transcript's only at the next turn, so the
+/// transcript's counts only while a dialog hides the footer.
+fn fill_from_transcripts(agents: &mut [Agent], footers: &[Option<transcript::Mode>]) {
     let infos = par_map(agents, |a| a.jsonl.as_deref().map(transcript::row_info));
-    for (a, info) in agents.iter_mut().zip(infos) {
+    for ((a, info), footer) in agents.iter_mut().zip(infos).zip(footers) {
+        a.mode = footer.unwrap_or(a.mode);
         let Some(info) = info else { continue };
         if a.summary.is_empty() {
             a.summary = info.summary;
         }
-        a.mode = info.mode;
+        a.mode = footer.unwrap_or(info.mode);
         a.plan_slug = info.plan_slug;
     }
 }
@@ -365,7 +380,7 @@ fn last_write(file: Option<&Path>, activity: u64) -> u64 {
 /// Epoch seconds process `pid` started: its start in clock ticks after boot (`/proc/<pid>/stat`
 /// field 22) plus the boot time (`btime` in `/proc/stat`). None when either cannot be read (no
 /// `/proc`, as on macOS). Linux reports these ticks at USER_HZ, which is 100.
-fn proc_started(proc_root: &Path, pid: u32) -> Option<u64> {
+pub fn proc_started(proc_root: &Path, pid: u32) -> Option<u64> {
     const USER_HZ: u64 = 100;
     let stat = fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).ok()?;
     // Fields after the parenthesised comm, which may hold spaces: state is field 3, starttime 22.
@@ -406,7 +421,7 @@ fn context_window(proc_root: &Path, pid: u32, model: &str) -> Option<u64> {
 }
 
 /// Process `pid`'s NUL-separated argv; None when it cannot be read.
-fn cmdline(proc_root: &Path, pid: u32) -> Option<Vec<u8>> {
+pub fn cmdline(proc_root: &Path, pid: u32) -> Option<Vec<u8>> {
     fs::read(proc_root.join(pid.to_string()).join("cmdline")).ok()
 }
 
@@ -543,6 +558,7 @@ pub struct ListRow<'a> {
     pub context_tokens: u64,
     pub context_window: Option<u64>,
     pub cwd: &'a str,
+    pub dialog: &'static str,
     pub doing: String,
     pub edited_files: Vec<String>,
     pub harness: &'static str,
@@ -598,6 +614,7 @@ fn list_row(a: &Agent, info: transcript::FleetInfo, mtime: u64) -> ListRow<'_> {
         context_tokens: info.context_tokens,
         context_window: context_window(&account::proc_root(), a.pid, &info.model),
         cwd: &a.cwd,
+        dialog: info.dialog,
         doing: info.doing,
         edited_files: info.edited_files,
         harness: if a.harness.is_empty() {
@@ -980,6 +997,26 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_on_screen_beats_a_transcript_a_turn_behind() {
+        use transcript::Mode;
+        let (root, _) = harness_fixture("footer");
+        let said = root.join("s.jsonl");
+        let line = r#"{"type":"permission-mode","permissionMode":"bypassPermissions"}"#;
+        fs::write(&said, format!("{line}\n")).unwrap();
+        let row = || Agent {
+            jsonl: Some(said.clone()),
+            mode: Mode::Manual,
+            ..Agent::default()
+        };
+        let mut agents = [row(), row(), Agent::default()];
+        fill_from_transcripts(&mut agents, &[Some(Mode::Plan), None, Some(Mode::Plan)]);
+        // Toggled since its last turn; no footer on screen; no transcript yet.
+        let modes = agents.each_ref().map(|a| a.mode);
+        assert_eq!(modes, [Mode::Plan, Mode::Other, Mode::Plan]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn plan_mode_counts_only_with_its_dialog_open() {
         let plan_dialog = Agent {
             glyph: '!',
@@ -1089,6 +1126,7 @@ mod tests {
                 "context_tokens",
                 "context_window",
                 "cwd",
+                "dialog",
                 "doing",
                 "edited_files",
                 "harness",

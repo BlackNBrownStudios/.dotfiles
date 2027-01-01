@@ -4,14 +4,6 @@
 
 load 'common'
 
-@test "reap: a gone session's closed PR fails its item and hands the row back" {
-  pr_item CLOSED
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed
-  grep -qF -- '- [ ] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
-}
-
 @test "reap: a Codex run that hit its usage limit goes back to the queue with end_reason limit and model-lane files it unrated, the limit its cause" {
   codex_end_item th-lim '{"type":"task_complete","error":{"message":"x","codex_error_info":"usage_limit_exceeded"}}'
   run cmd_reap
@@ -24,51 +16,11 @@ load 'common'
   assert_output 'model-lane outcome r-cx unrated --cause limit'
 }
 
-@test "reap: a Codex run on a fleet worker that hit its usage limit is read on the worker, whose ~/.codex holds the rollout, and goes back to the queue" {
-  codex_end_item th-lim '{"type":"task_complete","error":{"message":"x","codex_error_info":"usage_limit_exceeded"}}'
-  worker '2.0 16 1 50'
-  sed -i 's/^session: .*/&\nhost: razer-laptop/' "$(qitem running cx)"
-  mkdir -p "$SANDBOX/worker"; mv "$HOME/.codex" "$SANDBOX/worker/codex"   # this machine has no rollout
-  stub fleet-dispatch "echo \"fleet-dispatch \$*\" >> \"\$NOTES_FIXTURE/calls.log\"
-DISPATCH_CODEX_SESSIONS='$SANDBOX/worker/codex/sessions' DISPATCH_HARNESSES='$HARNESSES' exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\""
-  run cmd_reap
-  assert_output --partial 'requeued queue item cx (game-agent-1 ended: the plan'"'"'s usage limit)'
-  assert_called 'fleet-dispatch item-end codex th-lim'
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/queued/*-cx.md)" end_reason)" limit
-}
-
-@test "reap: a Codex run that hit its usage limit with its PR open goes back to the queue, not to review, and keeps the PR" {
-  codex_end_item th-lim '{"type":"task_complete","error":{"message":"x","codex_error_info":"usage_limit_exceeded"}}'
-  agent-queue set cx pr=o/game#12 >/dev/null
-  gh_script 'echo OPEN'
-  run cmd_reap
-  assert_success
-  assert_output --partial "requeued queue item cx (game-agent-1 ended: the plan's usage limit, with PR o/game#12 open)"
-  it=$(agent-queue show cx --json)
-  assert_equal "$(jq -r '[.state, .pr, .end_reason] | join(" ")' <<<"$it")" 'queued o/game#12 limit'
-}
-
 @test "reap: a Codex run its login refused (unauthorized) still fails: a requeue would only meet the same refusal (negative control)" {
   codex_end_item th-auth '{"type":"task_complete","error":{"codex_error_info":"unauthorized"}}'
   run cmd_reap
   assert_output --partial 'end_reason refused'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cx.md)" status)" failed
-}
-
-@test "reap: a Codex run on a fleet worker in which codex named no thread ends refused, as agent-codex recorded, not on an older run's rollout" {
-  # th-old is an earlier run's thread, its rollout a clean stop; this run's codex had no login on the worker.
-  codex_end_item th-old '{"type":"task_complete","error":null}'
-  worker '2.0 16 1 50'
-  sed -i 's/^session: .*/&\nhost: razer-laptop/' "$(qitem running cx)"
-  mkdir -p "$SANDBOX/worker"; mv "$HOME/.codex" "$SANDBOX/worker/codex"
-  stub fleet-dispatch "echo \"fleet-dispatch \$*\" >> \"\$NOTES_FIXTURE/calls.log\"
-DISPATCH_CODEX_SESSIONS='$SANDBOX/worker/codex/sessions' DISPATCH_HARNESSES='$HARNESSES' exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\""
-  agent-queue set cx end_reason=refused >/dev/null
-  run cmd_reap
-  assert_output --partial 'end_reason refused'
-  assert_not_called 'fleet-dispatch item-end'
-  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-cx.md)
-  assert_equal "$(qfield "$f" status) $(qfield "$f" end_reason)" 'failed refused'
 }
 
 @test "reap: a Codex run that ended its turn clean and never closed is stopped, still failed, and still reported to model-lane (negative control)" {
@@ -141,7 +93,7 @@ claude_end_item() {
   CLAUDE_PROJECTS="$HOME/.claude*/projects"
   printf '%s\n' "${@:2}" > "$d/$1.jsonl"
   jq -n '{harnesses: {claude: {ready: {signal: "pane-text", text: {bypassPermissions: "bypass permissions on"}}}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
   project game beta "$SANDBOX/repos/game"
   started_item cl lab:game-agent-1 run
@@ -179,19 +131,143 @@ claude_end_item() {
   assert_output stopped
 }
 
-@test "item_end: a harness only a profile names is classified by its profile's end_classifier, and one no profile names says nothing" {
-  claude_end_item qk-1 '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
-  jq '.run_types.quokka = {kind: "harness", harnesses: ["quokka-h"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}' \
-    "$REPO_ROOT/.config/fleet-dispatch/run-types.json" > "$SANDBOX/run-types.json"
-  export DISPATCH_RUN_TYPES="$SANDBOX/run-types.json"
-  agent-queue set cl agent=quokka-h >/dev/null
-  run item_end "$(agent-queue show cl --json)"
+# 2026-11-19: opencode-go's 5h budget ran out in one burst and 8 canary and trainee runs died at their first message (ar-3778).
+@test "provider hold: a run that ended on a provider refusal holds its source until the harness's hold_min after its end; a source it does not name is open" {
+  oc_end_item ses_evalh 'error|provider.rate-limit'
+  harness_set() { jq "$@" "$HARNESSES" > "$SANDBOX/h.tmp" && mv "$SANDBOX/h.tmp" "$HARNESSES"; }
+  harness_set '.harnesses.go.provider_hold_min = 300 | .harnesses.nim = {launcher: "opencode", source: "nim", end_classifier: "opencode", timeout_min: 120, models: {glm: "nim (glm)"}}'
+  run cmd_reap
+  run provider_hold_scan
+  run provider_hold_why go
   assert_success
-  assert_output provider
-  # the same item on a harness no profile names reads as no classifier (negative control)
-  agent-queue set cl agent=nobody-h >/dev/null
-  run item_end "$(agent-queue show cl --json)"
+  assert_output --partial 'a run on go ended on a provider refusal, so it takes no start until'
+  # The window is the harness's own: 300 minutes after the end, not the 60 of the default.
+  until=$(awk -F'\t' '$2 == "go" { print $3 }' "$PROVIDER_ENDS")
+  [ "$until" -gt $(( $(date +%s) + 290 * 60 )) ] || fail "the hold ends at $until, short of the 300 minutes the harness names"
+  # One row a run, not a slug: a requeued item runs under a new session id and is read again.
+  assert_equal "$(awk -F'\t' '$2 == "go" { print $1 }' "$PROVIDER_ENDS")" "oc@ses_evalh"
+  run provider_hold_why nim
+  assert_failure
+  # The ledger already knows the run: a scan reads its end once.
+  rm -f "$HOME/.local/share/opencode/opencode.db"
+  provider_hold_scan
+  run provider_hold_why go
   assert_success
-  assert_output ''
 }
 
+# 2026-11-26: 9 ocfree trainee runs ended on a provider refusal with no hold: a reject puts the item on claude, so the scan never read it (ar-4264).
+@test "provider hold: a trainee run sent back on a provider end holds the trainee's source, so the floor start is refused; a claude run's own end holds nothing (negative control)" {
+  jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", provider_hold_min: 300, timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
+  started_item tr lab:game-agent-1 run '' human queued
+  # sessions is no settable field (agent-queue claim writes it), so the test writes the front-matter line itself.
+  tr_sessions() { f=$(qitem queued tr); sed -i '/^sessions: /d' "$f"; sed -i "s/^agent: .*\$/&\nsessions: $1/" "$f"; }
+  agent-queue set tr trainee=go:glm end_reason=provider "ladder_provider_end=$(date -u +%FT%TZ)" >/dev/null; tr_sessions ses_evalt
+  provider_hold_scan
+  run provider_hold_why go
+  assert_success
+  assert_output --partial 'a run on go ended on a provider refusal, so it takes no start until'
+  until=$(awk -F'\t' '$2 == "go" { print $3 }' "$PROVIDER_ENDS")
+  [ "$until" -gt $(( $(date +%s) + 290 * 60 )) ] || fail "the hold ends at $until, short of the 300 minutes the harness names"
+  TRAINEE_CONF='{"candidates":[{"harness":"go","model":"glm"}]}' run ladder_open_why go
+  assert_failure
+  assert_output --partial 'go: a run on go ended on a provider refusal'
+  # A claude run after the trainee (a second session) that ended on its own provider fault is not the trainee source's refusal.
+  rm -f "$PROVIDER_ENDS"
+  agent-queue set tr ladder_provider_end= >/dev/null; tr_sessions "ses_evalt 6943f7d6-0cd9-409e-83ca-054eab88f04a"
+  provider_hold_scan
+  run provider_hold_why go
+  assert_failure
+  # A claude run alone (no ladder session, a uuid one) after a trainee that claimed none holds nothing either.
+  rm -f "$PROVIDER_ENDS"
+  tr_sessions 6943f7d6-0cd9-409e-83ca-054eab88f04a
+  provider_hold_scan
+  run provider_hold_why go
+  assert_failure
+  # A trainee item sent back on a non-provider end holds nothing.
+  rm -f "$PROVIDER_ENDS"
+  agent-queue set tr end_reason=timeout >/dev/null; tr_sessions ses_evalt
+  provider_hold_scan
+  run provider_hold_why go
+  assert_failure
+}
+
+@test "reap: an opencode run that finished its turn and never closed is stopped, failed and still reported to model-lane (negative control)" {
+  oc_end_item ses_evals 'stop'
+  run cmd_reap
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)
+  assert_equal "$(qfield "$f" status) $(qfield "$f" end_reason)" 'failed stopped'
+  run grep -F 'model-lane outcome' "$NOTES_FIXTURE/calls.log"
+  assert_output 'model-lane outcome r-oc failed --why the run ended before it closed the item (end stopped) --cause close'
+}
+
+@test "reap: an opencode run killed mid-work is a cut, or a timeout once the launcher's timeout has run; a provider fault is provider; a request the provider rejects is stopped" {
+  local reason
+  for spec in 'tool-calls|-|600|cut' 'tool-calls|-|7100|timeout' '-|aborted|600|cut' 'error|provider.rate-limit|60|provider' 'error|provider.error|60|provider' 'error|provider.internal|60|provider' 'error|provider.transport|60|provider' 'error|provider.go-limit|60|provider' 'error|provider.invalid-request|60|stopped' 'error|provider.invalid-output|60|stopped' 'error|provider.unheard-of|60|stopped'; do
+    IFS='|' read -r finish etype secs reason <<<"$spec"
+    rm -rf "$AGENT_QUEUE_DIR/done" "$AGENT_QUEUE_DIR/queued"
+    oc_end_item ses_evalk "$finish|$etype" "$secs"
+    run cmd_reap
+    # A provider refusal goes back to the queue behind its source's hold (settle_provider, ar-3463); the rest fail.
+    assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md "$AGENT_QUEUE_DIR"/queued/*-oc.md 2>/dev/null)" end_reason)" "$reason"
+  done
+}
+
+@test "reap: an opencode item whose newest session never got a model reply reads its older session" {
+  oc_end_item ses_evalo 'error|provider.auth'
+  sqlite3 "$OC_DB" "INSERT INTO session_message VALUES ('m9', 'ses_evalnew', 'user', 1, 1794200100000, 1794200100000, '{}')"
+  agent-queue claim oc --sid ses_evalnew >/dev/null
+  run cmd_reap
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)" end_reason)" refused
+}
+
+# 2026-12-22: 3% of the reads of a running lane's DB hit a writer's lock, and the run's end reason was lost (ar-11237).
+@test "reap: an opencode DB a writer holds locked is waited for, and the run's end reason is kept" {
+  local real
+  real=$(command -v sqlite3)
+  oc_end_item ses_evall 'error|provider.auth'
+  # A writer holds the DB until it reads COMMIT from its fifo.
+  mkfifo "$SANDBOX/writer" "$SANDBOX/held"
+  "$real" "$OC_DB" < "$SANDBOX/writer" > "$SANDBOX/held" 3>&- &
+  exec 8> "$SANDBOX/writer"
+  printf 'BEGIN EXCLUSIVE;\n.print held\n' >&8
+  read -r -t 20 < "$SANDBOX/held"
+  # NEGATIVE CONTROL: a read that does not wait is refused.
+  run "$real" -readonly "$OC_DB" 'SELECT count(*) FROM session_message'
+  assert_failure
+  assert_output --partial 'database is locked'
+  # The writer commits only once the reader under test has opened the DB and then sleeps in its busy wait, or
+  # is gone for want of one. No event tells that a process went to sleep, so its state is read until it
+  # does; the reader's own timeout bounds the loop.
+  stub sqlite3 "[ ! -e '$SANDBOX/read' ] || exec '$real' \"\$@\"
+    : > '$SANDBOX/read'
+    exec 9< <(inotifywait -t 20 -e open '$OC_DB' 2>&1)
+    grep -qm1 'Watches established' <&9
+    '$real' \"\$@\" & pid=\$!
+    cat <&9 > /dev/null
+    while read -r l < /proc/\$pid/stat && [[ \$l != *') S '* ]]; do :; done 2>/dev/null
+    echo 'COMMIT;' 1<> '$SANDBOX/writer'
+    wait \$pid"
+  run cmd_reap
+  exec 8>&-
+  [ -e "$SANDBOX/read" ] || fail 'the reap never read the DB'
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)" end_reason)" refused
+}
+
+@test "reap: an opencode item whose sessions are in no database close failed with end_reason stopped, the read found nothing (ar-8380)" {
+  oc_end_item ses_evalx 'stop'
+  sqlite3 "$OC_DB" "UPDATE session_message SET session_id = 'ses_elsewhere'"   # its session is in no database
+  agent-queue claim oc --sid ses_nothere >/dev/null
+  run cmd_reap
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)" end_reason)" stopped
+}
+
+@test "reap: a Claude item, and a Codex item whose rollout is missing, close failed with end_reason stopped, the read found nothing (ar-8380)" {
+  started_item cl lab:game-agent-2 run
+  agent-queue set cl lane_run=r-cl >/dev/null
+  codex_end_item th-none '{"type":"task_complete","error":null}'
+  rm -f "$HOME"/.codex/sessions/2026/11/09/*   # the thread the item names has no rollout
+  run cmd_reap
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cl.md)" end_reason)" stopped
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cx.md)" end_reason)" stopped
+}

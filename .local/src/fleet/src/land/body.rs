@@ -10,9 +10,7 @@
 //!   could go instead; a bare `none` or `n/a` is no why. When that change adds a code file (new_code), it
 //!   needs a `Cleanup:` line too: `Cleanup: <row id> <old use>...`, an open row at #high or above that
 //!   names each old use left behind and is none of the rows this landing closes, or `Cleanup: none, <why no old path exists>` (cleanup).
-//! - `escapes`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
-//!   `Bash:` line names no tool whose `.local/bin` entry at the merge base with REF is a Rust front
-//!   (the shape gate; shape-grow refuses the same line).
+//! - `escapes`: each `Dup:` line names an open row that names what it lists (the shape gate).
 //! - `steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<slug key>\x1f<step>`.
 //! - `stamp`: the body with its one `Item: ` line.
 //! - `drop_scratch`: deletes each ~/.cache copy of the merged body, saying what went.
@@ -356,52 +354,10 @@ fn owed<'a>(body: &'a str, kind: &'a str, notes: &Path) -> Result<Vec<Owed<'a>>,
     Ok(all)
 }
 
-/// Ok when each `Dup: <row id> <name>...` and `Bash: <row id> <tool>...` line of BODY (shape_gate's escapes:
-/// the copies, or the fleet tools whose bash it grows, that a row owes the fix for) names a row that owes it
-/// (owed); else the line it fails on.
-/// A `Bash:` line naming a tool FRONT says is a Rust front fails too: that tool's logic already runs in Rust,
-/// so the fix goes there (reactive-castle P4: agent-land grew 2894 -> 3147 bash lines behind `Bash:` lines
-/// after its Rust front landed).
-pub fn escapes(
-    body: &str,
-    notes: &Path,
-    front: &dyn Fn(&str) -> Result<bool, String>,
-) -> Result<(), String> {
-    owed(body, "Dup", notes)?;
-    for (id, names, _) in owed(body, "Bash", notes)? {
-        for n in &names {
-            if front(n)? {
-                return Err(format!("Bash: {id} names {n}, whose .local/bin entry is a Rust front: a Bash: line covers no such tool, so write the new logic in the fleet crate or delete as many lines of {n}'s bash"));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Whether TOOL's `.local/bin` entry at the merge base of HEAD and BASE_REF is a Rust front: a link into a
-/// cargo target dir (`../src/target/release/agent-land`), the shape shape-grow's RUST_FRONT reads.
-pub(super) fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
-    let mb = git(&["merge-base", "HEAD", base_ref])?;
-    let path = format!(".local/bin/{tool}");
-    let entry = git(&["ls-tree", "--full-tree", mb.trim(), "--", &path])?;
-    let Some(sha) = entry
-        .strip_prefix("120000 blob ")
-        .and_then(|r| r.split('\t').next())
-    else {
-        return Ok(false);
-    };
-    Ok(is_front(&git(&["cat-file", "blob", sha])?))
-}
-
-/// TARGET is `../src/target/<profile>/<bin>`, one name a part: the workspace's target dir. A merge base
-/// from before the workspace (ar-10965) holds `../src/<crate dir>/target/<profile>/<bin>`, read the same.
-fn is_front(target: &str) -> bool {
-    let parts: Vec<&str> = target.trim().split('/').collect();
-    match parts.as_slice() {
-        ["..", "src", "target", p, b] => [p, b].iter().all(|s| !s.is_empty()),
-        ["..", "src", d, "target", p, b] => [d, p, b].iter().all(|s| !s.is_empty()),
-        _ => false,
-    }
+/// Ok when each `Dup: <row id> <name>...` line of BODY (shape_gate's escape: the copies a row owes the fix for)
+/// names a row that owes it (owed); else the line it fails on.
+pub fn escapes(body: &str, notes: &Path) -> Result<(), String> {
+    owed(body, "Dup", notes).map(drop)
 }
 
 /// TEXT holds W with no word character ([A-Za-z0-9_]) on either side, as `grep -w` reads a word.
@@ -474,7 +430,7 @@ fn keyed(steps: &[(String, &str)]) -> Vec<String> {
 
 const PLACEHOLDER: [&str; 4] = ["none", "n/a", "nothing", "-"];
 
-/// STEP's leading `at:` hold, as a tag agent-queue takes (queue::tags::time_tag), and the step after it.
+/// STEP's leading `at:` hold, as a tag agent-queue takes (agent_core::at_gate), and the step after it.
 /// A date with no time is held to its 00:00: read as no hold, trader#414's `at:2027-01-21` check started
 /// on 2026-12-18 (ar-10279).
 fn at_hold(step: &str) -> Option<(String, &str)> {
@@ -482,7 +438,7 @@ fn at_hold(step: &str) -> Option<(String, &str)> {
     let rest = rest.trim_start();
     let at = [tag.to_string(), format!("{tag}T00:00")]
         .into_iter()
-        .find(|t| crate::queue::tags::time_tag(t))?;
+        .find(|t| agent_core::at_gate::At::tag(t).is_some())?;
     (!rest.is_empty()).then_some((at, rest))
 }
 
@@ -547,6 +503,51 @@ pub fn deploy_cmds(body: &str) -> Result<usize, String> {
          check is a board row of its own, not this line",
         bad.join("; ")
     ))
+}
+
+/// Each `After deploy:` step of BODY that resolves or rechecks WATCH, the aggregate alert watch (TRIAGE_ALERT_WATCH),
+/// whose probe trips while any fleet=fix alert fires: its exit says whether every fleet alert is quiet, never whether
+/// this change is live. A red alert item is proven on its own cause (agent-land's proves_at, then triage). Why: home-config#2837
+/// fixed CoreHostRoom and its step `resolve alertmanager-fleet` failed on two other alerts' reds (ar-12714).
+pub fn alert_watch_steps(body: &str, watch: &str) -> Vec<String> {
+    steps(body)
+        .iter()
+        .filter_map(|s| s.rsplit('\x1f').next())
+        .filter(|step| !watch.is_empty() && calls_watch(step, watch))
+        .map(String::from)
+        .collect()
+}
+
+/// STEP runs `watch-companion-loop resolve|recheck` naming WATCH in any of its commands: quotes are dropped, not their
+/// text, and `;`, `&`, `|` and parens end a command, so `"alertmanager-fleet"`, `alertmanager-fleet;` and a second call
+/// after `&&` all count; the verb is the call's first word that is no option.
+fn calls_watch(step: &str, watch: &str) -> bool {
+    let plain: String = step
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"'))
+        .map(|c| {
+            if matches!(c, ';' | '&' | '|' | '(' | ')') {
+                '\n'
+            } else {
+                c
+            }
+        })
+        .collect();
+    plain.lines().any(|cmd| {
+        let words: Vec<&str> = cmd
+            .split_whitespace()
+            .take_while(|w| !w.starts_with('#'))
+            .collect();
+        words.iter().enumerate().any(|(i, w)| {
+            let rest = &words[i + 1..];
+            w.rsplit('/').next() == Some("watch-companion-loop")
+                && matches!(
+                    rest.iter().find(|r| !r.starts_with('-')),
+                    Some(&"resolve" | &"recheck")
+                )
+                && rest.contains(&watch)
+        })
+    })
 }
 
 /// STEP parses as bash and FIRST is a program on PATH or a builtin, one bash asked both. A FIRST with a `/` is a script
@@ -954,6 +955,28 @@ mod tests {
     }
 
     #[test]
+    fn alert_watch_steps_names_each_resolve_or_recheck_of_the_alert_watch() {
+        let body = "After deploy: watch-companion-loop resolve alertmanager-fleet --pr o/r#2837\n\
+                    After deploy: at:09:30 ~/.local/bin/watch-companion-loop recheck alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve gw-errors --pr o/r#5\n\
+                    After deploy: watch-companion-loop list alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve \"alertmanager-fleet\"; true\n\
+                    After deploy: watch-companion-loop list x && watch-companion-loop -q recheck alertmanager-fleet\n\
+                    After deploy: watch-companion-loop resolve\n\
+                    ```\nAfter deploy: watch-companion-loop recheck alertmanager-fleet\n```\n";
+        assert_eq!(
+            alert_watch_steps(body, "alertmanager-fleet"),
+            [
+                "watch-companion-loop resolve alertmanager-fleet --pr o/r#2837",
+                "~/.local/bin/watch-companion-loop recheck alertmanager-fleet",
+                "watch-companion-loop resolve \"alertmanager-fleet\"; true",
+                "watch-companion-loop list x && watch-companion-loop -q recheck alertmanager-fleet",
+            ]
+        );
+        assert!(alert_watch_steps(body, "").is_empty());
+    }
+
+    #[test]
     fn stamp_rewrites_each_item_line_or_appends_one() {
         assert_eq!(
             stamp("Body.\n", "ship").as_deref(),
@@ -991,16 +1014,6 @@ mod tests {
     }
 
     #[test]
-    fn a_rust_front_is_a_link_into_a_cargo_target_dir() {
-        assert!(is_front("../src/target/release/agent-land\n"));
-        assert!(is_front("../src/fleet/target/release/agent-land\n"));
-        assert!(!is_front("../src/target/agent-land"));
-        assert!(!is_front("../src/fleet-triage/fleet-triage"));
-        assert!(!is_front("../src/fleet/target/agent-land"));
-        assert!(!is_front("../lib/x/target/release/y"));
-    }
-
-    #[test]
     fn an_escape_needs_an_open_row_naming_each_name() {
         let notes = std::env::temp_dir().join(format!("body-escapes-{}", std::process::id()));
         let sheet = notes.join("lab/p/x");
@@ -1012,9 +1025,9 @@ mod tests {
             "- [ ] quoted decide <!-- id:hc-1 -->\n",
         )
         .unwrap();
-        let e = |b: &str| escapes(b, &notes, &|t| Ok(t == "agent-land"));
+        let e = |b: &str| escapes(b, &notes);
         assert_eq!(
-            e("Dup: hc-8 decide, rerun_it\r\nBash: hc-8x run\nSplit: hc-1 a"),
+            e("Dup: hc-8 decide, rerun_it\r\nDup: hc-8x run\nSplit: hc-1 a"),
             Ok(())
         );
         for id in ["hc-1", "hc-7", "hc-9", "ar-2", "bogus-1"] {
@@ -1025,19 +1038,10 @@ mod tests {
                 "{id}"
             );
         }
-        assert!(e("Bash: hc-8")
+        assert!(e("Dup: hc-8")
             .unwrap_err()
             .contains("lists nothing it covers"));
-        assert_eq!(e("Bash: hc-3 fleet-bench"), Ok(()));
-        assert!(e("Bash: hc-3 fleet-bench agent-land")
-            .unwrap_err()
-            .starts_with("Bash: hc-3 names agent-land, whose .local/bin entry is a Rust front"));
         assert_eq!(e("Dup: hc-3 agent-land"), Ok(()));
-        assert!(
-            escapes("Bash: hc-3 fleet-bench", &notes, &|_| Err("git: no".into()))
-                .unwrap_err()
-                .contains("git: no")
-        );
         assert!(e("  Dup: hc-8 decide run rerun").unwrap_err().ends_with(
             "does not name run rerun: the row that owes the fix names each one its line lists"
         ));

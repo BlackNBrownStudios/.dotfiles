@@ -133,27 +133,10 @@ async fn a_stop_answers_the_request_in_flight_and_ends_the_live_stream() {
     server.await.unwrap().unwrap();
 }
 
-#[test]
-fn a_view_on_home_leaves_the_decisions_whole() {
-    let state = serde_json::json!({
-        "sessions": [
-            {"bucket": "NEEDS", "target": "hub/a:1", "project": "a", "idle_min": 9},
-            {"bucket": "NEEDS", "target": "hub/b:1", "project": "b", "idle_min": 1},
-        ],
-    });
-    let mut home = hub_core::home::build(Some(&state), None, None, None, hub_core::jobs::now());
-    home.decisions = home.needs.split_off(1);
-    let q = HomeQuery {
-        q: "project:zzz".into(),
-        ..Default::default()
-    };
-    let out = serde_json::to_value(home_shown(home, &q)).unwrap();
-    assert_eq!(out["needs"].as_array().unwrap().len(), 0);
-    assert_eq!(
-        out["decisions"].as_array().unwrap().len(),
-        1,
-        "a search on Needs you does not narrow the Decide fold"
-    );
+/// The first table of the Home page's section `id`.
+fn home_table<'a>(out: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+    let page = out["page"].as_array().unwrap();
+    &page.iter().find(|s| s["id"] == id).unwrap()["parts"][0]
 }
 
 #[test]
@@ -177,12 +160,14 @@ fn a_view_on_home_narrows_the_needs_it_sends_and_nothing_else() {
         out["needs"][0]["rank"], 2,
         "a row keeps its place in the list"
     );
-    assert_eq!(out["table"]["shown"], 1);
-    assert_eq!(out["table"]["total"], 2, "the count is of the whole list");
-    assert_eq!(out["table"]["q"], "project:b");
+    let needs = &home_table(&out, "needs")["view"];
+    assert_eq!(needs["shown"], 1);
+    assert_eq!(needs["total"], 2, "the count is of the whole list");
+    assert_eq!(needs["q"], "project:b");
+    let page = out["page"].as_array().unwrap();
     assert!(
-        out["proposals_table"].is_object(),
-        "Proposals' view rides beside it"
+        page.iter().any(|s| s["id"] == "proposals"),
+        "Proposals rides beside it"
     );
 }
 
@@ -209,9 +194,11 @@ fn home_query_reads_needs_you_and_proposals_apart() {
         ..Home::default()
     };
     let out = serde_json::to_value(home_shown(home, &q)).unwrap();
-    assert_eq!(out["proposals_table"]["q"], "queue");
-    assert_eq!(out["proposals_table"]["total"], 2);
-    assert_eq!(out["table"]["q"], "project:b");
+    let page = out["page"].as_array().unwrap();
+    let props = page.iter().find(|s| s["id"] == "proposals").unwrap();
+    assert_eq!(props["parts"][1]["view"]["q"], "queue");
+    assert_eq!(props["parts"][1]["view"]["total"], 2);
+    assert_eq!(home_table(&out, "needs")["view"]["q"], "project:b");
     assert!(
         out.get("running").is_none() && out.get("running_table").is_none(),
         "Home lists no running items: the Flow tab does"
@@ -241,7 +228,7 @@ fn home_pages_needs_you_and_keeps_an_open_row() {
             .collect()
     };
     let all = ids(&serde_json::to_value(&home.needs).unwrap());
-    let last = need_key(home.needs.last().unwrap());
+    let last = home.needs.last().unwrap().key();
     assert_eq!(
         last,
         format!("session:{}", all[n - 1]),
@@ -250,8 +237,9 @@ fn home_pages_needs_you_and_keeps_an_open_row() {
 
     let out = serde_json::to_value(home_shown(home.clone(), &HomeQuery::default())).unwrap();
     assert_eq!(ids(&out["needs"]), all[..SHOWN]);
-    assert_eq!(out["table"]["shown"], n, "shown counts every page");
-    assert_eq!(out["table"]["pager"]["pages"], 2);
+    let needs = &home_table(&out, "needs")["view"];
+    assert_eq!(needs["shown"], n, "shown counts every page");
+    assert_eq!(needs["pager"]["pages"], 2);
 
     let q = HomeQuery {
         nopen: format!("ask:gone,{last}"),
@@ -443,6 +431,28 @@ fn the_chain_record_is_outbox_and_costs() {
 }
 
 #[test]
+fn every_part_of_an_actions_ledger_is_an_actions_event() {
+    // Sets the test audit log once, so another test cannot move the audit log between two reads here.
+    phone_routes::stubs();
+    for p in [
+        boards::shepherd_dir().join("log.md"),
+        boards::shepherd_dir().join("log.d/live-box.md"),
+        PathBuf::from("/h/.local/state/agent-notify/log"),
+        hub_core::audit::path(),
+        hub_core::audit::path()
+            .with_extension("d")
+            .join("live-box.jsonl"),
+    ] {
+        assert_eq!(
+            classify(&p).as_deref(),
+            Some(r#"{"kind":"actions"}"#),
+            "{}",
+            p.display()
+        );
+    }
+}
+
+#[test]
 fn classifies_watched_paths() {
     let queue = hub_core::queue::store_dir();
     assert_eq!(
@@ -474,7 +484,7 @@ fn classifies_watched_paths() {
         Some(r#"{"kind":"watch"}"#)
     );
     assert_eq!(
-        classify(&boards::shepherd_dir().join("watch.log")).as_deref(),
+        classify(&boards::watch_log().dir().join("live-razer.log")).as_deref(),
         Some(r#"{"kind":"watch"}"#)
     );
     // A new stages.json is Projects' Ladder; its .tmp and the filer's log beside it are not.
@@ -562,16 +572,6 @@ fn classifies_watched_paths() {
     }
     assert_eq!(classify(Path::new("/h/.agent/shepherd/.skipped")), None);
     assert_eq!(classify(Path::new("/h/.agent/shepherd/.due.tmp")), None);
-    for p in [
-        "/h/.agent/shepherd/log.md",
-        "/h/.local/state/agent-notify/log",
-        "/h/.agent/audit/actions.jsonl",
-    ] {
-        assert_eq!(
-            classify(Path::new(p)).as_deref(),
-            Some(r#"{"kind":"actions"}"#)
-        );
-    }
     assert_eq!(
         classify(Path::new("/h/.local/state/agent-notify/log.delivery")),
         None
@@ -756,18 +756,15 @@ mod phone_routes {
                 ("fail", "echo boom >&2\nexit 1\n"),
             ];
             for (name, body) in scripts {
-                use std::os::unix::fs::PermissionsExt;
-                let p = dir.join(name);
-                std::fs::write(&p, format!("#!/bin/sh\n{body}")).unwrap();
-                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+                agent_core::exec_stub::write_exec(&dir.join(name), &format!("#!/bin/sh\n{body}"));
             }
-            std::env::set_var("AGENT_AUDIT_LOG", dir.join("audit.jsonl"));
+            agent_core::audit::log_to(dir.join("audit.jsonl"));
             dir
         })
     }
 
     pub(super) fn audit_log() -> String {
-        std::fs::read_to_string(stubs().join("audit.jsonl")).unwrap_or_default()
+        hub_core::audit::read_at(&stubs().join("audit.jsonl")).unwrap_or_default()
     }
 
     /// The router over `new_state`, and a signed-in session's cookie.

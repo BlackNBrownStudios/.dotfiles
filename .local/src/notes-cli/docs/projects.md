@@ -15,7 +15,7 @@ The one description of the lab. `~/.notes/lab/README.md`, the `lab-status` skill
 ~/.notes/employment/jobs/<job>/projects/{current,archived}/<name>/   a client profile
 ```
 
-- The projects dir comes from the profile (`notes config` prints it). The folder name is the project name and must be a key in `project-map.json` (`project-map-doctor` fails otherwise); `~/.agent/{plans,lessons,sessions,asks}/<name>` use the same name.
+- The projects dir comes from the profile (`notes config` prints it). The folder name is the project name and must be a key in `project-map.json` (`project-map doctor` fails otherwise); `~/.agent/{plans,lessons,sessions,asks}/<name>` use the same name.
 - A profile with `automation = false` is left out of every automated pass (sweep, write pass, doctor, migration, triage), and `board --json` and `projects --stats --json` mark its rows and projects `"automation": false`.
 - A stage never moves a folder: the stage is the hashtag on the sheet's `Version:` line. Only `projects --archive` moves a folder.
 - Each profile has a `projects/index.md`. lab-sync writes its `AUTO` overview; the CLI owns the `## Current` and `## Archived` lanes. A lane entry points at the project's `README.md`, relative to the profile root. Do not hand-edit either half.
@@ -43,7 +43,7 @@ current/<name>/
 
 ### improvements.md
 
-`notes improve <project> [--why <why>] -- "<text>"` appends one line; a repeat adds nothing. It refuses with exit 3 what the intake gate admits as health work (QUEUE.md "Admission"); `--check` asks without writing. A line becomes work with `ptask <name> --owner agent add`. A line leaves only through `notes improve <name> --close "<text>" --proof <pr:owner/repo#N | row:<id> | commit:<sha> | note:<why stale>>`, which removes the one matching line. Past 100 lines a write closes the oldest line not tagged `#want/human` with `note:evicted at cap`.
+`notes improve <project> [--why <why>] -- "<text>"` appends one line; a repeat adds nothing. It refuses with exit 3 what the intake gate admits as health work (QUEUE.md "Admission"); `--check` asks without writing. A line becomes work with `ptask <name> --owner agent add`. A line leaves only through `notes improve <name> --close "<text>" --proof <pr:owner/repo#N | row:<id> | commit:<sha> | note:<why stale>>`, which removes the one matching line. Past 100 lines a write closes the oldest line with `note:evicted at cap`; when `--check` would refuse that line (board work or a plan file), it goes to the outbox as an `#agent` follow-up first and closes with `note:to the outbox at cap, board work (<why>)`.
 
 ### The Docs list
 
@@ -83,7 +83,7 @@ After creating, staging, releasing or archiving a project, moving rows between p
 | I want to | Command |
 |---|---|
 | see projects | `notes projects`, `--archived`, `notes projects <name>` for its files |
-| add a project | `project-map add <name> --type game\|app\|infra --lab <profile>` (plus `--repo <key> --path <dir>` or `--repo-dir <abs>`): registry entry, folder, anchor, `project-map-doctor`. `--scaffold` first cuts the code from `.config/project-map/scaffold.json` and ends with `project-stage-check`. Land it with dotfiles-land |
+| add a project | `project-map add <name> --type game\|app\|infra --lab <profile>` (plus `--repo <key> --path <dir>` or `--repo-dir <abs>`): registry entry, folder, anchor, `project-map doctor`. `--scaffold` first cuts the code from `.config/project-map/scaffold.json` and ends with `project-stage-check`. Land it with dotfiles-land |
 | fill in a missing shape file | `notes --profile <p> projects --new <name>` |
 | check every project's shape | `notes doctor --projects` (missing files, required registry facts, loose root notes, a row open twice) |
 | set its stage | `projects --stage <name> --set draft\|dev\|alpha\|beta\|prod`; a move up runs `project-stage-check` first. `projects --stages` prints the ladder; `projects --front-page <dir>` the file the tags live on |
@@ -99,6 +99,7 @@ After creating, staging, releasing or archiving a project, moving rows between p
 | fix an old layout | `projects --migrate <name>` |
 | see the roadmap | `projects --roadmap <name> [--json]`, `projects --version-of <name> [--cut]` |
 | every project's counts | `projects --stats [<name>] [--json]` |
+| where every project lives, no counts | `projects --dirs [<name>] [--json]` |
 | one project's STATUS date | `projects --status-date <name>` |
 | one project's whole space | `projects <name> --json` |
 | pause or open its intake | `notes projects --intake <name> --set paused\|open`; `notes projects --switches` reads them |
@@ -113,7 +114,7 @@ After creating, staging, releasing or archiving a project, moving rows between p
 ### The JSON readers
 
 - `--roadmap` prints one line per version, `version state open done open_weight done_weight unsized_open` (scripts read the first two columns). `--json` adds shipped versions and, per version, its goal, leaf rows, epics and closed epics with proof.
-- `--stats` is TSV, what the projects popup reads. `--stats --json` adds each project's dir, version, goal, `progress` (open and done rows and weight, unsized rows, weight filed and closed in 7 and 28 days, `by_kind` by row type), `epics`, `weights`, the STATUS line, and when a `Target:` is set `target_version`, `target_on`, `target_work` and `target_backlog`. It also emits `window` and `last_window`. `regen-anchor.sh` and the hub Projects tab read it.
+- `--stats` is TSV, what the projects popup reads. `--stats --json` adds each project's dir, version, goal, `progress` (open and done rows and weight, unsized rows, weight filed and closed in 7 and 28 days, `by_kind` by row type), `epics`, `weights`, the STATUS line, and when a `Target:` is set `target_version`, `target_on`, `target_work` and `target_backlog`. It also emits `window` and `last_window`. The hub Projects tab reads it.
 - `--sprints --version vX.Y.Z --json` gives the window head, live counts, the frozen `score` once cut, and one row per committed row and interrupt with its `outcome` (delivered, open, carried, dropped).
 - `projects <name> --json` is the data behind the Knowledge tab (`hub_core::space`): the `--stats` fields, `waves`, `cadence`, `registry`, `tracker`, `lab`, `repo` (null with no clone), `agent` and `knowledge`. Lists are not capped. Open asks and queue items are joined by hub-core.
 

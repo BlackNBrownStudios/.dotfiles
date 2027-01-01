@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::time::Instant;
 
+use crate::git_creds::{config_env, GITHUB_SSH};
 use agent_core::forge::remote::{url_host, url_repo};
 
 use super::args::{self, Args};
@@ -13,7 +14,7 @@ use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
-use crate::land::queue::{Merge, HAND_REMOVED};
+use crate::land::queue::{Merge, FIRST, QUEUED, TOOK};
 use crate::plans;
 use crate::queue::planscan::realpath_m;
 use fleet_base::signals;
@@ -23,37 +24,19 @@ const PR_FIELDS: &str = "state,baseRefName,url,headRefOid,isCrossRepository,head
 const PR_QUERY: &str = r#".state + " " + .baseRefName + " " + .url + " " + .headRefOid + " " + (.isCrossRepository | tostring) + " " + .headRefName"#;
 /// The tier an item whose own cannot be read is held to: the strictest.
 const TIER_UNREAD: &str = "3"; // mechanism: fails toward the review
-/// pr-merge's exit for a PR the queue read conflicting with its base.
+/// pr-merge's exit for an enqueued PR that conflicts with its base.
 const CONFLICTED: i32 = 3; // mechanism: as queue.rs CONFLICT
 /// A signal's exit is this and its number.
 const BY_SIGNAL: i32 = 128; // mechanism: the shell's convention
-/// `https://github.com/` for each way a remote names GitHub over ssh: a dispatched session has no ssh-agent key, and
-/// git asks gh for the token over HTTPS.
-const GITHUB_SSH: [&str; 3] = [
-    "git@github.com:",
-    "ssh://git@github.com/",
-    "ssh://git@github.com:22/",
-];
-
-/// The variables that set git's config PAIRS after the N a caller set.
-pub(super) fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-    let of = |(i, (key, value)): (usize, &(&str, &str))| {
-        [
-            (format!("GIT_CONFIG_KEY_{i}"), key.to_string()),
-            (format!("GIT_CONFIG_VALUE_{i}"), value.to_string()),
-        ]
-    };
-    let count = (
-        "GIT_CONFIG_COUNT".to_string(),
-        (n + pairs.len()).to_string(),
-    );
-    (n..).zip(pairs).flat_map(of).chain([count]).collect()
-}
-
-/// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
+/// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set: in the process's own
+/// environment, as the gits that gh, the forge tools and a repo's own scripts start read it too. A landing has one thread.
 fn git_config(pairs: &[(&str, &str)]) {
-    let n = fleet_base::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
+    let n = crate::git_creds::caller_count();
     for (key, value) in config_env(n, pairs) {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "gits other programs start read it too; a landing has one thread"
+        )]
         std::env::set_var(key, value);
     }
 }
@@ -140,6 +123,7 @@ impl Land {
             turn_spent: false,
             outage: outage::Outage::default(),
             handoff_off: false,
+            keep_place: false,
             armed: false,
             start_dir: std::env::current_dir().map_or(String::new(), |d| d.display().to_string()),
             clone_dir: String::new(),
@@ -243,8 +227,10 @@ impl Land {
     /// Every git step below reads this checkout, so a landing starts in one of the PR's repo, or goes to one.
     // gate: none
     pub(super) fn checkout(&mut self) -> Gate {
-        let (rc, _, err) =
-            run(std::process::Command::new("git").args(["rev-parse", "--show-toplevel"]));
+        let (rc, _, err) = run(&mut agent_core::forge::remote::git_cmd(
+            "",
+            &["rev-parse", "--show-toplevel"],
+        ));
         if rc == 0 {
             if !self.c.repo.is_empty() {
                 self.home(None)?;
@@ -271,6 +257,11 @@ impl Land {
     fn on_forge(&mut self) -> Gate {
         self.find_forge()?;
         if self.c.fj.is_empty() {
+            // For every git the landing starts, as git_config: a prompt would wait on a terminal nobody reads.
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "gits other programs start read it too; a landing has one thread"
+            )]
             std::env::set_var("GIT_TERMINAL_PROMPT", "0");
         }
         git_config(&forge_config(&self.c.fj));
@@ -281,6 +272,11 @@ impl Land {
     // gate: none
     fn find_forge(&mut self) -> Gate {
         let found = self.c.fj_detect().or_else(die)?;
+        if !self.c.fj.is_empty()
+            && found.split_once(' ').map(|(_, fj)| fj) != Some(self.c.fj.as_str())
+        {
+            return die(format!("the item's PR is on {}, but fleet-forge names {found:?} canonical; run from its canonical Forgejo checkout", self.c.fj));
+        }
         if let Some((remote, fj)) = found.split_once(' ') {
             (self.c.remote, self.c.fj) = (remote.into(), fj.into());
             let own = fj.split_once('/').map_or("", |(_, r)| r);
@@ -351,7 +347,9 @@ impl Land {
         self.c.head_ref = next();
         self.head_wt()?;
         self.hold();
-        self.c.pr_ref = pr_ref(&self.url).unwrap_or_else(|| self.c.pr.clone());
+        if self.c.pr_ref.is_empty() {
+            self.c.pr_ref = pr_ref(&self.url).unwrap_or_else(|| self.c.pr.clone());
+        }
         Ok(())
     }
 
@@ -376,7 +374,10 @@ impl Land {
                 ));
             }
             self.own_head()?;
-            review::verdict(&mut self.c, self.k.queue_poll)?;
+            let Some(def) = &self.def else {
+                return die("no factory definition for a review verdict");
+            };
+            review::verdict(&mut self.c, self.k.queue_poll, def)?;
             self.item_again()?;
         }
         self.c.done_as = self.item_pr_gate()?;
@@ -396,25 +397,10 @@ impl Land {
 
     // gate: none
     fn merge(&mut self) -> Gate {
-        // The queue wait is one op, so wait_handoff cannot run on its polls: the op exits 6 at --handoff, still queued.
-        // A refused handoff is tried once, so the second run has no --handoff: queued already, it waits for the merge, a
-        // removal or the cap, reading its entry from the first run's --since. A --partial landing waits on: handed off,
-        // its PR would merge with partial: unset (mark_partial), and reap would close the item (ar-11411).
-        let since = fleet_base::clock::now_f64() as i64;
-        let r = loop {
-            let handoff = (!self.c.partial && self.handoff_armed())
-                .then(|| self.waited())
-                .transpose()?
-                .map(|w| self.k.handoff_after as i64 - w as i64);
-            let r = self.merge_op(since, handoff);
-            if r.rc != super::handoff::HANDED_OFF {
-                break r;
-            }
-            self.wait_handoff("merge queue entry")?;
-            self.handoff_off = true; // tried once: the next run waits on
-        };
+        let r = self.merge_op();
         match r.rc {
             0 => {}
+            QUEUED => return self.queued(),
             CONFLICTED => {
                 let why = match super::base::paths_in(&self.base_conflicts()) {
                     paths if paths.is_empty() => last(&r),
@@ -422,7 +408,6 @@ impl Land {
                 };
                 return handoff::conflicted(&self.c, &why);
             }
-            HAND_REMOVED => return handoff::hand_removed(&self.c, &last(&r)),
             _ => return handoff::failed(&self.c, &last(&r)),
         }
         self.mark_partial()?;
@@ -463,29 +448,47 @@ impl Land {
         print!("{}", r.out);
     }
 
-    /// One merge: the enqueue (or the direct merge) and the queue's wait for the entry SINCE, handed off at HANDOFF
-    /// seconds.
-    fn merge_op(&mut self, since: i64, handoff: Option<i64>) -> crate::kept::Ran {
+    /// One merge: the enqueue, or the direct merge. An urgent item's PR enters the queue first
+    /// (`~/.local/src/docs/ci.md`), save one a red base holds: at the front it would fail on that red.
+    fn merge_op(&mut self) -> crate::kept::Ran {
         let queue = self.queue_base();
-        let (c, k) = (&self.c, &self.k);
+        let first = queue && !self.keep_place && self.c.of("priority") == "urgent";
+        let c = &self.c;
         let m = Merge {
             method: &c.method,
             base: &c.base,
             queue,
+            first,
             cross: c.cross,
             admin: self.admin,
-            since: Some(since),
-            wait: k.wait_timeout,
-            poll: k.queue_poll,
-            item: &c.item,
-            busy: fleet_base::EX_TEMPFAIL,
-            tries: k.queue_tries,
-            handoff,
+            poll: self.k.queue_poll,
         };
-        c.merge(&m, &c.head)
+        let r = c.merge(&m, &c.head);
+        if first {
+            self.mark_first(&r);
+        }
+        r
     }
 
-    /// A run that ends with its PR unmerged takes the auto-merge off, so GitHub never merges a later push no run gated.
+    /// What a move to the front leaves on the item: `queued_first: <head>` once it is there, or, for a PR taken out
+    /// and not put back, that the removal was ours.
+    fn mark_first(&self, r: &crate::kept::Ran) {
+        let said = |start: &str| r.err.lines().any(|l| l.starts_with(start));
+        if said(FIRST) && !self.c.item.is_empty() {
+            let at = format!("queued_first={}", self.c.head);
+            if let Err(why) = self.c.aq_do(&["set", &self.c.item, &at]) {
+                eprintln!(
+                    "agent-land: {} does not record that it was queued first ({why})",
+                    self.c.item
+                );
+            }
+        } else if said(TOOK) && r.rc != QUEUED && r.rc != 0 {
+            self.mark_dequeued();
+        }
+    }
+
+    /// A run that ends with its PR unmerged takes the auto-merge off, so GitHub never merges a later push no run gated; a
+    /// PR in the queue keeps its entry.
     fn disarm(&mut self) {
         if !self.armed || self.c.landed || self.c.pr_ref.is_empty() || !self.may_queue() {
             return;
@@ -510,13 +513,36 @@ fn pr_ref(url: &str) -> Option<String> {
 #[cfg(test)]
 mod outage_tests;
 #[cfg(test)]
-mod queue_handoff;
+mod queue_end;
 #[cfg(test)]
 mod queued;
+#[cfg(test)]
+mod red_end;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_adopted_prs_host_must_match_the_canonical_forge_before_any_pr_read() {
+        let s = fleet_base::test_util::calls::Script::new();
+        let mut l = super::super::tests::scripted(&s, "");
+        l.c.dry = true;
+        l.c.repo = "o/r".into();
+        l.c.fj = "forgejo.example/o/r".into();
+        s.ok("fj-detect", "")
+            .ok("fj-detect", "origin other.example/o/r")
+            .ok("fj-detect", "forgejo forgejo.example/o/r");
+        assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
+        assert!(super::super::tests::refused(l.find_forge()).contains("canonical"));
+        assert_eq!(l.find_forge(), Ok(()));
+        assert_eq!(l.c.fj, "forgejo.example/o/r");
+        assert!(
+            s.log().iter().all(|c| c.contains("fj-detect")),
+            "{:?}",
+            s.log()
+        );
+    }
 
     #[test]
     fn a_pr_url_names_its_repo_on_either_forge() {
@@ -536,16 +562,6 @@ mod tests {
         ] {
             assert_eq!(pr_ref(url), None, "{url}");
         }
-    }
-
-    #[test]
-    fn git_config_is_set_after_what_the_caller_set() {
-        let env = config_env(1, &[("a.b", "x"), ("c.d", "y")]);
-        let of = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-        assert_eq!(of("GIT_CONFIG_KEY_0"), None);
-        assert_eq!(of("GIT_CONFIG_KEY_1"), Some("a.b"));
-        assert_eq!(of("GIT_CONFIG_VALUE_2"), Some("y"));
-        assert_eq!(of("GIT_CONFIG_COUNT"), Some("3"));
     }
 
     /// ar-7581: a Forgejo landing keeps its ssh remote, and only a GitHub one sends

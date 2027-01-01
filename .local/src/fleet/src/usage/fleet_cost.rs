@@ -453,27 +453,28 @@ fn measured_in_window(prom: &mut Prom, start: f64, end: f64) -> Result<Measured,
     Ok(out)
 }
 
-/// {session: (runner, account)} from agentctl's call records.
+/// {session: (runner, account)} from agentctl's call records, the newest of a session's winning.
 fn runner_calls(dir: &Path) -> HashMap<String, (Option<String>, String)> {
-    let files = agent_core::paths::files_named(dir, |n| {
-        n.starts_with("calls.jsonl") && !n.ends_with(".gz")
-    });
+    let (text, why) = crate::rotated::text(&dir.join("calls.jsonl"));
+    if let Some(why) = why {
+        eprintln!(
+            "fleet-cost: the call log does not read whole, so a session may lack its runner: {why}"
+        );
+    }
     let mut out = HashMap::new();
-    for f in files {
-        for r in src::lines(&f) {
-            let Some(sid) = r.at("session_id").as_str().filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let agent = r
-                .at("agent")
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(String::from);
-            let account = base(src::text(r.at("account")))
-                .trim_start_matches('.')
-                .to_string();
-            out.insert(sid.to_string(), (agent, account));
-        }
+    for r in text.lines().filter_map(json::parse) {
+        let Some(sid) = r.at("session_id").as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let agent = r
+            .at("agent")
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let account = base(src::text(r.at("account")))
+            .trim_start_matches('.')
+            .to_string();
+        out.insert(sid.to_string(), (agent, account));
     }
     out
 }

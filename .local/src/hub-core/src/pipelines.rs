@@ -23,7 +23,7 @@ use crate::display::{Notes, Shown};
 use crate::links::{Kind, Link};
 use crate::schedules::{self, CiRepo, CiState, CiWorkflow, Starts};
 use crate::session_actions::Runner;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 pub mod page;
 
@@ -95,6 +95,8 @@ impl Row for Pipeline {
     ];
     const STATES: &'static [&'static str] = &["all", "red", "amber", "ok", "off"];
     const FACETS: &'static [&'static str] = &["repo", "trigger", "nightly"];
+    const KEY: &'static [&'static str] = &["repo", "pipeline", "file"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("runs", Sum::Count)];
     const LEAD: &'static str = "pipeline";
     const GLANCE: &'static [&'static str] = &["state", "next", "pass"];
     const STATUS: &'static str = "state";
@@ -239,6 +241,8 @@ impl Row for DetailRun {
         &["started", "result", "branch", "event", "title", "took"];
     const STATES: &'static [&'static str] = &["all", "failed", "passed"];
     const FACETS: &'static [&'static str] = &["result", "branch", "event"];
+    const KEY: &'static [&'static str] = &["started", "title", "branch"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("took", Sum::Secs)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["started", "result"];
@@ -698,7 +702,7 @@ struct Standing<'a> {
 }
 
 /// A row's state and why, from its finished runs (newest first) and `Standing`. A red that failed
-/// only in setup (`Run::setup_only`, ar-8046) says nothing about the code, so the newest base run
+/// only in setup (`Run::setup_only`) says nothing about the code, so the newest base run
 /// before it decides a red, as the fleet crate's src/streaks.rs passes over it; but nothing has tested
 /// the code since, so a base run that is the newest and setup-only holds the row at amber, as a
 /// cancelled one does, and never at ok.
@@ -1316,17 +1320,6 @@ mod tests {
         // A real red newer than that green is red again.
         r.iter_mut().find(|r| r.id == 1).unwrap().setup_only = false;
         assert_eq!(row(&pipelines(&at, &r), "Tests (all)").state, "red");
-    }
-
-    /// This account's pipelines as JSON: `cargo test real_pipelines -- --ignored --nocapture`;
-    /// `SCHEDULES_STATE` and `PROJECT_MAP_FILE` point it at another state.json and registry.
-    #[test]
-    #[ignore = "reads this account's state and timers; a proof run by hand"]
-    fn real_pipelines() {
-        let b = builds::read(&builds::Paths::from_env(), None, crate::jobs::now());
-        let s = super::sources(&crate::session_actions::System);
-        let p = pipelines(&s, &b.rows);
-        println!("{}", serde_json::to_string(&p).unwrap());
     }
 
     #[test]

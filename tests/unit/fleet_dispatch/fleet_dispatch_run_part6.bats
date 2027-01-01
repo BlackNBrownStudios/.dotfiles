@@ -46,16 +46,19 @@ load 'run'
 }
 
 
-@test "a pass whose picks could not be read is FAILED at a closed gate, and the next pass is not" {
-  local d="$HOME/.local/state/agentctl/fleet-dispatch"
+# P239d: a fill whose open rows could not all be read settles FAILED with that why (pass.rs
+# the_judges_budget_stop_blocks_and_any_other_failure_fails). A malformed dispatch override, which reached that
+# read in the bash, now stops the pass at its conf before anything runs (dispatch_conf.rs Conf::load, EX_CONFIG).
+@test "a pass with a malformed dispatch override stops at its conf (78) and starts nothing; with the row gone the next pass is not" {
   two_items
   acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
-  picks_unread() { settings_unread; cmd_run; }
-  DRY=0 run picks_unread
-  assert_equal "$(outcome)" FAILED
-  grep -q 'outcome=FAILED why: could not judge the new rows (the open rows could not all be read' "$d/activity.log" ||
-    fail "$(cat "$d/activity.log")"
-  DRY=0 run cmd_run
+  settings_unread
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_failure 78
+  assert_output --partial 'is not key|value|from|until|by of its type'
+  assert_not_called 'wt new'
+  unset SETTINGS_OVERRIDES
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" BLOCKED
 }
 
@@ -154,25 +157,6 @@ load 'run'
   run_room 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started game-agent-1'
-}
-
-
-# 2026-11-21: six of them met a per-project cap and held every playground start while 1 of 16 runners was busy;
-# landing waiters cost no tokens or CPU (ar-4449).
-@test "a landing waiter is not counted live, and six waiters of one project hold none of its items" {
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "agent-1"'
-  line_state 5 6 app
-  agent-queue add --project app --slug a1 "app work" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'live: 5 sessions, not counting'
-  assert_output --partial 'started queue item a1'
-  refute_output --partial 'merge line'
-  local log="$HOME/.local/state/agentctl/fleet-dispatch/activity.log"
-  grep -q 'started queue item a1' "$log" || fail "$(cat "$log")"
-  if grep -q 'passed' <<<"$(grep 'started queue item a1' "$log")"; then fail "$(cat "$log")"; fi
 }
 
 

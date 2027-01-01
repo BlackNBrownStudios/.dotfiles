@@ -72,14 +72,15 @@ impl Caller {
     }
 
     /// The session behind this caller: its claude's session id, else that claude's item, else `session`,
-    /// so a claude is never nobody. With no claude found, `env_session` then `env_item`: over ssh
-    /// (`fleet-host-run`, ar-5070) and under a CLI that is no claude they are the only sign of a session.
-    /// They only ever name a session, never clear one. Empty: no session.
-    pub fn who(&self, env_session: &str, env_item: &str) -> String {
+    /// so a claude is never nobody. With no claude found, `env_who` (`agent_core::caller::who`, every
+    /// agent CLI's variable): over ssh (`fleet-host-run`, ar-5070), under Gemini, which the process walk
+    /// does not know, or with no tree to walk, it is the only sign of a session (ar-11224). It only ever
+    /// names a session, never clears one. Empty: no session.
+    pub fn who(&self, env_who: &str) -> String {
         let ids = if self.claude {
             [self.session.as_str(), self.item.as_str(), "session"]
         } else {
-            [env_session, env_item, ""]
+            [env_who, "", ""]
         };
         ids.into_iter()
             .find(|s| !s.is_empty())
@@ -105,25 +106,21 @@ mod tests {
 
     #[test]
     fn who_is_the_claude_found_and_the_environment_only_with_none() {
-        let who = |j: &str, s: &str, i: &str| Caller::parse(j).who(s, i);
+        let who = |j: &str, w: &str| Caller::parse(j).who(w);
         let own = r#"{"kind":"human","claude":true,"session":"s1","item":"x"}"#;
-        assert_eq!(who(own, "", ""), "s1");
-        assert_eq!(who(own, "other", "y"), "s1");
+        assert_eq!(who(own, ""), "s1");
+        assert_eq!(who(own, "other"), "s1");
         let no_id = r#"{"kind":"session","claude":true,"item":"x"}"#;
-        assert_eq!(who(no_id, "", ""), "x");
+        assert_eq!(who(no_id, ""), "x");
         assert_eq!(Caller::parse(no_id).works(""), "x");
         assert_eq!(Caller::parse(no_id).works("y"), "x");
         assert_eq!(Caller::parse("").works("y"), "y");
-        assert_eq!(
-            who(r#"{"kind":"machine","claude":true}"#, "", ""),
-            "session"
-        );
-        // No claude above it: a terminal, a timer or a remote shell, which the forwarded ids name.
+        assert_eq!(who(r#"{"kind":"machine","claude":true}"#, ""), "session");
+        // No claude above it: a terminal, a timer, a remote shell or a Gemini, which the env names.
         for kind in ["human", "machine", "dispatch", "unknown"] {
             let j = format!(r#"{{"kind":"{kind}"}}"#);
-            assert_eq!(who(&j, "", ""), "");
-            assert_eq!(who(&j, "s2", "y"), "s2");
-            assert_eq!(who(&j, "", "y"), "y");
+            assert_eq!(who(&j, ""), "");
+            assert_eq!(who(&j, "s2"), "s2");
             assert_eq!(Caller::parse(&j).unknown(), kind == "unknown");
         }
     }

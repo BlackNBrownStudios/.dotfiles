@@ -111,18 +111,6 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   grep -q 'no other lease home answered to confirm it is down' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the missing second witness'
 }
 
-
-@test "reap takes no second lease home's miss as a witness when that home cannot resolve the worker's name either (ar-10186 review)" {
-  lost_host_item
-  stub fleet-host-run 'echo "ssh: Could not resolve hostname pc-home.lan: Name or service not known" >&2; exit 255'
-  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
-  run cmd_reap
-  assert_success
-  [ -n "$(qitem running fix-crash)" ] || fail "a home that shares this machine's resolver fault confirmed a live worker lost"
-  grep -q 'no other lease home answered to confirm it is down' "$FLEET_DISPATCH_JOURNAL" || fail 'counted a resolver fault as a witness'
-}
-
-
 @test "a dotfiles PR landed on any host is pulled on every roster host, the lease holder and each peer, once, and a peer that does not answer is tried until it does (ar-2453, ar-8165)" {
   local pub="$SANDBOX/dot" priv="$SANDBOX/dot-private" dir="$SANDBOX/cursors" d
   for d in "$pub" "$priv"; do git init -q "$d"; done
@@ -225,7 +213,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 @test "reap closes a headless run's replay once its item leaves review, keeps it in review on its session, and settles a running item whose replay opened" {
   project game beta "$SANDBOX/repos/game"
   printf '%s\n' '{"harnesses": {"paid": {"launcher": "opencode", "sandbox": "pub"}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
+  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
   stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
   stub agent-panel 'exit 0'
   stub agent-ask 'exit 0'
@@ -264,7 +252,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   started_item asked lab:game-agent-asked '' '' human review
   printf 'lab\tgame-agent-asked\t\n' > "$(rec asked:asked)"; echo asked > "$NOTES_FIXTURE/tmux.option.game-agent-asked.@headless"
   echo game-agent-asked >> "$NOTES_FIXTURE/tmux.sessions.lab"
-  run reap_replays
+  run dispatch_store reap-replays
   assert_not_called "tmux-close -L lab session game-agent-asked"
   # A Claude item's open session is never read as a replay, whatever its tmux options say.
   started_item live lab:game-agent-live

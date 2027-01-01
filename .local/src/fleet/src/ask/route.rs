@@ -334,19 +334,12 @@ fn add_sheet_row(ask: &Ask, board: &str, q: &str, capability: Option<&str>) -> S
     if row.code == 4 {
         return SheetRow::Filed(format!("(in the outbox for the {board} sheet)"));
     }
-    let rid = row
-        .out
-        .lines()
-        .find_map(|l| {
-            let rest = l.split_once("<!-- id:")?.1;
-            Some(rest.split_once(" -->")?.0.split(' ').next()?.to_string())
-        })
-        .unwrap_or_default();
-    SheetRow::Filed(if rid.is_empty() {
-        format!("on {board}")
-    } else {
-        rid
-    })
+    SheetRow::Filed(filed_name(&row.out, board))
+}
+
+/// What names the row an add printed: its id, else the board it is on.
+fn filed_name(out: &str, board: &str) -> String {
+    agent_core::sheet_rows::printed_id(out).unwrap_or_else(|| format!("on {board}"))
 }
 
 /// The `notes ptask` words that file the `run(` row: the reason is `blocks-work`, and the
@@ -419,6 +412,9 @@ pub fn route_knowledge(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
     }
     let typed = matches!(ty, "credential_or_account" | "human_physical_action");
     let person = !typed && person_action(&ask);
+    if (ty == "human_physical_action" || person) && refused_asleep(env, &ask) {
+        return 2;
+    }
     if (typed || person) && refused_unkeyed(env, &ask) {
         return 2;
     }
@@ -566,6 +562,59 @@ pub fn route_unjudged(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
         return 2;
     }
     1
+}
+
+/// The hosts an Ansible inventory marks `offline_by_design`: each is the nearest `name:` line above
+/// the mark that is indented less than it.
+fn asleep_hosts(inventory: &str) -> Vec<String> {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let lines: Vec<&str> = inventory
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.trim_start().starts_with("offline_by_design:"))
+        .filter_map(|(at, mark)| {
+            let host = lines[..at]
+                .iter()
+                .rev()
+                .find(|l| indent(l) < indent(mark))?;
+            Some(host.trim().trim_end_matches(':').to_string())
+        })
+        .collect()
+}
+
+/// The host of `inventory` that is offline by design and that `said` names as a whole word.
+fn asleep_named(inventory: &str, said: &str) -> Option<String> {
+    asleep_hosts(inventory)
+        .into_iter()
+        .find(|h| has_word(said, h))
+}
+
+/// Refuse an action ask that names a host which is offline by design (a laptop that roams and
+/// sleeps): `ansible/play` leaves it out while it sleeps and it takes the change when it is next
+/// up, so nothing waits on the human waking it (the human, 2026-12-31: J1jz97, hc-2506).
+fn refused_asleep(env: &Env, ask: &Ask) -> bool {
+    let inventory = env.ctx.s("AGENT_ASK_INVENTORY");
+    let Ok(text) = std::fs::read_to_string(inventory) else {
+        eprintln!("agent-ask post: {inventory} unreadable; an ask to wake a host that is offline by design is not refused (HOME_CONFIG)");
+        return false;
+    };
+    let Some(host) = asleep_named(&text, &ask_text(ask)) else {
+        return false;
+    };
+    let held = format!("{host} is offline by design, so nobody is asked to wake it");
+    if !env.closed(
+        "cancelled",
+        ask.get("id"),
+        &format!("refused at post: {held}"),
+    ) {
+        return false;
+    }
+    eprintln!("agent-ask post: no ask filed: {held}. Leave it out and finish the rest; it takes the change when it is next up. If work needs it awake, `agent-queue return` the item with an at/ gate. Ask for any other machine in an ask that does not name {host}.");
+    true
 }
 
 /// Refuse at post an ask for a capability the human-only table does not hold: the ask is closed
@@ -1004,6 +1053,22 @@ mod tests {
     }
 
     #[test]
+    fn a_host_offline_by_design_is_the_one_its_mark_sits_under() {
+        let inventory = "all:\n  hosts:\n    desk:\n      ansible_host: 10.0.0.1\n    # roams\n    roamer:\n      host_power: {start: manual}\n      extra:\n        - dest: x\n\n      offline_by_design: it sleeps\n    pi:\n      ansible_host: 10.0.0.2\n";
+        assert_eq!(asleep_hosts(inventory), ["roamer"]);
+        // J1jz97: the question says "the laptop" and only the context names the host
+        let said = "Can you wake the laptop?\nboth missed the apply: pi and roamer";
+        assert_eq!(asleep_named(inventory, said).as_deref(), Some("roamer"));
+        // negative controls: a host with no mark, and a longer word that holds the name
+        assert_eq!(asleep_named(inventory, "Can you power on the pi?"), None);
+        assert_eq!(asleep_named(inventory, "is roamers down?"), None);
+        // negative control: no mark, or one in a comment, names no host
+        assert!(
+            asleep_hosts("hosts:\n  desk:\n    # offline_by_design: no\n    a: b\n").is_empty()
+        );
+    }
+
+    #[test]
     fn a_capability_named_in_a_context_is_a_token_after_a_non_word() {
         assert_eq!(
             named_capabilities("why. capability: deploy-key, more capability:  ssh-login"),
@@ -1035,6 +1100,15 @@ mod tests {
                 row
             ]
         );
+    }
+
+    #[test]
+    fn a_filed_row_is_named_by_its_whole_id_else_its_board() {
+        let of = |m: &str| filed_name(&format!("- [ ] run(p): x <!-- {m} -->\n"), "demo");
+        assert_eq!(of("id:sh-9 filed:1"), "sh-9");
+        assert_eq!(of("by:me id:sh-9"), "sh-9");
+        // NEGATIVE CONTROL: a token that only opens like a row id
+        assert_eq!(of("id:sh-9z"), "on demo");
     }
 
     #[test]

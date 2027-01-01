@@ -5,8 +5,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); a stuck row prints as
 //! closers::tell prints it (stuck.rs reap_stuck):
-//! unstart-orphans --grace S --orphan-hours H --row-hours H   what it settled, a line each (reconcile.sh unstart_orphans)
-//! land-row PROJECT ID            an open agent row whose work merged while it stayed open, the done items that name a row and a PR on stdin; exit 0 closed or its PR open, 1 no PR holds it, 2 its forge did not answer (reconcile.sh land_row)
+//! unstart-orphans --grace S --orphan-hours H --row-hours H   what it settled, a line each (lib/settle.sh unstart_orphans)
 
 use super::closers::{self, lane_of, started, tell, BoardRow};
 use super::op::{int, Ops};
@@ -21,35 +20,28 @@ use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
-pub(crate) const OPS: &Ops = &[
-    (
-        "unstart-orphans",
-        &["--grace", "--orphan-hours", "--row-hours"],
-        0,
-        |c| {
-            let limits = Limits {
-                grace: int(c, "--grace")?,
-                orphan_hours: int(c, "--orphan-hours")?,
-                row_hours: int(c, "--row-hours")?,
-            };
-            unstart_orphans(&limits);
-            Ok(0)
-        },
-    ),
-    ("land-row", &[], 2, |c| {
-        let (project, id) = (c.word(0, "the project")?, c.word(1, "the row's id")?);
-        let done = json::values(&c.stdin_text()?);
-        Ok(land_row(done, &format!("{project}:{id}")))
-    }),
-];
+pub(crate) const OPS: &Ops = &[(
+    "unstart-orphans",
+    &["--grace", "--orphan-hours", "--row-hours"],
+    0,
+    |c| {
+        let limits = Limits {
+            grace: int(c, "--grace")?,
+            orphan_hours: int(c, "--orphan-hours")?,
+            row_hours: int(c, "--row-hours")?,
+        };
+        unstart_orphans(&limits);
+        Ok(0)
+    },
+)];
 
 /// How long a row is seen orphaned before each settling: `grace` seconds before what its item or
 /// promote says of it (a session files its item a moment after it starts the row), `row_hours`
 /// before the timer. `orphan_hours` is how far back a landed item is looked for, plus a day.
-struct Limits {
-    grace: i64,
-    orphan_hours: i64,
-    row_hours: i64,
+pub(super) struct Limits {
+    pub(super) grace: i64,
+    pub(super) orphan_hours: i64,
+    pub(super) row_hours: i64,
 }
 
 /// What an item's PR says of its row.
@@ -107,7 +99,7 @@ fn land_orphan(slug: &str, it: &Value, open: bool) -> Land {
 /// land_row: each done item naming the row with a PR, newest first, goes to land_orphan with its own
 /// record, so a later run under the same slug (the queue shows the newest) does not hide the one that
 /// landed (ar-225 and ar-3634, 2026-11-22). A partial landing is not the row's work (ar-1270).
-fn land_row(done: Vec<Value>, row: &str) -> i32 {
+pub(super) fn land_row(done: Vec<Value>, row: &str) -> i32 {
     for it in row_items(done, row) {
         match land_orphan(&key_text(&it, "slug"), &it, true) {
             Land::Held => return 0,
@@ -166,6 +158,12 @@ fn promote_cut(ingest: &str, project: &str, id: &str) -> bool {
 /// on that item (agent-queue reclose). A row whose promote was cut owns no item and never will: it is
 /// un-started with no failed verdict, since the pass that died failed, not the row.
 fn orphan_settle(row: &BoardRow, done: &[Value]) -> bool {
+    let ingest = paths::home_state_dir("DISPATCH_NOTES_INGEST", "notes/ingest.jsonl");
+    orphan_settle_by(row, done, &ingest)
+}
+
+/// orphan_settle with the notes ingest record it reads a cut promote from.
+fn orphan_settle_by(row: &BoardRow, done: &[Value], ingest: &std::path::Path) -> bool {
     let (p, id) = (&row.project, &row.key);
     let closed = sys::queue_read(&["reclose", &format!("{p}:{id}")]);
     if closed.ok() {
@@ -179,7 +177,6 @@ fn orphan_settle(row: &BoardRow, done: &[Value]) -> bool {
         emit(format!("settled {p}: {id} ({how})"));
         return true;
     }
-    let ingest = paths::home_state_dir("DISPATCH_NOTES_INGEST", "notes/ingest.jsonl");
     let ingest = std::fs::read_to_string(ingest).unwrap_or_default();
     if !promote_cut(&ingest, p, id) {
         return orphan_item_ended(row, done);
@@ -290,7 +287,7 @@ fn first_seen(seen: &str, row: &BoardRow) -> Option<i64> {
 /// un-started with a failed verdict, so the row is judged again. A row that stops being an orphan drops
 /// out of orphans.tsv. A queue or board that does not read changes nothing. The board feed covers
 /// every profile, as the KPI does.
-fn unstart_orphans(limits: &Limits) {
+pub(super) fn unstart_orphans(limits: &Limits) {
     if verbs::held("land") {
         return;
     }
@@ -309,7 +306,11 @@ fn unstart_orphans(limits: &Limits) {
     let done = by_finished(done);
     let landed = landed(&done);
     let file = sys::dir().join("orphans.tsv");
-    let before = std::fs::read_to_string(&file).unwrap_or_default();
+    // unmovable and unreadable: no row's clock is known, so none times out and the file stays
+    let (before, kept) = match crate::store::read_or_set_aside(&file) {
+        Some(t) => (t, true),
+        None => (String::new(), false),
+    };
     let (now, mut seen) = (clock::now(), String::new());
     for row in orphans(&board, &owners) {
         let id = (row.lane.clone(), format!("{}:{}", row.project, row.key));
@@ -326,9 +327,12 @@ fn unstart_orphans(limits: &Limits) {
         }
         if age < limits.row_hours * 3600 {
             seen += &sighting(&row, first);
-        } else {
+        } else if kept {
             time_out(&row, limits.row_hours);
         }
+    }
+    if !kept {
+        return;
     }
     let wrote = std::fs::create_dir_all(sys::dir()).and_then(|()| files::replace(&file, &seen));
     if let Err(e) = wrote {
@@ -362,6 +366,8 @@ fn time_out(row: &BoardRow, hours: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
+    use fleet_base::test_util::{write, Scratch};
 
     fn all(text: &str) -> Vec<Value> {
         json::values(text)
@@ -437,21 +443,27 @@ mod tests {
             r#"{"rows":[
             {"project":"p","owner":"agent","state":"doing","id":"a-1","text":"x"},
             {"project":"p","owner":"agent","state":"open","id":"a-2","text":"x"},
-            {"project":"p","owner":"agent","state":"doing","id":"a-3","text":"x"},
+            {"project":"p","owner":"agent","state":"doing","id":"a-3","text":"fix(core): slots #tier/3 #size/m"},
+            {"project":"p","owner":"agent","state":"doing","id":null,"text":"plan pp","details":["Run the open phases of the approved plan /plans/pp.md in order"]},
             {"project":"p","owner":"agent","state":"doing","text":"Legacy Fix","profile":"bnb"},
             {"project":"p","owner":"human","state":"doing","id":"h-1","raw":"- [/] x <!-- id:h-1 run:1700 -->"},
             {"project":"p","owner":"human","state":"doing","id":"h-2","raw":"- [/] run:1 x <!-- id:h-2 -->"},
             {"project":"p","owner":"human","state":"doing","id":"h-3"},
-            {"project":"p","owner":"human","state":"doing","id":"h-4","automation":false,"raw":"- [/] x <!-- run:1700 -->"}]}"#,
+            {"project":"p","owner":"human","state":"doing","id":"h-4","automation":false,"raw":"- [/] x <!-- run:1700 -->"},
+            {"project":"p","owner":"human","state":"doing","id":"h-5","raw":"- [/] x <!-- id:h-5 run:1700 -->"}]}"#,
         )
         .unwrap();
-        let owners = all(r#"{"slug":"s","row":"p:a-3"}"#);
+        let owners = all(
+            r#"{"slug":"s","row":"p:a-3"}{"slug":"pp-p1","plan":"/plans/pp.md"}{"slug":"h","owner":"human","row":"p:h-5"}"#,
+        );
         let rows = orphans(&board, &owners);
         let keys: Vec<_> = rows
             .iter()
             .map(|r| (r.profile.as_str(), r.key.as_str()))
             .collect();
         assert_eq!(keys, [("", "a-1"), ("bnb", "legacy fix"), ("", "h-1")]);
+        // NEGATIVE CONTROL: with no live item, the rows they held are orphans too.
+        assert_eq!(orphans(&board, &[]).len(), 6);
     }
 
     #[test]
@@ -482,5 +494,92 @@ mod tests {
         assert_eq!(landed[&("agent".to_string(), "p:1".to_string())], "b");
         assert_eq!(landed[&("human".to_string(), "p:1".to_string())], "h");
         assert_eq!(landed.len(), 2);
+    }
+
+    /// land_orphan's verdict for a done item on `o/r#4`, with no PR of it read open, whose forge view exits `rc` and reads `line`.
+    fn verdict(s: &Script, rc: i32, line: &str, more: &str) -> Land {
+        s.ok("agent-core forge dir", "/tmp")
+            .on("agent-core forge view", rc, "{}", "")
+            .ok("agent-core pr-ci line", line)
+            .ok("agent-queue show t", "{}")
+            .ok("agent-queue set t", "")
+            .ok("agent-hold", "")
+            .ok("logger", "");
+        let it = format!(r#"{{"slug":"t","pr":"o/r#4"{more}}}"#);
+        land_orphan("t", &json::parse(&it).unwrap(), false)
+    }
+
+    #[test]
+    fn a_merge_read_for_an_orphan_is_recorded_once_and_a_recorded_one_reads_no_forge() {
+        let s = Script::new();
+        assert_eq!(verdict(&s, 0, "MERGED abc1234", ""), Land::Held);
+        assert_eq!(s.count("agent-queue set t merged=abc1234"), 1);
+        drop(s);
+        let s = Script::new();
+        let more = r#","merged":"abc1234""#;
+        assert_eq!(verdict(&s, 1, "", more), Land::Held);
+        assert_eq!(s.count("forge view"), 0, "{:?}", s.log());
+        assert_eq!(s.count("agent-queue set"), 0);
+    }
+
+    #[test]
+    fn an_orphan_closes_on_its_item_and_a_cut_promote_goes_back_to_the_board() {
+        let row = BoardRow {
+            project: "p".into(),
+            key: "ar-1".into(),
+            lane: "agent".into(),
+            profile: String::new(),
+        };
+        let scratch = Scratch::new("orphan-settle");
+        let ingest = scratch.0.join("ingest.jsonl");
+        write(
+            &ingest,
+            &format!(
+                r#"{{"from":"p","id":"ar-1","action":"started","stage":"backlog","by":"{TOOL}"}}"#
+            ),
+        );
+        let settle = |s: &Script, rc| {
+            s.on("agent-queue reclose p:ar-1", rc, "", "")
+                .ok("logger", "")
+                .ok("notes", "");
+            orphan_settle_by(&row, &[], &ingest)
+        };
+        let s = Script::new();
+        assert!(settle(&s, 0));
+        assert_eq!(s.count("unstart"), 0, "{:?}", s.log());
+        drop(s);
+        let s = Script::new();
+        assert!(settle(&s, 1));
+        assert_eq!(s.count("unstart ar-1"), 1, "{:?}", s.log());
+        drop(s);
+        // NEGATIVE CONTROL: with no cut promote and no ended item, the row waits for its timer
+        write(&ingest, "");
+        let s = Script::new();
+        assert!(!settle(&s, 1));
+        assert_eq!(s.count("unstart"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn an_open_pr_holds_its_row_and_a_closed_or_missing_one_does_not() {
+        let land = |view: i32, line: &str, outcome: &str, open: bool| {
+            let s = fleet_base::test_util::calls::Script::new();
+            s.on("agent-core forge view", view, "{}", "")
+                .ok("agent-core forge dir", "")
+                .ok("agent-core pr-ci line", line);
+            let it = json::parse(&format!(
+                r#"{{"slug":"fix","project":"p","row":"p:a-1","pr":"o/r#12","outcome":"{outcome}"}}"#
+            ))
+            .unwrap();
+            land_orphan("fix", &it, open)
+        };
+        assert_eq!(land(0, "OPEN -\n", "landed", false), Land::Held);
+        assert_eq!(land(0, "OPEN -\n", "landed", true), Land::Held);
+        // A failed run's PR left open is nobody's.
+        assert_eq!(land(0, "OPEN -\n", "failed", true), Land::No);
+        // NEGATIVE CONTROL: closed unmerged or unknown to its forge holds nothing, and a forge that does not
+        // answer decides nothing.
+        assert_eq!(land(0, "CLOSED -\n", "landed", false), Land::No);
+        assert_eq!(land(3, "", "landed", false), Land::No);
+        assert_eq!(land(1, "", "landed", false), Land::Unread);
     }
 }

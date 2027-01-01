@@ -1,37 +1,182 @@
-//! `agent-core project <verb>`: the project names project-name.sh's functions wrap, over the
-//! [`project_map`] registry at `project_map::map_path()` (the lib passes its own `project_map_file`
-//! as AGENT_QUEUE_PROJECT_MAP, so both read one file).
+//! `agent-core project <verb>`: the project registry's answers for a shell, over the
+//! [`project_map`] registry at `project_map::map_path()` ($AGENT_QUEUE_PROJECT_MAP, else
+//! $PROJECT_MAP_FILE, else the stowed `~/.config/shared-hooks/project-map.json`).
 //!
+//! - `map-file`: the registry's path; `wt-root`: where worktrees live (`$WT_ROOT`, else ~/.worktrees)
 //! - `canonical NAME`: the key NAME spells, else its last path segment without a leading dot
-//! - `of-code CODE`: the project whose row ids carry CODE; nothing when none does
-//! - `codes`: every row-id code, `|`-joined (an empty line when there is none)
-//! - `board NAME`: the notes board NAME's rows go on; nothing when it has none
-//! - `slug NAME`: NAME's short name
-//! - `for-path PATH`: the project PATH belongs to (against a registry a relative PATH is read from the cwd)
+//! - `lookup NAME`: the key NAME spells; exit 1 when no entry names it
+//! - `of-repos-json NAME...`: `{"<NAME>": "<canonical>"}` for forge repo names
+//! - `board NAME`: the notes board NAME's rows go on; `slug NAME`: NAME's short name
+//! - `for-path [PATH]`: the project PATH (default the cwd) belongs to
+//! - `repo-name P`, `repo-path P`: P's repo key (else P) and its checkout path
+//! - `field P KEY`: a scalar of P's tracker
+//! - `lab-names REPO`: REPO and every project whose repo it is, mapped ones only (nothing for an unmapped REPO)
+//! - `keys`: the project keys this machine lists; `anchor-keys`: those with a directory
+//! - `dir-key KEY`: the key a session in KEY's directory resolves to (its repo for a pathless key)
+//! - `known NAME`: exit 0 when NAME is a key, 1 when not, 2 with no registry
+//! - `visible KEY`: exit 0 when this machine lists it; `work-machine`: exit 0 on a client's machine
+//! - `release-tag P`, `release-version P`: the newest shipped tag and its `v<version>`
+//! - `release-tags-since P [DAY]`: `vX.Y.Z` of each release tagged on or after DAY
+//!   (default `$RELEASE_NOTES_SINCE`, else 2026-11-11), lowest first
+//! - `version-owner P [SHIPPED [PARENT]]`: tag, parent, unread or sheet (stages.md, "Versions")
 //! - `timeline [--days N] NAME`: one JSON object of NAME's commits, PRs, CI runs and release tags in
 //!   the last N days (1 to 30, default 7), the facts hub_core::timeline joins ([`crate::timeline`]);
 //!   schedules-sync is `$SCHEDULES_SYNC`, else the one on PATH
 //!
-//! With no registry each answers as the shell does then: canonical and for-path by the last path
-//! segment of the NAME or PATH as given, slug by [`project_map::slug_of`], the other three nothing. Every verb exits 0.
+//! With no registry each answers by the registry-free rules: canonical and for-path by the last
+//! path segment, slug by [`project_map::slug_of`], repo-name and dir-key the name itself, lab-names
+//! REPO alone, nothing for the rest; visible says yes, the others with an exit say no.
 
 use super::{print_lines, usage};
+use fleet_base::json::Value;
 use project_map::Registry;
 
-/// The lines `verb ARGS` prints against `reg` (None: no registry), or None for a bad call.
+/// The lines `verb ARGS` prints against `reg` (None: no registry), or None for a bad call or a
+/// verb [`exits`] answers.
 fn answer(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<Vec<String>> {
     let some = |v: Option<String>| v.into_iter().collect::<Vec<_>>();
+    let full = |v: Option<String>| some(v.filter(|s| !s.is_empty()));
     Some(match (verb, args) {
         ("canonical", [name]) => {
             vec![reg.map_or_else(|| project_map::bare_name(name), |r| r.canonical(name))]
         }
-        ("of-code", [code]) => some(reg.and_then(|r| r.of_code(code)).map(str::to_string)),
-        ("codes", []) => vec![reg.map(|r| r.codes().join("|")).unwrap_or_default()],
         ("board", [name]) => some(reg.and_then(|r| r.board(name))),
         ("slug", [name]) => vec![reg.map_or_else(|| project_map::slug_of(name), |r| r.slug(name))],
         ("for-path", [path]) => vec![for_path(reg, path)],
+        ("for-path", []) => vec![for_path(reg, &absolute(""))],
+        ("map-file", []) => vec![project_map::map_path().display().to_string()],
+        ("wt-root", []) => vec![crate::var_or(
+            "WT_ROOT",
+            &format!("{}/.worktrees", fleet_base::var("HOME")),
+        )],
+        ("of-repos-json", names) => vec![of_repos_json(reg, names)],
+        ("repo-name", [p]) => vec![reg.map_or(*p, |r| r.repo_name(p)).to_string()],
+        ("repo-path", [p]) => some(reg.and_then(|r| r.repo_path(p)).map(str::to_string)),
+        ("field", [p, k]) => full(reg.map(|r| r.field(p, k))),
+        ("lab-names", [repo]) => reg.map_or_else(
+            || vec![repo.to_string()],
+            |r| {
+                let mut names = r.lab_names(repo);
+                names.retain(|n| r.tracker(n).is_some());
+                names
+            },
+        ),
+        ("dir-key", [k]) => vec![reg
+            .and_then(|r| r.pathless_repo(k))
+            .unwrap_or(k)
+            .to_string()],
         _ => return None,
     })
+}
+
+/// The verbs that read this machine, git or the release-cut registry, or answer by exit: their
+/// exit, None for a bad call.
+fn exits(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<i32> {
+    let empty = Registry::parse("{}").expect("an empty registry parses");
+    let r = reg.unwrap_or(&empty);
+    machine_exits(reg, r, verb, args).or_else(|| release_exits(r, verb, args))
+}
+
+/// [`exits`] for the verbs that ask the registry or this machine.
+fn machine_exits(reg: Option<&Registry>, r: &Registry, verb: &str, args: &[&str]) -> Option<i32> {
+    let say = |lines: Vec<String>| print_lines(lines);
+    Some(match (verb, args) {
+        ("lookup", [name]) => match reg.and_then(|r| r.lookup(name)) {
+            Some(k) => say(vec![k.to_string()]),
+            None => 1,
+        },
+        ("known", [name]) => reg.map_or(2, |r| i32::from(!r.known(name))),
+        ("visible", [k]) => i32::from(!(reg.is_none() || machine().sees(r, k))),
+        ("work-machine", []) => {
+            let mut profiles = r.work_profiles().peekable();
+            if profiles.peek().is_none() {
+                return Some(1);
+            }
+            let me = machine().profile();
+            i32::from(!r.work_profiles().any(|p| p == me))
+        }
+        ("keys", []) => say(visible_keys(reg)),
+        ("anchor-keys", []) => say(anchor_keys(reg)),
+        _ => return None,
+    })
+}
+
+/// [`exits`] for the verbs that read git or the release-cut registry.
+fn release_exits(r: &Registry, verb: &str, args: &[&str]) -> Option<i32> {
+    use crate::release_state::{scope, tags, version};
+    let say = |lines: Vec<String>| print_lines(lines);
+    let shipped = |r: &Registry, p: &str| version::shipped(r, p);
+    Some(match (verb, args) {
+        ("release-tag", [p]) => say(scope::tag_scope(r, p)
+            .map(|s| tags::latest_tag(&s.repo, p, s.scoped, &s.glob))
+            .filter(|t| !t.is_empty())
+            .into_iter()
+            .collect()),
+        ("release-version", [p]) => say(Some(shipped(r, p))
+            .filter(|v| !v.is_empty())
+            .into_iter()
+            .collect()),
+        ("release-tags-since", [p, day @ ..]) if day.len() <= 1 => {
+            let env = crate::var_or(
+                "RELEASE_NOTES_SINCE",
+                crate::release_state::RELEASE_NOTES_SINCE,
+            );
+            let since = day.first().copied().unwrap_or(&env);
+            let Some(s) = scope::tag_scope(r, p) else {
+                return Some(0);
+            };
+            say(tags::tags_since(&s.repo, p, s.scoped, &s.glob, since)
+                .iter()
+                .map(|t| format!("v{}", tags::tag_version(t)))
+                .filter(|v| tags::release(v))
+                .collect())
+        }
+        ("version-owner", [p, rest @ ..]) if rest.len() <= 2 => {
+            let shipped = rest
+                .first()
+                .map_or_else(|| shipped(r, p), |s| s.to_string());
+            let parented = rest.get(1).is_some_and(|v| !v.is_empty());
+            let owner = version::owner(r, &scope::cut_rows(), p, &shipped, parented);
+            say(vec![format!("{owner:?}").to_lowercase()])
+        }
+        _ => return None,
+    })
+}
+
+/// This machine, its profile from PROJECT_MACHINE_PROFILE or notes.
+fn machine() -> crate::machine::Machine<'static> {
+    fn notes(prog: &str, args: &[&str]) -> (i32, String) {
+        crate::release_state::facts::quiet(prog, args)
+    }
+    crate::machine::Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &notes)
+}
+
+/// The [`Registry::keys`] this machine lists: a client's project only on that client's machine.
+fn visible_keys(reg: Option<&Registry>) -> Vec<String> {
+    let Some(r) = reg else { return Vec::new() };
+    let mut m = machine();
+    r.keys().into_iter().filter(|k| m.sees(r, k)).collect()
+}
+
+/// The [`visible_keys`] that have an anchor: a key with a `repo` and no `path` has none of its own.
+pub(crate) fn anchor_keys(reg: Option<&Registry>) -> Vec<String> {
+    let Some(r) = reg else { return Vec::new() };
+    visible_keys(reg)
+        .into_iter()
+        .filter(|k| r.pathless_repo(k).is_none())
+        .collect()
+}
+
+/// `{"<name>": "<canonical>"}` for each non-empty name.
+fn of_repos_json(reg: Option<&Registry>, names: &[&str]) -> String {
+    let canon = |n: &str| reg.map_or_else(|| project_map::bare_name(n), |r| r.canonical(n));
+    let mut m: Vec<(&str, Value)> = Vec::new();
+    for n in names.iter().filter(|n| !n.is_empty()) {
+        if !m.iter().any(|(k, _)| k == n) {
+            m.push((n, Value::Str(canon(n))));
+        }
+    }
+    Value::obj(m).to_json()
 }
 
 /// The project `path` belongs to: the registry's answer, else its last path segment.
@@ -48,7 +193,12 @@ fn absolute(path: &str) -> String {
         return path.to_string();
     }
     std::env::current_dir()
-        .map(|d| d.join(path).to_string_lossy().into_owned())
+        .map(|d| {
+            d.join(path)
+                .to_string_lossy()
+                .trim_end_matches('/')
+                .to_string()
+        })
         .unwrap_or_else(|_| path.to_string())
 }
 
@@ -61,12 +211,14 @@ pub fn run(args: &[String]) -> i32 {
     }
     let a: Vec<&str> = rest.iter().map(String::as_str).collect();
     let reg = project_map::cached();
-    match answer(reg.as_deref(), verb, &a) {
-        Some(lines) => print_lines(lines),
-        None => usage(&format!(
-            "project: unknown verb or wrong arguments '{verb}'"
-        )),
+    if let Some(lines) = answer(reg.as_deref(), verb, &a) {
+        return print_lines(lines);
     }
+    exits(reg.as_deref(), verb, &a).unwrap_or_else(|| {
+        usage(&format!(
+            "project: unknown verb or wrong arguments '{verb}'"
+        ))
+    })
 }
 
 /// `timeline [--days N] NAME`: its facts on one line.
@@ -86,61 +238,4 @@ fn timeline(args: &[String]) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn fixture(name: &str) -> String {
-        let p = format!(
-            "{}/../../../tests/fixtures/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}"))
-    }
-
-    /// The verb for a relation the fixture names (`of_code` is the verb `of-code`).
-    fn verb_of(relation: &str) -> String {
-        relation.replace('_', "-")
-    }
-
-    #[test]
-    fn the_verbs_answer_every_project_relations_row() {
-        let reg = Registry::parse(&fixture("project-relations.json")).expect("fixture map");
-        let mut rows = 0;
-        for line in fixture("project-relations.tsv").lines() {
-            if line.starts_with('#') || line.trim().is_empty() {
-                continue;
-            }
-            let f: Vec<&str> = line.split('\t').collect();
-            let (rel, arg, want) = (f[0], f[1], f[2]);
-            let args: Vec<&str> = if rel == "codes" { vec![] } else { vec![arg] };
-            let got = answer(Some(&reg), &verb_of(rel), &args).expect("a known verb");
-            let got = got.first().map(String::as_str).unwrap_or("");
-            let want = if want == "-" { "" } else { want };
-            assert_eq!(got, want, "{rel} {arg}");
-            rows += 1;
-        }
-        assert!(rows >= 20, "only {rows} rows read");
-    }
-
-    #[test]
-    fn with_no_registry_the_names_are_their_own() {
-        let ask = |verb: &str, args: &[&str]| answer(None, verb, args).expect("a known verb");
-        assert_eq!(
-            ask("canonical", &["BlackNBrownStudios/.dotfiles/"]),
-            ["dotfiles"]
-        );
-        assert_eq!(ask("for-path", &["/home/u/.dotfiles"]), ["dotfiles"]);
-        assert_eq!(ask("slug", &["unity-core-playground"]), ["ucp"]);
-        assert_eq!(ask("slug", &["dotfiles"]), ["dotfiles"]);
-        assert!(ask("of-code", &["ar"]).is_empty());
-        assert!(ask("board", &["dotfiles"]).is_empty());
-        assert_eq!(ask("codes", &[]), [""]);
-    }
-
-    #[test]
-    fn a_bad_call_is_none() {
-        assert!(answer(None, "canonical", &[]).is_none());
-        assert!(answer(None, "codes", &["x"]).is_none());
-        assert!(answer(None, "bogus", &["x"]).is_none());
-    }
-}
+mod tests;

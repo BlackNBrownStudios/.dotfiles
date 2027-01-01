@@ -26,11 +26,6 @@ load 'main'
   assert_failure
 }
 
-@test "store reads fail closed: a stale binary without the op makes the tier 3" {
-  dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
-  assert_equal "$(item_tier '{"project": "game", "title": "fix: x"}')" 3
-}
-
 @test "report: a policy path only the conf sets is the one its sig hashes, as the judge stamps it" {
   local other="$SANDBOX/other-policy.md"
   printf '%s\n' 'policy' '- (fits) another file' > "$other"
@@ -182,24 +177,6 @@ J
   assert_equal "$(jq -r .verdict <<<"$output")" skip
 }
 
-@test "policy rename: a verdict whose rule id left the policy reads unjudged and is judged again, one whose id stays keeps its verdict (ar-4831)" {
-  # #3255 removed the alpha rule but kept the id (stage), so 576 rows kept their "Size M at alpha" skip. A changed rule gets a new id.
-  printf '%s\n' '- (stage-scope) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
-  project game alpha "$SANDBOX/repos/game"
-  row game agent 'kept' "- [ ] kept $T"
-  row game agent 'stale' "- [ ] stale $T"
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  jq -cn --arg sig "made-under-an-older-policy" --arg k kept --arg l "$(line_of game agent kept)" \
-    '{project: "game", owner: "agent", key: $k, verdict: "skip", rule: "stage-scope", reason: "r", policy: $sig, line: $l}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  jq -cn --arg sig "made-under-an-older-policy" --arg k stale --arg l "$(line_of game agent stale)" \
-    '{project: "game", owner: "agent", key: $k, verdict: "skip", rule: "stage", reason: "Size M at alpha", policy: $sig, line: $l}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run cmd_candidates
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'stale'
-  run cmd_suggest --json
-  assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | paste -sd' ')" 'kept=skip stale=unjudged'
-}
-
 @test "skip TTL: an agent-lane skip older than DISPATCH_SKIP_TTL_HOURS reads unjudged and is judged again, a newer one and a human-lane one hold (ar-1282)" {
   # 2026-11-30: 56 open rows sat on cached skips, one trader skip still read "today is 11-26".
   printf '%s\n' '- (stage-scope) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
@@ -222,30 +199,6 @@ J
     '{project: "game", owner: "human", key: "sheet", verdict: "skip", rule: "needs-person", reason: "a person signs", at: $at}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   DISPATCH_SKIP_TTL_HOURS=12 run latest_verdicts
   assert_equal "$(jq -r '"\(.owner)/\(.key)"' <<<"$output" | sort | paste -sd,)" 'agent/fresh,human/sheet'
-}
-
-@test "judge: a reply that names no rule is an error record, and the verdict from an older policy stays in force" {
-  stub judge-stub 'printf "%s\n" "{\"verdicts\":[{\"project\":\"game\",\"owner\":\"agent\",\"key\":\"olddisp\",\"verdict\":\"skip\",\"rule\":\"nope\"}]}"'
-  project game beta "$SANDBOX/repos/game"
-  row game agent 'olddisp' "- [ ] olddisp $T"
-  verdict game agent 'olddisp' dispatch
-  echo 'policy v2' >> "$DISPATCH_POLICY"
-  run judge "$(jq -nc --arg l "$(line_of game agent olddisp)" '{project:"game",stage:"beta",owner:"agent",key:"olddisp",text:"- [ ] olddisp",prio:1,line:$l}')"
-  assert_equal "$(jq -r 'select(.key == "olddisp") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'dispatch,error'
-  assert_equal "$(latest_verdicts | jq -r 'select(.key == "olddisp") | .verdict')" dispatch
-}
-
-@test "judge asks across projects: each project's best row, then each one's next" {
-  # the first call's prompt: the rows it leaves out are asked for again in a second one
-  stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
-    printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1}
-{"project":"p","stage":"prod","owner":"human","key":"p2","text":"- [ ] p2","prio":1}
-{"project":"p","stage":"prod","owner":"human","key":"p3","text":"- [ ] p3","prio":1}
-{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","prio":2}'
-  assert_success
-  # Rank alone would send p1, p2, p3 and a1 last.
-  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2,p3'
 }
 
 @test "judge: a cleanup row goes first within a round, never ahead of it" {
@@ -288,54 +241,6 @@ J
   echo "inactive" > "$NOTES_FIXTURE/systemctl.show.fleet-restore.service.ActiveState"
   run gate
   refute_output --partial 'restore walk'
-}
-
-@test "red: a red item merges its own PR: no --pr-only, and its brief names fix-red" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r"
-  start_session --item r >/dev/null || fail "start r"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial '/one-shot fix r'
-  refute_output --partial '--pr-only'
-  assert_output --partial 'read ~/.claude/skills/fix-red/SKILL.md first'
-  assert_output --partial 'Merge with agent-land <N>'
-  refute_output --partial 'this is its escalation'
-  # reflective-penguin P2: triage's escalation of a red whose fixes did not hold is the root-cause pass
-  : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug r2 --tags 'red cause:cd34 escalate retry:r' "fix r again" >/dev/null
-  start_session --item r2 >/dev/null || fail "start r2"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'this is its escalation: before any fix, do the root-cause pass of fix-red section 3'
-  refute_output --partial 'this is its cause item'
-  # ar-6018: a cause item's brief lists each earlier fix's PR, read from the queue by fleet-triage triage --backs
-  : > "$NOTES_FIXTURE/cmds.log"
-  stub fleet-triage "echo \"\$*\" >> '$NOTES_FIXTURE/fb.log'; printf 'ar-1\to/r#5\t2026-11-20T00:00:00Z\nar-3\to/r#6\t2026-11-21T00:00:00Z\nprobe\t/st/links.out\n'"
-  agent-queue add --project game --slug r3 --tags 'red watch cause:ef56 cause retry:ar-1,ar-3' "check(watch): links tripped since x" >/dev/null
-  start_session --item r3 >/dev/null || fail "start r3"
-  run cat "$NOTES_FIXTURE/fb.log"
-  assert_output --regexp '^triage --backs ef56 [0-9]+ links$'
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'came back after each earlier close: o/r#5 (item ar-1, finished 2026-11-20T00:00:00Z), o/r#6 (item ar-3, finished 2026-11-21T00:00:00Z). So this is its cause item, the one owner of the loop'
-  assert_output --partial 'before and after (fix-red step 5); the probe output now is in /st/links.out. Before any fix'
-  refute_output --partial 'for an alert'
-  # an alert's cause item names its rule's for: and threshold as the check that may be wrong
-  : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug r4 --tags 'red alert cause:ab9f cause retry:ar-1,ar-3' "check(alert): Drift on h1" >/dev/null
-  start_session --item r4 >/dev/null || fail "start r4"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'what it counts; for an alert, its rule'
-  assert_output --partial 'for: duration or threshold), not the system'
-  # ar-6929: a final item's brief carries what each earlier try recorded, and how to name a human-only step
-  : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug f1 --tags 'red cause:gh78' "fix f" >/dev/null
-  agent-queue move f1 done --status cancelled --why 'the cron never ran' >/dev/null
-  agent-queue add --project game --slug f2 --tags 'red cause:gh78 final retry:f1' "fix f last" >/dev/null
-  start_session --item f2 >/dev/null || fail "start f2"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'so this is its final item: triage queues none after it. What each earlier item found: f1: the cron never ran.'
-  assert_output --partial 'close this item with agent-queue move f2 done --status cancelled --why'
-  refute_output --partial 'this is its escalation'
 }
 
 @test "promote: --model pins the item's model, as triage's escalation does; without it the item names none" {
@@ -386,26 +291,6 @@ J
   assert_equal "$(agent-queue list --state queued,held --json | jq -r '"\(.slug) \(.tags // "")"' | sort | paste -sd,)" 'gm-22 legal-pr,gm-23 '
 }
 
-@test "legal-pr: the brief runs --pr-only with compliance-counsel and parks the PR with pr_owner human" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug lp --tags 'legal-pr tier2' "docs(docs): privacy and terms pages" >/dev/null
-  start_session --item lp >/dev/null || fail "start lp"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial '/one-shot --pr-only docs(docs): privacy and terms pages'
-  assert_output --partial 'compliance-counsel'
-  assert_output --partial 'pr=<owner>/<repo>#<N> pr_owner=human; agent-queue move lp review'
-  refute_output --partial 'Merge with agent-land'
-  # NEGATIVE CONTROL: without the tag the same text merges its own PR and sets no owner
-  : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug lq --tags 'tier2' "docs(docs): privacy and terms pages" >/dev/null
-  start_session --item lq >/dev/null || fail "start lq"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  refute_output --partial '--pr-only'
-  refute_output --partial 'pr_owner=human'
-  assert_output --partial 'Merge with agent-land <N>'
-}
-
 # hc-2205: login or access-control work the judge dispatched under auth-pr starts PR-only
 @test "auth-pr: promote tags a row judged under auth-pr, an unjudged one reaches the judge, and a #needs/human-merge tag holds one whatever its verdict" {
   pr_lane_ready
@@ -433,36 +318,6 @@ J
   assert_output --partial 'auth-pr'
 }
 
-@test "auth-pr: the brief runs --pr-only with a security-engineer review and parks the PR with pr_owner human" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug ap --tags 'auth-pr tier3' "feat(web): a read-only login page" >/dev/null
-  start_session --item ap >/dev/null || fail "start ap"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial '/one-shot --pr-only feat(web): a read-only login page'
-  assert_output --partial 'security-engineer'
-  assert_output --partial 'Review: security-engineer and /code-review high'
-  assert_output --partial 'pr=<owner>/<repo>#<N> pr_owner=human; agent-queue move ap review'
-  refute_output --partial 'Merge with agent-land'
-  # NEGATIVE CONTROL: without the tag the same text merges its own PR and sets no owner
-  : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug aq --tags 'tier3' "feat(web): a read-only login page" >/dev/null
-  start_session --item aq >/dev/null || fail "start aq"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  refute_output --partial '--pr-only'
-  refute_output --partial 'pr_owner=human'
-  refute_output --partial 'security-engineer'
-}
-
-@test "red: a plain item's brief does not name fix-red" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug p --tags 'ui' "fix p"
-  start_session --item p >/dev/null || fail "start p"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  refute_output --partial 'fix-red'
-}
-
 @test "next_items keeps the queue's order (agent-queue owns it) and keeps a gateway one" {
   runnable() {
     printf '%s\n' '{"slug":"r1","tags":"red"}' '{"slug":"c","tags":"cleanup"}' '{"slug":"g","agent":"lazer"}' '{"slug":"a"}'
@@ -470,17 +325,6 @@ J
   run next_items
   assert_success
   assert_equal "$(jq -r .slug <<<"$output" | tr '\n' ' ')" 'r1 c g a '
-}
-
-@test "next_items from the real queue: a low red, then the high items by queued time; a cleanup tag does not reorder" {
-  project game beta "$SANDBOX/repos/game"
-  agent-queue add --project game --slug plain "plain"
-  agent-queue add --project game --slug tidy --tags cleanup "tidy"
-  agent-queue add --project game --slug broke --priority low --tags 'red cause:ab12' "broke"
-  stub fleet-presence 'echo away 0 x'
-  run next_items
-  assert_success
-  assert_equal "$(jq -r .slug <<<"$output" | tr '\n' ' ')" 'broke plain tidy '
 }
 
 @test "next_items from the real queue: a sprint item goes after red and urgent, before the project rank and a plain high item" {
@@ -594,7 +438,7 @@ J
   stub agent-queue 'exit 1'
   run cmd_sprint_stalled
   assert_failure 2
-  assert_output --partial 'unreadable: agent-queue gate --all failed'
+  assert_output --partial 'agent-queue gate --all failed'
   unset GATES_LOADED
   stub_list='case "$1" in list) exit 1 ;; *) exec "'"$SANDBOX"'/bin/aq-real" "$@" ;; esac'
   sandbox_split_tool agent-queue
@@ -633,7 +477,7 @@ J
 }
 
 @test "requested-stalled: a human-asked #requested agent row 72h or more old with no queue item trips, named with why; fresh, unrequested, agent-asked, started, queued, gated and held rows do not (ar-6888)" {
-  NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  export DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl"; NOTES_INGEST=$DISPATCH_NOTES_INGEST
   project game beta "$SANDBOX/repos/game"
   local old fresh; old=$(date -u -d '-4 days' +%F) fresh=$(date -u -d '-2 days' +%F)
   row game agent gm-1 "- [ ] fix(game): old ask, skipped #requested since:$old $T <!-- id:gm-1 -->"
@@ -756,16 +600,7 @@ J
   grep -q 'rank term idle pool unity: game human row gm-9' "$FLEET_DISPATCH_JOURNAL" || fail "no rank-term log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
 }
 
-@test "idle pool rank: the term breaks ties inside one head of the feed rank (due, priority, #requested), above age, and moves no row past another head; with no pool idle the feed order stands" {
-  # frank is head * 1e6 + created day (notes-cli Rank::key): head 19 #urgent, 21 #high, 23 #low, no due date.
-  r() { jq -cn --arg k "$1" --arg p "$2" --argjson fr "$3" --arg pi "$4" \
-        '{project: $p, stage: "beta", owner: "human", key: $k, frank: $fr} + (if $pi != "" then {pool_idle: $pi} else {} end)'; }
-  rows=$(r ap-1 app 21020000 ''; r gm-9 game 21020010 unity; r gm-7 game 23019000 unity; r ap-2 app 19020020 ''; r ap-3 app 21020005 '')
-  order() { jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")'; }
-  assert_equal "$(order <<<"$rows")" "ap-2 gm-9 ap-1 ap-3 gm-7"
-  # Negative control: no row on an idle pool, so the feed's own order.
-  assert_equal "$(jq -c 'del(.pool_idle)' <<<"$rows" | order)" "ap-2 ap-1 ap-3 gm-9 gm-7"
-}
+# P239d: "idle pool rank: the term breaks ties inside one head" is suggest.rs rows_rank_by_request_then_feed_rank_with_an_idle_pool_first_within_a_million.
 
 @test "runnable: a board item is runnable while the human is here, red or plain, and counts from when it was queued" {
   project game beta "$SANDBOX/repos/game"

@@ -8,13 +8,14 @@
 //! pr-snap --jobs N --fields F                a queue list on stdin: "<ref>\t<PR_STATE line>" for each open PR a review item lists, N reads at once (adopt.sh reap_prs)
 
 use super::brief::{partial_landed, partial_left};
-use super::closers::pr_line;
+use super::closers::{ci_line, pr_line};
 use super::locks::partial_rest;
 use super::op::{item, text_out, verdict, Ops};
 use super::sys;
 use fleet_base::call::need;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 pub(crate) const OPS: &Ops = &[
@@ -46,7 +47,7 @@ pub(crate) const OPS: &Ops = &[
 
 /// partial_owned: own_parked_pr owns this partial's open PR once `partial_parked` names the PRs it
 /// waits on (an older stamp of the raw `pr:` also counts).
-fn owned(it: &Value) -> bool {
+pub(super) fn owned(it: &Value) -> bool {
     let rest = partial_rest(it);
     let parked = it.str_at("partial_parked");
     !rest.is_empty()
@@ -55,7 +56,7 @@ fn owned(it: &Value) -> bool {
 }
 
 /// partial_said: what reap's notes, rows and asks say a partial landed, with the part still to land.
-fn said(it: &Value, rest: bool) -> String {
+pub(super) fn said(it: &Value, rest: bool) -> String {
     let landed = partial_landed(it).join(" ");
     let left = if rest {
         partial_left(it).join(" ")
@@ -73,7 +74,7 @@ fn said(it: &Value, rest: bool) -> String {
 
 /// partial_rest_merged: the refs the final landing waits on, space-joined, once each has merged and
 /// the last merged after `since` (the stamp of the park, so a merge acted on never sends it back twice).
-fn rest_merged(it: &Value, since: &str) -> Option<String> {
+pub(super) fn rest_merged(it: &Value, since: &str) -> Option<String> {
     let since = clock::epoch(since)?;
     let project = it.str_at("project");
     let refs = partial_rest(it);
@@ -103,7 +104,7 @@ fn rest_merged(it: &Value, since: &str) -> Option<String> {
 /// partial_rest_void: the refs the final landing waits on, space-joined, once every one closed unmerged
 /// with nothing left to land: no changed file, no added or deleted line. A changed file with no line
 /// change (a binary asset) is still a change (ar-10147).
-fn rest_void(it: &Value) -> Option<String> {
+pub(super) fn rest_void(it: &Value) -> Option<String> {
     let project = it.str_at("project");
     let refs = partial_rest(it);
     if refs.is_empty() {
@@ -145,11 +146,55 @@ fn snap_refs(list: &str) -> Vec<(String, String)> {
     refs
 }
 
-/// reap_prs: each PR a review item lists (owner/repo#N, no `merged:`), read once, `jobs` at once.
+/// The open PRs of REPO by ref, each its JSON; none when the list could not be read or the repo is not GitHub's.
+fn open_prs(repo: &str, project: &str, fields: &str) -> HashMap<String, Value> {
+    let dir = sys::pr_dir(&format!("{repo}#0"), project);
+    let r = sys::forge_pr(&["open", repo, &dir, fields], true);
+    r.out
+        .lines()
+        .filter_map(json::parse)
+        .filter_map(|v| Some((format!("{repo}#{}", v.get("number")?.to_json()), v)))
+        .collect()
+}
+
+/// The refs one list per repo answers, each with its PR's JSON: a read per PR was the top caller
+/// on the App's secondary limit, 2,224 reads in 2 hours (ar-13061). A list asks GitHub to work
+/// out each UNKNOWN mergeable, so a repo with two or more left is listed once more. A repo with one ref,
+/// a PR not open, and one still UNKNOWN are left to their own read.
+fn listed(refs: &[(String, String)], fields: &str) -> HashMap<String, String> {
+    let mut repos: BTreeMap<&str, Vec<&(String, String)>> = BTreeMap::new();
+    for r in refs {
+        repos.entry(sys::split_ref(&r.0).0).or_default().push(r);
+    }
+    let mut out = HashMap::new();
+    for (repo, prs) in repos.into_iter().filter(|(_, prs)| prs.len() > 1) {
+        let asked = |open: &HashMap<String, Value>| {
+            let un = |v: &&Value| v.str_at("mergeable") == "UNKNOWN";
+            prs.iter()
+                .filter_map(|(r, _)| open.get(r))
+                .filter(un)
+                .count()
+        };
+        let mut open = open_prs(repo, &prs[0].1, fields);
+        if asked(&open) > 1 {
+            open.extend(open_prs(repo, &prs[0].1, fields));
+        }
+        for (r, _) in &prs {
+            if let Some(v) = open.get(r).filter(|v| v.str_at("mergeable") != "UNKNOWN") {
+                out.insert(r.clone(), v.to_json());
+            }
+        }
+    }
+    out
+}
+
+/// reap_prs: each PR a review item lists (owner/repo#N, no `merged:`), read once: from its repo's list
+/// ([`listed`]), else on its own, `jobs` at once.
 /// An open PR whose mergeable reads UNKNOWN (the forge recomputing after a push to its base) is left out,
 /// so its item reads live (ar-9893).
-fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
+pub(super) fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
     let refs = snap_refs(list);
+    let listed = listed(&refs, fields);
     let todo = Mutex::new(refs.iter().enumerate());
     let done = Mutex::new(vec![]);
     std::thread::scope(|s| {
@@ -159,7 +204,11 @@ fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
                 let Some((i, (pr, project))) = next else {
                     break;
                 };
-                let Ok(l) = pr_line(pr, project, fields, ".") else {
+                let line = match listed.get(pr) {
+                    Some(v) => ci_line(v),
+                    None => pr_line(pr, project, fields, "."),
+                };
+                let Ok(l) = line else {
                     continue;
                 };
                 if l.is_empty() || unknown(&l) {
@@ -185,6 +234,7 @@ fn unknown(l: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     fn v(t: &str) -> Value {
         json::parse(t).unwrap()
@@ -228,6 +278,56 @@ mod tests {
         ]
         .map(|(a, b)| (a.to_string(), b.to_string()));
         assert_eq!(snap_refs(list), want);
+    }
+
+    const FIELDS: &str = "state,mergeable";
+
+    fn row(n: u32, m: &str) -> String {
+        format!(r#"{{"number":{n},"state":"OPEN","mergeable":"{m}"}}"#)
+    }
+
+    fn refs(of: &[&str]) -> Vec<(String, String)> {
+        of.iter().map(|r| (r.to_string(), String::new())).collect()
+    }
+
+    #[test]
+    fn one_list_answers_every_open_pr_of_a_repo() {
+        let s = Script::new();
+        s.ok("forge dir ", "");
+        let rows = [
+            row(1, "MERGEABLE"),
+            row(2, "CONFLICTING"),
+            row(9, "MERGEABLE"),
+        ]
+        .join("\n");
+        s.ok("forge open o/r ", &rows);
+        let got = listed(&refs(&["o/r#1", "o/r#2", "o/r#3", "o/lone#4"]), FIELDS);
+        let mut keys: Vec<&str> = got.keys().map(String::as_str).collect();
+        keys.sort();
+        // #3 is not open and o/lone has one ref: each keeps its own read. #9 is no item's.
+        assert_eq!(keys, ["o/r#1", "o/r#2"]);
+        assert_eq!(s.count("forge open "), 1, "{:?}", s.log());
+        assert_eq!(s.count("forge view "), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_list_with_unknowns_is_read_once_more_and_no_further() {
+        let s = Script::new();
+        s.ok("forge dir ", "");
+        let rows = [row(1, "UNKNOWN"), row(2, "UNKNOWN"), row(3, "MERGEABLE")].join("\n");
+        s.ok("forge open o/r ", &rows);
+        let got = listed(&refs(&["o/r#1", "o/r#2", "o/r#3"]), FIELDS);
+        assert_eq!(got.keys().collect::<Vec<_>>(), ["o/r#3"]);
+        assert_eq!(s.count("forge open "), 2, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_list_that_fails_leaves_each_pr_to_its_own_read() {
+        let s = Script::new();
+        s.ok("forge dir ", "");
+        s.on("forge open o/r ", 1, "", "HTTP 502\n");
+        assert!(listed(&refs(&["o/r#1", "o/r#2"]), FIELDS).is_empty());
+        assert_eq!(s.count("forge open "), 1, "{:?}", s.log());
     }
 
     #[test]

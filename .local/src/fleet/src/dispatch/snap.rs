@@ -12,7 +12,6 @@ use crate::hosts;
 use crate::queue::add::queue_dir;
 use fleet_base::call::{need, Call};
 use fleet_base::json::{self, Value};
-use std::cell::OnceCell;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -131,10 +130,12 @@ fn worker_sessions(items: &[Value], me: &str) -> Vec<(String, String)> {
 /// rc for each session in the order given, or a short answer when the ssh failed, read as live
 /// (cannot-tell is live, as session_live) and not kept. One ssh a session was 12.4 s of every kick
 /// round with 79 worker sessions (2026-12-07, ar-8066).
+///
+/// The workers are asked at once, one thread each: one after another, a reap's session read took the sum of their ssh times, 20% of a pass (2026-12-31, ar-13230).
 fn room(
     sessions: &[(String, String)],
     kept: &[String],
-    ask: impl Fn(&str, &[&str]) -> Vec<String>,
+    ask: impl Fn(&str, &[&str]) -> Vec<String> + Sync,
 ) -> (Vec<String>, Vec<String>) {
     let row = |h: &str, t: &str| format!("{h}|{}", t.replacen(':', "|", 1));
     let (mut out, mut keep) = (vec![], vec![]);
@@ -148,8 +149,16 @@ fn room(
             targets.push((host, vec![t]));
         }
     }
-    for (host, list) in targets {
-        let rcs = ask(host, &list);
+    let answers: Vec<Vec<String>> = std::thread::scope(|s| {
+        let asks: Vec<_> = targets
+            .iter()
+            .map(|(host, list)| s.spawn(|| ask(host, list)))
+            .collect();
+        asks.into_iter()
+            .map(|a| a.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    for ((host, list), rcs) in targets.into_iter().zip(answers) {
         for (i, t) in list.iter().enumerate() {
             let rc = rcs.get(i).map(String::as_str);
             // Only a session the worker answered live is kept: no answer reads live now and is asked again.
@@ -187,17 +196,26 @@ fn ask_worker(roster: &[Value], host: &str, list: &[&str]) -> Vec<String> {
 /// A kick keeps the sessions its reads found live in `--keep` (empty outside one): its later rounds
 /// and serves ask only the ones that started since (ar-10364).
 fn room_sessions(c: &Call) -> Result<i32, String> {
-    let items = json::values(&c.stdin_text()?);
-    let sessions = worker_sessions(&items, need(c, "--me")?);
-    let keep = need(c, "--keep")?;
+    lines(room_lines(
+        &c.stdin_text()?,
+        need(c, "--me")?,
+        need(c, "--keep")?,
+    ))
+}
+
+/// room-sessions over `items` (the active items, a JSON object a line), this machine `me` and the
+/// kick's keep file `keep` (empty outside one).
+pub(super) fn room_lines(items: &str, me: &str, keep: &str) -> Vec<String> {
+    let items = json::values(items);
+    let sessions = worker_sessions(&items, me);
     let kept: Vec<String> = std::fs::read_to_string(keep)
         .unwrap_or_default()
         .lines()
         .map(str::to_owned)
         .collect();
-    let roster = OnceCell::new();
+    let roster = hosts::roster();
     let (out, new) = room(&sessions, &kept, |host, list| {
-        ask_worker(roster.get_or_init(hosts::roster), host, list)
+        ask_worker(&roster, host, list)
     });
     if !keep.is_empty() && !new.is_empty() {
         use std::io::Write;
@@ -208,7 +226,7 @@ fn room_sessions(c: &Call) -> Result<i32, String> {
         // A session not kept is only asked again.
         let _ = file.and_then(|mut f| writeln!(f, "{}", new.join("\n")));
     }
-    lines(out)
+    out
 }
 
 pub(super) const OPS: &Ops = &[
@@ -222,6 +240,8 @@ mod tests {
     use super::*;
     use fleet_base::test_util::Scratch;
     use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Barrier;
 
     #[test]
     fn a_read_is_kept_until_its_key_moves_and_a_failed_one_is_not() {
@@ -266,9 +286,9 @@ mod tests {
     #[test]
     fn a_kept_session_is_not_asked_again_and_only_a_live_answer_is_kept() {
         assert_eq!(sessions().len(), 2);
-        let asked = Cell::new(0);
+        let asked = AtomicUsize::new(0);
         let ask = |_: &str, list: &[&str]| {
-            asked.set(asked.get() + list.len());
+            asked.fetch_add(list.len(), Ordering::SeqCst);
             list.iter()
                 .map(|t| if t.ends_with("s2") { "1" } else { "0" }.to_string())
                 .collect()
@@ -279,7 +299,23 @@ mod tests {
         let (out, keep2) = room(&sessions(), &keep, ask);
         assert_eq!(out, ["w1|srv|s1 0", "w1|srv|s2 1"]);
         assert!(keep2.is_empty());
-        assert_eq!(asked.get(), 3);
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn the_workers_are_asked_at_once_and_answer_in_order() {
+        let items = json::values(concat!(
+            r#"{"state":"running","host":"w1","session":"srv:a"}"#,
+            r#"{"state":"running","host":"w2","session":"srv:b"}"#,
+        ));
+        let sessions = worker_sessions(&items, "me");
+        // Each ask waits for the other: asked one after another, this never returns.
+        let both = Barrier::new(2);
+        let (out, _) = room(&sessions, &[], |host, list| {
+            both.wait();
+            vec![if host == "w1" { "0" } else { "1" }.to_string(); list.len()]
+        });
+        assert_eq!(out, ["w1|srv|a 0", "w2|srv|b 1"]);
     }
 
     #[test]

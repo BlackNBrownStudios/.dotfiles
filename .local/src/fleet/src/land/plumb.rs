@@ -1,6 +1,6 @@
 //! A landing's small reads over text and git.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// `tail -n 1` of the text as `$(...)` reads it: its last line, a final newline aside.
 pub fn lastline(s: &str) -> &str {
@@ -99,16 +99,12 @@ pub fn origin_owner(dir: &str, forge: Forge) -> Option<String> {
 
 /// DIR's origin URL, None with no origin.
 pub fn origin_url(dir: &str) -> Option<String> {
-    let out = fleet_base::output(
-        Command::new("git")
-            .args(["-C", dir, "config", "--get", "remote.origin.url"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
+    agent_core::forge::remote::git_via(
+        fleet_base::output,
+        dir,
+        &["config", "--get", "remote.origin.url"],
     )
     .ok()
-    .filter(|o| o.status.success())?;
-    let url = String::from_utf8_lossy(&out.stdout);
-    Some(url.trim_end_matches('\n').to_string())
 }
 
 /// The first worktree in `git worktree list --porcelain` output that has `branch` checked out.
@@ -128,8 +124,7 @@ pub fn porcelain_worktree<'a>(porcelain: &'a str, branch: &str) -> Option<&'a st
 /// The worktree of the current directory's repo that has `branch` checked out.
 pub fn branch_worktree(branch: &str) -> Option<String> {
     let out = fleet_base::output(
-        Command::new("git")
-            .args(["worktree", "list", "--porcelain"])
+        agent_core::forge::remote::git_cmd("", &["worktree", "list", "--porcelain"])
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     )
@@ -150,8 +145,7 @@ pub fn head_worktree(branch: &str, oid: &str, path: &str) -> Result<String, Stri
         return Ok(p);
     }
     let out = fleet_base::output(
-        Command::new("git")
-            .args(["worktree", "add", "-q", "--detach", path, oid])
+        agent_core::forge::remote::git_cmd("", &["worktree", "add", "-q", "--detach", path, oid])
             .stdin(Stdio::null()),
     )
     .map_err(|e| format!("git worktree add did not run: {e}"))?;
@@ -249,16 +243,7 @@ mod tests {
     fn origin_owner_reads_the_checkouts_origin() {
         let s = fleet_base::test_util::Scratch::new("land-owner");
         let dir = s.0.to_str().unwrap();
-        let git = |args: &[&str]| {
-            fleet_base::status(
-                Command::new("git")
-                    .arg("-C")
-                    .arg(dir)
-                    .args(args)
-                    .stdout(Stdio::null()),
-            )
-            .unwrap()
-        };
+        let git = |args: &[&str]| agent_core::git_fixture::git(dir, args);
         git(&["init", "-q"]);
         assert_eq!(origin_owner(dir, Forge::Any), None, "no origin");
         git(&["remote", "add", "origin", "git@github.com:kb/dotfiles.git"]);

@@ -7,13 +7,14 @@ use super::{chains, cut, parse, Doc, SHOWN};
 use crate::text::say;
 use fleet_base::clock::today;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::budget::awk_num;
 use crate::env_set as env;
 use agent_core::caller::base;
 use agent_core::digits;
+use agent_core::seglog::{cap_bytes, Log};
 
 /// The byte cap fat and compact read when LESSON_MAX_BYTES is unset.
 const MAX_BYTES: &str = "1500"; // mechanism: a rule, its why and one pointer fit in it
@@ -232,7 +233,8 @@ fn logged(doc: &Doc, digest: &[u8]) -> Vec<String> {
     keys
 }
 
-/// Appends one delivery line; the month file is append-only, so concurrent preflights are safe.
+/// Appends one delivery line to this machine's segment of the month's log, so concurrent preflights are
+/// safe.
 fn cmd_log(args: &[String]) -> i32 {
     let (project, file) = (
         args.first().map_or("", String::as_str),
@@ -261,13 +263,13 @@ fn cmd_log(args: &[String]) -> i32 {
                 .unwrap_or(Path::new("."));
             p.join("_delivered")
         });
-    let line = format!("{day}\t{project}\t{}\n", keys.join(","));
+    let line = format!("{day}\t{project}\t{}", keys.join(","));
     let wrote = fs::create_dir_all(&dir).and_then(|()| {
-        fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join(format!("{}.tsv", &day[..7])))?
-            .write_all(line.as_bytes())
+        Log::at(&dir.join(format!("{}.tsv", &day[..7])))?.append(
+            &crate::hosts::this_host(),
+            line,
+            cap_bytes(),
+        )
     });
     match wrote {
         Ok(()) => 0,

@@ -77,7 +77,7 @@ pub(super) fn stamp_twin_requested(
 /// row that already lands the PR it names. Each says which row on stderr; the add exits 3. A filer
 /// that keys its rows (`--key`, [`Writer::key`]) finds its own row by that key, so a near twin is
 /// only one under the same key: fleet-bench's rows for two alerts, or one alert on two hosts, share
-/// every word but the alert and host, and the second was refused and never filed (ar-4296).
+/// every word but the alert and host, and the second was refused and never filed.
 pub(super) fn refuse_twin(path: &Path, content: &str, text: &str, key: Option<&str>) -> bool {
     let near = || {
         near_twin(content, text, Some(text)).filter(|l| {
@@ -140,7 +140,7 @@ pub(super) fn refuse_unknown_system(text: &str, canon: &str, systems: Option<&st
     else {
         return Ok(());
     };
-    let area = projects::row_type_area(&line).map_or(String::new(), |(_, a)| a);
+    let area = crate::md::row_type_area(&line).map_or(String::new(), |(_, a)| a);
     let ids: Vec<String> = crate::standing::list(bin, canon)
         .map_err(|e| {
             anyhow::anyhow!("{e}: an epic names one of {canon}'s systems, so nothing was added")
@@ -159,7 +159,7 @@ pub(super) fn refuse_unknown_system(text: &str, canon: &str, systems: Option<&st
 
 /// Is `line` an epic titled `... to standard`, the form a standing epic takes.
 pub(super) fn standing_title(line: &str) -> bool {
-    projects::row_title(line)
+    crate::md::row_title(line)
         .to_lowercase()
         .ends_with(" to standard")
 }
@@ -219,8 +219,8 @@ pub(super) fn feature_epic(line: &str) -> bool {
 }
 
 /// How many open epics, and how many live plans, an epic's shortlist adds beside its
-/// [`SHORTLIST_TOP`] rows: slots of their own, so ordinary rows cannot crowd out a twin epic
-/// (2026-11-24: ar-5349 copied ar-4724, and its shortlist of rows never showed ar-4724).
+/// [`SHORTLIST_TOP`] rows: slots of their own, so ordinary rows cannot crowd out a twin
+/// epic.
 pub(super) const EPIC_SHORTLIST_TOP: usize = 3;
 
 /// What a shortlist entry is: an open row, an open epic in an epic's own slots, or a live plan.
@@ -353,7 +353,7 @@ pub(super) fn open_twin<'a>(content: &'a str, text: &str) -> Option<&'a str> {
 /// `research(notes):`, filed nightly). Deterministic, and strict on purpose: a refused near-dup
 /// exits 3, which callers read as already filed, so a false twin would drop a row. A [`sibling`]
 /// of the session line `from` is never one: one session's follow-ups that differ only in a short
-/// group word (`CI` against `notes`) share 87% of their words (ar-5824). Nor is a row either
+/// group word (`CI` against `notes`) share 87% of their words. Nor is a row either
 /// [`waits_on`].
 pub(super) fn near_twin<'a>(content: &'a str, text: &str, from: Option<&str>) -> Option<&'a str> {
     let line = format!("- [ ] {text}");
@@ -385,9 +385,8 @@ fn near_words(line: &str, l: &str) -> bool {
 /// The row the human dropped that `text` would file again, with the file it sits in: a closed
 /// row whose `dropped:` stamp opens with the word `human` (`drop --why "human <date>: ..."`),
 /// still on the sheet at `sheet` (its text `content`) or rolled into an agent note of `dir`,
-/// that has `text`'s words ([`md::task_key`]) or nearly ([`near_words`]). Only open rows were
-/// compared, so pmp-458, hc-2273, hc-1451 and hc-1627 were filed again the day the human
-/// dropped them (ar-12065). The caller lets the human's own words through.
+/// that has `text`'s words ([`md::task_key`]) or nearly ([`near_words`]). The caller lets the
+/// human's own words through.
 pub(super) fn human_dropped_twin(
     dir: &Path,
     sheet: &Path,
@@ -422,7 +421,7 @@ fn human_dropped(line: &str) -> bool {
 }
 
 /// Whether the words `text` are gated `#after/` the row `line`: work that starts once the row
-/// closes is never the row's twin, and joined to it is lost at that close (ar-11238).
+/// closes is never the row's twin, and joined to it is lost at that close.
 pub(super) fn waits_on(text: &str, line: &str) -> bool {
     md::row_id(line)
         .is_some_and(|id| md::find_hashtags(text).contains(&format!("after/{}", id.to_lowercase())))
@@ -430,7 +429,7 @@ pub(super) fn waits_on(text: &str, line: &str) -> bool {
 
 /// The item a session's follow-up came from: its `#from/<item>`, lower-cased. A systemd unit
 /// (`#from/agent-ask-deliver.service`) is no item: it writes a line on every run, so two of its
-/// lines are not one session's, and one red's second line is a twin of its first (ar-11563).
+/// lines are not one session's, and one red's second line is a twin of its first.
 pub(crate) fn origin_item(text: &str) -> Option<String> {
     // the whole word, since a tag ends at the `@` of `sync@home.service`
     let unit = |w: &str| w.starts_with("#from/") && w.ends_with(".service");
@@ -471,9 +470,9 @@ pub(super) fn sibling(lines: &[&str], i: usize, from: &str) -> bool {
 /// a sign is a count or reading (`2 checks`, `7d 0.3`, `3/5`, `-3`), so a row whose numbers moved
 /// is still the row. The one number that is a name is the ordinal after a [`SERIES`] word
 /// (`pass 9`, `phase 2`): the next pass of a stream is its own row, filed while the current
-/// pass's row is still open (ar-9798: `usage-cleanup pass 10` was held on pass 9's running row).
+/// pass's row is still open (`usage-cleanup pass 10` was held on pass 9's running row).
 pub(super) fn names(line: &str) -> Words {
-    let title = projects::row_title(line).to_lowercase();
+    let title = crate::md::row_title(line).to_lowercase();
     let raw: Vec<&str> = title.split_whitespace().collect();
     let trim = |w: &str| {
         w.trim_matches(|c: char| ",;:.()[]\"'`".contains(c))
@@ -516,14 +515,14 @@ pub(super) type Words = std::collections::BTreeSet<String>;
 /// A row line's `type(area)` and its title words, lower-cased and trimmed of punctuation, words
 /// under 3 letters aside: the one reading [`near_twin`] and [`similar`] both score by.
 pub(super) fn title_words(line: &str) -> (Option<(String, String)>, Words) {
-    let title = projects::row_title(line).to_lowercase();
+    let title = crate::md::row_title(line).to_lowercase();
     let set = title
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric()))
         .filter(|w| w.len() >= 3)
         .map(str::to_string)
         .collect();
-    (projects::row_type_area(line), set)
+    (crate::md::row_type_area(line), set)
 }
 
 /// The percent of both titles' words that the two sets share.
@@ -649,12 +648,11 @@ pub(super) const EPIC_MIN_SIMILAR: usize = 10;
 pub(super) const NEAR_DUP: usize = 80;
 
 /// The open row on `content` that lands the same PR as `text`, with that PR's number. Two
-/// rows that land one PR are one piece of work whatever their type, area or wording
-/// (unity-core-playground PR #2539 had four open rows, #2827 two). A row lands a PR when its
-/// title says so ([`landed_pr`]); a row that only cites a PR, or is gated on one by a
-/// `#pr/` tag (agent-queue's gate form), never matches. The qualifier must be equal too, so
-/// `land platform PR #1594` and `land PR #1594` stay two rows: a false twin exits 3, which
-/// callers read as already filed, and so drops a row.
+/// rows that land one PR are one piece of work whatever their type, area or wording. A row
+/// lands a PR when its title says so ([`landed_pr`]); a row that only cites a PR, or is
+/// gated on one by a `#pr/` tag (agent-queue's gate form), never matches. The qualifier must
+/// be equal too, so `land platform PR #1594` and `land PR #1594` stay two rows: a false twin
+/// exits 3, which callers read as already filed, and so drops a row.
 pub(super) fn pr_twin<'a>(content: &'a str, text: &str) -> Option<(&'a str, u64)> {
     let want = landed_pr(&format!("- [ ] {text}"))?;
     sheet::identity_rows(content)
@@ -671,7 +669,7 @@ pub(super) fn pr_twin<'a>(content: &'a str, text: &str) -> Option<(&'a str, u64)
 pub(super) fn landed_pr(line: &str) -> Option<(Option<String>, u64)> {
     const VERBS: [&str; 5] = ["land", "re-land", "reland", "re-gate", "regate"];
     let text = md::task_text(line).to_lowercase();
-    let title = projects::row_prefix(&text).map_or(text.as_str(), |(_, _, t)| t);
+    let title = crate::md::row_prefix(&text).map_or(text.as_str(), |(_, _, t)| t);
     let words: Vec<&str> = title
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ':' | ';' | '.')))

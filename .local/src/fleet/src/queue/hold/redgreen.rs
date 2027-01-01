@@ -71,7 +71,7 @@ impl Red {
     }
 
     /// The red of an active queue item, filed when it was queued.
-    pub(super) fn of_item(f: &Path) -> Option<Red> {
+    pub(crate) fn of_item(f: &Path) -> Option<Red> {
         if !store::field(f, "plan").is_empty() {
             return None;
         }
@@ -115,6 +115,7 @@ impl Eval<'_> {
         let out = if rc == 0 { out } else { String::new() };
         if rc == 0 || rc == 1 {
             let _ = fs::create_dir_all(&self.w.pr_cache);
+            // lossy: a cache; a lost one is asked again on the next read
             let _ = agent_core::files::replace_private(&f, out.as_bytes());
         }
         out

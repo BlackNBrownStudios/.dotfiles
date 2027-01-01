@@ -413,7 +413,7 @@ FAKE
   assert_line 'delivery: queued'
 }
 
-@test "check: refused on an approval, a judge-authority ask, more than one command word, and post while it passes; with no recommendation it answers done; a held item it would not release keeps the ask" {
+@test "check: refused on an approval, a judge-authority ask, a wait on a build, more than one command word, and post while it passes; with no recommendation it answers done; a held item it would not release keeps the ask" {
   cat > "$BATS_TEST_TMPDIR/aq" <<FAKE
 #!/usr/bin/env bash
 case "\$1" in ask-holds) cat "$SANDBOX/holds" 2>/dev/null ;; esac
@@ -421,7 +421,7 @@ exit 0
 FAKE
   chmod +x "$BATS_TEST_TMPDIR/aq"
   export AGENT_ASK_QUEUE_CMD="$BATS_TEST_TMPDIR/aq" FLEET_HOST=ws
-  local id
+  local id run_check
   id="$("$AGENT_ASK" post --project demo --kind approval 'approve the deploy?' 2>/dev/null)"
   run "$AGENT_ASK" check "$id" true
   assert_failure 2
@@ -436,6 +436,24 @@ FAKE
   assert_output --partial "names judge.sh"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
+  # An ask that only waits on a build is refused, naming the ci/ gate; one only a person can end files (ar-13254).
+  run_check='gh run view 53039176996 --json conclusion --jq .conclusion | grep -qx success'
+  run "$AGENT_ASK" post --project demo --kind gate --options 'retry=land it|close=drop it' --check "$run_check" \
+    'Resume landing PR #7746 after its main-branch CI build is green, or close it?'
+  assert_failure 2
+  assert_output --partial 'agent-ask post: this asks the human nothing'
+  assert_output --partial '--gate ci/<owner>/<repo>/<workflow file>/<sha>'
+  # Filed with no check and words that name no wait, it is refused once the check says what it waits on.
+  id="$("$AGENT_ASK" post --project demo --kind gate --options 'resume=go on|hold=stay' 'Resume the landing?' 2>/dev/null)"
+  run "$AGENT_ASK" check "$id" "$run_check"
+  assert_failure 2
+  assert_output --partial 'agent-ask check: this asks the human nothing'
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  refute_line --regexp '^check: '
+  run "$AGENT_ASK" post --project demo --kind gate --options 'fix=new PSU and SD card|retire=take it down' --check false \
+    'The bedroom speaker Pi is dead (bad supply, failed SD card): fix it with a new PSU and SD card, or retire it?'
+  assert_success
   # The command is one quoted argument, kept as typed: unquoted words are refused, not joined.
   id="$("$AGENT_ASK" post --project demo --options 'a=do a|b=do b' 'a or b?' 2>/dev/null)"
   run "$AGENT_ASK" check "$id" test -f '/tmp/a b'
@@ -472,7 +490,7 @@ FAKE
 loop_ask() {
   env -u CLAUDE_CODE_SESSION_ID TRIAGE_ASK_CMD="$AGENT_ASK" KPI_BOARD=demo \
     TRIAGE_SPENT_FILE="$BATS_TEST_TMPDIR/$1/spent" TRIAGE_HELD_FILE="$BATS_TEST_TMPDIR/$1/held" \
-    bash -c '. "$1"; scratch_open loop-ask || exit 1; bench_store triage-spent-ask --cause c1 --key "check(watch): gate-budget tripped since" --slugs "ar-1 o/r#5, ar-2 o/r#6" --final ar-2 --found "the bound counts idle hours" --closes 2 <<<"[]"' _ "$REPO_ROOT/.local/src/fleet-triage/fleet-triage"
+    "$REPO_ROOT/.local/bin/fleet-triage" store triage-spent-ask --cause c1 --key "check(watch): gate-budget tripped since" --slugs "ar-1 o/r#5, ar-2 o/r#6" --final ar-2 --found "the bound counts idle hours" --closes 2 <<<"[]"
 }
 
 # 2026-12-22 (ar-11439): dotfiles-gate-budget was asked as sOxfME on one machine and as aJA7Kr on another while

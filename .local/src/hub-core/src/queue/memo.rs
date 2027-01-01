@@ -17,10 +17,10 @@ pub const MEMO_SECS: u64 = 60;
 /// How long the window's earlier finished days stand while their directories are unchanged. They
 /// carry no hold or age, so this bounds only the size and points joined from a board row, which
 /// their key leaves out: a board sheet moves every few seconds, and with the past days a list
-/// was 3870 items and 8.5 s at load 13, against 390 items and 6 s for today's (ar-7288). Once
+/// was 3870 items and 8.5 s at load 13, against 390 items and 6 s for today's. Once
 /// it lapses with the days unchanged, the kept days answer while a read on its own thread
 /// replaces them (`Memo::past`), so the bound is this plus that one read; a failed one drops
-/// them. A list waited 6.7 s on that read for the clock alone (ar-7554).
+/// them. A list waited 6.7 s on that read for the clock alone.
 // mechanism: a cache bound on how stale a finished item's joined size reads, no operator choice
 pub const PAST_SECS: u64 = 600;
 
@@ -285,9 +285,9 @@ impl Memo {
 
     /// From now on `today` is keyed on the day alone, so it answers its kept read until the TTL
     /// lapses however many store or board writes come in: this process lists the queue at most
-    /// once per TTL. Only the interactive hub calls it (`tui`): every queue write wakes it, the
+    /// once per TTL. The hub calls it: every queue write wakes the interactive one (`tui`), the
     /// fleet writes the store several times a minute, and its 6 lists in 20 s cost 2 to 4 CPU-s
-    /// each (ar-9437). agent-web keeps a read per write, since a page loaded after a POST must
+    /// each; a printed page (`print_once`) is one picture of the queue. agent-web keeps a read per write, since a page loaded after a POST must
     /// show it.
     pub fn hold(&self) {
         self.held.store(true, Ordering::Relaxed);
@@ -363,7 +363,7 @@ impl Memo {
 
     /// `agent-queue stats --json`, kept for the TTL and the day: a store or board change does not
     /// read it again. It covers the week, so one moved item shifts it by one, and re-run on every
-    /// queue change it cost 9.8 s each time (#4600, ar-7521).
+    /// queue change it cost 9.8 s each time.
     pub(super) fn stats(&self, runner: &dyn Runner) -> Result<Arc<Stats>, String> {
         let key = || {
             Some(Key {

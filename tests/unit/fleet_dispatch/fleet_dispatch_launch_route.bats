@@ -17,7 +17,7 @@ load 'main'
   agent-queue add --project game --slug off "fix the footer" && CLAUDE_AUTO_DROP_TOOLS='' start_session --item off >/dev/null || fail "start off"
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
-  # The default is claude-telemetry.sh's, the one list every automated start reads.
+  # The default is agent-core telemetry's, the one list every automated start reads.
   assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "only plain drops tools: $(cat "$NOTES_FIXTURE/cmds.log")"
   assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
@@ -26,31 +26,8 @@ load 'main'
   CLAUDE_AUTO_DROP_TOOLS='Bash(rm:*);x' run start_session --item bad
   assert_output --partial 'CLAUDE_AUTO_DROP_TOOLS is not a comma list of tool names'
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "a bad list reached the command line"
-  # With the file that holds the list gone, a start says so and drops none.
-  rm "$HOME/.config/shared-hooks/claude-telemetry.sh"
-  agent-queue add --project game --slug gone "fix the sidebar" >/dev/null
-  run start_session --item gone
-  assert_output --partial 'claude-telemetry.sh is missing, so this start drops no tools'
-  [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "a start with no list file dropped tools"
 }
 
-
-@test "a task keeps the dropped tools only when it names one exactly: a CI task's workflow or artifacts drops them (ar-857)" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug ci "fix the tests.yml workflow and its workflow_dispatch input"
-  agent-queue add --project game --slug art "purge gh-artifacts-nas, then Artifacts older than a week"
-  agent-queue add --project game --slug wfs "list the Workflows that failed"
-  agent-queue add --project game --slug wf "run a Workflow over the PRs"
-  for s in ci art wfs wf; do start_session --item "$s" >/dev/null || fail "start $s"; done
-  mask_sid "$NOTES_FIXTURE/cmds.log"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 1 --partial "AGENT_QUEUE_ITEM=art AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 2 --partial "AGENT_QUEUE_ITEM=wfs AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  # Negative control: the tool named as a word keeps every tool.
-  assert_line --index 3 --partial "AGENT_QUEUE_ITEM=wf AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID"
-}
 
 
 @test "with no DISPATCH_SANDBOX_PROFILE a start has no --settings and keeps the ambient GitHub token (control)" {
@@ -65,7 +42,7 @@ load 'main'
 
 @test "a sandboxed start passes the profile with every hard gate forced on, the git common dir writable, and no GitHub token" {
   sandbox_ready
-  DISPATCH_SANDBOX_PROFILE=lane
+  export DISPATCH_SANDBOX_PROFILE=lane
   agent-queue add --project game --slug closed "fix the menu"
   start_session --item closed >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
@@ -85,7 +62,7 @@ load 'main'
 @test "DISPATCH_SANDBOX_GH_TOKEN_FILE gives the pane the token by file: its value is never on the launch line" {
   sandbox_ready
   printf 'scoped-token\n' > "$SANDBOX/lane.token"
-  DISPATCH_SANDBOX_PROFILE=lane DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/lane.token"
+  export DISPATCH_SANDBOX_PROFILE=lane DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/lane.token"
   agent-queue add --project game --slug tok "fix the menu"
   start_session --item tok >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
@@ -95,7 +72,7 @@ load 'main'
   run sh -c "$(grep -om1 'GH_TOKEN=.* env -u GITHUB_TOKEN' "$NOTES_FIXTURE/cmds.log") printenv GH_TOKEN"
   assert_output scoped-token
   # An unreadable token file refuses the start.
-  DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/missing"
+  export DISPATCH_SANDBOX_GH_TOKEN_FILE="$SANDBOX/missing"
   agent-queue add --project game --slug tok2 "fix the footer"
   run start_session --item tok2
   assert_failure
@@ -106,13 +83,13 @@ load 'main'
 @test "a missing or malformed profile refuses the start: wt never runs and the item stays queued (negative control)" {
   sandbox_ready
   agent-queue add --project game --slug nope "fix the menu"
-  DISPATCH_SANDBOX_PROFILE=absent
+  export DISPATCH_SANDBOX_PROFILE=absent
   run start_session --item nope
   assert_failure
   assert_output --partial 'Refusing to run unsandboxed'
   assert_output --partial 'nothing started'
   printf '{"sandbox": {"filesystem": {"allowWrite": "~/.agent"}}}\n' > "$AGENTCTL_SANDBOX_DIR/bad.json"
-  DISPATCH_SANDBOX_PROFILE=bad
+  export DISPATCH_SANDBOX_PROFILE=bad
   run start_session --item nope
   assert_failure
   assert_output --partial 'not a valid profile'
@@ -125,7 +102,7 @@ load 'main'
   harness_ready
   sandbox_ready
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  DISPATCH_SANDBOX_PROFILE=lane
+  export DISPATCH_SANDBOX_PROFILE=lane
   agent-queue add --project game --slug cx "fix the menu"
   run start_session --item cx --harness codex --model sol
   assert_failure 2
@@ -135,37 +112,6 @@ load 'main'
 
 
 
-@test "item_brief: a measure-only item, by its measure tag or a headline opening with re-measure, closes on proof, never a PR (ar-1079)" {
-  project game beta "$SANDBOX/repos/game"
-  it='{"slug": "ar-793", "mode": "oneshot", "project": "agent-runtime", "title": "perf(claude): re-measure Claude Code startup after the ar-491 fix", "task": "Re-measure startup.", "type": "perf", "row": "game:ar-793", "owner": "agent"}'
-  run item_brief "$it"
-  assert_line --index 0 'Re-measure startup.'
-  assert_output --partial 'a measure row: it ends on live proof, never a PR or agent-land'
-  refute_output --partial '/one-shot'
-  refute_output --partial 'red-fix gate'
-  tagged='{"slug": "m", "mode": "oneshot", "project": "agent-runtime", "title": "perf(ci): the 24h numbers after #812", "task": "Read the window.", "type": "perf", "tags": "measure", "owner": "agent"}'
-  run item_brief "$tagged"
-  assert_line --index 0 'Read the window.'
-  assert_output --partial 'a measure row: it ends on live proof'
-  # Negative control: a perf fix that only names a measured number is still a /one-shot that lands a PR.
-  run item_brief '{"slug": "p", "mode": "oneshot", "project": "agent-runtime", "title": "perf(ci): settle burst slots on measured load", "task": "Settle slots.", "type": "perf", "owner": "agent"}'
-  assert_line --index 0 --partial '/one-shot'
-}
-
-
-@test "item_brief: an item with no PR names none, so its session is never told to check out PR null" {
-  it() { jq -cn --argjson x "$1" '{slug: "a", mode: "oneshot", title: "plain task", task: "plain task"} + $x'; }
-  run item_brief "$(it '{"pr": null}')"
-  assert_success
-  refute_output --partial 'already opened'
-  refute_output --partial 'null'
-  run item_brief "$(it '{}')"
-  refute_output --partial 'already opened'
-  run item_brief "$(it '{"pr": "o/game#12"}')"
-  assert_output --partial 'already opened o/game#12'
-  run item_brief "$(it '{"open_pr": "o/.dotfiles#7"}')"
-  assert_output --partial 'already opened o/.dotfiles#7'
-}
 
 
 @test "claude-cloud-run records the session URL, finds the PR by its exact Item line, and parks the item in review on it" {
@@ -219,60 +165,8 @@ load 'main'
 }
 
 
-@test "route keeps an excluded kind of work off a headless harness, pinned or not, and fails closed on an unreadable list" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES MATRIX=$HOME/.config/fleet-bench/matrix.json   # the sourced script read both before route_ready set them
-  local it v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
-  v='{"candidates":[{"harness":"claude","model":"sonnet","fit":0},{"harness":"codex","model":"sol","fit":0}]}'
-  ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  refused() { ! route_place "$1" "$v" || fail "routed to $ROUTE_HARNESS: $1"; assert_equal "$ROUTE_WHY" "$2"; }
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' \
-    "codex: runs headless, and this is deploy work (excluded in $MATRIX); claude: no account has room"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"rotate the SOPS key"}' \
-    "codex: runs headless, and this is secrets work (excluded in $MATRIX); claude: no account has room"
-  # A Unity stack item the human requested needs the editor; the tag counts as #requested.
-  refused '{"slug":"x","project":"arena","mode":"oneshot","title":"the ball sticks to the wall","tags":"requested"}' \
-    "codex: runs headless, and this is unity-editor work (excluded in $MATRIX); claude: no account has room"
-  # Pinned is no way around it.
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns","agent":"codex","model":"sol"}' \
-    "codex: runs headless, and this is prod work (excluded in $MATRIX)"
-  # An item with no title is read by its task's first line, the headline every log uses.
-  refused '{"slug":"x","project":"game","mode":"oneshot","task":"\n  kubectl apply the ingress\nmore"}' \
-    "codex: runs headless, and this is deploy work (excluded in $MATRIX); claude: no account has room"
-  # Live host ops: the 2026-11-10 Codex item that drained and deregistered 4 runners (its task's first line), deregister, systemctl.
-  refused '{"slug":"x","project":"game","mode":"oneshot","task":"fix(ci): razer-laptop runners run 3-5x slow. Find the host cause or drain it."}' \
-    "codex: runs headless, and this is host-ops work (excluded in $MATRIX); claude: no account has room"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"deregister the razer runners from the org"}' \
-    "codex: runs headless, and this is host-ops work (excluded in $MATRIX); claude: no account has room"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"sudo systemctl --user restart the runner units on asus"}' \
-    "codex: runs headless, and this is host-ops work (excluded in $MATRIX); claude: no account has room"
-  # Negative controls: near misses (product, not prod; a drain with no host or runner; systemctl status; unregister with no runner; the word null, which the
-  # kind-less mode entries would match if they read as a "null" pattern), the same tag off the Unity stack, and plain work route to codex.
-  for it in '{"slug":"x","project":"game","mode":"oneshot","title":"fix the product page"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"fix(mem0): drain lines end in a backslash"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"show systemctl status of the runner in the panel"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"unregister the service worker on logout"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"a null kind prints as null in the menu"}' \
-    '{"slug":"x","project":"game","mode":"oneshot","title":"open the editor pane","tags":"requested"}' \
-    '{"slug":"x","project":"arena","mode":"oneshot","title":"fix the menu sides"}'; do
-    route_place "$it" "$v" || fail "refused ($ROUTE_WHY): $it"
-    assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
-  done
-  # Claude takes excluded work as before.
-  ACCT_RC=0
-  route_place '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' "$v" || fail "claude refused: $ROUTE_WHY"
-  assert_equal "$ROUTE_HARNESS" claude
-  # An unreadable list keeps every headless harness off, never open.
-  ACCT_RC=1 MATRIX="$SANDBOX/no-matrix.json"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu sides"}' \
-    "codex: runs headless, and the exclusion list $SANDBOX/no-matrix.json is unreadable or has a bad match; claude: no account has room"
-  # So does a `match` that is not a valid ERE: grep's error is not a miss.
-  jq '.excluded[0].match = "(deploy"' "$HOME/.config/fleet-bench/matrix.json" > "$SANDBOX/bad-match.json"
-  MATRIX="$SANDBOX/bad-match.json"
-  refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu sides"}' \
-    "codex: runs headless, and the exclusion list $SANDBOX/bad-match.json is unreadable or has a bad match; claude: no account has room"
-}
-
+# P239d: the route-place cases moved to Rust with the bash: routing.rs a_headless_harness_takes_no_excluded_kind_and_none_when_the_list_is_unread
+# and an_item_whose_own_harness_refuses_it_for_what_it_is_is_lasting.
 
 @test "a start and a resume of its session name the pinned Opus and Sonnet models, the human's own resume names none, and a bad id starts nothing (ar-11600)" {
   local sid=0a0a0a0a-0000-4000-8000-000000000001
@@ -295,20 +189,4 @@ load 'main'
   start ''
   assert_failure 78
   assert_output --partial "DISPATCH_OPUS_MODEL is 'opus', not a full Claude model id"
-}
-
-
-# ar-12201: agy-dispatch-live-check named a harness no file of it could be built for and was skipped no-route on every pass for three hours.
-@test "route answers rc 3 for an item its own harness refuses for what it is, and rc 2 for one only claude takes" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES MATRIX=$HOME/.config/fleet-bench/matrix.json
-  local ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST='' rc=0
-  ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  agent-queue add --project game --slug x "fix prod dns" >/dev/null
-  route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns","agent":"codex","model":"sol"}' '' || rc=$?
-  # Its harness refuses it by what it is: no pass lifts that, so the item goes back to its row behind an ask (ar-12201).
-  assert_equal "$rc" 3
-  # Negative control: unpinned, the same item is claude-only (rc 2, waits on its account), never rc 3.
-  rc=0; route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns"}' '' || rc=$?
-  assert_equal "$rc" 2
 }

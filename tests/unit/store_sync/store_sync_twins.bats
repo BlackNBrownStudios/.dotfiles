@@ -160,3 +160,4 @@ EOF
   [ ! -e "$SANDBOX/a/queue/queued/20261230-022322-v.md" ]
   grep -q 'merge: v was added on both hosts; keeping queue/queued/20261230-022320-v.md' "$SANDBOX/a/.sync/sync.log"
 }
+

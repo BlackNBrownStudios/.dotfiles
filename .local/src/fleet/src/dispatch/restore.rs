@@ -36,7 +36,11 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 /// This machine's pane records.
-fn panes_dir() -> PathBuf {
+pub(super) fn panes_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = fleet_base::test_util::calls::var("FLEET_DISPATCH_DIR") {
+        return Path::new(&dir).join("panes");
+    }
     agent_core::store::dispatch_dir().join("panes")
 }
 
@@ -61,7 +65,7 @@ pub(crate) fn start_walk() -> i32 {
 /// inside up's unit reopened 12 of 23 conversations in its 600s start, was killed and left dispatch
 /// held and agentctl paused (2026-11-19, ar-3601). While the walk runs, gate reads closed
 /// (store hold-why), so no pass starts new work beside what it reopens.
-fn restore_defer_op(_: &Call) -> Result<i32, String> {
+pub(super) fn restore_defer_op(_: &Call) -> Result<i32, String> {
     let counts = lost_counts(&panes_dir());
     if counts.is_empty() {
         emit("restore: no lost server on record");
@@ -109,7 +113,7 @@ fn restore_page(dir: &Path, kind: &str, host: &str) -> Option<[String; 3]> {
 }
 
 /// One page per kind named; a page that does not go is said, and fails nothing.
-fn restore_page_op(c: &Call) -> Result<i32, String> {
+pub(super) fn restore_page_op(c: &Call) -> Result<i32, String> {
     let host = crate::hosts::this_host();
     for kind in &c.words {
         let [title, key, body] = restore_page(&panes_dir(), kind, &host)
@@ -145,7 +149,7 @@ fn newest_owner_op(c: &Call) -> Result<i32, String> {
 mod tests {
     use super::*;
     use fleet_base::json::parse;
-    use fleet_base::test_util::Scratch;
+    use fleet_base::test_util::{calls::Script, Scratch};
 
     #[test]
     fn a_restore_page_has_one_key_per_kind_and_set_of_records() {
@@ -177,5 +181,38 @@ mod tests {
         assert!(!newest_owner(&parse(r#"{"sessions":""}"#).unwrap(), ""));
         assert!(!newest_owner(&Value::Null, "bbb"));
         assert!(!newest_owner(&parse(r#"{"sessions":5}"#).unwrap(), "5"));
+    }
+
+    #[test]
+    fn a_handed_over_walk_is_owed_whatever_the_unit_does_and_none_lost_starts_none() {
+        let d = Scratch::new("restore-defer");
+        let panes = d.0.join("panes");
+        std::fs::create_dir_all(&panes).unwrap();
+        // what the hand-over answers, and the walks it started, with systemctl exiting RC
+        let defer = |rc: i32| {
+            let s = Script::new();
+            s.env("FLEET_DISPATCH_DIR", &d.0.to_string_lossy()).on(
+                "systemctl --user start --no-block fleet-restore.service",
+                rc,
+                "",
+                "",
+            );
+            let call = Call::parse(&["restore-defer".to_string()], &[]).unwrap();
+            (restore_defer_op(&call), s.log().len())
+        };
+        let marker = panes.join(".restore-owed");
+        assert_eq!(defer(0), (Ok(0), 0));
+        assert!(!marker.exists());
+        let two = r#"{"panes":[{"claude":"c1"},{"claude":""},{"claude":"c2"}]}"#;
+        std::fs::write(panes.join("hub.lost.json"), two).unwrap();
+        std::fs::write(panes.join("lab.lost.json"), two).unwrap();
+        for (rc, want) in [(0, Ok(0)), (1, Ok(1))] {
+            assert_eq!(defer(rc), (want, 1));
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), "4\n");
+            std::fs::remove_file(&marker).unwrap();
+        }
+        // a marker that cannot be written fails the verb, and the walk still starts
+        std::fs::create_dir(&marker).unwrap();
+        assert_eq!(defer(0), (Ok(1), 1));
     }
 }

@@ -7,7 +7,7 @@ use crate::board_keys::{key_cause, BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE}
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 
-/// One open row of a board as board-keys.sh's board_key_rows reads it: the text lowercased with its
+/// One open row of a board as a key's lookup reads it: the text lowercased with its
 /// leading #tags cut, the raw line, and the cause and origin of its marker (both empty unless it
 /// has both).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -19,12 +19,9 @@ pub struct Row {
 }
 
 impl Row {
-    /// The id that opens its marker (`<!-- id:<id>`), None for a row with none.
-    pub fn id(&self) -> Option<&str> {
-        let at = self.raw.find("<!-- id:")? + "<!-- id:".len();
-        let id = &self.raw[at..];
-        let id = &id[..id.find(' ').unwrap_or(id.len())];
-        (!id.is_empty()).then_some(id)
+    /// Its row id, None for a row with none.
+    pub fn id(&self) -> Option<String> {
+        agent_core::sheet_rows::row_id(&self.raw)
     }
 
     /// Whether it is being done (`- [/]`).
@@ -58,25 +55,7 @@ fn token(marker: &str, k: &str) -> String {
     String::new()
 }
 
-/// The rows of board_key_rows lines as bash keeps them (file, line, text, raw, cause, origin), so
-/// a caller in bash hands over the board it read.
-pub fn key_lines(text: &str) -> Vec<Row> {
-    text.lines()
-        .filter(|l| !l.is_empty())
-        .map(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            let at = |i: usize| f.get(i).copied().unwrap_or("").to_string();
-            Row {
-                text: at(2),
-                raw: at(3),
-                cause: at(4),
-                origin: at(5),
-            }
-        })
-        .collect()
-}
-
-/// board_key_rows of a `notes ptask <board> list --all`.
+/// The keyed rows of a `notes ptask <board> list --all`.
 pub fn rows(list: &str) -> Vec<Row> {
     let tags = Ere::new(BOARD_TAGS_ERE);
     list.lines()
@@ -150,7 +129,7 @@ pub fn key_rows<'a>(board: &'a [Row], key: &str, members: &str) -> Vec<&'a Row> 
     board
         .iter()
         .filter(|r| r.origin == WRITER)
-        .filter(|r| r.id().is_some_and(|id| ids.iter().any(|i| i == id)))
+        .filter(|r| r.id().is_some_and(|id| ids.contains(&id)))
         .collect()
 }
 
@@ -291,7 +270,7 @@ pub fn twins(board: &[Row], keys: &[&str], members: &str) -> Vec<Twin> {
         for r in key_rows(board, k, members) {
             let Some(id) = r.id() else { continue };
             let t = Twin {
-                id: id.to_string(),
+                id,
                 doing: r.started(),
                 text: r.text.clone(),
             };
@@ -324,7 +303,7 @@ pub fn head(text: &str) -> &str {
     &text[..text.find(", ").unwrap_or(text.len())]
 }
 
-/// Whether `rows` (board_key_rows of a human sheet) hold `cause`'s fleet-bench row started there.
+/// Whether `rows` (a human sheet's keyed rows) hold `cause`'s fleet-bench row started there.
 pub fn started_on(rows: &[Row], cause: &str) -> bool {
     rows.iter().any(|r| r.started() && r.caused(cause))
 }
@@ -335,21 +314,7 @@ pub fn named_row(err: &str) -> Option<String> {
         .filter(|l| {
             l.starts_with("already open on ") || l.starts_with("near-duplicate of an open row on ")
         })
-        .find_map(|l| {
-            // sed's greedy `.*<!-- ([^>]* )?id:`: the last marker that names an id, and its last id
-            l.rmatch_indices("<!-- ").find_map(|(at, _)| {
-                let marker = &l[at + 5..];
-                let marker = &marker[..marker.find('>').unwrap_or(marker.len())];
-                marker
-                    .rmatch_indices("id:")
-                    .find(|(i, _)| *i == 0 || marker.as_bytes()[i - 1] == b' ')
-                    .map(|(i, _)| {
-                        let v = &marker[i + 3..];
-                        v[..v.find(' ').unwrap_or(v.len())].to_string()
-                    })
-                    .filter(|v| !v.is_empty())
-            })
-        })
+        .find_map(agent_core::sheet_rows::row_id)
 }
 
 /// Whether a line of `rows` carries `id` in a marker (`<!-- ([^>]* )?id:<id> `).
@@ -385,7 +350,7 @@ pub fn members(feed: &Value) -> Vec<(String, String)> {
 
 /// What a board upsert did: board_upsert's UPSERT_* counts, the keys a live item or an open row
 /// holds, and the keys whose write failed.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub added: u32,
     pub edited: u32,
@@ -412,7 +377,7 @@ impl State {
         .to_json()
     }
 
-    /// The state `to_json` wrote; an empty text is a pass that wrote nothing (upsert_zero).
+    /// The state `to_json` wrote; an empty text is a pass that wrote nothing (triage_act sets it so).
     pub fn parse(text: &str) -> Result<State, String> {
         if text.trim().is_empty() {
             return Ok(State::default());
@@ -433,12 +398,15 @@ impl State {
 }
 
 /// upsert_report's words: the lines it says, then the verdict and words of the pass's outcome;
-/// `due` is the count of rows due, `more` what else the pass did, `part` a note after it.
+/// `due` is the count of rows due, `more` what else the pass did, `part` a note after it, `ops` the
+/// pass's failed store ops ("triage-filed failed (status 1)", `; ` between), said last and FAILED, so a
+/// pass records one outcome however many steps failed (ar-12814).
 pub fn report(
     s: &State,
     due: usize,
     more: &str,
     part: &str,
+    ops: &str,
 ) -> (Vec<String>, &'static str, String) {
     let mut did = format!("{} added, {} refreshed", s.added, s.edited);
     if s.reopened > 0 {
@@ -460,10 +428,19 @@ pub fn report(
         did += &format!("; {part}");
     }
     let mut said = vec![format!("{due} rows due: {did}")];
+    let mut fails = Vec::new();
     if !s.failed.is_empty() {
-        let f = s.failed.join(";");
-        said.push(format!("board write failed for {f}"));
-        return (said, "FAILED", format!("board write failed for {f}; {did}"));
+        let f = format!("board write failed for {}", s.failed.join(";"));
+        said.push(f.clone());
+        fails.push(f);
+    }
+    if !ops.is_empty() {
+        said.push(format!("triage: {ops}"));
+        fails.push(ops.to_string());
+    }
+    if !fails.is_empty() {
+        fails.push(did);
+        return (said, "FAILED", fails.join("; "));
     }
     if s.added + s.edited + s.reopened + s.dropped == 0 && more.is_empty() {
         let words = if s.capped == 0 && s.owned.is_empty() {

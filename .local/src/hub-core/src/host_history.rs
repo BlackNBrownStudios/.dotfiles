@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::display::Shown;
 use crate::kube_proxy::{self, encode};
 use crate::prom::{self, Series};
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 /// How far back a history reaches.
 pub const DAYS: u64 = 7;
@@ -82,6 +82,8 @@ impl Row for Down {
     const COLUMNS: &'static [&'static str] = &["from", "to", "took", "cause", "why"];
     const STATES: &'static [&'static str] = &["all", "unexplained"];
     const FACETS: &'static [&'static str] = &["cause"];
+    const KEY: &'static [&'static str] = &["from"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("took", Sum::Secs)];
     const LEAD: &'static str = "from";
     const GLANCE: &'static [&'static str] = &["took", "cause"];
 

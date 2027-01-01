@@ -40,6 +40,7 @@ test("every tab draws its section heads through secHead", () => {
 const HEAD_IN = {
   sessions: ["app.js", "the page with no session open is app.js overview(), which sessions.js fills"],
   log: ["work.js", "Log opens on Work, whose table draws the head, as Releases draws its own on Apps"],
+  home: ["opening.js", "Home is Work's opening page, whose one frame (openingHtml) draws the head"],
 };
 
 test("every tab draws a pageHead", () => {
@@ -105,7 +106,6 @@ test("negative control: an inner page with no pageHead of its title is refused",
 // marker in one file excuses no other. `qadd` was the inline composer's class, gone with epic
 // ar-6924.
 const PRIMARY_IN_PLACE = [
-  [["alerts.js", "home.js", "settings-live.js"], /class="capask"|\bdata-nyes\b/, "the second click a dangerous action asks (rule 7), the one action of its prompt"],
   [["flow.js", "settings-live.js"], /class="toast"/, "a toast's Undo, the one action of the toast"],
   [["home.js"], /\bdata-accept=/, "a proposal row's Accept beside its Reject: the row's yes, not a form"],
   [["queue.js"], /\bdata-open=/, "an active queue item's Open session, its one way to the session"],

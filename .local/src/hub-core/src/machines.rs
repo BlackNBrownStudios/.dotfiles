@@ -18,7 +18,7 @@ use crate::infra::{self, Infra};
 use crate::links::{Kind, Link};
 use crate::prom::Series;
 use crate::reading::NO_DATA;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 use crate::vocab::{pass_level, Level};
 
 /// The job kind a machine's local Unity gates count under.
@@ -322,6 +322,7 @@ impl Row for Machine {
     ];
     const STATES: &'static [&'static str] = &["all", "busy", "idle", NO_DATA, "cloud"];
     const FACETS: &'static [&'static str] = &["state"];
+    const KEY: &'static [&'static str] = &["machine"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "machine";
     const GLANCE: &'static [&'static str] = &["state", "booked", "cpu"];
@@ -384,6 +385,14 @@ impl Row for Pool {
     ];
     const STATES: &'static [&'static str] = &["all", "waiting"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["pool"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("running", Sum::Count),
+        ("waiting", Sum::Count),
+        ("done_1h", Sum::Count),
+        ("done_5h", Sum::Count),
+        ("done", Sum::Count),
+    ];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "pool";
     const GLANCE: &'static [&'static str] = &["state", "waiting", "pass"];
@@ -765,7 +774,7 @@ fn kind_names(
     if crate::ci::forgejo_running(infra).is_some_and(|n| n > 0) {
         names.insert(crate::ci::FORGEJO_POOL.to_string());
     }
-    // Prometheus carries the local gates as pool="gates" too (home-config ar-5599); the row
+    // Prometheus carries the local gates as pool="gates" too; the row
     // `local_pool` adds is the one the table shows, so the series must not name a second.
     names.remove(LOCAL_POOL);
     names
@@ -1058,7 +1067,7 @@ pub(crate) mod tests {
         assert_eq!(machine(&ms, "raspberrypi").state, "up");
     }
 
-    /// ar-3326: each runner is one slot of its machine, and what it does is the kind it runs.
+    /// Each runner is one slot of its machine, and what it does is the kind it runs.
     #[test]
     fn each_runner_is_one_slot_of_its_machine() {
         let mut i = fleet();
@@ -1280,7 +1289,7 @@ pub(crate) mod tests {
         assert_eq!(s.links[0]["pool"], "#infra/pools/unity");
     }
 
-    /// ar-7062: Unity builds at `maxRunners` 0 read `other 19` with no word that none could start.
+    /// Unity builds at `maxRunners` 0 read `other 19` with no word that none could start.
     /// The exporter names the set by its kind and gives it 0 slots, so its row says it is off.
     #[test]
     fn a_kind_with_no_slots_says_off_and_its_waiting_jobs_never_start() {

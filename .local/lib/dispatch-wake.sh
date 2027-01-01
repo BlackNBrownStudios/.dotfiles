@@ -7,7 +7,6 @@
 #   dispatch-wake.sh release-holder    dispatch_release_holder, for agent-hold's release (fleet src/hold/release.rs)
 #   dispatch-wake.sh worker <worker> <ns> <why>   dispatch_wake_worker, for the minute record (fleet src/dispatch/record.rs)
 #   dispatch_wake_green <why>         dispatch_wake plus the .green marker a kick's reap clears (store green-reap, greenreap.rs)
-#   dispatch_wake_note <dir> <mtime>   a kick round's note of the .wake it reads (cmd_kick)
 #   dispatch_rewake                    the kick unit's ExecStopPost: start it again for a wake it did not read
 #   dispatch_wake_unread <dir> [id]    rc 0 when .wake moved after the last noted read ([id]'s)
 #   dispatch_events_mark, dispatch_events_rewake   the events unit's start mark and ExecStopPost: start it again for an event it did not read
@@ -15,7 +14,6 @@
 #   dispatch_wake_mtime <dir>          the .wake mtime a read notes and compares (stat %y)
 #   dispatch_wake_holder <why>         a close on a worker wakes the lease holder's kick now (agent-queue item_event)
 #   dispatch_wake_worker <worker> <ns> <why>   on the holder: wake for a worker's event once (worker_wake, the above)
-#   dispatch_release_wake <why>        a lifted hold: wake a kick, and a promote of the ready board rows
 #   dispatch_release_holder            a hold lifted off the lease holder: the holder pulls the release, which wakes it
 #   dispatch_worker_dir                where the holder keeps each worker's record cursor and woke mark
 #
@@ -52,19 +50,6 @@ dispatch_wake_green() {
   : > "$d/.green" 2>/dev/null || true
   dispatch_wake "$1"
 }
-
-# dispatch_release_wake <why> -- a lifted hold starts back what it held: the kick starts queued items, and a touch
-# of the board flag starts `fleet-dispatch fill --wake` (fleet-promote.path), since a kick reads no board row.
-dispatch_release_wake() {
-  local f="${DISPATCH_PROMOTE_WAKE:-${XDG_STATE_HOME:-$HOME/.local/state}/notes/board.changed}"
-  dispatch_wake "$1"
-  { mkdir -p "${f%/*}" && touch "$f"; } 2>/dev/null || true
-}
-
-# dispatch_wake_note <dir> <mtime> -- each kick round (cmd_kick), and a pass shutting its window for its starts
-# (beside_shut), notes in <dir>/.wake-read the .wake mtime (stat %y) its queue read serves, with its unit run's
-# INVOCATION_ID.
-dispatch_wake_note() { printf '%s %s\n' "${INVOCATION_ID:--}" "$2" > "$1/.wake-read" 2>/dev/null || true; }
 
 # dispatch_wake_unread <dir> [id] -- rc 0 when <dir>/.wake moved after the read .wake-read notes, and with [id],
 # only when that note is the run [id]'s. No note is no unread wake.

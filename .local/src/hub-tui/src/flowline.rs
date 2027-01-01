@@ -203,7 +203,7 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
 const INBOX_POINTER: &str = "  its lines and triage: the INBOX fold below (I opens it, a acts)";
 
 /// The open entry's figures, the description both hubs draw (`hub_core::flow::figures`), then what
-/// only the terminal has: the inbox's pointer to its fold and done's merges by hour.
+/// what the state lists under it (`figures::under`) and what only the terminal has: the inbox's pointer to its fold and done's merges by hour.
 fn detail(
     e: &Pick,
     v: &LineView,
@@ -216,6 +216,7 @@ fn detail(
     let draw = Draw::plain(p, w);
     out.extend(draw.parts_lines(&parts));
     let Pick::Node(n) = e else { return };
+    out.extend(draw.parts_lines(&hub_core::flow::figures::under(n)));
     if n.table
         .is_some_and(|t| t.tab == "flow" && t.section == hub_core::flow::INBOX_TABLE)
     {
@@ -440,6 +441,7 @@ mod tests {
             problems: vec![],
             moves: vec![],
             said: vec![],
+            merge_queue: None,
         }
     }
 
@@ -584,13 +586,13 @@ mod tests {
             t[5],
             "links 24h  intake -  promote 12  DISPATCH 1068 paused  land 40"
         );
-        assert_eq!(t[6], "Paused: no account has room");
+        assert_eq!(t[6], "Transition Paused Paused: no account has room");
         assert_eq!(t[7], "What starts an up-next item in a session?");
         assert_eq!(t[8], "H holds it");
-        assert_eq!(t[9], "Path queued -> running");
-        assert_eq!(t[10], "Owner fleet-dispatch");
-        assert_eq!(t[11], "Passes, last hour 14 held by slots");
-        assert_eq!(t[12], "Clears when a session ends");
+        assert_eq!(t[9], "Path: queued -> running");
+        assert_eq!(t[10], "Owner: fleet-dispatch");
+        assert_eq!(t[11], "Passes, last hour: 14 held by slots");
+        assert_eq!(t[12], "Clears: when a session ends");
         assert!(t.iter().all(|l| l.chars().count() <= 80), "{t:?}");
         assert!(
             t.iter().all(|l| !l.contains('!') && !l.contains('%')),
@@ -741,7 +743,7 @@ mod tests {
         assert!(t.iter().any(|l| l.contains("PROMOTE 12 held")), "{t:?}");
         assert!(
             t.iter()
-                .any(|l| l == "Held by human since Dec 01 10:00: verify"),
+                .any(|l| l == "Transition Held Held by human since Dec 01 10:00: verify"),
             "{t:?}"
         );
         // NEGATIVE CONTROL: with every link on, no line says held or paused.
@@ -778,7 +780,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{s} not in {t:?}"))
         };
         assert!(
-            at("No flow verdict: prometheus is down.") > at("Passes, last hour 14 held by slots")
+            at("No flow verdict: prometheus is down.") > at("Passes, last hour: 14 held by slots")
         );
         assert!(at("dispatch: Dispatch slow 2h00m.") > at("No flow verdict: prometheus is down."));
         assert!(at("running: 2 asks unanswered.") > at("dispatch: Dispatch slow 2h00m."));
@@ -795,7 +797,7 @@ mod tests {
         assert_eq!(t[3], "  -> intake -");
         assert_eq!(t[6], "up next         272  past bound");
         assert_eq!(t[7], "  -> DISPATCH 1068 paused");
-        assert_eq!(t[8], "Paused: no account has room");
+        assert_eq!(t[8], "Transition Paused Paused: no account has ro~");
         assert!(
             t.iter().any(|l| l == "running           9  1 waiting"),
             "{t:?}"
@@ -811,7 +813,7 @@ mod tests {
         let t = text(&r, &LineView::default(), 44);
         assert!(
             t.iter()
-                .any(|l| l == "Clears when a session ends and the load fal~"),
+                .any(|l| l == "Clears: when a session ends and the load fa~"),
             "{t:?}"
         );
         let mut v = LineView::default();

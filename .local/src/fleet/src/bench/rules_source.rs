@@ -13,12 +13,12 @@ use super::rules::{home_sub, text_or_empty};
 use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 /// A git command in `dir` that ran, its stderr dropped.
 fn run(dir: &Path, args: &[&str]) -> Option<Output> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir).args(args).stderr(Stdio::null());
+    let mut cmd = agent_core::forge::remote::git_cmd(dir, args);
+    cmd.stderr(Stdio::null());
     fleet_base::output(&mut cmd).ok()
 }
 
@@ -51,13 +51,13 @@ fn tip(top: &Path) -> Option<String> {
         [one] => one,
         _ => {
             let all = names.join(", ");
-            eprintln!("fleet-bench rules: {at} has the remotes {all} and none is origin, so its working tree is read");
+            crate::stream::err_line(&format!("fleet-bench rules: {at} has the remotes {all} and none is origin, so its working tree is read"));
             return None;
         }
     };
     let head = format!("refs/remotes/{remote}/HEAD");
     if git(top, &["rev-parse", "-q", "--verify", &head]).is_none() {
-        eprintln!("fleet-bench rules: {at} has {remote} but no {remote}/HEAD, so its working tree is read; git -C {at} remote set-head {remote} -a fixes it");
+        crate::stream::err_line(&format!("fleet-bench rules: {at} has {remote} but no {remote}/HEAD, so its working tree is read; git -C {at} remote set-head {remote} -a fixes it"));
         return None;
     }
     Some(format!("{remote}/HEAD"))

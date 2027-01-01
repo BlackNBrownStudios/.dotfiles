@@ -38,12 +38,13 @@ pub(super) struct HomeQuery {
     pub(super) nopen: String,
 }
 
-/// Home with a view on Needs you and Proposals, and the controls that drew each.
+/// Home's own fields, the answer cards read (`needs` and `proposals` cut to the rows drawn), and
+/// the page both hubs draw (`home_view`): what could not be read, Needs you and Proposals.
 #[derive(Serialize)]
 pub(super) struct HomeShown {
     #[serde(flatten)]
-    pub(super) page: proposals::HomePage,
-    pub(super) table: Summary,
+    pub(super) home: Home,
+    pub(super) page: Vec<hub_core::view::Section>,
 }
 
 /// The view narrows `needs` here and nowhere else: `build` and everything else that reads Home
@@ -51,6 +52,8 @@ pub(super) struct HomeShown {
 /// glance: no other tab lists every need, so Needs you sends a page of `SHOWN` rows.
 pub(super) fn home_shown(mut home: Home, q: &HomeQuery) -> HomeShown {
     use hub_core::home::SHOWN;
+    use hub_core::home_view;
+    let now = hub_core::jobs::now();
     let view = View::new::<Need>(&q.q, &q.s, &q.sort, &q.dir);
     let (mut rows, mut table) = view.summary(&home.needs);
     // An open row a rerank moved off this page stays under it, so an answer being typed never
@@ -64,24 +67,26 @@ pub(super) fn home_shown(mut home: Home, q: &HomeQuery) -> HomeShown {
     table::page(&mut rows, &mut table, q.npg.parse().unwrap_or(1), SHOWN);
     let moved: Vec<&Need> = all
         .into_iter()
-        .filter(|n| open.contains(&need_key(n).as_str()))
+        // A board row names its ask in lower case (`Row::asks`), so a link from it may too.
+        .filter(|n| open.iter().any(|k| k.eq_ignore_ascii_case(&n.key())))
         .filter(|n| !rows.iter().any(|r| std::ptr::eq(*r, *n)))
         .collect();
     if !moved.is_empty() {
         rows.extend(moved);
-        table.links = table::links(&rows);
+        table.beside(&rows);
     }
+    let props = proposals::rows(&home, &q.proposals, now);
+    let page = [
+        Some(home_view::errors(&home.errors)),
+        Some(home_view::needs(&rows, table, now)),
+        Some(props.section),
+    ];
     home.needs = rows.into_iter().cloned().collect();
+    home.proposals = props.proposals;
     HomeShown {
-        page: proposals::page(home, &q.proposals),
-        table,
+        home,
+        page: page.into_iter().flatten().collect(),
     }
-}
-
-/// A Needs you row's key, `<kind>:<id>`, as the page keys its open rows (home.js `needKey`).
-pub(super) fn need_key(n: &Need) -> String {
-    let kind = serde_json::to_value(n.kind).unwrap_or_default();
-    format!("{}:{}", kind.as_str().unwrap_or_default(), n.id)
 }
 
 /// The Home tab: hub_core::home over the fleet state (asks read live), the queue and the cached
@@ -107,7 +112,17 @@ pub(super) async fn home_waiting(
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
-/// The Overview's vitals: `hub_core::vitals` over the cached infra read; a Prometheus that did
+/// What Take all picks would answer (`Home::picks`), which its confirm lists.
+pub(super) async fn home_picks(
+    State(s): State<Shared>,
+) -> ApiResult<Json<Vec<hub_core::display::Shown>>> {
+    home_read(&s)
+        .await
+        .map(|h| Json(h.picks()))
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
+}
+
+/// A Home's vitals: `hub_core::vitals` over the cached infra read, a tile a question; a Prometheus that did
 /// not answer is a 502 the page says, never a blank.
 pub(super) async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     let infra = s.infra.infra().await;
@@ -116,7 +131,8 @@ pub(super) async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serd
         return Err(bad(StatusCode::BAD_GATEWAY, format!("Prometheus: {why}")));
     }
     Ok(Json(serde_json::json!({
-        "vitals": hub_core::vitals::read(&infra),
+        "vitals": hub_core::vitals::read(&infra)
+            .map(|v| serde_json::json!({ "head": v.head, "all_ok": v.all_ok, "tiles": v.tiles() })),
         "grafana": hub_core::infra::grafana(),
     })))
 }
@@ -135,7 +151,7 @@ pub(super) async fn directory(
             let view =
                 View::new::<hub_core::sites::DirHost>(key("q"), key("s"), key("sort"), key("dir"));
             let (rows, mut table) = view.summary(&d.rows);
-            table.links = table::links(&rows);
+            table.beside(&rows);
             Ok(Json(serde_json::json!({
                 "rows": rows,
                 "skipped": d.skipped,

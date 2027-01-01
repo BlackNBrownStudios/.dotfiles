@@ -23,7 +23,6 @@ const CONSTANT_OPS: &Ops = &[("constants", &["--name"], 0, |c| {
 /// Every op table, asked in this order.
 const TABLES: &[&Ops] = &[
     CONSTANT_OPS,
-    super::epicask::OPS,
     super::launch::OPS,
     super::restore::OPS,
     super::start::OPS,
@@ -57,15 +56,16 @@ const TABLES: &[&Ops] = &[
     super::board::OPS,
     super::runend::OPS,
     super::provscan::OPS,
-    // pidfd and inotify are Linux's; elsewhere round-next is an op the table does not know (exit 64).
-    #[cfg(target_os = "linux")]
-    super::roundnext::OPS,
     super::closers::OPS,
     super::profiles::OPS,
     super::partial::OPS,
     super::landed::OPS,
     super::orphans::OPS,
-    super::movedgates::OPS,
+    super::reconcile::OPS,
+    super::reapplans::OPS,
+    super::reapepics::OPS,
+    super::reap::OPS,
+    super::reaploop::OPS,
     super::inboxplan::OPS,
     super::askhome::OPS,
     super::stuck::OPS,
@@ -85,20 +85,16 @@ const TABLES: &[&Ops] = &[
     super::approved::OPS,
     super::walkload::OPS,
     super::pace::OPS,
-    super::lease::OPS,
     super::load::OPS,
     super::gate::OPS,
     super::marks::OPS,
     super::starved::STARVED_OPS,
     super::snap::OPS,
-    super::ladder::OPS,
     super::runnow::OPS,
     super::active::OPS,
     super::ahead::OPS,
-    super::lost::OPS,
     super::routerows::OPS,
     super::judging::OPS,
-    super::sheet::OPS,
     super::live::OPS,
     super::locks::OPS,
     super::stalled::OPS,
@@ -107,12 +103,12 @@ const TABLES: &[&Ops] = &[
     super::reads::OPS,
     super::record::OPS,
     crate::dispatch::scope::OPS,
-    super::queued::OPS,
 ];
 
 fn dispatch(c: &Call) -> Result<i32, String> {
-    crate::links_rules::op(c)
-        .or_else(|| TABLES.iter().find_map(|ops| route(c, ops)))
+    TABLES
+        .iter()
+        .find_map(|ops| route(c, ops))
         .unwrap_or_else(|| Err(format!("no op {}", c.op)))
 }
 
@@ -166,7 +162,6 @@ mod tests {
 
     #[test]
     fn the_item_ops_refuse_a_call_missing_what_they_name_before_reading_stdin() {
-        assert_eq!(run(&args(&["lease-why"])), 64);
         assert_eq!(run(&args(&["short-item", "extra"])), 64);
     }
 }

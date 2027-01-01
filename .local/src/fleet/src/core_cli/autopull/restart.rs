@@ -5,7 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::{base, capped, crates, last_line, merged, units, Ctx};
+use super::{base, capped, crates, last_line, units, Ctx};
+use crate::joined;
 
 /// A guard on a hung deploy check, never a budget.
 const CHECK_SECS: u64 = 600; // mechanism: a guard on a hung deploy check
@@ -48,7 +49,7 @@ fn deploy_check(c: &Ctx, bin: &str) {
         return;
     }
     let shown = check.to_string_lossy().into_owned();
-    let (rc, out) = merged(&mut capped(CHECK_SECS, &shown, &[]));
+    let (rc, out) = joined(&mut capped(CHECK_SECS, &shown, &[]));
     if rc == 0 {
         c.announce(&format!("~: {}", last_line(&out)));
     } else {
@@ -94,9 +95,9 @@ fn panes(c: &Ctx, runs: &[String]) {
     }
 }
 
-/// `pane-bins`: the name of each binary a tmux pane's root process runs from a build of the public
+/// The name of each binary a tmux pane's root process runs from a build of the public
 /// checkout's .local/src (hub:board), that build or one an install since replaced, one a line, sorted.
-/// dotfiles-autopull's after round builds those first (serving.sh, ar-12390). Only a pane's root counts:
+/// dotfiles-autopull's after round builds those first (served.rs, ar-12390). Only a pane's root counts:
 /// a one-shot run (kblab inside a landing) is no long-lived server. No tmux or /proc: none.
 pub(super) fn pane_bins(c: &Ctx) -> Vec<String> {
     let Ok(co) = std::fs::canonicalize(&c.public) else {

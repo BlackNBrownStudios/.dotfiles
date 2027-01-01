@@ -4,6 +4,7 @@
 
 use super::hosts::mem_figure;
 use crate::ask::sys::{run, Opt};
+use crate::dispatch_conf::Conf;
 use crate::hosts::{lease_held, lease_tool};
 use agent_core::fmt::noun;
 use fleet_base::clock;
@@ -30,21 +31,23 @@ pub(crate) struct Knobs {
 }
 
 impl Knobs {
-    /// From the environment place_store exports; a figure that is missing or no number refuses.
+    /// From the dispatch conf (its environment, live setting or conf line), so an op reads the same
+    /// figures whoever started it; a figure that is missing or no number refuses.
     pub fn load() -> Result<Knobs, String> {
-        let figure = |k: &str| {
-            let v = crate::env_set(k).unwrap_or_default();
+        let conf = Conf::load()?;
+        let number = |k: &str, v: String| {
             v.parse::<f64>()
                 .map(|_| v.clone())
                 .map_err(|_| format!("{k} is no number ({v:?})"))
         };
+        let figure = |k: &str| number(k, conf.need(k)?);
         let of = |k: &str| figure(k).map(|v| super::pace::num(&v));
         Ok(Knobs {
             floor_pct: figure("DISPATCH_HOST_MEM_MIN_PCT")?,
             burst_mib: of("DISPATCH_SLICE_BURST_MIB")?,
             young_mib: of("DISPATCH_YOUNG_SESSION_MIB")?,
-            settle_s: of("WAKE_SETTLE_MIN")? * 60.0,
-            max_load: figure("MAX_LOAD")?,
+            settle_s: super::pace::num(&number("WAKE_SETTLE_MIN", conf.wake_settle_min()?)?) * 60.0,
+            max_load: number("DISPATCH_MAX_LOAD", conf.max_load()?)?,
         })
     }
 }
@@ -505,6 +508,19 @@ mod tests {
         assert!(r.why.starts_with("7.8 GiB available less the 20% floor (6.2), the 14.3 its k3s pods book but do not use: 0.0 GiB, 0 sessions"), "{}", r.why);
         assert_eq!(room("mem 32536540 8134135 - - - 0", HPV_BOOKED).slots, 0);
         assert_eq!(room("mem 32536540 8134135 - - - 0", 0.0).slots, 1);
+    }
+
+    #[test]
+    fn a_machine_under_the_memory_floor_has_no_room_and_the_floor_is_the_knob() {
+        // 14.3% of 64 GiB available: under the 20% floor, 1.5 GiB over a 12% one.
+        let at = |floor: &str| {
+            let k = Knobs {
+                floor_pct: floor.into(),
+                ..knobs()
+            };
+            mem_room("mem 67108864 9625927 - - - 0", 0.0, None, &k).slots
+        };
+        assert_eq!((at("20"), at("12")), (0, 1));
     }
 
     #[test]

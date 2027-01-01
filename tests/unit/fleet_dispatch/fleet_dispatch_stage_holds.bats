@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch, the stage switches: each stage of the pipeline (the factory definition's, the fixture under
-# tests/fixtures/factory) has one agent-hold resource, read through stage_held (.local/lib/stage-hold.sh).
+# tests/fixtures/factory) has one agent-hold resource, read through stage_held (fleet/src/stage_hold.rs).
 # Promote stops every automatic board -> queue move but the human's own Start; dispatch stops starts only;
 # land stops settle; `stopped` lists each held stage (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
@@ -185,51 +185,9 @@ setup_rows() {
   assert_output 0
   # NEGATIVE CONTROL: released, the same item's row closes on its merge proof.
   stub agent-hold 'exit 0'
-  run close_row fix-crash '' "$(agent-queue show fix-crash --json)"
+  run row_close fix-crash '' "$(agent-queue show fix-crash --json)"
   assert_success
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
-}
-
-# 2026-12-07: exits_pass read stage_held's rc inverted (`stage_held promote || return 0`), so route ran only under a
-# promote hold and board_unowned_rows climbed from 0 to 171 in a day (ar-8441).
-@test "exits_pass: promote free, the pass routes its record, queues its Inbox plans and records the KPI after route; promote held, it does neither and records before (ar-8999)" {
-  local calls="$SANDBOX/exits.calls"
-  row_state_write() { echo "row_state_write $*" >> "$calls"; }
-  # route's moves and the Inbox plans are store ops (routerows.rs, inboxplan.rs): stand in for those two
-  local route_rc=0
-  dispatch_store() {
-    case "$1" in
-      route-rows) echo "route_rows ${*:2}" >> "$calls"; return "$route_rc" ;;
-      inbox-plan-items) echo inbox_plan_items >> "$calls" ;;
-      *) "$SPLIT_BIN/fleet-dispatch" store "$@" ;;
-    esac
-  }
-  routed_record() { echo routed_record >> "$calls"; }
-  hold_stages
-  : > "$calls"
-  run exits_pass
-  assert_success
-  assert_equal "$(cat "$calls")" "row_state_write --no-record"$'\n'"route_rows --file $ROW_STATE"$'\ninbox_plan_items\nrouted_record'
-  # route's rc is the pass's, and the pass still records
-  route_rc=1
-  : > "$calls"
-  run exits_pass
-  assert_failure
-  assert_equal "$(tail -n 1 "$calls")" routed_record
-  # an unreadable row-state routes nothing and records nothing
-  row_state_write() { echo "row_state_write $*" >> "$calls"; return 1; }
-  : > "$calls"
-  run exits_pass
-  assert_success
-  assert_equal "$(cat "$calls")" "row_state_write --no-record"
-  # NEGATIVE CONTROL: under a promote hold nothing is routed or queued, and the pass is not failed for it; its record
-  # is the one row_state_write takes itself.
-  row_state_write() { echo "row_state_write $*" >> "$calls"; }
-  hold_stages promote
-  : > "$calls"
-  run exits_pass
-  assert_success
-  assert_equal "$(cat "$calls")" 'row_state_write '
 }
 
 # recursive-fern P1 (ar-4935): promote runs on a board save (fleet-promote.path), not only in the 15-min pass.

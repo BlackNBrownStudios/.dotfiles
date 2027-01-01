@@ -14,6 +14,7 @@ use crate::ask::sys::{run, Opt};
 use crate::{proof, schedules};
 use agent_core::forge::remote::{self, Hosts};
 use agent_core::paths::files_named;
+use agent_core::scratch::RunDir;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -380,7 +381,7 @@ impl Sweep {
     /// The model's reply, run in an empty directory with the prompt on stdin (a board's open rows
     /// outgrow the kernel's 128 KiB cap on one argument), or None after saying why it gave none.
     fn ask_model(&mut self, board: &str, prompt: &str) -> Option<String> {
-        let Some(wd) = Scratch::new() else {
+        let Some(wd) = scratch() else {
             let m = format!("{board}: no scratch dir for the model call");
             self.fail(&m, &m);
             return None;
@@ -394,7 +395,7 @@ impl Sweep {
             &Opt {
                 stdin: Some(&input),
                 quiet: true,
-                cwd: Some(&wd.0),
+                cwd: Some(&wd),
                 ..Opt::default()
             },
         );
@@ -471,7 +472,7 @@ fn cwd_of(f: &Path) -> Option<String> {
 }
 
 /// A project's own `field`, else the one value every project under it shares, else "":
-/// project-name.sh's project_inherited (`.dotfiles` has no type of its own, but both its projects
+/// `agent-core project`'s inherited read (`.dotfiles` has no type of its own, but both its projects
 /// are infra).
 fn inherited(reg: &project_map::Registry, p: &str, field: &str) -> String {
     // A tracker field as `jq -r` prints a scalar; none when unset, false, null or not a scalar.
@@ -551,7 +552,7 @@ fn save_marks(since: &Path, marks: &str, msgs: &[Msg]) {
         .map(|m| (m.file.as_str(), m.ts.as_str()))
         .collect();
     let merged = merge_marks(marks, &new, &lookback_floor(clock::now_f64() as i64));
-    let _ = agent_core::files::replace(since, merged);
+    agent_core::files::report_write(since, agent_core::files::replace(since, merged));
 }
 
 fn from_of(marks: &str, file: &str, floor: &str) -> String {
@@ -876,24 +877,9 @@ fn merge_marks(old: &str, new: &[(&str, &str)], floor: &str) -> String {
 }
 
 /// A fresh empty directory for the model call under TMPDIR, removed when dropped, so a panic or an
-/// early return leaves none behind. One a reused pid left is cleared first: the model must run in
-/// an empty directory, and create_dir fails on one that exists.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Option<Scratch> {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let d = std::env::temp_dir().join(format!("ask-sweep-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir(&d).ok().map(|()| Scratch(d))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+/// early return leaves none behind: the model must run in an empty directory.
+fn scratch() -> Option<RunDir> {
+    RunDir::new("ask-sweep").ok()
 }
 
 #[cfg(test)]

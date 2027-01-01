@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 
 #[test]
 fn render_strips_the_checkbox_but_keeps_every_word() {
@@ -68,8 +69,8 @@ fn a_sheet_with_no_agent_row_renders_nothing_on_the_agent_board() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// The owner tag is the lane now, so the `#aid` substring trap cannot exist on this path: a
-// row tagged `#owner/agent` is an agent row whatever words it contains.
+// The owner tag is the lane, so the `#aid` substring trap cannot exist on this path: a row
+// tagged `#owner/agent` is an agent row whatever words it contains.
 #[test]
 fn a_row_is_classified_by_its_owner_tag_not_by_any_token_in_it() {
     let dir = sheet(
@@ -166,18 +167,18 @@ fn an_id_lookup_finds_a_row_in_any_version_open_or_closed_and_names_its_dup() {
         "# demo v0.5.4\n\n## Done rows\n- [x] fix(e): rolled <!-- id:dm-5 dup:dm-2 -->\n",
     )
     .unwrap();
-    let today = Local::now().date_naive();
+    let today = day::today();
     let ids: Vec<String> = ["dm-2", "dm-3", "dm-4", "dm-5"].map(String::from).to_vec();
-    let rows = rows_by_id("bnb", "demo", &dir, today, &ids);
+    let rows = rows_where("bnb", "demo", &dir, today, &with_id(&ids));
     let got: Vec<_> = rows
         .iter()
         .map(|r| {
             (
-                r.id.clone().unwrap(),
-                r.state,
-                r.owner.unwrap(),
-                r.version.clone().unwrap(),
-                r.dup.clone(),
+                r.wire.id.clone().unwrap(),
+                r.wire.state.as_str(),
+                r.wire.owner.as_deref().unwrap(),
+                r.wire.version.clone().unwrap(),
+                r.wire.dup.clone(),
             )
         })
         .collect();
@@ -192,10 +193,19 @@ fn an_id_lookup_finds_a_row_in_any_version_open_or_closed_and_names_its_dup() {
         ]
     );
     assert_eq!(rows[0].details, vec!["goal: the later one"]);
-    assert!(rows[0].raw.ends_with("<!-- id:dm-2 -->"), "{}", rows[0].raw);
+    assert!(
+        rows[0].wire.raw.ends_with("<!-- id:dm-2 -->"),
+        "{}",
+        rows[0].wire.raw
+    );
     // NEGATIVE CONTROL: an id that is not asked for, open on the board, is not printed.
-    assert!(rows.iter().all(|r| r.id.as_deref() != Some("dm-1")));
-    assert!(rows_by_id("bnb", "demo", &dir, today, &["dm-77".into()]).is_empty());
+    assert!(rows.iter().all(|r| r.wire.id.as_deref() != Some("dm-1")));
+    let none = ["dm-77".to_string()];
+    assert!(rows_where("bnb", "demo", &dir, today, &with_id(&none)).is_empty());
+    // --dropped: every row closed undelivered, rolled ones too, and never an open row
+    let gone = rows_where("bnb", "demo", &dir, today, &md::is_dropped);
+    let gone: Vec<_> = gone.iter().filter_map(|r| r.wire.id.as_deref()).collect();
+    assert_eq!(gone, ["dm-3", "dm-4", "dm-5"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -303,7 +313,7 @@ pub(super) fn write_agent_sheet(dir: &std::path::Path, body: &str) {
 // window stays, one closed past it, or with no `done:` date, counts whatever its owner.
 #[test]
 fn the_feed_counts_the_done_rows_the_next_sweep_rolls_off() {
-    let now = chrono::Local::now().date_naive().format("%Y-%m-%d");
+    let now = day::text(day::today());
     let dir = sheet(
             "feed-done-old",
             &format!(
@@ -312,7 +322,7 @@ fn the_feed_counts_the_done_rows_the_next_sweep_rolls_off() {
             ),
         );
     write_agent_sheet(&dir, "- [x] undated close\n");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, _) = feed_for_dir("bnb", "demo", &dir, today);
     assert_eq!(
         proj.done_old, 2,
@@ -336,7 +346,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
              ### Next up\n- [ ] feat(saves): sync #of/dm-1 <!-- id:dm-6 -->\n",
     );
     write_agent_sheet(&dir, "- [ ] fix(fleet): a row <!-- id:dm-8 -->\n");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
     assert_eq!((proj.wire.epic_open, proj.wire.epic_backlog), (2, 1));
     let two = [proj, feed_for_dir("bnb", "demo", &dir, today).0];
@@ -366,7 +376,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
 }
 
 // `open` is `agent + human` and the agent rows started: a parked agent row is on the board and an agent epic is in neither
-// count, so the bar's A + H and the Overview's Tasks card read the same rows (ar-7922: 333 vs 253 + 71).
+// count, so the bar's A + H and the Overview's Tasks card read the same rows (333 vs 253 + 71).
 #[test]
 fn open_is_every_task_and_agent_the_rows_nobody_started_with_a_parked_row_in_and_an_epic_out() {
     let dir = sheet(
@@ -380,10 +390,10 @@ fn open_is_every_task_and_agent_the_rows_nobody_started_with_a_parked_row_in_and
          - [ ] fix(a): a parked row #hold/row-dm-5 <!-- id:dm-5 -->\n\
          - [ ] epic(a): an agent epic <!-- id:dm-6 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
     assert!(
-        rows.iter().any(|r| r.parked),
+        rows.iter().any(|r| r.wire.parked),
         "the fixture has a parked row"
     );
     let t = totals_of(&rows, &[proj]);
@@ -420,7 +430,7 @@ fn demo_feed(name: &str) -> (std::path::PathBuf, FeedProject, Vec<FeedRow>) {
         "# Playtest\n\n## Arena\n- [ ] spawn 4 bots <!-- pr:812 -->\n",
     )
     .unwrap();
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
     (dir, proj, rows)
 }
@@ -432,7 +442,7 @@ fn the_feed_carries_the_sheet_stage() {
         "feed-stage",
         "# sketch\nVersion: v0.1.0 #draft\n\n## Tasks\n- [ ] one\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, _) = feed_for_dir("personal", "sketch", &dir, today);
     assert_eq!(proj.wire.stage.as_deref(), Some("draft"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -452,7 +462,10 @@ fn the_feed_reads_both_owners_into_one_count() {
     assert_eq!(proj.wire.stage, None, "no stage tag on the sheet");
     let mut with_focus = rows.clone();
     with_focus.push(FeedRow {
-        owner: None,
+        wire: board_feed::Row {
+            owner: None,
+            ..rows[0].wire.clone()
+        },
         ..rows[0].clone()
     });
     assert_eq!(
@@ -470,12 +483,12 @@ fn the_feed_reads_both_owners_into_one_count() {
         },
         "the board's count: every open row of the sheet, never a Focus or closed row"
     );
-    let owners: Vec<Option<&str>> = rows.iter().map(|r| r.owner).collect();
+    let owners: Vec<Option<&str>> = rows.iter().map(|r| r.wire.owner.as_deref()).collect();
     assert_eq!(owners, [Some("human"), Some("human"), Some("agent")]);
     let open_agent: Vec<Option<&str>> = rows
         .iter()
-        .filter(|r| r.owner == Some("agent") && r.state == "open")
-        .map(|r| r.section)
+        .filter(|r| r.wire.owner.as_deref() == Some("agent") && r.wire.state == "open")
+        .map(|r| r.wire.section.as_deref())
         .collect();
     assert_eq!(
         open_agent,
@@ -490,44 +503,51 @@ fn the_feed_reads_both_owners_into_one_count() {
 fn the_feed_parses_each_row_into_one_row_shape() {
     let (dir, _, rows) = demo_feed("feed-rows");
     let r = &rows[0];
-    assert_eq!(r.text, "ship it");
-    assert_eq!((r.state, r.priority), ("open", "urgent"));
+    assert_eq!(r.wire.text, "ship it");
     assert_eq!(
-        r.tags,
+        (r.wire.state.as_str(), r.wire.priority.as_str()),
+        ("open", "urgent")
+    );
+    assert_eq!(
+        r.wire.tags,
         ["due1110"],
         "priority, version and created have their own fields"
     );
-    assert_eq!(r.since.as_deref(), Some("2026-11-02"));
-    assert_eq!(r.version.as_deref(), Some("v0.3.0"));
-    assert_eq!((r.tier, r.requested), (None, false));
-    assert_eq!(r.raw, "- [ ] ship it #urgent #c1102 #v0.3.0 #due1110");
-    assert_eq!(r.line, 5);
+    assert_eq!(r.wire.since.as_deref(), Some("2026-11-02"));
+    assert_eq!(r.wire.version.as_deref(), Some("v0.3.0"));
+    assert_eq!((r.wire.tier, r.wire.requested), (None, false));
+    assert_eq!(r.wire.raw, "- [ ] ship it #urgent #c1102 #v0.3.0 #due1110");
+    assert_eq!(r.wire.line, 5);
 
     let r = &rows[1];
     assert_eq!(
-        (r.state, r.priority),
+        (r.wire.state.as_str(), r.wire.priority.as_str()),
         ("doing", "normal"),
         "untagged means normal"
     );
 
     let r = &rows[2];
     assert_eq!(
-        (r.priority, r.tags.clone()),
+        (r.wire.priority.as_str(), r.wire.tags.clone()),
         ("low", vec!["keep".to_string()]),
         "tier, requested and size have their own fields"
     );
     assert_eq!(
-        (r.id.as_deref(), r.r#type.as_deref(), r.area.as_deref()),
+        (
+            r.wire.id.as_deref(),
+            r.wire.r#type.as_deref(),
+            r.wire.area.as_deref()
+        ),
         (Some("dm-7"), Some("fix"), Some("fleet"))
     );
-    assert_eq!(r.size.as_deref(), Some("m"));
-    assert_eq!((r.tier, r.requested), (Some(2), true));
-    assert_eq!(r.project.as_deref(), Some("demo"));
-    assert_eq!(r.marker.as_deref(), Some("id:dm-7 ask:Ab12"));
+    assert_eq!(r.wire.size.as_deref(), Some("m"));
+    assert_eq!((r.wire.tier, r.wire.requested), (Some(2), true));
+    assert_eq!(r.wire.project.as_deref(), Some("demo"));
+    assert_eq!(r.wire.marker.as_deref(), Some("id:dm-7 ask:Ab12"));
     assert!(
-        r.sheet.ends_with("README.md") && !r.sheet.contains("agent/"),
+        r.wire.sheet.ends_with("README.md") && !r.wire.sheet.contains("agent/"),
         "the one sheet: {}",
-        r.sheet
+        r.wire.sheet
     );
 
     // The serialized names are the contract the UIs read.
@@ -574,7 +594,7 @@ const FEED_KEYS: [&str; 31] = [
 ];
 
 // The dispatch-relevant tags are fields, not strings a UI greps out of `tags`: the row's own
-// target release, `#plan` as the mode, `#go` and an `#ask/` gate (plan phase 1).
+// target release, `#plan` as the mode, `#go` and an `#ask/` gate.
 #[test]
 fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
     let sheet = std::path::Path::new("README.md");
@@ -588,7 +608,7 @@ fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
             sheet_row: true,
             aim: None,
         };
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 26).unwrap();
+        let today = day::new(2026, 11, 26).unwrap();
         feed_row(&o, (1, line), Vec::new(), today)
     };
     let r = row("- [ ] fix(x): a #high #plan #go #v0.4.0 #ask/Ab12/yes <!-- id:dm-1 -->");
@@ -611,8 +631,8 @@ fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
 }
 
 // `fault` is the rank's own fault bit, so a reader (fleet-dispatch's why) labels a fault of any
-// type the same as the rank orders it (hc-2066): a `fix(...)` row and a fault `#why/` reason
-// are faults, a plain or a non-fault reason is not.
+// type the same as the rank orders it: a `fix(...)` row and a fault `#why/` reason are faults,
+// a plain or a non-fault reason is not.
 #[test]
 fn a_row_carries_the_rank_fault_bit() {
     let sheet = std::path::Path::new("README.md");
@@ -626,7 +646,7 @@ fn a_row_carries_the_rank_fault_bit() {
             sheet_row: true,
             aim: None,
         };
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let today = day::new(2026, 12, 11).unwrap();
         let r = feed_row(&o, (1, line), Vec::new(), today);
         assert_eq!(serde_json::to_value(&r).unwrap()["fault"], r.fault);
         r.fault
@@ -661,7 +681,7 @@ fn an_open_agent_row_with_no_brief_is_unbriefed() {
             sheet_row: true,
             aim: None,
         };
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let today = day::new(2026, 12, 2).unwrap();
         let details = details.iter().map(|d| d.to_string()).collect();
         feed_row(&o, (1, line), details, today).unbriefed
     };
@@ -697,8 +717,45 @@ fn an_open_agent_row_with_no_brief_is_unbriefed() {
     assert!(!row("human", bare, &[]));
 }
 
+// `unready` is the board door's own ready check on one row (`ready::unready`), read by
+// `kblab item where`: an open agent row sized L says why; a ready one, a closed one and a
+// human-lane row carry nothing, so the key is absent from the feed.
+#[test]
+fn an_open_agent_row_the_door_refuses_says_why() {
+    let sheet = std::path::Path::new("README.md");
+    let row = |owner: &'static str, line: &str| {
+        let o = Origin {
+            profile: "p",
+            project: Some("demo"),
+            owner: Lane::parse(owner),
+            version: Some("v0.3.0"),
+            sheet,
+            sheet_row: true,
+            aim: None,
+        };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let brief = vec!["goal: g".to_string(), "check: c".to_string()];
+        feed_row(&o, (1, line), brief, today)
+    };
+    let large = "- [ ] fix(x): too big #size/l <!-- id:dm-1 -->";
+    let why = row("agent", large).unready;
+    assert_eq!(why.len(), 1, "{why:?}");
+    assert!(why[0].starts_with("#size/l"), "{why:?}");
+    // Negative controls.
+    let ready = row("agent", "- [ ] fix(x): fine #size/m <!-- id:dm-2 -->");
+    assert!(ready.unready.is_empty());
+    let v = serde_json::to_value(&ready).unwrap();
+    assert!(v.get("unready").is_none(), "absent when ready: {v}");
+    assert!(
+        row("agent", "- [x] fix(x): too big #size/l <!-- id:dm-3 -->")
+            .unready
+            .is_empty()
+    );
+    assert!(row("human", large).unready.is_empty());
+}
+
 // The feed says where the sweep lays each row out and in what order, so a view groups and
-// sorts by `section` and `rank` instead of deriving its own (plan phase 2).
+// sorts by `section` and `rank` instead of deriving its own.
 #[test]
 fn each_row_carries_its_sheet_section_rank_due_and_parent() {
     let dir = sheet(
@@ -710,10 +767,12 @@ fn each_row_carries_its_sheet_section_rank_due_and_parent() {
              - [ ] child #urgent #of/dm-1 #due1110 #size/m <!-- id:dm-4 -->\n\
              - [ ] plain #low <!-- id:dm-5 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let today = day::new(2026, 11, 9).unwrap();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
-    let got: Vec<(Option<&str>, Option<&str>)> =
-        rows.iter().map(|r| (r.id.as_deref(), r.section)).collect();
+    let got: Vec<(Option<&str>, Option<&str>)> = rows
+        .iter()
+        .map(|r| (r.wire.id.as_deref(), r.wire.section.as_deref()))
+        .collect();
     assert_eq!(
         got,
         [
@@ -725,14 +784,17 @@ fn each_row_carries_its_sheet_section_rank_due_and_parent() {
         ]
     );
     let child = &rows[3];
-    assert_eq!(child.due.as_deref(), Some("2026-11-10"));
-    assert_eq!(child.parent.as_deref(), Some("dm-1"));
-    assert_eq!(child.weight, 3);
+    assert_eq!(child.wire.due.as_deref(), Some("2026-11-10"));
+    assert_eq!(child.wire.parent.as_deref(), Some("dm-1"));
+    assert_eq!(child.wire.weight, 3);
     assert!(
-        child.rank < rows[4].rank,
+        child.wire.rank < rows[4].wire.rank,
         "due tomorrow and #urgent rank ahead of a plain #low"
     );
-    assert_eq!(child.rank, crate::rank::of(&child.raw, today).key());
+    assert_eq!(
+        child.wire.rank,
+        crate::rank::of(&child.wire.raw, today).key()
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -741,7 +803,7 @@ fn each_row_carries_its_sheet_section_rank_due_and_parent() {
 // ones) is clear, so the check is not just "always warn".
 #[test]
 fn urgent_findings_flag_a_pile_or_an_aged_row_per_board() {
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 26).unwrap();
+    let today = day::new(2026, 11, 26).unwrap();
     let rows = |project: &str, lines: &[&str]| -> Vec<FeedRow> {
         let o = Origin {
             profile: "p",
@@ -811,28 +873,35 @@ fn an_epic_ranks_as_its_most_urgent_open_row() {
              - [/] chore(b): sweep #low #of/dm-2 <!-- id:dm-9 -->\n\
              - [ ] chore(b): untagged #of/dm-2 <!-- id:dm-10 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let today = day::new(2026, 11, 9).unwrap();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
-    let row = |id: &str| rows.iter().find(|r| r.id.as_deref() == Some(id)).unwrap();
+    let row = |id: &str| {
+        rows.iter()
+            .find(|r| r.wire.id.as_deref() == Some(id))
+            .unwrap()
+    };
     let got: Vec<(&str, bool)> = ["dm-1", "dm-2", "dm-3"]
         .iter()
-        .map(|id| (row(id).priority, row(id).untriaged))
+        .map(|id| (row(id).wire.priority.as_str(), row(id).untriaged))
         .collect();
     assert_eq!(
         got,
         [("urgent", false), ("normal", false), ("empty", false)]
     );
-    assert!(row("dm-1").rank < row("dm-2").rank, "urgent child first");
-    assert!(row("dm-2").rank < row("dm-3").rank, "empty sinks");
+    assert!(
+        row("dm-1").wire.rank < row("dm-2").wire.rank,
+        "urgent child first"
+    );
+    assert!(row("dm-2").wire.rank < row("dm-3").wire.rank, "empty sinks");
     let low = row("dm-8");
     assert_eq!(
-        row("dm-3").rank / 1_000_000,
-        low.rank / 1_000_000,
+        row("dm-3").wire.rank / 1_000_000,
+        low.wire.rank / 1_000_000,
         "empty ranks as #low"
     );
     // NEGATIVE CONTROL: a leaf keeps its own tag's word and rank.
-    assert_eq!((low.priority, low.untriaged), ("low", false));
-    assert_eq!(low.rank, crate::rank::of(&low.raw, today).key());
+    assert_eq!((low.wire.priority.as_str(), low.untriaged), ("low", false));
+    assert_eq!(low.wire.rank, crate::rank::of(&low.wire.raw, today).key());
     assert!(row("dm-10").untriaged);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -851,22 +920,34 @@ fn a_row_aimed_at_the_target_ranks_by_the_target_day() {
         "- [ ] plain #low #c1001 <!-- id:dm-2 -->\n\
              - [ ] aimed #low #c1002 #of/dm-1 <!-- id:dm-3 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let today = day::new(2026, 11, 9).unwrap();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
-    let row = |id: &str| rows.iter().find(|r| r.id.as_deref() == Some(id)).unwrap();
+    let row = |id: &str| {
+        rows.iter()
+            .find(|r| r.wire.id.as_deref() == Some(id))
+            .unwrap()
+    };
     let (plain, aimed) = (row("dm-2"), row("dm-3"));
     assert_eq!(aimed.release_due.as_deref(), Some("2026-11-10"));
-    assert_eq!(aimed.due, None);
+    assert_eq!(aimed.wire.due, None);
     assert_eq!(plain.release_due, None);
-    assert!(aimed.rank < plain.rank, "{} vs {}", aimed.rank, plain.rank);
+    assert!(
+        aimed.wire.rank < plain.wire.rank,
+        "{} vs {}",
+        aimed.wire.rank,
+        plain.wire.rank
+    );
     // The feed's rank is the sweep's ordering rank, aim included, not the own-tags rank
     // pinning reads.
     let aim = crate::rank::Aim::of(&dir);
     assert_eq!(
-        aimed.rank,
-        crate::rank::aimed(&aimed.raw, today, aim.as_ref()).key()
+        aimed.wire.rank,
+        crate::rank::aimed(&aimed.wire.raw, today, aim.as_ref()).key()
     );
-    assert_ne!(aimed.rank, crate::rank::of(&aimed.raw, today).key());
+    assert_ne!(
+        aimed.wire.rank,
+        crate::rank::of(&aimed.wire.raw, today).key()
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -894,34 +975,34 @@ fn done_reads_the_sheets_and_with_a_window_the_rolled_rows() {
              ## Sheet done rows\n- [x] human rolled <!-- id:dm-6 done:2026-11-02 -->\n",
     )
     .unwrap();
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
-    let ids = |rows: Vec<FeedRow>| -> Vec<(String, &'static str)> {
+    let today = day::new(2026, 11, 9).unwrap();
+    let ids = |rows: Vec<FeedRow>| -> Vec<(String, String)> {
         rows.into_iter()
-            .map(|r| (r.id.unwrap_or_default(), r.owner.unwrap()))
+            .map(|r| (r.wire.id.unwrap_or_default(), r.wire.owner.unwrap()))
             .collect()
     };
     let sheet_only = done_for_dir("bnb", "demo", &dir, today, Closed::Sheet);
-    assert_eq!(sheet_only[0].section, Some("done"));
-    assert_eq!(sheet_only[0].state, "done");
-    assert_eq!(sheet_only[0].prs, ["70"]);
-    assert_eq!(sheet_only[1].version.as_deref(), Some("v0.3.1"));
+    assert_eq!(sheet_only[0].wire.section.as_deref(), Some("done"));
+    assert_eq!(sheet_only[0].wire.state, "done");
+    assert_eq!(sheet_only[0].wire.prs, ["70"]);
+    assert_eq!(sheet_only[1].wire.version.as_deref(), Some("v0.3.1"));
     // dm-7 is aimed past the open version and still closed: a gate on it must see it.
     assert_eq!(
         ids(sheet_only),
         [
-            ("dm-3".into(), "agent"),
-            ("dm-7".into(), "agent"),
-            ("dm-1".into(), "human")
+            ("dm-3".into(), "agent".into()),
+            ("dm-7".into(), "agent".into()),
+            ("dm-1".into(), "human".into())
         ]
     );
     assert_eq!(
         ids(done_for_dir("bnb", "demo", &dir, today, Closed::Last(14))),
         [
-            ("dm-3".into(), "agent"),
-            ("dm-7".into(), "agent"),
-            ("dm-1".into(), "human"),
-            ("dm-6".into(), "human"),
-            ("dm-4".into(), "agent"),
+            ("dm-3".into(), "agent".into()),
+            ("dm-7".into(), "agent".into()),
+            ("dm-1".into(), "human".into()),
+            ("dm-6".into(), "human".into()),
+            ("dm-4".into(), "agent".into()),
         ],
         "the window reads the rolled rows and leaves the ancient one out"
     );
@@ -930,7 +1011,7 @@ fn done_reads_the_sheets_and_with_a_window_the_rolled_rows() {
     assert_eq!(all.len(), 3, "every rolled row, no sheet row");
     assert_eq!(
         all.iter()
-            .filter(|r| r.tags.iter().any(|t| t == "of/dm-9"))
+            .filter(|r| r.wire.tags.iter().any(|t| t == "of/dm-9"))
             .count(),
         2,
         "the rolled row and the ancient one both count under their epic"
@@ -948,11 +1029,11 @@ fn the_feed_carries_each_rows_details() {
          - [ ] planned one <!-- id:dm-1 -->\n  goal: it works\n  check: a test\n\
          - [ ] bare one <!-- id:dm-2 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let got: Vec<(&str, Vec<String>)> = rows
         .iter()
-        .map(|r| (r.text.as_str(), r.details.clone()))
+        .map(|r| (r.wire.text.as_str(), r.details.clone()))
         .collect();
     assert_eq!(
         got,
@@ -982,14 +1063,21 @@ fn focus_rows_are_the_open_focus_tasks_with_no_project() {
              ## Log\n- [ ] not focus\n",
     )
     .unwrap();
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let rows = focus_rows("personal", &note, today);
     let got: Vec<(Option<&str>, &str, Option<&str>, usize)> = rows
         .iter()
-        .map(|r| (r.owner, r.text.as_str(), r.project.as_deref(), r.line))
+        .map(|r| {
+            (
+                r.wire.owner.as_deref(),
+                r.wire.text.as_str(),
+                r.wire.project.as_deref(),
+                r.wire.line,
+            )
+        })
         .collect();
     assert_eq!(got, [(None, "board ui", None, 4), (None, "going", None, 6)]);
-    assert_eq!(rows[0].priority, "urgent");
+    assert_eq!(rows[0].wire.priority, "urgent");
     assert!(focus_rows("personal", &dir.join("absent.md"), today).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -997,7 +1085,7 @@ fn focus_rows_are_the_open_focus_tasks_with_no_project() {
 #[test]
 fn a_project_with_no_sheet_is_still_in_the_feed_with_no_rows() {
     let dir = sheet("feedbare", "# prose only\n");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("personal", "bare", &dir, today);
     assert!(rows.is_empty());
     assert_eq!((proj.wire.version, proj.wire.open), (None, 0));
@@ -1260,10 +1348,10 @@ fn a_window_reads_its_build_off_its_cut_row() {
              - [ ] release(deploy): festival demo for demo #at/2026-12-15/0900\n\
              - [ ] release(steam): cut other games #at/2026-11-19/1400\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
+    let today = day::new(2026, 11, 19).unwrap();
     let (fp, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let frame = crate::window::Frame {
-        opened: chrono::NaiveDate::from_ymd_opt(2026, 11, 12).unwrap(),
+        opened: day::new(2026, 11, 12).unwrap(),
         due: Some(today),
         ..Default::default()
     };
@@ -1275,20 +1363,18 @@ fn a_window_reads_its_build_off_its_cut_row() {
     // The festival demo is weeks past the due day: not this window's cut.
     let festival: Vec<FeedRow> = rows
         .iter()
-        .filter(|r| r.text.contains("festival"))
+        .filter(|r| r.wire.text.contains("festival"))
         .cloned()
         .collect();
     assert_eq!(build(at(9), &festival, &[]), None);
     let own = rows
         .iter()
-        .find(|r| r.text.contains("cut games"))
+        .find(|r| r.wire.text.contains("cut games"))
         .unwrap()
         .clone();
     // A row of another project counts only when its text names this one.
-    let elsewhere = FeedRow {
-        project: Some("elsewhere".into()),
-        ..own.clone()
-    };
+    let mut elsewhere = own.clone();
+    elsewhere.wire.project = Some("elsewhere".into());
     assert_eq!(build(at(9), &[elsewhere], &[]), None);
     // The project's own row in the window is its cut: held until its time, then queued.
     let cut = |b| Some(("2026-11-19 14:00:00".to_string(), b));
@@ -1300,15 +1386,11 @@ fn a_window_reads_its_build_off_its_cut_row() {
         build(at(15), std::slice::from_ref(&own), &[]),
         cut(Build::Queued)
     );
-    let doing = FeedRow {
-        state: "doing",
-        ..own.clone()
-    };
+    let mut doing = own.clone();
+    doing.wire.state = "doing".into();
     assert_eq!(build(at(15), &[doing], &[]), cut(Build::Building));
-    let closed = FeedRow {
-        state: "done",
-        ..own.clone()
-    };
+    let mut closed = own.clone();
+    closed.wire.state = "done".into();
     assert_eq!(
         build(at(20), &[], std::slice::from_ref(&closed)),
         cut(Build::Built)
@@ -1325,8 +1407,9 @@ fn a_window_reads_its_build_off_its_cut_row() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// A blocker ranks at the most urgent open row waiting on it (ar-10390 P1): the open feed and the
-// id lookup agent-queue's order reads (item-list --order, storyprio::row_prios) print the same lifted priority and rank.
+// A blocker ranks at the most urgent open row waiting on it: the open feed and the id lookup
+// agent-queue's order reads (item-list --order, storyprio::row_prios) print the same lifted
+// priority and rank.
 #[test]
 fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
     let dir = sheet(
@@ -1342,12 +1425,18 @@ fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
              - [x] feat(c): closed #urgent #after/dm-4 <!-- id:dm-5 -->\n\
              - [ ] feat(d): later #urgent #v0.9.0 #after/dm-4 #c1209 <!-- id:dm-6 -->\n",
     );
-    let today = Local::now().date_naive();
+    let today = day::today();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let of = |rows: &[FeedRow], id: &str| {
         rows.iter()
-            .find(|r| r.id.as_deref() == Some(id))
-            .map(|r| (r.priority, r.lifted.clone().map(|l| (l.prio, l.by)), r.rank))
+            .find(|r| r.wire.id.as_deref() == Some(id))
+            .map(|r| {
+                (
+                    r.wire.priority.clone(),
+                    r.lifted.clone().map(|l| (l.prio, l.by)),
+                    r.wire.rank,
+                )
+            })
             .unwrap()
     };
     let (own, lift, head) = of(&rows, "dm-1");
@@ -1363,7 +1452,7 @@ fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
         "it ranks with the high rows"
     );
     let ids: Vec<String> = ["dm-1", "dm-4"].map(String::from).to_vec();
-    let by_id = rows_by_id("bnb", "demo", &dir, today, &ids);
+    let by_id = rows_where("bnb", "demo", &dir, today, &with_id(&ids));
     assert_eq!(
         of(&by_id, "dm-1"),
         of(&rows, "dm-1"),

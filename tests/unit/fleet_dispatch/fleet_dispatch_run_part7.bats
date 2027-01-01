@@ -36,17 +36,19 @@ load 'run'
   assert_output --partial 'queue item canary-bare has no source with room it may run on: codex: the item names no model: for it'
   refute_output --partial 'could not start queue item canary-bare'
   assert_equal "$(item_state canary-bare)" queued
-}
-
-@test "a pinned item whose source has no room is skipped, and the claude item behind it starts" {
-  route_ready
-  acct main:ok
-  srcs eval:reserve:1
-  agent-queue add --project game --slug gw-first --agent opencode --priority urgent "Eval" >/dev/null
-  agent-queue set gw-first model=qwen >/dev/null
+  # An item that names no harness starts on the one its stage's worker names, by the definition alone, and
+  # records it as a route, never a pin (stage_worker.rs).
+  agent-queue add --project game --slug by-worker --priority urgent "fix(menu): sides overlap" >/dev/null
+  # A role no dispatched session can be held to starts nothing, and the line names the key.
+  factory_edit .
+  echo ROLE_FAMILY_EXCLUDE=anthropic >> "$BATS_TEST_TMPDIR/agentctl/roles/build.role"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'queue item gw-first has no source with room it may run on: opencode: eval: inside its reserve'
-  [ -n "$(qitem queued gw-first)" ] || fail "a pass started a pinned item with no room"
-  [ -n "$(qitem running fix-menu)" ] || fail "the claude item behind it did not start"
+  assert_output --partial 'queue item by-worker does not start'
+  assert_output --partial 'role build sets ROLE_FAMILY_EXCLUDE'
+  assert_equal "$(item_state by-worker)" queued
+  factory_edit '.workers.builder |= (del(.floor) | .harness = "codex" | .model = "sol")'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item by-worker on codex (sol)'
+  f=$(qitem running by-worker)
+  assert_equal "$(qfield "$f" agent) $(qfield "$f" routed)" 'codex codex'
 }

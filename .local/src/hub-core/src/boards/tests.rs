@@ -216,6 +216,22 @@ fn skips_lines_that_are_not_transitions() {
     assert_eq!(parse_transition("garbage  x  y"), None);
 }
 
+/// The feed reads the log from before segments, a sealed segment and two machines' live ones as one
+/// log in time order.
+#[test]
+fn transitions_span_every_segment_in_time_order() {
+    let d = agent_core::scratch::Scratch::new("boards-watch-log");
+    let log = agent_core::seglog::watch_log(&d.0);
+    std::fs::write(d.join("watch.log"), "2026-12-30 09:00  a:1  gone\n").unwrap();
+    for (host, at) in [("razer", "09:01"), ("razer", "09:03"), ("ctl", "09:02")] {
+        log.append(host, format!("2026-12-30 {at}  {host}:1  gone"), 1)
+            .unwrap();
+    }
+    let seen: Vec<String> = transitions(&log).into_iter().map(|t| t.ts).collect();
+    let want = ["09:00", "09:01", "09:02", "09:03"].map(|at| format!("2026-12-30 {at}"));
+    assert_eq!(seen, want);
+}
+
 #[test]
 fn day_names_are_strict() {
     assert!(is_day("2026-10-29"));
@@ -341,21 +357,19 @@ impl Runner for Fixed {
 }
 
 #[test]
-fn a_needs_session_takes_its_transcripts_open_dialog() {
-    let dir = std::env::temp_dir().join(format!("hub-core-dialogs-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let plan = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"ExitPlanMode","input":{"plan":"do it"}}]}}"#;
-    std::fs::write(dir.join("p.jsonl"), format!("{plan}\n")).unwrap();
+fn a_needs_session_keeps_the_dialog_its_row_carries() {
     let mut s = json!({"sessions": [
-        {"bucket": "NEEDS", "session_id": "p", "cwd": "/w"},
-        {"bucket": "WORKING", "session_id": "p", "cwd": "/w"},
-        {"bucket": "NEEDS", "session_id": "gone", "cwd": "/w"},
+        {"bucket": "NEEDS", "session_id": "p", "cwd": "/gone", "dialog": "plan"},
+        {"bucket": "NEEDS", "session_id": "q", "cwd": "/gone", "dialog": "choice"},
+        {"bucket": "WORKING", "session_id": "w", "cwd": "/w", "dialog": "choice"},
+        {"bucket": "NEEDS", "session_id": "n", "cwd": "/w"},
     ]});
-    dialogs(&mut s, |id, _| dir.join(format!("{id}.jsonl")));
+    dialogs(&mut s);
     assert_eq!(s["sessions"][0]["dialog"], "plan");
-    assert_eq!(s["sessions"][1]["dialog"], Value::Null, "only NEEDS rows");
-    assert_eq!(s["sessions"][2]["dialog"], Value::Null, "no transcript");
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(s["sessions"][0]["reason"], PLAN_WAITING);
+    assert_eq!(s["sessions"][1]["dialog"], "choice", "no transcript here");
+    assert_eq!(s["sessions"][2]["dialog"], Value::Null, "only NEEDS rows");
+    assert_eq!(s["sessions"][3]["dialog"], Value::Null);
 }
 
 #[test]
@@ -502,12 +516,30 @@ fn a_row_with_a_pending_ask_or_no_live_agent_keeps_what_the_pass_said() {
 
 #[test]
 fn a_row_whose_every_ask_is_parked_stays_needs_though_the_live_agent_has_no_ask() {
-    // agent-core skips a parked ask, so the live agent shows none; the pass's NEEDS stands (ar-7872).
+    // agent-core skips a parked ask, so the live agent shows none; the pass's NEEDS stands.
     let rows = json!([{"target": "hub/a:1", "bucket": "NEEDS", "asks": 1, "parked_asks": 1}]);
     let st = waits(rows.clone(), vec![live("hub/a:1", '~', None)], vec![]);
     assert_eq!(st["sessions"], rows);
     // negative control: one of two asks parked, the agent has none live, so it was answered
     let rows = json!([{"target": "hub/a:1", "bucket": "NEEDS", "asks": 2, "parked_asks": 1}]);
+    let st = waits(rows, vec![live("hub/a:1", '~', None)], vec![]);
+    assert_eq!(st["sessions"][0]["bucket"], "WORKING");
+}
+
+#[test]
+fn a_row_held_by_another_sessions_ask_stays_needs_though_the_live_agent_has_no_ask() {
+    // Agent.ask marks only the session that filed it, so the PR's own session shows none (ar-13235).
+    let held = |asks: u64, parked: u64| json!([{"target": "hub/a:1", "bucket": "NEEDS", "activity": "idle", "asks": asks, "parked_asks": parked, "outside_asks": 1}]);
+    for rows in [held(1, 0), held(2, 1)] {
+        let st = waits(rows.clone(), vec![live("hub/a:1", '-', None)], vec![]);
+        assert_eq!(st["sessions"], rows);
+    }
+    // negative controls: its own ask beside the outside one was answered, and so was its own dialog
+    let st = waits(held(2, 0), vec![live("hub/a:1", '-', None)], vec![]);
+    assert_eq!(st["sessions"][0]["bucket"], "WORKING");
+    let mut rows = held(1, 0);
+    rows[0]["reason"] = AT_PROMPT.into();
+    rows[0]["activity"] = "waiting".into();
     let st = waits(rows, vec![live("hub/a:1", '~', None)], vec![]);
     assert_eq!(st["sessions"][0]["bucket"], "WORKING");
 }
@@ -591,7 +623,7 @@ fn a_first_stage_change_in_the_window_means_the_from_bucket_held_before_it() {
 fn watch_survives_missing_files() {
     let w = watch(
         Path::new("/nonexistent/state.json"),
-        Path::new("/nonexistent/log"),
+        &agent_core::seglog::watch_log(Path::new("/nonexistent")),
         &Fixed(None),
     );
     assert_eq!(w.state, Value::Null);
@@ -640,7 +672,7 @@ fn due_reads_the_shepherd_ledger_and_an_empty_dir_reads_as_nothing() {
 }
 
 /// An approval is batched like any ask the judge levelled below critical; critical and unlevelled
-/// ones still page (ar-8001).
+/// ones still page.
 #[test]
 fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
     let ask = |lv: &str, audit_of: &str| Ask {
@@ -655,7 +687,7 @@ fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
     }
     assert!(!ask("critical", "").batchable());
     assert!(!ask("", "").batchable());
-    // One that takes something away waits a day like another human rule (ar-12410), but Take
+    // One that takes something away waits a day like another human rule, but Take
     // all picks never answers it, nor an approval.
     let ruled = |rule: &str, kind: &str| Ask {
         judge_rule: rule.into(),
@@ -752,7 +784,7 @@ fn parses_ask_rows() {
     assert!(!levelled("", "question").batchable());
     assert!(levelled("fleet", "approval").batchable());
     // state() writes the asks to JSON and home::ask_need reads them back: the round trip keeps
-    // the title and the level, so a levelled question stays a decision (2026-11-30).
+    // the title and the level, so a levelled question stays a decision.
     let a = levelled("fleet", "question");
     let back: Ask = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
     assert_eq!(back.title, a.title);
@@ -799,7 +831,7 @@ fn an_ask_says_what_the_judge_did_or_would_do() {
         armed.judge_words(),
         "Judge: assumes \"a\" at 14:30 unless you reply (taste) - cheap"
     );
-    // A deferral armed by a grace row (GRACE_RULES, ar-8710) says when its recommendation goes out.
+    // A deferral armed by a grace row (GRACE_RULES) says when its recommendation goes out.
     let mut grace = ask("human", "");
     grace.assume_at = "2026-11-06T14:30:00-0800".into();
     grace.judge_rule = "knowledge".into();
@@ -912,10 +944,67 @@ fn a_trace_is_worded_in_rows_and_a_missing_call_says_none() {
 #[test]
 fn the_budget_is_read_from_the_synced_store_not_this_machines_state() {
     // The tools lease holder writes it and the fleet holder's Costs tab reads it: a per-machine
-    // file beside fleet-state left one of them stale (fleet-budget-pace, 2026-12-05).
+    // file beside fleet-state left one of them stale.
     assert_eq!(
         budget(),
         agent_core::store::root().join("budget").join("budget.json")
     );
     assert_ne!(budget().parent(), fleet_state().parent());
+}
+
+/// Needs you's headline over `doc` as a machine whose live agents are `agents` counts it: the
+/// Needs you card's big number, `Home::waiting`'s count (`cards::needs`).
+fn headline(mut doc: Value, agents: Vec<Agent>) -> usize {
+    live_waits(&mut doc, (agents, vec![]));
+    crate::home::build(Some(&doc), None, None, None, 0)
+        .waiting()
+        .count
+}
+
+#[test]
+fn one_fleet_reads_one_needs_count_from_the_holder_and_from_a_worker() {
+    // Each machine has a session at a dialog, one holding a pending ask and one at work; the holder
+    // also has one whose last turn asked the human (idle, no dialog, no ask), as lab/home-config-agent-5
+    // did when the bar read 14 and the hub 11. The holder's state.json names its own rows bare and
+    // the worker's `w1@`, the copy it pushes to w1 the other way round (the fleet crate's
+    // worker_view). Each machine sees only its own agents live, each as the pass read it.
+    let row = |t: String, bucket: &str, activity: &str, asks: u64| json!({"target": t, "bucket": bucket, "activity": activity, "asks": asks});
+    let own = |m: &str, pre: &str| {
+        let mut v = vec![
+            row(format!("{pre}hub/{m}-dialog:1"), "NEEDS", "waiting", 0),
+            row(format!("{pre}hub/{m}-ask:1"), "NEEDS", "idle", 1),
+            row(format!("{pre}hub/{m}-busy:1"), "WORKING", "busy", 0),
+        ];
+        if m == "h" {
+            v.push(row(format!("{pre}hub/h-asked:1"), "NEEDS", "idle", 0));
+        }
+        v
+    };
+    let doc = |a: Vec<Value>, b: Vec<Value>| {
+        let sessions = [a, b].concat();
+        json!({ "sessions": sessions })
+    };
+    let agent = |t: String, status: &str, ask: Option<&str>| Agent {
+        status: status.into(),
+        glyph: if status == "waiting" { '!' } else { '-' },
+        ..live(&t, '-', ask)
+    };
+    let agents = |m: &str| {
+        let mut v = vec![
+            agent(format!("hub/{m}-dialog:1"), "waiting", None),
+            agent(format!("hub/{m}-ask:1"), "idle", Some("id")),
+            agent(format!("hub/{m}-busy:1"), "busy", None),
+        ];
+        if m == "h" {
+            v.push(agent("hub/h-asked:1".into(), "idle", None));
+        }
+        v
+    };
+    let holder = headline(doc(own("h", ""), own("w", "w1@")), agents("h"));
+    let worker = headline(doc(own("w", ""), own("h", "h@")), agents("w"));
+    assert_eq!((holder, worker), (5, 5));
+    // negative control: the human replied to the asked turn, so the holder reads it moved on
+    let mut replied = agents("h");
+    replied[3].status = "busy".into();
+    assert_eq!(headline(doc(own("h", ""), own("w", "w1@")), replied), 4);
 }

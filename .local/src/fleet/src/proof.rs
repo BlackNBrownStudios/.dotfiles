@@ -9,10 +9,10 @@
 //! [`agent_core::verdicts`].
 
 use crate::text::cat;
+use agent_core::files::report_write;
 use agent_core::verdicts::{is_bad as bad, is_verdict};
 use fleet_base::ere::Ere;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Phrases that mean the model produced a plan instead of the work: definitive in a headless run,
@@ -45,7 +45,11 @@ pub struct Env {
 
 impl Env {
     pub fn from_env() -> Env {
-        let var = |k: &str| std::env::var(k).unwrap_or_default();
+        Env::read(|k| std::env::var(k).unwrap_or_default())
+    }
+
+    /// From an environment `var` reads: a call's own, or this process's ([`Env::from_env`]).
+    pub fn read(var: impl Fn(&str) -> String) -> Env {
         let state = Some(var("AGENTCTL_STATE_DIR"))
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
@@ -256,17 +260,15 @@ pub fn report(env: &Env, name: &str, verdict: &str, detail: &str, whys: &[String
         return;
     }
     streak_write(env, name, &dir, verdict);
-    let _ = fs::write(dir.join("last-outcome"), verdict);
+    let last = dir.join("last-outcome");
+    report_write(&last, fs::write(&last, verdict));
     hold_write(env, name, &dir, verdict, &why);
     let line = format!(
         "[{}] outcome={verdict} {detail}\n",
         fleet_base::clock::local_is(fleet_base::clock::now())
     );
-    let _ = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("activity.log"))
-        .and_then(|mut f| f.write_all(line.as_bytes()));
+    let log = dir.join("activity.log");
+    report_write(&log, agent_core::files::append(&log, line.as_bytes()));
 }
 
 /// The bad streak: FAILED and STALLED reports in a row; a WORKED or NOOP ends it. fleet-liveness
@@ -288,7 +290,8 @@ fn streak_write(env: &Env, name: &str, dir: &Path, verdict: &str) {
                     .unwrap_or(0);
                 (old + 1).to_string()
             };
-        let _ = fs::write(dir.join("bad_streak"), streak);
+        let f = dir.join("bad_streak");
+        report_write(&f, fs::write(&f, streak));
     } else if verdict != "BLOCKED" {
         let _ = fs::remove_file(dir.join("bad_streak"));
     }
@@ -302,10 +305,14 @@ fn hold_write(env: &Env, name: &str, dir: &Path, verdict: &str, why: &str) {
         "BLOCKED" => {
             let since = dir.join("held_since");
             if fs::metadata(&since).map(|m| m.len()).unwrap_or(0) == 0 {
-                let _ = fs::write(&since, format!("{}\n", fleet_base::clock::now()));
+                report_write(
+                    &since,
+                    fs::write(&since, format!("{}\n", fleet_base::clock::now())),
+                );
             }
             let held = if why.is_empty() { "unrecorded" } else { why };
-            let _ = fs::write(dir.join("held_why"), held);
+            let f = dir.join("held_why");
+            report_write(&f, fs::write(&f, held));
         }
         "WORKED" => hold_end(env, name),
         "NOOP" if !env.held_keep => hold_end(env, name),
@@ -355,7 +362,8 @@ pub fn streak_carry(env: &Env, name: &str) {
         return;
     }
     if cat(dir.join("last-outcome")).is_some_and(|v| bad(&v)) {
-        let _ = fs::write(dir.join("bad_streak"), "1");
+        let f = dir.join("bad_streak");
+        report_write(&f, fs::write(&f, "1"));
     }
 }
 

@@ -73,7 +73,7 @@ fn name_ok(n: &str) -> bool {
     n.bytes().next().is_some_and(ok) && n.bytes().all(|c| ok(c) || c == b'-')
 }
 
-/// How bad a step's word is; the runner takes the highest. The classes are agent-proof.sh's (fleet-states
+/// How bad a step's word is; the runner takes the highest. The classes are agent-proof.sh's (owners.json
 /// `agent-verdicts`); within one, FAILED is worse than STALLED and WORKED than NOOP. A word that is no verdict
 /// ranks as FAILED.
 pub fn rank(word: &str) -> u8 {
@@ -148,7 +148,8 @@ impl Run<'_> {
         let _ = fs::create_dir_all(&dir);
         proof::streak_carry(&self.env, name);
         let prev = cat(dir.join("bad_streak"));
-        let _ = fs::write(dir.join("last-outcome"), "PENDING");
+        let seed = dir.join("last-outcome");
+        agent_core::files::report_write(&seed, fs::write(&seed, "PENDING"));
         let rc = self.spawn(step, Some(name));
         let by_rc = match rc {
             0 => None,
@@ -169,7 +170,8 @@ impl Run<'_> {
                 None => declared.clone(),
                 Some(w) => {
                     if let Some(p) = prev.filter(|p| !p.is_empty()) {
-                        let _ = fs::write(dir.join("bad_streak"), p);
+                        let streak = dir.join("bad_streak");
+                        agent_core::files::report_write(&streak, fs::write(&streak, p));
                     }
                     let why = format!("declared {declared}, then exited {rc}");
                     proof::outcome(&self.env, name, w, &why, &[]);

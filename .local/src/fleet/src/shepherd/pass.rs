@@ -300,7 +300,8 @@ fn leave(ctx: &Ctx, detail: &str) -> i32 {
 /// is costed when it is replaced, so the check lags one pass: a checkpoint, as the caps are. True:
 /// no pass.
 fn over_budget(ctx: &Ctx) -> bool {
-    match crate::budget::check(&crate::proof::Env::from_env(), &[]) {
+    let caps = crate::budget::Caps::read(fleet_base::var);
+    match crate::budget::check(&crate::proof::Env::from_env(), &caps, &[]) {
         Ok(()) => false,
         Err(over) => {
             println!("{}: no new pass: {over}", ctx.name);
@@ -382,7 +383,8 @@ fn hand_over(ctx: &Ctx, r: &Reader, new: &str) -> (Replaced, Option<PathBuf>) {
     if !pass.id.is_empty() {
         let turns = score::conversation(&pass.id, pass.start.parse().unwrap_or(0));
         if !turns.is_empty() {
-            let _ = std::fs::write(&hand, format!("# Pass {}\n\n{turns}\n\n", short(&pass.id)));
+            let body = format!("# Pass {}\n\n{turns}\n\n", short(&pass.id));
+            agent_core::files::report_write(&hand, std::fs::write(&hand, body));
         }
         rep = replace_pass(ctx, r, &pass);
         let _ = std::fs::remove_file(ctx.ledger.join(".pass"));

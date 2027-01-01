@@ -12,7 +12,7 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::project_sprints::{self, Past};
 use crate::session_actions::Runner;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 use crate::tasks::Feed;
 
 /// One row of the window with its outcome, as notes-cli prints it, plus its group.
@@ -120,9 +120,13 @@ pub struct Page {
     /// The score the cut froze: a cut window's rows keep moving, so it can differ from the live counts.
     pub score: Option<Past>,
     pub rows: Vec<SprintRow>,
-    /// The window's dates and its counts, one line each, as both surfaces print them.
+    /// The window's dates, then the frozen score when the live counts moved off it: one sentence
+    /// each, as both surfaces print them. The counts are tiles on agent-web, from the fields above.
     #[serde(skip_deserializing)]
     pub head: Vec<Shown>,
+    /// The counts as the terminal's one line (`committed 4  delivered 2  carried 1 ...`).
+    #[serde(skip)]
+    pub counts_line: Shown,
     #[serde(skip_deserializing)]
     pub by_area: Vec<AreaLine>,
     #[serde(skip_deserializing)]
@@ -336,7 +340,7 @@ pub fn read_across(
     out
 }
 
-/// The dates line and the counts line, and the frozen score when the live counts moved off it.
+/// The dates line, and the frozen score when the live counts moved off it.
 fn head_lines(p: &Page) -> Vec<Shown> {
     let mut dates = vec![format!("opened {}", p.opened)];
     if let Some(l) = &p.locked {
@@ -350,18 +354,7 @@ fn head_lines(p: &Page) -> Vec<Shown> {
         (Some(c), None) => dates.push(format!("cut {c}")),
         _ => {}
     }
-    let rest = if p.state == "closed" {
-        "carried"
-    } else {
-        "open"
-    };
-    let mut out = vec![
-        dates.join("  "),
-        format!(
-            "committed {}  delivered {}  {rest} {}  dropped {}  interrupts {}",
-            p.committed, p.delivered, p.open, p.dropped, p.interrupted
-        ),
-    ];
+    let mut out = vec![dates.join("  ")];
     if let Some(s) = p
         .score
         .as_ref()
@@ -370,6 +363,29 @@ fn head_lines(p: &Page) -> Vec<Shown> {
         out.push(format!("score at the cut: {}", s.window.line));
     }
     out.iter().map(|l| Shown::note_lines(l)).collect()
+}
+
+impl Page {
+    /// The head as the terminal prints it: the dates, the counts line, then the score when it moved.
+    pub fn terminal_head(&self) -> impl Iterator<Item = &Shown> {
+        let dates = self.head.iter().take(1);
+        dates
+            .chain([&self.counts_line])
+            .chain(self.head.iter().skip(1))
+    }
+}
+
+/// The counts line the terminal prints under the dates.
+fn counts_line(p: &Page) -> Shown {
+    let rest = if p.state == "closed" {
+        "carried"
+    } else {
+        "open"
+    };
+    Shown::note_lines(&format!(
+        "committed {}  delivered {}  {rest} {}  dropped {}  interrupts {}",
+        p.committed, p.delivered, p.open, p.dropped, p.interrupted
+    ))
 }
 
 /// The version names a read may pass to notes, oldest first, each once.
@@ -411,6 +427,7 @@ pub fn build(
     }
     p.by_area = rollup(&p.rows);
     p.head = head_lines(&p);
+    p.counts_line = counts_line(&p);
     windows.push(p.version.clone());
     let (prev, next) = neighbours(&mut windows, &p.version);
     p.prev = prev.map(|v| link(profile, project, &v));
@@ -495,6 +512,8 @@ impl Row for SprintRow {
     ];
     const STATES: &'static [&'static str] = &["all", "delivered", "carried", "open", "dropped"];
     const FACETS: &'static [&'static str] = &["group", "scope", "outcome", "type", "interrupt"];
+    const KEY: &'static [&'static str] = &["id", "title"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("pts", Sum::Count)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["outcome", "pts"];
@@ -534,6 +553,13 @@ impl Row for AreaLine {
         &["group", "rows", "delivered", "pending", "dropped", "pts"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["group"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("rows", Sum::Count),
+        ("delivered", Sum::Count),
+        ("pending", Sum::Count),
+        ("dropped", Sum::Count),
+    ];
     const LEAD: &'static str = "group";
     const GLANCE: &'static [&'static str] = &["rows", "delivered", "pts"];
 
@@ -567,6 +593,7 @@ impl Row for AcrossLine {
     const COLUMNS: &'static [&'static str] = &["group"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["group"];
     const LEAD: &'static str = "group";
 
     fn val(&self, col: &str) -> Val {
@@ -683,13 +710,13 @@ mod tests {
             "opened 2026-11-19  locked 2026-11-19 09:00  due 2026-11-21  cut 2026-11-22 (late by 1 day)"
         );
         assert_eq!(
-            p.head[1].full(),
+            p.counts_line.full(),
             "committed 4  delivered 2  carried 1  dropped 1  interrupts 1"
         );
-        assert_eq!(p.head.len(), 2, "the live counts match the frozen score");
+        assert_eq!(p.head.len(), 1, "the live counts match the frozen score");
         let moved = PAGE.replace("\"delivered\":2,\"open\":1", "\"delivered\":3,\"open\":0");
         let p = build(&moved, &areas(), "bnb", "unity", vec![]).unwrap();
-        assert_eq!(p.head[2].full(), "score at the cut: 2/4");
+        assert_eq!(p.head[1].full(), "score at the cut: 2/4");
     }
 
     #[test]

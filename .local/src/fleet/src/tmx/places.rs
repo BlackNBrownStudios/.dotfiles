@@ -5,7 +5,7 @@
 //! closed in the last week where it was.
 
 use super::{die, land, tm, worlds};
-use agent_core::files::{flock_within, replace, Mode};
+use agent_core::files::{flock_within, replace, report_write, Mode};
 use std::path::PathBuf;
 
 /// How long a mark waits on the places lock: the holder runs one list-clients, so past this a
@@ -33,7 +33,9 @@ pub fn before(tty: &str) -> Option<(String, String, String)> {
 /// The file holds "now" then "before"; the caller holds the lock.
 fn mark_one(tty: &str, here: &str) -> bool {
     let f = place_file(tty);
-    let text = std::fs::read_to_string(&f).unwrap_or_default();
+    let Some(text) = crate::store::read_or_set_aside(&f) else {
+        return false;
+    };
     let now = text.lines().next().unwrap_or("");
     now == here || replace(&f, format!("{here}\n{now}\n")).is_ok()
 }
@@ -122,9 +124,10 @@ fn seen(srv: &str, sess: &str) {
         return;
     }
     let now = fleet_base::clock::now_f64() as i64;
-    let _ = replace(
-        &seen_file(srv, sess),
-        format!("{now}\t{srv}\t{sess}\t{dir}\n"),
+    let seen = seen_file(srv, sess);
+    report_write(
+        &seen,
+        replace(&seen, format!("{now}\t{srv}\t{sess}\t{dir}\n")),
     );
 }
 

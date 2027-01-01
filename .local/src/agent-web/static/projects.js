@@ -265,37 +265,50 @@ const pTimeline = (t) => pLines(t.notes.map(shownFull), "muted") + t.lines.map((
   return `<div class="ptl${l.level === "ok" ? "" : ` ${esc(l.level)}`}">${text}</div>`;
 }).join("") + older(t.older);
 
-// A project card's count line from a releases::Badge: its words link to the page that holds the fact
-// in full (the badge's `link`, a hub_core::links address), hued by its level.
-const badgeLine = (label, b) => (b ? `<div class="cline">${label}: ${b.link ? `<a class="${b.level === "ok" ? "" : b.level}" href="${esc(b.link)}">${esc(shownFull(b.says))}</a>` : esc(shownFull(b.says))}</div>` : "");
+// The opened project's figures and states are tiles (ui.md rule 8), each in one of these rows.
+const pTiles = (tiles) => (tiles.length ? `<div class="kb-tiles roomy">${tiles.join("")}</div>` : "");
+// A releases::Badge as a state tile: its level's word in its hue, what it says under it, opening
+// the page that holds the fact in full (the badge's `link`, a hub_core::links address).
+const badgeTile = (label, b) => (b ? tile(label, esc(TONE_WORD[b.level] || NO_DATA), "var(--c-other)", esc(shownFull(b.says)), b.link, PILL_LEVEL[b.level]) : "");
+// A version's open feature epics (projects::VersionEpics): points done of its total, its epics under.
+const versionTile = (v) => tile(esc(v.version), `${v.done_weight} of ${v.total_weight}`, "var(--c-other)", `points done, ${v.epics} open ${v.epics === 1 ? "epic" : "epics"}`);
+// The chain's counts (epics::Flow), one tile each in chain order.
+const P_FLOW = ["ideas", "briefs", "plans", "epics", "rows", "landed", "verified"];
+const flowTiles = (f) => (f ? P_FLOW.map((k) => tile(TILE_WORD[k], String(f[k]), "var(--c-other)")) : []);
+// The next stage's gate: checks met of its total, its line under it, opening Stage; amber while one
+// fails, green only once every check is met, grey otherwise (some unmet, or no gate: the top stage).
+const nextTile = (pg) => {
+  const g = pg.gate;
+  return tile(TILE_WORD.next_stage, g ? `${g.met} of ${g.total}` : "-", "var(--c-other)", esc(shownFull(pg.next_says)), hrefTo("project", pst.open + "/stage"), g && g.fail ? "warn" : g && g.met === g.total ? "ok" : "");
+};
+// How many PRs merged today; a missing record says it was not read.
+const mergedTile = (m) => tile(TILE_WORD.merged_today, m ? String(m.total) : esc(NOT_READ), "var(--c-other)");
 
 // The project's merged PRs today by local hour: its row of the day record's grid
 // (hub_core::boards::project_hours, served as page.merges_today), placed into the 24 hours as the
-// Log tab's byHour places the all-project grid. Null is no record for today yet.
+// Log tab's byHour places the all-project grid. Nothing merged, or no record yet, draws none.
 function pMerges(m) {
-  if (!m) return `<div class="cline muted">merged today: ${NOT_READ}</div>`;
-  if (!m.total) return `<div class="cline muted">merged today: nothing yet</div>`;
+  if (!m || !m.total) return "";
   const hh = (h) => String(h).padStart(2, "0");
   const cols = Array.from({ length: 24 }, (_, h) => {
     const n = m.counts[m.hours.indexOf(h)] || 0;
     return { key: "h" + h, label: h % 3 === 0 ? hh(h) : "", tip: `${hh(h)}:00 ${n} merged`, segs: [{ v: n, color: SLOTS[0] }] };
   });
-  return `<div class="cline">merged today: ${m.total}</div>${columns(cols, { height: 60 })}`;
+  return columns(cols, { height: 60 });
 }
 
-// The opened project's header: the card, its goal, one epics line per version, Flow, releases, checks, alerts and the next stage's
-// gate (a link to Stage), then the inner tab strip, the count on Overview being what needs the
-// human and on Stage the failing checks.
+// The opened project's header: the card, its goal, then tiles: merged today, releases, checks,
+// alerts, the next stage's gate (opening Stage) and one per version, the chain's counts, today's
+// merges by hour, then the inner tab strip, the count on Overview being what needs the human and
+// on Stage the failing checks.
 function pOpened(c) {
   let html = `<div class="kb-card qitem pcard">` + pTop(c, [c.state && statePill(c.state, c.state_level), cchip("", esc(c.stage || "no stage"))]) +
-    `<div class="pgoal">${shownFull(c.goal) ? esc(shownFull(c.goal)) : `<span class="muted">no goal set</span>`}</div>` +
-    (c.version_lines || []).map((v) => `<div class="cline">epics: ${esc(v)}</div>`).join("");
+    `<div class="pgoal">${shownFull(c.goal) ? esc(shownFull(c.goal)) : `<span class="muted">no goal set</span>`}</div>`;
   const got = pst.page[c.name], pg = got && got.data;
+  const states = pg ? [mergedTile(pg.merges_today), badgeTile(TILE_WORD.releases, pg.releases), badgeTile(TILE_WORD.checks, pg.checks), badgeTile(TILE_WORD.alerts, pg.alerts), nextTile(pg)] : [];
+  html += pTiles(states.concat((c.versions || []).map(versionTile)).filter(Boolean));
   if (pg) {
-    if (pg.flow_line) html += `<div class="cline">flow: ${esc(shownFull(pg.flow_line))}</div>`;
-    html += pMerges(pg.merges_today);
-    for (const [label, badge] of [["releases", pg.releases], ["checks", pg.checks], ["alerts", pg.alerts]]) html += badgeLine(label, badge);
-    html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(shownFull(pg.next_says))}</a></div>`;
+    html += pTiles(flowTiles(pg.flow)) + pMerges(pg.merges_today);
     if (pg.read_at) html += `<div class="cline muted">page read ${esc(stamp(pg.read_at))}</div>`;
     html += pActions(c, pg);
     html += errPanels(pg.errors);
@@ -329,34 +342,32 @@ function pActions(c, pg) {
     (ladder.length ? ` <label class="muted">stage <select ${field("stage", "")}>${stages}</select></label> ${btn("stage", "Set stage")}` : "") +
     ` <label class="muted">target <input type="text" ${field("promise", `value="${esc(pPromiseOf(c, a))}" placeholder="v0.6.0 2026-12-20" style="width:11em"`)}></label> ${btn("target", "Promise")}` +
     (c.on_time ? ` ${btn("target-clear", "Clear target")}` : "") +
-    ` ${btn("version-release", `Release ${esc(c.version || "version")}`)}</div>` +
+    ` ${btn("version-release", `Release ${esc(c.version || "version")}`)}</div>` + actSlot(`pact:${pKey(c)}`) +
     (a.msg ? (a.bad ? errPanel(a.msg) : `<div class="cline muted wrap">${esc(a.msg)}</div>`) : "");
 }
 
-// One project control: the row's params and its confirm, then the card and the page read again.
-async function pAct(name, key) {
+// One project control: its row armed with these params under the controls (actbar.js), then the card
+// and the page read again.
+function pAct(name, key) {
   const c = pCard(key);
   if (!c) return;
   if (mutating(`pact:${pKey(c)}`)) return;
   const a = pActOf(c), on = { target: c.name, profile: c.profile }, stage = pStageOf(c, a), promise = pPromiseOf(c, a).trim();
   const run = {
-    "sprint-lock": () => (a.hours ? ["sprint-lock", { ...on, hours: a.hours, ...(a.queue ? { queue: "next" } : {}) },
+    "sprint-lock": () => (a.hours ? ["sprint-lock", { ...on, hours: a.hours, queue: a.queue ? "next" : "" },
       a.queue ? `Queue a ${a.hours}-hour sprint of ${c.name} behind the open one?` : `Lock ${c.name}'s open window as a ${a.hours}-hour sprint from now?`] : "Type the sprint's hours."),
     stage: () => (stage ? ["stage", { ...on, stage }, `Set ${c.name}'s stage to ${stage}?`] : "Pick a stage."),
     target: () => (promise ? ["target", { ...on, promise }, `Promise ${c.name} ${promise}?`] : "Type the target as vX.Y.Z YYYY-MM-DD."),
     "target-clear": () => ["target", { ...on, promise: "none" }, `Clear ${c.name}'s target?`],
-    "version-release": () => ["version-release", on, [`Close ${c.name} ${c.version || "its open version"}: its closed rows freeze and the next version opens?`, `Release ${c.version || "the version"} of ${c.name} now? It is not undone from here.`]],
+    "version-release": () => ["version-release", { ...on, level: "" }, `Close ${c.name} ${c.version || "its open version"}: its closed rows freeze and the next version opens? It is not undone from here.`],
   }[name]();
   if (typeof run === "string") { a.msg = run; a.bad = true; renderProjects(); return; }
   a.msg = ""; a.bad = false;
-  renderProjects();
-  try {
-    const [action, params, ask] = run;
-    const r = await mutate({ action, params, ask, pending: `pact:${pKey(c)}:${name}`, invalidates: P_WRITES, throws: true });
-    if (r) { a.msg = r.output || "Done."; a.stage = a.promise = null; }
-  } catch (e) { a.msg = e.message; a.bad = true; }
-  renderProjects();
-  pReadPage(c.name);
+  const [action, params, ask] = run, group = `pact:${pKey(c)}`;
+  actAsk(group, action, params, () => pReadPage(c.name), {
+    ask, pending: `${group}:${name}`, lock: group, invalidates: P_WRITES, draw: renderProjects,
+    done: (r) => { a.msg = r.output || "Done."; a.stage = a.promise = null; },
+  });
 }
 
 // What needs the human, grouped by kind: the work's (hub_core::page::need_groups, the next stage's
@@ -392,7 +403,7 @@ function pOverview(c, pg) {
   // The running items are Queue's Running table, one full home; here the served count links to it
   // filtered to this project (hub_core::projects::flight_line), then the card's own counts.
   html += secHead("p-flight", "In flight", c.running.length) +
-    `<div class="kb-card">${c.flight ? countLine(c.flight) : `<div class="cline warn">In flight: ${NOT_READ}</div>`}` + (c.counts ? `<div class="cline muted">${esc(c.counts)}</div>` : "") + `</div>`;
+    `<div class="kb-card">${c.flight ? countLine(c.flight) : errPanel(`In flight: ${NOT_READ}`)}` + (c.counts ? `<div class="cline muted">${esc(c.counts)}</div>` : "") + `</div>`;
   if (pg) html += secHead("p-systems", "Systems", pg.systems.length) + pSysTable(pg.systems);
   return html;
 }
@@ -484,10 +495,13 @@ function pDepartments(c) {
 // queue items. A part with nothing says so; a source that failed is named in `errors`.
 const pDocs = (id, title, kind, docs, none) => secHead(id, title, docs.length) +
   (docs.length ? pListSlot(kind) : `<div class="kb-card muted">${esc(none)}</div>`);
+// The release cadence as tiles: the days promised between cuts, the days measured, and the next
+// cut's date, amber once it is due.
 function pCadence(c) {
-  const m = c.measured_days == null ? "none measured yet" : `${c.measured_days} measured over ${c.cuts} cuts`;
-  return `<b>cadence</b> every ${c.target_days} days promised, ${m}` +
-    (c.due_on ? `, due ${esc(c.due_on)}${c.due ? ` <span class="warn">(due now)</span>` : ""}` : "");
+  const measured = c.measured_days != null;
+  return pTiles([tile(TILE_WORD.cadence, String(c.target_days), "var(--c-other)", "days promised"),
+    tile(TILE_WORD.measured, measured ? String(c.measured_days) : "-", "var(--c-other)", measured ? `days over ${c.cuts} cuts` : "none measured yet"),
+    c.due_on ? tile(TILE_WORD.due, esc(c.due_on), "var(--c-other)", c.due ? "due now" : "", "", c.due ? "warn" : "") : ""].filter(Boolean));
 }
 function pKnowledge(pg) {
   const s = pg.space;
@@ -495,7 +509,7 @@ function pKnowledge(pg) {
   const t = s.tracker, urls = t.urls.map((u) => `<a href="${esc(u)}">${esc(u)}</a>`).join(" ");
   let html = secHead("p-space-head", "Status", s.status.date || null) +
     `<div class="kb-card">${s.status.headline ? `<div class="pstat">${esc(shownFull(s.status.headline))}</div>` : `<div class="muted">No status line.</div>`}` +
-    `<div class="cline">${pCadence(s.cadence)}</div><div class="cline"><b>tracker</b> ${esc(t.system || "none")} ${urls}</div></div>`;
+    `${pCadence(s.cadence)}<div class="cline"><b>tracker</b> ${esc(t.system || "none")} ${urls}</div></div>`;
   const lab = [...s.lab.core, ...s.lab.docs], r = s.repo, a = s.agent;
   html += pDocs("p-space-docs", "Lab docs", "lab", lab, "No docs in the lab folder.");
   html += r ? pDocs("p-space-repo", "Repo docs", "repo", r.docs, "No docs/ in the repo.") + pDocs("p-space-adrs", "ADRs", "adrs", r.adrs, "No ADRs.")
@@ -752,7 +766,7 @@ function pOpen(key, inner, dept, sprint = "") {
   bst.draft.key = key;
   if (c) { delete pst.page[c.name]; delete pst.flags[c.name]; pReadPage(c.name); }
   if (pDepts(c).length) deptRead(key);
-  bst.feed = null; bst.sel = null; bst.form = null; bst.msg = ""; bst.controlsKey = "";
+  bst.feed = null; bst.form = null; bst.msg = ""; bst.controlsKey = "";
   dst.data = null;
   pListsReset();
   paint($("p-deliv"), "");

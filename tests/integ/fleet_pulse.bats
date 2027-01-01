@@ -15,7 +15,9 @@
 # 200), and logs every URL it is asked for to $CURL_LOG. How many machines are up is the
 # hub-core Health card's, read through hub-figure: the stub at $FLEET_PULSE_FIGURE prints
 # $STUB_UP for health_machines_up and $STUB_TOTAL for health_machines_total, "?" and exit 1 for
-# a figure set to "?", and logs each name it is asked for to $FIGURE_LOG.
+# a figure set to "?", and logs each name it is asked for to $FIGURE_LOG. fleet_pulse (the
+# settings and the roster) it hands to the real hub-figure, which fetches /roster through the
+# curl stub, so the roster cases below run the fleet crate's src/figure/pulse.rs.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -63,9 +65,10 @@ EOF
   export STUB_ROSTER="linux-cachyos gp-mac pi5-master pi4-worker4"
   export FLEET_ROSTER_TTL_MIN=0   # every run fetches the roster its test sets; the cache tests raise it
 
-  export FLEET_PULSE_FIGURE="$SANDBOX/bin/hub-figure-stub" FIGURE_LOG="$SANDBOX/figure.log"
+  export REPO_ROOT FLEET_PULSE_FIGURE="$SANDBOX/bin/hub-figure-stub" FIGURE_LOG="$SANDBOX/figure.log"
   cat > "$FLEET_PULSE_FIGURE" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" = fleet_pulse ] && exec "$REPO_ROOT/.local/bin/hub-figure" fleet_pulse
 printf '%s\n' "$1" >> "$FIGURE_LOG"
 case "$1" in
   health_machines_up) v="$STUB_UP" ;;
@@ -378,9 +381,21 @@ JSON
   refute_output --partial "STALE"
 }
 
-@test "the stale window has one default, in fleet-pulse-roster.sh, not one per bar" {
+@test "the stale window has one default, in hub-figure fleet_pulse, not one per bar" {
   run grep -nE 'STALE_AFTER[:=-]+[0-9]' "$MODULE" "$REPO_ROOT/.config/sketchybar/plugins/fleet.sh"
   assert_failure
-  run grep -cE '^FLEET_STALE_AFTER_DEFAULT=[0-9]+ ' "$REPO_ROOT/.local/lib/fleet-pulse-roster.sh"
+  run grep -cE '^const STALE_AFTER_DEFAULT: &str = "[0-9]+";' "$REPO_ROOT/.local/src/fleet/src/figure/pulse.rs"
   assert_output 1
+}
+
+@test "the machine-local env file fills what the environment leaves, as sourcing it did" {
+  mkdir -p "$HOME/.config/fleet-pulse"
+  printf ': "${GATUS_BASE:=http://from-file}"\nFLEET_STALE_AFTER=600\n' > "$HOME/.config/fleet-pulse/env"
+  GATUS_BASE= run "$REPO_ROOT/.local/bin/hub-figure" fleet_pulse
+  assert_success
+  assert_equal "$(sed -n 1,2p <<< "$output" | tr '\n' ' ')" "http://from-file 600 "
+  assert_equal "$(grep -c '^http://from-file/roster$' "$CURL_LOG")" 1
+  # The caller's GATUS_BASE wins over the file's := default; its plain line still sets the window.
+  FLEET_STALE_AFTER=900 run "$REPO_ROOT/.local/bin/hub-figure" fleet_pulse
+  assert_equal "$(sed -n 1,2p <<< "$output" | tr '\n' ' ')" "http://stub 600 "
 }

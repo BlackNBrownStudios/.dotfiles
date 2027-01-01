@@ -146,24 +146,11 @@ pub(crate) fn told(rows: &[Value]) -> (Vec<String>, String) {
     (say, b.get("dir").map(Value::text).unwrap_or_default())
 }
 
-/// claude-telemetry.sh's environment for this start, labelled for this directory and queue item; none
-/// where it is not deployed, and none, said on stderr, where it fails, so no start waits on telemetry.
+/// The launch environment for this start (`agent-core telemetry`), labelled for this directory and queue item.
 fn launch_env() -> Vec<(OsString, OsString)> {
-    let home = agent_core::session::home();
-    if !telemetry::file(&home).is_file() {
-        return Vec::new();
-    }
-    match telemetry::sourced(&home) {
-        Ok(s) => {
-            let dir = std::env::current_dir().unwrap_or_default();
-            let item = env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
-            s.launch_vars(&dir.to_string_lossy(), &item)
-        }
-        Err(why) => {
-            eprintln!("claude-acct: {why}, so this start has no telemetry");
-            Vec::new()
-        }
-    }
+    let dir = std::env::current_dir().unwrap_or_default();
+    let item = env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
+    telemetry::sourced(&agent_core::session::home()).launch_vars(&dir.to_string_lossy(), &item)
 }
 
 /// `run [--acct <name>] [claude args]`: exec claude on the account pick chooses. Main is the unset
@@ -249,8 +236,8 @@ fn tmux_server(tmux: &str) -> Option<String> {
     tmux.split(',').nth(1).map(str::to_string)
 }
 
-/// The project the working dir belongs to: project-map's `project_for_path`, the Rust twin of the
-/// shared hooks' `resolve_project_name`.
+/// The project the working dir belongs to: project-map's `project_for_path`, which
+/// `agent-core project for-path` answers for a shell.
 fn project_name() -> String {
     project_map::project_for_path(&logical_cwd().to_string_lossy())
 }

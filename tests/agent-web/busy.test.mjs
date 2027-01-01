@@ -18,8 +18,6 @@ function held(o = {}) {
     if (k && (o.wait || []).includes(k)) return new Promise((done) => waiting.push(() => done(ok(o.reads[k]))));
     return k ? Promise.resolve(ok(o.reads[k])) : base(path, init);
   };
-  p.ctx.confirm = () => true;
-  p.ctx.prompt = () => "x";
   if (o.setup) p.run(o.setup);
   const free = async () => { for (const w of writes.splice(0)) w.go(); await p.settle(); };
   const freeReads = async () => { for (const go of waiting.splice(0)) go(); await p.settle(); };
@@ -59,32 +57,39 @@ async function midWrite(c) {
   return h;
 }
 
-const PROP = `({ id: "a1", stream: "s", project: "p", title: "t", created: "", evidence: "", why: "", does: "", expires: "" })`;
+// Action-table rows, each asked once, as a bar draws them; `target` is the one param they take.
+const acts = (...names) => `AB.rows = ${JSON.stringify(names.map((name) => ({ name, label: name, describe: name, confirm: "once", on: "x", params: [{ name: "target", kind: "word", required: false }] })))}; `;
+const yes = (key) => `abPress("${key}", { abgo: "" })`;
+
 const NIGHT = `hst.night = { rows: [{ name: "W", fix: { project: "p", task: "t" }, details: [], link: "#", level: "bad", line: { role: "note", text: "" } }] }`;
 const DEMO = `({ profile: "personal", name: "demo", dispatch: "on", intake: "open", inbox: "on", prio: "normal" })`;
 
 test("Home: a proposal's Accept spins and locks Reject; a hold's Release, a sheet row's Close and a night area's Queue a fix spin", async () => {
-  await midWrite({ id: "prop:a1:accept", lock: "prop:a1:reject", start: `propDecide("accept", "a1")`, draw: `propRow(${PROP})` });
-  await midWrite({ id: "need:hold:hold:dispatch", start: `runNeedAction("hold:hold:dispatch", "hold", "dispatch")`, draw: `needAction({ kind: "hold", id: "hold:dispatch", need: "blocked" })` });
+  await midWrite({ id: "prop:a1:accept", lock: "prop:a1:reject", start: `propDecide("accept", "a1")`, draw: `VIEW_CTL.prop({ ctl: "prop", target: "a1" })` });
+  await midWrite({
+    id: "ab:need:hold:hold:dispatch", setup: `AB.rows = [{ name: "hold-release", label: "Release", describe: "end the hold", confirm: "once", on: "hold", params: [{ name: "target", kind: "word", required: true }] }];
+      needAction({ kind: "hold", id: "hold:dispatch" }); abPress("need:hold:hold:dispatch", { abn: "hold-release" })`,
+    start: `abPress("need:hold:hold:dispatch", { abgo: "" })`, draw: `needAction({ kind: "hold", id: "hold:dispatch" })`,
+  });
   await midWrite({
     id: "close:t-1", setup: `hst.close["t-1"] = { how: "drop:why", why: "stale" }`, start: `closeSheetRow("t-1", "p")`, draw: `sheetClose({ id: "t-1" })`,
     reads: { "/api/board": { rows: [{ id: "t-1", project: "p", profile: "personal", owner: "human", state: "open", raw: "- [ ] x" }] } },
   });
-  await midWrite({ id: "fix:W", setup: NIGHT, start: `queueFix("W")`, draw: `nightRow(hst.night.rows[0])` });
+  await midWrite({ id: "fix:W", setup: NIGHT, start: `queueFix("W")`, draw: `VIEW_CTL.fix({ ctl: "fix", target: "W" })` });
 });
 
 test("Home: Accept stays pending through the read of Home its answer makes, so the decided row is never offered twice", async () => {
-  const h = held({ setup: `st.tab = "home"`, wait: ["/api/home"], reads: { "/api/home": {}, "/api/briefing": {}, "/api/asks/parked": {} } });
+  const h = held({ setup: `st.tab = "home"`, wait: ["/api/home"], reads: { "/api/home": {}, "/api/briefing": {}, "/api/asks/parked": {}, "/api/opening": { strip: [], sections: [] } } });
   h.p.run(`propDecide("accept", "a1")`);
   await h.p.settle();
   await h.free();
   assert.ok(h.waiting.length > 0, "Home is read again");
-  assert.match(h.p.run(`propRow(${PROP})`), busy("prop:a1:accept"), "busy until that read lands");
+  assert.match(h.p.run(`VIEW_CTL.prop({ ctl: "prop", target: "a1" })`), busy("prop:a1:accept"), "busy until that read lands");
   h.p.run(`propDecide("accept", "a1")`);
   await h.p.settle();
   assert.equal(h.writes.length, 0, "a second click sends nothing");
   await h.freeReads();
-  assert.doesNotMatch(h.p.run(`propRow(${PROP})`), /aria-busy|disabled/, "free once it has");
+  assert.doesNotMatch(h.p.run(`VIEW_CTL.prop({ ctl: "prop", target: "a1" })`), /aria-busy|disabled/, "free once it has");
 });
 
 test("Home: the sheet row's Close is pending through the read that comes before its write", async () => {
@@ -105,14 +110,14 @@ test("Settings: a project's switch spins and locks the project's others; a setti
     id: "set:pace.X:end:", start: `settingsAct("pace.X", "setting-end", { target: "pace.X", from: "" }, null, "set:pace.X:end:")`,
     draw: `setrowEnd({ key: "pace.X", source: "override", schedule: [{ value: "4", from: "", until: "", by: "", state: "In force", can_end: true }] })`,
   });
-  await midWrite({ id: "live:renew", start: `settingsRenew()`, draw: `VIEW_CTL["live-lease"]()` });
-  await midWrite({ id: "live:mode:calm", start: `settingsLiveAct("mode", "calm")`, draw: `liveButton("mode", "calm", "calm")` });
+  await midWrite({ id: "ab:live:lease", setup: acts("renew") + `VIEW_CTL["live-lease"](); abPress("live:lease", { abn: "renew" })`, start: yes("live:lease"), draw: `VIEW_CTL["live-lease"]()` });
+  await midWrite({ id: "live:mode:calm", start: `settingsLiveAct("mode", "calm")`, draw: `{ const was = slive.data; slive.data = { mode: { by: "clock", modes: [{ name: "calm" }] } }; const h = VIEW_CTL["live-mode"](); slive.data = was; h; }` });
 });
 
 test("Flow: a rail switch spins and every other switch is locked until it answers", async () => {
   await midWrite({
     id: "rail:dispatch", lock: "rail:promote",
-    start: `railWrite("dispatch", "hold-release", { target: "dispatch" }, null, null, () => {})`,
+    setup: acts("hold-release") + `railAsk("rail:dispatch", "hold-release", { target: "dispatch" }, "Release dispatch?", null, () => {})`, start: yes("rail"),
     draw: `railSwitch({ key: "dispatch", switch: "release", label: "dispatch" }) + railSwitch({ key: "promote", switch: "hold", label: "promote" })`,
   });
 });
@@ -120,25 +125,26 @@ test("Flow: a rail switch spins and every other switch is locked until it answer
 test("Projects: a card's control spins and locks the card's others", async () => {
   await midWrite({
     id: "pact:personal/demo:target-clear", lock: "pact:personal/demo:version-release",
-    setup: `pst.data = { cards: [{ name: "demo", profile: "personal", version: "v1", on_time: { version: "v1", target_on: "2026-12-20" } }] }`,
-    start: `pAct("target-clear", "personal/demo")`, draw: `pActions(pCard("personal/demo"), { ladder: [] })`,
+    setup: acts("target") + `pst.data = { cards: [{ name: "demo", profile: "personal", version: "v1", on_time: { version: "v1", target_on: "2026-12-20" } }] }; pAct("target-clear", "personal/demo")`,
+    start: yes("pact:personal/demo"), draw: `pActions(pCard("personal/demo"), { ladder: [] })`,
   });
 });
 
 test("Triage: the clicked action spins and every other control of the inbox is locked", async () => {
-  await midWrite({ id: "tri:propose", lock: "tri:apply", setup: `tri.approved.add("h1")`, start: `triRun("intake-propose", {}, null, "tri:propose")`, draw: `viewCtl({ ctl: "inbox-review", target: "" })` });
+  const bar = `pickBar({ ...pickView("qi-body", "", null), set: { sums: [], rows: new Map([["h1", { n: {}, row: { hash: "h1" } }]]) } })`;
+  await midWrite({ id: "tri:propose", lock: "tri:apply", setup: acts("intake-propose") + `triAsk(TRI_REVIEW, "intake-propose", { project: "" }, "Propose?", "tri:propose")`, start: yes("tri:review"), draw: `viewCtl({ ctl: "inbox-review", target: "" }) + ${bar}` });
 });
 
 test("Releases: a flag's flip spins and locks every flip", async () => {
   const sw = (name, to) => `VIEW_CTL["rel-flip"]({ ctl: "rel-flip", target: "a/${name}", flip: { to: ${to}, confirm: false } })`;
   await midWrite({
-    id: "flip:a/X", lock: "flip:a/Y", setup: `flst.data = { page: [] }`, start: `flagsFlip("a/X", "false", false)`,
+    id: "flip:a/X", lock: "flip:a/Y", setup: `flst.data = { page: [] }`, start: `flagsFlip("a/X", "false")`,
     draw: `${sw("X", false)} + ${sw("Y", true)}`,
   });
 });
 
 test("Focus: Take all picks and the editor's Save spin", async () => {
-  await midWrite({ id: "focus:take", start: `takePicks()`, draw: `takeAll()` });
+  await midWrite({ id: "focus:take", setup: acts("batch-take") + `actAsk("focus:take", "batch-take", {}, null, { pending: "focus:take" })`, start: yes("focus:take"), draw: `takeAll()` });
   // A refused save keeps the editor, so the draw after it is the same Save, free.
   const h = await midWrite({
     id: "focus:edit", fail: true, setup: `fcs.edit = { path: "n.md", rel: "n.md", target: "daily", orig: "a", base: "h0", text: "b", stale: null, err: null }`,

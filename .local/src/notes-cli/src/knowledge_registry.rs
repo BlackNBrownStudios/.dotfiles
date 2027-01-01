@@ -15,8 +15,8 @@ use crate::config::Profile;
 use crate::knowledge_retired::List;
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::day::Day;
 use anyhow::{bail, Context, Result};
-use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -213,7 +213,7 @@ pub fn render(reg: Option<&Registry>) -> String {
     };
     let mut out = String::new();
     for d in &reg.domain {
-        // The description ends a sentence, so `Aliases:` starts one (ar-3882).
+        // The description ends a sentence, so `Aliases:` starts one.
         let is = d.is.trim();
         out.push_str(&format!("- `{}`:", d.id));
         if !is.is_empty() {
@@ -263,7 +263,7 @@ pub fn index(reg: Option<&Registry>) -> String {
 }
 
 /// The hub page a new domain starts with: what belongs there and the docs it links.
-fn index_page(d: &Domain, today: NaiveDate) -> String {
+fn index_page(d: &Domain, today: Day) -> String {
     let title = d.leaf().replace('-', " ");
     let kind_tag = if d.kind() == Kind::Project {
         "project"
@@ -288,7 +288,7 @@ fn index_page(d: &Domain, today: NaiveDate) -> String {
 /// page unless one is there, and regenerate the schema. Refuses an id that is not valid, one
 /// already registered, and a name (the id's last segment or an alias) another domain has.
 /// Returns the files written.
-pub fn add(p: &Profile, log: &Logger, d: Domain, today: NaiveDate) -> Result<Vec<PathBuf>> {
+pub fn add(p: &Profile, log: &Logger, d: Domain, today: Day) -> Result<Vec<PathBuf>> {
     let mut reg = load(p)?.unwrap_or_default();
     reg.domain.push(d.clone());
     reg.validate()?;
@@ -303,7 +303,10 @@ pub fn add(p: &Profile, log: &Logger, d: Domain, today: NaiveDate) -> Result<Vec
     }
 
     let file = path(p);
-    let mut text = fs::read_to_string(&file).unwrap_or_else(|_| HEADER.to_string());
+    let mut text = md::read_or_empty(&file)?;
+    if text.is_empty() {
+        text = HEADER.to_string();
+    }
     if !text.ends_with('\n') {
         text.push('\n');
     }

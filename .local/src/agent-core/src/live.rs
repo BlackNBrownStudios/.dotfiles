@@ -1,6 +1,6 @@
 //! Which Claude sessions are running, from the registry file each claude keeps under every account
 //! (`$HOME/.claude*/sessions/<pid>.json`): the one reader the fleet tools, the reapers and the
-//! panels share (`agent-core live`, docs/fleet-states.md Owners). A file counts only while its pid
+//! panels share (`agent-core live`, .config/fact-owners/owners.json). A file counts only while its pid
 //! runs as the same process that wrote it: the pid is alive, not a zombie, and, when the file names
 //! a `procStart`, `/proc/<pid>/stat` field 22 still equals it, so a pid the kernel reused for some
 //! other process is not a live session.
@@ -317,10 +317,11 @@ mod tests {
         let s = Sandbox::new("unreadable");
         s.session(".claude", "10.json", r#"{"pid": 10, "sessionId": "aaa"}"#);
         let dir = s.home().join(".claude/sessions");
+        let was = fs::metadata(&dir).unwrap().permissions();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
         let listable = fs::read_dir(&dir).is_ok(); // root reads it anyway: nothing to prove there
         let got = rows_in(&s.home(), &s.proc());
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&dir, was).unwrap();
         if !listable {
             assert!(
                 got.is_err(),

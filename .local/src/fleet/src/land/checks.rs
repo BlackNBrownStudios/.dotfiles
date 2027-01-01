@@ -13,7 +13,8 @@
 //!   `pr view` and `api` call, which read into the PR fields and the attributed file list (2026-11-19).
 //! - gh from a checkout reaped under a running landing runs from / (`pr::reaped`, ar-9819).
 //! - The watch is the one sampling loop: GitHub sends no event the CLI can await, so a plain `gh pr checks`
-//!   (exit 8 while one is pending) runs every POLL seconds, which the gh wrapper routes to the App. The
+//!   (exit 8 while one is pending) runs every POLL seconds (the caller's `gh_wrap::poll_gap`, which slows as its
+//!   wait grows), which the gh wrapper routes to the App. The
 //!   wrapper never routes a `--watch`, so each watcher spent 4 GraphQL calls per 30 s of the human's own
 //!   budget. The clock is AGENT_LAND_CLOCK's file when set, so a test moves it without sleeping, else wall time.
 //! - A required status nobody has posted (EXPECTED) may wait on a person, so it is not in flight.
@@ -23,7 +24,7 @@ use std::time::Instant;
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use super::pr::{gh, pause, reaped, Pr};
+use super::pr::{gh, gh_aged, pause, reaped, Pr};
 use crate::kept::Ran;
 use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
@@ -186,8 +187,9 @@ fn pending_rows(list: &Value, n: &str) -> Vec<String> {
         .collect()
 }
 
-/// The `NUMBER HEAD-OID` rows of the open PRs on BASE whose run is in flight (see [`pending_rows`]), one a line.
-pub(super) fn open_pending(pr: &Pr, base: &str) -> Ran {
+/// The `NUMBER HEAD-OID` rows of the open PRs on BASE whose run is in flight (see [`pending_rows`]), one a line, as
+/// another landing read them up to SECS seconds ago.
+pub(super) fn open_pending(pr: &Pr, base: &str, secs: u64) -> Ran {
     let said = |rc: i32, out: String| Ran {
         rc,
         out,
@@ -208,7 +210,7 @@ pub(super) fn open_pending(pr: &Pr, base: &str) -> Ran {
         "--json",
         "number,isDraft,headRefOid,statusCheckRollup",
     ]));
-    let Ok(out) = gh(&a, None, pr) else {
+    let Ok(out) = gh_aged(&a, pr, secs) else {
         return said(NO_ANSWER, String::new());
     };
     let Some(list) = json::parse(&String::from_utf8_lossy(&out)) else {

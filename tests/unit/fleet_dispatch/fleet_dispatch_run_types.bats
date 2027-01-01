@@ -15,10 +15,15 @@ profile_file() {
   export DISPATCH_RUN_TYPES="$BATS_TEST_TMPDIR/rt.json"
 }
 
-# run_types_check -- the profile check on DISPATCH_RUN_TYPES, as fleet-dispatch's run_types_ok calls it
+# run_types_check -- the profile check on DISPATCH_RUN_TYPES, as the entry's reap pass calls it (entry.rs reap_pass)
 run_types_check() { "$REPO_ROOT/.local/bin/fleet-dispatch" store run-types-check --run-types "$DISPATCH_RUN_TYPES"; }
-# run_type_of <agent> -- the run type that watches the agent, as run_label (lib/settle.sh) asks it
+# run_type_of <agent> -- the run type that watches the agent, as the reap's run_label (fleet src/dispatch/settle.rs) asks it
 run_type_of() { "$REPO_ROOT/.local/bin/fleet-dispatch" store run-type-of --run-types "$DISPATCH_RUN_TYPES" --harnesses "${HARNESSES:-/nonexistent}" -- "$1"; }
+
+# liveness <agent> -> the liveness of the run type that watches the agent: panel, process or none (closers.rs run-liveness)
+liveness() { dispatch_store run-liveness --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" -- "$1"; }
+# process_live <slug> <agent> -- exit 0 while the item's run holds a process (closers.rs process-run-live)
+process_live() { dispatch_store process-run-live --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" --proc "$DISPATCH_PROC" -- "$1" "$2"; }
 
 real_file() { export DISPATCH_RUN_TYPES="$REPO_ROOT/.config/fleet-dispatch/run-types.json"; }
 
@@ -40,83 +45,17 @@ hits() {
 
 fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_SRC/*.sh); }
 
-@test "profiles: every run type has every schema field, and every enum value is one the schema lists" {
-  real_file
-  run jq -r '.schema as $s | .run_types | to_entries[] | .key as $k | .value as $p
-    | ($s.fields[] | . as $f | select($p | has($f) | not) | "\($k) lacks \($f)"),
-      (($p | keys) - $s.fields | .[] | "\($k) has an extra \(.)"),
-      (["kind", "liveness", "judged_by"][] as $e | select(($s[$e] | index($p[$e])) == null) | "\($k) \($e) is off the enum")' "$DISPATCH_RUN_TYPES"
-  assert_success
-  assert_output ""
-}
-
-@test "profiles: the real file passes the loader's check" {
+# The faults the check names and the type each harness takes are Rust tests (fleet src/runtypes/check.rs, mod.rs).
+@test "run-types-check and run-type-of: each answers by its exit code, a fault or an unknown harness said on stderr" {
   real_file
   run run_types_check
   assert_success
-}
-
-@test "profiles: a profile missing a field fails and names the run type and the field (negative control)" {
-  profile_file 'del(.run_types.codex.liveness)'
-  run run_types_check
-  assert_failure
-  assert_output --partial 'codex: missing field liveness'
-}
-
-@test "profiles: an extra field, a value off its enum, a false default dropped, or a bad filter each fail" {
-  profile_file '.run_types.codex.speed = 1'
-  run run_types_check; assert_failure; assert_output --partial 'codex: field speed is not in the schema'
-  profile_file '.run_types.codex.judged_by = "vibes"'
-  run run_types_check; assert_failure; assert_output --partial 'codex: judged_by "vibes" is not one of'
-  profile_file 'del(.run_types.codex.default)'
-  run run_types_check; assert_failure; assert_output --partial 'codex: missing field default'
-  profile_file '.run_types.canary.item_match = "select(.from =="'
-  run run_types_check; assert_failure; assert_output --partial 'canary: item_match is not a jq filter'
-}
-
-@test "profiles: a kind that disagrees with its fields, a string for harnesses and a filter that closes its def each fail with their own message" {
-  profile_file '.run_types.codex.harnesses = "codex"'
-  run run_types_check; assert_failure; assert_output --partial 'codex: harnesses is not a list'; refute_output --partial 'not valid JSON'
-  profile_file '.run_types.claude.kind = "mode"'
-  run run_types_check; assert_failure; assert_output --partial 'claude: the default profile must be a harness type'
-  profile_file '.run_types.canary.item_match = ""'
-  run run_types_check; assert_failure; assert_output --partial 'canary: a mode needs an item_match'
-  profile_file '.run_types.codex.item_match = ".agent == \"codex\""'
-  run run_types_check; assert_failure; assert_output --partial 'codex: a harness type has no item_match'
-  profile_file '.run_types.canary.item_match = "1; def g: 2"'
-  run run_types_check; assert_failure; assert_output --partial 'canary: item_match is not a jq filter'
-  profile_file '.run_types.canary.item_match = "(.from // \"\") == \"can\\\\ary\""'
-  run run_types_check; assert_success
-}
-
-@test "profiles: a harness in two profiles, no default profile and two default profiles fail" {
-  profile_file '.run_types.nim.harnesses += ["codex"]'
-  run run_types_check; assert_failure; assert_output --partial 'harness codex is in two profiles'
-  profile_file '.run_types.claude.default = false'
-  run run_types_check; assert_failure; assert_output --partial '0 default profiles, want 1'
-  profile_file '.run_types.codex.default = true'
-  run run_types_check; assert_failure; assert_output --partial '2 default profiles, want 1'
-}
-
-@test "profiles: a missing file and a file that is not JSON fail, each saying which" {
-  export DISPATCH_RUN_TYPES="$BATS_TEST_TMPDIR/none.json"
-  run run_types_check; assert_failure; assert_output --partial "no profile file at $DISPATCH_RUN_TYPES"
-  echo '{"run_types": ' > "$BATS_TEST_TMPDIR/bad.json"
-  export DISPATCH_RUN_TYPES="$BATS_TEST_TMPDIR/bad.json"
-  run run_types_check; assert_failure; assert_output --partial 'is not valid JSON'
-}
-
-@test "loader: a harness no run type takes is an error, never an empty answer" {
-  real_file
-  run run_type_of nonesuch; assert_failure; assert_output --partial "no run type takes harness 'nonesuch'"
-  run run_type_of ocfree; assert_success; assert_output ocfree
   run run_type_of ""; assert_success; assert_output claude
-}
-
-@test "loader: a run type that exists only as a profile is found with no code edit" {
-  profile_file '.run_types.zeta = {kind: "harness", harnesses: ["zeta-h"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}'
-  run run_types_check; assert_success
-  run run_type_of zeta-h; assert_success; assert_output zeta
+  run run_type_of ocfree; assert_success; assert_output ocfree
+  run run_type_of nonesuch; assert_failure; assert_output --partial "no run type takes harness 'nonesuch'"
+  profile_file '.run_types.codex.speed = 1'
+  run run_types_check; assert_failure; assert_output --partial 'run-types: codex: field speed is not in the schema'
+  run run_type_of ocfree; assert_failure; assert_output --partial 'fails its check'
 }
 
 @test "profiles: the real harness map's every harness is in exactly one profile (skipped where the private overlay is absent)" {
@@ -185,86 +124,8 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   assert_output ""
 }
 
-@test "profiles: every outside_ends value is an end reason, and a bad end_classifier or outside_ends fails the check (negative controls)" {
-  real_file
-  run jq -r '.run_types[].outside_ends[]' "$DISPATCH_RUN_TYPES"
-  for e in $output; do case " $(. "$REPO_ROOT/.local/lib/end-reasons.sh"; echo "$END_REASONS") " in *" $e "*) ;; *) fail "$e is no END_REASONS value" ;; esac; done
-  profile_file '.run_types.codex.end_classifier = "vibes"'
-  run run_types_check; assert_failure; assert_output --partial "codex: end_classifier \"vibes\" is not one of"
-  profile_file '.run_types.canary.outside_ends = "limit"'
-  run run_types_check; assert_failure; assert_output --partial "canary: outside_ends is not a list of end reasons"
-  profile_file 'del(.run_types.canary.outside_ends)'
-  run run_types_check; assert_failure; assert_output --partial "canary: missing field outside_ends"
-}
-
-@test "profiles: a type that exists only as a profile passes the check and needs no code edit" {
-  profile_file '.run_types.wombat = {kind: "mode", harnesses: [], default: false, item_match: "(.wombat // \"\") != \"\"", liveness: "none", process_match: "", ready_probe: null, judged_by: "pr", end_classifier: "none", outside_ends: ["limit"]}'
-  run run_types_check; assert_success
-}
-
-@test "profiles: the canary and the trainee end outside the model on the ends the code listed before, and no harness type does" {
-  real_file
-  run jq -e '[.run_types.canary, .run_types.trainee | .outside_ends | contains(["refused", "limit", "provider", "cut", "handoff", "timeout"]) and (index("stopped") == null)] | all' "$DISPATCH_RUN_TYPES"
-  assert_success
-  run jq -r '[.run_types[] | select(.kind != "mode") | .outside_ends | length] | add' "$DISPATCH_RUN_TYPES"; assert_output 0
-}
-
-@test "liveness: panel, process and none come from the harness's run type, a launcher stands in for a map entry no profile names, and an unprofiled harness has none" {
-  real_file
-  for h in claude claude-lazer lazer-reserve; do run_liveness "$h" lv; assert_equal "$lv" panel; done
-  run_liveness '' lv; assert_equal "$lv" panel   # no agent is the default run type
-  run_liveness codex lv; assert_equal "$lv" process
-  run_liveness opencode-go lv; assert_equal "$lv" none
-  run_liveness claude-cloud lv; assert_equal "$lv" none
-  run_liveness nobody-h lv; assert_equal "$lv" none
-  # a map entry no profile names takes its launcher's profile
-  harness_ready
-  HARNESSES=$DISPATCH_HARNESSES
-  harness_set '.harnesses.gotrain = {launcher: "codex", source: "codex", timeout_min: 60, models: {x: "y"}}'
-  run_liveness gotrain lv; assert_equal "$lv" process
-}
-
-@test "liveness: a bad profile file leaves a run with no witness, said on stderr, never a guess" {
+@test "a profile file that fails its check: the ready probe says why (ar-3937 review)" {
   profile_file '.run_types.codex.process_match = ""'
-  run_liveness codex lv 2>"$BATS_TEST_TMPDIR/err"
-  assert_equal "$lv" none
-  grep -q "process liveness needs a process_match" "$BATS_TEST_TMPDIR/err"
-}
-
-@test "profiles: process_match and ready_probe each fail the check on their own faults (negative controls)" {
-  real_file
-  profile_file '.run_types.codex.process_match = ""'
-  run run_types_check; assert_failure; assert_output --partial "codex: process liveness needs a process_match"
-  profile_file '.run_types.claude.process_match = "agent-x"'
-  run run_types_check; assert_failure; assert_output --partial "claude: only process liveness has a process_match"
-  profile_file '.run_types.codex.ready_probe.timeout = 0'
-  run run_types_check; assert_failure; assert_output --partial "codex: ready_probe.timeout is not a positive number of seconds"
-  profile_file 'del(.run_types.agy.ready_probe.cmd)'
-  run run_types_check; assert_failure; assert_output --partial "agy: ready_probe lacks cmd"
-  profile_file '.run_types.agy.ready_probe.failed = ""'
-  run run_types_check; assert_failure; assert_output --partial "agy: ready_probe.failed is not a message"
-  profile_file 'del(.run_types.codex.ready_probe.models)'
-  run run_types_check; assert_failure; assert_output --partial "codex: ready_probe lacks models"
-  profile_file '.run_types.agy.ready_probe.models.cmd = []'
-  run run_types_check; assert_failure; assert_output --partial "agy: ready_probe.models.cmd is not a non-empty argv"
-  profile_file '.run_types.agy.ready_probe.models.unknown = ""'
-  run run_types_check; assert_failure; assert_output --partial "agy: ready_probe.models.unknown is not a message"
-  profile_file '.run_types.agy.ready_probe.models = "agy models"'
-  run run_types_check; assert_failure; assert_output --partial "agy: ready_probe.models is not null or an object"
-  profile_file '.run_types.codex.ready_probe = "login"'
-  run run_types_check; assert_failure; assert_output --partial "codex: ready_probe is not null or an object"
-  profile_file '.run_types.codex.process_match = "agent-codex (run"'
-  run run_types_check; assert_failure; assert_output --partial "codex: process_match is not an extended regex"
-}
-
-@test "a profile file that fails its check: said once, a process run reads live, and the ready probe says why (ar-3937 review)" {
-  profile_file '.run_types.codex.process_match = ""'
-  run_types_ok 2>"$BATS_TEST_TMPDIR/err1" || true
-  run_types_ok 2>"$BATS_TEST_TMPDIR/err2" || true
-  [ -s "$BATS_TEST_TMPDIR/err1" ]
-  [ ! -s "$BATS_TEST_TMPDIR/err2" ]
-  # pgrep is not reached: cannot tell is live, so a second run is not started beside it
-  process_run_live some-item codex
   # harness-ready loads the profiles itself: a file it cannot load leaves no probe to run, and it says so
   harness_ready
   profile_file 'del(.run_types)'
@@ -294,22 +155,14 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   export DISPATCH_PROC="$SANDBOX/proc"
   mkdir -p "$DISPATCH_PROC/4001"; printf 'AGENT_QUEUE_ITEM=w1\0' > "$DISPATCH_PROC/4001/environ"
   stub pgrep "[ \"\$*\" = \"-u $(id -u) -f agent-wombat go\" ] || exit 2; echo 4001"
-  run process_run_live w1 wombat; assert_success
-  run process_run_live w2 wombat; assert_failure
-  run process_gone w2 wombat 2020-01-01T00:00:00Z; assert_success
-  run process_gone w1 wombat 2020-01-01T00:00:00Z; assert_failure
-  run process_gone w2 claude 2020-01-01T00:00:00Z; assert_failure   # a panel run type is no process witness
+  run process_live w1 wombat; assert_success
+  run process_live w2 wombat; assert_failure
+  # the reap's process witness reads a process run type alone (settle.rs process_gone)
+  run liveness wombat; assert_output process
+  run liveness claude; assert_output panel   # a panel run type is no process witness
   # the same profile with no probe: nothing more is asked of a worker for it (negative control)
   profile_file '.run_types.wombat = {kind: "harness", harnesses: ["wombat"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "none", end_classifier: "none", outside_ends: []}'
   run run_types_check; assert_success
   ready; assert_output --partial "wombat: it is neither codex, agy nor an opencode harness"
-  run process_gone w2 wombat 2020-01-01T00:00:00Z; assert_failure
-}
-
-@test "trainee runs use the PR judge and have no batch-review judge or lookup" {
-  real_file
-  run jq -e '.run_types.trainee.judged_by == "pr" and (.schema.judged_by | index("trainee-review") == null)' "$DISPATCH_RUN_TYPES"
-  assert_success
-  run grep -RnE 'trainee-review|by_judge' "$REPO_ROOT/.local/src/fleet/src/runtypes" "$REPO_ROOT/.local/src/fleet/src/dispatch/trainee_verbs.rs" "$REPO_ROOT/.local/src/fleet/src/session_outcomes/index"
-  assert_failure 1
+  run liveness wombat; assert_output none
 }

@@ -4,13 +4,10 @@
 //! sheet as <id>", or the list after "moved:"); a row dropped before its drop named one is found by the
 //! open human row whose text says "(agent row <id>)". A dead row closed as a duplicate is read through
 //! its dup closes, itself first. Row ids are unique across profiles, so a copy may be on any board.
-//!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! follow-moved-gates DEAD...     retag each open row gated on one of these dead rows, each move in the journal (reconcile.sh follow_moved_gates)
+//! reconcile.rs follow_moved_gates calls it in the reap.
 
 use super::closers::{self, BoardRow};
 use super::key_text;
-use super::op::Ops;
 use super::sys::{self, TOOL};
 use crate::ask::sys::Opt;
 use crate::links_rules::open_rows;
@@ -18,11 +15,6 @@ use fleet_base::call::say;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
 use std::collections::{HashMap, HashSet};
-
-pub(crate) const OPS: &Ops = &[("follow-moved-gates", &[], usize::MAX, |c| {
-    follow(&c.words);
-    Ok(0)
-})];
 
 /// Each dead row with the open rows its work went to, for the row `gated` that waits on them, in the
 /// order asked; None when a read failed (route's ungate move).
@@ -155,7 +147,7 @@ fn named_copies(marker: &str) -> Vec<String> {
 /// to instead, a part of a split each. An agent row whose dead gate leads nowhere open is route's (its
 /// ungate move); a human row's gate stays for the human. On 2026-11-22 ucp-2693 waited on ucp-2691, sent
 /// to the sheet as ucp-2983, and queue-starved paged (ar-3172).
-fn follow(dead: &[String]) {
+pub(super) fn follow(dead: &[String]) {
     let Some(board) = sys::board(&[]) else {
         return;
     };
@@ -220,6 +212,7 @@ fn retag(row: &Value, gate: &str, to: &[String], end: &str) {
 mod tests {
     use super::*;
     use fleet_base::json;
+    use fleet_base::test_util::calls::Script;
 
     fn rows(text: &str) -> Vec<Value> {
         json::values(text)
@@ -302,5 +295,114 @@ mod tests {
         .unwrap();
         assert_eq!(c.of("a-1", "x-1", &board).1, ids(&["h-3"]));
         assert_eq!(c.of("a-1", "h-3", &board).1, ids(&[]));
+    }
+
+    /// The open board's rows `open`, and what each by-id read answers in order: dead rows, then their copies.
+    fn board(s: &Script, dead: &[&str], copies: &str, open: &str) {
+        let feed = |rows: &str| format!(r#"{{"rows":[{rows}]}}"#);
+        for d in dead {
+            s.ok("notes board --json --id gm-", &feed(d));
+        }
+        s.ok("notes board --json --id hm-", &feed(copies))
+            .ok("notes board --json", &feed(open))
+            .ok("notes --profile bnb ptask game", "")
+            .ok("logger", "");
+    }
+
+    /// An open agent row gated on `after`.
+    fn gated(id: &str, after: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","owner":"agent","state":"open","profile":"bnb","project":"game","raw":"x","tags":["size/m","after/{after}"]}}"#
+        )
+    }
+
+    fn sheet(id: &str, from: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","owner":"human","state":"open","profile":"bnb","project":"game","raw":"- [ ] x (agent row {from})","tags":[]}}"#
+        )
+    }
+
+    #[test]
+    fn a_gate_moves_to_the_copy_read_by_id_and_a_failed_read_moves_none() {
+        let dead = r#"{"id":"gm-20","marker":"id:gm-20 dropped: on the game sheet as hm-20: waits"},
+            {"id":"gm-22","marker":"id:gm-22 dropped: on the game sheet: waits"},
+            {"id":"gm-24","marker":"id:gm-24 dropped: on the game sheet as hm-24: stage"}"#;
+        // hm-20 is aimed past the open release, so only the by-id read holds it (ar-4825); hm-24 closed.
+        let copies = r#"{"id":"hm-20","state":"open"},{"id":"hm-24","state":"done"}"#;
+        let open = [
+            gated("gm-21", "gm-20"),
+            gated("gm-23", "gm-22"),
+            gated("gm-25", "gm-24"),
+            sheet("hm-25", "gm-24"),
+        ]
+        .join(",");
+        let gone = ids(&["gm-20", "gm-22", "gm-24"]);
+        let s = Script::new();
+        board(&s, &[dead], copies, &open);
+        follow(&gone);
+        assert_eq!(
+            s.count("ptask game --owner agent tag --remove after/gm-20 --add after/hm-20 gm-21"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("moved game row gm-21 from #after/gm-20 to #after/hm-20: row gm-20 went there"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        // A copy the human closed is not overridden by the sheet's text, and a drop that names none finds none.
+        assert_eq!(s.count("tag --remove"), 1, "{:?}", s.log());
+        drop(s);
+        // NEGATIVE CONTROL: a by-id read that fails moves no gate, not even by the sheet's text.
+        let s = Script::new();
+        s.on("notes board --json --id", 1, "", "board locked");
+        board(&s, &[], copies, &open);
+        follow(&gone);
+        assert_eq!(s.count("notes board --json --id"), 1, "{:?}", s.log());
+        assert_eq!(s.count("tag --remove"), 0, "{:?}", s.log());
+    }
+
+    #[test]
+    fn a_gate_follows_each_dup_close_to_the_dropped_rows_copy() {
+        let open = [
+            gated("gm-53", "gm-50"),
+            gated("gm-62", "gm-60"),
+            gated("gm-72", "gm-70"),
+            gated("gm-81", "gm-80"),
+            sheet("hm-80", "gm-80"),
+        ]
+        .join(",");
+        let s = Script::new();
+        board(
+            &s,
+            &[
+                r#"{"id":"gm-50","dup":"gm-51"},{"id":"gm-60","dup":"gm-61"},
+                   {"id":"gm-70","dup":"gm-71"},{"id":"gm-80","dup":"gm-71"}"#,
+                r#"{"id":"gm-51","dup":"gm-52"},{"id":"gm-61","dup":"gm-60"},
+                   {"id":"gm-71","marker":"id:gm-71 dropped: moved: improvements.md"}"#,
+                r#"{"id":"gm-52","marker":"id:gm-52 dropped: on the game sheet as hm-52: too-big"}"#,
+            ],
+            r#"{"id":"hm-52","state":"open"}"#,
+            &open,
+        );
+        follow(&ids(&["gm-50", "gm-60", "gm-70", "gm-80"]));
+        for (tag, said) in [
+            (
+                "tag --remove after/gm-50 --add after/hm-52 gm-53",
+                "moved game row gm-53 from #after/gm-50 to #after/hm-52: row gm-50 (folded into gm-52) went there",
+            ),
+            // Its own sheet copy comes before the row it was folded into.
+            (
+                "tag --remove after/gm-80 --add after/hm-80 gm-81",
+                "moved game row gm-81 from #after/gm-80 to #after/hm-80: row gm-80 went there",
+            ),
+        ] {
+            assert_eq!(s.count(tag), 1, "{:?}", s.log());
+            assert_eq!(s.count(said), 1, "{:?}", s.log());
+        }
+        // NEGATIVE CONTROL: a dup cycle, and a fold into a drop with no copy, lead nowhere.
+        assert_eq!(s.count("tag --remove"), 2, "{:?}", s.log());
     }
 }

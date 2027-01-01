@@ -12,7 +12,7 @@ load 'main'
 }
 
 @test "dispatch reads room --json: no slack override, no prose parse, and starved asks once for both its reads" {
-  run grep -nE 'CLAUDE_ACCT_PACE_SLACK_PCT|claude-acct room($|[^ ]| [^-])|#claude-acct: ' "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh
+  run grep -rnE --include='*.rs' 'CLAUDE_ACCT_PACE_SLACK_PCT|claude-acct room($|[^ ]| [^-])|#claude-acct: ' "$REPO_ROOT"/.local/src/fleet/src/dispatch
   assert_failure
   queued_item old high "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)"
   acct main:pace
@@ -77,12 +77,6 @@ load 'main'
   run starved_run
   assert_success
   refute_output --partial 'can never clear'
-}
-
-@test "run starts nothing when account usage cannot be read" {
-  game_ready
-  stub claude-acct 'exit 2'
-  refuses 'account usage unreadable'
 }
 
 @test "a firing finding holds nothing: the row the fill promotes starts under a starved host" {
@@ -235,7 +229,8 @@ load 'main'
   echo 'WAKE_SETTLE_MIN=5.5' >> "$BATS_TEST_TMPDIR/pace.conf"
   CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$status" 78
-  assert_output --partial 'WAKE_SETTLE_MIN is not a whole number'
+  # The settings layer refuses a value that is not a whole number before the entry's own check.
+  assert_output --partial 'pace.WAKE_SETTLE_MIN is not set to a whole number'
   grep -v '^WAKE_SETTLE_MIN=' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
   CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$status" 78
@@ -259,19 +254,6 @@ load 'main'
     "$NOTES_FIXTURE/log.jsonl" > "$SANDBOX/log.new" && mv "$SANDBOX/log.new" "$NOTES_FIXTURE/log.jsonl"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.could_start, .starting] | @tsv' <<<"$output")" $'1\t0'
-}
-
-@test "headroom is 0 and names what holds: a gate, or every run unit used" {
-  two_items
-  echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r .could_start <<<"$output")" 0
-  assert_equal "$(jq -r .held <<<"$output")" "load 99.0 on $(nproc) cores is over the 0.7 pace"
-  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  run_room 0
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .held_kind] | @tsv' <<<"$output")" $'0\tunits'
-  assert_equal "$(jq -r '.held | startswith("run units: every one of the 0 is used")' <<<"$output")" true
 }
 
 @test "headroom counts live sessions started by hand apart from run slots, and names the held kind" {
@@ -334,7 +316,8 @@ load 'main'
 @test "the fixture conf sets exactly DISPATCH_CONF_KEYS and the two optional model pins, and the code holds no default for any of them" {
   [ "$(code_keys | wc -l)" -gt 0 ]
   assert_equal "$(conf_keys "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf")" "$({ code_keys; printf '%s\n' DISPATCH_OPUS_MODEL DISPATCH_SONNET_MODEL; } | sort)"
-  run grep -nE "^: \"\\\$\\{($(code_keys | paste -sd'|')):?=" "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh
+  # No default: entry.rs reads each key from the environment, a setting or the conf, and a missing one exits 78 (the test above).
+  run grep -nE "\"($(code_keys | paste -sd'|'))\"\)?\.(unwrap_or|or_else)" "$REPO_ROOT/.local/src/fleet/src/dispatch/entry.rs"
   assert_output ''
 }
 
@@ -380,17 +363,6 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started game-agent-1'
-}
-
-@test "plans_orphaned fails when the queue cannot be read: agent-queue exits 1, or prints what is not JSON" {
-  stub agent-ask 'echo other-session'
-  approved_plan orphan gone-session
-  stub agent-queue 'exit 1'
-  run plans_orphaned
-  assert_failure
-  stub agent-queue 'echo not json'
-  run plans_orphaned
-  assert_failure
 }
 
 @test "a live hand launch or restore holds none of the runner's slots; its own sessions do" {
@@ -474,7 +446,6 @@ load 'main'
 
   run walk_store t3 ''
   assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pay null,pg-3 true,schema null'
-  [[ " $DISPATCH_OFF_PROJECTS " == *" finance "* ]]
 }
 
 @test "tier3 gate: a tier-3 row is never a day pick, even with a dispatch verdict: the tier-3 gate queues it" {

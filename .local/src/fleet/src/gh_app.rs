@@ -16,8 +16,9 @@ use std::fs::DirBuilder;
 use std::io::Write;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
+use crate::gh_budget::served;
 use agent_core::files::written_ago;
 use fleet_base::clock::now;
 
@@ -108,21 +109,6 @@ fn conf_value(text: &str, key: &str) -> Option<String> {
         .next_back()
 }
 
-/// Base64url with no padding, as `openssl base64 -A | tr '+/' '-_' | tr -d '='`.
-fn b64url(bytes: &[u8]) -> String {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::new();
-    for c in bytes.chunks(3) {
-        let n = (u32::from(c[0]) << 16)
-            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*c.get(2).unwrap_or(&0));
-        for k in 0..=c.len() {
-            out.push(A[((n >> (18 - 6 * k)) & 63) as usize] as char);
-        }
-    }
-    out
-}
-
 impl App {
     fn from_env() -> App {
         let xdg = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", home()));
@@ -141,6 +127,7 @@ impl App {
     /// A failure, marked in the cache so reads skip the App for FAIL_BACKOFF_S.
     fn fail(&self, msg: String) -> No {
         if self.cache.is_dir() {
+            // lossy: a back-off mark; the caller gets the failure itself.
             let _ = std::fs::write(self.cache.join("failed"), "");
         }
         No::Fail(msg)
@@ -168,8 +155,8 @@ impl App {
     /// The App's own credential, valid 9 minutes (GitHub allows 10; iat is backdated for skew).
     fn jwt(&self) -> Result<String, No> {
         let t = now();
-        let head = b64url(br#"{"alg":"RS256","typ":"JWT"}"#);
-        let body = b64url(
+        let head = crate::base64::encode_url(br#"{"alg":"RS256","typ":"JWT"}"#);
+        let body = crate::base64::encode_url(
             format!(
                 r#"{{"iat":{},"exp":{},"iss":"{}"}}"#,
                 t - 60,
@@ -189,27 +176,47 @@ impl App {
             (o.status.success() && !o.stdout.is_empty()).then_some(o.stdout)
         });
         match sig {
-            Some(s) => Ok(format!("{signed}.{}", b64url(&s))),
+            Some(s) => Ok(format!("{signed}.{}", crate::base64::encode_url(&s))),
             None => Err(self.fail(format!("signing with {} failed", self.key))),
         }
     }
 
-    /// One GitHub API call, the body on success; the credential goes in curl's stdin config.
-    fn api(&self, method: &str, path: &str, scheme: &str, cred: &str) -> Option<String> {
+    /// One GitHub API call by curl with `flags`; the credential goes in curl's stdin config.
+    fn curl(&self, flags: &str, method: &str, path: &str, auth: &str) -> Option<Output> {
         let mut cmd = Command::new("curl");
-        cmd.args(["-fsS", "--max-time", "15", "-X", method, "-K", "-"])
+        cmd.args([flags, "--max-time", "15", "-X", method, "-K", "-"])
             .args(["-H", "Accept: application/vnd.github+json"])
             .args(["-H", "X-GitHub-Api-Version: 2022-11-28"])
             .arg(format!("{}{path}", self.api))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
         let mut c = fleet_base::spawn(&mut cmd).ok()?;
-        let config = format!("header = \"Authorization: {scheme} {cred}\"\n");
+        let config = format!("header = \"Authorization: {auth}\"\n");
         let _ = c.stdin.take()?.write_all(config.as_bytes());
-        let o = c.wait_with_output().ok()?;
-        o.status
-            .success()
-            .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+        c.wait_with_output().ok()
+    }
+
+    /// The body of a call on the App's own credential, None when it failed.
+    fn api(&self, method: &str, path: &str) -> Result<Option<String>, No> {
+        let auth = format!("Bearer {}", self.jwt()?);
+        Ok(self
+            .curl("-fsS", method, path, &auth)
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned()))
+    }
+
+    /// `<left>/<limit> REST calls left` for installation token `tok`, by the headers of a read under repos/`login`/:
+    /// a refused or 404 read carries them too, so -f is off and the repo need not exist.
+    fn rest_left(&self, login: &str, tok: &str) -> String {
+        self.curl(
+            "-isS",
+            "GET",
+            &format!("/repos/{login}/x"),
+            &format!("token {tok}"),
+        )
+        .and_then(|o| served(&String::from_utf8_lossy(&o.stdout), "core"))
+        .map(|l| format!("{}/{} REST calls left", l.left, l.limit))
+        .unwrap_or_else(|| "rate limit unreadable".into())
     }
 
     /// `(login lowercased, installation id)` of each installation, from the cache when fresh.
@@ -221,12 +228,7 @@ impl App {
             std::fs::read_to_string(&f).unwrap_or_default()
         } else {
             let listed = self
-                .api(
-                    "GET",
-                    "/app/installations?per_page=100",
-                    "Bearer",
-                    &self.jwt()?,
-                )
+                .api("GET", "/app/installations?per_page=100")?
                 .and_then(|b| fleet_base::json::parse(&b))
                 .filter(|v| matches!(v, fleet_base::json::Value::Arr(_)));
             let Some(list) = listed else {
@@ -243,6 +245,7 @@ impl App {
                     )
                 })
                 .collect();
+            // lossy: a cache; the next call asks GitHub again.
             let _ = agent_core::files::replace_private(&f, text.as_bytes());
             text
         };
@@ -284,12 +287,7 @@ impl App {
             return Err(No::Off(None));
         };
         let reply = self
-            .api(
-                "POST",
-                &format!("/app/installations/{id}/access_tokens"),
-                "Bearer",
-                &self.jwt()?,
-            )
+            .api("POST", &format!("/app/installations/{id}/access_tokens"))?
             .ok_or_else(|| {
                 self.fail(format!(
                     "minting a token for {owner} (installation {id}) failed"
@@ -300,6 +298,7 @@ impl App {
         if tok.is_empty() || tok == "null" {
             return Err(self.fail(format!("GitHub returned no token for {owner}")));
         }
+        // lossy: a cache; the next call asks for a token again.
         let _ = agent_core::files::replace_private(&f, format!("{sel} {tok}\n").as_bytes());
         // A selected-repos install would 404 every other repo of the owner: reads stay on the user.
         if sel != "all" {
@@ -330,18 +329,7 @@ impl App {
         for (login, id) in installs {
             match self.token(&login) {
                 Ok(tok) => {
-                    let left = self
-                        .api("GET", "/rate_limit", "token", &tok)
-                        .and_then(|b| fleet_base::json::parse(&b))
-                        .map(|v| {
-                            let core = v.at("resources").at("core");
-                            format!(
-                                "{}/{} REST calls left",
-                                core.at("remaining").text(),
-                                core.at("limit").text()
-                            )
-                        })
-                        .unwrap_or_else(|| "rate limit unreadable".into());
+                    let left = self.rest_left(&login, &tok);
                     println!("{login} (installation {id}): {left}");
                 }
                 Err(no) => {

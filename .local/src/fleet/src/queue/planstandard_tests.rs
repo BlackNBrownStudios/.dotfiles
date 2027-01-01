@@ -722,12 +722,20 @@ fn a_plan_changing_script_tree_code_needs_an_owners_line_naming_a_real_owner() {
         &untyped(&changes("one doc row.", "- Owners: no-such-row")),
         &["Owners: line names no-such-row"],
     );
-    // A docs-only plan needs none, and a missing Owners table leaves the check off.
-    assert_eq!(
-        untyped(&changes("`.local/src/docs/planning.md` (4 lines).", "")),
-        ""
-    );
+    // A docs-only plan needs none, and a home with no fact-owners leaves the check off.
+    let docs = changes("`.local/src/docs/planning.md` (4 lines).", "");
+    assert_eq!(untyped(&docs), "");
     assert_eq!(H::new().gate("untyped", &changes(foo, ""), &nothing), "");
+    // A fact-owners that prints nothing (a broken owners.json) refuses a plan the check applies to.
+    let h = H::new();
+    write(&h.at(".local/bin/fact-owners"), "");
+    for plan in [changes(foo, ""), changes(foo, "- Owners: `kinds`")] {
+        has(
+            &h.gate("untyped", &plan, &nothing),
+            &["names printed no names", "owners.json"],
+        );
+    }
+    assert_eq!(h.gate("untyped", &docs, &nothing), "");
 }
 
 #[test]
@@ -877,6 +885,28 @@ fn an_epic_new_whose_overlap_rows_are_another_projects_is_checked_on_that_board(
             &fake("[]", SYS),
         ),
         &["No epic: <id> line"],
+    );
+}
+
+#[test]
+fn an_overlap_id_filed_under_another_code_is_read_by_the_board_it_sits_on() {
+    // ot-7 was filed on other but sits on labbed's sheet now (ar-5278 on home-config): labbed's
+    // shortlist holds it, and naming it keeps the plan on labbed, never on the session's board.
+    let sim = r#"[{"id":"lb-2","percent":35,"text":"z","kind":"row","owner":"agent"},{"id":"ot-7","percent":30,"text":"plan p serves ot-7: y","kind":"plan","owner":"human"}]"#;
+    // The feed also lists ot-7's dropped copy on other, the board it moved from.
+    let feed = r#"{"rows":[{"id":"lb-2","project":"labbed","state":"open"},{"id":"ot-7","project":"other","state":"done"},{"id":"ot-7","project":"labbed","state":"open"}]}"#;
+    let tools = fake(sim, SYS);
+    let run = move |a: &[&str]| match a {
+        ["timeout", _, "notes", "board", ..] => Some(feed.to_string()),
+        _ => tools(a),
+    };
+    let plan = proposal(LOBBY, "lb-2 a ci story, ot-7 a recovery plan.");
+    let h = H::new();
+    assert_eq!(h.gate("other", &plan, &run), "");
+    // With no feed the code still reads it: other, so the plan is checked there and denied.
+    has(
+        &h.gate("other", &plan, &fake(sim, SYS)),
+        &["no system of other"],
     );
 }
 

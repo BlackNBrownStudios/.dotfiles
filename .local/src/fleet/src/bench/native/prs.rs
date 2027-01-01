@@ -1,4 +1,4 @@
-//! fleet-bench's prs verb (once lib/review.sh): the fleet's open PRs and pushed branches, classed
+//! fleet-bench's prs verb: the fleet's open PRs and pushed branches, classed
 //! by `bench::prs`. This gathers what it reads: GitHub's open PRs by one GraphQL search, every open
 //! PR of the Forgejo repos from the PR store, the pushed branches of each project-map checkout, the
 //! off and hidden projects, the live queue items, and each unread PR's own mergeable read. A good read
@@ -272,7 +272,7 @@ fn branches(cache: &io::Cache) -> Result<Vec<Value>, String> {
 }
 
 /// The repos of the PRs whose project the human turned off (#dispatch/off, ar-7109), or a client's
-/// this machine hides (project_visible): the human's own work PRs share the fleet's gh login, and
+/// this machine hides (`agent-core project visible`): the human's own work PRs share the fleet's gh login, and
 /// client work is never the personal fleet's to land (ar-9893).
 fn off_repos(prs: &[Value]) -> Result<Vec<String>, String> {
     let names: Vec<String> = prs::pr_repos(prs)?
@@ -413,7 +413,7 @@ fn asked(items: &mut [Value]) {
 /// parked-PR owner judges it (queue::hold::resource_held): that owner leaves its PR parked with no lander
 /// until the hold frees, so the PR waits on the hold, not an agent (`prs::orphan`, ar-12197).
 fn held(items: &mut [Value]) {
-    let bin = crate::stage_hold::hold_bin();
+    let bin = crate::stage_hold::HOLD_BIN;
     for i in items.iter_mut() {
         let tags = i.str_at("tags").to_string();
         if i.at("state").as_str() != Some("review")
@@ -423,7 +423,7 @@ fn held(items: &mut [Value]) {
         {
             continue;
         }
-        if let Some(why) = crate::queue::hold::resource_held(&bin, &tags, i.str_at("file")) {
+        if let Some(why) = crate::queue::hold::resource_held(bin, &tags, i.str_at("file")) {
             i.put("held", Value::Str(why));
         }
     }

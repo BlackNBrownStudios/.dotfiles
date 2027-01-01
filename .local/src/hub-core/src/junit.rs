@@ -36,7 +36,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 
 use crate::releases::Level;
-use crate::table::{Row, Summary, Val, View};
+use crate::table::{Row, Sum, Summary, Val, View};
 
 mod fetch;
 mod pick;
@@ -168,6 +168,18 @@ impl Suite {
     }
 }
 
+impl Case {
+    /// The result's hue: a skipped test is grey, since it gave no verdict.
+    pub fn level(&self) -> Level {
+        match self.result.as_str() {
+            "failed" => Level::Bad,
+            "quarantined" => Level::Warn,
+            "passed" => Level::Ok,
+            _ => Level::Neutral,
+        }
+    }
+}
+
 /// A suite's state or a test's result in the order they list: the worst first.
 fn rank_of(result: &str) -> u8 {
     match result {
@@ -185,6 +197,8 @@ impl Row for Case {
     const COLUMNS: &'static [&'static str] = &["result", "name", "time"];
     const STATES: &'static [&'static str] = RESULTS;
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["name"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("time", Sum::Secs)];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["result", "time"];
     const STATUS: &'static str = "result";
@@ -224,6 +238,12 @@ impl Row for Suite {
     ];
     const STATES: &'static [&'static str] = RESULTS;
     const FACETS: &'static [&'static str] = &["tier"];
+    const KEY: &'static [&'static str] = &["tier", "suite"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("tests", Sum::Count),
+        ("failed", Sum::Count),
+        ("time", Sum::Secs),
+    ];
     const LEAD: &'static str = "suite";
     const GLANCE: &'static [&'static str] = &["state", "tier", "failed"];
     const STATUS: &'static str = "state";
@@ -353,6 +373,20 @@ impl Loaded {
         out
     }
 
+    /// Every failed test with its suite, suite by suite in listed order, then in each report's
+    /// order: what `hub-cases failed` prints for a reader outside the hub (ci-failures.py).
+    pub fn failed(&self) -> Vec<(&Suite, &Case)> {
+        self.suites
+            .iter()
+            .flat_map(|s| {
+                s.cases
+                    .iter()
+                    .filter(|c| c.result == "failed")
+                    .map(move |c| (s, c))
+            })
+            .collect()
+    }
+
     /// The tests of one suite the view keeps, worst first and then in the report's order unless
     /// it sorts, with the summary over every one and its links in that order; a surface pages
     /// them (`table::page`).
@@ -365,7 +399,7 @@ impl Loaded {
         if view.sort.is_empty() {
             cases.sort_by_key(|c| rank_of(&c.result));
         }
-        table.links = crate::table::links(&cases);
+        table.beside(&cases);
         Some((cases, table))
     }
 }

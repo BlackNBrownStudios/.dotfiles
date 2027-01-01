@@ -31,13 +31,12 @@ let now = null;
 let nowLive = null;
 // A read with view keys answers as one without: what each key cuts is settings.rs's, tested there.
 const reply = (url, init, write = () => done) => { const path = url.split("?")[0]; return path === "/api/settings" ? json(served(now)) : path === "/api/settings/projects" ? json(servedProjects(now)) : path === "/api/settings/live" ? json(servedLive(nowLive)) : write(url, init); };
-let prompts = [], yes = true;
 let answer = () => done;
 const ctx = vm.createContext({
   console,
-  confirm: (m) => { prompts.push(m); return yes; },
   document: doc,
   window: { addEventListener() {} },
+  CSS: { escape: (s) => s },
   URLSearchParams,
   setInterval: () => 0,
   clearInterval() {},
@@ -47,12 +46,23 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "page.js", "settings-live.js", "setrow.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "select.js", "log.js", "infra.js", "ci.js", "actions.js", "page.js", "alerts.js", "settings-live.js", "setrow.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 // intake.js reads queue.js's trace path; the panel under test needs only the constant.
 vm.runInContext('const INTAKE_TRACE_API = "/api/log/intake";', ctx);
 for (const f of ["intake.js", "dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const tick = () => new Promise((r) => setImmediate(r));
+// The action table's rows this page's bars draw (GET /api/action), held so no bar reads them.
+const TARGET = { name: "target", kind: "word", required: true };
+ctx.actionRowsSet = [
+  { name: "promote", label: "Promote it", describe: "open the PR", confirm: "once", on: "setting", params: [TARGET] },
+  { name: "renew", label: "Renew", describe: "renew the lease", confirm: "once", on: "lease", params: [] },
+  { name: "hold-release", label: "Release", describe: "end the hold", confirm: "once", on: "hold", params: [TARGET] },
+];
+run("AB.rows = actionRowsSet");
+// A press on bar `key`'s button, as actbar.js's click listener hands it over.
+const abPress = (key, d) => run(`abPress(${JSON.stringify(key)}, ${JSON.stringify(d)})`);
+const bar = (key) => run(`abInner(${JSON.stringify(key)})`);
 const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v });
 const refuse = (words) => ({ ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => words });
 
@@ -202,10 +212,10 @@ test("the page opens on the Fleet strip with the tally and keys it is sent, ever
   run("settingsRender()");
   assert.match(box.innerHTML, /value="20">.*?<\/span><\/div><div class="c1 muted">in force: 9<\/div><\/td>/s, "a draft off it says what is in force under the input");
   assert.match(h, /<td><span class="cchip state ok">Override since Mon 09:00<\/span><\/td><td class="muted">hand<\/td><td class="muted">Mon 09:00<\/td><td class="muted">pace\.PACE_SLACK_PCT<\/td><\/tr>/, "its source, who, since and key, each a cell");
-  assert.doesNotMatch(h, /data-k="set:|class="sdet"|data-hist=|data-promote=/, "no fold per key, no detail and no per-key History until a row opens");
+  assert.doesNotMatch(h, /data-k="set:|class="sdet"|data-hist=|data-abn="promote"/, "no fold per key, no detail and no per-key History until a row opens");
   const o = opened();
   assert.match(o, /<tr class="wdet"><td colspan="7"><div class="sdet"><div>How far past the line a session may start\.<\/div><div class="cline"><b>Default<\/b> 5<\/div><div class="cline"><b>Range<\/b> 0 to 50<\/div><div class="cline"><b>Read by<\/b> claude-acct room<\/div><div class="cline"><b>Scope<\/b> fleet<\/div>/);
-  assert.match(o, /data-promote="pace\.PACE_SLACK_PCT"[^>]*>Promote<\/button> opens the PR/, "a standing override offers Promote on its opened row");
+  assert.match(o, /data-abar="promote:pace\.PACE_SLACK_PCT"><button class="btn sm" data-abn="promote"[^>]*>Promote<\/button><\/span> opens the PR/, "a standing override offers Promote on its opened row");
   assert.doesNotMatch(opened(), /class="sdet"/, "a second click shuts it");
 });
 
@@ -306,9 +316,9 @@ test("End on the row ends what is in force; the opened row lists each window wit
   assert.match(h, /data-set="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:set" data-lock="set:pace\.PACE_SLACK_PCT">Set<\/button> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button>/, "the row's End is the window in force");
   assert.match(h, /<td><span class="cchip state warn">Window to Tue 22:00<\/span><\/td><td class="muted">hand<\/td><td class="muted">Mon 09:00<\/td>/, "a window's source says when it ends");
   const o = opened();
-  assert.match(o, /<div class="cline"><b>400<\/b> from Mon 14:02 until Tue 22:00, by agent-web <span class="cchip state ok">In force<\/span> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
-  assert.match(o, /<div class="cline"><b>9<\/b>, by hand <span class="cchip state">Shadowed<\/span> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:end:" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
-  assert.match(o, /<div class="cline"><b>5<\/b>, by config file <span class="cchip state">Default<\/span><\/div>/);
+  assert.match(o, /<div class="stline"><span class="cchip state ok">In force<\/span> <b>400<\/b> from Mon 14:02 until Tue 22:00, by agent-web <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
+  assert.match(o, /<div class="stline"><span class="cchip state">Shadowed<\/span> <b>9<\/b>, by hand <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:end:" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
+  assert.match(o, /<div class="stline"><span class="cchip state">Default<\/span> <b>5<\/b>, by config file<\/div>/);
   assert.doesNotMatch(show(page([item({ source: "default", source_text: sub("default"), schedule: [] })])), /data-end=/, "a default has no End");
 });
 
@@ -596,13 +606,14 @@ const showLive = (l, arg = "switches") => {
   nowLive = l; now = page([item()]);
   run(`st.tab = 'settings'; st.arg = '${arg}'`);
   Object.assign(run("sset"), { data: served(now), err: null, open: {}, draft: {}, msg: {}, hist: {} });
-  Object.assign(run("slive"), { data: servedLive(l), err: null, msg: {}, ask: "", draft: { hours: "4", holdReason: "" }, toast: null, lease: { out: "", err: "" } });
+  Object.assign(run("slive"), { data: servedLive(l), err: null, msg: {}, draft: { hours: "4", holdReason: "" }, toast: null });
+  run("Object.keys(AB.bars).forEach(abForget)");
   run("settingsRender()");
   asked = [];
   answer = () => done;
   return box.innerHTML;
 };
-const lclick = (lk, la = "", yes = false) => click({ lk, la, ...(yes ? { yes: "" } : {}) });
+const lclick = (lk, la = "") => click({ lk, la });
 const posted = () => asked.filter(([u, b]) => b !== undefined);
 
 test("the strip has the two inner tabs, neither Intake, Projects nor Watches (on Alerts), and Switches draws in its own group", () => {
@@ -636,12 +647,15 @@ test("a hold asks for a span and posts the action table's hold-set on the resour
   fire("input", { target: { dataset: { lf: "holdResource" }, value: "" } });
   h = showLive(live({ holds: { error: null, hours: [1, 4, 12, 24], rows: [holdRow(), holdRow({ resource: "mac-desktop", kind: "claim", can_release: false })] } }));
   assert.match(h, /its holder releases it/, "a claim has no Release");
-  assert.equal(h.match(/data-lk="release"/g).length, 1);
-  lclick("release", "dispatch");
-  assert.deepEqual(posted(), []);
-  lclick("release", "dispatch", true);
+  assert.equal(h.match(/data-abn="hold-release"/g).length, 1);
+  abPress("hold:dispatch", { abn: "hold-release" });
+  assert.match(bar("hold:dispatch"), /Release the hold on dispatch\? What waited on it goes on\./);
+  await tick();
+  assert.deepEqual(posted(), [], "the first click only asks");
+  abPress("hold:dispatch", { abgo: "" });
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]);
+  assert.deepEqual(posted()[0], ["/api/action/hold-release", JSON.stringify({ confirm: true, target: "dispatch" })]);
+  assert.ok(asked.some(([u, b]) => b === undefined && u.startsWith("/api/settings/live")), "and the switches are read again");
 });
 
 test("Switches' Stages is one line to Flow, where each stage's switch and hold are; a held stage is named there, not under Holds (ar-7723)", () => {
@@ -863,30 +877,34 @@ test("a failed hours re-read keeps the last hours under a stale panel, and the r
 test("Promote runs the action table's promote once confirmed and shows what it printed; a no runs nothing", async () => {
   show(page([item()]));
   opened();
-  asked = []; prompts = []; yes = false;
-  click({ promote: KEY });
+  asked = [];
+  const ask = `promote:${KEY}`;
+  abPress(ask, { abn: "promote" });
+  assert.match(bar(ask), new RegExp(`Open the PR that makes ${KEY.replaceAll(".", "\\.")} .* its conf default\\?`));
+  abPress(ask, { abno: "" });
   await tick();
-  assert.equal(prompts.length, 1);
   assert.deepEqual(posted(), [], "a no runs nothing");
-  yes = true;
   answer = (url) => (url === "/api/action/promote" ? json({ action: "setting.promoted", output: "opened PR #9" }) : done);
-  click({ promote: KEY });
+  abPress(ask, { abn: "promote" });
+  abPress(ask, { abgo: "" });
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/action/promote", JSON.stringify({ target: KEY, confirm: true })]);
-  assert.match(box.innerHTML, /opened PR #9/);
+  assert.deepEqual(posted()[0], ["/api/action/promote", JSON.stringify({ confirm: true, target: KEY })]);
+  assert.match(bar(ask), /opened PR #9/);
   answer = () => done;
 });
 
 test("Renew lease asks, runs the action table's renew and shows what fleet-lease said", async () => {
   showLive(live());
-  assert.match(box.innerHTML, /<div class="set-row"><b>Fleet lease<\/b><button class="btn sm" data-renew data-pending="live:renew">Renew lease<\/button><\/div>/);
-  prompts = []; yes = true;
+  assert.match(box.innerHTML, /<div class="set-row"><b>Fleet lease<\/b><span class="abar" data-abar="live:lease"><button class="btn sm" data-abn="renew"[^>]*>Renew lease<\/button><\/span><\/div>/);
   answer = (url) => (url === "/api/action/renew" ? json({ action: "lease.renewed", output: "held by this machine\nuntil 05:10" }) : done);
-  click({ renew: "" });
+  abPress("live:lease", { abn: "renew" });
+  await tick();
+  assert.match(bar("live:lease"), /Renew the fleet lease from this machine\?/);
+  assert.deepEqual(posted(), [], "the first click only asks");
+  abPress("live:lease", { abgo: "" });
   await tick(); await tick(); await tick();
-  assert.equal(prompts.length, 1);
   assert.deepEqual(posted()[0], ["/api/action/renew", JSON.stringify({ confirm: true })]);
-  assert.match(box.innerHTML, />Renew lease<\/button><span class="muted wrap">held by this machine, until 05:10<\/span><\/div>/, "what fleet-lease said follows Renew");
+  assert.match(bar("live:lease"), />Renew lease<\/button><div class="msg">Renew lease: done\.<\/div><pre class="joblog">held by this machine\nuntil 05:10<\/pre>/, "what fleet-lease said follows Renew");
   answer = () => done;
 });
 

@@ -143,7 +143,7 @@ fn argv<'a>(verb: &'a str, opts: &'a [String]) -> Vec<&'a str> {
 fn run_now(f: &Path, verb: &str, opts: &[String]) -> i32 {
     let r = READ.call(&argv(verb, opts)).run_shown();
     if r.rc == 0 {
-        let _ = files::replace(f, &r.out);
+        files::report_write(f, files::replace(f, &r.out));
         let _ = fs::remove_file(with(f, "err"));
     }
     io::out(&r.out);
@@ -155,11 +155,14 @@ fn run_now(f: &Path, verb: &str, opts: &[String]) -> i32 {
 fn refresh(f: &Path, verb: &str, opts: &[String]) -> bool {
     let r = READ.call(&argv(verb, opts)).run();
     if r.rc == 0 {
-        let _ = files::replace(f, &r.out);
+        if !files::report_write(f, files::replace(f, &r.out)) {
+            return false;
+        }
         let _ = fs::remove_file(with(f, "err"));
         return true;
     }
-    let _ = files::replace(&with(f, "err"), r.err + &r.out);
+    let err = with(f, "err");
+    files::report_write(&err, files::replace(&err, r.err + &r.out));
     false
 }
 
@@ -210,15 +213,15 @@ fn hop(holder: &str, verb: &str, args: &[String]) -> i32 {
     let err = err.trim_end_matches('\n');
     if rc != hosts::SSH_LOST {
         if !err.is_empty() {
-            eprintln!("{err}");
+            crate::stream::err_line(err);
         }
         return rc;
     }
     let group = hosts::Cfg::from_env().group;
     let (why, _) = hosts::ssh_why(holder, err, &group, hosts::agent_state);
     // a failure with no ssh line may be the holder's own command exiting 255: keep what it wrote
-    if why.ends_with("no ssh line says why") && !err.is_empty() {
-        eprintln!("{err}");
+    if hosts::ssh_cause(err, &group) == hosts::SshCause::Unknown && !err.is_empty() {
+        crate::stream::err_line(err);
     }
     let line = format!("unreadable: {verb} answers on the fleet lease holder, and {why} (rc 255)");
     if args.iter().any(|a| a == "--json") {

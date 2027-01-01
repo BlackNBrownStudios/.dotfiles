@@ -3,9 +3,9 @@
 //! names (P10); every message, exit code and environment variable they read is kept.
 //!
 //! The shared parts live here: the two checkouts and the skills dir (dotfiles-repos.sh), the machine
-//! role (machine-role.sh), stow's ignore rules, the relative link text stow writes (stow-link.sh)
-//! and the crate links of `.local/bin` (crate-links.sh). Those two bash libs stay for bootstrap, which runs
-//! before this front is built (first-link.sh, the installer, dotfiles-autopull); every other bash caller
+//! role (machine.env, which machine-role.sh reads for bash), stow's ignore rules, the relative link text stow writes (stow-link.sh, now the test oracle for it)
+//! and the crate links of `.local/bin` (crate-links.sh). The other bash libs stay for bootstrap, which runs
+//! before this front is built (fleet-bootstrap, the installer, dotfiles-autopull); every other bash caller
 //! calls a verb here (`dotfiles-deploy link`, `stop-gone`).
 
 pub mod classify;
@@ -21,7 +21,7 @@ mod tests;
 
 use agent_core::forge::remote::git as git_text;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub use report::cli;
 
@@ -45,17 +45,26 @@ pub fn skills_dir() -> String {
     crate::var_or("CLAUDE_SKILLS", &format!("{}/.claude/skills", home()))
 }
 
-/// `work` on a work machine: `machine-role` beside this front says so (it reads
-/// `$DOTFILES_MACHINE_ENV`, default `~/.config/dotfiles/machine.env`). Err when the role cannot
-/// be read: no checkout beside the binary, or machine-role failed.
+/// `work` on a work machine: `$DOTFILES_MACHINE_ENV` (default `~/.config/dotfiles/machine.env`, the
+/// file `.ai-rc` and machine-role.sh source) sets `DOTFILES_ROLE=work`. No file is a personal machine.
+/// Err when the file is there but cannot be read, so a deploy tool refuses rather than guess.
 pub fn is_work() -> Result<bool, String> {
-    let local = fleet_base::checkout::local()?;
-    let mut cmd = Command::new(local.join("bin/machine-role"));
-    cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    match fleet_base::code_and_out(&mut cmd) {
-        (0, out) => Ok(out.trim() == "work"),
-        (rc, _) => Err(format!("machine-role exited {rc}")),
+    let env = crate::var_or(
+        "DOTFILES_MACHINE_ENV",
+        &format!("{}/.config/dotfiles/machine.env", home()),
+    );
+    match std::fs::read_to_string(&env) {
+        Ok(text) => Ok(role(&text) == "work"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{env}: {e}")),
     }
+}
+
+/// The `DOTFILES_ROLE` a machine.env sets, as sourcing it would; empty when it sets none.
+fn role(text: &str) -> String {
+    agent_core::conf::kv(text, &["DOTFILES_ROLE"], &home())
+        .remove("DOTFILES_ROLE")
+        .unwrap_or_default()
 }
 
 /// The refusal a fleet deploy tool gives on a work machine, where work-deploy deploys: Some(exit).
@@ -76,12 +85,8 @@ pub fn refuse_work(tool: &str) -> Option<i32> {
 
 /// `git -C dir args`: its stdout when it exits 0, stderr dropped.
 pub fn git(dir: &str, args: &[&str]) -> Option<Vec<u8>> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+    let mut cmd = agent_core::forge::remote::git_cmd(dir, args);
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
     match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => Some(o.stdout),
         _ => None,
@@ -163,11 +168,7 @@ pub fn dirname(p: &str) -> String {
     }
 }
 
-/// `basename p`.
-pub fn basename(p: &str) -> String {
-    let t = p.trim_end_matches('/');
-    t.rsplit('/').next().unwrap_or(t).to_string()
-}
+pub use agent_core::names::basename;
 
 /// is_repo_root: `dir` is a checkout's toplevel, not a directory inside one.
 pub fn is_repo_root(dir: &str) -> bool {

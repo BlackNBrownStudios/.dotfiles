@@ -43,7 +43,7 @@ add_rows() {
   awk -v rows="$f.rows" '{ print } /^  its note$/ { while ((getline l < rows) > 0) print l }' "$f" > "$f.n" && mv "$f.n" "$f" && rm -f "$f.rows"
 }
 
-# A stub agent-queue on PATH running <body>, its store ops the real binary's (renumber's plan-row-follow).
+# A stub agent-queue on PATH running <body>, its store ops the real binary's.
 aq_stub() {
   mkdir -p "$SANDBOX/bin"
   printf '#!/usr/bin/env bash\n[ "$1" != store ] || exec "$AQ_REAL" "$@"\n%s\n' "$1" > "$SANDBOX/bin/agent-queue"
@@ -208,7 +208,7 @@ notes_append() {
   local want held
   want=$(grep -rhoE '"[.a-z_]+\.lock"|LOCK: &str = "[a-z_]+"' "$REPO_ROOT/.local/src/notes-cli/src" | sed -E 's/.*"([.a-z_]+)"$/\1/; /\.lock$/!s/$/.lock/' | sort -u)
   [ -n "$want" ]
-  held=$(sed -n '/^    WRITE_LOCKS=("/,/)$/p' "$BIN" | grep -oE '/[.a-z_]+\.lock"' | tr -d '/"' | sort -u)
+  held=$(sed -n '/^const NOTES_LOCKS/,/^];/p' "$REPO_ROOT/.local/src/fleet/src/store_sync/engine.rs" | grep -oE '"[.a-z_]+\.lock"' | tr -d '"' | sort -u)
   run comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$held")
   assert_output ""
 }
@@ -347,7 +347,9 @@ case "$1" in
   store) exec "$AQ_REAL" "$@" ;;
   list) printf '%s\n' '{"slug":"a-item","row":"agent-runtime:ar-6819","task":"canary ascii install windows readme"}' \
     '{"slug":"b-item","row":"agent-runtime:ar-6819","task":"land orphaned private pull request\nmore"}' \
-    '{"slug":"other","row":"agent-runtime:ar-6818","after":"zero ar-6819","task":"base row"}' ;;
+    '{"slug":"other","row":"agent-runtime:ar-6818","after":"zero ar-6819","task":"base row"}'
+    [[ "$*" != *active,done\ --since\ 20* ]] || printf '%s\n' '{"slug":"b-done","state":"done","file":"/q/done/d/b-done.md","row":"agent-runtime:ar-6819","task":"land orphaned private pull request"}' \
+      '{"slug":"a-done","state":"done","file":"/q/done/d/a-done.md","row":"agent-runtime:ar-6819","after":"ar-6819","task":"canary ascii install windows readme"}' ;;
   rehome) echo "$*" >> "$AQ_LOG"; [ ! -f "$AQ_LOG.fail" ] || exit 1; echo "${10}: row $4:$8" ;;
 esac
 STUB
@@ -361,20 +363,22 @@ STUB
   assert_success
   run origin_file "$BOARD"
   assert_line --partial "land orphaned private pull request #c1 <!-- id:ar-6820 run:1130 -->"
+  # b's done item follows too: it kept naming a's open row, a landing merged_open_rows read as a lost close (ar-13375).
   run cat "$SANDBOX/aq.log"
-  assert_output "rehome ar-6819 --from agent-runtime --board agent-runtime --to ar-6820 --slug b-item"
+  assert_output "rehome ar-6819 --from agent-runtime --board agent-runtime --to ar-6820 --slug b-item
+rehome ar-6819 --from agent-runtime --board agent-runtime --to ar-6820 --slug b-done --file /q/done/d/b-done.md"
   grep -q "renumber: b-item works agent-runtime:ar-6819, now ar-6820, and rehome failed" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
   # An item that waits after the old id is named, not moved: nothing on it says which row it meant.
   grep -q "renumber: agent-runtime:ar-6819 is now ar-6820, and other waits after ar-6819; .* agent-queue set <slug> after=ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
   rm "$AQ_LOG.fail"
   run sync_on b
   assert_success
-  [ "$(wc -l < "$SANDBOX/aq.log")" = 2 ]
+  [ "$(wc -l < "$SANDBOX/aq.log")" = 4 ]
   grep -q "renumber: b-item follows its row agent-runtime:ar-6819 to ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
   # Once followed, no merge is read twice.
   run sync_on b
   assert_success
-  [ "$(wc -l < "$SANDBOX/aq.log")" = 2 ]
+  [ "$(wc -l < "$SANDBOX/aq.log")" = 4 ]
 }
 
 # ar-10171: plan-epic-propose filed ar-10161 for the kblab plan, razer took ar-10161 the same second, and the

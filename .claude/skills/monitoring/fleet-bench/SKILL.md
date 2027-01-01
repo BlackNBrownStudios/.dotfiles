@@ -29,7 +29,7 @@ Use for "how accurate are the ETAs", "when will agent-N be done", "is work comin
 
 ## Which verb answers what
 
-`fleet-bench --help` is the flag reference for every verb, in the code (`.local/src/fleet-bench/fleet-bench`). This table is the router; the references say how to read the output.
+`fleet-bench --help` is the flag reference for every verb, in the code (`.local/src/fleet/src/bench/usage.txt`). This table is the router; the references say how to read the output.
 
 | Question | Verb | Read |
 |---|---|---|
@@ -54,7 +54,7 @@ Three runners run the bench, all confs in the private repo's `.config/agentctl/a
 - `nightly-measure` (02:30): its `fleet-review` step is `fleet-bench review`, after the session-outcomes step.
 - `briefing` (06:45 and 18:45, `agentctl-briefing`): the morning run carries the scorecard page and runs `asks --write`, and on Mondays `fleet-triage retro`; the evening run stores the comms snapshot.
 
-`fleet-triage triage` runs from every `fleet-dispatch run` pass (`.local/src/fleet-dispatch/lib/pass.sh`). Nothing registers with `fleet-liveness` by hand: `kblab runners liveness` takes every enabled conf with a `SCHEDULE` or `AUTOSTART`, so a bench runner left STALLED or FAILED is named by the watch. Each runner publishes its outcome under its own name through `agent-proof.sh`'s `proof_report`; the contract is DREAMING.md "Fleet bench".
+`fleet-triage triage` runs from every `fleet-dispatch run` pass (`.local/src/fleet/src/dispatch/pass.rs`). Nothing registers with `fleet-liveness` by hand: `kblab runners liveness` takes every enabled conf with a `SCHEDULE` or `AUTOSTART`, so a bench runner left STALLED or FAILED is named by the watch. Each runner publishes its outcome under its own name through `agent-proof.sh`'s `proof_report`; the contract is DREAMING.md "Fleet bench".
 
 - `sample`: WORKED when it wrote lines, NOOP when no session is live, FAILED (exit 1) when `fleet-sessions` failed. A failed pass writes nothing, so the history has a gap and every number around it stays correct.
 - `review`: WORKED when it counted a PR, NOOP when nothing new merged, FAILED (exit 1) when `gh` failed while counting.

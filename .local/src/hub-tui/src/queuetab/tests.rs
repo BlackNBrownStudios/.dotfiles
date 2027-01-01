@@ -856,10 +856,10 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
         "below the queue\n{s}"
     );
     assert!(!s.contains("bar-17"), "no row shows while folded\n{s}");
-    assert!(text(&q, &QueueView::default(), 200).contains("No candidates: not read"));
+    assert!(text(&q, &QueueView::default(), 200).contains("Candidates not read not read"));
     let err = Err("no snapshot yet, the next dispatch pass writes one".to_string());
     assert!(text_with(&q, &QueueView::default(), Some(&err), 200)
-        .contains("No candidates: no snapshot yet, the next dispatch pass writes one"));
+        .contains("Candidates not read no snapshot yet, the next dispatch pass writes one"));
     let mut stamped = cands();
     let today = chrono::Local::now()
         .date_naive()
@@ -1093,6 +1093,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
         moves: vec![],
         question: None,
         said: vec![],
+        merge_queue: None,
     };
     v.follow(hub_core::flow::Pick::Node(&n));
     assert_eq!(v.gates_open, None);

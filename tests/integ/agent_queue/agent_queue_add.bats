@@ -71,8 +71,8 @@ load 'common'
   [ "$(jq -r .weight <<<"$("$AQ" show old --json)")" = heavy ]
 }
 
-@test "list and show read a hand-edited header the way fm_get does" {
-  # The listing reads headers in the items engine (src/queue/items.rs), the verbs in fm_get: a hold and a
+@test "list and show read a hand-edited header by its first line of a key" {
+  # The listing reads headers in the items engine (src/queue/items.rs), the verbs in queue/store.rs: a hold and a
   # weight take a key's first line, with or without a space after the colon.
   mkdir -p "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/done/2026-11-07"
   printf 'slug: a\nproject: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\nafter:gone\nafter: b\n:odd\n::x\n---\ntask a\n\nmore\n\n' \
@@ -278,20 +278,20 @@ load 'common'
   run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
   assert_failure 4
   assert_output --partial "g-1 already finished ok ("
-  # a reopen before that item finished is its own work, and a log it cannot read refuses, as before
-  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '-1 day' -Iseconds)" > "$NOTES_FIXTURE/reopened.jsonl"
+  # a reopen stamped on the row before that item finished is its own work, and a board it cannot read refuses, as before
+  reopened_row g-1 '-1 day'
   run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
   assert_failure 4
-  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '+1 min' -Iseconds)" >> "$NOTES_FIXTURE/reopened.jsonl"
-  touch "$NOTES_FIXTURE/log.rc"
+  reopened_row g-1 '+1 min'
+  touch "$NOTES_FIXTURE/board.rc"
   run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
   assert_failure 4
-  # triage reopened the row after the ok close: new work, on the slug and on the row
-  rm "$NOTES_FIXTURE/log.rc"
+  # triage reopened the row after the ok close (its marker's reopened: stamp, any host's): new work, on the slug and on the row
+  rm "$NOTES_FIXTURE/board.rc"
   run "$AQ" add --project game --from board:game:g-1 --slug g-1 "x"
   assert_success
   # a row whose newest item was returned (cancelled) passes, whatever an older item on it did
-  rm "$NOTES_FIXTURE/reopened.jsonl"   # the stub answers every row with it
+  rm "$NOTES_FIXTURE/board.json"
   "$AQ" add --project game --from board:game:g-2 --slug g-2 "y" >/dev/null
   "$AQ" move g-2 done --status ok >/dev/null
   run "$AQ" add --project game --from board:game:g-2 --slug third-g-2 "y"
@@ -310,13 +310,13 @@ load 'common'
   "$AQ" move g-1 done --status ok >/dev/null 2>&1
   rm "$NOTES_FIXTURE/done.rc"
   : > "$NOTES_FIXTURE/calls.log"
-  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '+1 min' -Iseconds)" > "$NOTES_FIXTURE/reopened.jsonl"
+  reopened_row g-1 '+1 min'
   run "$AQ" reclose game:g-1
   assert_failure 1
-  touch "$NOTES_FIXTURE/log.rc"
+  touch "$NOTES_FIXTURE/board.rc"
   run "$AQ" reclose game:g-1
   assert_failure 2
-  rm "$NOTES_FIXTURE/log.rc" "$NOTES_FIXTURE/reopened.jsonl"
+  rm "$NOTES_FIXTURE/board.rc" "$NOTES_FIXTURE/board.json"
   ! grep -q ' done ' "$NOTES_FIXTURE/calls.log" || fail "a reopened or unread row was closed"
   run "$AQ" reclose game:g-1
   assert_success

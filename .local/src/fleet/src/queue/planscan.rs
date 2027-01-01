@@ -401,7 +401,7 @@ pub(super) fn brief_at(d: &str) -> Option<(String, &str)> {
         let mut end = 0;
         loop {
             let t = &r[end..];
-            let dg = t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len());
+            let dg = plan::Label::len_at_start(t);
             if dg == 0 {
                 break;
             }
@@ -457,15 +457,17 @@ fn details_text(r: &Value) -> String {
     d.replace(['\t', '\n'], " ")
 }
 
-/// Whether a tag holds the row back: after, at, ask, pr, hold, rbw, nightly or outbox.
+/// Whether a tag holds its row back: after, at, ask, pr, hold, rbw, nightly, ci or outbox.
+pub(super) fn is_gate(t: &str) -> bool {
+    [
+        "after", "at", "ask", "pr", "hold", "rbw", "nightly", "ci", "outbox",
+    ]
+    .iter()
+    .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
+}
+
 fn is_gated(tags: &[String]) -> bool {
-    tags.iter().any(|t| {
-        [
-            "after", "at", "ask", "pr", "hold", "rbw", "nightly", "outbox",
-        ]
-        .iter()
-        .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
-    })
+    tags.iter().any(|t| is_gate(t))
 }
 
 /// plan_phase_rows: each open or started board row that stands for phases of `plan`.
@@ -594,6 +596,12 @@ mod tests {
             brief_at("Phase 12 of the plan /p/a.md"),
             Some(("12".into(), "/p/a.md"))
         );
+        assert_eq!(
+            brief_at("Phases 1b and 13a of the plan /p/a.md"),
+            Some(("1b 13a".into(), "/p/a.md")),
+            "a sub-phase is a phase (ar-12921)"
+        );
+        assert_eq!(brief_at("Phase 1bc of the plan /p/a.md"), None);
         assert_eq!(brief_at("xPhase 3 of the plan /p/a.md"), None);
         assert_eq!(brief_at("Phase 3 of /p/a.md"), None);
     }

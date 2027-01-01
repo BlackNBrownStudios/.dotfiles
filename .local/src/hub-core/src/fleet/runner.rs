@@ -324,10 +324,8 @@ fn own_calls(
     errors: &mut Vec<String>,
 ) -> (Vec<(String, Call, String)>, PageCalls) {
     let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
-    let (calls_text, cut) = tail(&paths.calls, CALLS_WEEK_TAIL).unwrap_or_else(|e| {
-        errors.push(format!("calls: {e}"));
-        Default::default()
-    });
+    let (calls_text, cut, unread) = rotated::tail(&paths.calls, CALLS_WEEK_TAIL);
+    errors.extend(unread.map(|e| format!("calls: {e}")));
     // The file is in write order, so its first line is the tail's oldest. Only this runner's
     // lines are parsed: a name is `valid`, so its line carries it unescaped.
     let oldest = calls_text
@@ -545,22 +543,17 @@ type Runs = (Vec<Job>, u32, u32, u32, Vec<Day>, Option<i64>);
 /// The runner's ledger runs in the window, a running one from its sidecar first, newest first.
 fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
     let ledger = paths.jobs.agentctl.join("runs.jsonl");
-    let mut mine: Vec<Job> = match jobs::read_or_empty(&ledger) {
-        Ok(t) => {
-            let (all, bad) = jobs::parse_agentctl_ledger(&t, at - RUN_DAYS * DAY);
-            if bad > 0 {
-                errors.push(format!(
-                    "runs: {bad} unreadable line(s) in {} skipped",
-                    ledger.display()
-                ));
-            }
-            all.into_iter().filter(|j| j.job == name).collect()
-        }
-        Err(e) => {
-            errors.push(format!("runs: {e}"));
-            vec![]
-        }
-    };
+    let since = at - RUN_DAYS * DAY;
+    let (text, unread) = rotated::runs(&ledger, since as f64);
+    errors.extend(unread.map(|e| format!("runs: {e}")));
+    let (all, bad) = jobs::parse_agentctl_ledger(&text, since);
+    if bad > 0 {
+        errors.push(format!(
+            "runs: {bad} unreadable line(s) in {} skipped",
+            ledger.display()
+        ));
+    }
+    let mut mine: Vec<Job> = all.into_iter().filter(|j| j.job == name).collect();
     mine.sort_by_key(|j| std::cmp::Reverse(j.finished));
     let today = local_day(at);
     let mut days: Vec<Day> = (0..RUN_DAYS)
@@ -611,6 +604,7 @@ fn running(state: &Path, name: &str, at: i64) -> Option<Job> {
         name: name.to_string(),
         out: (n(2), None),
         err: (n(3), None),
+        ran: None,
     });
     if let Some(inv) = f.get(1).filter(|v| **v != "-") {
         j.detail = Shown::note(&format!("inv {}", &inv[..inv.len().min(8)]));
@@ -733,7 +727,7 @@ pub fn watch_dirs(home: &str, var: impl Fn(&str) -> String) -> (PathBuf, PathBuf
 
 /// Where `watch-companion-loop quarantine` keeps each watch's quarantine: what `SENTINEL_QUARANTINE`
 /// says, else the store every machine clones, so whichever machine holds the fleet lease reads the one
-/// record (sentinel-watch.sh `watch_quarantine_dir`; ar-7628).
+/// record (sentinel-watch.sh `watch_quarantine_dir`).
 pub fn quarantine_dir(home: &str, var: impl Fn(&str) -> String) -> PathBuf {
     Some(var("SENTINEL_QUARANTINE"))
         .filter(|v| !v.is_empty())
@@ -1143,7 +1137,8 @@ mod tests {
             Some(jobs::LogRef::Runner {
                 name: "inbox-triage".into(),
                 out: (40, None),
-                err: (7, None)
+                err: (7, None),
+                ran: None,
             })
         );
         assert_eq!(
@@ -1151,7 +1146,8 @@ mod tests {
             Some(jobs::LogRef::Runner {
                 name: "inbox-triage".into(),
                 out: (20, Some(40)),
-                err: (0, Some(0))
+                err: (0, Some(0)),
+                ran: Some((T - 3600, T - 3570)),
             })
         );
         assert_eq!((r.runs_total, r.failed_total), (2, 1));

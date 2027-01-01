@@ -38,11 +38,13 @@ rs() { printf '%s\n' "$@" >>"$R/.local/src/k/src/lib.rs"; }
   assert_success
 }
 
-@test "sh-fn: a test, a comment line or a .md file is no caller" {
+@test "sh-fn: a test, a comment line, a .md file or an Owners row is no caller" {
   printf '%s\n' 'dead_fn() { :; }' >>"$R/.local/lib/a.sh"
   printf '%s\n' 'dead_fn' >"$R/tests/t.bats"
   printf '%s\n' '  # dead_fn is described here' '// dead_fn in a Rust comment' >>"$R/.local/bin/tool"
   printf '%s\n' 'Run `dead_fn`.' >"$R/doc.md"
+  mkdir -p "$R/.config/fact-owners"
+  printf '%s\n' '{"rows": [{"writer": "`.local/lib/a.sh:dead_fn`"}]}' >"$R/.config/fact-owners/owners.json"
   lint
   assert_failure
   assert_output --partial 'sh-fn dead_fn: defined'
@@ -186,4 +188,73 @@ rs() { printf '%s\n' "$@" >>"$R/.local/src/k/src/lib.rs"; }
   run python3 -I "$LINT" --root "$R" --callers "$C" --baseline "$B"
   assert_success
   assert_output ''
+}
+
+# fleet_cli -> a fleet crate whose agent-core group `grp` answers `one` and `two`, and a store op `old-op`, in the repo
+fleet_cli() {
+  local f="$R/.local/src/fleet/src"
+  mkdir -p "$f/core_cli" "$f/bench"
+  printf '%s\n' 'match g {' '    "grp" => grp::run(rest),' '}' >"$f/core_cli/mod.rs"
+  printf '%s\n' '//! `agent-core grp two` is described here' 'fn run(rest: &[&str]) {' '    match rest {' \
+    '        ["one", x] => { say(x); 0 }' '        ["two"] => 0,' '    }' '}' '#[cfg(test)]' \
+    'mod tests { fn t() { core("grp", "two"); } }' >"$f/core_cli/grp.rs"
+  printf '%s\n' 'match c.op.as_str() {' '    "old-op" => 0,' '}' >"$f/bench/cli.rs"
+  printf '%s\n' 'cargo run --manifest-path .local/src/fleet/Cargo.toml' 'agent-core grp one x' 'fleet-bench store old-op' >>"$R/.local/bin/tool"
+}
+
+@test "verb, the negative control: a verb only its own module, its unit test and a comment name fails; a bats case or a skill's command passes it" {
+  fleet_cli
+  printf '%s\n' '# agent-core grp two' >>"$R/.local/bin/tool"
+  lint
+  assert_failure
+  assert_output 'verb agent-core:grp:two: a CLI verb no tracked file calls (.local/src/fleet/src/core_cli/grp.rs): delete it, or give it a caller'
+  printf '%s\n' '  run "$BIN/agent-core" grp two' >"$R/tests/t.bats"
+  lint
+  assert_success
+  rm "$R/tests/t.bats"
+  printf '%s\n' 'The grp two words, with no command before them, are prose.' >"$R/doc.md"
+  lint
+  assert_failure
+  printf '%s\n' 'Run `agent-core grp two`.' >"$R/doc.md"
+  lint
+  assert_success
+}
+
+@test "verb: an argv list and a shell helper that forwards to the group are callers" {
+  fleet_cli
+  printf '%s\n' 'f = ["agent-core", "grp", "two"]' >"$R/.local/bin/argv"
+  printf '%s\n' 'argv' >>"$R/README.md"
+  lint
+  assert_success
+  printf '%s\n' 'grp_rs() {' '  agent-core grp "$@"' '}' 'grp_rs two' >"$R/.local/bin/argv"
+  lint
+  assert_success
+}
+
+@test "verb: a store op nothing calls fails, and one Rust names in process passes" {
+  fleet_cli
+  sed -i '/store old-op/d' "$R/.local/bin/tool"
+  printf '%s\n' 'agent-core grp two' >>"$R/.local/bin/tool"
+  lint
+  assert_failure
+  assert_output --partial 'verb fleet-bench:store:old-op: a CLI verb no tracked file calls (.local/src/fleet/src/bench/cli.rs)'
+  printf '%s\n' 'fn f() { call("old-op"); }' >"$R/.local/src/fleet/src/main.rs"
+  lint
+  assert_success
+}
+
+@test "verb: the other checkout's call counts, and the baseline excuses one by its full name" {
+  fleet_cli
+  lint
+  assert_failure
+  printf '%s\n' 'verb agent-core:grp:two  # run by hand' >"$B"
+  lint
+  assert_success
+  : >"$B"
+  local other="$BATS_TEST_TMPDIR/other"
+  mkdir -p "$other"
+  printf '%s\n' 'agent-core grp two' >"$other/x"
+  git -C "$other" init -q && git -C "$other" add -A
+  run python3 -I "$LINT" --root "$R" --baseline "$B" --callers "$other"
+  assert_success
 }

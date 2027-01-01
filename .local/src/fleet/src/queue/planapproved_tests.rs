@@ -8,7 +8,13 @@ type AddFn<'a> = dyn Fn(&[&str]) -> (i32, String, u64, bool) + 'a;
 const HUMAN: &str = r#"{"kind":"human","claude":true,"headless":false}"#;
 const CHAIN: &str = "# P\n\nepic: ag-1\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n";
 const PROPOSAL: &str = "# P\n\nepic: new epic(ui): a lobby\n\n## Reviewed\n\n- Overlap: ag-1 and ag-2 are other work.\n- Standards: none\n";
+/// What the fake where report says of a chain: phase 1 running here, phase 2 on the board.
+const PLACED: &str = "running  ag-3  one  has it: s-1\non the board  ag-4  two  waits on ag-3\n";
 const FILED: &str = "- [ ] epic(ui): a lobby #plan/p <!-- id:ag-9 -->";
+
+fn placed(_: &str) -> Option<Placed> {
+    Some((false, PLACED.into()))
+}
 
 /// A scratch dir holding the plan `p.md`, and the ledger beside it.
 struct T(Scratch);
@@ -43,6 +49,7 @@ impl T {
             caller: who,
             notes,
             add,
+            place: &placed,
         }
     }
     /// The chain log as `outcome open rc` lines (`null` for no rc).
@@ -145,7 +152,10 @@ fn an_epic_new_filed_on_the_overlap_projects_board_is_ledgered_there() {
     )
     .unwrap();
     let text = PROPOSAL.replace("ag-1 and ag-2", "ot-1 and ot-2");
-    assert_eq!(plan_project(&text, &reg).as_deref(), Some("other"));
+    assert_eq!(
+        plan_project(&text, &reg, &|_| None).as_deref(),
+        Some("other")
+    );
     let t = T::new(&text);
     let notes = Fake::new(&[("ptask", 0, &FILED.replace("ag-9", "ot-9"))]);
     let who = Caller::parse(HUMAN);
@@ -217,10 +227,7 @@ fn a_human_session_files_the_chain_and_keeps_the_first_open_phase_running() {
     let t = T::new(CHAIN);
     let add = Add::new(0, "queued 2 items");
     let out = said(&t, HUMAN, &Fake::new(&[]), &add);
-    assert!(
-        out.contains("is in the queue, phase 1 running under this session"),
-        "{out}"
-    );
+    assert!(out.contains("running  ag-3  one  has it: s-1"), "{out}");
     assert_eq!(
         add.words(),
         [format!(
@@ -265,8 +272,8 @@ fn a_plan_already_queued_or_held_says_nothing_and_a_failed_add_is_told() {
     let t = T::new(CHAIN);
     let cases = [
         (
-            1,
-            "agent-queue: the phases of p.md are already queued or filed: x-p1 (nothing was added)",
+            EX_PLACED,
+            "agent-queue: nothing was added: the phases of p.md are on the board or in the queue already",
         ),
         (5, "held: epic waits"),
         (1, "agent-queue: unknown project: agame"),
@@ -290,7 +297,24 @@ fn a_plan_already_queued_or_held_says_nothing_and_a_failed_add_is_told() {
         .into_iter()
         .filter(|l| !l.starts_with("started"))
         .collect();
-    assert_eq!(done, ["already queued 2 1", "held 2 5", "refused 2 1"]);
+    assert_eq!(done, ["already queued 2 9", "held 2 5", "refused 2 1"]);
+}
+
+#[test]
+fn a_chain_filed_before_with_something_wrong_says_what() {
+    let t = T::new(CHAIN);
+    let who = Caller::parse(HUMAN);
+    let notes = Fake::new(&[]);
+    let add = |_: &[&str]| (EX_PLACED, String::new(), 1, false);
+    let wrong = "not filed  two\n  wrong: phase 2 has no row and no item\n";
+    let place = |_: &str| Some((true, wrong.to_string()));
+    let mut a = t.approval(&who, &notes, &add);
+    a.place = &place;
+    let out = approve(&a).join(" ");
+    assert!(
+        out.contains("something in it is wrong") && out.contains(wrong),
+        "{out}"
+    );
 }
 
 #[test]
@@ -343,8 +367,7 @@ fn an_epic_new_filed_in_the_approval_queues_its_chain_and_keeps_phase_1_here() {
         )]
     );
     assert!(
-        out.contains("filed as ag-9")
-            && out.contains("is in the queue, phase 1 running under this session"),
+        out.contains("filed as ag-9") && out.contains("running  ag-3  one  has it: s-1"),
         "{out}"
     );
     assert_eq!(t.log(), ["started 2 null", "filed 2 0"]);
@@ -363,7 +386,7 @@ fn an_epic_new_sent_to_the_outbox_logs_its_chain_as_held() {
     )]);
     let out = said(&t, HUMAN, &notes, &add);
     assert!(
-        out.contains("went to the outbox") && !out.contains("is in the queue"),
+        out.contains("went to the outbox") && !out.contains("on the board  ag-4"),
         "{out}"
     );
     assert_eq!(t.log(), ["started 2 null", "held 2 5"]);
@@ -394,7 +417,7 @@ fn a_chain_whose_urgent_row_only_the_human_can_raise_says_so_though_the_add_succ
     );
     assert!(
         out.contains("row agame:ag-3 (p-p1) is not raised to #urgent")
-            && out.contains("is in the queue"),
+            && out.contains("on the board  ag-4"),
         "{out}"
     );
 }

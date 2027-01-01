@@ -340,9 +340,13 @@ fn the_ci_head_says_the_glance_and_the_red_runs_link_to_runs() {
     let s = ci_section(&i, &o);
     assert_eq!(s.head.as_ref().map(|h| h.tone), Some(Tone::Bad));
     assert_eq!(
-        line_text(&s.parts[1]).map(|l| (l.0, l.1)),
-        Some(("no runner takes macos".into(), Tone::Bad))
+        tiles_of(&s.parts[1]).unwrap()[0],
+        ("CI".into(), "No runner".into(), Tone::Bad, None)
     );
+    let Part::Tiles { tiles } = &s.parts[1] else {
+        panic!("CI fault tile")
+    };
+    assert_eq!(tiles[0].sub[0].text.full(), "no runner takes macos");
 }
 
 /// A quiet CI with the runs read in is a green tile; before that read lands there is none.
@@ -407,7 +411,7 @@ fn the_pool_block_meters_each_kinds_share_and_mutes_free() {
     };
     let keys: Vec<&str> = t.cols.iter().map(|c| c.name).collect();
     assert_eq!(keys, crate::jobpods::TAKEN_BY);
-    // A phone card per kind (ar-12713): the kind leads, its pods, units and share are its facts.
+    // A phone card per kind: the kind leads, its pods, units and share are its facts.
     let roles: Vec<&str> = t.cols.iter().map(|c| c.role).collect();
     assert_eq!(roles, ["lead", "glance", "", "glance", "glance"]);
     assert_eq!(t.rows[0].cells[4].meter.as_ref().map(|m| m.frac), Some(0.5));

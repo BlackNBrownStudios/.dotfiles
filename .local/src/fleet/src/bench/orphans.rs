@@ -3,7 +3,7 @@
 //! rows as a JSON array (`--rows`) or the chain-links lines on stdin. The
 //! sightings code also keeps ready_unstarted_h's first sightings (ready.rs), under its own name.
 //! `started` is board_orphan_started's one reader: the count kpi, chain and ledger print and the
-//! line naming its rows under the chain table are both one call of it (`store orphan-held`), so one
+//! line naming its rows under the chain table are both one call of it (native/chain_links.rs `reading`), so one
 //! run cannot print three values (ar-12833: null in kpi, 1 in chain, 0 in ledger on 2026-12-31).
 //! `stores_behind` is the store sync gate it applies.
 //! board_orphan_started joins the queue (~/.agent) and the board (~/.notes), each synced across hosts
@@ -255,6 +255,7 @@ fn stores_behind(probe: &str, cache: Option<&Path>) -> String {
         crate::bench::routes::say(&n);
     }
     if let Some(f) = kept {
+        // lossy: the pass's read cache; without it the next section runs the probe again
         let _ = fs::write(f, &behind);
     }
     behind

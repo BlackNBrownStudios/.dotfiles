@@ -2,22 +2,21 @@
 name = "fleet"
 version = "0.1.0"
 edition = "2021"
-description = "The fleet tools in Rust, one [[bin]] per tool under its old name; each bash tool is ported verb by verb behind its front"
+description = "The fleet tools in Rust, one [[bin]] per tool under its old name"
 build = "build.rs"
 
 [lib]
 path = "src/lib.rs"
 
-# `front`: the bins and what they embed (FLEET_SRC_HASH, one FLEET_BASH_HASH_<TOOL> per bash tool).
-# hub-core takes the lib without it, so a bash edit rebuilds only these fronts, never hub-core,
-# hub-tui and agent-web (ar-10215: on a 4-core host that chain outran autopull's build budget).
+# `front`: the bins and what they embed (FLEET_SRC_HASH, the sources `--version` names).
+# hub-core takes the lib without it: no hub prints a fleet version.
 [features]
 default = ["front"]
 front = []
 
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
-agent-core = { path = "../agent-core" }
+agent-core = { path = "../agent-core", features = ["md"] }
 # JSON, EREs, clock, hashes, running a program: everything here that holds no fleet fact.
 fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
@@ -25,6 +24,8 @@ project-map = { path = "../project-map" }
 yaml-rust2 = { version = "0.13", default-features = false }
 
 [dev-dependencies]
+# The throwaway git repo a test builds (agent_core::git_fixture).
+agent-core = { path = "../agent-core", features = ["fixtures"] }
 fleet-base = { path = "../fleet-base", features = ["fixtures"] }
 
 [[bin]]
@@ -288,6 +289,16 @@ path = "src/bin/release-state.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "research-pick"
+path = "src/bin/research-pick.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-mqtt-publish"
+path = "src/bin/agent-mqtt-publish.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-forge"
 path = "src/bin/fleet-forge.rs"
 required-features = ["front"]
@@ -338,6 +349,11 @@ path = "src/bin/agent-agy.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "store-sync"
+path = "src/bin/store-sync.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-request"
 path = "src/bin/agent-request.rs"
 required-features = ["front"]
@@ -367,6 +383,14 @@ name = "project-map"
 path = "src/bin/project-map.rs"
 required-features = ["front"]
 
+# The telemetry checks, one binary under every check's name: each .local/bin/<check> links here and
+# the name it runs under picks the check (checks::main). One link step for all of them, not one each
+# of the 157k-line lib (plan pasted-content-id-4566 P19).
+[[bin]]
+name = "fleet-checks"
+path = "src/bin/fleet-checks.rs"
+required-features = ["front"]
+
 [[bin]]
 name = "settings"
 path = "src/bin/settings.rs"
@@ -375,6 +399,16 @@ required-features = ["front"]
 [[bin]]
 name = "machine-mode"
 path = "src/bin/machine-mode.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-lease"
+path = "src/bin/fleet-lease.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-assess"
+path = "src/bin/fleet-assess.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -410,4 +444,19 @@ required-features = ["front"]
 [[bin]]
 name = "tmux-close"
 path = "src/bin/tmux-close.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "forgejo-token"
+path = "src/bin/forgejo-token.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "rgs"
+path = "src/bin/rgs.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "rbw-put"
+path = "src/bin/rbw-put.rs"
 required-features = ["front"]

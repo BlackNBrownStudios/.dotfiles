@@ -36,7 +36,7 @@ GH
   cat >> "$SANDBOX/bin/agentctl-run" <<'AR'
 echo "agentctl-run $*" >> "$D/reviewer.log"
 AR
-  export SS_FIXTURE="$GHD" BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh"   # review reads a PR through forge-pr view
+  export SS_FIXTURE="$GHD"
   ss_script <<'SS'
 D=$_dir
 if [ "$1" = sync-prs ]; then
@@ -154,7 +154,7 @@ merged_pr() {
 # answers with head.ref as a merged PR's deleted branch reads, and the ledger files its runs under
 # #12: one red, one green, and one before the PR opened, which is out of the count
 stub_forgejo() {
-  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh" SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
   export RBW_FIXTURE="$SANDBOX/rbw"; mkdir -p "$RBW_FIXTURE"
   printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   cat > "$SANDBOX/bin/curl-fj" <<'STUB'
@@ -413,6 +413,37 @@ gate_runs_of() {
   assert_success
   run jq -c '[.sections, .gate_runs, .gate_red, .gate_min, .green_lost, .ci_runs, .ci_red]' "$FLEET_BENCH_DIR/pr-ci.jsonl"
   assert_output '[["Assets/Games/Duel","Assets/Games/Hub","docs","other"],3,1,30,1,4,2]'
+}
+
+# ar-13405: the App's hourly budget ran out mid-review, and 45 PRs whose merge commits the checkout held went uncounted
+@test "review: a merge commit's paths come from the repo's checkout, so a PR counts while GitHub's API refuses the read" {
+  stub_review
+  sections_map
+  merged_pr s1 7 35 -3000
+  gate_runs_of 7
+  local co="$SANDBOX/o/r" sha
+  mkdir -p "$co/docs"
+  git -C "$co" init -q
+  git -C "$co" remote add origin https://github.com/o/r.git
+  git -C "$co" config user.email t@t
+  git -C "$co" config user.name t
+  git -C "$co" commit -q --allow-empty -m base
+  echo x > "$co/docs/a.md"
+  git -C "$co" add docs/a.md
+  git -C "$co" commit -qm docs
+  sha=$(git -C "$co" rev-parse HEAD)
+  jq -c --arg s "$sha" '.mergeCommit.oid = $s' "$GHD/pr-7.json" > "$SANDBOX/p" && mv "$SANDBOX/p" "$GHD/pr-7.json"
+  export PROJECT_MAP_FILE="$SANDBOX/paths-map.json"
+  # NEGATIVE CONTROL: with no checkout on the map the API is the only source, and its refusal fails the review
+  echo '{}' > "$PROJECT_MAP_FILE"
+  BENCH_NOW=$T0 run "$SUBJECT" review
+  assert_failure
+  assert_output --partial 'cannot count o/r#7'
+  jq -cn --arg d "$co" '{paths: {($d): "r"}}' > "$PROJECT_MAP_FILE"
+  BENCH_NOW=$T0 run "$SUBJECT" review
+  assert_success
+  run jq -c '[.number, .sections]' "$FLEET_BENCH_DIR/pr-ci.jsonl"
+  assert_output '[7,["docs"]]'
 }
 
 @test "review: a repo with no sections makes no extra call and keeps its row shape" {

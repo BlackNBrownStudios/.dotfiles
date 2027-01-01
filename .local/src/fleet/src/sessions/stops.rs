@@ -12,7 +12,6 @@ use crate::claude_end::claude_end;
 use crate::queue::redclose::{self, Progs};
 use fleet_base::ere;
 use fleet_base::json;
-use std::io::Write;
 use std::path::Path;
 
 /// `read -r` of `n` fields from the first line of `s`, split on the `sep` characters as bash splits
@@ -179,11 +178,9 @@ fn merged_red(p: &Pass, rules: &Rules, e: &Edits, dir: &str, pr: &str) -> Option
     let workflows = health::main_blame(p, dir, pr, rules)?;
     if !e.sid.is_empty() && !p.cache.is_empty() {
         let slug = git::repo_slug(dir, p.cache).unwrap_or_default();
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(p.file("owners"))
-            .and_then(|mut o| writeln!(o, "{slug}\t{}", e.sid));
+        let owners = p.file("owners");
+        let line = format!("{slug}\t{}\n", e.sid);
+        agent_core::files::report_write(&owners, agent_core::files::append(&owners, line));
     }
     Some(workflows)
 }
@@ -791,6 +788,9 @@ mod tests {
         fn run(&self, _: &str, _: &[&str], _: bool) -> (i32, String) {
             (1, String::new())
         }
+        fn failed_units(&self) -> Option<String> {
+            None
+        }
     }
 
     fn item(slug: &str, tags: &str, pr: &str) -> String {
@@ -847,6 +847,9 @@ mod tests {
                 "fleet-triage" => (0, "watch queue-starved\talert".into()),
                 _ => (1, String::new()),
             }
+        }
+        fn failed_units(&self) -> Option<String> {
+            None
         }
     }
 

@@ -39,7 +39,8 @@ The rules:
    Store-op calls a change moves out of a file it deletes into that file's callers may rise elsewhere by as
    many as the deleted file held: a lib deleted with no wrapper left behind moves its calls, it adds none.
 2. lines: with a PR title (--title), a tool's lines may not rise over REV's, unless the title is a
-   `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge queue
+   `fix` (a fix to live bash is not blocked; a feature is written in Rust). A tool with no lines at REV has
+   no live bash to fix, so there a rise fails whatever the title, with none given too: a ported tool stays Rust. No title (a merge queue
    run, a local run with none given) skips this rule and says so.
 3. ratio: for each tool a `port` line of RATIO_CONF (read at REV, so a PR cannot loosen its own bar)
    names, its port ratio is the Rust code lines added under its crate dir since the line's start (not a
@@ -58,7 +59,8 @@ The rules:
 5. size: a change that deletes script code lines (bash or Python, net, anywhere but tests/, the tools of rule 3's `port` lines left out) and adds
    `floor` Rust code lines or more (under .local/src, tests left out) fails when it adds more than `size` (RATIO_CONF)
    Rust lines per script line deleted. Covers every port PR, since rule 3 sees only the tool dirs of its `port` lines. A
-   change that deletes no bash is no port and is not measured. Why: the parked ports repeated helpers and kept bash, and
+   change that deletes no bash is no port and is not measured. Rust code lines a `port` tool's crate dir loses offset
+   the Rust added, so code moved out of one reads as moved, not as new (planphase.rs, out of queue/, P238c). Why: the parked ports repeated helpers and kept bash, and
    rule 3 did not see them (plan how-is-our-bash-misty-quasar, 2026-12-29).
 6. oversize: OVERSIZE, the paths of the bash files over 40 code lines that are not bootstrap, may not name a path it
    does not name at REV, and a listed file changed since REV may not have more code lines (oversize_lines: no blank or
@@ -106,7 +108,7 @@ SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
 # retires with its lib.
 LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')
 # A bash call into a Rust store op: the tool run with `store`, or a wrapper that does.
-STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "_watch_store", "dispatch_store")
+STORE_WRAPPERS = ("aq_store", "acct_store", "_watch_store", "dispatch_store")
 STORE_CALL = re.compile(
     r"(?:\b(?:agent-queue|fleet-bench|fleet-sessions|claude-acct|agent-ask|fleet-shepherd|agent-land|fleet-dispatch)"
     r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s'
@@ -330,13 +332,17 @@ def port_counts(root, files, rev, ports):
     return {t: (sum(1 for _ in crate_code_lines(root, files, rev, d)), bash[t]) for t, (_, _, d) in ports.items()}
 
 
-def pr_size(root, files, rev, ports):
+def pr_size(root, files, rev, ports, per_crate):
     """(Rust code lines under .local/src, shell and Python code lines anywhere but tests/) of <files> at <rev>,
     leaving out the tools a `port` line names (rule 3 holds those) and test code. A Python helper a port
     deletes is the script it replaces as much as a bash one is (agent-usage-budget.py, ar-11026), and so is a
-    hook under .config or .claude (ar-12232 ported three that read as no script deleted)."""
+    hook under .config or .claude (ar-12232 ported three that read as no script deleted). Each `port` crate dir's
+    Rust code lines are added to <per_crate> under its dir (the rest under "")."""
     crates = [d for _, _, d in ports.values()]
-    rust = sum(1 for p, _ in crate_code_lines(root, files, rev, ".local/src/") if not any(p.startswith(d) for d in crates))
+    rust = 0
+    for p, _ in crate_code_lines(root, files, rev, ".local/src/"):
+        rust += not any(p.startswith(d) for d in crates)
+        per_crate[next((d for d in crates if p.startswith(d)), "")] += 1
     bash = 0
     for path in files:
         parts = path.split("/")
@@ -370,8 +376,12 @@ def ratio_findings(root, base, files, now_c, then_c):
     if ratio is None:
         return out, f"no ratio line in {RATIO_CONF} at {base}, the ratio rule skipped"
     if size is not None:
-        (rust_now, bash_now), (rust_then, bash_then) = pr_size(root, now_c, None, ports), pr_size(root, then_c, base, ports)
-        added, gone = rust_now - rust_then, bash_then - bash_now
+        crate_now, crate_then = collections.Counter(), collections.Counter()
+        (rust_now, bash_now), (rust_then, bash_then) = (pr_size(root, now_c, None, ports, crate_now),
+                                                        pr_size(root, then_c, base, ports, crate_then))
+        # Rust a change moves out of a port tool's crate dir is no new Rust: each such dir's fall offsets it.
+        moved = sum(min(0, crate_now[d] - crate_then[d]) for _, _, d in ports.values())
+        added, gone = rust_now - rust_then + moved, bash_then - bash_now
         if gone > 0 and added >= floor and added > size * gone:
             out.append(f"size: Rust +{added} code lines against script -{gone}, {added / gone:.1f}x here, over {size:g}x. A port deletes "
                        f"the script it replaces and writes at most {size:g} Rust lines per script line; cut the Rust (use the agent-core and fleet helpers) or delete more bash")
@@ -497,8 +507,29 @@ def size_controls(put, commit, against, run, code):
     put(osh, sh(9))
     put(ors, code(60) + code(40, "h") + code(36, "k"))
     checks.append(("size: a hook deleted outside .local counts as script ported (36 against 1 + 10)", against() == 0))
+    commit("a hook gone")
+    mrs = ".local/src/fleet/src/dispatch/m.rs"
+    put(mrs, code(16) + code(80, "q"))
+    commit("port crate code")
+    put(mrs, code(16))
+    put(ors, code(60) + code(40, "h") + code(36, "k") + code(80, "q"))
+    put(osh, sh(8))
+    checks.append(("size: Rust moved out of a port crate dir is no new Rust (80 moved against 1 shell line)", against() == 0))
+    put(mrs, code(16) + code(40, "q"))
+    checks.append(("size: Rust a port crate dir keeps still counts where it is copied (40 moved, 40 new against 1)",
+                   against() == 1))
     put(RATIO_CONF, "ratio 7.5\nsize abc\n")
     checks.append(("size: a change writing a bad size line fails", against() == 1))
+    return checks
+
+
+def regrown_cases(put, commit, against, dsh):
+    """self_test's controls on rule 2 for a tool with no bash at the base; it leaves the tool with some, committed."""
+    checks = []
+    put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(10)))
+    checks.append(("a fix that gives a tool with no bash at the base some fails", against("--title", "fix(dispatch): x") == 1))
+    checks.append(("so it does with no title", against() == 1))
+    commit("a tool with bash")
     return checks
 
 
@@ -604,7 +635,7 @@ def self_test():
         def code(n, name="f"):
             return "".join(f"fn {name}{i}() {{}}\n" for i in range(n))
 
-        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(10)))
+        checks += regrown_cases(put, commit, against, dsh)
         put(drs, code(12))
         rc, out = run("--base", "HEAD")
         checks.append(("no ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
@@ -819,10 +850,11 @@ def main():
             print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {named[path]} sourcing script(s) that named no lib name it in place")
             continue
         out.append(f"{kind} {path}: {n - up[key]} at {a.base} -> {n} here. The port adds no {kind}; port the callee instead")
+    out += [f"lines {t}: 0 -> {now[t]}. {t} is all Rust: write it in the fleet crate" for t in TOOLS if now[t] and not then[t]]
     if a.title is not None:
         fix = FIX_TITLE.match(a.title) is not None
         for t in TOOLS:
-            if now[t] > then[t]:
+            if now[t] > then[t] > 0:
                 if fix:
                     print(f"port-ratchet: {t} grows {then[t]} -> {now[t]} lines of bash, allowed for a fix")
                 else:

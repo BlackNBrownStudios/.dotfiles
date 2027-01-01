@@ -193,6 +193,20 @@ notes --profile bnb ptask level --owner agent start lv-4'
   assert_failure; assert_output --partial "needs a row id and --slug"
   run "$AQ" rehome lv-12 --from level --board arena --slug ours
   assert_failure; assert_output --partial "--slug goes with --to"
+  # ar-13375: a done item follows by its --file, or its record names the other host's open row
+  # (merged_open_rows). Without --file it stays put.
+  local d="$AGENT_QUEUE_DIR/done/2026-12-31" f
+  mkdir -p "$d"
+  f="$d/20261231-160640-landed.md"
+  printf 'slug: landed\nproject: game\nfrom: human\nrow: level:lv-9\nstatus: ok\nfinished: 2027-01-01T05:53:30Z\noutcome: landed\n---\nfix(menu): landed\n' > "$f"
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug landed
+  assert_success; assert_output ""
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug other --file "$f"
+  assert_failure; assert_output --partial "is not an item of other"
+  run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug landed --file "$f"
+  assert_success; assert_output "landed: row level:lv-12"
+  [ "$(field "$f" row)" = level:lv-12 ]
+  [ "$(field "$f" outcome)" = landed ]
 }
 
 # ar-1597: an item re-pointed with set row= left its first row started with no item, which read as
@@ -370,7 +384,6 @@ notes --profile work ptask level run lv-8'
   assert_output 'notes ptask game --owner agent done gm-5 --proof item:parent
 notes ptask game --owner agent unstart gm-5'
   # reclose, the orphan pass's path, takes the un-start as its answer
-  rm -f "$NOTES_FIXTURE/reopened.jsonl"
   run "$AQ" reclose game:gm-5
   assert_success
   assert_output 'parent: board row gm-5 un-started, it closes with its open children (gm-6)'
@@ -405,7 +418,6 @@ notes ptask game --owner agent unstart gm-5'
   refute_output --partial 'gm-19'
   # Other work ticks the last phase after p2 closed: reclose, the orphan pass's path, finds the plan's newest item.
   sed -i 's/^- \[ \] 2. last/- [x] 2. last (#2)/' "$plan"
-  rm -f "$NOTES_FIXTURE/reopened.jsonl"
   : > "$NOTES_FIXTURE/calls.log"
   # Every row on the line closes, and reclose answers for the one it was asked about, sorted first or not.
   run "$AQ" reclose game:gm-20
@@ -437,7 +449,8 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   assert_output 0
   # A row reopened since the plan's last tick is new work: it stays open.
   touch -d '-1 hour' "$plan"
-  printf '{"ts":"%s","action":"reopened"}\n' "$(date -Iseconds)" > "$NOTES_FIXTURE/reopened.jsonl"
+  jq --arg m "id:gm-19 reopened:$(date -u +%Y-%m-%dT%H:%M:%SZ)" '(.rows[] | select(.id == "gm-19")).marker = $m' \
+    "$NOTES_FIXTURE/board.json" > "$NOTES_FIXTURE/b.json" && mv "$NOTES_FIXTURE/b.json" "$NOTES_FIXTURE/board.json"
   "$AQ" add --project game --running --slug p5 "feat(x): after a reopen" >/dev/null
   "$AQ" set p5 plan="$plan" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
@@ -967,8 +980,7 @@ OUT
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" add --project game --from board:level:lv-2 --slug sturdy "fix(x): y"
   assert_success
-  assert_output --partial "notes row parse failed, so sturdy is untyped"
-  [ -z "$(field "$(item queued sturdy)" type)" ]
+  [ "$(field "$(item queued sturdy)" type)" = fix ]
   # Its row (from: board:) is marked too; that write failing warns and the move stands (mark_row).
   run "$AQ" move sturdy running
   assert_success

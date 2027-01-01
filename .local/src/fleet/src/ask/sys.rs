@@ -139,7 +139,7 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
 }
 
 /// A finished child's exit (128 plus the signal that killed it), stdout and stderr.
-fn ran_of(o: std::process::Output) -> Ran {
+pub(crate) fn ran_of(o: std::process::Output) -> Ran {
     use std::os::unix::process::ExitStatusExt;
     Ran {
         code: o
@@ -159,11 +159,6 @@ fn err_pipe() -> Stdio {
         .as_fd()
         .try_clone_to_owned()
         .map_or_else(|_| Stdio::null(), Stdio::from)
-}
-
-/// `run` with nothing else set.
-pub fn plain(words: &[&str]) -> Ran {
-    run(words, &Opt::default())
 }
 
 /// Run the shared bash file `rel` (`lib/mem0.sh`, `bin/fleet-host-panel`, under this checkout's
@@ -197,6 +192,22 @@ pub fn mem0(lib: Option<&str>, args: &[&str], o: &Opt) -> Ran {
 /// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
 pub fn dispatch_wake(why: &str) {
     dispatch_lib("wake", why);
+}
+
+/// A lifted hold starts back what it held: the wake, and a touch of fleet-dispatch's promote wake
+/// (DISPATCH_PROMOTE_WAKE, else the notes state's board.changed), which fleet-promote.path watches, so the board
+/// rows it readies are promoted now. Best effort, as the wake is.
+pub fn dispatch_release_wake(why: &str) {
+    dispatch_wake(why);
+    let f = agent_core::paths::state_dir("DISPATCH_PROMOTE_WAKE", "notes/board.changed");
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(&f)
+        .and_then(|w| w.set_modified(std::time::SystemTime::now()));
 }
 
 /// `dispatch-wake.sh <verb> <arg>`; its failures are its own.
@@ -635,7 +646,10 @@ mod tests {
             },
         );
         assert_eq!((r.code, r.out.as_str()), (3, "hello\n"));
-        assert_eq!(plain(&["no-such-program-here"]).code, EX_NO_RUN);
+        assert_eq!(
+            run(&["no-such-program-here"], &Opt::default()).code,
+            EX_NO_RUN
+        );
     }
 
     #[test]

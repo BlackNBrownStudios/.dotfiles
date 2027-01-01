@@ -1,8 +1,0 @@
-#!/usr/bin/env bash
-# build-scope --jobs - prints build_jobs, this host's cargo job count (sessions preflight writes it for a session).
-set -uo pipefail
-# shellcheck source=../lib/build-scope.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"
-[ "${1:-}" = --jobs ] || { echo "usage: build-scope --jobs" >&2; exit 2; }
-build_jobs
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

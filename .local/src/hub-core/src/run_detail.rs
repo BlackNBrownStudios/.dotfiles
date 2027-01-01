@@ -3,23 +3,21 @@
 //! `builds::detail` reads it only when a run is opened (docs/dashboards.md rule 10), and only from
 //! local files, so neither a list render nor an open asks GitHub anything, and a complete record
 //! is never fetched again. A job is priced by `schedules-sync` (`.config/ci/run-classes.toml`
-//! `[[kind]]` and `[rate]`, ar-1952) and read here as written: this file never prices one. A job
+//! `[[kind]]` and `[rate]`) and read here as written: this file never prices one. A job
 //! with minutes and no rate shows its minutes, never $0 (`cost_text`).
 //!
 //! | fact                    | home                                                              |
 //! |-------------------------|-------------------------------------------------------------------|
-//! | the jobs and steps      | `$SCHEDULES_JOBS_LEDGER`, else `<state>/ci/jobs.jsonl`; last line per key |
+//! | the jobs and steps      | `$SCHEDULES_JOBS_LEDGER`, else `<state>/ci/jobs.jsonl` (`job_archive`) |
 //! | the run's own fields    | the run ledger (`builds`), joined on forge, repo, run id, attempt  |
 //! | a job's kind, minutes, $ | the same archive line, written by `schedules-sync` (`kind`, `billed_min`, `cost_usd`) |
 //! | the run's class         | the run ledger row's `class` (`Run::class`)                        |
-
-use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::builds::{Run, RunKey};
 use crate::display::Shown;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 /// A run that finished this recently may still get its jobs from the next 10-minute import.
 pub const PENDING_SECS: i64 = 1200;
@@ -101,28 +99,6 @@ pub(crate) fn span(a: Option<i64>, b: Option<i64>) -> Option<i64> {
     Some((b? - a?).max(0))
 }
 
-/// The archive's records, each key once as its last line wrote it. `want` is a cheap test on the
-/// raw line, so an open parses only the lines that can be its run. A last line that does not
-/// parse is a write still in progress and is skipped silently; any other is counted.
-pub fn archive(text: &str, want: impl Fn(&str) -> bool) -> (HashMap<RunKey, Record>, usize) {
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    let mut out = HashMap::new();
-    let mut bad = 0;
-    for (i, line) in lines.iter().enumerate() {
-        if !want(line) {
-            continue;
-        }
-        match serde_json::from_str::<Record>(line) {
-            Ok(r) => {
-                out.insert(r.key(), r);
-            }
-            Err(_) if i + 1 == lines.len() => {}
-            Err(_) => bad += 1,
-        }
-    }
-    (out, bad)
-}
-
 /// A duration as the open run reads it: `12s`, `21m`, `1m24`, `1h42`.
 pub fn took_text(secs: Option<i64>) -> String {
     match secs {
@@ -197,6 +173,9 @@ impl Row for JobRow {
     /// `failed` is a failure, a time-out or a cancel; `running` has no conclusion yet.
     const STATES: &'static [&'static str] = &["all", "failed", "running", "passed"];
     const FACETS: &'static [&'static str] = &["result", "class"];
+    const KEY: &'static [&'static str] = &["job"];
+    const SUMS: &'static [(&'static str, Sum)] =
+        &[("wait", Sum::Secs), ("took", Sum::Secs), ("cost", Sum::Usd)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "job";
     const GLANCE: &'static [&'static str] = &["result", "took", "cost"];
@@ -282,7 +261,7 @@ pub(crate) fn short_sha(s: &str) -> &str {
 }
 
 /// A GitHub-hosted runner, told by the name GitHub gives every one, never by the labels: the
-/// archive's self-hosted Unity jobs carry `unity` and `unity-gate` with no `self-hosted` (ar-3083).
+/// archive's self-hosted Unity jobs carry `unity` and `unity-gate` with no `self-hosted`.
 pub(crate) fn hosted(runner: &str) -> bool {
     runner.starts_with("GitHub Actions")
 }
@@ -517,7 +496,7 @@ mod tests {
 
     #[test]
     fn hosted_is_told_by_the_runner_name_never_by_a_missing_self_hosted_label() {
-        // A playground Unity gate job asks for unity and unity-gate with no self-hosted (ar-3083).
+        // A playground Unity gate job asks for unity and unity-gate with no self-hosted.
         let job = |runner: &str, labels: &[&str]| Job {
             runner_name: Some(runner.into()),
             labels: labels.iter().map(|l| l.to_string()).collect(),
@@ -561,19 +540,6 @@ mod tests {
             kinds,
             ["pool", "light", "forgejo", "pool", "heavy", "macOS", "runner"]
         );
-    }
-
-    #[test]
-    fn the_last_line_for_a_key_wins_and_a_torn_last_line_is_skipped() {
-        let one =
-            r#"{"forge":"github","repo":"o/a","run_id":1,"attempt":1,"complete":false,"jobs":[]}"#;
-        let again =
-            r#"{"forge":"github","repo":"o/a","run_id":1,"attempt":1,"complete":true,"jobs":[]}"#;
-        let text = format!("{one}\nnot json\n{again}\n{{\"forge\":\"gith");
-        let (got, bad) = archive(&text, |_| true);
-        assert_eq!(bad, 1, "only the line in the middle is counted");
-        assert_eq!(got.len(), 1);
-        assert!(got.values().next().unwrap().complete, "the last line wins");
     }
 
     #[test]

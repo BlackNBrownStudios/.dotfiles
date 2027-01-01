@@ -1,13 +1,13 @@
 //! Flow's Stats table: one typed row per main state, what came in and left in 24h, how long its
 //! items have waited, the work it held and its share of the in-flight work, and the top reason
 //! work stops there (a land failure is said whole in on a PR's sublines instead). All of it is
-//! the snapshot's step (fleet-bench `store pipeline-json`); a number it lacks is None, never a 0.
+//! the snapshot's step (fleet-bench's `bench::pipeline`); a number it lacks is None, never a 0.
 //! agent-web serves it on the shared table (`/api/flow/stats`).
 
 use crate::display::Shown;
 use crate::pipeline::{Pipeline, Step};
 use crate::stage_switch::Stages;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 use serde::Serialize;
 
 /// The steps past the board the head weighs by the work they held: the queue's states, so a
@@ -67,6 +67,8 @@ impl Row for StageRow {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["stage"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("in", Sum::Count), ("out", Sum::Count)];
     const LEAD: &'static str = "stage";
     const GLANCE: &'static [&'static str] = &["in", "out"];
 

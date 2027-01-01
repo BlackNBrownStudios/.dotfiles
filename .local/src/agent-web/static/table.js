@@ -113,7 +113,8 @@ function tblTiles(t, extra = "") {
 // the chip and the search in force by name, with a button that clears both back to every row
 // (the `all` chip where the table has one), so an empty view is never a dead end.
 function tblEmpty(t, none, cls = "kb-card muted") {
-  if (!t.total) return `<div class="${cls}">${esc(none)}</div>`;
+  // `data-pnone` marks where the table was, so rows ticked before it emptied can be cleared (select.js).
+  if (!t.total) return `<div class="${cls}" data-pnone>${esc(none)}</div>`;
   const chip = t.state || t.states?.[0]?.name || "", q = (t.q || "").trim();
   const all = t.states?.some((c) => c.name === "all") ? "all" : "";
   const what = `No row${chip ? ` on ${chip}` : ""}${q ? ` matches "${q}"` : ""}.`;
@@ -121,7 +122,7 @@ function tblEmpty(t, none, cls = "kb-card muted") {
   const more = q || (all ? chip !== "all" : !!t.state);
   // The button names where it goes: no `all` chip means back to the first chip, or only the search.
   const go = all ? "Show all" : t.state ? `Show ${t.states[0].name}` : "Clear search";
-  return `<div class="${cls}">${esc(what)}${more ? ` <button type="button" class="btn sm" data-tall="${all}">${esc(go)}</button>` : ""}</div>`;
+  return `<div class="${cls}" data-pnone>${esc(what)}${more ? ` <button type="button" class="btn sm" data-tall="${all}">${esc(go)}</button>` : ""}</div>`;
 }
 
 // The window buttons a table can carry beside its dropdowns: each writes one URL key (`key`), a blank
@@ -160,18 +161,28 @@ const tblCols = (t, labels) => t.columns.filter((c) => labels[c.key]);
 const tblBlock = (pre, id, t, hint, rows) =>
   `<div data-tbl="${pre}">${tblBar(id, t, hint)}<div id="${id}-body" class="tbl-body">${tblPaged(t, rows)}</div></div>`;
 
+// What selecting this page's rows needs (hub_core::table::picks), for select.js to read off the head:
+// each figure the table draws as [column, label, unit], and each row as [key, its figures].
+function tblPicks(t, labels) {
+  const p = t.picks;
+  if (!p?.rows?.length) return "";
+  const sums = (p.sums || []).map((s, at) => ({ ...s, at })).filter((s) => labels[s.key]);
+  const rows = p.rows.map((r) => (sums.length ? [r.key, sums.map((s) => r.n?.[s.at] ?? null)] : [r.key]));
+  return ` data-picks="${esc(JSON.stringify({ sums: sums.map((s) => [s.key, labels[s.key][0], s.unit]), rows }))}"`;
+}
+
 // The header row. `labels` maps a column key to [text, class, named]; a column it leaves out is not
 // drawn, and a named one is worded with its label on a phone row ("pass 84%"). A second table on a
 // tab sorts apart from the first through its block's data-tbl (tblOf), not through these buttons.
 // `fixed` is the head of a list that has no view to change (a project page's In flight): plain
 // labels, no sort button and no filter row.
 function tblHead(t, labels, fixed = false) {
-  const cols = tblCols(t, labels);
+  const cols = tblCols(t, labels), tr = `<tr${tblPicks(t, labels)}>`;
   const th = (c, extra, inner) => {
     const [label, cls, named] = labels[c.key];
     return `<th${cls ? ` class="${cls}"` : ""}${extra} data-role="${c.role || ""}" data-label="${esc(label)}"${named ? " data-named" : ""}>${inner(label)}</th>`;
   };
-  if (fixed) return "<tr>" + cols.map((c) => th(c, "", esc)).join("") + "</tr>";
+  if (fixed) return tr + cols.map((c) => th(c, "", esc)).join("") + "</tr>";
   const facet = new Map((t.facets || []).map((f) => [f.key, f]));
   const mine = cols.filter((c) => facet.has(c.key));
   if (t.facets) tblDrawn.set(t.facets, new Set(mine.map((c) => c.key)));
@@ -179,7 +190,7 @@ function tblHead(t, labels, fixed = false) {
   // filter row, multi-pick here). tblStamp skips it; a phone hides it, its facets being in the bar's sheet.
   const filters = mine.length ? `<tr class="tfilters" data-phone="filters">` +
     cols.map((c) => (facet.has(c.key) ? `<th>${tblFacet(facet.get(c.key), t.q)}</th>` : `<td></td>`)).join("") + "</tr>" : "";
-  return "<tr>" + cols.map((c) => {
+  return tr + cols.map((c) => {
     const aria = c.sort ? ` aria-sort="${c.sort === "asc" ? "ascending" : "descending"}"` : "";
     const mark = c.sort ? (c.sort === "asc" ? " ^" : " v") : "";
     return th(c, aria, (label) => `<button class="thsort" data-tsort="${esc(c.next_sort)}" data-tdir="${c.next_dir}" title="sort by ${esc(label)}">${esc(label)}${mark}</button>`);
@@ -301,6 +312,7 @@ function tblAround(ts) {
 //   open() the fold map paint keeps (ui.js); draw(html): the whole paint, when it is more than paint(el, html);
 //          render(): the tab's own, for a table drawn inside a tab that draws itself (Home);
 //          tables(): the other tables drawn in this one's paint, which a read redraws around a busy one (tblAround)
+//   pick   what can be done with its ticked rows together (select.js)
 //   state  the tab's own fields, kept beside data, err and sel on the object this returns, which
 //          also carries refresh(), render(), view(patch), top(), repaint(), redraw(), html() and moved().
 function tblTab(o) {
@@ -346,6 +358,7 @@ function tblTab(o) {
     if (p.data !== undefined && !p.err && o.got) o.got(t);
   };
   t.tab = o.tab;
+  if (o.pick) PICK_TABS.set(id + "-body", { ...o.pick, table });
   t.api = typeof o.api === "function" ? null : o.api;
   t.shown = shown;
   t.after = () => { if (o.after) o.after(t); };
@@ -467,7 +480,7 @@ function tblReads(tables, o = {}) {
 // A phone row card (web-kit .kb-rowcard): title, state, facts (a blank one left out), buttons, the rest on a tap. tblHead wrote each column's role on its header; each
 // draw is plain innerHTML, so every table the page gains is stamped from its own headers. A row with
 // another cell count (a detail, a colspan) is left as it is, and a table with no lead keeps its columns.
-const TBL_OPENS = "tr.jr, tr.wr, tr.prop, tr.click, tr[data-open], tr[data-row], tr[data-ch]";
+const TBL_OPENS = "tr.jr, tr.wr, tr.click, tr[data-open], tr[data-row], tr[data-ch]";
 const tblExpanded = new Set();
 
 function tblStamp(table) {
@@ -564,6 +577,7 @@ function tblSheetLost() {
   if (tblSheet && ![...document.querySelectorAll("dialog.tqsheet[open]")].some((d) => tblSheetKey(d) === tblSheet)) tblSheet = null;
 }
 
+function tblMenuClose() { tblMenu = null; tblMenuShut(); }
 function tblMenuShut(except) {
   document.querySelectorAll("details.tfacet[open]").forEach((d) => { if (d !== except) d.open = false; });
 }
@@ -594,7 +608,7 @@ if (typeof document !== "undefined" && document.addEventListener) {
     const sheet = e.target.closest?.("[data-dlgopen]") && document.getElementById(e.target.closest("[data-dlgopen]").dataset.dlgopen);
     if (sheet?.matches?.("dialog.tqsheet")) tblSheet = tblSheetKey(sheet);
     const d = e.target.closest?.("details.tfacet"), clear = d && e.target.closest("[data-tqc]");
-    if (!d) { tblMenu = null; tblMenuShut(); } else if (clear) { tblMenu = { ...tblMenu, tbl: tblWhere(d), key: d.dataset.fkey, want: clear.dataset.tqc }; tblBusy(d, true); }
+    if (!d) tblMenuClose(); else if (clear) { tblMenu = { ...tblMenu, tbl: tblWhere(d), key: d.dataset.fkey, want: clear.dataset.tqc }; tblBusy(d, true); }
   });
   document.addEventListener("keydown", (e) => {
     const d = e.key === "Escape" && e.target.closest?.("details.tfacet[open]");
@@ -614,7 +628,7 @@ if (typeof document !== "undefined" && document.addEventListener) {
 }
 
 function tblStampAdded(records) {
-  const tables = new Set();
+  const tables = new Set(), picks = new Set();
   for (const r of records) for (const n of r.addedNodes) {
     if (n.nodeType !== 1) continue;
     tblSheetKeep(n);
@@ -622,9 +636,12 @@ function tblStampAdded(records) {
     const own = n.closest("table.tbl");
     if (own) tables.add(own);
     n.querySelectorAll("table.tbl").forEach((t) => tables.add(t));
+    if (n.matches(PICK_TABLES)) picks.add(n);
+    n.querySelectorAll(PICK_TABLES).forEach((t) => picks.add(t));
   }
   tblSheetLost();
   tables.forEach(tblStamp);
+  picks.forEach(pickStamp);
 }
 
 // A row with nothing to open shows its hidden cells in place, and stays open across a redraw.

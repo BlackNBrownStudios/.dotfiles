@@ -11,6 +11,7 @@
 //! from the action, not the event's `stage` field, which older events lack.
 
 use crate::ingest::Event;
+use agent_core::day;
 use chrono::{DateTime, Duration, FixedOffset};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -458,8 +459,7 @@ pub fn parse_when(s: &str) -> Result<DateTime<FixedOffset>, String> {
     if let Ok(t) = DateTime::parse_from_rfc3339(s) {
         return Ok(t);
     }
-    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .ok()
+    day::parse(s)
         .and_then(|d| d.and_hms_opt(0, 0, 0))
         .and_then(|t| t.and_local_timezone(chrono::Local).earliest())
         .map(|t| t.fixed_offset())
@@ -688,7 +688,7 @@ mod tests {
     }
 
     /// Triage tags a line as it moves it, and drops some lines with no row: both leave the inbox
-    /// (ar-4388: the tagged ones sat open for good, 482 against about 8 waiting).
+    /// (the tagged ones sat open for good, 482 against about 8 waiting).
     #[test]
     fn a_line_tagged_on_its_move_or_dropped_by_triage_leaves_the_inbox() {
         let events = vec![
@@ -742,7 +742,7 @@ mod tests {
     }
 
     /// Intake stamps a cause marker on a fleet-bench line as it moves it to the Inbox; the filed
-    /// line is still the added one (ar-10349: its marker words kept every such line open).
+    /// line is still the added one (its marker words kept every such line open).
     #[test]
     fn a_line_marked_on_its_move_still_closes_the_added_one() {
         let marked =
@@ -769,7 +769,7 @@ mod tests {
     }
 
     /// The record and the sheet place tags differently: cut mid-word (`tag#v0.5.6`) or glued to
-    /// punctuation (`both #c1123);`). The filed line is still the added one (ar-4388).
+    /// punctuation (`both #c1123);`). The filed line is still the added one.
     #[test]
     fn a_filed_line_whose_tags_sit_elsewhere_still_closes_the_added_one() {
         let events = vec![

@@ -1,12 +1,12 @@
 //! Main read red from the merge queue's own runs in the case ledger (`cases`): `hub-cases
-//! red-main`, which agent-land's red-main gate asks before it enqueues a PR (ar-10273).
+//! red-main`, which agent-land's red-main gate asks before it enqueues a PR.
 //!
 //! With main red, every queue head fails in turn and each failure cancels and rebuilds the entries
 //! behind it (2026-12-17: two red mains made all 17 failed queue runs of the day). A test reads red
 //! when it failed on the queue runs of two different PRs built on one base sha, and clears when a
 //! later run on the base branch (a queue run, a push or the schedule) passed it, or when two later
 //! runs ran its file in its tier with no failure and no result of that name: the fix renamed,
-//! deleted or skipped it, so no run can ever pass it (2026-12-30: #7767 renamed the test it fixed,
+//! deleted or skipped it, so no run can ever pass it (2026-12-30: a fix renamed the test it fixed,
 //! and the old name held every PR). Two, as for a red: one run may have cut the test short. A red
 //! whose file the fix deleted or renamed clears on one later run of its tier that ran no file of that
 //! name, once git shows the base deleted or renamed it since the red's base sha (`Gone`): with no
@@ -119,10 +119,9 @@ pub fn gone_files(name_status: &str) -> BTreeSet<String> {
 /// `dir`; empty when git cannot say (a sha this clone lacks), so the red stays.
 pub fn gone_since(dir: &Path, tip: &str, sha: &str) -> BTreeSet<String> {
     fleet_base::output(
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args([
+        agent_core::forge::remote::git_cmd(
+            dir,
+            &[
                 "diff",
                 "--name-status",
                 "-M",
@@ -130,8 +129,9 @@ pub fn gone_since(dir: &Path, tip: &str, sha: &str) -> BTreeSet<String> {
                 sha,
                 tip,
                 "--",
-            ])
-            .stderr(std::process::Stdio::null()),
+            ],
+        )
+        .stderr(std::process::Stdio::null()),
     )
     .ok()
     .filter(|o| o.status.success())
@@ -492,7 +492,7 @@ mod tests {
         };
         assert_eq!(n(&["docs/x.md", ".local/bin/agent-land"]), 1);
         assert_eq!(n(&["tests/unit/fleet_bench/fleet_bench_kpi.bats"]), 0);
-        assert_eq!(n(&[".local/src/fleet-bench/fleet-bench"]), 0);
+        assert_eq!(n(&[".local/bin/fleet-bench"]), 0);
         assert_eq!(n(&[".local/src/fleet/src/lib.rs"]), 1);
         assert_eq!(n(&[".local/bin/fleet-benchmark"]), 1);
         let named = Red {
@@ -635,25 +635,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("red-main-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("t")).unwrap();
-        let git = |args: &[&str]| {
-            let o = fleet_base::output(
-                std::process::Command::new("git")
-                    .arg("-C")
-                    .arg(&dir)
-                    .args([
-                        "-c",
-                        "user.name=t",
-                        "-c",
-                        "user.email=t@t",
-                        "-c",
-                        "commit.gpgsign=false",
-                    ])
-                    .args(args),
-            )
-            .unwrap();
-            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-            String::from_utf8_lossy(&o.stdout).trim().to_string()
-        };
+        let git = |args: &[&str]| agent_core::git_fixture::git(&dir, args);
         git(&["init", "-q"]);
         for (f, text) in [
             ("t/a.bats", "a\n"),

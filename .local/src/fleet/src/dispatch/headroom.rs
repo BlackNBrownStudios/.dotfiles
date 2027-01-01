@@ -21,7 +21,7 @@ use super::held::{claude_only_of, could_start, pass_held};
 use super::live::live_lines;
 use super::load::{machine_why, pending_load, reading};
 use super::op::{flags, int, Ops};
-use super::pace::{acct_pick, gate_id, num, other_room, units_on, Pick};
+use super::pace::{acct_pick, gate_id, has_tag, num, other_room, units_on, Pick};
 use super::place::Table;
 use fleet_base::call::{emit, need, say, Call};
 use fleet_base::clock;
@@ -290,9 +290,15 @@ fn acct_room(rows: &Value, floor: &str) -> (i32, String) {
 }
 
 /// The gate a pass reads (pace.sh gate): the dispatch hold, else every closed gate named; this
-/// machine's pace holds nothing while a worker takes a session.
-fn gate(c: &Call, t: &Table, rows: &Value, record: Option<&str>) -> Result<String, String> {
-    let held = hold_why();
+/// machine's pace holds nothing while a worker takes a session. For a `review` the hold is none.
+fn gate(
+    c: &Call,
+    t: &Table,
+    rows: &Value,
+    record: Option<&str>,
+    review: bool,
+) -> Result<String, String> {
+    let held = hold_why(review);
     if !held.is_empty() {
         return Ok(held);
     }
@@ -404,6 +410,23 @@ fn focus(items: &[Value]) -> (String, i64) {
     (focus, n)
 }
 
+/// The items the gate's `why` leaves to start: all with none, under the dispatch hold the validate ones once
+/// `review`, the gate as they read it, is open too (kickpace.rs review_floor_start), else none.
+fn open_items(
+    why: &str,
+    items: &[Value],
+    review: impl FnOnce() -> Result<String, String>,
+) -> Result<Vec<Value>, String> {
+    if why.is_empty() {
+        return Ok(items.to_vec());
+    }
+    if gate_id(why) != "hold" || !review()?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reviews = items.iter().filter(|it| has_tag(it, "validate"));
+    Ok(reviews.cloned().collect())
+}
+
 /// The headroom read now; None, said, when the runnable queue does not read. `held` is the pass's
 /// record of the items it held (PASS_HELD), else room_held judges them.
 fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
@@ -428,13 +451,11 @@ fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
         return Ok(None);
     };
     let runnable = items.len() as i64;
-    let why = gate(c, &t, &rows, record)?;
+    let why = gate(c, &t, &rows, record, false)?;
+    let open = open_items(&why, &items, || gate(c, &t, &rows, record, true))?;
+    let open_held = held_items(c, held, &rows, &open)?;
+    let could = could_start(slots, open.len() as i64, Some(&open_held));
     let held = held_items(c, held, &rows, &items)?;
-    let could = if why.is_empty() {
-        could_start(slots, runnable, Some(&held))
-    } else {
-        0
-    };
     let (focus, focus_runnable) = focus(&items);
     Ok(Some(doc(&Reads {
         level: need(c, "--level")?.into(),
@@ -495,7 +516,7 @@ fn headroom_op(c: &Call) -> Result<i32, String> {
 /// `file` holds `body` whole or is left as it was: the body is read in full before any write, and the temp
 /// beside it is renamed into place or removed, so a pass killed in its read leaves no temp in the synced
 /// store (ar-10960).
-fn write_file(file: &str, body: &str) -> bool {
+pub(super) fn write_file(file: &str, body: &str) -> bool {
     agent_core::files::replace(std::path::Path::new(file), body).is_ok()
 }
 
@@ -644,6 +665,24 @@ mod tests {
             (why, "machine".into())
         );
         assert_eq!(d.at("load_at_hold").f(), 7.0);
+    }
+
+    #[test]
+    fn the_dispatch_hold_leaves_the_validate_items_open_and_any_other_gate_none() {
+        let items = json::values(
+            r#"{"slug":"a"}
+{"slug":"v","tags":"tier3 validate"}"#,
+        );
+        let hold = "held (agent-hold dispatch) by agent-1: a full line";
+        let open = |why: &str, review: &str| -> Vec<String> {
+            let left = open_items(why, &items, || Ok(review.into())).unwrap();
+            left.iter().map(|i| i.at("slug").text()).collect()
+        };
+        assert_eq!(open("", "unread"), ["a", "v"]);
+        assert_eq!(open(hold, ""), ["v"]);
+        // NEGATIVE CONTROL: a gate that holds a review too, or a wait that is not the hold, leaves none.
+        assert!(open(hold, "load 30 over 12").is_empty());
+        assert!(open("load 30 over 12", "").is_empty());
     }
 
     #[test]

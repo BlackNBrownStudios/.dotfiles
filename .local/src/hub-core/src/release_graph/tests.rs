@@ -511,7 +511,7 @@ fn a_cut_run_name_names_the_tag_the_cut_makes() {
     assert_eq!(cut_version("Cut v0.5"), None);
 }
 
-/// cut.yml's run name (`Cut v<version>[ at <sha>]`, ucp#3567) joins the tag the cut made; a cut
+/// cut.yml's run name (`Cut v<version>[ at <sha>]`) joins the tag the cut made; a cut
 /// that made none (it failed) joins that tag of its repo's one release line, and none in a repo
 /// with several, where the line is unknown.
 #[test]
@@ -1259,8 +1259,8 @@ fn the_link_checks_skip_what_came_before_the_line_starts() {
 
 #[test]
 fn the_store_keeps_one_row_per_pr_the_newest_updated() {
-    // #2's OPEN row after its MERGED one is a peer's, put there by store-sync's union merge
-    // (ar-5949): kept as the last line, the merged PR read OPEN.
+    // #2's OPEN row after its MERGED one is a peer's, put there by store-sync's union merge:
+    // kept as the last line, the merged PR read OPEN.
     let d = std::env::temp_dir().join(format!("hub-prs-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(
@@ -1372,7 +1372,7 @@ const STORE_WF: &str = ".github/workflows/mobile-local-release.yml";
 
 /// The deploy-runs reds of `PLATFORM`'s `STORE_WF` runs `ids`, a workflow whose `deployJobs` are
 /// submit-ios and submit-android, read with the job archive at `jobs`.
-fn store_deploy_reds(ids: &[u64], jobs: Option<&std::path::Path>) -> Vec<String> {
+fn store_deploy_reds(ids: &[u64], jobs: Option<&crate::job_archive::JobArchive>) -> Vec<String> {
     let since = 1_794_384_000;
     let ts = chrono::DateTime::from_timestamp(since + 20, 0)
         .unwrap()
@@ -1458,16 +1458,13 @@ fn a_deploy_run_counts_only_when_one_of_its_deploy_jobs_succeeded() {
         ("submit-android", "skipped"),
     ];
     let shipped = [("submit-ios", "skipped"), ("submit-android", "success")];
-    let dir = std::env::temp_dir().join(format!("hub-deploy-jobs-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let archive = dir.join("jobs.jsonl");
     let lines = [
         job_record(50408300939, true, &skipped),
         job_record(47725673565, true, &shipped),
         job_record(2, false, &skipped[..1]),
         job_record(3, true, &skipped[2..]),
     ];
-    std::fs::write(&archive, lines.join("\n")).unwrap();
+    let archive = crate::job_archive::Held::new(lines.join("\n"));
     let ids = [50408300939, 47725673565, 1, 2, 3];
     let red =
         |id: u64| format!("{PLATFORM} run {id} ({STORE_WF}) deployed and resolves to no release");
@@ -1477,7 +1474,6 @@ fn a_deploy_run_counts_only_when_one_of_its_deploy_jobs_succeeded() {
     let unread = store_deploy_reds(&ids, None);
     let all = [1, 2, 3, 47725673565, 50408300939].map(red);
     assert_eq!(unread, all);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

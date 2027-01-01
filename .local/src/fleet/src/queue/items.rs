@@ -39,12 +39,12 @@
 //! no priority line reads high, add's default: a missing key there broke every read of the queue
 //! (ar-1399).
 //! `row` is the "<board>:<key>" of the sheet row the item closes on merge, the board being the
-//! item's project or the one its `board` key names (story.rs project_board): its `row:` (file_story,
+//! item's project or the one its `board` key names (story.rs `project_board`): its `row:` (file_story,
 //! link_row), else the board row it was promoted from (`from: board:`), else no key: an item whose
 //! story row was never filed writes `row:` empty, and "" as a row broke judge-eval (ar-1551). The
 //! one definition agent-land, fleet-dispatch and judge-eval read, whatever the item's origin.
-//! `by` is who started the item's session, the one answer every reader takes (fleet-states.md
-//! Owners): dispatch (a dispatch run), resume (a restore), hand (a hand start through
+//! `by` is who started the item's session, the one answer every reader takes (owners.json
+//! row): dispatch (a dispatch run), resume (a restore), hand (a hand start through
 //! fleet-dispatch, a scratch send), ask (ask-resume's headless run of an answered ask, from:
 //! ask:<id>). An origin this map does not name reads as written; an item with no origin (a
 //! --running record, from: session or item:<slug>) has no `by`, which every reader takes as not
@@ -62,10 +62,12 @@ use std::path::{Path, PathBuf};
 use super::addops::map;
 use super::addsteps::weight_of;
 use super::cli::hold_world;
+use super::gate;
 use super::gatetag::Gate;
 use super::hold::{self, Eval};
 use super::owners::{self, skip_unslugged};
 use super::store::{self, ACTIVE};
+use super::storyprio::RowsRead;
 use fleet_base::call::Call;
 use fleet_base::clock;
 use fleet_base::ere::word_char;
@@ -112,7 +114,7 @@ impl Read1 {
     }
 }
 
-/// A header line's key and value, as fm_get reads one: the key up to the first colon (never empty),
+/// A header line's key and value, as the header reader reads one: the key up to the first colon (never empty),
 /// the value after it with its leading spaces dropped.
 fn hdr(line: &str) -> Option<(&str, &str)> {
     let i = line.find(':').filter(|&i| i > 0)?;
@@ -674,6 +676,7 @@ fn derived(
     act: &[Read1],
     old: &[Read1],
     mut want: HashSet<String>,
+    taken: Option<gate::BoardRead>,
 ) -> Result<Vec<Value>, String> {
     let mut fin: HashMap<String, String> = HashMap::new();
     for r in old {
@@ -689,7 +692,22 @@ fn derived(
     let mut eval = None;
     if act.iter().any(|r| r.file.contains("/queued/")) {
         w = hold_world(c)?;
-        eval = Some(Eval::new(&w).cache_rbw());
+        let e = Eval::new(&w).cache_rbw();
+        let mut e = match taken {
+            Some(read) => e.with_taken(gate::Taken::of_read(&w, read)),
+            None => e,
+        };
+        let asks: Vec<hold::Asks> = act
+            .iter()
+            .filter(|r| r.file.contains("/queued/") && in_index(dir, &r.file))
+            .map(|r| hold::Asks {
+                after: r.first("after"),
+                tags: r.first("tags"),
+                review_pr: r.first("review_pr"),
+            })
+            .collect();
+        e.warm_prs(&asks);
+        eval = Some(e);
     }
     let mut out = Vec::with_capacity(act.len() + old.len());
     for r in act {
@@ -762,16 +780,29 @@ pub(super) fn list_value(
     }
     let act = items_of(act);
     let old: Vec<Read1> = old.iter().filter_map(read).collect();
+    let order = c.flag("--order");
+    // The gates of the queued items and the order both read the board: one read serves them (ar-13222).
+    // With no queued item the order makes its own, beside the mix.
+    let mut rows = None;
     let out: Vec<Value>;
     if let Some(keys) = keys {
         out = heads_rows(&act, &old, &keys, &need);
     } else if bare {
         out = act.iter().chain(&old).map(|r| item(r, None)).collect();
     } else {
-        out = derived(c, dir, &act, &old, want)?;
+        let queued = act.iter().any(|r| r.file.contains("/queued/"));
+        let mut taken = None;
+        if let Some(words) = order.filter(|_| queued) {
+            let keys = gate::queued_keys(Path::new(dir));
+            let states: Vec<&str> = words.split_whitespace().collect();
+            let read = RowsRead::read(&super::story::Real, Path::new(dir), &states, &keys);
+            taken = Some((keys, read.board()));
+            rows = Some(read);
+        }
+        out = derived(c, dir, &act, &old, want, taken)?;
     }
-    match c.flag("--order") {
-        Some(words) => super::order::apply(c, dir, words, out),
+    match order {
+        Some(words) => super::order::apply(c, dir, words, out, rows),
         None => Ok(out),
     }
 }

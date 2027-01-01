@@ -14,7 +14,7 @@
 
 use super::add::{self, Setting};
 use super::addops::die;
-use super::backs::requeue_pairs;
+use super::backs::{deferred_cause, requeue_pairs};
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
 use super::events::{self, Ask};
 use super::gatetag;
@@ -25,6 +25,7 @@ use super::{
     cli, closerows, gate, handplan, hold, outcome, owners, phaseresolve, plantick, redclose, store,
     story, takes, writers,
 };
+use crate::requeue::REQUEUE_DROPS;
 use crate::store::set::{pair, write_header, Pair};
 use fleet_base::call::{Call, EX_TEMPFAIL};
 use fleet_base::clock;
@@ -37,23 +38,6 @@ const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [-
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
 const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
-/// The headers a move back to queued drops. Back in the queue, the item runs nowhere: the next start
-/// launches a fresh session and records it, and until then a stale `session:` points shepherd and
-/// fleet-sessions at a window that no longer works it. `sessions:` stays: it is the history of who worked
-/// the item. lane_run goes too, as the next start logs a run of its own, and host:, since the next start may
-/// run it here (queued_stamps keeps it as `ran_on:`, and origin as `last_origin:`), and pos, a place in the queue (ar-8246).
-pub(super) const REQUEUE_DROPS: [&str; 9] = [
-    "session",
-    "window",
-    "started",
-    "review",
-    "origin",
-    "lane_run",
-    "host",
-    "desk_start",
-    "pos",
-];
-
 /// A store op's exit as the wrapper's store_rc ended the verb: a busy lock keeps its 75, any other is 1.
 pub(super) fn fatal(rc: i32) -> i32 {
     if rc == EX_TEMPFAIL {
@@ -651,7 +635,7 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
     match m.to.as_str() {
         "queued" => {
             let mut pairs = queued_stamps(f, &now);
-            pairs.extend(requeue_pairs(m, f, &now, || {
+            pairs.extend(requeue_pairs(m, f, &now, after_open(s), || {
                 super::setverbs::caller().human()
             }));
             write(f, &pairs, &REQUEUE_DROPS)?
@@ -825,27 +809,10 @@ fn trainee_outcome(
     lane_outcome(ends, trainee_run, "review", to, status, end, "", "").filter(|(o, _, _)| o == "ok")
 }
 
-/// The cause a move files: the one its mover passed, else `deferred` for an item put back in the queue behind an
-/// `at:` hold still ahead of `now` (UTC `Z` stamp): a timed wait the run chose, e.g. a proof chain
-/// (UNRATED_CAUSES), so no redo counts against the pair. A stale or unreadable `at:` tag holds nothing, so a run
-/// that died on an item whose time has passed is still a redo.
-pub(super) fn deferred_cause<'a>(
-    to: &str,
-    cause: &'a str,
-    tags: &str,
-    queued: &str,
-    now: &str,
-) -> &'a str {
-    let ahead = to == "queued"
-        && cause.is_empty()
-        && super::items::at_ready(tags, Some(queued))
-            .iter()
-            .any(|t| t.as_str() > now);
-    if ahead {
-        "deferred"
-    } else {
-        cause
-    }
+/// after_open for deferred_cause: whether an `after:` value has a word still open, read from the hold world;
+/// a world that cannot be read is said on stderr and holds nothing.
+fn after_open(s: &Setting) -> impl FnOnce(&str) -> bool + '_ {
+    move |after| world(s).is_ok_and(|w| hold::Eval::new(&w).first_open(after).is_some())
 }
 
 /// File an outcome on a model-lane run; a failure is said on stderr and never fails the move.
@@ -880,6 +847,8 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
         &store::field(&dest, "tags"),
         &store::field(&dest, "queued"),
         &clock::utc_z(clock::now_f64() as i64),
+        &store::field(&dest, "after"),
+        after_open(s),
     );
     let filed = lane_outcome(
         ends,
@@ -1088,17 +1057,24 @@ fn settle_after(s: &Setting, slug: &str) {
     }
 }
 
-/// An item that closed ok asks dispatch to pull the board rows gated #after/<its row> now (an event,
+/// An item that closed ok asks dispatch to pull the board rows gated #after/<its row>, or #after/<its slug> when it
+/// has no row (writers.rs after_gates), now (an event,
 /// events.rs; cmd_pull_after promotes them behind the same gates and room a pass checks and starts the urgent
 /// and high ones), so a row that waits on this one (an add --after its row id, a phase kept on its row) takes
 /// the slot the closing session frees and waits for no timed pass; a phase queued as an item is released by its
-/// own after: instead. An item with no row, or a hand-written row keyed by its text, which no #after/ tag can name,
-/// has nothing waiting on it there. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls, queueing the rows
+/// own after: instead. A hand-written row keyed by its text, which no #after/ tag can name, has nothing waiting on
+/// it there. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls, queueing the rows
 /// and starting none (2026-11-21: ar-4357 sat 10h behind ar-4356, which the shepherd closed with the pull skipped and
 /// a fleet cap kept a pass from filling it). Runs with the lock gone.
 fn pull_after(s: &Setting, dest: &Path) {
-    let row = hold::item_row(&dest.to_string_lossy());
-    let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
+    let file = dest.to_string_lossy();
+    let row = hold::item_row(&file);
+    let slug = store::header(dest, "slug").unwrap_or_default();
+    let id = if row.is_empty() {
+        slug.as_str()
+    } else {
+        writers::row_id(&row)
+    };
     if id.is_empty() || !events::plain(id) {
         return;
     }
@@ -1360,7 +1336,7 @@ mod tests {
         let e = ends();
         let now = "2026-12-30T08:00:00Z";
         let dc = |to: &str, cause: &'static str, tags: &str| {
-            deferred_cause(to, cause, tags, "2026-12-30T07:59:00Z", now)
+            deferred_cause(to, cause, tags, "2026-12-30T07:59:00Z", now, "", |_| false)
         };
         let cause = dc("queued", "", "urgent at:2099-12-31T09:00");
         assert_eq!(cause, "deferred");

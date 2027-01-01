@@ -102,7 +102,7 @@ sq() {
   printf '%s' "$out"
 }
 # The node's login shell is zsh, so each argument goes over single-quoted (sq); the runner has no agent-core,
-# so this is plain ssh and not _fh_ssh.
+# so this is plain ssh and not agent-core hosts ssh.
 on_node() {
   ssh -n kblack0610@127.0.0.1 -p "$port" -i "$work/key" -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
@@ -143,7 +143,7 @@ docker exec -u kblack0610 "$run" sh -c '
 check_probe signed-in 1 yes
 
 on_node sh -c 'set -e
-  for t in claude tmux codex opencode pnpm uv kubectl wt '"$rust_tools $fronts"'; do
+  for t in claude tmux codex opencode pnpm uv kubectl '"$rust_tools $fronts"'; do
   command -v "$t" >/dev/null || { echo "smoke: $t is not on PATH in the image" >&2; exit 1; }; done
   claude --version; tmux -V; pnpm --version; uv --version; kubectl version --client
   for t in '"$fronts"'; do "$t" --version || { echo "smoke: $t --version failed in the image" >&2; exit 1; }; done'

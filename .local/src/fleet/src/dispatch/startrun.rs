@@ -96,15 +96,26 @@ const LOCK_PRUNE: Duration = Duration::from_secs(1440 * 60); // mechanism: a loc
 /// The start lock `name`, held within DISPATCH_START_WAIT, or None. Opening it rewrites its mtime,
 /// so the prune never takes a file a waiter holds.
 pub(super) fn lock(name: &str) -> Option<File> {
-    let dir = lock_dir();
-    fs::create_dir_all(&dir).ok()?;
+    lock_in(&lock_dir(), name, start_wait().unsigned_abs())
+}
+
+/// DISPATCH_START_WAIT, or the seconds DISPATCH_START_LOCK_WAIT gives (the bash entry exports every constant, so the constant's own name cannot be the override): a test refuses a held lock
+/// without waiting the real wait out.
+pub(super) fn start_wait() -> i64 {
+    crate::env_set("DISPATCH_START_LOCK_WAIT")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(crate::dispatch_constants::DISPATCH_START_WAIT)
+}
+
+/// `lock` in `dir` with its wait given, so a test proves the refusal without waiting the real one out.
+fn lock_in(dir: &Path, name: &str, secs: u64) -> Option<File> {
+    fs::create_dir_all(dir).ok()?;
     let f = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .open(dir.join(format!("{}.lock", name.replace('/', "_"))))
         .ok()?;
-    let secs = crate::dispatch_constants::DISPATCH_START_WAIT.unsigned_abs();
     flock_within(f, Mode::Exclusive, secs).ok().flatten()
 }
 
@@ -367,9 +378,7 @@ impl St {
     /// ask an LLM (20 s), and another start must not wait on it.
     fn lock_item(&mut self) -> Result<(), i32> {
         let a = &mut self.a;
-        if a.harness.is_empty()
-            && a.model.is_empty()
-            && sys::show(&a.item).is_some_and(|it| super::routing::cloud_routed(&it))
+        if a.harness.is_empty() && a.model.is_empty() && super::stage_worker::cloud_routed(&a.item)
         {
             a.harness = "claude-cloud".into();
         }
@@ -377,15 +386,14 @@ impl St {
         self.verdict = if !given.is_empty() {
             json::parse(&given).unwrap_or(Value::Null)
         } else if a.model.is_empty() {
-            let floor = crate::dispatch_constants::DISPATCH_LANE_FLOOR;
-            super::lanepick::pick(&a.item, &a.harness, floor).unwrap_or(Value::Null)
+            super::lanepick::pick(&a.item, &a.harness).unwrap_or(Value::Null)
         } else {
             Value::Null
         };
         prune_locks(&lock_dir(), SystemTime::now());
         self.item_lock = lock(&a.item);
         if self.item_lock.is_none() {
-            let wait = crate::dispatch_constants::DISPATCH_START_WAIT;
+            let wait = start_wait();
             let item = &a.item;
             let why =
                 format!("another start of {item} held its lock for {wait}s; {item} stays queued");
@@ -397,18 +405,13 @@ impl St {
     /// The queue item (startload.rs), with a resume's harness, the project and the area.
     fn load_item(&mut self) -> Result<(), i32> {
         let a = &self.a;
+        // set-by: a test or a hand run sets the reap watch wait
         let wait = crate::env_set("REAP_WATCH_BUSY")
             .unwrap_or_else(|| crate::dispatch_constants::REAP_WATCH_WAIT_S.to_string());
         let (harnesses, run_types) = (sys::harnesses(), sys::run_types());
         let threads = PathBuf::from(sys::or_home("DISPATCH_CODEX_SESSIONS", ".codex/sessions"));
         let proc = PathBuf::from(crate::env_set("DISPATCH_PROC").unwrap_or_else(|| "/proc".into()));
-        // fleet-hosts.sh owns the bound, and start_session exports it.
-        let Some(host_secs) = crate::env_set("_FH_PANEL_SECS") else {
-            return Err(refuse(
-                sys::EX_CONFIG,
-                "_FH_PANEL_SECS is unset (fleet-hosts.sh, exported by start_session)",
-            ));
-        };
+        let host_secs = crate::hosts::panel_secs();
         let runs = Runs {
             harnesses: &harnesses,
             run_types: &run_types,
@@ -428,6 +431,7 @@ impl St {
                 return Err(rc);
             }
         }
+        self.lay_worker()?;
         if !self.a.resume.is_empty() {
             let rh = key_text(&self.it, "agent");
             self.rh = if rh.is_empty() || rh == "claude" {
@@ -439,6 +443,28 @@ impl St {
         self.a.project = key_text(&self.it, "project");
         if self.a.area.is_empty() {
             self.a.area = key_text(&self.it, "area");
+        }
+        Ok(())
+    }
+
+    /// The worker of the item's stage, laid on it (stage_worker.rs): a resume takes its effort and role
+    /// alone, and the human's own conversation none of it. A definition that does not load starts nothing.
+    fn lay_worker(&mut self) -> Result<(), i32> {
+        let resume = &self.a.resume;
+        let laid = if resume.is_empty() {
+            super::stage_worker::lay(&self.it, &self.a.harness)
+        } else if claude_start::is_humans(&self.it, resume) {
+            return Ok(());
+        } else {
+            super::stage_worker::lay_resumed(&self.it)
+        };
+        match laid {
+            Ok(it) => self.it = it,
+            Err(why) => {
+                self.item_lock = None;
+                let item = &self.a.item;
+                return Err(refuse(2, &format!("{item} does not start: {why}")));
+            }
         }
         Ok(())
     }
@@ -549,21 +575,13 @@ impl St {
     /// fleet item resumed records resume, which caller.rs reads as a session (it trusts only hand as
     /// the human); fleet_started (ar-11643) keeps the model pin for run, hand, ask and resume alike.
     fn resume_origin(&mut self) -> String {
-        let told = env("START_ORIGIN");
-        self.origin = if told.is_empty() {
-            "resume".into()
-        } else {
-            told.clone()
-        };
         let kept = key_text(&self.it, "origin");
         if kept.is_empty() {
             self.agent_work = false;
         }
-        if told.is_empty() && matches!(kept.as_str(), "" | "scratch" | "hand") {
-            kept
-        } else {
-            self.origin.clone()
-        }
+        let recorded;
+        (self.origin, recorded) = resumed_origin(&env("START_ORIGIN"), &kept);
+        recorded
     }
 
     /// The resumed conversation's launch: claude's own resume, or a gateway harness's thread with its
@@ -673,7 +691,10 @@ impl St {
             self.target = pane.clone();
         }
         if let Some(file) = crate::env_set("START_PANE_FILE") {
-            let _ = fs::write(file, format!("{pane}\n"));
+            agent_core::files::report_write(
+                Path::new(&file),
+                fs::write(&file, format!("{pane}\n")),
+            );
         }
         let a = &self.a;
         if !a.item.is_empty() {
@@ -839,6 +860,14 @@ impl St {
     }
 }
 
+/// A resume's origin, and the one its item records: TOLD is what the caller names, KEPT what the item has.
+fn resumed_origin(told: &str, kept: &str) -> (String, String) {
+    let origin = if told.is_empty() { "resume" } else { told };
+    let own = told.is_empty() && matches!(kept, "" | "scratch" | "hand");
+    let recorded = if own { kept } else { origin };
+    (origin.to_string(), recorded.to_string())
+}
+
 /// The --brief start's checks, and its brief: the file's text, its trailing newlines cut.
 fn brief_text(a: &Args) -> Result<String, i32> {
     if !a.resume.is_empty() || !a.item.is_empty() {
@@ -890,8 +919,29 @@ fn row_lane(prof: &str, project: &str, lane: &str, key: &str) -> Result<String, 
 
 #[cfg(test)]
 mod tests {
+    use super::super::place::tests::table;
     use super::*;
+    use fleet_base::test_util::calls::Script;
     use fleet_base::test_util::Scratch;
+
+    #[test]
+    fn a_held_start_lock_is_refused_past_the_wait_and_another_item_is_not_blocked() {
+        let s = Scratch::new("start-lock-wait");
+        let held = lock_in(&s.0, "fix-app", 5).expect("a free lock is taken");
+        assert!(
+            lock_in(&s.0, "fix-app", 1).is_none(),
+            "the same item is refused once the wait is out"
+        );
+        assert!(
+            lock_in(&s.0, "fix-game", 5).is_some(),
+            "another item's lock is its own"
+        );
+        drop(held);
+        assert!(
+            lock_in(&s.0, "fix-app", 30).is_some(),
+            "a released lock is taken again"
+        );
+    }
 
     #[test]
     fn a_lock_a_day_old_is_pruned_and_a_fresh_one_or_other_file_kept() {
@@ -936,7 +986,8 @@ mod tests {
 
     #[test]
     fn env_is_the_set_value_or_empty() {
-        std::env::set_var("FLEET_TEST_START_ENV", "v1");
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("FLEET_TEST_START_ENV", "v1");
         assert_eq!(env("FLEET_TEST_START_ENV"), "v1");
         assert_eq!(env("FLEET_TEST_START_ENV_UNSET"), "");
     }
@@ -983,6 +1034,105 @@ mod tests {
         }
         fs::write(&file, "\n").unwrap();
         assert_eq!(brief_text(&ok), Err(2), "an empty brief");
+    }
+
+    #[test]
+    fn a_resume_records_resume_only_on_a_fleet_item_unless_the_caller_names_an_origin() {
+        let recorded = |told, kept| resumed_origin(told, kept).1;
+        for own in ["", "scratch", "hand"] {
+            assert_eq!(recorded("", own), own, "the human's own keeps its origin");
+            assert_eq!(recorded("restore", own), "restore");
+        }
+        for fleet in ["run", "ask", "resume"] {
+            assert_eq!(recorded("", fleet), "resume", "{fleet}");
+        }
+        // The started event names a resume whatever the item keeps.
+        assert_eq!(resumed_origin("", "scratch").0, "resume");
+        assert_eq!(resumed_origin("restore", "").0, "restore");
+    }
+
+    #[test]
+    fn a_start_runs_its_workers_model_as_no_pin_and_a_bad_definition_starts_nothing() {
+        use super::super::stage_worker::tests::{tree, BUILD};
+        let haiku = [("builder", "floor", "-"), ("builder", "model", "haiku")];
+        let start = |edits: &[(&str, &str, &str)], a: Args, item: &str| {
+            let _held = tree(edits, BUILD);
+            let mut st = St::new(a, table());
+            st.it = fleet_base::json::parse(item).unwrap();
+            st.lay_worker()?;
+            st.claude_model();
+            Ok::<_, i32>((st.a.model, st.pin))
+        };
+        let (new, own) = (r#"{"slug":"x"}"#, r#"{"slug":"x","model":"opus"}"#);
+        let none = Args::default;
+        assert_eq!(start(&haiku, none(), new), Ok(("haiku".into(), false)));
+        // the item's own model and --model win, each a pin
+        assert_eq!(start(&haiku, none(), own), Ok(("opus".into(), true)));
+        let asked = Args {
+            model: "sonnet".into(),
+            ..none()
+        };
+        assert_eq!(start(&haiku, asked, new), Ok(("sonnet".into(), true)));
+        let bad = [("builder", "harness", "nope")];
+        assert_eq!(start(&bad, none(), new), Err(2));
+        // the human's own conversation reopens whatever the definition says
+        let resume = Args {
+            resume: "sid".into(),
+            ..none()
+        };
+        assert!(start(&bad, resume, r#"{"slug":"x","origin":"scratch"}"#).is_ok());
+    }
+
+    #[test]
+    fn a_new_session_goes_to_the_declared_agent_world_and_only_a_resume_names_its_server() {
+        let pick = |a: Args, world: &str| {
+            let s = Script::new();
+            s.ok("tmux-world agents", world);
+            let mut st = St::new(a, table());
+            let rc = st.pick_server();
+            (rc, st.a.server, s.count("tmux-world agents"))
+        };
+        let server = Args {
+            server: "hub".into(),
+            ..Args::default()
+        };
+        assert_eq!(pick(Args::default(), "lab\n"), (Ok(()), "lab".into(), 1));
+        assert_eq!(pick(server.clone(), "lab\n").0, Err(2));
+        // No world declares @agents: refused, never guessed.
+        assert_eq!(pick(Args::default(), "").0, Err(1));
+        // NEGATIVE CONTROL: a resume goes back to the server it names, and the world is not asked.
+        let resume = Args {
+            resume: "sid".into(),
+            ..server
+        };
+        assert_eq!(pick(resume, "lab\n"), (Ok(()), "hub".into(), 0));
+    }
+
+    #[test]
+    fn a_start_that_names_no_launch_is_refused_and_opens_nothing() {
+        let s = Script::new();
+        s.ok("tmux-world agents", "lab\n");
+        let row = Args {
+            project: "p".into(),
+            key: "ar-1".into(),
+            ..Args::default()
+        };
+        assert_eq!(St::new(row, table()).run(), Err(2));
+        // A resume with no session to open, and one that names a row.
+        let resume = Args {
+            resume: "sid".into(),
+            cwd: "/".into(),
+            ..Args::default()
+        };
+        let checks = |a: Args| St::new(a, table()).resume_checks();
+        assert_eq!(checks(resume.clone()), Err(2));
+        let named = Args {
+            session: "s".into(),
+            key: "ar-1".into(),
+            ..resume
+        };
+        assert_eq!(checks(named), Err(2));
+        assert_eq!(s.log(), ["tmux-world agents"], "nothing else ran");
     }
 
     #[test]

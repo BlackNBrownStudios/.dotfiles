@@ -1,20 +1,17 @@
 //! Whether a run on a fleet worker or this machine still lives (plan P279): the worker itself (lost),
 //! what ended the run with its machine (down: no answer, a reboot, an OOM kill), its tmux session, and
 //! the replays headless runs leave open. One reap asks each worker once: the answer (`1` lost, else `0` and the boot time
-//! the worker gave) is kept in the shell's REAP_HOST and handed back as `--answer`.
+//! the worker gave) is kept in the reap's Pass.reap_host. reaploop.rs calls host_lost, host_down,
+//! live_mark and replay_mark directly.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! host-lost HOST                             the answer for one worker, its miss streak in DIR/host-miss (settle.sh host_lost)
-//! host-down --answer A HOST SLUG STARTED     how the item's run went with its machine (this one: A empty, a reboot or an OOM kill), `cause<TAB>said<TAB>was`; exit 1 for a run that did not (settle.sh host_down)
-//! host-live-mark --answer A SLUG [STARTED SIDS]  a reap read the run live: touch DIR/host-live/SLUG; on a worker, once it gave its boot time; on this machine (STARTED SIDS), once claude_seen (settle.sh host_live_mark)
 //! session-live SESSION SERVER [HOST]         exit 1 only on evidence the tmux session is gone (core.sh session_live)
-//! replay-mark SERVER SESSION [HOST]          the slug a headless run's replay tagged its session with (settle.sh)
 //! reap-replays                               close each headless run's replay once its item has left the run (settle.sh)
 //!
 //! `fleet-dispatch run-oomed <slug> <since>`: a sandboxed run's pane asks it before its tail (gateway.rs):
 //! exit 0 when an OOM kill ended the run on this machine since then, so nothing judges it here.
 
-use super::op::{text_out, verdict, Ops};
+use super::op::{verdict, Ops};
 use super::{key_text, sys};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::dispatch_constants::DISPATCH_HOST_DEAD as DEAD;
@@ -23,7 +20,7 @@ use agent_core::cmd::unit_part;
 use agent_core::files::touch;
 use agent_core::live;
 use agent_core::tmux::has_session;
-use fleet_base::call::{need, say};
+use fleet_base::call::say;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
@@ -35,32 +32,6 @@ const LOST: &str = "1"; // mechanism: the answer of a worker that is lost
 const OFF_ROSTER: &str = "is not in "; // mechanism: what fleet_host_run says of a worker off the roster
 
 pub(crate) const OPS: &Ops = &[
-    ("host-lost", &[], 1, |c| {
-        Ok(text_out(&host_lost(c.word(0, "the worker")?)))
-    }),
-    ("host-down", &["--answer"], 3, |c| {
-        let run = Run {
-            host: c.word(0, "the worker")?,
-            slug: c.word(1, "the item's slug")?,
-            started: c.word(2, "the run's start")?,
-        };
-        let Some(down) = down(&run, need(c, "--answer")?) else {
-            return Ok(1);
-        };
-        Ok(text_out(&down.why(run.host)))
-    }),
-    ("host-live-mark", &["--answer"], 3, |c| {
-        let slug = c.word(0, "the item's slug")?;
-        let file = state_file("host-live", slug);
-        let seen = match c.words.get(1) {
-            None => btime(need(c, "--answer")?).is_some(),
-            Some(started) => claude_seen(started, c.word(2, "its sessions")?, mtime(&file)),
-        };
-        if seen {
-            touch(&file);
-        }
-        Ok(0)
-    }),
     ("session-live", &[], 3, |c| {
         let at = Tmux {
             server: c.word(1, "the tmux server")?,
@@ -69,19 +40,61 @@ pub(crate) const OPS: &Ops = &[
         };
         Ok(verdict(at.live()))
     }),
-    ("replay-mark", &[], 3, |c| {
-        let at = Tmux {
-            server: c.word(0, "the tmux server")?,
-            session: c.word(1, "the tmux session")?,
-            host: c.words.get(2).map_or("", String::as_str),
-        };
-        Ok(text_out(&at.replay_of()))
-    }),
     ("reap-replays", &[], 0, |_| {
         reap_replays(&sys::dir().join("replay"));
         Ok(0)
     }),
 ];
+
+/// host_down: how the item's run went with its machine, `answer` that worker's host-lost answer (empty for this
+/// machine): `cause<TAB>said<TAB>was` as settle_item says it, None for a run that did not go down with it.
+pub(super) fn host_down(host: &str, slug: &str, started: &str, answer: &str) -> Option<String> {
+    let run = Run {
+        host,
+        slug,
+        started,
+    };
+    down(&run, answer).map(|d| d.why(host))
+}
+
+/// replay_mark: the slug a headless run's replay tagged its session with, empty while the run goes on or the
+/// session is gone (`host` empty for this machine).
+pub(super) fn replay_mark(server: &str, session: &str, host: &str) -> String {
+    Tmux {
+        server,
+        session,
+        host,
+    }
+    .replay_of()
+}
+
+/// host_live_mark: a reap read the item's run live, on a worker whose host-lost answer is `answer`
+/// (marked once it gave its boot time), or on this machine, `here` its start and session ids (marked
+/// once claude_seen): touch DIR/host-live/SLUG.
+pub(super) fn live_mark(slug: &str, answer: &str, here: Option<(&str, &str)>) {
+    let file = state_file("host-live", slug);
+    let seen = match here {
+        None => btime(answer).is_some(),
+        Some((started, sids)) => claude_seen(started, sids, mtime(&file)),
+    };
+    if seen {
+        touch(&file);
+    }
+}
+
+/// The Claude sessions that run on that fleet worker, or the exit that says it cannot tell: 255 ssh, 124
+/// past the `secs` bound, 2 a registry agent-core cannot list, 3 a worker with no /proc (macOS), where
+/// `agent-core live ids` would list no Claude, 127 a worker whose fleet build lacks agent-core, 64 one
+/// whose agent-core predates the live verbs.
+pub(super) fn host_claudes(host: &str, secs: &str) -> Result<Vec<String>, i32> {
+    let probe = "[ -r /proc/self/stat ] || exit 3; exec agent-core live ids";
+    let words = ["timeout", secs, "bash", "-c", probe, "host-claudes"];
+    let r = on_host(host, &words, &Opt::quiet());
+    match r.code {
+        0 => Ok(r.out.lines().map(str::to_string).collect()),
+        rc => Err(rc),
+    }
+}
 
 /// `words` on that fleet worker over the one ssh path, or here when `host` is empty.
 pub(super) fn on_host(host: &str, words: &[&str], o: &Opt) -> Ran {
@@ -133,7 +146,7 @@ fn miss(first: Option<i64>, last: i64, now: i64, dead: i64) -> Miss {
 
 /// The answer for one worker. Only a streak of misses DISPATCH_HOST_DEAD long that a peer confirms is
 /// lost: an item started twice costs more than one that waits.
-fn host_lost(host: &str) -> String {
+pub(super) fn host_lost(host: &str) -> String {
     let r = on_host(
         host,
         &["awk", "/^btime / {print $2}", "/proc/stat"],
@@ -156,7 +169,7 @@ fn host_lost(host: &str) -> String {
     let streak = miss(whole(first.trim()), mtime(&file), now, DEAD);
     match streak {
         Miss::First => {
-            let _ = std::fs::write(&file, format!("{now}\n"));
+            agent_core::files::report_write(&file, std::fs::write(&file, format!("{now}\n")));
             sys::logline(&format!("reap: fleet worker {host} did not answer; a reap {DEAD}s or more from now re-queues its items if it still has not"));
         }
         Miss::Again | Miss::PastDead => {
@@ -412,7 +425,7 @@ fn gone(r: &Ran) -> bool {
 /// Close each headless run's replay once its item has left the run. The start records the session as
 /// `replay/<slug>@<session>` (server, session, host), one per run of the slug, since a move to queued/
 /// drops the item's own `session:`.
-fn reap_replays(dir: &Path) {
+pub(super) fn reap_replays(dir: &Path) {
     let Ok(all) = std::fs::read_dir(dir) else {
         return;
     };

@@ -12,22 +12,24 @@
 #                                             and cache-miss=<why> when the registry failed them
 # Env CACHE_NAME picks the cache (default cargo-target, the repo kblab-ci/dotfiles/<name>),
 # CACHE_PATHS replaces the paths (one a line), and CACHE_DIR is where a restore unpacks and a save
-# packs from (default the workspace).
+# packs from (default the workspace). RESTORE_SECS ends a restore, every request and the unpack, after that
+# many seconds as a miss, its tar dead, for a caller that has another source and will write the same paths.
 #
 # The cache is an OCI image under kblab-ci/dotfiles/<name> whose one layer is a tar.gz of the
 # paths, moved with curl over the registry's HTTP API, so the runner needs no docker and the layer is
 # never stored twice. A tag is <prefix>-<UTC stamp>-<key>, each a 16-hex sha256 of RESTORE_KEYS and
 # KEY (a tag holds 128 characters, a key about 150): an exact restore takes the newest tag of the
 # key, a prefix restore the newest of the restore-keys (none when they are empty), as actions/cache
-# does. cache-hit is true only for an exact key. The registry's retention keeps a repo's 3 newest
-# tags and any pulled in 7 days (home-config apps/ci-registry).
+# does. cache-hit is true only for an exact key. How long a tag stays is the
+# registry's retention, per repo (home-config apps/ci-registry/README.md).
 # A restore or lookup that cannot reach the registry, or a layer whose digest does not match, is a
 # miss with a warning: the job compiles cold, as on any cache miss. A failed save fails the step.
 # One request a run is tried again, when its answer was transient (twice): a job that needs a handed-over
 # binary has no cold path, so one reset connection must not fail it (ar-11057). Every try ends within 30 s
-# of a stall, so a run that loses one still ends inside a 1-minute step limit, and one that loses two
-# inside 2 minutes. measured: 131 whole saves of the 45 MB fleet fronts p99 14 s, 1008 whole restores
-# p99 21 s, 2026-12-21 and 22.
+# of a stall, but nothing bounds the unpack: only a restore with RESTORE_SECS is sure to end inside a 1-minute
+# step limit. This is the one home of the fleet fronts' times; the workflows cite it.
+# measured: 41 whole saves of the 250 MB fleet fronts, 13 to 37 s, and 9 restores, 7 in 9 to 16 s and 2 past
+# 60 s (one cut at its step's 1 minute, one whose unpack ended at 67 s), 2026-12-30 to 2027-01-01.
 # Why: actions/cache on a pool pod fetched the ~500 MB cache from Azure blob storage over the
 # WAN, and its SDK gives each 4 MiB GET 100 s with no retry: 4 of 31 light-pod restores failed on
 # one stalled GET ("The operation cannot be completed in timeout.", ar-5867).
@@ -117,15 +119,42 @@ miss() {
   exit 0
 }
 
+# left <most>: the seconds a restore may still take, 1 to <most>; <most> with no RESTORE_SECS.
+left() {
+  local s=$1
+  [ -z "${RESTORE_SECS-}" ] || s=$((RESTORE_SECS - SECONDS))
+  echo $((s < 1 ? 1 : s > $1 ? $1 : s))
+}
+
 # tags: every tag of the repo; none before its first push (the registry answers 404).
 tags() {
   local code
-  code=$(curl -q -sS --connect-timeout 10 --max-time 30 -K <(auth) -o "$tmp/tags.json" -w '%{http_code}' "$base/tags/list") || return 1
+  code=$(curl -q -sS --connect-timeout 10 --max-time "$(left 30)" -K <(auth) -o "$tmp/tags.json" -w '%{http_code}' "$base/tags/list") || return 1
   case $code in
     200) jq -r '.tags // [] | .[]' "$tmp/tags.json" ;;
     404) ;;
     *) echo "HTTP $code" >&2 && return 1 ;;
   esac
+}
+
+# manifest <tag>: the tag's manifest into $tmp.
+manifest() { reg --max-time "$(left 30)" -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o "$tmp/manifest.json" "$base/manifests/$1"; }
+# layer <digest>: the layer into $tmp. A stall below 1 MB/s for 30 s ends it; the LAN moves it in seconds.
+layer() { reg -L --max-time "$(left 300)" --speed-limit 1000000 --speed-time 30 -o "$tmp/layer.tgz" "$base/blobs/$1"; }
+# unpack: $tmp/layer.tgz into DIR. timeout returns once tar is dead, so nothing writes DIR after a miss. It
+# says nothing itself, so a cut (124, or 137 when tar had to be killed) is named here.
+unpack() {
+  local rc=0
+  if [ -z "${RESTORE_SECS-}" ]; then
+    tar -xzf "$tmp/layer.tgz" -C "$DIR"
+    return
+  fi
+  timeout -k 5 "$(left "$RESTORE_SECS")" tar -xzf "$tmp/layer.tgz" -C "$DIR" || rc=$?
+  # A 137 before the limit is someone else's kill (out of memory), not ours.
+  if [ "$rc" = 124 ] || { [ "$rc" = 137 ] && [ "$SECONDS" -ge "$RESTORE_SECS" ]; }; then
+    echo "cut at the restore's limit of $RESTORE_SECS s (restore-secs)" >&2
+  fi
+  return "$rc"
 }
 
 # cache_fetch: lookup or restore the tag pick_tag takes.
@@ -143,16 +172,15 @@ cache_fetch() {
     exit 0
   fi
   start=$SECONDS
-  twice reg --max-time 30 -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o "$tmp/manifest.json" "$base/manifests/$tag" ||
+  twice manifest "$tag" ||
     miss "reading the manifest of $tag failed: $(last_err)"
   digest=$(jq -r '.layers[0].digest // empty' "$tmp/manifest.json" 2>/dev/null) || digest=
   [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || miss "the manifest of $tag is not JSON naming a layer"
-  # A stall below 1 MB/s for 30 s ends the transfer; the LAN moves the layer in seconds.
-  twice reg -L --max-time 300 --speed-limit 1000000 --speed-time 30 -o "$tmp/layer.tgz" "$base/blobs/$digest" ||
+  twice layer "$digest" ||
     miss "fetching $tag failed after $((SECONDS - start)) s: $(last_err)"
   [ "sha256:$(sha256sum "$tmp/layer.tgz" | cut -d' ' -f1)" = "$digest" ] || miss "the layer of $tag does not match its digest $digest"
   size=$(stat -c %s "$tmp/layer.tgz")
-  tar -xzf "$tmp/layer.tgz" -C "$DIR" 2>"$tmp/err" || miss "unpacking $tag failed: $(last_err)"
+  unpack 2>"$tmp/err" || miss "unpacking $tag failed after $((SECONDS - start)) s: $(last_err)"
   [ "$how" != exact ] || hit=true
   echo "cargo cache: registry hit ($how match) $tag, $size B in $((SECONDS - start)) s"
 }
@@ -198,3 +226,4 @@ cache_save() {
 }
 
 case $mode in save) cache_save ;; *) cache_fetch ;; esac
+# Rust or bash: Bash: not agent system (CI and the worker image's build: a job or image-stage step, like the installer, that reads no agent store) | carried by: stays | system: none

@@ -32,8 +32,7 @@ Not for finding defects - that is `/code-review`. Not for a repo-wide sweep - th
 
 2. **Load-bearing guard.** Before editing anything, find what must not be simplified:
    ```bash
-   . ~/.config/shared-hooks/project-name.sh
-   TOP=$(git rev-parse --show-toplevel); P=$(resolve_project_name "$TOP")
+   TOP=$(git rev-parse --show-toplevel); P=$(agent-core project for-path "$TOP")
    for f in <scoped files>; do
      k=$(basename "$f")
      case $k in SKILL.md|README.md|index.*|main.*|mod.rs|__init__.py) k=$(basename "$(dirname "$f")");; esac

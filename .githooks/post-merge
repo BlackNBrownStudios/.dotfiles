@@ -1,8 +1,6 @@
 #!/bin/bash
 # Post-merge hook: reload systemd --user when a merge changed a user unit, restart Noctalia when it
-# changed its plugins, reload sketchybar when it changed its config, render Codex's hooks when it changed
-# them (below), and re-render
-# theme-switch's generated files when a merge removed them.
+# changed its plugins, reload sketchybar when it changed its config, and re-render theme-switch's generated files when a merge removed them.
 #
 # THE HAZARD THIS EXISTS FOR
 # --------------------------
@@ -92,15 +90,6 @@ if [ -n "$(git diff --no-renames --diff-filter=A --name-only ORIG_HEAD HEAD -- "
   hyprctl --instance 0 reload >/dev/null || echo "post-merge: hyprctl reload failed; run it by hand" >&2
 fi
 
-# Codex reads a rendered copy of its hooks, not the stowed file, so a pulled hooks.json never reached it
-# until someone ran the sync: its old 600 s limit on the Stop hook would sit under the new 900 s check
-# limit in the scripts it runs, which are live at once (ar-11360).
-CODEX_HOOKS=".config/codex/hooks.json"
-if ! git diff --quiet ORIG_HEAD HEAD -- "$CODEX_HOOKS" 2>/dev/null && [ -d "${CODEX_HOME:-$HOME/.codex}" ]; then
-  echo "post-merge: $CODEX_HOOKS changed, rendering it for Codex; an interactive codex asks once to trust it"
-  "$PUB/.config/codex/sync-codex-home.sh" || echo "post-merge: Codex sync failed; run .config/codex/sync-codex-home.sh by hand" >&2
-fi
-
 THEME_SWITCH="$PUB/.local/src/theme/theme-switch"
 
 # Kept in step with .gitignore and tests/unit/theme_generated.bats, which fails
@@ -147,3 +136,4 @@ printf '  %s\n' "${missing[@]}"
   echo "post-merge: theme render failed; run it by hand" >&2
   exit 0
 }
+# Rust or bash: Bash: not agent system (reloads units, bars and theme files after a pull on every machine, the work Mac included; its Codex lines go with ar-13005) | carried by: stays | system: none

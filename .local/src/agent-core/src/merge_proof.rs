@@ -182,14 +182,19 @@ fn fetch_branch(repo: &str, remote: &str, branch: &str) {
     let _turn = fetch_turn(repo);
     let spec = format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}");
     for _ in 0..2 {
-        let raced = git_result(repo, &["fetch", "-q", remote, &spec]).is_err_and(|err| {
-            err.split_once("cannot lock ref")
-                .is_some_and(|(_, rest)| rest.contains("but expected"))
-        });
+        let raced =
+            git_result(repo, &["fetch", "-q", remote, &spec]).is_err_and(|err| lost_ref_race(&err));
         if !raced {
             return;
         }
     }
+}
+
+/// Whether a failed fetch's stderr says it lost a ref update to a concurrent fetch ("cannot lock ref
+/// ... but expected"), the one failure worth a second try.
+pub fn lost_ref_race(err: &str) -> bool {
+    err.split_once("cannot lock ref")
+        .is_some_and(|(_, rest)| rest.contains("but expected"))
 }
 
 /// The repo's fetch lock, held until dropped; None when it cannot be had, and the fetch then runs
@@ -197,14 +202,26 @@ fn fetch_branch(repo: &str, remote: &str, branch: &str) {
 fn fetch_turn(repo: &str) -> Option<File> {
     let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     let dir = git(repo, &common).unwrap_or_else(|| repo.to_string());
-    let locks = crate::paths::state_dir("WT_LOCK_DIR", "wt");
-    let _ = std::fs::create_dir_all(&locks);
-    let f = File::create(locks.join(format!("fetch-{}.lock", lock_name(dir.trim())))).ok()?;
-    let wait = std::env::var("REPO_FETCH_LOCK_WAIT")
+    fetch_lock(dir.trim())
+}
+
+/// How long a fetch waits for its turn: `REPO_FETCH_LOCK_WAIT`, else [`FETCH_LOCK_WAIT_S`].
+pub fn fetch_lock_wait() -> u64 {
+    std::env::var("REPO_FETCH_LOCK_WAIT")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(FETCH_LOCK_WAIT_S);
-    flock_within(f, Mode::Exclusive, wait).ok().flatten()
+        .unwrap_or(FETCH_LOCK_WAIT_S)
+}
+
+/// The fetch lock of the repo whose git common dir is `common_dir`, held until dropped; None when it
+/// is not had within [`fetch_lock_wait`] seconds. fleet's forge fetch takes its turn here too.
+pub fn fetch_lock(common_dir: &str) -> Option<File> {
+    let locks = crate::paths::state_dir("WT_LOCK_DIR", "wt");
+    let _ = std::fs::create_dir_all(&locks);
+    let f = File::create(locks.join(format!("fetch-{}.lock", lock_name(common_dir)))).ok()?;
+    flock_within(f, Mode::Exclusive, fetch_lock_wait())
+        .ok()
+        .flatten()
 }
 
 /// wt's repo name rule (panel_session_name): the repo directory's name, no leading dot, its other dots as `_`.
@@ -230,9 +247,7 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    fn run(dir: &Path, args: &[&str]) {
-        crate::git_fixture::git(dir, args);
-    }
+    use crate::git_fixture::git as run;
 
     /// A throwaway repo with one commit, each of `refs` (`remote/branch`, comma-separated) at it
     /// and each of `heads` (`remote=remote/branch`) as that remote's HEAD symref.
@@ -264,12 +279,8 @@ mod tests {
         let (u, d) = (up.to_str().unwrap(), dir.to_str().unwrap());
         run(&dir, &["remote", "add", "origin", u]);
         let head = |r: &str| git(r, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
         // Two roots made in one second are one commit, so the clone's own work is a second commit.
-        run(
-            &dir,
-            &[&id[..], &["commit", "-q", "--allow-empty", "-m", "local"]].concat(),
-        );
+        run(&*dir, &["commit", "-q", "--allow-empty", "-m", "local"]);
         // The clone has no origin/main yet: the proof fetches it.
         let proof = evidence_proof(d, "origin", "main", &head(d));
         assert!(proof
@@ -309,24 +320,19 @@ mod tests {
         let (up, dir) = (root.join("up"), root.join("clone"));
         repo(&up, "", "");
         run(&up, &["branch", "-M", "main"]);
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
         run(
             &up,
             &[
-                &id[..],
-                &[
-                    "commit",
-                    "-q",
-                    "--allow-empty",
-                    "-m",
-                    "fix FAC-180 and 1559",
-                ],
-            ]
-            .concat(),
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "fix FAC-180 and 1559",
+            ],
         );
         repo(&dir, "", "");
         let (u, d) = (up.to_str().unwrap(), dir.to_str().unwrap());
-        run(&dir, &["remote", "add", "origin", u]);
+        run(&*dir, &["remote", "add", "origin", u]);
         let p = |t: &str| merge_proof(d, "origin", t, "main", "");
         assert!(matches!(p("FAC-18"), Proof::NoEvidence(_)));
         assert!(matches!(p("559"), Proof::NoEvidence(_)));

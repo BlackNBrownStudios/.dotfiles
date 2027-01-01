@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # checkout-guard.py: a checkout stow deploys stays on its default branch. The repos are fixtures
-# built here; the hook only reads git state. .githooks/post-checkout is the record of a move that
+# built here; the hook only reads git state. .githooks/post-checkout (the deployed build's fleet-shepherd post-checkout, shepherd/checkout.rs) is the record of a move that
 # got past it, run by a real checkout in the fixture.
 
 setup() {
@@ -68,6 +68,8 @@ allowed() { assert_success; assert_output ''; }
 @test "post-checkout records who moved the deployed checkout, and nothing else" {
   export FLEET_SHEPHERD_DIR="$T/ledger" CLAUDE_CODE_SESSION_ID=abcdef0123 AGENT_QUEUE_ITEM=some-item
   g -C "$T/dots" config core.hooksPath "$ROOT/.githooks"
+  mkdir -p "$T/dots/.local/bin"
+  ln -s "$ROOT/.local/bin/fleet-shepherd" "$T/dots/.local/bin/fleet-shepherd"
   # negative controls: a worktree's move, and a return to the default branch, leave no record
   g -C "$T/wt" switch -c elsewhere
   g -C "$T/dots" switch main
@@ -81,4 +83,80 @@ allowed() { assert_success; assert_output ''; }
   run cut -f4 "$T/ledger/checkout-moves.tsv"
   assert_output --partial 'session abcdef01 item some-item'
   assert_output --partial 'git'
+}
+
+@test "a host with no binary skips the hook, and the checkout goes through" {
+  export FLEET_SHEPHERD_DIR="$T/ledger"
+  g -C "$T/dots" config core.hooksPath "$ROOT/.githooks"
+  run git -C "$T/dots" checkout -q --detach origin/fix/x
+  assert_success
+  assert_output ''
+  [ ! -e "$T/ledger/checkout-moves.tsv" ]
+}
+
+edit() { jq -nc --arg t "$1" --arg f "$2" '{tool_name:$t, cwd:"/tmp", tool_input:{file_path:$f}}' | python3 "$GUARD"; }
+
+@test "an edit that lands in a deployed checkout through a link is denied (ar-13225)" {
+  local t
+  mkdir -p "$T/dots/skills/s"; touch "$T/dots/skills/s/SKILL.md"
+  g -C "$T/dots" add skills; g -C "$T/dots" commit -m skill
+  ln -s "$T/dots/skills" "$T/home-skills"
+  for t in Edit Write MultiEdit; do
+    run edit "$t" "$T/home-skills/s/SKILL.md"
+    denied
+    assert_output --partial 'skills/s/SKILL.md in '
+    assert_output --partial 'worktree'
+  done
+  run edit Write "$T/dots/new/dir/file"
+  denied
+}
+
+@test "an edit of an ignored file, a linked worktree or any other path is allowed" {
+  echo 'state/' > "$T/dots/.gitignore"
+  local f
+  for f in "$T/dots/state/x" "$T/dots/.git/info/exclude" "$T/wt/f" "$T/other/f" "$T/dots-else/f" "$T/plain"; do
+    run edit Edit "$f"
+    allowed
+  done
+}
+
+@test "a worktree whose own fleet-shepherd predates the verb still checks out (ar-13148)" {
+  export FLEET_SHEPHERD_DIR="$T/ledger"
+  # razer's relative hooksPath, like the global dispatcher, runs each worktree's own .githooks
+  g -C "$T/dots" config core.hooksPath .githooks
+  for d in "$T/dots" "$T/wt"; do
+    mkdir -p "$d/.githooks" "$d/.local/bin"
+    cp -P "$ROOT/.githooks/post-checkout" "$d/.githooks/"
+  done
+  ln -s "$ROOT/.local/bin/fleet-shepherd" "$T/dots/.local/bin/fleet-shepherd"
+  # a build from before #8015: no post-checkout verb, so any call exits non-zero
+  printf '#!/bin/sh\necho "unknown verb" >&2\nexit 2\n' > "$T/wt/.local/bin/fleet-shepherd"
+  chmod +x "$T/wt/.local/bin/fleet-shepherd"
+  run git -C "$T/wt" switch -q -c recycled
+  assert_success
+  assert_output ''
+  [ ! -e "$T/ledger/checkout-moves.tsv" ]
+}
+
+@test "a deployed build without the verb prints its error, and the checkout still goes through (ar-13148)" {
+  export FLEET_SHEPHERD_DIR="$T/ledger"
+  g -C "$T/dots" config core.hooksPath "$ROOT/.githooks"
+  mkdir -p "$T/dots/.local/bin"
+  printf '#!/bin/sh\necho "unknown verb" >&2\nexit 2\n' > "$T/dots/.local/bin/fleet-shepherd"
+  chmod +x "$T/dots/.local/bin/fleet-shepherd"
+  run git -C "$T/dots" checkout -q --detach origin/fix/x
+  assert_success
+  assert_output --partial 'unknown verb'
+}
+
+@test "a branch cut before ar-13148, whose hook is a link to the build, still checks out" {
+  export FLEET_SHEPHERD_DIR="$T/ledger"
+  # crate_borrow gives such a tree the current build, which git then calls by the hook's name
+  g -C "$T/dots" config core.hooksPath .githooks
+  mkdir -p "$T/wt/.githooks" "$T/wt/.local/bin"
+  ln -s "$ROOT/.local/bin/fleet-shepherd" "$T/wt/.local/bin/fleet-shepherd"
+  ln -s ../.local/bin/fleet-shepherd "$T/wt/.githooks/post-checkout"
+  run git -C "$T/wt" switch -q -c older
+  assert_success
+  assert_output ''
 }

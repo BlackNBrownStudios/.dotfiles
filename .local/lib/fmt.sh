@@ -9,13 +9,13 @@
 #   field <file> <key>         the first value of a flat `key: value` file (the text after "key: ")
 #   uri_enc <text>             the text percent-encoded for one URL query value or path segment (jq @uri)
 #
-# A project is resolve_project in project-name.sh; a path to the registry is project_map_file.
+# A project is `agent-core project for-path`; a path to the registry is `agent-core project map-file`.
 
 now_iso() { date -d "${1:-now}" +%Y-%m-%dT%H:%M:%S%z; }
 
 # JQ_EPOCH: a jq def, an ISO time with its offset (Z, +HH:MM, or now_iso's +HHMM; fractional seconds too)
 # to epoch seconds. A time with no offset reads as UTC; null when its first 19 characters are not a date and
-# time. jq's own date parsers ignore the offset. The `iso-time` row in fleet-states.md Owners fails a hand-built
+# time. jq's own date parsers ignore the offset. The `iso-time` row in .config/fact-owners/owners.json fails a hand-built
 # offset sum anywhere else.
 # shellcheck disable=SC2034 # read by the scripts that source this file
 JQ_EPOCH='def epoch: if . == null or . == "" then null else

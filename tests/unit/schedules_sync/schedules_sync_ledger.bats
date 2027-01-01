@@ -163,6 +163,20 @@ lrow() {
   assert_failure 1  # a deferred read moved no synced_at: 12:00 is past 30 minutes now
 }
 
+@test "a read the gh wrapper holds for the GitHub App's back-off names the App, not the user's reserve (ar-13061)" {
+  game_files
+  runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
+  run "$SUBJECT"
+  assert_success
+  echo "gh: the GitHub App's budget for o is rate limited, backing off until 14:31:27; schedules-sync waits, since only GH_RESERVE_CALLERS and a terminal without a pipe use your token" > "$GHD/defer"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run jq -c '[.repos[].error] | unique' "$STATE"
+  assert_output '["GitHub App budget for o is rate limited, backing off until 14:31:27: waits for it"]'
+  run jq -c '.repos | map_values([.error_shared, .error_reset])' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '{"github:o/game":["app",null],"github:o/empty":["app",null]}'
+}
+
 @test "a pass starts no repo past SCHEDULES_PASS_BUDGET_S: the repos left keep their state, and fail the pass once past 30 minutes (ar-3605)" {
   game_files
   runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
@@ -533,7 +547,10 @@ lrow() {
   run grep -c 'actions/tasks?limit=50&page=1 |' "$FJD/calls"
   assert_output 4
   run grep -c 'pulls?state=all&sort=recentupdate&limit=50&page=1 |' "$FJD/calls"
-  assert_output 1  # the bouncer is known down for the rest of the pass: one try, not four
+  assert_output 0  # the bouncer refuses this machine for the rest of the pass: not asked again
+  SCHEDULES_NOW=1762432800 run "$SUBJECT" runs forgejo:o/fj
+  assert_failure 5
+  assert_output 'ledger down: the proxy in front of Forgejo at fj.test refuses this machine'
   rm "$FJD"/*pulls*.forbid
   : > "$FJD/calls"; rm "$tasks.forbid"; touch "$tasks.403"
   SCHEDULES_NOW=1762432800 SCHEDULES_FJ_GATE_WAIT=0 run "$SUBJECT"
@@ -542,6 +559,43 @@ lrow() {
   refute_output --partial 'proxy'
   run grep -c 'actions/tasks?limit=50&page=1 |' "$FJD/calls"
   assert_output 1
+}
+
+@test "forgejo: a host that is down is one shared cause, asked once a pass; a failed read of a host that is up is the repo's own (ar-13233)" {
+  fj_list o/fj o/last
+  for r in fj last; do
+    fj_page > "$FJD/$(echo "repos/o/$r/actions/tasks?limit=50&page=1" | tr '/?&=' '____')"
+    echo '[]' > "$FJD/$(echo "repos/o/$r/pulls?state=all&sort=recentupdate&limit=50&page=1" | tr '/?&=' '____')"
+  done
+  run "$SUBJECT"
+  assert_success
+  # down: no answer at all. The first read and the health page are the only calls of the pass
+  : > "$FJD/calls"; touch "$FJD/down"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT"  # past 30 minutes, so the pass fails
+  assert_failure 1
+  assert_output --partial 'Connection timed out'
+  run grep -c '^argv:' "$FJD/calls"
+  assert_output 2
+  run grep -c 'https://fj.test/api/healthz' "$FJD/calls"
+  assert_output 1
+  for r in fj last; do
+    SCHEDULES_NOW=1762432800 run "$SUBJECT" runs "forgejo:o/$r"
+    assert_failure 5
+    assert_output 'ledger down: Forgejo at fj.test does not answer'
+  done
+  # down: a proxy answers 502 for it, the health page included
+  rm "$FJD/down" "$FJD"/repos_o_fj_actions_tasks*; echo 502 > "$FJD/fj.test_api_healthz.code"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT" runs forgejo:o/last
+  assert_failure 5
+  # negative control: the host is up, so o/fj's failed read is its own and o/last still syncs
+  echo 200 > "$FJD/fj.test_api_healthz.code"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT" runs forgejo:o/fj
+  assert_failure 1
+  assert_output --partial 'error: 404'
+  SCHEDULES_NOW=1762432800 run "$SUBJECT" runs forgejo:o/last
+  assert_success
 }
 
 @test "forgejo: paging stops at the last sync, leaving out the run the page edge may cut" {
@@ -793,6 +847,19 @@ lrow() {
   assert_output --partial 'work: unknown option'
 }
 
+@test "work holds the job archive packed: its peak memory grows by less than half the archive's size, not the 3x a parsed archive takes (ar-12946)" {
+  mkdir -p "$(dirname "$LEDGER")"
+  echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
+  # The 2,000 finished runs the archive holds the records of.
+  seq 1000 2999 | jq -c '{forge: "github", repo: "o/game", id: ., attempt: 1, branch: "main", status: "completed",
+    conclusion: "success", created_at: "2025-11-06T09:00:00Z"}' > "$LEDGER"
+  holds_archive_packed "$SUBJECT" work o/game
+  # negative control: every run still gets its chain from the packed jobs
+  run "$SUBJECT" work o/game
+  run jq -c '[length, (map(.work_s) | unique)]' <<<"$output"
+  assert_output '[2000,[1200]]'
+}
+
 @test "work: a job cancelled while still queued waited until its cancel, and did no work (ar-11260)" {
   mkdir -p "$(dirname "$LEDGER")"
   echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
@@ -962,30 +1029,22 @@ lrow() {
 @test "a pass holds the job archive packed: its peak memory grows by less than half the archive's size, not the 3x a parsed archive takes (ar-9664)" {
   game_files
   runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed success)" | page1
-  # 2,000 records of 6 jobs with 20 steps each, about 20 MB: the shape of the live archive, where steps are most of the bytes.
-  seed() {
-    mkdir -p "$(dirname "$JOBS")"
-    python3 -I - "$1" > "$JOBS" <<'PY'
-import json, sys
-step = lambda i: {"number": i, "name": f"Run step {i}", "conclusion": "success", "started_at": "2025-11-06T09:00:00Z", "completed_at": "2025-11-06T09:01:00Z"}
-job = lambda i: {"id": i, "name": f"job {i}", "conclusion": "success", "runner_name": "r1", "labels": ["self-hosted"], "created_at": "2025-11-06T09:00:00Z",
-                 "started_at": "2025-11-06T09:00:00Z", "completed_at": "2025-11-06T09:20:00Z", "url": f"https://gh/j/{i}", "steps": [step(s) for s in range(20)]}
-for r in range(int(sys.argv[1])):
-    print(json.dumps({"forge": "github", "repo": "o/game", "run_id": 1000 + r, "attempt": 1, "created_at": "2025-11-06T09:00:00Z", "source": "github",
-                      "complete": True, "fetched_at": "2025-11-06T09:30:00Z", "jobs": [job(j) for j in range(6)]}, separators=(",", ":")))
-PY
-  }
-  peak_kb() {
-    python3 -I -c 'import resource, subprocess, sys; subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL, check=True); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$SUBJECT"
-  }
-  seed 1
-  base=$(peak_kb)
-  seed 2000
-  size_kb=$(( $(stat -c %s "$JOBS") / 1024 ))
-  [ "$size_kb" -gt 15000 ]
-  full=$(peak_kb)
-  echo "archive ${size_kb} KB, peak ${base} -> ${full} KB" >&3
-  [ $(( full - base )) -lt $(( size_kb / 2 )) ]
+  holds_archive_packed "$SUBJECT"
   run jq -s 'map(select(.run_id >= 1000 and (.jobs | length) == 6)) | length' "$JOBS"
   assert_output 2000
+}
+
+@test "negative control: a job archive read with no reducer is refused, by read_jobs and by read_ledger, and reads nothing (ar-13088)" {
+  seed_archive 1
+  py() { PYTHONPATH="$REPO_ROOT/.local/src/schedules-sync" run python3 -c "from schedules_sync.ledger import *; from schedules_sync.config import JOBS_LEDGER; $1"; }
+  py 'read_jobs()'
+  assert_failure
+  assert_output --partial "missing 1 required positional argument: 'reduce'"
+  py 'read_ledger(path=JOBS_LEDGER, key=job_key)'
+  assert_failure
+  assert_output --partial 'the job archive is read by read_jobs, which takes a reducer'
+  # The same read with one: each record held as the reducer returns it.
+  py 'print(list(read_jobs(lambda r: len(r["jobs"]))[0].values()))'
+  assert_success
+  assert_output '[6]'
 }

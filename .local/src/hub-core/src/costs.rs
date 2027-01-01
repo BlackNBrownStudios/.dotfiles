@@ -33,7 +33,7 @@ use crate::reading;
 use crate::sections::{self, Sections};
 use crate::session_actions::{argv, Runner};
 use crate::spend_work::{Classes, Facts};
-use crate::table::{self, Keys, Row, Summary, Val, View};
+use crate::table::{self, Keys, Row, Sum, Summary, Val, View};
 
 mod evals;
 pub use evals::{evals_of, summed, Summed};
@@ -440,8 +440,8 @@ fn day_work(c: &mut Costs) {
 
 /// The items `agent-queue list` gives back to the longest window's first day, for the sessions
 /// whose item the queue memo's `DONE_DAYS` did not hold. That read skips the memo and joins the
-/// boards (ar-8853), so a process keeps it for the day it ran: an item that finished before the
-/// memo's window no longer changes, and the memo answers for every later one first.
+/// boards, so a process keeps it for the day it ran: an item that finished before the
+/// memo's window does not change, and the memo answers for every later one first.
 fn older_items(runner: &dyn Runner) -> Result<Arc<Vec<queue::Item>>, String> {
     static KEPT: Mutex<Option<(String, Arc<Vec<queue::Item>>)>> = Mutex::new(None);
     let today = queue::days_ago(0);
@@ -489,10 +489,9 @@ fn read_burn_card(c: &mut Costs, paths: &Paths, now: i64) {
 /// `tokens` (the tab's two token folds). A file that fails is named in `errors`.
 fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
     let mut errors = vec![];
-    match std::fs::read_to_string(&paths.calls) {
-        Ok(text) => c.calls = calls(&text, now - longest()),
-        Err(e) => errors.push(format!("{}: {e}", paths.calls.display())),
-    }
+    let (text, unread) = crate::fleet::calls_since(&paths.calls, now - longest());
+    c.calls = calls(&text, now - longest());
+    errors.extend(unread);
     c.snapshots = snapshots(&paths.tokens, (longest() / DAY) as usize, &mut errors);
     c.errors.extend(Shown::notes(errors));
     c.tokens = crate::tokens::from_snapshots(&c.snapshots, now);
@@ -691,6 +690,10 @@ impl Row for Slice {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["harness", "model", "project", "kind", "work"];
+    const KEY: &'static [&'static str] = &[
+        "session", "title", "project", "harness", "model", "runner", "kind", "work", "account",
+    ];
+    const SUMS: &'static [(&'static str, Sum)] = &[("cost", Sum::Usd), ("tokens", Sum::Tokens)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -832,6 +835,18 @@ impl Row for Line {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["model", "runner"];
+    const KEY: &'static [&'static str] = &[
+        "session", "tool", "skill", "kind", "work", "project", "harness", "model", "runner",
+    ];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("sessions", Sum::Count),
+        ("calls", Sum::Count),
+        ("tokens", Sum::Tokens),
+        ("cost", Sum::Usd),
+        ("landed", Sum::Count),
+        ("redo", Sum::Count),
+        ("reverts", Sum::Count),
+    ];
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &Option<String>| s.as_ref().map_or(Val::None, |s| Val::Text(s.clone()));
@@ -1456,8 +1471,6 @@ fn order_rows(
     let table = Summary {
         q: filter.q,
         state: String::new(),
-        sort: ord.sort,
-        dir: ord.dir,
         total,
         shown: rows.len(),
         states: Vec::new(),
@@ -1475,9 +1488,7 @@ fn order_rows(
             .into_iter()
             .filter(|f| !f.values.is_empty())
             .collect(),
-        links: vec![],
-        legend: None,
-        pager: None,
+        ..ord
     };
     (rows, shown_usd, table)
 }

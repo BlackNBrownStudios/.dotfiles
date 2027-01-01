@@ -12,7 +12,7 @@
 //! report read (head_of) or one a live item has come to own since (unowned).
 //!
 //! A GitHub PR, or a Forgejo one, which fleet-bench names host/owner/repo#N: its item records the
-//! bare owner/repo#N, as every Forgejo item does (ar-9902). A PR on neither forge is left alone. A
+//! host/owner/repo#N, so a worker cannot read its GitHub mirror's same number. A PR on neither forge is left alone. A
 //! PR whose item (pr_item_slug) exists in any state has had its owner: it stays on the watch for a
 //! red session, never adopted twice. Once it queues any owner it rechecks each of ADOPT_WATCHES
 //! (recheck), as agent-land does on an adopted PR's merge (watch_gate_adopt). The pass runs it once
@@ -24,14 +24,16 @@
 //! row's gate clears and the row's promote reopens it (own_parked_pr holds a green keeper, and drops it as
 //! that item's twin once it runs). With no keeper the PR sat in conflict until the gate cleared, and 21 of
 //! the 29 PRs pr-blocked named on 2026-12-31 were such returned rows (ar-12812). One keeper per head, and
-//! none while any live item owns the PR (unowned).
+//! none while any live item owns the PR (unowned). A red Forgejo PR gets none while that row is gated on an
+//! open blocker (stacked): each push gave it a new keeper that found nothing of the branch's to fix (ar-12972).
 
+use super::blocker::forgejo_blocker;
 use super::scope::workflow_scope;
+use super::stage::hash6;
 use super::sys::{
     self, forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref,
     TOOL,
 };
-use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
 use crate::dispatch::key_text;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
@@ -96,8 +98,21 @@ pub fn verb(args: &[String]) -> i32 {
 /// lease_guard and forge_ready: a verb that writes the queue or the boards runs on the lease holder alone,
 /// with a forge reader built; else the line to say and its exit.
 pub(super) fn ready(verb: &str) -> Result<(), (String, i32)> {
+    lease_held(verb)?;
+    forge_ready(verb)
+}
+
+/// lease_guard: this machine holds the fleet lease; else the line to say and fleet-lease's rc (1 another machine
+/// holds it, 2 this machine cannot tell).
+pub(super) fn lease_held(verb: &str) -> Result<(), (String, i32)> {
+    lease_check(verb, "held")
+}
+
+/// `fleet-lease <sub>` for `verb`: `held` only reads the lease, `fleet-dispatch` takes it when it is free (the
+/// gate every singleton unit has: a run pass or a kick).
+pub(super) fn lease_check(verb: &str, sub: &str) -> Result<(), (String, i32)> {
     let lease = run(
-        &["fleet-lease", "held"],
+        &["fleet-lease", sub],
         &Opt {
             capture_err: true,
             ..Opt::default()
@@ -109,6 +124,11 @@ pub(super) fn ready(verb: &str) -> Result<(), (String, i32)> {
         let said = said.strip_prefix("fleet-lease: ").unwrap_or(said);
         return Err((format!("{verb}: {said}"), lease.code));
     }
+    Ok(())
+}
+
+/// forge_ready: the fleet-forge reader is built; else the line to say and exit 1.
+pub(super) fn forge_ready(verb: &str) -> Result<(), (String, i32)> {
     // forge_ready: past the lease an unbuilt fleet-forge stops it, or ref-forge would read every
     // Forgejo repo as GitHub. The bin is this one's sibling, as lib/origin-repo.sh finds it.
     let forge = fleet_base::checkout::own_exe().map_or_else(
@@ -155,7 +175,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
 }
 
 /// Touch `$DIR/adopt-prs` before the read, so a read that fails waits for the next probe too, never
-/// every pass (adopt_due reads its time). A dir it cannot make or a stamp it cannot write is the
+/// every pass (passentry.rs adopt_due reads its time). A dir it cannot make or a stamp it cannot write is the
 /// next pass's adoption again, as the bash's `mkdir -p && touch` under `|| :` was.
 fn stamp_probe() {
     let dir = sys::dir();
@@ -209,13 +229,14 @@ fn rows() -> Result<Vec<Pr>, String> {
 
 /// The returned item a blocked PR's keeper works for: the report's owner, when it is an item returned
 /// to its board row (bench/prs.rs owners puts `returned`) that no agent-hold holds (`held`: a paused item's
-/// PR stays parked, as own_parked_pr's tag_held keeps it). None for any other PR.
+/// PR stays parked, as own_parked_pr's tag_held keeps it). A returned keeper names the item it keeps (`keeps`),
+/// so a new head's keeper works for that item, never for the old keeper (ar-13416). None for any other PR.
 fn keeps_for(p: &Value) -> Option<String> {
     let o = p.at("owner");
     let returned = matches!(o.at("returned"), Value::Str(_)) && *o.at("held") == Value::Null;
     (p.at("class").as_str() == Some("blocked") && returned)
-        .then(|| key_text(o, "slug"))
-        .filter(|s| !s.is_empty())
+        .then(|| ["keeps", "slug"].map(|k| key_text(o, k)))
+        .and_then(|names| names.into_iter().find(|s| !s.is_empty()))
 }
 
 /// A keeper's owner and the try's suffix: fix-ci for a conflict or a red, since it lands nothing; None
@@ -228,14 +249,12 @@ fn keeper_owner(mergeable: &str, checks: &str) -> Option<(&'static str, &'static
     }
 }
 
-/// The ref an adopt item records: a GitHub PR's as it is, a Forgejo PR's bare owner/repo#N, as
-/// every Forgejo item records it (fleet-bench keeps the host, host/owner/repo#N, so the GitHub
-/// mirror's same number is a different PR); None for a PR on neither forge or no ref.
+/// The ref an adopt item records, including a Forgejo PR's host; None on neither forge.
 pub fn adopt_ref(full: &str, url: &str) -> Option<String> {
     let mut parts = full.splitn(3, '/');
     let (_, _, rest) = (parts.next(), parts.next(), parts.next());
     if rest.is_some_and(|r| r.contains('#')) {
-        return full.split_once('/').map(|(_, bare)| bare.to_string());
+        return Some(full.to_string());
     }
     url.starts_with("https://github.com/")
         .then(|| full.to_string())
@@ -256,7 +275,7 @@ pub fn owner_of(mergeable: &str, checks: &str) -> Option<(&'static str, &'static
 
 /// The project whose checkout here holds `repo` (owner/name); None when no project claims it.
 fn project_of(repo: &str) -> Option<String> {
-    let name = repo.split_once('/').map_or(repo, |(_, n)| n);
+    let name = repo.rsplit('/').next().unwrap_or(repo);
     let reg = project_map::Registry::from_path(&map_path())?;
     let project = reg.canonical(name);
     let mapped = reg.repo_path(&project).is_some_and(|p| !p.is_empty());
@@ -277,6 +296,9 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
         return false;
     };
     if !item_state(&slug).is_empty() || !unowned(&rf, class) {
+        return false;
+    }
+    if why.is_empty() && stacked(pr, &rf, &project) {
         return false;
     }
     if cx.dry {
@@ -353,6 +375,24 @@ fn unowned(rf: &str, class: &str) -> bool {
     false
 }
 
+/// A red PR whose returned item waits on an open blocker (forgejo_blocker), logged: it gets no keeper until
+/// that clears. A conflict is the branch's own, so the caller asks this of a red alone.
+fn stacked(pr: &Pr, rf: &str, project: &str) -> bool {
+    let Some(on) = pr
+        .keeps
+        .as_deref()
+        .and_then(show)
+        .and_then(|kept| forgejo_blocker(rf, project, &kept))
+    else {
+        return false;
+    };
+    logline(&format!(
+        "adopt-prs: PR {rf} is {}, but it is stacked on {on}, still open; no fix-ci until that clears",
+        pr.class
+    ));
+    true
+}
+
 /// The project a worker covers that holds PR `rf`'s repo; None, with the log line saying why, for a
 /// repo no project maps or a project on the off list. An off project gets no session from a probe
 /// either: its PR waits for the human or the project's return. A backfill project's PR is adopted:
@@ -372,18 +412,14 @@ fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
     Some(project)
 }
 
-/// The head sha of a PR still open at the head the report read, for the report can be hours old and a
-/// push since makes its checks and mergeable another commit's. Read by forge-pr's view where ref-forge says, as the briefs and agent-land
-/// read the bare ref. A Forgejo PR whose bare ref no remote of the checkout or the project map
-/// resolves to its repo is not read: its owner would work the GitHub mirror's same-numbered PR,
-/// so it waits for the remote or the map to name it.
+/// The head of a PR still open at the report's head. A Forgejo ref must retain its host through
+/// the shared reader, including on a worker whose checkout only has the GitHub mirror.
 fn head_of(pr: &Pr, rf: &str, project: &str) -> Result<String, String> {
     let full = pr.full.as_str();
     let dir = pr_dir(rf, project);
-    if full != rf && ref_forge(rf, &dir).1 != split_ref(full).0 {
-        let at = if dir.is_empty() { "no checkout" } else { &dir };
+    if full.matches('/').count() == 2 && ref_forge(rf, &dir).1 != split_ref(full).0 {
         return Err(format!(
-            "neither a remote of {at} nor the project map names {}, so its bare ref would read another forge",
+            "the forge lookup did not confirm {}, so its ref could read another forge",
             split_ref(full).0
         ));
     }
@@ -533,26 +569,19 @@ pub fn row_key(it: &Value) -> String {
 /// earlier pass makes the start fail: that recheck covers this one.
 fn recheck(watches: &str) {
     let stamp = sys::dir().join("adopt-prs").to_string_lossy().into_owned();
-    let path = format!(
-        "--setenv=PATH={}",
-        std::env::var("PATH").unwrap_or_default()
+    let words = sys::unit_words(
+        "fleet-dispatch-adopt-recheck",
+        &[],
+        &[
+            "bash",
+            "-c",
+            r#"for w in $1; do watch-companion-loop recheck "$w" >/dev/null 2>&1; done; touch "$2""#,
+            "_",
+            watches,
+            &stamp,
+        ],
     );
-    let words = [
-        "systemd-run",
-        "--user",
-        "--unit=fleet-dispatch-adopt-recheck",
-        "--collect",
-        "--quiet",
-        "--property=WorkingDirectory=/",
-        &path,
-        "--",
-        "bash",
-        "-c",
-        r#"for w in $1; do watch-companion-loop recheck "$w" >/dev/null 2>&1; done; touch "$2""#,
-        "_",
-        watches,
-        &stamp,
-    ];
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     if !run(&words, &Opt::silent()).ok() {
         logline(&format!("adopt-prs: the recheck of {watches} did not start (its unit still running, or no user systemd), so the next probe reads them"));
     }
@@ -562,6 +591,8 @@ fn recheck(watches: &str) {
 /// adopt-prs files for PR <N> of <owner>/<repo>, one per PR. Past 40 (agent-queue's slug cut) the
 /// name is cut and a hash of the repo keeps two repos apart, the number whole at the end.
 pub fn pr_item_slug(repo: &str, n: &str) -> String {
+    let repo = agent_core::forge::remote::url_repo(repo);
+    let repo = repo.as_str();
     let (owner, name) = repo.split_once('/').unwrap_or((repo, repo));
     let mut s = String::new();
     for ch in format!("pr-{owner}-{name}-{n}")
@@ -622,10 +653,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_forgejo_ref_records_its_bare_ref_and_a_github_one_itself() {
+    fn a_keeper_works_for_the_returned_item_never_for_a_returned_keeper() {
+        let keeps = |owner: &str| {
+            let pr = format!(r#"{{"class":"blocked","owner":{owner}}}"#);
+            keeps_for(&json::parse(&pr).unwrap())
+        };
+        let item = r#"{"slug":"tr-717","state":"done","returned":"trader:tr-717"}"#;
+        assert_eq!(keeps(item).as_deref(), Some("tr-717"));
+        let keeper = r#"{"slug":"pr-o-r-29-keep-e60b47c","state":"done","returned":"trader:tr-9","keeps":"tr-717"}"#;
+        assert_eq!(keeps(keeper).as_deref(), Some("tr-717"));
+        // NEGATIVE CONTROLS: a live owner, and a returned one an agent-hold holds
+        assert_eq!(
+            keeps(r#"{"slug":"x","state":"review","keeps":"tr-717"}"#),
+            None
+        );
+        assert_eq!(
+            keeps(r#"{"slug":"x","returned":"t:1","held":"hold/x"}"#),
+            None
+        );
+    }
+
+    #[test]
+    fn a_forgejo_ref_keeps_its_host_and_a_github_one_itself() {
         assert_eq!(
             adopt_ref("git.example/o/r#5", "https://git.example/o/r/pulls/5").as_deref(),
-            Some("o/r#5")
+            Some("git.example/o/r#5")
         );
         assert_eq!(
             adopt_ref("o/r#5", "https://github.com/o/r/pull/5").as_deref(),
@@ -709,5 +761,66 @@ mod tests {
         assert_eq!(cut, "pr-someorganization-a-long-g-4d6c27-3231");
         let cut = pr_item_slug("abcdefghijklmnopqrstu/vwxyzabcdefghijk", "3231");
         assert_eq!(cut, "pr-abcdefghijklmnopqrstu-vwx-451d9f-3231");
+    }
+
+    /// What adopt-prs does with red Forgejo PR game#10 of returned item ar-1, whose row ROW gives, its
+    /// gate reading STATE: the slug queued for it, and whether the log says it is stacked.
+    fn keeper(row: &str, state: &str, mergeable: &str) -> (bool, bool) {
+        let s = fleet_base::test_util::calls::Script::new();
+        let scratch = fleet_base::test_util::Scratch::new("adopt-stacked");
+        let map = scratch.0.join("map.json");
+        std::fs::write(&map, r#"{"paths":{"/r/game":"game"}}"#).unwrap();
+        let head = "fedcba9876543210fedcba9876543210fedcba98";
+        s.env("DISPATCH_PROJECT_MAP", map.to_str().unwrap())
+            .on("agent-queue show pr-o-game-10-keep-fedcba9", 1, "", "")
+            .ok(
+                "agent-queue show ar-1 ",
+                r#"{"slug":"ar-1","state":"done","row":"game:ar-1"}"#,
+            )
+            .on("agent-queue after-open", 1, "", "")
+            .ok(
+                "agent-queue gate --json after/ar-2",
+                &format!(r#"{{"tag":"after/ar-2","state":"{state}"}}"#),
+            )
+            .ok("agent-queue", "")
+            .ok("notes board --json --id ar-1", row)
+            .ok("notes ingest", "")
+            .ok("agent-core forge dir", "/r/game")
+            .ok("agent-core forge ref-forge", "git.example/o/game")
+            .ok("agent-core forge view", head)
+            .ok("agent-core", "")
+            .ok("logger", "");
+        let cx = Ctx {
+            tries: "2".into(),
+            off: String::new(),
+            watches: String::new(),
+            dry: false,
+        };
+        let pr = Pr {
+            full: "git.example/o/game#10".into(),
+            keeps: Some("ar-1".into()),
+            url: "https://git.example/o/game/pulls/10".into(),
+            head: head.into(),
+            checks: "FAILURE".into(),
+            mergeable: mergeable.into(),
+            title: "a change".into(),
+            class: "blocked".into(),
+        };
+        adopt(&cx, &pr);
+        (
+            s.count("agent-queue add --project game --slug pr-o-game-10-keep-fedcba9") == 1,
+            s.count("is blocked, but it is stacked on #after/ar-2, still open") == 1,
+        )
+    }
+
+    #[test]
+    fn a_red_forgejo_pr_gets_no_keeper_while_its_row_waits_on_an_open_blocker() {
+        let gated = r##"{"rows":[{"id":"ar-1","state":"open","tags":["after/ar-2"]}]}"##;
+        assert_eq!(keeper(gated, "pending", "MERGEABLE"), (false, true));
+        // NEGATIVE CONTROLS: the blocker closed, a row with no gate, and a conflict, the branch's own
+        assert_eq!(keeper(gated, "clear", "MERGEABLE"), (true, false));
+        let ungated = r##"{"rows":[{"id":"ar-1","state":"open","tags":["size/m"]}]}"##;
+        assert_eq!(keeper(ungated, "pending", "MERGEABLE"), (true, false));
+        assert_eq!(keeper(gated, "pending", "CONFLICTING"), (true, false));
     }
 }

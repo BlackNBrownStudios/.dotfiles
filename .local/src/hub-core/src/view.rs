@@ -359,8 +359,11 @@ pub struct BoardAt {
 /// What a watch holds now: paused, quarantined, and whether it may be quarantined.
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WatchHold {
+    #[serde(skip_serializing_if = "is_default")]
     pub paused: bool,
+    #[serde(skip_serializing_if = "is_default")]
     pub held: bool,
+    #[serde(skip_serializing_if = "is_default")]
     pub can: bool,
 }
 
@@ -392,13 +395,6 @@ impl Part {
     pub fn line(text: &str, tone: Tone) -> Part {
         Part::Line {
             runs: vec![Run::new(text, tone)],
-        }
-    }
-
-    /// A label and its words: `label` muted, `text` in `tone`.
-    pub fn labelled(label: &str, text: &str, tone: Tone) -> Part {
-        Part::Line {
-            runs: vec![Run::new(label, Tone::Dim), Run::new(text, tone)],
         }
     }
 
@@ -618,6 +614,14 @@ impl Col {
         Col { lead: true, ..self }
     }
 
+    /// Clamped to two lines on the web.
+    pub fn clamp(self) -> Col {
+        Col {
+            clamp: true,
+            ..self
+        }
+    }
+
     /// Takes the room the other columns leave, never under `least`.
     pub fn flex(self, least: usize) -> Col {
         Col {
@@ -628,10 +632,7 @@ impl Col {
 
     /// Wraps, cut at two lines on the web, never under `least`.
     pub fn clamped(self, least: usize) -> Col {
-        Col {
-            clamp: true,
-            ..self.flex(least)
-        }
+        self.flex(least).clamp()
     }
 }
 
@@ -831,3 +832,6 @@ pub fn clock(ts: i64, now: i64) -> String {
         t.format("%m-%d %H:%M").to_string()
     }
 }
+
+#[cfg(test)]
+mod sentence_tests;

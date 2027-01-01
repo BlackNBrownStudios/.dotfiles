@@ -43,7 +43,7 @@ impl Drop for Cut {
         }
         if let Some(dir) = &self.generator_in {
             let d = dir.to_string_lossy();
-            if git(&d, &["status", "--porcelain"]).is_some_and(|s| !s.is_empty()) {
+            if git(dir, &["status", "--porcelain"]).is_some_and(|s| !s.is_empty()) {
                 eprintln!(
                     "project-map: the generator left changes in {d}; review git -C {d} status"
                 );
@@ -200,7 +200,7 @@ fn plan_run(o: &mut Opts, tpl: &Value, m: &Value, reg: &Registry) -> Result<Temp
 }
 
 /// The checkout path of repo key `repo` as the registry gives it: its tracker's `repo`, else the
-/// key, looked up in `paths` in file order (project-name.sh's project_repo_path); empty for none.
+/// key, looked up in `paths` in file order; empty for none.
 pub(super) fn repo_path(m: &Value, repo: &str) -> String {
     let named = m.dig(&["trackers", repo]).str_at("repo");
     let name = if named.is_empty() { repo } else { named };
@@ -216,10 +216,9 @@ pub(super) fn cut(t: &Template, o: &mut Opts, m: &Value, cut: &mut Cut) -> Resul
     match t {
         Template::Git { url, dir } => {
             cut.created = Some(dir.clone());
-            let mut c = Command::new("git");
-            c.args(["clone", "-q", "--depth", "1", "--"])
-                .arg(url)
-                .arg(dir);
+            let mut c =
+                agent_core::forge::remote::git_cmd("", &["clone", "-q", "--depth", "1", "--"]);
+            c.arg(url).arg(dir);
             if !fleet_base::status(&mut c).is_ok_and(|s| s.success()) {
                 return Err(format!("--scaffold: could not clone {url}"));
             }
@@ -233,7 +232,7 @@ pub(super) fn cut(t: &Template, o: &mut Opts, m: &Value, cut: &mut Cut) -> Resul
                 ));
             }
             let d = dir.to_string_lossy();
-            if git(&d, &["init", "-q", "-b", "main"]).is_none() {
+            if git(dir, &["init", "-q", "-b", "main"]).is_none() {
                 return Err(format!("--scaffold: git init failed in {d}"));
             }
             o.repo_dir = check_repo_dir(&d, m)?;

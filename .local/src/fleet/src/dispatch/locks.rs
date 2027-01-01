@@ -17,6 +17,7 @@ use super::op::{lines, Ops};
 use super::sys;
 use crate::queue::order::{starts_before, Age};
 use crate::queue::{add::queue_dir, lists, owners};
+use agent_core::at_gate::{self, At};
 use fleet_base::call::{need, say, Call};
 use fleet_base::clock;
 use fleet_base::ere::{word_char, Ere};
@@ -163,10 +164,10 @@ fn path_in(run: &str) -> Option<&str> {
     Some(&run[..end])
 }
 
-/// The untagged form of a gate, `at/<date>` or `pr/<owner>/<repo>/<N>`: no path.
+/// The untagged form of a gate, `at/<HHMM>`, `at/<date>` with its hour or none, or `pr/<owner>/<repo>/<N>`: no path.
 fn gate_form(p: &str) -> bool {
-    if let Some(day) = p.strip_prefix("at/") {
-        return day.get(..10).is_some_and(clock::day_shape);
+    if let Some(at) = p.strip_prefix("at/") {
+        return At::board(at).is_some() || at_gate::no_hour(at);
     }
     let parts: Vec<&str> = p.split('/').collect();
     matches!(parts[..], ["pr", _, _, n] if fleet_base::ere::digits(n))
@@ -267,6 +268,7 @@ impl Lists {
             }
         }
         if let Some(text) = list {
+            // lossy: a kept list; one not written is listed again by the next read
             let _ = agent_core::files::replace(f, text);
         } else if let Ok(kept) = std::fs::File::options().create(true).append(true).open(f) {
             let _ = kept.set_modified(std::time::SystemTime::now());
@@ -779,7 +781,12 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
 /// The rows of `want` (kept or held) over this machine's reads: rc 1 and a stderr line when they do not read.
 /// `scratch` is the pass's dir, where the merge-queue gate keeps its one read.
 fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result<i32, String> {
-    let r = match split_here(queued, active, scratch) {
+    wanted(want, split_here(queued, active, scratch))
+}
+
+/// The rows of `want` from a split, or rc 1 and its why on stderr when it did not read.
+fn wanted(want: &str, split: Result<Runnable, String>) -> Result<i32, String> {
+    let r = match split {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);
@@ -820,32 +827,38 @@ pub(super) fn runnable_kept(active: &[Value], scratch: &str) -> Result<Vec<Value
     Ok(split_here(&queued, active, scratch)?.kept)
 }
 
-/// `pass-queue`: `runnable` with its own reads, the queued list (`--sizes` joins each row's size) and the
-/// active items (`--active F` when the caller holds a snapshot of them, else the scratch dir's one read).
-fn pass_queue_op(c: &Call) -> Result<i32, String> {
-    let want = need(c, "--want")?;
-    let queued = match queued_list(c.flag("--sizes").is_some()) {
-        Some(q) => q,
+/// The pass's split of the queue over its own reads (lib/core.sh runnable_read): the queued list (`sized` joins
+/// each row's size) and the active items (`snap` when the pass holds a read of them, else the scratch dir's one
+/// read), or why they do not read.
+pub(super) fn pass_queue(
+    sized: bool,
+    snap: Option<&str>,
+    scratch: &str,
+) -> Result<Runnable, String> {
+    let queued = queued_list(sized).ok_or("runnable: agent-queue list failed")?;
+    let active = match snap {
+        Some(text) => json::slurp(text, "stdin").ok(),
         None => {
-            say(sys::TOOL, "runnable: agent-queue list failed");
-            return Ok(1);
-        }
-    };
-    let active = match c.flag("--snap").filter(|v| !v.is_empty()) {
-        Some(_) => json::slurp(&c.stdin_text()?, "stdin").ok(),
-        None => {
-            let (rc, text) = super::snap::active(c.flag("--scratch").unwrap_or(""));
+            let (rc, text) = super::snap::active(scratch);
             json::slurp(&text, "active items").ok().filter(|_| rc == 0)
         }
     };
-    let Some(active) = active else {
-        say(
-            sys::TOOL,
-            "runnable: lock_holders could not read the active items",
-        );
-        return Ok(1);
+    let active = active.ok_or("runnable: lock_holders could not read the active items")?;
+    split_here(&queued, &active, scratch)
+}
+
+/// `pass-queue`: `runnable` with its own reads (pass_queue), the active items on stdin with `--snap`.
+fn pass_queue_op(c: &Call) -> Result<i32, String> {
+    let want = need(c, "--want")?;
+    let snap = match c.flag("--snap").filter(|v| !v.is_empty()) {
+        Some(_) => Some(c.stdin_text()?),
+        None => None,
     };
-    pick(want, &queued, &active, c.flag("--scratch").unwrap_or(""))
+    let scratch = c.flag("--scratch").unwrap_or("");
+    wanted(
+        want,
+        pass_queue(c.flag("--sizes").is_some(), snap.as_deref(), scratch),
+    )
 }
 
 pub(crate) const OPS: &Ops = &[
@@ -896,7 +909,14 @@ mod tests {
     fn a_gate_is_no_path_tagged_or_not() {
         assert!(named("#at/2026-12-19/0900 #ask/abc/yes/x #pr/o/r/12").is_empty());
         assert!(named("at/2026-12-19/0900 pr/o/r/12").is_empty());
-        // NEGATIVE CONTROL: a real directory of a gate's name is still a path
+        assert!(named("at/2026-12-19 at/0900").is_empty());
+        for p in ["at/0900", "at/2026-12-19", "at/2026-12-19/0900"] {
+            assert!(gate_form(p), "{p}");
+        }
+        // NEGATIVE CONTROL: a real directory of a gate's name is still a path, one named by a date too
+        for p in ["at/2026-12-19/notes.md", "at/x.md"] {
+            assert!(!gate_form(p), "{p}");
+        }
         assert_eq!(
             named("ask/after/x.md #at/2026-12-19/0900 b/c.md"),
             ["ask/after/x.md", "b/c.md"]
@@ -971,14 +991,8 @@ mod tests {
 
     /// git with a test identity, the reflog entries it writes dated `at`.
     fn git(dir: &Path, at: &str, args: &[&str]) {
-        let mut cmd = std::process::Command::new("git");
-        cmd.arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .env("GIT_COMMITTER_DATE", at);
-        let o = fleet_base::output(&mut cmd).unwrap();
-        assert!(o.status.success(), "git {args:?}");
+        use agent_core::git_fixture::{command, run};
+        run(command(dir, args).env("GIT_COMMITTER_DATE", at));
     }
 
     #[test]

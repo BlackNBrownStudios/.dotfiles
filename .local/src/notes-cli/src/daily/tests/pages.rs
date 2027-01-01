@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 
 /// A note created before the briefing lands picks it up on the briefing's `link-refs`, not
 /// only on the next `notes today`.
@@ -130,7 +131,7 @@ fn morning_says_what_is_missing() {
 }
 
 /// Five Needs you items: Morning copies the top `morning_items()` (3) as written and counts the rest
-/// on the briefing line, so the block stays inside its eight lines (comms-lint morning, ar-3865).
+/// on the briefing line, so the block stays inside its eight lines (comms-lint morning).
 /// Control: three items fit, so none is counted.
 #[test]
 fn morning_copies_the_top_items_and_counts_the_rest() {
@@ -313,12 +314,10 @@ fn remove_section_strips_named_block() {
     assert_eq!(remove_section(c, "Nope"), c);
 }
 
-/// The premise of the whole change: nothing generated may move the daily note's footer.
+/// Nothing generated may move the daily note's footer.
 ///
-/// The footer used to carry `Inbox ({pending})`, so it was rewritten every time a capture
-/// landed AND it appeared and vanished as the count crossed zero - in the one line the
-/// status pages depend on holding still. Without this test the feature can ship looking
-/// correct and still rewrite the note every time mail arrives.
+/// A count in it would rewrite the note every time a capture landed, and appear and
+/// vanish as it crossed zero, in the one line the status pages depend on holding still.
 #[test]
 fn the_footer_carries_no_counts_and_survives_a_changed_inbox() {
     let dir = std::env::temp_dir().join(format!("notes-footer-{}", std::process::id()));
@@ -329,16 +328,16 @@ fn the_footer_carries_no_counts_and_survives_a_changed_inbox() {
     std::fs::create_dir_all(&inbox).unwrap();
 
     let p = profile(dir.to_str().unwrap());
-    let today = Local::now().date_naive();
-    let note = daily.join(format!("{}.md", today.format("%Y-%m-%d")));
+    let today = day::today();
+    let note = daily.join(format!("{}.md", day::text(today)));
     let log = Logger::new(dir.join("log"), false);
     create_note(&p, &log, today, &note).unwrap();
     ensure_footer(&p, &note).unwrap();
     let before = std::fs::read_to_string(&note).unwrap();
 
-    // A capture arrives: exactly what used to move the footer.
+    // A capture arrives: what a count in the footer would follow.
     std::fs::write(
-        inbox.join(format!("{}.md", today.format("%Y-%m-%d"))),
+        inbox.join(format!("{}.md", day::text(today))),
         "- a captured thing\n- another\n",
     )
     .unwrap();
@@ -468,8 +467,7 @@ fn a_yaml_block_marker_never_reaches_the_page() {
 
     let out = status::render(&p.root, &p.daily, &watches_page(&p));
 
-    // The marker must never reach the page. This is the assertion that fails on the old
-    // parser, and the only one that really matters.
+    // The marker must never reach the page. This is the assertion that matters.
     assert!(
         !out.contains(">-") && !out.contains("|-"),
         "a YAML block marker leaked into the page:\n{out}"

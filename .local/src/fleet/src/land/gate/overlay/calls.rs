@@ -2,8 +2,13 @@
 //! Why: #7484 deleted agentctl-inbox-triage while the private inbox-triage.conf COMMAND and agentctl-project-index
 //! still ran it, and the inbox sweep exited 127 from its merge until the private half landed (2026-12-29). #7562 did
 //! the same from `.config/shared-hooks`: it deleted archive-stale-plans.sh while plan-archive.conf ran it, and the
-//! 04:15 run exited 127 (2026-12-30, ar-12479), so both public command dirs are read, and every private file that can
-//! run one: a runner conf's COMMAND, a shell script under `.local`, `.config` or `.claude`, and a systemd unit. A
+//! 04:15 run exited 127 (2026-12-30, ar-12479). #8026 deleted `.local/lib/forge-pr.sh` while the private
+//! watch-companion-loop sourced it, and private main was red until its half landed an hour later (2026-12-31, ar-13155).
+//! #8108 deleted `.local/src/claude-recall/warm.sh` while recall-warm.conf ran it, and each run exited 127 until its half
+//! landed (2027-01-01, ar-13437).
+//! So each public dir a private file runs or sources from is read, and every private file that can
+//! run one: a runner conf's COMMAND, a shell script or a Python one (by the whole path) under `.local`, `.config` or
+//! `.claude`, and a systemd unit. A
 //! crate's bin is a tracked `.local/bin` link into its target, so a path either repo still has is never missing. A path
 //! the PR adds is read too: a private PR that calls it is red at the public base, so the pair reads as checked both ways
 //! and the public PR lands first, its private half next, never the private half first onto a command not yet live.
@@ -19,8 +24,16 @@ const CONFS: &str = ".config/agentctl/";
 const SCRIPTS: [&str; 3] = [".local/", ".config/", ".claude/"];
 const UNITS: &str = ".config/systemd/";
 
-/// The dirs a private file runs a public command from: `.local/bin` by PATH, `.config/shared-hooks` by `$HOME` path.
-const COMMANDS: [&str; 2] = [".local/bin/", ".config/shared-hooks/"];
+/// The dirs a private file runs a public command from: `.local/bin` by PATH, `.config/shared-hooks`, the sourced
+/// `.local/lib` and a tool's own dir under `.local/src` by `$HOME` path.
+const COMMANDS: [&str; 4] = [".local/bin/", ".config/shared-hooks/", LIB, SRC];
+
+/// The dir whose files are used by path only, never typed as a command, so a doc's bare `fmt.sh` names none of them.
+pub(super) const LIB: &str = ".local/lib/";
+
+/// The tools' source dirs, read at any depth. Two tools can each hold a `lib.sh`, so a file here counts only by its
+/// whole path.
+pub(super) const SRC: &str = ".local/src/";
 
 /// The command paths under COMMANDS that one of BASE and HEAD has and the other does not, in the repo at DIR.
 // gate: none
@@ -52,11 +65,12 @@ pub(super) fn changed(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
         .collect())
 }
 
-/// Whether the repo path REL is a command a private file can run: a file right in one of COMMANDS, not a doc.
+/// Whether the repo path REL is a command a private file can run: a file right in one of COMMANDS, or at any depth
+/// under SRC, not a doc.
 fn command(rel: &str) -> bool {
     COMMANDS.iter().any(|d| {
         rel.strip_prefix(d)
-            .is_some_and(|n| !n.is_empty() && !n.contains('/') && !is_doc(n))
+            .is_some_and(|n| !n.is_empty() && (*d == SRC || !n.contains('/')) && !is_doc(n))
     })
 }
 
@@ -92,11 +106,17 @@ pub(super) fn missing(public: &Path, private: &Path, changed: &[String]) -> Gate
             // gate: none
             Err(e) => return fail("overlay", format!("reading private {rel}: {e}")),
         };
-        if !conf && !unit && !shell(rel, &text) {
+        let by_name = conf || unit || shell(rel, &text);
+        if !by_name && !python(rel, &text) {
             continue;
         }
         for path in &lost {
-            let name = path.rsplit('/').next().unwrap_or(path);
+            // A bare name in Python is as often data as a call, so only the whole path counts there, as for SRC.
+            let name: &str = if by_name && !path.starts_with(SRC) {
+                path.rsplit('/').next().unwrap_or(path)
+            } else {
+                path
+            };
             if text.lines().any(|l| calls(l, name, conf)) {
                 out.push(format!(
                     "calls: private {rel} runs {path}, which neither repo has with this pair"
@@ -125,8 +145,15 @@ fn is_doc(rel: &str) -> bool {
             .any(|d| matches!(d, "tests" | "docs" | "target" | "node_modules"))
 }
 
+/// Whether the file REL holding TEXT is a Python script: a `.py` name, or python on its `#!` line. The private
+/// model-lane runs bash that sources `$HOME/.local/lib/agent-proof.sh` (ar-13155 review).
+fn python(rel: &str, text: &str) -> bool {
+    let first = text.lines().next().unwrap_or_default();
+    rel.ends_with(".py") || first.starts_with("#!") && first.contains("python")
+}
+
 /// Whether the file REL holding TEXT is a shell script: a `.sh` or `.bash` name, or a shell on its `#!` line. A
-/// Rust, Python or data file that names a command only mentions it.
+/// Rust or data file that names a command only mentions it.
 fn shell(rel: &str, text: &str) -> bool {
     let first = text.lines().next().unwrap_or_default();
     rel.ends_with(".sh")
@@ -208,10 +235,17 @@ mod tests {
     }
 
     #[test]
-    fn a_command_is_a_file_right_in_bin_or_shared_hooks() {
+    fn a_command_is_a_file_right_in_bin_shared_hooks_or_lib_or_anywhere_in_src() {
         // ar-12479: #7562 deleted .config/shared-hooks/archive-stale-plans.sh, which the gate did not read.
         assert!(command(".local/bin/agentctl-inbox-triage"));
         assert!(command(".config/shared-hooks/archive-stale-plans.sh"));
+        // ar-13155: #8026 deleted .local/lib/forge-pr.sh, which the gate did not read.
+        assert!(command(".local/lib/forge-pr.sh"));
+        // ar-13437: #8108 deleted .local/src/claude-recall/warm.sh, which the gate did not read.
+        assert!(command(".local/src/claude-recall/warm.sh"));
+        assert!(command(".local/src/installation_scripts/linux/x.sh"));
+        assert!(!command(".local/src/docs/ci.md"));
+        assert!(!command(".local/src/claude-recall/tests/x.sh"));
         assert!(!command(".config/shared-hooks/README.md"));
         assert!(!command(".config/shared-hooks/lib/x.sh"));
         assert!(!command(".local/bin/"));

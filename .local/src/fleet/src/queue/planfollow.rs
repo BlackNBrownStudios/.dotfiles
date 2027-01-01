@@ -1,5 +1,5 @@
-//! `plan-row-follow`: two hosts took one board id, the merge gave this side's row a new one, and the
-//! plan lines that stand for this side's row name it (store-sync's renumber.sh runs it). A line marked with
+//! The plan side of a renumber: two hosts took one board id, the merge gave this side's row a new one, and the
+//! plan lines that stand for this side's row name it (store_sync::renumber runs it). A line marked with
 //! the old id may stand for either row, in one plan or in two, so each is placed by the two rows' briefs,
 //! then by their words. A line neither settles is left and said, never guessed.
 
@@ -8,7 +8,6 @@ use super::planfile;
 use super::planhold::word_in;
 use super::planscan::{self, realpath_m};
 use crate::plans;
-use fleet_base::call::{emit, Call};
 use fleet_base::json::Value;
 use std::collections::{BTreeSet, HashSet};
 use std::io::ErrorKind;
@@ -141,7 +140,7 @@ fn place(old: &str, new: &str, ours: &Row, theirs: &Row, files: &[String]) -> Pl
 }
 
 /// The names of the plans whose `epic:` line follows, and the two rows (`Row::read`).
-pub(super) struct Rows<'a> {
+pub(crate) struct Rows<'a> {
     pub epics: &'a str,
     pub ours: &'a str,
     pub theirs: &'a str,
@@ -158,7 +157,7 @@ const LASTING: [ErrorKind; 3] = [
 /// plan written, `unsure\t<plan>` for each with a line that could be either row's, `unread\t<plan> <why>` for one
 /// no retry mends (gone, no permission, not UTF-8). 1 when a plan could not be written else, so the caller runs
 /// it again. A plan with nothing to change is not opened.
-pub(super) fn follow(old: &str, new: &str, rows: &Rows, files: &[String]) -> (i32, Vec<String>) {
+pub(crate) fn follow(old: &str, new: &str, rows: &Rows, files: &[String]) -> (i32, Vec<String>) {
     let (ours, theirs) = (Row::read(rows.ours), Row::read(rows.theirs));
     let placed = place(old, new, &ours, &theirs, files);
     let (mut rc, mut said) = (0, Vec::new());
@@ -186,36 +185,12 @@ pub(super) fn follow(old: &str, new: &str, rows: &Rows, files: &[String]) -> (i3
     (rc, said)
 }
 
-/// plan-row-follow --epics <slugs> --ours <row> --theirs <row> <old id> <new id> <plan>...
-pub(super) fn run(c: &Call) -> Result<i32, String> {
-    let (old, new) = (c.word(0, "the old id")?, c.word(1, "the new id")?);
-    if !plans::is_epic_id(old) || !plans::is_epic_id(new) {
-        return Err(format!("plan-row-follow: {old} or {new} is not a row id"));
-    }
-    let rows = Rows {
-        epics: c.flag("--epics").unwrap_or_default(),
-        ours: c.need("--ours")?,
-        theirs: c.need("--theirs")?,
-    };
-    let named = match &c.words[2..] {
-        [] => match store_plans(old, new, rows.epics) {
-            Some(fs) => fs,
-            None => return Ok(2),
-        },
-        fs => fs.to_vec(),
-    };
-    let (rc, said) = follow(old, new, &rows, &named);
-    said.into_iter().for_each(emit);
-    Ok(rc)
-}
-
-/// The plans of the store that may mean this side's row: each named `<slug>.md` for a slug of `epics`,
+/// The plans under `root` that may mean this side's row: each named `<slug>.md` for a slug of `epics`,
 /// and each with a phase line marked for either id (one an earlier run already moved names the new
-/// one). None when this host has no plan store, which no retry mends.
-fn store_plans(old: &str, new: &str, epics: &str) -> Option<Vec<String>> {
-    let root = agent_core::store::path("plans");
+/// one), sorted. None when `root` cannot be read.
+pub(crate) fn store_plans(root: &Path, old: &str, new: &str, epics: &str) -> Option<Vec<String>> {
     let mut files = Vec::new();
-    agent_core::paths::walk(&root, &|n| n.ends_with(".md"), &mut files).ok()?;
+    agent_core::paths::walk(root, &|n| n.ends_with(".md"), &mut files).ok()?;
     let slugs: Vec<String> = epics
         .split_whitespace()
         .map(|s| format!("{s}.md"))
@@ -444,17 +419,5 @@ mod tests {
         std::fs::remove_file(&at).unwrap();
         std::fs::create_dir(&at).unwrap();
         assert_eq!(follow("ar-12", "ar-13", &rows, &none).0, 1);
-        let args = [
-            "plan-row-follow",
-            "--ours",
-            "a",
-            "--theirs",
-            "b",
-            "ar-12",
-            "x",
-            "p.md",
-        ];
-        let c = Call::parse(&args.map(String::from), &[]).unwrap();
-        assert!(run(&c).is_err());
     }
 }

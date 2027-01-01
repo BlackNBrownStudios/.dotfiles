@@ -382,7 +382,7 @@ impl Pass {
 
     /// A board pass's end: its summary said and, outside a dry run, its verdict reported (NOOP,
     /// WORKED, BLOCKED at its budget, FAILED). A pass that did nothing because the runner is not
-    /// enabled reports none: intake-stuck reads the last outcome as the sweep's (ar-7203).
+    /// enabled reports none: intake-stuck reads the last outcome as the sweep's.
     fn pass_done(&mut self, rc: i32, count: u32, summary: &str) -> i32 {
         self.say(summary);
         if self.dry {

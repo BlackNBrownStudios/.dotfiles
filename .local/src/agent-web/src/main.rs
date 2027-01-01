@@ -93,7 +93,7 @@ use axum::{Json, Router};
 use hub_core::home::{Home, Need};
 use hub_core::session_actions::{self as actions, Fail, Failure};
 use hub_core::session_table::{self, Live};
-use hub_core::table::{self, Summary, View};
+use hub_core::table::{self, View};
 use hub_core::{boards, conversation, transcript};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
@@ -247,8 +247,13 @@ fn new_state(
 
 fn main() -> Result<()> {
     // Its clicks are the human's: started from an agent session's shell, an answer it applies in this
-    // process would run `settings` as that session, which refuses it. Before any thread reads the env.
+    // process would run `settings` as that session, which refuses it. They go from the
+    // process, as its children and the libraries it calls read them too; no thread has started yet.
     for v in agent_core::settings::AGENT_ENV {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "its children and libraries read it too; no thread has started yet"
+        )]
         std::env::remove_var(v);
     }
     heap::runtime()?.block_on(serve())

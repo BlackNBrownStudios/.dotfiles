@@ -98,6 +98,18 @@ impl Label {
             .filter(|l| l.n != u64::MAX)
     }
 
+    /// The bytes of the label `s` starts with, 0 with none.
+    pub fn len_at_start(s: &str) -> usize {
+        label_at(s.as_bytes(), 0).map_or(0, |(e, _)| e)
+    }
+
+    /// The labels of a brief's `2 and 3b`, None when one is no label.
+    pub fn joined(s: &str) -> Option<Vec<&str>> {
+        s.split(" and ")
+            .map(|x| Label::parse(x).map(|_| x))
+            .collect()
+    }
+
     /// The label as plan_phase_list writes its `n`: a number, or a sub-phase's string.
     fn to_value(self) -> Value {
         match self.sub {
@@ -274,7 +286,7 @@ pub fn phase_label(s: &str) -> Option<&str> {
 }
 
 /// The row a close-out phase line takes: `P<n> close out <row>: <title> (takes <row>)`, the line
-/// the store op plan-take-loose writes for a loose row (fleet-dispatch plan_file_loose). Such a phase
+/// planphase::loose_phase_text writes for a loose row (dispatch reapplans.rs plan_file_loose). Such a phase
 /// is the row's own work, so the row's gates are its real ones and a wait on the plan's other phases is plan
 /// order (ar-10491). None for any other line.
 pub fn close_out_row(line: &str) -> Option<&str> {
@@ -545,14 +557,15 @@ impl Group {
         self.names.iter().map(|n| title(n)).collect()
     }
 
-    /// The names, each without a closing `.`, joined by `; `, 100 characters.
+    /// The names whole, each without a closing `.`, joined by `; `: the row's goal, which a cut left ending
+    /// mid-word (ar-12921). The row's title is cut by its own rule (plans::phase_title).
     pub fn full(&self) -> String {
         let all: Vec<&str> = self
             .names
             .iter()
             .map(|n| n.strip_suffix('.').unwrap_or(n))
             .collect();
-        json::head(&all.join("; "), 100).to_string()
+        all.join("; ")
     }
 
     /// The group as plan_groups prints it, one JSON object.
@@ -724,6 +737,28 @@ fn line_check<'a>(
         ));
     }
     Ok(())
+}
+
+/// The open numbered phases of `list` that wait on a deferred phase, each with the phase it waits on: by an
+/// (after) or a chain link on a deferred phase, or by an (after), chain link or (with) on another phase of
+/// this list. [`groups`] refuses a plan with any; plan-refresh reads the plan with them set aside (ar-12980).
+pub fn deferred_waits(list: &[Phase]) -> Result<Vec<(Label, Label)>, String> {
+    let lines = lines_of(list)?;
+    let byn = |k: Label| lines.iter().find(|l| n_label(&l.p.n) == Some(k));
+    let mut out: Vec<(Label, Label)> = Vec::new();
+    loop {
+        let aside = |k: Label| out.iter().any(|(n, _)| *n == k);
+        let deferred = |k: Label| byn(k).is_some_and(|t| t.p.state == "deferred");
+        let next = lines.iter().find_map(|l| {
+            let n = n_label(&l.p.n).filter(|&n| l.p.state == "open" && !aside(n))?;
+            let after = l.after.iter().copied().find(|&k| deferred(k) || aside(k));
+            after.or(l.with.filter(|&k| aside(k))).map(|k| (n, k))
+        });
+        let Some(x) = next else {
+            return Ok(out);
+        };
+        out.push(x);
+    }
 }
 
 /// The open numbered lines in the order their items are cut: checklist order, except that a line
@@ -1147,6 +1182,27 @@ mod tests {
             e,
             "phase 2: a (with 1) line takes the wait of phase 1's item; mark that line"
         );
+    }
+
+    #[test]
+    fn deferred_waits_names_each_phase_that_waits_on_a_deferred_one_through_any_link() {
+        let ph = list(&[
+            ("deferred", "P1 later"),
+            ("open", "P2 next (after 1; needs x)"),
+            ("open", "P3 apart"),
+            ("open", "P4 then (after 2; needs y)"),
+            ("open", "P5 beside (with 4)"),
+            ("open", "P6 last (after 3; needs z)"),
+        ]);
+        let got: Vec<(u64, u64)> = deferred_waits(&ph)
+            .unwrap()
+            .iter()
+            .map(|(n, k)| (n.n, k.n))
+            .collect();
+        assert_eq!(got, vec![(2, 1), (4, 2), (5, 4)]);
+        // NEGATIVE CONTROL: no deferred phase, none set aside.
+        let open = list(&[("open", "P1 one"), ("open", "P2 two (after 1; needs x)")]);
+        assert!(deferred_waits(&open).unwrap().is_empty());
     }
 
     #[test]

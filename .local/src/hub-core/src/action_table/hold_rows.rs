@@ -1,5 +1,5 @@
 //! The briefing's batch take, holds on any resource and a runner's budget raise: the rows whose
-//! hints the web's own controls replace (P2).
+//! hints the web's own controls replace.
 
 use super::*;
 use crate::settings_live::{HoldReq, ReleaseReq};
@@ -19,7 +19,7 @@ fn batch_take() -> Def {
     Def {
         name: "batch-take",
         label: "Take all picks",
-        describe: "answer each ask of today's Decisions with its recommendation",
+        describe: "answer each ask of today's batch with its recommendation",
         danger: false,
         confirm: Confirm::Once,
         on: Record::Briefing,
@@ -32,7 +32,7 @@ fn batch_take() -> Def {
 }
 
 /// `agent-hold set <resource> --by human --until` for any resource: it ends on its own within a day,
-/// or with hours `released` stands until the human releases it (the Flow switch's offer, ar-7723).
+/// or with hours `released` stands until the human releases it (the Flow switch's offer).
 fn hold_set() -> Def {
     Def {
         name: "hold-set",

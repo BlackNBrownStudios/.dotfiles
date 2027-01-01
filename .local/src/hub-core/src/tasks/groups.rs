@@ -15,9 +15,9 @@ pub fn entries(f: &Feed) -> Vec<Entry> {
         .iter()
         .filter_map(|r| {
             Some(Entry {
-                project: r.project.clone()?,
-                key: r.id.clone()?,
-                group: r.group.clone()?,
+                project: r.wire.project.clone()?,
+                key: r.wire.id.clone()?,
+                group: r.wire.group.clone()?,
             })
         })
         .collect()
@@ -72,17 +72,17 @@ pub(super) fn fill(
     };
     let by = record.by_row();
     for r in f.rows.iter_mut().filter(|r| r.on_agent_board()) {
-        let (project, id) = (r.project.as_deref(), r.id.as_deref());
+        let (project, id) = (r.wire.project.as_deref(), r.wire.id.as_deref());
         let (project, id) = (project.unwrap_or_default(), id.unwrap_or_default());
-        r.group = place(r.state == "doing", project, id, Some(&by));
+        r.wire.group = place(r.wire.state == "doing", project, id, Some(&by));
     }
     let board = f.rows.iter().filter(|r| r.on_agent_board());
     totals.board = Some(count(
         board.map(|r| Counted {
-            project: r.project.as_deref().unwrap_or_default(),
-            id: r.id.as_deref().unwrap_or_default(),
-            text: &r.row_text,
-            group: r.group.as_ref(),
+            project: r.wire.project.as_deref().unwrap_or_default(),
+            id: r.wire.id.as_deref().unwrap_or_default(),
+            text: &r.wire.text,
+            group: r.wire.group.as_ref(),
         }),
         Ok(record.as_of),
     ));
@@ -93,7 +93,7 @@ pub(super) fn fill(
 fn recount(f: &mut Feed) {
     let open = |profile: &str, project: Option<&str>| {
         let own = |r: &&Row| {
-            r.profile == profile && (project.is_none() || r.project.as_deref() == project)
+            r.wire.profile == profile && (project.is_none() || r.wire.project.as_deref() == project)
         };
         f.rows.iter().filter(own).filter(|r| r.unstarted()).count()
     };
@@ -122,7 +122,7 @@ fn recount(f: &mut Feed) {
 mod tests {
     use super::*;
     use crate::projects::Projects;
-    use agent_core::board_count::{NEXT, ON_HUMAN, STARTED, STUCK};
+    use agent_core::board_count::{ASK, PLANNED, STARTED, STUCK, UNSORTED};
     use serde_json::json;
     use std::cell::RefCell;
 
@@ -168,8 +168,8 @@ mod tests {
     fn holder(as_of: i64) -> String {
         let mut f = unsorted();
         for r in &mut f.rows {
-            r.group = match r.id.as_deref() {
-                Some("ar-1") => Some(group(ON_HUMAN, "ask")),
+            r.wire.group = match r.wire.id.as_deref() {
+                Some("ar-1") => Some(group(PLANNED, ASK)),
                 Some("ar-3") => Some(group(STARTED, "")),
                 Some("ar-5") => Some(group(STUCK, "gate")),
                 _ => None,
@@ -222,15 +222,21 @@ mod tests {
         let board = f.totals.unwrap().board.unwrap();
         assert_eq!(
             board.words().as_deref(),
-            Some("1 next, 0 planned, 0 scheduled, 1 human, 1 stuck, 1 started")
+            Some("0 next, 1 planned, 0 scheduled, 1 stuck, 1 unsorted, 1 started")
         );
         assert_eq!((board.open, board.why), (3, None), "ar-3 is started");
         let groups: Vec<_> = (f.rows.iter())
-            .map(|r| r.group.as_ref().map(|g| g.group.as_str()))
+            .map(|r| r.wire.group.as_ref().map(|g| g.group.as_str()))
             .collect();
         assert_eq!(
             groups,
-            [Some(ON_HUMAN), Some(NEXT), Some(STARTED), None, Some(STUCK)]
+            [
+                Some(PLANNED),
+                Some(UNSORTED),
+                Some(STARTED),
+                None,
+                Some(STUCK)
+            ]
         );
     }
 

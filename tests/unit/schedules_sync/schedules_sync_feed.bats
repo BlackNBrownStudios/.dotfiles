@@ -104,6 +104,47 @@ night_file() {
   [ "$(wc -l < "$JOBS")" -eq "$before" ]
 }
 
+# late_feed <first run with no record> [time the runs were created]: o/game's runs 101 to 120, the ones before <first> with a complete job record
+late_feed() {
+  local recs='' r at="${2:-2025-11-06T10:01:00Z}"; local -a fed=()
+  for r in $(seq 101 120); do
+    fed+=("$(gh_run "$r" .github/workflows/checks.yml "$at" completed success 1 push)")
+    [ "$r" -ge "$1" ] || recs+="${recs:+,}$(frec "$r" 1 true "$at" "$JOB")"
+  done
+  feed 0 e1 2 false "$recs" "${fed[@]}"
+}
+
+@test "feed (ar-13425): a feed that serves runs with no job detail is the repo's jobs_error, with the feed's own error null; it clears once the records come" {
+  game_files
+  late_feed 105
+  run "$SUBJECT"
+  assert_success
+  assert_output --partial 'o/game: no job detail for 16 of 20 runs that ended over 60m ago'
+  run jq -c '[.exporter.error, .repos["github:o/game"].error, (.repos["github:o/game"].jobs_error | startswith("no job detail for 16 of 20 runs"))]' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '[null,null,true]'
+  late_feed 121
+  rm "$XDG_STATE_HOME/ci/sync.json"
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos["github:o/game"].jobs_error' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output null
+}
+
+@test "negative control: a few runs with no job detail, or many that only just ended, are no jobs_error" {
+  game_files
+  late_feed 116
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos["github:o/game"].jobs_error' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output null
+  rm -r "$XDG_STATE_HOME/ci"
+  late_feed 101 2025-11-06T11:50:00Z
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos["github:o/game"].jobs_error' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output null
+}
+
 @test "feed: a new epoch (the exporter restarted) reads its window again from 0 without duplicating rows" {
   game_files
   feed 0 e1 1 false "$(frec 30 1 true 2025-11-06T10:01:00Z "$JOB")"
@@ -479,6 +520,12 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_failure 2
   run "$SUBJECT" jobs
   assert_failure 2
+}
+
+@test "jobs holds the job archive packed and writes its rows one at a time: its peak memory grows by less than half the archive's size (ar-13088)" {
+  holds_archive_packed "$SUBJECT" jobs o/game
+  run bash -c '"$1" jobs o/game | jq -c "[length, (map(.jobs | length) | unique)]"' _ "$SUBJECT"
+  assert_output '[2000,[6]]'
 }
 
 @test "jobs --since picks by the run's created_at before parsing a line: a job's later time never keeps an old run, a run with none is kept" {
