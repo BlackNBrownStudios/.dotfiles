@@ -63,7 +63,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut run = Run::wt();
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
-        [] => pick(&run),
+        [] => pick(&mut run),
         ["--list"] => crate::core_cli::print_lines(rows::list(&run)),
         ["new", rest @ ..] => new::new(run, rest),
         ["_prepare", m, p, n, k, rest @ ..] if rest.len() <= 2 => new::pane(
@@ -97,7 +97,7 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// The picker: enter lands in the row's session.
-fn pick(run: &Run) -> i32 {
+fn pick(run: &mut Run) -> i32 {
     if crate::which("fzf").is_none() {
         return panel::fail(PANEL, "fzf is not on PATH");
     }
@@ -136,14 +136,14 @@ fn pick(run: &Run) -> i32 {
 }
 
 /// Land in the session of the tree at `path`, on the agent world when it lives there.
-fn land(run: &Run, path: &str) -> i32 {
+fn land(run: &mut Run, path: &str) -> i32 {
     if !std::path::Path::new(path).is_dir() {
         return panel::fail(PANEL, &format!("no such worktree: {path}"));
     }
     let name = agent_core::paths::base_name(std::path::Path::new(path));
-    let run = run.on_world(&name);
-    if !new::ensure_session(&run, &name, path) {
+    run.use_world(&name);
+    if !new::ensure_session(run, &name, path) {
         return panel::fail(PANEL, &format!("could not create session {name}"));
     }
-    pane::focus(&run, &name)
+    pane::focus(run, &name)
 }

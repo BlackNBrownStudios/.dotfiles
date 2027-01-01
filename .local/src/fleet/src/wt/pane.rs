@@ -34,11 +34,10 @@ pub fn agent_world(run: &Run, session: &str) -> Option<String> {
 /// Go to `session`. `switch-client` cannot cross servers, so a client inside tmux on another server
 /// than the run's goes through `tmx`, which owns the hop.
 pub fn focus(run: &Run, session: &str) -> i32 {
-    match &run.server {
-        Some(s) if run.in_tmux && *s != state::current_server() => {
+    if let Some(s) = run.server.as_ref().filter(|_| run.in_tmux) {
+        if *s != state::current_server() {
             return crate::tmx::land::goto(s, session);
         }
-        _ => {}
     }
     let verb = if run.in_tmux {
         "switch-client"

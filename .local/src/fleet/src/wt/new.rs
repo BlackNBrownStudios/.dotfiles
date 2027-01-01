@@ -228,7 +228,7 @@ fn run_new(run: &mut Run, args: &[&str]) -> Result<(), String> {
     }
     let main = main_of(&o.dir)?;
     let repo = state::session_name(&main);
-    *run = run.on_world("");
+    run.use_world("");
     // Prefix+F runs this with its output thrown away, so until the session exists the status line
     // is the only place to say anything.
     if run.in_tmux {
@@ -491,7 +491,7 @@ fn cut(run: &Run, main: &str, path: &str, n: &str, kind: &str, base: &str) -> Re
     let add: [&str; 9] = [
         "git", "-C", main, "worktree", "add", path, "-b", &branch, base,
     ];
-    if !ok(to_stderr(&mut creds(&add))) {
+    if !ok(to_stderr(run.hand_to(&mut creds(&add)))) {
         return Err(format!("git worktree add failed: {path}"));
     }
     // A fresh tree leaves its submodules to the repo's own setup, which needs a working URL.

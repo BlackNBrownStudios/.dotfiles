@@ -9,7 +9,7 @@ use std::process::Command;
 #[derive(Clone, Default)]
 pub struct Run {
     /// The tmux server wt's own calls go to: `--server`, else `WT_SERVER`, else the agent world once
-    /// [`Run::on_world`] picked it. None is whichever server `$TMUX` points at.
+    /// [`Run::use_world`] picked it. None is whichever server `$TMUX` points at.
     pub server: Option<String>,
     /// Inside a tmux client. `--server` makes it false: that session is not the caller's.
     pub in_tmux: bool,
@@ -45,13 +45,11 @@ impl Run {
         }
     }
 
-    /// This run with its calls on the server `session` belongs on ([`super::pane::agent_world`]).
-    pub fn on_world(&self, session: &str) -> Run {
-        let mut run = self.clone();
+    /// Put this run's calls on the server `session` belongs on ([`super::pane::agent_world`]).
+    pub fn use_world(&mut self, session: &str) {
         if let Some(world) = super::pane::agent_world(self, session) {
-            run.server = Some(world);
+            self.server = Some(world);
         }
-        run
     }
 
     /// `main` was fetched with --prune this run, so a branch it still shows on a remote is there.
@@ -59,14 +57,20 @@ impl Run {
         self.fetched.get(main) == Some(&true)
     }
 
-    /// Hand `c`, a `wt` this run starts, the server its messages go to, as [`Run::of`] reads it.
+    /// Take `$TMUX` from `c` when this run is in no client: it names the caller's server, not the run's.
+    pub fn leave_client(&self, c: &mut Command) {
+        if !self.in_tmux {
+            c.env_remove("TMUX");
+        }
+    }
+
+    /// Hand `c`, a `wt` this run starts or a git whose hooks may start one, the server its calls go to,
+    /// as [`Run::of`] reads it.
     pub fn hand_to<'c>(&self, c: &'c mut Command) -> &'c mut Command {
         if let Some(s) = &self.server {
             c.env("WT_SERVER", s);
         }
-        if !self.in_tmux {
-            c.env_remove("TMUX");
-        }
+        self.leave_client(c);
         c
     }
 }
@@ -103,11 +107,12 @@ mod tests {
 
     #[test]
     fn a_named_server_is_kept_over_the_agent_world() {
-        let run = Run {
+        let mut run = Run {
             server: Some("named".into()),
             ..Run::default()
         };
-        assert_eq!(run.on_world("").server.as_deref(), Some("named"));
+        run.use_world("");
+        assert_eq!(run.server.as_deref(), Some("named"));
     }
 
     #[test]

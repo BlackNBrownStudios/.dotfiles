@@ -21,7 +21,7 @@ Verbs: <world> | ensure <world> [<session>] | ls | pick | rows | hop <world> | t
        | popup <cmd> [arg...] | root <world> | page <world> | goto <world> <session>
        | goto <host>@<server>/<session>[:<window>]  (a fleet worker's session, over ssh)
        | ssh <host>  (a login shell on a fleet host) | open <world> <file> [line]
-       | land <world> <last|root|page|session[:window]> | back | mark
+       | land <world> <last|root|page|session[:window]> [<server>/<session>:<window> to go back to] | back | mark
        | recent [--list | <session>]  (reopen a session closed in the last 7 days, where it was)
        | hop-take <token> | board (Prefix+i) | scratch open|send|popup
        | redirect <verb> [arg...]  (a hop client's key, handed to the machine it came from)
@@ -144,7 +144,13 @@ pub fn run(args: &[String]) -> i32 {
         "goto" => land::goto(arg(1), arg(2)),
         "ssh" => land::ssh(arg(1)),
         "open" => ensure::open(arg(1), arg(2), arg(3)),
-        "land" => land::land(arg(1), arg(2), &land::Arrive::hopped()),
+        "land" => {
+            let a = land::Arrive {
+                back: arg(3).into(),
+                ..Default::default()
+            };
+            land::land(arg(1), arg(2), &a)
+        }
         "back" => land::back(),
         "recent" => places::recent(arg(1)),
         "board" => land::board(),

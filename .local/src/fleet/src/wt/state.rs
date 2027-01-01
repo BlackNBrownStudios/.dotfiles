@@ -40,9 +40,7 @@ pub(crate) fn tmux(run: &Run, server: Option<&str>) -> Command {
     if let Some(s) = server.or(run.server.as_deref()) {
         c.args(["-L", s]);
     }
-    if !run.in_tmux {
-        c.env_remove("TMUX");
-    }
+    run.leave_client(&mut c);
     c.stdin(Stdio::null()).stderr(Stdio::null());
     c
 }
