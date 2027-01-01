@@ -110,11 +110,13 @@ jobs:
           # jobs shards of (all the jobs the scope would need) x SAMPLE: an even sample of the scope.
           of=$(((count + MUTANTS_PER_JOB - 1) / MUTANTS_PER_JOB))
           ((of >= jobs * SAMPLE)) || of=$((jobs * SAMPLE))
-          echo "shards=$(jq -cn --argjson n "$jobs" '[range($n)]')" >>"$GITHUB_OUTPUT"  # bounded: MAX_JOBS
+          # Spread over them: neighbouring shards hold neighbouring breaks, so 0 to N-1 tries a few functions whole.
+          shards=$(jq -cn --argjson n "$jobs" --argjson of "$of" '[range($n) | . * $of / $n | floor]')  # bounded: MAX_JOBS
+          echo "shards=$shards" >>"$GITHUB_OUTPUT"
           echo "of=$of" >>"$GITHUB_OUTPUT"
           # Fewer jobs than shards: some of a function's breaks go untried, so report does not judge it.
           echo "sampled=$( ((jobs < of)) && echo true || echo false)" >>"$GITHUB_OUTPUT"
-          echo "${scope[*]}: $count mutants; $jobs job(s), shards 0 to $((jobs - 1)) of $of ($(((count * jobs + of - 1) / of)) mutants)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "${scope[*]}: $count mutants; $jobs job(s), shards $shards of $of ($(((count * jobs + of - 1) / of)) mutants)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   run:
     needs: plan
