@@ -18,14 +18,25 @@ pub fn providers_section(p: Option<&Providers>, v: &View) -> Section {
         return section(
             Tone::Dim,
             None,
-            vec![Part::line("Reading provider-status...", Tone::Dim)],
+            vec![Part::line("Reading provider-status...", Tone::Plain)],
         );
     };
     let tone = Tone::level(p.level());
     let open = p.open().len();
-    // No rows: its says line (why it was not read) is the whole answer, never an empty table.
+    // A failed or empty read keeps its reason on a tile, never an empty table.
     let parts = if p.error.is_some() || p.rows.is_empty() {
-        Part::lines(p.says().iter().map(String::as_str), tone)
+        vec![Part::Tiles {
+            tiles: vec![Tile::figure(
+                "Providers",
+                if p.error.is_some() {
+                    crate::reading::NOT_READ
+                } else {
+                    crate::reading::NO_DATA
+                },
+                tone,
+            )
+            .noted(&p.says().join(" "))],
+        }]
     } else {
         vec![
             Part::Tiles {
@@ -195,12 +206,12 @@ mod tests {
     }
 
     #[test]
-    fn an_unread_answer_is_a_warn_line_and_no_table_never_all_clear() {
+    fn an_unread_answer_is_a_warn_tile_and_no_table_never_all_clear() {
         let s = providers_section(Some(&crate::providers::parse(127, "", 0)), &View::default());
         assert_eq!(s.head.as_ref().unwrap().tone, Tone::Warn);
         assert_eq!(s.parts.len(), 1);
         assert!(
-            matches!(&s.parts[0], Part::Line { runs } if runs[0].text.full() == "provider-status not read: provider-status exited 127")
+            matches!(&s.parts[0], Part::Tiles { tiles } if tiles[0].tone == Tone::Warn && tiles[0].sub[0].text.full() == "provider-status not read: provider-status exited 127")
         );
         let reading = providers_section(None, &View::default());
         assert!(

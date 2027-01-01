@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::deploy::{dirname, is_repo_root};
 use crate::out_line as out;
@@ -389,10 +389,7 @@ fn sort_u(v: &mut Vec<String>) {
 /// `git -C dir <args>`: its stdout with the trailing newlines cut, or None when it fails.
 fn git(dir: &str, args: &[&str]) -> Option<String> {
     let o = fleet_base::output(
-        Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
+        agent_core::forge::remote::git_cmd(dir, args)
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     )

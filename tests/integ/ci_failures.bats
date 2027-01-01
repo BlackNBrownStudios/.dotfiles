@@ -17,7 +17,19 @@ setup() {
   cp -r "$REPO_ROOT/tests/fixtures/ci-failures" "$CACHE"
   export SCHEDULES_SYNC="$REPO_ROOT/.local/bin/schedules-sync" SCHEDULES_RUNS_LEDGER="$CACHE/runs.jsonl" SCHEDULES_JOBS_LEDGER="$CACHE/jobs.jsonl"
   export SCHEDULES_NOW=1793750700 # 2026-11-04T00:05Z, the fixture's sync.json synced_at
+  # No junit unless a test gives one: an online run never reaches a real hub-cases.
+  export HUB_CASES="$SANDBOX/hub-cases"
+  printf '#!/bin/sh\necho "[]"\n' > "$HUB_CASES" && chmod +x "$HUB_CASES"
 }
+
+# junit_reply <json>: what the stub `hub-cases failed` prints for every attempt, with its argv logged
+junit_reply() {
+  printf '%s\n' "$1" > "$SANDBOX/junit.json"
+  printf '#!/bin/sh\necho "$*" >> "%s/hub-cases.calls"\ncat "%s/junit.json"\n' "$SANDBOX" "$SANDBOX" > "$HUB_CASES"
+}
+
+# A junit report.xml failure of run 101's PlayMode tier, as hub_core::junit reads it (an NUnit case).
+BROKEN_CASE='[{"tier":"playmode","suite":"Playground.PlayTests","name":"Broken","fullname":"Playground.PlayTests.Broken","message":"Expected 3 but was 4\n  at Playground.PlayTests.Broken () [0x00001] in Broken.cs:12"}]'
 
 count() { python3 "$SCRIPT" --repo o/r --cache "$CACHE" --offline --until 2026-11-04T00:00:00Z --days 3 "$@"; }
 
@@ -109,6 +121,51 @@ JSON
   kubelet_job "$SANDBOX/gone.json"
   assert_equal "$(sig 'Unit tests' bucket)" "infra"
   assert_equal "$(sig 'Unit tests' why)" "job container gone from its pod (container hook)"
+}
+
+@test "a job whose container hook the kube API refused is infra with its own reason: the annotations of dotfiles job 141995487422 (ar-13017)" {
+  cat > "$SANDBOX/refused.json" <<'JSON'
+[{"annotation_level":"failure","message":"Executing the custom container implementation failed. Please contact your self hosted runner administrator."},{"annotation_level":"failure","message":"Process completed with exit code 1."},{"annotation_level":"failure","message":"Error: connect ECONNREFUSED 10.43.0.1:443"}]
+JSON
+  kubelet_job "$SANDBOX/refused.json"
+  assert_equal "$(sig 'Unit tests' bucket)" "infra"
+  assert_equal "$(sig 'Unit tests' why)" "kube API refused (container hook)"
+  assert_equal "$(sig 'Unit tests' signature | grep -c 'connect ECONNREFUSED')" "1"
+}
+
+@test "negative control: a refused connection to another address is not the kube API's, so not infra (ar-13017)" {
+  echo '[{"annotation_level": "failure", "message": "Error: connect ECONNREFUSED 127.0.0.1:443"}]' > "$SANDBOX/local.json"
+  kubelet_job "$SANDBOX/local.json"
+  refute [ "$(sig 'Unit tests' bucket)" = "infra" ]
+  assert_equal "$(sig 'Unit tests' why)" ""
+}
+
+# editor_hang <innermost frames> [extra annotation message]: run 106's red job is a gate naming that startup hang.
+editor_hang() {
+  jq -n --arg m "FAIL EditMode  error: editor hung at startup (no log output for 180s) in: $1" --arg x "${2:-}" \
+    '[{annotation_level:"failure",message:"Process completed with exit code 1."},{annotation_level:"failure",message:$m}]
+     + (if $x == "" then [] else [{annotation_level:"failure",message:$x}] end)' > "$SANDBOX/hang.json"
+  kubelet_job "$SANDBOX/hang.json"
+}
+
+@test "an editor hung at startup in a disk read is infra: the stacks of playground jobs 164275723778 and 164281997449 (ar-13215)" {
+  editor_hang 'read <- LocalFileSystemPosix::Read <- LocalFileSystemPosix::Read <- ArtifactFileSystem::Read'
+  assert_equal "$(sig 'editor hung' bucket)" "infra"
+  assert_equal "$(sig 'editor hung' why)" "editor startup stalled in a disk read"
+  editor_hang 'getdents64 <- readdir64 <- SystemNative_ReadDirR <- System.IO.Directory:GetFiles'
+  assert_equal "$(sig 'editor hung' bucket)" "infra"
+}
+
+@test "negative control: an editor hung at startup outside a disk read is not infra, a branch's code can do it (ar-13215)" {
+  editor_hang 'void <- ujob_execute_job <- LocalFileSystemPosix::Read'
+  refute [ "$(sig 'editor hung' bucket)" = "infra" ]
+  assert_equal "$(sig 'editor hung' why)" ""
+}
+
+@test "a test that failed beside a disk hang is the signature and not infra, as in playground job 164260049417 (ar-13215)" {
+  editor_hang 'read <- LocalFileSystemPosix::Read' 'FAIL ShapeCityFloorsPlayTests  ==> 0/1 passed, 1 failed'
+  refute [ "$(sig 'ShapeCityFloorsPlayTests' bucket)" = "infra" ]
+  assert_equal "$(field "[s for s in d['signatures'] if 'editor hung' in s['signature']]")" "[]"
 }
 
 @test "with only the generic exit-code annotation, the same job's log buckets it infra with the kubelet reason (ar-10238)" {
@@ -297,6 +354,14 @@ online() {
   assert_equal "$(python3 -c "import json,sys; print([r['line'] for r in json.loads(sys.argv[1])['records'] if r['run'] == 106][0])" "$output")" "(no log on GitHub)"
 }
 
+# ar-13405: a re-run was going when the nightly read the failed attempt's log, and the whole repo's CI came out partial
+@test "a failed job whose run is going again has no log yet: listed, not PARTIAL, and read again by the next pass (106)" {
+  run --separate-stderr online "run 106 is still in progress; logs will be available when it is complete"
+  assert_success
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['logs_missing'], d['red_runs'])" "$output")" "False [1061] 5"
+  [ ! -e "$CACHE/log-1061.txt" ]
+}
+
 @test "negative control: any other gh error on a log is PARTIAL, exit 3, and partial_why names the call" {
   run --separate-stderr online "HTTP 502: Bad Gateway"
   assert_failure 3
@@ -324,4 +389,61 @@ SH
   run --separate-stderr online "log not found: 1061"
   assert_success
   assert_equal "$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['partial_why'])" "$output")" "None"
+}
+
+@test "a failed job whose attempt's junit holds a failure of its tier is named by that case: name and message are its line and signature, the stack its errors (ar-13014)" {
+  printf '%s\n' "$BROKEN_CASE" > "$CACHE/junit-101-1.json"
+  rec="[r for r in d['records'] if r['run'] == 101 and r['job'] == 'PlayMode 1'][0]"
+  assert_equal "$(field "$rec['line']")" "Playground.PlayTests.Broken: Expected 3 but was 4"
+  assert_equal "$(field "$rec['case']")" "Playground.PlayTests.Broken"
+  assert_equal "$(field "$rec['signature']")" "test.yml / PlayMode N / Run suite :: Playground.PlayTests.Broken: Expected N but was N"
+  assert_equal "$(field "$rec['errors'][1]")" "at Playground.PlayTests.Broken () [0x00001] in Broken.cs:12"
+  assert_equal "$(field "$rec['bucket']")" "test"
+  # the bucket counts are the same as with no junit
+  assert_equal "$(field "sorted(d['buckets'].items())")" "[('check', 1), ('infra', 2), ('test', 2)]"
+}
+
+@test "negative control: with no junit for the attempt the line is the log's, and a case of another tier is not lent to the job (ar-13014)" {
+  rec="[r for r in d['records'] if r['run'] == 101 and r['job'] == 'PlayMode 1'][0]"
+  assert_equal "$(field "$rec['case']")" "None"
+  assert_equal "$(field "'Broken' in $rec['line'] and 'Expected' not in $rec['line']")" "True"
+  printf '%s\n' "${BROKEN_CASE//playmode/editmode}" > "$CACHE/junit-101-1.json"
+  assert_equal "$(field "$rec['case']")" "None"
+}
+
+@test "online, the junit comes from hub-cases failed for the repo, run and attempt, is cached, and leaves an infra job's line alone (ar-13014)" {
+  junit_reply "${BROKEN_CASE//playmode/checks}"
+  gh_script 'echo "[]"'
+  run --separate-stderr python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+  assert_success
+  grep -qx 'failed --repo o/r --run 101 --attempt 1' "$SANDBOX/hub-cases.calls"
+  [ -f "$CACHE/junit-101-1.json" ]
+  # job 1061 "Checks" is infra (exit 137): the checks-tier case does not replace its line
+  assert_equal "$(python3 -c "import json,sys; print([r['case'] for r in json.loads(sys.argv[1])['records'] if r['run'] == 106][0])" "$output")" "None"
+  # job 1041 "Checks" is a docs check red: it takes the case
+  assert_equal "$(python3 -c "import json,sys; print([r['case'] for r in json.loads(sys.argv[1])['records'] if r['run'] == 104][0])" "$output")" "Playground.PlayTests.Broken"
+}
+
+@test "negative control: a hub-cases failed that exits non-zero is not cached and not PARTIAL; the line is the log's (ar-13014)" {
+  printf '#!/bin/sh\necho "gh: no such run" >&2\nexit 1\n' > "$HUB_CASES"
+  gh_script 'echo "[]"'
+  run --separate-stderr python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+  assert_success
+  assert_equal "$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['partial'])" "$output")" "False"
+  [ ! -f "$CACHE/junit-101-1.json" ]
+}
+
+@test "negative control: two red shards of the tier in one attempt cannot say whose failure it is, so neither takes the case; the derived gate never does (ar-13014)" {
+  printf '%s\n' "$BROKEN_CASE" > "$CACHE/junit-101-1.json"
+  jq -c 'if .run_id == 101 then .jobs += [(.jobs[0] | .id = 1013 | .name = "PlayMode 2")] else . end' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
+  assert_equal "$(field "[r['case'] for r in d['records'] if r['run'] == 101]")" "[None, None, None]"
+}
+
+@test "negative control: a hub-cases failed reply that is not JSON is a failed read, not a traceback (ar-13014)" {
+  printf '#!/bin/sh\necho "warning: old build"\n' > "$HUB_CASES"
+  gh_script 'echo "[]"'
+  run --separate-stderr python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+  assert_success
+  [ ! -f "$CACHE/junit-101-1.json" ]
+  [[ "$stderr" == *"not JSON: warning: old build"* ]]
 }

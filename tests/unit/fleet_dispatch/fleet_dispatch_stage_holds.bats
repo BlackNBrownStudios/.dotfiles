@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch, the stage switches: each stage of the pipeline (the factory definition's, the fixture under
-# tests/fixtures/factory) has one agent-hold resource, read through stage_held (.local/lib/stage-hold.sh).
+# tests/fixtures/factory) has one agent-hold resource, read through stage_held (fleet/src/stage_hold.rs).
 # Promote stops every automatic board -> queue move but the human's own Start; dispatch stops starts only;
 # land stops settle; `stopped` lists each held stage (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.

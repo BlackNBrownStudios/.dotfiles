@@ -21,14 +21,18 @@ pub struct Score {
     /// What it holds, in words: "session, 3 phases, 2 queued", empty when nothing.
     pub holds: Shown,
     /// The idle epic this ask holds: its id and idle hours (`epics::idle_asks`). Such an ask holds
-    /// work, so it leaves the daily Decisions batch and pages once.
+    /// work, so it cannot wait (`Need::can_wait`) and pages once.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub epic: Option<(String, u64)>,
     /// The agent board rows not started that wait on this ask (their dispatch group's reason is
-    /// `ask` and its `on` names the ask). Such an ask holds work, so it leaves the daily Decisions
-    /// batch, but it does not page: `Need::pages` does not read it.
+    /// `ask` and its `on` names the ask). Such an ask holds work, so it cannot wait
+    /// (`Need::can_wait`), but it does not page: `Need::pages` does not read it.
     #[serde(skip_serializing_if = "is_zero")]
     pub rows: u64,
+    /// Its queue item works a security row (`Item::works_security_row`): an access hole waits on
+    /// the human today, so such an ask cannot wait (`Need::can_wait`), and pages no more than before.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub security: bool,
     /// A sheet row's priority (`urgent` or `high`, `SHEET_PRIORITIES`). Every sheet row ranks
     /// after every live wait with the same `human`, since a live wait stops work already running
     /// and a to-do does not; among sheet rows, `high` follows `urgent`. A live
@@ -63,6 +67,7 @@ impl Score {
             priority: None,
             epic: None,
             rows: 0,
+            security: false,
         }
     }
 

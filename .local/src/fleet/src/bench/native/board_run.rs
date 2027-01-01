@@ -7,6 +7,7 @@
 use super::io::{self, Cache};
 use super::{chain_run, conf, room};
 use crate::bench::board::{self, Reads};
+use crate::links_rules::Owners;
 use fleet_base::json::{self, Value};
 use std::path::Path;
 
@@ -55,7 +56,7 @@ fn parse(args: &[String]) -> Result<Opts, i32> {
     Ok(o)
 }
 
-/// The refusals of flags that do not go together, as the bash entry made them.
+/// The refusals of flags that do not go together.
 fn refuse(o: &Opts) -> Result<usize, i32> {
     let no = |m: &str| {
         io::say(m);
@@ -140,14 +141,11 @@ fn room_value(cache: &Cache) -> Value {
     ])
 }
 
-/// The indices of the feed rows an item owns (`store row-owners --form owned-indices`), null when
-/// the queue or the op could not be read.
+/// The indices of the feed rows an item owns (links_rules.rs `row_owners`), null when the queue or
+/// the feed could not be read.
 fn owned(feed_text: &str, items: &Value) -> Option<Value> {
-    json::parse(&chain_run::row_owners(
-        &items.to_json(),
-        feed_text,
-        "owned-indices",
-    )?)
+    let feed = json::values(feed_text);
+    super::chain_links::row_owners(items.items(), &feed, Owners::OwnedIndices)
 }
 
 /// The report's reads, none when the board feed cannot be read. Every other source that fails reads

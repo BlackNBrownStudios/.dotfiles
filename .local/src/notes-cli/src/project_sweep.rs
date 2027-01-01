@@ -152,7 +152,7 @@ pub(crate) fn fit(
 fn epic_order(line: &str, systems: &[crate::standing::System]) -> (bool, usize, String) {
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
     let new = head.split_whitespace().any(|w| w == "#new");
-    let area = projects::row_type_area(line)
+    let area = md::row_type_area(line)
         .map(|(_, a)| a.to_lowercase())
         .unwrap_or_default();
     let at = crate::standing::system_of(systems, &area)
@@ -325,8 +325,8 @@ pub(crate) fn sweep_sheet(content: &str, ctx: &Ctx) -> Option<(String, Vec<Strin
     (joined != content).then_some((joined, report))
 }
 
-/// The section an open row is laid out in, in sheet order. The sections follow the queue
-/// (human, 2026-11-09): Now is the rows whose item runs (`run:`), Next up every queued row,
+/// The section an open row is laid out in, in sheet order. The sections follow the queue:
+/// Now is the rows whose item runs (`run:`), Next up every queued row,
 /// uncapped, and the rows no item is behind after them all in Backlog. An epic row is in Epics
 /// whatever its box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -428,8 +428,8 @@ pub(crate) fn old_done(content: &str, ctx: &Ctx) -> Vec<std::ops::Range<usize>> 
 
 /// The day whose Done window the nightly sweep has had its chance at, as of `now`: today once
 /// `sweep_grace_hours` of it have passed, else yesterday. What counts as [`old_done`] in the
-/// feed, so a row that ages out at midnight is not a fault before the 04:30 sweep rolls it
-/// (ar-9049); the sweep itself rolls against today.
+/// feed, so a row that ages out at midnight is not a fault before the 04:30 sweep rolls it;
+/// the sweep itself rolls against today.
 pub(crate) fn swept_day(now: chrono::NaiveDateTime, shape: &SheetShape) -> NaiveDate {
     (now - chrono::Duration::hours(shape.sweep_grace_hours.clamp(0, 24))).date()
 }
@@ -863,8 +863,8 @@ Version: v0.12.1
         );
     }
 
-    // The migration case: headings of the two layouts before this one are scaffold, removed
-    // rather than read as prose and shoved into the task list.
+    // The migration case: headings of the two retired layouts are scaffold, removed rather
+    // than read as prose and shoved into the task list.
     #[test]
     fn leftover_headings_from_older_layouts_are_removed_not_read_as_prose() {
         let old_layout = "# d\nVersion: v0.1.0\n\n## Tasks\n- [ ] \n\n\

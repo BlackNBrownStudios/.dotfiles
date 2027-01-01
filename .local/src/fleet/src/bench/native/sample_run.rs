@@ -265,10 +265,9 @@ fn session_rows(t: i64, cache: &Cache) -> Result<Vec<Value>, (i32, String)> {
     let Some((prog, args)) = argv.split_first() else {
         return Err(fail(1, "BENCH_SESSIONS_CMD is empty".into()));
     };
-    let out = fleet_base::output(Command::new(prog).args(args).stdin(Stdio::null()))
+    let out = crate::stream::output(Command::new(prog).args(args).stdin(Stdio::null()))
         .map_err(|e| fail(1, format!("cannot run {prog}: {e}")))?;
     let err = String::from_utf8_lossy(&out.stderr);
-    eprint!("{err}");
     let why = err.lines().rev().find(|l| !l.trim().is_empty());
     let why = why.unwrap_or("no reason given").to_string();
     match out.status.code() {
@@ -491,7 +490,7 @@ fn pipeline_push(snapshot: &Path) {
     };
     let peers = crate::hosts::peers(&crate::hosts::Cfg::from_env()).unwrap_or_default();
     let roster = crate::hosts::roster_text();
-    let failed: Vec<String> = std::thread::scope(|s| {
+    let failed: Vec<String> = crate::stream::scope(|s| {
         let pushes: Vec<_> = peers
             .iter()
             .map(|h| {
@@ -524,7 +523,7 @@ fn findings_run(st: &Store, t: i64) {
     let snap = |pick: &[&str]| {
         let mut a = vec!["prom-snapshot".to_string(), "--now".into(), now.clone()];
         a.extend(pick.iter().map(|w| w.to_string()));
-        match io::store(&a, b"") {
+        match crate::bench::cli::answer(&a, b"", false) {
             (0, text) => Some(text.trim_end_matches('\n').to_string()),
             _ => None,
         }
@@ -538,7 +537,11 @@ fn findings_run(st: &Store, t: i64) {
         (Some(a), Some(b), Some(c)) => format!("{a}\n{b}\n{c}\n"),
         _ => "null\nnull\nnull\n".into(),
     };
-    let (_, merges) = io::store(&["merge-rows".into(), "--until".into(), now.clone()], b"");
+    let (_, merges) = crate::bench::cli::answer(
+        &["merge-rows".into(), "--until".into(), now.clone()],
+        b"",
+        false,
+    );
     let files = (
         Temp::new(prom.as_bytes()),
         Temp::new(merges.as_bytes()),
@@ -564,7 +567,7 @@ fn findings_run(st: &Store, t: i64) {
         &progress.arg(),
     ]
     .map(String::from);
-    let _ = io::store(&args, b"");
+    let _ = crate::bench::cli::answer(&args, b"", false);
 }
 
 /// The whole fleet's list-price estimate over 24h, kept as BENCH_FLEET_COST_FILE (it must have

@@ -168,6 +168,18 @@ impl Suite {
     }
 }
 
+impl Case {
+    /// The result's hue: a skipped test is grey, since it gave no verdict.
+    pub fn level(&self) -> Level {
+        match self.result.as_str() {
+            "failed" => Level::Bad,
+            "quarantined" => Level::Warn,
+            "passed" => Level::Ok,
+            _ => Level::Neutral,
+        }
+    }
+}
+
 /// A suite's state or a test's result in the order they list: the worst first.
 fn rank_of(result: &str) -> u8 {
     match result {
@@ -351,6 +363,20 @@ impl Loaded {
         }
         sort(&mut out.suites);
         out
+    }
+
+    /// Every failed test with its suite, suite by suite in listed order, then in each report's
+    /// order: what `hub-cases failed` prints for a reader outside the hub (ci-failures.py).
+    pub fn failed(&self) -> Vec<(&Suite, &Case)> {
+        self.suites
+            .iter()
+            .flat_map(|s| {
+                s.cases
+                    .iter()
+                    .filter(|c| c.result == "failed")
+                    .map(move |c| (s, c))
+            })
+            .collect()
     }
 
     /// The tests of one suite the view keeps, worst first and then in the report's order unless

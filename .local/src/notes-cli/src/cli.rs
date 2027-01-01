@@ -181,6 +181,10 @@ pub(crate) enum Cmd {
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["version", "done_days"])]
         ids: Vec<String>,
+        /// With --json: print only the rows closed undelivered (dropped or dup-closed) as
+        /// `{today, rows}`, every project's, rolled ones included. READ-ONLY
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "done_days", "later", "waiting", "ids", "epics"])]
+        dropped: bool,
         /// With --json: print only the epic rows as `{today, rows, done}` in the feed's shape,
         /// order and ranking: `rows` the open ones, `done` each sheet's `### Done` ones. For a
         /// reader of epics alone: the whole feed costs seconds on a slow host. READ-ONLY
@@ -248,7 +252,7 @@ pub(crate) enum Cmd {
         /// Tag to show hits for (leading `#` optional). Omit to list all tags.
         name: Option<String>,
         /// List only `task` tags (row state like `#high`, `#size/s`) or `topic` tags.
-        #[arg(long, value_enum, conflicts_with = "name")]
+        #[arg(long, conflicts_with = "name", value_parser = tag_kind_arg())]
         kind: Option<md::TagKind>,
     },
     /// Ranked lookup over the vault's knowledge: articles, zettels, refs, employment/ and lab/.
@@ -494,7 +498,12 @@ pub(crate) struct ProjectsArgs {
     /// is the rows aimed at a later release, agent the part of open tagged `#owner/agent`)
     #[arg(long)]
     pub(crate) stats: bool,
-    /// With --stats, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (notes-cli docs/projects.md, "The JSON readers"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
+    /// Every profile's indexed projects, or the one NAME, and where each lives (TSV:
+    /// `profile<TAB>name<TAB>dir`; --json: `[{profile, name, dir}]`): what --stats lists,
+    /// without reading a sheet
+    #[arg(long, conflicts_with = "stats")]
+    pub(crate) dirs: bool,
+    /// With --stats, --dirs, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (notes-cli docs/projects.md, "The JSON readers"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
     #[arg(long)]
     pub(crate) json: bool,
     /// Print a project's maturity stage; with --set, declare it (a move up runs project-stage-check first).
@@ -909,7 +918,7 @@ pub(crate) enum PtaskCmd {
     /// priority, and its owner (#owner/) unless --text types one; a #c or #of/ tag typed in
     /// --text is dropped when the row has one; any other tag is what --text types
     Edit {
-        /// The task's new text
+        /// The task's new text, one line (a line break is refused, in --append too)
         #[arg(
             long,
             conflicts_with = "append",
@@ -1095,7 +1104,8 @@ pub(crate) enum KnowledgeCmd {
     },
     /// Validate and apply an ops batch (JSON) from the knowledge engine, then write its log
     Apply {
-        /// The batch file: {"date", "sources": [..], "ops": [..]}
+        /// The batch file: {"date", "sources": [..], "ops": [..]}; with no --gate also "pass",
+        /// the slug its own log is named by, so the day stays owed to the nightly
         file: std::path::PathBuf,
         /// Unix time the engine started; an update to a file modified after it is rejected
         #[arg(long)]
@@ -1211,4 +1221,11 @@ pub(crate) enum MeetingCmd {
         #[arg(required = true, num_args = 1..)]
         title: Vec<String>,
     },
+}
+
+/// `notes tags --kind`: one of [`md::TagKind::WORDS`], read by its `FromStr`.
+fn tag_kind_arg() -> impl clap::builder::TypedValueParser<Value = md::TagKind> {
+    use clap::builder::TypedValueParser;
+    clap::builder::PossibleValuesParser::new(md::TagKind::WORDS)
+        .try_map(|s| s.parse::<md::TagKind>())
 }

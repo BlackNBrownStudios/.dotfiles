@@ -2,6 +2,7 @@
 //! never started, and a run held on a workflow the base has since fixed.
 
 use super::{since, Gate, Land};
+use crate::gh_wrap::FIXED_SHARE_S;
 use crate::land::gate::ctx::{git, word};
 use crate::land::gate::fail;
 use crate::land::plumb::{lastline, net_error};
@@ -328,7 +329,7 @@ impl Land {
     /// The workflow file of WF's run ID, one the repo holds. A failed read is named and counts as none.
     fn workflow_file(&self, repo: &str, id: &str, wf: &str) -> Option<String> {
         let run = format!("repos/{repo}/actions/runs/{id}");
-        let got = self.gh(&["api", &run, "--jq", ".path"]);
+        let got = self.gh_aged(&["api", &run, "--jq", ".path"], FIXED_SHARE_S);
         if !got.ok {
             println!(
                 "checks: reading the workflow file of {wf} run {id} failed: {}",

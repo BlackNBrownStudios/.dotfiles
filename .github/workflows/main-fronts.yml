@@ -1,5 +1,5 @@
 name: main's fleet fronts
-# Copies the fleet fronts of a merged queue run into the home LAN registry, where fail-before and the
+# Copies the fleet fronts and the notes CLI of a merged queue run into the home LAN registry, where fail-before and the
 # private repo's jobs (.github/actions/fleet-bin) read them. A merge queue run is all GitHub-hosted and
 # cannot reach the registry, and no merge may wait on a home runner (ar-1304), so the copy runs here,
 # after the merge. The queue moves main to the commit its run tested, so that run is found by the commit.
@@ -17,10 +17,19 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: 20
 jobs:
   save:
-    name: fleet fronts in the registry
+    name: ${{ matrix.set }} in the registry
     if: vars.LINUX_RUNNER_LIGHT != ''
     runs-on: ${{ fromJSON(vars.LINUX_RUNNER_LIGHT) }}
-    timeout-minutes: 10
+    # The step limits (checkout 2, restore 1, two pulls 4 each, save 2) end inside it.
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {set: fronts, name: fleet-bin, artifact: fleet-bin, path: .local/src/target/release}
+          - {set: notes, name: notes-bin, artifact: test-bin, path: .local/src/target/debug}
+    env:
+      FLEET_BIN_SET: ${{ matrix.set }}   # what fleet-bin.sh's key and fronts name
     steps:
       # The actions alone: the key reads git ids, which blob:none keeps.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -40,7 +49,7 @@ jobs:
         timeout-minutes: 1
         uses: ./.github/actions/cargo-cache
         with:
-          name: fleet-bin
+          name: ${{ matrix.name }}
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
@@ -48,7 +57,9 @@ jobs:
       # Any status: gate has passed, but the run may still draw its results, or be cancelled there by queue-guard.
       # A merge around the queue (unjam's bypass, agent-land --outage, the GitHub UI) has no queue run: the
       # next step starts tests.yml on main, whose manual run saves the fronts (queue-bin-save), so private
-      # PRs do not go red until the next schedule run (e92c16aca, 2026-12-28, ar-11871).
+      # PRs do not go red until the next schedule run (e92c16aca, 2026-12-28, ar-11871). It starts it
+      # fronts-only: that run builds and saves the fronts alone, in a group of its own commit, which a newer
+      # main cannot replace while it is pending (ar-13118).
       - name: The queue run that tested this commit
         id: run
         if: steps.bin.outputs.cache-hit != 'true'
@@ -58,26 +69,43 @@ jobs:
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?event=merge_group&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].id // empty')
           echo "id=$id" >>"$GITHUB_OUTPUT"
       - name: Start a tests run on main to save the fronts
-        if: steps.bin.outputs.cache-hit != 'true' && steps.run.outputs.id == ''
+        # One leg starts it: notes builds from all the fronts do and more, so its copy is missing whenever theirs is.
+        if: steps.bin.outputs.cache-hit != 'true' && steps.run.outputs.id == '' && matrix.set == 'notes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo "::warning::no merge queue run tested $GITHUB_SHA; starting tests.yml on main, whose run saves its fronts"
-          gh workflow run tests.yml --repo "$GITHUB_REPOSITORY" --ref main
+          echo "::warning::no merge queue run tested $GITHUB_SHA; starting a fronts-only tests.yml run on main, which saves its fronts"
+          gh workflow run tests.yml --repo "$GITHUB_REPOSITORY" --ref main -f fronts-only=true
+      # Two steps, each with its own limit, as in tests.yml's queue-bin-save (measured there: home-pool fleet-bin
+      # pulls p99 204 s, max 223 s): a composite's steps take none, so one limit would cover both of its tries.
       - name: Download the front binaries
+        id: fronts
         if: steps.run.outputs.id != ''
-        timeout-minutes: 2
+        timeout-minutes: 4
+        continue-on-error: true
         uses: ./.github/actions/queue-bin
         with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: Download the front binaries again after a stalled pull
+        id: fronts-again
+        if: steps.run.outputs.id != '' && steps.fronts.outcome != 'success'
+        timeout-minutes: 4
+        uses: ./.github/actions/queue-bin
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ github.token }}
       - name: Save the front binaries
-        if: steps.run.outputs.id != ''
+        if: steps.fronts.outcome == 'success' || steps.fronts-again.outcome == 'success'
         timeout-minutes: 2
         uses: ./.github/actions/cargo-cache
         with:
           mode: save
-          name: fleet-bin
+          name: ${{ matrix.name }}
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}

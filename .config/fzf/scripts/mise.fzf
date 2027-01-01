@@ -41,3 +41,4 @@ version=$(
 [[ $version ]] || exit 1
 
 mise use "$@" "$tool@$version"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

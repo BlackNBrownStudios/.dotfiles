@@ -246,10 +246,9 @@ pub(crate) const INBOXED_WHY: &str = "not ready for its board: it waits in its p
 /// Whether `e` is a verdict that turned a proposal away, whichever project it was for: triage's
 /// `dropped` of a line (not a page edit's, [`PUT_WHY`], and not the close of a board row: that
 /// row was filed, so its done, dup or drop turned nothing away and a key that trips again is a
-/// new proposal, ar-8910), or the `moved` of a line left waiting in its project's Inbox
+/// new proposal), or the `moved` of a line left waiting in its project's Inbox
 /// ([`INBOXED_WHY`]). The keyed dedupe (`project_tasks::proposed_earlier`) reads these, and the
-/// intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another host's too
-/// (ar-8529).
+/// intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another host's too.
 pub(crate) fn turns_away(e: &ingest::Event) -> bool {
     match e.action.as_str() {
         "dropped" => e.why.as_deref() != Some(PUT_WHY) && !e.is_row_write(),
@@ -320,7 +319,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
     if text.is_empty() {
         bail!("nothing to add (provide the item's text)");
     }
-    crate::project_tasks::refuse_carried_origin(text)?;
+    crate::project_tasks::refuse_carried_tags(text)?;
     crate::project_tasks::refuse_carried_cause(text)?;
     crate::split_phase::refuse_row_text(text)?;
     crate::projects::refuse_retired_tag("", text)?;
@@ -789,13 +788,15 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
         let rc = project_tasks::intake::file(
             p,
             log,
-            &w.project,
-            &w.text,
-            &l.details,
-            None,
-            w.want.as_deref(),
-            w.lane,
-            &writer,
+            &project_tasks::intake::Intake {
+                name: &w.project,
+                text: &w.text,
+                details: &l.details,
+                to: None,
+                want: w.want.as_deref(),
+                lane: w.lane,
+                writer: &writer,
+            },
             Some(crate::standing::SYSTEMS_BIN),
         );
         match rc

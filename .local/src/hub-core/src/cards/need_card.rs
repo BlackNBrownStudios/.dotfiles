@@ -19,9 +19,6 @@ pub fn needs(home: &crate::home::Home) -> Card {
         c = if label == crate::home::ONLY_YOU || label == crate::home::SESSIONS {
             // Not a kind, so no list to filter to: a count of the rows already listed.
             c.part(label, n, Level::Nodata)
-        } else if label == crate::home::DECIDE {
-            // The day's decisions wait on the human but not now: counted, never in the headline.
-            c.part(label, n, lvl(n, Level::Warn))
         } else if label == crate::home::PARKED {
             c.part(label, n, Level::Ok)
         } else {
@@ -29,10 +26,10 @@ pub fn needs(home: &crate::home::Home) -> Card {
             c.part_to(label, n, lvl(n, Level::Warn), Some(to))
         };
     }
-    // The bar: the rows to act on now (red), the day's decisions (amber), the parked asks (green).
-    // With neither, one segment would only repeat the big number.
-    if !home.decisions.is_empty() || !home.parked.is_empty() {
-        c = c.bar(home.parked.len(), home.decisions.len(), count);
+    // The bar: the rows waiting (red), the parked asks (green). With none parked, one segment
+    // would only repeat the big number.
+    if !home.parked.is_empty() {
+        c = c.bar(home.parked.len(), 0, count);
     }
     if let Some(next) = home.parked_next() {
         let head = format!("{} parked", home.parked.len());

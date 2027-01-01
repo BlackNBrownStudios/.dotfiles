@@ -39,7 +39,7 @@ pub fn projects_page(l: &Ladder, view: &View) -> Section {
         head: None,
         parts: vec![
             Part::Tiles { tiles: tiles(l) },
-            Part::labelled("Read from", doc_name(), Tone::Plain),
+            Part::line(&format!("Read from: {}", doc_name()), Tone::Plain),
             Part::table(Table {
                 pre: PROJECTS_PRE,
                 id: PROJECTS_ID,

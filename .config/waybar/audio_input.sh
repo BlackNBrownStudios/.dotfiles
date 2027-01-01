@@ -136,3 +136,4 @@ case "${1:-}" in
   prev) step -1 ;;
   *) echo "usage: audio_input.sh {watch|set <key>|next|prev}" >&2; exit 2 ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

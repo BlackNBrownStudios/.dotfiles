@@ -62,13 +62,13 @@ pub(crate) const OPS: [(&str, &[&str]); 2] = [
 const EX_VALIDATE_OPEN: i32 = 7; // mechanism: the exit a move's caller reads (moveverbs.rs, fleet-dispatch settle.sh)
 const EX_PHASE_OPEN: i32 = 9; // mechanism: the exit a move's caller reads (moveverbs.rs)
 /// The note a failed close with no reason gets; lane_note leaves it out.
-const NO_REASON: &str = "closed failed with no reason given";
+pub(crate) const NO_REASON: &str = "closed failed with no reason given";
 /// A plan line that declares its phase needed no PR: "(no PR: ...)", ", no PR", "no PR:" or "board
 /// only" (the phase brief, plan_item_rows), so a phase whose prose only mentions "no PR" ("items with no
 /// PR open") is not one.
 const NO_PR: &str = r"\(no PR\b|[-,;] no PR\b|\bno PR[:)]|\bboard only\b";
 /// The title a verify item and its story row lead with (dispatch reapepics.rs reconcile_epics).
-const VERIFY_TITLE: &str = "check(epics): verify ";
+pub(crate) const VERIFY_TITLE: &str = "check(epics): verify ";
 
 pub(crate) fn run(c: &Call) -> Result<i32, String> {
     op(c, &setverbs::who())

@@ -74,16 +74,10 @@ fn branch<'a>(line: &'a str, item: &str) -> Option<&'a str> {
 /// PAIR's heads named for the item, and the PR store that stands in for its forge when they are the cached ones.
 fn heads(c: &Ctx, pair: &str) -> Gate<(String, Option<String>)> {
     let item = &c.item;
-    let mut ls = Command::new("git");
-    ls.args([
-        "-C",
+    let mut ls = agent_core::forge::remote::git_cmd(
         pair,
-        "ls-remote",
-        "--heads",
-        "origin",
-        item,
-        &format!("{item}-*"),
-    ]);
+        &["ls-remote", "--heads", "origin", item, &format!("{item}-*")],
+    );
     let why = match out_or_why(&mut ls) {
         Ok(out) => return Ok((out, None)),
         Err(e) => e,
@@ -176,7 +170,7 @@ mod tests {
         let s = fleet_base::test_util::Scratch::new("gate-pair");
         let top = s.0.to_string_lossy().to_string();
         assert!(!is_repo_root(&top));
-        git(&["init", "-q", &top]).unwrap();
+        agent_core::git_fixture::git(&top, &["init", "-q"]);
         std::fs::create_dir(s.0.join("in")).unwrap();
         assert!(is_repo_root(&top) && !is_repo_root(&format!("{top}/in")));
     }

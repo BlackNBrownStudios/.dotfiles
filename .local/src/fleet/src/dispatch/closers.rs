@@ -431,7 +431,10 @@ pub(super) fn settle_row(slug: &str, it: &Value) -> Did {
         return did;
     }
     let (p, key) = (row.project.as_str(), row.key.as_str());
-    notes(&row, &["unstart", key], &Opt::silent());
+    if !notes(&row, &["unstart", key], &Opt::silent()).ok() {
+        sys::logline(&format!("queue item {slug}: {p} {} row {key} un-start failed, so it is still started; the next reap tries again", row.lane));
+        return Did::Nothing;
+    }
     let end = key_text(it, "end_reason");
     let ended = match end.as_str() {
         "" => format!("ended {status}"),
@@ -649,10 +652,15 @@ pub(super) fn pr_line(pr: &str, project: &str, fields: &str, pick: &str) -> Resu
         3 => return Err(3),
         _ => return Err(1),
     }
+    ci_line(&view.out)
+}
+
+/// A PR's JSON, as `gh pr view -q .` prints it, as `agent-core pr-ci line` prints it.
+pub(super) fn ci_line(pr: &str) -> Result<String, i32> {
     let line = run(
         &["agent-core", "pr-ci", "line"],
         &Opt {
-            stdin: Some(&view.out),
+            stdin: Some(pr),
             ..Opt::default()
         },
     );
@@ -709,10 +717,31 @@ fn holds(slug: &str, p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
     use fleet_base::test_util::{write, Scratch};
 
     fn v(text: &str) -> Value {
         json::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_row_whose_un_start_failed_is_left_for_the_next_reap() {
+        let s = fleet_base::test_util::calls::Script::new();
+        let factory = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/factory/factory"
+        );
+        s.env("AGENT_FACTORY_DIR", factory)
+            .ok("agent-hold check", "")
+            .ok("agent-queue list", "")
+            .ok("list --all", "a\tb\tgo-1\t- [/] fix the crash")
+            .on("unstart go-1", 1, "", "")
+            .ok("logger", "");
+        let it = v(r#"{"slug":"x","state":"done","status":"failed","row":"game:go-1"}"#);
+        // No verdict and no chain event either: an event is a call this script does not answer.
+        assert_eq!(settle_row("x", &it), Did::Nothing);
+        assert_eq!(s.count("unstart go-1"), 1, "{:?}", s.log());
+        assert_eq!(s.count("un-start failed"), 1, "{:?}", s.log());
     }
 
     #[test]
@@ -856,5 +885,53 @@ mod tests {
             day_of(clock::day_num("2026-12-01").unwrap() - 1),
             "2026-11-30"
         );
+    }
+
+    #[test]
+    fn a_merge_commit_goes_on_its_own_record_never_on_a_later_run_of_the_slug() {
+        let it = v(r#"{"slug":"fix","file":"/q/done/1-fix.md"}"#);
+        let s = Script::new();
+        s.ok(
+            "agent-queue show fix --json",
+            r#"{"file":"/q/done/2-fix.md"}"#,
+        );
+        assert!(record_merged("fix", &it, "abc"));
+        assert_eq!(s.count("agent-queue set"), 0, "{:?}", s.log());
+        drop(s);
+        let s = Script::new();
+        s.ok(
+            "agent-queue show fix --json",
+            r#"{"file":"/q/done/1-fix.md"}"#,
+        )
+        .ok("agent-queue set fix merged=abc", "")
+        .on("agent-queue set fix merged=def", 1, "", "refused");
+        assert!(record_merged("fix", &it, "abc"));
+        assert_eq!(s.count("agent-queue set fix merged=abc"), 1);
+        // NEGATIVE CONTROL: a set the queue refused is no record.
+        assert!(!record_merged("fix", &it, "def"));
+    }
+
+    #[test]
+    fn done_rows_are_the_started_ones_each_board_read_once() {
+        let item = |slug: &str, status: &str| {
+            format!(
+                r#"{{"slug":"fix-{slug}","owner":"agent","project":"game","row":"game:fix {slug}","status":"{status}"}}"#
+            )
+        };
+        let today = ["a", "b", "c", "d"].map(|k| item(k, "failed")).join("\n");
+        let yesterday = [item("e", "cancelled"), item("f", "ok"), item("g", "failed")].join("\n");
+        let s = Script::new();
+        let board: String = ["a", "b", "e", "f"]
+            .map(|k| format!("1\tx\tfix {k}\t- [/] fix {k}\n"))
+            .into_iter()
+            .chain(["c", "d", "g"].map(|k| format!("1\tx\tfix {k}\t- [ ] fix {k}\n")))
+            .collect();
+        s.ok("agent-queue list --json --state done --date", &today)
+            .ok("agent-queue list --json --state done --date", &yesterday)
+            .ok("ptask game --owner agent list --all", &board);
+        // fix-f is started too, but ended ok: its PR settles it.
+        assert_eq!(done_rows(), ["fix-a", "fix-b", "fix-e"]);
+        // NEGATIVE CONTROL: one read per board, not one per done item (ar-8430).
+        assert_eq!(s.count("ptask game"), 1, "{:?}", s.log());
     }
 }

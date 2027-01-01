@@ -5,7 +5,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--why <reason>] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
       --running with no --from or --want is from item:<$AGENT_QUEUE_ITEM> in a queue item's session, from session in any
       other Claude session, and from human only at a terminal; a hand session records the human's own want with --want human.
-      A --running add (or a session's own claim) on a fleet worker records `host:` too, the lease holder included, with or without a worktree session, so whichever machine holds the lease at reap checks that machine's tmux or Claude processes, not its own (hand_host).
+      A --running add (or a session's own claim) on a fleet worker records `host:` too, the lease holder included, with or without a worktree session, so whichever machine holds the lease at reap checks that machine's tmux or Claude processes, not its own (hosts::start_host).
       A headless Claude run (`claude -p`) is never the human: its add goes to the board and never starts at add, and its
       --want is refused (caller_headless, lib/caller.sh: the kind is `agent-panel caller`'s, never an env var's).
       --want names the channel a human's want came in by (`notes ptask add --want`): its story row gets #requested from
@@ -47,12 +47,12 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   add --plan <plan.md> [--dry-run | --check] [--phase P<n>[,P<m>]] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--keep N] [--repeat]
       one oneshot item per unchecked `## Phases` line, each after --after alone (no marker, or
       `(independent)`), unless its line says `(after N; needs <result>)` (after phase N's item; `(after N, M; needs ...)` after several), where `needs` names the output the phase consumes: a missing `needs`, a shared-file reason (`edits`, `same file`, `conflicts`) or a marker that does not parse is refused, one that names a PR or a row (`(after #12)`, `(after ar-7)`) included: queue that phase with `--phase P<n> --after <row id or slug>` (or `--tags pr:<owner>/<repo>#<N>`); `(with N)` joins phase N's item; `(at YYYY-MM-DD HH:MM)` holds that phase alone until then (its at: tag) at no more than high priority; an `(independent)` marker may carry a note, `(independent; why)`; `--check` only reads and validates the markers. A phase that says `takes <row-id>` (or `takes board row <row-id>`) is filed at the higher of the plan's priority and that row's, and agent-land closes the row when the phase merges; its newly filed story row carries `#takes/<id>` (.local/src/agent-queue/docs/contract.md). A line opening `P<N>` is phase N, else its place counts; a `1b.` line is a sub-phase: it takes no place and is not queued
-      Each open phase line then ends in its board row's id, <!-- row:<id> -->; the same add run again puts back one a rewrite lost.
+      Each open phase line then ends in its board row's id, <!-- row:<id> -->; the same add run again puts back one a rewrite lost. A real add then prints where each phase is (agent-queue where <plan>); one with nothing to add prints the same and exits 9.
       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer);
       a session whose item is a plan phase (plan: and phases: fields, or a phase brief) keeps its own plan file as it is, whatever plan it queues.
   list [--json [--sizes | --brief | --keys K,K...]] [--cached] [--state queued|held|running|review|done|active|all, or several with commas] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
-      list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work): the text list ends in the row's `#size/` band (`m`, `-` with none); --json joins only with --sizes, which sets the row's current `size`. Ordering items that work a row reads the board for those rows' priority (item-list --order, ar-3011), and a listing with no done state joins from that same read (ar-9524); done items and rowless ones pay no board read
+      list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work): the text list ends in the row's `#size/` band (`m`, `-` with none); --json joins only with --sizes, which sets the row's current `size`. Ordering items that work a row reads the board for those rows' priority (item-list --order, ar-3011), a listing with no done state joins from that same read (ar-9524), and the gates of the rows its queued items take are read in it too (ar-13222); done items and rowless ones pay no board read
       --json --brief cuts each item's `task` to its first line, the lines in it that name a plan phase and its last `## Blocked`/`## Unblocked` heading (the order and the hold read those): every other field and the order are the full listing's, for a reader that never reads a body (fleet-bench's scorecard reads, ar-9435).
       --json --keys k,k... leaves the body out and keeps only those header keys, with `state` and `file`, in file order (done by day): derived only `by` and `row`, and only when named (no hold, ready, comments, priority or weight), for a reader of header keys alone over a month of done items (fleet-bench's models, sizes, lead and close reads, ar-9435).
   show <slug> [--json [--sizes]] [--sid <id>]    one item whole (the board join list --sizes does; --sid: src/queue/lists.rs show, exit 3 when the run dispatch started for the item has not reached this clone) | next [--json]
@@ -80,14 +80,14 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       Refused while the slug is active, for a close that was not a drop (reopen takes a failed one), or when another live item works its row (fleet src/queue/restore.rs); a drop on evidence (--done-by, --dup-of) warns on stderr that the evidence is kept in note: only
   drop-evidence <slug> [--text <words>]    what the words give for an active item, one line each (`dup-of <slug>`: a live item of the same project the words name;
       `done-by <owner/repo#N>`: a merged PR they name); a lead for drop, not proof it is the same work; exit 1 when there is none
-  reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (addcheck.rs reopened), the close-row store op closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
+  reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (addcheck.rs reopened), the close-row store op closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the board could not be read.
   return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop] [--class <class>]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;
       the chain record's item-cancelled event says "returned: <why>"; exit 1 when a row stayed started. Each --gate (a board gate tag
       pending now) goes onto its row; a return of the caller's own item ($AGENT_QUEUE_ITEM) with a row needs one (ar-7205).
       Before a row is un-started, the holds its item still waits on are written onto it as gate tags (writers.rs pending_gates),
       except a pr: on the item's own PR (pr:/open_pr:), which waits on the item's own merge and is dropped (`set tags=` refuses it too);
-      an after: slug with no board row refuses the return.
+      an after: item with no board row is named by its slug (#after/<slug>, which gate.rs item_line reads from the item).
       Each item records why it went back as return_class:, one of RETURN_CLASSES (lib/end-reasons.conf): dropped (--drop, which takes no --class), else --class, which wins over what the gates say, else
       shaped (a shaping run's rewritten row: says "shaped", counted shaped in stats), ask (--ask or an ask/ gate), wait (any other gate),
       hand (the human's plain return); the items after it are chain (upstream under settle-after). A return that says none is refused.
@@ -113,27 +113,37 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   plan-tick <plan> <proof> --phase <words> [--dry-run]   tick one `## Phases` box of a session's own plan (agent-land --plan --phase) and put (<proof>) after it: the line those words start, or
       the one with the same P<n> label. A phase a queue item runs is ticked by its close (move done --status ok), never here. Exit 0 ticked (or already with this PR), 3 ticked otherwise or deferred, 4 no one line names it, 1 not written
   plan-refresh (<plan.md> | --all) [--dry-run]   rewrite the brief and goal of each open board row whose plan line reads otherwise now (one plan, or every
-      plan an open row names); a started row and a goal written by hand stay. add --plan runs it on its plan. Exit 1 when a row or plan could not be done
+      plan an open row names); a started row and a goal written by hand stay; a phase that waits on a deferred one is named on stderr and set aside, the rest
+      still refreshed. add --plan runs it on its plan. Exit 1 when a row or plan could not be done
+  where [<plan.md>|<row id>|<slug>]...   where each task is (in the inbox, on the board, in the queue, running, in review, done) with its row id, title,
+      what it waits for or who has it, and its item file; with no argument, what this session filed (the chain event log). Under each, what is wrong:
+      an open phase with no row or that waits on a deferred one, a row mark naming no row, a goal, size or epic its plan line no longer says, an (after N) with no gate on the row, a gate
+      on a row that does not exist, a row the board's ready check refuses. Exit 1 on any (whereis.rs)
   plan-standard   the Claude hook (UserPromptSubmit in plan mode, PreToolUse on ExitPlanMode and on an edit of a plan file) that holds a plan to
       ~/.local/src/docs/planning.md: the hook JSON on stdin, a deny naming each gap on stdout (planstandard.rs)
   plan-approved   the Claude hook on an approved ExitPlanMode: a line in the plans store's approved.jsonl, the chain of a plan with more than
       one open phase filed (add --plan), an epic: new proposed (planapproved.rs)
+  plan-epic-answer <plan> <project> <ask id>   the resume of the ask add --plan posts for a plan whose epic: new was never
+      proposed: approve files the epic, writes the approved.jsonl line and queues the phases; drop leaves it (planepicanswer.rs)
   codex-stop      the Codex Stop hook: the hook JSON on stdin; a fleet run whose $AGENT_QUEUE_ITEM is running with no PR, no
       pending ask filed for it and this thread among its sessions gets one block naming how to close it (codexstop.rs)
+  first-edit      the Claude PreToolUse hook on the edit tools: the hook JSON on stdin; an attended session with no queue item
+      is told once, at its first edit, to record its work with add --running; never denies (firstedit.rs)
   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
-      hold/<resource> nightly/<repo>[/<YYYY-MM-DD>]; an at/ in neither form (a date-only at/2026-12-31) is dead, so dispatch holds its row (ar-10069); any other tag is "none". --all: every gate tag on the board's open rows
+      hold/<resource> nightly/<repo>[/<YYYY-MM-DD>] ci/<owner>/<repo>/<workflow file>/<sha>; an at/ in neither form (a date-only at/2026-12-31) is dead, so dispatch holds its row (ar-10069); any other tag is "none". --all: every gate tag on the board's open rows
       (fleet-dispatch, once a pass), and a clear line naming the row (`row` in --json) for each row a held hold/ grants
       by its row, epic or plan id (agent-hold grant), which the item it is promoted to passes the same way (src/queue/hold.rs grant_names)
   claim <slug> [--sid id]    record a Claude session as working this item (default $CLAUDE_CODE_SESSION_ID; that own claim starts a queued item)
   mine [--session s | --sid id] [--newest]  the slug of the running or review item this session records;
       exit 2 when more than one does, unless --newest: a running one before the rest, then the one whose file changed last
-  rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] [--to <new-id> --slug <slug>]
+  rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] [--to <new-id> --slug <slug> [--file <done item file>]]
       re-point every active item working board row <row-id> on board <from> to <board> (row:, profile:, owner:): `notes ptask move --project`
       calls it after a move, since the row keeps its id and the item's row: would name the board it left. The old row left with
       the row, so nothing is un-started (set row= un-starts it). Prints one line per item; no item works the row: no output, rc 0.
       --to with --slug: that one item follows its row to a new id, as store-sync's board driver renumbers a row two hosts both
       minted (ar-6517); the old id is the other host's row then, so it is not un-started either.
+      --file: that item is done (agent-queue list --json --state done gives .file), and its record follows the row (ar-13375).
   set <slug> [--file <done item file>] <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate|moot] [--ask <id>] [--if <state>] [--plan <file>]
       set after= takes slugs and board row ids: the item stays in queued/ until each slug closed ok and each row is done; a dropped row, the item's own row or a cycle is refused
       set title= retitles an item, a done one too, on one line as add --title writes it
@@ -209,15 +219,15 @@ Starts at add (a start event dispatch takes on its next kick, src/queue/events.r
 the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
 A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 clear; only an add that waits on a board row (--after <row-id>) is filed as its board row carrying the gate, and
-exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
-both have rows, and a row item held on an agent-hold someone holds or on an open PR its pr: tag names goes to its row gated #hold/ or #pr/, its PR or branch kept on the item and the queued items after it taken along (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
-gated #after/<its row> at once (a pull event, src/queue/moveverbs.rs pull_after). A low one, or a machine
+exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A queued item held on a live item goes to its row gated #after/<that
+item's row, or its slug when it has none>, a review pair apart (src/dispatch/heldrows.rs queue_home), and a row item held on an agent-hold someone holds or on an open PR its pr: tag names goes to its row gated #hold/ or #pr/, its PR or branch kept on the item and the queued items after it taken along (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
+gated #after/<its row, or its slug> at once (a pull event, src/queue/moveverbs.rs pull_after). A low one, or a machine
 filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
 Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of (src/queue/addsteps.rs).
 A partial: yes item stays open until agent-land without --partial finishes it; if its session ends first, reap requeues it once for that.
 Holds: `after <slug>...` (until every slug named closed ok), and the tags at/HHMM (that time of day), at/YYYY-MM-DD/HHMM (that moment)
 pr/<owner>/<repo>/<N> (until that PR merges; closed unmerged, it says it never releases) and nightly/<repo> (until that repo's night set, the night and wide workflows of its
-config/ci/nightly.json, has finished its full runs on its dated at gate's day, else its newest ones; never a cron; see src/queue/hold.rs nightly_pending) and ask/<id>[/<option>[/<option>]] (until that agent-ask is answered, by the human, the judge or an agent,
+config/ci/nightly.json, has finished its full runs on its dated at gate's day, else its newest ones; never a cron; see src/queue/hold.rs nightly_pending) and ci/<owner>/<repo>/<workflow file>/<sha> (until a successful run of that GitHub workflow on the default branch is at that commit or a later one; dead when the commit is not on that branch; see src/queue/cistate.rs) and ask/<id>[/<option>[/<option>]] (until that agent-ask is answered, by the human, the judge or an agent,
 with one of those options when named, or in free text; see fleet src/queue/asks.rs pending; a closed ask holds as dead, but a routed one waits on its sheet row) and hold/<resource> (while agent-hold holds it; see
 hold_pending) and rbw/<folder>/<name> (until rbw lists that entry; see src/queue/hold.rs rbw_pending). A start on a later day is the dated form, never a held session.
 Gates are written in the board's spelling: add, set tags= and tag store each in it, and an item written before in the colon one (at:HH:MM, pr:<owner>/<repo>#<N>, ask:<id>=<a>+<b> and so on) holds the same (src/queue/gatetag.rs). A row gate that is no item tag (a dated nightly/<repo>/<day>, after/) is refused naming the item tags to use, and one already there holds as dead (ar-6837, ar-12176).

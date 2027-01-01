@@ -25,11 +25,7 @@ pub fn cols() -> Vec<Col> {
 /// The section: `rows` are the page of `g.actions` the view keeps, `table` its summary, `hours`
 /// the window read.
 pub fn page(g: &Gathered, rows: &[&Action], table: Summary, hours: i64, now: i64) -> Section {
-    let mut parts: Vec<Part> = g
-        .errors
-        .iter()
-        .map(|e| Part::line(&format!("unread: {}", e.full()), Tone::Warn))
-        .collect();
+    let mut parts = crate::home_view::errors(&g.errors).parts;
     parts.push(Part::table(Table {
         id: "actions",
         hint: HINT,

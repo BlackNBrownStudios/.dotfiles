@@ -162,7 +162,9 @@ mod tests {
         assert!(all
             .iter()
             .any(|l| l.starts_with("UNITY-CORE-PLAYGROUND / TESTS")));
-        assert!(all.iter().any(|l| l.contains("red - Tests is red")));
+        assert!(all
+            .iter()
+            .any(|l| l.contains("Pipeline state red Tests is red")));
         assert!(all
             .iter()
             .any(|l| l.contains("File") && l.contains("tests.yml")));

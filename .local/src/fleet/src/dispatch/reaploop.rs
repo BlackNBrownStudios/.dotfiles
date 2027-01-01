@@ -26,7 +26,7 @@ use super::reconcile::{
 };
 use super::settle::{self as witness, launcher};
 use super::settle_tree::{
-    fleet_paused, handoff_ended, land_started, reap_settle, settle_row, settle_sessionless,
+    handoff_ended, land_started, machine_down, reap_settle, settle_row, settle_sessionless,
 };
 use super::switch::{reap_item, Pass};
 use super::{askhome, heldrows, key_text, partial, sys};
@@ -206,14 +206,16 @@ fn holds(pid: u32, target: &std::fs::Metadata) -> bool {
     })
 }
 
-/// reap_reset: clear what a reap caches once (REAP_PANEL, REAP_LOST, FRESH_QUEUE, REAP_WATCH_BUSY, REAP_HOST), so each reap
-/// reads the queue, panel and hosts as of now.
+/// reap_reset: clear what a reap caches once (REAP_PANEL, REAP_LOST, FRESH_QUEUE, REAP_WATCH_BUSY, REAP_HOST,
+/// red_base, reap_claudes), so each reap reads the queue, panel, hosts and bases as of now.
 pub fn reap_reset(pass: &mut Pass) {
     pass.reap_panel = None;
     pass.reap_lost = None;
     pass.fresh_queue = None;
     pass.reap_watch_busy = None;
     pass.reap_host.clear();
+    pass.red_base.clear();
+    pass.reap_claudes.clear();
 }
 
 /// stores_fresh queue: the agent store holds origin as of now, asked once a reap. An item a peer host's session closed
@@ -324,7 +326,7 @@ fn reap_steps(pass: &mut Pass, limits: &Limits) {
     }
     mark(pass, "reap landed");
     // A queued item's merged GitHub PR goes to a headless agent-land, whose finish files its After deploy: steps (ar-12298).
-    let why = fleet_paused().unwrap_or_else(|| machine_why(pass));
+    let why = machine_down().unwrap_or_else(|| machine_why(pass));
     let wait = pass
         .reap_watch_busy
         .unwrap_or(limits.watch_wait)
@@ -395,6 +397,7 @@ fn live(pass: &mut Pass, s: &Slot, items: &[Value]) -> i32 {
 /// (reap_confirm), and until then the item is left as it is. A worker that does not answer says nothing on one reap;
 /// one silent past DISPATCH_HOST_DEAD is lost, its session with it (host_lost). A conversation a lost pane record
 /// still holds is owed a reopen by restore, so its absence is no witness until restore consumes the record (ar-2140).
+/// A session gone by name only, its run live under another, is a renamed one: the item stays with it (run_moved).
 fn gone(pass: &mut Pass, s: &Slot, items: &[Value]) -> bool {
     let live = live(pass, s, items);
     let live_word = live.to_string();
@@ -407,6 +410,14 @@ fn gone(pass: &mut Pass, s: &Slot, items: &[Value]) -> bool {
     let held = s.host.is_empty() && (s.sess.is_empty() || live != 0);
     if held && yes(witness::restoring(pass, s.server, s.sess, s.last_sid())) {
         said(witness::reap_seen(pass, s.slug));
+        return false;
+    }
+    if live == 1 && witness::run_moved(pass, s.slug, s.host, s.agent, s.last_sid()) {
+        sys::logline(&format!(
+            "reap: queue item {} stays: tmux session {} no longer holds it, but its run is live (renamed or moved)",
+            s.slug, s.sess
+        ));
+        keep(pass, s);
         return false;
     }
     if live == 1 || replay_ended(pass, s) {
@@ -431,8 +442,16 @@ fn gone(pass: &mut Pass, s: &Slot, items: &[Value]) -> bool {
         ));
     }
     // Left as it is; a run here that a restore reopened after a reboot is marked by its Claude (hostlive.rs).
+    keep(pass, s);
+    false
+}
+
+/// A reap read the item's run live: its miss mark goes, and the run is marked live (host_live_mark).
+fn keep(pass: &mut Pass, s: &Slot) {
     said(witness::reap_seen(pass, s.slug));
-    if !s.sids.is_empty() {
+    if !s.host.is_empty() {
+        hostlive::live_mark(s.slug, witness::answer(pass, s.host), None);
+    } else if !s.sids.is_empty() {
         let here = if pass.fleet_host.is_empty() {
             "here".to_string()
         } else {
@@ -444,7 +463,6 @@ fn gone(pass: &mut Pass, s: &Slot, items: &[Value]) -> bool {
             Some((s.started, s.sids)),
         );
     }
-    false
 }
 
 /// A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an owner. Running,
@@ -575,6 +593,46 @@ fn reap_reconcile(pass: &mut Pass, orphans: &Orphans) {
 mod tests {
     use super::*;
 
+    /// A lost pane record holds the conversation restore will reopen, and dispatch may have started the item again
+    /// since: only the newest Claude it records counts, or an old one pins it in running.
+    #[test]
+    fn a_lost_record_holds_an_item_by_its_newest_claude_only() {
+        let rt = r#"{"run_types":{"claude":{"kind":"harness","default":true,"harnesses":["claude"],"end_classifier":"claude","liveness":"panel","process_match":""}}}"#;
+        let tmp = fleet_base::test_util::Scratch::new("reaploop-newest");
+        let s = fleet_base::test_util::calls::Script::new();
+        s.ok("agent-queue show t", r#"{"slug":"t","state":"running"}"#)
+            .ok("logger", "");
+        let mut pass = Pass {
+            dir: tmp.0.clone(),
+            parked_dir: tmp.0.join("parked"),
+            fleet_host: "here".into(),
+            profiles: crate::runtypes::RunTypes::parse("rt", rt),
+            reap_lost: Some(vec!["sid:old".into()]),
+            reap_panel: Some(vec![json::parse(
+                r#"{"session_id":"other","target":"lab/s9:1.0"}"#,
+            )
+            .unwrap()]),
+            reap_confirm: Some(0),
+            ..Pass::default()
+        };
+        let slot = |sids| Slot {
+            slug: "t",
+            server: "lab",
+            sess: "",
+            state: "running",
+            agent: "claude",
+            started: "",
+            sids,
+            host: "",
+        };
+        // The first miss is only recorded, the second settles.
+        assert!(!gone(&mut pass, &slot("old new"), &[]));
+        assert!(gone(&mut pass, &slot("old new"), &[]));
+        // NEGATIVE CONTROL: the newest Claude is the one on the record, so the item is owed its reopen
+        assert!(!gone(&mut pass, &slot("older old"), &[]));
+        assert!(!gone(&mut pass, &slot("older old"), &[]));
+    }
+
     #[test]
     fn the_session_snapshot_reads_each_line_and_skips_a_bad_one() {
         let s: std::collections::HashMap<_, _> =
@@ -587,13 +645,59 @@ mod tests {
         assert_eq!(s.len(), 2);
     }
 
+    /// Whether the reap reads item x gone: tmux on worker asus knows no session of its name, and Claude s2 runs there.
+    fn worker_item_gone(sids: &str) -> bool {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.ok("host-claudes", "s2\n").ok("logger", "");
+        let run_types = r#"{"run_types":{"claude":{"kind":"harness","default":true,"harnesses":["claude"],"end_classifier":"claude","liveness":"panel","process_match":""}}}"#;
+        let mut pass = Pass {
+            dir: "/nonexistent".into(),
+            panel_secs: "5".into(),
+            profiles: crate::runtypes::RunTypes::parse("rt", run_types),
+            ..Pass::default()
+        };
+        pass.reap_host.insert("asus".into(), "0".into());
+        pass.session_snap.insert("asus|lab|lane-1".into(), 1);
+        let it = fleet_base::json::parse(r#"{"slug":"x","state":"running"}"#).unwrap();
+        pass.reap_item.insert("x".into(), it);
+        let slot = Slot {
+            slug: "x",
+            server: "lab",
+            sess: "lane-1",
+            state: "running",
+            agent: "claude",
+            started: "2026-12-31T00:00:00Z",
+            sids,
+            host: "asus",
+        };
+        let gone = gone(&mut pass, &slot, &[]);
+        assert_eq!(s.count("its run is live"), usize::from(!gone));
+        gone
+    }
+
+    #[test]
+    fn a_renamed_session_keeps_its_item_while_its_newest_claude_runs() {
+        assert!(!worker_item_gone("s1 s2"));
+        // NEGATIVE CONTROL: the run ended, or only an earlier Claude of the item lives on in other work
+        assert!(worker_item_gone("s1"));
+        assert!(worker_item_gone("s2 s3"));
+    }
+
     #[test]
     fn file_holders_names_another_holder_and_skips_this_process() {
         let dir = std::env::temp_dir().join(format!("reaploop-holders-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".reap");
         let _mine = std::fs::File::create(&path).unwrap();
-        assert_eq!(file_holders(&path), "", "this process is never named");
+        // Another test thread's fork holds this process's fds until it execs, so a holder list may name that child
+        // too (ar-12346 CI): the assertions read this process's line and the sh child's, never the whole list.
+        let me = std::process::id();
+        let names = |out: &str, head: &str| out.split("; ").any(|l| l.starts_with(head));
+        let out = file_holders(&path);
+        assert!(
+            !names(&out, &format!("{me} ")),
+            "this process is never named: {out}"
+        );
         // The child says it holds the file before the read, and holds it until its stdin closes.
         let mut child = fleet_base::spawn(
             std::process::Command::new("sh")
@@ -612,11 +716,7 @@ mod tests {
         .unwrap();
         assert_eq!(said, "held\n");
         let out = file_holders(&path);
-        let named = out.starts_with(&format!(
-            "{} sh (parent {} ",
-            child.id(),
-            std::process::id()
-        ));
+        let named = names(&out, &format!("{} sh (parent {me} ", child.id()));
         drop(child.stdin.take());
         child.wait().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();

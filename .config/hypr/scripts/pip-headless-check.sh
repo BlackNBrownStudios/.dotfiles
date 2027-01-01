@@ -9,6 +9,8 @@
 #   - it stays pinned through its own requests, a config reload and a switch to workspace 2
 #   - the chord pressed there with another window focused puts the game back as it was, and goes there
 #   - with nothing else open, the chord twice gives the game its full size back, in Hyprland and in X11
+#   - each time the game is put back, pip-measure.sh logs one line: both sizes equal, and the trip to
+#     fullscreen and back that this check then makes
 #
 # Hyprland 0.57 needs a DRM node (aquamarine builds its allocator on one), and nesting fails on
 # weston 16 and cage 0.3 (both offer xdg_wm_base 5, its Wayland backend asks for 6). So it runs on
@@ -61,6 +63,14 @@ cleanup() {
 trap cleanup EXIT
 
 ln -s "$conf/conf" "$run/cfg/conf"
+# The chord runs its script from ~/.config/hypr, so a home of its own gives it this checkout's copy and a log here.
+mkdir -p "$run/home/.config"
+ln -s "$conf" "$run/home/.config/hypr"
+measured=$run/home/.local/state/hypr/pip-measure.jsonl
+# The xdotool that script runs notes each call once it is done, which is how this check knows the sizes are read.
+mkdir "$run/bin"
+printf '#!/bin/sh\n%q "$@"; rc=$?; echo "$1" >>%q; exit $rc\n' "$(command -v xdotool)" "$run/xdotool.log" >"$run/bin/xdotool"
+chmod +x "$run/bin/xdotool"
 cat >"$run/cfg/hyprland.lua" <<'EOF'
 BOUND = {}
 local bind = hl.bind
@@ -84,7 +94,7 @@ EOF
 
 export XDG_RUNTIME_DIR=$run/rt
 unset WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE
-LIBSEAT_BACKEND=noop AQ_DRM_DEVICES=$card \
+PATH=$run/bin:$PATH HOME=$run/home XDG_STATE_HOME=$run/home/.local/state LIBSEAT_BACKEND=noop AQ_DRM_DEVICES=$card \
   HYPRLAND_NO_SD_NOTIFY=1 HYPRLAND_NO_SD_VARS=1 HYPRLAND_NO_CRASHREPORTER=1 \
   bwrap --die-with-parent --dev-bind / / --tmpfs /dev/input --tmpfs /tmp/.X11-unix Hyprland -c "$run/cfg/hyprland.lua" >"$run/hyprland.log" 2>&1 &
 hypr_pid=$!
@@ -165,6 +175,21 @@ answered() {
 ask_full() { xdotool windowmove "$xid" 0 0 windowsize "$xid" 1920 1080; answered "$1"; }
 # The size X11 holds for the game, which is the size the game draws at.
 x11_size() { xdotool getwindowgeometry --shell "$xid" | jq -Rnc '[inputs | capture("^(?<k>WIDTH|HEIGHT)=(?<v>.*)") | .v | tonumber]'; }
+# shellcheck disable=SC2329 # run by logged
+fullscreen() { ev "hl.dispatch(hl.dsp.window.fullscreen_state({ internal = $1, client = $1, window = \"title:^$GAME.*\$\" }))"; }
+# read_by_script: pip-measure.sh has read both sizes; until then it finds the X11 window by its title, so
+# the title must not change, and a fullscreen window would be measured as one.
+read_by_script() { until_ok grep -qx getwindowgeometry "$run/xdotool.log"; rm "$run/xdotool.log"; }
+# logged N: the chord's Nth line is in the log; if not, flip fullscreen. One flip a poll, so the script sees each.
+# shellcheck disable=SC2329 # run by until_ok
+logged() {
+  [[ -e $measured && $(wc -l <"$measured") == "$1" ]] && return 0
+  fullscreen "$flip"
+  flip=$((2 - flip))
+  return 1
+}
+# A line that lands a poll late leaves the game fullscreen, so the end state is set.
+wait_logged() { flip=2; until_ok logged "$1"; fullscreen 0; }
 
 snap='{}'
 keep_state() { # <name> <json>: print it and keep it for the checks
@@ -197,11 +222,13 @@ keep_state pinned_on_2 "$(game_row "$GAME")"
 ev 'hl.dispatch(hl.dsp.focus({ window = "title:^Other$" }))'
 keep_state other "$(game_row Other)"
 press "SUPER + SHIFT + P"
+read_by_script
 answered back
 keep_state back "$(game_row "$GAME")"
 keep_state back_x11 "$(x11_size)"
 keep_state workspace "$(hc -j activeworkspace | jq .id)"
 keep_state other_after "$(game_row Other)"
+wait_logged 1
 
 # Nothing else on the workspace.
 kill "${x11_pids[1]}"
@@ -209,9 +236,12 @@ until_ok sh -c "hyprctl --instance 0 -j clients | jq -e 'all(.[]; .initialTitle 
 keep_state alone "$(game_row "$GAME")"
 press "SUPER + SHIFT + P"
 press "SUPER + SHIFT + P"
+read_by_script
 answered alone
 keep_state alone_back "$(game_row "$GAME")"
 keep_state alone_x11 "$(x11_size)"
+wait_logged 2
+keep_state measured "$(jq -sc . "$measured")"
 
 # hyprctl reports at and size in layout units, the monitor in pixels: divide by its scale.
 keep_state monitor "$(hc -j monitors | jq -c '.[0] | {x, y, scale, width: (.width / .scale), height: (.height / .scale)}')"
@@ -236,7 +266,10 @@ fails=$(jq -r '
     check(.workspace == 10; "the chord did not go back to workspace 10"),
     check(.other_after.pinned == false and .other_after.size == .other.size; "the chord changed the focused window"),
     check(.alone_back == .alone and .alone.pinned == false; "alone, not put back at full size"),
-    check(.alone_x11 == .alone.size; "alone, X11 does not hold the full size") ] | .[]' <<<"$snap")
+    check(.alone_x11 == .alone.size; "alone, X11 does not hold the full size"),
+    check([.measured[] | [.hyprland, .x11, .agree, .workspace_windows, .fullscreen_toggled]]
+      == [[.back.size, .back.size, true, 2, true], [.alone.size, .alone.size, true, 1, true]]; "pip-measure.sh did not log two equal sizes each time the game was put back") ] | .[]' <<<"$snap")
 if [[ -z $fails ]]; then echo "PASS: the game opens in the stack, and the chord pins it alone and puts it back"; exit 0; fi
 printf 'FAIL: %s\n' "$fails"
 exit 1
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

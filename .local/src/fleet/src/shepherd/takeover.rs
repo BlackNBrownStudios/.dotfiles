@@ -14,17 +14,26 @@
 //! reaches it, so it needs no nudge mark: quiet `--takeover-min` is enough, and it is closed with
 //! no idle prompt, having none and no draft to lose. Its work is checked like any other's, so a
 //! dirty tree pages the human (ar-9347).
+//! A nudged row whose only blocker is a dirty tree is read before it is paged (ar-13037): while its
+//! pane's footer shows a turn or background shells it is left for the next check (up to `BUSY_WAIT`),
+//! and once quiet its tracked edits are committed on its machine and pushed to its own branch, so the
+//! takeover goes on. Untracked files, another branch checked out, a merge under way, or a failed
+//! step pages, naming why.
 
 use super::ledger::note;
 use super::rows::{self, clean, gateway_run, Doc};
 use super::say::pane_takes_keys;
+use super::screen::busy_footer;
 use super::sys::{self, now};
 use super::Ctx;
 use fleet_base::json::Value;
 use std::path::Path;
 
-/// The worker did not answer over ssh: no verdict, the next check tries again.
-struct Unreachable;
+/// No verdict this check: the worker did not answer over ssh, or the pane of a dirty tree still runs
+/// a turn or background shells. The next check tries again.
+struct Later;
+
+const DIRTY: &str = "its tree has uncommitted changes";
 
 fn closes_of(ledger: &str, branch: &str) -> i64 {
     ledger
@@ -36,8 +45,9 @@ fn closes_of(ledger: &str, branch: &str) -> i64 {
         .count() as i64
 }
 
-/// Why no fresh agent can take the row over, `None` when one can.
-fn blocker(ctx: &Ctx, row: &Row, ledger: &str) -> Result<Option<String>, Unreachable> {
+/// Why no fresh agent can take the row over, `None` when one can. A dirty tree on a nudged row's own
+/// branch is committed and pushed first (`save_tree`).
+fn blocker(ctx: &Ctx, row: &Row, srv: &str, ledger: &str) -> Result<Option<String>, Later> {
     let why = |s: &str| Ok(Some(s.to_string()));
     if row.item == "-" {
         return why("no queue item owns it, so no agent would take it over");
@@ -49,7 +59,12 @@ fn blocker(ctx: &Ctx, row: &Row, ledger: &str) -> Result<Option<String>, Unreach
         return why("its tree state could not be read");
     }
     if row.dirty != "0" {
-        return why("its tree has uncommitted changes");
+        if row.headless {
+            return why(DIRTY);
+        }
+        if let Some(failed) = save_tree(ctx, row, srv)? {
+            return Ok(Some(failed));
+        }
     }
     let host = row.host.as_str();
     let rc = sys::quiet(sys::pane_run(
@@ -58,7 +73,7 @@ fn blocker(ctx: &Ctx, row: &Row, ledger: &str) -> Result<Option<String>, Unreach
         &["git", "-C", &row.cwd, "rev-parse", "-q", "--verify", "HEAD"],
     ));
     if host != "-" && rc == 255 {
-        return Err(Unreachable);
+        return Err(Later);
     }
     if rc != 0 {
         return why("its checkout cannot be read");
@@ -69,7 +84,7 @@ fn blocker(ctx: &Ctx, row: &Row, ledger: &str) -> Result<Option<String>, Unreach
         &["git", "-C", &row.cwd, "branch", "-r", "--contains", "HEAD"],
     ));
     if host != "-" && out.rc == 255 {
-        return Err(Unreachable);
+        return Err(Later);
     }
     if !out.out.lines().any(|l| !l.is_empty()) {
         return why("its commits are not pushed");
@@ -82,6 +97,114 @@ fn blocker(ctx: &Ctx, row: &Row, ledger: &str) -> Result<Option<String>, Unreach
         )));
     }
     Ok(None)
+}
+
+/// How long a dirty row's pane may show a turn or background shells before it pages anyway, in
+/// multiples of `--takeover-min` quiet: a dev server or watcher left as a shell never ends.
+const BUSY_WAIT: i64 = 3; // mechanism: a multiple of --takeover-min, the operator's knob for this wait
+
+/// Each git call of the save is bounded: a repo's hooks (lint, fmt, secret scan) run inside the
+/// shepherd's check. measured: this repo's pre-push refused in 19s and passed in under a minute
+/// (2026-12-31, two runs); past this the call exits 124 and the row pages.
+const SAVE_SECS: &str = "180";
+
+/// Commit a quiet row's dirty tree on its machine and push it to its own branch (ar-13037), so a
+/// taker finds the work on the remote. Err(Later) while its pane's footer shows a turn or
+/// background shells (for up to `BUSY_WAIT` times `--takeover-min` quiet), or while its worker does
+/// not answer; Some(why) when the save is refused or a step failed, which pages.
+fn save_tree(ctx: &Ctx, row: &Row, srv: &str) -> Result<Option<String>, Later> {
+    let host = row.host.as_str();
+    let Some(screen) = sys::capture(ctx, host, srv, &row.pane) else {
+        // capture gives no rc, so a worker's failed read may be ssh's: tried again next check.
+        if host != "-" {
+            return Err(Later);
+        }
+        return Ok(Some(format!("{DIRTY} and its pane could not be read")));
+    };
+    if busy_footer(&screen) {
+        if row.idle < BUSY_WAIT * ctx.takeover_min {
+            return Err(Later);
+        }
+        return Ok(Some(format!(
+            "{DIRTY} and its pane has shown a turn or background shells for {}m",
+            row.idle
+        )));
+    }
+    match commit_and_push(ctx, row) {
+        Ok(true) => note(
+            ctx,
+            &format!(
+                "takeover: {}: committed its dirty tree and pushed it to {}",
+                row.target, row.branch
+            ),
+        ),
+        Ok(false) => {}
+        Err(None) => return Err(Later),
+        Err(Some(failed)) => return Ok(Some(failed)),
+    }
+    Ok(None)
+}
+
+/// In the row's checkout on its machine: refuse a checkout off `row.branch` or mid-merge,
+/// cherry-pick or revert, and one with untracked files (unread, they may hold a secret or a dump);
+/// else `git add -u`, a commit when anything is staged, and a push of HEAD to the row's branch,
+/// never forced. Ok(true) when it committed; nothing staged means the document's count was older
+/// than the tree, and the push still runs. Err(None) when the worker did not answer, Err(Some(why))
+/// when the save was refused or a step failed.
+fn commit_and_push(ctx: &Ctx, row: &Row) -> Result<bool, Option<String>> {
+    let host = row.host.as_str();
+    let git = |step: &str, args: &[&str], ok: &[i32]| {
+        let mut argv = vec!["timeout", SAVE_SECS, "git", "-C", row.cwd.as_str()];
+        argv.extend_from_slice(args);
+        match sys::run(sys::pane_run(ctx, host, &argv)) {
+            o if o.rc == 255 && host != "-" => Err(None),
+            o if ok.contains(&o.rc) => Ok(o),
+            o => Err(Some(format!(
+                "{DIRTY} and {step} them failed (exit {})",
+                o.rc
+            ))),
+        }
+    };
+    let on = git(
+        "reading",
+        &["symbolic-ref", "--short", "-q", "HEAD"],
+        &[0, 1],
+    )?;
+    let on = on.out.trim();
+    if on != row.branch {
+        let on = if on.is_empty() { "a detached HEAD" } else { on };
+        return Err(Some(format!(
+            "{DIRTY} and its checkout is on {on}, not branch {}",
+            row.branch
+        )));
+    }
+    for op in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
+        if git("reading", &["rev-parse", "-q", "--verify", op], &[0, 1])?.rc == 0 {
+            return Err(Some(format!("{DIRTY} and its checkout is mid-{op}")));
+        }
+    }
+    let others = git(
+        "reading",
+        &["ls-files", "--others", "--exclude-standard"],
+        &[0],
+    )?;
+    if others.out.lines().any(|l| !l.is_empty()) {
+        return Err(Some(format!(
+            "{DIRTY}, among them untracked files the shepherd does not push unread"
+        )));
+    }
+    git("staging", &["add", "-u"], &[0])?;
+    let staged = git("staging", &["diff", "--cached", "--quiet"], &[0, 1])?.rc == 1;
+    if staged {
+        let msg = format!(
+            "wip(takeover): the uncommitted tree of session {}, saved for item {}",
+            row.sid, row.item
+        );
+        git("committing", &["commit", "-q", "-m", &msg], &[0])?;
+    }
+    let refspec = format!("HEAD:refs/heads/{}", row.branch);
+    git("pushing", &["push", "-q", "origin", &refspec], &[0])?;
+    Ok(staged)
 }
 
 /// Drop each page line whose session worked again since its page (ar-8341): the state document
@@ -267,8 +390,8 @@ fn takeover_one(ctx: &Ctx, file: &Path, row: &Row, start: i64) -> bool {
     if paged || (row.host != "-" && !sys::hosts_ok(ctx)) {
         return false;
     }
-    let why = match blocker(ctx, row, &ledger) {
-        Err(Unreachable) => return false,
+    let why = match blocker(ctx, row, srv, &ledger) {
+        Err(Later) => return false,
         Ok(Some(why)) => why,
         Ok(None) => match hand_over(ctx, file, row, srv, past, start, &ledger) {
             Ok(closed) => return closed,
@@ -303,9 +426,12 @@ fn hand_over(
     }
     let (target, idle) = (&row.target, row.idle);
     let n = closes_of(ledger, &row.branch);
-    let _ = sys::append(
+    sys::report_write(
         file,
-        format!("close\t{}\t{start}\t{}\n", row.branch, row.sid),
+        sys::append(
+            file,
+            format!("close\t{}\t{start}\t{}\n", row.branch, row.sid),
+        ),
     );
     note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; item {} takes branch {} over (try {} of {})", row.item, row.branch, n + 1, ctx.takeover_tries));
     Ok(true)
@@ -331,9 +457,12 @@ fn takeover_page(ctx: &Ctx, file: &Path, row: &Row, past: &str, why: &str) {
     if !taken {
         return;
     }
-    let _ = sys::append(
+    sys::report_write(
         file,
-        format!("page\t{}\t{}\t{}\n", row.sid, row.fact, now()),
+        sys::append(
+            file,
+            format!("page\t{}\t{}\t{}\n", row.sid, row.fact, now()),
+        ),
     );
     note(
         ctx,
@@ -344,6 +473,10 @@ fn takeover_page(ctx: &Ctx, file: &Path, row: &Row, past: &str, why: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shepherd::cli::tests::ctx;
+    use agent_core::git_fixture::git;
+    use fleet_base::test_util::Scratch;
+    use std::path::PathBuf;
 
     fn doc(sessions: &str) -> Doc {
         Doc {
@@ -372,6 +505,104 @@ mod tests {
             unpaged(&quiet, "page\ta\tf1\t600"),
             "page\ta\tf1\t600",
             "quiet since its page: kept"
+        );
+    }
+
+    /// A checkout on branch agent-9-x pushed to a bare `remote.git`, with one tracked file edited,
+    /// and the takeover Row for it on this machine.
+    fn dirty_checkout(s: &Scratch) -> (Row, PathBuf) {
+        let (remote, wt) = (s.0.join("remote.git"), s.0.join("wt"));
+        git(&s.0, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+        git(&s.0, &["init", "-q", "-b", "agent-9-x", "wt"]);
+        // commit_and_push runs plain git, so the checkout carries what git_fixture passes per call.
+        for (k, v) in [
+            ("user.name", "t"),
+            ("user.email", "t@t"),
+            ("commit.gpgsign", "false"),
+            ("core.hooksPath", "/dev/null"),
+        ] {
+            git(&wt, &["config", k, v]);
+        }
+        std::fs::write(wt.join("f.txt"), "one\n").unwrap();
+        git(&wt, &["add", "f.txt"]);
+        git(&wt, &["commit", "-q", "-m", "one"]);
+        git(&wt, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        git(&wt, &["push", "-q", "origin", "agent-9-x"]);
+        std::fs::write(wt.join("f.txt"), "work\n").unwrap();
+        let row = Row {
+            sid: "s1".into(),
+            target: "lab/1:1".into(),
+            pane: "%1".into(),
+            fact: "STALLED f".into(),
+            idle: 400,
+            branch: "agent-9-x".into(),
+            cwd: wt.to_str().unwrap().into(),
+            dirty: "1".into(),
+            item: "it-1".into(),
+            headless: false,
+            host: "-".into(),
+        };
+        (row, remote)
+    }
+
+    fn scratch_ctx(name: &str) -> (Scratch, Ctx) {
+        let s = Scratch::new(name);
+        let c = ctx(&s.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        (s, c)
+    }
+
+    #[test]
+    fn a_quiet_dirty_tree_is_committed_and_pushed_to_its_own_branch() {
+        let (s, c) = scratch_ctx("shep-takeover-save");
+        let (row, remote) = dirty_checkout(&s);
+        assert_eq!(commit_and_push(&c, &row), Ok(true));
+        assert_eq!(
+            git(&remote, &["log", "-1", "--format=%s", "agent-9-x"]),
+            "wip(takeover): the uncommitted tree of session s1, saved for item it-1"
+        );
+        assert_eq!(git(&remote, &["show", "agent-9-x:f.txt"]), "work");
+        assert_eq!(git(&row.cwd, &["status", "--porcelain"]), "");
+        // The pushed head is what the blocker's next read finds on a remote.
+        assert!(!git(&row.cwd, &["branch", "-r", "--contains", "HEAD"]).is_empty());
+        // A count older than the tree: nothing staged, no second commit, the push still runs.
+        assert_eq!(commit_and_push(&c, &row), Ok(false));
+        assert_eq!(git(&remote, &["rev-list", "--count", "agent-9-x"]), "2");
+    }
+
+    #[test]
+    fn a_save_is_refused_for_untracked_files_another_branch_or_a_merge_under_way() {
+        let (s, c) = scratch_ctx("shep-takeover-refuse");
+        let (row, remote) = dirty_checkout(&s);
+        let refused = |r: &Row| commit_and_push(&c, r).unwrap_err().unwrap();
+        std::fs::write(Path::new(&row.cwd).join("creds.json"), "{}").unwrap();
+        assert!(refused(&row).ends_with("untracked files the shepherd does not push unread"));
+        std::fs::remove_file(Path::new(&row.cwd).join("creds.json")).unwrap();
+        let s2 = Scratch::new("shep-takeover-other");
+        let other = Row {
+            branch: "agent-9-y".into(),
+            ..dirty_checkout(&s2).0
+        };
+        assert!(refused(&other).ends_with("its checkout is on agent-9-x, not branch agent-9-y"));
+        let head = git(&row.cwd, &["rev-parse", "HEAD"]);
+        std::fs::write(Path::new(&row.cwd).join(".git/MERGE_HEAD"), head + "\n").unwrap();
+        assert!(refused(&row).ends_with("its checkout is mid-MERGE_HEAD"));
+        assert_eq!(
+            git(&remote, &["rev-list", "--count", "agent-9-x"]),
+            "1",
+            "nothing pushed"
+        );
+    }
+
+    #[test]
+    fn a_failed_push_pages_naming_the_step() {
+        let (s, c) = scratch_ctx("shep-takeover-fail");
+        let (row, remote) = dirty_checkout(&s);
+        std::fs::remove_dir_all(&remote).unwrap();
+        let why = commit_and_push(&c, &row).unwrap_err().unwrap();
+        assert!(
+            why.starts_with("its tree has uncommitted changes and pushing them failed (exit "),
+            "{why}"
         );
     }
 

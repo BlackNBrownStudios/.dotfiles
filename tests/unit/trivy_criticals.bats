@@ -234,6 +234,53 @@ expect_exit: 0'
   assert_output 1
 }
 
+# rolled <seconds ago> <workload json>: stamps when its pods last changed, the way each kind shows it;
+# an edited workload is older than its edit, and the controller writes its status all the time
+rolled() {
+  jq -c --argjson ago "$1" '(now - $ago | floor | todate) as $t | (now | floor | todate) as $now
+    | if .kind == "ReplicaSet" then .metadata.creationTimestamp = $t
+      else .metadata += {creationTimestamp: "2026-01-01T00:00:00Z",
+                         managedFields: [{time: $t}, {time: $now, subresource: "status"}]} end' <<<"$2"
+}
+
+@test "a workload that just rolled is pending, not unreadable: exit 0 under the bound" {
+  workloads "$(rolled 300 "$(workload ReplicaSet ns web 1 app ghcr.io/app/web:2)")" \
+            "$(rolled 300 "$(workload CronJob ns nightly 1 app ghcr.io/app/job:2)")"
+  reports
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --max 5
+  assert_success
+  assert_output 'pending  ns/CronJob/nightly  ghcr.io/app/job:2
+pending  ns/ReplicaSet/web  ghcr.io/app/web:2
+Fixable critical CVEs on home-k3s: 0 in 0 images (bound 5); 0 more have no fix'
+  # without the flag kubectl leaves out the edit times a CronJob is dated by
+  run grep -c -- '--show-managed-fields' "$SANDBOX/kubectl.log"
+  assert_output 1
+}
+
+@test "a workload still without a report after a repair cycle is unreadable, a fresh status write or not" {
+  workloads "$(rolled 7300 "$(workload ReplicaSet ns web 1 app ghcr.io/app/web:2)")" \
+            "$(rolled 7300 "$(workload CronJob ns nightly 1 app ghcr.io/app/job:2)")" \
+            "$(rolled 300 "$(workload ReplicaSet ns new 1 app ghcr.io/app/new:1)")"
+  reports
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --max 5
+  assert_failure 2
+  assert_line 'unreadable  ns/ReplicaSet/web  ghcr.io/app/web:2'
+  assert_line 'unreadable  ns/CronJob/nightly  ghcr.io/app/job:2'
+  assert_line 'pending  ns/ReplicaSet/new  ghcr.io/app/new:1'
+  assert_line --index -1 'unreadable: 2 workloads on home-k3s have no current Trivy report, so the count is short'
+}
+
+@test "--ratchet never sets the bound while a workload is pending" {
+  manifest 9
+  workloads "$(rolled 300 "$(workload ReplicaSet ns web 1 app ghcr.io/app/web:2)")"
+  reports
+  run "$REPO_ROOT/.local/bin/trivy-criticals" --ratchet "$SANDBOX/w.yaml"
+  assert_failure 2
+  assert_line --index -1 'ratchet: 1 workloads just rolled and wait for a scan, so the bound stays 9; run it again once they have reports'
+  run grep -c '^expect_cmd: trivy-criticals --max 9$' "$SANDBOX/w.yaml"
+  assert_output 1
+}
+
 @test "--ratchet never raises the bound: above it exits 1 and the bound stays" {
   manifest 1
   reports "$(report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)" "$(vuln CVE-4 CRITICAL 3)")"

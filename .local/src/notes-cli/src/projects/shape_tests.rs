@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day::{self, Day};
 use agent_core::scratch::Scratch;
 
 struct Sandbox {
@@ -18,6 +19,15 @@ fn sandbox(tag: &str) -> Sandbox {
     p.project_index = Some(index);
     let log = Logger::new(root.join(".state/log"), false);
     Sandbox { root, p, log }
+}
+
+/// The demo project's version closed with its open rows carried to the next, as a tag does it.
+fn release_carrying(s: &Sandbox) {
+    let opts = ReleaseOpts {
+        carry: true,
+        ..Default::default()
+    };
+    release(&s.p, &s.log, "demo", &opts).unwrap();
 }
 
 #[test]
@@ -60,17 +70,14 @@ fn a_sprints_dir_is_in_the_shape_and_a_cut_moves_an_old_window_there_first() {
         sheet("- [x] fix(a): ships <!-- id:dm-1 pr:5 -->\n"),
     )
     .unwrap();
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     fs::create_dir_all(dir.join("agent/versions")).unwrap();
     fs::write(
             dir.join("agent/versions/v0.3.0.md"),
             format!("# n\n\n## Committed\n<!-- window: opened={day} due={day} -->\n- fix(a): ships <!-- id:dm-1 -->\n<!-- /window -->\n"),
         )
         .unwrap();
-    release(
-        &s.p, &s.log, "demo", None, false, true, None, false, None, None,
-    )
-    .unwrap();
+    release_carrying(&s);
     let w = crate::window::history(&dir);
     assert_eq!(
         (w.len(), w[0].committed, w[0].delivered),
@@ -466,10 +473,7 @@ fn an_alpha_project_releases_at_the_bump_its_closed_rows_derive() {
     let (cut, why) = cut_version(&dir, &ix, (0, 3, 0));
     assert_eq!(cut, (0, 3, 0));
     assert!(why.is_some_and(|t| t.contains("school days")));
-    release(
-        &s.p, &s.log, "demo", None, false, false, None, false, None, None,
-    )
-    .unwrap();
+    release(&s.p, &s.log, "demo", &ReleaseOpts::default()).unwrap();
     let read = |f: &str| fs::read_to_string(dir.join(f)).unwrap_or_default();
     assert!(
         read("README.md").contains("Version: v0.3.1 #alpha"),
@@ -493,7 +497,7 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
         )
         .unwrap();
     let ix = crate::epics::Index::of(&dir, Some((0, 3, 0)));
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     let rec = crate::window::record(&dir, "demo", (0, 3, 0), day, Some(day), &ix);
     assert_eq!(rec.unwrap(), Some(2));
     fs::write(
@@ -505,10 +509,7 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
         ),
     )
     .unwrap();
-    release(
-        &s.p, &s.log, "demo", None, false, true, None, false, None, None,
-    )
-    .unwrap();
+    release_carrying(&s);
     let frozen = fs::read_to_string(dir.join("versions/v0.3.0.md")).unwrap();
     assert!(!frozen.contains("## Window"), "{frozen}");
     assert!(
@@ -536,16 +537,16 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
         let w = crate::window::last(&dir).expect("a scored cut");
         (w.version, w.line)
     };
-    let scored = |cut: chrono::NaiveDate| {
+    let scored = |cut: Day| {
         format!("\n## Score\ncommitted 1, delivered 1, carried 0, dropped 0, interrupted 0; opened {cut}, cut {cut}\n")
     };
     // NEGATIVE CONTROL: a stray unscored note (an old wave file) and a scored one cut earlier
     // both outrank v0.3.0 by number, and neither is the last cut.
     note("v1.16.0", "");
-    note("v2.0.0", &scored(day - chrono::Duration::days(1)));
+    note("v2.0.0", &scored(day::add(day, -1)));
     assert_eq!(last(), ("v0.3.0".to_string(), line.clone()));
     // A renumbered sheet cuts a lower version later: that is the last cut.
-    let later = scored(day + chrono::Duration::days(1));
+    let later = scored(day::add(day, 1));
     note("v0.1.0", &later);
     assert_eq!(last().0, "v0.1.0");
     for v in ["v1.16.0", "v2.0.0", "v0.1.0"] {
@@ -563,10 +564,7 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
     let opened = crate::window::open(&dir, (0, 3, 1), &ix).unwrap();
     assert_eq!(opened.tally.committed, 1);
     fs::remove_file(crate::window::sprint_path(&dir, (0, 3, 1))).unwrap();
-    release(
-        &s.p, &s.log, "demo", None, false, true, None, false, None, None,
-    )
-    .unwrap();
+    release_carrying(&s);
     let frozen = fs::read_to_string(dir.join("versions/v0.3.1.md")).unwrap();
     assert!(
         !frozen.contains("## Window") && !frozen.contains("Sprint:"),
@@ -583,7 +581,7 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     let dir = s.root.join("demo");
     fs::create_dir_all(dir.join("versions")).unwrap();
     let ix = crate::epics::Index::default();
-    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+    let day = |d: &str| day::parse(d).unwrap();
     let n = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
     assert_eq!((n.last_cut, n.due, n.backlog), (None, true, true));
     use chrono::TimeZone;
@@ -617,9 +615,9 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     );
     // NEGATIVE CONTROL: with no stamp anywhere, the newest mtime is the date
     fs::remove_file(dir.join("versions/v0.2.0.md")).unwrap();
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let r = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, today);
-    assert_eq!(r.last_cut, Some(today.format("%Y-%m-%d").to_string()));
+    assert_eq!(r.last_cut, Some(day::text(today)));
     fs::write(
         dir.join("versions/v0.2.0.md"),
         format!("## Tasks\n- [x] a\n<!-- rolled: {cut} -->\n"),
@@ -713,10 +711,7 @@ fn a_sprint_keeps_its_focus_to_the_cut_and_never_starts_one() {
     let dir = std::env::temp_dir().join(format!("focus-sprint-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let readme = dir.join("README.md");
-    let cut = chrono::NaiveDate::from_ymd_opt(2099, 6, 1)
-        .unwrap()
-        .and_hms_opt(12, 0, 0)
-        .unwrap();
+    let cut = day::new(2099, 6, 1).unwrap().and_hms_opt(12, 0, 0).unwrap();
     fs::write(
         &readme,
         "# demo\nVersion: v0.1.0 #prio/focus\nFocus until: 2000-01-01 00:00 +0000\n\n## Tasks\n",
@@ -738,7 +733,7 @@ fn a_sprint_keeps_its_focus_to_the_cut_and_never_starts_one() {
 #[test]
 fn a_target_line_is_set_under_version_replaced_and_cleared_byte_for_byte() {
     let s = "# demo\nVersion: v0.2.0 #alpha\nGoal: it boots\n\n## Tasks\n- [ ] a row\n";
-    let on = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+    let on = day::new(2026, 12, 15).unwrap();
     let one = set_target_line(s, Some(((0, 3, 0), on))).unwrap();
     assert!(
         one.contains("Version: v0.2.0 #alpha\nTarget: v0.3.0 2026-12-15\nGoal: it boots\n"),
@@ -846,7 +841,7 @@ fn target_work_sums_the_open_version_and_every_later_one_up_to_the_target() {
     let s = sandbox("target-work");
     new_project(&s.p, &s.log, "demo", &Overlays::default()).unwrap();
     let dir = s.p.projects.as_ref().unwrap().join("demo");
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     fs::write(
         dir.join("README.md"),
         format!(
@@ -860,7 +855,7 @@ fn target_work_sums_the_open_version_and_every_later_one_up_to_the_target() {
     .unwrap();
     // A cut moved these closes into v0.1.0's frozen note, one dated by its Proof table:
     // still closes of the last 28 days.
-    let old = today - chrono::Duration::days(40);
+    let old = day::add(today, -40);
     fs::create_dir_all(dir.join("agent/versions")).unwrap();
     fs::write(
             dir.join("agent/versions/v0.1.0.md"),
@@ -898,7 +893,7 @@ fn target_work_sums_the_open_version_and_every_later_one_up_to_the_target() {
     assert!(json["target_backlog"].is_null(), "{json}");
 }
 
-/// ar-3540: with a release window open, the open version's share of the target's work is the
+/// With a release window open, the open version's share of the target's work is the
 /// window's promise (its rows still open plus each interrupt filed into it), not every untagged
 /// row; the shipped versions' filings and the later versions' rows stay as they were.
 #[test]
@@ -906,7 +901,7 @@ fn target_work_weighs_the_open_windows_rows_not_the_whole_version() {
     let s = sandbox("target-window");
     new_project(&s.p, &s.log, "demo", &Overlays::default()).unwrap();
     let dir = s.p.projects.as_ref().unwrap().join("demo");
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let head = "# demo\nVersion: v0.2.0 #dev\nTarget: v0.3.0 2026-12-15\n\n## Tasks\n";
     let promised =
         format!("- [ ] fix(a): promised #urgent #size/m <!-- id:dm-1 filed:{today} -->\n");
@@ -1051,7 +1046,7 @@ fn a_target_gives_a_never_cut_project_no_due_day() {
     let dir = s.root.join("demo");
     fs::create_dir_all(dir.join("versions")).unwrap();
     let ix = crate::epics::Index::default();
-    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+    let day = |d: &str| day::parse(d).unwrap();
     let target = Some(((0, 2, 1), day("2026-11-04")));
     for cur in [Some((0, 2, 1)), None] {
         let r = release_due(&dir, 7, 4, &ix, cur, target, day("2026-11-09"));
@@ -1192,16 +1187,16 @@ fn row_parts_reads_as_row_kind_row_type_area_and_row_title() {
         "- [ ] ",
     ];
     for row in rows {
-        let parts = RowParts::of(row);
+        let parts = md::RowParts::of(row);
         assert_eq!(parts.kind, row_kind(row), "{row}");
         assert_eq!(
             parts.area,
-            row_type_area(row).map(|(_, a)| a).unwrap_or_default(),
+            md::row_type_area(row).map(|(_, a)| a).unwrap_or_default(),
             "{row}"
         );
-        assert_eq!(parts.title, row_title(row), "{row}");
+        assert_eq!(parts.title, md::row_title(row), "{row}");
     }
-    let typed = RowParts::of(rows[0]);
+    let typed = md::RowParts::of(rows[0]);
     assert_eq!(
         (
             typed.kind.as_str(),
@@ -1210,14 +1205,14 @@ fn row_parts_reads_as_row_kind_row_type_area_and_row_title() {
         ),
         ("feat", "ui", "menus open")
     );
-    let plain = RowParts::of(rows[6]);
+    let plain = md::RowParts::of(rows[6]);
     assert_eq!(
         (
             plain.kind.as_str(),
             plain.area.as_str(),
             plain.title.as_str()
         ),
-        (UNTYPED, "", "a plain untyped row")
+        (md::UNTYPED, "", "a plain untyped row")
     );
 }
 
