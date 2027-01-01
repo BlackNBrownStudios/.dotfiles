@@ -72,7 +72,7 @@ native_lease_verbs() {
   local d="$BATS_TEST_TMPDIR/doors.md" gone
   run doors_missing "$PUB" "$DOCS/doors.md"; assert_success
   run doors_gone "$PUB" "$DOCS/doors.md"; assert_success
-  gone=$(door_files "$DOCS/doors.md" | awk 'NR == 1')
+  gone=$(perl "$PUB/tests/helpers/intake_callers.pl" "$PUB" | sort -u | awk 'NR == 1')
   grep -vF "$gone" "$DOCS/doors.md" > "$d"
   run doors_missing "$PUB" "$d"; assert_failure; assert_output --partial "no Doors row: $gone"
   sed "s#$gone#.local/bin/no-such-door#" "$DOCS/doors.md" > "$d"
