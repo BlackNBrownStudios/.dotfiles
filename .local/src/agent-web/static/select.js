@@ -7,7 +7,7 @@
 //   rows()      the page's rows as the tab's actions need them, in the summary's order; a ticked one
 //               is kept exactly as it was when ticked
 //   off(row)    why this row cannot be ticked, or ""
-//   keep(row)   whether a ticked row still stands after a read; pickPrune drops the rest
+//   keep(row)   whether a ticked row still stands after a read; pickPrune drops the rest (needs scope)
 //   lock        the pending id (ui.js pendingAttrs) whose writes hold the boxes and the bar
 //   acts(set)   the bar's buttons: { id, label, off, run }, `id` the control's pending id
 // What is ticked lives here, by the table's place, so a sort, a filter, another page or a push
@@ -21,11 +21,10 @@ const PICKED = new Map(); // a table's place -> { sums, rows: Map(key -> { n, ro
 // drawn row is never looked up by its place), `set` what is ticked.
 function pickView(bodyId, where, p) {
   const spec = PICK_TABS.get(bodyId) || {}, scope = spec.scope ? spec.scope() : where || bodyId;
-  if (!PICKED.has(scope)) PICKED.set(scope, { sums: [], rows: new Map() });
   // A write's patch can take a row out before the next read: then no row can be named by its place.
   const rows = (p && spec.rows?.()) || [], keys = spec.table?.()?.picks?.rows || [];
   const read = new Map(rows.length === keys.length ? rows.map((row, i) => [keys[i].key, row]) : []);
-  return { spec, p, read, set: PICKED.get(scope) };
+  return { spec, p, read, scope, set: PICKED.get(scope) || { sums: [], rows: new Map() } };
 }
 
 const pickLocked = (v) => !!v.spec.lock && mutating(v.spec.lock);
@@ -40,6 +39,7 @@ function pickTick(v, i, on) {
   const key = v.p?.rows[i]?.[0];
   if (key == null || pickLocked(v) || (on && pickOff(v, i))) return;
   if (!on) { v.set.rows.delete(key); return; }
+  PICKED.set(v.scope, v.set);
   v.set.sums = v.p.sums;
   if (!v.set.rows.has(key)) v.set.rows.set(key, { n: pickFigures(v.p, i), row: { ...v.read.get(key) } });
 }
@@ -59,6 +59,13 @@ function pickPrune(bodyId) {
   pickDraw();
 }
 
+// As hub_core::host_now::bytes writes a cell.
+function pickBytes(n) {
+  let at = 0;
+  while (n >= 1024 && at < 4) { n /= 1024; at++; }
+  return n.toFixed(at && n < 10 ? 1 : 0) + "BKMGT"[at];
+}
+
 const PICK_UNITS = {
   usd,
   tokens: kfmt,
@@ -66,7 +73,7 @@ const PICK_UNITS = {
   ms: (n) => (n < 1000 ? `${Math.round(n)}ms` : durSecs(n / 1000)),
   secs: durSecs,
   mins: dur,
-  bytes: (n) => `${(n / 2 ** 30).toFixed(1)}G`,
+  bytes: pickBytes,
 };
 
 // Each figure's subtotal over the ticked rows. One some of them have no reading for says how many
@@ -109,7 +116,7 @@ function pickWhere(el) {
   return [outer ? "" : box?.id || "", [location.hash.split("?")[0], el.closest("[data-tbl]")?.dataset.tbl || "", box?.id || "", at].join("|")];
 }
 const pickRead = (el) => (el.rows?.[0]?.dataset.picks ? JSON.parse(el.rows[0].dataset.picks) : null);
-const pickOf = (el) => pickView(...pickWhere(el), pickRead(el));
+const pickOf = (el, p = pickRead(el)) => pickView(...pickWhere(el), p);
 
 // The rows that stand for the summary's, in its order: not the filters, a total or an opened
 // row's detail. Null when they are not one for one, where a box could name the wrong row.
@@ -135,8 +142,9 @@ function pickBox(td, says) {
 // Draws one table's boxes and bar from what is ticked. Drawing it again changes nothing, so the
 // stamp's own additions, which the observer also sees, end there.
 function pickStamp(el) {
-  if (!el.isConnected || !(pickRead(el) || "pnone" in el.dataset)) return;
-  const v = pickOf(el), rows = v.p && pickRows(el, v.p);
+  const p = el.isConnected ? pickRead(el) : null;
+  if (!p && !(el.isConnected && "pnone" in el.dataset)) return;
+  const v = pickOf(el, p), rows = v.p && pickRows(el, v.p);
   if (v.p && !rows) return;
   const shut = pickLocked(v);
   const mark = (box, off) => {
@@ -187,8 +195,7 @@ function pickEvent(e) {
   const bar = e.target.closest?.(".tpickbar"), pick = e.target.closest?.(".tpick");
   if (!bar && !pick) return;
   e.stopPropagation();
-  tblMenu = null;
-  tblMenuShut();
+  tblMenuClose();
   const el = pick ? pick.closest("table") : bar.pickOf, v = pickOf(el);
   if (pick) {
     if (e.type !== "change") return;
@@ -201,7 +208,7 @@ function pickEvent(e) {
     if (pickLocked(v)) return;
     if ("ppage" in b.dataset) pickPage(v, true); else v.set.rows.clear();
   }
-  pickDraw();
+  pickStamp(el);
 }
 
 if (typeof MutationObserver !== "undefined") for (const ev of ["click", "change"]) $("main").addEventListener(ev, pickEvent, true);

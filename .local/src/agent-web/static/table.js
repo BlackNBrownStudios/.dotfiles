@@ -577,6 +577,7 @@ function tblSheetLost() {
   if (tblSheet && ![...document.querySelectorAll("dialog.tqsheet[open]")].some((d) => tblSheetKey(d) === tblSheet)) tblSheet = null;
 }
 
+function tblMenuClose() { tblMenu = null; tblMenuShut(); }
 function tblMenuShut(except) {
   document.querySelectorAll("details.tfacet[open]").forEach((d) => { if (d !== except) d.open = false; });
 }
@@ -607,7 +608,7 @@ if (typeof document !== "undefined" && document.addEventListener) {
     const sheet = e.target.closest?.("[data-dlgopen]") && document.getElementById(e.target.closest("[data-dlgopen]").dataset.dlgopen);
     if (sheet?.matches?.("dialog.tqsheet")) tblSheet = tblSheetKey(sheet);
     const d = e.target.closest?.("details.tfacet"), clear = d && e.target.closest("[data-tqc]");
-    if (!d) { tblMenu = null; tblMenuShut(); } else if (clear) { tblMenu = { ...tblMenu, tbl: tblWhere(d), key: d.dataset.fkey, want: clear.dataset.tqc }; tblBusy(d, true); }
+    if (!d) tblMenuClose(); else if (clear) { tblMenu = { ...tblMenu, tbl: tblWhere(d), key: d.dataset.fkey, want: clear.dataset.tqc }; tblBusy(d, true); }
   });
   document.addEventListener("keydown", (e) => {
     const d = e.key === "Escape" && e.target.closest?.("details.tfacet[open]");

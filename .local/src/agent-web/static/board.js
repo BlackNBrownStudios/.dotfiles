@@ -39,8 +39,8 @@ const bst = tblTab({
   pick: {
     scope: () => bPickScope(), lock: B_START, rows: () => bst.feed?.rows,
     acts: (picked) => {
-      const n = [...picked.values()].filter(({ row }) => bCanStart(row)).length;
-      return [{ id: B_START, label: n === picked.size ? "Dispatch to AI" : `Dispatch ${n} to AI`, off: !n, run: () => bStartPicked(picked) }];
+      const ready = [...picked].filter(([, { row }]) => bCanStart(row)), n = ready.length;
+      return [{ id: B_START, label: n === picked.size ? "Dispatch to AI" : `Dispatch ${n} to AI`, off: !n, run: () => bStartPicked(picked, ready) }];
     },
   },
 });
@@ -459,12 +459,12 @@ const bCanStart = (r) => r.type !== "epic" && r.state === "open" && (r.actions |
 
 // Every selected task dispatch may take, queued one at a time. Each is named by the line as it was
 // when ticked, so one that changed since is refused and stays selected with those not yet sent.
-async function bStartPicked(picked) {
+async function bStartPicked(picked, ready) {
   const scope = bPickScope(), version = bVersion();
   if (mutating(B_START)) return;
   let sent = 0;
   try {
-    for (const [key, { row }] of [...picked].filter(([, { row }]) => bCanStart(row))) {
+    for (const [key, { row }] of ready) {
       if (!(await bMutate({ verb: "start", ...rowTarget(row) }, bSay, B_START))) return;
       picked.delete(key);
       sent++;

@@ -63,6 +63,10 @@ test("each unit is written as the tables write it", () => {
     ["$120", run("kfmt(1500)"), "0.3", "250ms", run("durSecs(90)"), run("dur(75)"), "3.0G"]);
 });
 
+test("a memory subtotal scales as its cells do (hub_core::host_now::bytes)", () => {
+  same("[12, 300 * 2 ** 20, 1.7 * 2 ** 30, 25 * 2 ** 30].map(PICK_UNITS.bytes)", ["12B", "300M", "1.7G", "25G"]);
+});
+
 test("the client knows every unit hub-core sends", () => {
   const rs = readFileSync(new URL("../../hub-core/src/table/picks.rs", dir), "utf8");
   const units = rs.match(/pub enum Sum \{([^}]*)\}/)[1].replace(/\/\/.*$/gm, "").match(/\b[A-Z]\w*/g).map((u) => u.toLowerCase());
