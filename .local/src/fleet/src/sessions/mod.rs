@@ -61,3 +61,4 @@ pub mod verbs;
 pub mod views;
 pub mod waits;
 pub mod wakes;
+pub mod worker_panel;

@@ -361,7 +361,6 @@ impl Settle<'_> {
                 ok = false;
             }
             item_set(
-                self.s,
                 p,
                 &format!(
                     "after={new}: {slug} {}, {taker} took over its PR",
@@ -547,7 +546,7 @@ impl Settle<'_> {
         for (_, f) in &c.items {
             let p = Path::new(f);
             if store::field(p, "dead_ask") != aid && set_header(p, &[("dead_ask", aid)]).is_ok() {
-                item_set(self.s, p, &format!("dead_ask={aid}: {slug} {}", how(&c.st)));
+                item_set(p, &format!("dead_ask={aid}: {slug} {}", how(&c.st)));
             }
         }
         Ok(())
@@ -793,11 +792,7 @@ impl Settle<'_> {
                 if let Some(now) = self.dead_chain(slug)? {
                     let f = Path::new(&now.items[0].1);
                     if set_header(f, &[("hold_ask", &aid)]).is_ok() {
-                        item_set(
-                            self.s,
-                            f,
-                            &format!("hold_ask={aid}: {} never releases", now.da),
-                        );
+                        item_set(f, &format!("hold_ask={aid}: {} never releases", now.da));
                     }
                 }
                 drop(lock);
@@ -835,7 +830,6 @@ impl Settle<'_> {
                 // The stamp goes with the tag: left, it would read as answered release for the next dead ask: tag too.
                 set_header(f, &[(key, &left), ("hold_ask", "")])?;
                 item_set(
-                    self.s,
                     f,
                     &format!("{key} without {hold}, hold_ask cleared: ask {aid} answered release"),
                 );

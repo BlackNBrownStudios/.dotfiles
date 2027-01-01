@@ -1,5 +1,5 @@
-//! What the verbs reach outside the ask files: a child process, a shared bash file run as a program
-//! (what stays bash in `.local/lib` and `.local/bin`), and agent-ask's settings: each default's one home is
+//! What the verbs reach outside the ask files: a child process (`mem0` among them),
+//! and agent-ask's settings: each default's one home is
 //! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
 use super::state;
@@ -161,48 +161,30 @@ fn err_pipe() -> Stdio {
         .map_or_else(|_| Stdio::null(), Stdio::from)
 }
 
-/// `rel` under this checkout's `.local`, as text; None, said on stderr, when this is no checkout.
-fn in_checkout(rel: &str) -> Option<String> {
-    match fleet_base::checkout::local() {
-        Ok(l) => Some(l.join(rel).to_string_lossy().into_owned()),
-        Err(e) => {
-            eprintln!("agent-ask: {e}");
-            None
-        }
-    }
-}
-
-/// Run the shared bash file `rel` (`bin/fleet-host-panel`, under this checkout's `.local`) as a
-/// program, so what stays bash keeps one home.
-pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
-    let Some(file) = in_checkout(rel) else {
-        return Ran::none(EX_NO_RUN);
-    };
-    let mut words = vec!["bash", file.as_str()];
-    words.extend_from_slice(args);
-    run(&words, o)
+/// `run` with nothing else set.
+pub fn plain(words: &[&str]) -> Ran {
+    run(words, &Opt::default())
 }
 
 /// The crate's one way to mem0: this checkout's `mem0`, which reads the endpoint and the key itself.
 pub fn mem0(args: &[&str], o: &Opt) -> Ran {
-    let Some(file) = in_checkout("bin/mem0") else {
-        return Ran::none(EX_NO_RUN);
+    let file = match fleet_base::checkout::local() {
+        Ok(l) => l.join("bin/mem0").to_string_lossy().into_owned(),
+        Err(e) => {
+            eprintln!("agent-ask: {e}");
+            return Ran::none(EX_NO_RUN);
+        }
     };
     let mut words = vec![file.as_str()];
     words.extend_from_slice(args);
     run(&words, o)
 }
 
-/// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
-pub fn dispatch_wake(why: &str) {
-    dispatch_lib("wake", why);
-}
-
 /// A lifted hold starts back what it held: the wake, and a touch of fleet-dispatch's promote wake
 /// (DISPATCH_PROMOTE_WAKE, else the notes state's board.changed), which fleet-promote.path watches, so the board
 /// rows it readies are promoted now. Best effort, as the wake is.
 pub fn dispatch_release_wake(why: &str) {
-    dispatch_wake(why);
+    crate::wake_signal::wake(why);
     let f = agent_core::paths::state_dir("DISPATCH_PROMOTE_WAKE", "notes/board.changed");
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -212,15 +194,6 @@ pub fn dispatch_release_wake(why: &str) {
         .append(true)
         .open(&f)
         .and_then(|w| w.set_modified(std::time::SystemTime::now()));
-}
-
-/// `dispatch-wake.sh <verb> <arg>`; its failures are its own.
-pub fn dispatch_lib(verb: &str, arg: &str) {
-    use crate::queue::itemevent::{wake, WAKE_LIB};
-    match fleet_base::checkout::local() {
-        Ok(l) => wake(&l.join("lib").join(WAKE_LIB).to_string_lossy(), verb, arg),
-        Err(e) => eprintln!("dispatch wake: {e}"),
-    }
 }
 
 /// The sessions waiting on `ask`, the asker first.
