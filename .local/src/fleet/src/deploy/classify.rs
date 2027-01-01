@@ -786,6 +786,7 @@ fn write_memo(root: &str, memo: &str, head: &str, mine: &HashSet<String>) {
         body.extend_from_slice(d.as_bytes());
         body.push(0);
     }
+    // lossy: a memo; the next deploy classifies again without it.
     let _ = std::fs::create_dir_all(root)
         .and_then(|()| agent_core::files::replace(std::path::Path::new(memo), &body));
 }

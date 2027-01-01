@@ -205,7 +205,10 @@ fn main() -> Result<()> {
     if !laps.is_empty() {
         fire_laps(&cfg, &snap, &laps, &log);
         for e in &laps {
-            let _ = store::append_event(&cfg.events_path, e);
+            agent_core::files::report_write(
+                &cfg.events_path,
+                store::append_event(&cfg.events_path, e),
+            );
         }
     }
     let mut dirty = !laps.is_empty();
@@ -508,7 +511,7 @@ fn run(
 
 fn persist(cfg: &config::Config, _snap: &Snapshot, evs: &[timebox_core::Event], dirty: &mut bool) {
     for e in evs {
-        let _ = store::append_event(&cfg.events_path, e);
+        agent_core::files::report_write(&cfg.events_path, store::append_event(&cfg.events_path, e));
     }
     if !evs.is_empty() {
         *dirty = true;

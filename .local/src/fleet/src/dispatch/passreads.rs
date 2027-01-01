@@ -142,7 +142,7 @@ fn room_fits(pass: &mut Pass, room: i64, before: i64) -> Result<i32, String> {
     }
     let free = if pass.round.acct_rc == 0 { room } else { 0 };
     if !kept.is_empty() && !pass.pace.acct_rows.is_empty() && kept_text.is_empty() {
-        let _ = std::fs::write(&kept, &pass.pace.acct_rows);
+        agent_core::files::report_write(&kept, std::fs::write(&kept, &pass.pace.acct_rows));
     }
     let (room_s, before_s) = (room.to_string(), before.to_string());
     let fits = place_routed(

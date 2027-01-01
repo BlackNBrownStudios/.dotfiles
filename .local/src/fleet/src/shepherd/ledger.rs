@@ -129,9 +129,13 @@ fn rundown(ctx: &Ctx, title: &str) -> i32 {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let _ = sys::append(
-        &ctx.ledger.join("log.md"),
-        format!("- {}: rundown: {title} (rundowns/{file})\n", line_stamp(t)),
+    let log = ctx.ledger.join("log.md");
+    sys::report_write(
+        &log,
+        sys::append(
+            &log,
+            format!("- {}: rundown: {title} (rundowns/{file})\n", line_stamp(t)),
+        ),
     );
     println!("{}", f.display());
     0

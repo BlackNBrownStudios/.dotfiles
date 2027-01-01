@@ -48,6 +48,7 @@ pub fn batch(env: &Env, name: &str, max: i64) -> i64 {
 /// batch file is there and the call was full).
 pub fn batch_note(env: &Env, name: &str, capped: bool, n: i64) {
     let f = state(env, name).join("batch");
+    // lossy: an unread batch size only starts the learned size again.
     let cur = std::fs::read_to_string(&f).ok().and_then(|t| count(&t));
     let next = if capped {
         Some(if n > 1 { n / 2 } else { 1 })

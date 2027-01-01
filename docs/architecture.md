@@ -122,6 +122,8 @@ A Rust tool runs another crate tool's verb in its own process: `crate::queue::TO
 
 fleet and fleet-base run no program for what std and their own modules do: a wait is `std::thread::sleep`, a time is read by `crate::clock::epoch_of` (every `date -d` form a caller passes), the machine's name is `crate::hosts::host_name`, and a fixed jq filter is code over `fleet_base::json`. jq stays only where the filter is data written in jq's language, in the files `JQ_DATA` of `tests/lint-layers.py` names. `tests/lint.sh` rule 18 fails a new run of `sleep`, `date`, `uname`, `hostname` or `jq`.
 
+A file write that fails is passed on with `?` or said by `agent_core::files::report_write`, and a file read to be written back is read by `agent_core::files::read_or_empty` (`read_back` and `read_or_set_aside` in `fleet/src/store/mod.rs`), which ends the write when the read fails. A loss that does no harm says why on a `// lossy:` comment. `tests/lint.sh` rule 25 fails the rest.
+
 ### Placement and globals
 
 - A new `.local/lib/*.sh` needs two or more tools sourcing it; a helper one tool uses goes in that tool's folder.

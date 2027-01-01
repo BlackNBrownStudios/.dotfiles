@@ -438,7 +438,10 @@ fn follow_merges(ctx: &Ctx, here: &Here) -> i32 {
         .text(&["rev-parse", "HEAD"], None)
         .map(|h| h + "\n")
         .unwrap_or_default();
-    let _ = std::fs::create_dir_all(&ctx.sync_dir).and_then(|()| std::fs::write(&seen_file, head));
+    agent_core::files::report_write(
+        &seen_file,
+        std::fs::create_dir_all(&ctx.sync_dir).and_then(|()| std::fs::write(&seen_file, head)),
+    );
     0
 }
 

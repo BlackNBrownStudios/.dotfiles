@@ -63,6 +63,7 @@ fn store<T: Serialize>(path: &Path, v: &T) {
         return;
     };
     if std::fs::create_dir_all(dir).is_ok() {
+        // lossy: a cache; the next read asks the sources again (stderr is the TUI's screen).
         let _ = agent_core::files::replace(path, body);
     }
 }

@@ -464,7 +464,8 @@ fn pass_prelude(pass: &mut Pass) -> Result<(), String> {
     pass_reset(pass)?;
     if !pass.dry {
         // This pass counts its own holds (pass_held); a kick shares pass_reset, so not there.
-        let _ = std::fs::write(super::kickprep::pass_held_file(), "");
+        let held = super::kickprep::pass_held_file();
+        agent_core::files::report_write(&held, std::fs::write(&held, ""));
         triage_pass(pass);
         mark(pass, "triage");
     }
@@ -703,7 +704,7 @@ fn pass_lock_busy(pass: &mut Pass) -> Result<i32, String> {
     let blind = pass.dir.join(".blind");
     let seen = std::fs::read_to_string(&blind).unwrap_or_default();
     if !pass.dry && seen.trim_end_matches('\n') != oldest {
-        let _ = std::fs::write(&blind, format!("{oldest}\n"));
+        agent_core::files::report_write(&blind, std::fs::write(&blind, format!("{oldest}\n")));
         said(super::switch::dispatch_event(
             pass,
             &["dispatch-blind", "-", &why],
