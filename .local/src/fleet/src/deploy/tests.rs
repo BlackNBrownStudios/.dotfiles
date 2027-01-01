@@ -268,6 +268,53 @@ fn crate_borrow_keeps_a_build_that_runs_and_replaces_one_that_does_not() {
         .contains("skewed-build"));
 }
 
+/// A front stub at `p` that prints `name`, and `line` on `--version` with exit 0.
+fn build_line(p: &Path, name: &str, line: &str) {
+    agent_core::exec_stub::write_exec(
+        p,
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '{line}'; exit 0; }}\necho {name}\n"
+        ),
+    );
+}
+
+#[test]
+fn crate_borrow_replaces_a_build_that_checks_no_bash_unless_it_is_froms() {
+    // An all-Rust front exits 0 on --version however old it is: a tree kept a fleet-shepherd from
+    // before .githooks/post-checkout linked to it, and every checkout there failed (ar-11282).
+    let s = fleet_base::test_util::Scratch::new("crate-borrow-none");
+    let (main, tree) = (s.0.join("main"), s.0.join("tree"));
+    let main_bin = crate_checkout(&main);
+    let tree_bin = crate_checkout(&tree);
+    let holds = |name: &str| std::fs::read_to_string(&tree_bin).unwrap().contains(name);
+    build_line(&tree_bin, "old-build", "tool 0.1.0 src old bash none");
+    // NEGATIVE CONTROL: with no build in main the tree's own is kept, and the call passes.
+    assert!(crate_borrow(&main, &tree));
+    assert!(holds("old-build"));
+    build_line(&main_bin, "main-build", "tool 0.1.0 src new bash none");
+    assert!(crate_borrow(&main, &tree));
+    assert!(
+        holds("main-build"),
+        "a bash-none build that is not main's is replaced"
+    );
+    build_line(&tree_bin, "same-build", "tool 0.1.0 src new bash none");
+    assert!(crate_borrow(&main, &tree));
+    assert!(holds("same-build"), "main's own build is kept");
+    build_line(&tree_bin, "bash-build", "tool 0.1.0 src old bash abc123");
+    assert!(crate_borrow(&main, &tree));
+    assert!(
+        holds("bash-build"),
+        "a build whose exit 0 checked its bash is kept"
+    );
+    build_line(&tree_bin, "old-build", "tool 0.1.0 src old bash none");
+    build(&main_bin, "broken-build", 3);
+    assert!(crate_borrow(&main, &tree));
+    assert!(
+        holds("old-build"),
+        "a main build that refuses never replaces one that runs"
+    );
+}
+
 #[test]
 fn the_link_verb_writes_stows_relative_link_over_a_stale_file_and_refuses_a_dir() {
     let d = std::env::temp_dir().join(format!("deploy-link-verb-{}", std::process::id()));

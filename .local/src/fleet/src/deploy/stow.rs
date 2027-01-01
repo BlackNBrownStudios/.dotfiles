@@ -55,31 +55,52 @@ pub fn crate_target(text: &str) -> bool {
             .is_some_and(|r| r.contains("/target/release/"))
 }
 
+/// `<bin> --version`, its stderr kept for the refusal [`crate_borrow`] names.
+fn run_version(bin: &Path) -> std::io::Result<std::process::Output> {
+    fleet_base::output(
+        Command::new(bin)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped()),
+    )
+}
+
+/// The line `<bin> --version` prints, when it exits 0.
+fn version_line(bin: &Path) -> Option<String> {
+    run_version(bin)
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// [`crate_borrow`] keeps the tree's build `built` over `src`: it runs, and either checks a bash or
+/// `src` offers no build that runs with another line, never trading one that runs for one that refuses.
+fn keeps(built: &Path, src: &Path) -> bool {
+    version_line(built).is_some_and(|own| {
+        !own.ends_with(" bash none") || version_line(src).is_none_or(|l| l == own)
+    })
+}
+
 /// Give `to` a working build of each of its crate links (crate-links.sh's crate_borrow, whose twin
 /// tests/fail-before.sh keeps in bash). A build whose `--version` exits 0 fits its checkout's bash
-/// (the front's contract, which fleet-node ready reads too) and is kept; any other, or none, is
-/// replaced by a copy of `from`'s. A copy, never a link: the front finds its bash entry from its own
+/// (the front's contract, which fleet-node ready reads too) and is kept, unless it checks no bash
+/// (its line ends `bash none`, so exit 0 proves nothing) and `from`'s build runs with another line; any other, or
+/// none, is replaced by a copy of `from`'s. Why: a tree kept a fleet-shepherd from before
+/// `.githooks/post-checkout` linked to it, which failed every checkout there (ar-11282). A copy,
+/// never a link: the front finds its bash entry from its own
 /// canonical path, so the copy runs `to`'s bash. Names each tool it could not give a working build on
 /// stderr (no build in `from`, a failed copy, or a copy whose --version refuses, as when `from`'s
 /// build predates `to`'s bash) and returns false.
 pub fn crate_borrow(from: &Path, to: &Path) -> bool {
-    let version = |bin: &Path| {
-        fleet_base::output(
-            Command::new(bin)
-                .arg("--version")
-                .stdin(Stdio::null())
-                .stderr(Stdio::piped()),
-        )
-    };
     let mut all = true;
     for (name, built) in crate_links(to) {
-        if version(&built).is_ok_and(|o| o.status.success()) {
-            continue;
-        }
         let Ok(rel) = built.strip_prefix(to) else {
             continue;
         };
         let src = from.join(rel);
+        if keeps(&built, &src) {
+            continue;
+        }
         if !src.is_file() {
             eprintln!(
                 "crate_borrow: {name}: {} has no build to copy",
@@ -103,7 +124,7 @@ pub fn crate_borrow(from: &Path, to: &Path) -> bool {
             all = false;
             continue;
         }
-        match version(&built) {
+        match run_version(&built) {
             Ok(o) if o.status.success() => {}
             o => {
                 let out = o.map_or_else(
