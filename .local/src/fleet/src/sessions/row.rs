@@ -58,7 +58,7 @@ pub struct Waits {
 ///
 /// A shell waiting on itself is hung whatever the transcript's open job says: its command line
 /// may read as a gate. A live gate or test process found above outranks it. An event wait (a tail
-/// --pid on another process, or waits.rs event_wait) only names a shell the transcript could not
+/// --pid on another process, or event_wait.rs) only names a shell the transcript could not
 /// class: a gate's keeps its own; an ended loop hides none.
 pub fn row_waits(
     r: &WaitRow,
