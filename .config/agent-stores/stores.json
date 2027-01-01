@@ -5,7 +5,6 @@
   "paths_pinned": 0,
   "bash_writers": {
     ".local/bin/event-catalogue": "the store's only writer: git, gh and awk over each app's tracked source, one generated JSON a project that it replaces whole, no shared record",
-    ".local/bin/plan-epic-answer": "the Approve button's command: agent-queue and agent-core verbs plus one approved.jsonl line; ar-12996 ports it",
     ".local/lib/dispatch-wake.sh": "touches the wake markers a systemd path unit watches, from the shell tools that source it; ar-12983 ports it",
     "private:.local/bin/agentctl-dream": "a runner around a headless model call: moves its checkpoint and applies the lesson edits the model returns; not ported yet",
     "private:.local/bin/agentctl-log-rotate": "a gc runner step around logrotate: trims old rows of the logs gc.conf names; it goes once claude-startup.jsonl has aged out",
