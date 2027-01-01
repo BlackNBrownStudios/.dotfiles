@@ -273,11 +273,11 @@
     },
     {
       "fact": "The Needs you count and its kind split: every badge, card, phone line and widget that says what waits on the human (read from the asks: a dead asker's item shows once, on its ask's row; an audit ask is left out, since it does not wait on the human)",
-      "writer": "`.local/src/hub-core/src/home.rs:waiting` (also `split`; agent-web, the phone head row, the widget card, the briefing and the bar's board chip read them)",
+      "writer": "`.local/src/hub-core/src/home.rs:waiting` (also `split`; agent-web, the phone head row, the widget card, the briefing and the bar's board chip read them; the Board's Human chip lists the same rows through `.local/src/hub-core/src/tasks/needs.rs:rows`)",
       "home": "`Home.needs`, the rows Needs you lists",
       "copy": "`matches!\\([a-z_]+\\.kind, *Kind::[A-Za-z]+ *[|]|\\.filter\\([|][a-z_]+[|] *[a-z_]+\\.need *==|\\.filter\\([|][a-z_]+[|] *[a-z_]+\\.kind *== *\\*?[a-z_]+\\)` (a count over a subset of kinds, or a second kind split by `need` or by `kind == k`: phone.rs's own `waiting` and `of`, deleted in #2845; the lock reads Rust only)",
       "lock": "-",
-      "pinned": "`the_waiting_count_is_what_needs_you_lists_and_links_home`, `needs_you_lists_only_what_the_human_owns_and_ranks_from_one`, `an_audit_ask_lists_nothing`, `a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask`",
+      "pinned": "`the_waiting_count_is_what_needs_you_lists_and_links_home`, `the_human_chip_counts_and_lists_home_s_needs_you_and_no_other_chip_does`, `needs_you_lists_only_what_the_human_owns_and_ranks_from_one`, `an_audit_ask_lists_nothing`, `a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask`",
       "debt": "-"
     },
     {

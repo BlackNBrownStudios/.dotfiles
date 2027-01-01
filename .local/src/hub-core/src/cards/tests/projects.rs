@@ -1,15 +1,13 @@
 use super::*;
 
-/// The board's count with `next` rows that can start, 5 planned, 2 scheduled, 4 on the human and
-/// `stuck` stuck.
+/// The board's count with `next` rows that can start, 9 planned, 2 scheduled and `stuck` stuck.
 fn board_of(next: usize, stuck: usize) -> agent_core::board_count::BoardCount {
     agent_core::board_count::BoardCount {
-        open: next + 5 + 2 + 4 + stuck,
+        open: next + 9 + 2 + stuck,
         sorted: Some(agent_core::board_count::Sorted {
             next,
-            planned: 5,
+            planned: 9,
             scheduled: 2,
-            human: 4,
             stuck,
             ..Default::default()
         }),
@@ -49,9 +47,8 @@ fn projects_headline_and_groups_are_the_bars_board_count() {
         parts(&c),
         own(&[
             ("Next", "3"),
-            ("Planned", "5"),
+            ("Planned", "9"),
             ("Scheduled", "2"),
-            ("On you", "4"),
             ("Stuck", "1"),
             ("Lab projects", "2"),
         ])
