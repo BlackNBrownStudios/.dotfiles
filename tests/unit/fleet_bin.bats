@@ -148,15 +148,17 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   assert_failure 1
   assert_output --partial '::error::fleet-bin: the registry holds no fronts for'
   assert_output --partial "$(key)"
+  assert_output --partial 'Nor does any of the 20 first-parent commits before it on main'
   refute_output --partial 'could not read'
-  # bounded: it asked again for a key main-fronts.yml may still be saving, then gave up
+  # no origin to walk back on, so it asked again for a key main-fronts.yml may still be saving, then gave up
+  assert_output --partial "fetching main's history before"
   assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/slept")" 15
 }
 
 @test "fetch for fail-before's merge base that misses names a whole rerun, not a dispatch on main" {
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   printf '#!/bin/sh\nprintf 404\n' >"$BATS_TEST_TMPDIR/bin/curl"
-  printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/sleep"
+  printf '#!/bin/sh\necho "$1" >>"%s/slept"\n' "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/sleep"
   chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/sleep"
   export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   FLEET_BIN_MERGE_BASE=true GITHUB_RUN_ID=4242 run "$SUBJECT" fetch "$REPO" agent-queue
@@ -164,6 +166,8 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   assert_output --partial '::error::fleet-bin: the registry holds no fronts for'
   assert_output --partial 'gh run rerun 4242'
   refute_output --partial 'starts tests.yml on main'
+  # bounded: a merge base cannot move, so it asked again for its key, then gave up
+  assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/slept")" 15
 }
 
 @test "the fail-before step passes merge-base to the action, which exports it to fleet-bin.sh" {
@@ -172,7 +176,7 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   assert_output --partial 'merge-base: true'
 }
 
-@test "fetch waits for fronts main-fronts.yml is still saving, and takes them once they land" {
+@test "fetch for a merge base waits for fronts still being saved, and takes them once they land" {
   local act="$BATS_TEST_TMPDIR/actions" n="$BATS_TEST_TMPDIR/asked"
   mkdir -p "$BATS_TEST_TMPDIR/bin" "$act/fleet-bin" "$act/cargo-cache" "$REPO/.local/src/target/release"
   cp "$SUBJECT" "$act/fleet-bin/"
@@ -182,10 +186,50 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   printf '#!/bin/sh\necho bench 1\n' >"$REPO/.local/src/target/release/fleet-bench"
   chmod +x "$act/cargo-cache/cargo-cache.sh" "$BATS_TEST_TMPDIR/bin/sleep" "$REPO/.local/src/target/release/fleet-bench"
   export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
-  run "$act/fleet-bin/fleet-bin.sh" fetch "$REPO" fleet-bench
+  FLEET_BIN_MERGE_BASE=true run "$act/fleet-bin/fleet-bin.sh" fetch "$REPO" fleet-bench
   assert_success
   assert_line 'bench 1'
   assert_equal "$(grep -c x "$n")" 3
+}
+
+@test "fetch of main whose tip has no fronts yet runs the newest first-parent commit that has them, with no wait (ar-13083)" {
+  local act="$BATS_TEST_TMPDIR/actions" clone="$BATS_TEST_TMPDIR/clone" saved
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$act/fleet-bin" "$act/cargo-cache" "$REPO/.github/actions/fleet-bin"
+  cp "$SUBJECT" "$act/fleet-bin/"
+  # base_key reads each commit's own script, so the repo carries it, as the public repo does.
+  cp "$SUBJECT" "$REPO/.github/actions/fleet-bin/"
+  commit script
+  saved=$(base_key HEAD)
+  # The tip changes an input, so its key is new; main-fronts.yml has saved only the commit before it.
+  echo 1.91 >"$REPO/tests/rust-toolchain"
+  commit toolchain
+  [ "$(base_key HEAD)" != "$saved" ]
+  git -C "$REPO" config uploadpack.allowFilter true
+  # One commit deep and blob:none, as actions/checkout leaves the public repo in the private jobs.
+  git clone -q --depth 1 --filter=blob:none "file://$REPO" "$clone"
+  mkdir -p "$clone/.local/src/target/release"
+  printf '#!/bin/sh\nif [ "$KEY" = "%s" ]; then echo cache-hit=true; else echo cache-hit=false; fi >>"$GITHUB_OUTPUT"\n' "$saved" >"$act/cargo-cache/cargo-cache.sh"
+  printf '#!/bin/sh\necho "$1" >>"%s/slept"\n' "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/sleep"
+  printf '#!/bin/sh\necho bench 1\n' >"$clone/.local/src/target/release/fleet-bench"
+  chmod +x "$act/cargo-cache/cargo-cache.sh" "$BATS_TEST_TMPDIR/bin/sleep" "$clone/.local/src/target/release/fleet-bench"
+  export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  run "$act/fleet-bin/fleet-bin.sh" fetch "$clone" fleet-bench
+  assert_success
+  assert_line 'bench 1'
+  assert_output --partial "::warning::fleet-bin: the registry holds no fronts for main's $(git -C "$REPO" rev-parse --short HEAD) yet"
+  assert_output --partial '1 first-parent commit(s) back'
+  # The checkout moved to the commit whose fronts it took, so --version hashes the bash they were built from.
+  assert_equal "$(git -C "$clone" rev-parse HEAD)" "$(git -C "$REPO" rev-parse HEAD^)"
+  [ ! -e "$BATS_TEST_TMPDIR/slept" ]
+  # A commit off main (a PR's own) never moves: it waits for its exact key and fails.
+  git -C "$clone" checkout -q -b pr "$(git -C "$REPO" rev-parse HEAD)"
+  echo 1.92 >"$clone/tests/rust-toolchain"
+  git -C "$clone" -c user.name=t -c user.email=t@t commit -qam pr
+  run "$act/fleet-bin/fleet-bin.sh" fetch "$clone" fleet-bench
+  assert_failure 1
+  refute_output --partial 'first-parent commit(s) back'
+  assert_equal "$(git -C "$clone" rev-parse --abbrev-ref HEAD)" pr
+  assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/slept")" 15
 }
 
 @test "fetch from a registry it cannot reach names the runner and the cause, and a bad call is a usage error" {
