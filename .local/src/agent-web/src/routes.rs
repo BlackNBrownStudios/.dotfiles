@@ -53,6 +53,7 @@ pub(super) fn router(state: Shared) -> Router {
         .route("/api/log", get(log_day))
         .route("/api/home", get(home_board))
         .route("/api/home/waiting", get(home_waiting))
+        .route("/api/home/picks", get(home_picks))
         .route("/api/home/proposals", get(proposals::list))
         .merge(head_routes())
         .route("/api/briefing", get(briefing_night))

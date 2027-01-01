@@ -348,7 +348,7 @@ fn levelled(level: &str) -> crate::boards::Ask {
 }
 
 #[test]
-fn asks_take_the_room_left_and_every_other_kind_folds() {
+fn needs_fold_by_kind_in_rank_order() {
     let mut rows: Vec<Need> = (0..9)
         .map(|k| need(Kind::Ask, &format!("ask{k}A"), &format!("Question {k}?")))
         .collect();
@@ -363,20 +363,9 @@ fn asks_take_the_room_left_and_every_other_kind_folds() {
     assert_eq!(
         lines,
         [
-            "Answer this ask: Question 0? (p, 9h, recommend a, ask ask0A).",
-            "Answer this ask: Question 1? (p, 9h, ask ask1A).",
-            "Answer this ask: Question 2? (p, 9h, ask ask2A).",
-            "6 more asks on Home: run hub needs, or open the Home tab.",
+            "Answer 9 asks, 1 holding up a session; top: Question 0? (ask ask0A).",
             "dream stopped at its budget: $10.",
         ]
-    );
-    // With four other lines there is room for one ask line, so the asks fold into it.
-    rows.extend((0..3).map(|k| need(Kind::Janitor, &format!("j{k}"), "A volume is full.")));
-    let lines = needs(&rows, NOW);
-    assert_eq!(lines.len(), NEEDS_SHOWN, "{lines:?}");
-    assert_eq!(
-        lines[0],
-        "Answer 9 asks, 1 holding up a session; top: Question 0? (ask ask0A)."
     );
 }
 
@@ -547,6 +536,11 @@ fn what_can_wait_is_listed_and_counted_with_the_one_reply_under_it() {
     );
     let said = b.overview.full();
     assert!(said.contains(": 3 things need you."), "{said}");
+    // The confirm names exactly what the reply answers, with the pick.
+    assert_eq!(
+        fulls(&i.home.picks()),
+        ["yes: Which repo takes the guard? (p, ask bat001)"]
+    );
     for md in [b.markdown(), b.agents_markdown()] {
         assert!(!md.contains("## Decisions"), "{md}");
     }
@@ -563,7 +557,44 @@ fn what_can_wait_is_listed_and_counted_with_the_one_reply_under_it() {
         cut,
     ];
     let b = build(&i);
-    assert!(!fulls(&b.needs).contains(&TAKE_ALL), "{:?}", b.needs);
+    let lines = fulls(&b.needs);
+    assert!(!lines.contains(&TAKE_ALL), "{lines:?}");
+    // Each says to answer it by name; the critical one is no part of the batch.
+    assert!(lines[0].starts_with("Answer this ask: Send"), "{lines:?}");
+    assert!(
+        lines[1].starts_with("Answer by name: Merge it?"),
+        "{lines:?}"
+    );
+    assert!(
+        lines[2].starts_with("Answer by name: Cut the CI"),
+        "{lines:?}"
+    );
+    assert!(i.home.picks().is_empty());
+}
+
+/// The rows that can wait never stand above one that cannot, whatever its kind, and never take its
+/// line: the daily note copies only the first few.
+#[test]
+fn what_cannot_wait_leads_and_a_blocked_session_keeps_its_line() {
+    let mut rows = vec![
+        need(Kind::Ask, "crit01", "Send the release post?"),
+        need(Kind::Session, "lab/dotfiles:3", "a prompt is open"),
+    ];
+    rows.extend((0..5).map(|k| {
+        let mut n = need(Kind::Ask, &format!("bat{k:03}"), &format!("Question {k}?"));
+        n.ask = Some(levelled("self"));
+        n
+    }));
+    assert_eq!(
+        needs(&rows, NOW),
+        [
+            "Answer this ask: Send the release post? (p, 9h, ask crit01).",
+            "Unblock: a prompt is open (session dotfiles, 9h).",
+            "Answer this ask: Question 0? (p, 9h, ask bat000).",
+            "Answer this ask: Question 1? (p, 9h, ask bat001).",
+            "3 more that can wait: run hub needs, or open the Home tab.",
+        ]
+    );
 }
 
 /// A long list stays inside both channels' caps, the reply line included.
@@ -581,7 +612,7 @@ fn a_long_needs_list_fits_the_channel_caps() {
     let b = build(&i);
     let d = fulls(&b.needs);
     assert_eq!(d.len(), NEEDS_SHOWN, "{d:?}");
-    assert!(d[3].starts_with("53 more asks on Home"), "{d:?}");
+    assert!(d[3].starts_with("53 more that can wait"), "{d:?}");
     assert_eq!(d[4], TAKE_ALL);
     for (channel, md) in [
         ("briefing", b.markdown()),

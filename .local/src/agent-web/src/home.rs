@@ -111,6 +111,16 @@ pub(super) async fn home_waiting(
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
+/// What Take all picks would answer (`Home::picks`), which its confirm lists.
+pub(super) async fn home_picks(
+    State(s): State<Shared>,
+) -> ApiResult<Json<Vec<hub_core::display::Shown>>> {
+    home_read(&s)
+        .await
+        .map(|h| Json(h.picks()))
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
+}
+
 /// The Overview's vitals: `hub_core::vitals` over the cached infra read; a Prometheus that did
 /// not answer is a 502 the page says, never a blank.
 pub(super) async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {

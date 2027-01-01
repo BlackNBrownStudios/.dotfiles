@@ -40,10 +40,11 @@ use shipped::*;
 /// Needs you holds at most this many items; past it, one less and a "more" line
 /// (`channels.toml [channel.briefing]`).
 pub const NEEDS_SHOWN: usize = 5;
-/// The one reply that answers every ask that can wait with its pick. agent-web draws the Take all
+/// The one reply that answers today's batch with its picks. An approval or a cut is left for its
+/// card, and `need_line` says to answer it by name. agent-web draws the Take all
 /// picks button under the section that holds it (`static/focus.js`).
 pub const TAKE_ALL: &str =
-    "Reply once: Take all picks (Briefing, agent-web) answers each ask that can wait.";
+    "Reply once: Take all picks (Briefing, agent-web); approvals and cuts need their own answer.";
 /// How long one line of Landed, Builds, Overnight and Money may be (the same channel's cap). A
 /// Needs you item takes the `next` role's cap instead.
 pub const ITEM_MAX: usize = 160;
@@ -241,8 +242,15 @@ fn need_line(n: &Need, now: i64) -> String {
                     .map(|r| format!("recommend {}", cap(r.full(), 12))),
             );
             meta.push(format!("ask {}", n.id));
+            // One that can wait but that Take all picks skips.
+            let by_name = n.can_wait() && n.ask.as_ref().is_some_and(|a| !a.bulk_takes());
+            let lead = if by_name {
+                "Answer by name"
+            } else {
+                "Answer this ask"
+            };
             next_line(
-                &format!("Answer this ask: {text}"),
+                &format!("{lead}: {text}"),
                 &format!(" ({})", meta.join(", ")),
             )
         }
@@ -290,12 +298,8 @@ fn group_line(kind: Kind, rows: &[&Need]) -> String {
     next_line(&format!("{lead}; top: {}", top.text), &id_tail(top))
 }
 
-/// Needs you: Home.s ranking, each ask on a line of its own while there is room and every other
-/// kind folded, in the order each kind first ranks; then, when Take all picks would answer one
-/// (`agent-ask batch --take`: an ask that can wait, `Ask::bulk_takes`), the line that names it.
-/// Home holds only what the human owns (`Kind::owner`), so every row counts; the headline count is
-/// Home.s `waiting().count`, not the number of lines.
-pub fn needs(rows: &[Need], now: i64) -> Vec<String> {
+/// Rows folded by kind, in the order each kind first ranks.
+fn folded(rows: &[&Need], now: i64) -> Vec<String> {
     let mut order: Vec<Kind> = vec![];
     let mut by: BTreeMap<Kind, Vec<&Need>> = BTreeMap::new();
     for r in rows {
@@ -304,48 +308,48 @@ pub fn needs(rows: &[Need], now: i64) -> Vec<String> {
         }
         by.entry(r.kind).or_default().push(r);
     }
-    let takes = |n: &Need| {
-        let pick = n.recommend.as_ref().is_some_and(|r| !r.is_empty());
-        pick && n.can_wait() && n.ask.as_ref().is_some_and(crate::boards::Ask::bulk_takes)
-    };
-    let reply = rows.iter().any(takes);
-    let shown = NEEDS_SHOWN - usize::from(reply);
-    let fold = |k: &Kind| -> Vec<String> {
-        let g = &by[k];
-        // The janitor's line says its own thing.
-        if g.len() == 1 || matches!(k, Kind::Janitor) {
-            g.iter().map(|r| need_line(r, now)).collect()
-        } else {
-            vec![group_line(*k, g)]
-        }
-    };
-    let others: usize = (order.iter().filter(|k| **k != Kind::Ask))
-        .map(|k| fold(k).len())
-        .sum();
-    let room = shown.saturating_sub(others);
-    let mut lines: Vec<String> = order
+    order
         .iter()
-        .flat_map(|k| match &by[k] {
-            g if *k == Kind::Ask && g.len() <= room => {
-                g.iter().map(|r| need_line(r, now)).collect()
+        .flat_map(|k| {
+            let g = &by[k];
+            // The janitor's line says its own thing.
+            if g.len() == 1 || matches!(k, Kind::Janitor) {
+                g.iter().map(|r| need_line(r, now)).collect::<Vec<_>>()
+            } else {
+                vec![group_line(*k, g)]
             }
-            g if *k == Kind::Ask && room > 1 => {
-                let (named, rest) = g.split_at(room - 1);
-                let mut l: Vec<String> = named.iter().map(|r| need_line(r, now)).collect();
-                l.push(format!(
-                    "{} on Home: run hub needs, or open the Home tab.",
-                    plural(rest.len(), "more ask", "more asks")
-                ));
-                l
-            }
-            _ => fold(k),
         })
-        .collect();
-    if lines.len() > shown {
-        let more = lines.len() - (shown - 1);
-        lines.truncate(shown - 1);
+        .collect()
+}
+
+/// Needs you: Home.s rows that cannot wait, folded by kind; then those that can (`Need::can_wait`),
+/// each on its own line while there is room; then the one reply, when Take all picks would answer
+/// one (`Need::takeable`). Home holds only what the human owns (`Kind::owner`), so every row
+/// counts; the headline count is Home.s `waiting().count`, not the number of lines.
+pub fn needs(rows: &[Need], now: i64) -> Vec<String> {
+    let (later, first): (Vec<&Need>, Vec<&Need>) = rows.iter().partition(|n| n.can_wait());
+    let reply = rows.iter().any(Need::takeable);
+    let shown = NEEDS_SHOWN - usize::from(reply);
+    let mut lines = folded(&first, now);
+    let cap = shown - usize::from(!later.is_empty());
+    if lines.len() > cap {
+        let more = lines.len() - (cap - 1);
+        lines.truncate(cap - 1);
         lines.push(format!(
             "{more} more on Home: run hub needs, or open the Home tab."
+        ));
+    }
+    let room = shown - lines.len();
+    let named = if later.len() > room {
+        room - 1
+    } else {
+        later.len()
+    };
+    lines.extend(later[..named].iter().map(|n| need_line(n, now)));
+    if later.len() > named {
+        lines.push(format!(
+            "{} more that can wait: run hub needs, or open the Home tab.",
+            later.len() - named
         ));
     }
     if reply {

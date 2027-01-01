@@ -73,7 +73,7 @@ function seed(k, open) { if (!(k in fcs.open)) fcs.open[k] = open; }
 const outboxOpen = () => st.arg === "outbox";
 
 // The one reply under Needs you, the control the briefing's line names (hub_core::briefing TAKE_ALL,
-// action_table `batch-take`): each ask that can wait answered with its pick; one with no pick stays for its card.
+// action_table `batch-take`): each ask of today's batch answered with its pick; one with no pick stays for its card.
 function takeAll() {
   const t = fcs.take || {};
   const said = t.err ? errPanel(t.err) : t.out ? `<div class="muted">${esc(t.out)}</div>` : "";
@@ -84,7 +84,15 @@ async function takePicks() {
   if (mutating("focus:take")) return;
   const t = fcs.take = {};
   renderFocus();
-  const r = await mutate({ action: "batch-take", pending: "focus:take", ask: "Answer each ask that can wait with its pick?", say: (m) => { t.err = m; } });
+  // The confirm names each ask and its pick: the briefing has room for only a few of them.
+  let picks;
+  try {
+    const res = await reach("/api/home/picks");
+    if (!res.ok) throw new Error(`The picks could not be read (${res.status}), so nothing was answered.`);
+    picks = (await res.json()).map(shownFull);
+  } catch (e) { t.err = e.message; return renderFocus(); }
+  if (!picks.length) { t.out = "No ask has a pick to take."; return renderFocus(); }
+  const r = await mutate({ action: "batch-take", pending: "focus:take", ask: `Answer ${picks.length === 1 ? "this ask" : `these ${picks.length} asks`} with the pick shown? One posted since this morning's batch stays open.\n\n${picks.join("\n")}`, say: (m) => { t.err = m; } });
   if (!r && !t.err) { fcs.take = null; return renderFocus(); }
   if (r) t.out = r.output || "Took each pick.";
   await refreshFocus();

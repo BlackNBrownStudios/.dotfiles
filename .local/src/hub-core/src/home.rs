@@ -378,6 +378,13 @@ impl Need {
         }
     }
 
+    /// Whether Take all picks (`agent-ask batch --take`) answers it: an ask levelled below critical
+    /// that carries a recommendation and is no approval or cut (`Ask::bulk_takes`).
+    pub fn takeable(&self) -> bool {
+        self.recommend.as_ref().is_some_and(|r| !r.is_empty())
+            && (self.ask.as_ref()).is_some_and(|a| a.batchable() && a.bulk_takes())
+    }
+
     /// Its key, `<kind>:<id>`, as the pages key the rows they have open.
     pub fn key(&self) -> String {
         let kind = serde_json::to_value(self.kind).unwrap_or_default();
@@ -669,6 +676,18 @@ impl Home {
             sessions: self.waiting_sessions().len(),
             href: crate::links::Link::tab("home").href(),
         }
+    }
+
+    /// What Take all picks would answer, one `<pick>: <question> (<project>, ask <id>)` a row, so
+    /// its confirm names every ask before the human answers them all at once.
+    pub fn picks(&self) -> Vec<Shown> {
+        (self.needs.iter().filter(|n| n.takeable()))
+            .map(|n| {
+                let pick = n.recommend.as_ref().map_or("", Shown::full);
+                let (text, project) = (n.text.full(), &n.project);
+                Shown::note(&format!("{pick}: {text} ({project}, ask {})", n.id))
+            })
+            .collect()
     }
 
     /// The sessions the rows stand for, by tmux target: one at a dialog, or one whose pending ask
