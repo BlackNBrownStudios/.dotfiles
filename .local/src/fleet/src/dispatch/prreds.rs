@@ -1,8 +1,9 @@
 //! What own_parked_pr (parked.rs) reads of a red PR before it spends a fix-ci try on it: a red the runners
-//! caused, rerun once per head (infra_rerun, unstarted_cut), and a red its base shares while the item is
-//! stacked on the item fixing that base (stack_held, base_red_only). The rollup rules and the gh reads
+//! caused, rerun once per head (infra_rerun, unstarted_cut), and a red of a PR stacked on open work
+//! (stack_held): on GitHub one its base shares (base_red_only), on Forgejo any (blocker.rs). The rollup rules and the gh reads
 //! beside the rollup are pr_ci's, called in process.
 
+use super::blocker::forgejo_blocker;
 use super::key_text;
 use super::marks::set;
 use super::mergeask::short;
@@ -154,21 +155,27 @@ pub(super) fn unstarted_cut(slug: &str, it: &Value, head: &str, jobs: &str) -> b
 /// stack_held: own_parked_pr's fix-ci try waits: the item is after: a live item or an open board row
 /// (agent-queue after-open), which its own session set to wait on the item fixing its base, and the PR
 /// is red on nothing but checks red on its base too (base_red_only): that red is the base's, and a try
-/// each pass found nothing of the branch's to fix (ar-10115). Said once on the item's note and once as a
-/// `parked` event, so a held PR wakes its coordinator (ar-10587). False when nothing it is after is open.
+/// each pass found nothing of the branch's to fix (ar-10115). A Forgejo PR waits while its item or row is
+/// gated on an open blocker, whatever its base reads (forgejo_blocker, ar-12972). Said once on the item's
+/// note and once as a `parked` event, so a held PR wakes its coordinator (ar-10587). False when nothing it
+/// is after is open.
 pub(super) fn stack_held(slug: &str, it: &Value) -> bool {
-    let on = sys::queue_read(&["after-open", slug]);
-    if !on.ok() {
-        return false;
-    }
-    let Some(base) = base_red_only(it) else {
-        return false;
-    };
     let pr = key_text(it, "pr");
-    let note = format!(
-        "PR {pr} red only on checks red on {base} too, stacked: its fix-ci starts once {} closes ok",
-        on.out
-    );
+    let note = if let Some(on) = forgejo_blocker(&pr, &key_text(it, "project"), it) {
+        format!("PR {pr} red, stacked on {on}, still open: its fix-ci starts once that clears")
+    } else {
+        let on = sys::queue_read(&["after-open", slug]);
+        if !on.ok() {
+            return false;
+        }
+        let Some(base) = base_red_only(it) else {
+            return false;
+        };
+        format!(
+            "PR {pr} red only on checks red on {base} too, stacked: its fix-ci starts once {} closes ok",
+            on.out
+        )
+    };
     if key_text(it, "note") != note {
         set(slug, &[&format!("note={note}")]);
         logline(&format!("queue item {slug}: {note}"));
@@ -263,4 +270,60 @@ fn base_reds(repo: &str, base: &str, dir: &str) -> Option<Vec<String>> {
             .map(String::from)
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fleet_base::test_util::calls::Script;
+
+    /// stack_held on the red PR o/game#12 of item x, which works row gm-9 gated #after/gm-2, and the calls
+    /// it made: FORGE the exit of ref-forge (0 Forgejo, 1 GitHub), AFTER the item `after-open` names, STATE
+    /// the gate's.
+    fn held(forge: i32, after: &str, state: &str) -> (bool, Vec<String>) {
+        let s = Script::new();
+        s.on(
+            "agent-queue after-open x",
+            i32::from(after.is_empty()),
+            after,
+            "",
+        )
+        .ok(
+            "agent-queue gate --json after/gm-2",
+            &format!(r#"{{"tag":"after/gm-2","state":"{state}"}}"#),
+        )
+        .ok("agent-queue set x", "")
+        .ok(
+            "notes board --json --id gm-9",
+            r#"{"rows":[{"id":"gm-9","state":"doing","tags":["after/gm-2"]}]}"#,
+        )
+        .ok("notes ingest", "")
+        .ok("agent-core forge dir", "/r/game")
+        .on(
+            "agent-core forge ref-forge",
+            forge,
+            "git.example/o/game",
+            "",
+        )
+        .ok("logger", "");
+        let it = json::parse(r#"{"slug":"x","pr":"o/game#12","project":"game","row":"game:gm-9"}"#);
+        (stack_held("x", &it.unwrap()), s.log())
+    }
+
+    #[test]
+    fn a_red_forgejo_pr_waits_while_its_item_or_row_is_gated_on_an_open_blocker() {
+        for (after, state, on) in [("dep", "clear", "dep"), ("", "pending", "#after/gm-2")] {
+            let (waits, log) = held(0, after, state);
+            let note = format!("note=PR o/game#12 red, stacked on {on}, still open: its fix-ci starts once that clears");
+            assert!(waits && log.iter().any(|l| l.contains(&note)), "{log:?}");
+        }
+        // NEGATIVE CONTROLS: the blocker cleared, a dead one, and a GitHub PR, judged by its base's reds
+        for (forge, state) in [(0, "clear"), (0, "dead"), (1, "pending")] {
+            let (waits, log) = held(forge, "", state);
+            assert!(
+                !waits && !log.iter().any(|l| l.contains("note=")),
+                "{log:?}"
+            );
+        }
+    }
 }

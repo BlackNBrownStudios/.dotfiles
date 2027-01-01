@@ -18,7 +18,8 @@ const CLONE_KEEP: Duration = Duration::from_secs(8 * 86400); // mechanism: `find
 /// What the gates read of a repo: tests/pr-files.sh, the workflows, its CI docs.
 const CONE: &str = ".github .agent-land config docs scripts tests";
 
-/// Work from DIR. `$PWD` moves with it, which a child reads before it asks the kernel.
+/// Work from DIR. `$PWD` moves with it, which a child reads before it asks the kernel, and
+/// so does a fleet verb run in this process: both are the whole process's, and a landing has one thread.
 pub(super) fn enter(dir: &str) -> std::io::Result<()> {
     #[cfg(test)]
     if Path::new(dir).is_dir() && fleet_base::test_util::calls::entered(dir) {

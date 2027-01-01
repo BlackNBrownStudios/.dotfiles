@@ -234,13 +234,10 @@ fn a_want_that_joins_an_open_twin_marks_the_twin_requested() {
         add(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            want,
-            Lane::Agent,
-            &Writer::human(),
+            &intake::Intake {
+                want,
+                ..scratch_add(text, Lane::Agent, &Writer::human())
+            },
         )
         .unwrap()
     };
@@ -273,13 +270,11 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
         add(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &brief(),
-            None,
-            want,
-            Lane::Agent,
-            &Writer::human(),
+            &intake::Intake {
+                details: &brief(),
+                want,
+                ..scratch_add(text, Lane::Agent, &Writer::human())
+            },
         )
     };
     // A bad channel writes nothing; no channel is no stamp.
@@ -301,13 +296,10 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     add(
         &v.p,
         &v.log,
-        "scratch",
-        "fix(audio): s #size/s",
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        &story,
+        &intake::Intake {
+            details: &brief(),
+            ..scratch_add("fix(audio): s #size/s", Lane::Agent, &story)
+        },
     )
     .unwrap();
     let line = |w: &str| {
@@ -608,18 +600,7 @@ fn run_marks_a_started_row_and_start_unstart_and_done_clear_it() {
 fn add_writes_no_default_priority() {
     let v = vault("addprio", "", "");
     for t in ["fix(ui): new thing", "fix(ui): hot #urgent"] {
-        add(
-            &v.p,
-            &v.log,
-            "scratch",
-            t,
-            &[],
-            None,
-            None,
-            Lane::Human,
-            &Writer::human(),
-        )
-        .unwrap();
+        add(&v.p, &v.log, &scratch_add(t, Lane::Human, &Writer::human())).unwrap();
     }
     let out = v.read();
     assert!(!out.contains("new thing #high"), "{out}");

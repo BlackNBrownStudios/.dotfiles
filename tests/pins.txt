@@ -55,7 +55,8 @@ tests/fixtures/typed-prompts.tsv  @notes
 tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_units.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_autopull_stuck.bats
 .local/bin/dotfiles-autopull  integ/dotfiles_autopull.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_units.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_autopull_stuck.bats integ/dotfiles_drift.bats !unit/agent_land/agent_land_body_shape.bats !unit/agent_land/agent_land_gates.bats !unit/agent_land/agent_land_partial_after_merge.bats !unit/agentctl_deploy_step.bats !unit/fleet_dispatch/fleet_dispatch_reap_ended_part5.bats !unit/fleet_dispatch/fleet_dispatch_restore.bats !unit/fleet_node.bats !unit/install_rust_tools.bats !unit/ci_gate.bats unit/work_deploy.bats !unit/fleet_bootstrap.bats
 # Why: #7656 changed main-bins.yml's download step, its PR ran no test of it, and every queued PR failed on it (ar-12590); ci_gate.bats failed 3 PRs in the queue the same way (2026-12-30).
-.github/  unit/artifact_download_action.bats unit/ci_gate.bats
+# fail_before.bats runs the image job's steps from tests.yml: #7194 and #7461 broke it (ar-13158).
+.github/  unit/artifact_download_action.bats unit/ci_gate.bats unit/fail_before.bats
 # Why: fleet_stages.bats reads the reasons in bucket.rs; it failed 3 PRs only in the merge queue (2026-12-30).
 .local/src/fleet/src/sessions/  unit/fleet_stages.bats
 # Why: #7757 cut the triage ops from ops.rs while triage.sh still called them; its PR ran no triage test, and it failed the merge queue twice (run 52893459916, ar-12255).
@@ -63,3 +64,18 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 # Why: hub_kept_views_mod.bats reads the mod lines in app.rs and tests.rs; without a pin a PR that drops one goes green and only the merge queue fails it (ar-12471). The two ! files only name a fixture tests.rs.
 .local/src/hub-tui/src/app.rs  unit/hub_kept_views_mod.bats
 .local/src/hub-tui/src/app/tests.rs  unit/hub_kept_views_mod.bats !unit/lint_policy_defaults.bats !unit/shape_grow.bats
+# Why, for each line below: two or more PRs broke the test by their own change and only the merge queue showed it, 2026-12-29 to 12-31 (ar-13158).
+# The landing's exact call order and its checks step (#7221, #7793).
+.local/src/fleet/src/land/run/  unit/agent_land/agent_land_body_shape.bats
+# The overlay gate's exits and lines (#7282, #7706).
+.local/src/fleet/src/land/gate/overlay/  unit/agent_land/agent_land_gates.bats
+# The command line a restored session starts with (#7302, #7464).
+.local/src/fleet/src/dispatch/claude_start.rs  unit/fleet_dispatch/fleet_dispatch_restore.bats
+# Which held items go back to their rows (#7325, #7485, #7887).
+.local/src/fleet/src/dispatch/heldrows.rs  unit/fleet_dispatch/fleet_dispatch_reap_settle_part5.bats
+# The row route (#7357, #7552).
+.local/src/fleet/src/dispatch/rowstate_contract.rs  unit/fleet_dispatch/fleet_dispatch_capability.bats
+# agent-queue's owner checks on another machine (#7575, #8012), its moves and returns (#7190, #7669), and what may enter the queue (#7523, #7575).
+.local/src/fleet-store/src/queue/  unit/fleet_hosts.bats integ/agent_queue/agent_queue_move.bats integ/agent_queue/agent_queue_intake.bats
+# The house rules run on fixture repos (#7817, #7876). The ! files only name lint.sh.
+tests/lint.sh  unit/prepush_hook.bats unit/lint_base.bats !integ/lint_files.bats !integ/shell_test_harness_replaces.bats !unit/fleet_dispatch/fleet_dispatch_start_harness.bats

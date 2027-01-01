@@ -3,9 +3,11 @@
 //!
 //! A lock and a slot claim are each a symlink whose target is the holder's pid: `symlink` is atomic and
 //! carries the pid in the same step, where create-then-write leaves a window with a lock and no owner.
-//! The holder is the `wt` run (`WT_SELF_PID`, the `wt` binary's own pid), not the verb, which exits at once. A
-//! lock whose pid is dead (the holder was SIGKILLed past its exit trap) is taken over.
+//! The holder is the `wt` run ([`Run::pid`], the `me` each call here is given), not the verb, which exits at
+//! once. A lock whose pid is dead (the holder was SIGKILLed past its exit trap) is taken over.
 
+use super::merged::Scan;
+use super::run::Run;
 use super::{rows, state};
 use agent_core::forge::remote::main_checkout;
 use std::fs;
@@ -36,12 +38,6 @@ pub(crate) fn lock_dir() -> PathBuf {
     )
 }
 
-/// The pid this run holds locks as: `WT_SELF_PID`, else the caller's.
-fn me() -> String {
-    fleet_base::env_set("WT_SELF_PID")
-        .unwrap_or_else(|| std::os::unix::process::parent_id().to_string())
-}
-
 /// Whether `pid` runs: by /proc where there is one, else `kill -0` (the mac-mini has no /proc).
 fn alive(pid: &str) -> bool {
     let proc = Path::new("/proc");
@@ -60,26 +56,25 @@ fn holder(link: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Take the lock at `path`, waiting up to `WT_LOCK_WAIT` seconds while a live process holds it.
-pub fn lock(path: &Path) -> bool {
+/// Take the lock at `path` as pid `me`, waiting up to `WT_LOCK_WAIT` seconds while a live process holds it.
+pub fn lock(path: &Path, me: &str) -> bool {
     let wait = fleet_base::env_set("WT_LOCK_WAIT")
         .and_then(|w| w.parse().ok())
         .unwrap_or(LOCK_WAIT_SECS);
     let end = Instant::now() + Duration::from_secs(wait);
-    let me = me();
     if let Some(dir) = path.parent() {
         if fs::create_dir_all(dir).is_err() {
             return false;
         }
     }
     loop {
-        if symlink(&me, path).is_ok() {
+        if symlink(me, path).is_ok() {
             return true;
         }
         let pid = holder(path);
         if pid.is_empty() || !alive(&pid) {
             let _ = fs::remove_file(path);
-            if symlink(&me, path).is_ok() {
+            if symlink(me, path).is_ok() {
                 return true;
             }
         }
@@ -90,9 +85,9 @@ pub fn lock(path: &Path) -> bool {
     }
 }
 
-/// Let go of the lock or claim at `path` when this run holds it; another's stays.
-pub fn unlock(path: &Path) {
-    if holder(path) == me() {
+/// Let go of the lock or claim at `path` when `me` holds it; another's stays.
+pub fn unlock(path: &Path, me: &str) {
+    if holder(path) == me {
         let _ = fs::remove_file(path);
     }
 }
@@ -107,17 +102,16 @@ pub fn claim_path(name: &str) -> PathBuf {
     lock_dir().join(format!("slot-{name}.claim"))
 }
 
-/// Take the claim on slot `name` for this run: false while another live process holds it, or another
+/// Take the claim on slot `name` as pid `me`: false while another live process holds it, or another
 /// taker is taking over a dead one. A symlink without replace is the atomic step, so of two takers one
 /// gets it. Taking over a dead claim is a read, a remove and a link, so it runs inside a directory
 /// guard: without one, two takers that both read the dead pid could each remove and link, and the
 /// second's remove dropped the first's new claim, leaving both holding it.
-pub fn slot_take(name: &str) -> bool {
+pub fn slot_take(name: &str, me: &str) -> bool {
     let claim = claim_path(name);
     let guard = PathBuf::from(format!("{}.take", claim.display()));
-    let me = me();
     let _ = fs::create_dir_all(lock_dir());
-    if symlink(&me, &claim).is_ok() {
+    if symlink(me, &claim).is_ok() {
         return true;
     }
     let pid = holder(&claim);
@@ -140,16 +134,16 @@ pub fn slot_take(name: &str) -> bool {
     let mut taken = false;
     if pid.is_empty() || !alive(&pid) {
         let _ = fs::remove_file(&claim);
-        taken = symlink(&me, &claim).is_ok();
+        taken = symlink(me, &claim).is_ok();
     }
     let _ = fs::remove_dir(&guard);
     taken
 }
 
-/// Another live process than this run holds the claim on slot `name`.
-pub fn slot_claimed(name: &str) -> bool {
+/// Another live process than `me` holds the claim on slot `name`.
+pub fn slot_claimed(name: &str, me: &str) -> bool {
     let pid = holder(&claim_path(name));
-    !pid.is_empty() && pid != me() && alive(&pid)
+    !pid.is_empty() && pid != me && alive(&pid)
 }
 
 /// The cut `<repo>-agent-N` slots under the worktree root, lowest first.
@@ -174,31 +168,28 @@ fn cut_slots(root: &str, repo: &str) -> Vec<u64> {
 /// The cut agent-N slots of `main` that pass `reap-reason` now, lowest first. Run before the repo lock:
 /// it is most of the pick (dotfiles at load 20, 56 slots: 34s, of which 14s was a tmux has-session per
 /// slot per server, and starts queued on the lock failed past `WT_LOCK_WAIT`, ar-11782). One store read
-/// and one walk of its heads serve the scan, warmed at the first slot that reaches the work check. A live
+/// and one walk of its heads serve the scan, taken at the first slot that reaches the work check. A live
 /// session pins its slot either way, and one read of the live names answers that for every slot, before
 /// the work check, which is ~1s a slot on a repo with a 150k-file submodule.
-pub fn candidates(repo: &str, main: &str) -> Vec<u64> {
+pub fn candidates(run: &Run, repo: &str, main: &str) -> Vec<u64> {
     let root = rows::root();
-    let scan_file = std::env::temp_dir().join(format!("wt-scan.{}", std::process::id()));
-    let _ = fs::remove_file(&scan_file);
-    std::env::set_var("WT_SCAN_FILE", &scan_file);
-    let live = state::live_sessions();
+    let mut run = run.clone();
+    let live = state::live_sessions(&run);
     let mut out = Vec::new();
     for n in cut_slots(&root, repo) {
         let name = format!("{repo}-agent-{n}");
         let path = format!("{root}/{name}");
         let owned = main_checkout(&path).is_some_and(|o| o.to_string_lossy() == main);
-        if live.contains(&name) || slot_claimed(&name) || !owned {
+        if live.contains(&name) || slot_claimed(&name, &run.pid) || !owned {
             continue;
         }
-        if fs::metadata(&scan_file).map_or(true, |m| m.len() == 0) {
-            let _ = super::merged::warm(&scan_file.to_string_lossy(), &[main.to_string()]);
+        if !run.scan.read {
+            run.scan = Scan::read(&[main.to_string()]);
         }
-        if state::reap_reason(&path).is_none() {
+        if state::reap_reason(&run, &path).is_none() {
             out.push(n);
         }
     }
-    let _ = fs::remove_file(&scan_file);
     out
 }
 
@@ -217,25 +208,25 @@ pub fn candidates(repo: &str, main: &str) -> Vec<u64> {
 /// unity-core-playground the freeze Prefix+F was known for plus a Unity reimport, and it took hole 15
 /// while 20 and 27 sat idle. `cands` is [`candidates`]' list, taken BEFORE the repo lock; only the
 /// occupied half of the reap check runs again here, under it (ar-11782).
-pub fn next_slot(repo: &str, main: &str, cands: &[u64]) -> (u64, bool) {
+pub fn next_slot(run: &Run, repo: &str, main: &str, cands: &[u64]) -> (u64, bool) {
     let root = rows::root();
     for &n in cands {
         let path = format!("{root}/{repo}-agent-{n}");
         // Between the list and the lock another `wt new` can claim the slot, or a session or a pane
         // can open in it; that is the occupied half. The work half changes only by someone working in
         // the tree, who is in that half too.
-        if Path::new(&path).is_dir() && state::occupied_reason(&path).is_none() {
+        if Path::new(&path).is_dir() && state::occupied_reason(run, &path).is_none() {
             return (n, true);
         }
     }
     // A live session pins its slot even with the directory gone: its worktree can be removed out from
     // under it, and handing the slot out again landed the new worktree in the OLD session.
-    let live = state::live_sessions();
+    let live = state::live_sessions(run);
     let mut n = 1;
     loop {
         let name = format!("{repo}-agent-{n}");
         let path = format!("{root}/{name}");
-        if !Path::new(&path).exists() && !slot_claimed(&name) && !live.contains(&name) {
+        if !Path::new(&path).exists() && !slot_claimed(&name, &run.pid) && !live.contains(&name) {
             // With no session, a hold that outlived its directory is dropped: `rm -rf` or a husk reap
             // leaves the entry, and `prune` skips a locked one. An unlocked entry (a reap killed after
             // its unlock) is dropped too, or `git worktree add` refuses the path (ar-5133).
@@ -258,8 +249,13 @@ mod tests {
         let theirs = d.join("theirs.lock");
         // pid 1 is alive and is not this run.
         std::os::unix::fs::symlink("1", &theirs).unwrap();
-        unlock(&theirs);
+        unlock(&theirs, "42");
         assert!(theirs.symlink_metadata().is_ok());
+        let ours = d.join("ours.lock");
+        assert!(lock(&ours, "42"));
+        assert_eq!(holder(&ours), "42", "held as the pid it was given");
+        unlock(&ours, "42");
+        assert!(ours.symlink_metadata().is_err());
         let _ = fs::remove_dir_all(&d);
     }
 

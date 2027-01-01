@@ -20,6 +20,7 @@ mod helpers;
 mod labs;
 mod registry;
 mod runtime;
+mod systems;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +28,7 @@ use self::helpers::*;
 use self::labs::*;
 use self::registry::*;
 use self::runtime::*;
+use self::systems::*;
 
 /// What the session preflight injects of an anchor, and of its key facts, in bytes: past it the
 /// preflight overflows Claude Code's ~10 KB hook-output cap and reaches the model as a preview.
@@ -170,6 +172,7 @@ pub(super) fn check(path: &Path, types: &str) -> Report {
     observed(&c, &mut r);
     codes(&c, &mut r);
     targets(&c, &mut r);
+    systems(&c, &mut r);
     gatus(&c, &mut r);
     runtime_keys(&c, &mut r);
     anchors(&c, &mut r);

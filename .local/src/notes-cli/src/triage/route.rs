@@ -366,7 +366,7 @@ impl Pass {
         }
     }
 
-    fn route_one(&mut self, r: &mut Route, a: Answer) {
+    fn route_one(&mut self, r: &mut Route, mut a: Answer) {
         let line = r.line().clone();
         let (from, text, n) = (line.from.as_str(), line.text.as_str(), r.n);
         let why = clean(&a.why, 100);
@@ -377,23 +377,17 @@ impl Pass {
             }
             return;
         }
-        let (mut action, mut lane, mut rows, mut id, mut of) = (
-            a.action.clone(),
-            a.lane.clone(),
-            a.rows.clone(),
-            a.id.clone(),
-            a.of,
-        );
-        if let Some((d, l, rw, h)) = self.file_instead(r, &a, &dest, &how) {
-            (dest, lane, rows, how, action, id, of) =
-                (d, l, rw, h, "file".into(), String::new(), None);
+        if let Some((d, lane, rows, h)) = self.file_instead(r, &a, &dest, &how) {
+            (dest, how) = (d, h);
+            (a.action, a.lane, a.rows) = ("file".into(), lane, rows);
         }
-        match action.as_str() {
+        match a.action.as_str() {
             "file" | "dup" => {
-                self.file_or_dup(r, &a, &action, &mut dest, &lane, &rows, &id, of, &how)
+                a.dest = dest;
+                self.file_or_dup(r, a, &how);
             }
             "improvement" | "idea" => {
-                let kept = if action == "idea" {
+                let kept = if a.action == "idea" {
                     self.keep_idea(from, &line.raw, text, &dest)
                 } else {
                     self.improvement_dest(from, text, &dest)
@@ -465,52 +459,35 @@ impl Pass {
     }
 
     /// A file or dup verdict: the rows checked and filed (on the line's project, or the outbox
-    /// line moved to its project first), or the line joined to the open row it repeats.
-    #[allow(clippy::too_many_arguments)]
-    fn file_or_dup(
-        &mut self,
-        r: &mut Route,
-        a: &Answer,
-        action: &str,
-        dest: &mut String,
-        lane: &str,
-        rows: &[String],
-        id: &str,
-        of: Option<usize>,
-        how: &str,
-    ) {
-        let (args, asv) = if action == "dup" {
-            let Some(args) = self.dup_args(r, of, id, dest) else {
+    /// line moved to its project first), or the line joined to the open row it repeats. `a` is the
+    /// answer as the checks left it, its `dest` where it files.
+    fn file_or_dup(&mut self, r: &mut Route, mut a: Answer, how: &str) {
+        let (args, asv) = if a.action == "dup" {
+            let Some(args) = self.dup_args(r, &mut a) else {
                 return;
             };
             (args, Vec::new())
         } else {
-            let Some(got) = self.file_args(r, a, dest, lane, rows, how) else {
+            let Some(got) = self.file_args(r, &a, how) else {
                 return;
             };
             got
         };
-        self.land_verdict(r, a, action, dest, args, asv, how);
+        self.land_verdict(r, &a, args, asv, how);
     }
 
-    /// A dup verdict's `file_line` args, `dest` set to the open row's project; None when the line
-    /// was left. A repeat of a line above (`of`) joins the row that line filed; every filing is done
+    /// A dup verdict's `file_line` args, `a.dest` set to the open row's project; None when the
+    /// line was left. A repeat of a line above (`of`) joins the row that line filed; every filing is done
     /// by now, so one board read after them holds the row, its project and lane.
-    fn dup_args(
-        &mut self,
-        r: &mut Route,
-        of: Option<usize>,
-        id: &str,
-        dest: &mut String,
-    ) -> Option<Vec<String>> {
-        let Some(of) = of else {
-            let id = clean(id, 40);
+    fn dup_args(&mut self, r: &mut Route, a: &mut Answer) -> Option<Vec<String>> {
+        let Some(of) = a.of else {
+            let id = clean(&a.id, 40);
             if id.is_empty() {
                 self.leave(r, "dup of no row");
                 return None;
             }
             // A dup's project and lane are the open row's, never the model's word for them.
-            *dest = row_field(&r.board, &id, "project").unwrap_or_default();
+            a.dest = row_field(&r.board, &id, "project").unwrap_or_default();
             let owner = row_field(&r.board, &id, "owner").unwrap_or_else(|| "human".into());
             return Some(vec!["--dup".into(), id, "--owner".into(), owner]);
         };
@@ -524,7 +501,7 @@ impl Pass {
             return None;
         };
         if self.dry {
-            *dest = r.line_dest.get(&of).cloned().unwrap_or_default();
+            a.dest = r.line_dest.get(&of).cloned().unwrap_or_default();
             return Some(vec!["--dup".into(), id]);
         }
         if r.filed_board.is_none() {
@@ -532,7 +509,7 @@ impl Pass {
             r.filed_board = Some(b.unwrap_or_else(|_| json!({"rows": []})));
         }
         let b = r.filed_board.as_ref().expect("read above");
-        *dest = row_field(b, &id, "project").unwrap_or_default();
+        a.dest = row_field(b, &id, "project").unwrap_or_default();
         let owner = row_field(b, &id, "owner").unwrap_or_else(|| "human".into());
         Some(vec!["--dup".into(), id, "--owner".into(), owner])
     }
@@ -544,11 +521,9 @@ impl Pass {
         &mut self,
         r: &mut Route,
         a: &Answer,
-        dest: &str,
-        lane: &str,
-        rows: &[String],
         how: &str,
     ) -> Option<(Vec<String>, Vec<String>)> {
+        let (dest, lane, rows) = (a.dest.as_str(), a.lane.as_str(), &a.rows);
         let line = r.line().clone();
         let (from, text, n) = (line.from.as_str(), line.text.as_str(), r.n);
         if a.plan || has_plan_word(text) || has_plan_word(&rows.join(" ")) {
@@ -588,41 +563,42 @@ impl Pass {
         Some((args, asv))
     }
 
-    /// Files a file or dup verdict's line by its args (an outbox line moved to `dest` first) and
-    /// records the row it wrote and the project it went to.
-    #[allow(clippy::too_many_arguments)]
+    /// Files a file or dup verdict's line by its args (an outbox line moved to `a.dest` first)
+    /// and records the row it wrote and the project it went to.
     fn land_verdict(
         &mut self,
         r: &mut Route,
         a: &Answer,
-        action: &str,
-        dest: &str,
         mut args: Vec<String>,
         asv: Vec<String>,
         how: &str,
     ) {
         let line = r.line().clone();
-        let (from, text, n) = (line.from.as_str(), line.text.as_str(), r.n);
-        let (mut src, mut raw) = (from.to_string(), line.raw.clone());
+        let (from, dest, n) = (line.from.as_str(), a.dest.as_str(), r.n);
+        // The line as it waits now: a move out of the outbox changes its sheet and its raw words.
+        let mut at = line.clone();
         if from == "outbox" {
             if dest.is_empty() {
                 return self.leave(r, "no project");
             }
-            if self.move_out(dest, &raw, text, how, false).is_err() {
+            if self
+                .move_out(dest, &line.raw, &line.text, how, false)
+                .is_err()
+            {
                 return;
             }
-            (raw, src) = (self.moved_raw.clone(), dest.to_string());
+            (at.raw, at.from) = (self.moved_raw.clone(), dest.to_string());
         } else if !dest.is_empty() && dest != from {
             args.extend(["--project".into(), dest.to_string()]);
         }
-        let epic = if action == "file" {
+        let epic = if a.action == "file" {
             a.epic.as_str()
         } else {
             ""
         };
         args.extend(["--why".into(), how.into()]);
         let p = or(dest, from).to_string();
-        match self.file_routed(&src, &raw, text, &p, epic, asv, args) {
+        match self.file_routed(&at, &p, epic, asv, args) {
             0 => {}
             2 => {
                 r.line_dest.insert(n, p);
@@ -638,7 +614,7 @@ impl Pass {
             }
             _ => return,
         }
-        if action == "file" {
+        if a.action == "file" {
             let id = if self.dry {
                 format!("<the row of line {n}>")
             } else {
@@ -649,18 +625,15 @@ impl Pass {
         r.line_dest.insert(n, p);
     }
 
-    /// file_line for one routed line, its rows (`--as`) under `epic` when it names one. A new epic
-    /// goes on its sheet before its rows and is dropped again when the board refuses them. Exit 6 is
+    /// file_line for one routed line, as it waits now, its rows (`--as`) under `epic` when it
+    /// names one. A new epic goes on its sheet before its rows and is dropped again when the board refuses them. Exit 6 is
     /// the evidence gate or the board's own refusal (a pause), told apart by notes' words: a line the
     /// gate refuses is kept as an improvement, and one the board refuses waits in its inbox,
     /// `left_why` set (`paused: <board>:`, asked again once it reopens; `the board refused it:`).
     /// 0 filed; 2 left or kept as an improvement; 3 left in the Inbox by the door; 1 not filed.
-    #[allow(clippy::too_many_arguments)]
     fn file_routed(
         &mut self,
-        src: &str,
-        raw: &str,
-        text: &str,
+        line: &Line,
         p: &str,
         epic: &str,
         rows: Vec<String>,
@@ -676,7 +649,7 @@ impl Pass {
             };
             args.extend(["--as".into(), r]);
         }
-        let rc = self.file_line(src, raw, text, &args);
+        let rc = self.file_line(&line.from, &line.raw, &line.text, &args);
         if rc != GATE_RC && rc != DOOR_RC {
             return i32::from(rc != 0);
         }
@@ -686,7 +659,7 @@ impl Pass {
         if rc != GATE_RC {
             return 3;
         }
-        self.gate_refused(src, raw, text, p)
+        self.gate_refused(&line.from, &line.raw, &line.text, p)
     }
 
     /// The epic a routed line's rows go under, `(id, made)`: made is the id when this filed it new.
