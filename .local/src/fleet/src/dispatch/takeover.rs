@@ -271,8 +271,8 @@ fn announce(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git as sh_git;
     use fleet_base::test_util::calls::Script;
-    use fleet_base::test_util::sub::git as sh_git;
     use fleet_base::test_util::Scratch;
 
     fn it(text: &str) -> Value {
@@ -302,6 +302,13 @@ mod tests {
             {"number":15,"state":"OPEN","headRefOid":"bbb","repo":"o/r"}]"#);
         assert_eq!(newest_at(&prs, "aaa").as_deref(), Some("o/r#9"));
         assert_eq!(newest_at(&prs, "ccc"), None);
+        let one = |state: &str| {
+            let pr =
+                format!(r#"[{{"number":7,"state":"{state}","headRefOid":"aaa","repo":"o/r"}}]"#);
+            newest_at(&it(&pr), "aaa")
+        };
+        assert_eq!(one("MERGED").as_deref(), Some("o/r#7"));
+        assert_eq!(one("CLOSED"), None);
         assert_eq!(newest_at(&it("[]"), "aaa"), None);
     }
 

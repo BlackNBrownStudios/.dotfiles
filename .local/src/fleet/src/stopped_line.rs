@@ -167,6 +167,27 @@ mod tests {
     }
 
     #[test]
+    fn the_stopped_line_leaves_out_pass_notes_item_causes_and_the_hold_s_own_name() {
+        let judged = "could not judge the new rows (stopped at its budget); tagged 1 for a plan; ";
+        for (why, want) in [
+            ("cluster: hc-7 (infra: k3s nodes red), hc-8 (infra: k3s nodes red), 5 more, every queue item waits",
+             "cluster: hc-7, hc-8, 5 more. Clears when fleet-shepherd infra reads the k3s cluster green."),
+            ("held (agent-hold dispatch) by dotfiles: human: until the next queue is set up, queue item x waits",
+             "held by dotfiles: human: until the next queue is set up. Clears with kblab hold release dispatch."),
+            (format!("{judged}no account has room; bnb is the closest, queue item x waits").as_str(),
+             "no account has room; bnb is the closest. Clears when an account is back under its pace."),
+            ("could not judge the new rows (the retry for 3 left-out row(s) stopped at its budget); no account has room",
+             "no account has room. Clears when an account is back under its pace."),
+            // a judge budget stop alone is the hold, so it stays and names its reset
+            (format!("budget: {judged}no new row to judge").as_str(),
+             "budget: could not judge the new rows; no new row to judge. Clears when dispatch-judge's daily budget resets."),
+        ] {
+            let line = stopped(Some(&format!("1000 {why}")), 1000 + 90 * 60, 60, false).unwrap();
+            assert_eq!(line, format!("Dispatch stopped 1h30m: {want}"));
+        }
+    }
+
+    #[test]
     fn a_long_reason_is_cut_at_the_last_clause_that_fits_and_the_json_keeps_it_whole() {
         let why = format!(
             "no account has room; {}, {}",

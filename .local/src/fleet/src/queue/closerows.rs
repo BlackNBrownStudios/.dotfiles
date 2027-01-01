@@ -473,11 +473,7 @@ fn close_plan_rows(
         let worked = active
             .iter()
             .any(|i| i.row.to_lowercase() == row || i.takes.split_whitespace().any(|t| t == id));
-        if worked
-            || reopened(&row, &finished, &prof, clock::now(), |a| {
-                story::call(n, "", a)
-            }) != 1
-        {
+        if worked || reopened(Some(&feed), &row, &finished) != 1 {
             continue;
         }
         let agent = owner == "agent";
@@ -813,6 +809,12 @@ mod tests {
         let n = Fake::new(&[("board --json", 0, feed)]);
         let busy = [item("t", "ar:ar-7", ""), item("u", "", "ar-8")];
         assert!(close_plan_rows(&n, "s", &h, "/nohome", &|| Some(&busy[..])).is_empty());
+        let reopened = r#"{"rows":[{"project":"ar","id":"ar-7","owner":"agent","marker":"id:ar-7 reopened:2999-01-01T00:00:00Z"}]}"#;
+        let n = Fake::new(&[("board --json", 0, reopened)]);
+        assert!(
+            close_plan_rows(&n, "s", &h, "/nohome", &none).is_empty(),
+            "a row reopened since the plan's last tick is new work"
+        );
     }
 
     #[test]

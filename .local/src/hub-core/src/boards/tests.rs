@@ -216,6 +216,22 @@ fn skips_lines_that_are_not_transitions() {
     assert_eq!(parse_transition("garbage  x  y"), None);
 }
 
+/// The feed reads the log from before segments, a sealed segment and two machines' live ones as one
+/// log in time order.
+#[test]
+fn transitions_span_every_segment_in_time_order() {
+    let d = agent_core::scratch::Scratch::new("boards-watch-log");
+    let log = agent_core::seglog::watch_log(&d.0);
+    std::fs::write(d.join("watch.log"), "2026-12-30 09:00  a:1  gone\n").unwrap();
+    for (host, at) in [("razer", "09:01"), ("razer", "09:03"), ("ctl", "09:02")] {
+        log.append(host, format!("2026-12-30 {at}  {host}:1  gone"), 1)
+            .unwrap();
+    }
+    let seen: Vec<String> = transitions(&log).into_iter().map(|t| t.ts).collect();
+    let want = ["09:00", "09:01", "09:02", "09:03"].map(|at| format!("2026-12-30 {at}"));
+    assert_eq!(seen, want);
+}
+
 #[test]
 fn day_names_are_strict() {
     assert!(is_day("2026-10-29"));
@@ -341,21 +357,19 @@ impl Runner for Fixed {
 }
 
 #[test]
-fn a_needs_session_takes_its_transcripts_open_dialog() {
-    let dir = std::env::temp_dir().join(format!("hub-core-dialogs-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let plan = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"ExitPlanMode","input":{"plan":"do it"}}]}}"#;
-    std::fs::write(dir.join("p.jsonl"), format!("{plan}\n")).unwrap();
+fn a_needs_session_keeps_the_dialog_its_row_carries() {
     let mut s = json!({"sessions": [
-        {"bucket": "NEEDS", "session_id": "p", "cwd": "/w"},
-        {"bucket": "WORKING", "session_id": "p", "cwd": "/w"},
-        {"bucket": "NEEDS", "session_id": "gone", "cwd": "/w"},
+        {"bucket": "NEEDS", "session_id": "p", "cwd": "/gone", "dialog": "plan"},
+        {"bucket": "NEEDS", "session_id": "q", "cwd": "/gone", "dialog": "choice"},
+        {"bucket": "WORKING", "session_id": "w", "cwd": "/w", "dialog": "choice"},
+        {"bucket": "NEEDS", "session_id": "n", "cwd": "/w"},
     ]});
-    dialogs(&mut s, |id, _| dir.join(format!("{id}.jsonl")));
+    dialogs(&mut s);
     assert_eq!(s["sessions"][0]["dialog"], "plan");
-    assert_eq!(s["sessions"][1]["dialog"], Value::Null, "only NEEDS rows");
-    assert_eq!(s["sessions"][2]["dialog"], Value::Null, "no transcript");
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(s["sessions"][0]["reason"], PLAN_WAITING);
+    assert_eq!(s["sessions"][1]["dialog"], "choice", "no transcript here");
+    assert_eq!(s["sessions"][2]["dialog"], Value::Null, "only NEEDS rows");
+    assert_eq!(s["sessions"][3]["dialog"], Value::Null);
 }
 
 #[test]
@@ -591,7 +605,7 @@ fn a_first_stage_change_in_the_window_means_the_from_bucket_held_before_it() {
 fn watch_survives_missing_files() {
     let w = watch(
         Path::new("/nonexistent/state.json"),
-        Path::new("/nonexistent/log"),
+        &agent_core::seglog::watch_log(Path::new("/nonexistent")),
         &Fixed(None),
     );
     assert_eq!(w.state, Value::Null);

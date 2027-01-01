@@ -8,9 +8,11 @@ use crate::land::plumb::{lastline, net_error};
 use crate::pr_ci::{Checks, Settings};
 use fleet_base::json::{self, Value};
 
-/// The wait: its tries at a head with no check, and the second it gives up at.
+/// The wait: its tries at a head with no check, the second it began (its reads of a pending check slow as it
+/// grows, `gh_wrap::poll_gap`) and the second it gives up at.
 pub(super) struct Wait {
     pub tries: u32,
+    pub start: u64,
     pub deadline: u64,
 }
 
@@ -93,8 +95,12 @@ impl Land {
 
     /// The wait for the PR's checks, on whichever forge holds it.
     pub(super) fn wait_checks(&mut self) -> Gate {
-        let deadline = self.secs() + self.k.wait_timeout;
-        let mut w = Wait { tries: 0, deadline };
+        let start = self.secs();
+        let mut w = Wait {
+            tries: 0,
+            start,
+            deadline: start + self.k.wait_timeout,
+        };
         self.unlisted = 0;
         loop {
             w.tries += 1;
@@ -112,7 +118,7 @@ impl Land {
             let read = if self.c.fj.is_empty() {
                 self.gh_checks(&w)?
             } else {
-                self.fj_checks()?
+                self.fj_checks(&w)?
             };
             match read {
                 Read::Green => {
@@ -150,8 +156,8 @@ impl Land {
     }
 
     /// One read of a Forgejo head's statuses. Forgejo has no watch, and no event a script can await, so the head is read
-    /// once a pending poll while a status is pending. A warning passes, each context by its newest run.
-    fn fj_checks(&mut self) -> Gate<Read> {
+    /// once a pending gap while a status is pending. A warning passes, each context by its newest run.
+    fn fj_checks(&mut self, w: &Wait) -> Gate<Read> {
         let got = self.c.head_checks_ran(&self.here());
         if got.rc != 0 {
             let why = format!("{}{}", got.out, got.err);
@@ -180,7 +186,7 @@ impl Land {
             // gate: none
             "FAIL" => return fail("checks", names(&ci.reds)),
             "PENDING" => {
-                self.nap(self.k.pending_poll);
+                self.nap(self.pending_gap(w));
                 Read::Fresh
             }
             "NONE" => Read::None,
@@ -197,13 +203,18 @@ impl Land {
         })
     }
 
+    /// The seconds between two reads of a pending check, by how long this wait has run.
+    fn pending_gap(&self, w: &Wait) -> u64 {
+        crate::gh_wrap::poll_gap(self.secs().saturating_sub(w.start))
+    }
+
     /// One watch of a GitHub PR's checks, and what it ended on.
     fn gh_checks(&mut self, w: &Wait) -> Gate<Read> {
         let left = w
             .deadline
             .saturating_sub(self.secs())
             .min(self.k.watch_timeout);
-        let got = self.c.checks_watch(left, self.k.pending_poll);
+        let got = self.c.checks_watch(left, self.pending_gap(w));
         let out = got.out.trim_end_matches('\n').to_string();
         let read = match got.rc {
             0 => return self.after_watch(w),

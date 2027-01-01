@@ -3,7 +3,7 @@
 //! both tools (tests/lint-layers.py).
 
 use agent_core::forge::remote;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The env that reads a commit a blob:none clone lacks as absent (see `git_ok_env`).
 pub const NO_LAZY_FETCH: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
@@ -12,11 +12,8 @@ pub const NO_LAZY_FETCH: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
 /// absent instead of lazy-fetching a pack (ar-8487).
 pub fn git_ok_env(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
     fleet_base::status(
-        Command::new("git")
+        remote::git_cmd(dir, args)
             .envs(env.iter().copied())
-            .arg("-C")
-            .arg(dir)
-            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -114,38 +111,13 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn git(d: &std::path::Path, args: &[&str]) -> String {
-        let out = fleet_base::output(
-            Command::new("git")
-                .args([
-                    "-C",
-                    d.to_str().unwrap(),
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "user.name=t",
-                ])
-                .args(args),
-        )
-        .unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    }
+    use agent_core::git_fixture::git;
 
     /// A merge of main that stops on its conflict (git exits 1 there, which is the point).
     fn merge_conflicting(d: &std::path::Path) {
-        let out = fleet_base::output(
-            Command::new("git")
-                .arg("-C")
-                .arg(d)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-                .args(["merge", "-q", "--no-commit", "main"]),
-        )
-        .unwrap();
+        let mut merge =
+            agent_core::git_fixture::command(d, &["merge", "-q", "--no-commit", "main"]);
+        let out = fleet_base::output(&mut merge).unwrap();
         assert_eq!(
             out.status.code(),
             Some(1),

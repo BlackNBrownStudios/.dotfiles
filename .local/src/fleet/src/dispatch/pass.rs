@@ -66,6 +66,8 @@ pub struct Run {
     /// floor's; PLANS_STARTED: the plans it started a phase of, a line each; STARTED: this pass's starts
     /// (a dry run's would-starts), which the load gate and promote_ready read.
     pub human_pass: bool,
+    /// The start is the review floor's: the gate reads past the dispatch stage's hold.
+    pub review_pass: bool,
     pub plans_started: String,
     pub queue_held: String,
     pub checkout_held: String,
@@ -223,6 +225,7 @@ pub fn pass_mark(pass: &mut Pass, step: &str) -> Result<i32, String> {
 pub fn pass_reset(pass: &mut Pass) -> Result<i32, String> {
     let r = &mut pass.run;
     r.human_pass = false;
+    r.review_pass = false;
     r.plans_started.clear();
     r.queue_held.clear();
     r.checkout_held.clear();
@@ -464,7 +467,8 @@ fn pass_prelude(pass: &mut Pass) -> Result<(), String> {
     pass_reset(pass)?;
     if !pass.dry {
         // This pass counts its own holds (pass_held); a kick shares pass_reset, so not there.
-        let _ = std::fs::write(super::kickprep::pass_held_file(), "");
+        let held = super::kickprep::pass_held_file();
+        agent_core::files::report_write(held.as_ref(), std::fs::write(&held, ""));
         triage_pass(pass);
         mark(pass, "triage");
     }
@@ -703,7 +707,7 @@ fn pass_lock_busy(pass: &mut Pass) -> Result<i32, String> {
     let blind = pass.dir.join(".blind");
     let seen = std::fs::read_to_string(&blind).unwrap_or_default();
     if !pass.dry && seen.trim_end_matches('\n') != oldest {
-        let _ = std::fs::write(&blind, format!("{oldest}\n"));
+        agent_core::files::report_write(&blind, std::fs::write(&blind, format!("{oldest}\n")));
         said(super::switch::dispatch_event(
             pass,
             &["dispatch-blind", "-", &why],
@@ -1007,6 +1011,26 @@ mod tests {
                 "check(x) red",
                 "could not drop ar-2",
                 "Error: boom"
+            ]
+        );
+        // the lines fleet-triage says under its own prefix and triage's: a held or rowless watch, a red
+        // an open row covers, a failed row write (ar-10755, ar-11377); its tally names no key
+        let out = "check(watch): nightly tripped since: held\n\
+            triage: check(watch): nightly has no open board row\n\
+            fleet-bench: triage: open row ar-777 covers check(watch): links\n\
+            fleet-bench: triage: check(watch): links has no open board row\n\
+            fleet-bench: add failed for fix(runner): tmp-gc is\n\
+            fleet-bench: board write failed for fix(runner): tmp-gc is\n\
+            fleet-bench: 3 rows due: 0 added";
+        assert_eq!(
+            triage_lines(out),
+            [
+                "check(watch): nightly tripped since: held",
+                "check(watch): nightly has no open board row",
+                "open row ar-777 covers check(watch): links",
+                "check(watch): links has no open board row",
+                "add failed for fix(runner): tmp-gc is",
+                "board write failed for fix(runner): tmp-gc is"
             ]
         );
         let many = "Error: x\n".repeat(50);

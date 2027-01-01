@@ -1,7 +1,7 @@
 //! `fleet-shepherd post-checkout <old> <new> <flag>`: git's post-checkout hook, which records who
-//! moved a deployed checkout off its default branch. `.githooks/post-checkout` is a link to this
-//! binary, which reads the hook name from argv[0] (bin/fleet-shepherd.rs); a host with no binary
-//! (the work Mac) has a dangling link, which git and the global dispatcher skip as not executable.
+//! moved a deployed checkout off its default branch. `.githooks/post-checkout` runs the deployed
+//! checkout's build of this verb, never a worktree's own, which can predate it (ar-13148); a host
+//! with no build (the work Mac) records nothing.
 //!
 //! Stow links $HOME at this tree, so a checkout here changes what every session runs. The reflog
 //! says when and to what, never who: on 2026-11-06 finding the actor took a search through subagent
@@ -34,7 +34,7 @@ pub fn post_checkout(args: &[String]) -> i32 {
     }
     let dir = top.to_string_lossy();
     let default = merge_proof_branch(&dir, &env_remote(), &env_branch()).unwrap_or("main".into());
-    if git(&dir, &["symbolic-ref", "-q", "--short", "HEAD"]) == Some(default.clone()) {
+    if git(&top, &["symbolic-ref", "-q", "--short", "HEAD"]) == Some(default.clone()) {
         return 0;
     }
     let pid = std::os::unix::process::parent_id();
@@ -42,7 +42,7 @@ pub fn post_checkout(args: &[String]) -> i32 {
         &|k| std::env::var(k).ok(),
         &caller::comm_chain(Path::new("/proc"), pid, CHAIN_HOPS),
     );
-    let head = git(&dir, &["rev-parse", "HEAD"]).unwrap_or_default();
+    let head = git(&top, &["rev-parse", "HEAD"]).unwrap_or_default();
     let ledger = store::env_dir("FLEET_SHEPHERD_DIR", "shepherd");
     let (moves, at) = (ledger.join(MOVES), super::sys::now());
     let line = format!("{at}\t{dir}\t{head}\t{actor}\n");

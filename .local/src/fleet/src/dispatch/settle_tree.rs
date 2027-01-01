@@ -5,7 +5,7 @@
 use super::active::session_held;
 use super::ahead::{ask_peer, restarted};
 use super::closers::{item_pr_state, settle_row as settled_row, tell};
-use super::headless::{headless_land as headless, Held, Land};
+use super::headless::{headless_land as headless, left_to_dispatch, Held, Land};
 use super::key_text;
 use super::kickcycle::remote_open;
 use super::kickpace::machine_why;
@@ -17,6 +17,7 @@ use super::partial::{owned, rest_void};
 use super::pass::probe_hosts;
 use super::reap::{ask_read, reap_archive};
 use super::reapclose::{note_add as note_added, reap_move as moved};
+use super::redhold::red_hold;
 use super::startload::MERGE_UNRECORDED;
 use super::stuck::reap_stuck;
 use super::switch::{item_state, Pass};
@@ -169,9 +170,10 @@ pub(super) fn land_started(pass: &mut Pass, said: &str) {
     }
 }
 
-/// lib/adopt.sh `own_parked_pr`: a review item whose session is gone gets an owner once its PR checks finish (parked.rs says each
-/// rule). The op gets what only this pass holds: the prefetched PR line, dropped once read, and for a green PR its validate
-/// item and the headless start gate.
+/// lib/adopt.sh `own_parked_pr`: a review item whose session is gone gets an owner once its PR checks finish (parked.rs
+/// says each rule). One its landing left on a red base waits for that base (redhold.rs). The op gets what only this
+/// pass holds: the prefetched PR line, dropped once read, and for a green PR its validate item and the headless start
+/// gate.
 #[allow(clippy::too_many_arguments, reason = "the bash's positional arguments")]
 pub(super) fn own_parked_pr(
     pass: &mut Pass,
@@ -187,6 +189,10 @@ pub(super) fn own_parked_pr(
     let pr = key_text(it, "pr");
     let (mut why, mut remote, mut val) = (String::new(), false, String::new());
     if ci == "PASS" && mergeable != "CONFLICTING" {
+        if red_hold(pass, slug, it, &pr, head.strip_prefix('-').unwrap_or(head)) {
+            pass.pr_snap.remove(&pr);
+            return;
+        }
         (why, remote) = land_gate(pass, it);
         val = live_validate(pass, slug, it);
     }
@@ -419,9 +425,23 @@ pub fn restart_human_item(pass: &Pass, slug: &str, it: &Value, end: &str) {
     print!("{}", r.out);
 }
 
+/// The item's `headless_land:` names a landing that was agent-land's to record: one that left the PR in a merge queue
+/// or held on a red base (left_to_dispatch), or any other at a head no lander then took (land_tries: that head is the
+/// lander's).
+fn left_to_land(it: &Value) -> bool {
+    let word = |key: &str, n: usize| {
+        key_text(it, key)
+            .split(' ')
+            .nth(n)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let head = word("headless_land", 0);
+    !head.is_empty() && (left_to_dispatch(it) || head != word("land_tries", 1))
+}
+
 /// lib/settle.sh `merged_handoff`: settle_item's merged item whose landing went to agent-land, not its session: handed off
-/// awaiting its PR's checks, or given a headless agent-land (`headless_land:`; a PR in the merge queue always is) at a head no
-/// lander then took (land_tries: that head is the lander's). agent-land's finish files its After deploy: and after-merge
+/// awaiting its PR's checks, or left to agent-land (left_to_land). agent-land's finish files its After deploy: and after-merge
 /// steps, then closes the item, so one read open here has none filed: a headless agent-land at the merge commit records it,
 /// and one that ended without that holds it on an ask (reap_stuck, titled MERGE_UNRECORDED, which a merged PR read each pass
 /// keeps). False for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge it cannot read):
@@ -438,16 +458,7 @@ pub fn merged_handoff(
         a if !a.is_empty() => a,
         _ => key_text(it, "pr"),
     };
-    let word = |key: &str, n: usize| {
-        key_text(it, key)
-            .split(' ')
-            .nth(n)
-            .unwrap_or_default()
-            .to_string()
-    };
-    let handed = word("headless_land", 0);
-    let given = !handed.is_empty() && handed != word("land_tries", 1);
-    if !(awaits_checks(it) || given) || !sys::is_repo_ref(&apr) {
+    if !(awaits_checks(it) || left_to_land(it)) || !sys::is_repo_ref(&apr) {
         return false;
     }
     let dir = sys::pr_dir(&apr, &key_text(it, "project"));
@@ -849,6 +860,22 @@ mod tests {
         // NEGATIVE CONTROL: a handoff with no awaiting PR, or another end reason, is no wait on checks.
         assert!(!awaits_checks(&it("handoff", "")));
         assert!(!awaits_checks(&it("limit", "o/r#1")));
+    }
+
+    #[test]
+    fn a_landing_left_in_the_merge_queue_is_agent_lands_to_record_even_at_a_landers_head() {
+        let it = |land: &str, tries: &str| {
+            json::parse(&format!(
+                r#"{{"headless_land":"{land}","land_tries":"{tries}"}}"#
+            ))
+            .unwrap()
+        };
+        assert!(left_to_land(&it("abc host", "")));
+        assert!(left_to_land(&it("abc host queue", "1 abc")));
+        assert!(left_to_land(&it("abc host red main", "1 abc")));
+        // NEGATIVE CONTROL: a lander took that head, or no landing was started.
+        assert!(!left_to_land(&it("abc host", "1 abc")));
+        assert!(!left_to_land(&it("", "1 abc")));
     }
 
     #[test]

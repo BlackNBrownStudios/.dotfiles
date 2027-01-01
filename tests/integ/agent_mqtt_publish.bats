@@ -20,9 +20,10 @@ setup() {
   : > "$PUBLOG"
   cat > "$SANDBOX/bin/mosquitto_pub" <<'EOF'
 #!/usr/bin/env bash
+# The payload comes on stdin (-s), or -n for the empty message that deletes a retained topic.
 t="" m=""
 while [ $# -gt 0 ]; do
-  case "$1" in -h) printf '%s\n' "$2" >> "$NOTES_FIXTURE/mqtt.hosts"; shift 2 ;; -t) t="$2"; shift 2 ;; -m) m="$2"; shift 2 ;; *) shift ;; esac
+  case "$1" in -h) printf '%s\n' "$2" >> "$NOTES_FIXTURE/mqtt.hosts"; shift 2 ;; -t) t="$2"; shift 2 ;; -s) m="$(cat)"; shift ;; *) shift ;; esac
 done
 [ -n "${MQTT_STUB_FAIL:-}" ] && exit 1
 # MQTT_STUB_MISSES=N: the first N calls fail, then the broker answers.
@@ -972,6 +973,16 @@ seed_projects() {
   "$PUB" --full --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 3
   [ "$(jq -r .as_of <<< "$(payload agents/testhost/summary/projects)")" -ge "$as_of" ]
+}
+
+# ar-13053: the payload went as `-m <payload>`, and Linux refuses one argument of 128 KiB or more, so
+# a 150 KB projects document failed the exec before it connected and the bar lost its board counts.
+@test "projects: a document over 128 KiB is sent whole, on stdin" {
+  jq -nc '{cards:[range(3000) | {name:"web-\(.)", note:"padding for a document past the argv limit"}], board_epics:12, errors:[]}' > "$NOTES_FIXTURE/projects.json"
+  (( $(wc -c < "$NOTES_FIXTURE/projects.json") > 131072 ))
+  run "$PUB" --full --quiet
+  assert_success
+  assert_equal "$(jq -r '.cards | length' <<< "$(payload agents/testhost/summary/projects)")" 3000
 }
 
 @test "projects: a diff run retracts a sent document older than EXPIRE_AFTER instead of reading hub" {

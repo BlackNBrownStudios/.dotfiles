@@ -9,6 +9,25 @@ use std::path::{Component, Path, PathBuf};
 
 const HELP: &str = include_str!("help/skill-deploy.txt");
 
+/// Where the repo keeps its skills, under `$HOME` and in the checkout.
+pub const DIR: &str = ".claude/skills";
+
+/// `path` of the checkout `repo` is part of a skill, which this links flat: the repo's own layout
+/// of it is not deployed. A file beside the skills, or in a category dir, is not one.
+pub fn owns(repo: &str, path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(DIR).and_then(|r| r.strip_prefix('/')) else {
+        return false;
+    };
+    rest.match_indices('/')
+        .take(2)
+        .any(|(i, _)| is_skill(&format!("{repo}/{DIR}/{}", &rest[..i])))
+}
+
+/// `dir` holds a SKILL.md of its own; a link is not one.
+fn is_skill(dir: &str) -> bool {
+    std::fs::symlink_metadata(format!("{dir}/SKILL.md")).is_ok_and(|m| m.file_type().is_file())
+}
+
 /// `realpath -m`: links resolved through the longest prefix that exists, the rest taken as written.
 fn canon_m(p: &Path) -> PathBuf {
     let mut missing = Vec::new();
@@ -267,10 +286,6 @@ fn skill_files(root: &str) -> Vec<String> {
                     .collect()
             })
             .unwrap_or_default()
-    };
-    let is_skill = |d: &str| {
-        let f = format!("{d}/SKILL.md");
-        std::fs::symlink_metadata(&f).is_ok_and(|m| m.file_type().is_file())
     };
     for d1 in dirs(root) {
         if is_skill(&d1) {

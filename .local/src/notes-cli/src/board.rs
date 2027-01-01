@@ -58,16 +58,10 @@ pub(crate) mod id_rows;
 
 /// THE board — one file, one address, the same for every org.
 ///
-/// This used to derive from the profile's own `project_index`, which made a cross-org artifact
-/// have a per-org address. Two things went wrong at once and neither was visible: `write()`
-/// resolved the ACTIVE profile, so the aggregate landed wherever the current org happened to
-/// point (personal, in practice) and `notes --profile bnb today` silently rewrote personal's
-/// file; while `ensure_footer` used the PER-PROFILE address, so every non-active org's daily
-/// note linked a `board.md` that had never been written there. Verified on disk: one board
-/// existed, and bnb's note carried a dangling `Board: [[projects/board]]`.
+/// It is anchored to the vault, never derived from a profile: with a per-profile address
+/// `write()` would land the aggregate in the active org while `ensure_footer` linked each
+/// other org's note to a `board.md` nobody wrote.
 ///
-/// Anchoring to the vault removes the disagreement by construction — there is no longer a
-/// per-profile answer for the two sides to differ on.
 pub fn board_path(p: &Profile) -> Option<PathBuf> {
     Some(p.board.clone())
 }
@@ -76,7 +70,7 @@ pub fn board_path(p: &Profile) -> Option<PathBuf> {
 ///
 /// Same argument `board_path` makes above: one address, identical on every profile. A second
 /// config key would be a second thing to get wrong, and two surfaces that disagree about
-/// where the agent lane lives is exactly the bug that left orgs linking a board nobody wrote.
+/// where the agent lane lives would leave an org linking a board nobody writes.
 pub fn agent_board_path(p: &Profile) -> Option<PathBuf> {
     Some(p.board.with_file_name("agent-board.md"))
 }
@@ -324,7 +318,7 @@ pub fn write(log: &Logger) -> Result<Option<PathBuf>> {
 /// Render + write ONE board. Two lanes, one renderer, so `board.md` and `agent-board.md` cannot
 /// disagree about what a project's list holds.
 /// Both are `generated: true`: every host regenerates them, so store-sync's `derived` driver keeps one
-/// side's copy whole instead of stopping the sync on a text conflict (ar-6890).
+/// side's copy whole instead of stopping the sync on a text conflict.
 fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf> {
     let mut s = board_head(lane);
 

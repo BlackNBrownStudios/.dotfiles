@@ -37,7 +37,7 @@ pub(super) fn rows_by_ask(board: Option<&Feed>) -> HashMap<String, u64> {
     let groups = board
         .map_or(&[][..], |f| f.rows.as_slice())
         .iter()
-        .filter_map(|r| r.group.as_ref());
+        .filter_map(|r| r.wire.group.as_ref());
     for g in groups.filter(|g| g.reason == "ask") {
         for id in g.on.split(", ").filter(|id| !id.is_empty()) {
             *out.entry(id.to_lowercase()).or_insert(0) += 1;
@@ -260,16 +260,17 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
     let mut out = Vec::new();
     let rows = board.map_or(&[][..], |f| f.rows.as_slice());
     for r in rows.iter().filter(|r| needs_the_human(r)) {
-        let project = r.project.clone().unwrap_or_default();
-        if r.id
+        let project = r.wire.project.clone().unwrap_or_default();
+        if r.wire
+            .id
             .as_ref()
             .is_some_and(|id| claimed.worked.contains(&format!("{project}:{id}")))
         {
             continue;
         }
-        let since = r.since.as_deref().and_then(day_start);
+        let since = r.wire.since.as_deref().and_then(day_start);
         let mut score = Score::new(true, false, 0, 0, ctx.age_min(since));
-        score.priority = Some(r.priority.clone());
+        score.priority = Some(r.wire.priority.clone());
         out.push(Need {
             queue_item: None,
             kind: Kind::Sheet,
@@ -277,8 +278,8 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
             rank: 0,
             ask: None,
             project,
-            text: Shown::note(&short(&r.row_text)),
-            id: r.id.clone().unwrap_or_else(|| short(&r.row_text)),
+            text: Shown::note(&short(&r.wire.text)),
+            id: r.wire.id.clone().unwrap_or_else(|| short(&r.wire.text)),
             target: None,
             since,
             recommend: None,

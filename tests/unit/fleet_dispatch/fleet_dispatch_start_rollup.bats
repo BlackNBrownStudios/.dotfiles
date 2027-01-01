@@ -23,10 +23,11 @@ stacked_pair() {
 # --- rollup ---------------------------------------------------------------------------
 
 # reject <harness> <model> <why> [days ago] -- one lane trainee run in model-lane's log that a review sent back;
-# its id is its line number, since the log folds a run's copies by id
+# its id is the count of rows before it in the file and every segment, since the log folds a run's copies by id
 reject() {
+  local log="${DISPATCH_LANE_RUNS%.jsonl}"
   jq -nc --arg h "$1" --arg m "$2" --arg w "$3" --arg t "$(date -u -d "${4:-0} days ago" +%FT%T+00:00)" \
-    --arg n "$(wc -l < "$DISPATCH_LANE_RUNS")" '{id: ("r" + $n), ts: $t, lane: "trainee", ran: $m, harness: $h, outcome: "redo", why: $w, item: "ar-x"}' >> "$DISPATCH_LANE_RUNS"
+    --arg n "$(cat "$log".jsonl "$log".d/*.jsonl 2>/dev/null | wc -l)" '{id: ("r" + $n), ts: $t, lane: "trainee", ran: $m, harness: $h, outcome: "redo", why: $w, item: "ar-x"}' >> "$DISPATCH_LANE_RUNS"
 }
 
 rollup_setup() {
@@ -293,6 +294,13 @@ lane_event() {
   for i in 1 2 3; do
     jq -nc --arg t "$(date -u +%FT%T+00:00)" '{ts: $t, lane: "trainee", ran: "minimax", harness: "nim", outcome: "failed"}' >> "$DISPATCH_LANE_RUNS"
   done
+  # The log is segments: two sealed ones and a live one, each pair's rows over two of them.
+  local seg="${DISPATCH_LANE_RUNS%.jsonl}.d"
+  mkdir -p "$seg"
+  sed -n 1,2p "$DISPATCH_LANE_RUNS" > "$seg/0000000000-adopted.jsonl"
+  sed -n 3,5p "$DISPATCH_LANE_RUNS" > "$seg/0000000001-ctl.jsonl"
+  sed -n '6,$p' "$DISPATCH_LANE_RUNS" > "$seg/live-razer.jsonl"
+  rm "$DISPATCH_LANE_RUNS"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output --partial 'filed: fix(trainee): nim:glm runs keep stopping with no diff or marker (3 since'
@@ -507,14 +515,14 @@ lane_event() {
   sed -i 's|^slug: .*|&\nhandoff: /home/u/.agent/handoffs/fix-menu-land-42.md\nhandoffs: 1\nawaiting: o/r#42\npr: o/r#42|' "$f"
   for owner in land fix; do
     run item_brief "$(agent-queue show fix-menu --json | jq -c --arg o "$owner" '. + {pr_owner: $o, ($o + "_tries"): 1}')"
-    assert_output --partial 'ended its wait on the checks of o/r#42 before the prompt cache lapsed (agent-queue handoff --await): read /home/u/.agent/handoffs/fix-menu-land-42.md first'
+    assert_output --partial 'left o/r#42 to its checks or its merge queue and ended (agent-queue handoff --await): read /home/u/.agent/handoffs/fix-menu-land-42.md first'
     refute_output --partial 'handed it to this fresh session'
   done
   # NEGATIVE CONTROL: a plain handoff's note (no awaiting: line) is not a lander's plan, and its stale handoff: line stays out.
   sed -i '/^awaiting:/d' "$f"
   run item_brief "$(agent-queue show fix-menu --json | jq -c '. + {pr_owner: "land", land_tries: 1}')"
   refute_output --partial 'handed it to this fresh session'
-  refute_output --partial 'ended its wait on the checks'
+  refute_output --partial 'to its checks or its merge queue'
 }
 
 # vbrief [--forgejo <host/owner/repo>] [--partial] -- the brief fleet-dispatch validate files for fix-crash's o/game#12, each
@@ -755,7 +763,7 @@ CALLERS
   assert_failure 6
   assert_output --partial 'start: far is still live in a Claude conversation on razer-laptop, where it last ran; it stays queued'
   assert_not_called 'wt new'
-  grep -q 'host-claude-live' "$NOTES_FIXTURE/calls.log" || fail "razer-laptop was not asked for its Claude"
+  grep -q 'host-claudes' "$NOTES_FIXTURE/calls.log" || fail "razer-laptop was not asked for its Claude"
   [ -n "$(qitem queued far)" ] || fail "the refused item left the queue"
   # NEGATIVE CONTROL: once that conversation ends there, the same start goes ahead.
   rm "$WORKER_HOME/.claude/sessions/$$.json"

@@ -1,7 +1,7 @@
 ---
 name: fleet-lead
 description: >-
-  Binks, the fleet lead: one pass over every live session, routing each due line to its role skill, with standing orders, log, pages, rundowns. Use for "what are my agents doing", "where are we", "run a fleet pass", "leave a note for all my agents". Load: fleet-pace; nudges: shepherd.
+  Binks, the fleet lead: one pass over every live session, each due line routed to its role skill. Use for "what are my agents doing", "where are we", "run a fleet pass", "leave a note for all my agents". Load: fleet-pace; nudges: shepherd.
 metadata:
   category: monitoring
   tags: [agents, fleet, coordination, shepherd, binks]
@@ -70,7 +70,7 @@ Write it in the status shape (`comms-standard`, Status shape): first one plain l
 
 The lint for this shape is `comms-lint --channel rundown -`; run it on the answer before logging it.
 
-**Keep every answer.** Each summary in this shape, and each answer to a question the human asks Binks in chat, is also written with `fleet-shepherd log --rundown "<their question, or rundown>"`, with the answer on stdin. It becomes its own file in `~/.agent/shepherd/rundowns/` and gets a pointer line in `log.md`. Every record leads with item 0, which the command writes itself, so the answer on stdin starts after it. Added 2026-11-03, when the human lost answers that existed only in the chat after it compacted.
+**Keep every answer.** Write each summary in this shape with `fleet-shepherd log --rundown "rundown"`, text on stdin: its own file in `~/.agent/shepherd/rundowns/` plus a pointer in `log.md`, led by item 0, which the command writes. An answer to a chat question is not a rundown: use `fleet-shepherd log --answer "<their question>"`, which lands in `answers/`, with no item 0 and no rundown lint (`comms-lint --channel answer -`). Why: answers in `rundowns/` failed its channel (ar-12978). Added 2026-11-03: the human lost answers that compaction took.
 
 ## Do NOT
 

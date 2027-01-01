@@ -342,34 +342,32 @@ function pActions(c, pg) {
     (ladder.length ? ` <label class="muted">stage <select ${field("stage", "")}>${stages}</select></label> ${btn("stage", "Set stage")}` : "") +
     ` <label class="muted">target <input type="text" ${field("promise", `value="${esc(pPromiseOf(c, a))}" placeholder="v0.6.0 2026-12-20" style="width:11em"`)}></label> ${btn("target", "Promise")}` +
     (c.on_time ? ` ${btn("target-clear", "Clear target")}` : "") +
-    ` ${btn("version-release", `Release ${esc(c.version || "version")}`)}</div>` +
+    ` ${btn("version-release", `Release ${esc(c.version || "version")}`)}</div>` + actSlot(`pact:${pKey(c)}`) +
     (a.msg ? (a.bad ? errPanel(a.msg) : `<div class="cline muted wrap">${esc(a.msg)}</div>`) : "");
 }
 
-// One project control: the row's params and its confirm, then the card and the page read again.
-async function pAct(name, key) {
+// One project control: its row armed with these params under the controls (actbar.js), then the card
+// and the page read again.
+function pAct(name, key) {
   const c = pCard(key);
   if (!c) return;
   if (mutating(`pact:${pKey(c)}`)) return;
   const a = pActOf(c), on = { target: c.name, profile: c.profile }, stage = pStageOf(c, a), promise = pPromiseOf(c, a).trim();
   const run = {
-    "sprint-lock": () => (a.hours ? ["sprint-lock", { ...on, hours: a.hours, ...(a.queue ? { queue: "next" } : {}) },
+    "sprint-lock": () => (a.hours ? ["sprint-lock", { ...on, hours: a.hours, queue: a.queue ? "next" : "" },
       a.queue ? `Queue a ${a.hours}-hour sprint of ${c.name} behind the open one?` : `Lock ${c.name}'s open window as a ${a.hours}-hour sprint from now?`] : "Type the sprint's hours."),
     stage: () => (stage ? ["stage", { ...on, stage }, `Set ${c.name}'s stage to ${stage}?`] : "Pick a stage."),
     target: () => (promise ? ["target", { ...on, promise }, `Promise ${c.name} ${promise}?`] : "Type the target as vX.Y.Z YYYY-MM-DD."),
     "target-clear": () => ["target", { ...on, promise: "none" }, `Clear ${c.name}'s target?`],
-    "version-release": () => ["version-release", on, [`Close ${c.name} ${c.version || "its open version"}: its closed rows freeze and the next version opens?`, `Release ${c.version || "the version"} of ${c.name} now? It is not undone from here.`]],
+    "version-release": () => ["version-release", { ...on, level: "" }, `Close ${c.name} ${c.version || "its open version"}: its closed rows freeze and the next version opens? It is not undone from here.`],
   }[name]();
   if (typeof run === "string") { a.msg = run; a.bad = true; renderProjects(); return; }
   a.msg = ""; a.bad = false;
-  renderProjects();
-  try {
-    const [action, params, ask] = run;
-    const r = await mutate({ action, params, ask, pending: `pact:${pKey(c)}:${name}`, invalidates: P_WRITES, throws: true });
-    if (r) { a.msg = r.output || "Done."; a.stage = a.promise = null; }
-  } catch (e) { a.msg = e.message; a.bad = true; }
-  renderProjects();
-  pReadPage(c.name);
+  const [action, params, ask] = run, group = `pact:${pKey(c)}`;
+  actAsk(group, action, params, () => pReadPage(c.name), {
+    ask, pending: `${group}:${name}`, lock: group, invalidates: P_WRITES, draw: renderProjects,
+    done: (r) => { a.msg = r.output || "Done."; a.stage = a.promise = null; },
+  });
 }
 
 // What needs the human, grouped by kind: the work's (hub_core::page::need_groups, the next stage's
@@ -768,7 +766,7 @@ function pOpen(key, inner, dept, sprint = "") {
   bst.draft.key = key;
   if (c) { delete pst.page[c.name]; delete pst.flags[c.name]; pReadPage(c.name); }
   if (pDepts(c).length) deptRead(key);
-  bst.feed = null; bst.sel = null; bst.form = null; bst.msg = ""; bst.controlsKey = "";
+  bst.feed = null; bst.form = null; bst.msg = ""; bst.controlsKey = "";
   dst.data = null;
   pListsReset();
   paint($("p-deliv"), "");

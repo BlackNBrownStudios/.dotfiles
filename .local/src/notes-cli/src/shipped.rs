@@ -44,9 +44,9 @@ impl Family {
     /// checkout `repo`, which must be a git work tree; and `merges`, one `<PR number><TAB><merge
     /// SHA>` line per merged PR of the repo.
     pub(crate) fn load(repo: &Path, file: &Path, merges: Option<&Path>) -> Result<Self> {
-        git(&repo.to_string_lossy(), &["rev-parse", "--git-dir"])
+        git(repo, &["rev-parse", "--git-dir"])
             .with_context(|| format!("--checkout {} is not a git checkout", repo.display()))?;
-        let name = git(&repo.to_string_lossy(), &["remote", "get-url", "origin"])
+        let name = git(repo, &["remote", "get-url", "origin"])
             .map(|u| repo_name(&u))
             .unwrap_or_else(|| repo_name(&repo.to_string_lossy()));
         let text = std::fs::read_to_string(file)
@@ -94,12 +94,12 @@ impl Family {
     /// when the checkout has fetched it: no tag of this repo ever holds it. `git tag --contains`
     /// fails on a commit the checkout does not have, and this repo's is a merge no fetched tag
     /// holds yet (the roll fetches tags only), so it waits as `Untagged`. Why: the playground's
-    /// checkout fetches unity-core, whose rows read as untagged and waited forever (ar-5591).
+    /// checkout fetches unity-core, whose rows read as untagged and waited forever.
     pub(crate) fn shipped(&self, commit: &str, pr_repo: Option<&str>) -> Shipped {
         if pr_repo.is_some_and(|r| repo_name(r) != self.name) {
             return Shipped::Elsewhere;
         }
-        let Some(names) = git(&self.repo.to_string_lossy(), &["tag", "--contains", commit]) else {
+        let Some(names) = git(&self.repo, &["tag", "--contains", commit]) else {
             return Shipped::Untagged;
         };
         let names: Vec<&str> = names.lines().map(str::trim).collect();

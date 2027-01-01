@@ -5,8 +5,8 @@ use crate::line_store;
 
 /// `notes ptask <name> start <query>` - mark the first matching open task in progress (`[/]`).
 /// A row already started is left as it is (exit 0, "already started"): start sets, it never
-/// toggles, so answering a gate with `start` cannot clear the mark (lesson 2748). `unstart`
-/// hands a row back.
+/// toggles, so answering a gate with `start` cannot clear the mark. `unstart` hands a row
+/// back.
 ///
 /// A row going to `[/]` with no id gets one, as [`add`] would have given it: a started row has
 /// a queue item, and the item joins its row by that id, which survives a retext. The new id
@@ -14,33 +14,27 @@ use crate::line_store;
 ///
 /// A row whose item had started (`run:`) and is queued again loses its `run:`: it is back in
 /// Next up, not Now.
-pub fn start(p: &Profile, log: &Logger, name: &str, pick: &Pick, lane: Lane) -> Result<i32> {
-    start_as(p, log, name, pick, lane, false)
+pub fn start(e: RowEdit) -> Result<i32> {
+    start_as(e, false)
 }
 
 /// `notes ptask <name> run <query>` - the row's queue item has started: `[/]` plus a
 /// `run:MMDD` token in the marker, which puts the row in Now (a `[/]` row without it is
 /// queued, in Next up). `agent-queue` writes it on the item's move to running. A row already
 /// running is left as it is.
-pub fn run(p: &Profile, log: &Logger, name: &str, pick: &Pick, lane: Lane) -> Result<i32> {
-    start_as(p, log, name, pick, lane, true)
+pub fn run(e: RowEdit) -> Result<i32> {
+    start_as(e, true)
 }
 
-pub(super) fn start_as(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    lane: Lane,
-    running: bool,
-) -> Result<i32> {
+pub(super) fn start_as(e: RowEdit, running: bool) -> Result<i32> {
+    let RowEdit { p, name, .. } = e;
     let dir = projects::project_dir(p, name)?;
     let id = project_map::Registry::load()
         .and_then(|r| r.code(name))
         .map(|code| next_id(&dir, &code));
     let today = chrono::Local::now().format("%m%d").to_string();
     let verb = if running { "running" } else { "started" };
-    let (rc, matched) = edit(p, log, name, pick, verb, None, lane, |l| {
+    let (rc, matched) = edit(e, verb, None, |l| {
         let row = started(l, id.as_deref());
         match (running, is_running(l)) {
             (true, false) => Some(md::add_marker(&row, &format!("run:{today}"))),
@@ -60,8 +54,8 @@ pub(super) fn start_as(
 
 /// `notes ptask <name> unstart <query>` - hand the first matching started task back to todo
 /// (`[/]` -> `[ ]`). A row not started is left as it is (exit 0, "not started").
-pub fn unstart(p: &Profile, log: &Logger, name: &str, pick: &Pick, lane: Lane) -> Result<i32> {
-    Ok(edit(p, log, name, pick, "unstarted", None, lane, |l| {
+pub fn unstart(e: RowEdit) -> Result<i32> {
+    Ok(edit(e, "unstarted", None, |l| {
         md::is_in_progress(l).then(|| md::remove_marker_token(&md::set_checkbox(l, ' '), "run:"))
     })?
     .0)
@@ -446,9 +440,9 @@ pub(crate) fn write_sheet(sheet: &Path, content: &str) -> Result<()> {
 
 /// The done rows on a sheet, as line ranges: each top-level checked task with its block, the
 /// row's brief as the sweep keeps it ([`md::brief_end`], a paragraph break included). A checked
-/// subtask under an open row is part of that row and stays. Why: this stopped at a blank, so the
-/// archive moved a brief's first paragraph and left the rest, which the row above then read as
-/// its own (ar-4554 took 70 lines of other items' steps, 2026-11-29, ar-6527).
+/// subtask under an open row is part of that row and stays. Why: stopping at a blank, the
+/// archive would move a brief's first paragraph and leave the rest, which the row above then
+/// reads as its own.
 pub(crate) fn done_rows(content: &str) -> Vec<std::ops::Range<usize>> {
     let lines: Vec<&str> = content.lines().collect();
     let mut out = Vec::new();
@@ -582,20 +576,22 @@ pub(crate) fn cut_rows(content: &str, ranges: &[std::ops::Range<usize>]) -> Stri
 /// "unchanged"). Returns `(exit_code, matched_line)`. Non-zero exit on no-match (the cockpit
 /// drives these through `execute-silent`, which discards stdout, so a zero exit would hide
 /// "matched nothing").
-#[allow(clippy::too_many_arguments)]
 pub(super) fn edit<F>(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     verb: &str,
     why: Option<&str>,
-    lane: Lane,
     f: F,
 ) -> Result<(i32, Option<String>)>
 where
     F: Fn(&str) -> Option<String>,
 {
+    let RowEdit {
+        p,
+        log,
+        name,
+        pick,
+        lane,
+    } = e;
     let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet — add one with `notes ptask {name} add \"…\"`");
     };
@@ -650,18 +646,36 @@ fn checked(matched: &str, line: &str, new: String, from: &str) -> Result<String>
 }
 
 /// `new`, the rewrite of the row `old`, as a row edit writes it: one priority tag, whatever the
-/// edit added (nc-70), and an epic with none it already had.
+/// edit added, and an epic with none it already had.
 pub(super) fn written(old: &str, new: String) -> String {
     projects::unrank_epic(old, md::one_priority(&new))
 }
 
 /// What every row edit refuses: a priority word no reader knows (`tag --add p1`, `edit --text
-/// "... #p1"`), a retired tag (`#pts/3`), a priority on an epic, a reason that is not one, an `#at/` gate no reader holds on.
+/// "... #p1"`), a retired tag (`#pts/3`), a priority on an epic, a reason that is not one, an `#at/` gate no reader holds on,
+/// a line break.
 pub(super) fn refuse_row_edit(old: &str, new: &str) -> Result<()> {
+    refuse_line_break(new)?;
     projects::refuse_retired(old, new)?;
     projects::refuse_epic_priority(new)?;
     crate::at_gate::refuse_unread(old, new)?;
     crate::reasons::refuse_bad(old, new)
+}
+
+/// Refuse words for a row line that hold a line break: written, they end the row there, and its id
+/// marker lands on the line below, where no pick or board reads it.
+pub(super) fn refuse_line_break(words: &str) -> Result<()> {
+    if words.contains(['\n', '\r']) {
+        bail!("a row is one line, and these words have a line break, so nothing was written: keep the row to one line and put the rest under it with `--detail \"<line>\"`");
+    }
+    Ok(())
+}
+
+/// The words typed for a row line, trimmed; a line break in them is refused.
+pub(super) fn row_words(typed: &str) -> Result<&str> {
+    let words = typed.trim();
+    refuse_line_break(words)?;
+    Ok(words)
 }
 
 /// The sheet `name` and the first line `pick` finds on it, as a verb that edits it will find it.

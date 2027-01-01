@@ -105,10 +105,7 @@ fn budget(kind: &str, conf: &[String]) -> Option<u64> {
 
 /// Whether `dir` is the top of its git work tree.
 fn repo_root(dir: &Path) -> bool {
-    let mut git = Command::new("git");
-    git.arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "--show-toplevel"]);
+    let mut git = agent_core::forge::remote::git_cmd(dir, &["rev-parse", "--show-toplevel"]);
     git.stdin(Stdio::null()).stderr(Stdio::null());
     fleet_base::output(&mut git)
         .ok()

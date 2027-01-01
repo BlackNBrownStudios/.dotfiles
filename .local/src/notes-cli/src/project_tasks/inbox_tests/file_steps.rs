@@ -57,7 +57,7 @@ fn an_agent_word_sends_rows_to_the_agent_lane_but_not_a_dup() {
     assert!(dest_lane(&filing(How::Dup("ar-1".into()), Lane::Human), line) == Lane::Human);
 }
 
-/// hc-2366: the row a session works closes with whatever joined it, so a near twin of it is a row.
+/// The row a session works closes with whatever joined it, so a near twin of it is a row.
 #[test]
 fn a_near_twin_of_the_row_its_own_session_works_is_no_twin() {
     let line = inbox_line("fix the notes pass", &[]);

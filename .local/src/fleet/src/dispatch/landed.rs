@@ -11,7 +11,7 @@
 //! to stuck.rs reap_stuck.
 
 use super::closers::{close_row, item_pr_state, pr_line, tell};
-use super::headless::Held;
+use super::headless::{left_to_dispatch, Held};
 use super::key_text;
 use super::op::{text_out, Ops};
 use super::startload::{start_merged, Merged, BUSY};
@@ -284,14 +284,15 @@ fn pr_ref(s: &str) -> Option<Option<String>> {
 /// queued_merged's gate once it started a headless agent-land.
 const ONE_START: &str = "held: one headless agent-land a queued-merged pass started already";
 
-/// settle_queued_merged: a queued item (no job, no partial, no `merged:` yet) whose own PRs (`pr:` and
-/// `open_pr:`, each `owner/repo#N`) all read MERGED closes as a start would close it
-/// (startload::start_merged: one GitHub PR goes to a headless agent-land, which `held`, the pass's land_gate
-/// why, may hold), its PRs read `jobs` at once. All must read MERGED: ar-10195-settings-fixture
-/// kept an old merged `pr:` beside an open `open_pr:`. Once a close finds a lock busy the rest wait no
-/// more for it. Answers whether one did, and what its headless starts said. Why: the reap's session reads list no queued item and its PR reads
-/// only review ones, so an item requeued onto its PR and then held by a start gate never read the merge:
-/// ucp-4534 sat 6 days after unity-core-playground#3821 merged (ar-10522).
+/// settle_queued_merged: a queued item (no job, no partial, no `merged:` yet) whose own PRs (`pr:` and `open_pr:`, each
+/// `owner/repo#N`) all read MERGED closes as a start would close it (startload::start_merged: one GitHub PR goes to a
+/// headless agent-land, which `held`, the pass's land_gate why, may hold), its PRs read `jobs` at once. All must read
+/// MERGED: ar-10195-settings-fixture kept an old merged `pr:` beside an open `open_pr:`. Once a close finds a lock busy
+/// the rest wait no more for it. Answers whether one did, and what its headless starts said. Why: the reap's session
+/// reads list no queued item and its PR reads only review ones whose session is gone, so an item requeued onto its PR
+/// and then held by a start gate never read the merge: ucp-4534 sat 6 days after unity-core-playground#3821 merged
+/// (ar-10522). A review item whose landing left its PR in a merge queue, or held on a red base (left_to_dispatch), is
+/// read too: the window that landed it may stay open for days, and nothing waits on it.
 pub(super) fn queued_merged(
     jobs: usize,
     wait: &str,
@@ -299,9 +300,10 @@ pub(super) fn queued_merged(
     held: &Held,
 ) -> (bool, Option<String>) {
     let todo: Vec<(String, Value)> =
-        sys::queue_items(&["list", "--json", "--state", "queued,held"])
+        sys::queue_items(&["list", "--json", "--state", "queued,held,review"])
             .unwrap_or_default()
             .into_iter()
+            .filter(|it| key_text(it, "state") != "review" || left_to_dispatch(it))
             .filter_map(own_prs)
             .collect();
     let mut busy = false;

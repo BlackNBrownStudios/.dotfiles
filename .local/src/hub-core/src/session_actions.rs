@@ -550,6 +550,42 @@ fn drop_session_ids(command: &mut Command) {
     }
 }
 
+/// The session and item ids of this process's caller, found once: its own variables when either
+/// is set, else both from what `agent_core::caller` reads off the agent above it in the process
+/// tree, so the two never name different callers.
+fn caller_ids() -> &'static [(&'static str, String); 2] {
+    static IDS: OnceLock<[(&str, String); 2]> = OnceLock::new();
+    IDS.get_or_init(|| {
+        let set = |k| std::env::var(k).unwrap_or_default();
+        let (session, item) = (set(SESSION_ID), set(ITEM_ID));
+        let (session, item) = if session.is_empty() && item.is_empty() {
+            let c = agent_core::caller::current();
+            (c.session, c.item)
+        } else {
+            (session, item)
+        };
+        [(SESSION_ID, session), (ITEM_ID, item)]
+    })
+}
+
+/// The caller's session and item ids on a queue command `run_as_caller` runs. A row's runner
+/// clears both (`drop_session_ids`), so a session's `kblab item cancel` from a row knows them only
+/// from the process tree, and on a worker `fleet-host-run` forwards to `agent-queue` on the queue
+/// host only what the environment holds (ar-12476). Only `agent-queue` and `kblab` get them, the
+/// commands `fleet-host-run` forwards them for: an item on another command (a hand
+/// `fleet-dispatch start`) would make it a dispatch pull.
+fn fill_caller_ids(command: &mut Command, cmd: &str) {
+    if ![crate::queue::CLI, "kblab"].contains(&agent_core::caller::base(cmd)) {
+        return;
+    }
+    for (k, v) in caller_ids().iter().filter(|(_, v)| !v.is_empty()) {
+        command.env(k, v);
+    }
+}
+
+const SESSION_ID: &str = "CLAUDE_CODE_SESSION_ID";
+const ITEM_ID: &str = "AGENT_QUEUE_ITEM";
+
 impl System {
     /// Run `argv` with `input` on its stdin (none: stdin is empty), for its whole output whatever
     /// its exit. Err only when it could not run or ran past the `answer_within` limit.
@@ -595,6 +631,8 @@ fn exec_capped(
         .env(crate::audit::AUDITED_ENV, std::process::id().to_string());
     if AS_CALLER.get().is_none() {
         drop_session_ids(child);
+    } else {
+        fill_caller_ids(child, cmd);
     }
     let mut child = fleet_base::spawn(child).map_err(not_run)?;
     // Written beside the wait, so input larger than the pipe never blocks the read of the
@@ -640,7 +678,10 @@ impl Runner for System {
     }
 
     fn as_session(&self) -> bool {
-        AS_CALLER.get().is_some() && !agent_core::caller::who().is_empty()
+        // The ids, found in the process tree too, or the variable of an agent CLI that has neither.
+        AS_CALLER.get().is_some()
+            && (caller_ids().iter().any(|(_, v)| !v.is_empty())
+                || !agent_core::caller::who().is_empty())
     }
 
     fn run(&self, argv: &[String]) -> Result<String, String> {
@@ -911,33 +952,74 @@ mod tests {
         assert!(!String::from_utf8_lossy(&out.stdout).contains("refused"));
     }
 
-    /// What `a_row_a_session_runs_still_reads_as_that_session` runs in two processes of this binary.
+    /// What the two tests below run in processes of this binary: `claude` runs `kblab` with the ids
+    /// cleared (a row's runner), and `kblab` runs `agent-queue` (a link to this binary) and a row
+    /// that is not a queue command, each printing what it sees.
     #[test]
-    #[ignore = "a process of the test below"]
+    #[ignore = "a process of the tests below"]
     #[cfg(target_os = "linux")]
     fn caller_probe() {
         const ME: &str = "session_actions::tests::caller_probe";
         let id = |k: &str| std::env::var(k).unwrap_or_default();
-        if id("CALLER_PROBE") == "claude" {
-            // The claude: its row, run as `kblab item cancel` runs one.
-            let me = fleet_base::checkout::own_exe().unwrap();
-            let me = me.to_str().unwrap();
-            let row = argv(&[
-                "env",
-                "CALLER_PROBE=row",
-                me,
-                "--exact",
-                ME,
-                "--ignored",
-                "--nocapture",
-            ]);
-            print!("{}", System.run(&row).unwrap());
-        } else {
-            // The row's command, agent-queue's place.
-            let ids = id("CLAUDE_CODE_SESSION_ID") + &id("AGENT_QUEUE_ITEM");
+        let me = fleet_base::checkout::own_exe().unwrap();
+        let me = me.to_str().unwrap();
+        let probe = |head: &str| argv(&[head, "--exact", ME, "--ignored", "--nocapture"]);
+        let next = |step: &str| {
+            let mut a = argv(&["env", "-u", SESSION_ID, "-u", ITEM_ID]);
+            a.push(format!("CALLER_PROBE={step}"));
+            a.extend(probe(me));
+            a
+        };
+        let arg0 = std::env::args().next().unwrap_or_default();
+        let name = agent_core::caller::base(&arg0);
+        let step = id("CALLER_PROBE");
+        if name == crate::queue::CLI || step == "row" {
+            // The command `kblab` ran: agent-queue's place, or any other command's.
+            let ids = id(SESSION_ID) + &id(ITEM_ID);
             let c = agent_core::caller::current();
-            println!("\nprobe ids=[{ids}] {} {} {}", c.claude, c.session, c.item);
+            println!(
+                "\nprobe {step} {name} ids=[{ids}] {} {} {}",
+                c.claude, c.session, c.item
+            );
+        } else if step == "claude" {
+            print!("{}", System.run(&next("kblab")).unwrap());
+        } else if step == "kblab" {
+            // `kblab item cancel`: a CLI, so its caller's (CALLER_PROBE_AS_CALLER), or a hub's.
+            if !id("CALLER_PROBE_AS_CALLER").is_empty() {
+                run_as_caller();
+            }
+            println!("\nkblab as_session={}", System.as_session());
+            let dir = std::env::temp_dir().join(format!("caller-probe-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let queue = dir.join(crate::queue::CLI);
+            std::os::unix::fs::symlink(me, &queue).unwrap();
+            let said = System.run(&probe(queue.to_str().unwrap()));
+            let _ = std::fs::remove_dir_all(&dir);
+            print!("{}", said.unwrap());
+            print!("{}", System.run(&next("row")).unwrap());
         }
+    }
+
+    /// What `kblab` and its commands say when a claude with ids `sess-9` and `x-p1` runs `kblab`
+    /// with them cleared, and `kblab` runs as its caller or not.
+    #[cfg(target_os = "linux")]
+    fn probe_row(as_caller: bool) -> String {
+        use std::os::unix::process::CommandExt;
+        let mut claude = Command::new(fleet_base::checkout::own_exe().unwrap());
+        claude
+            .arg0("claude")
+            .args(["--exact", "session_actions::tests::caller_probe"])
+            .args(["--ignored", "--nocapture"])
+            .env("CALLER_PROBE", "claude")
+            .env(SESSION_ID, "sess-9")
+            .env(ITEM_ID, "x-p1")
+            .env_remove("AGENT_CALLER_FAKE")
+            .env_remove("CALLER_PROBE_AS_CALLER");
+        if as_caller {
+            claude.env("CALLER_PROBE_AS_CALLER", "1");
+        }
+        let out = fleet_base::output(&mut claude).unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
     // A hub's runner clears the ids, so what holds a session's cancel is that its claude is
@@ -945,20 +1027,31 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn a_row_a_session_runs_still_reads_as_that_session() {
-        use std::os::unix::process::CommandExt;
-        let out = fleet_base::output(
-            Command::new(fleet_base::checkout::own_exe().unwrap())
-                .arg0("claude")
-                .args(["--exact", "session_actions::tests::caller_probe"])
-                .args(["--ignored", "--nocapture"])
-                .env("CALLER_PROBE", "claude")
-                .env("CLAUDE_CODE_SESSION_ID", "sess-9")
-                .env("AGENT_QUEUE_ITEM", "x-p1")
-                .env_remove("AGENT_CALLER_FAKE"),
-        )
-        .unwrap();
-        let said = String::from_utf8_lossy(&out.stdout);
-        assert!(said.contains("probe ids=[] true sess-9 x-p1"), "{said}");
+        let said = probe_row(false);
+        assert!(said.contains("probe row "), "{said}");
+        assert!(said.contains(" ids=[] true sess-9 x-p1"), "{said}");
+    }
+
+    // ar-12476: on a worker no claude is above agent-queue, so `kblab`, run as its caller with its own
+    // ids cleared, puts the ids it finds in the process tree on its queue command for fleet-host-run
+    // to forward, and acts as that session itself. NEGATIVE CONTROLS: a command that is not the
+    // queue's gets none, and a hub's runner puts none on any.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_callers_queue_command_carries_the_ids_found_in_the_process_tree() {
+        let said = probe_row(true);
+        assert!(said.contains("kblab as_session=true"), "{said}");
+        assert!(
+            said.contains("agent-queue ids=[sess-9x-p1] true sess-9 x-p1"),
+            "{said}"
+        );
+        assert!(
+            said.contains("probe row ") && said.contains(" ids=[] true sess-9"),
+            "{said}"
+        );
+        let said = probe_row(false);
+        assert!(said.contains("kblab as_session=false"), "{said}");
+        assert!(said.contains("agent-queue ids=[] true sess-9"), "{said}");
     }
 
     #[test]
