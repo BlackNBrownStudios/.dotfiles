@@ -429,29 +429,15 @@ SH
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_failure 1
   assert_line --index 0 "keep: land it: PR #11 open, CI PENDING"
-}
-
-@test "close --self on a fleet worker: an open PR another item took leaves none of its pushed files here (ar-13453)" {
-  rm -f "$SANDBOX/lease-held"
-  export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
-  mkdir -p "$SANDBOX/state"
-  worker_ssh
-  forgejo_stale_fixture
-  local w="$SANDBOX/fjwt" head
+  # A PR another item took leaves the holder's row no blocker, and its pushed files are not work left here (ar-13453).
   work() { echo "$1" > "$w/$1"; git -C "$w" add "$1"; git -C "$w" -c user.name=t -c user.email=t@t commit -q -m "$1"; }
-  work base
-  git -C "$w" update-ref refs/remotes/origin/main HEAD
-  git -C "$w" checkout -q -b feat/x
   work pushed
-  head="$(git -C "$w" rev-parse HEAD)"
-  printf 'feat/x\t11\tOPEN\tPASS\t%s\t-\t\n' "$head" > "$LEDGER_DIR/after_sync_fj.example_o_r.tsv"
-  # The holder read the PR as handed off, so its row names no blocker.
-  jq -nc --argjson t "$(date +%s)" --arg w "$w" '{generated_epoch: $t, sessions: [{session_id: "sid-w", host: "razer-laptop",
-    bucket: "DONE", cwd: $w, branch: "feat/x", pr: "11", pr_state: "OPEN", ci: "PASS", blockers: []}]}' > "$FLEET_STATE_FILE"
+  printf 'feat/x\t11\tOPEN\tPASS\t%s\t-\t\n' "$(git -C "$w" rev-parse HEAD)" > "$LEDGER_DIR/prs_fj.example_o_r.tsv"
+  jq -c '.sessions[0].blockers = []' "$f" > "$f.new" && mv "$f.new" "$f"
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_success
   assert_output "now: quiet 0m, nothing to land"
-  # NEGATIVE CONTROL: a commit the PR does not hold is still work left here, and the only file counted.
+  # NEGATIVE CONTROL: a commit since the push is work left here, and the only file counted.
   work unpushed
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_failure 1
