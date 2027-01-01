@@ -69,6 +69,7 @@ git merge-base HEAD origin/main
 shape-grow --body - 5eedbase5eedbase HEAD
 git merge-base HEAD origin/main
 git diff --summary -M 5eedbase5eedbase HEAD
+gh pr list -R o/r --state open --limit 100 --json number,statusCheckRollup
 gh pr checks 42
 gh pr checks 42 --json name,bucket,workflow
 git rev-parse HEAD
