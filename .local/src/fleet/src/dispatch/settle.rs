@@ -313,6 +313,42 @@ pub(super) fn answer<'a>(pass: &'a Pass, host: &str) -> &'a str {
     pass.reap_host.get(host).map_or("", String::as_str)
 }
 
+/// Whether a Claude of `sids` runs on that worker, its sessions asked once a reap; the exit of a read
+/// that cannot tell (host_claudes).
+fn host_claude(pass: &mut Pass, host: &str, sids: &str) -> Result<bool, i32> {
+    let secs = &pass.panel_secs;
+    let live = pass
+        .reap_claudes
+        .entry(host.to_string())
+        .or_insert_with(|| hostlive::host_claudes(host, secs));
+    match live {
+        Ok(ids) => Ok(sids.split_whitespace().any(|s| ids.iter().any(|i| i == s))),
+        Err(rc) => Err(*rc),
+    }
+}
+
+/// Whether the run outlived its tmux session's name: tmux no longer knows the session the item records,
+/// but the run itself is live, so the session was renamed or the run moved. A Claude is known by the
+/// item's newest session id (`sid`; an earlier one may live on in other work, as restoring says), a run
+/// watched by its process by the slug in its environment, on this machine only. A worker that is lost,
+/// or cannot tell for good (no /proc, no agent-core), leaves tmux's word standing; one that did not
+/// answer this time reads live.
+pub(super) fn run_moved(pass: &mut Pass, slug: &str, host: &str, agent: &str, sid: &str) -> bool {
+    match run_liveness(pass, agent).as_str() {
+        "panel" if sid.is_empty() => false,
+        "panel" if host.is_empty() => claude_pid_live(pass, sid) == Ok(0),
+        "panel" => {
+            !host_lost(pass, host)
+                && match host_claude(pass, host, sid) {
+                    Ok(live) => live,
+                    Err(rc) => matches!(rc, 124 | 255), // mechanism: past the bound, or ssh itself
+                }
+        }
+        "process" => host.is_empty() && process_run_live(pass, slug, agent),
+        _ => false,
+    }
+}
+
 /// lib/settle.sh `host_item_gone`; called by P231 (reap_once). Exit 0 when reap settles an item that
 /// runs on a fleet worker: the worker itself is lost (host_lost), or only its Claude is gone. A worker
 /// that answers keeps a tmux item (its tmux session is the witness, read before this), but a Claude
@@ -336,18 +372,17 @@ pub fn host_item_gone(
     if !sess.is_empty() || sids.trim().is_empty() || !panel_lists(pass, agent) {
         return Ok(1);
     }
-    let ids: Vec<&str> = sids.split_whitespace().collect();
-    match hostlive::host_claude_live(host, &ids, &pass.panel_secs) {
-        0 => {
+    match host_claude(pass, host, sids) {
+        Ok(true) => {
             hostlive::live_mark(slug, answer(pass, host), None);
             reap_seen(pass, slug)?;
             Ok(1)
         }
-        1 if past_reap_grace(pass, started) => {
+        Ok(false) if past_reap_grace(pass, started) => {
             reap_confirm(pass, slug, &format!("Claude is not running on {host}"))
         }
-        1 => Ok(1),
-        _ => {
+        Ok(false) => Ok(1),
+        Err(_) => {
             reap_seen(pass, slug)?;
             Ok(1)
         }
@@ -399,6 +434,48 @@ mod tests {
             profiles: RunTypes::parse("rt", RT),
             ..Pass::default()
         }
+    }
+
+    /// A pass with worker asus answering (not lost), its Claude read scripted by the caller.
+    fn worker_pass() -> Pass {
+        let mut p = pass_with(std::path::Path::new("/nonexistent"));
+        p.panel_secs = "5".into();
+        p.reap_host.insert("asus".into(), "0".into());
+        p
+    }
+
+    #[test]
+    fn a_run_outlives_its_sessions_name_while_its_newest_claude_runs_on_the_worker() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.ok("host-claudes", "s1\ns2\n");
+        let mut p = worker_pass();
+        assert!(run_moved(&mut p, "x", "asus", "claude", "s2"));
+        // NEGATIVE CONTROL: a Claude the worker does not list, and an item that records none
+        assert!(!run_moved(&mut p, "x", "asus", "claude", "s3"));
+        assert!(!run_moved(&mut p, "x", "asus", "claude", ""));
+        assert_eq!(s.count("host-claudes"), 1, "one read a reap: {:?}", s.log());
+    }
+
+    #[test]
+    fn a_worker_that_did_not_answer_reads_live_and_one_that_never_can_tell_does_not() {
+        for (rc, live) in [(124, true), (255, true), (3, false), (127, false)] {
+            let s = fleet_base::test_util::calls::Script::new();
+            s.on("host-claudes", rc, "", "");
+            let mut p = worker_pass();
+            assert_eq!(
+                run_moved(&mut p, "x", "asus", "claude", "s1"),
+                live,
+                "exit {rc}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lost_worker_holds_no_run() {
+        let _s = fleet_base::test_util::calls::Script::new(); // no call may be made
+        let mut p = worker_pass();
+        p.reap_host.insert("asus".into(), "1".into());
+        assert!(!run_moved(&mut p, "x", "asus", "claude", "s1"));
     }
 
     #[test]

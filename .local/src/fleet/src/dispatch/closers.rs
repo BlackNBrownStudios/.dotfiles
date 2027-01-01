@@ -431,7 +431,10 @@ pub(super) fn settle_row(slug: &str, it: &Value) -> Did {
         return did;
     }
     let (p, key) = (row.project.as_str(), row.key.as_str());
-    notes(&row, &["unstart", key], &Opt::silent());
+    if !notes(&row, &["unstart", key], &Opt::silent()).ok() {
+        sys::logline(&format!("queue item {slug}: {p} {} row {key} un-start failed, so it is still started; the next reap tries again", row.lane));
+        return Did::Nothing;
+    }
     let end = key_text(it, "end_reason");
     let ended = match end.as_str() {
         "" => format!("ended {status}"),
@@ -713,6 +716,26 @@ mod tests {
 
     fn v(text: &str) -> Value {
         json::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_row_whose_un_start_failed_is_left_for_the_next_reap() {
+        let s = fleet_base::test_util::calls::Script::new();
+        let factory = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/factory/factory"
+        );
+        s.env("AGENT_FACTORY_DIR", factory)
+            .ok("agent-hold check", "")
+            .ok("agent-queue list", "")
+            .ok("list --all", "a\tb\tgo-1\t- [/] fix the crash")
+            .on("unstart go-1", 1, "", "")
+            .ok("logger", "");
+        let it = v(r#"{"slug":"x","state":"done","status":"failed","row":"game:go-1"}"#);
+        // No verdict and no chain event either: an event is a call this script does not answer.
+        assert_eq!(settle_row("x", &it), Did::Nothing);
+        assert_eq!(s.count("unstart go-1"), 1, "{:?}", s.log());
+        assert_eq!(s.count("un-start failed"), 1, "{:?}", s.log());
     }
 
     #[test]
