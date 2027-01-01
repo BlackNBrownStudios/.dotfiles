@@ -674,9 +674,10 @@ fn read_batch(
     let batch = parse_batch(batch_file)?;
     let date = NaiveDate::parse_from_str(&batch.date, "%Y-%m-%d")
         .with_context(|| format!("batch date `{}` is not YYYY-MM-DD", batch.date))?;
-    let log_file = match &batch.pass {
-        Some(pass) => pass_log_path(p, date, pass)?,
-        None => log_path(p, date),
+    // A gate makes it the nightly's batch: a `pass` its model wrote never moves the checkpoint.
+    let log_file = match (&batch.pass, gate) {
+        (Some(pass), None) => pass_log_path(p, date, pass)?,
+        _ => log_path(p, date),
     };
     refuse_batch(&batch, gate, &log_file)?;
     Ok((batch, date, log_file))
