@@ -406,7 +406,7 @@ chain_fixture() {
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$BJSON" > "$SANDBOX/bin/board-stub"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$PJSON" > "$SANDBOX/bin/projects-stub"
   chmod +x "$SANDBOX/bin/ids-stub" "$SANDBOX/bin/done-stub" "$SANDBOX/bin/board-stub" "$SANDBOX/bin/projects-stub"
-  printf 'PASS  map is valid JSON\nWARN  one stale anchor\n' > "$BENCH_DOCTOR_LAST"
+  printf '# scanned %s night 20261107 on h\nPASS  map is valid JSON\nWARN  one stale anchor\n' "$BENCH_NOW" > "$BENCH_DOCTOR_LAST"
 }
 
 # pipeline_fixture: one item at each queue step, one open agent row still unpicked and one the queued item

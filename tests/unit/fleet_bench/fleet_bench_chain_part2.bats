@@ -106,7 +106,7 @@ bats_require_minimum_version 1.5.0
   chain_fixture
   cp "$SANDBOX/items.jsonl" "$SANDBOX/items.ok"; cp "$DONE" "$DONE.ok"; cp "$BJSON" "$BJSON.ok"; cp "$PJSON" "$PJSON.ok"
   restore() { cp "$SANDBOX/items.ok" "$SANDBOX/items.jsonl"; cp "$DONE.ok" "$DONE"; cp "$BJSON.ok" "$BJSON"; cp "$PJSON.ok" "$PJSON"
-              printf 'PASS  map is valid JSON\n' > "$BENCH_DOCTOR_LAST"; }
+              printf '# scanned %s night 20261107 on h\nPASS  map is valid JSON\n' "$BENCH_NOW" > "$BENCH_DOCTOR_LAST"; }
   check() { run "$SUBJECT" chain --check; assert_failure 1; assert_output "$1"; restore; }
   # a merged PR no item names
   ci_row '{repo: "o/r", number: 8, session_id: "h1", merged_epoch: ($t - 3600), ci_red: 0}'
@@ -303,7 +303,7 @@ bats_require_minimum_version 1.5.0
   assert_success
   restore
   # the doctor failed a check
-  printf 'PASS  map is valid JSON\nFAIL  line 4: an epic belongs on the human sheet\n' > "$BENCH_DOCTOR_LAST"
+  printf '# scanned %s night 20261107 on h\nPASS  map is valid JSON\nFAIL  line 4: an epic belongs on the human sheet\n' "$BENCH_NOW" > "$BENCH_DOCTOR_LAST"
   check "$(printf '%s\n' 'doctor_fail 1 (max 0)' 'RED  line 4: an epic belongs on the human sheet')"
   # an open row whose #of/ parent is no open row
   jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-8", parent: "g-9", tags: ["of/g-9"]}]' "$BJSON.ok" > "$BJSON"

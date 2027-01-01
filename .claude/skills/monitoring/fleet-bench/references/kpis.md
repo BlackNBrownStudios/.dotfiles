@@ -61,7 +61,7 @@ Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresho
 | `plan_rows_loose` | open agent rows an approved plan owns no phase for; `reconcile_plans` files a phase for each such row, a held plan's too (ar-12660), so a row counts only once it has been loose for two of its passes, 30 minutes (`planlinks::stuck`, ar-13276) |
 | `release_overdue` | projects a day past their target or due date with the version uncut. An alert watch: a trip files one ask |
 | `version_tag_drift` | projects whose sheet version is neither their newest vX.Y.Z tag nor a next version above it |
-| `doctor_fail` | `FAIL` lines in the last `notes doctor` run, less the stage-gate lines `project-stage-check` owns |
+| `doctor_fail` | `FAIL` lines in the last `notes doctor` run, less the stage-gate lines `project-stage-check` owns; `?` past 48 h, by its `# scanned` line |
 | `dup_pairs` | instruction pairs two homes restate (`skill-drift --dups`). Bound 0, constant |
 | `copy_stock_over` | repo copy counts over their `copy-stock-baseline` line, from the nightly `shape-grow --stock` scan; `?` past 48 h |
 | `fn_over_cap` | functions over their `shape-grow` cap; bound `FN_OVER_CAP` in `kpi.rs`, a weekly burn-down |
