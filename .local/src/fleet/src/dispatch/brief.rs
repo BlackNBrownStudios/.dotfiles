@@ -1117,8 +1117,38 @@ mod tests {
     }
 
     #[test]
+    fn a_measure_item_closes_on_proof_by_its_tag_or_a_headline_that_opens_with_measure() {
+        let brief = |title: &str, tags: &str| {
+            let it = format!(
+                r#"{{"slug":"m","mode":"oneshot","project":"agent-runtime","title":"{title}","task":"Read the window.","type":"perf","tags":"{tags}","owner":"agent"}}"#
+            );
+            said(&it, "claude", |s| s.brief().unwrap())
+        };
+        for (title, tags) in [
+            ("perf(claude): re-measure startup after the fix", ""),
+            ("perf(claude): Measure startup", ""),
+            ("perf(ci): the 24h numbers after #812", "measure"),
+        ] {
+            let out = brief(title, tags);
+            assert!(out.starts_with("Read the window.\n"), "{out}");
+            assert!(out.contains("a measure row: it ends on live proof, never a PR or agent-land"));
+            for absent in ["/one-shot", "red-fix gate"] {
+                assert!(!out.contains(absent), "{title}: {absent}");
+            }
+        }
+        // NEGATIVE CONTROL: a headline that only names a measure lands a PR.
+        for title in [
+            "perf(ci): settle burst slots on measured load",
+            "perf(ci): measured load settles burst slots",
+        ] {
+            assert!(brief(title, "").starts_with("/one-shot"), "{title}");
+        }
+    }
+
+    #[test]
     fn a_pr_line_continues_an_open_pr_and_a_partial_finishes_the_part_left() {
         assert_eq!(pr_line(&v(r#"{"pr":null}"#)), None);
+        assert_eq!(pr_line(&v("{}")), None);
         // A red item reap requeued because its merged fix did not clear the red (red_retry) makes a new PR.
         let retry = pr_line(&v(
             r#"{"pr":"o/r#7","merged":"abc","red_retry":"o/r#7 abc"}"#,
