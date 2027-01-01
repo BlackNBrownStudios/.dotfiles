@@ -314,126 +314,129 @@ mod tests {
         assert_eq!(faults(&real()), NONE);
     }
 
+    /// An edit of one run type, `(path, json)`, and the start of the fault it makes.
+    const FAULTS: &[(&str, &str, &str)] = &[
+        ("codex/liveness", "", "codex: missing field liveness"),
+        ("codex/default", "", "codex: missing field default"),
+        (
+            "canary/outside_ends",
+            "",
+            "canary: missing field outside_ends",
+        ),
+        (
+            "codex/speed",
+            "1",
+            "codex: field speed is not in the schema",
+        ),
+        (
+            "codex/judged_by",
+            r#""vibes""#,
+            r#"codex: judged_by "vibes" is not one of end_classifier|"#,
+        ),
+        (
+            "codex/end_classifier",
+            r#""vibes""#,
+            r#"codex: end_classifier "vibes" is not one of claude|"#,
+        ),
+        (
+            "codex/harnesses",
+            r#""codex""#,
+            "codex: harnesses is not a list",
+        ),
+        (
+            "canary/outside_ends",
+            r#""limit""#,
+            "canary: outside_ends is not a list of end reasons",
+        ),
+        (
+            "claude/kind",
+            r#""mode""#,
+            "claude: the default profile must be a harness type",
+        ),
+        (
+            "canary/item_match",
+            r#""""#,
+            "canary: a mode needs an item_match",
+        ),
+        (
+            "codex/item_match",
+            r#"".agent""#,
+            "codex: a harness type has no item_match",
+        ),
+        (
+            "canary/item_match",
+            r#""select(.from ==""#,
+            "canary: item_match is not a jq filter",
+        ),
+        // It compiles alone, and closes the parentheses a reader puts it in.
+        (
+            "canary/item_match",
+            r#""1; def g: 2""#,
+            "canary: item_match is not a jq filter",
+        ),
+        (
+            "nim/harnesses",
+            r#"["nim","codex"]"#,
+            "harness codex is in two profiles",
+        ),
+        ("claude/default", "false", "0 default profiles, want 1"),
+        ("codex/default", "true", "2 default profiles, want 1"),
+        (
+            "codex/process_match",
+            r#""""#,
+            "codex: process liveness needs a process_match",
+        ),
+        (
+            "codex/process_match",
+            r#""a (run""#,
+            "codex: process_match is not an extended regex",
+        ),
+        (
+            "claude/process_match",
+            r#""agent-x""#,
+            "claude: only process liveness has a process_match",
+        ),
+        (
+            "codex/ready_probe",
+            r#""login""#,
+            "codex: ready_probe is not null or an object",
+        ),
+        (
+            "codex/ready_probe/timeout",
+            "0",
+            "codex: ready_probe.timeout is not a positive number of seconds",
+        ),
+        (
+            "codex/ready_probe/models",
+            "",
+            "codex: ready_probe lacks models",
+        ),
+        ("agy/ready_probe/cmd", "", "agy: ready_probe lacks cmd"),
+        (
+            "agy/ready_probe/failed",
+            r#""""#,
+            "agy: ready_probe.failed is not a message",
+        ),
+        (
+            "agy/ready_probe/models",
+            r#""agy models""#,
+            "agy: ready_probe.models is not null or an object",
+        ),
+        (
+            "agy/ready_probe/models/cmd",
+            "[]",
+            "agy: ready_probe.models.cmd is not a non-empty argv",
+        ),
+        (
+            "agy/ready_probe/models/unknown",
+            r#""""#,
+            "agy: ready_probe.models.unknown is not a message",
+        ),
+    ];
+
     #[test]
     fn each_fault_names_its_profile_and_field() {
-        for (path, json, want) in [
-            ("codex/liveness", "", "codex: missing field liveness"),
-            ("codex/default", "", "codex: missing field default"),
-            (
-                "canary/outside_ends",
-                "",
-                "canary: missing field outside_ends",
-            ),
-            (
-                "codex/speed",
-                "1",
-                "codex: field speed is not in the schema",
-            ),
-            (
-                "codex/judged_by",
-                r#""vibes""#,
-                r#"codex: judged_by "vibes" is not one of end_classifier|"#,
-            ),
-            (
-                "codex/end_classifier",
-                r#""vibes""#,
-                r#"codex: end_classifier "vibes" is not one of claude|"#,
-            ),
-            (
-                "codex/harnesses",
-                r#""codex""#,
-                "codex: harnesses is not a list",
-            ),
-            (
-                "canary/outside_ends",
-                r#""limit""#,
-                "canary: outside_ends is not a list of end reasons",
-            ),
-            (
-                "claude/kind",
-                r#""mode""#,
-                "claude: the default profile must be a harness type",
-            ),
-            (
-                "canary/item_match",
-                r#""""#,
-                "canary: a mode needs an item_match",
-            ),
-            (
-                "codex/item_match",
-                r#"".agent""#,
-                "codex: a harness type has no item_match",
-            ),
-            (
-                "canary/item_match",
-                r#""select(.from ==""#,
-                "canary: item_match is not a jq filter",
-            ),
-            // It compiles alone, and closes the parentheses a reader puts it in.
-            (
-                "canary/item_match",
-                r#""1; def g: 2""#,
-                "canary: item_match is not a jq filter",
-            ),
-            (
-                "nim/harnesses",
-                r#"["nim","codex"]"#,
-                "harness codex is in two profiles",
-            ),
-            ("claude/default", "false", "0 default profiles, want 1"),
-            ("codex/default", "true", "2 default profiles, want 1"),
-            (
-                "codex/process_match",
-                r#""""#,
-                "codex: process liveness needs a process_match",
-            ),
-            (
-                "codex/process_match",
-                r#""a (run""#,
-                "codex: process_match is not an extended regex",
-            ),
-            (
-                "claude/process_match",
-                r#""agent-x""#,
-                "claude: only process liveness has a process_match",
-            ),
-            (
-                "codex/ready_probe",
-                r#""login""#,
-                "codex: ready_probe is not null or an object",
-            ),
-            (
-                "codex/ready_probe/timeout",
-                "0",
-                "codex: ready_probe.timeout is not a positive number of seconds",
-            ),
-            (
-                "codex/ready_probe/models",
-                "",
-                "codex: ready_probe lacks models",
-            ),
-            ("agy/ready_probe/cmd", "", "agy: ready_probe lacks cmd"),
-            (
-                "agy/ready_probe/failed",
-                r#""""#,
-                "agy: ready_probe.failed is not a message",
-            ),
-            (
-                "agy/ready_probe/models",
-                r#""agy models""#,
-                "agy: ready_probe.models is not null or an object",
-            ),
-            (
-                "agy/ready_probe/models/cmd",
-                "[]",
-                "agy: ready_probe.models.cmd is not a non-empty argv",
-            ),
-            (
-                "agy/ready_probe/models/unknown",
-                r#""""#,
-                "agy: ready_probe.models.unknown is not a message",
-            ),
-        ] {
+        for &(path, json, want) in FAULTS {
             let f = faults(&with(&[(&format!("run_types/{path}"), json)]));
             assert!(
                 f.iter().any(|l| l.starts_with(want)),
