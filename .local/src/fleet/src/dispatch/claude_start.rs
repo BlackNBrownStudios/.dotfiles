@@ -416,10 +416,16 @@ mod tests {
     #[test]
     fn a_task_that_names_a_dropped_tool_keeps_them_all() {
         let list = "Workflow,ScheduleWakeup,Artifact";
-        assert_eq!(
-            drop_flag(list, "fix the workflow artifacts"),
-            format!(" --disallowedTools {list}")
-        );
+        // A tool is named only by its exact word: a CI task's workflow or artifacts name none (ar-857).
+        for task in [
+            "fix the workflow artifacts",
+            "fix the tests.yml workflow and its workflow_dispatch input",
+            "purge gh-artifacts-nas, then Artifacts older than a week",
+            "list the Workflows that failed",
+        ] {
+            let dropped = format!(" --disallowedTools {list}");
+            assert_eq!(drop_flag(list, task), dropped, "{task}");
+        }
         for task in [
             "use the Workflow tool",
             "run it with Ultracode",

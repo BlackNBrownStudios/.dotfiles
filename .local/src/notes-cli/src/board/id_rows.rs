@@ -1,5 +1,5 @@
 //! Rows found by id in every profile, and whether a row's work can still close done: the rows
-//! `notes board --json --id` prints, and the check `ptask drop --dup` makes of its target (ar-5747).
+//! `notes board --json --id` prints, and the check `ptask drop --dup` makes of its target.
 
 use super::{rows_by_id, FeedRow};
 use crate::config::{self, Profile};
@@ -43,8 +43,7 @@ const DUP_HOPS: usize = 4;
 /// dead: the row, followed through each dup close to the row it was folded into, was dropped, no
 /// row has the id, or the chain is longer than [`DUP_HOPS`]. `None` when it is open anywhere or
 /// closed done. Each id is looked for in `p` first, then in every profile (a row id is unique
-/// across them). Why: on 2026-11-29 a cleanup dup-closed 120 sheet copies into their own dropped
-/// agent rows, and the rows gated on the copies waited for good (ar-5747).
+/// across them). Why: a row gated on one dup-closed into dropped work waits for good.
 fn dead_work(p: &Profile, id: &str) -> Result<Option<String>> {
     let today = Local::now().date_naive();
     let first = id.trim().to_lowercase();
@@ -117,9 +116,8 @@ pub(crate) fn drop_stamp(p: &Profile, why: Option<&str>, dup: Option<&str>) -> R
 /// Refuse `drop --dup <d>` when `d`'s work can never close done ([`dead_work`]): `d`
 /// was dropped, folded on into a dropped row, or names no row. A dup says this row's work lives on
 /// in `d`, so one into dead work closes it as if delivered, and names none of the rows gated on it.
-/// Why: on 2026-11-29 a cleanup read `notes board --json`'s `state: done` on 119 dropped agent rows
-/// as finished and closed the open human-sheet copy each one's needs-person work had moved to as
-/// its dup, and the rows gated on those copies were left on gates that never clear (ar-5747).
+/// Why: `notes board --json` gives a dropped row `state: done` too, so a cleanup can take it for
+/// finished work.
 fn refuse_dup_into_dead_work(p: &Profile, dup: Option<&str>) -> Result<()> {
     let Some(d) = dup else {
         return Ok(());
@@ -137,11 +135,10 @@ fn refuse_dup_into_dead_work(p: &Profile, dup: Option<&str>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent_sheet::Lane;
     use crate::project_tasks::inbox_tests::{row_of, vault};
     use crate::project_tasks::{drop, Pick};
 
-    // ar-5747: a chain of dup closes longer than `agent-queue gate` follows reads dead there, so a
+    // A chain of dup closes longer than `agent-queue gate` follows reads dead there, so a
     // dup into its far end is refused; one hop shorter is followed to the open row and closes.
     #[test]
     fn a_dup_past_the_gates_hop_limit_is_refused() {
@@ -151,16 +148,7 @@ mod tests {
         let v = vault("dup-hops", "", &sheet);
         let close = |id: &str, dup: &str| {
             let pick = Pick::Id(id.into());
-            drop(
-                &v.p,
-                &v.log,
-                "scratch",
-                &pick,
-                None,
-                Some(dup),
-                Lane::Human,
-                None,
-            )
+            drop(v.row(&pick), None, Some(dup), None)
         };
         for n in (2..=5).rev() {
             assert_eq!(
@@ -175,9 +163,8 @@ mod tests {
         assert!(err.contains("folded more than 4 times"), "{err}");
     }
 
-    // ar-5747: a dup into a dropped row is refused and writes nothing, since it would close the
-    // row's work as if delivered (2026-11-29: 119 sheet copies dup-closed into their own dropped
-    // agent rows). The target is followed as `agent-queue gate` follows it.
+    // A dup into a dropped row is refused and writes nothing, since it would close the
+    // row's work as if delivered. The target is followed as `agent-queue gate` follows it.
     #[test]
     fn a_dup_into_a_dropped_row_is_refused_and_one_into_a_kept_row_closes() {
         let v = vault(
@@ -191,7 +178,7 @@ mod tests {
         );
         let close = |id: &str, why: Option<&str>, dup: Option<&str>| {
             let pick = Pick::Id(id.into());
-            drop(&v.p, &v.log, "scratch", &pick, why, dup, Lane::Human, None)
+            drop(v.row(&pick), why, dup, None)
         };
         assert_eq!(close("sc-1", Some("stale"), None).unwrap(), 0);
         let err = close("sc-2", None, Some("sc-1")).unwrap_err().to_string();

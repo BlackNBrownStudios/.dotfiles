@@ -1,5 +1,5 @@
 //! What the one-shot CLIs (notes-cli, timebox) share: the append-only logger and the SIGPIPE
-//! reset. Behind the `cli` feature, so the long-running views build without chrono and libc.
+//! reset. Behind the `cli` feature, so the long-running views build without jiff and libc.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -19,7 +19,7 @@ impl Logger {
     }
 
     fn emit(&self, level: &str, cmd: &str, msg: &str) {
-        let ts = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%z");
+        let ts = jiff::ZonedDateTime::now().strftime("%Y-%m-%dT%H:%M:%S%z");
         let line = format!("[{ts}] [{level}] {cmd}: {msg}\n");
         if let Some(parent) = self.path.parent() {
             let _ = fs::create_dir_all(parent);
@@ -29,6 +29,7 @@ impl Logger {
             .append(true)
             .open(&self.path)
         {
+            // lossy: one log line; a WARN or ERROR is on stderr too.
             let _ = f.write_all(line.as_bytes());
         }
         if self.verbose || level == "WARN" || level == "ERROR" {

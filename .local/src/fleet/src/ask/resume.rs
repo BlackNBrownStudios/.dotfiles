@@ -50,9 +50,14 @@ pub fn main(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some(CLOSE_VERB) {
         return close_out(&args[1..]);
     }
-    // The tools this calls by name are the user's own first, as every runner sees them.
+    // The tools this calls by name are the user's own first, as every runner sees them. In the process's own
+    // environment, as `which` and the children's children read it too; no thread has started yet.
     let home = agent_core::paths::home_or_empty_string();
     let path = std::env::var("PATH").unwrap_or_default();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "`which` and every descendant read it; no thread has started yet"
+    )]
     std::env::set_var("PATH", format!("{home}/.local/bin:{path}"));
 
     let (dry, target) = match parse(args) {

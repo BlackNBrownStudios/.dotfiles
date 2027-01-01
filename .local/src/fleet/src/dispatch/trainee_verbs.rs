@@ -320,7 +320,6 @@ pub(super) fn reject_unbuildable(slug: &str, file: &str) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::direct::git;
     use super::*;
 
     #[test]
@@ -365,26 +364,14 @@ mod tests {
         let repo = dir.to_str().expect("utf-8 temp dir");
         let write = |f: &str, t: &str| std::fs::write(dir.join(f), t).expect("write");
         let run = |words: &[&str]| {
-            assert_eq!(
-                git(&[&["-C", repo][..], words].concat()),
-                0,
-                "git {words:?}"
-            )
+            agent_core::git_fixture::git(repo, words);
         };
         write("setup", "#!/bin/sh\n");
         write("crate/Cargo.toml", "[package]\n");
         write("crate/src/main.rs", "fn main() {}\n");
         run(&["init", "-q"]);
         run(&["add", "-A"]);
-        run(&[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "commit",
-            "-qm",
-            "base",
-        ]);
+        run(&["commit", "-qm", "base"]);
         write("setup", "#!/bin/sh\necho there\n");
         write("crate/README.md", "crate\n");
         run(&["add", "-A"]);

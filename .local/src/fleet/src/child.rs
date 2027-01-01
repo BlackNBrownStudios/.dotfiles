@@ -155,11 +155,6 @@ fn err_pipe() -> Stdio {
         .map_or_else(|_| Stdio::null(), Stdio::from)
 }
 
-/// `run` with nothing else set.
-pub fn plain(words: &[&str]) -> Ran {
-    run(words, &Opt::default())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,7 +189,10 @@ mod tests {
             },
         );
         assert_eq!((r.code, r.out.as_str()), (3, "hello\n"));
-        assert_eq!(plain(&["no-such-program-here"]).code, EX_NO_RUN);
+        assert_eq!(
+            run(&["no-such-program-here"], &Opt::default()).code,
+            EX_NO_RUN
+        );
     }
 
     #[test]

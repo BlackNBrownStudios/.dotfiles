@@ -1,11 +1,13 @@
 //! What a written state document is sent to: node_exporter's textfile (fleet_sessions.prom), the
 //! `@fleet_stage` and `@fleet_labels` options on each tmux window, and every fleet worker's copy.
-//! `store publish --state FILE` runs it over a document already on disk.
+//! `store publish --state FILE` runs it over a document already on disk. A worker marks its own
+//! windows from the copy it was sent, when the holder runs `store windows` there.
 
 use super::super::collect::text_of;
 use super::super::views::{self, str_val};
 use super::lease_held;
 use crate::child::{self, Opt};
+use crate::quoted;
 use fleet_base::json::{self, Value};
 use fleet_base::promtext::{gauge, Series};
 use fleet_base::signals;
@@ -24,7 +26,7 @@ pub fn all(state: &Path, roster: &str) {
         eprintln!("fleet-sessions: fleet_sessions.prom not published: this machine does not hold the fleet lease");
     }
     let Some(doc) = doc else { return };
-    tmux(&doc);
+    windows_of(&doc);
     // A signal ends the publish before the slow pushes.
     if held && signals::caught().is_none() {
         workers(state, &doc, roster);
@@ -238,36 +240,46 @@ fn windows(doc: &Value) -> Vec<Window<'_>> {
         .collect()
 }
 
-/// The one tmux command line that sets both options on every session's window of `server` and clears
-/// them from the windows in `staged` that no longer hold one (a claude that exited in a pane that
-/// stayed). Empty when there is nothing to do.
-fn options(server: &str, windows: &[Window], staged: &str) -> Vec<String> {
+/// The tmux commands, one a line, that set both options on every session's window of `server` and
+/// clear them from the windows in `staged` that no longer hold one (a claude that exited in a pane
+/// that stayed). Empty when there is nothing to do.
+fn options(server: &str, windows: &[Window], staged: &str) -> String {
     let mut left: Vec<&str> = staged.lines().filter(|l| !l.is_empty()).collect();
-    let mut words: Vec<String> = Vec::new();
-    let mut set = |flag: &str, at: &str, option: &str, value: Option<&str>| {
-        let at = format!("={at}");
-        words.extend(["set-option", flag, "-t", &at, option].map(String::from));
-        words.extend(value.map(String::from));
-        words.push(";".into());
+    let mut lines = String::new();
+    let mut set = |at: &str, option: &str, value: &str| {
+        let at = quoted(&format!("={at}"));
+        lines += &match value {
+            "" => format!("set-option -wqu -t {at} {option}\n"),
+            v => format!("set-option -wq -t {at} {option} {}\n", quoted(v)),
+        };
     };
     for w in windows.iter().filter(|w| w.server == server) {
         left.retain(|t| *t != w.at);
-        set("-wq", w.at, "@fleet_stage", Some(&w.stage));
-        match w.labels.as_str() {
-            "" => set("-wqu", w.at, "@fleet_labels", None),
-            l => set("-wq", w.at, "@fleet_labels", Some(l)),
-        }
+        set(w.at, "@fleet_stage", &w.stage);
+        set(w.at, "@fleet_labels", &w.labels);
     }
     for at in left {
-        set("-wqu", at, "@fleet_stage", None);
-        set("-wqu", at, "@fleet_labels", None);
+        set(at, "@fleet_stage", "");
+        set(at, "@fleet_labels", "");
     }
-    words.pop();
-    words
+    lines
 }
 
-/// One tmux call per server; a server it cannot reach is skipped and the next tick tries again.
-fn tmux(doc: &Value) {
+/// `store windows`: this machine's windows marked from the document on its disk. The holder runs it
+/// on each worker it has just sent a copy.
+pub fn windows_here(state: &Path) -> i32 {
+    let Some(doc) = json::parse(&text_of(state)) else {
+        eprintln!("fleet-sessions: no document to read at {}", state.display());
+        return 1;
+    };
+    windows_of(&doc);
+    0
+}
+
+/// One tmux call per server, its commands on stdin: as arguments they pass tmux's message limit at
+/// about 100 windows ("command too long") and none is set. A server it cannot reach is skipped and
+/// the next tick tries again.
+fn windows_of(doc: &Value) {
     let windows = windows(doc);
     let libs = fleet_base::checkout::local().map(|l| l.join("lib"));
     let found = libs.map(|l| crate::acct::park::sys::tmux_servers(&l));
@@ -291,14 +303,24 @@ fn tmux(doc: &Value) {
         if !staged.ok() {
             continue;
         }
-        let words = options(server, &windows, &staged.out);
-        if words.is_empty() {
+        let lines = options(server, &windows, &staged.out);
+        if lines.is_empty() {
             continue;
         }
-        let mut call = vec!["tmux", "-L", server.as_str()];
-        call.extend(words.iter().map(String::as_str));
-        if !child::run(&call, &Opt::silent()).ok() {
-            eprintln!("fleet-sessions: tmux projection on {server} failed");
+        let set = child::run(
+            &["tmux", "-L", server, "source-file", "-"],
+            &Opt {
+                stdin: Some(&lines),
+                mute: true,
+                capture_err: true,
+                ..Opt::default()
+            },
+        );
+        if !set.ok() {
+            eprintln!(
+                "fleet-sessions: tmux projection on {server} failed: {}",
+                set.err.trim()
+            );
         }
     }
 }
@@ -315,11 +337,18 @@ fn reached(roster: &[Value], doc: &Value, me: &str) -> Vec<String> {
         .collect()
 }
 
+/// Seconds a worker has to mark its windows: the publish holds the document's lock, so a tmux that
+/// hangs there must not hold it past `write.rs`'s waiters. measured: max 51 ms over 20 runs on 128
+/// windows, and 115 ms of ssh, 2026-12-31.
+const MARK_SECS: u64 = 10; // mechanism: a bound under that lock wait
+
 /// Every worker this pass reached gets the whole document as its own state.json, over the one ssh
 /// path (host_ssh::put): its rows lose their `<host>@` prefix and host, the holder's rows
 /// gain them, `host` names the worker and `written_by` the holder (views.rs worker_view). A worker's
 /// own pass is blind, so this is how its views (tmx pick, the hub Sessions tab, list_view) and close
-/// --self read the fleet. A worker that does not answer keeps its last file, which ages out.
+/// --self read the fleet. The worker then marks its own tmux windows from it (`store windows`): no
+/// other machine can reach them, and its own tick is skipped. A worker that does not answer keeps
+/// its last file, which ages out.
 fn workers(state: &Path, doc: &Value, roster: &str) {
     let me = crate::hosts::this_host();
     let names = reached(&json::values(roster), doc, &me);
@@ -333,7 +362,10 @@ fn workers(state: &Path, doc: &Value, roster: &str) {
                 }
                 let text: String = view.out.iter().map(|l| format!("{l}\n")).collect();
                 let stale = ["fleet/holder-state.json"];
-                crate::host_ssh::put(name, "fleet/state.json", &stale, &text, roster);
+                if crate::host_ssh::put(name, "fleet/state.json", &stale, &text, roster) {
+                    let mark = ["fleet-sessions", "store", "windows"].map(String::from);
+                    crate::host_ssh::run_on(name, mark.into(), roster, MARK_SECS);
+                }
             });
         }
     });
@@ -403,13 +435,17 @@ mod tests {
         let d = doc(DOC);
         let w = windows(&d);
         assert_eq!(w.len(), 3, "a worker's target names no server here");
-        let got = options("hub", &w, "dotfiles:2\nold:4\n").join(" ");
+        let got = options("hub", &w, "dotfiles:2\nold:4\n");
         assert_eq!(
             got,
-            "set-option -wq -t =dotfiles:2 @fleet_stage WORKING ; set-option -wq -t =dotfiles:2 @fleet_labels stay,manual ; \
-             set-option -wq -t =dotfiles:1 @fleet_stage NEEDS ; set-option -wqu -t =dotfiles:1 @fleet_labels ; \
-             set-option -wq -t =shepherd:1 @fleet_stage WORKING ; set-option -wq -t =shepherd:1 @fleet_labels shepherd ; \
-             set-option -wqu -t =old:4 @fleet_stage ; set-option -wqu -t =old:4 @fleet_labels"
+            "set-option -wq -t '=dotfiles:2' @fleet_stage 'WORKING'\n\
+             set-option -wq -t '=dotfiles:2' @fleet_labels 'stay,manual'\n\
+             set-option -wq -t '=dotfiles:1' @fleet_stage 'NEEDS'\n\
+             set-option -wqu -t '=dotfiles:1' @fleet_labels\n\
+             set-option -wq -t '=shepherd:1' @fleet_stage 'WORKING'\n\
+             set-option -wq -t '=shepherd:1' @fleet_labels 'shepherd'\n\
+             set-option -wqu -t '=old:4' @fleet_stage\n\
+             set-option -wqu -t '=old:4' @fleet_labels\n"
         );
         assert!(options("other", &w, "").is_empty());
     }

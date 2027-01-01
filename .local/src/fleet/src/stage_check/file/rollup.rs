@@ -8,7 +8,7 @@
 //! for its stage.
 
 use super::super::rows::{brief_of, gap_title, held, marker_id, title_of, twins};
-use super::super::{at_least, notes_out, STAGE_WHY};
+use super::super::{at_least, notes_out, rollup_title, STAGE_WHY};
 use super::{epic_id, epic_stage, Filer};
 use fleet_base::json::Value;
 use std::process::{Command, Stdio};
@@ -358,10 +358,7 @@ impl Filer<'_> {
         if !self.target_epic() {
             return (false, false);
         }
-        let text = format!(
-            "chore(stage): meet the {t} stage standard{}",
-            self.of_epic()
-        );
+        let text = format!("{}{}", rollup_title(&t), self.of_epic());
         if self.ptask(&["edit", rid, "--text", &text]) == 0 {
             self.say(&format!(
                 "row     {rid:<10}  meet the {t} stage standard, retitled from #{}",
@@ -412,10 +409,7 @@ impl Filer<'_> {
         } else {
             format!(" #{prio}")
         };
-        let row = format!(
-            "chore(stage): meet the {t} stage standard{} #size/m{tag}",
-            self.of_epic()
-        );
+        let row = format!("{}{} #size/m{tag}", rollup_title(&t), self.of_epic());
         let mut args: Vec<&str> = vec!["ptask", self.board(), "--owner", "agent", "add", &row];
         if !prio.is_empty() {
             args.extend(["--why", STAGE_WHY]);

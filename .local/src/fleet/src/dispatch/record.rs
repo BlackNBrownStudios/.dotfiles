@@ -158,7 +158,7 @@ impl Fleet {
 /// agent-panel lists every harness, and the record's `claude` field is a Claude conversation restore
 /// reopens, so only harness claude rows are joined.
 pub(super) fn record_here() -> bool {
-    let panes = agent_core::store::dispatch_dir().join("panes");
+    let panes = super::restore::panes_dir();
     let lock = fs::create_dir_all(&panes).and_then(|()| File::create(panes.join(".lock")));
     let Ok(lock) = lock.and_then(|f| f.lock().map(|()| f)) else {
         say(TOOL, "record: cannot lock the pane records");
@@ -354,8 +354,11 @@ fn cpu_sample() {
     };
     let file = path_or_home("DISPATCH_CPU_SAMPLES", ".cache/fleet-dispatch/cpu-samples");
     let _ = file.parent().map(fs::create_dir_all);
-    let kept = samples(&text(&file), clock::now(), &jiffies);
-    let _ = replace(&file, &kept);
+    let Some(old) = crate::store::read_or_set_aside(&file) else {
+        return;
+    };
+    let kept = samples(&old, clock::now(), &jiffies);
+    report_write(&file, replace(&file, &kept));
 }
 
 /// The sample file: its lines still inside the span, then this one.
@@ -456,7 +459,9 @@ fn worker_records(names: &[String], env: &Env) {
 /// would leave the drift where it was.
 fn worker_record_one(name: &str, dir: &Path, env: &Env) {
     let cursor = dir.join(name);
-    let cur = text(&cursor);
+    let Some(cur) = crate::store::read_or_set_aside(&cursor) else {
+        return;
+    };
     let secs = WORKER_RECORD_SECS.to_string();
     let read = r#"f="$HOME/.local/state/notes/ingest.jsonl"; [ -r "$f" ] && awk -v c="$1" 'substr($0, 8, length(c)) >= c' "$f""#;
     let host_run = hosts::host_run();
@@ -641,17 +646,25 @@ fn take_rewind(ingest: &str, rewound: &Path) {
         "{}.rewound",
         ingest.strip_suffix(".jsonl").unwrap_or(ingest)
     );
+    // Read before the mark is taken: an unread pull.rewound leaves both for the next read.
+    let Some(kept) = crate::store::read_or_set_aside(rewound) else {
+        return;
+    };
     let taken = PathBuf::from(format!("{mark}.{}", std::process::id()));
     if fs::rename(&mark, &taken).is_err() {
         return;
     }
-    let lowest = [text(rewound), text(&taken)]
+    let lowest = [kept, text(&taken)]
         .iter()
         .flat_map(|t| t.lines())
         .filter_map(|l| l.trim().parse::<u64>().ok())
         .min();
     if let Some(low) = lowest {
-        let _ = replace(rewound, format!("{low}\n"));
+        if !report_write(rewound, replace(rewound, format!("{low}\n"))) {
+            // not kept, so the mark goes back for the next read
+            let _ = fs::rename(&taken, &mark);
+            return;
+        }
     }
     let _ = fs::remove_file(taken);
 }
@@ -824,7 +837,7 @@ fn pull_here(dir: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fleet_base::test_util::{write, Scratch};
+    use fleet_base::test_util::{calls::Script, write, Scratch};
 
     #[test]
     fn a_world_joins_its_claude_panes_and_lists_the_rest_empty() {
@@ -881,6 +894,22 @@ mod tests {
     }
 
     #[test]
+    fn a_rewind_mark_stays_until_its_lowest_byte_is_kept() {
+        let s = Scratch::new("record-rewind");
+        let ingest = s.0.join("ingest.jsonl").display().to_string();
+        let (mark, rewound) = (s.0.join("ingest.rewound"), s.0.join("pull.rewound"));
+        fs::write(&mark, "70\n").unwrap();
+        fs::create_dir(&rewound).unwrap(); // there, and no file to read
+        take_rewind(&ingest, &rewound);
+        assert_eq!(text(&mark), "70\n");
+        fs::remove_dir(&rewound).unwrap();
+        fs::write(&rewound, "40\n").unwrap();
+        take_rewind(&ingest, &rewound);
+        assert_eq!(text(&rewound), "40\n");
+        assert!(!mark.exists());
+    }
+
+    #[test]
     fn a_record_with_no_instance_names_none() {
         assert_eq!(recorded_instance(r#"{"panes":[]}"#), None);
         assert_eq!(recorded_instance(r#"{"instance":""}"#), None);
@@ -908,5 +937,81 @@ mod tests {
             samples("100 1 2 -\n699 1 2 -\nshort\n", 700, "3 4 -"),
             "699 1 2 -\n700 3 4 -\n"
         );
+    }
+
+    /// One minute's record of `hub`, whose server answers as INST (empty: none answers) with one pane, that of
+    /// conversation ID; the pages it sent. `joined` false: agent-panel's list did not read.
+    fn minute(panes: &Path, inst: &str, id: &str, joined: bool) -> Vec<String> {
+        let s = Script::new();
+        let gone = i32::from(inst.is_empty());
+        s.env("FLEET_BOOT_TIME", "1")
+            .on("tmux -L hub display-message", gone, inst, "")
+            .ok("tmux -L hub list-panes", "%1\ts\tw\t/a\n")
+            .ok("logger", "")
+            .ok("agent-notify", "");
+        let row = format!(r#"{{"pane":"hub/%1","session_id":"{id}"}}"#);
+        let panel = json::slurp(&row, "panel").unwrap();
+        record_world(panes, "hub", joined.then_some(panel.as_slice()));
+        let paged = s.log().into_iter();
+        paged.filter(|l| l.starts_with("agent-notify")).collect()
+    }
+
+    /// The conversation of the first pane FILE records, none when there is no such file.
+    fn first(panes: &Path, file: &str) -> Option<String> {
+        let doc = json::parse(&fs::read_to_string(panes.join(file)).ok()?)?;
+        Some(doc.at("panes").items().first()?.at("claude").text())
+    }
+
+    #[test]
+    fn a_dead_server_pages_once_and_its_last_record_is_kept_for_restore() {
+        let d = Scratch::new("record-dead");
+        assert!(minute(&d.0, "10 1000\n", "c1", true).is_empty());
+        // a list that did not read keeps the last record
+        assert!(minute(&d.0, "10 1000\n", "c2", false).is_empty());
+        assert_eq!(first(&d.0, "hub.json").as_deref(), Some("c1"));
+        // the death shows without the list too
+        let paged = minute(&d.0, "", "c2", false);
+        let died = "agent-notify -p high -t tmux hub server died 1 conversation(s) were on it";
+        assert!(paged.len() == 1 && paged[0].starts_with(died), "{paged:?}");
+        assert_eq!(first(&d.0, "hub.lost.json").as_deref(), Some("c1"));
+        assert!(!d.0.join("hub.json").exists());
+        assert!(minute(&d.0, "", "c2", true).is_empty());
+    }
+
+    #[test]
+    fn a_restart_between_two_records_is_a_death_and_an_empty_one_keeps_the_lost_record() {
+        let d = Scratch::new("record-restart");
+        minute(&d.0, "10 1000\n", "c1", true);
+        assert_eq!(minute(&d.0, "11 2000\n", "", true).len(), 1);
+        assert_eq!(first(&d.0, "hub.lost.json").as_deref(), Some("c1"));
+        assert_eq!(first(&d.0, "hub.json").as_deref(), Some(""));
+        let paged = minute(&d.0, "", "", true);
+        assert!(paged[0].contains("died 0 conversation(s)"), "{paged:?}");
+        assert_eq!(first(&d.0, "hub.lost.json").as_deref(), Some("c1"));
+        assert!(!d.0.join("hub.json").exists());
+    }
+
+    #[test]
+    fn the_minute_record_walks_again_only_while_wakes_are_owed_and_the_budget_has_room() {
+        let d = Scratch::new("record-tick");
+        fs::create_dir_all(d.0.join("panes")).unwrap();
+        let walked = |rc: i32, room: &str| {
+            let s = Script::new();
+            s.env("FLEET_DISPATCH_DIR", &d.0.to_string_lossy())
+                .on("agent-core wake room", rc, room, "")
+                .ok(
+                    "systemctl --user start --no-block fleet-restore.service",
+                    "",
+                );
+            restore_tick();
+            s.count("systemctl") > 0
+        };
+        assert!(!walked(0, "3\n"));
+        write(&d.0.join("panes/.restore-owed"), "2\n");
+        assert!(walked(0, "3\n"));
+        // no room, a budget that does not read and one that names no number start nothing
+        for (rc, room) in [(0, "0\n"), (2, "3\n"), (0, "")] {
+            assert!(!walked(rc, room), "{rc} {room:?}");
+        }
     }
 }

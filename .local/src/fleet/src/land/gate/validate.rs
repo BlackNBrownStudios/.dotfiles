@@ -11,7 +11,7 @@ use crate::ancestry::{is_ancestor, merges_clean};
 use crate::judge;
 use crate::kept::Tool;
 use crate::land::protected::Ask;
-use crate::land::validate::{validate_slug, verb};
+use crate::land::stage::{validate_slug, verb, worker_slug};
 use crate::land::verdict::{hold_by, marked, By, Hold};
 use fleet_base::json::Value;
 
@@ -29,6 +29,12 @@ pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
     let Some(why) = why else {
         return Ok(());
     };
+    let target = route(c, def, &mut facts, &mut Seen::default())?
+        .stage
+        .clone();
+    if target != REVIEW {
+        return other_worker(c, def, &target, &why, &facts);
+    }
     claim(c)?;
     let pr = c.pr.clone();
     let Some(vslug) = own_validate(c) else {
@@ -48,6 +54,7 @@ pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
         };
         if let Posted::Verdict(v) = got {
             judged(c, &vslug, vit, &v, &why)?;
+            super::stage::after_review(c, def)?;
             return passed(c, def, &mut facts);
         }
         if live(vit) {
@@ -67,11 +74,23 @@ pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
         }
     }
     let vslug = validate_slug(&c.item, &c.head);
-    if let Err(e) = file(c, &vslug, &why) {
+    if let Err(e) = file(c, &vslug, &why, REVIEW, &facts) {
         // gate: al-validate-gate
         return fail("validate", format!("#{pr} needs a second agent's review ({why}), and its validate item could not be filed: {e}"));
     }
     wait(c, &format!("#{pr} needs a second agent's review ({why}), so it merges only on a pass: queued {vslug}, whose session reviews it and lands it on a pass"))
+}
+
+fn other_worker(c: &Ctx, def: &Factory, target: &str, why: &str, facts: &Facts) -> Gate {
+    if super::stage::continue_workers(c, def)? {
+        return Ok(());
+    }
+    let slug = worker_slug(target, &c.item, &c.head);
+    file(c, &slug, why, target, facts).or_else(|e| fail("stage", e))?;
+    wait(
+        c,
+        &format!("#{} waits on factory stage {target}: {slug}", c.pr),
+    )
 }
 
 /// Why this PR waits on a second agent, by the land rule a ready head the review has not passed takes; None, said,
@@ -140,7 +159,7 @@ fn why(c: &Ctx, def: &Factory) -> Gate<(Option<String>, Facts)> {
 /// A rule that lands an unproven run with no review: refused, so a definition that names no rule for `unproven`
 /// fails closed rather than landing a free model's work unread.
 fn lands_unproven(rule: &Route, facts: &Facts) -> bool {
-    rule.stage == DONE && facts.unproven == Some(true) && facts.reviewed != Some(true)
+    rule.stage != REVIEW && facts.unproven == Some(true) && facts.reviewed != Some(true)
 }
 
 /// What a rule read that the landing reads only when a rule names it: the label gate-guard names, when the PR has it.
@@ -169,10 +188,6 @@ fn route<'a>(c: &Ctx, def: &'a Factory, facts: &mut Facts, seen: &mut Seen) -> G
         if lands_unproven(r, facts) {
             // gate: al-validate-gate
             return fail("validate", format!("#{pr} is the run of a free model model-lane has not promoted for its class ({}), and no land rule in the factory definition sends it to review", c.of("trainee")));
-        }
-        if r.stage != DONE && r.stage != REVIEW {
-            // gate: al-validate-gate
-            return fail("validate", format!("the factory definition's land rules send #{pr} to {}, a stage agent-land does not run", r.stage));
         }
         return Ok(r);
     }
@@ -349,9 +364,10 @@ fn judged(c: &Ctx, vslug: &str, vit: &Value, verdict: &Verdict, why: &str) -> Ga
 }
 
 /// Files the validate item for this head and points the author item's validate: at it.
-fn file(c: &Ctx, vslug: &str, why: &str) -> Result<(), String> {
+fn file(c: &Ctx, vslug: &str, why: &str, target: &str, facts: &Facts) -> Result<(), String> {
     let mut args = vec!["validate", &c.item, "--pr", &c.pr_ref, "--head", &c.head];
-    args.extend(["--why", why]);
+    let facts = facts.json()?;
+    args.extend(["--why", why, "--stage", target, "--facts", &facts]);
     if !c.fj.is_empty() {
         args.extend(["--forgejo", &c.fj]);
     }
@@ -364,7 +380,11 @@ fn file(c: &Ctx, vslug: &str, why: &str) -> Result<(), String> {
     if r.rc != 0 {
         return Err(last(&r));
     }
-    c.aq_do(&["set", &c.item, &format!("validate={vslug}")])
+    if target == REVIEW {
+        c.aq_do(&["set", &c.item, &format!("validate={vslug}")])
+    } else {
+        c.aq_do(&["set", &c.item, &format!("factory_next={vslug}")])
+    }
 }
 
 /// Exit 5 with the author's running item parked in review/, where it waits on the validate item's verdict, as
@@ -504,6 +524,7 @@ mod tests {
             ..Facts::default()
         };
         assert!(lands_unproven(&to(DONE), &on(Some(true), Some(false))));
+        assert!(lands_unproven(&to("audit"), &on(Some(true), Some(false))));
         // NEGATIVE CONTROL: to review, after a pass, a promoted run, or an unread fact, it is no hit
         assert!(!lands_unproven(&to(REVIEW), &on(Some(true), Some(false))));
         assert!(!lands_unproven(&to(DONE), &on(Some(true), Some(true))));

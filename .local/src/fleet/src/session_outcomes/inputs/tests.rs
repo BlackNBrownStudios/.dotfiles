@@ -129,13 +129,8 @@ fn a_clone_is_keyed_by_its_store_name_and_one_on_another_host_is_left_out() {
         ("other", "https://git.other.test/o/x.git"),
     ] {
         let dir = d.0.join(name).display().to_string();
-        for args in [
-            &["init", "-q", &dir][..],
-            &["-C", &dir, "remote", "add", "origin", url],
-        ] {
-            let words = [&["git"], args].concat();
-            assert!(crate::child::plain(&words).ok());
-        }
+        agent_core::git_fixture::git(&d.0, &["init", "-q", &dir]);
+        agent_core::git_fixture::git(&dir, &["remote", "add", "origin", url]);
         paths.push(format!(r#""{dir}":"{name}""#));
     }
     let map = format!(

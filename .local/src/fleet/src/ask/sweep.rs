@@ -551,7 +551,7 @@ fn save_marks(since: &Path, marks: &str, msgs: &[Msg]) {
         .map(|m| (m.file.as_str(), m.ts.as_str()))
         .collect();
     let merged = merge_marks(marks, &new, &lookback_floor(clock::now_f64() as i64));
-    let _ = agent_core::files::replace(since, merged);
+    agent_core::files::report_write(since, agent_core::files::replace(since, merged));
 }
 
 fn from_of(marks: &str, file: &str, floor: &str) -> String {

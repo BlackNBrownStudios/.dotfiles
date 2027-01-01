@@ -1,13 +1,11 @@
 //! The per-host intake ledger: every agent row a host added or filed on a board, one
 //! `<host>/<local day>.jsonl` a day under `p.intake_ledger` (`~/.agent/intake`, in the agent store,
 //! which store-sync carries to every host). The chain event log is per machine, so `notes log` and
-//! the daily note's Intake add the rows other hosts filed from here ([`elsewhere`]); without it the
-//! workstation's record missed every row razer's inbox-triage filed (2026-12-07). It also keeps the
-//! improvements `notes improve` wrote (no host's record held another's: 90 lines reached
-//! `improvements.md` from 2026-12-08 on and `notes log` showed none, ar-8792) and the verdicts that
-//! turned a proposal away, which the keyed outbox dedupe reads on every host. And it keeps the
-//! dispatch steps ([`is_dispatch_step`]), which store-sync's pull feed hands to coord-watch
-//! on every other host.
+//! the daily note's Intake add the rows other hosts filed from here ([`elsewhere`]); without it one
+//! host's record misses every row another host's inbox-triage filed. It also keeps the improvements
+//! `notes improve` wrote and the verdicts that turned a proposal away, which the keyed outbox
+//! dedupe reads on every host. And it keeps the dispatch steps ([`is_dispatch_step`]), which
+//! store-sync's pull feed hands to coord-watch on every other host.
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
@@ -36,8 +34,8 @@ fn is_improvement(e: &Event) -> bool {
 const DISPATCH_STAGES: [&str; 3] = ["dispatch", "promote", "land"];
 
 /// Whether `e` is a dispatch step ([`DISPATCH_STAGES`]). Only the writing host's record
-/// holds one: the lease holder imports its workers' lines and no host imports the holder's, so a
-/// coordinator on any other machine never saw a requeue, a reap, a hold or a failed land (ar-10587).
+/// holds one: the lease holder imports its workers' lines and no host imports the holder's, so
+/// without this a coordinator on any other machine sees no requeue, reap, hold or failed land.
 fn is_dispatch_step(e: &Event) -> bool {
     e.stage
         .as_deref()
@@ -53,7 +51,7 @@ pub(crate) const KEEP_DAYS: i64 = 8; // mechanism: covers a week's log read plus
 fn dir(p: &Profile) -> Option<std::path::PathBuf> {
     static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let host = HOST.get_or_init(|| {
-        let h = crate::config::detect_hostname();
+        let h = crate::config::system_hostname();
         h.split('.').next().unwrap_or_default().to_string()
     });
     (!host.is_empty()).then(|| p.intake_ledger.join(host))
@@ -64,7 +62,7 @@ fn dir(p: &Profile) -> Option<std::path::PathBuf> {
 /// away a proposal an automated writer made
 /// ([`crate::outbox::turns_away`], a line with its `#from/` tag: the person's own capture stays
 /// off the synced store), or a dispatch step ([`is_dispatch_step`]). The keyed dedupe reads it ([`verdicts_elsewhere`]), so a row one host's
-/// triage dropped is not proposed again from another (ar-8529). The first write of a day deletes this host's files past [`KEEP_DAYS`]. Best
+/// triage dropped is not proposed again from another. The first write of a day deletes this host's files past [`KEEP_DAYS`]. Best
 /// effort, like [`ingest::record`], which calls it.
 pub(crate) fn note(p: &Profile, e: &Event) {
     let row =
@@ -168,7 +166,7 @@ pub(crate) fn elsewhere(
 
 /// Every event the other hosts' ledgers keep whose local day is in `from..=to`, rows and verdicts
 /// alike, for `notes log --trace`: a plan's `epic: new` proposal waits on triage's verdict, which
-/// only the triager's record holds, so the trace reads it here on every machine (ar-8474).
+/// only the triager's record holds, so the trace reads it here on every machine.
 pub(crate) fn for_trace(
     p: &Profile,
     from: chrono::NaiveDate,
@@ -263,7 +261,7 @@ mod tests {
 
     #[test]
     fn an_improvement_kept_on_another_host_reaches_this_hosts_log_once() {
-        // ar-8792: 90 lines reached a project's improvements.md from another host and `notes log
+        // 90 lines reached a project's improvements.md from another host and `notes log
         // --action improvement` here showed none, since only that host's record held the event.
         let base = std::env::temp_dir().join(format!("ledger-improve-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -369,7 +367,7 @@ mod tests {
 
     #[test]
     fn an_epic_proposal_dropped_on_one_host_reads_dropped_in_anothers_trace_not_pending() {
-        // ar-8474: a plan approved here proposed its epic (the outbox line, in this record); the
+        // A plan approved here proposed its epic (the outbox line, in this record); the
         // triage host dropped it, and only its own record held the drop, so here it read pending.
         let base = std::env::temp_dir().join(format!("ledger-trace-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -419,7 +417,7 @@ mod tests {
 
     #[test]
     fn a_dispatch_step_is_ledgered_and_stays_out_of_the_logs_rows() {
-        // ar-10587: a reap's requeue on the lease holder reached only its own record, so a
+        // A reap's requeue on the lease holder reached only its own record, so a
         // coordinator on another machine never woke on it.
         let dir = std::env::temp_dir().join(format!("gate-ledger-chain-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

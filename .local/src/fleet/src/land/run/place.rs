@@ -18,13 +18,18 @@ const CLONE_KEEP: Duration = Duration::from_secs(8 * 86400); // mechanism: `find
 /// What the gates read of a repo: tests/pr-files.sh, the workflows, its CI docs.
 const CONE: &str = ".github .agent-land config docs scripts tests";
 
-/// Work from DIR. `$PWD` moves with it, which a child reads before it asks the kernel.
+/// Work from DIR. `$PWD` moves with it, which a child reads before it asks the kernel, and
+/// so does a fleet verb run in this process: both are the whole process's, and a landing has one thread.
 pub(super) fn enter(dir: &str) -> std::io::Result<()> {
     #[cfg(test)]
     if Path::new(dir).is_dir() && fleet_base::test_util::calls::entered(dir) {
         return Ok(());
     }
     std::env::set_current_dir(dir)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves with the process directory; a landing has one thread"
+    )]
     std::env::set_var("PWD", std::env::current_dir()?);
     Ok(())
 }
@@ -526,17 +531,11 @@ mod tests {
 
     /// A repo and a worktree of it, as `wt` cuts one.
     fn trees(s: &Scratch) -> (String, String) {
+        use agent_core::git_fixture::git;
         let [main, wt] = ["main", "wt"].map(|d| s.0.join(d).display().to_string());
-        let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        git(&["init", "-q", &main]).unwrap();
-        git(&[
-            &["-C", &main][..],
-            &who,
-            &["commit", "-q", "--allow-empty", "-m", "init"],
-        ]
-        .concat())
-        .unwrap();
-        git(&["-C", &main, "worktree", "add", "-q", "--detach", &wt]).unwrap();
+        git(&s.0, &["init", "-q", &main]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&main, &["worktree", "add", "-q", "--detach", &wt]);
         (main, wt)
     }
 

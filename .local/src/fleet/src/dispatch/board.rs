@@ -189,6 +189,7 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stage_check::rollup_title;
     use fleet_base::json;
 
     #[test]
@@ -209,6 +210,8 @@ mod tests {
         // and a board with no rollup scopes nothing.
         let moved = format!("{board}\ngs-18\t- [ ] fix: the menu #of/gs-20");
         assert_eq!(draft_scope(&moved), ["gs-4", "gs-24"]);
+        let filed = format!("gs-5\t- [ ] {} #of/gs-1 #size/m", rollup_title("dev"));
+        assert_eq!(draft_scope(&filed), ["gs-5"]);
         assert!(draft_scope("gs-1\t- [ ] feat: x #of/gs-2\n").is_empty());
         assert!(draft_scope("").is_empty());
     }

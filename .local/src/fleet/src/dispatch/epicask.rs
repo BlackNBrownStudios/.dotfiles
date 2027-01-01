@@ -11,8 +11,8 @@
 
 use super::key_text;
 use super::op::text_out;
-use super::stuck::ask_post;
 use super::sys::{self, TOOL};
+use crate::ask::forqueue::ask_post;
 use crate::queue::asktool::Post;
 use crate::queue::story::project_board;
 use agent_core::asks::{files, root, Ask, Scope};

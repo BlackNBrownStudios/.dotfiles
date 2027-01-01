@@ -12,10 +12,11 @@ use crate::planlinks::{Commands, Feeds};
 use crate::queue::moveverbs::Ends;
 use fleet_base::json::{self, Value};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-pub use crate::dispatch_constants::TOOL;
+pub use crate::dispatch_constants::{logline, map_path, TOOL};
+pub use crate::queue::calls::{call_ran, last_line, queue, queue_read, show};
 pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is missing or lost a key
 
 /// `argv` set up to outlive this process: a child that can (a tmux server, a pull, a worktree's
@@ -288,8 +289,6 @@ pub fn own_tool() -> String {
         .map_or_else(|_| TOOL.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
-/// logline: one journal line under fleet-dispatch's tag; a logger that fails drops it, as the
-/// bash's `|| :` did.
 /// The systemd-run words that start CMD in the transient user unit UNIT, collected when it ends, from `/`, with this
 /// PATH and each `NAME=value` of ENV: it returns once started and outlives the pass's oneshot cgroup, and a second
 /// start while UNIT runs fails.
@@ -314,35 +313,9 @@ pub fn unit_words(unit: &str, env: &[String], cmd: &[&str]) -> Vec<String> {
     w
 }
 
-pub fn logline(msg: &str) {
-    run(&["logger", "-t", TOOL, "--", msg], &Opt::silent());
-}
-
 /// `claude-acct <args>`, run in this process: its exit and both streams.
 pub fn acct(args: &[&str]) -> Ran {
     call_ran(crate::acct::TOOL.call(args))
-}
-
-/// `agent-queue <args>`, run in this process and not started yet.
-pub fn queue(args: &[&str]) -> Call {
-    crate::queue::TOOL.call(args)
-}
-
-/// What a call left, both streams kept, as a child's.
-pub fn call_ran(call: Call) -> Ran {
-    let r = call.run();
-    Ran {
-        code: r.rc,
-        out: r.out,
-        err: r.err,
-    }
-}
-
-/// `$(agent-queue <args> 2>/dev/null)`: its stdout, the trailing newlines cut, and its exit.
-pub fn queue_read(args: &[&str]) -> Ran {
-    let mut r = call_ran(queue(args));
-    r.out.truncate(r.out.trim_end_matches('\n').len());
-    r
 }
 
 /// The items of one `agent-queue list --json`, None when the list was not read whole.
@@ -376,15 +349,6 @@ pub fn cancel_item(slug: &str, why: &str) -> i32 {
     ]))
 }
 
-/// `agent-queue show <slug> --json`: the item, None when the queue has none or answers no JSON.
-pub fn show(slug: &str) -> Option<Value> {
-    let r = queue_read(&["show", slug, "--json"]);
-    if !r.ok() {
-        return None;
-    }
-    json::parse(&r.out)
-}
-
 /// `agent-queue show <slug> --json --sizes`: the item with the size of the board row it
 /// works (a trainee row's may live on its board row alone), None as `show` is.
 pub fn show_sized(slug: &str) -> Option<Value> {
@@ -397,29 +361,6 @@ pub fn item_state(slug: &str) -> String {
     show(slug)
         .map(|it| crate::dispatch::key_text(&it, "state"))
         .unwrap_or_default()
-}
-
-/// The last line a failed child printed, as `${out##*$'\n'}` reads its `2>&1`: stderr's when it
-/// said anything there, else stdout's.
-pub fn last_line(r: &Ran) -> String {
-    let text = if r.err.trim().is_empty() {
-        &r.out
-    } else {
-        &r.err
-    };
-    let text = text.trim_end_matches('\n');
-    text.rsplit('\n').next().unwrap_or("").to_string()
-}
-
-/// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
-/// else `$PROJECT_MAP_FILE` (`agent-core project map-file`), else the stowed one.
-pub fn map_path() -> PathBuf {
-    let set = |k: &str| crate::env_set(k).map(PathBuf::from);
-    set("DISPATCH_PROJECT_MAP")
-        .or_else(|| set("PROJECT_MAP_FILE"))
-        .unwrap_or_else(|| {
-            agent_core::session::home().join(".config/shared-hooks/project-map.json")
-        })
 }
 
 /// The project map (project-map.json), null when unreadable.

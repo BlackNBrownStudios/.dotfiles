@@ -13,7 +13,7 @@ use super::{dry, Gate, Land};
 use crate::land::gate::ctx::run;
 use crate::land::gate::{fail, item, ledger};
 use crate::land::plumb::lastline;
-use crate::land::validate::validate_slug;
+use crate::land::stage::validate_slug;
 use crate::queue::itemevent::chain_event;
 use crate::queue::items::row_key;
 

@@ -561,6 +561,15 @@ pub fn pull_closed_after(pass: &mut Pass) -> Result<i32, String> {
 
 // --- restore ---------------------------------------------------------------------------------------------------
 
+/// The spin-down store, where a window asked to close leaves its marker; None when it does not resolve.
+fn spin_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = fleet_base::test_util::calls::var("AGENT_STORE_DIR") {
+        return Some(Path::new(&root).join("spin-down"));
+    }
+    agent_core::store::dir("spin-down").ok()
+}
+
 /// lib/restore.sh:19 `wound_down`: it asked to close: armed, or fired since its window last showed in a record.
 /// wind-down disarm clears both on the next prompt, so a conversation taken up again is reopened.
 fn wound_down(id: &str, spin: &Path) -> bool {
@@ -679,7 +688,7 @@ fn alive_at(at: &str) -> Option<String> {
 /// spin-down store do not read: that record is not in `restore_walked`, so it stays owed and the minute record walks
 /// it again.
 fn restore_world(pass: &mut Pass, f: &Path, dry: bool) -> i32 {
-    let Ok(spin) = agent_core::store::dir("spin-down") else {
+    let Some(spin) = spin_dir() else {
         return 2;
     };
     let Ok(walked) = fs::read(f) else {
@@ -693,7 +702,7 @@ fn restore_world(pass: &mut Pass, f: &Path, dry: bool) -> i32 {
     let mut walk = Walk {
         srv,
         alive: alive_at(record.str_at("at")),
-        pane_file: std::env::temp_dir().join(format!("fleet-restore-pane-{}", std::process::id())),
+        pane_file: f.with_file_name(format!(".restore-pane-{}", std::process::id())),
         dry,
         failed: 0,
         opened: 0,
@@ -1052,14 +1061,14 @@ fn restore_pace(pass: &Pass, server: &str) {
                 say(TOOL, "restore: could not set the restore hold");
             }
         }
-        let _ = fs::write(&marker, format!("{owed}\n"));
+        agent_core::files::report_write(&marker, fs::write(&marker, format!("{owed}\n")));
         emit(format!(
             "restore: {owed} wait for the wake budget; the minute record wakes the next on CLEAR"
         ));
     } else if server.is_empty() && unwalked_lost(&panes_dir(), &pass.restore_walked) {
         // A lost record this walk never read (restore --defer handed it over while the walk ran, or the running
         // sessions could not be read) is still owed.
-        let _ = fs::write(&marker, "0\n");
+        agent_core::files::report_write(&marker, fs::write(&marker, "0\n"));
     } else if server.is_empty() {
         let _ = fs::remove_file(&marker);
         if field("by: ") == RESTORE_BY && run(&["agent-hold", "release", "restore"], &MUTE).ok() {
@@ -1220,6 +1229,9 @@ fn restore_words(words: &[&str]) -> Result<RestoreWords, i32> {
     }
     Ok(w)
 }
+
+#[cfg(test)]
+mod walk_tests;
 
 #[cfg(test)]
 mod tests {

@@ -2,7 +2,7 @@
 //! call to `store` (cli.rs) or to one of [`VERBS`].
 //! The read verbs (P222: `verdicts`, `report`, `item-tier` and `stopped`) live here:
 //! each loads the dispatch conf (dispatch_conf.rs), reads the files its bash did, and prints what reads.rs
-//! computes. adopt-prs and validate (adopt.rs, land/validate.rs) load what their bash did from the same
+//! computes. adopt-prs and validate (adopt.rs, land/stage.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
 //! and covered are P256's (stats.rs, covered.rs); serve-events is events.rs; the ladder verbs are P220's (ladder.rs,
 //! runend.rs, rollup_pass.rs, direct.rs); run-oomed is hostlive.rs; the trainee verbs are P225's (trainee_verbs.rs); promote is
@@ -25,7 +25,8 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("record", crate::dispatch::record::verb),
     ("stopped", stopped),
     ("adopt-prs", crate::dispatch::adopt::verb),
-    ("validate", crate::land::validate::verb),
+    ("validate", crate::land::stage::verb),
+    ("stage-finish", crate::land::stage_finish::verb),
     // kit, which a fleet worker answers for the dispatching machine (worker), and hosts, which
     // reads the last probe's snapshot, or every worker now (entry.rs hosts_live_verb).
     ("kit", crate::dispatch::worker::kit),

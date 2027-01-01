@@ -15,7 +15,7 @@ use super::mergeask::short;
 use super::op::{item, text_out, Ops};
 use super::sys::{forge_pr, is_repo_ref, logline, pr_dir, split_ref};
 use crate::child::{run, Opt};
-use crate::land::validate::plan_land_args;
+use crate::land::stage::plan_land_args;
 use fleet_base::json::Value;
 
 pub(crate) const OPS: &Ops = &[("headless-land", &["--held", "--remote"], 3, |c| {

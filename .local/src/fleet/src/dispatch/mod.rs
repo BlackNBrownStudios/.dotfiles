@@ -2,7 +2,7 @@
 //! the port plan); each phase ports the functions of one call-depth band into this module and the
 //! bash reaches them through `fleet-dispatch store <op>` (cli); a verb whose bash is gone runs
 //! native, listed in verbs. Two PR verbs: adopt-prs, the owner item of a stranded or blocked PR
-//! (adopt), and validate, a second agent's review of a PR head (land::validate, its one caller's module), with the workflow-scope
+//! (adopt), and validate, a second agent's review of a PR head (land::stage, its one caller's module), with the workflow-scope
 //! tag a requeue stamps (scope); the ladder's verbs (ladder, runend, rollup_pass, direct).
 //! Reap's row closers are closers, its orphan sweep orphans, its asks' holds askhome and the items it cannot settle stuck; the gates that
 //! follow a dropped row's work are movedgates, and the Inbox lines to shape inboxplan.
@@ -76,6 +76,7 @@ pub mod restore;
 pub mod rollup;
 pub mod rollup_pass;
 pub mod roundnext;
+mod roundtail;
 mod route;
 mod routerows;
 pub mod rowfacts;
@@ -116,6 +117,7 @@ pub mod walkload;
 pub mod worker;
 
 // What the pass reads before a start: the gates, the leases, the load, the marks and the board snapshots.
+mod blocker;
 pub mod claude_start;
 pub mod gate;
 pub mod gateway;

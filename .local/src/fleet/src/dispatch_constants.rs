@@ -197,6 +197,26 @@ pub fn output(name: Option<&str>) -> Result<String, String> {
     }
 }
 
+/// logline: one journal line under fleet-dispatch's tag; a logger that fails drops it, as the
+/// bash's `|| :` did.
+pub fn logline(msg: &str) {
+    crate::child::run(
+        &["logger", "-t", TOOL, "--", msg],
+        &crate::child::Opt::silent(),
+    );
+}
+
+/// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
+/// else `$PROJECT_MAP_FILE` (`agent-core project map-file`), else the stowed one.
+pub fn map_path() -> std::path::PathBuf {
+    let set = |k: &str| crate::env_set(k).map(std::path::PathBuf::from);
+    set("DISPATCH_PROJECT_MAP")
+        .or_else(|| set("PROJECT_MAP_FILE"))
+        .unwrap_or_else(|| {
+            agent_core::session::home().join(".config/shared-hooks/project-map.json")
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
