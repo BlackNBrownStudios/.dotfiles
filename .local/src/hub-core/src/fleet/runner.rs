@@ -14,6 +14,9 @@
 //!
 //! A runner with no run in the window is an empty `runs`, not an error; an unknown name is.
 
+use agent_core::day;
+use fleet_base::clock;
+
 use super::*;
 use crate::display::{Notes, Shown};
 use crate::outbox::Step;
@@ -324,10 +327,8 @@ fn own_calls(
     errors: &mut Vec<String>,
 ) -> (Vec<(String, Call, String)>, PageCalls) {
     let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
-    let (calls_text, cut) = tail(&paths.calls, CALLS_WEEK_TAIL).unwrap_or_else(|e| {
-        errors.push(format!("calls: {e}"));
-        Default::default()
-    });
+    let (calls_text, cut, unread) = rotated::tail(&paths.calls, CALLS_WEEK_TAIL);
+    errors.extend(unread.map(|e| format!("calls: {e}")));
     // The file is in write order, so its first line is the tail's oldest. Only this runner's
     // lines are parsed: a name is `valid`, so its line carries it unescaped.
     let oldest = calls_text
@@ -545,29 +546,24 @@ type Runs = (Vec<Job>, u32, u32, u32, Vec<Day>, Option<i64>);
 /// The runner's ledger runs in the window, a running one from its sidecar first, newest first.
 fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
     let ledger = paths.jobs.agentctl.join("runs.jsonl");
-    let mut mine: Vec<Job> = match jobs::read_or_empty(&ledger) {
-        Ok(t) => {
-            let (all, bad) = jobs::parse_agentctl_ledger(&t, at - RUN_DAYS * DAY);
-            if bad > 0 {
-                errors.push(format!(
-                    "runs: {bad} unreadable line(s) in {} skipped",
-                    ledger.display()
-                ));
-            }
-            all.into_iter().filter(|j| j.job == name).collect()
-        }
-        Err(e) => {
-            errors.push(format!("runs: {e}"));
-            vec![]
-        }
-    };
+    let since = at - RUN_DAYS * DAY;
+    let (text, unread) = rotated::runs(&ledger, since as f64);
+    errors.extend(unread.map(|e| format!("runs: {e}")));
+    let (all, bad) = jobs::parse_agentctl_ledger(&text, since);
+    if bad > 0 {
+        errors.push(format!(
+            "runs: {bad} unreadable line(s) in {} skipped",
+            ledger.display()
+        ));
+    }
+    let mut mine: Vec<Job> = all.into_iter().filter(|j| j.job == name).collect();
     mine.sort_by_key(|j| std::cmp::Reverse(j.finished));
-    let today = local_day(at);
+    let today = day::parse(&clock::local_day(at));
     let mut days: Vec<Day> = (0..RUN_DAYS)
         .rev()
-        .filter_map(|i| today.map(|d| d - chrono::Days::new(i as u64)))
+        .filter_map(|i| today.map(|d| day::add(d, -i)))
         .map(|d| Day {
-            day: d.format("%m-%d").to_string(),
+            day: day::text_as(d, "%m-%d"),
             ..Default::default()
         })
         .collect();
@@ -575,11 +571,13 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
     for j in &mine {
         total += 1;
         failed += u32::from(j.ok == Some(false));
-        let Some(d) = j.finished.and_then(local_day) else {
+        let Some(key) = j.finished.map(clock::local_day) else {
             continue;
         };
-        let key = d.format("%m-%d").to_string();
-        if let Some(b) = days.iter_mut().find(|b| b.day == key) {
+        if let Some(b) = days
+            .iter_mut()
+            .find(|b| b.day == crate::text::short_day(&key))
+        {
             b.runs += 1;
             b.failed += u32::from(j.ok == Some(false));
         }
@@ -590,10 +588,6 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
     let since = running.as_ref().and_then(|j| j.started);
     mine.splice(0..0, running);
     (mine, total, older, failed, days, since)
-}
-
-fn local_day(t: i64) -> Option<chrono::NaiveDate> {
-    Local.timestamp_opt(t, 0).single().map(|d| d.date_naive())
 }
 
 /// The run in flight, from the `run` sidecar agentctl writes at a start and removes at the stop:
@@ -611,6 +605,7 @@ fn running(state: &Path, name: &str, at: i64) -> Option<Job> {
         name: name.to_string(),
         out: (n(2), None),
         err: (n(3), None),
+        ran: None,
     });
     if let Some(inv) = f.get(1).filter(|v| **v != "-") {
         j.detail = Shown::note(&format!("inv {}", &inv[..inv.len().min(8)]));
@@ -937,9 +932,7 @@ mod tests {
     }
 
     fn iso(t: i64) -> String {
-        DateTime::<chrono::Utc>::from_timestamp(t, 0)
-            .unwrap()
-            .to_rfc3339()
+        clock::utc_iso(t)
     }
 
     fn ledger(
@@ -1143,7 +1136,8 @@ mod tests {
             Some(jobs::LogRef::Runner {
                 name: "inbox-triage".into(),
                 out: (40, None),
-                err: (7, None)
+                err: (7, None),
+                ran: None,
             })
         );
         assert_eq!(
@@ -1151,7 +1145,8 @@ mod tests {
             Some(jobs::LogRef::Runner {
                 name: "inbox-triage".into(),
                 out: (20, Some(40)),
-                err: (0, Some(0))
+                err: (0, Some(0)),
+                ran: Some((T - 3600, T - 3570)),
             })
         );
         assert_eq!((r.runs_total, r.failed_total), (2, 1));

@@ -270,7 +270,7 @@ impl Run {
         let mut c = self.g();
         c.args(["-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", msg])
             .stdout(std::process::Stdio::null());
-        fleet_base::status(&mut c).is_ok_and(|s| s.success())
+        fleet_base::succeeds(&mut c)
     }
 
     /// Remove the index.lock or ref lock a killed git left: a crash mid-commit leaves HEAD.lock or the

@@ -23,10 +23,11 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         dir: dir.into(),
         root,
         vendor: String::new(),
-        fetch_timeout: FETCH_TIMEOUT.into(),
+        fetch_timeout: FETCH_TIMEOUT,
         suite_timeout: SUITE_TIMEOUT.into(),
         search: Box::new(|_, _| Ok(None)),
         queued: Box::new(|_| Ok(false)),
+        home_config: Box::new(|| None),
         said: RefCell::default(),
         building: RefCell::default(),
     }
@@ -198,6 +199,10 @@ impl Fx {
     /// agentctl-inbox-triage.
     fn head_deletes(&self, file: &str, body: &str) {
         let (p, bin) = (&self.public, file);
+        // A deletion is read against home-config too, which calls nothing until a case says so.
+        if !Path::new(&self.at("hc")).exists() {
+            repo(&self.s.0.display().to_string(), "hc", "README.md", "x\n");
+        }
         g(p, &["checkout", "-q", "main"]);
         // git sets the exec bit (the index, then the checkout from it); the file is never run, and BODY may be data (canary.py)
         put(&format!("{p}/{bin}"), body);
@@ -220,6 +225,19 @@ impl Fx {
         g(&self.private, &["push", "-q", "origin", "HEAD:main"]);
     }
 
+    /// home-config's shipped branch takes FILE holding BODY, pushed from another clone: the checkout the gate reads only
+    /// learns of it by its own fetch. After `head_deletes`, which makes the repo.
+    fn home_config_has(&self, file: &str, body: &str) {
+        let (bare, other) = (self.at("hc.git"), self.at("hc-other"));
+        if !Path::new(&other).exists() {
+            g(self.at(""), &["clone", "-q", &bare, &other]);
+        }
+        put(&format!("{other}/{file}"), body);
+        g(&other, &["add", "-A"]);
+        g(&other, &["commit", "-qm", file]);
+        g(&other, &["push", "-q", "origin", "HEAD:main"]);
+    }
+
     /// The overlay gate alone on the PR's head, and what it said.
     fn land(&mut self) -> (Gate, Vec<String>) {
         self.c.head = g(&self.public, &["rev-parse", "HEAD"]);
@@ -233,6 +251,12 @@ impl Fx {
         conf.search = Box::new(move |_, owner| {
             owners.borrow_mut().push(owner.to_string());
             Ok(found.borrow().clone())
+        });
+        let hc = self.at("hc");
+        conf.home_config = Box::new(move || {
+            Path::new(&hc)
+                .exists()
+                .then(|| (hc.clone(), "origin/main".into()))
         });
         (self.tweak)(&mut conf);
         let got = checked(&self.c, &conf);
@@ -491,6 +515,28 @@ fn a_head_that_deletes_a_lib_a_private_script_still_sources_is_refused() {
 }
 
 #[test]
+fn a_head_that_deletes_a_tools_own_script_a_private_conf_still_runs_is_refused() {
+    // ar-13437: #8108 deleted .local/src/claude-recall/warm.sh while recall-warm.conf ran it, and each run exited 127.
+    let mut f = Fx::new("ov-calls-src");
+    f.private_main("a\nb\n");
+    f.private_main_has(CONF, "COMMAND=\"$HOME/.local/src/recall/tool\"\n");
+    // Another tool's script of the same name is no call of this one.
+    f.private_main_has(
+        ".local/bin/other",
+        "#!/bin/sh\n\"$HOME/.local/src/other/tool\"\n",
+    );
+    f.head_deletes(".local/src/recall/tool", TOOL);
+    let why = f.refused();
+    assert!(
+        why.contains(&format!(
+            "calls: private {CONF} runs .local/src/recall/tool"
+        )),
+        "{why}"
+    );
+    assert!(!why.contains("private .local/bin/other"), "{why}");
+}
+
+#[test]
 fn the_same_deletion_lands_once_the_private_half_is_on_main() {
     let mut f = Fx::new("ov-calls-landed");
     f.private_main("a\nb\n");
@@ -541,6 +587,82 @@ fn a_deleted_command_the_private_bin_still_has_holds_nothing() {
     f.private_main_has(".local/bin/tool", "#!/bin/sh\n");
     f.head_deletes(".local/bin/tool", TOOL);
     assert!(f.passed().contains("the queue doc suites pass with #42"));
+}
+
+/// home-config's role file that named the helper #8108 deleted, and the line that did.
+const ROLE: &str = "ansible/roles/fleet-worker/tasks/forgejo-login.yml";
+const HELPER: &str = "    value: \"!'{{ ansible_env.HOME }}/.dotfiles/.local/bin/tool'\"\n";
+
+#[test]
+fn a_head_that_deletes_a_command_home_config_still_runs_is_refused_until_its_branch_stops() {
+    // ar-13224: #8108 deleted git-credential-forgejo while a role wrote its path into every Forgejo clone's git config.
+    let mut f = Fx::new("ov-infra");
+    f.private_main("a\nb\n");
+    f.head_deletes(".local/bin/tool", TOOL);
+    f.home_config_has(ROLE, HELPER);
+    f.home_config_has("scripts/sweep", "#!/bin/sh\ntool --all\n");
+    // A doc, a test and a comment name it and run nothing.
+    f.home_config_has("docs/runbooks/x.md", "run `.local/bin/tool`\n");
+    f.home_config_has("ansible/roles/x/tests/sweep", "#!/bin/sh\ntool\n");
+    f.home_config_has("apps/x.yaml", "# was .local/bin/tool\na: 1\n");
+    let why = f.refused();
+    for caller in [ROLE, "scripts/sweep"] {
+        assert!(
+            why.contains(&format!("home-config {caller} runs .local/bin/tool")),
+            "{why}"
+        );
+    }
+    for quiet in ["docs/runbooks", "x/tests/sweep", "apps/x.yaml"] {
+        assert!(!why.contains(quiet), "{why}");
+    }
+    // The home-config half lands, and the same head passes.
+    f.home_config_has(ROLE, "    value: \"!fleet-forge credential\"\n");
+    f.home_config_has("scripts/sweep", "#!/bin/sh\ntrue\n");
+    let said = f.passed();
+    assert!(
+        said.contains("calls none of the 1 command(s) #42 deletes"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_deletion_with_no_home_config_checkout_to_read_is_refused() {
+    let mut f = Fx::new("ov-infra-none");
+    f.private_main("a\nb\n");
+    f.head_deletes(".local/bin/tool", TOOL);
+    f.tweak = |conf| conf.home_config = Box::new(|| None);
+    let why = f.refused();
+    assert!(why.contains("names no home-config checkout here"), "{why}");
+}
+
+#[test]
+fn an_unreachable_home_config_forge_reads_the_branch_as_last_fetched_and_says_so() {
+    let mut f = Fx::new("ov-infra-cached");
+    f.private_main("a\nb\n");
+    f.head_deletes(".local/bin/tool", TOOL);
+    f.home_config_has(ROLE, HELPER);
+    g(f.at("hc"), &["fetch", "-q", "origin"]);
+    std::fs::remove_dir_all(f.at("hc.git")).unwrap();
+    let (got, said) = f.land();
+    assert!(
+        matches!(&got, Err(Stop::Die(why)) if why.contains(ROLE)),
+        "{got:?}"
+    );
+    assert!(
+        said.iter().any(|l| l.contains("reads it as last fetched")),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_head_that_deletes_no_command_never_reads_home_config() {
+    let mut f = Fx::new("ov-infra-unread");
+    f.private_main("a\nb\n");
+    f.tweak = |conf| {
+        conf.home_config =
+            Box::new(|| -> Option<(String, String)> { panic!("home-config was read") });
+    };
+    f.passed();
 }
 
 /// A tool's body, and a library that defines canary_top_up, which #7368 deleted.
@@ -909,7 +1031,7 @@ fn a_private_fetch_that_hangs_is_cut_at_the_fetch_guard_and_falls_back_to_the_ca
             "sleep 5; git-upload-pack",
         ],
     );
-    f.tweak = |conf| conf.fetch_timeout = "1".into();
+    f.tweak = |conf| conf.fetch_timeout = 1;
     let said = f.passed();
     assert!(
         said.contains("fetching private main failed (timed out after 1s)"),
@@ -1336,11 +1458,8 @@ fn another_fetch_in_the_private_checkout_after_the_gates_own_leaves_the_gate_rea
         let private = private.clone();
         move |args: &[String]| {
             // The gate's own fetch, `timeout SECS git -C DIR fetch ...`, then the other landing's.
-            let own = fleet_base::status(std::process::Command::new("timeout").args(args));
-            assert!(
-                own.is_ok_and(|st| st.success()),
-                "the gate's fetch: {args:?}"
-            );
+            let own = fleet_base::succeeds(std::process::Command::new("timeout").args(args));
+            assert!(own, "the gate's fetch: {args:?}");
             g(&private, &["fetch", "-q", "origin", after]);
         }
     };

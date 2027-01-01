@@ -21,8 +21,7 @@ fn quiet(cmd: &mut Command) -> &mut Command {
 
 /// rbw is installed and unlocked, so a `get` answers without a prompt.
 pub fn rbw_unlocked() -> bool {
-    which("rbw").is_some()
-        && fleet_base::status(quiet(Command::new("rbw").arg("unlocked"))).is_ok_and(|s| s.success())
+    which("rbw").is_some() && fleet_base::succeeds(quiet(Command::new("rbw").arg("unlocked")))
 }
 
 /// `rbw get <entry>`: the first line holds the secret; `None` when rbw has no such entry.
