@@ -1,4 +1,4 @@
-//! The session registry (`<sessions store>/<project>/sessions.jsonl`, one line per finished session)
+//! The session registry (session_registry/file.rs, the newest row of each finished session)
 //! as rows: `agent-usage rows` and `rollup`, and the rows `changelog` renders. No network and no
 //! recompute, since the cockpit calls these on every keypress.
 
@@ -244,6 +244,30 @@ not json
         assert_eq!(rows(&root.0, "demo", "2001").len(), 1);
         assert!(rows(&root.0, "demo", "soon").is_empty());
         assert!(rows(&root.0, "absent", "0").is_empty());
+    }
+
+    #[test]
+    fn a_session_with_rows_in_several_segments_is_counted_once_by_its_newest() {
+        let root = Scratch::new("usage-segments");
+        for (name, updated, cost) in [
+            ("0000000001-a", 1, 1),
+            ("0000000002-b", 9, 3),
+            ("live-a", 5, 2),
+        ] {
+            let row =
+                format!("{{\"session_id\":\"s\",\"updated\":{updated},\"cost_usd\":{cost}}}\n");
+            write(&root.0.join(format!("demo/sessions.d/{name}.jsonl")), &row);
+        }
+        assert_eq!(
+            lines(&rows(&root.0, "demo", "0")),
+            ["s\t9\t0\t3\t0\t0\t-\t0\t-"]
+        );
+        assert_eq!(
+            lines(&rollup(&root.0, "", "0", UNTIL_MAX))[0],
+            "demo\t1\t0\t0\t3.00\t0"
+        );
+        let last = crate::usage::burn_sources::registry_files(&root.0);
+        assert_eq!((last.len(), last[0]["s"].at("cost_usd").f()), (1, 3.0));
     }
 
     #[test]
