@@ -445,9 +445,10 @@ mod tests {
         assert!(p.log.is_empty(), "typed while held: {:?}", p.log);
         // Another pane is not held.
         lock_pane(&dir, "lab/%2", Duration::ZERO).unwrap();
-        // Released, the same send goes through.
+        // Released, the same send goes through, once the thread the busy send left behind has had the
+        // lock and dropped it: the wait ends on that release, so the bound is only for a broken lock.
         drop(first);
-        let _held = lock_pane(&dir, "lab/%1", Duration::from_millis(50)).unwrap();
+        let _held = lock_pane(&dir, "lab/%1", LOCK_WAIT).unwrap();
         assert_eq!(deliver(&mut p, "hi", true, 40).unwrap(), Sent::Submitted);
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -1,7 +1,7 @@
 ---
 name: code-cleanup
 description: >-
-  Shrink code already on main in one measured pass: dead code, copies, guards, settings, unused features; a keep-or-cut list first. Use for "clean up the code", "DRY this up", "refactor this", "cut the bloat", "what can we delete". Report only: stack-review; one diff: final-pass.
+  Shrink code already on main in one measured pass: dead code, copies, unused features. Use for "clean up the code", "DRY this up", "refactor this", "cut the bloat", "what can we delete". Report only: stack-review; one diff: final-pass.
 metadata:
   category: workstreams
   tags: [cleanup, refactor, dead-code, duplication, guards]

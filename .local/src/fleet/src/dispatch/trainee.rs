@@ -141,6 +141,18 @@ mod tests {
     /// The models `offer` puts first and their fits, for a row of `class` and a log of harness g's
     /// runs: pair a's outcomes, then pair b's, one item each; h has no sandbox, `direct` a pair it runs.
     fn offered(class: &str, direct: &str, a: &[&str], b: &[&str], n: i64) -> String {
+        offered_past(class, direct, "", a, b, n)
+    }
+
+    /// `offered` where the verdict holds the pairs `held`.
+    fn offered_past(
+        class: &str,
+        direct: &str,
+        held: &str,
+        a: &[&str],
+        b: &[&str],
+        n: i64,
+    ) -> String {
         let conf = v(
             r#"{"candidates":[{"harness":"g","model":"a"},{"harness":"g","model":"b"},{"harness":"h","model":"x"}],"sample":{"min_rated":3,"min_landed":2}}"#,
         );
@@ -153,7 +165,7 @@ mod tests {
         let mut log: Vec<String> = a.iter().enumerate().map(|(i, o)| run("a", i, o)).collect();
         log.extend(b.iter().enumerate().map(|(i, o)| run("b", i, o)));
         let vd = v(&format!(
-            r#"{{"class":"{class}","direct":[{direct}],"held":[]}}"#
+            r#"{{"class":"{class}","direct":[{direct}],"held":[{held}]}}"#
         ));
         let cands = v(r#"[{"harness":"claude","model":"s","fit":0}]"#);
         let o = offer(&conf, map.at("harnesses"), &vd, &log.join("\n"), n, &cands);
@@ -186,6 +198,10 @@ mod tests {
         assert_eq!(offered("fix/s", "", &both, &both, 1), "b:-1 s:0");
         // a pair the verdict runs direct is no trainee: the harness's other pair is offered
         assert_eq!(offered("fix/s", r#""g:a""#, &near, &one, 0), "b:-1 s:0");
+        // nor is one the verdict holds; with both held the row goes to the verdict's own candidate
+        let past = |held: &str| offered_past("fix/s", "", held, &near, &one, 0);
+        assert_eq!(past(r#""g:a""#), "b:-1 s:0");
+        assert_eq!(past(r#""g:a","g:b""#), "s:0");
     }
 
     #[test]

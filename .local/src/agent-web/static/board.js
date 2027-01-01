@@ -153,14 +153,15 @@ function bLine(r, i) {
   const s = shownFull(r.summary);
   const sum = s ? `<div class="bsum muted">${esc(s)}</div>` : "";
   // A task under no epic says so, for triage.
-  const epic = bEpic(r, i) || `<span class="muted">no epic</span>`;
+  // A Needs you row is no task, so it is never one to triage.
+  const epic = bEpic(r, i) || (r.section === "needs" ? "-" : `<span class="muted">no epic</span>`);
   const L = tblLinks(bst.feed.table, i);
   return `<tr class="jr" data-row="${i}">` +
     `<td><b>${esc(r.label || "")}</b></td><td>${bDash(r.type)}</td><td>${bDash(r.area)}</td>` +
     `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${bWavePick(r, i)}${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
-    `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state_word)}</td><td class="bwhen">${bDash(r.when)}</td>` +
+    `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state_word)}</td><td class="bwhen">${L.when ? tblLink(L.when, r.when) : bDash(r.when)}</td>` +
     `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${tblLink(L.id, r.id || r.item)}</code></td></tr>`;
 }
 

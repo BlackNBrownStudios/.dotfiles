@@ -2,7 +2,7 @@
 """PreToolUse(Bash) guard: a python write Edit or Write would make one-for-one, of a file an Edit/Write guard checks, is denied.
 walker-guards.py runs it.
 
-The Edit/Write guards (manual-mode-investigate and hosted-runner-guard) match those tools only, and settings.json allows all of Bash, so a python heredoc that
+The Edit/Write guards (`sessions manual-mode` and hosted-runner-guard) match those tools only, and settings.json allows all of Bash, so a python heredoc that
 patches a file skips every one of them. Usage-cleanup pass 6 (7 days to 2026-11-09) counted 11.2k
 of 15k python3 calls as `open().read().replace()` patches (ar-2018). Outside manual mode only
 hosted-runner-guard and the permission denies check anything, each on its own files, so the deny is

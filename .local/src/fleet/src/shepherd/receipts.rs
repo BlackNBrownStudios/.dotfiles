@@ -83,12 +83,15 @@ fn lookup<'a>(text: &'a str, key: &str, i: usize) -> &'a str {
 
 /// Keep the rows of the file `keep` keeps, rewritten through `.tmp` like the awk filters it replaces.
 fn filter_rows(p: &Path, keep: impl Fn(&str) -> bool) {
-    let body: String = sys::slurp(p)
+    let Some(old) = crate::store::read_or_set_aside(p) else {
+        return;
+    };
+    let body: String = old
         .lines()
         .filter(|r| keep(r))
         .map(|r| format!("{r}\n"))
         .collect();
-    let _ = sys::replace(p, &body);
+    sys::report_write(p, sys::replace(p, &body));
 }
 
 /// Whether the pass running now is still at it: `.pass` names one and its claude is neither idle
@@ -150,7 +153,9 @@ pub fn hand_keys(ctx: &Ctx, keys: &str) {
     let p = file(ctx, ".handed");
     sys::touch(&p);
     let now = sys::now();
-    let old = sys::slurp(&p);
+    let Some(old) = crate::store::read_or_set_aside(&p) else {
+        return;
+    };
     let fresh: Vec<String> = keys
         .lines()
         .filter(|k| !k.trim().is_empty())
@@ -164,7 +169,7 @@ pub fn hand_keys(ctx: &Ctx, keys: &str) {
         .filter(|r| seen.insert(field(r, 0).to_string()))
         .map(|r| r + "\n")
         .collect();
-    let _ = sys::replace(&p, &body);
+    sys::report_write(&p, sys::replace(&p, &body));
 }
 
 /// Drop each skip older than `--skip-max-min`, its key from `.paged` and from `.handed`, so the
@@ -226,7 +231,8 @@ fn page_owed(ctx: &Ctx, k: &Keyer, line: &str, key: &str, mins: i64, paged: &mut
     }
     args.push(&text);
     sys::page(&args);
-    let _ = sys::append(&file(ctx, ".paged"), format!("{key}\n"));
+    let said = file(ctx, ".paged");
+    sys::report_write(&said, sys::append(&said, format!("{key}\n")));
     paged.insert(key.to_string());
 }
 
@@ -256,7 +262,8 @@ pub fn receipts(ctx: &Ctx, table: &Table, due: &[String], hand: bool) -> Vec<Str
         hand_keys(ctx, &t.given.join("\n"));
     }
     // a rename, because skip reads it too
-    let _ = sys::replace(&file(ctx, ".due"), &t.rows);
+    let due = file(ctx, ".due");
+    sys::report_write(&due, sys::replace(&due, &t.rows));
     count_unhandled(ctx, &urgent, &t, early);
     t.owed
         .into_iter()
@@ -323,7 +330,9 @@ fn count_unhandled(ctx: &Ctx, urgent: &Ere, t: &Tally, early: bool) {
         return;
     }
     sys::touch(&p);
-    let old = sys::slurp(&p);
+    let Some(old) = crate::store::read_or_set_aside(&p) else {
+        return;
+    };
     let count = |k: &str| -> i64 {
         old.lines()
             .rfind(|r| field(r, 0) == k)
@@ -335,7 +344,7 @@ fn count_unhandled(ctx: &Ctx, urgent: &Ere, t: &Tally, early: bool) {
         .filter(|k| !k.is_empty())
         .map(|k| format!("{k}\t{}\n", count(k) + 1))
         .collect();
-    let _ = sys::replace(&p, &body);
+    sys::report_write(&p, sys::replace(&p, &body));
 }
 
 #[cfg(test)]
@@ -404,6 +413,27 @@ mod tests {
     }
 
     #[test]
+    fn a_ledger_file_with_a_bad_byte_is_kept_aside_and_one_unread_is_left() {
+        let s = Scratch::new("shep-unread");
+        let c = ctx(&s.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        let handed = c.ledger.join(".handed");
+        std::fs::write(&handed, b"watch: x\t\xff\n").unwrap();
+        hand_keys(&c, "pace: new\n");
+        assert!(sys::slurp(&handed).starts_with("pace: new\t"));
+        let aside = std::fs::read_dir(&c.ledger)
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|f| f.file_name().to_string_lossy().contains("unreadable"))
+            .expect("the bad file is kept");
+        assert_eq!(std::fs::read(aside.path()).unwrap(), b"watch: x\t\xff\n");
+        let dir = c.ledger.join(".paged");
+        std::fs::create_dir(&dir).unwrap();
+        filter_rows(&dir, |_| false);
+        assert!(dir.is_dir(), "an unread file is left as it is");
+    }
+
+    #[test]
     fn an_old_skip_expires_and_its_line_is_handed_afresh() {
         let s = Scratch::new("shep-expire");
         let c = ctx(&s.0);
@@ -420,7 +450,7 @@ mod tests {
         for f in [".skipped", ".handed", ".paged"] {
             assert_eq!(sys::slurp(&c.ledger.join(f)), "", "{f}");
         }
-        assert!(sys::slurp(&c.ledger.join("log.md"))
+        assert!(super::super::ledger::log_text(&c.ledger)
             .contains("skip expired after 5h: finding: z (was: waits)"));
     }
 
