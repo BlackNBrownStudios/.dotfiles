@@ -176,6 +176,22 @@ mod tests {
     }
 
     #[test]
+    fn a_runners_hold_or_an_agent_hold_that_cannot_answer_keeps_a_review() {
+        let s = fleet_base::test_util::Scratch::new("stagehold");
+        let held_by = |name: &str, cases: &str| {
+            let bin = s.0.join(name);
+            let body = format!("#!/bin/sh\ncase \"$2\" in {cases} esac\nexit 0\n");
+            agent_core::exec_stub::write_exec(&bin, &body);
+            runners_held(&bin.display().to_string())
+        };
+        assert!(held_by("every", "runners) exit 1 ;;"));
+        assert!(held_by("host", "runners.*) exit 1 ;;"));
+        assert!(runners_held(&s.0.join("none").display().to_string()));
+        // NEGATIVE CONTROL: the dispatch hold alone is no runners hold.
+        assert!(!held_by("dispatch", "dispatch) exit 1 ;;"));
+    }
+
+    #[test]
     fn the_registry_names_each_stage_with_a_hold() {
         let fixture = concat!(
             env!("CARGO_MANIFEST_DIR"),

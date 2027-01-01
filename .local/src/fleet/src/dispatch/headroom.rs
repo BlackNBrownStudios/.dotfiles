@@ -410,6 +410,23 @@ fn focus(items: &[Value]) -> (String, i64) {
     (focus, n)
 }
 
+/// The items the gate's `why` leaves to start: all with none, under the dispatch hold the validate ones once
+/// `review`, the gate as they read it, is open too (kickpace.rs review_floor_start), else none.
+fn open_items(
+    why: &str,
+    items: &[Value],
+    review: impl FnOnce() -> Result<String, String>,
+) -> Result<Vec<Value>, String> {
+    if why.is_empty() {
+        return Ok(items.to_vec());
+    }
+    if gate_id(why) != "hold" || !review()?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reviews = items.iter().filter(|it| has_tag(it, "validate"));
+    Ok(reviews.cloned().collect())
+}
+
 /// The headroom read now; None, said, when the runnable queue does not read. `held` is the pass's
 /// record of the items it held (PASS_HELD), else room_held judges them.
 fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
@@ -435,20 +452,9 @@ fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
     };
     let runnable = items.len() as i64;
     let why = gate(c, &t, &rows, record, false)?;
-    // The items the gates leave to start: all, or under the dispatch hold the validate ones (review_floor_start).
-    let open: Vec<Value> = if why.is_empty() {
-        items.clone()
-    } else if gate_id(&why) == "hold" && gate(c, &t, &rows, record, true)?.is_empty() {
-        let review = |it: &&Value| has_tag(it, "validate");
-        items.iter().filter(review).cloned().collect()
-    } else {
-        Vec::new()
-    };
-    let could = could_start(
-        slots,
-        open.len() as i64,
-        Some(&held_items(c, held, &rows, &open)?),
-    );
+    let open = open_items(&why, &items, || gate(c, &t, &rows, record, true))?;
+    let open_held = held_items(c, held, &rows, &open)?;
+    let could = could_start(slots, open.len() as i64, Some(&open_held));
     let held = held_items(c, held, &rows, &items)?;
     let (focus, focus_runnable) = focus(&items);
     Ok(Some(doc(&Reads {
@@ -659,6 +665,24 @@ mod tests {
             (why, "machine".into())
         );
         assert_eq!(d.at("load_at_hold").f(), 7.0);
+    }
+
+    #[test]
+    fn the_dispatch_hold_leaves_the_validate_items_open_and_any_other_gate_none() {
+        let items = json::values(
+            r#"{"slug":"a"}
+{"slug":"v","tags":"tier3 validate"}"#,
+        );
+        let hold = "held (agent-hold dispatch) by agent-1: a full line";
+        let open = |why: &str, review: &str| -> Vec<String> {
+            let left = open_items(why, &items, || Ok(review.into())).unwrap();
+            left.iter().map(|i| i.at("slug").text()).collect()
+        };
+        assert_eq!(open("", "unread"), ["a", "v"]);
+        assert_eq!(open(hold, ""), ["v"]);
+        // NEGATIVE CONTROL: a gate that holds a review too, or a wait that is not the hold, leaves none.
+        assert!(open(hold, "load 30 over 12").is_empty());
+        assert!(open("load 30 over 12", "").is_empty());
     }
 
     #[test]
