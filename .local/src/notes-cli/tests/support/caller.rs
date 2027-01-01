@@ -24,7 +24,7 @@ pub const FACTORY_DIR: &str = concat!(
 /// A dir holding only links to this checkout's `settings` and `agent-hold` CLIs, so the binary reads
 /// its settings (`notes doctor`'s urgent bars) through the worktree's reader and nothing else of `.local/bin`
 /// shadows a stub. `agent-hold` reads the test HOME's `.agent/holds`, so a test that sets an `intake`
-/// hold there proves notes reads none (the human, 2026-12-07: "there should be no intake hold").
+/// hold there proves notes reads none.
 fn settings_bin() -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-bin");
     for name in ["settings", "agent-hold"] {
@@ -39,8 +39,8 @@ fn settings_bin() -> PathBuf {
         }
     }
     // `agentctl enabled inbox-triage` reads on, so an automated add waits in the outbox as the
-    // tests expect, whatever the workstation's own switch says (ar-7321); a test that passes
-    // `NOTES_TEST_TRIAGE=1` reads it off, so the writer files its own row (ar-7422).
+    // tests expect, whatever the workstation's own switch says; a test that passes
+    // `NOTES_TEST_TRIAGE=1` reads it off, so the writer files its own row.
     let agentctl = dir.join("agentctl");
     let stub = "#!/bin/sh\n[ \"$*\" = \"enabled inbox-triage\" ] && exit \"${NOTES_TEST_TRIAGE:-0}\"\nexit 2\n";
     if fs::read_to_string(&agentctl).ok() != Some(agent_core::exec_stub::script(stub)) {

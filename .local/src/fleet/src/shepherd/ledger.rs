@@ -201,13 +201,17 @@ fn write_record(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let _ = add(
-        ctx,
-        format!(
-            "- {}: {}: {title} ({}/{file})\n",
-            line_stamp(t),
-            kind.verb(),
-            kind.dir()
+    sys::report_write(
+        &live_log(&ctx.ledger),
+        log_md(&ctx.ledger).append(
+            &this_host(),
+            format!(
+                "- {}: {}: {title} ({}/{file})\n",
+                line_stamp(t),
+                kind.verb(),
+                kind.dir()
+            ),
+            cap_bytes(),
         ),
     );
     Ok(f)

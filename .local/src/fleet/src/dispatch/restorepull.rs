@@ -1061,14 +1061,14 @@ fn restore_pace(pass: &Pass, server: &str) {
                 say(TOOL, "restore: could not set the restore hold");
             }
         }
-        let _ = fs::write(&marker, format!("{owed}\n"));
+        agent_core::files::report_write(&marker, fs::write(&marker, format!("{owed}\n")));
         emit(format!(
             "restore: {owed} wait for the wake budget; the minute record wakes the next on CLEAR"
         ));
     } else if server.is_empty() && unwalked_lost(&panes_dir(), &pass.restore_walked) {
         // A lost record this walk never read (restore --defer handed it over while the walk ran, or the running
         // sessions could not be read) is still owed.
-        let _ = fs::write(&marker, "0\n");
+        agent_core::files::report_write(&marker, fs::write(&marker, "0\n"));
     } else if server.is_empty() {
         let _ = fs::remove_file(&marker);
         if field("by: ") == RESTORE_BY && run(&["agent-hold", "release", "restore"], &MUTE).ok() {
