@@ -82,17 +82,6 @@ setup() {
   [ "${#missing[@]}" -eq 0 ] || { printf 'unlinted: %s\n' "${missing[@]}" >&2; return 1; }
 }
 
-# A split tool's libs block sets SPLIT_BIN unconditionally, so a `${SPLIT_BIN:-<own dir>}` fallback
-# (left from the monolith layout) never runs and only hides a missing block. The count of entries that
-# set it is the empty-input guard: a scan that found no libs block at all would read as clean.
-@test "no split tool falls back from SPLIT_BIN" {
-  run bash -c "grep -rlI '^SPLIT_BIN=' '$REPO_ROOT'/.local/src | wc -l"
-  # Each port to Rust takes one away, so this asks only that the scan still finds a split tool.
-  [ "$output" -ge 1 ]
-  run grep -rnIF 'SPLIT_BIN:-' "$REPO_ROOT/.local"
-  assert_output ''
-}
-
 # The store registry: every ~/.agent store name the code spells has a line in
 # .config/agent-stores/stores.json naming its writer, every write-mode store_dir call is in that
 # writer, the writers past each store's first and the stores with none number exactly

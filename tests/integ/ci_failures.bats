@@ -354,6 +354,14 @@ online() {
   assert_equal "$(python3 -c "import json,sys; print([r['line'] for r in json.loads(sys.argv[1])['records'] if r['run'] == 106][0])" "$output")" "(no log on GitHub)"
 }
 
+# ar-13405: a re-run was going when the nightly read the failed attempt's log, and the whole repo's CI came out partial
+@test "a failed job whose run is going again has no log yet: listed, not PARTIAL, and read again by the next pass (106)" {
+  run --separate-stderr online "run 106 is still in progress; logs will be available when it is complete"
+  assert_success
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['logs_missing'], d['red_runs'])" "$output")" "False [1061] 5"
+  [ ! -e "$CACHE/log-1061.txt" ]
+}
+
 @test "negative control: any other gh error on a log is PARTIAL, exit 3, and partial_why names the call" {
   run --separate-stderr online "HTTP 502: Bad Gateway"
   assert_failure 3

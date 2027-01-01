@@ -106,8 +106,9 @@ const TABLES: &[&Ops] = &[
 ];
 
 fn dispatch(c: &Call) -> Result<i32, String> {
-    crate::links_rules::op(c)
-        .or_else(|| TABLES.iter().find_map(|ops| route(c, ops)))
+    TABLES
+        .iter()
+        .find_map(|ops| route(c, ops))
         .unwrap_or_else(|| Err(format!("no op {}", c.op)))
 }
 
