@@ -67,8 +67,13 @@ pub fn store_refresh(p: &Pass, key: &str) {
 
 /// The repo's PR store rows, JSON with checks: the one `prs --checks` read per repo per pass
 /// (case-blind), which prs_fill, pr_states and item_open_prs take their columns from, after
-/// store_refresh. Err as main-state.sh pr_store: 1 unreadable, 3 not listed.
+/// store_refresh. A bare Forgejo `owner/repo`, as a queue item records its PR, is read under the
+/// store's host key (map_store_key): read as given it is not listed, so an item whose open PR was on
+/// Forgejo kept its window until its ask was answered. Err as main-state.sh pr_store: 1 unreadable,
+/// 3 not listed.
 pub fn repo_prs(p: &Pass, key: &str) -> Result<String, i32> {
+    let mapped = remote::map_store_key(key, Path::new(p.map));
+    let key = mapped.as_deref().unwrap_or(key);
     let f = p.file(&format!("prsraw_{}", file_key(key)));
     store_refresh(p, key);
     let rc = pass_fill(&p.file(&format!("prsraw_{}.rc", file_key(key))), || {
@@ -252,6 +257,38 @@ pub(crate) mod tests {
         assert_eq!(repo_prs(&p, "o/other"), Err(3));
         assert_eq!(repo_prs(&p, "o/other"), Err(3));
         assert_eq!(calls(&s.0).lines().count(), 2, "an rc is kept too");
+    }
+
+    #[test]
+    fn repo_prs_reads_a_bare_forgejo_repo_under_its_store_key() {
+        let s = Scratch::new("fills-repo-prs-forgejo");
+        let ss = sync(
+            &s.0,
+            r#"case "$2" in h.example/o/r) echo '[{"number":5,"state":"OPEN"}]' ;; *) exit 3 ;; esac"#,
+        );
+        let map = s.0.join("map.json");
+        std::fs::write(
+            &map,
+            r#"{"forges":{"forgejo":"h.example"},"trackers":{"r":{"github":"O/r","forgejo":"o/r"}}}"#,
+        )
+        .unwrap();
+        let (c, map) = (s.0.to_string_lossy(), map.to_string_lossy());
+        let p = Pass {
+            map: &map,
+            ..pass(&c, &ss)
+        };
+        let open = "[{\"number\":5,\"state\":\"OPEN\"}]\n";
+        assert_eq!(repo_prs(&p, "o/r").unwrap(), open);
+        assert_eq!(repo_prs(&p, "h.example/o/r").unwrap(), open);
+        assert_eq!(calls(&s.0).lines().count(), 1, "one repo, one read a pass");
+        // negative controls: the GitHub mirror's name, and a pass with no map
+        assert_eq!(repo_prs(&p, "O/r"), Err(3));
+        let cache = s.0.join("bare");
+        std::fs::create_dir_all(&cache).unwrap();
+        assert_eq!(
+            repo_prs(&pass(&cache.to_string_lossy(), &ss), "o/r"),
+            Err(3)
+        );
     }
 
     #[test]
