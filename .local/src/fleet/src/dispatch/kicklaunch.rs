@@ -393,15 +393,18 @@ pub(super) fn launch_early(pass: &mut Pass, i: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// A pick phase that ended in an error leaves its early launches running with no wave to finish them: wait
-/// them out and drop the round's scratch dir, so no child is left unreaped.
+/// A pick phase that ended in an error leaves its early launches running with no wave to finish them, and the
+/// error ends the pass: wait them out, say what each one said, and drop the round's scratch dir, so no child is
+/// left unreaped and no start is silent. Each `store start` records its own item.
 pub(super) fn abandon_early(pass: &mut Pass) {
+    let Some(dir) = pass.round.early_dir.take() else {
+        return; // no scratch dir, so nothing was launched early
+    };
     for mut l in pass.round.early.drain(..) {
         l.reap();
+        replay(&dir, l.i);
     }
-    if let Some(dir) = pass.round.early_dir.take() {
-        let _ = std::fs::remove_dir_all(dir);
-    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// The round's live picks, the local ones first: a worker pick waits on the push (push_wait).
@@ -1295,6 +1298,30 @@ mod tests {
         // NEGATIVE CONTROL: a cap never launches nothing, nor more than are left
         assert_eq!(wave_size(9, true, 5, 3), 1);
         assert_eq!(wave_size(2, true, 0, 3), 2);
+    }
+
+    #[test]
+    fn an_early_launch_is_a_local_picks_and_no_more_than_an_untrusted_wave() {
+        let mut pass = Pass {
+            dry: true, // a launch with no child: what is launched, not the start itself
+            ..Pass::default()
+        };
+        let hosts = ["w1", "", "", "", "", ""];
+        pass.round.picks = hosts.iter().map(|h| pick("a", h)).collect();
+        // NEGATIVE CONTROL: a worker pick waits for the wave, which waits on the store push
+        launch_early(&mut pass, 0).unwrap();
+        assert!(pass.round.early.is_empty() && pass.round.early_dir.is_none());
+        for i in 1..hosts.len() {
+            launch_early(&mut pass, i).unwrap();
+        }
+        let begun: Vec<usize> = pass.round.early.iter().map(|l| l.i).collect();
+        let cap = wave_size(hosts.len(), true, 0, fail_run());
+        assert_eq!(begun, (1..=cap).collect::<Vec<_>>());
+        // a pick phase that ends in an error leaves no launch and no scratch dir behind
+        let dir = pass.round.early_dir.clone().unwrap();
+        assert!(dir.is_dir());
+        abandon_early(&mut pass);
+        assert!(pass.round.early.is_empty() && !dir.exists());
     }
 
     #[test]
