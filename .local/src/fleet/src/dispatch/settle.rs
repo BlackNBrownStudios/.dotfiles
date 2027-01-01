@@ -259,7 +259,7 @@ pub fn reap_confirm(pass: &mut Pass, slug: &str, what: &str) -> Result<i32, Stri
     if let Some(dir) = f.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(&f, format!("{now}\n"));
+    agent_core::files::report_write(&f, std::fs::write(&f, format!("{now}\n")));
     let what = match what {
         "" => "Claude is not on agent-panel",
         w => w,
