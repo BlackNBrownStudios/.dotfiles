@@ -1380,6 +1380,8 @@ EOF
   assert_failure 3
   assert_output --partial "ERROR: could not commit ."
   assert_equal "$(cat "$SANDBOX/adds")" 3
+  # sync.log says why, in git's words: a held lock and a full disk read differently.
+  assert_equal "$(grep -cF "ERROR: nothing staged: fatal: unable to stat 'queue/gone.md'" "$SANDBOX/a/.sync/sync.log")" 1
 }
 
 @test "a held or young index.lock stays, and the commit it blocks fails the unit with 3" {
@@ -1474,10 +1476,16 @@ EOF
   run on a
   assert_success
   assert_output --partial "COMPLETE"
-  assert_output --partial "plans/wt is a nested git checkout, kept out by info/exclude"
+  assert_output --partial "plans/wt is a nested git checkout, left out of the store"
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
   [ -z "$(git -C "$ORIGIN" ls-tree -r master | awk '$1 == "160000"')" ] || fail "a gitlink reached origin: $(git -C "$ORIGIN" ls-tree -r master)"
-  [ -z "$(git -C "$SANDBOX/a" status --porcelain)" ] || fail "the checkout is still dirty: $(git -C "$SANDBOX/a" status --porcelain)"
-  grep -qxF /plans/wt/ "$SANDBOX/a/.git/info/exclude" || fail "the checkout is not in info/exclude"
-  [ -f "$SANDBOX/a/plans/wt/.git" ]
+  assert_equal "$(git -C "$SANDBOX/a" status --porcelain)" "?? plans/wt/"
+  # Once the checkout is gone, real files at its path sync: nothing of the guard outlives it.
+  git -C "$src" worktree remove --force "$SANDBOX/a/plans/wt"
+  mkdir -p "$SANDBOX/a/plans/wt"
+  echo 'a plan' > "$SANDBOX/a/plans/wt/p.md"
+  run on a
+  assert_success
+  refute_output --partial "nested git checkout"
+  assert_equal "$(show "$ORIGIN" plans/wt/p.md)" "a plan"
 }

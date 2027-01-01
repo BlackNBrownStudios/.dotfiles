@@ -2,8 +2,8 @@
 //!
 //! A git checkout under the store (a worktree, whose `.git` is a gitfile, or a clone) would be staged as a gitlink
 //! (mode 160000) whose commit no peer holds, which failed every sync after it (ar-13009). Untracked, `ls-files -o`
-//! names one as its directory with a trailing slash, and that path goes in the clone's `info/exclude`, so the add
-//! walks past it and the next listing no longer names it. The line stays: drop it once the checkout moves.
+//! names one as its directory with a trailing slash, and this add leaves that path out by pathspec. Nothing is kept
+//! between runs (no info/exclude line), so a path whose checkout is gone syncs again on the next add.
 
 use super::Ctx;
 
@@ -19,45 +19,41 @@ pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
 /// The untracked files and nested checkouts under a pathspec that follows.
 const LS_UNTRACKED: [&str; 5] = ["ls-files", "-z", "-o", "--exclude-standard", "--"];
 
-/// What the WARN for a nested checkout says after its path.
-const KEPT_OUT: &str = "is a nested git checkout, kept out by info/exclude";
-
-/// 0 when the paths are staged; 1 when the add failed ADD_TRIES times, or a nested checkout could not be kept out
-/// (staged, it would be the gitlink), with the cause in sync.log.
+/// 0 when the paths are staged; 1 when the listing failed (an add could then stage a gitlink) or the add failed
+/// ADD_TRIES times, with git's own words in sync.log.
 fn stage(ctx: &Ctx, paths: &[&str]) -> i32 {
-    let nested =
-        keep_out(ctx, paths).map_err(|e| ctx.log(true, &format!("ERROR: {e}, so nothing staged")));
-    let Ok(nested) = nested else { return 1 };
-    for p in nested {
-        ctx.log(true, &format!("WARN: {p} {KEPT_OUT}"));
+    match try_stage(ctx, paths) {
+        Ok(_) => 0,
+        Err(e) => {
+            ctx.log(true, &format!("ERROR: nothing staged: {e}"));
+            1
+        }
     }
-    let add = [&["add", "-A", "--"][..], paths].concat();
-    i32::from(!(0..ADD_TRIES).any(|_| ctx.run(&add, None).is_some()))
 }
 
-/// The nested checkouts under `paths`, each now in the clone's info/exclude as `/<path>/`, its globs escaped.
-fn keep_out(ctx: &Ctx, paths: &[&str]) -> Result<Vec<String>, String> {
-    let listed = ctx.run(&[&LS_UNTRACKED[..], paths].concat(), None);
-    let nested = nested_checkouts(&listed.ok_or("git ls-files failed")?);
-    if nested.is_empty() {
-        return Ok(nested);
+fn try_stage(ctx: &Ctx, paths: &[&str]) -> Result<Vec<u8>, String> {
+    let mut add = vec!["add".to_string(), "-A".into(), "--".into()];
+    add.extend(paths.iter().map(|p| p.to_string()));
+    for p in nested_checkouts(&git(ctx, &[&LS_UNTRACKED[..], paths].concat())?) {
+        ctx.log(true, &format!("WARN: {p} {LEFT_OUT}"));
+        add.push(format!(":(exclude,literal){p}"));
     }
-    let dir = ctx.text(&["rev-parse", "--absolute-git-dir"], None);
-    let info = std::path::Path::new(&dir.ok_or("git found no git dir")?).join("info");
-    let mut text = std::fs::read_to_string(info.join("exclude")).unwrap_or_default();
-    for p in &nested {
-        text = format!("{}\n/{}/\n", text.trim_end_matches('\n'), escape_glob(p));
-    }
-    let wrote =
-        std::fs::create_dir_all(&info).and_then(|()| std::fs::write(info.join("exclude"), text));
-    wrote.map_err(|e| format!("info/exclude not written: {e}"))?;
-    Ok(nested)
+    (1..ADD_TRIES).fold(git(ctx, &add), |r, _| r.or_else(|_| git(ctx, &add)))
 }
 
-/// `p` as a literal gitignore path: each `*`, `?`, `[` and backslash behind a backslash.
-fn escape_glob(p: &str) -> String {
-    let esc = |c: char| "*?[\\".contains(c).then_some('\\').into_iter().chain([c]);
-    p.chars().flat_map(esc).collect()
+/// What the WARN for a nested checkout says after its path.
+const LEFT_OUT: &str = "is a nested git checkout, left out of the store";
+
+/// A git's stdout, or why it failed: what it said on stderr, on one line.
+fn git<S: AsRef<std::ffi::OsStr>>(ctx: &Ctx, args: &[S]) -> Result<Vec<u8>, String> {
+    let mut c = ctx.git();
+    c.args(args).stderr(std::process::Stdio::piped());
+    let o = fleet_base::output(&mut c).map_err(|e| format!("git did not run: {e}"))?;
+    if o.status.success() {
+        return Ok(o.stdout);
+    }
+    let said = String::from_utf8_lossy(&o.stderr);
+    Err(said.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// The nested checkouts in `ls-files -z -o` output: without `--directory` git lists every untracked file on its own,
@@ -73,11 +69,5 @@ mod tests {
     fn nested_checkouts_are_the_entries_with_a_trailing_slash() {
         let out = b"plans/wt/\0queue/item.md\0b/dead/f\0";
         assert_eq!(super::nested_checkouts(out), vec!["plans/wt"]);
-    }
-
-    #[test]
-    fn escape_glob_makes_a_pattern_character_literal() {
-        assert_eq!(super::escape_glob("plans/a*b?[c]"), "plans/a\\*b\\?\\[c]");
-        assert_eq!(super::escape_glob("plans/wt"), "plans/wt");
     }
 }
