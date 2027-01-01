@@ -44,7 +44,7 @@ const BATS: &str = "#!/bin/sh\n[ \"$1\" = --tap ] && shift\nexec sh \"$1\"\n";
 /// The private checkout's origin, which the forge search reads its owner from.
 const ORIGIN: &str = "https://forge.example/kblack0610/.dotfiles-private.git";
 
-fn put(path: &str, body: &str) {
+pub(super) fn put(path: &str, body: &str) {
     fleet_base::test_util::write(Path::new(path), body);
 }
 
@@ -53,7 +53,7 @@ fn exe(path: &str, body: &str) {
 }
 
 /// `git -C DIR ARGS` as a test user, its stdout.
-fn g(dir: &str, args: &[&str]) -> String {
+pub(super) fn g(dir: &str, args: &[&str]) -> String {
     let mut all = vec!["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"];
     all.extend(args);
     git(&all).unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")))
@@ -61,7 +61,7 @@ fn g(dir: &str, args: &[&str]) -> String {
 
 /// A script for one case: a call through `fleet_base::output` to the sandbox repos' git, the in-process forge fetch, the
 /// CI agent-core the gate copied in or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
-fn script() -> Script {
+pub(super) fn script() -> Script {
     let s = Script::new();
     s.real("git")
         .real("agent-core forge ")
@@ -74,11 +74,11 @@ fn short(sha: &str) -> &str {
     &sha[..8]
 }
 
-struct Fx {
-    s: Scratch,
+pub(super) struct Fx {
+    pub(super) s: Scratch,
     c: Ctx,
     /// The PR's checkout, on its head.
-    public: String,
+    pub(super) public: String,
     /// The private checkout, on main.
     private: String,
     /// What the forge search finds.
@@ -143,7 +143,7 @@ fn tools(top: &str) {
 }
 
 impl Fx {
-    fn new(name: &str) -> Fx {
+    pub(super) fn new(name: &str) -> Fx {
         let s = Scratch::new(name);
         let top = s.0.display().to_string();
         let (public, private) = (public_repo(&top), private_repo(&top));
@@ -244,7 +244,7 @@ impl Fx {
     }
 
     /// The gate's refusal, which changed nothing.
-    fn refused(&mut self) -> String {
+    pub(super) fn refused(&mut self) -> String {
         match self.land().0 {
             Err(Stop::Die(why)) => why,
             other => panic!("not a refusal: {other:?}"),
@@ -767,6 +767,21 @@ fn a_fact_checked_both_ways_whose_private_pr_has_a_red_check_of_its_own_is_refus
 }
 
 #[test]
+fn a_fact_checked_both_ways_whose_private_pr_is_behind_private_main_is_refused_before_its_checks_are_read(
+) {
+    // ar-13057: public #7589 landed on dotfiles-private#877's checks from a head seven hours behind private main.
+    let mut f = Fx::new("ov-both-behind");
+    both_ways(&f);
+    f.private_main_has("other", "x\n");
+    let s = script();
+    private_ready(&s);
+    let why = f.refused();
+    assert!(why.contains("it cannot now: its head "), "{why}");
+    assert!(why.contains("does not hold private main"), "{why}");
+    assert_eq!(s.count("pr-head-checks"), 0, "{:?}", s.log());
+}
+
+#[test]
 fn a_head_behind_main_is_checked_merged_with_main_so_a_row_private_main_dropped_with_it_gives_no_land_first_advice(
 ) {
     // ar-11510: #6823 and dotfiles-private#670. The head drops id a and its private PR row a, while public main and
@@ -905,7 +920,7 @@ fn a_private_fetch_that_hangs_is_cut_at_the_fetch_guard_and_falls_back_to_the_ca
 
 /// Private main gets row b, and the head adds a fleet crate, the checkout's .local/bin/agent-core link into its workspace
 /// target/release, and a suite that runs that link, as the settings callers do since P170 (ar-10754).
-fn core_head(f: &Fx) {
+pub(super) fn core_head(f: &Fx) {
     f.private_main("a\nb\n");
     let public = &f.public;
     put(
