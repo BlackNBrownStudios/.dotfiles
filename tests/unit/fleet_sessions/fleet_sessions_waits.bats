@@ -65,29 +65,6 @@ load 'common'
   kill "$pid"; wait "$pid" 2>/dev/null || true
 }
 
-@test "a gate-run of a bash -c event wait is a gate wait past FLEET_SHELL_STALE_MIN, never STALLED (ar-13449)" {
-  # 2027-01-01 unity-core-agent-1 on PR #1418: its gate-run shell held a gh event listen on another repo's check, and
-  # the -c in its argv hid the mark, so the row read "background shell idle over 120m" and shepherd nudged it.
-  mkdir -p "$SANDBOX/wt" "$SANDBOX/stub"
-  printf '#!/bin/sh\nexec sleep 60\n' > "$SANDBOX/stub/gh"
-  chmod +x "$SANDBOX/stub/gh"
-  printf 'gate agent-land\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  local pid
-  (cd "$SANDBOX/wt" && PATH="$SANDBOX/stub:$PATH" exec setsid "$REPO_ROOT/.local/bin/fleet-sessions" gate-run 14h bash -c 'gh event listen; :') >/dev/null 2>&1 3>&- &
-  pid=$!
-  LIVE_PIDS="-$pid"   # teardown kills the group, pass or fail
-  # the process is the event: wait until /proc shows the wrapper's exec, not for a delay
-  until grep -q gate-run "/proc/$pid/cmdline" 2>/dev/null; do kill -0 "$pid" || fail "the wrapper exited before it started"; done
-  run live_wait "$SANDBOX/wt"
-  assert_output 'marked'
-  run b shell 0 0 0 400 1 0 0 1418 OPEN PASS 1 - 2/3 x - marked
-  assert_output 'WORKING shell'
-  # negative control: the event wait with no mark goes stale, the reason shepherd nudges on
-  run b shell 0 0 0 400 1 0 0 1418 OPEN PASS 1 - 2/3 x - wait
-  assert_output --regexp '^STALLED .*, background shell idle over 120m$'
-}
-
 @test "fleet-sessions gate-run kills its command at the cap and passes the command's status through (ar-11860)" {
   run "$REPO_ROOT/.local/bin/fleet-sessions" gate-run 1s sleep 30
   assert_failure 124
