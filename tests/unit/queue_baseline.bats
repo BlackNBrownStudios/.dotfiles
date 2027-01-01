@@ -126,6 +126,18 @@ J
   jq -e '.units["up.service"] | .cpu_s == 500 and .wall_s == 86400' "$f"
 }
 
+@test "cpu reads the UTC offset journalctl prints, and refuses a line with no time" {
+  # 12:00 at +00:00 in a UTC run is the window's end: a 48h run has half its life inside.
+  echo '2026-12-07T14:00:00+02:00 host systemd[1]: old.service: Consumed 400s CPU time over 2d wall clock time.' > "$SANDBOX/tz.txt"
+  TZ=UTC QB_JOURNAL="$SANDBOX/tz.txt" run "$QB" cpu --json
+  assert_success
+  jq -e '.stopped["old.service"].cpu_s == 200' <<<"$output"
+  echo 'old.service: Consumed 400s CPU time over 2d wall clock time.' > "$SANDBOX/bare.txt"
+  QB_JOURNAL="$SANDBOX/bare.txt" run "$QB" cpu --json
+  assert_failure
+  assert_output --partial 'no ISO time'
+}
+
 @test "cpu --from-json records a saved run, and refuses one with no label" {
   export AGENT_STORE_DIR="$SANDBOX/store"
   echo '{"hours":24,"total_cpu_s":583950,"note":"from the doc","stopped":{"agent-web.service":{"runs":54,"cpu_s":80564.5}}}' > "$SANDBOX/p2.json"

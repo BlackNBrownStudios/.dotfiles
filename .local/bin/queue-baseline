@@ -24,7 +24,9 @@
                                                and close queue items
 
 Epic ar-8003 (agent-queue as a Rust crate): P2 writes the baseline, P10 and P41 re-measure with
-the same commands, so a counting change here is a change of the baseline. runtime and load are the
+the same commands, so a counting change here is a change of the baseline. One was made at P41: a run older than the
+window counts only its share inside it. P2 counted whole runs and its journal is gone, so a P2 figure
+for a service then up longer than 24h would read high. runtime and load are the
 stage evidence of stages.md (alpha "A perf baseline measured on the real deploy target", beta "a load
 test at the brief's number"), recorded in the agent-runtime lab's docs/evidence/. Neither writes the
 live queue or board: queue writes go to a scratch HOME holding copies of the live agentctl settings,
@@ -128,7 +130,10 @@ def cmd_cpu(args):
         if not m:
             continue
         unit = "(session scopes)" if m["unit"].endswith(".scope") else m["unit"]
-        stopped = datetime.fromisoformat(line.split()[0]).astimezone().replace(tzinfo=None)
+        try:
+            stopped = datetime.fromisoformat(line.split()[0]).astimezone().replace(tzinfo=None)
+        except ValueError:
+            sys.exit(f"queue-baseline: a journal line has no ISO time to place it in the window: {line[:120]}")
         wall = duration_secs(m["wall"] or "")
         share = window_share(wall, (stopped - since).total_seconds())
         r = rows[unit]
