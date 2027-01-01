@@ -252,6 +252,9 @@ fn cut_tail(bytes: Vec<u8>, max: u64, more: bool) -> (String, bool) {
     if over == 0 {
         return (text, more);
     }
+    if bytes[over - 1] == b'\n' {
+        return (text, true);
+    }
     let rest = text.split_once('\n').map(|(_, r)| r.to_string());
     (rest.unwrap_or_default(), true)
 }
