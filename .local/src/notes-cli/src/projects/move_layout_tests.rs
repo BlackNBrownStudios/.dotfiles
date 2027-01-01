@@ -495,7 +495,7 @@ fn doctor_flags_a_dangling_lane_line_and_a_dir_in_no_lane() {
 fn migrate_folds_loose_versions_of_an_archived_project_and_is_idempotent() {
     let v = vault("migrate");
     let d = project(&v.personal, "Archived", "home");
-    // The old layout: no working sheet, so the root version notes ARE the history.
+    // The legacy layout: no working sheet, so the root version notes ARE the history.
     fs::remove_file(d.join("README.md")).unwrap();
     fs::write(d.join("v2.0.0.md"), "the release\n").unwrap();
     fs::write(d.join("changelog.md"), "v1.0.0\n- a\nv2.0.0\n- b\n").unwrap();

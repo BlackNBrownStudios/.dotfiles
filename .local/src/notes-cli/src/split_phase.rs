@@ -1,7 +1,7 @@
 //! A session that splits a phase of its plan into sub-phases files them as queue items, never as
-//! board or Inbox rows (ar-12455). ar-11697 wrote P13a to P13e as Inbox lines while inbox-triage
-//! was held, so nothing started them: `agent-queue add --plan` files each phase as an item gated
-//! on the one before, and a row that leads with a sub-phase label is that phase's line.
+//! board or Inbox rows. An Inbox line starts nothing while inbox-triage is held; `agent-queue
+//! add --plan` files each phase as an item gated on the one before, and a row that leads with a
+//! sub-phase label is that phase's line.
 
 /// The sub-phase label (`P13a`) a row's text opens with, as plans.rs `sub_label` reads one.
 fn sub_phase_head(text: &str) -> Option<&str> {

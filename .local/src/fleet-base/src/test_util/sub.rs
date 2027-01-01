@@ -33,17 +33,10 @@ pub struct Sub {
     pub pre: String,
 }
 
-/// `git -C DIR ARGS`, which must exit 0; its stdout, trimmed.
-pub fn git(dir: &Path, args: &[&str]) -> String {
-    let mut cmd = agent_core::forge::remote::git_cmd(dir, args);
-    cmd.envs(ENV.iter().copied());
-    let o = crate::output(&mut cmd).unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
+/// `git -C DIR ARGS` in a fixture repo (agent_core::git_fixture) with ENV, which must exit 0; its stdout, trimmed.
+fn git(dir: &Path, args: &[&str]) -> String {
+    use agent_core::git_fixture::{command, run};
+    run(command(dir, args).envs(ENV.iter().copied()))
 }
 
 impl Sub {
