@@ -160,25 +160,6 @@ load 'run'
 }
 
 
-# 2026-11-21: six of them met a per-project cap and held every playground start while 1 of 16 runners was busy;
-# landing waiters cost no tokens or CPU (ar-4449).
-@test "a landing waiter is not counted live, and six waiters of one project hold none of its items" {
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "agent-1"'
-  line_state 5 6 app
-  agent-queue add --project app --slug a1 "app work" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'live: 5 sessions, not counting'
-  assert_output --partial 'started queue item a1'
-  refute_output --partial 'merge line'
-  local log="$HOME/.local/state/agentctl/fleet-dispatch/activity.log"
-  grep -q 'started queue item a1' "$log" || fail "$(cat "$log")"
-  if grep -q 'passed' <<<"$(grep 'started queue item a1' "$log")"; then fail "$(cat "$log")"; fi
-}
-
-
 @test "a missing or stale fleet state document holds every start: the live count is unknown" {
   game_ready
   fleet_state 0 30

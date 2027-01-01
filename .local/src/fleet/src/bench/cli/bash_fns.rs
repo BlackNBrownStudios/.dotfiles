@@ -1,14 +1,10 @@
-//! Ops that each replace one fleet-bench bash function whole, its body now one call to the op
-//! (the call graph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
-//! P145: waits; plan P146, `band1`: the jq, awk and sed of
-//! chain, core, findings and scorecard; plan P147, `band2`: those of kpi, forecast and sample at
-//! depth 2 and 3). The logic lives in its domain module; an arm here reads the flags and stdin and
+//! Ops that each replace the jq of one fleet-bench bash function whose reads stay bash: kpi-past
+//! and waits. The logic lives in its domain module; an arm here reads the flags and stdin and
 //! prints.
 
-use super::{flags_only, need, print, stdin_value, stdin_values, values_of, whole, Call, Fail};
-use crate::bench::chain_local::{self as chain, Local};
+use super::{flags_only, need, print, stdin_value, values_of, whole, Call, Fail};
+use crate::bench::kpi;
 use crate::bench::waits;
-use crate::bench::{kpi, prio};
 use fleet_base::json::Value;
 
 /// The ops; false for an op that is not one.
@@ -23,72 +19,9 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             }
         }
         "waits" => waits_op(c)?,
-        _ => return band1(c),
-    }
-    Ok(true)
-}
-
-/// prio-defaults: the board feed on stdin against the chain record in `--ingest`, as `--form` json
-/// (the counts), text (them for a human) or kv (the chain count's `prio_default=`, `?` when the feed or
-/// the record cannot be read). json and text fail when they cannot be read.
-fn prio_defaults(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--form", "--ingest", "--gap", "--sample", "--tz"])?;
-    let form = c.flag("--form").unwrap_or("json");
-    if !matches!(form, "json" | "text" | "kv") {
-        return Err(Fail::Usage(format!("--form {form}: json, text or kv")));
-    }
-    let num = |f: &str| super::real(c, f).map_err(Fail::Usage);
-    let (gap, sample, tz) = (num("--gap")?, num("--sample")? as usize, need(c, "--tz")?);
-    let ingest = need(c, "--ingest")?;
-    let read = || -> Result<Option<Value>, Fail> {
-        let log = std::fs::read(ingest).map_err(|e| Fail::Read(format!("{ingest}: {e}")))?;
-        let o = prio::origins(&String::from_utf8_lossy(&log), gap).map_err(Fail::Read)?;
-        Ok(stdin_values()?
-            .iter()
-            .find_map(|f| prio::defaults(f, &o, sample, tz)))
-    };
-    match (form, read()) {
-        ("kv", Ok(Some(pd))) => print(&format!("prio_default={}\n", pd.at("total").text())),
-        ("kv", _) => print("prio_default=?\n"),
-        ("text", Ok(Some(pd))) => print(&chain::prio_text(&pd).map_err(Fail::Read)?),
-        (_, Ok(Some(pd))) => print(&(pd.to_json() + "\n")),
-        (_, Ok(None)) => Err(Fail::No),
-        (_, Err(e)) => Err(e),
-    }
-}
-
-/// P146's ops, each the jq, awk or sed of one band-1 function whose reads stay bash.
-fn band1(c: &Call) -> Result<bool, Fail> {
-    match c.op.as_str() {
-        "prio-defaults" => prio_defaults(c)?,
-        "local-figures" => local_figures(c)?,
         _ => return Ok(false),
     }
     Ok(true)
-}
-
-/// local-figures: chain_local's lines, from the doctor's last run in --doctor, the dups command
-/// --dups-cmd run now (words split on blanks; one that fails reads `?`) and the stock file; a file
-/// that cannot be read reads `?`.
-fn local_figures(c: &Call) -> Result<(), Fail> {
-    let f = [
-        "--now",
-        "--doctor",
-        "--stock",
-        "--stock-max-s",
-        "--dups-cmd",
-    ];
-    flags_only(c, &f)?;
-    let doctor = lossy(need(c, "--doctor")?);
-    let stock = lossy(need(c, "--stock")?);
-    let dups = chain::command_text(need(c, "--dups-cmd")?);
-    print(&chain::local_figures(&Local {
-        t: whole(c, "--now")?,
-        doctor: doctor.as_deref(),
-        dups: dups.as_deref(),
-        stock: stock.as_deref(),
-        stock_max_s: whole(c, "--stock-max-s")?,
-    }))
 }
 
 /// waits: the job archive's runs and the run ledger (each its first value, none read as []).
@@ -115,9 +48,4 @@ fn waits_op(c: &Call) -> Result<(), Fail> {
         Some(_) => print(&(d.to_json() + "\n")),
         None => print(&waits::waits_text(&d)),
     }
-}
-
-/// A file's text, a bad byte read as U+FFFD as jq reads it; none when it cannot be read.
-fn lossy(p: &str) -> Option<String> {
-    crate::outcomes::read(std::path::Path::new(p)).ok()
 }

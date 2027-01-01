@@ -80,8 +80,8 @@ pub fn text(calls: &Path) -> (String, Option<String>) {
 }
 
 /// The name a call is recorded (and budgeted) under: AGENTCTL_AGENT, else AGENTCTL_NAME; empty
-/// for a hand run.
-pub fn name() -> String {
+/// for a hand run. `var` reads a variable of the call's environment.
+pub fn name(var: impl Fn(&str) -> String) -> String {
     [var("AGENTCTL_AGENT"), var("AGENTCTL_NAME")]
         .into_iter()
         .find(|s| !s.is_empty())
@@ -178,37 +178,45 @@ pub(crate) fn chars(t: &str, n: usize) -> String {
     t.chars().take(n).collect()
 }
 
-/// A print call's line, from the harness that ran it, its id, how long it took, its exit and its
-/// result object `r` with `text` (from [`reply`]); the rest is the run's environment.
-pub fn print_line(harness: &str, id: &str, ms: i64, rc: i32, r: &Value, text: &str) -> String {
-    let sandbox = if var("SANDBOX_FILE").is_empty() {
-        String::new()
-    } else {
-        var("SANDBOX_PROFILE")
-    };
-    let model = var(if harness == "raw" {
-        "LLM_MODEL"
-    } else {
-        "ANTHROPIC_MODEL"
-    });
+/// What a print call's line names it by, each empty when the call has none.
+#[derive(Default)]
+pub struct Made {
+    pub id: String,
+    /// The call's [`name`].
+    pub agent: String,
+    pub role: String,
+    pub harness: String,
+    /// The claude-acct account it spent.
+    pub account: String,
+    /// The sandbox profile it ran under.
+    pub sandbox: String,
+    /// The model asked for.
+    pub model: String,
+    pub prompt: String,
+    pub prompt_sha: String,
+}
+
+/// A print call's line: what it is named by, how long it took, its exit and its result object `r`
+/// with `text` (from [`reply`]).
+pub fn print_line(made: Made, ms: i64, rc: i32, r: &Value, text: &str) -> String {
     let usage = r.at("usage");
     kept(vec![
-        ("id", s(id.into())),
-        ("agent", s(name())),
-        ("role", s(var("ROLE_NAME"))),
-        ("harness", s(harness.into())),
-        ("account", s(var("ROUTE_ACCOUNT"))),
-        ("sandbox", s(sandbox)),
+        ("id", s(made.id)),
+        ("agent", s(made.agent)),
+        ("role", s(made.role)),
+        ("harness", s(made.harness)),
+        ("account", s(made.account)),
+        ("sandbox", s(made.sandbox)),
         (
             "at",
             s(fleet_base::clock::local_is(fleet_base::clock::now())),
         ),
         ("duration_ms", Value::Num(ms as f64)),
         ("exit", Value::Num(rc as f64)),
-        ("gen_ai.request.model", s(model)),
+        ("gen_ai.request.model", s(made.model)),
         ("gen_ai.response.model", response_model(r)),
-        ("prompt", s(var("AGENT_PROMPT"))),
-        ("prompt_sha", s(var("AGENT_PROMPT_SHA"))),
+        ("prompt", s(made.prompt)),
+        ("prompt_sha", s(made.prompt_sha)),
         ("session_id", r.at("session_id").clone()),
         ("subtype", r.at("subtype").clone()),
         ("is_error", is_error(r)),
@@ -262,14 +270,9 @@ fn is_error(r: &Value) -> Value {
 
 /// A print call's reply printed, its line appended, and the exit the call ends
 /// with: exit-codes.sh's EX_CAPPED for one that stopped at its per-call cap, else `rc`.
-pub fn record(harness: &str, id: &str, ms: i64, rc: i32, out: &str) -> (String, i32) {
-    let id = if id.is_empty() {
-        new_id()
-    } else {
-        id.to_string()
-    };
+pub fn record(made: Made, ms: i64, rc: i32, out: &str) -> (String, i32) {
     let (text, r) = reply(out);
-    append(&print_line(harness, &id, ms, rc, &r, &text));
+    append(&print_line(made, ms, rc, &r, &text));
     let capped = r.at("subtype") == &Value::Str("error_max_budget_usd".into());
     let rc = if capped {
         agent_core::shlib::exit_code("EX_CAPPED")
@@ -304,9 +307,7 @@ pub fn session_line(name: &str, at: i64, ms: i64, usage: &Value) -> Option<Strin
         kept(vec![
             ("id", id),
             ("agent", s(name.into())),
-            ("role", s(var("ROLE_NAME"))),
             ("harness", s("claude".into())),
-            ("account", s(var("ROUTE_ACCOUNT"))),
             ("at", s(fleet_base::clock::local_is(at))),
             ("duration_ms", Value::Num(ms as f64)),
             ("exit", Value::Num(0.0)),
@@ -399,6 +400,34 @@ mod tests {
             assert_eq!(t, raw.trim_end_matches('\n'), "{raw}");
             assert_eq!(r.to_json(), "{}", "{raw}");
         }
+    }
+
+    #[test]
+    fn a_print_line_names_the_call_by_what_it_is_given() {
+        let made = Made {
+            id: "ab".into(),
+            agent: "judge".into(),
+            role: "observe".into(),
+            harness: "raw".into(),
+            account: "default".into(),
+            model: "m-1".into(),
+            prompt_sha: "f00".into(),
+            ..Made::default()
+        };
+        let line = json::parse(&print_line(made, 5, 0, &Value::Obj(vec![]), "hi")).unwrap();
+        for (k, v) in [
+            ("id", "ab"),
+            ("agent", "judge"),
+            ("role", "observe"),
+            ("harness", "raw"),
+            ("account", "default"),
+            ("gen_ai.request.model", "m-1"),
+            ("prompt_sha", "f00"),
+            ("raw", "hi"),
+        ] {
+            assert_eq!(line.str_at(k), v, "{k}");
+        }
+        assert!(line.get("sandbox").is_none() && line.get("prompt").is_none());
     }
 
     #[test]

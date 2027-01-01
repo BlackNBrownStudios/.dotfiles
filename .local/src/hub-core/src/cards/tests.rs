@@ -1,5 +1,6 @@
 use super::*;
 use crate::session_table::{SessionRow, Source};
+use agent_core::board_feed;
 
 mod bar;
 mod board;
@@ -1255,23 +1256,26 @@ fn a_section_holds_only_its_own_sites_cards() {
 fn the_board_card_ranks_only_the_rows_open_counts() {
     use crate::tasks::{Feed, Row};
     let row = |id: &str| Row {
-        profile: "personal".into(),
-        project: Some("db".into()),
-        owner: Some("agent".into()),
-        state: "open".into(),
-        id: Some(id.into()),
+        wire: board_feed::Row {
+            profile: "personal".into(),
+            project: Some("db".into()),
+            owner: Some("agent".into()),
+            state: "open".into(),
+            id: Some(id.into()),
+            section: Some("board".into()),
+            ..Default::default()
+        },
         title: crate::display::Shown::name(&format!("row {id}")),
-        section_id: Some("board".into()),
         ..Default::default()
     };
     let mut parked = row("db-2");
-    parked.parked = true;
-    parked.requested = true;
+    parked.wire.parked = true;
+    parked.wire.requested = true;
     let mut epic = row("db-3");
-    epic.section_id = Some("epics".into());
-    epic.due = Some("2026-11-17".into());
+    epic.wire.section = Some("epics".into());
+    epic.wire.due = Some("2026-11-17".into());
     let mut asked = row("db-4");
-    asked.requested = true;
+    asked.wire.requested = true;
     let f = Feed {
         day: "2026-11-18".into(),
         totals: Some(crate::tasks::Totals {

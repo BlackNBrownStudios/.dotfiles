@@ -21,7 +21,7 @@ pub fn rows_by_id(runner: &dyn Runner, ids: &[&str]) -> Result<Vec<Row>, String>
     Ok(f.rows
         .into_iter()
         .map(|mut r| {
-            let (title, summary) = row_title(&home, &r.row_text);
+            let (title, summary) = row_title(&home, &r.wire.text);
             (r.title, r.summary) = (Shown::name(&title), Shown::sub(&summary));
             r
         })
@@ -37,9 +37,10 @@ pub fn row_by_id(
 ) -> Result<Option<Row>, String> {
     let rows = rows_by_id(runner, &[id])?;
     Ok(rows.into_iter().find(|r| {
-        r.id.as_deref() == Some(id)
+        r.wire.id.as_deref() == Some(id)
             && project.is_none_or(|p| {
-                r.project
+                r.wire
+                    .project
                     .as_deref()
                     .is_some_and(|q| q.eq_ignore_ascii_case(p))
             })

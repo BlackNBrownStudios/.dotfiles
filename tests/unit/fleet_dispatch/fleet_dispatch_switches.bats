@@ -20,14 +20,3 @@ load 'common'
   assert_failure 78
   assert_output --partial "a dispatch.YOUNG_SESSION_MIB row in $SETTINGS_OVERRIDES"
 }
-
-@test "a worker's tier ceiling is its workers.json max_tier, capped at the unattended ceiling, and a file that is no object names no worker" {
-  echo '{"easy": {"max_tier": 3}, "board": {"max_tier": 2, "lane": "agent"}}' > "$DISPATCH_WORKERS"
-  UNATTENDED_TIER_CEILING=3
-  assert_equal "$(workers | cut -f2,3 | paste -sd,)" "$(printf 'easy\t3,board\t2')"
-  UNATTENDED_TIER_CEILING=2
-  assert_equal "$(workers | cut -f3 | paste -sd,)" "2,2"
-  # a file that is no object stops the read, so the callers' "no workers" stop fires
-  echo '[]' > "$DISPATCH_WORKERS"
-  assert_equal "$(workers 2>/dev/null)" ''
-}

@@ -22,3 +22,4 @@ else
   hyprctl dispatch 'hl.dsp.window.fullscreen_state({ internal = 1, client = 2 })' > /dev/null
   note "Fullscreen under the bar"
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
