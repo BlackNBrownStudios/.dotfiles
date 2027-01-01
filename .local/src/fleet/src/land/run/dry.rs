@@ -115,7 +115,7 @@ impl Land {
             ("ovrepo", ov.repo),
             ("ovflow", overlay::WORKFLOW.into()),
             ("ovpriv", ov.private),
-            ("ovfetch", ov.fetch_timeout),
+            ("ovfetch", ov.fetch_timeout.to_string()),
             ("queuepoll", k.queue_poll.to_string()),
             ("tempfail", fleet_base::EX_TEMPFAIL.to_string()),
             ("method", c.method.clone()),
