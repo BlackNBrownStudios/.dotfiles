@@ -86,6 +86,20 @@ fn asked(t: &Table, id: &str, want: Option<&str>) -> bool {
     want.is_some_and(crate::projects::human_channel) && t.on(id)
 }
 
+/// The person's want a waiting line carries: its `#want/<channel>` tag, which only
+/// `project_tasks::inbox_followup` writes from a writer's `--want` (a caller's typed tag is
+/// refused, `project_tasks::refuse_carried_want`), when the channel is a human one and
+/// `notes-gate-want` is on. Triage files such a line with it, so a want an automated writer passed
+/// (`agent-queue add --want human`) is never gated or kept as an improvement (ar-12979).
+pub(crate) fn carried_want(text: &str) -> Option<&'static str> {
+    let t = admission::table();
+    crate::md::find_hashtags(text)
+        .iter()
+        .filter_map(|tag| tag.strip_prefix("want/"))
+        .find_map(|w| crate::projects::want_channel(w).ok())
+        .filter(|w| asked(t, admission::GATE_WANT, Some(w)))
+}
+
 fn refusal_in(
     t: &Table,
     all: &[Reason],

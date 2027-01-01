@@ -3,7 +3,7 @@
 //! stands in for it, since past Claude Code's ~10 KB hook-output cap the model gets a 2 KB
 //! preview. A `## Blockers` section holding only a `_(none ...)_` placeholder says nothing and
 //! is left out, as are the `<!-- AUTO:START/END` marker comments, which are for the file's
-//! editors. Read-only: anchor writes belong to regen-anchor.sh.
+//! editors. Read-only: anchor writes belong to `sessions anchor` (`super::super::anchor`).
 
 use std::path::Path;
 
@@ -66,7 +66,7 @@ struct Render {
 impl Render {
     fn line(&mut self, line: &str, on: bool) {
         if let Some(n) = self.log.as_mut() {
-            // Entries are the top-level dated bullets regen-anchor.sh rotates on.
+            // Entries are the top-level dated bullets `sessions anchor --rotate` rotates on.
             *n += usize::from(line.starts_with("- **"));
         } else if on && self.blockers {
             self.held.push_str(line);
