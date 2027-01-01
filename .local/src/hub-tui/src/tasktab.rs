@@ -953,7 +953,7 @@ pub(crate) mod tests {
         f.needs.rows = vec![Row {
             need: Some(tasks::needs::Waits {
                 key: "ask:a1".into(),
-                words: "Question".into(),
+                words: hub_core::display::Shown::note("Question"),
                 link: hub_core::links::Link::to(hub_core::links::Kind::Ask, "a1"),
             }),
             ..sheet_row("personal", Some("garden"), "human", "high", "which hose")
