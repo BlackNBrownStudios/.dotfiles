@@ -11,11 +11,11 @@ setup() {
   QB="$REPO_ROOT/.local/bin/queue-baseline"
   export QB_NOW="2026-12-07T12:00:00"
   cat > "$SANDBOX/journal.txt" <<'J'
-fleet-state.service: Consumed 1min 6.5s CPU time over 1min 17s wall clock time, 641.2M memory peak.
-fleet-state.service: Consumed 3.5s CPU time over 4s wall clock time, 100M memory peak.
-agent-web.service: Consumed 1h 2min 500ms CPU time over 2h wall clock time, 2G memory peak.
-agent-x-1.scope: Consumed 10s CPU time over 20s wall clock time, 1M memory peak.
-agent-x-2.scope: Consumed 5s CPU time over 20s wall clock time, 1M memory peak.
+2026-12-07T11:00:00 host systemd[1]: fleet-state.service: Consumed 1min 6.5s CPU time over 1min 17s wall clock time, 641.2M memory peak.
+2026-12-07T11:00:00 host systemd[1]: fleet-state.service: Consumed 3.5s CPU time over 4s wall clock time, 100M memory peak.
+2026-12-07T11:00:00 host systemd[1]: agent-web.service: Consumed 1h 2min 500ms CPU time over 2h wall clock time, 2G memory peak.
+2026-12-07T11:00:00 host systemd[1]: agent-x-1.scope: Consumed 10s CPU time over 20s wall clock time, 1M memory peak.
+2026-12-07T11:00:00 host systemd[1]: agent-x-2.scope: Consumed 5s CPU time over 20s wall clock time, 1M memory peak.
 not a consumed line
 J
   mkdir -p "$SANDBOX/proj/p1"
@@ -91,8 +91,9 @@ J
 }
 
 @test "cpu reads weeks and months in a systemd timespan" {
-  echo 'long.service: Consumed 1w 1d CPU time over 2month wall clock time, 1M memory peak.' > "$SANDBOX/long.txt"
-  QB_JOURNAL="$SANDBOX/long.txt" run "$QB" cpu --json
+  echo '2026-12-07T12:00:00 host systemd[1]: long.service: Consumed 1w 1d CPU time over 2month wall clock time, 1M memory peak.' > "$SANDBOX/long.txt"
+  # 1461 hours is the two months, so the whole run is inside the window.
+  QB_JOURNAL="$SANDBOX/long.txt" run "$QB" cpu --hours 1461 --json
   assert_success
   jq -e '.stopped["long.service"] | .cpu_s == 691200 and .wall_s == 5259600' <<<"$output"
 }
@@ -110,6 +111,19 @@ J
   jq -e '.units["only-up.service"] | .runs == 1 and .cpu_s == 6 and .running' "$f"
   # Negative control: a unit with no running instance stays as the journal counted it.
   jq -e '.units["fleet-state.service"] | .runs == 2 and .cpu_s == 70 and (.running | not)' "$f"
+}
+
+@test "cpu counts a run that began before the window only for its share inside it" {
+  export AGENT_STORE_DIR="$SANDBOX/store"
+  # Stopped 12h into the 24h window after 48h up: a quarter of its CPU. The running one is up 240h: a tenth.
+  echo '2026-12-07T00:00:00 host systemd[1]: old.service: Consumed 400s CPU time over 2d wall clock time, 1M memory peak.' > "$SANDBOX/old.txt"
+  echo '{"up.service":{"uptime_s":864000,"cpu_s":5000,"cpu_pct":0.6}}' > "$SANDBOX/running.json"
+  QB_JOURNAL="$SANDBOX/old.txt" QB_RUNNING="$SANDBOX/running.json" run "$QB" cpu --record P41
+  assert_success
+  f="$SANDBOX/store/perf/cpu.jsonl"
+  jq -e '.total_cpu_s == 100' "$f"
+  jq -e '.units["old.service"] | .cpu_s == 100 and .wall_s == 43200' "$f"
+  jq -e '.units["up.service"] | .cpu_s == 500 and .wall_s == 86400' "$f"
 }
 
 @test "cpu --from-json records a saved run, and refuses one with no label" {
