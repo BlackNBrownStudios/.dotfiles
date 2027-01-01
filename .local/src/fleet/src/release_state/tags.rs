@@ -26,8 +26,7 @@ pub fn release(v: &str) -> bool {
 
 /// Whether `repo` is a checkout of its own, which every git-release read needs: its `.git` is a
 /// directory, or a submodule's file naming its git dir under the parent's `.git/modules/`. A
-/// worktree's `.git` file names `.git/worktrees/` and is none. The shell asks it by
-/// `agent-core git-release checkout`.
+/// worktree's `.git` file names `.git/worktrees/` and is none.
 pub fn has_git(repo: &str) -> bool {
     if repo.is_empty() {
         return false;

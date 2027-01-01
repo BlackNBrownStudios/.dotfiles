@@ -272,35 +272,19 @@ GAP = r'[\s"\'`,\[\]()&\\]+'
 
 def arms(code, start):
     """(start, end) of each arm's pattern in the match block that opens before start; code has no strings."""
-    i, at, depth = start, start, 0
+    i, at, depth, body = start, start, 0, ""  # body: how the arm's body ends, "}" or ","; none inside a pattern
     while i < len(code):
         c = code[i]
-        if c in "([{":
-            depth += 1
-        elif c in ")]}":
-            depth -= 1
-            if depth < 0:
-                return
-        elif depth == 0 and code.startswith("=>", i):
+        if not body and depth == 0 and code.startswith("=>", i):
             yield at, i
-            i += 2
-            while i < len(code) and code[i].isspace():
-                i += 1
-            block = code[i:i + 1] == "{"
-            while i < len(code):  # the body: a block to its brace, an expression to its comma
-                c = code[i]
-                if c in "([{":
-                    depth += 1
-                elif c in ")]}":
-                    depth -= 1
-                    if depth < 0:
-                        return
-                    if depth == 0 and block:
-                        break
-                elif c == "," and depth == 0:
-                    break
-                i += 1
-            at = i + 1
+            i += 2 + len(code[i + 2:]) - len(code[i + 2:].lstrip())
+            body = "}" if code.startswith("{", i) else ","
+            continue
+        depth += (c in "([{") - (c in ")]}")
+        if depth < 0:
+            return
+        if depth == 0 and c == body:
+            at, body = i + 1, ""
         i += 1
 
 

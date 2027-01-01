@@ -513,7 +513,7 @@ mod tests {
             name: "agent".into(),
         };
         assert_eq!(run(&ctx, "merge-note", &["a"]), Some(2));
-        assert_eq!(run(&ctx, "keep-ours", &["a", "b"]), None);
+        assert_eq!(run(&ctx, "settle-twins", &["a", "b"]), None);
     }
 
     #[test]

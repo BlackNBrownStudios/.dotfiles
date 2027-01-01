@@ -160,15 +160,10 @@ const ROUTE_FLAGS: [&str; 9] = [
     "--reserved-ere",
 ];
 
-/// A routes op's settings and its words, exactly `n` of them (any number for `None`); `extra` are
-/// the op's own flags.
-pub(super) fn routes_ctx<'a>(
-    c: &'a Call,
-    n: Option<usize>,
-    extra: &[&str],
-) -> Result<(routes::Ctx, &'a [String]), String> {
-    known_flags(c, &[ROUTE_FLAGS.as_slice(), extra].concat())?;
-    if let Some(n) = n.filter(|&n| n != c.words.len()) {
+/// A routes op's settings and its words, exactly `n` of them.
+pub(super) fn routes_ctx<'a>(c: &'a Call, n: usize) -> Result<(routes::Ctx, &'a [String]), String> {
+    known_flags(c, &ROUTE_FLAGS)?;
+    if n != c.words.len() {
         return Err(format!("{} takes {n} words", c.op));
     }
     let ctx = routes::Ctx::new(
@@ -219,7 +214,8 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
             print(&out)?;
         }
         _ if findings_cmd::op(c)? => {}
-        _ if sample_op(c)? || bash_fns::op(c)? => {}
+        _ if sample_op(c)? => {}
+        "waits" => bash_fns::waits_op(c)?,
         _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "churn" | "inflow" => return events_cmd::op(c),
@@ -235,11 +231,11 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
 fn routes_op(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
         "watch-fault" => {
-            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
+            let (ctx, w) = routes_ctx(c, 1)?;
             print(&ctx.watch_fault(&w[0]))?;
         }
         "triage-route" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
+            let (mut ctx, _) = routes_ctx(c, 0)?;
             let rows = text_of(None)?;
             print(&ctx.triage_route(&rows))?;
         }
@@ -497,7 +493,7 @@ fn flow_cmd(c: &Call) -> Result<(), Fail> {
     render(c, &json::Value::Obj(f), flow::flow_text)
 }
 
-const SWITCHES: [&str; 16] = [
+const SWITCHES: [&str; 14] = [
     "--past",
     "--no-items",
     "--cells",
@@ -509,8 +505,6 @@ const SWITCHES: [&str; 16] = [
     "--check",
     "--no-asks",
     "--no-merges",
-    "--count",
-    "--keep",
     "--no-reds",
     "--match",
     "--firing",
