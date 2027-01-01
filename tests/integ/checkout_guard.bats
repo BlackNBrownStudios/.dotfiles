@@ -111,3 +111,14 @@ allowed() { assert_success; assert_output ''; }
   assert_output ''
   [ ! -e "$T/ledger/checkout-moves.tsv" ]
 }
+
+@test "a deployed build without the verb prints its error, and the checkout still goes through (ar-13148)" {
+  export FLEET_SHEPHERD_DIR="$T/ledger"
+  g -C "$T/dots" config core.hooksPath "$ROOT/.githooks"
+  mkdir -p "$T/dots/.local/bin"
+  printf '#!/bin/sh\necho "unknown verb" >&2\nexit 2\n' > "$T/dots/.local/bin/fleet-shepherd"
+  chmod +x "$T/dots/.local/bin/fleet-shepherd"
+  run git -C "$T/dots" checkout -q --detach origin/fix/x
+  assert_success
+  assert_output --partial 'unknown verb'
+}
