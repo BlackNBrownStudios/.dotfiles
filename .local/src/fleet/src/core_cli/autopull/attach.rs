@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use agent_core::paths::executable;
 
-use super::{capped, merged, quiet, units, Ctx};
+use super::super::ai_sync;
+use super::{capped, merged, quiet, units, Ctx, DEPLOY_SECS};
 
 /// The step names `attach` takes, in the order a pass runs them.
 pub(super) const STEPS: &[&str] = &[
@@ -16,9 +17,6 @@ pub(super) const STEPS: &[&str] = &[
     "timers",
     "ai-config",
 ];
-
-/// A guard on a hung deploy, never a budget.
-const DEPLOY_SECS: u64 = 120; // mechanism: a guard on a hung deploy
 
 pub(super) fn step(c: &Ctx, name: &str) {
     match name {
@@ -32,7 +30,7 @@ pub(super) fn step(c: &Ctx, name: &str) {
         "skills" => skills(c),
         "runners" => units::runners(c),
         "timers" => timers(c),
-        "ai-config" => ai_config(c),
+        "ai-config" => ai_config(c, &ai_sync::Paths::from_env()),
         _ => {}
     }
 }
@@ -180,24 +178,27 @@ fn timers(c: &Ctx) {
 /// The shared AI config (`agent-core ai-sync`) after a pull that moved one of its inputs: a stow pull
 /// writes no tool's own config, so a rules or MCP change reached Codex, Gemini, agy and opencode only
 /// when someone ran the sync. Its stamp sits beside the log; a failed run is stamped too, so it is
-/// said once and tried again when an input moves or by hand.
-fn ai_config(c: &Ctx) {
+/// said once and tried again when an input moves or by hand. Each child it starts runs under
+/// [`DEPLOY_SECS`], so a hung one is a failure here (exit 124) and the pass goes on.
+fn ai_config(c: &Ctx, p: &ai_sync::Paths) {
     let stamp = c.log.with_file_name("ai-sync.stamp");
-    let Some(said) =
-        crate::core_cli::ai_sync::if_changed(&crate::core_cli::ai_sync::Paths::from_env(), &stamp)
-    else {
+    let Some(said) = ai_sync::if_changed(p, &stamp) else {
         return;
     };
-    for (_, l) in &said.lines {
-        c.log(l);
-    }
     if said.failed {
+        let out: Vec<&str> = said.lines.iter().map(|(_, l)| l.as_str()).collect();
+        c.report("agent-core ai-sync run", 1, &out.join("\n"));
         c.announce(&format!(
             "~: agent-core ai-sync run failed: {}; {}",
             said.first_err(),
             c.report_in()
         ));
-    } else if said.ran {
+        return;
+    }
+    for (_, l) in &said.lines {
+        c.log(l);
+    }
+    if said.ran {
         c.announce("~: synced the shared AI rules and MCP config into Codex, Gemini, agy and opencode (agent-core ai-sync)");
     }
 }
@@ -271,5 +272,78 @@ mod tests {
         assert!(!failed_at(rows, "abc", "agentctl"));
         assert!(!failed_at(rows, "abc", "1700000000"));
         assert!(failed_at(rows, "def", "agentctl"));
+    }
+
+    /// A host with Codex alone: a splice script, rulesync and codex that each work at once, then
+    /// one of them swapped for a stub that outlives the cap.
+    #[test]
+    fn a_hung_ai_config_child_is_a_failed_step_with_exit_124() {
+        use agent_core::exec_stub::write_exec;
+        if crate::which("timeout").is_none() {
+            return; // capped runs the program bare there
+        }
+        let splice = "dots/.config/codex/splice-shared-rules.py";
+        for (hung, says) in [
+            (splice, "splice-shared-rules.py failed (exit 124)"),
+            ("bin/rulesync", "generate failed (exit 124)"),
+            ("bin/codex", "execpolicy check timed out (exit 124)"),
+        ] {
+            let t = fleet_base::test_util::Scratch::new("ai-config-hung");
+            let write = |rel: &str, body: &str| {
+                let f = t.join(rel);
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(f, body).unwrap();
+            };
+            write("rulesync/.rulesync/rules/overview.md", "# rules\n");
+            write("dots/.config/codex/hooks.json", "{}");
+            write("home/.codex/keep", "");
+            write(
+                "home/.claude/settings.json",
+                r#"{"permissions": {"deny": ["Bash(sudo *)"]}}"#,
+            );
+            write(splice, "");
+            write_exec(
+                &t.join("bin/rulesync"),
+                "#!/bin/sh\nmkdir -p .codex\necho rules > AGENTS.md\necho '{}' > opencode.jsonc\n: > .codex/config.toml\n",
+            );
+            write_exec(&t.join("bin/codex"), "#!/bin/sh\nexit 0\n");
+            if hung == splice {
+                write(splice, "import time\ntime.sleep(60)\n");
+            } else {
+                write_exec(&t.join(hung), "#!/bin/sh\nexec sleep 60\n");
+            }
+            let mut p = ai_sync::Paths::from(&|k| {
+                let rel = match k {
+                    "HOME" => "home",
+                    "DOTFILES" => "dots",
+                    "RULESYNC_ROOT" => "rulesync",
+                    "RULESYNC_BIN" => "bin/rulesync",
+                    "CODEX_BIN" => "bin/codex",
+                    _ => return None,
+                };
+                Some(t.join(rel).to_string_lossy().into_owned())
+            });
+            p.child_secs = 1;
+            let c = Ctx {
+                home: t.join("home"),
+                public: t.join("dots"),
+                bin_dir: t.join("bin"),
+                build_dir: t.join("build"),
+                log: t.join("cache/autopull.log"),
+            };
+            ai_config(&c, &p);
+            let log = std::fs::read_to_string(&c.log).unwrap();
+            assert!(
+                log.contains("agent-core ai-sync run exited 1, its report:"),
+                "{hung}: {log}"
+            );
+            let page = log
+                .lines()
+                .find(|l| l.contains("~: agent-core ai-sync run failed: "));
+            assert!(page.is_some_and(|l| l.contains(says)), "{hung}: {log}");
+            // The parts run apart: a hung rules child leaves the Codex rules written.
+            let rules = t.join("home/.codex/rules/claude-deny.rules");
+            assert_eq!(rules.is_file(), hung != "bin/codex", "{hung}: {log}");
+        }
     }
 }

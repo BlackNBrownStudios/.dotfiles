@@ -13,11 +13,11 @@
 //!   deny-list-guard.py applies those with Claude's glob meaning.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use agent_core::paths::executable;
 use fleet_base::json::{self, Value};
 
+use super::super::autopull::{capped, merged};
 use super::super::plans::relink;
 use super::rules::NOT_PREFIX;
 use super::{Paths, Said};
@@ -304,7 +304,7 @@ fn render_rules(p: &Paths, s: &mut Said) -> Result<(), String> {
         body.push_str(&l);
         body.push('\n');
     }
-    install_checked(&codex, &p.codex_bin, &dst, &body)?;
+    install_checked(p, &codex, &dst, &body)?;
     let n = |head: &str| body.lines().filter(|l| l.starts_with(head)).count();
     s.out(format!(
         "  Codex rules: {} ({} forbidden, {} narrowed, {} skipped; the # lines name the Claude denies Codex holds in part or not at all)",
@@ -318,7 +318,7 @@ fn render_rules(p: &Paths, s: &mut Said) -> Result<(), String> {
 
 /// `body` written to `dst` only once `codex execpolicy check` accepts it, through a temp beside it;
 /// an unchanged file is left untouched.
-fn install_checked(codex: &Path, codex_bin: &str, dst: &Path, body: &str) -> Result<(), String> {
+fn install_checked(p: &Paths, codex: &Path, dst: &Path, body: &str) -> Result<(), String> {
     let tmp = agent_core::files::with_suffix(dst, ".tmp");
     let wrote = dst
         .parent()
@@ -330,18 +330,27 @@ fn install_checked(codex: &Path, codex_bin: &str, dst: &Path, body: &str) -> Res
             tmp.display()
         ));
     }
-    let mut check = Command::new(codex);
-    check
-        .args(["execpolicy", "check", "--rules"])
-        .arg(&tmp)
-        .arg("true")
-        .stdin(Stdio::null());
-    let ok = fleet_base::output(&mut check).is_ok_and(|o| o.status.success());
-    if !ok {
+    let (rc, _) = merged(&mut capped(
+        p.child_secs,
+        &codex.to_string_lossy(),
+        &[
+            "execpolicy",
+            "check",
+            "--rules",
+            &tmp.to_string_lossy(),
+            "true",
+        ],
+    ));
+    if rc != 0 {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!(
-            "Codex rules: {} execpolicy rejects the rendered rules; {} left as it is",
-            codex_bin,
+            "Codex rules: {} execpolicy {} (exit {rc}); {} left as it is",
+            p.codex_bin,
+            if rc == 124 {
+                "check timed out"
+            } else {
+                "rejects the rendered rules"
+            },
             dst.display()
         ));
     }
