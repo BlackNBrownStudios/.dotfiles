@@ -12,16 +12,15 @@ const DEFAULT_WIDTH: usize = 100;
 
 /// The width to fold to: fzf's `$FZF_PREVIEW_COLUMNS`, else `$COLUMNS`, capped at `MAX_WIDTH`.
 pub fn width() -> usize {
-    ["FZF_PREVIEW_COLUMNS", "COLUMNS"]
+    width_of(["FZF_PREVIEW_COLUMNS", "COLUMNS"].map(|v| std::env::var(v).ok()))
+}
+
+/// The first of `widths` that is a number above 0, else the default, within the two limits.
+fn width_of(widths: [Option<String>; 2]) -> usize {
+    widths
         .iter()
-        .find_map(|v| {
-            std::env::var(v)
-                .ok()?
-                .trim()
-                .parse::<usize>()
-                .ok()
-                .filter(|&w| w > 0)
-        })
+        .flatten()
+        .find_map(|v| v.trim().parse::<usize>().ok().filter(|&w| w > 0))
         .unwrap_or(DEFAULT_WIDTH)
         .clamp(MIN_WIDTH, MAX_WIDTH)
 }
@@ -341,15 +340,13 @@ mod tests {
 
     #[test]
     fn width_reads_the_preview_then_the_terminal_and_caps_it() {
-        // One test owns these variables, so no parallel test sees them half set.
-        std::env::set_var("FZF_PREVIEW_COLUMNS", "300");
-        std::env::set_var("COLUMNS", "50");
-        assert_eq!(width(), MAX_WIDTH);
-        std::env::remove_var("FZF_PREVIEW_COLUMNS");
-        assert_eq!(width(), 50);
-        std::env::set_var("COLUMNS", "5");
-        assert_eq!(width(), MIN_WIDTH);
-        std::env::remove_var("COLUMNS");
-        assert_eq!(width(), DEFAULT_WIDTH);
+        let w = |preview: &str, term: &str| {
+            width_of([preview, term].map(|v| (!v.is_empty()).then(|| v.to_string())))
+        };
+        assert_eq!(w("300", "50"), MAX_WIDTH);
+        assert_eq!(w("", "50"), 50);
+        assert_eq!(w("0", "50"), 50, "a width of 0 is none");
+        assert_eq!(w("", "5"), MIN_WIDTH);
+        assert_eq!(w("", ""), DEFAULT_WIDTH);
     }
 }

@@ -1,6 +1,7 @@
 //! What a trainee run is made of: the kind of no-diff a run declared, a run's brief and the pairs a
 //! route offers. Which rows a run takes is trainee_gate's; its verbs are trainee_verbs'.
 
+use crate::lane_runs::lane_runs_each;
 use fleet_base::json::Value;
 use std::collections::{BTreeSet, HashMap};
 
@@ -76,7 +77,7 @@ Before you stop, the worktree holds one of two things: your edits, or a file nam
 pub fn offer(conf: &Value, hs: &Value, v: &Value, runs: &str, n: i64, cands: &Value) -> Value {
     let class = v.at("class").as_str().filter(|c| !c.is_empty());
     let mut units: HashMap<String, [BTreeSet<[String; 2]>; 2]> = HashMap::new();
-    for r in runs.lines().filter_map(fleet_base::json::parse) {
+    for r in lane_runs_each(runs) {
         let s = |k: &str| r.at(k).as_str().unwrap_or("").to_string();
         let (pair, o) = (format!("{}:{}", s("harness"), s("ran")), s("outcome"));
         if s("lane") != "trainee" || class != Some(s("class").as_str()) || o.is_empty() {
@@ -158,7 +159,7 @@ mod tests {
         let map = v(r#"{"harnesses":{"g":{"sandbox":"lane"},"h":{"sandbox":""}}}"#);
         let run = |m: &str, i: usize, o: &&str| {
             format!(
-                r#"{{"lane":"trainee","class":"fix/s","harness":"g","ran":"{m}","item":"i{i}","task":"t","outcome":"{o}"}}"#
+                r#"{{"ts":"1","lane":"trainee","class":"fix/s","harness":"g","ran":"{m}","item":"i{i}","task":"t","outcome":"{o}"}}"#
             )
         };
         let mut log: Vec<String> = a.iter().enumerate().map(|(i, o)| run("a", i, o)).collect();
@@ -201,6 +202,27 @@ mod tests {
         let past = |held: &str| offered_past("fix/s", "", held, &near, &one, 0);
         assert_eq!(past(r#""g:a""#), "b:-1 s:0");
         assert_eq!(past(r#""g:a","g:b""#), "s:0");
+    }
+
+    #[test]
+    fn offer_counts_a_run_rated_again_by_its_newest_rating() {
+        let conf = v(
+            r#"{"candidates":[{"harness":"g","model":"a"},{"harness":"g","model":"b"}],"sample":{"min_rated":1,"min_landed":1}}"#,
+        );
+        let map = v(r#"{"g":{"sandbox":"lane"}}"#);
+        let row = |o: &str, at: &str| {
+            format!(
+                r#"{{"id":"r1","ts":"1","lane":"trainee","class":"fix/s","harness":"g","ran":"a","item":"i","task":"t","outcome":"{o}","rated":"{at}"}}"#
+            )
+        };
+        let lead = |log: &str| {
+            let o = offer(&conf, &map, &v(r#"{"class":"fix/s"}"#), log, 0, &v("[]"));
+            o.items()[0].at("model").text()
+        };
+        // a's one landing was sent back since, so a is still short and leads; were it landed, b would.
+        let (ok, redo) = (row("ok", "1"), row("redo", "2"));
+        assert_eq!(lead(&format!("{ok}\n{redo}")), "a");
+        assert_eq!(lead(&ok), "b");
     }
 
     #[test]

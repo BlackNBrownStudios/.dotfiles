@@ -280,8 +280,10 @@ impl Router {
         if self.gate.why(it, None).is_some() {
             return cands;
         }
-        let runs = std::fs::read_to_string(sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
-            .unwrap_or_default();
+        let Ok(runs) = crate::lane_runs::so_far(&sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
+        else {
+            return cands;
+        };
         let n = cksum(&super::shell_text(it.at("slug"))) as i64;
         trainee::offer(
             &self.gate.conf,

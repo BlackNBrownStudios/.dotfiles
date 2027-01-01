@@ -289,6 +289,7 @@ impl Sources {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::{calls::Script, Scratch};
 
     #[test]
     fn a_source_with_no_room_or_no_row_is_held_with_its_why() {
@@ -359,5 +360,97 @@ mod tests {
             .borrow_mut()
             .insert("g".into(), Some(shut.clone()));
         assert_eq!(why("g", "a", row), Some(shut));
+    }
+
+    const TRAINEES: &str = r#"{"harnesses":{"gotrain":{"source":"go","launcher":"opencode","models":{"glm":"go/glm","kimi":"go/go (kimi)"}},"adrift":{}}}"#;
+    const LANE: &str = r#"{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}]}"#;
+    const ROOM: &str = "claude-acct room --source go --json";
+
+    /// Why gotrain is shut under the lane CONF. Its own Sources, as a read is kept for the round it served.
+    fn shut(conf: &str, h: &str) -> Option<String> {
+        Sources::of(TRAINEES, "{}").ladder_shut(&json::parse(conf).unwrap(), h)
+    }
+
+    /// A script whose provider ledger is empty, so what this machine recorded decides nothing.
+    fn no_holds(name: &str) -> (Scratch, Script) {
+        let (d, s) = (Scratch::new(name), Script::new());
+        s.env("FLEET_DISPATCH_STATE", &d.0.to_string_lossy());
+        (d, s)
+    }
+
+    #[test]
+    fn a_harness_at_its_lanes_waiting_diffs_takes_no_more_and_one_with_no_trainee_lane_takes_none()
+    {
+        let (_d, s) = no_holds("ladder-waiting");
+        let diff = |slug: &str, state: &str| {
+            format!(
+                r#"{{"slug":"{slug}","state":"{state}","agent":"gotrain","trainee":"gotrain:glm"}}"#
+            )
+        };
+        let queue = [
+            diff("w-1", "review"),
+            diff("w-2", "review"),
+            diff("w-3", "running"),
+        ]
+        .join("\n");
+        s.ok("--model", "").ok(ROOM, r#"{"room":{"ok":true}}"#);
+        s.ok("agent-queue list --json --state active", &queue);
+        let lane = |max: &str| LANE.replacen('{', &format!("{{{max}"), 1);
+        assert_eq!(shut(&lane(r#""max_waiting":3,"#), "gotrain"), None);
+        let full = "gotrain holds 2 waiting diffs, its max_waiting in lanes.yaml";
+        assert_eq!(shut(&lane(r#""max_waiting":2,"#), "gotrain").unwrap(), full);
+        assert_eq!(shut(LANE, "gotrain").unwrap(), full, "2 when unset");
+        // The off switch stops a direct run too, which lands with no review.
+        for off in ["{}", r#"{"max_waiting":3}"#, r#"{"candidates":[]}"#] {
+            assert_eq!(
+                shut(off, "gotrain").unwrap(),
+                "lanes.yaml has no trainee: lane (model-lane trainee)"
+            );
+        }
+    }
+
+    #[test]
+    fn a_harness_has_its_sources_room_and_is_shut_with_no_source_no_answer_or_no_queue() {
+        let (_d, s) = no_holds("ladder-room");
+        let full = "its 3 live sessions are all it takes (40 rpm over 13 a run)";
+        s.ok("--model", "");
+        s.on(
+            ROOM,
+            1,
+            &format!(r#"{{"room":{{"ok":false,"why":"{full}"}}}}"#),
+            "",
+        );
+        s.on(ROOM, 1, "", "down");
+        // ar-8419: no rpm cap on the source, so its room alone bounds the harness, whatever runs on it.
+        s.ok(ROOM, r#"{"max_live":null,"live":4,"room":{"ok":true}}"#);
+        s.ok("agent-queue list", "")
+            .on("agent-queue list", 1, "", "");
+        assert_eq!(
+            shut(LANE, "gotrain").unwrap(),
+            format!("gotrain: go: {full}")
+        );
+        assert_eq!(
+            shut(LANE, "gotrain").unwrap(),
+            "gotrain: go: claude-acct room --source gave no answer"
+        );
+        assert_eq!(shut(LANE, "gotrain"), None);
+        assert_eq!(
+            shut(LANE, "gotrain").unwrap(),
+            "the queue is unreadable, so gotrain's ladder rows are unknown"
+        );
+        assert_eq!(shut(LANE, "adrift").unwrap(), "adrift has no source in M");
+    }
+
+    // 2026-12-06: go's monthly limit was spent on its kimi route while the source row still had room (ar-7867).
+    #[test]
+    fn one_refused_trainee_route_shuts_the_harness_with_the_upstreams_why() {
+        let (_d, s) = no_holds("ladder-route");
+        let spent = "go: the upstream refuses go (kimi): its monthly usage limit is spent";
+        s.ok("--model go (kimi)", "")
+            .on("--model go (kimi)", 1, spent, "");
+        s.ok("--model glm", "").ok(ROOM, r#"{"room":{"ok":true}}"#);
+        s.ok("agent-queue list", "");
+        assert_eq!(shut(LANE, "gotrain"), None);
+        assert_eq!(shut(LANE, "gotrain").unwrap(), format!("gotrain: {spent}"));
     }
 }
