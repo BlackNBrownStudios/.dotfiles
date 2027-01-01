@@ -278,7 +278,7 @@ impl Row {
     pub fn when_with(&self, forecast: Option<&str>) -> String {
         use crate::text::short_day;
         if let Some(n) = &self.need {
-            return n.words.clone();
+            return n.words.full().into();
         }
         let words: Vec<String> = if self.wire.state == "done" {
             let prs =

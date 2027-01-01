@@ -492,7 +492,9 @@ mod tests {
     fn the_human_chip_is_homes_needs_you_and_a_home_not_read_says_so() {
         let state = json!({
             "generated_epoch": 1_793_900_000,
-            "main": [{"repo": "demo", "reason": "demo red: Tests"}],
+            "sessions": [{"target": "lab/demo-agent-1:1", "bucket": "NEEDS", "asks": 0, "idle_min": 3,
+                          "cwd": "/w/demo", "project": "demo",
+                          "reason": "waiting on a prompt or permission"}],
         });
         let home = hub_core::home::build(Some(&state), None, None, None, 1_793_900_000);
         let waiting = home.waiting().count;

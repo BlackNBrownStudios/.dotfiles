@@ -22,8 +22,8 @@ pub(super) const SECTION: &str = "needs";
 pub struct Waits {
     /// `Need::key`.
     pub key: String,
-    /// Its kind and what it holds: `Question  session, 2 rows`.
-    pub words: String,
+    /// Its kind and what it holds: `Question, holds session, 2 rows`.
+    pub words: Shown,
     /// Where it is answered (`Need::link`).
     pub link: Link,
 }
@@ -40,7 +40,8 @@ pub fn rows(needs: &[Need], f: &Feed) -> Vec<Row> {
         .iter()
         .map(|n| {
             let priority = n.score.as_ref().and_then(|s| s.priority.clone());
-            let words = [n.need.label().to_string(), n.holds()];
+            let mut words = vec![n.need.label().to_string(), n.holds_line()];
+            words.retain(|w| !w.is_empty());
             Row {
                 wire: board_feed::Row {
                     profile: profile(&n.project),
@@ -59,7 +60,7 @@ pub fn rows(needs: &[Need], f: &Feed) -> Vec<Row> {
                 queue_item: n.queue_item.clone(),
                 need: Some(Waits {
                     key: n.key(),
-                    words: words.join("  ").trim_end().to_string(),
+                    words: Shown::note_kept(&words.join(", ")),
                     link: n.link(),
                 }),
                 ..Row::default()
