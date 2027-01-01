@@ -41,8 +41,9 @@ the git branch on every prompt, so a name-based marker never survives.
   `x` clear, `l` list. It is a native one-shot key table, so one key and you
   are back to normal.
 - Status bar shows `*` for important and `+` for pinned.
-- `Prefix+w` is the window chooser with a tag column; `Prefix+C-w` filters to
-  tagged windows only.
+- `Prefix+w` is the window chooser with a tag column, then each session's stage and labels
+  (`../fleet/docs/fleet-state.md`, "Labels and stages on screen"); `Prefix+C-w` filters to tagged or
+  labelled windows only.
 - `tmux-tags pick` is an fzf picker over **every** window where you tag the row **under
   the cursor**: `C-i` important, `C-p` pinned, `C-a` agent, `C-x` clear, `Enter`
   jumps. The list reloads in place so the tag column updates as you go.
@@ -94,7 +95,7 @@ Each world owns a socket, so one `tmux kill-server` takes out exactly one world.
 
 | Keys / command | What |
 |---|---|
-| `Prefix+w` | **the sessions of the current world** - choose-tree, unchanged |
+| `Prefix+w` | **the sessions of the current world** - choose-tree |
 | `Prefix+P` | **every world as a tree**: opens collapsed to the worlds; Enter goes to a world, session or window, Tab folds or unfolds a world (also bare `tmx`) |
 | `Prefix+C-h` | **the other world**: hub goes to lab, anywhere else goes to hub, back on the window you left (`tmx toggle`) |
 | `Prefix+N` | **the hub notes as you left them**, on whatever note was open (`tmx page hub`) |
@@ -226,8 +227,7 @@ fails with "can't find pane", which silently no-ops every startup command.
 renames, moves or kills - so it is both the boot path and the repair path.
 
 `Prefix+w` needs no configuration to respect this: `choose-tree` is server-scoped
-by construction and can only ever list the sessions of the server its client is
-attached to. That is the entire mechanism behind "completely different lists".
+by construction, listing only the sessions of its client's server.
 
 Reaching outside the current world is not lost, it just moves keys: `Prefix+f`
 (`sessionizer.sh`) sees every repo and worktree on the machine, whatever world
@@ -456,7 +456,7 @@ The git and git-lfs behaviour these steps are built around, none of it obvious:
 | symptom | cause | fix |
 |---|---|---|
 | Nothing on screen for seconds after `Prefix+F` | step 3 doing git work on busy slots | fixed in #463; if it comes back, time `agent-core wt next-slot` (below) |
-| fleet-dispatch: `fleet-hosts: <worker> did not finish in 90s \| worktree: could not open a session on <worker>`, with the worker answering ssh | the slot scan read the whole PR store (11 MB) once per held tree, so a remote `wt new` passed dispatch's 90s ssh deadline under load (hp-victus when quiet: those reads were 13.6s of a 28s `wt new`); then each held tree still read its branch's PRs and walked all 16,796 merged heads, 0.65s a tree and starts of 85 to 148s (2026-12-15) | fixed in ar-9172: one store read per scan (`agent-core wt scan-warm`, into the scan file `WT_SCAN_FILE` names), and in ar-9795: one walk of those heads per scan, so a tree with unmerged work is ruled out in 10ms with no branch read (`wt_head_pass_fails`); if it comes back, time `agent-core wt next-slot` on the worker (below) |
+| fleet-dispatch: `fleet-hosts: <worker> did not finish in 90s \| worktree: could not open a session on <worker>`, with the worker answering ssh | the slot scan read the whole PR store (11 MB) once per held tree, so a remote `wt new` passed dispatch's 90s ssh deadline under load (hp-victus when quiet: those reads were 13.6s of a 28s `wt new`); then each held tree still read its branch's PRs and walked all 16,796 merged heads, 0.65s a tree and starts of 85 to 148s (2026-12-15) | fixed in ar-9172: one store read per scan (`wt/merged.rs` `Scan::read`, kept in the run), and in ar-9795: one walk of those heads per scan, so a tree with unmerged work is ruled out in 10ms with no branch read (`wt_head_pass_fails`); if it comes back, time `agent-core wt next-slot` on the worker (below) |
 | A local `wt new` runs for hours in `git rev-list --ignore-missing --stdin --not --remotes`, its `git fetch --filter=blob:none --stdin` children changing every second; fleet-dispatch's timed passes all read NOOP "another pass is running" | a walk over the store's merged PR heads ran without `GIT_NO_LAZY_FETCH=1`, so a blob:none clone (unity-core-playground, platform) fetched each missing head from GitHub one at a time, and the kick waiting on that `wt new` held the pass lock (ar-9889) | fixed by `walk_heads` (`.local/src/fleet/src/wt/merged.rs`), the one walk over merged heads; a stuck one is safe to stop (`systemctl --user stop <its run-*.scope>`), its lock is a pid link |
 | Pane sits on `fetching and checking out...` for 20s or more | bare `git lfs checkout` over asset-library | fixed in #456 and #460 |
 | `git: 'credential-osxkeychain' is not a git command` (4 times) | the macOS keychain helper set for every OS in `.gitconfig`, and again per host in the private `private.inc` | fixed in #465 and the private repo's #222; the helper is now a no-op off macOS |

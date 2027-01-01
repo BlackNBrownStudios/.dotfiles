@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Tier 3: `fleet-sessions` copies each session's stage and labels onto its tmux window
-# (`store publish`), and .tmux.conf's @fleet_fmt renders them, against REAL tmux servers under the
+# (`store publish`), and .tmux.conf's @fleet_fmt and window trees render them, against REAL tmux servers under the
 # sandbox's $TMUX_TMPDIR, inside the container and nowhere else (shepherd_lease.bats pattern).
 
 setup() {
@@ -78,4 +78,35 @@ shown() { t display-message -p -t "$1" '#{E:@fleet_fmt}' | sed 's/#\[[^]]*\]//g'
   run "$REPO_ROOT/.local/bin/fleet-sessions" store label -- b -quality:x
   assert_equal "$output" -
   assert_equal "$(t show-options -wqv -t '=one:1' @fleet_labels)" ''
+}
+
+# tree_bind <key>: the arguments tmux itself holds for that key's choose-tree bind.
+tree_bind() { t list-keys -T prefix "$1" | sed 's/^.*choose-tree/choose-tree/'; }
+
+@test "Prefix+w and Prefix+C-w end a window's row in its stage and labels, and leave a bare row alone" {
+  grep -E '^%hidden TREE_FMT=|^bind .*choose-tree' "$REPO_ROOT/.tmux.conf" > "$SANDBOX/tree.conf"
+  assert_equal "$(wc -l < "$SANDBOX/tree.conf")" 3
+  t source-file "$SANDBOX/tree.conf"
+  t select-pane -t '=one:0.0' -T busy
+  t select-pane -t '=one:1.0' -T quiet
+  t rename-window -t '=one:0' w0
+  t rename-window -t '=one:1' w1
+  publish
+
+  # Run the bind's own words through list-windows, which takes the same -F and -f as the tree.
+  local all tagged
+  all="$(tree_bind w)" tagged="$(tree_bind C-w)"
+  assert_equal "${all%% *}" choose-tree
+  assert_equal "${tagged%% *}" choose-tree
+  printf '%s\n' "${all/choose-tree -Zw/list-windows -t =one:}" > "$SANDBOX/all.conf"
+  printf '%s\n' "${tagged/choose-tree -Zw/list-windows -t =one:}" > "$SANDBOX/tagged.conf"
+
+  run bash -c "sed 's/#\[[^]]*\]//g' <<<\"\$('$REAL_TMUX' -L '$SRV' source-file '$SANDBOX/all.conf')\""
+  assert_line --regexp '^w0.* \(1 panes\) "busy" STALLED \[manual\] $'
+  # Negative control: WORKING with no label adds nothing, not even a space.
+  assert_line --regexp '^w1.* \(1 panes\) "quiet"$'
+
+  run bash -c "sed 's/#\[[^]]*\]//g' <<<\"\$('$REAL_TMUX' -L '$SRV' source-file '$SANDBOX/tagged.conf')\""
+  assert_line --partial '[manual]'
+  refute_line --partial '"quiet"'
 }

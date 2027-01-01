@@ -88,7 +88,7 @@ pub fn main(args: &[String]) -> i32 {
         eprintln!("plan-epic-answer: {e}");
         return 1;
     }
-    // Held (exit 5) is the proposal waiting in triage: the plan is queued by the next add --plan once it
+    // Held (exit 5) is the proposal waiting in triage: fleet-dispatch reap runs the held add again until it
     // has a verdict. By name, as any caller runs it, so a test's stub sees the call.
     let rc = fleet_base::status(
         Command::new("agent-queue")
