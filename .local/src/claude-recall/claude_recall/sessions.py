@@ -6,7 +6,7 @@ A part of claude-recall (entry: .local/src/claude-recall/claude-recall, which ke
 import os
 import sys
 
-from .base import blocks_to_text, BOLD, c, CYAN, DIM, _flatten, GRN, iter_files, MAG, parse_line, project_of, ROOTS, YEL
+from .base import blocks_to_text, BOLD, c, CYAN, DIM, _flatten, GRN, iter_files, MAG, parse_line, project_of, ROOTS, turn_of, YEL
 from .classify import session_kind, user_text
 
 
@@ -195,14 +195,12 @@ def cmd_show(a):
     print(c(f"{GRN};{BOLD}", f"# session {match.stem}"))
     for line in match.read_text(errors="replace").splitlines():
         rec = parse_line(line)
-        if not rec or rec.get("type") not in ("user", "assistant"):
+        turn = turn_of(rec) if rec else None
+        if not turn:
             continue
-        msg = rec.get("message")
-        if not isinstance(msg, dict):
-            continue
-        role = msg.get("role", rec.get("type"))
+        role, content = turn
         ts = rec.get("timestamp", "")[:19].replace("T", " ")
-        text = blocks_to_text(msg.get("content"), include_thinking=a.thinking)
+        text = blocks_to_text(content, include_thinking=a.thinking)
         if not text.strip():
             continue
         label = c(f"{CYAN};{BOLD}", role.upper()) if role == "user" else c(GRN, role.upper())

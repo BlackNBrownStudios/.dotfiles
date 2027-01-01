@@ -151,6 +151,27 @@ fn a_dollar_source_shows_its_budget_in_detail() {
 }
 
 #[test]
+fn a_count_short_of_a_machine_publishes_no_working_cost_and_says_so() {
+    let whole = v(&ok_row("a", 1, ""));
+    let short = v(&ok_row("a", 1, r#","count_gap":"no answer from b""#));
+    let text = |r: &Value| {
+        let rows = std::slice::from_ref(r);
+        let fleet = usage::fleet(rows, NOW);
+        (textfile(rows, &fleet), fleet_line(&fleet, NOW, "slack 5"))
+    };
+    let (t, line) = text(&whole);
+    assert!(t.contains("claude_account_working_cost{"), "{t}");
+    assert!(!line.contains("counted"), "{line}");
+    let (t, line) = text(&short);
+    assert!(!t.contains("claude_account_working_cost"), "{t}");
+    assert!(t.contains("claude_account_live_sessions{"), "{t}");
+    assert!(
+        line.ends_with("; not every machine's sessions counted: no answer from b"),
+        "{line}"
+    );
+}
+
+#[test]
 fn the_textfile_writes_a_series_per_account_and_the_fleet_sum() {
     let mut a = v(&ok_row("a", 1, ""));
     a.put("email", Value::Str("a\"b\\c@x".into()));

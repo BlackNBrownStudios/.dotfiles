@@ -43,3 +43,4 @@ figlist | sed '1,/Figlet fonts/d; /Figlet control/,$d' |
         echo "Copied to clipboard"' \
       --bind 'start,change:transform-search:
         [[ {q} == */* ]] && sed "s@^.*/@@" <<< {q} || echo ""'
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

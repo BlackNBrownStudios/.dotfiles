@@ -74,6 +74,7 @@ key choices
 key ci
 key ci_url
 key class
+key classes # the test classes red in a false-red run, as tier/class (flake.rs, flake_read.rs)
 key claude_session
 key clear_q # a facet query with its column terms taken out (table.rs)
 key clock_mode # the mode name a clock part runs in, as full or quiet (settings_live.rs)
@@ -114,7 +115,6 @@ key driver
 key due
 key due_at
 key due_on
-key dup # the row id a dup-closed row folded into (tasks.rs)
 key effect_mode
 key ended
 key ended_at
@@ -166,7 +166,6 @@ key hash
 key head_id # a session page's target, short id or queue item (session_page.rs)
 key header_text
 key held_kind
-key held_until
 key host
 key href
 key id
@@ -209,7 +208,6 @@ key live_rules
 key location
 key locked
 key log_line
-key marker
 key matcher
 key merge_sha
 key merged
@@ -320,7 +318,7 @@ key route_transport
 key row # the row id a waiting line was filed as (intake_review.rs Line)
 key row_id
 key row_ids
-key row_text # a board row as typed, tags and all; its title and summary are read from it (tasks.rs)
+key row_text # a board row as typed, tags and all; its title is read from it (version_page.rs)
 key row_tags # a board row's tags, a work class rule's match (spend_work.rs)
 key rule_id # the rules.jsonl id behind a setting's owner or lock (settings.rs)
 key run

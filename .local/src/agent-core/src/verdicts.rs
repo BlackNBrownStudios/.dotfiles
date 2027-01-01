@@ -1,4 +1,4 @@
-//! A runner pass's verdict words and their classes (fleet-states `agent-verdicts`), read from the
+//! A runner pass's verdict words and their classes (owners.json `agent-verdicts`), read from the
 //! lines of agent-proof.sh that own them, which its jq readers parse too. The one Rust reader:
 //! hub-core's `word_ok` and the fleet crate's verdict writer both ask here.
 

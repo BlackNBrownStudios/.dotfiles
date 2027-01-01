@@ -2,7 +2,6 @@
 //! or a project's line, so the check itself only joins them.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use project_map::Registry;
 use serde_json::{Map, Value};
@@ -12,6 +11,7 @@ use super::{
     Workflows, ROLL_GRACE_SECS,
 };
 use crate::builds::{Run, RunKey};
+use crate::job_archive::JobArchive;
 use crate::run_detail::Record;
 
 /// Every registry tracker with its key.
@@ -264,7 +264,7 @@ impl Graph<'_> {
         from: i64,
         trackers: &Trackers,
         (deploys_to, deploy_jobs): (&DeploysTo, &DeployJobs),
-        jobs: Option<&Path>,
+        jobs: Option<&JobArchive>,
     ) -> Vec<String> {
         let recording = |id: &str| self.deployed(id) == Some(&Value::Bool(true));
         let key_of: HashMap<String, &str> = trackers
@@ -292,7 +292,7 @@ impl Graph<'_> {
             .filter(|(_, named)| named.is_some())
             .map(|(r, _)| r.key())
             .collect();
-        let archive = jobs.map_or_else(HashMap::new, |p| crate::release_page::records(p, &keys));
+        let archive = jobs.map_or_else(HashMap::new, |a| crate::release_page::records(a, &keys));
         found
             .into_iter()
             .filter(|(r, named)| {
