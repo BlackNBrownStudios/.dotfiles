@@ -494,7 +494,12 @@ pub(crate) struct ProjectsArgs {
     /// is the rows aimed at a later release, agent the part of open tagged `#owner/agent`)
     #[arg(long)]
     pub(crate) stats: bool,
-    /// With --stats, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (notes-cli docs/projects.md, "The JSON readers"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
+    /// Every profile's indexed projects, or the one NAME, and where each lives (TSV:
+    /// `profile<TAB>name<TAB>dir`; --json: `[{profile, name, dir}]`): what --stats lists,
+    /// without reading a sheet
+    #[arg(long, conflicts_with = "stats")]
+    pub(crate) dirs: bool,
+    /// With --stats, --dirs, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (notes-cli docs/projects.md, "The JSON readers"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
     #[arg(long)]
     pub(crate) json: bool,
     /// Print a project's maturity stage; with --set, declare it (a move up runs project-stage-check first).
@@ -1095,7 +1100,8 @@ pub(crate) enum KnowledgeCmd {
     },
     /// Validate and apply an ops batch (JSON) from the knowledge engine, then write its log
     Apply {
-        /// The batch file: {"date", "sources": [..], "ops": [..]}
+        /// The batch file: {"date", "sources": [..], "ops": [..]}; with no --gate also "pass",
+        /// the slug its own log is named by, so the day stays owed to the nightly
         file: std::path::PathBuf,
         /// Unix time the engine started; an update to a file modified after it is rejected
         #[arg(long)]
