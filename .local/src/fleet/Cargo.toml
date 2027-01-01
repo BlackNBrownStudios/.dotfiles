@@ -352,6 +352,11 @@ path = "src/bin/agent-agy.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "store-sync"
+path = "src/bin/store-sync.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-request"
 path = "src/bin/agent-request.rs"
 required-features = ["front"]

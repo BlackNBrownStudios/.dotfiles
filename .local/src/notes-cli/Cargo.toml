@@ -23,7 +23,6 @@ fleet-store = { path = "../fleet-store" }
 fleet-base = { path = "../fleet-base" }
 toml = "0.8"
 anyhow = "1"
-sha2 = "0.10"
 
 [features]
 # Lets a test name the caller (AGENT_CALLER_FAKE): the CI notes binary the bats suites drive is built with it, a release never is.
@@ -31,6 +30,3 @@ fixtures = ["agent-core/fixtures"]
 
 [dev-dependencies]
 agent-core = { path = "../agent-core", features = ["fixtures"] }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"

@@ -63,21 +63,22 @@ default.
 | Cluster: shared token secret | `apps/gatus-fleet/fleet-token-secret.sops.yaml` -> deployment env `FLEET_TOKEN` | home-config |
 | Roster fetch and settings for the bars | `hub-figure fleet_pulse` (`.local/src/fleet/src/figure/pulse.rs`) | dotfiles |
 | Per-machine config (endpoint) | `~/.config/fleet-pulse/env` (`GATUS_BASE`) | dotfiles-private |
-| Shared pusher (Linux + Mac) | `~/.local/src/fleet-pulse/push.sh` | dotfiles |
+| Check-in (every OS) | `curl -K ~/.config/fleet-pulse/curl.conf`, written by `agent-core fleet-pulse enroll` | dotfiles (verb), per machine (config) |
 | Linux timer | `~/.config/systemd/user/fleet-pulse.{service,timer}` | dotfiles |
 | Linux widget | `~/.config/waybar/fleet_pulse.sh` + `custom/fleet` in `config.{base,desktop,laptop}` | dotfiles |
-| Mac pusher (launchd) | `~/.dotfiles-private/.config/launchd/com.kblack.fleet-pulse.plist` (runs `push.sh` FLEET_NAME=mac) | dotfiles-private |
+| Mac check-in (launchd) | `~/.dotfiles-private/.config/launchd/com.kblack.fleet-pulse.plist` (runs the same `curl -K`) | dotfiles-private |
 | Mac widget | `sketchybar/items/fleet.sh` + `plugins/fleet.sh` (+ `sketchybarrc` source) | dotfiles |
 | Windows pusher (native only) | `.config/windows/scripts/fleet-push.ps1` + `installation_scripts/windows/setup_fleet_pulse.ps1` | dotfiles |
-| Windows-via-WSL pusher | `push.sh` + the systemd user timer, enrolled INSIDE WSL (see below) | dotfiles |
+| Windows-via-WSL check-in | the systemd user timer, enrolled INSIDE WSL (see below) | dotfiles |
 | Windows widget | BLOCKED - zebar pack `kblack-minimal` sources not in repo | dotfiles |
 
 The shared bearer token is one value: encrypted in the cluster secret, and stored
-per-machine in the private overlay (`~/.dotfiles-private/.config/fleet-pulse/token`,
-stowed to `~/.config/fleet-pulse/token`) - never in the public repo.
+per-machine in `~/.config/fleet-pulse/token` (enroll reads it, or `--token-file F`, or `-` for
+stdin) - never in the public repo. `enroll` bakes it, the URL and the key into
+`~/.config/fleet-pulse/curl.conf` (mode 600), the one file a check-in reads.
 
 `GATUS_BASE` and `FLEET_GROUP` live beside it in
-`~/.config/fleet-pulse/env` and are sourced by `push.sh`, the waybar module, and
+`~/.config/fleet-pulse/env` and are read by `enroll`, the waybar module, and
 the sketchybar plugin (the two bars through `hub-figure fleet_pulse`, which reads it as sourcing it would) - so re-pointing the fleet is ONE edit per machine, not one
 per module. The env file uses `${VAR:=default}` so an explicit override from the
 caller's environment still wins (plain assignment clobbered it and made the
@@ -86,24 +87,23 @@ modules untestable). Windows has no shell env file; it uses `setx GATUS_BASE` /
 
 ### FLEET_NAME: the hostname, unless told otherwise
 
-`push.sh` names a host by its short, lower-cased hostname (`_` becomes `-`), so two Linux
-hosts never push the same key. `FLEET_NAME` (a systemd drop-in, the launchd plist, `setx`)
-wins when set. `FLEET_NAME_MAP` in the env file (`<hostname>=<key> ...`) renames a host whose key predates hostname naming: the workstation's `cachyos-x8664-main` maps to its
-older key `linux-cachyos`. A Linux host with no declared key gets a logged HTTP 404 every
-tick; a host gatus polls (`razer-laptop`, `hp-victus`, `asus-laptop`) is declared under
-`k3s` and needs no push, so that 404 is expected there. It used to push as
+`enroll` names a host by its short, lower-cased hostname (`_` becomes `-`), so two Linux
+hosts never share a key. `--name` or `FLEET_NAME` wins when set; it is baked into `curl.conf`, so a
+rename means running `enroll` again. `FLEET_NAME_MAP` in the env file (`<hostname>=<key> ...`) renames a host whose key predates hostname naming: the workstation's `cachyos-x8664-main` maps to its
+older key `linux-cachyos`. A host with no declared key gets HTTP 404 from the probe and `enroll` writes nothing; a host gatus polls (`razer-laptop`, `hp-victus`, `asus-laptop`) is declared under
+`k3s` and needs no check-in, so that 404 is expected there. It used to push as
 `linux-cachyos`, which kept the workstation's dot green while it was down.
-Test: `tests/integ/fleet_pulse_push.bats`.
+Test: the `fleet_pulse` module's unit tests in `.local/src/fleet`.
 
 ### FLEET_GROUP: gatus keys are `<group>_<name>`
 
 A host's key is its group AND its name, so `FLEET_GROUP` must match the group the
 host is declared under server-side (`homelab` for personal computers, `workplace`
 for the work laptop / VDI). **A wrong group is a silent HTTP 404, not an auth
-error** - the push just quietly does nothing, and by contract `push.sh` still exits
-0. This bit once already: the prefix was hardcoded `fleet_`, so every push 404'd
-the moment the fleet grew groups. The log now prints the full key for exactly this
-reason - `push failed for linux-cachyos` hid the half of the key that was wrong.
+error** - the check-in just quietly does nothing, and a timer never fails its host. This bit once already: the prefix was hardcoded `fleet_`, so every push 404'd
+the moment the fleet grew groups. That is why `enroll` probes first and prints the reply's code
+and the full key: no 200, no config. Each check-in's own line (`fleet-pulse: <key> HTTP <code>`) is in the
+journal (`journalctl --user -u fleet-pulse`) or `/tmp/fleet-pulse.out.log` on a Mac.
 
 ## Deploy (do these in order)
 
@@ -134,15 +134,17 @@ Pusher, timer, and waybar module are live.
 
 Manual checks:
 ```bash
-~/.local/src/fleet-pulse/push.sh            # expect HTTP 200
+curl -K ~/.config/fleet-pulse/curl.conf     # expect HTTP 200
 systemctl --user list-timers fleet-pulse.timer
 ~/.config/waybar/fleet_pulse.sh             # amber until every roster host enrolls
 ```
 
 ### 3. Mac
 
-The dotfiles (incl. `push.sh`, sketchybar items, plist) sync via the normal
+The dotfiles (incl. sketchybar items, plist) sync via the normal
 dotfiles path; the token arrives via the private overlay. Then:
+A Mac without the dotfiles gets the plist and the `launchctl` line from
+`agent-core fleet-pulse enroll --os macos --name <name> --group <group> --out mac-curl.conf` (run on the workstation: it probes, writes that Mac's config to the file, which you copy to the Mac as it says, and prints the lines). Without `--out` it refuses, so a host never checks in as another.
 ```bash
 launchctl load -w ~/Library/LaunchAgents/com.kblack.fleet-pulse.plist   # or your load path
 sketchybar --reload
@@ -157,7 +159,7 @@ covers the VDI, and it is strictly better on it:
 
 ```bash
 # in WSL (needs [boot] systemd=true in /etc/wsl.conf - install_wsl.sh already writes it)
-~/.dotfiles/.local/src/fleet-pulse/enroll.sh --name lazer-machine --group workplace
+agent-core fleet-pulse enroll --name lazer-machine --group workplace --gatus <url> --token-file <file>   # on a host with the dotfiles; elsewhere run it on the workstation with --out and paste the lines
 ```
 
 Why not the PowerShell path there:
@@ -170,7 +172,7 @@ Why not the PowerShell path there:
   may deny - and a non-persistent VDI may not keep the task across a reboot anyway.
 - **WSL needs no Windows admin and no Windows scheduler at all**, so it sidesteps
   both of those. You have root inside WSL, which is all systemd wants.
-- It is the same `push.sh` + timer Linux and Mac already run - no Windows-only code
+- It is the same `curl -K` + timer Linux and Mac already run - no Windows-only code
   path to maintain.
 
 The usual objection - *WSL's uptime is not Windows' uptime, so this measures the
@@ -178,18 +180,17 @@ wrong thing* - is real on a laptop and void on a VDI: the VDI only exists while 
 are logged into it, so "am I in the VDI" IS the liveness question. If you ever use
 the machine WITHOUT WSL, that objection comes back and you want the native path.
 
-Two WSL-specific gotchas, both handled by `enroll.sh`:
+Two WSL-specific gotchas:
 
-- **linger.** Without `loginctl enable-linger`, systemd tears the user manager down
+- **linger** (the printed lines run `loginctl enable-linger`). Without it, systemd tears the user manager down
   with your last shell, so the heartbeat stops when you close your final terminal
   even though the distro is still up.
 - **the proxy.** `.wslconfig`'s `autoProxy=true` exports proxy vars into *login
   shells only*. A systemd unit is started by PID 1 and inherits none of it, so the
-  enroll probe (your shell) can pass while every scheduled push (the service)
-  fails - and `push.sh` exits 0 by contract, so nothing would ever say so. That is
-  why `enroll.sh` re-verifies through the unit's own journal, not the probe. If it
-  reports PARTIAL, put the proxy in `~/.config/environment.d/`, which the systemd
-  user manager *does* read.
+  enroll probe (your shell) can pass while every scheduled check-in (the service)
+  fails, and the unit never says so (the `-` before its `curl`). After enrolling,
+  read `journalctl --user -u fleet-pulse` for an `HTTP 200` line; if it is missing,
+  put the proxy in `~/.config/environment.d/`, which the systemd user manager *does* read.
 
 #### Native Windows (no WSL)
 

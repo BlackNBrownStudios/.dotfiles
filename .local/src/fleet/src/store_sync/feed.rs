@@ -1,8 +1,8 @@
-//! feed-pulled: one chain-shaped line in `$SYNC_DIR/pulled.jsonl` for each queue item a pull brought into a new
+//! The pull feed: one chain-shaped line in `$SYNC_DIR/pulled.jsonl` for each queue item a pull brought into a new
 //! state (added, or moved to another state dir), and one per intake-ledger line a pull brought in, so a reader on
 //! any machine (coord-watch) sees what peers did. The chain record is each machine's own and only the lease
 //! holder imports workers' lines, so a coordinator elsewhere slept five hours through a close made on razer-laptop
-//! (2026-12-03, hc-1467, ar-7518). SYNC_BASE is the pre-pull HEAD, so a line is only what came in; its ts is the
+//! (2026-12-03, hc-1467, ar-7518). The base is the pre-pull HEAD, so a line is only what came in; its ts is the
 //! pull's, in the record's local form, so a reader's cursor compares it with this machine's clock only.
 
 use std::collections::{HashMap, HashSet};
@@ -17,28 +17,25 @@ use fleet_base::json::Value;
 /// lines a day, 2026-12-17); trimmed once the feed is twice this.
 const KEEP: usize = 10000; // mechanism: the feed file's own trim size, sized to the move rate above, no operator choice
 
-/// The verbs this module answers, `None` for any other.
-pub fn run(ctx: &Ctx, verb: &str, _args: &[&str]) -> Option<i32> {
-    if verb != "feed-pulled" {
-        return None;
+/// After a sync: the feed lines of what the pull from `base`, the pre-pull HEAD, brought in (the agent store only).
+pub(super) fn pulled(ctx: &Ctx, base: &str) {
+    if ctx.name != "agent" || base.is_empty() {
+        return;
     }
-    if let (true, Some(base)) = (ctx.name == "agent", fleet_base::env_set("SYNC_BASE")) {
-        // This machine's chain record, which the lease holder's import fills with its workers' lines.
-        let record = fleet_base::env_set("PULLED_RECORD").unwrap_or_else(|| {
-            format!(
-                "{}/.local/state/notes/ingest.jsonl",
-                fleet_base::var("HOME")
-            )
-        });
-        let head = ctx.text(&["rev-parse", "HEAD"], None);
-        if let Some(head) = head.filter(|h| *h != base) {
-            let ts = stamp();
-            let mut out = moves(ctx, &base, &head, &ts);
-            out.extend(ledger(ctx, &base, &head, Path::new(&record), &ts));
-            append(&ctx.sync_dir.join("pulled.jsonl"), &out);
-        }
+    // This machine's chain record, which the lease holder's import fills with its workers' lines.
+    let record = fleet_base::env_set("PULLED_RECORD").unwrap_or_else(|| {
+        format!(
+            "{}/.local/state/notes/ingest.jsonl",
+            fleet_base::var("HOME")
+        )
+    });
+    let head = ctx.text(&["rev-parse", "HEAD"], None);
+    if let Some(head) = head.filter(|h| h != base) {
+        let ts = stamp();
+        let mut out = moves(ctx, base, &head, &ts);
+        out.extend(ledger(ctx, base, &head, Path::new(&record), &ts));
+        append(&ctx.sync_dir.join("pulled.jsonl"), &out);
     }
-    Some(0)
 }
 
 /// The pull's stamp, `2026-12-30T08:00:00.123456000-08:00`: microseconds, so two pulls in one second still

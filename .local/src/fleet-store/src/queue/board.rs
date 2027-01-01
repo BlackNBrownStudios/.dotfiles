@@ -62,18 +62,15 @@ fn text(v: &Value, key: &str) -> String {
     }
 }
 
-fn row_tags(v: &Value) -> Vec<String> {
+/// Feed row `v`'s tags as written (`.tags_cased`, else `.tags`): an ask id keeps its case, so a gate read
+/// from the lowercased `.tags` names an ask that does not exist.
+pub(super) fn row_tags(v: &Value) -> Vec<&str> {
     let tags = match v.get("tags_cased") {
         Some(Value::Null | Value::Bool(false)) | None => v.get("tags"),
         t => t,
     };
-    tags.map(|t| {
-        t.items()
-            .iter()
-            .filter_map(|x| x.as_str().map(String::from))
-            .collect()
-    })
-    .unwrap_or_default()
+    tags.map(|t| t.items().iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
 }
 
 /// The first `goal:` line of a row's details or an item's body, without the word; empty when none.
@@ -105,7 +102,7 @@ fn row(v: &Value) -> Row {
             Some(Value::Null) | None => None,
             Some(x) => Some(x.text()),
         },
-        tags: row_tags(v),
+        tags: row_tags(v).into_iter().map(String::from).collect(),
         title: text(v, "text"),
         brief,
         goal,

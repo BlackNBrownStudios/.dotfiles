@@ -636,7 +636,7 @@ fn merge_board(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> Option<Ve
     let (base, ours, theirs) = (read(b), read(o), read(t));
     let (ib, io, it) = (row_ids(&base), row_ids(&ours), row_ids(&theirs));
     let clash = clashes(path, &ib, &io, &it);
-    let merge_ref = std::env::var("STORE_SYNC_MERGE_REF").unwrap_or_default();
+    let merge_ref = fleet_base::var("STORE_SYNC_MERGE_REF"); // set-by: sync.rs sync_one, for the drivers git runs
     let pairs = new_ids(ctx, path, &clash, &merge_ref)?;
     if !pairs.is_empty() {
         std::fs::write(o, rename_ours(&base, &ours, &pairs)).ok()?;

@@ -34,6 +34,9 @@ tests/fixtures/waybar-widest.tsv  integ/waybar_width.bats integ/waybar_printer.b
 .config/machine-mode/  @notes
 .config/priority/  @notes
 .local/lib/agent-proof.sh  @notes
+.config/systemd/user/fleet-pulse.service  @notes
+.config/systemd/user/fleet-pulse.timer  @notes
+.local/src/store-sync/agent.attributes  @notes
 .local/lib/agent-units.sh  @notes
 .local/lib/board-keys.sh  @notes
 .local/lib/chain-kpis.conf  @notes
