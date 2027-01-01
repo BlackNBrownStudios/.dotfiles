@@ -35,8 +35,14 @@ pub(super) fn epic_home(
     else {
         return Ok(current.to_string());
     };
-    let home = super::addsteps::project_resolve(map, reg, owner)
-        .ok_or_else(|| format!("epic {epic} belongs to {owner}, which has no checkout here"))?;
+    let Some(home) = super::addsteps::project_resolve(map, reg, owner) else {
+        // an epic whose project has no checkout here (a worker's map): only a --project is then refused
+        return if flag.is_empty() {
+            Ok(current.to_string())
+        } else {
+            Err(format!("epic {epic} belongs to {owner}, which has no checkout here; --project {flag} cannot be checked against it"))
+        };
+    };
     if home != current && !flag.is_empty() {
         return Err(format!(
             "--project {flag} is not where epic {epic} lives ({home}): its phases file on the epic's board; drop --project or name {home}"
