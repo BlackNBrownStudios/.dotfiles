@@ -18,13 +18,13 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         // by name: watch-fault is routes.rs's
         "triage-routed" => triage_op(c)?,
-        "watch-uncovered" => watch_uncovered(c)?,
+        "watch-uncovered" => uncovered_op(c)?,
         _ => return Ok(false),
     }
     Ok(true)
 }
 
-fn watch_uncovered(c: &Call) -> Result<(), Fail> {
+fn uncovered_op(c: &Call) -> Result<(), Fail> {
     known_flags(c, &["--quarantine"])?;
     let [state, name] = c.words.as_slice() else {
         return Err(Fail::Usage("watch-uncovered takes STATE_DIR W".into()));
@@ -90,7 +90,7 @@ mod tests {
     }
 
     #[test]
-    fn watch_uncovered_refuses_a_call_without_the_watch() {
+    fn uncovered_refuses_a_call_without_the_watch() {
         assert_eq!(run_args(&["watch-uncovered", "/st"]), EX_USAGE);
     }
 }
