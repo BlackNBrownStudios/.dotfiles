@@ -23,6 +23,7 @@ pub(super) fn count_running(t: &mut Totals, rows: &[FeedRow]) {
 mod tests {
     use super::super::tests::{sheet, write_agent_sheet};
     use super::super::*;
+    use agent_core::day;
 
     // The per-org split counts by the totals' own rules, so its rows add up to `agent` and `human`.
     #[test]
@@ -32,7 +33,7 @@ mod tests {
             "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] one\n- [x] closed\n",
         );
         write_agent_sheet(&dir, "- [ ] fix(fleet): a row <!-- id:dm-8 -->\n");
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let today = day::new(2026, 11, 4).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
         let t = totals_of(&rows, std::slice::from_ref(&proj));
         let want = ProfileTotal {
@@ -61,7 +62,7 @@ mod tests {
              - [ ] waiting #low <!-- id:dm-5 run:1109 -->\n\
              - [ ] waiting too #low <!-- id:dm-6 -->\n",
         );
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+        let today = day::new(2026, 11, 9).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
         let running: Vec<Option<&str>> = rows
             .iter()

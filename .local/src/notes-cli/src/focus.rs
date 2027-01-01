@@ -16,8 +16,8 @@ use crate::daily;
 use crate::md::{self, is_match, FOCUS};
 use crate::project_tasks::Pick;
 use agent_core::cli::Logger;
+use agent_core::day;
 use anyhow::{bail, Result};
-use chrono::Local;
 use std::fs;
 
 /// Open Focus tasks in `content` (prose, `---` rules, checked items and the empty `- [ ]`
@@ -133,7 +133,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
             note.display()
         );
     }
-    let today = Local::now().date_naive();
+    let today = day::today();
     // Born with a priority, so it is never briefly unranked. A task the user typed a tag
     // into keeps that tag; only an untagged one takes the default.
     let line = md::with_focus_priority(&md::stamp_line(&format!("- [ ] {text}"), today, today));

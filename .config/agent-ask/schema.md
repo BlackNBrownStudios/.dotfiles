@@ -51,6 +51,7 @@ parked_until:             # set by agent-web's Park button (or `expire`'s idle p
 parked_at:
 parked_by:                # idle when `expire` parked it (its next idle return cancels it), batch on an ask the retired batch park took; a hand park drops it
 about_pr:                 # the one PR the question names: the session on it reads NEEDS until answered
+repo:                     # the repo it was posted from, when the question has a `#`
 blocker:                  # set by post --blocker: <owner/repo>:<cause>, shared by every session it stops
 claude_session:           # one line per waiting session, the asker first (a shared blocker adds the rest)
 reopen:                   # one line per session reopen-on-answer restarts

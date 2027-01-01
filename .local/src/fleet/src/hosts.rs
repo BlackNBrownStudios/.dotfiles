@@ -235,7 +235,7 @@ fn due(stamp: &Path, t: &Timing) -> bool {
 pub fn fetch_into(hc: &str, rf: &str, secs: u64) -> bool {
     let st = stamp(hc);
     let (remote, branch) = rf.split_once('/').unwrap_or((rf, rf));
-    let ok = fleet_base::status(
+    let ok = fleet_base::succeeds(
         Command::new("timeout")
             .arg(secs.to_string())
             .args([
@@ -254,8 +254,7 @@ pub fn fetch_into(hc: &str, rf: &str, secs: u64) -> bool {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success());
+    );
     if ok {
         if let Some(st) = &st {
             touch(st);

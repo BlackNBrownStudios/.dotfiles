@@ -23,6 +23,9 @@ from .config import (
     GH_BUDGET,
     GH_CALL_TIMEOUT_S,
     JOBS_KEEP,
+    JOBS_LATE,
+    JOBS_LATE_MIN,
+    JOBS_LATE_SHARE,
     JOBS_LEDGER,
     JOBS_PAGE,
     KEEP,
@@ -446,6 +449,21 @@ def direct_jobs(repo, runs_last, jobs_last, exporter, budget, t):
         if got is not None:
             out.append(job_record("github", repo, r["id"], r["attempt"], r.get("created_at"), "github", got[1], got[0], t))
     return out
+
+
+def jobs_late(repo, runs_last, jobs_last, exporter, t):
+    """Why a GitHub repo's job archive is behind, for its sync.json `jobs_error`, or None when it keeps up. The
+    exporter answers and its feed's `error` stays null while it reads no job detail, so only the runs
+    the feed has served without a complete record show it (ar-13425). The limits are JOBS_LATE's."""
+    edge = t - timedelta(seconds=exporter.get("window_secs") or 86400)
+    ended = [r for r in runs_last.values()
+             if r["forge"] == "github" and r["repo"].lower() == repo.lower() and r.get("status") == "completed" and not r.get("gone")
+             and (when(r.get("created_at")) or edge) > edge and (when(r.get("ended_at")) or t) <= t - JOBS_LATE]
+    late = [r for r in ended if not (jobs_last.get(("github", repo.lower(), r["id"], r["attempt"])) or {}).get("complete")]
+    if len(late) <= max(JOBS_LATE_MIN, JOBS_LATE_SHARE * len(ended)):
+        return None
+    return (f"no job detail for {len(late)} of {len(ended)} runs that ended over {int(JOBS_LATE.total_seconds() // 60)}m ago, "
+            f"the oldest at {min(r['ended_at'] for r in late)}: the exporter has not read it")
 
 
 def newest_attempts(rows, key=lambda r: r["id"]):

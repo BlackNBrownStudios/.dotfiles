@@ -194,6 +194,13 @@ bats_require_minimum_version 1.5.0
   # a merged item whose row is still open
   jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'merged_open_rows 1 (max 0)'
+  # the table names the row and its item, alone and under the whole chain (ar-13397)
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --kpi merged_open_rows
+  assert_line --regexp '^merged_open_rows: game:g-2 \(item [^)]+\)$'
+  run "$SUBJECT" chain
+  assert_line --regexp '^merged_open_rows: game:g-2 \(item [^)]+\)$'
+  restore
   # that row reopened after the item finished is a new open (a watch row's next trip), not a lost close;
   # one reopened before it still counts, and a cancelled item never closes its row (ar-6521)
   open_g2() { jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }

@@ -2,7 +2,7 @@
 //! cases. The public repo's queue-doc.yml names one suite, ids.bats, a shell script that prints TAP (a fake bats runs it):
 //! every id the public code names is a row of the private repo, and with a `both` file every row an id (a fact checked
 //! both ways). Main names id a and private main has row a; the PR head names b too, and the private PR #7 adds row b.
-//! The forge search and gh answer from the test; the gate builds nothing, so no cargo or build-scope stands in.
+//! The forge search and gh answer from the test; the gate builds nothing, so no cargo or `agent-core build` stands in.
 
 use super::*;
 use crate::land::gate::Stop;
@@ -12,6 +12,8 @@ use fleet_base::test_util::Scratch;
 use std::rc::Rc;
 
 mod base_run;
+mod download;
+mod infra;
 
 /// A gate's conf with every default and no override: its checkout DIR, the private checkout PRIVATE, its clones under
 /// ROOT, the public repo o/r, and a search that finds no private PR.
@@ -22,10 +24,11 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         dir: dir.into(),
         root,
         vendor: String::new(),
-        fetch_timeout: FETCH_TIMEOUT.into(),
+        fetch_timeout: FETCH_TIMEOUT,
         suite_timeout: SUITE_TIMEOUT.into(),
         search: Box::new(|_, _| Ok(None)),
         queued: Box::new(|_| Ok(false)),
+        home_config: Box::new(|| None),
         said: RefCell::default(),
         building: RefCell::default(),
     }
@@ -197,6 +200,10 @@ impl Fx {
     /// agentctl-inbox-triage.
     fn head_deletes(&self, file: &str, body: &str) {
         let (p, bin) = (&self.public, file);
+        // A deletion is read against home-config too, which calls nothing until a case says so.
+        if !Path::new(&self.at("hc")).exists() {
+            repo(&self.s.0.display().to_string(), "hc", "README.md", "x\n");
+        }
         g(p, &["checkout", "-q", "main"]);
         // git sets the exec bit (the index, then the checkout from it); the file is never run, and BODY may be data (canary.py)
         put(&format!("{p}/{bin}"), body);
@@ -219,6 +226,19 @@ impl Fx {
         g(&self.private, &["push", "-q", "origin", "HEAD:main"]);
     }
 
+    /// home-config's shipped branch takes FILE holding BODY, pushed from another clone: the checkout the gate reads only
+    /// learns of it by its own fetch. After `head_deletes`, which makes the repo.
+    fn home_config_has(&self, file: &str, body: &str) {
+        let (bare, other) = (self.at("hc.git"), self.at("hc-other"));
+        if !Path::new(&other).exists() {
+            g(self.at(""), &["clone", "-q", &bare, &other]);
+        }
+        put(&format!("{other}/{file}"), body);
+        g(&other, &["add", "-A"]);
+        g(&other, &["commit", "-qm", file]);
+        g(&other, &["push", "-q", "origin", "HEAD:main"]);
+    }
+
     /// The overlay gate alone on the PR's head, and what it said.
     fn land(&mut self) -> (Gate, Vec<String>) {
         self.c.head = g(&self.public, &["rev-parse", "HEAD"]);
@@ -232,6 +252,12 @@ impl Fx {
         conf.search = Box::new(move |_, owner| {
             owners.borrow_mut().push(owner.to_string());
             Ok(found.borrow().clone())
+        });
+        let hc = self.at("hc");
+        conf.home_config = Box::new(move || {
+            Path::new(&hc)
+                .exists()
+                .then(|| (hc.clone(), "origin/main".into()))
         });
         (self.tweak)(&mut conf);
         let got = checked(&self.c, &conf);
@@ -254,9 +280,11 @@ impl Fx {
         said.join("\n")
     }
 
-    /// Nothing the gate made outlives it.
+    /// Nothing the gate made outlives it but the CI builds it keeps for the next one.
     fn clones_gone(&self) -> bool {
-        std::fs::read_dir(self.root()).map_or(true, |mut d| d.next().is_none())
+        std::fs::read_dir(self.root()).map_or(true, |d| {
+            d.flatten().all(|e| e.file_name() == fleet_bin::DIR)
+        })
     }
 }
 
@@ -485,6 +513,28 @@ fn a_head_that_deletes_a_lib_a_private_script_still_sources_is_refused() {
         );
     }
     assert!(!why.contains("private .local/bin/names"), "{why}");
+}
+
+#[test]
+fn a_head_that_deletes_a_tools_own_script_a_private_conf_still_runs_is_refused() {
+    // ar-13437: #8108 deleted .local/src/claude-recall/warm.sh while recall-warm.conf ran it, and each run exited 127.
+    let mut f = Fx::new("ov-calls-src");
+    f.private_main("a\nb\n");
+    f.private_main_has(CONF, "COMMAND=\"$HOME/.local/src/recall/tool\"\n");
+    // Another tool's script of the same name is no call of this one.
+    f.private_main_has(
+        ".local/bin/other",
+        "#!/bin/sh\n\"$HOME/.local/src/other/tool\"\n",
+    );
+    f.head_deletes(".local/src/recall/tool", TOOL);
+    let why = f.refused();
+    assert!(
+        why.contains(&format!(
+            "calls: private {CONF} runs .local/src/recall/tool"
+        )),
+        "{why}"
+    );
+    assert!(!why.contains("private .local/bin/other"), "{why}");
 }
 
 #[test]
@@ -906,7 +956,7 @@ fn a_private_fetch_that_hangs_is_cut_at_the_fetch_guard_and_falls_back_to_the_ca
             "sleep 5; git-upload-pack",
         ],
     );
-    f.tweak = |conf| conf.fetch_timeout = "1".into();
+    f.tweak = |conf| conf.fetch_timeout = 1;
     let said = f.passed();
     assert!(
         said.contains("fetching private main failed (timed out after 1s)"),
@@ -1085,6 +1135,20 @@ fn ci_runs_on(s: &Script, runs: &[(&str, &str, String)]) {
     }
 }
 
+/// gh finds run 11 on the head, built from its inputs, only when asked about the head by itself: it is older than the
+/// artifact list (ar-13150). Returns the head.
+fn ci_build_off_the_list(f: &Fx, s: &Script) -> String {
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    no_ci(s);
+    s.effect("run download 11 ", move |args| {
+        artifact(args.last().unwrap(), &fleet);
+    });
+    head
+}
+
 /// A fleet-bin artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
 pub(super) fn artifact(d: &str, fleet: &str) {
     exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
@@ -1125,14 +1189,7 @@ fn a_head_whose_run_is_older_than_the_artifact_list_lands_on_it_read_once_by_its
     let mut f = Fx::new("ov-ci-old");
     core_head(&f);
     let s = script();
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    no_ci(&s);
-    s.effect("run download 11 ", move |args| {
-        artifact(args.last().unwrap(), &fleet);
-    });
+    let head = ci_build_off_the_list(&f, &s);
     let said = f.passed();
     assert!(
         said.contains("is tests.yml run 11's build of the same inputs, so it builds nothing here"),
@@ -1140,57 +1197,6 @@ fn a_head_whose_run_is_older_than_the_artifact_list_lands_on_it_read_once_by_its
     );
     assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
     assert_eq!(s.count(&format!("runs?head_sha={head}")), 1);
-}
-
-#[test]
-fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_once_the_gate_ends() {
-    // ar-13054: gh left gh-artifact.*.zip in the tmpfs /tmp, 6.6G of them, and #8020 failed with ENOSPC
-    let mut f = Fx::new("ov-ci-tmp");
-    core_head(&f);
-    let s = script();
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
-    s.ok("actions/workflows/tests.yml/runs", "");
-    let root = f.root();
-    let staged = Rc::new(RefCell::new(None));
-    let seen = Rc::clone(&staged);
-    s.effect("run download 11 ", move |args| {
-        let d = args.last().unwrap();
-        let tmp = Path::new(d).parent().unwrap().join("tmp.11");
-        assert!(tmp.is_dir(), "no per-run tmp dir {} for gh", tmp.display());
-        assert!(
-            tmp.starts_with(&root),
-            "{} is not under the cache {}",
-            tmp.display(),
-            root.display()
-        );
-        let zip = tmp.join("gh-artifact.123.zip");
-        put(&zip.display().to_string(), "zip");
-        *seen.borrow_mut() = Some(zip);
-        artifact(d, &fleet);
-    });
-    f.passed();
-    let zip = staged.borrow().clone().expect("the download ran");
-    assert!(!zip.exists(), "{} outlived the gate", zip.display());
-    assert!(f.clones_gone());
-}
-
-#[test]
-fn the_download_command_sets_gh_s_tmpdir_to_the_dir_given() {
-    let cmd = gh_cmd(
-        Some(Path::new("/c/agent-land/overlay.9/tmp.11")),
-        &["run", "download", "11"],
-    );
-    let env: Vec<_> = cmd.get_envs().collect();
-    assert_eq!(
-        env,
-        [(
-            std::ffi::OsStr::new("TMPDIR"),
-            Some(std::ffi::OsStr::new("/c/agent-land/overlay.9/tmp.11"))
-        )]
-    );
-    assert_eq!(gh_cmd(None, &["api", "x"]).get_envs().count(), 0);
 }
 
 #[test]
@@ -1377,11 +1383,8 @@ fn another_fetch_in_the_private_checkout_after_the_gates_own_leaves_the_gate_rea
         let private = private.clone();
         move |args: &[String]| {
             // The gate's own fetch, `timeout SECS git -C DIR fetch ...`, then the other landing's.
-            let own = fleet_base::status(std::process::Command::new("timeout").args(args));
-            assert!(
-                own.is_ok_and(|st| st.success()),
-                "the gate's fetch: {args:?}"
-            );
+            let own = fleet_base::succeeds(std::process::Command::new("timeout").args(args));
+            assert!(own, "the gate's fetch: {args:?}");
             g(&private, &["fetch", "-q", "origin", after]);
         }
     };

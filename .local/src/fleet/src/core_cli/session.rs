@@ -1,5 +1,5 @@
-//! `agent-core live <verb>` and `agent-core transcript SID`: the session reads live-sessions.sh and
-//! claude-transcript.sh were (agent_core::live, agent_core::session).
+//! `agent-core live <verb>` and `agent-core transcript SID`: the session reads
+//! (agent_core::live, agent_core::session).
 //!
 //! - `live rows`: `file TAB pid TAB session id` for each running Claude, in every account.
 //!   `live files`: the files alone. `live ids`: the ids, sorted, once each. `live alive ID...`:

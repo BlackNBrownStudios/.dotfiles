@@ -166,7 +166,7 @@ impl App {
             .map(|f| {
                 f.sprint_rows(
                     Some((&profile, &project)),
-                    chrono::Local::now().naive_local(),
+                    jiff::ZonedDateTime::now().datetime(),
                 )
                 .into_iter()
                 .map(|r| r.version)
@@ -194,7 +194,7 @@ impl App {
         if self.pv.across.is_some() {
             return;
         }
-        let now = chrono::Local::now().naive_local();
+        let now = jiff::ZonedDateTime::now().datetime();
         let (open, note) = match &self.tasks {
             None => return,
             Some(Ok(f)) => (

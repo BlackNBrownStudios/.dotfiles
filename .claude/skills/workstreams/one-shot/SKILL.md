@@ -28,7 +28,7 @@ Not for a pile of tasks (`fleet-queue`), a release (the system cuts it; `release
 
 ## Steps
 
-On a work machine (`machine-role` prints `work`), the steps that use the fleet run as `references/job-mode.md` says; read it first.
+On a work machine (`~/.config/dotfiles/machine.env` sets `DOTFILES_ROLE=work`), the steps that use the fleet run as `references/job-mode.md` says; read it first.
 
 1. **Posture.** Follow the `go` skill (`~/.claude/skills/go/SKILL.md`) in standing mode for the whole run: decide every reversible fork yourself, log each non-obvious one as `assumed: <X> because <Y>`, and stop only at its hard-stop boundary. Do not enter plan mode and wait: only a row held for review (a plan item `notes inbox-plan` started) waits on approval, then keeps its approved plan file. Otherwise write a short plan to `~/.claude/plans/<slug>.md`, however small the task, ending in a `## Phases` checklist (one `- [ ] <task>` line for a one-step task), and proceed. Why: `fleet-sessions` and wind-down's step 0 read that file; with none the row reads CHAT and the session can never close itself.
 
@@ -61,7 +61,7 @@ On a work machine (`machine-role` prints `work`), the steps that use the fleet r
    - Work that can only run after a set time, a day of data or a night's log: land what is done and queue the rest, never `sleep`; read `references/landing.md` "Work that can only run later".
    - Work blocked on another queue item (one that fixes its red, or a PR that must land first): do not wait in this session; read `references/landing.md` "Blocked on another queue item".
    - Then do any post-land step the project's CLAUDE.md names (unity-core-playground has none). Wind-down releases the worktree.
-   - **`--pr-only`**: drop the `agent-land` part and stop at the gate's result. Record the open PR on the item: `kblab item set <slug> pr=<owner>/<repo>#<N>; agent-queue move <slug> review` (`done --status ok` refuses an item whose PR has not merged). The item and any board row wait for the human's merge; `fleet-dispatch reap` then closes both on merge proof (a Forgejo PR: whoever merges it runs `kblab land merge <N> --item <slug>`, which merges and records it).
+   - **`--pr-only`**: merge nothing. Record the open PR on the item (`kblab item set <slug> pr=<owner>/<repo>#<N>`), wait with `agent-land <N> --checks-only`, fix your own red as above, and on green `agent-queue move <slug> review` (`done --status ok` refuses an item whose PR has not merged). The item and any board row wait for the human's merge; `fleet-dispatch reap` then closes both on merge proof (a Forgejo PR: whoever merges it runs `kblab land merge <N> --item <slug>`, which merges and records it).
 
 7. **Wind down.** Invoke the `wind-down` skill in its `auto` mode, so step 0's checks run. The note lists: the PR and merge commit, what was validated with counts, the `assumed:` tally, and anything left on the board.
    - **`--pr-only`**: the open PR is the end the human asked for, so invoke it without `auto`; step 0's finished check would read the open PR as unlanded and refuse.

@@ -5,12 +5,14 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::ctx::{cut, git, run, Ctx};
 use super::{die, fail, hold, split, Gate};
+use crate::gh_wrap::{POLL_SHARE_S, SHARE_ENV};
 use crate::land::outage;
 use crate::land::plumb::{lastline, origin_owner, Forge};
 use fleet_base::json::{self, Value};
@@ -21,12 +23,13 @@ pub const WORKFLOW: &str = ".github/workflows/queue-doc.yml";
 const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (`private_main`) at
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
-const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
-/// How many green base-branch runs the gate reads for a fit, each a download of about 20s.
+const FETCH_TIMEOUT: u64 = 30; // mechanism: a guard on a hung fetch
+/// How many green base-branch runs the gate reads for a fit.
 const BRANCH_RUNS: usize = 5; // mechanism: bounds the gate's added wait
-/// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit. measured: a download of the
-/// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
-const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
+/// A guard on one GitHub API read for a CI build of agent-core.
+const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung read
+/// measured: 93 home-pool fleet-bin downloads, p99 204 s, max 223 s (250 runs, 2026-12-31, ar-13079).
+const DOWNLOAD_TIMEOUT: &str = "240"; // matches tests.yml's four-minute download guards
 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
 pub const REPO: &str = "BlackNBrownStudios/.dotfiles";
@@ -53,14 +56,17 @@ pub struct Conf {
     pub private: String,
     /// The PR's checkout, where agent-land runs.
     pub dir: String,
-    /// The directory the gate's `overlay.<pid>` goes in.
+    /// The directory the gate's `overlay.<pid>` goes in, and the CI builds kept for every gate (`fleet_bin`).
     pub root: PathBuf,
     /// A bats vendor directory tried before the checkout's own.
     pub vendor: String,
-    pub fetch_timeout: String,
+    /// Seconds.
+    pub fetch_timeout: u64,
     pub suite_timeout: String,
     pub search: Search,
     pub queued: Queued,
+    /// The home-config checkout read for callers of a file the landing deletes (`infra`).
+    pub home_config: infra::Checkout,
     /// Every line the gate printed, in order.
     said: RefCell<Vec<String>>,
     /// The base tip the gate refused on while a tests.yml run builds it (`base_run`): the landing waits for that run.
@@ -79,10 +85,11 @@ impl Conf {
             dir: ".".into(),
             root: PathBuf::from(cache).join("agent-land"),
             vendor: fleet_base::var("AGENT_LAND_OVERLAY_VENDOR"),
-            fetch_timeout: FETCH_TIMEOUT.into(),
+            fetch_timeout: FETCH_TIMEOUT,
             suite_timeout: SUITE_TIMEOUT.into(),
             search: Box::new(split::item_pr),
             queued: Box::new(|c| crate::land::queue::in_queue(&c.pr_ref)),
+            home_config: Box::new(infra::checkout),
             said: RefCell::default(),
             building: RefCell::default(),
         }
@@ -205,7 +212,7 @@ struct Trees<'a> {
     suites: BTreeSet<String>,
     /// The command paths the landing adds or deletes (`calls::changed`), read for private callers at every pair.
     changed: Vec<String>,
-    /// The files and functions the landing deletes (`docs::gone`), read for docs that still name them at every pair.
+    /// The files and functions the landing deletes (`docs::gone`), read for docs (every pair) and home-config (`infra`).
     gone: docs::Gone,
     seen: HashMap<(String, String), BTreeSet<String>>,
     /// Set once a CI build of the base tip's own inputs fit it (`ci_core`), the proof `behind` asks for.
@@ -260,6 +267,7 @@ impl<'a> Trees<'a> {
         let gone = docs::gone(&conf.dir, base, landed)?;
         let dir = conf.root.join(format!("overlay.{}", std::process::id()));
         sweep(&conf.root);
+        fleet_bin::sweep(&conf.root);
         if dir.exists() && std::fs::remove_dir_all(&dir).is_err()
             || std::fs::create_dir_all(&dir).is_err()
         {
@@ -351,8 +359,9 @@ impl<'a> Trees<'a> {
         let own = format!("refs/agent-land/overlay/{}", std::process::id());
         let spec = format!("+{r}:{own}");
         let private = &self.conf.private;
+        let secs = self.conf.fetch_timeout.to_string();
         self.c
-            .forge_pr(&["fetch", private, &self.conf.fetch_timeout, "origin", &spec])?;
+            .forge_pr(&["fetch", private, &secs, "origin", &spec])?;
         let sha = git(&[
             "-C",
             private,
@@ -688,7 +697,9 @@ impl<'a> Trees<'a> {
         let building = || {
             self.conf.building.replace(Some(self.base.clone()));
         };
-        let newest = match newest_run(repo, branch, &self.base) {
+        let read = |secs| newest_run(repo, branch, &self.base, secs);
+        // Another landing may have started the run since a "none" it left was read, so that is asked again.
+        let newest = match read(POLL_SHARE_S).and_then(|run| run.map_or_else(|| read(0), |r| Ok(Some(r)))) {
             Ok(run) => run,
             Err(e) => return (format!("reading the tests.yml runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"), false),
         };
@@ -696,7 +707,7 @@ impl<'a> Trees<'a> {
         let run = match newest {
             Some((id, status, _)) if status != "completed" => {
                 // One that kept its build already fits nothing here, and its end brings no other.
-                if !kept_bin(repo, &id) {
+                if !kept_bin(self.conf, &id) {
                     building();
                 }
                 format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green")
@@ -714,33 +725,9 @@ impl<'a> Trees<'a> {
         (run, green)
     }
 
-    /// Run ID's agent-core, downloaded once a gate, and its fleet-bin.ids, when it was built for this machine and runs.
+    /// Run ID's agent-core, downloaded once a host (`fleet_bin`), and its fleet-bin.ids, when it was built for this machine and runs.
     fn fetched(&self, id: &str) -> Result<(PathBuf, String), String> {
-        let got = self.dir.join(format!("ci.{id}"));
-        if !got.join("fleet-bin.ids").is_file() {
-            let _ = std::fs::remove_dir_all(&got);
-            // gh stages the artifact as gh-artifact.*.zip in $TMPDIR and leaves it there (41 zips, 6.6G in the tmpfs
-            // /tmp, which failed agent-land on #8020 with ENOSPC, ar-13054), so its TMPDIR is this gate's own dir,
-            // removed after the download and, at any other end, with the gate's dir (`Drop`, `sweep`).
-            let tmp = self.dir.join(format!("tmp.{id}"));
-            std::fs::create_dir_all(&tmp)
-                .map_err(|e| format!("making {} for its download: {e}", tmp.display()))?;
-            let got_dir = got.display().to_string();
-            let args = [
-                "run",
-                "download",
-                id,
-                "-R",
-                &self.conf.repo,
-                "-n",
-                "fleet-bin",
-                "-D",
-                &got_dir,
-            ];
-            let done = gh_in(Some(&tmp), &args);
-            let _ = std::fs::remove_dir_all(&tmp);
-            done.map_err(|e| format!("downloading its fleet-bin: {e}"))?;
-        }
+        let got = fleet_bin::fetch(self.conf, &self.dir, id)?;
         let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
             .map_err(|_| "its fleet-bin has no fleet-bin.ids".to_string())?;
         let arch = ids
@@ -752,8 +739,6 @@ impl<'a> Trees<'a> {
             return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
         }
         let core = got.join("agent-core");
-        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("its agent-core: {e}"))?;
         super::ctx::out_or_why(Command::new(&core).arg("--version"))
             .map_err(|e| format!("its agent-core --version failed: {e}"))?;
         Ok((core, ids))
@@ -762,20 +747,30 @@ impl<'a> Trees<'a> {
 
 /// `gh ARGS` under the guard, its stdout or why it failed.
 fn gh(args: &[&str]) -> Result<String, String> {
-    gh_in(None, args)
+    gh_with(None, args)
 }
 
-/// [`gh`] with its temp files in TMP when given, a dir the caller removes. A call `timeout` cut with no word, while
-/// the wrapper marks a GitHub rate limit, fails as held until that reset, never as a timeout (ar-13251).
-fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
+/// [`gh`] for a read every landing makes: an answer another process got up to SECS seconds ago will do.
+fn gh_aged(secs: u64, args: &[&str]) -> Result<String, String> {
+    gh_with(Some((SHARE_ENV, secs.to_string().as_ref())), args)
+}
+
+/// [`gh`] with its temp files in TMP, a dir the caller removes.
+fn gh_in(tmp: &Path, args: &[&str]) -> Result<String, String> {
+    gh_with(Some(("TMPDIR", tmp.as_os_str())), args)
+}
+
+/// [`gh`] with ENV set for it when given. A call `timeout` cut with no word, while the wrapper marks a GitHub rate
+/// limit, fails as held until that reset, never as a timeout (ar-13251).
+fn gh_with(env: Option<(&str, &OsStr)>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     let (rc, out, err) =
         match fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
             Some(r) => (r.rc, r.out, r.err),
-            None => super::ctx::run(gh_cmd(tmp, args).stdin(std::process::Stdio::null())),
+            None => super::ctx::run(gh_cmd(env, args).stdin(std::process::Stdio::null())),
         };
     #[cfg(not(test))]
-    let (rc, out, err) = super::ctx::run(gh_cmd(tmp, args).stdin(std::process::Stdio::null()));
+    let (rc, out, err) = super::ctx::run(gh_cmd(env, args).stdin(std::process::Stdio::null()));
     if rc == 0 {
         return Ok(out);
     }
@@ -790,34 +785,39 @@ fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// The guarded `gh ARGS` command, its TMPDIR set to TMP when given.
-fn gh_cmd(tmp: Option<&Path>, args: &[&str]) -> Command {
+/// The guarded `gh ARGS` command, with ENV set for it when given.
+fn gh_cmd(env: Option<(&str, &OsStr)>, args: &[&str]) -> Command {
     let mut cmd = Command::new("timeout");
-    cmd.arg(CI_TIMEOUT).arg("gh").args(args);
-    if let Some(tmp) = tmp {
-        cmd.env("TMPDIR", tmp);
-    }
+    let guard = if args.starts_with(&["run", "download"]) {
+        DOWNLOAD_TIMEOUT
+    } else {
+        CI_TIMEOUT
+    };
+    cmd.arg(guard).arg("gh").args(args);
+    cmd.envs(env);
     cmd
 }
 
-/// The newest tests.yml run on BRANCH at its tip SHA (`tip_run`).
+/// The newest tests.yml run on BRANCH at its tip SHA (`tip_run`), as read up to SECS seconds ago: 0 before a run is
+/// started, so an old "none" never starts a second.
 fn newest_run(
     repo: &str,
     branch: &str,
     sha: &str,
+    secs: u64,
 ) -> Result<Option<(String, String, String)>, String> {
     let runs = format!(
         "repos/{repo}/actions/workflows/tests.yml/runs?branch={branch}&head_sha={sha}&per_page=10"
     );
-    gh(&["api", &runs]).and_then(|out| tip_run(&out))
+    gh_aged(secs, &["api", &runs]).and_then(|out| tip_run(&out))
 }
 
 /// Whether the tests.yml run on the base branch's tip SHA kept its fleet-bin, which its first job uploads long before the
 /// run ends, or ended, whatever its conclusion: the gate's next run reads which.
 pub fn tip_built(c: &Ctx, sha: &str) -> Result<bool, String> {
-    let repo = Conf::from_env(c).repo;
-    let run = newest_run(&repo, &c.base, sha)?;
-    Ok(run.is_some_and(|(id, status, _)| status == "completed" || kept_bin(&repo, &id)))
+    let conf = Conf::from_env(c);
+    let run = newest_run(&conf.repo, &c.base, sha, POLL_SHARE_S)?;
+    Ok(run.is_some_and(|(id, status, _)| status == "completed" || kept_bin(&conf, &id)))
 }
 
 /// The newest run in OUT (the runs API's answer, newest first) that is not a pull request's, as (id, status,
@@ -896,15 +896,18 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
 /// but the list alone is no proof of a missing run: 100 artifacts span under two hours (measured 2027-01-01) and each
 /// is kept 14 days. Only tests.yml uploads the name `fleet-bin`.
 fn ci_runs(conf: &Conf, shas: &[&str]) -> HashMap<String, Result<String, String>> {
-    let rows = gh(&[
-        "api",
-        &format!(
-            "repos/{}/actions/artifacts?name=fleet-bin&per_page=100",
-            conf.repo
-        ),
-        "--jq",
-        r#".artifacts[] | select(.expired | not) | "\(.workflow_run.head_sha) \(.workflow_run.id)""#,
-    ]);
+    let rows = gh_aged(
+        POLL_SHARE_S,
+        &[
+            "api",
+            &format!(
+                "repos/{}/actions/artifacts?name=fleet-bin&per_page=100",
+                conf.repo
+            ),
+            "--jq",
+            r#".artifacts[] | select(.expired | not) | "\(.workflow_run.head_sha) \(.workflow_run.id)""#,
+        ],
+    );
     let run = |sha: &str| match &rows {
         Ok(rows) => {
             let listed = rows
@@ -935,14 +938,17 @@ fn run_ids(out: &str) -> impl Iterator<Item = &str> {
 /// could not be read.
 fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
     let repo = &conf.repo;
-    let runs = gh(&[
-        "api",
-        &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
-        "--jq",
-        ".workflow_runs[].id",
-    ])?;
+    let runs = gh_aged(
+        POLL_SHARE_S,
+        &[
+            "api",
+            &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
+            "--jq",
+            ".workflow_runs[].id",
+        ],
+    )?;
     let found = run_ids(&runs)
-        .find(|id| kept_bin(repo, id))
+        .find(|id| kept_bin(conf, id))
         .map(str::to_string);
     Ok(found)
 }
@@ -963,32 +969,40 @@ fn branch_runs(conf: &Conf, branch: &str) -> Result<Vec<String>, String> {
     let keep = format!(
         r#"[.workflow_runs[] | select(.head_branch == "{branch}" or (.head_branch | startswith("gh-readonly-queue/{branch}/"))) | .id][:{BRANCH_RUNS}][]"#
     );
-    let runs = gh(&[
-        "api",
-        &format!("repos/{repo}/actions/workflows/tests.yml/runs?status=success&per_page=40"),
-        "--jq",
-        &keep,
-    ])?;
+    let runs = gh_aged(
+        POLL_SHARE_S,
+        &[
+            "api",
+            &format!("repos/{repo}/actions/workflows/tests.yml/runs?status=success&per_page=40"),
+            "--jq",
+            &keep,
+        ],
+    )?;
     let found = run_ids(&runs)
-        .filter(|id| kept_bin(repo, id))
+        .filter(|id| kept_bin(conf, id))
         .map(str::to_string)
         .collect();
     Ok(found)
 }
 
-/// Whether tests.yml run ID kept an unexpired `fleet-bin` artifact; a failed read is no.
-fn kept_bin(repo: &str, id: &str) -> bool {
-    gh(&[
-        "api",
-        &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
-        "--jq",
-        ".artifacts[] | select(.expired | not) | .id",
-    ])
-    .is_ok_and(|a| !a.trim().is_empty())
+/// Whether tests.yml run ID kept an unexpired `fleet-bin` artifact, or this host its build; a failed read is no.
+fn kept_bin(conf: &Conf, id: &str) -> bool {
+    let repo = &conf.repo;
+    fleet_bin::kept(&conf.root, id).is_some()
+        || gh_aged(
+            POLL_SHARE_S,
+            &[
+                "api",
+                &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
+                "--jq",
+                ".artifacts[] | select(.expired | not) | .id",
+            ],
+        )
+        .is_ok_and(|a| !a.trim().is_empty())
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
-/// main, with each private caller of a `.local/bin` command the tree adds or deletes that the pair lacks (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
+/// main, with each private caller of a command the tree adds or deletes that the pair lacks (`calls`) as one more red (a home-config caller refuses before the suites run, `infra`), and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
 /// both ways (the private PR is red against the base too, and the head is green against it) cannot land private first, so
 /// the two land back to back and the line says so, and only while the private PR can land at once (`ready`). A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
@@ -1049,6 +1063,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
     t.core(&base)?;
     t.core(&landed)?;
     let main = t.private_main()?;
+    infra::held(c, conf, &t.gone.paths, &main)?;
     let new = t.new_in((&base, &main), (&landed, &main))?;
     if new.is_empty() {
         conf.say(format!(
@@ -1199,6 +1214,8 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 
 mod calls;
 mod docs;
+mod fleet_bin;
+mod infra;
 mod ready;
 
 #[cfg(test)]

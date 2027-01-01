@@ -252,8 +252,8 @@ fn sprint(cut: Option<&str>, remaining: u32, rate: f64) -> SprintLine {
     }
 }
 
-fn at(s: &str) -> chrono::NaiveDateTime {
-    chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap()
+fn at(s: &str) -> jiff::civil::DateTime {
+    s.parse().unwrap()
 }
 
 /// A queued sprint starts at the open one's cut, reads `queued` until a roll opens it, and
@@ -367,7 +367,7 @@ fn a_sprint_reads_its_time_left_and_projected_finish() {
     );
     // The last seconds before the cut are under a minute, not over.
     let s = sprint(Some("2026-11-19T15:59"), 1, 1.0);
-    let t = s.times(at("2026-11-19T15:58") + chrono::Duration::seconds(30));
+    let t = s.times(at("2026-11-19T15:58:30"));
     assert_eq!(t.left, "<1m");
     assert_eq!(s.times(at("2026-11-19T15:59")).left, "over");
 }

@@ -587,7 +587,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session dotfiles \
     --window crash --cwd "$SANDBOX/repos/game" --resume abc-123
   assert_success
-  assert_called 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
+  assert_called 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus.lan:4318'
   assert_called 'OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative'
   assert_called '-u CLAUDE_CODE_SESSION_ID'
   assert_called '-u CLAUDE_CODE_SESSION_ATTENDED'

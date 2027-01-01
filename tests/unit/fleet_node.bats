@@ -110,7 +110,7 @@ owners_all() {
 }
 
 # lease_keys_all -> each key file a fleet-lease lane reads, its path asked of a model-lane stub, a harness map,
-# the real agent-usage (SO_LF_KEY_FILE) and the real push.sh, and a Forgejo token in the env, the first place
+# the real agent-usage (SO_LF_KEY_FILE), and a Forgejo token in the env, the first place
 # forgejo-token looks.
 lease_keys_all() {
   printf '#!/bin/sh
@@ -306,6 +306,21 @@ lease_keys_all() {
   assert_output --partial "$DOTFILES is behind origin/main (1 commit(s)"
   assert_output --partial "dotfiles-autopull --now $DOTFILES"
   git -C "$DOTFILES" merge -q --ff-only origin/main
+  run "$FLEET_NODE" ready
+  assert_success
+}
+
+@test "a dotfiles checkout whose git config names a gone credential helper is not ready, and names it" {
+  lease_ready_all
+  git init -q --bare "$SANDBOX/dot.git"
+  git clone -q "$SANDBOX/dot.git" "$DOTFILES" 2>/dev/null
+  git -C "$DOTFILES" -c user.email=t@t -c user.name=t commit -q --allow-empty -m one
+  git -C "$DOTFILES" push -q origin HEAD:main
+  git -C "$DOTFILES" config credential.https://git.example.helper "!'$SANDBOX/gone-helper' get"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "credential.https://git.example.helper names $SANDBOX/gone-helper, which is not there"
+  git -C "$DOTFILES" config --unset credential.https://git.example.helper
   run "$FLEET_NODE" ready
   assert_success
 }

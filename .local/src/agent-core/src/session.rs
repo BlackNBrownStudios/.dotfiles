@@ -99,17 +99,40 @@ pub fn jsonl_path(session_id: &str, cwd: &str) -> PathBuf {
 /// before `.claude/`, as the shell's listing did); `None` when none does. For a reader that
 /// has the session id but not its cwd ([`jsonl_path`] needs both); `agent-core transcript` is its CLI.
 pub fn transcript_in(home: &Path, sid: &str) -> Option<PathBuf> {
-    if sid.is_empty() || sid.contains('/') {
+    let name = format!("{sid}.{}", crate::paths::JSONL);
+    first_in_projects(home, sid, |project| vec![project.join(&name)])
+}
+
+/// The transcript of subagent `id` of any session in any account under `home`
+/// (`.claude*/projects/*/<sid>/subagents/agent-<id>.jsonl`), first in byte order as [`transcript_in`]
+/// picks; `None` when none does. `agent-core blind audit` reads it.
+pub fn subagent_transcript_in(home: &Path, id: &str) -> Option<PathBuf> {
+    let name = format!("agent-{id}.{}", crate::paths::JSONL);
+    first_in_projects(home, id, |project| {
+        crate::paths::subdirs(project)
+            .into_iter()
+            .map(|s| s.join("subagents").join(&name))
+            .collect()
+    })
+}
+
+/// The first, in byte order of the whole path, of the files `under` names in each project folder of
+/// every `.claude*` account that exist; `None` for an empty `id` or one holding a `/`.
+fn first_in_projects(
+    home: &Path,
+    id: &str,
+    under: impl Fn(&Path) -> Vec<PathBuf>,
+) -> Option<PathBuf> {
+    if id.is_empty() || id.contains('/') {
         return None;
     }
-    let name = format!("{sid}.{}", crate::paths::JSONL);
     let mut hits: Vec<PathBuf> = fs::read_dir(home)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with(".claude"))
         .flat_map(|e| crate::paths::subdirs(&e.path().join("projects")))
-        .map(|p| p.join(&name))
+        .flat_map(|p| under(&p))
         .filter(|f| f.is_file())
         .collect();
     hits.sort_by(|a, b| {
@@ -185,6 +208,32 @@ mod tests {
             None,
             "an id is a name, never a path"
         );
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_subagent_transcript_is_found_under_any_session_of_any_account() {
+        let home = std::env::temp_dir().join(format!("agent-core-subagent-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let a = home.join(".claude-x/projects/-w/s1/subagents/agent-a1.jsonl");
+        let b = home.join(".claude/projects/-w/s2/subagents/agent-a1.jsonl");
+        for f in [&a, &b] {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, "{}\n").unwrap();
+        }
+        fs::write(home.join(".claude/projects/-w/agent-a2.jsonl"), "{}\n").unwrap();
+        assert_eq!(
+            subagent_transcript_in(&home, "a1"),
+            Some(a),
+            "the first in path order"
+        );
+        assert_eq!(
+            subagent_transcript_in(&home, "a2"),
+            None,
+            "only under subagents/"
+        );
+        assert_eq!(subagent_transcript_in(&home, ""), None);
+        assert_eq!(subagent_transcript_in(&home, "../a1"), None);
         fs::remove_dir_all(&home).unwrap();
     }
 

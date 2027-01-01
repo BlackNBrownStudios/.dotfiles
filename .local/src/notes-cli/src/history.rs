@@ -7,6 +7,7 @@
 
 use crate::config::Profile;
 use crate::md;
+use agent_core::day::{self, Day};
 use agent_core::forge::remote::git;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -95,12 +96,7 @@ pub(crate) fn board_changes(vault: &Path, scope: &Path, id: &str) -> Vec<Change>
 /// `scope`), and from the day before its `filed:` day, since a pickaxe over every sheet of every
 /// year is slow. A row moved from another project shows from its move on; a row on no sheet now
 /// is searched for under all of `scope`, all time.
-fn row_home(
-    vault: &Path,
-    scope: &Path,
-    id: &str,
-    marker: &str,
-) -> (PathBuf, Option<chrono::NaiveDate>) {
+fn row_home(vault: &Path, scope: &Path, id: &str, marker: &str) -> (PathBuf, Option<Day>) {
     let scope = scope.strip_prefix(vault).unwrap_or(scope);
     let grep = ["grep", "-l", "--untracked", "-E", marker, "--"];
     let scope_arg = scope.to_string_lossy();
@@ -121,9 +117,9 @@ fn row_home(
         .ok()
         .and_then(|s| {
             let line = s.lines().find(|l| md::row_id(l).as_deref() == Some(id))?;
-            chrono::NaiveDate::parse_from_str(md::marker_token(line, "filed:")?, "%Y-%m-%d").ok()
+            day::parse(md::marker_token(line, "filed:")?)
         })
-        .and_then(|d| d.pred_opt());
+        .map(|d| day::add(d, -1));
     (project, since)
 }
 
@@ -295,7 +291,7 @@ fn change(
 /// commit the same move, and a sheet edit that keeps the checkbox is no stage change.
 fn sort(changes: &mut Vec<Change>) {
     changes.sort_by(|a, b| {
-        let at = |c: &Change| chrono::DateTime::parse_from_rfc3339(&c.at).ok();
+        let at = |c: &Change| crate::moment::instant(&c.at);
         (at(a), a.source, &a.name).cmp(&(at(b), b.source, &b.name))
     });
     let mut last: std::collections::HashMap<(&'static str, String), String> = Default::default();

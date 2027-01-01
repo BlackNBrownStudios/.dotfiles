@@ -124,9 +124,11 @@ jobs:
         if: inputs.overlay
         run: |
           HOME=$(mktemp -d) DOTFILES_PRIVATE="$PWD/repo" guard/.local/bin/fact-owners check
-      # overlay: every register row names a check that parses, and the review-only rows match
+      # overlay: every register row names a check that is there, and the review-only rows match
       # rules-prose-baseline, which may only shrink (or-mutable-biscuit item 6). HOME is empty, so
-      # a row's source, which lives on the workstation, is not re-read. Each row's `measure` is a
+      # a row's source is not re-read: public text that moved would hold every private PR. Its
+      # enforced_by is, in the two checkouts here in place of ~/.dotfiles and ~/.dotfiles-private; any
+      # other ~ path reads as gone (ar-13464: 13 rows named a deleted check and passed). Each row's `measure` is a
       # shell command the PR may have written, and --check runs it, so the register is checked with
       # every measure stripped: no step here runs the PR's code.
       # rules --check derives each row's state in the fleet-bench binary (P59). This light pod
@@ -141,12 +143,15 @@ jobs:
           fronts: fleet-bench
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # .local/bin/fleet-bench, the link into the binary: the bash entry no longer answers rules (#7448, ar-12136).
+      # .local/bin/fleet-bench, the link into the binary.
       - name: Rules register (fleet-bench rules --check)
         if: inputs.overlay
         run: |
-          reg=$(mktemp) && jq -c 'del(.measure)' repo/.config/agentctl/rules.jsonl > "$reg"
-          HOME=$(mktemp -d) BENCH_LIB_DIR="$PWD/guard/.local/lib" \
-            RULES_REGISTER="$reg" \
+          reg=$(mktemp)
+          jq -c --arg guard "$PWD/guard/" --arg repo "$PWD/repo/" 'del(.measure)
+            | if .enforced_by then .enforced_by |= (sub(":~/\\.dotfiles/"; ":" + $guard)
+                | sub(":~/\\.dotfiles-private/"; ":" + $repo)) else . end' \
+            repo/.config/agentctl/rules.jsonl > "$reg"
+          HOME=$(mktemp -d) RULES_REGISTER="$reg" \
             RULES_PROSE_BASELINE="$PWD/repo/.config/agentctl/rules-prose-baseline" \
             guard/.local/bin/fleet-bench rules --check

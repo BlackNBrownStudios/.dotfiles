@@ -72,6 +72,7 @@ mod decision;
 pub(crate) use decision::{ask_if_decision, file_decision, ASK_RUNNER};
 
 mod ready;
+pub(crate) use ready::unready;
 use ready::*;
 
 mod brief_limit;
@@ -229,7 +230,7 @@ pub(crate) fn current_rows_for_dir(dir: &Path) -> Option<OpenRows> {
         done_old: project_sweep::old_done_at(
             &content,
             cur,
-            chrono::Local::now().naive_local(),
+            jiff::ZonedDateTime::now().datetime(),
             crate::config::sheet_shape(),
         ),
     })

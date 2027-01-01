@@ -184,6 +184,7 @@ impl Row for Consumer {
     ];
     const STATES: &'static [&'static str] = &["all", "mismatch"];
     const FACETS: &'static [&'static str] = &["priority"];
+    const KEY: &'static [&'static str] = &["consumer"];
     const LEAD: &'static str = "consumer";
     const GLANCE: &'static [&'static str] = &["priority", "status"];
     const STATUS: &'static str = "status";

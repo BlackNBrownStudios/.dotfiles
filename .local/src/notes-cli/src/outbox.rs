@@ -853,6 +853,7 @@ mod tests {
     use super::*;
     use crate::line_store;
     use crate::project_tasks::Pick;
+    use agent_core::day;
 
     /// A vault with one project, `demo`, and its human sheet.
     fn vault(tag: &str) -> (std::path::PathBuf, Profile, Logger) {
@@ -1011,7 +1012,7 @@ mod tests {
         );
         let left: Vec<String> = lines(&p).unwrap().into_iter().map(|l| l.text).collect();
         assert_eq!(left, ["stays"]);
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let note = fs::read_to_string(p.captures.join(format!("{day}.md"))).unwrap();
         assert!(
             note.contains("ask: is my mac ok? - Yes, up 3 days.\n  * load 0.2\n"),
@@ -1039,7 +1040,7 @@ mod tests {
         let raw = "- [ ] #p:demo #high #investigate why is the nas slow";
         fs::write(&p.outbox, format!("{}{raw}\n", skeleton())).unwrap();
         assert_eq!(answer(&p, &log, raw, "Disk 3 is resyncing.").unwrap(), 0);
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let note = fs::read_to_string(p.captures.join(format!("{day}.md"))).unwrap();
         assert!(
             note.contains("investigate: why is the nas slow - Disk 3 is resyncing."),
@@ -1114,7 +1115,7 @@ mod tests {
         );
         let left: Vec<String> = lines(&p).unwrap().into_iter().map(|l| l.text).collect();
         assert_eq!(left, ["stays"]);
-        let ev = ingest::on_day(&p, &chrono::Local::now().format("%Y-%m-%d").to_string());
+        let ev = ingest::on_day(&p, &day::text(day::today()));
         assert_eq!(
             (
                 ev[0].action.as_str(),
@@ -1316,7 +1317,7 @@ mod tests {
         else {
             panic!()
         };
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let ev = ingest::on_day(&p, &day);
         let after: Vec<(&str, String)> = ev
             .iter()
@@ -1345,7 +1346,7 @@ mod tests {
         let raw = "- [ ] #p:demo #high #ask is my mac ok? #from/bd-9";
         fs::write(&p.outbox, format!("{}{raw}\n", skeleton())).unwrap();
         assert_eq!(answer(&p, &log, raw, "Yes.").unwrap(), 0);
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let ev = ingest::on_day(&p, &day);
         let a = ev.iter().find(|e| e.action == "answered").unwrap();
         assert_eq!(a.text, "is my mac ok? #from/bd-9");
@@ -1364,7 +1365,7 @@ mod tests {
             take_line(&p, &log, raw, "moved", "demo", Some("why")).unwrap(),
             0
         );
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let ev = ingest::on_day(&p, &day);
         let m = ev.iter().find(|e| e.action == "moved").unwrap();
         assert_eq!((m.from.as_str(), m.to.as_str()), ("outbox", "demo"));
@@ -1429,7 +1430,7 @@ mod tests {
             format!("{got}\n- [ ] Wings, pauper to king #c1209 #urgent\n    on OLED too\n\n## Doc notes\n\n- readme: say X\n")
         );
 
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = day::text(day::today());
         let ev = ingest::on_day(&p, &day);
         let d = ev.iter().find(|e| e.action == "dropped").unwrap();
         assert_eq!(d.why.as_deref(), Some("moved: demo ideas.md"));

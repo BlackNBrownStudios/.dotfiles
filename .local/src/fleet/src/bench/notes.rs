@@ -9,6 +9,8 @@ pub struct Notes<'a> {
     /// board_orphan_started's line, as its one reading words it (orphans.rs `Started::note`), "" for
     /// none; None when the board, the queue or the sightings cannot be read
     pub orphans: Option<&'a str>,
+    /// merged_open_rows' line naming its rows (chain.rs merged_open_note), "" for none, None unread
+    pub merged_open: Option<&'a str>,
     /// oldest_requested's `{project, id, since, h}`, and `via` for a split request
     pub oldest: Option<Value>,
     /// board_links' `{orphans, blocked}`
@@ -54,6 +56,7 @@ pub fn lines(n: &Notes) -> String {
         o.push('\n');
     };
     orphans(n, &mut put);
+    merged_open(n.merged_open).into_iter().for_each(&mut put);
     if let Some(r) = n.oldest.as_ref().filter(|r| matches!(r, Value::Obj(_))) {
         let via = (r.at("via").as_str())
             .map(|v| format!(" via its open child {v}"))
@@ -86,6 +89,17 @@ pub fn lines(n: &Notes) -> String {
     }
     put(lead(n));
     o
+}
+
+/// merged_open_rows' line under the table: none for no row, and a source that did not read said.
+pub fn merged_open(note: Option<&str>) -> Option<String> {
+    match note {
+        None => Some(
+            "merged_open_rows: the board or the queue unreadable, so its rows are not named".into(),
+        ),
+        Some("") => None,
+        Some(line) => Some(line.to_string()),
+    }
 }
 
 fn orphans(n: &Notes, put: &mut impl FnMut(String)) {
@@ -231,6 +245,7 @@ mod tests {
     fn base<'a>() -> Notes<'a> {
         Notes {
             orphans: Some(""),
+            merged_open: Some(""),
             oldest: None,
             links: None,
             plans_unqueued: "",
@@ -255,6 +270,11 @@ mod tests {
         );
         n.orphans = Some("");
         assert!(!lines(&n).contains("board_orphan_started"));
+        assert!(!lines(&n).contains("merged_open_rows"));
+        n.merged_open = Some("merged_open_rows: p:r1 (item s1)");
+        assert!(lines(&n).contains("merged_open_rows: p:r1 (item s1)\n"));
+        n.merged_open = None;
+        assert!(lines(&n).contains("merged_open_rows: the board or the queue unreadable"));
     }
 
     #[test]
