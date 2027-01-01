@@ -86,7 +86,7 @@ Away comes from `fleet-presence`: no keypress in any tmux client and no desktop 
 ## 4. Judgment
 
 - Every row not judged before goes to a sonnet call, 40 rows a call (`BATCH` in `judging.rs`), each project's best-ranked row in turn so no board starves. A pass makes one call and wakes `agentctl@fleet-promote` for the rest; two failed calls in a row end the calls.
-- The judge reads `~/.config/fleet-dispatch/policy.md`. Every verdict lands in `~/.agent/dispatch/verdicts.jsonl` with the policy rule that decided it (`rule`) and its call (`judge_call`). A row is judged once until its text changes or its rule leaves the policy; an agent-lane `skip` also expires after `DISPATCH_SKIP_TTL_HOURS` (12).
+- The judge reads `~/.config/fleet-dispatch/policy.md`. Every verdict lands in `~/.agent/dispatch/verdicts.jsonl` (kept as per-host segments in `verdicts.d/`: read it with `agent-core seglog read`, never `cat` the one path) with the policy rule that decided it (`rule`) and its call (`judge_call`). A row is judged once until its text changes or its rule leaves the policy; an agent-lane `skip` also expires after `DISPATCH_SKIP_TTL_HOURS` (12).
 - A policy edit only marks verdicts stale; to re-judge the rows a rule decided, give the changed rule a new id. `workers.json` is not in the key, since picks re-read it every pass.
 - A failed call, a reply naming no policy rule, or a row the retry leaves out is an `error` verdict, judged again next pass. An `error` never replaces an earlier verdict.
 - The judge also sees each row's near queue items (`judging.rs` `work`: same project, active or landed ok with a PR in the last 14 days) so it can call a row a `duplicate`.

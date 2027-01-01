@@ -100,7 +100,7 @@ setup() {
   stubs_open   # to stubs_close below: nothing in between runs a stub
   agent_conf_seed
   echo false > "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.queue"   # no PR is in a merge queue unless a test says so (stubs/gh)
-  # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unpinned, fleet-hosts.sh sets FLEET_HOST to the hostname, so on razer-laptop the fixture's worker of that name read as this machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
+  # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unset, FLEET_HOST is the hostname, so on razer-laptop the fixture's worker of that name read as this machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
   # The user journal reap's oom_killed reads, a worker's or this machine's, is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
   # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
@@ -608,6 +608,12 @@ walk_of() {
   echo "${f[4]}|${f[6]}"
 }
 
+# The verdicts log is the one-file path (what a test writes as a fixture) and the per-host segments in verdicts.d/ (what
+# the fleet writes, agent-core seglog): read it with verdicts_log, and replace it whole with verdicts_put or verdicts_reset.
+verdicts_log() { cat "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR"/verdicts.d/*.jsonl 2>/dev/null || true; }
+verdicts_reset() { rm -rf "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR/verdicts.d"; mkdir -p "$FLEET_DISPATCH_DIR/verdicts.d"; }
+verdicts_put() { rm -rf "$FLEET_DISPATCH_DIR/verdicts.d"; mv "$1" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
+
 # verdict <project> <lane> <key> <verdict> [size] [tier] [area] -- made under the current policy for the row's current text
 verdict() {
   mkdir -p "$FLEET_DISPATCH_DIR"
@@ -632,11 +638,11 @@ plan_fixture() {
   board_row game agent ga-6 '["plan"]' '[]'
   board_row game human gh-1 '[]' '[]'
   rule() { verdict game "$1" "$2" skip; jq -c --arg r "$3" 'if .key == "'"$2"'" then .rule = $r else . end' \
-    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
+    <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"; }
   rule agent ga-1 unclear; rule agent ga-2 design; rule agent ga-3 unclear; rule agent ga-5 unclear
   rule agent ga-7 bundle; rule human gh-1 unclear
   # ga-2 is a design skip the judge says needs a person, so it keeps the human exit
-  jq -c 'if .key == "ga-2" then .agent_only = false | .capability = "taste" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c 'if .key == "ga-2" then .agent_only = false | .capability = "taste" else . end' <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"
   verdict game agent ga-4 dispatch
   # ga-5 was edited after its verdict
   sed -i 's/row ga-5/row ga-5 now longer/' "$NOTES_FIXTURE/rows.game.agent"

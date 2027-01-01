@@ -426,7 +426,7 @@ pub(crate) fn report(env: &Env, args: &[String]) -> i32 {
     }
     if freed {
         // Last, after the arguments are gone and the status is written: the kick starts the next job.
-        crate::queue::itemevent::dispatch_wake(&format!(
+        crate::wake_signal::wake(&format!(
             "{name} stopped: its runner is free for the next queued job"
         ));
     }

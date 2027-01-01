@@ -2,16 +2,17 @@
 //! row's key (item_row), its PR and merge commit, and its writer; and the dispatch wake an add or a
 //! close sends. Every verb writes it in process (addrun.rs and the native verbs).
 //!
-//! `notes ingest record` and the wake are spawned after the queue lock is let go: notes waits on its own
+//! `notes ingest record` and the holder's wake are spawned after the queue lock is let go: notes waits on its own
 //! lock with no bound, so a writer that held `.lock` through them held every reader behind it (an add did,
 //! ar-12129; a move never). A child never inherits the lock either: a detached child of it would keep
 //! `.lock` held after its holder let go (agent_queue_lock.bats, ar-5532). The wake is
-//! lib/dispatch-wake.sh, run as a program: the wake file is written only there.
+//! wake_signal.rs's: the wake file is written only there.
 //!
 //! Best effort, as chain_event was: a record that fails is a stderr line, never a failed verb.
 
 use super::board::NOTES;
 use super::hold;
+use crate::wake_signal;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -24,54 +25,6 @@ pub struct Event<'a> {
     /// The writer the caller names; empty, `aq_by` (the entry's AGENT_QUEUE_BY) is.
     pub by: &'a str,
     pub aq_by: &'a str,
-    /// lib/dispatch-wake.sh; empty sends no wake.
-    pub wake_lib: &'a str,
-}
-
-/// The wake lib's name in the shared `lib/`.
-pub(crate) const WAKE_LIB: &str = "dispatch-wake.sh";
-
-/// A lifted hold starts back what it held: the wake, and a touch of fleet-dispatch's promote wake
-/// (DISPATCH_PROMOTE_WAKE, else the notes state's board.changed), which fleet-promote.path watches, so the board
-/// rows it readies are promoted now. Best effort, as the wake is.
-pub fn dispatch_release_wake(why: &str) {
-    dispatch_wake(why);
-    let f = agent_core::paths::state_dir("DISPATCH_PROMOTE_WAKE", "notes/board.changed");
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::File::options()
-        .create(true)
-        .append(true)
-        .open(&f)
-        .and_then(|w| w.set_modified(std::time::SystemTime::now()));
-}
-
-/// `dispatch-wake.sh <verb> <arg>`: `wake` or `holder` (the lease holder's) with a why, or
-/// `release-holder` (agent-hold's release), whose arg is unused. Its failures are its own.
-pub(crate) fn wake(lib: &str, verb: &str, why: &str) {
-    if lib.is_empty() {
-        return;
-    }
-    let mut cmd = Command::new("bash");
-    cmd.args([lib, verb, why])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let _ = fleet_base::output(&mut cmd);
-}
-
-/// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
-pub fn dispatch_wake(why: &str) {
-    dispatch_lib("wake", why);
-}
-
-/// `dispatch-wake.sh <verb> <arg>` from this checkout's lib; its failures are its own.
-pub fn dispatch_lib(verb: &str, arg: &str) {
-    match fleet_base::checkout::local() {
-        Ok(l) => wake(&l.join("lib").join(WAKE_LIB).to_string_lossy(), verb, arg),
-        Err(e) => eprintln!("dispatch wake: {e}"),
-    }
 }
 
 /// chain_event: `notes ingest record --stage <stage> --action <action> --from <from> <flags> -- <text>`,
@@ -121,7 +74,7 @@ pub fn record(e: &Event) {
     let slug = hold::head(f, "slug");
     let woke = format!("{} {slug}", e.action);
     if (e.action == "item-added" && e.to == "queued") || e.to == "done" {
-        wake(e.wake_lib, "wake", &woke);
+        wake_signal::wake(&woke);
     }
     let row = hold::item_row(f);
     let id = row.split_once(':').map_or("", |(_, k)| k);
@@ -154,6 +107,6 @@ pub fn record(e: &Event) {
     }
     chain_event("queue", e.action, &hold::head(f, "project"), &title, &flags);
     if e.to == "done" {
-        wake(e.wake_lib, "holder", &woke);
+        wake_signal::wake_holder(&woke);
     }
 }

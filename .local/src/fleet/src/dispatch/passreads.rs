@@ -216,7 +216,7 @@ pub fn candidates_end_write(pass: &mut Pass) -> Result<i32, String> {
         .unwrap_or_else(|| format!("{}/candidates.jsonl", super::sys::state()));
     let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let snap = mtime(std::path::Path::new(&file));
-    let verdicts = mtime(&crate::dispatch_conf::verdicts_file());
+    let verdicts = crate::dispatch_conf::verdicts_modified(&crate::dispatch_conf::verdicts_file());
     if !candidates_due(
         snap,
         verdicts,

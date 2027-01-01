@@ -1134,8 +1134,7 @@ fn covered(held: &HashSet<String>, row: [&str; 3], line: &str, dsig: &str) -> bo
         .any(|(l, d)| held.contains(&format!("{k}\t{l}\t{d}")))
 }
 
-/// latest_verdicts over the caller's VERDICTS file (the bats all_open reads /dev/null), else the
-/// store's.
+/// latest_verdicts over the caller's VERDICTS file, else the store's.
 pub(super) fn latest() -> Result<Vec<Value>, i32> {
     let file = crate::env_set("VERDICTS").map(PathBuf::from);
     Ok(verbs::latest(file)?

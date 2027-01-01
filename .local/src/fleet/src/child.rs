@@ -2,7 +2,8 @@
 //! `Opt` says, and read back how it ended as a `Ran`. Every front runs its children through here, so
 //! it imports nothing of the crate.
 
-use std::io::Write;
+use agent_core::forge::remote::git_cmd;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -162,6 +163,37 @@ fn err_pipe() -> Stdio {
         .as_fd()
         .try_clone_to_owned()
         .map_or_else(|_| Stdio::null(), Stdio::from)
+}
+
+/// git `args` in `dir` with `input` on stdin and no lazy fetch: its stdout, None when it would
+/// not start or exited non-zero.
+pub fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
+    let mut child = fleet_base::spawn(
+        git_cmd(dir, args)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
+    // Written on its own thread: git answers a line as it reads one, so a long list would fill
+    // the pipe both ways.
+    let feeder = child.stdin.take().map(|mut stdin| {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(input.as_bytes());
+        })
+    });
+    let mut text = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        let mut bytes = Vec::new();
+        let _ = out.read_to_end(&mut bytes);
+        text = String::from_utf8_lossy(&bytes).into_owned();
+    }
+    let ok = child.wait().is_ok_and(|s| s.success());
+    if let Some(f) = feeder {
+        let _ = f.join();
+    }
+    ok.then_some(text)
 }
 
 #[cfg(test)]

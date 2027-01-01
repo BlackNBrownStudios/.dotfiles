@@ -181,9 +181,7 @@ fn live_count(doc: &Value) -> Option<usize> {
 }
 
 fn wake(was: usize, now: usize) {
-    crate::queue::itemevent::dispatch_wake(&format!(
-        "fleet-sessions: live sessions {was} -> {now}"
-    ));
+    crate::wake_signal::wake(&format!("fleet-sessions: live sessions {was} -> {now}"));
 }
 
 #[cfg(test)]

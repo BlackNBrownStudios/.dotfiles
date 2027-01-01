@@ -438,7 +438,7 @@ pub(super) struct Moved {
     end: String,
 }
 
-pub(super) fn event(s: &Setting, action: &str, f: &Path, to: &str, why: &str) {
+pub(super) fn event(action: &str, f: &Path, to: &str, why: &str) {
     itemevent::record(&Event {
         action,
         file: &f.to_string_lossy(),
@@ -446,7 +446,6 @@ pub(super) fn event(s: &Setting, action: &str, f: &Path, to: &str, why: &str) {
         why,
         by: "",
         aq_by: &env("AGENT_QUEUE_BY"),
-        wake_lib: &s.wake_lib(),
     });
 }
 
@@ -535,7 +534,7 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
     let day = clock::local_day(clock::now());
     let dest = store::move_to(&s.dir, &f, &m.to, &day)
         .map_err(|e| die(format!("could not move {fs}: {e}")))?;
-    event(s, "item-moved", &dest, &m.to, &moved_said(&from, m, &why));
+    event("item-moved", &dest, &m.to, &moved_said(&from, m, &why));
     Ok(Some(Moved {
         from,
         dest,
@@ -817,18 +816,26 @@ fn after_open(s: &Setting) -> impl FnOnce(&str) -> bool + '_ {
 
 /// File an outcome on a model-lane run; a failure is said on stderr and never fails the move.
 fn file_lane(run: &str, o: &str, c: &str, why: &str) {
+    if let Err(reason) = rate_run(run, o, c, why) {
+        eprintln!("agent-queue: model-lane outcome {run} {o} --cause {c} failed: {reason}");
+    }
+}
+
+/// `model-lane outcome`, the error its own last stderr line, or its exit when it said nothing.
+fn rate_run(run: &str, o: &str, c: &str, why: &str) -> Result<(), String> {
     let mut cmd = Command::new("model-lane");
     cmd.args(["outcome", run, o]);
     if !why.is_empty() {
         cmd.args(["--why", why]);
     }
-    cmd.args(["--cause", c]);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if !fleet_base::succeeds(&mut cmd) {
-        eprintln!("agent-queue: model-lane outcome {run} {o} --cause {c} failed");
+    cmd.args(["--cause", c]).stdin(Stdio::null());
+    let out = fleet_base::output(&mut cmd).map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
     }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let said = err.trim().lines().last().map(str::to_string);
+    Err(said.unwrap_or_else(|| out.status.to_string()))
 }
 
 /// After the lock is gone: the item read where it is now (it may have moved on), the "from -> to" line, its
@@ -1088,6 +1095,17 @@ fn pull_after(s: &Setting, dest: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_outcome_gives_model_lanes_own_reason() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.on("outcome r1", 1, "", "model-lane: no run r1\n");
+        s.on("outcome r2", 1, "", "").ok("outcome r3", "");
+        let rate = |run| rate_run(run, "ok", "close", "");
+        assert_eq!(rate("r1"), Err("model-lane: no run r1".into()));
+        assert_eq!(rate("r2"), Err("exit status: 1".into()));
+        assert_eq!(rate("r3"), Ok(()));
+    }
 
     /// The real lists: a test of the end rules reads the one copy, never its own.
     fn ends() -> Ends {

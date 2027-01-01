@@ -4,8 +4,8 @@
 //! beside_mark, beside_reopen, beside_shut), a pass's re-read of its room on a wake (pass_wake_room), its early
 //! promote and its events resync. Re-exported from kickcycle.rs; their bash goes with P238b.
 //!
-//! The wake file `.wake` and its read note `.wake-read` (written here, by wake_note) are lib/dispatch-wake.sh's
-//! formats (dispatch_wake_unread, dispatch_kick_start), which the bash writers and the kick unit's ExecStopPost read.
+//! The wake file `.wake` and its read note `.wake-read` are wake_signal.rs's formats, which
+//! the kick unit's ExecStopPost reads too.
 
 use super::kickcycle::{
     gate, hosts_write, kick_cache, live_total, pass_order, run_queue, runnable, start_failed_end,
@@ -18,14 +18,13 @@ use super::pass::{
 use super::restorepull::fill_day;
 use super::switch::{host_free, load_gates, Pass};
 use super::{runnow, sys, verbs};
-use crate::child::{run, Opt};
+use crate::wake_signal::{
+    invocation, kick_unit_start, wake_mtime, wake_note, wake_unread, wake_words,
+};
 use agent_core::files::{flock_polled, report_write, Mode};
 use fleet_base::call::say;
-use fleet_base::clock::local_iso;
 use fleet_base::json::Value;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader};
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// KICK_WAIT_S's default: the longest a timed pass waits out a kick's hold (pass_wait). A kick's reads take about
@@ -34,9 +33,6 @@ const KICK_WAIT_S: u64 = 120; // mechanism: the bash's default; measured: kick p
 
 /// KICK_ROUNDS's default: the most rounds one kick runs, a wake that lands during a round getting one more.
 const KICK_ROUNDS: i64 = 3; // mechanism: a bound on rounds for wakes systemd merged; the unit's rewake reads one past it
-
-/// The longest wake line a kick names (`cut -c1-160`).
-const WAKE_WORDS: usize = 160; // mechanism: a log line's width, not a limit on work
 
 fn kick_wait_s() -> u64 {
     crate::env_set("KICK_WAIT_S")
@@ -64,74 +60,6 @@ pub struct Kick {
     pub wake_loop: bool,
     /// EARLY_FILLED: early_promote's fill count, which cmd_run reads (P238).
     pub early_filled: String,
-}
-
-/// $INVOCATION_ID, the systemd run a note names, or `-` by hand.
-fn invocation() -> String {
-    crate::env_set("INVOCATION_ID").unwrap_or_else(|| "-".to_owned())
-}
-
-/// dispatch_wake_mtime: the `.wake` mtime a read notes and compares, empty when it has none.
-fn wake_mtime(dir: &Path) -> String {
-    mtime(&dir.join(".wake"))
-}
-
-/// The file's mtime as `stat -c %y` prints it (dispatch-wake.sh dispatch_wake_mtime), empty for none.
-pub(super) fn mtime(file: &Path) -> String {
-    let Ok(m) = file.metadata() else {
-        return String::new();
-    };
-    let at = local_iso(m.mtime());
-    let (day, clock, zone) = (&at[..10], &at[11..19], &at[19..]);
-    format!("{day} {clock}.{:09} {zone}", m.mtime_nsec())
-}
-
-/// The wake's words, `<epoch> <why>` (dispatch_wake), its first line cut to WAKE_WORDS.
-fn wake_words(dir: &Path) -> String {
-    let Ok(f) = File::open(dir.join(".wake")) else {
-        return String::new();
-    };
-    let mut line = String::new();
-    let _ = BufReader::new(f).read_line(&mut line);
-    line.trim_end_matches('\n')
-        .chars()
-        .take(WAKE_WORDS)
-        .collect()
-}
-
-/// .wake-read <INVOCATION_ID> <seen>: this run's note of the wake it read; a failed write is said, and notes nothing.
-fn wake_note(dir: &Path, seen: &str) {
-    let note = dir.join(".wake-read");
-    report_write(
-        &note,
-        std::fs::write(&note, format!("{} {seen}\n", invocation())),
-    );
-}
-
-/// dispatch_wake_unread <dir> <id>: true when `.wake` moved after the read `.wake-read` notes, that note run `id`'s.
-/// No note is no unread wake.
-fn wake_unread(dir: &Path, id: &str) -> bool {
-    let Ok(text) = std::fs::read_to_string(dir.join(".wake-read")) else {
-        return false;
-    };
-    let line = text.lines().next().unwrap_or("").trim_start();
-    if line.is_empty() {
-        return false;
-    }
-    let (noted, seen) = line.split_once([' ', '\t']).unwrap_or((line, ""));
-    noted == id && wake_mtime(dir) != seen.trim()
-}
-
-/// dispatch_kick_start <dir> <why>: start the kick unit now, without a `.wake` write; a failed start is the next writer's.
-fn kick_unit_start(dir: &Path, why: &str) {
-    eprintln!(
-        "dispatch_kick_start: {why} ({}); starting a kick",
-        wake_words(dir)
-    );
-    run(
-        &["agentctl", "start", "fleet-dispatch-kick", "--no-block"],
-        &Opt::silent(),
-    );
 }
 
 /// kick_wake: KICK_SEEN and KICK_WAKE, the wake this kick's next queue read serves, which settle names on every
@@ -786,57 +714,6 @@ mod tests {
 
     fn dir(tag: &str) -> Scratch {
         Scratch::new(&format!("kickwake-{tag}"))
-    }
-
-    #[test]
-    fn the_mtime_reads_as_stat_prints_it() {
-        let d = dir("stat");
-        let w = d.join(".wake");
-        assert_eq!(mtime(&w), "");
-        fs::write(&w, "x").unwrap();
-        let mut stat = std::process::Command::new("stat");
-        let stat = fleet_base::output(stat.args(["-c", "%y"]).arg(&w)).unwrap();
-        assert_eq!(
-            mtime(&w),
-            String::from_utf8(stat.stdout).unwrap().trim_end()
-        );
-    }
-
-    #[test]
-    fn a_noted_wake_reads_unread_only_once_it_moves_and_only_for_the_run_that_noted_it() {
-        let d = dir("note");
-        let p = &d;
-        // The note names this run, `-` by hand or a systemd unit's id.
-        let id = invocation();
-        // No note is no unread wake.
-        assert!(!wake_unread(p, &id));
-        fs::write(p.join(".wake"), "1767000000 item-added a\n").unwrap();
-        wake_note(p, &wake_mtime(p));
-        assert!(!wake_unread(p, &id), "the wake it noted is read");
-        // A note that names another run is not this one's.
-        let seen = wake_mtime(p);
-        fs::write(p.join(".wake-read"), format!("other-{id} {seen}\n")).unwrap();
-        assert!(!wake_unread(p, &id));
-        // A note of an older mtime: the wake moved after it.
-        fs::write(
-            p.join(".wake-read"),
-            format!("{id} 2000-01-01 00:00:00.000000000 +0000\n"),
-        )
-        .unwrap();
-        assert!(wake_unread(p, &id));
-        // NEGATIVE CONTROL: a yield's note names no mtime, so its wake is always unread.
-        wake_note(p, "yielded");
-        assert!(wake_unread(p, &id));
-    }
-
-    #[test]
-    fn the_wake_words_are_its_first_line_cut_to_160() {
-        let d = dir("words");
-        let long = "x".repeat(200);
-        fs::write(d.join(".wake"), format!("{long}\nsecond\n")).unwrap();
-        assert_eq!(wake_words(&d).len(), WAKE_WORDS);
-        fs::remove_file(d.join(".wake")).unwrap();
-        assert_eq!(wake_words(&d), "");
     }
 
     /// A fake /proc: one process `pid` with its cmdline and a start `ticks` after boot at `btime`.

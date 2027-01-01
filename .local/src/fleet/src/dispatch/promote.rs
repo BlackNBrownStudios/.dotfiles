@@ -24,7 +24,6 @@ use fleet_base::call::{emit, say, Call};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
-use std::io::Write;
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[("promote-row", FLAGS, 0, promote_row)];
@@ -718,11 +717,7 @@ fn append(file: &Path, line: &str) -> std::io::Result<()> {
     if let Some(d) = file.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let mut f = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(file)?;
-    f.write_all(format!("{line}\n").as_bytes())
+    crate::dispatch_conf::verdicts_append(file, &format!("{line}\n"))
 }
 
 /// The slug of each `queued <slug> -> <file>` line an add printed: a chain prints one a phase, `held` for each it

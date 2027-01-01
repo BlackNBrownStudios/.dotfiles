@@ -485,7 +485,9 @@ pub(super) fn record_failed(row: &BoardRow, reason: &str) {
         ("at", s(&clock::local_is(clock::now()))),
     ]);
     let file = crate::dispatch_conf::verdicts_file();
-    if let Err(e) = agent_core::files::append(&file, format!("{}\n", verdict.to_json())) {
+    if let Err(e) =
+        crate::dispatch_conf::verdicts_append(&file, &format!("{}\n", verdict.to_json()))
+    {
         say(TOOL, &format!("settle-row: {}: {e}", file.display()));
     }
 }
