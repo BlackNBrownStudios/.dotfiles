@@ -492,7 +492,7 @@ mod tests {
         };
         assert_eq!(n(&["docs/x.md", ".local/bin/agent-land"]), 1);
         assert_eq!(n(&["tests/unit/fleet_bench/fleet_bench_kpi.bats"]), 0);
-        assert_eq!(n(&[".local/src/fleet-bench/fleet-bench"]), 0);
+        assert_eq!(n(&[".local/bin/fleet-bench"]), 0);
         assert_eq!(n(&[".local/src/fleet/src/lib.rs"]), 1);
         assert_eq!(n(&[".local/bin/fleet-benchmark"]), 1);
         let named = Red {
