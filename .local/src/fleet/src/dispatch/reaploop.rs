@@ -593,7 +593,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".reap");
         let _mine = std::fs::File::create(&path).unwrap();
-        assert_eq!(file_holders(&path), "", "this process is never named");
+        // A parallel test's fork holds every open fd until it execs (#8064's CI: "14992 dispatch::locks
+        // (parent <this test binary>)"), so the read is checked for this process only, entry by entry.
+        let me = |out: &str| {
+            let pid = format!("{} ", std::process::id());
+            out.split("; ").any(|e| e.starts_with(&pid))
+        };
+        let out = file_holders(&path);
+        assert!(!me(&out), "this process is never named: {out}");
         // The child says it holds the file before the read, and holds it until its stdin closes.
         let mut child = fleet_base::spawn(
             std::process::Command::new("sh")
@@ -612,11 +619,8 @@ mod tests {
         .unwrap();
         assert_eq!(said, "held\n");
         let out = file_holders(&path);
-        let named = out.starts_with(&format!(
-            "{} sh (parent {} ",
-            child.id(),
-            std::process::id()
-        ));
+        let held = format!("{} sh (parent {} ", child.id(), std::process::id());
+        let named = out.split("; ").any(|e| e.starts_with(&held)) && !me(&out);
         drop(child.stdin.take());
         child.wait().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
