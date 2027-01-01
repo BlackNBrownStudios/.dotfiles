@@ -46,8 +46,12 @@ pub(super) const OPS: &Ops = &[
 const SETTLE_SKIP: &str =
     r"\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b";
 
-/// The option slugs a pick of which defers the work: the answer decided it, so the row is held, never asked again.
-const HELD_PICKS: [&str; 3] = ["hold", "later", "keep"];
+/// An answer that defers the work: it decided the row, so the row is held, never asked again.
+const SETTLE_HOLD: &str =
+    r"\b(hold|held|later|keep|wait|park|defer|postpone|pause|not yet|not now)\b";
+
+/// An answer that opens with a no: as settled as a hold.
+const SETTLE_NO: &str = r"^[[:space:]]*(no|reject|deny|decline|refuse)\b";
 
 /// What a cancelled ask posed again opens its context with, so it is posed once: posed again, it is cancelled for
 /// good and its row goes on the decision sheet. A cancel is nobody deciding (lesson 2026-09-16).
@@ -855,7 +859,8 @@ impl Gates<'_> {
         );
         match verdict {
             Other::Drop => l.drop(&why),
-            Other::Held => held(l, &why),
+            Other::Held => held(l, &who, &ans),
+            Other::Start => start(l, &who, &ans),
             Other::Sheet => self.sheet_dead(l, &why),
         }
     }
@@ -884,21 +889,26 @@ impl Gates<'_> {
 enum Other {
     /// The human's skip: the row drops.
     Drop,
-    /// A hold, later or keep pick: the row stays with agents, dated, and nothing asks again (held).
+    /// An answer that defers the work, or the human's no: the row stays with agents, dated, and nothing asks again
+    /// (held).
     Held,
-    /// Any other answer: the row goes on the decision sheet (sheet_dead).
+    /// Any other answer of the human's: the gate comes off and an agent does what the answer says (start).
+    Start,
+    /// Any other answer of the judge's or an agent's: the row goes on the decision sheet (sheet_dead).
     Sheet,
 }
 
-/// other_verdict: the human's skip drops the row (their words, or the meaning of the option they picked when it opens
-/// with a skip, so "run it, do not cancel the deploy" is none); a pick of a hold, later or keep option, by anyone, is
-/// already a decision, so the row is held; any other answer, or a skip from the judge or an agent, puts it on the
-/// sheet (P15, ar-7844). Before ar-13135 a hold went on the sheet too, and came back as a new question within minutes.
-/// `pick` is agent-ask answer-names' slug. Also who answered and the answer as a why quotes it, a bare slug with
-/// its meaning.
+/// other_verdict: an answer of the human's is a decision, so it never puts the row on the sheet: their skip drops it
+/// (their words, or the meaning of the option they picked when it opens with a skip, so "run it, do not cancel the
+/// deploy" is none); a hold read the same way, a no, or anything but the yes on an approval holds it; any other answer
+/// starts it. The judge's or an agent's holds it on a hold option alone, and any other goes to the human on the sheet
+/// (P15, ar-7844). `pick` is agent-ask answer-names' slug. Also who answered and the answer as a why quotes it, a bare
+/// slug with its meaning.
 fn other_verdict(ask: &str, pick: &str) -> (Other, String, String) {
     let mut ans = field(ask, "answer").to_string();
     let mut skip = Ere::icase(SETTLE_SKIP).is_match(&ans);
+    let (hold, no) = (Ere::icase(SETTLE_HOLD), Ere::icase(SETTLE_NO));
+    let mut defers = hold.is_match(&ans) || no.is_match(&ans);
     let pick = pick.to_lowercase();
     if !pick.is_empty() && !pick.contains('\n') {
         let notes: Vec<&str> = field(ask, "option_notes").split('|').collect();
@@ -913,6 +923,8 @@ fn other_verdict(ask: &str, pick: &str) -> (Other, String, String) {
                 ans = format!("{ans}: {note}");
             }
             skip |= lead.is_match(note);
+            defers |= no.is_match(note)
+                || Ere::icase(&format!("^[[:space:]]*{SETTLE_HOLD}")).is_match(note);
         }
     }
     // Unset is the human, as the judge reads it (ask/judge.rs).
@@ -925,18 +937,46 @@ fn other_verdict(ask: &str, pick: &str) -> (Other, String, String) {
     };
     let verdict = if skip && human {
         Other::Drop
-    } else if HELD_PICKS.contains(&pick.as_str()) {
+    } else if human && (defers || field(ask, "kind") == "approval") || hold.is_match(&pick) {
         Other::Held
+    } else if human {
+        Other::Start
     } else {
         Other::Sheet
     };
     (verdict, who, plain(&ans, 160))
 }
 
-/// held: a row whose ask was answered with a hold, later or keep option stays with agents, its dead gate swapped
-/// for `at/<today + DISPATCH_HELD_DAYS>/0900` in one write, so it waits and asks nothing. A conf that will not read
-/// or a retag that fails leaves the gate for the next pass, said.
-fn held(l: &Line, why: &str) {
+/// The answer as a detail line on its row, so the agent that takes the row reads it and does not ask again.
+fn noted(l: &Line, who: &str, ans: &str) -> bool {
+    let line = format!(
+        "answered: {who} said \"{ans}\" to ask {}; do what it says and do not ask it again",
+        l.aid
+    );
+    ptask(l.prof, l.p, &["edit", l.id, "--detail", &line])
+}
+
+/// start: a row whose ask the human answered with another option than the one it waited on loses the gate, the answer
+/// on it, and dispatch starts it. A write that fails leaves the gate for the next pass, said, and asks nothing.
+fn start(l: &Line, who: &str, ans: &str) {
+    let (p, id, g) = (l.p, l.id, l.g);
+    if noted(l, who, ans) && ptask(l.prof, p, &["tag", "--remove", g, id]) {
+        sys::logline(&format!(
+            "took #{g} off {p} row {id}: {who} answered \"{ans}\" to ask {}",
+            l.aid
+        ));
+    } else {
+        say(
+            TOOL,
+            &format!("settle_answered_gates: could not take #{g} off {p} row {id} ({who} answered \"{ans}\")"),
+        );
+    }
+}
+
+/// held: a row whose ask was answered with a hold or a no stays with agents, the answer on it and its dead gate
+/// swapped for `at/<today + DISPATCH_HELD_DAYS>/0900`, so it waits and asks nothing. A conf that will not read or a
+/// write that fails leaves the gate for the next pass, said.
+fn held(l: &Line, who: &str, ans: &str) {
     let (p, id, g) = (l.p, l.id, l.g);
     let days = match Conf::load().and_then(|c| c.whole("DISPATCH_HELD_DAYS")) {
         Ok(d) => d,
@@ -949,7 +989,8 @@ fn held(l: &Line, why: &str) {
         }
     };
     let gate = held_gate(clock::today_num(), days);
-    if l.retag(&gate) {
+    let why = format!("{who} answered \"{ans}\" to ask {}", l.aid);
+    if noted(l, who, ans) && l.retag(&gate) {
         sys::logline(&format!("held {p} row {id} on #{gate}: {why}"));
     } else {
         say(
@@ -1240,8 +1281,8 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_later_or_keep_pick_holds_the_row_a_skip_pick_drops_it_and_no_other_answer_is_spared_the_sheet(
-    ) {
+    fn no_answer_of_the_humans_reaches_the_sheet_and_the_judges_reaches_it_unless_it_picks_a_hold()
+    {
         // answered_by; answer; options; option_notes; pick; verdict; the answer as the why quotes it. The first three
         // are the 2026-12-31 answers to EcznV6, yXUaBv and 3vmb0q, each put on a new sheet before ar-13135.
         let cases = [
@@ -1251,8 +1292,13 @@ mod tests {
             "human;keep;go|keep;flip it|skip the flip;keep;Drop;keep: skip the flip",
             "judge;later;go|later;go now|wait;later;Held;later: wait",
             "judge;b;a|b;go|skip it;b;Sheet;b: skip it",
-            "human;a;a|b;keep it held until I say now|go;a;Sheet;a: keep it held until I say now",
-            "human;later;done|later;you set it up|keep Play off;;Sheet;later",
+            "human;a;a|b;keep it held until I say now|go;a;Held;a: keep it held until I say now",
+            "human;later;done|later;you set it up|keep Play off;;Held;later",
+            "human;wait;go|wait;merge it|hold the PR open;wait;Held;wait: hold the PR open",
+            "human;No, leave it;a|b;go|stop;;Held;No, leave it",
+            "human;b;a|b;use the old key|mint a new key;b;Start;b: mint a new key",
+            "human;b;a|b;stop|run it, no need to wait;b;Start;b: run it, no need to wait",
+            "judge;b;a|b;use the old key|mint a new key;b;Sheet;b: mint a new key",
         ];
         for c in cases {
             let f: Vec<&str> = c.split(';').collect();
@@ -1270,13 +1316,21 @@ mod tests {
     }
 
     #[test]
+    fn any_answer_but_the_yes_holds_an_approval() {
+        let ask = |kind: &str| format!("kind: {kind}\nanswer: fix the title first\n");
+        assert!(matches!(other_verdict(&ask("approval"), "").0, Other::Held));
+        // NEGATIVE CONTROL: the same words on a question start the row.
+        assert!(matches!(
+            other_verdict(&ask("question"), "").0,
+            Other::Start
+        ));
+    }
+
+    #[test]
     fn a_held_row_waits_on_the_day_its_days_reach_at_nine_across_a_year_end() {
         let today = clock::day_num("2026-12-31").unwrap();
         assert_eq!(held_gate(today, 7), "at/2027-01-07/0900");
         assert_eq!(held_gate(today, 0), "at/2026-12-31/0900");
-        assert!(HELD_PICKS
-            .iter()
-            .all(|p| !Ere::icase(SETTLE_SKIP).is_match(p)));
     }
 
     #[test]

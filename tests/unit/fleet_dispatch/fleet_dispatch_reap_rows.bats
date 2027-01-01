@@ -279,7 +279,7 @@ rerun_item() {
   grep -qs '^agent-ask post ' "$NOTES_FIXTURE/calls.log" || fail "the unlocked reap posed no ask, so the lock proved nothing"
 }
 
-@test "reap settles a row whose #ask/ gate was answered another way: the human's skip drops it, any other answer or the judge's skip puts it on the decision sheet, a cancel asks again" {
+@test "reap settles a row whose #ask/ gate was answered another way: the human's skip drops it, their hold dates it, their other answer starts it, the judge's skip puts it on the decision sheet, a cancel asks again" {
   settle_fixture
   row game agent gm-1 "- [ ] feat(game): xbox p3 $T #ask/hold1/b <!-- id:gm-1 -->"
   row game agent gm-2 "- [ ] feat(game): posthog counts $T #ask/skip1/a <!-- id:gm-2 -->"
@@ -296,20 +296,26 @@ rerun_item() {
   row game agent gm-7 "- [ ] feat(game): approved launch $T #ask/appr1/a <!-- id:gm-7 -->"
   row game agent gm-15 "- [ ] check(deploy): live check $T #ask/slug1/a <!-- id:gm-15 -->"
   row game agent gm-16 "- [ ] feat(game): new board $T #ask/slug2/a <!-- id:gm-16 -->"
+  row game agent gm-17 "- [ ] feat(game): answer not written $T #ask/mint1/a <!-- id:gm-17 -->"
+  touch "$NOTES_FIXTURE/edit.fail.gm-17"
   row game human hm-1 "- [ ] feat(game): the human's own row $T #ask/skip1/a <!-- id:hm-1 -->"
   run dispatch_store answered-gates </dev/null
   assert_success
   local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
   # on the board's one decision sheet (plan naur P4): the first such row posts it, the rest join it as lines, each
   # row gated on it with its dead gate off, recommended sheet with the answer as its why; never unfiled or held
-  grep -q '^- \[ \] feat(game): xbox p3 .*#ask/sheet1/line <!-- id:gm-1 -->' <<<"$rows"
-  grep -q '^- \[ \] feat(game): use the old key .*#ask/sheet1/line <!-- id:gm-6 -->' <<<"$rows"
-  grep -q '^- \[ \] feat(game): approved launch .*#ask/sheet1/line <!-- id:gm-7 -->' <<<"$rows"
+  grep -Eq '^- \[ \] feat\(game\): xbox p3 .*#at/[0-9-]{10}/0900 <!-- id:gm-1 -->' <<<"$rows" || fail "$rows"
+  # an answer of the human's is a decision, never a new question: on the row as a detail line, its gate off
+  grep -q '^- \[ \] feat(game): use the old key .* <!-- id:gm-6 -->' <<<"$rows"
+  grep -q 'edit gm-6 --detail answered: the human said "b: mint a new key" to ask mint1; do what it says' "$NOTES_FIXTURE/calls.log"
+  # a row whose answer could not be written keeps its gate for the next pass
+  grep -q '^- \[ \] feat(game): answer not written .*#ask/mint1/a <!-- id:gm-17 -->' <<<"$rows"
+  grep -Eq '^- \[ \] feat\(game\): approved launch .*#at/[0-9-]{10}/0900 <!-- id:gm-7 -->' <<<"$rows" || fail "$rows"
   # a judge's skip is no drop (P15, ar-7844): the row stays open, on the sheet with the judge's answer as its why
   grep -q '^- \[ \] feat(game): judge answered .*#ask/sheet1/line <!-- id:gm-3 -->' <<<"$rows"
-  run grep -E '#ask/(hold1/b|mint1/a|appr1/a|judge1/a) ' <<<"$rows"
+  run grep -E '#ask/(hold1/b|mint1/a|appr1/a|judge1/a|slug2/a) .*id:gm-(1|3|6|7|16) ' <<<"$rows"
   assert_failure
-  grep -q 'context: Decision sheet terms: .* - gm-1 (sheet): the human answered "a: keep it held until I say now" to ask hold1, and waited on another answer - gm-3 (sheet): the judge answered "b: skip it" to ask judge1, and waited on another answer - .*gm-6 (sheet): ' "$HOME/.agent/asks/game/sheet1.md" ||
+  grep -q 'context: Decision sheet terms: .* - gm-3 (sheet): the judge answered "b: skip it" to ask judge1, and waited on another answer' "$HOME/.agent/asks/game/sheet1.md" ||
     fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   run grep -E 'unfile|^agent-hold set ' "$NOTES_FIXTURE/calls.log"
   assert_failure
@@ -319,8 +325,9 @@ rerun_item() {
   # in its why; one with a skip word further in ("do not drop it"), picked with a note, is held as typed.
   # NEGATIVE CONTROL: before ar-4665 gm-15 read "b", matched no skip, and was held (now: on the sheet).
   grep -q '^- \[x\] check(deploy): live check .*dropped: the human answered "b: skip the live check for now" to ask slug1' <<<"$rows"
-  grep -q '^- \[ \] feat(game): new board .*#ask/sheet1/line <!-- id:gm-16 -->' <<<"$rows"
-  grep -q ' - gm-16 (sheet): the human answered "B (human: the new board first)" to ask slug2' "$HOME/.agent/asks/game/sheet1.md"
+  grep -Eq '^- \[ \] feat\(game\): new board .*#at/[0-9-]{10}/0900 <!-- id:gm-16 -->' <<<"$rows" || fail "$rows"
+  run grep -E 'the human answered|gm-(1|6|7|16|17) ' "$HOME/.agent/asks/game/sheet1.md"
+  assert_failure
   ! grep -q 'gm-15' "$HOME/.agent/asks/game/sheet1.md" || fail "a skip pick went on the sheet, not dropped"
   # a cancelled ask (nobody decided) is posed again and the row gated on the new one, option kept; one
   # that joined another moves the gate to it. NEGATIVE CONTROL: before ar-4646 both rows were held.
