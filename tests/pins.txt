@@ -26,6 +26,7 @@ tests/fixtures/waybar-widest.tsv  integ/waybar_width.bats integ/waybar_printer.b
 .config/agent-panel/  @notes
 .config/agent-stores/  @notes
 .config/comms-lint/  @notes
+.config/fleet-dispatch/kinds.json  @notes
 .config/inbox-triage/rules/  @notes
 .config/machine-mode/  @notes
 .config/priority/  @notes
@@ -55,6 +56,8 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 .local/bin/dotfiles-autopull  integ/dotfiles_autopull.bats integ/dotfiles_autopull_part2.bats integ/dotfiles_autopull_give_way.bats integ/dotfiles_autopull_units.bats integ/dotfiles_autopull_ci_bins.bats integ/dotfiles_autopull_stuck.bats integ/dotfiles_drift.bats !unit/agent_land/agent_land_body_shape.bats !unit/agent_land/agent_land_gates.bats !unit/agent_land/agent_land_partial_after_merge.bats !unit/agentctl_deploy_step.bats !unit/fleet_dispatch/fleet_dispatch_reap_ended_part5.bats !unit/fleet_dispatch/fleet_dispatch_restore.bats !unit/fleet_node.bats !unit/install_rust_tools.bats !unit/ci_gate.bats unit/work_deploy.bats !unit/fleet_bootstrap.bats
 # Why: #7656 changed main-bins.yml's download step, its PR ran no test of it, and every queued PR failed on it (ar-12590); ci_gate.bats failed 3 PRs in the queue the same way (2026-12-30).
 .github/  unit/artifact_download_action.bats unit/ci_gate.bats
+# Why: a file a crate newly embeds is listed in rust-inputs.txt and needs its @notes row here; #8161 added one with no row, its PR ran no ci_gate.bats, and only the merge queue failed it (ar-13136).
+tests/rust-inputs.txt  unit/ci_gate.bats integ/tree_scans.bats unit/prepush_hook.bats !unit/fleet_bin.bats !integ/dotfiles_autopull_ci_bins.bats !integ/dotfiles_autopull_part2.bats
 # Why: fleet_stages.bats reads the reasons in bucket.rs; it failed 3 PRs only in the merge queue (2026-12-30).
 .local/src/fleet/src/sessions/  unit/fleet_stages.bats
 # Why: #7757 cut the triage ops from ops.rs while triage.sh still called them; its PR ran no triage test, and it failed the merge queue twice (run 52893459916, ar-12255).
