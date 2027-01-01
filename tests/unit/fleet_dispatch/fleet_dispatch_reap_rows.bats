@@ -119,7 +119,7 @@ settle_fixture() {
   assert_output --partial 'un-started game: gm-7'
   grep -qF -- '- [ ] fix y' "$NOTES_FIXTURE/rows.game.human" || fail "row still started"
   grep -qxF 'notes --profile bnb ptask game unstart gm-7' "$NOTES_FIXTURE/calls.log" || fail "not un-started on the human sheet: $(cat "$NOTES_FIXTURE/calls.log")"
-  assert_equal "$(jq -r 'select(.key == "gm-7") | .owner + " " + .verdict + ": " + .reason' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'human failed: started 24h with no queue item'
+  assert_equal "$(jq -r 'select(.key == "gm-7") | .owner + " " + .verdict + ": " + .reason' <(verdicts_log))" 'human failed: started 24h with no queue item'
   [ ! -s "$FLEET_DISPATCH_DIR/orphans.tsv" ] || fail "un-started row still tracked: $(cat "$FLEET_DISPATCH_DIR/orphans.tsv")"
 }
 

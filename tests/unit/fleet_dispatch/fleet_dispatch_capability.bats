@@ -33,8 +33,8 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   run moves
   assert_output $'gc-1 shape\ngc-2 sheet\ngc-3 shape'
   # negative control: the same verdict with its key removed is agent work, never a capability line on the sheet
-  jq -c 'if .key == "gc-2" then .capability = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v"
-  cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/keyed"; mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c 'if .key == "gc-2" then .capability = "" else . end' <(verdicts_log) > "$SANDBOX/v"
+  verdicts_log > "$SANDBOX/keyed"; verdicts_put "$SANDBOX/v"
   run gc2_sheet
   assert_output 'shape - -'
   # a verdict recorded before the field existed (no capability key) is agent work too, never a capability line (ar-7699)
@@ -43,7 +43,7 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   assert_output 'shape - -'
   # route puts it on the decision sheet, recommended to the human lane with the person's step (plan naur P4); the
   # board is read from the rows from here on, so their gates show
-  mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  verdicts_put "$SANDBOX/keyed"
   rm "$NOTES_FIXTURE/board.rows"
   sheet_asks
   run cmd_route
@@ -122,7 +122,7 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", owner: "agent", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
   run judge "$(c a; c b; c c)"
   assert_success
-  assert_equal "$(jq -r '"\(.key)=\(.capability)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'a=physical,b=,c='
+  assert_equal "$(jq -r '"\(.key)=\(.capability)"' <(verdicts_log) | paste -sd,)" 'a=physical,b=,c='
   assert_equal "$(capability_names)" '["","external","knowledge","pay","physical","taste"]'
   # each class (judging.rs HUMAN_CLASSES) is a bullet of the ask policy's "The human's", so a renamed class fails here
   local cl classes
@@ -207,7 +207,7 @@ approved_fixture() {
   export DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
   verdict game human gh-6 skip
   jq -c 'if .key == "gh-6" then .rule = "needs-person" | .agent_only = false | .capability = "physical" else . end' \
-    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+    <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"
   GATES_LOADED=''; load_gates
   run take_approved_rows
   assert_success
@@ -215,8 +215,8 @@ approved_fixture() {
   grep -q 'id:gh-6 ' "$NOTES_FIXTURE/rows.game.human" || fail "gh-6 left the sheet"
   grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "gh-1 not moved"
   # negative control: a decision class, not a key, is what the answer settles, so the row moves
-  jq -c 'if .key == "gh-6" then .capability = "taste" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" &&
-    mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c 'if .key == "gh-6" then .capability = "taste" else . end' <(verdicts_log) > "$SANDBOX/v" &&
+    verdicts_put "$SANDBOX/v"
   GATES_LOADED=''; load_gates
   run take_approved_rows
   grep -q 'id:gh-6 ' "$NOTES_FIXTURE/rows.game.agent" || fail "a taste skip with an answered ask was not moved: $output"

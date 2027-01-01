@@ -312,7 +312,7 @@ J
   project game beta "$SANDBOX/repos/game"
   row game agent 'privacy draft' '- [ ] docs(docs): privacy and terms pages <!-- id:gm-20 -->'
   verdict game agent gm-20 dispatch
-  jq -c 'if .key == "gm-20" then .rule = "legal-pr" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c 'if .key == "gm-20" then .rule = "legal-pr" else . end' <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --agent --project game --profile bnb --raw '- [ ] docs(docs): privacy and terms pages <!-- id:gm-20 -->'
   assert_success
   run agent-queue show gm-20
@@ -367,7 +367,7 @@ J
   row agent-runtime agent 'auth unjudged' '- [ ] feat(web): show the user name after auth #tier/3'
   row agent-runtime agent 'auth tagged' '- [ ] feat(web): move the auth secret into config #tier/3 #needs/human-merge'
   pr_lane_verdict 'auth judged' web; pr_lane_verdict 'auth tagged' web3
-  jq -c '.rule = "auth-pr"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c '.rule = "auth-pr"' <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"
 
   # NEGATIVE CONTROL: the tagged row stays the human's under the same verdict (P5, ar-10077)
   run walk_store t3 ''

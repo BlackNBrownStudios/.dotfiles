@@ -32,17 +32,17 @@ load 'run'
   row game human 'fix crash' "- [ ] fix crash $T"
   stub judge-stub 'echo "agentctl-run: dispatch-judge over its daily budget" >&2; exit 75'
   # an old cache, so the stop's touch shows in its mtime (the pass tail rewrites candidates on a newer one)
-  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"; touch -d '2020-01-01' "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  mkdir -p "$FLEET_DISPATCH_DIR"; verdicts_reset; : > "$FLEET_DISPATCH_DIR/verdicts.d/live-$FLEET_HOST.jsonl"; touch -d '2020-01-01' "$FLEET_DISPATCH_DIR/verdicts.d/live-$FLEET_HOST.jsonl"
   touch -d '2020-01-02' "$SANDBOX/before"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'judge stopped at its budget'
   assert_equal "$(outcome)" BLOCKED
-  [ "$FLEET_DISPATCH_DIR/verdicts.jsonl" -nt "$SANDBOX/before" ] || fail "the budget stop did not touch the cache"
+  [ "$FLEET_DISPATCH_DIR/verdicts.d/live-$FLEET_HOST.jsonl" -nt "$SANDBOX/before" ] || fail "the budget stop did not touch the cache"
   grep -q 'outcome=BLOCKED why: budget: could not judge the new rows (stopped at its budget)' \
     "$HOME/.local/state/agentctl/fleet-dispatch/activity.log" || fail "$(cat "$HOME/.local/state/agentctl/fleet-dispatch/activity.log")"
   # touched, not written: board_starved reads the mtime, and this stop is already published
-  [ -f "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] && [ ! -s "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] || fail "$(cat "$FLEET_DISPATCH_DIR/verdicts.jsonl")"
+  [ -f "$FLEET_DISPATCH_DIR/verdicts.d/live-$FLEET_HOST.jsonl" ] && [ -z "$(verdicts_log)" ] || fail "$(verdicts_log)"
 }
 
 
@@ -99,16 +99,16 @@ load 'run'
   stub judge-stub 'keys=$(grep -oE "\"key\":\"k[0-9]+\"" <<<"$2" | cut -d"\"" -f4 | sort -u)
     echo "judge $(wc -l <<<"$keys")" >> "$NOTES_FIXTURE/calls.log"
     jq -Rnc "{verdicts: [inputs | {project: \"game\", owner: \"human\", key: ., verdict: \"skip\", rule: \"unclear\", reason: \"r\"}]}" <<<"$keys"'
-  cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/verdicts.before"
+  verdicts_log > "$SANDBOX/verdicts.before"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(grep -oE '^(judge [0-9]+|wt new)' "$NOTES_FIXTURE/calls.log" | paste -sd,)" 'judge 40,wt new'
   [ -e "$DISPATCH_PROMOTE_WAKE" ] || fail "nothing was woken for the 5 rows left"
   run cmd_fill --wake
   assert_success
-  assert_equal "$(jq -r 'select(.key | test("^k")).verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '45 skip'
+  assert_equal "$(jq -r 'select(.key | test("^k")).verdict' <(verdicts_log) | sort | uniq -c | xargs)" '45 skip'
   # a promote on a board save is judging: the pass neither waits for it nor asks for its rows
-  cp "$SANDBOX/verdicts.before" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; : > "$NOTES_FIXTURE/calls.log"
+  verdicts_reset; cp "$SANDBOX/verdicts.before" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; : > "$NOTES_FIXTURE/calls.log"
   exec 8>"$FLEET_DISPATCH_DIR/.judge"; flock 8
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run 8>&-
   exec 8>&-

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{tail, ts, Paths, WEEK};
+use super::{ts, Paths, WEEK};
 use crate::costs::DAY;
 use crate::display::{read, Shown};
 use crate::table::{Row, Summary, Val, View};
@@ -117,7 +117,11 @@ impl Dispatch {
 
 /// fleet-dispatch's verdicts and its day on the chain record, for the runner page.
 pub(crate) fn read_dispatch(paths: &Paths, at: i64, errors: &mut Vec<String>) -> Dispatch {
-    let mut dispatch = match tail(&paths.dispatch.join("verdicts.jsonl"), VERDICT_TAIL) {
+    let log = paths.dispatch.join("verdicts.jsonl");
+    let read = agent_core::seglog::Log::at(&log)
+        .and_then(|l| l.tail(VERDICT_TAIL))
+        .map_err(|e| format!("{}: {e}", log.display()));
+    let mut dispatch = match read {
         Ok((text, cut)) => verdicts(&text, cut, at),
         Err(e) => {
             errors.push(format!("dispatch: {e}"));

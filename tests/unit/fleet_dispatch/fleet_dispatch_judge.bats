@@ -9,7 +9,7 @@ load 'main'
   stub judge-stub 'printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"agent\",\"key\":\"k\",\"verdict\":\"skip\",\"rule\":\"unclear\",\"area\":\"wilds\"}]}"'
   run judge '{"project":"p","stage":"beta","owner":"agent","key":"k","text":"- [ ] k","prio":2}'
   assert_success
-  assert_equal "$(jq -r .area "$FLEET_DISPATCH_DIR/verdicts.jsonl")" wilds
+  assert_equal "$(jq -r .area <(verdicts_log))" wilds
   jq -e '.properties.verdicts.items.required | index("area")' "$BATS_TEST_DIRNAME/../../../.config/fleet-dispatch/verdicts.schema.json" >/dev/null ||
     fail "the schema does not ask for an area"
 }
@@ -34,7 +34,7 @@ load 'main'
   printf '%s\n' DISPATCH-VERDICTS-START '{"project":"game","owner":"human","key":"a","verdict":"dispatch","rule":"fits"}' DISPATCH-VERDICTS-END > "$NOTES_FIXTURE/judge.out"
   run judge '{"project":"game","stage":"beta","owner":"human","key":"a","text":"- [ ] a","tier":1,"line":"a"}'
   assert_failure
-  assert_equal "$(jq -r '"\(.verdict) \(.reason)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'error the reply had no verdicts'
+  assert_equal "$(jq -r '"\(.verdict) \(.reason)"' <(verdicts_log))" 'error the reply had no verdicts'
 }
 
 @test "judge fails loudly when the model returns no verdicts at all" {
@@ -54,13 +54,13 @@ EOF
   assert_success
   local id retry; id=$(sed -n 1p "$NOTES_FIXTURE/call.id"); retry=$(sed -n 2p "$NOTES_FIXTURE/call.id")
   [ -n "$id" ] && [ -n "$retry" ] && [ "$id" != "$retry" ]
-  v() { jq -r --arg k "$1" --arg id "$id" 'select(.key == $k) | "\(.verdict) \(.rule // "-") \(.judge_call == $id) \(.reason)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
+  v() { jq -r --arg k "$1" --arg id "$id" 'select(.key == $k) | "\(.verdict) \(.rule // "-") \(.judge_call == $id) \(.reason)"' <(verdicts_log); }
   assert_equal "$(v a)" 'dispatch fits true small'
   assert_equal "$(v b)" 'error - true rule "vibes" is not in the policy'
   assert_equal "$(v c)" 'error - true rule "" is not in the policy'
   # d was left out twice (the retry's reply has no d either), so its error names the retry's call
   assert_equal "$(v d)" 'error - false neither the reply nor its retry had a verdict for this row'
-  assert_equal "$(jq -r 'select(.key == "d") | .judge_call' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" "$retry"
+  assert_equal "$(jq -r 'select(.key == "d") | .judge_call' <(verdicts_log))" "$retry"
   # An error holds nothing: those rows are judged again; the dispatch verdict holds.
   assert_equal "$(judged_keys | cut -f3 | paste -sd' ')" 'a'
 }
@@ -82,8 +82,8 @@ EOF
   run grep -c '"key":"a"' "$NOTES_FIXTURE/prompt.2"
   assert_output 0
   # no error line; each verdict names the call that made it, and both rows are judged
-  assert_equal "$(jq -r 'select(.verdict == "error")' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" ''
-  assert_equal "$(jq -r 'select(.key == "b") | .judge_call' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" "$(sed -n 2p "$NOTES_FIXTURE/call.id")"
+  assert_equal "$(jq -r 'select(.verdict == "error")' <(verdicts_log))" ''
+  assert_equal "$(jq -r 'select(.key == "b") | .judge_call' <(verdicts_log))" "$(sed -n 2p "$NOTES_FIXTURE/call.id")"
   assert_equal "$(judged_keys | cut -f3 | sort | paste -sd' ')" 'a b'
 }
 
@@ -92,25 +92,25 @@ EOF
     [ "$n" = 1 ] || [ -z "${RETRY_EXIT:-}" ] || { echo "rate limited" >&2; exit "$RETRY_EXIT"; }
     echo "{\"verdicts\":[{\"project\":\"game\",\"owner\":\"human\",\"key\":\"a\",\"verdict\":\"skip\",\"rule\":\"unclear\",\"reason\":\"x\"}]}"'
   c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", owner: "human", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
-  e() { jq -r 'select(.verdict == "error") | "\(.key) \(.reason)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
+  e() { jq -r 'select(.verdict == "error") | "\(.key) \(.reason)"' <(verdicts_log); }
   run judge "$(c a; c b)"
   assert_success
   assert_equal "$(cat "$NOTES_FIXTURE/n")" 2
   assert_equal "$(e)" 'b neither the reply nor its retry had a verdict for this row'
   assert_equal "$(judged_keys | cut -f3 | paste -sd' ')" 'a'
   # the retry call fails: b's error says so
-  rm -f "$NOTES_FIXTURE/n" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  rm -rf "$NOTES_FIXTURE/n" "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR/verdicts.d"
   RETRY_EXIT=7 run judge "$(c a; c b)"
   assert_success
   assert_equal "$(e)" 'b the reply had no verdict for this row, and the retry call failed (exit 7): rate limited '
   # the retry stops at its budget: no verdict on b at all, so the next pass judges it, and the
   # pass gets the budget code (settle names the stop) while a's verdict stands
-  rm -f "$NOTES_FIXTURE/n" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  rm -rf "$NOTES_FIXTURE/n" "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR/verdicts.d"
   RETRY_EXIT=75 run judge "$(c a; c b)"
   assert_equal "$status" 75
   assert_output --partial 'the retry for 1 left-out row(s) stopped at its budget'
   assert_equal "$(e)" ''
-  assert_equal "$(jq -r .key "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'a'
+  assert_equal "$(jq -r .key <(verdicts_log))" 'a'
 }
 
 @test "judge: the prompt numbers the rows and asks for exactly that many verdicts" {
@@ -198,12 +198,12 @@ EOF
   assert_equal "$(jq -S 'del(.properties.verdicts.minItems, .properties.verdicts.maxItems, .properties.verdicts.items.properties.rule.enum, .properties.verdicts.items.properties.capability.enum)' "$NOTES_FIXTURE/schema.json")" \
     "$(jq -S . "$DISPATCH_SCHEMA")"
   # negative control: a schema that cannot be read makes no call and no verdict, so the rows are judged again
-  rm -f "$NOTES_FIXTURE/schema.json" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; DISPATCH_SCHEMA="$SANDBOX/missing.json"
+  rm -rf "$NOTES_FIXTURE/schema.json" "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR/verdicts.d"; DISPATCH_SCHEMA="$SANDBOX/missing.json"
   run judge "$(c a)"
   assert_failure
   assert_output --partial 'no readable schema'
   assert [ ! -e "$NOTES_FIXTURE/schema.json" ]
-  assert [ ! -s "$FLEET_DISPATCH_DIR/verdicts.jsonl" ]
+  assert [ -z "$(verdicts_log)" ]
   # and so does one whose verdicts are not where the reply puts them
   echo '{"type":"object","properties":{"rows":{"type":"array"}}}' > "$SANDBOX/moved.json"; DISPATCH_SCHEMA="$SANDBOX/moved.json"
   run judge "$(c a)"
@@ -216,14 +216,14 @@ EOF
   run judge '{"project":"game","stage":"beta","owner":"human","key":"a","text":"- [ ] a","tier":1,"line":"a"}'
   assert_failure
   assert_output --partial 'judge call failed'
-  assert_equal "$(jq -r '"\(.verdict) \(.reason)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'error call failed (exit 7): rate limited '
+  assert_equal "$(jq -r '"\(.verdict) \(.reason)"' <(verdicts_log))" 'error call failed (exit 7): rate limited '
   assert_equal "$(judged_keys)" ''
   # negative control: a reply that is not the schema object is an error verdict too, never silence
-  rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  rm -rf "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR/verdicts.d"
   stub judge-stub 'echo "UserPromptSubmit operation blocked by hook"'
   run judge '{"project":"game","stage":"beta","owner":"human","key":"a","text":"- [ ] a","tier":1,"line":"a"}'
   assert_failure
-  assert_equal "$(jq -r '"\(.verdict) \(.reason)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'error the reply had no verdicts'
+  assert_equal "$(jq -r '"\(.verdict) \(.reason)"' <(verdicts_log))" 'error the reply had no verdicts'
 }
 
 @test "judge runs the model call outside the caller's directory and cleans up after it" {
@@ -247,16 +247,16 @@ judge_n() {
   run judge_n 60
   assert_success
   assert_equal "$(paste -sd, "$NOTES_FIXTURE/judge.calls")" 40,20
-  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '60 skip'
-  rm "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  assert_equal "$(jq -r .verdict <(verdicts_log) | sort | uniq -c | xargs)" '60 skip'
+  rm -rf "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR/verdicts.d"
   FAIL_CALL=1 run judge_n 60
   assert_failure 1
-  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '40 error 20 skip'
-  rm "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  assert_equal "$(jq -r .verdict <(verdicts_log) | sort | uniq -c | xargs)" '40 error 20 skip'
+  rm -rf "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR/verdicts.d"
   FAIL_CALL=1 FAIL_RC=75 run judge_n 60
   assert_failure 75
   assert_equal "$(wc -l < "$NOTES_FIXTURE/judge.calls")" 1
-  [ ! -s "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] || fail "a budget stop marked rows"
+  [ -z "$(verdicts_log)" ] || fail "a budget stop marked rows"
 }
 
 @test "judge: two failed calls in a row end the calls, and the rows not asked keep no error line" {
@@ -264,7 +264,7 @@ judge_n() {
   run judge_n 200
   assert_failure 1
   assert_equal "$(wc -l < "$NOTES_FIXTURE/judge.calls")" 2
-  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '80 error'
+  assert_equal "$(jq -r .verdict <(verdicts_log) | sort | uniq -c | xargs)" '80 error'
 }
 
 @test "end-reasons.sh: the ends that say nothing about the model, one list for every reader" {
@@ -442,7 +442,7 @@ judge_n() {
   assert_failure
   assert_output --partial 'row un-started, recorded failed: gm-7 already finished ok'
   grep -qF -- '- [ ] landed one' "$NOTES_FIXTURE/rows.game.human" || fail "human row left started"
-  assert_equal "$(tail -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -r '.key + " " + .verdict')" "gm-7 failed"
+  assert_equal "$(tail -1 <(verdicts_log) | jq -r '.key + " " + .verdict')" "gm-7 failed"
   # a retry cannot change it, so this one failure holds the row (hold, in_force)
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" gm-7
   # An agent row stays started for the orphan pass, which closes it on its item's merge proof.
@@ -547,7 +547,7 @@ judge_n() {
   assert_output --partial 'row un-started, recorded failed: its plan'
   [ -z "$(qitem queued gm-8)" ] || fail "a row whose plan is gone was queued as one item"
   grep -qF -- '- [ ] plan gone' "$NOTES_FIXTURE/rows.game.agent" || fail "a row whose plan is gone was left started"
-  assert_equal "$(tail -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -r '.key + " " + .verdict')" "gm-8 failed"
+  assert_equal "$(tail -1 <(verdicts_log) | jq -r '.key + " " + .verdict')" "gm-8 failed"
   # A plan row whose phases all landed has no item for the orphan pass to close it on: it goes back the same way.
   printf '# one\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/one.md"
   agent-queue add --project game --from human --slug one-p1 "x" >/dev/null

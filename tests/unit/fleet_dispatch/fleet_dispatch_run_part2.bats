@@ -51,12 +51,12 @@ load 'run'
   pr_lane_ready
   row game human 'add a new map' "- [ ] add a new map $T"
   row agent-runtime agent 'unjudged tier3' '- [ ] fix the unjudged tier3 row #tier/3'
-  cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/verdicts.before"
+  verdicts_log > "$SANDBOX/verdicts.before"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
   assert_output --partial 'would queue: game (beta) human, board, fix crash on load'
   assert_not_called 'judge called'
-  cmp -s "$SANDBOX/verdicts.before" "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a dry run wrote verdicts"
+  cmp -s "$SANDBOX/verdicts.before" <(verdicts_log) || fail "a dry run wrote verdicts"
 }
 
 @test "run starts the queue head before any board row, on its repo, and the item records the session" {

@@ -497,7 +497,7 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   grep -qF -- '- [x] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7 dropped: PR o/game#12 closed unmerged by decision: Closing as superseded.' \
     "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started, so dispatch would promote it again"
-  ! grep -qs '"verdict":"failed"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a close by decision was recorded failed"
+  ! grep -qs '"verdict":"failed"' <(verdicts_log) || fail "a close by decision was recorded failed"
   run cmd_reap
   refute_output --partial 'dropped'
   refute_output --partial 'un-started'

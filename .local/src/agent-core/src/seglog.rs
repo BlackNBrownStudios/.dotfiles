@@ -99,6 +99,65 @@ impl Log {
         Ok(text_of(out))
     }
 
+    /// The end of the log: at most the last `max` bytes from a whole line, in [`Log::read`]'s order,
+    /// and whether that left lines out. A log that is not there is empty, as a fresh install has none.
+    /// Only the newest files are read, so a reader that wants the recent lines never reads the history.
+    pub fn tail(&self, max: u64) -> Result<(String, bool)> {
+        let _lock = match self.lock(Mode::Shared) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return match fs::read(&self.single) {
+                    Err(e) if e.kind() == ErrorKind::NotFound => Ok((String::new(), false)),
+                    whole => Ok(cut_tail(whole?, max, false)),
+                };
+            }
+            lock => lock?,
+        };
+        let mut parts = vec![self.single.clone()];
+        parts.extend(self.segments()?.iter().map(|n| self.dir.join(n)));
+        let (mut newest_first, mut size, mut left) = (Vec::new(), 0u64, parts.len());
+        for part in parts.iter().rev() {
+            left -= 1;
+            let bytes = match fs::read(part) {
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                whole => whole?,
+            };
+            size += bytes.len() as u64;
+            newest_first.push(bytes);
+            if size >= max {
+                break;
+            }
+        }
+        let mut out = Vec::new();
+        for bytes in newest_first.into_iter().rev() {
+            if !out.is_empty() && !out.ends_with(b"\n") {
+                out.push(b'\n');
+            }
+            out.extend(bytes);
+        }
+        Ok(cut_tail(out, max, left > 0))
+    }
+
+    /// When the newest file of the log was last written, none for a log that is not there.
+    pub fn modified(&self) -> Option<std::time::SystemTime> {
+        let segments = self.segments().unwrap_or_default();
+        let files = segments.iter().map(|n| self.dir.join(n));
+        files
+            .chain([self.single.clone()])
+            .filter_map(|f| fs::metadata(f).and_then(|m| m.modified()).ok())
+            .max()
+    }
+
+    /// `host`'s live segment made, or its write time set to now, so [`Log::modified`] reads now with
+    /// no line added.
+    pub fn touch(&self, host: &str) -> Result<()> {
+        let live = self.live(host)?;
+        let _lock = self.lock_to_write()?;
+        match crate::files::touch(&live) {
+            true => Ok(()),
+            false => Err(Error::other(format!("could not touch {}", live.display()))),
+        }
+    }
+
     /// Move the one-file log into the [`ADOPTED`] segment, whatever its size; false when there is no
     /// such file. Git stores the same blob under the new name, so the move costs the store nothing. A
     /// file a peer on older code wrote after that is sealed as `host`'s next segment.
@@ -186,6 +245,17 @@ fn seal(file: &Path, to: &Path) -> Result<()> {
     fs::rename(file, to)
 }
 
+/// The last `max` bytes of `bytes` from a whole line; `more` says older files were left unread.
+fn cut_tail(bytes: Vec<u8>, max: u64, more: bool) -> (String, bool) {
+    let over = (bytes.len() as u64).saturating_sub(max) as usize;
+    let text = text_of(bytes[over..].to_vec());
+    if over == 0 {
+        return (text, more);
+    }
+    let rest = text.split_once('\n').map(|(_, r)| r.to_string());
+    (rest.unwrap_or_default(), true)
+}
+
 fn text_of(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
@@ -254,6 +324,38 @@ mod tests {
         fs::write(d.join("watch.log"), "old\n").unwrap();
         assert_eq!(l.read().unwrap(), "old\n");
         assert!(!d.join("watch.d").exists(), "a read makes nothing");
+    }
+
+    #[test]
+    fn a_tail_is_the_newest_lines_from_a_whole_line_and_says_when_it_cut() {
+        let d = Scratch::new("seglog-tail");
+        let l = log(&d);
+        assert_eq!(l.tail(10).unwrap(), (String::new(), false));
+        assert!(l.modified().is_none());
+        fs::write(d.join("watch.log"), "old\n").unwrap();
+        assert_eq!(l.tail(100).unwrap(), ("old\n".to_string(), false));
+        for line in ["r1", "r2", "r3"] {
+            l.append("razer", line, 1).unwrap();
+        }
+        assert_eq!(
+            l.tail(100).unwrap(),
+            ("old\nr1\nr2\nr3\n".to_string(), false)
+        );
+        assert_eq!(l.tail(9).unwrap(), ("r1\nr2\nr3\n".to_string(), true));
+        assert_eq!(l.tail(7).unwrap(), ("r2\nr3\n".to_string(), true));
+        assert_eq!(l.tail(6).unwrap(), ("r2\nr3\n".to_string(), true));
+        assert_eq!(l.tail(3).unwrap(), ("r3\n".to_string(), true));
+        assert!(l.modified().is_some());
+    }
+
+    #[test]
+    fn a_touch_makes_the_live_segment_without_a_line() {
+        let d = Scratch::new("seglog-touch");
+        let l = log(&d);
+        l.touch("razer").unwrap();
+        assert_eq!(l.read().unwrap(), "");
+        assert!(l.modified().is_some());
+        assert!(l.touch("a/b").is_err());
     }
 
     #[test]

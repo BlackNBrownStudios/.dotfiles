@@ -23,7 +23,6 @@ use agent_core::md;
 use agent_core::sheet_rows::is_row_id;
 use fleet_base::call::say;
 use fleet_base::json::{self, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Rows one model call carries: a size, not a limit, since every row is asked; a pass's rest is
@@ -136,7 +135,7 @@ impl Judge {
         // A budget stop is no verdict on any row, so it leaves no error line and they are judged again.
         if got.rc == EX_BUDGET {
             // The file is newer than the candidates snapshot, so the pass tail rewrites it.
-            agent_core::files::touch(&self.file);
+            let _ = crate::dispatch_conf::verdicts_touch(&self.file);
             say(sys::TOOL, &format!("judge {}", self.why));
             return got.rc;
         }
@@ -212,12 +211,8 @@ impl Judge {
 
     /// Lines appended to the cache, which it makes when missing.
     fn append(&self, lines: &[String]) {
-        let f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.file);
-        let wrote = f.and_then(|mut f| lines.iter().try_for_each(|l| writeln!(f, "{l}")));
-        if let Err(e) = wrote {
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        if let Err(e) = crate::dispatch_conf::verdicts_append(&self.file, &text) {
             say(
                 sys::TOOL,
                 &format!("judge: could not write {}: {e}", self.file.display()),

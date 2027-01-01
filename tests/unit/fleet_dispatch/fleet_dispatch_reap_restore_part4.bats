@@ -38,7 +38,7 @@ load 'common'
   run cmd_reap
   assert_output --partial 'un-started game: gm-1'
   grep -qF -- '- [ ] fix x' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
-  assert_equal "$(jq -r 'select(.key == "gm-1") | .verdict + ": " + .reason' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'failed: started 24h with no queue item'
+  assert_equal "$(jq -r 'select(.key == "gm-1") | .verdict + ": " + .reason' <(verdicts_log))" 'failed: started 24h with no queue item'
   ! grep -q gm-1 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "un-started row still tracked"
 }
 
@@ -72,7 +72,7 @@ load 'common'
   assert_success
   assert_output --partial 'un-started game: gm-8 (its promote stopped before it filed an item)'
   grep -qF -- '- [ ] fix z' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
-  ! grep -q gm-8 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a cut promote was judged failed"
+  ! grep -q gm-8 <(verdicts_log) 2>/dev/null || fail "a cut promote was judged failed"
   ! grep -q gm-8 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "un-started row still tracked"
 }
 
@@ -106,7 +106,7 @@ load 'common'
   assert_output --partial 'settled game: gm-7 (closed)'
   grep -qF -- '- [x] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed"
   grep -qF -- '--owner agent done gm-7 --proof item:gm-7' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
-  ! grep -q gm-7 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a lost close was judged failed"
+  ! grep -q gm-7 <(verdicts_log) 2>/dev/null || fail "a lost close was judged failed"
 }
 
 @test "reap: an orphan parent whose item closed ok over open children is un-started past the reap grace, with no failed verdict (ar-6517)" {
@@ -123,7 +123,7 @@ load 'common'
   assert_success
   assert_output --partial 'settled game: gm-5 (un-started, it closes with its open children (gm-6))'
   grep -qF -- '- [ ] fix parent' "$NOTES_FIXTURE/rows.game.agent" || fail "parent still started"
-  ! grep -q gm-5 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a waiting parent was judged failed"
+  ! grep -q gm-5 <(verdicts_log) 2>/dev/null || fail "a waiting parent was judged failed"
 }
 
 @test "reap: an orphan whose newest item ended failed long ago is handed back past the reap grace, not at the 24h timer (ar-8775)" {
@@ -146,7 +146,7 @@ load 'common'
   assert_success
   assert_output --partial 'un-started game: gm-9 (queue item fix-w ended failed)'
   grep -qF -- '- [ ] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
-  assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" failed
+  assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' <(verdicts_log))" failed
   [ ! -s "$FLEET_DISPATCH_DIR/orphans.tsv" ] || fail "settled orphan still tracked"
   # NEGATIVE CONTROL: started again with no item, the same old failure is not charged a second time
   sed -i 's/- \[ \] fix w/- [\/] fix w/' "$NOTES_FIXTURE/rows.game.agent"
@@ -154,7 +154,7 @@ load 'common'
   run orphan_sweep
   assert_success
   grep -qF -- '- [/] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started again on an old failure"
-  assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | wc -l)" 1
+  assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' <(verdicts_log) | wc -l)" 1
 }
 
 @test "reap: orphan sweep reads every board profile and routes unstart to the row's profile" {

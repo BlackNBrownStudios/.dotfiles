@@ -59,10 +59,10 @@ contract_board() {
   verdict game agent go-8 failed
   jq -c 'if .key == "go-7" then .rule = "waits" | .reason = "waits on gm-1 landing"
     elif .key == "go-8" then .hold = true
-    elif .key == "go-13" then .rule = "prod-write" | .reason = "writes prod data" elif .key == "gm-13" then .line = "an older text" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+    elif .key == "go-13" then .rule = "prod-write" | .reason = "writes prod data" elif .key == "gm-13" then .line = "an older text" else . end' <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"
   verdict game agent go-14 skip
-  { head -n -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl"; tail -n 1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -c '.rule = "bundle" | .reason = "two tasks in one"'; } > "$SANDBOX/v" \
-    && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  { head -n -1 <(verdicts_log); tail -n 1 <(verdicts_log) | jq -c '.rule = "bundle" | .reason = "two tasks in one"'; } > "$SANDBOX/v" \
+    && verdicts_put "$SANDBOX/v"
 }
 
 @test "row-state: each state of the table names its owner, and each row whose owner is not live is unowned, with why (ar-7751)" {

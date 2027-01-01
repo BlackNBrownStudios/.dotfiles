@@ -240,6 +240,11 @@ fn state_targets(targets: &mut Vec<Target>) -> Result<()> {
             targets.push((dir, flat));
         }
     }
+    // fleet-dispatch's verdicts log is per-host segments in `verdicts.d/` (agent_core::seglog), not
+    // a file of `dispatch/`. Made here, so the first verdict reaches an open page.
+    let verdicts = agent_core::store::dispatch_dir().join("verdicts.d");
+    std::fs::create_dir_all(&verdicts)?;
+    targets.push((verdicts, flat));
     // The operator audit log, for Log's Actions section. Made here, so the first line reaches an
     // open page.
     if let Some(dir) = hub_core::audit::path().parent() {
@@ -581,6 +586,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
     let ext = p.extension()?.to_str()?;
     if (parent == "agentctl" && name == "runs.jsonl")
         || (parent == "dispatch" && name == "verdicts.jsonl")
+        || (parent == "verdicts.d" && name.ends_with(".jsonl"))
     {
         return Some(FLEET_EVENT.to_string());
     }

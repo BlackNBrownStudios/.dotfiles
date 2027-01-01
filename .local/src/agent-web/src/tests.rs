@@ -560,6 +560,8 @@ fn classifies_watched_paths() {
     for p in [
         "/h/.local/state/agentctl/runs.jsonl",
         "/h/.agent/dispatch/verdicts.jsonl",
+        "/h/.agent/dispatch/verdicts.d/live-razer.jsonl",
+        "/h/.agent/dispatch/verdicts.d/1767225600-razer.jsonl",
     ] {
         assert_eq!(classify(Path::new(p)).as_deref(), Some(FLEET_EVENT));
     }

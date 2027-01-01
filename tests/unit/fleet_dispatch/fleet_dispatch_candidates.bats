@@ -633,7 +633,7 @@ load 'main'
   board_row game agent gr-1 '[]' '[]'; board_row game agent gr-2 '[]' '[]'
   # ar-2957 (2026-11-24): the judge read the nightly red as open-ended, and its third verdict named no area.
   skipv gr-1 unclear 'open-ended nightly red' false; skipv gr-2 unclear 'vague' false
-  jq -c 'if .key == "gr-1" then .area = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c 'if .key == "gr-1" then .area = "" else . end' <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"
   # negative control: the plain row's unclear skip holds it; the red row starts, as its own area
   run picks "$(all_open)" 5
   assert_success
@@ -643,7 +643,7 @@ load 'main'
   assert_success
   assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | sort | paste -sd,)" 'gr-1=dispatch,gr-2=skip'
   # an unclear red row that also needs the human is not a dispatch: picks skips it and suggest says skip
-  jq -c 'if .key == "gr-1" then .agent_only = false else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c 'if .key == "gr-1" then .agent_only = false else . end' <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"
   run picks "$(all_open)" 5
   assert_success
   assert_output ''
