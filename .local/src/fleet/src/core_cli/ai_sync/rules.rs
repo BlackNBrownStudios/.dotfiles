@@ -192,7 +192,9 @@ fn write(p: &Paths, stage: &Path, here: Here, s: &mut Said) {
     // Claude's CLAUDE.md is a stow link and its MCP servers live in each repo's .mcp.json: never here.
     if here.codex {
         put(&p.codex_home.join("AGENTS.md"), &agents, s);
-        codex_config(p, stage, s);
+        if let Err(e) = codex_config(p, stage) {
+            s.fail(e);
+        }
     }
     let denies = if here.gemini {
         gemini_and_agy(p, stage, &agents, gemini, s)
@@ -321,11 +323,7 @@ fn opencode_dirty(p: &Paths, s: &mut Said) {
 
 /// A file's JSON object: `{}` when it is missing or blank.
 fn read_obj(path: &Path) -> Result<Value, String> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Obj(vec![])),
-        Err(e) => return Err(format!("{}: unreadable ({e})", path.display())),
-    };
+    let text = read_text(path)?;
     if text.trim().is_empty() {
         return Ok(Value::Obj(vec![]));
     }
@@ -574,15 +572,20 @@ pub(super) fn merge_config(current: &str, owned: &str, rulesync_toml: &str) -> S
     out.join("\n") + "\n"
 }
 
-fn codex_config(p: &Paths, stage: &Path, s: &mut Said) {
+/// A file's text, empty when it is missing; any other failed read is the error.
+fn read_text(path: &Path) -> Result<String, String> {
+    agent_core::files::read_or_empty(path)
+        .map_err(|e| format!("{}: unreadable ({e})", path.display()))
+}
+
+fn codex_config(p: &Paths, stage: &Path) -> Result<(), String> {
     let path = p.codex_home.join("config.toml");
-    let current = std::fs::read_to_string(&path).unwrap_or_default();
-    let owned = std::fs::read_to_string(&p.codex_owned_toml).unwrap_or_default();
-    let rs = std::fs::read_to_string(stage.join(".codex/config.toml")).unwrap_or_default();
+    let current = read_text(&path)?;
+    let owned = read_text(&p.codex_owned_toml)?;
+    let rs = read_text(&stage.join(".codex/config.toml"))?;
     let _ = std::fs::create_dir_all(&p.codex_home);
-    if let Err(e) = agent_core::files::replace(&path, merge_config(&current, &owned, &rs)) {
-        s.fail(format!("could not write {}: {e}", path.display()));
-    }
+    agent_core::files::replace(&path, merge_config(&current, &owned, &rs))
+        .map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
 /// Gemini's mcpServers replaced whole from the stage, so a removed server goes.
@@ -638,7 +641,7 @@ fn agy_mcp(path: &Path, stage: &Path, s: &mut Said) -> Result<(), String> {
     let managed = path.with_extension("managed");
     let shared = read_obj(stage)?.at("mcpServers").clone();
     let names: Vec<&str> = shared.entries().iter().map(|(n, _)| n.as_str()).collect();
-    let was = std::fs::read_to_string(&managed).unwrap_or_default();
+    let was = read_text(&managed)?;
     let was: Vec<&str> = was.split_whitespace().collect();
     let mut cur = read_obj(path)?;
     let mut servers: Vec<(String, Value)> = cur

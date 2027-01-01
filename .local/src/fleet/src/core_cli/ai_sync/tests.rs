@@ -252,6 +252,20 @@ fn old_managed_tables_and_dead_feature_keys_go_the_humans_features_stay() {
     );
 }
 
+#[test]
+fn a_config_toml_or_owned_file_that_cannot_be_read_fails_and_config_toml_is_left_as_it_is() {
+    for bad in ["home/.codex/config.toml", "owned.toml"] {
+        let h = Home::new("unreadable");
+        h.write("home/.codex/config.toml", "mine = 1\n");
+        fs::write(h.p(bad), b"mine = \"\xff\"\n").unwrap();
+        let was = fs::read(h.p("home/.codex/config.toml")).unwrap();
+        let s = h.rules();
+        assert!(s.failed, "{bad}");
+        assert!(s.first_err().contains("unreadable"), "{}", text(&s));
+        assert_eq!(fs::read(h.p("home/.codex/config.toml")).unwrap(), was);
+    }
+}
+
 // -- rules: opencode
 
 #[test]
