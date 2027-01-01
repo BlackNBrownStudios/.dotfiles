@@ -258,9 +258,10 @@ pub fn age_secs(p: &Path) -> Option<i64> {
     Some(now() - at)
 }
 
-pub use agent_core::files::{append, replace, touch};
+pub use agent_core::files::{append, replace, report_write, touch};
 
-/// The file's text, empty when it cannot be read.
+/// The file's text, empty when it cannot be read: to look at, never to write back (that read is
+/// `crate::store::read_or_set_aside`).
 pub fn slurp(p: &Path) -> String {
     std::fs::read_to_string(p).unwrap_or_default()
 }

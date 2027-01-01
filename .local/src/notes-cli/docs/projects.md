@@ -99,6 +99,7 @@ After creating, staging, releasing or archiving a project, moving rows between p
 | fix an old layout | `projects --migrate <name>` |
 | see the roadmap | `projects --roadmap <name> [--json]`, `projects --version-of <name> [--cut]` |
 | every project's counts | `projects --stats [<name>] [--json]` |
+| where every project lives, no counts | `projects --dirs [<name>] [--json]` |
 | one project's STATUS date | `projects --status-date <name>` |
 | one project's whole space | `projects <name> --json` |
 | pause or open its intake | `notes projects --intake <name> --set paused\|open`; `notes projects --switches` reads them |

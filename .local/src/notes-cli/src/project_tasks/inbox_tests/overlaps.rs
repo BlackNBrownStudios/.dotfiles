@@ -1,4 +1,4 @@
-//! The filer reports a row that overlaps work a live queue item holds (ar-7421): on stderr for
+//! The filer reports a row that overlaps work a live queue item holds: on stderr for
 //! agent-queue, and on the `added` event; the row files either way.
 
 use super::*;

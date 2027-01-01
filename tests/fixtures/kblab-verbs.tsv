@@ -204,10 +204,10 @@ usage burn	tool
 usage cost	tool
 usage list	tool
 usage show	tool
-watch hold	tool
+watch hold	tool target
 watch list	tool
 watch recheck	row
-watch release	tool
+watch release	tool target
 watch resolve	row
 watch show	tool
 work add	tool

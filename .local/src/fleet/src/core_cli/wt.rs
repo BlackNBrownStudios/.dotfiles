@@ -8,7 +8,7 @@
 //! - `dirty-count <path>`: the count of uncommitted work; 1 and git's first error line when status fails
 //! - `srt-masks`, `srt-unmask <path>`: srt's mask names; delete a tree's untracked placeholders
 //! - `landed <path> <base>`, `in-merged-pr <dir> <branch> <rev>`, `merged-pr-heads <dir> <branch>`
-//! - `scan-warm <file> [<main>...]`: read the PR store once into the scan file `WT_SCAN_FILE` names
+//! - `scan-warm <file> [<main>...]`: write what one scan reads of the PR store to a file, to time or look at
 //! - `submodule-list <path>` (`<name> TAB <path>`), `empty-submodules <path>`,
 //!   `submodule-worktrees <path>` (the first; 1: none), `heal-submodule-urls <path>`
 //! - `pids-inside <path> [exe]`: pids whose cwd (or executable) is the path or below
@@ -21,7 +21,7 @@
 //! - `scan-repos`, `worktrees-of <main>` (`<path> TAB <branch>`): the picker's repos and trees
 //! - `lock <path>` (waits `WT_LOCK_WAIT`), `repo-lock <repo>`, `repo-unlock <repo>`,
 //!   `slot-take <name>`, `slot-claim <name> <repo>`, `slot-drop <name>`, `slot-claimed <name>`: locks
-//!   and claims, held as the `wt` run (`WT_SELF_PID`)
+//!   and claims, held as this verb's caller
 //! - `slot-candidates <repo> <main>`, `next-slot <repo> <main> [-- <candidate>...]` (`N TAB fresh|recycle`)
 //! - `recycle <path> <n> <base>`; `agent-world [<session>]`, `focus <session>`, `pane-cmd <dir>` (the
 //!   command on stdin; prints the pane's command and its file), `run <file>`
@@ -32,6 +32,7 @@
 use super::{print_lines, usage};
 use crate::wt::merged::{self, Scan};
 use crate::wt::repo::{self, Masks};
+use crate::wt::run::Run;
 use crate::wt::state::{self, Work};
 use crate::wt::{new, pane, recycle, rows, slots};
 
@@ -66,6 +67,7 @@ const USAGE: &str =
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    let run = Run::verb();
     match a.as_slice() {
         ["trunk-remote", r] => print_lines([repo::trunk_remote(r)]),
         ["default-branch", r] => one(repo::default_branch(r)),
@@ -102,49 +104,56 @@ pub fn run(args: &[String]) -> i32 {
         ["editor-open", p] => yes(repo::editor_open(p)),
         ["pids-inside", p] => print_lines(repo::pids_inside(p, "cwd")),
         ["pids-inside", p, "exe"] => print_lines(repo::pids_inside(p, "exe")),
-        ["landed", p, base] => yes(merged::landed(p, base, &Scan::from_env())),
-        ["in-merged-pr", d, b, rev] => yes(merged::in_merged_pr(d, b, rev, &Scan::from_env())),
-        ["merged-pr-heads", d, b] => print_lines(merged::merged_pr_heads(d, b, &Scan::from_env())),
-        ["scan-warm", file, mains @ ..] => {
-            let mains: Vec<String> = mains.iter().map(|m| m.to_string()).collect();
-            match merged::warm(file, &mains) {
-                Ok(()) => 0,
-                Err(e) => {
-                    eprintln!("agent-core wt scan-warm: {file}: {e}");
-                    1
-                }
-            }
-        }
-        _ => new_verb(&a)
-            .or_else(|| state_verb(&a))
-            .or_else(|| rows_verb(&a))
+        ["landed", p, base] => yes(merged::landed(&run, p, base)),
+        ["in-merged-pr", d, b, rev] => yes(merged::in_merged_pr(d, b, rev, &run.scan)),
+        ["merged-pr-heads", d, b] => print_lines(merged::merged_pr_heads(d, b, &run.scan)),
+        ["scan-warm", file, mains @ ..] => scan_warm(file, mains),
+        _ => new_verb(&run, &a)
+            .or_else(|| state_verb(&run, &a))
+            .or_else(|| rows_verb(&run, &a))
             .unwrap_or_else(|| usage(USAGE)),
+    }
+}
+
+/// What one scan of `mains` reads of the PR store, written to `file`; no file when the store gave nothing.
+fn scan_warm(file: &str, mains: &[&str]) -> i32 {
+    let mains: Vec<String> = mains.iter().map(|m| m.to_string()).collect();
+    let scan = Scan::read(&mains);
+    if !scan.read {
+        return 0;
+    }
+    match std::fs::write(file, scan.lines().join("\n") + "\n") {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("agent-core wt scan-warm: {file}: {e}");
+            1
+        }
     }
 }
 
 /// The `wt/new.rs` verbs (P7d): `wt new` and the halves of it a pane, reap and archive call. None for
 /// any other verb, which `run` answers.
-fn new_verb(a: &[&str]) -> Option<i32> {
+fn new_verb(run: &Run, a: &[&str]) -> Option<i32> {
     Some(match a {
-        ["prepare", m, p, n, k] => yes(new::prepare(m, p, n, k, "")),
-        ["prepare", m, p, n, k, pin] => yes(new::prepare(m, p, n, k, pin)),
+        ["prepare", m, p, n, k] => yes(new::prepare(run, m, p, n, k, "")),
+        ["prepare", m, p, n, k, pin] => yes(new::prepare(run, m, p, n, k, pin)),
         ["hold", p] => {
-            new::hold(p);
+            new::hold(run, p);
             0
         }
-        ["ensure-session", name, dir] => yes(new::ensure_session(name, dir)),
+        ["ensure-session", name, dir] => yes(new::ensure_session(run, name, dir)),
         _ => return None,
     })
 }
 
 /// The `wt/state.rs` verbs (P7b): a tree's tmux state and the reasons it is held, occupied or
 /// reapable. None for any other verb, which `run` answers.
-fn state_verb(a: &[&str]) -> Option<i32> {
+fn state_verb(run: &Run, a: &[&str]) -> Option<i32> {
     Some(match a {
         ["current-server"] => print_lines([state::current_server()]),
-        ["live-sessions"] => print_lines(state::live_sessions()),
-        ["session-server", name] => one(state::session_server(name)),
-        ["pane-inside", p] => yes(state::pane_inside(p)),
+        ["live-sessions"] => print_lines(state::live_sessions(run)),
+        ["session-server", name] => one(state::session_server(run, name)),
+        ["pane-inside", p] => yes(state::pane_inside(run, p)),
         ["orphans-inside", p] => print_lines(state::orphans_inside(p)),
         ["end-orphans", p] => yes(state::end_orphans(p)),
         ["end-leftovers", p] => yes(state::end_leftovers(p)),
@@ -152,7 +161,7 @@ fn state_verb(a: &[&str]) -> Option<i32> {
             state::await_exit(&pids.iter().map(|p| p.to_string()).collect::<Vec<_>>());
             0
         }
-        ["work-reason", p] => match state::work_reason(p) {
+        ["work-reason", p] => match state::work_reason(run, p) {
             Work::Safe => 0,
             Work::Held(r) => {
                 print_lines([r]);
@@ -163,17 +172,17 @@ fn state_verb(a: &[&str]) -> Option<i32> {
                 2
             }
         },
-        ["occupied-reason", p] => reason(state::occupied_reason(p)),
-        ["reap-reason", p] => reason(state::reap_reason(p)),
+        ["occupied-reason", p] => reason(state::occupied_reason(run, p)),
+        ["reap-reason", p] => reason(state::reap_reason(run, p)),
         ["foreign-lock", p] => one(state::foreign_lock(p)),
-        ["idle-prompt", p] => one(state::idle_prompt(p).map(|(srv, pids)| {
+        ["idle-prompt", p] => one(state::idle_prompt(run, p).map(|(srv, pids)| {
             std::iter::once(srv)
                 .chain(pids)
                 .collect::<Vec<_>>()
                 .join(" ")
         })),
         ["state", p] => {
-            let (word, why) = state::state(p);
+            let (word, why) = state::state(run, p);
             print_lines([format!("{word}\t{why}")])
         }
         ["gc-states"] => print_lines([state::GC_STATES.join(" ")]),
@@ -182,7 +191,7 @@ fn state_verb(a: &[&str]) -> Option<i32> {
 }
 
 /// The `wt/rows.rs`, `slots.rs`, `recycle.rs` and `pane.rs` verbs (P7c). None for any other verb.
-fn rows_verb(a: &[&str]) -> Option<i32> {
+fn rows_verb(run: &Run, a: &[&str]) -> Option<i32> {
     Some(match a {
         ["scan-repos"] => print_lines(rows::scan_repos_env()),
         ["worktrees-of", m] => print_lines(
@@ -190,24 +199,26 @@ fn rows_verb(a: &[&str]) -> Option<i32> {
                 .into_iter()
                 .map(|(p, b)| format!("{p}\t{b}")),
         ),
-        ["slot-candidates", r, m] => {
-            print_lines(slots::candidates(r, m).into_iter().map(|n| n.to_string()))
-        }
+        ["slot-candidates", r, m] => print_lines(
+            slots::candidates(run, r, m)
+                .into_iter()
+                .map(|n| n.to_string()),
+        ),
         ["next-slot", r, m, rest @ ..] => {
             let cands: Vec<u64> = match rest {
                 ["--", given @ ..] => given.iter().filter_map(|c| c.parse().ok()).collect(),
-                _ => slots::candidates(r, m),
+                _ => slots::candidates(run, r, m),
             };
-            let (n, recycle) = slots::next_slot(r, m, &cands);
+            let (n, recycle) = slots::next_slot(run, r, m, &cands);
             print_lines([format!(
                 "{n}\t{}",
                 if recycle { "recycle" } else { "fresh" }
             )])
         }
-        ["recycle", p, n, base] => recycle::run(p, n, base),
-        ["agent-world"] => one(pane::agent_world("")),
-        ["agent-world", s] => one(pane::agent_world(s)),
-        ["focus", s] => pane::focus(s),
+        ["recycle", p, n, base] => recycle::run(run, p, n, base),
+        ["agent-world"] => one(pane::agent_world(run, "")),
+        ["agent-world", s] => one(pane::agent_world(run, s)),
+        ["focus", s] => pane::focus(run, s),
         ["pane-cmd", dir] => {
             let mut cmd = String::new();
             let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut cmd);
@@ -223,33 +234,33 @@ fn rows_verb(a: &[&str]) -> Option<i32> {
             }
         }
         ["run", f] => pane::run_file(f),
-        _ => return lock_verb(a),
+        _ => return lock_verb(&run.pid, a),
     })
 }
 
 /// The lock and claim verbs of `wt new`.
-fn lock_verb(a: &[&str]) -> Option<i32> {
+fn lock_verb(me: &str, a: &[&str]) -> Option<i32> {
     use std::path::Path;
     Some(match a {
-        ["lock", p] => yes(slots::lock(Path::new(p))),
-        ["repo-lock", r] => yes(slots::lock(&slots::repo_lock_path(r))),
+        ["lock", p] => yes(slots::lock(Path::new(p), me)),
+        ["repo-lock", r] => yes(slots::lock(&slots::repo_lock_path(r), me)),
         ["repo-unlock", r] => {
-            slots::unlock(&slots::repo_lock_path(r));
+            slots::unlock(&slots::repo_lock_path(r), me);
             0
         }
-        ["slot-take", n] => yes(slots::slot_take(n)),
+        ["slot-take", n] => yes(slots::slot_take(n, me)),
         ["slot-claim", n, r] => {
-            let taken = slots::slot_take(n);
+            let taken = slots::slot_take(n, me);
             if taken {
-                slots::unlock(&slots::repo_lock_path(r));
+                slots::unlock(&slots::repo_lock_path(r), me);
             }
             yes(taken)
         }
         ["slot-drop", n] => {
-            slots::unlock(&slots::claim_path(n));
+            slots::unlock(&slots::claim_path(n), me);
             0
         }
-        ["slot-claimed", n] => yes(slots::slot_claimed(n)),
+        ["slot-claimed", n] => yes(slots::slot_claimed(n, me)),
         _ => return None,
     })
 }

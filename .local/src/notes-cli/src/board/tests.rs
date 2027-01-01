@@ -68,8 +68,8 @@ fn a_sheet_with_no_agent_row_renders_nothing_on_the_agent_board() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// The owner tag is the lane now, so the `#aid` substring trap cannot exist on this path: a
-// row tagged `#owner/agent` is an agent row whatever words it contains.
+// The owner tag is the lane, so the `#aid` substring trap cannot exist on this path: a row
+// tagged `#owner/agent` is an agent row whatever words it contains.
 #[test]
 fn a_row_is_classified_by_its_owner_tag_not_by_any_token_in_it() {
     let dir = sheet(
@@ -370,7 +370,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
 }
 
 // `open` is `agent + human` and the agent rows started: a parked agent row is on the board and an agent epic is in neither
-// count, so the bar's A + H and the Overview's Tasks card read the same rows (ar-7922: 333 vs 253 + 71).
+// count, so the bar's A + H and the Overview's Tasks card read the same rows (333 vs 253 + 71).
 #[test]
 fn open_is_every_task_and_agent_the_rows_nobody_started_with_a_parked_row_in_and_an_epic_out() {
     let dir = sheet(
@@ -588,7 +588,7 @@ const FEED_KEYS: [&str; 31] = [
 ];
 
 // The dispatch-relevant tags are fields, not strings a UI greps out of `tags`: the row's own
-// target release, `#plan` as the mode, `#go` and an `#ask/` gate (plan phase 1).
+// target release, `#plan` as the mode, `#go` and an `#ask/` gate.
 #[test]
 fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
     let sheet = std::path::Path::new("README.md");
@@ -625,8 +625,8 @@ fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
 }
 
 // `fault` is the rank's own fault bit, so a reader (fleet-dispatch's why) labels a fault of any
-// type the same as the rank orders it (hc-2066): a `fix(...)` row and a fault `#why/` reason
-// are faults, a plain or a non-fault reason is not.
+// type the same as the rank orders it: a `fix(...)` row and a fault `#why/` reason are faults,
+// a plain or a non-fault reason is not.
 #[test]
 fn a_row_carries_the_rank_fault_bit() {
     let sheet = std::path::Path::new("README.md");
@@ -712,7 +712,7 @@ fn an_open_agent_row_with_no_brief_is_unbriefed() {
 }
 
 // The feed says where the sweep lays each row out and in what order, so a view groups and
-// sorts by `section` and `rank` instead of deriving its own (plan phase 2).
+// sorts by `section` and `rank` instead of deriving its own.
 #[test]
 fn each_row_carries_its_sheet_section_rank_due_and_parent() {
     let dir = sheet(
@@ -1364,8 +1364,9 @@ fn a_window_reads_its_build_off_its_cut_row() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// A blocker ranks at the most urgent open row waiting on it (ar-10390 P1): the open feed and the
-// id lookup agent-queue's order reads (item-list --order, storyprio::row_prios) print the same lifted priority and rank.
+// A blocker ranks at the most urgent open row waiting on it: the open feed and the id lookup
+// agent-queue's order reads (item-list --order, storyprio::row_prios) print the same lifted
+// priority and rank.
 #[test]
 fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
     let dir = sheet(
