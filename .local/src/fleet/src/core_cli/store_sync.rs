@@ -7,7 +7,6 @@
 //! - `settle-twins REF BASE MERGED MSG`: the merge to fast-forward to (empty for none) on line 1, then each open
 //!   copy it dropped
 //! - `conflict-twins REF TREE PATH...`: `<twin> <side> <kept>` for each conflict path that is a moved twin
-//! - `gc`: auto gc off in the clone, then its gc --auto in the foreground ([`crate::store_sync::gc`], store-gc.timer)
 //! - `pace`: before a background `--now` sync: 0 to sync now, perhaps after a wait, 10 when a sync already waiting
 //!   carries this write ([`crate::store_sync::pace::run`])
 //! - `ready`: exit 0, so the engine knows this build runs before a merge whose drivers need it
@@ -16,7 +15,7 @@ use std::io::Write;
 use std::path::Path;
 
 use super::{print_lines, usage};
-use crate::store_sync::{drivers, feed, gc, keep_ours, pace, renumber, settle, twins, Ctx};
+use crate::store_sync::{drivers, feed, keep_ours, pace, renumber, settle, twins, Ctx};
 
 /// The engine's die: exit 2 and why, under its name.
 const EX_DIE: i32 = 2; // mechanism: store-sync's die code, the exit its drivers' callers read
@@ -39,7 +38,6 @@ pub fn run(args: &[String]) -> i32 {
         feed::run,
         renumber::run,
         pace::run,
-        gc::run,
     ];
     if let Some(rc) = mods.iter().find_map(|f| f(&ctx, verb, rest)) {
         return rc;
@@ -60,7 +58,7 @@ pub fn run(args: &[String]) -> i32 {
             print_lines(twins::conflict_twins(&ctx, rf, tree, &paths))
         }
         _ => usage(
-            "store-sync: ready | gc | pace | merge-<driver> B O T P | keep-ours THEIRS PATH [KEYS] | settle-twins REF BASE MERGED MSG | conflict-twins REF TREE PATH...",
+            "store-sync: ready | pace | merge-<driver> B O T P | keep-ours THEIRS PATH [KEYS] | settle-twins REF BASE MERGED MSG | conflict-twins REF TREE PATH...",
         ),
     }
 }

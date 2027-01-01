@@ -7,7 +7,6 @@
 
 pub mod drivers;
 pub mod feed;
-pub mod gc;
 pub mod merge_ask;
 pub mod merge_hold;
 pub mod merge_item;

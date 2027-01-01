@@ -97,30 +97,23 @@ pub(crate) fn ssh_cmd(remote: &str, key: &str, mux: bool) -> String {
     c
 }
 
-/// store-remote.sh's NO_DETACHED_EXPIRE: a git's own maintenance expires no reflog, so it takes no HEAD.lock
-/// outside store-sync's sync lock (the sync expires the reflog under it).
-pub(crate) const NO_DETACHED_EXPIRE: [&str; 6] = [
-    "-c",
-    "maintenance.reflog-expire.auto=0",
-    "-c",
-    "gc.reflogExpire=never",
-    "-c",
-    "gc.reflogExpireUnreachable=never",
-];
-
 /// store-remote.sh's `net`: git for `remote`, its arguments still to add.
 pub(crate) fn net(remote: &str, key: &str, mux: bool) -> Command {
     let mut g = git_cmd("", &[]);
-    g.env("GIT_TERMINAL_PROMPT", "0")
-        .args(NO_DETACHED_EXPIRE)
-        .args([
-            "-c",
-            &format!("core.sshCommand={}", ssh_cmd(remote, key, mux)),
-            "-c",
-            "http.lowSpeedLimit=1",
-            "-c",
-            "http.lowSpeedTime=15",
-        ]);
+    g.env("GIT_TERMINAL_PROMPT", "0").args([
+        "-c",
+        "maintenance.reflog-expire.auto=0",
+        "-c",
+        "gc.reflogExpire=never",
+        "-c",
+        "gc.reflogExpireUnreachable=never",
+        "-c",
+        &format!("core.sshCommand={}", ssh_cmd(remote, key, mux)),
+        "-c",
+        "http.lowSpeedLimit=1",
+        "-c",
+        "http.lowSpeedTime=15",
+    ]);
     g
 }
 
