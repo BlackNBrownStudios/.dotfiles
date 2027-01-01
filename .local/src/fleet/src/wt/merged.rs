@@ -437,7 +437,10 @@ mod tests {
                 ..Scan::default()
             }
         ));
-        run(&main, &["commit", "--quiet", "--allow-empty", "-m", "more"]);
+        run(
+            &*main,
+            &["commit", "--quiet", "--allow-empty", "-m", "more"],
+        );
         assert!(
             !nothing_only_here(m, &[head]),
             "a plain commit past the head is work"
@@ -449,7 +452,7 @@ mod tests {
         let t = Scratch::new("wt-walk");
         let main = repo(&t.0);
         let m = main.to_str().unwrap();
-        let seed = run(&main, &["rev-parse", "HEAD"]);
+        let seed = run(&*main, &["rev-parse", "HEAD"]);
         let missing = "e".repeat(40);
         let out = walk_heads(m, &[seed.clone(), missing], &[]).unwrap();
         assert_eq!(out.trim(), seed);

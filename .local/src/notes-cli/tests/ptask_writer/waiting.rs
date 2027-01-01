@@ -1,5 +1,5 @@
-//! `## Waiting` (plan ar-10439 P1): a row held there keeps its id, its brief and its twin check,
-//! stays off the board's rows and in its count, lists with `--all`, and goes back to Tasks once it is started or closed.
+//! `## Waiting`: a row held there keeps its id, its brief and its twin check, stays off the board's
+//! rows and in its count, lists with `--all`, and goes back to Tasks once it is started or closed.
 
 use super::{agent, ok, Home, CHECK, GOAL};
 use serde_json::Value;
@@ -183,7 +183,7 @@ fn held_kin(tag: &str) -> Home {
     h
 }
 
-/// ar-11433: `--all` left a waiting row out while the add's twin check read it, so triage found no
+/// `--all` left a waiting row out while the add's twin check read it, so triage found no
 /// row under its key, added one, was refused as its twin, and every pass read "board write failed".
 #[test]
 fn list_all_holds_a_waiting_row_and_the_bare_list_does_not() {

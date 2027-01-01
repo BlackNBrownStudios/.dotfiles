@@ -1,5 +1,5 @@
-//! `show` and `dropped` (plan P7, ar-10730): the board's list store reads. `show` prints one row
-//! with its detail lines, open or closed; `dropped` lists the rows closed undelivered, with why.
+//! `show` and `dropped`: the board's list store reads. `show` prints one row with its detail
+//! lines, open or closed; `dropped` lists the rows closed undelivered, with why.
 
 use super::{agent, ok, Home, GOAL};
 

@@ -16,7 +16,7 @@ pub const EXIT_INBOXED: i32 = 4;
 
 /// What `ptask file` and the `inbox` verbs exit with when no Inbox line matches the query: the line left the Inbox
 /// (filed, dropped or edited) after the caller read it, so a planner whose model call outlived
-/// it skips the line instead of failing (ar-12303).
+/// it skips the line instead of failing.
 pub const EXIT_NO_LINE: i32 = 5; // mechanism: an exit code callers branch on, no operator choice
 
 /// The `--origin` of a plan's phases: a row its plan already approved (`agent-queue add --plan`).
@@ -82,9 +82,9 @@ pub(super) const TRIAGE: &str = "inbox-triage";
 const INBOX_PLAN: &str = "inbox-plan";
 
 /// Who is writing a row, and so whether it goes on the sheet or to the outbox (`inbox-triage`
-/// checks it against the board and files it, joins it to a twin or drops it). The human's rule
-/// (2026-11-30): nothing automated goes straight onto a board. The class is the derived caller's
-/// (agent-core `caller`: cgroup and claude ancestor), never a flag's or the environment's:
+/// checks it against the board and files it, joins it to a twin or drops it). The human's rule:
+/// nothing automated goes straight onto a board. The class is the derived caller's (agent-core
+/// `caller`: cgroup and claude ancestor), never a flag's or the environment's:
 ///
 /// - a person (a human caller with no claude ancestor) writes the row now;
 /// - the two intake runners, inbox-triage and inbox-plan, write the row now: they are the intake,
@@ -94,8 +94,8 @@ const INBOX_PLAN: &str = "inbox-plan";
 ///   inbox-triage off (`agentctl enabled inbox-triage` exits 1, [`crate::stages::triage_off`])
 ///   nothing would file that line, so the writer files its row itself ([`Writer::self_files`])
 ///   under the checks triage gives a follow-up: the twin refusal, the evidence gate and the daily
-///   cap (the human's ask, 2026-12-02, ar-7321). That switch is the one branch: no writer skips
-///   intake (ar-7422), bar the admission rows [`Writer::inboxes_row`] reads (a walk's story row,
+///   cap. That switch is the one branch: no writer skips
+///   intake, bar the admission rows [`Writer::inboxes_row`] reads (a walk's story row,
 ///   the `epic: new` of a plan the human approved in their own session).
 ///
 /// A name is the process's, never the caller's word: `--origin <name>` counts only when it is
@@ -115,7 +115,7 @@ pub struct Writer {
     /// under another key is no twin ([`refuse_twin`]), and an outbox line under it is not written
     /// twice ([`proposed_earlier`]).
     pub key: Option<String>,
-    /// `--board-only`: a row the intake gate refuses writes nothing, not even an outbox line (ar-12242).
+    /// `--board-only`: a row the intake gate refuses writes nothing, not even an outbox line.
     pub(crate) board_only: bool,
     /// The row's cause and writer (`--cause`, [`Writer::caused`]), stamped in its marker.
     pub(crate) cause: Option<Cause>,
@@ -548,7 +548,7 @@ pub(super) fn followup_refusal(
 /// The row texts a filing writes: a standing link's rows, the line itself when it is filed as
 /// written, else the model's `--as` texts; `#agent` and any `<!-- -->` comment dropped (the row's
 /// marker is the filing's to write: a model that echoed the line's `cause:` marker left a second
-/// one mid-title, ar-9882) and, when the line carried it, `#owner/agent` on a text that names no
+/// one mid-title) and, when the line carried it, `#owner/agent` on a text that names no
 /// owner of its own, each one typed or nothing is filed.
 pub(super) fn filing_texts(
     linked: Option<&[String]>,
@@ -672,13 +672,12 @@ pub(super) fn gate_kind(tag: &str) -> Option<&'static str> {
 /// Every other tag is exactly what `--text` types, so leaving `#plan` out clears it. A `new` that
 /// types a sizing tag sets the sizing, and one that types a gate of a kind sets that kind's gates;
 /// a gate comes off with `ptask tag --remove`. Why: fleet-bench's reopen of a red retexts its row,
-/// which dropped `#ask/<id>` and restarted a row still waiting on the human (ar-3624, 2026-11-25).
-/// The row's `#why/<reason>` rides over too when `new` types no reason and no priority other than
-/// `old`'s own: the edit keeps that priority ([`md::retext_task`]) and the reason is that
-/// priority's, so dropping it made the row a prio_default again on every refresh of a red, or a
-/// retext that typed the row's own `#high` (ar-6525). Another typed priority may need another
-/// reason, so it takes none from `old`. The row's owner rides over too
-/// ([`crate::agent_sheet::carry_owner`]).
+/// and a dropped `#ask/<id>` restarts a row still waiting on the human. The row's `#why/<reason>`
+/// rides over too when `new` types no reason and no priority other than `old`'s own: the edit
+/// keeps that priority ([`md::retext_task`]) and the reason is that priority's, so dropping it
+/// would make the row a prio_default on every refresh of a red, or a retext that types the row's
+/// own `#high`. Another typed priority may need another reason, so it takes none from `old`. The
+/// row's owner rides over too ([`crate::agent_sheet::carry_owner`]).
 pub(super) fn carry_sizing(old: &str, new: &str) -> String {
     let sizing = |t: &String| t.starts_with("size/");
     let typed = md::find_hashtags(new);
@@ -777,7 +776,7 @@ pub(crate) struct Filing {
 impl Filing {
     /// This filing with the want `text` carries when it names none (`gate::carried_want`): an
     /// automated writer's `--want human` rode on its outbox line, and filing it without the want
-    /// gated the person's ask into improvements.md (ar-12979).
+    /// gated the person's ask into improvements.md.
     fn with_line_want(&self, text: &str) -> Filing {
         let want = self.want.or_else(|| crate::gate::carried_want(text));
         Filing {

@@ -148,13 +148,10 @@ pub(super) fn check_name(name: &str) -> Result<()> {
 /// load-bearing (lab-status and lab-sync key on them), so they are verbatim. There is no
 /// wiring marker: that is the project's entry in project-map.json.
 ///
-/// There is deliberately NO `## → For the agents` section. It was the human's channel TO
-/// the agent, and it was the wrong one in the most complete way available: the session
-/// preflight read it, and it sat as the untouched placeholder in all seven live projects,
-/// while the project BOARD held 41 open items — 21 of them `#ai` — that nothing read.
-/// Scaffolding it into every new project only widened the trap, because a section that
-/// invites you to "type a want" and is then read by nothing is worse than no section.
-/// The agent lane of the project board is the channel now, and the preflight reads that.
+/// There is deliberately NO `## -> For the agents` section. The agent lane of the project
+/// board is the human's channel to the agent, and the preflight reads that; a section
+/// that invites you to "type a want" and is then read by nothing is worse than no
+/// section.
 ///
 /// There is deliberately NO `<!-- canonical: -->` line. The directory name IS the
 /// project name: project-map.json is the sole registry and the sole minter, and
@@ -554,11 +551,11 @@ pub(crate) fn refuse_retired(old: &str, new: &str) -> anyhow::Result<()> {
 
 /// Tags nothing reads any more. Each looks meaningful on a row and changes nothing.
 /// `#ci` work is the `ci(<area>):` type; `#oneshot`, `#ai` and `#high-priority` have no reader;
-/// `#o` is the stub a mid-tag length cut left of `#of/<id>` (inbox-triage `clean`, ar-12175).
+/// `#o` is the stub a mid-tag length cut left of `#of/<id>` (inbox-triage `clean`).
 pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority", "o"];
 
 /// Retired tag families, refused on a write as well as flagged by doctor, each with what a row
-/// says instead: `#pts/<n>` (ar-12174) and `#worker/<name>` (ar-12173).
+/// says instead: `#pts/<n>` and `#worker/<name>`.
 pub(super) const RETIRED_FAMILIES: &[(&str, &str)] = &[
     ("pts", "a row's size is its #size/ tag"),
     ("worker", "dispatch takes a row by its tier and lane"),
@@ -610,7 +607,7 @@ pub(crate) const WANT_CHANNELS: &[&str] = &[
 pub(crate) const MACHINE_WANTS: &[&str] = &["outbox", "ask"];
 
 /// Is `want` (`--want`'s channel) the human's own ask? `#requested` rides on every want, so it
-/// cannot be the signal. A human's want that joins an open twin marks that row (ar-6060).
+/// cannot be the signal. A human's want that joins an open twin marks that row.
 pub(crate) fn human_channel(want: &str) -> bool {
     !MACHINE_WANTS.contains(&want)
 }
@@ -804,7 +801,7 @@ pub(crate) fn unrank_epic(old: &str, new: String) -> String {
 }
 
 /// The sheet's open rows with no priority. No writer defaults one, so an untagged row is one
-/// nobody has ranked yet, and the nightly triage gives it one the same day (human, 2026-11-09).
+/// nobody has ranked yet, and the nightly triage gives it one the same day.
 /// A doctor finding, never a write refusal: a row may be added untagged.
 pub(crate) fn untriaged_finding(content: &str, today: chrono::NaiveDate) -> Option<String> {
     let (mut rows, mut old) = (Vec::new(), 0);
@@ -897,7 +894,7 @@ pub(crate) fn uncapable_finding(content: &str) -> Option<String> {
 /// triage filed (see [`is_triage_red`]), an ask row
 /// (`ask:<id>` marker) and an item's own story row (an `item:` detail, whose brief is the plan
 /// file). A doctor finding for a row already on a board: the door that refuses a new one with no
-/// brief is `project_tasks::unready` (ar-7752).
+/// brief is `project_tasks::unready`.
 pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
     let lines: Vec<&str> = content.lines().collect();
     let rows: Vec<usize> = lines

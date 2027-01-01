@@ -788,16 +788,18 @@ pub(super) const STARVED_OPS: &Ops = &[(
 )];
 
 #[cfg(test)]
+mod hold_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    const NOW: i64 = 1_800_000_000;
+    pub(super) const NOW: i64 = 1_800_000_000;
 
-    fn none() -> Result<Vec<String>, ()> {
+    pub(super) fn none() -> Result<Vec<String>, ()> {
         Ok(Vec::new())
     }
 
-    fn facts<'a>(picks: Rows<'a>, unjudged: Rows<'a>) -> Facts<'a> {
+    pub(super) fn facts<'a>(picks: Rows<'a>, unjudged: Rows<'a>) -> Facts<'a> {
         Facts {
             now: NOW,
             min: 30,
@@ -827,13 +829,13 @@ mod tests {
         }
     }
 
-    fn run(f: &Facts) -> (i32, String, Vec<String>) {
+    pub(super) fn run(f: &Facts) -> (i32, String, Vec<String>) {
         let mut r = Run::default();
         let rc = cmd_starved(f, &mut r);
         (rc, r.out.join("\n"), r.marks)
     }
 
-    fn item(slug: &str, prio: &str, t: i64) -> String {
+    pub(super) fn item(slug: &str, prio: &str, t: i64) -> String {
         format!(r#"{{"slug":"{slug}","priority":"{prio}","queued":"q-{slug}","t":{t}}}"#)
     }
 
