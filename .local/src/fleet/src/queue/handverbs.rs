@@ -41,7 +41,7 @@ fn requeue_tags(tags: &str, res: &str, cls: &str) -> String {
     words.join(" ")
 }
 
-/// The caller's tmux session, window and fleet host (`glue hand-session`: hand_start, hand_host), as add
+/// The caller's tmux session, window and fleet host (`glue hand-session`: hand_start, hosts::start_host), as add
 /// --running records a hand start. Err is the exit; the glue said why.
 fn hand(s: &Setting) -> Result<(String, String, String), i32> {
     let (rc, out) = s.glue(&["hand-session"]);

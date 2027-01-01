@@ -681,15 +681,13 @@ impl<'a> Run<'a> {
             ("AQ_ITEM_TAKES", &ph.takes),
         ];
         for (k, v) in vars {
-            // SAFETY: the plan add is single-threaded; the children read these after the call starts.
-            unsafe { std::env::set_var(k, v) };
+            fleet_base::exported::set(k, v);
         }
     }
 
     pub(super) fn clear_phase_env() {
         for k in add::PHASE_ENV {
-            // SAFETY: as set_phase_env.
-            unsafe { std::env::remove_var(k) };
+            fleet_base::exported::unset(k);
         }
     }
 
@@ -1014,7 +1012,7 @@ impl<'a> Run<'a> {
         }
         let c = add::call("add-run", &add::world_args(self.s), vec![]).map_err(addops::die)?;
         let w = cli::hold_world(&c).map_err(addops::die)?;
-        if let Some(m) = writers::dispatch_held(&w, &self.added.join(" ")) {
+        if let Some(m) = writers::dispatch_held(&w, &self.added.join(" "), false) {
             println!("{m}");
             return Ok(());
         }

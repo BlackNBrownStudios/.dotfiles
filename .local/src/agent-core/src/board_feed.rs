@@ -72,8 +72,8 @@ pub struct Row {
     pub sheet: String,
     pub line: usize,
     pub raw: String,
-    /// The sheet section it is in (`epics`, `now`, `next`, `board`, `backlog`, `done`); None on a
-    /// Focus row, which no section holds. With `rank` the one order a view draws.
+    /// The sheet section it is in (`epics`, `now`, `next`, `board`, `backlog`, `waiting`,
+    /// `done`); None on a Focus row, which no section holds. With `rank` the one order a view draws.
     pub section: Option<String>,
     /// notes-cli's rank as one number, smaller sooner, comparable across sheets.
     pub rank: u64,

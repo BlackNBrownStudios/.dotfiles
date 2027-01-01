@@ -381,10 +381,10 @@ fn inbox_rows<'a>(r: &'a Read, kept: &[&Row]) -> Vec<&'a Line> {
         .filter_map(|t| {
             lines
                 .get(&(
-                    t.profile.as_str(),
-                    t.project.as_deref().unwrap_or("outbox"),
-                    t.owner.as_deref(),
-                    t.raw_line.as_str(),
+                    t.wire.profile.as_str(),
+                    t.wire.project.as_deref().unwrap_or("outbox"),
+                    t.wire.owner.as_deref(),
+                    t.wire.raw.as_str(),
                 ))
                 .copied()
         })
@@ -468,12 +468,12 @@ fn rows_out(
             if let Some(&(_, x)) = item {
                 v["detail"] = detail(r, x, now);
             } else if t.stage == "inbox" {
-                let from = t.project.as_deref().unwrap_or("outbox");
+                let from = t.wire.project.as_deref().unwrap_or("outbox");
                 if let Some(l) = lines.get(&(
-                    t.profile.as_str(),
+                    t.wire.profile.as_str(),
                     from,
-                    t.owner.as_deref(),
-                    t.raw_line.as_str(),
+                    t.wire.owner.as_deref(),
+                    t.wire.raw.as_str(),
                 )) {
                     v["detail"] = json!(l);
                     // The line as written, tags kept: what the File prompt starts from.
@@ -578,6 +578,7 @@ pub async fn stage(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::board_feed;
     use hub_core::queue::State;
     use std::collections::BTreeMap;
 
@@ -596,24 +597,24 @@ mod tests {
     /// The agent's row and the human's.
     fn two_rows() -> Vec<Row> {
         vec![
-            Row {
+            Row::from(board_feed::Row {
                 project: Some("dotfiles".into()),
                 owner: Some("agent".into()),
                 state: "open".into(),
                 id: Some("ar-1".into()),
-                row_text: "fix(x): one".into(),
-                raw_line: "- [ ] one".into(),
-                ..Row::default()
-            },
-            Row {
+                text: "fix(x): one".into(),
+                raw: "- [ ] one".into(),
+                ..Default::default()
+            }),
+            Row::from(board_feed::Row {
                 project: Some("dotfiles".into()),
                 owner: Some("human".into()),
                 state: "open".into(),
                 id: Some("ar-2".into()),
-                row_text: "fix(x): two".into(),
-                raw_line: "- [ ] two".into(),
-                ..Row::default()
-            },
+                text: "fix(x): two".into(),
+                raw: "- [ ] two".into(),
+                ..Default::default()
+            }),
         ]
     }
 
@@ -837,14 +838,16 @@ mod tests {
     /// [`staged_answer`] over the queue `queue`.
     fn staged_over(queue: &str, asked: &str, query: &[(&str, &str)]) -> Value {
         let now = at("2026-12-07T12:00:00Z");
-        let row = |id: &str, owner: &str| Row {
-            project: Some("dotfiles".into()),
-            owner: Some(owner.into()),
-            state: "open".into(),
-            id: Some(id.into()),
-            row_text: format!("fix(x): {id}"),
-            raw_line: format!("- [ ] {id}"),
-            ..Row::default()
+        let row = |id: &str, owner: &str| {
+            Row::from(board_feed::Row {
+                project: Some("dotfiles".into()),
+                owner: Some(owner.into()),
+                state: "open".into(),
+                id: Some(id.into()),
+                text: format!("fix(x): {id}"),
+                raw: format!("- [ ] {id}"),
+                ..Default::default()
+            })
         };
         let feed = Feed {
             rows: vec![row("ar-1", "agent"), row("ar-2", "human")],

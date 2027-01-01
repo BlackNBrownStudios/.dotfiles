@@ -20,7 +20,10 @@ use fleet_base::json::{self, Value};
 /// agent-queue handoff --await): a fix or land brief reads it after the comments. A plain handoff's
 /// note is not a lander's or a fix-ci session's plan, and `handoff:` outlives the run it was written for.
 pub(crate) fn awaiting_line(it: &Value) -> Option<String> {
-    if key_text(it, "awaiting").is_empty() {
+    // A PR its merge queue dropped reads green, so "re-run the landing" is the one thing its fix session must not do.
+    let dropped =
+        key_text(it, "pr_owner") == "fix" && key_text(it, "fix_tries").ends_with(" queue");
+    if key_text(it, "awaiting").is_empty() || dropped {
         None
     } else {
         handoff_line(it)
@@ -461,9 +464,12 @@ mod tests {
     #[test]
     fn awaiting_line_is_the_handoff_line_only_of_an_item_that_awaits() {
         let aw = awaiting_line(&v(r#"{"handoff":"/n.md","awaiting":"o/r#5"}"#)).unwrap();
-        assert!(aw.starts_with("An earlier run of this item ended its wait on the checks of o/r#5"));
+        assert!(aw.starts_with("An earlier run of this item left o/r#5 to its checks"));
         // NEGATIVE CONTROL: a plain handoff, or an await with no handoff note, gives none
         assert_eq!(awaiting_line(&v(r#"{"handoff":"/n.md"}"#)), None);
+        let dropped =
+            r#"{"handoff":"/n.md","awaiting":"o/r#5","pr_owner":"fix","fix_tries":"1 abc queue"}"#;
+        assert_eq!(awaiting_line(&v(dropped)), None);
         assert_eq!(awaiting_line(&v(r#"{"awaiting":"o/r#5"}"#)), None);
     }
 

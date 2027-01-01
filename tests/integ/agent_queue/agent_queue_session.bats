@@ -397,6 +397,11 @@ load 'common'
   assert_output --partial 'so held stays queued for the next dispatch pass'
   refute_asked 'start held'
   [ -f "$(item queued held)" ]
+  # ar-13080: the hold keeps no review, whose verdict is what lets a built PR land.
+  mix_done 2026-11-10 author human author 1
+  run "$AQ" add --project game --mode plan --priority urgent --slug rev --tags validate --after author "validate author"
+  assert_success
+  assert_asked 'start rev'
   # ar-12399: a restore walk holds an add as it holds a pass (fleet-dispatch's dispatch_hold), with no hold set.
   AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by human >/dev/null
   echo activating > "$NOTES_FIXTURE/systemctl.show.fleet-restore.service.ActiveState"

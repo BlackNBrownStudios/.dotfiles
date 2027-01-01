@@ -21,6 +21,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod row_edit;
+pub(crate) use row_edit::*;
+
 mod settle;
 pub use settle::*;
 

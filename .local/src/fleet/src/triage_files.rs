@@ -116,7 +116,7 @@ pub const SETTINGS: [(&str, &str); 11] = [
     // needs its rule's `for:` to fire again. measured: 330 of home-config's 338 rules wait 70m or less (2026-12-22)
     ("TRIAGE_ALERT_BLIND_HOLD", "5400"),
     // seconds a cleared cause stays clear before triage closes its check(alert) or check(watch) row (settle.rs,
-    // triage_retire). measured: 69 of 169 machine-row reopens 12-16..12-23 came under 60m after the close (ar-11671)
+    // fleet-triage's retire (src/triage/retire.rs)). measured: 69 of 169 machine-row reopens 12-16..12-23 came under 60m after the close (ar-11671)
     ("TRIAGE_CLEAR_HOLD", "3600"),
     // the last readings of the alert watch (settle.rs)
     (
@@ -174,4 +174,23 @@ pub fn fresh(file: &Path, stale_min: u64, now: SystemTime) -> Option<Vec<u8>> {
         .and_then(|m| m.modified())
         .is_ok_and(|t| now.duration_since(t).map_or(0, |d| d.as_secs()) < stale_min * 60);
     fresh.then(|| std::fs::read(file).ok()).flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_triage_file_is_evidence_until_it_is_stale() {
+        let f = std::env::temp_dir().join(format!("triage-fresh-{}", std::process::id()));
+        std::fs::write(&f, "x").unwrap();
+        let wrote = std::fs::metadata(&f).unwrap().modified().unwrap();
+        let at = |secs: u64| fresh(&f, 60, wrote + Duration::from_secs(secs));
+        assert_eq!(at(3599).as_deref(), Some(&b"x"[..]));
+        assert_eq!(at(3600), None);
+        std::fs::remove_file(&f).unwrap();
+        // no file is no evidence, not an error
+        assert_eq!(at(0), None);
+    }
 }

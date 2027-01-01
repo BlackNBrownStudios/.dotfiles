@@ -27,3 +27,4 @@ hl.dispatch(hl.dsp.window.move({ into_group = \"$d\" }))"
     done
 done
 hyprctl eval "$lua"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

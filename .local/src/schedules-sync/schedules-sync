@@ -400,6 +400,15 @@ def sync_opts(argv):
     return {"fill_since": fill, **pr_writes(not local)}
 
 
+def print_answer(rc, out):
+    """Print a verb's answer, or on stderr why it has none -> its exit code. `jobs` answers in pieces."""
+    if rc == 0 and not isinstance(out, str):
+        sys.stdout.writelines(out)
+    elif out:
+        print(out, file=sys.stdout if rc == 0 else sys.stderr)
+    return rc
+
+
 def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)
@@ -419,9 +428,7 @@ def main(argv):
             print(", ".join(left))
         return 1 if left else 0
     if argv and argv[0] in ("runs", "work"):
-        rc, out = (runs if argv[0] == "runs" else work)(argv[1:], now())
-        print(out, file=sys.stdout if rc == 0 else sys.stderr)
-        return rc
+        return print_answer(*(runs if argv[0] == "runs" else work)(argv[1:], now()))
     if argv and argv[0] == "prs":
         rc, out, why = prs(argv[1:], now())
         if out:
@@ -429,11 +436,10 @@ def main(argv):
         if why:
             print(why, file=sys.stderr)
         return rc
-    if argv and argv[0] in ("jobs", "sync-prs"):
-        rc, out = jobs(argv[1:]) if argv[0] == "jobs" else sync_prs_cmd(argv[1:], now())
-        if out:
-            print(out, file=sys.stdout if rc == 0 else sys.stderr)
-        return rc
+    if argv and argv[0] == "jobs":
+        return print_answer(*jobs(argv[1:]))
+    if argv and argv[0] == "sync-prs":
+        return print_answer(*sync_prs_cmd(argv[1:], now()))
     if argv and argv[0] == "job-log":
         rc, out = job_log(argv[1:])
         print(out, end="" if rc == 0 else "\n", file=sys.stdout if rc == 0 else sys.stderr)

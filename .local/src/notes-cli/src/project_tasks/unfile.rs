@@ -11,14 +11,14 @@ use super::*;
 /// does not write the Inbox line twice. A row with no id (reopen could not take it back), a
 /// started row (its queue item owns it) and a row with open children are refused before anything
 /// is written.
-pub fn unfile(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    why: &str,
-    lane: Lane,
-) -> Result<i32> {
+pub fn unfile(e: RowEdit, why: &str) -> Result<i32> {
+    let RowEdit {
+        p,
+        name,
+        pick,
+        lane,
+        ..
+    } = e;
     let why = why.trim();
     if why.is_empty() {
         bail!("unfile needs --why: what the row needs before it is work");
@@ -64,7 +64,7 @@ pub fn unfile(
     block.extend(md::detail_lines("", &md::row_details(&lines, n - 1)));
     let (_, held) = inbox_put(p, &dir, name, &block)?;
     let moved = format!("moved: inbox ({why}); reopen {id} to take it back");
-    let code = drop(p, log, name, pick, Some(&moved), None, lane, None)?;
+    let code = drop(e, Some(&moved), None, None)?;
     if code == 0 {
         println!("  -> {name} inbox\n  line: {held}");
     }

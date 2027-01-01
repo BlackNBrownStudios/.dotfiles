@@ -29,7 +29,7 @@ pub use ci_state::{
     ci_state, layers, state_path, CiJob, CiRepo, CiRun, CiState, CiWorkflow, NightSet,
 };
 
-/// How far back a streak looks; agentctl's ledger and the journal both hold a week.
+/// How far back a streak looks; agentctl's ledger and the kept timer runs hold a week.
 const WEEK: i64 = 7 * 86400;
 /// The furthest `cron_next` looks: a month and a day covers a monthly cron.
 const NEXT_MINUTES: i64 = 32 * 1440;
@@ -952,7 +952,7 @@ impl Held {
         for gate in rows
             .iter()
             .filter(|r| !r.doing())
-            .flat_map(|r| &r.tags)
+            .flat_map(|r| &r.wire.tags)
             .filter_map(|t| t.strip_prefix("nightly/"))
         {
             let (repo, day) = gate.split_once('/').unwrap_or((gate, ""));
@@ -1224,6 +1224,7 @@ pub fn runner_starts(
 
 /// Every timer systemd lists, the rows of those agentctl does not own, and what went wrong.
 fn read_timers(
+    paths: &jobs::Paths,
     runner: &dyn Runner,
     at: i64,
     home: &str,
@@ -1250,7 +1251,7 @@ fn read_timers(
         "timers",
         &mut errors,
     );
-    let (runs, e) = jobs::timer_runs(at - WEEK, at);
+    let (runs, e) = jobs::timer_runs(paths, at - WEEK, at);
     tagged(e, "timers", &mut errors);
     let rows = timer_rows(&listed, &timers, &ran, &runs, home);
     (listed, rows, errors)
@@ -1276,7 +1277,7 @@ pub fn read_with(
     let mut errors = vec![];
     let mut rows = vec![];
 
-    let read = Sources::read(runner, at, off, &home, reds);
+    let read = Sources::read(&paths.jobs, runner, at, off, &home, reds);
     let ci_at = read_ci(&home, at, off, &mut rows, &mut errors);
     let (listed, timer_rows, e) = read.timers;
     errors.extend(e);
@@ -1337,6 +1338,7 @@ struct Sources {
 impl Sources {
     /// Every source on its own thread; one that panics reads as that error.
     fn read(
+        paths: &jobs::Paths,
         runner: &(dyn Runner + Sync),
         at: i64,
         off: i32,
@@ -1344,7 +1346,7 @@ impl Sources {
         reds: impl FnOnce() -> Result<Vec<Red>, String> + Send,
     ) -> Sources {
         std::thread::scope(|s| {
-            let timers = s.spawn(|| read_timers(runner, at, home));
+            let timers = s.spawn(|| read_timers(paths, runner, at, home));
             let k8s = s.spawn(|| read_k8s(at, off));
             let reds = s.spawn(reds);
             let queued = s.spawn(|| queue::list(runner, "queued"));

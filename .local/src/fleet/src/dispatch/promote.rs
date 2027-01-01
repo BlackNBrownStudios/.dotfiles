@@ -563,7 +563,7 @@ fn past_files(
         return Some(false);
     }
     let task = with_brief(&ask.task, &brief);
-    let tags = row_item_tags(&ask.tags, line, &task);
+    let tags = row_item_tags(project, &ask.tags, line, &task);
     let work = Work {
         project,
         id: key,
@@ -849,7 +849,7 @@ impl NewItem {
         let task = with_brief(&ask.task, &brief);
         let mut tags = ask.tags.clone();
         cleared.tags.iter().for_each(|t| push_tag(&mut tags, t));
-        let mut tags = row_item_tags(&tags, line, &task);
+        let mut tags = row_item_tags(&r.project, &tags, line, &task);
         pr_rules(r, &mut tags);
         // whichever path promotes it: the queue order reads the tag
         if feed.is_some_and(|t| in_sprint(t, r)) {

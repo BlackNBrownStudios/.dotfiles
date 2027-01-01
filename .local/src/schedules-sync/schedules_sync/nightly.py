@@ -20,7 +20,6 @@ from .base import GhDeferred, GhError, GhShared, iso, parse_iso, read_sync, wait
 from .config import (
     FAILED,
     GH_CALL_TIMEOUT_S,
-    JOBS_LEDGER,
     KEEP,
     KNOWN_FAILS,
     KNOWN_RED,
@@ -47,7 +46,7 @@ from .config import (
     WIDE_START,
 )
 from .forge import blob_bytes, gh_bytes, gh_page
-from .ledger import budget_reset, job_key, ledger_down, newest_attempts, pack, read_ledger, run_id_pick, stale_why
+from .ledger import budget_reset, ledger_down, newest_attempts, pack, read_jobs, read_ledger, run_id_pick, stale_why
 from .workflows import read_map, run_classes, run_record, scheduled_workflows
 
 
@@ -182,8 +181,7 @@ def work(argv, t):
     # record is packed as it is read: parsed whole, 36k dotfiles runs held 4.1 GB and the gate budget
     # watch's probe was killed at its 4 GiB cap (ar-12946).
     ids = {str(r["id"]) for r in rows}
-    jl, _, _ = read_ledger(f'"repo":"{name.lower()}"', JOBS_LEDGER, job_key,
-                           pick=run_id_pick(ids), prep=pack) if rows else ({}, 0, False)
+    jl, _, _ = read_jobs(pack, f'"repo":"{name.lower()}"', run_id_pick(ids)) if rows else ({}, 0, False)
     jl = jl or {}
     graphs = job_graphs(name) if (forge or "github") == "github" else {}
     for r in rows:

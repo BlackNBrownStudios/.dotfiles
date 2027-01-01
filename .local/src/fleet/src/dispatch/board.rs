@@ -72,6 +72,11 @@ fn closed(row: &str) -> bool {
     row.starts_with("- [x]") || row.starts_with("- [X]")
 }
 
+/// The title project-stage-check files `target`'s rollup row under, the one `rollup` knows it by.
+pub(crate) fn rollup_title(target: &str) -> String {
+    format!("chore(stage): meet the {target} stage standard")
+}
+
 /// `chore(<anything but ")">): meet the <a-z word> stage standard` at the head of `t`.
 fn rollup(t: &str) -> bool {
     let Some(rest) = t.strip_prefix("chore(") else {
@@ -209,6 +214,8 @@ mod tests {
         // and a board with no rollup scopes nothing.
         let moved = format!("{board}\ngs-18\t- [ ] fix: the menu #of/gs-20");
         assert_eq!(draft_scope(&moved), ["gs-4", "gs-24"]);
+        let filed = format!("gs-5\t- [ ] {} #of/gs-1 #size/m", rollup_title("dev"));
+        assert_eq!(draft_scope(&filed), ["gs-5"]);
         assert!(draft_scope("gs-1\t- [ ] feat: x #of/gs-2\n").is_empty());
         assert!(draft_scope("").is_empty());
     }

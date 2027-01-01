@@ -285,11 +285,7 @@ fn reclose_in(s: &Setting, args: &[String]) -> Result<i32, i32> {
             _ => return Ok(1),
         },
     };
-    match reopened(
-        row,
-        &store::field(&f, "finished"),
-        &store::field(&f, "profile"),
-    ) {
+    match reopened(row, &store::field(&f, "finished")) {
         0 => return Ok(1),
         1 => {}
         _ => return Ok(2),

@@ -370,7 +370,6 @@ notes --profile work ptask level run lv-8'
   assert_output 'notes ptask game --owner agent done gm-5 --proof item:parent
 notes ptask game --owner agent unstart gm-5'
   # reclose, the orphan pass's path, takes the un-start as its answer
-  rm -f "$NOTES_FIXTURE/reopened.jsonl"
   run "$AQ" reclose game:gm-5
   assert_success
   assert_output 'parent: board row gm-5 un-started, it closes with its open children (gm-6)'
@@ -405,7 +404,6 @@ notes ptask game --owner agent unstart gm-5'
   refute_output --partial 'gm-19'
   # Other work ticks the last phase after p2 closed: reclose, the orphan pass's path, finds the plan's newest item.
   sed -i 's/^- \[ \] 2. last/- [x] 2. last (#2)/' "$plan"
-  rm -f "$NOTES_FIXTURE/reopened.jsonl"
   : > "$NOTES_FIXTURE/calls.log"
   # Every row on the line closes, and reclose answers for the one it was asked about, sorted first or not.
   run "$AQ" reclose game:gm-20
@@ -437,7 +435,8 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   assert_output 0
   # A row reopened since the plan's last tick is new work: it stays open.
   touch -d '-1 hour' "$plan"
-  printf '{"ts":"%s","action":"reopened"}\n' "$(date -Iseconds)" > "$NOTES_FIXTURE/reopened.jsonl"
+  jq --arg m "id:gm-19 reopened:$(date -u +%Y-%m-%dT%H:%M:%SZ)" '(.rows[] | select(.id == "gm-19")).marker = $m' \
+    "$NOTES_FIXTURE/board.json" > "$NOTES_FIXTURE/b.json" && mv "$NOTES_FIXTURE/b.json" "$NOTES_FIXTURE/board.json"
   "$AQ" add --project game --running --slug p5 "feat(x): after a reopen" >/dev/null
   "$AQ" set p5 plan="$plan" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"

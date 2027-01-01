@@ -72,6 +72,8 @@ pub(super) struct Input<'a> {
     idle: &'a str,
     pub(super) rest: &'a str,
     board: Option<&'a str>,
+    /// The walk says the rows it leaves out (OFF_SAY), as the `candidates` command and a pass's judge read do.
+    say_off: bool,
 }
 
 impl<'a> Input<'a> {
@@ -85,6 +87,15 @@ impl<'a> Input<'a> {
             idle: next(),
             rest: next(),
             board: None,
+            say_off: false,
+        }
+    }
+
+    /// This input with the walk saying the open rows it leaves out.
+    pub(super) fn saying_off(self) -> Input<'a> {
+        Input {
+            say_off: true,
+            ..self
         }
     }
 
@@ -531,7 +542,7 @@ impl<'a> Pass<'a> {
     ) -> Result<Pass<'a>, String> {
         // Unset is no empty list: a walk without the human-merge list would hold nothing.
         for hold in ["DISPATCH_T3_SKIP", "DISPATCH_CLEANUP_NOT"] {
-            if std::env::var_os(hold).is_none() {
+            if fleet_base::exported::var_os(hold).is_none() {
                 return Err(format!("walk: {hold} is unset"));
             }
         }
@@ -543,7 +554,7 @@ impl<'a> Pass<'a> {
         }
         Ok(Pass {
             suggest,
-            off_say: var("OFF_SAY") == "1",
+            off_say: input.say_off || var("OFF_SAY") == "1",
             gates_failed: !var("GATES_FAILED").is_empty(),
             gates: Gates::parse(input.gates),
             board: input.board,
@@ -701,12 +712,9 @@ impl<'a> Pass<'a> {
         }
     }
 
-    /// One lane of one project: its rows, each parsed once, then each candidate added to `out`.
+    /// One lane of one project, read: its candidates added to `out`.
     fn board(&self, l: &Loaded, p: &Project, mode: Mode, lane: &str, out: &mut Vec<(Mode, Value)>) {
         let text = lane_rows(p, lane);
-        let rows = open_rows(&text, p.draft);
-        let texts: Vec<&str> = rows.iter().map(|r| r.2).collect();
-        let kinds = row_kinds(&texts);
         let cleanup = var("DISPATCH_CLEANUP_PROJECTS")
             .split_whitespace()
             .any(|c| c == p.b.project);
@@ -717,6 +725,24 @@ impl<'a> Pass<'a> {
             scopes: &self.gates.scopes,
             repo: p.pushed,
         };
+        let found = self.rows(l, p, (mode, lane), &text, (&holds, cleanup));
+        out.extend(found.into_iter().map(|v| (mode, v)));
+    }
+
+    /// The candidates among a lane's `key TAB row` lines (`text`), each row parsed once; `cleanup` is
+    /// whether its project takes cleanup work.
+    fn rows(
+        &self,
+        l: &Loaded,
+        p: &Project,
+        (mode, lane): (Mode, &str),
+        text: &str,
+        (holds, cleanup): (&Holds, bool),
+    ) -> Vec<Value> {
+        let rows = open_rows(text, p.draft);
+        let texts: Vec<&str> = rows.iter().map(|r| r.2).collect();
+        let kinds = row_kinds(&texts);
+        let mut out = Vec::new();
         for (i, &(n, key, text)) in rows.iter().enumerate() {
             let kind = kinds.get(i).map(String::as_str).unwrap_or("");
             let value = if cleanup {
@@ -724,17 +750,18 @@ impl<'a> Pass<'a> {
             } else {
                 String::new()
             };
-            let row = read_row(key, text, kind, &value, &holds);
+            let row = read_row(key, text, kind, &value, holds);
             let object = match mode {
                 Mode::Open => self.open(l, p, lane, &row),
                 Mode::T3 => self.t3(l, p, &row, n),
             };
             match object {
-                Some(Ok(v)) => out.push((mode, v)),
+                Some(Ok(v)) => out.push(v),
                 Some(Err(e)) => eprintln!("fleet-dispatch: board row {key} left out: {e}"),
                 None => {}
             }
         }
+        out
     }
 
     /// Why the row may not dispatch whatever the judge says: its kind is off, it is a
@@ -844,7 +871,7 @@ impl<'a> Pass<'a> {
             return String::new();
         }
         let task = with_brief(&row_task(row.text), &x.brief);
-        let tags = row_item_tags("", row.text, &task);
+        let tags = row_item_tags(project, "", row.text, &task);
         let wait = self.locks.wait(&Work {
             project,
             id: row.key,
@@ -1204,6 +1231,10 @@ fn idle_repos(classes: &str) -> Vec<String> {
         Vec::new()
     })
 }
+
+#[cfg(test)]
+#[path = "candidates_tests.rs"]
+mod walk_tests;
 
 #[cfg(test)]
 mod tests {

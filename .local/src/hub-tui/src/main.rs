@@ -111,13 +111,13 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           every card, one section each, with `updated_at`, read cold; the cards' whole numbers come
           from agent-web's `/widget.json?figures=true`, over the reads it keeps
   phone   the phone widget's rows as {state, rows}: what agent-mqtt-publish sends Home Assistant
-  needs   Home's NEEDS YOU as {needs, decisions, parked, errors, figures}, ranked, each row with the score it
-          counted; `decisions` and `parked` are the asks behind the Decide and Parked parts; figures are the
-          Needs you card's whole numbers (needs_headline, needs_only_you, needs_decide, needs_parked, ...)
+  needs   Home's NEEDS YOU as {needs, parked, errors, figures}, ranked, each row with the score it
+          counted; `parked` is the asks behind the Parked part; figures are the
+          Needs you card's whole numbers (needs_headline, needs_only_you, needs_parked, ...)
           --page sends one grouped page for the new critical asks that hold work, over the
           bar in channels.toml [pager.needs], and once more for an ask still open in its
-          repage window (hub-needs-page.service runs it after every fleet-state pass); a decision (an ask
-          below critical, a plan approval) waits for the briefing's daily Decisions batch
+          repage window (hub-needs-page.service runs it after every fleet-state pass); an ask below
+          critical or a plan approval is listed and never pages
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
   conversation
@@ -513,11 +513,10 @@ fn needs(args: Vec<String>) -> i32 {
         let mut card = hub_core::cards::needs(&home);
         card.error = None;
         let figures = hub_core::widget_doc::figures(&[card]);
-        // `decisions` and `parked` are the rows behind the Decide and Parked figures: with `needs`,
+        // `parked` is the rows behind the Parked figure: with `needs`,
         // every open ask is listed once.
         let out = serde_json::json!({
             "needs": home.needs,
-            "decisions": home.decisions,
             "parked": home.parked,
             "errors": home.errors,
             "figures": figures,
@@ -603,17 +602,10 @@ fn ci_hosts(args: &[String]) -> i32 {
         die(USAGE);
     }
     let paths = hub_core::builds::Paths::from_env();
-    let text = match hub_core::builds::read_text(&paths.jobs) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("hub ci hosts: {e}");
-            return 1;
-        }
-    };
-    let report = match hub_core::builds::pass_by_runner(&text, since, until, last) {
+    let report = match hub_core::builds::pass_by_runner(&paths.jobs, since, until, last) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("hub ci hosts: {}: {e}", paths.jobs.display());
+            eprintln!("hub ci hosts: {e}");
             return 1;
         }
     };
@@ -1224,11 +1216,12 @@ impl Routes {
             let _ = files.send(m);
         }
         let b = &self.boards;
-        let parts: [(bool, Msg); 9] = [
+        let parts: [(bool, Msg); 10] = [
             (touches(&|p| b.is_token_file(p)), Msg::TokenFiles),
             (touches(&|p| b.is_release_file(p)), Msg::ReleaseFile),
             (touches(&|p| b.is_build_file(p)), Msg::BuildFile),
             (touches(&|p| b.is_board_file(p)), Msg::BoardFiles),
+            (touches(&|p| b.is_fleet_file(p)), Msg::FleetFiles),
             (touches(&|p| b.is_due_file(p)), Msg::ShepherdFiles),
             (
                 touches(&|p| app::is_queue_file(&self.queue, p)),

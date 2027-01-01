@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub(super) fn env(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
+    fleet_base::var(k)
 }
 
 /// The exclusive queue lock, as lock took it; `Err` is the exit when it cannot be had.
