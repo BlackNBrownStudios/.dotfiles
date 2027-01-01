@@ -433,7 +433,7 @@ fn an_ask_beside_a_conflict_keys_its_fact_on_the_merge_base() {
         ("fork", "fedcba9876543210"),
     ]);
     let v = Verdict {
-        bucket: "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch".into(),
+        bucket: "NEEDS 1 pending ask(s), PR #9 conflicts with its base branch".into(),
         fin: false,
         blk: String::new(),
         stopat: String::new(),
@@ -443,7 +443,7 @@ fn an_ask_beside_a_conflict_keys_its_fact_on_the_merge_base() {
     let c = Cells::parse(&w).unwrap();
     assert_eq!(
         fact_step(&c, &v, &Fake::default()).fact,
-        "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch @b base fedcba987654"
+        "NEEDS 1 pending ask(s), PR #9 conflicts with its base branch @b base fedcba987654"
     );
 }
 
@@ -472,13 +472,8 @@ fn the_fact_carries_the_branch_the_head_or_the_merge_base_and_names_a_sibling_re
         "STALLED PR #9 red @b@0123456789ab"
     );
     assert_eq!(
-        fact_step(
-            &c,
-            &v("STALLED PR #9 conflicts with the default branch"),
-            &f
-        )
-        .fact,
-        "STALLED PR #9 conflicts with the default branch @b base fedcba987654"
+        fact_step(&c, &v("STALLED PR #9 conflicts with its base branch"), &f).fact,
+        "STALLED PR #9 conflicts with its base branch @b base fedcba987654"
     );
     // A sibling repo's PR is named as GitHub cross-references it, in the bucket and the blockers.
     let w = words(&[

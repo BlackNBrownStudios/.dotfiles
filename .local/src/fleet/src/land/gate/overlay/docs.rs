@@ -19,7 +19,7 @@ use super::{cut, die, fail, git, run, Gate};
 /// What the landing deletes besides `.local/bin` commands: file paths, and functions whose definitions go.
 #[derive(Debug, Default)]
 pub(super) struct Gone {
-    paths: Vec<String>,
+    pub(super) paths: Vec<String>,
     fns: Vec<String>,
 }
 

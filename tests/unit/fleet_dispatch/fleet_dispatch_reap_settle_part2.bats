@@ -138,7 +138,8 @@ load 'common'
   printf 'CLOSED -\n' > "$NOTES_FIXTURE/pr.8"
   # Each ref answers on its own repo: a -R holding the whole list (a space or a #) is a repo gh cannot read.
   printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.12"; printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.7"
-  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; case "$5" in *" "* | *"#"*) exit 1 ;; esac; cat "$NOTES_FIXTURE/pr.$3"'
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; case "$5" in *" "* | *"#"*) exit 1 ;; esac
+case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.$3" ;; esac'
   run cmd_reap
   assert_success
   [ -n "$(qitem review fix-crash)" ] || fail "an open second PR did not park it in review"

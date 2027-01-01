@@ -31,6 +31,7 @@ mod repeats;
 mod review;
 mod room;
 mod rules_changed;
+mod rules_dropped;
 mod rules_gates;
 mod rules_run;
 mod sample_run;

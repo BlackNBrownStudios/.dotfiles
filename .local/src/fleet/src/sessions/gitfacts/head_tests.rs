@@ -101,3 +101,97 @@ fn a_commit_a_blob_none_clone_lacks_reads_absent_not_lazy_fetched() {
     ));
     assert!(has_commit(&dir, &late));
 }
+
+/// The bucket of a finished session (quiet an hour, its item parked in review with PR #8158) on
+/// `dir`'s git_facts, and its conflicts cell.
+fn finished_bucket(p: &Pass, dir: &str) -> (String, String) {
+    let facts = git_facts(
+        p,
+        &Checkout {
+            dir,
+            edited: "",
+            foreign: "",
+            own: "",
+            tops: "",
+        },
+    );
+    // git dirty ahead pr state ci in_pr branch behind conflicts ...
+    let g: Vec<&str> = facts.split(' ').collect();
+    let mut args = vec!["idle", "0", "0", "0", "60"];
+    args.extend(&g[..7]);
+    args.extend([
+        "-",
+        "1/1",
+        "-",
+        g[9],
+        "-",
+        "-",
+        "-",
+        "review:ar-13211 pr 8158",
+    ]);
+    let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+    let rule = super::super::bucket::Rule {
+        idle_min: 10,
+        stale_min: 120,
+        hung: "HUNG".into(),
+        ended: "ENDED".into(),
+    };
+    let b = super::super::bucket::session_bucket(&super::super::bucket::Facts::new(&args), &rule);
+    (b, g[9].to_string())
+}
+
+/// ar-13408: #8158, stacked on #8058's branch, read STALLED on the conflict #8058 had with main
+/// though its session was finished. An open PR is measured against its own base.
+#[test]
+fn a_stacked_pr_conflicts_only_with_its_own_base() {
+    let (_r, dir) = repo("gf-stacked-r");
+    git(
+        &dir,
+        &["remote", "add", "origin", "https://github.com/o/r.git"],
+    );
+    let put = |file: &str, body: &str| {
+        std::fs::write(Path::new(&dir).join(file), body).unwrap();
+        git(&dir, &["add", file]);
+        git(&dir, &["commit", "-qm", body]);
+    };
+    let remote_ref = |name: &str, at: &str| {
+        git(
+            &dir,
+            &["update-ref", &format!("refs/remotes/origin/{name}"), at],
+        );
+    };
+    // feat/base (the other PR's branch) and main change `a` differently; feat/top is stacked on
+    // feat/base, whose later commit `moved` changes the file feat/top adds.
+    git(&dir, &["checkout", "-qb", "moved"]);
+    put("a", "base");
+    remote_ref("feat/base", "HEAD");
+    git(&dir, &["checkout", "-qb", "feat/top"]);
+    put("top", "top");
+    git(&dir, &["checkout", "-q", "moved"]);
+    put("top", "moved");
+    git(&dir, &["checkout", "-q", "main"]);
+    put("a", "main");
+    remote_ref("main", "HEAD");
+    git(&dir, &["remote", "set-head", "origin", "main"]);
+    git(&dir, &["checkout", "-q", "feat/top"]);
+    let head = remote::git(&dir, &["rev-parse", "HEAD"]).unwrap();
+    let c = Scratch::new("gf-stacked-c");
+    let cache = c.0.to_string_lossy().into_owned();
+    let key = runs::prs_key(&dir, &cache).unwrap();
+    let on = |base: &str| {
+        let row = format!("feat/top\t8158\tOPEN\tPASS\t{head}\t-\tfalse\t{base}\n");
+        std::fs::write(&key, row).unwrap();
+        finished_bucket(&super::super::fills::tests::pass(&cache, ""), &dir)
+    };
+    let done = "DONE PR #8158 parked for review, its item ar-13211 owns it";
+    let stalled = "STALLED PR #8158 conflicts with its base branch";
+    assert_eq!(on("feat/base"), (done.into(), "no".into()));
+    // A base this clone has not fetched is unknown, never main's answer.
+    assert_eq!(on("feat/unfetched"), (done.into(), "-".into()));
+    // NEGATIVE CONTROLS: the same head conflicts with main as its base, with no base in the store
+    // (the default branch), and with its own base once that moved on.
+    assert_eq!(on("main"), (stalled.into(), "yes".into()));
+    assert_eq!(on(""), (stalled.into(), "yes".into()));
+    remote_ref("feat/base", "moved");
+    assert_eq!(on("feat/base"), (stalled.into(), "yes".into()));
+}
