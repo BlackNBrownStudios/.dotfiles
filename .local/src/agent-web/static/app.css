@@ -662,7 +662,7 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .tbl tr.kb-rowcard:not(.tx) > td.wrap[data-role=glance] wbr { display: none; }
   .tbl tr:is(.sel, .picked).kb-rowcard > td:not([data-role=status]) { background: none; }
   /* A card's box is its left edge, a thumb wide; the header's own is hidden with it, so the bar offers the page. */
-  .tbl tr.kb-rowcard:has(> td > .tpick) { position: relative; padding-left: 44px; }
+  .tbl tr.kb-rowcard:has(> td > .tpick) { position: relative; padding-left: calc(11 * var(--sp-1)); }
   .tbl tr.kb-rowcard.picked { border-color: var(--accent); background: var(--accent-bg); }
   .tbl tr.kb-rowcard > td > .tpick { position: absolute; left: 0; top: 0; float: none; display: grid; place-items: center; width: 44px; height: 44px; margin: 0; }
   .tpickbar { padding-bottom: calc(var(--sp-2) + env(safe-area-inset-bottom, 0px)); }

@@ -104,7 +104,9 @@ function draw(data, open = null) {
 }
 const settle = () => new Promise((r) => setImmediate(r));
 // The same, once the rows it asked for have come back.
+// A page just opened: nothing an earlier test ticked is still selected.
 async function drawn(data, open) {
+  vm.runInContext("PICKED.clear()", ctx);
   draw(data, open);
   await settle(); await settle();
   return read();
@@ -702,7 +704,7 @@ test("the board draws the page the server sends with its pager, a write names th
   await settle();
   assert.ok(ctx.sent.some((s) => s.u === "/api/action/board-write" && JSON.parse(s.body).raw === "- [ ] r34"), "the action index is into the page sent");
   vm.runInContext(`bst.feed = { ...bst.feed, rows: [], table: { ...bst.feed.table, shown: 0 } }; bst.render();`, ctx);
-  assert.match(read().rows, /<div class="kb-card muted">No row on all\.<\/div>/, "on all with no search there is nothing to clear (table.test covers Show all)");
+  assert.match(read().rows, /<div class="kb-card muted" data-pnone>No row on all\.<\/div>/, "on all with no search there is nothing to clear (table.test covers Show all)");
 });
 
 test("the epics chip lists epics with their open and done rows as a link to those rows, and the task rows keep their epic cell", async () => {

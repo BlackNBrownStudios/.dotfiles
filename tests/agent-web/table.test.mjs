@@ -615,15 +615,15 @@ test("a first state that filters is a tile, lit when no state is set, so the vie
 
 test("an empty view names the chip and search that hide its rows, and its button clears both", () => {
   ctx.t = { total: 9, state: "", q: "  area:ui ", states: [{ name: "mine", n: 0 }, { name: "all", n: 9 }] };
-  assert.equal(run(`tblEmpty(t, "No rows.")`), '<div class="kb-card muted">No row on mine matches &quot;area:ui&quot;. <button type="button" class="btn sm" data-tall="all">Show all</button></div>');
+  assert.equal(run(`tblEmpty(t, "No rows.")`), '<div class="kb-card muted" data-pnone>No row on mine matches &quot;area:ui&quot;. <button type="button" class="btn sm" data-tall="all">Show all</button></div>');
   ctx.t = { total: 0, states: [] };
-  assert.equal(run(`tblEmpty(t, "No <rows>.", "empty")`), '<div class="empty">No &lt;rows&gt;.</div>', "an empty table has nothing to clear");
+  assert.equal(run(`tblEmpty(t, "No <rows>.", "empty")`), '<div class="empty" data-pnone>No &lt;rows&gt;.</div>', "an empty table has nothing to clear");
   ctx.t = { total: 3, state: "failed", q: "", states: [{ name: "active", n: 0 }, { name: "failed", n: 0 }] };
   assert.match(run(`tblEmpty(t, "")`), /No row on failed\. <button[^>]*data-tall="">Show active<\/button>/, "with no all chip it goes back to the first, and says so");
   ctx.t = { total: 3, state: "", q: "x", states: [{ name: "active", n: 0 }] };
   assert.match(run(`tblEmpty(t, "")`), /data-tall="">Clear search<\/button>/, "on the first chip only the search goes");
   ctx.t = { total: 3, state: "", q: "", states: [{ name: "active", n: 0 }, { name: "failed", n: 3 }] };
-  assert.equal(run(`tblEmpty(t, "")`), '<div class="kb-card muted">No row on active.</div>', "nothing to clear on the first chip with no search");
+  assert.equal(run(`tblEmpty(t, "")`), '<div class="kb-card muted" data-pnone>No row on active.</div>', "nothing to clear on the first chip with no search");
   ctx.e = { type: "click", target: { dataset: {}, closest: (s) => (s === "[data-tall]" ? { dataset: { tall: "all" } } : null) } };
   assert.deepEqual(JSON.parse(run("JSON.stringify(tblPatch(e))")), { s: "all", q: "" });
 });
