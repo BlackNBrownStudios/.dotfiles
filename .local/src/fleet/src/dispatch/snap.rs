@@ -14,7 +14,6 @@ use fleet_base::call::{need, Call};
 use fleet_base::json::{self, Value};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::OnceLock;
 
 /// The copy of `read` under `<scratch>/<name>.<key>`, taking it when there is none: a fresh key drops
 /// the copies under older ones. With no scratch dir or no key it reads now. A failed read is not kept.
@@ -127,11 +126,12 @@ fn worker_sessions(items: &[Value], me: &str) -> Vec<(String, String)> {
     out
 }
 
-/// What room-sessions prints and what it newly keeps. The workers are asked at once, each on its own thread: one after
-/// another, a reap's session read took the sum of their ssh times, the slowest step of a pass at 20% (ar-13230). `ask` is one ssh a worker: tmux has-session's
+/// What room-sessions prints and what it newly keeps. `ask` is one ssh a worker: tmux has-session's
 /// rc for each session in the order given, or a short answer when the ssh failed, read as live
 /// (cannot-tell is live, as session_live) and not kept. One ssh a session was 12.4 s of every kick
 /// round with 79 worker sessions (2026-12-07, ar-8066).
+///
+/// The workers are asked at once, one thread each: one after another, a reap's session read took the sum of their ssh times, 20% of a pass (2026-12-31, ar-13230).
 fn room(
     sessions: &[(String, String)],
     kept: &[String],
@@ -155,7 +155,7 @@ fn room(
             .map(|(host, list)| s.spawn(|| ask(host, list)))
             .collect();
         asks.into_iter()
-            .map(|a| a.join().unwrap_or_default())
+            .map(|a| a.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
             .collect()
     });
     for ((host, list), rcs) in targets.into_iter().zip(answers) {
@@ -213,9 +213,9 @@ pub(super) fn room_lines(items: &str, me: &str, keep: &str) -> Vec<String> {
         .lines()
         .map(str::to_owned)
         .collect();
-    let roster = OnceLock::new();
+    let roster = hosts::roster();
     let (out, new) = room(&sessions, &kept, |host, list| {
-        ask_worker(roster.get_or_init(hosts::roster), host, list)
+        ask_worker(&roster, host, list)
     });
     if !keep.is_empty() && !new.is_empty() {
         use std::io::Write;
