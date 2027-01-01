@@ -1025,20 +1025,27 @@ fn a_queue_read_that_fails_runs_the_gate() {
 #[test]
 fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not_make() {
     // ar-12458 review: a 502 read as "no tests.yml run" blamed CI for an outage.
-    let mut f = Fx::new("ov-ci-502");
-    core_head(&f);
-    let s = script();
-    s.on("actions/artifacts?name=fleet-bin", 1, "", "HTTP 502");
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let why = f.refused();
-    assert!(
-        why.contains(&format!(
-            "reading the fleet-bin artifacts for {}: HTTP 502",
-            short(&head)
-        )),
-        "{why}"
-    );
-    assert!(why.contains("nothing touched: re-run agent-land"), "{why}");
+    // The artifact list itself, then the head's own runs when the list does not name it (ar-13150).
+    for failed in ["actions/artifacts?name=fleet-bin", "runs?head_sha="] {
+        let mut f = Fx::new("ov-ci-502");
+        core_head(&f);
+        let s = script();
+        s.on(failed, 1, "", "HTTP 502");
+        no_ci(&s);
+        let head = g(&f.public, &["rev-parse", "HEAD"]);
+        let why = f.refused();
+        assert!(
+            why.contains(&format!(
+                "reading the fleet-bin artifacts for {}: HTTP 502",
+                short(&head)
+            )),
+            "{failed}: {why}"
+        );
+        assert!(
+            why.contains("nothing touched: re-run agent-land"),
+            "{failed}: {why}"
+        );
+    }
 }
 
 /// gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the inputs it
@@ -1128,24 +1135,6 @@ fn a_head_whose_run_is_older_than_the_artifact_list_lands_on_it_read_once_by_its
     );
     assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
     assert_eq!(s.count(&format!("runs?head_sha={head}")), 1);
-}
-
-#[test]
-fn a_head_off_the_artifact_list_whose_own_read_fails_is_said_as_the_failed_read() {
-    let mut f = Fx::new("ov-ci-old-502");
-    core_head(&f);
-    let s = script();
-    s.ok("actions/artifacts?name=fleet-bin", "");
-    s.on("runs?head_sha=", 1, "", "HTTP 502");
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let why = f.refused();
-    assert!(
-        why.contains(&format!(
-            "reading the fleet-bin artifacts for {}: HTTP 502",
-            short(&head)
-        )),
-        "{why}"
-    );
 }
 
 #[test]
