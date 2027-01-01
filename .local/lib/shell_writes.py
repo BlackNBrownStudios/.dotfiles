@@ -1,9 +1,10 @@
 """Which agent stores a shell file writes into, read from its text (agent-store-check --bash).
 
 A write is a redirect, or a command of WRITE_CMDS, whose path starts at a store: `$(store_dir <name>)`
-in either mode, `$(store_root)/<name>`, or a variable last assigned such a path (an `${X:-default}`
+in either mode, `$(store_root)/<name>`, or a variable last assigned such a path or looping over one (an `${X:-default}`
 around it is looked through). The file is read top to bottom, so a variable set to another path stops
-counting. Not followed: a path a function prints or takes as an argument, or one a sourced file sets.
+counting. Not followed: a path a function prints or takes as an argument, one a sourced file sets, a
+relative path after `cd` into a store, a path on a pipe (`xargs`), and a command WRITE_CMDS lacks (`dd`, `find`).
 """
 import re
 
@@ -22,10 +23,12 @@ WRITE_CMDS = {"mkdir": "all", "touch": "all", "rm": "all", "rmdir": "all", "tee"
               "mv": "all", "sed": "all", "cp": "last", "ln": "last", "install": "last"}
 EVENT_RE = re.compile(
     r"\blocal\s+(?P<local>\w+(?:\s+\w+)*)(?=\s*(?:;|$))"
+    r"|\bfor\s+(?P<loop>\w+)\s+in\s+"
     r"|(?<![\w$.{-])(?P<var>\w+)=(?!=)"
     r"|(?<![-=<>])(?P<redirect>>>?\|?)(?![&>(])\s*"
     r"|(?<![\w./$-])(?P<cmd>" + "|".join(WRITE_CMDS) + r")(?=\s)")
-WORD_RE = re.compile(r"""\s*((?:"(?:\\.|[^"\\])*"|'[^']*'|\$\([^()]*\)|\\.|[^\s;|&()<>"'])+)""")
+# A word, but not the descriptor number of a redirect (`2>/dev/null`), which ends the operands.
+WORD_RE = re.compile(r"""\s*(?!\d+[<>])((?:"(?:\\.|[^"\\])*"|'[^']*'|\$\([^()]*\)|\\.|[^\s;|&()<>"'])+)""")
 
 
 def store_at(text, at, held):
@@ -67,8 +70,8 @@ def store_writes(lines):
                 for v in m["local"].split():
                     held.pop(v, None)
                 continue
-            if m["var"]:
-                held[m["var"]] = store_at(line, m.end(), held)
+            if m["var"] or m["loop"]:
+                held[m["var"] or m["loop"]] = store_at(line, m.end(), held)
                 continue
             for at in [m.end()] if m["redirect"] else written_at(line, m.end(), m["cmd"]):
                 store = store_at(line, at, held)

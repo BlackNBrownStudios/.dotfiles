@@ -183,15 +183,18 @@ reg() {
   printf "$sh"'s="$(store_root)"\nmv /tmp/x "$s/holds/x"\n' >"$R/.local/bin/w-root"
   printf "$sh"'d="$(store_dir holds)"\ncp /tmp/x \\\n  "$d/x"\n' >"$R/.local/bin/w-cp"
   printf 'f() {\n  local d; d="$(agent-core store dir holds)"\n  sed -i s/a/b/ "$d/x"\n}\n' >"$R/.local/src/tool/w-sed.sh"
+  # A redirect's descriptor is no operand, and a loop over a store's files holds paths in it.
+  printf "$sh"'d="$(store_dir holds)"\ncp /tmp/x "$d/x" 2>/dev/null || true\n' >"$R/.local/bin/w-fd"
+  printf "$sh"'d="$(store_dir holds)"\nfor f in "$d"/*; do rm -f "$f"; done\n' >"$R/.local/bin/w-loop"
   stage
   run "$CHECK" check --bash --root "$R"
   assert_failure 1
-  for f in bin/w-direct bin/w-var bin/w-root bin/w-cp src/tool/w-sed.sh; do
+  for f in bin/w-direct bin/w-var bin/w-root bin/w-cp bin/w-fd bin/w-loop src/tool/w-sed.sh; do
     assert_line --partial "FAIL .local/$f: a shell file writes the store 'holds' (\`"
   done
-  assert_equal "${#lines[@]}" 5
+  assert_equal "${#lines[@]}" 7
   # Listing one does not make it a writer: the store still has to name it.
-  git -C "$R" rm -q --cached .local/bin/w-var .local/bin/w-root .local/bin/w-cp .local/src/tool/w-sed.sh
+  git -C "$R" rm -q --cached .local/bin/w-var .local/bin/w-root .local/bin/w-cp .local/bin/w-fd .local/bin/w-loop .local/src/tool/w-sed.sh
   reg '.bash_writers[".local/bin/w-direct"] = "glue"'
   run "$CHECK" check --bash --root "$R"
   assert_failure 1
