@@ -2,6 +2,7 @@
 
 use super::*;
 use agent_core::day::{self, Day};
+use chrono::Local;
 
 /// A sheet row as [`row_of`] takes it: its 1-based line, text and details.
 pub(super) type Row<'a> = (usize, &'a str, Vec<String>);
