@@ -32,7 +32,7 @@ Every table takes these unless its tab's section below says otherwise.
 |---|---|
 | Enter | Open the selected row; on PROPOSALS the stream's table, then the record |
 | `a` / `d` | On a proposal: accept / reject it |
-| `F` | Queue a fix for the selected red |
+| `F` | Queue a fix for Since last night's next bad area with none queued, whatever row is selected |
 
 ## Daily
 
