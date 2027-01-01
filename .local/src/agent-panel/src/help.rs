@@ -57,7 +57,7 @@ const LEGEND: &[(&str, &str)] = &[
     ("\x1b[1;31m!\x1b[0m", "waiting at a prompt or dialog"),
     ("\x1b[1;33m~\x1b[0m", "busy"),
     ("\x1b[1;32m✓\x1b[0m", "idle"),
-    ("\x1b[35mP\x1b[0m / M", "plan mode / manual mode"),
+    ("\x1b[35mPLAN\x1b[0m / MANUAL", "its permission mode"),
     ("\x1b[34mA\x1b[0m", "holds a pending ask"),
     (
         "45m",
