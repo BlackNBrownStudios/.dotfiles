@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use super::calls::{lost, LIB};
+use super::calls::{lost, LIB, SRC};
 use super::{cut, die, fail, git, run, Gate};
 
 /// What the landing deletes besides `.local/bin` commands: file paths, and functions whose definitions go.
@@ -105,10 +105,10 @@ pub(super) fn named(
     changed: &[String],
 ) -> Gate<Vec<String>> {
     // A bare command name counts only when it is a word no doc uses otherwise (`agentctl-inbox-triage`, not `status`);
-    // a plain one is read by its `.local/bin` path, which `gone` lists, and so is every file of LIB.
+    // a plain one is read by its `.local/bin` path, which `gone` lists, and so is every file of LIB and SRC.
     let mut names: BTreeSet<String> = lost(public, private, changed)
         .into_iter()
-        .filter(|p| !p.starts_with(LIB))
+        .filter(|p| !p.starts_with(LIB) && !p.starts_with(SRC))
         .map(|p| p.rsplit('/').next().unwrap_or(p))
         .filter(|n| distinct(n))
         .map(str::to_string)

@@ -9,6 +9,7 @@
 
 use super::Ctx;
 use agent_core::files::{flock_polled, Mode};
+use std::fs::File;
 use std::time::Duration;
 
 /// The least seconds between two background coordination commits on one host.
@@ -42,18 +43,26 @@ fn pace_for(ctx: &Ctx, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) -> 
         .write(true)
         .open(ctx.sync_dir.join("pace-wait"));
     let Ok(file) = open else { return true };
-    let _lock = match flock_polled(file, Mode::Exclusive, 0) {
-        Ok(Some(f)) => f,
+    match flock_polled(file, Mode::Exclusive, 0) {
+        Ok(Some(held)) => wait_out(ctx, &held, pace, now, wait),
         Ok(None) => return false,
         Err(_) => return true,
-    };
+    }
+    true
+}
+
+/// Wait until `pace` has passed since the last carrying commit, then let `held` go.
+fn wait_out(ctx: &Ctx, held: &File, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) {
     loop {
         let at = now();
         match left(last_carrying(ctx, at - pace), at, pace) {
-            0 => return true,
+            0 => break,
             s => wait(s),
         }
     }
+    // By name, not by the drop: a child another thread has forked and not yet exec'd holds a copy of the descriptor,
+    // and only an unlock frees the lock for every copy. lossy: the drop is then the release.
+    let _ = held.unlock();
 }
 
 /// A write under [`URGENT`] is not committed yet.
@@ -171,6 +180,17 @@ mod tests {
             }
         };
         assert_eq!(paced(&ctx, T + 20, renew), (true, vec![40, 50]));
+    }
+
+    #[test]
+    fn a_sync_done_waiting_frees_the_lock_a_forked_child_still_has_open() {
+        let t = Scratch::new("pace-forked");
+        let ctx = store(&t.0, "h store-sync now x", T);
+        let held = agent_core::files::flock(&ctx.sync_dir.join("pace-wait")).unwrap();
+        let _childs_copy = held.try_clone().unwrap();
+        wait_out(&ctx, &held, 60, || T + 60, |_| panic!("waited"));
+        drop(held);
+        assert_eq!(paced(&ctx, T + 60, |_| ()), (true, vec![]));
     }
 
     #[test]

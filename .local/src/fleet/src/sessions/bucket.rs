@@ -26,7 +26,7 @@ pub struct Rule {
 ///                <main_red: workflows this session's merged PR is a suspect for, or -> \
 ///                <phases: - (no plan file) | missing (a recorded plan file that is nowhere) | none (no checklist) | done/total> <next phase|-> \
 ///                <conflicts: yes|no|- (merging the default branch in would conflict)> \
-///                <open job: gate|queue|marked|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait, marked a fleet-sessions gate-run; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
+///                <open job: gate|queue|marked|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait, marked a fleet-sessions gate-run; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or an event_wait (gh event listen, journalctl -f, systemctl wait); ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
 ///                <dirty names: the first dirty paths, shown beside the count, or -> \
 ///                <landed: this session's own PRs ("#N,#M") when its transcript names a merged one,
 ///                 none open and every state known (a closed one was replaced or dropped), else

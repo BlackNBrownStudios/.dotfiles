@@ -31,8 +31,9 @@ use crate::md;
 use crate::status;
 use crate::sweep;
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::{Context, Result};
-use chrono::{Local, NaiveDate};
+use chrono::Local;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -45,13 +46,13 @@ mod scaffold;
 use scaffold::*;
 
 pub fn today_path(p: &Profile) -> PathBuf {
-    let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    let today = day::text(day::today());
     p.daily.join(format!("{today}.md"))
 }
 
 /// Today's refs subdirectory for this profile (`<refs>/<YYYY-MM-DD>`).
 pub fn today_refs_dir(p: &Profile) -> PathBuf {
-    let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    let today = day::text(day::today());
     p.refs.join(today)
 }
 
@@ -83,16 +84,13 @@ pub fn resolve_path(p: &Profile, target: &str) -> Option<PathBuf> {
         "projects" => p.projects.clone()?,
         "captures" => p.captures.clone(),
         "inbox" => p.inbox(),
-        "captures-today" => p.captures.join(format!(
-            "{}.md",
-            Local::now().date_naive().format("%Y-%m-%d")
-        )),
+        "captures-today" => p.captures.join(format!("{}.md", day::text(day::today()))),
         _ => return None,
     })
 }
 
 pub fn run(p: &Profile, log: &Logger) -> Result<()> {
-    let today = Local::now().date_naive();
+    let today = day::today();
     fs::create_dir_all(&p.daily)
         .with_context(|| format!("creating daily dir {}", p.daily.display()))?;
     ensure_backlogs(p, log)?;
@@ -132,8 +130,8 @@ pub fn run(p: &Profile, log: &Logger) -> Result<()> {
     Ok(())
 }
 
-fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Result<()> {
-    let today_s = today.format("%Y-%m-%d").to_string();
+fn create_note(p: &Profile, log: &Logger, today: Day, note: &Path) -> Result<()> {
+    let today_s = day::text(today);
     let Carried {
         mut focus_keep,
         focus_defer,
@@ -191,7 +189,7 @@ struct Carried {
 }
 
 /// Read the latest note before `today_s` and carry its open Focus items and phone section.
-fn carry_from_prev(p: &Profile, today: NaiveDate, today_s: &str) -> Result<Carried> {
+fn carry_from_prev(p: &Profile, today: Day, today_s: &str) -> Result<Carried> {
     let mut c = Carried::default();
     let Some(prev) = latest_prev(&p.daily, today_s)? else {
         return Ok(c);
@@ -339,7 +337,7 @@ const PARK_DAYS: i64 = 7;
 /// in its priority lane with the date still on it. One with no `#due`, or a stale one from
 /// before the last note (parked again after it came back), gets a fresh one `PARK_DAYS` out.
 /// Only a top-level row: an indented one moves with its parent.
-fn follow_up(line: &str, today: NaiveDate, prev_date: NaiveDate) -> String {
+fn follow_up(line: &str, today: Day, prev_date: Day) -> String {
     if !md::is_parked(line) || line.starts_with(char::is_whitespace) {
         return line.to_string();
     }
@@ -348,7 +346,7 @@ fn follow_up(line: &str, today: NaiveDate, prev_date: NaiveDate) -> String {
         Some(due) if due > prev_date => md::unpark(line),
         _ => md::add_tag(
             &md::split_due(line).0,
-            &md::due_tag(today + chrono::Duration::days(PARK_DAYS), today),
+            &md::due_tag(day::add(today, PARK_DAYS), today),
         ),
     }
 }
@@ -376,7 +374,7 @@ fn unseen(lines: Vec<String>, seen: &mut std::collections::HashSet<String>) -> V
 /// one blank (or the human's own `---`) before a task where they left a group break between
 /// rows of one lane. A lane heading or the sweep's rule above `### Done` ends a break, so the
 /// sweep's own spacing never carries.
-fn carry_focus(lines: &[String], today: NaiveDate, prev_date: NaiveDate) -> Vec<String> {
+fn carry_focus(lines: &[String], today: Day, prev_date: Day) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut under_open = false;
     let mut gap: Option<&'static str> = None;
@@ -412,8 +410,8 @@ fn carry_focus(lines: &[String], today: NaiveDate, prev_date: NaiveDate) -> Vec<
 /// Partition carried lines into `(keep, defer)`: a task dated more than `LEAD_DAYS`
 /// ahead is deferred to the scheduled backlog; undated, due-soon, overdue and parked stay
 /// (a parked task waits in the note's `### Parked`, where the human can see it).
-fn route_by_due(lines: &[String], today: NaiveDate) -> (Vec<String>, Vec<String>) {
-    let horizon = today + chrono::Duration::days(LEAD_DAYS);
+fn route_by_due(lines: &[String], today: Day) -> (Vec<String>, Vec<String>) {
+    let horizon = day::add(today, LEAD_DAYS);
     let mut keep = Vec::new();
     let mut defer = Vec::new();
     let mut deferring = false;
@@ -462,8 +460,8 @@ fn route_by_due(lines: &[String], today: NaiveDate) -> (Vec<String>, Vec<String>
 /// Surfaced lines get a fresh created stamp and lose an `(every:…)` token, so a surfaced
 /// copy is an ordinary task and the master line keeps its trigger. A date stays on the
 /// surfaced task as its visible `#due` tag ([`md::stamp_line`]).
-fn promote_schedule(content: &str, today: NaiveDate) -> (Vec<String>, String) {
-    let horizon = today + chrono::Duration::days(LEAD_DAYS);
+fn promote_schedule(content: &str, today: Day) -> (Vec<String>, String) {
+    let horizon = day::add(today, LEAD_DAYS);
     let mut promoted = Vec::new();
     let mut out: Vec<String> = Vec::new();
     let mut in_active = false;
@@ -515,7 +513,7 @@ fn latest_prev(dir: &Path, today_s: &str) -> Result<Option<PathBuf>> {
         let path = entry?.path();
         if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
             if path.extension().and_then(|e| e.to_str()) == Some("md")
-                && is_date(stem)
+                && day::parse(stem).is_some()
                 && stem != today_s
             {
                 dates.push(path);
@@ -526,13 +524,9 @@ fn latest_prev(dir: &Path, today_s: &str) -> Result<Option<PathBuf>> {
     Ok(dates.pop())
 }
 
-fn is_date(s: &str) -> bool {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
-}
-
-fn file_date(path: &Path) -> Option<NaiveDate> {
+fn file_date(path: &Path) -> Option<Day> {
     let stem = path.file_stem()?.to_str()?;
-    NaiveDate::parse_from_str(stem, "%Y-%m-%d").ok()
+    day::parse(stem)
 }
 
 /// Render the Sentinel registry for the daily note: a one-line roster summary, then a

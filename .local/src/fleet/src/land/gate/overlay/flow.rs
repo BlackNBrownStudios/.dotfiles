@@ -491,6 +491,28 @@ fn a_head_that_deletes_a_lib_a_private_script_still_sources_is_refused() {
 }
 
 #[test]
+fn a_head_that_deletes_a_tools_own_script_a_private_conf_still_runs_is_refused() {
+    // ar-13437: #8108 deleted .local/src/claude-recall/warm.sh while recall-warm.conf ran it, and each run exited 127.
+    let mut f = Fx::new("ov-calls-src");
+    f.private_main("a\nb\n");
+    f.private_main_has(CONF, "COMMAND=\"$HOME/.local/src/recall/tool\"\n");
+    // Another tool's script of the same name is no call of this one.
+    f.private_main_has(
+        ".local/bin/other",
+        "#!/bin/sh\n\"$HOME/.local/src/other/tool\"\n",
+    );
+    f.head_deletes(".local/src/recall/tool", TOOL);
+    let why = f.refused();
+    assert!(
+        why.contains(&format!(
+            "calls: private {CONF} runs .local/src/recall/tool"
+        )),
+        "{why}"
+    );
+    assert!(!why.contains("private .local/bin/other"), "{why}");
+}
+
+#[test]
 fn the_same_deletion_lands_once_the_private_half_is_on_main() {
     let mut f = Fx::new("ov-calls-landed");
     f.private_main("a\nb\n");
