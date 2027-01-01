@@ -11,23 +11,14 @@ pub fn failed(c: &Ctx, why: &str) -> Gate {
     fail("merge", why)
 }
 
-/// The merge queue read the PR conflicting with the base (pr-merge status 3: mergeable CONFLICTING with auto-merge set,
-/// which GitHub never enqueues, or a merge_conflict removal). It exits 3 as queue_conflict does, so the session merges the
+/// The enqueued PR reads conflicting with the base (pr-merge status 3: mergeable CONFLICTING with auto-merge set, which
+/// GitHub never enqueues). It exits 3 as queue_conflict does, so the session merges the
 /// base in and re-runs, never a re-run of an exit 1 (#6095, ar-10224).
 pub fn conflicted(c: &Ctx, why: &str) -> Gate {
     reland(c, why);
     eprintln!("agent-land: {why}");
     c.land_failed("conflict", why);
     Err(Stop::Exit(3)) // mechanism: agent-land's merge-conflict exit
-}
-
-/// The merge queue entry was removed by hand (pr-merge status 7). It exits 7, never the 1 of a queue timeout, so a
-/// retry loop does not enqueue the PR again against the person's hold; the re-run is the person's call.
-/// No `reland`, on purpose: a land-step item would re-enqueue the PR the person just took out.
-pub fn hand_removed(c: &Ctx, why: &str) -> Gate {
-    eprintln!("agent-land: {why}");
-    c.land_failed("merge", why);
-    Err(Stop::Exit(crate::land::queue::HAND_REMOVED))
 }
 
 /// On a validate pass (`--verdict pass`) whose author item waits on an unrelated ask (queued/ with an `ask:` hold),

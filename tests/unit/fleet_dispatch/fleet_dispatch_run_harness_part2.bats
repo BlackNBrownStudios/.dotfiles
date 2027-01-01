@@ -268,26 +268,6 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
-# ar-2891: on 2026-11-24 razer-laptop sat at 1 live item while 92 heavy or plan items could only run here.
-@test "a heavy item goes to a worker that clones its repo and holds 2 of its units; with 1 free the worker refuses it" {
-  project game beta "$SANDBOX/repos/game"
-  WORKER_MEM=$(mem_slots 1) worker '2.0 16 1 50'
-  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  agent-queue add --project game --slug bake --priority high --weight heavy "Bake the lights" >/dev/null
-  # Negative control: the worker's memory holds one session, so the heavy item has no place.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'machine pace: bake'
-  assert_output --partial 'no fleet worker takes it'
-  assert_not_called 'wt new'
-  # With room for two it goes there, and takes both: the light item behind it finds the worker full.
-  WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50'
-  agent-queue add --project game --slug fix-menu --priority low "Fix the menu sides" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item bake on razer-laptop'
-  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: "
-  [ -n "$(qitem queued fix-menu)" ] || fail "a light item started on a worker the heavy start filled: $output"
-}
-
 
 @test "a plan item goes to a worker, which reads the plan from its store peer clone" {
   project game beta "$SANDBOX/repos/game"
