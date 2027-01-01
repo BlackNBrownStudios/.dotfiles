@@ -26,7 +26,7 @@ use super::reconcile::{
 };
 use super::settle::{self as witness, launcher};
 use super::settle_tree::{
-    fleet_paused, handoff_ended, land_started, reap_settle, settle_row, settle_sessionless,
+    handoff_ended, land_started, machine_down, reap_settle, settle_row, settle_sessionless,
 };
 use super::switch::{reap_item, Pass};
 use super::{askhome, heldrows, key_text, partial, sys};
@@ -324,7 +324,7 @@ fn reap_steps(pass: &mut Pass, limits: &Limits) {
     }
     mark(pass, "reap landed");
     // A queued item's merged GitHub PR goes to a headless agent-land, whose finish files its After deploy: steps (ar-12298).
-    let why = fleet_paused().unwrap_or_else(|| machine_why(pass));
+    let why = machine_down().unwrap_or_else(|| machine_why(pass));
     let wait = pass
         .reap_watch_busy
         .unwrap_or(limits.watch_wait)

@@ -220,6 +220,14 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
   assert_success
   assert_output --partial 'kick: held (agent-hold dispatch)'
   assert_not_called 'wt new'
+  # A green PR's land is finished work, so the green reap still starts under the hold (ar-13075).
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"'
+  touch "$FLEET_DISPATCH_DIR/.green"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_called 'unit=fleet-dispatch-reap'
+  [ ! -e "$FLEET_DISPATCH_DIR/.green" ] || fail "the held kick left the green marker unread"
+  assert_not_called 'wt new'
   stub agent-hold 'exit 0'
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
