@@ -467,14 +467,15 @@ pub fn run(p: &crate::config::Profile, cmd: crate::cli::Cmd) -> anyhow::Result<i
     print(p, json, window)
 }
 
+/// The window `--steps` reads when `--from` is not given, which the `24h` columns are named for.
+const DEFAULT_WINDOW: SignedDuration = SignedDuration::from_hours(24);
+
 /// `notes log --steps`: one line per step, or with `--json` one object,
 /// `{since, items_since, from, to, steps}`. The window is (`from`, `to`], `to` defaulting to now
 /// and `from` to 24 hours before `to`; a `from` after `to` exits 2.
 pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Result<i32> {
     let to = w.to.unwrap_or_else(ZonedDateTime::now);
-    let from = w
-        .from
-        .unwrap_or_else(|| &to - SignedDuration::from_hours(24));
+    let from = w.from.unwrap_or_else(|| &to - DEFAULT_WINDOW);
     if from > to {
         eprintln!(
             "notes log --steps: --from {} is after --to {}",
@@ -499,7 +500,7 @@ pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Resul
         return Ok(0);
     }
     // The column says 24h only when the window is the default one.
-    let (i, o) = if to.duration_since(&from) == SignedDuration::from_hours(24) {
+    let (i, o) = if to.duration_since(&from) == DEFAULT_WINDOW {
         ("in24h", "out24h")
     } else {
         ("inwin", "outwin")
