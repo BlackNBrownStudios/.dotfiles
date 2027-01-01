@@ -4,7 +4,6 @@
 //! The transcript lookup and the live-process read are agent-core's (`session::transcript`,
 //! `live`); the workers' rows are worker_rows.rs's.
 
-use super::sys;
 use crate::child::{self, Opt};
 use crate::session_registry::file;
 use crate::worker_rows::row_of;
