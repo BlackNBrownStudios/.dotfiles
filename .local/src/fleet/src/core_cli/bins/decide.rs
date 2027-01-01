@@ -119,6 +119,7 @@ fn place(a: &[&str]) -> i32 {
         Ok(()) => {
             // The stamp a cargo success leaves (build_crate): these files are the build at this key, so a served crate CI put
             // in place reads current (served_preempt) and cargo does not build it again.
+            // lossy: the stamp only saves a rebuild; without it the next run builds again
             let _ = std::fs::write(stamp, format!("{key} {names}\n"));
             return say("installed", "-", &st.encode());
         }

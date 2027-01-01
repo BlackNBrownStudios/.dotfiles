@@ -150,6 +150,7 @@ impl Ctx {
             failed_out: cache.join(format!("build-failed.{}", std::process::id())),
             cache,
         };
+        // lossy: the record starts empty; a missing file reads as no failures, as the bash did
         let _ = std::fs::write(&ctx.failed_out, "");
         Some(ctx)
     }

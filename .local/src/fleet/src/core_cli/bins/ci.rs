@@ -136,6 +136,7 @@ fn gh_read(cmd: &mut Command) -> (i32, String, String) {
         .and_then(|c| clock_epoch(c, now))
         .filter(|at| *at > now);
     if let (Some(h), Some(at)) = (held, at) {
+        // lossy: the hold only paces the next try; a missed write means one early retry
         let _ = agent_core::files::replace_mode(&h, format!("{at} {why}\n").as_bytes(), 0o644);
     }
     (rc, out, why)
