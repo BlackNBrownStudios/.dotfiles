@@ -46,7 +46,7 @@ the prediction once it does. Model-free; the shepherd only reads it.
                                a diff against BASE (default origin/main) added with none: 1 when any; --check fails a gate row with no valid
                                asked_by, or an agent-asked routes: human row that no removal item covers;
                                --dropped lists each clause of the RULES_DROPPED ledger still in its source with verdict open,
-                               or check or judgment and no reason, then dropped_open=N; a missing ledger or source is exit 2;
+                               or check or judgment and no reason, then dropped_open=N; a missing ledger or source, an unspelled verdict or a line with no anchor is exit 2, open lines alone exit 0;
                                --changed lists every rule line a PR merged since SINCE (epoch or a date) added
                                or removed, read from GitHub, one tab-separated line each (the briefing's list);
                                --new lists the gate rows whose `added` date is in the window (default the last 7 days),

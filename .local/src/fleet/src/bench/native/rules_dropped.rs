@@ -3,7 +3,8 @@
 //! its anchor is still in its source and its verdict is `open` (or absent), or is `check` or `judgment`
 //! with an empty reason. One `source<TAB>anchor` line each, then `dropped_open=N`. A ledger that is not
 //! there, or a source that is not here, is an error: a count of 0 must mean nothing is open, never
-//! that nothing was read (ar-13468).
+//! that nothing was read (ar-13468). A verdict spelled `Open` or `open ` and a line with no anchor are
+//! errors too, not settled. The count is a report: exit 0 with lines open, 2 on a read error.
 
 use super::{conf, io};
 use crate::bench::rules::{home_sub, text_or_empty};
@@ -22,6 +23,16 @@ fn open_lines(ledger: &Path, home: &str) -> Result<Vec<String>, String> {
         let source = text_or_empty(row, "source")?;
         let held = held.ok_or_else(|| format!("{source} is not a file here"))?;
         let verdict = text_or_empty(row, "verdict")?;
+        if ["open", "check", "judgment"].contains(&verdict.trim().to_lowercase().as_str())
+            && !["open", "check", "judgment"].contains(&verdict.as_str())
+        {
+            return Err(format!(
+                "{source}: verdict {verdict:?} is not spelled as written"
+            ));
+        }
+        if text_or_empty(row, "anchor")?.is_empty() {
+            return Err(format!("{source}: a line with no anchor"));
+        }
         let settled = match verdict.as_str() {
             "" | "open" => false,
             "check" | "judgment" => !text_or_empty(row, "reason")?.trim().is_empty(),
@@ -82,6 +93,26 @@ mod tests {
             open,
             vec![format!("{s}\tkeep this line"), format!("{s}\tthird clause")]
         );
+    }
+
+    #[test]
+    fn a_misspelled_verdict_or_empty_anchor_is_an_error() {
+        let d = Scratch::new("dropped-bad");
+        let home = d.0.display().to_string();
+        let src = d.0.join("r.md");
+        std::fs::write(&src, "x\n").expect("source");
+        let ledger = d.0.join("l.jsonl");
+        for (anchor, verdict) in [("x", "Open"), ("", "open")] {
+            std::fs::write(
+                &ledger,
+                format!(
+                    "{{\"source\":\"{}\",\"anchor\":\"{anchor}\",\"verdict\":\"{verdict}\"}}\n",
+                    src.display()
+                ),
+            )
+            .expect("ledger");
+            assert!(open_lines(&ledger, &home).is_err());
+        }
     }
 
     #[test]
