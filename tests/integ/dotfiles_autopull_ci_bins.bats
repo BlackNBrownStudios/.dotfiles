@@ -34,7 +34,7 @@ case "$*" in
     [ ! -d "$SANDBOX/artifact/$name" ] || jq -r "$4" "$SANDBOX/artifacts.json" ;;
   'api repos/'*'/actions/workflows/main-bins.yml/runs'*)
     [ ! -f "$SANDBOX/runs.json" ] || jq -r "$4" "$SANDBOX/runs.json" ;;
-  'run view 8 '*)
+  'api repos/'*'/actions/runs/8 '*)
     # CI's run 8 is open until the test writes to its fifo
     read -r _ <"$SANDBOX/run8" && echo 'completed https://github.test/runs/8 success' ;;
   'run download 7 '*)

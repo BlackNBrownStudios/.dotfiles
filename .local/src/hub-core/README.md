@@ -18,6 +18,12 @@ Flow's dispatch panel is described by `flow::controls`: Dispatch now (the last p
 
 The CI readers separate pool counts and machine rows (`ci`), pipeline triggers, schedules and history (`pipelines`), run tests, artifacts and release channels (`run_page`), and release consistency checks (`release_graph`). The run page checks declared workflows in one helper before loading tests or builds. Case ingestion reads each artifact through `cases/load.rs`; `hub-cases` keeps scoring separate from writing and printing its result. These boundaries preserve the existing outputs and test assertions.
 
+Page figures and states use `view::Tile`; explanatory sentences use `Part::line` or `Part::lines` with `Tone::Plain`. Reader errors use `home_view::errors`, which preserves the full error in a warning tile. The source contract test in `view::sentence_tests` rejects toned line calls and labelled callers so the plain-sentence API migration can land separately.
+
+| Symptom | Check |
+|---|---|
+| A page shows a small coloured figure or status | Check its hub-core page description. Move the figure or status into a tile; leave explanatory prose as a plain sentence. |
+
 ## Writes
 
 Board edits, project focus and switches, and queue add and priority changes run through `action_table::run` in the web and TUI. The `board-write` row uses `tasks::Write` validation and exact row matching; `project-focus` uses `projects::prio_argv`. Each execution writes one audit entry through the action table. The CLI exposes the same rows as `kblab board write` and `kblab project focus`.

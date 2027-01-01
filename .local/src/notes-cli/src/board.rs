@@ -478,6 +478,11 @@ struct FeedRow {
     /// detail line, and not exempt ([`crate::projects::needs_brief`], doctor's `no brief`).
     /// False on every other lane and on a closed row.
     unbriefed: bool,
+    /// Why the agent board's ready check ([`project_tasks::unready`]) would refuse this open agent row, one
+    /// reason per rule it fails: what `kblab item where` reports, so no reader keeps a copy of the rules.
+    /// Absent when it is ready, on every other lane and on a closed row.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unready: Vec<String>,
     /// The slug of the row's `#why/<slug>`: why it has its priority, one of
     /// `priority-reasons.tsv`. None for a row with no reason.
     prio_why: Option<String>,
@@ -871,6 +876,15 @@ fn unbriefed(owner: Option<Lane>, line: &str, details: &[String]) -> bool {
         && crate::projects::needs_brief(line, details)
 }
 
+/// Why the ready check refuses an open agent-owned row; empty on any other row.
+fn unready(owner: Option<Lane>, line: &str, details: &[String]) -> Vec<String> {
+    if owner == Some(Lane::Agent) && md::is_open_task(line) {
+        project_tasks::unready(line, details)
+    } else {
+        Vec::new()
+    }
+}
+
 /// The sheet section a sheet row sits in: `done` once checked, else its open section.
 fn sheet_section(line: &str) -> &'static str {
     if md::is_checked(line) {
@@ -894,7 +908,6 @@ fn feed_row(
     details: Vec<String>,
     today: chrono::NaiveDate,
 ) -> FeedRow {
-    let words: Vec<&str> = md::PRIORITIES.iter().map(|(w, _, _)| *w).collect();
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
     let cased = md::find_hashtags_cased(head);
     let all: Vec<String> = cased.iter().map(|t| t.to_lowercase()).collect();
@@ -907,7 +920,7 @@ fn feed_row(
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
         .zip(cased)
-        .filter(|(t, _)| !words.contains(&t.as_str()) && !is_field_tag(t))
+        .filter(|(t, _)| !md::is_priority(t) && !is_field_tag(t))
         .unzip();
     let rank = crate::rank::aimed(line, today, o.aim);
     FeedRow {
@@ -924,6 +937,7 @@ fn feed_row(
         ask,
         tags_cased,
         unbriefed: unbriefed(o.owner, line, &details),
+        unready: unready(o.owner, line, &details),
         details,
         automation: true,
         untriaged: md::task_priority(line).is_none(),

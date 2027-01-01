@@ -2,7 +2,7 @@
 //! field a value the schema lists, each kind the fields it needs and none it forbids, every
 //! `process_match` an ERE and every `item_match` a jq filter, no harness in two profiles and one default.
 //! `fleet-dispatch store run-types-check` runs it (dispatch/profiles.rs), and CI holds the checked-in
-//! file to it (`fleet_dispatch_run_types.bats`). Each fault is one line; none is a file a reader may use.
+//! file to it (`the_checked_in_file_passes`). Each fault is one line; none is a file a reader may use.
 
 use crate::ask::sys::{run, Opt};
 use fleet_base::ere::Ere;
@@ -288,49 +288,232 @@ mod tests {
         fleet_base::json::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
     }
 
-    fn with(edit: impl FnOnce(&mut Value)) -> Vec<String> {
+    /// The checked-in file with each `(path, json)` set, an empty json removing the key.
+    fn with(edits: &[(&str, &str)]) -> Value {
         let mut doc = real();
-        edit(&mut doc);
-        faults(&doc)
+        for (path, json) in edits {
+            let (at, key) = path.rsplit_once('/').unwrap();
+            let parent = at.split('/').fold(&mut doc, |v, k| {
+                let Value::Obj(kv) = v else {
+                    panic!("{path}: no object at {k}")
+                };
+                &mut kv.iter_mut().find(|(n, _)| n == k).unwrap().1
+            });
+            match *json {
+                "" => parent.remove(key),
+                j => parent.put(key, fleet_base::json::parse(j).unwrap()),
+            }
+        }
+        doc
     }
 
-    fn profile_mut<'a>(doc: &'a mut Value, k: &str) -> &'a mut Value {
-        let Value::Obj(types) = doc else {
-            unreachable!()
-        };
-        let (_, t) = types.iter_mut().find(|(n, _)| n == "run_types").unwrap();
-        let Value::Obj(ps) = t else { unreachable!() };
-        &mut ps.iter_mut().find(|(n, _)| n == k).unwrap().1
-    }
+    const NONE: [String; 0] = [];
 
     #[test]
     fn the_checked_in_file_passes() {
-        assert_eq!(faults(&real()), Vec::<String>::new());
+        assert_eq!(faults(&real()), NONE);
     }
+
+    /// An edit of one run type, `(path, json)`, and the start of the fault it makes.
+    const FAULTS: &[(&str, &str, &str)] = &[
+        ("codex/liveness", "", "codex: missing field liveness"),
+        ("codex/default", "", "codex: missing field default"),
+        (
+            "canary/outside_ends",
+            "",
+            "canary: missing field outside_ends",
+        ),
+        (
+            "codex/speed",
+            "1",
+            "codex: field speed is not in the schema",
+        ),
+        (
+            "codex/judged_by",
+            r#""vibes""#,
+            r#"codex: judged_by "vibes" is not one of end_classifier|"#,
+        ),
+        (
+            "codex/end_classifier",
+            r#""vibes""#,
+            r#"codex: end_classifier "vibes" is not one of claude|"#,
+        ),
+        (
+            "codex/harnesses",
+            r#""codex""#,
+            "codex: harnesses is not a list",
+        ),
+        (
+            "canary/outside_ends",
+            r#""limit""#,
+            "canary: outside_ends is not a list of end reasons",
+        ),
+        (
+            "claude/kind",
+            r#""mode""#,
+            "claude: the default profile must be a harness type",
+        ),
+        (
+            "canary/item_match",
+            r#""""#,
+            "canary: a mode needs an item_match",
+        ),
+        (
+            "codex/item_match",
+            r#"".agent""#,
+            "codex: a harness type has no item_match",
+        ),
+        (
+            "canary/item_match",
+            r#""select(.from ==""#,
+            "canary: item_match is not a jq filter",
+        ),
+        // It compiles alone, and closes the parentheses a reader puts it in.
+        (
+            "canary/item_match",
+            r#""1; def g: 2""#,
+            "canary: item_match is not a jq filter",
+        ),
+        (
+            "nim/harnesses",
+            r#"["nim","codex"]"#,
+            "harness codex is in two profiles",
+        ),
+        ("claude/default", "false", "0 default profiles, want 1"),
+        ("codex/default", "true", "2 default profiles, want 1"),
+        (
+            "codex/process_match",
+            r#""""#,
+            "codex: process liveness needs a process_match",
+        ),
+        (
+            "codex/process_match",
+            r#""a (run""#,
+            "codex: process_match is not an extended regex",
+        ),
+        (
+            "claude/process_match",
+            r#""agent-x""#,
+            "claude: only process liveness has a process_match",
+        ),
+        (
+            "codex/ready_probe",
+            r#""login""#,
+            "codex: ready_probe is not null or an object",
+        ),
+        (
+            "codex/ready_probe/timeout",
+            "0",
+            "codex: ready_probe.timeout is not a positive number of seconds",
+        ),
+        (
+            "codex/ready_probe/models",
+            "",
+            "codex: ready_probe lacks models",
+        ),
+        ("agy/ready_probe/cmd", "", "agy: ready_probe lacks cmd"),
+        (
+            "agy/ready_probe/failed",
+            r#""""#,
+            "agy: ready_probe.failed is not a message",
+        ),
+        (
+            "agy/ready_probe/models",
+            r#""agy models""#,
+            "agy: ready_probe.models is not null or an object",
+        ),
+        (
+            "agy/ready_probe/models/cmd",
+            "[]",
+            "agy: ready_probe.models.cmd is not a non-empty argv",
+        ),
+        (
+            "agy/ready_probe/models/unknown",
+            r#""""#,
+            "agy: ready_probe.models.unknown is not a message",
+        ),
+    ];
 
     #[test]
     fn each_fault_names_its_profile_and_field() {
-        let f = with(|d| profile_mut(d, "codex").remove("liveness"));
-        assert!(
-            f.contains(&"codex: missing field liveness".to_string()),
-            "{f:?}"
-        );
-        let f = with(|d| profile_mut(d, "codex").put("judged_by", Value::Str("vibes".into())));
-        assert!(
-            f.iter()
-                .any(|l| l.starts_with("codex: judged_by \"vibes\" is not one of")),
-            "{f:?}"
-        );
-        let f = with(|d| profile_mut(d, "codex").put("process_match", Value::Str("a (run".into())));
-        assert!(
-            f.iter()
-                .any(|l| l.starts_with("codex: process_match is not an extended regex")),
-            "{f:?}"
-        );
-        let f = with(|d| profile_mut(d, "codex").put("default", Value::Bool(true)));
-        assert!(
-            f.contains(&"2 default profiles, want 1".to_string()),
-            "{f:?}"
-        );
+        for &(path, json, want) in FAULTS {
+            let f = faults(&with(&[(&format!("run_types/{path}"), json)]));
+            assert!(
+                f.iter().any(|l| l.starts_with(want)),
+                "{path} {json}: {f:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_run_type_that_is_only_a_profile_and_an_escaped_filter_pass() {
+        let harness = r#"{"kind":"harness","harnesses":["zeta-h"],"default":false,"item_match":"","liveness":"none","process_match":"","ready_probe":null,"judged_by":"end_classifier","end_classifier":"claude","outside_ends":[]}"#;
+        let mode = r#"{"kind":"mode","harnesses":[],"default":false,"item_match":"(.wombat // \"\") != \"\"","liveness":"none","process_match":"","ready_probe":null,"judged_by":"pr","end_classifier":"none","outside_ends":["limit"]}"#;
+        let doc = with(&[
+            ("run_types/zeta", harness),
+            ("run_types/wombat", mode),
+            (
+                "run_types/canary/item_match",
+                r#""(.from // \"\") == \"can\\\\ary\"""#,
+            ),
+        ]);
+        assert_eq!(faults(&doc), NONE);
+        let rt = crate::runtypes::RunTypes::parse("rt", &doc.to_json()).unwrap();
+        assert_eq!(rt.watch_type_name("zeta-h", ""), Some("zeta"));
+    }
+
+    #[test]
+    fn a_missing_file_and_one_that_is_not_json_say_which() {
+        let dir = fleet_base::test_util::Scratch::new("run-types-check");
+        let none = dir.join("none.json").display().to_string();
+        assert_eq!(check(&none), [format!("no profile file at {none}")]);
+        let bad = dir.join("bad.json");
+        std::fs::write(&bad, r#"{"run_types": "#).unwrap();
+        let bad = bad.display().to_string();
+        assert_eq!(check(&bad), [format!("{bad} is not valid JSON")]);
+    }
+
+    /// A run on the ladder that ended outside its model is queued again; a harness run's end is its own.
+    #[test]
+    fn the_checked_in_ends_are_end_reasons_and_only_the_ladder_modes_have_them() {
+        let conf = include_str!("../../../../lib/end-reasons.conf");
+        let reasons = agent_core::conf::kv(conf, &["END_REASONS"], "");
+        let known: Vec<&str> = reasons["END_REASONS"].split_whitespace().collect();
+        let doc = real();
+        for (k, p) in doc.at("run_types").entries() {
+            let ends = strings(p.at("outside_ends")).unwrap();
+            for e in &ends {
+                assert!(known.contains(e), "{k}: {e} is no END_REASONS value");
+            }
+            if p.at("kind").as_str() == Some("mode") {
+                for e in ["refused", "limit", "provider", "cut", "handoff", "timeout"] {
+                    assert!(ends.contains(&e), "{k} lacks {e}");
+                }
+                assert!(!ends.contains(&"stopped"), "{k}");
+            } else {
+                assert!(ends.is_empty(), "{k}: {ends:?}");
+            }
+        }
+        // A trainee's diff is judged by its PR: no run type has a batch review for a judge.
+        let judge = doc.dig(&["run_types", "trainee", "judged_by"]);
+        assert_eq!(judge.as_str(), Some("pr"));
+        let judges = strings(doc.dig(&["schema", "judged_by"])).unwrap();
+        assert!(!judges.contains(&"trainee-review"));
+    }
+
+    #[test]
+    fn the_checked_in_harnesses_are_watched_by_their_panel_their_process_or_nothing() {
+        let rt = crate::runtypes::RunTypes::parse("rt", &real().to_json()).unwrap();
+        for (h, want) in [
+            ("claude", "panel"),
+            ("claude-lazer", "panel"),
+            ("lazer-reserve", "panel"),
+            ("", "panel"),
+            ("codex", "process"),
+            ("opencode-go", "none"),
+            ("claude-cloud", "none"),
+        ] {
+            assert_eq!(rt.liveness(h, ""), want, "{h}");
+        }
     }
 }

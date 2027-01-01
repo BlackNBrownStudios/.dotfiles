@@ -13,7 +13,7 @@
 #          binaries are built on that base and run on it), every crate dir under .local/src (crates path-depend on
 #          one another) and every file outside a crate that a crate embeds or reads (the `crate` and `input` rows of
 #          tests/deploy-key-paths.txt, which integ/tree_scans.bats keeps whole; test fixtures are no input),
-#          the installer's build functions, build-scope.sh and the crate links in .local/bin, and collect-tools.sh.
+#          the installer's build functions, fleet-bootstrap (it builds agent-core, which builds the rest) and the crate links in .local/bin, and collect-tools.sh.
 # The Containerfile enters a key as its stage text without comments or blank lines, so an edit to the final
 # `image` stage, an entrypoint line or a comment moves neither key.
 set -euo pipefail
@@ -48,7 +48,7 @@ case ${1:-} in
   tools)
     text=$(stage_text base-in tools-build tools; "$self" base)
     paths=(containers/fleet-agent/collect-tools.sh "$src/installation_scripts/base_functions.sh"
-      .local/lib/build-scope.sh .local/lib/say.sh)
+      .local/bin/fleet-bootstrap .local/lib/say.sh)
     # each crate dir, and what a crate embeds from outside its directory: the rows of the deploy build's own key file
     # (tests/deploy-key-paths.txt), less the `build` rows, which say how CI builds and not what the crates read
     while read -r class p _; do

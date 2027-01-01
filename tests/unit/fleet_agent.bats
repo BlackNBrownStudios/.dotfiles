@@ -348,7 +348,7 @@ key_repo() {
   for f in containers/fleet-agent/Containerfile containers/fleet-agent/collect-tools.sh .local/src/installation_scripts/packages.conf \
     .local/src/installation_scripts/base_functions.sh .local/src/installation_scripts/README.md .local/src/installation_scripts/linux/install_debian.sh \
     .local/src/installation_scripts/linux/install_arch.sh .local/src/agent-panel/Cargo.toml .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml \
-    .local/src/tmux/patched/p.patch .local/lib/say.sh .local/lib/build-scope.sh .local/bin/fleet-node \
+    .local/src/tmux/patched/p.patch .local/lib/say.sh .local/bin/fleet-bootstrap .local/bin/fleet-node \
     containers/fleet-agent/os-packages.sh; do
     echo "$f v1" >"$KEYREPO/$f"
   done
@@ -424,7 +424,7 @@ STUB
   mkdir -p "$KEYREPO/tests/fixtures"; echo fixture >"$KEYREPO/tests/fixtures/flow.json"; git -C "$KEYREPO" add -A
   [ "$(key tools)" = "$t" ]
   for f in .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml .local/src/Cargo.lock .config/agent-stores/stores.json .local/src/installation_scripts/base_functions.sh \
-    .local/src/installation_scripts/packages.conf; do
+    .local/bin/fleet-bootstrap .local/src/installation_scripts/packages.conf; do
     echo changed >>"$KEYREPO/$f"; git -C "$KEYREPO" add -A
     [ "$(key tools)" != "$t" ] || fail "$f did not move the tools key"
     git -C "$KEYREPO" reset -q --hard HEAD

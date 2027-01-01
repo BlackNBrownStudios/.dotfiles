@@ -99,7 +99,7 @@ BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # the staged builds of one pas
 # On ctl-hel1 (4 cores, 1 job) hub-core's lib alone took 7.5 min after a fleet change, 2026-12-18 (ar-10369).
 AFTER_SECS="${DOTFILES_AUTOPULL_AFTER_SECS:-3600}" # mechanism: a guard on a hung build, 8x the slowest crate seen
 AFTER_STOPS=2 # measured: razer-laptop 2026-12-29, 9 of 13 agent-web streaks ended at 1 or 2 stops, the rest ran to 6 (after_give_way)
-# Parallel jobs of an autopull build (cargo's CARGO_BUILD_JOBS); default build_argv's (.local/lib/build-scope.sh).
+# Parallel jobs of an autopull build (cargo's CARGO_BUILD_JOBS); default the build's turn's (`agent-core build`).
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
 # One deadline for every staged build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
 BUILD_DEADLINE=''
@@ -114,10 +114,11 @@ BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 # the workspace's target dir, kept between passes so a build is incremental.
 # Several GB, so in the cache.
 BUILD_DIR="${DOTFILES_AUTOPULL_BUILD_DIR:-$CACHE_DIR/build}"
+BUILD_TICKET='' BUILD_FIRST_HELD='' # set by turn (its ticket in $BUILD_DIR/runs, held on fd 7) and build_first (fd 6)
 # The pid of the after build compiling now (its timeout); the mark a staged build leaves when it stops that build
 # (after_give_way), so the after round reads the stop as giving way, not as a failed build; and the pid of the staged
 # build waiting for its turn, so an after build that starts after that wait began gives way at once (staged_waits).
-# The after build's pid file also names its build ticket (build_slot), which a staged build waits on (after_give_way).
+# The after build's pid file also names its build ticket (turn), which a staged build waits on (after_give_way).
 AFTER_PID="$BUILD_DIR/after-build.pid"
 AFTER_YIELD="$BUILD_DIR/after-yield"
 STAGED_WAIT="$BUILD_DIR/staged-wait.pid"
@@ -130,8 +131,6 @@ BUILD_TREE=$BUILD_DIR
 # DOTFILES and these three; the deploy tools, guards and runner confs they read are named there.
 AGENT_CORE="${DOTFILES_AGENT_CORE:-${REPOS[0]}/.local/bin/agent-core}"
 export DOTFILES_AUTOPULL_BIN="$BIN_DIR" DOTFILES_AUTOPULL_BUILD_DIR="$BUILD_DIR" DOTFILES_AUTOPULL_LOG="$LOG"
-# shellcheck source=../lib/build-scope.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice; the deploy's nice
 AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
 
 # What to build and CI's build of it: `agent-core bins` (.local/src/fleet/src/core_cli/bins), which replaced the
@@ -229,6 +228,8 @@ keep_failed() {
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/served.sh"   # served_first, after_turn, served_preempt
 # shellcheck source=../src/dotfiles-autopull/lib/stuck.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/stuck.sh"   # pass_pull: pull, and count a checkout it left (hc-2523)
+# shellcheck source=../src/dotfiles-autopull/lib/build-turn.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/build-turn.sh"   # turn, turn_end, building, build_first: the host's build queue
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
 # A merge fetched while a pass holds the lock waits up to LOCK_SECS for it, then up to BUILD_SECS for its own
 # pass's staged builds (the deadline pass_start fixes). ctl-hel1, 2026-12-18: agent-web and hub-core, built
@@ -256,28 +257,18 @@ capped() {
   if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift && "$@"; fi
 }
 
-# building <secs> <cmd...>: a build under the pass's time cap, run the one way every local Rust tool
-# build runs (build_argv: its own memory-capped scope, at most BUILD_JOBS jobs, nice 19, idle IO). A
-# failed build, the OOM kill of its own scope included, is retried by the next pass.
-building() {
-  local secs=$1
-  shift
-  build_argv "$BUILD_JOBS" "$@" || return
-  capped "$secs" "${BUILD_ARGV[@]}"
-}
-
 # warming <secs> <cmd...>: an optional cache step run as a build, its output on stdout, only when it gets a build job and
-# the slice has room for it now (build_slot); skipped (rc 0, a log line) otherwise, since the next read or pass does its
-# work. In a subshell, so its ticket goes with it. Why: kept-step ran beside a cargo build on hp-victus (2026-12-21 07:44, ar-11029).
-warming() (
-  local rc=0
-  build_slot 0 "$BUILD_LIGHT_MB" 2>/dev/null || rc=$?
+# the slice has room for it now; skipped (rc 0, a log line) otherwise, since the next read or pass does its work. Why:
+# kept-step ran beside a cargo build on hp-victus (2026-12-21 07:44, ar-11029).
+warming() {
+  local rc=0 out
+  [ -x "$AGENT_CORE" ] || { log "${2##*/} ${*:3}: skipped, agent-core is not built yet"; return 0; }
+  out=$(DOTFILES_AUTOPULL_BUILD_DIR="$BUILD_DIR" "$AGENT_CORE" build run --wait 0 --need light --quiet ${BUILD_FIRST_HELD:+--first} --cap "$1" ${BUILD_JOBS:+--jobs "$BUILD_JOBS"} -- "${@:2}" 2>&1 7>&- 6>&-) || rc=$?
   case $rc in
-    0) building "$@" 2>&1 7>&- ;;
-    75 | 76) shift && log "${1##*/} ${*:2}: skipped, $(build_slot_why "$rc")" ;;
-    *) build_slot_why "$rc" && exit "$rc" ;;
+    75 | 76) log "${2##*/} ${*:3}: skipped, $(build_why "$rc")" ;;
+    *) printf '%s' "$out${out:+$'\n'}" && return "$rc" ;;
   esac
-)
+}
 
 # phys <dir> -> its physical path (no realpath on older macOS)
 phys() { (cd "$1" 2>/dev/null && pwd -P); }
@@ -295,24 +286,18 @@ log_report() {
 }
 
 # steps [--idle] <verb> <args...>: `agent-core autopull <verb>`, the attach, relink and restart steps, each one line
-# when it changed something or failed, and one when the front itself exits non-zero; --idle runs it at a build's priority (idle_argv), so a deploy yields to
-# sessions. With no agent-core yet (a fresh host before its first build, or a build that failed) the pull, the
+# when it changed something or failed, and one when the front itself exits non-zero; --idle runs it at a build's priority (`agent-core build run --idle`), so a deploy yields to
+# sessions, or at its own where agent-core is from before the build group. With no agent-core yet (a fresh host before its first build, or a build that failed) the pull, the
 # builds and their installs still run, and the steps wait for a pass once it is built: attach_all runs
 # `attach missing` again after a rebuild, so a pass that builds it links and restarts in the same pass.
 steps() {
-  local idle=''
-  [ "$1" != --idle ] || { idle=1; shift; }
+  local idle=() rc=0
+  [ "$1" != --idle ] || { ! front_up || idle=("$AGENT_CORE" build run --idle --); shift; }
   if [ ! -x "$AGENT_CORE" ]; then
     log "agent-core autopull $*: skipped, ${AGENT_CORE/#"$HOME"/\~} is not built yet"
     return 0
   fi
-  local rc=0
-  if [ -n "$idle" ]; then
-    idle_argv "$AGENT_CORE" autopull "$@"
-    "${IDLE_ARGV[@]}" || rc=$?
-  else
-    "$AGENT_CORE" autopull "$@" || rc=$?
-  fi
+  ${idle[@]+"${idle[@]}"} "$AGENT_CORE" autopull "$@" || rc=$?
   # A step reports its own failures and exits 0, so a non-zero exit is the front itself: an older build
   # with no autopull group (64), or one that will not run. Say it, or every step stops with no line.
   [ "$rc" = 0 ] || announce "~: agent-core autopull $1 exited $rc, so its steps did not run: ${AGENT_CORE/#"$HOME"/\~} autopull $*"
@@ -398,7 +383,7 @@ sync_tree() {
 # member (`bins member-pkgs`), so each resolves one feature set and shares their crates: built alone, notes compiled the fleet lib again,
 # 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
-  local rev crate bins member b rel skip out rc left deadline how key new crates pkgs='' synced='' CRATE_NEED='' i=0 again=0 once='' moved='' todo=()
+  local rev crate bins member b rel skip out rc left deadline how key new crates pkgs='' synced='' CRATE_NEED='' i=0 again=0 once='' moved='' todo=() AGENT_CORE=$AGENT_CORE
   BUILT='' CI_TOOK=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   crates=$(rust_crates "$rev" "$2")
@@ -423,6 +408,9 @@ build_at() {
       announce "~: build budget of ${BUILD_SECS}s spent, $bins not rebuilt"
       CUT=1
       continue
+    elif ! front_ready; then
+      announce "~: no agent-core here can run a build and building it failed, $bins not rebuilt; report in ${LOG/#"$HOME"/\~}"
+      continue
     fi
     out='' skip=''
     build_in_tree "$1" "$2" "$rel" "$bins" "$member"
@@ -436,7 +424,7 @@ build_at() {
       BUILT+=$new
     elif [ "$2" = staged ] && [[ "$rc" =~ ^(75|76|124)$ ]]; then
       how='ran out mid-build'
-      [ "$rc" -eq 124 ] || how="spent, $(build_slot_why "$rc")"
+      [ "$rc" -eq 124 ] || how="spent, $(build_why "$rc")"
       announce "~: build budget of ${BUILD_SECS}s $how, $bins not rebuilt"
       CUT=1
     elif build_oom "$rc" "$out"; then
@@ -471,7 +459,7 @@ build_killed() {
 # build_in_tree <ref> <class> <rel> <bins> <member> -> build_crate's rc for build_at's crate in the build tree at build_at's rev, its
 # output in build_at's out; skip=crate when nothing is built (a crate the rev does not track, a hand-built tool in an untracked
 # dir, or a moved after head's failed or CI build: after_slot), skip=round when the build tree could not be set (announced, the
-# round ends). An after build holds its build_slot turn from after_slot to its end here, so it builds the head of the moment
+# round ends). An after build holds its turn from after_slot to its end here, so it builds the head of the moment
 # it got that turn (ar-12618).
 build_in_tree() {
   local rc=0
@@ -488,17 +476,17 @@ build_in_tree() {
     out=$(build_crate "$BUILD_TREE/src/${5:-$3}" "$BUILD_TREE/target/$3" "$2" "$deadline" "$key" "$4" "${5:+$pkgs}")
     rc=$?
   fi
-  build_slot_end
+  turn_end
   return "$rc"
 }
 
 # crate_built <dir> <target dir> <key> <bins> -> 0 when <bins> are already built in <target dir> at <key>; else 1 with
-# CRATE_NEED set to BUILD_LIGHT_MB when built-key matches (a binary is missing) or BUILD_NEED_MB when it does not.
+# CRATE_NEED set to light (`agent-core build`'s need names) when built-key matches (a binary is missing) or release when it does not.
 crate_built() {
   local bin
-  CRATE_NEED=$BUILD_NEED_MB
+  CRATE_NEED=release
   [ "$(cat "$(built_key "$1" "$2")" 2>/dev/null)" = "$3 $4" ] || return 1
-  CRATE_NEED=$BUILD_LIGHT_MB
+  CRATE_NEED=light
   for bin in $4; do [ -f "$2/release/$bin" ] || return 1; done
 }
 
@@ -508,10 +496,10 @@ build_key() { "$AGENT_CORE" bins build-key "${REPOS[0]}" "$1"; }
 
 # build_crate <dir> <target dir> staged|after <deadline> <key> <bins> [pkgs] -> cargo build --release of each named binary
 # (`--bin`, space-separated) in <dir>, a member or a crate of its own, with `-p` for each of [pkgs] (build_at's why), so a staged build compiles no after tool; its output on
-# stdout, once it has its turn and the slice has room (build_slot; an after build's turn is taken before this call, after_slot). A build whose last success was
+# stdout, once it has its turn and the slice has room (turn; an after build's turn is taken before this call, after_slot). A build whose last success was
 # of the same <bins> at <key> (build_key; its built-key file, one per <dir>, since members share a target dir) has
 # nothing to compile: with its binaries in the target it returns at once, taking no turn and running no cargo, else it asks
-# only for BUILD_LIGHT_MB. Why: a docs merge waited out the 900s budget on the slot an after build held (ctl-hel1,
+# only for a light build's memory. Why: a docs merge waited out the 900s budget on the slot an after build held (ctl-hel1,
 # 2026-12-23, ar-11118). A staged build that has something to compile makes a running after build give way (after_give_way),
 # its wait comes out of its budget and is logged when it waited, and it returns 75 when the wait leaves it none. An after build
 # that gave way returns 77.
@@ -522,8 +510,9 @@ build_crate() {
   crate_built "$1" "$2" "$5" "$6" && return 0
   if [ "$3" = staged ]; then
     # The mark first, then the stop: an after build that writes its pid after this read sees the mark (staged_waits).
-    [ "$CRATE_NEED" != "$BUILD_NEED_MB" ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
-    build_slot "$(($4 - $(date +%s)))" "$CRATE_NEED"
+    [ "$CRATE_NEED" != release ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
+    left=$(($4 - $(date +%s)))
+    turn "$((left > 0 ? left : 0))" "$CRATE_NEED"
     rc=$?
     rm -f "$STAGED_WAIT"
     [ "$rc" -eq 0 ] || return "$rc"
@@ -536,8 +525,7 @@ build_crate() {
   for bin in $6; do args+=(--bin "$bin"); done
   if [ "$3" = after ] && command -v timeout >/dev/null 2>&1; then
     # In the background, so its timeout's pid is the one after_give_way stops, and that stop reaches every rustc.
-    build_argv "$BUILD_JOBS" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" || return
-    timeout "$left" "${BUILD_ARGV[@]}" 2>&1 7>&- &
+    timeout "$left" "$AGENT_CORE" build run --ticket "$BUILD_TICKET" ${BUILD_JOBS:+--jobs "$BUILD_JOBS"} -- env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&- 6>&- &
     # The round's kind (a --build round's, named, is no pass's to stop: served_preempt) before the ticket, which may be empty.
     write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0)) ${BUILD_NAMES:+named}${BUILD_NAMES:-full} $BUILD_TICKET"
     # A staged build that began its wait before that pid was written stopped nothing, so this build stops its own child.
@@ -552,6 +540,8 @@ build_crate() {
     rc=$?
   fi
   [ "$rc" -ne 0 ] || { mkdir -p "$2" && printf '%s\n' "$5 $6" >"$built"; }
+  # A staged build's turn is this subshell's own; an after build's is its caller's (build_in_tree).
+  [ "$3" != staged ] || turn_end
   return "$rc"
 }
 

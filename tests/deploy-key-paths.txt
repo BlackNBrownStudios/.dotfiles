@@ -59,16 +59,13 @@ input .local/lib/fleet-worker-panel.sh
 input .local/lib/gh-budget.sh
 input .local/lib/human-ask.sh
 input .local/lib/judge.sh
-input .local/lib/main-state.sh
 input .local/lib/scratch.sh
-input .local/lib/triage-routes.sh
 input .local/src/agent-core/clippy.toml
 input .local/src/agent-web/src
 input .local/src/agent-web/static
 input .local/src/clippy.toml
 input .local/src/docs/capabilities.md
 input .local/src/docs/stages.md
-input .local/src/fleet-bench
 input .local/src/hub-tui/src
 input .local/src/schedules-sync/schedules_sync/config.py
 input .local/src/tmux

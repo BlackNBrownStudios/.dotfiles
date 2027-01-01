@@ -78,19 +78,8 @@ setup() {
     grep -qxF -- "$f" <<< "$selected" || missing+=("$f")
   done < <(git -C "$REPO_ROOT" ls-files .local/bin)
 
-  grep -qxF .local/bin/build-run <<<"$seen" || { echo "build-run is not among the $bins shell bins found - the enumeration broke" >&2; return 1; }
+  grep -qxF .local/bin/fleet-bootstrap <<<"$seen" || { echo "fleet-bootstrap is not among the $bins shell bins found - the enumeration broke" >&2; return 1; }
   [ "${#missing[@]}" -eq 0 ] || { printf 'unlinted: %s\n' "${missing[@]}" >&2; return 1; }
-}
-
-# A split tool's libs block sets SPLIT_BIN unconditionally, so a `${SPLIT_BIN:-<own dir>}` fallback
-# (left from the monolith layout) never runs and only hides a missing block. The count of entries that
-# set it is the empty-input guard: a scan that found no libs block at all would read as clean.
-@test "no split tool falls back from SPLIT_BIN" {
-  run bash -c "grep -rlI '^SPLIT_BIN=' '$REPO_ROOT'/.local/src | wc -l"
-  # Each port to Rust takes one away, so this asks only that the scan still finds a split tool.
-  [ "$output" -ge 1 ]
-  run grep -rnIF 'SPLIT_BIN:-' "$REPO_ROOT/.local"
-  assert_output ''
 }
 
 # The store registry: every ~/.agent store name the code spells has a line in
@@ -168,10 +157,11 @@ rust_or_bash_gaps() {
   assert_success
   # A scan that drops a file is a broken read, not a clean tree: it reaches every tracked file under its
   # pathspec that carries the line. Files outside it carry one too, checked by the bash_left test below. No
-  # count, which the Rust port shrinks with every PR; build-run stays bash, so a listing without it read nothing.
+  # count, which the Rust port shrinks with every PR; fleet-bootstrap stays bash
+  # (it runs when no Rust binary works), so a listing without it read nothing.
   local carriers missed
   carriers=$(git -C "$REPO_ROOT" grep -lE '^# Rust or bash: (Rust|Bash)[,:]' -- "${RUST_OR_BASH_PATHS[@]}" | sed 's/^/file:/')
-  grep -qxF file:.local/bin/build-run <<<"$carriers" || fail "git grep found no verdict line in .local/bin/build-run"
+  grep -qxF file:.local/bin/fleet-bootstrap <<<"$carriers" || fail "git grep found no verdict line in .local/bin/fleet-bootstrap"
   missed=$(grep -vxF -f <(printf '%s\n' "$output") <<<"$carriers" || true)
   [ -z "$missed" ] || fail "the scan did not reach: $missed"
   local gaps
