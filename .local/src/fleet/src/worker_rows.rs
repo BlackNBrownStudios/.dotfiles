@@ -4,7 +4,7 @@
 //! The call needs agent-core on the worker at a build that has `hosts worker-panel`: an older one
 //! reads as a worker that did not answer, until its next pull.
 
-use crate::host_ssh::{self, Guard};
+use crate::host_ssh::{self, Env, Guard};
 use crate::{hosts, rc_of};
 use fleet_base::json::{self, Value};
 use std::process::{Command, Stdio};
@@ -16,13 +16,18 @@ pub const GAP: i32 = 3; // mechanism: agent-panel's exit code, its README's cont
 /// The call that reads `worker`'s rows, for the caller to start, and the guard its exit goes through:
 /// `Err` is the exit when `roster` has no such worker or it is marked wedged this run. It ends after
 /// `secs` on the worker, as exit 124.
-pub fn call(worker: &str, secs: &str, roster: &[Value]) -> Result<(Vec<String>, Guard), i32> {
+pub fn call(
+    worker: &str,
+    secs: &str,
+    roster: &[Value],
+    e: &Env,
+) -> Result<(Vec<String>, Guard), i32> {
     let logs = crate::env_set("FLEET_GATE_LOGS").map(|l| format!("FLEET_GATE_LOGS={l}"));
     let cmd = logs
         .into_iter()
         .chain(["timeout", secs, "agent-core", "hosts", "worker-panel"].map(String::from))
         .collect();
-    host_ssh::guarded_argv(worker, cmd, &host_ssh::Env::from_env(), Some(roster))
+    host_ssh::guarded_argv(worker, cmd, e, Some(roster))
 }
 
 /// The rows in `text` under `worker`'s name: `host`, and the target as
@@ -42,7 +47,7 @@ pub fn named(worker: &str, text: &str) -> Vec<Value> {
 
 /// `worker`'s rows, none when it did not answer.
 fn rows(worker: &str, secs: &str, roster: &[Value]) -> Vec<Value> {
-    let Ok((argv, guard)) = call(worker, secs, roster) else {
+    let Ok((argv, guard)) = call(worker, secs, roster, &Env::from_env()) else {
         return Vec::new();
     };
     let mut c = Command::new(&argv[0]);
@@ -126,6 +131,27 @@ mod tests {
                 r#"{"session_id":"s2","host":"razer","target":"razer@"}"#,
             ]
         );
+    }
+
+    /// Both readers of a worker's rows start from this call, so neither waits on a worker marked wedged.
+    #[test]
+    fn a_worker_marked_wedged_this_run_is_not_called() {
+        let d = std::env::temp_dir().join(format!("worker-rows-wedged-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let roster = json::values("{\"name\":\"razer\",\"dest\":\"kb@razer\",\"port\":22}\n");
+        let e = Env {
+            deadline: 50,
+            wedged_dir: Some(d.clone()),
+            ssh_secs: "5".into(),
+            ..Env::default()
+        };
+        assert!(call("razer", "45", &roster, &e).is_ok());
+        std::fs::write(d.join("kb@razer"), "").unwrap();
+        assert_eq!(
+            call("razer", "45", &roster, &e).err(),
+            Some(hosts::SSH_LOST)
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

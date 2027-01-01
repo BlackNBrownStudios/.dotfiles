@@ -258,26 +258,6 @@ STUB
   assert_not_called "--item"
 }
 
-@test "a live read of a worker's session marks a worker past the ssh deadline, and the run's next read skips it (ar-646)" {
-  local id
-  sandbox_worlds
-  sandbox_fleet hp
-  mkdir -p "$HOME/.dotfiles" "$HOME/.claude/projects/p"
-  printf '{"type":"user","cwd":"%s","sessionId":"sid-9"}\n' "$HOME/.dotfiles" >"$HOME/.claude/projects/p/sid-9.jsonl"
-  printf '#!/usr/bin/env bash\nprintf "fleet-dispatch %%s\\n" "$*" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
-  # hp hangs as a worker out of memory does; the other worker does not answer, which marks nothing.
-  printf '#!/usr/bin/env bash\necho "ssh $*" >>"$NOTES_FIXTURE/calls.log"\n[[ "$*" == *192.0.2.40* ]] || exit 255\nexec sleep 5\n' >"$SANDBOX/bin/ssh"
-  chmod +x "$SANDBOX/bin/fleet-dispatch"
-  id="$(CLAUDE_CODE_SESSION_ID=sid-9 post demo 'ship it?')"
-  : >"$NOTES_FIXTURE/calls.log"
-  export FLEET_SSH_DEADLINE=1 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
-  for _ in first second; do
-    "$AGENT_ASK" target --reopen "$id" >/dev/null 2>&1 || true
-    compgen -G "$FLEET_SSH_WEDGED_DIR/*192.0.2.40" >/dev/null || fail "a live read past its deadline left no wedge mark"
-    assert_equal "$(grep -c '192.0.2.40.*worker-panel' "$NOTES_FIXTURE/calls.log")" 1
-  done
-}
-
 @test "a worker's session is read from the published snapshot, with no ssh to read it" {
   local id
   sandbox_worlds

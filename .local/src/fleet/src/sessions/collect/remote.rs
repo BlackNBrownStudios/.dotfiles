@@ -25,7 +25,7 @@
 //! in `silent`, which a reader asks itself.
 
 use super::append;
-use crate::host_ssh::Guard;
+use crate::host_ssh::{Env, Guard};
 use crate::hosts;
 use crate::worker_rows::{self, GAP};
 use fleet_base::json::Value;
@@ -106,7 +106,8 @@ fn start<'s>(
     secs: &str,
     roster: &[Value],
 ) -> Result<Peer<'s>, String> {
-    let (argv, guard) = worker_rows::call(name, secs, roster).map_err(|rc| why(rc, secs))?;
+    let (argv, guard) =
+        worker_rows::call(name, secs, roster, &Env::from_env()).map_err(|rc| why(rc, secs))?;
     let t0 = Instant::now();
     let mut ch = fleet_base::spawn(
         Command::new(&argv[0])
@@ -242,5 +243,34 @@ mod tests {
         assert_eq!(why(255, "45"), "did not answer");
         assert_eq!(why(124, "45"), "ran past 45s");
         assert_eq!(why(127, "45"), "ran agent-panel, which exited 127");
+    }
+
+    /// A peer our deadline ended did not answer, and marks its worker, so the run's next read skips it;
+    /// the worker's own 124, sooner than that, keeps its reason and marks nothing (ar-646).
+    #[test]
+    fn a_read_past_the_ssh_deadline_marks_its_worker_and_a_sooner_124_does_not() {
+        let d = std::env::temp_dir().join(format!("remote-wedged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let roster =
+            fleet_base::json::values("{\"name\":\"razer\",\"dest\":\"kb@razer\",\"port\":22}\n");
+        let e = Env {
+            deadline: 50,
+            wedged_dir: Some(d.clone()),
+            ..Env::default()
+        };
+        let read = |secs: u64| {
+            let (_, guard) = worker_rows::call("razer", "45", &roster, &e).unwrap();
+            let ch = fleet_base::spawn(Command::new("sh").args(["-c", "exit 124"])).unwrap();
+            std::thread::scope(|s| {
+                let wall = s.spawn(move || (Vec::new(), Duration::from_secs(secs)));
+                reap((ch, wall, guard), "razer", &mut 0, None).0
+            })
+        };
+        assert_eq!(read(45), 124);
+        assert!(!d.join("kb@razer").exists());
+        assert_eq!(read(50), 255);
+        assert!(d.join("kb@razer").exists());
+        assert!(worker_rows::call("razer", "45", &roster, &e).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
