@@ -732,6 +732,21 @@ fn a_fact_checked_both_ways_whose_private_pr_has_a_red_check_of_its_own_is_refus
 }
 
 #[test]
+fn a_fact_checked_both_ways_whose_private_pr_is_behind_private_main_is_refused_before_its_checks_are_read(
+) {
+    // ar-13057: public #7589 landed on dotfiles-private#877's checks from a head seven hours behind private main.
+    let mut f = Fx::new("ov-both-behind");
+    both_ways(&f);
+    f.private_main_has("other", "x\n");
+    let s = script();
+    private_ready(&s);
+    let why = f.refused();
+    assert!(why.contains("it cannot now: its head "), "{why}");
+    assert!(why.contains("does not hold private main"), "{why}");
+    assert_eq!(s.count("pr-head-checks"), 0, "{:?}", s.log());
+}
+
+#[test]
 fn a_head_behind_main_is_checked_merged_with_main_so_a_row_private_main_dropped_with_it_gives_no_land_first_advice(
 ) {
     // ar-11510: #6823 and dotfiles-private#670. The head drops id a and its private PR row a, while public main and
