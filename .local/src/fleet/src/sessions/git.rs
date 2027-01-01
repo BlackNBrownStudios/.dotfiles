@@ -7,6 +7,7 @@
 pub(super) use crate::ancestry::{git_ok_env, NO_LAZY_FETCH};
 use agent_core::files;
 use agent_core::forge::remote::{self, forge_remote, state_dir, Hosts};
+use fleet_base::clock::now;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -253,22 +254,28 @@ pub fn fetch_once(dir: &str, cache: &str) {
 }
 
 /// Seconds a forge host has to answer for one ref.
-const ANSWER_SECS: &str = "20"; // measured: 60 asks of three repos, p50 1.0 s, max 12.1 s from a Forgejo just back up (2026-12-31)
-/// Seconds one fetch may take, so a long catch-up after an outage lands.
-const FETCH_SECS: &str = "60"; // mechanism: half of fleet-state.service's 120 s start timeout
+const ANSWER_SECS: i64 = 20; // measured: 60 asks of three repos, p50 1.0 s, max 12.1 s from a Forgejo just back up (2026-12-31)
+/// Seconds all the fetches of one pass share, from its first.
+const FETCH_SECS: i64 = 60; // mechanism: half of fleet-state.service's 120 s start timeout; a tick's other steps take about 30 s
 
-/// `git fetch` of `rem`, unless its host hangs. A host that drops packets holds git past two minutes, and
-/// one such fetch a tick timed fleet-state.service out nine times running (ar-12480), so each host is
-/// asked for one ref first, once a pass (`hung_<host>`, empty when it answered, if only to refuse). With
-/// no fetch the facts read the last one. git's own low-speed limit starts only after the TLS handshake.
-fn fetch_within(dir: &str, rem: &str, cache: &str, answer_secs: &str) {
+/// `git fetch` of `rem`, unless its host hangs or the pass has no fetch time left. A host that drops
+/// packets holds git past two minutes, and one such fetch a tick timed fleet-state.service out nine times
+/// running (ar-12480), so each host is asked for one ref first, once a pass (`hung_<host>`, empty when it
+/// answered, if only to refuse), and every ask and fetch ends by the pass's one deadline (`fetch_by`).
+/// With no fetch the facts read the last one.
+fn fetch_within(dir: &str, rem: &str, cache: &str, answer_secs: i64) {
+    let by = pass_fill(&Path::new(cache).join("fetch_by"), || {
+        format!("{}\n", now() + FETCH_SECS)
+    });
+    let left = || by.trim().parse::<i64>().map_or(FETCH_SECS, |t| t - now());
     let url = remote::git(dir, &["remote", "get-url", rem]).unwrap_or_default();
     let host = remote::url_host(&url);
     let ask = || {
-        if !git_overran(dir, &["ls-remote", "-q", rem, "HEAD"], answer_secs) {
+        let secs = answer_secs.min(left()).max(1);
+        if !git_overran(dir, &["ls-remote", "-q", rem, "HEAD"], secs) {
             return String::new();
         }
-        eprintln!("fleet-sessions: {host} did not answer git in {answer_secs}s: nothing is fetched from it this pass");
+        eprintln!("fleet-sessions: {host} did not answer git in {secs}s: nothing is fetched from it this pass");
         "hung\n".to_string()
     };
     // A path has no host to ask.
@@ -277,21 +284,17 @@ fn fetch_within(dir: &str, rem: &str, cache: &str, answer_secs: &str) {
     {
         return;
     }
-    let stall = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=15"];
-    if git_overran(
-        dir,
-        &[&stall[..], &["fetch", "-q", rem]].concat(),
-        FETCH_SECS,
-    ) {
-        eprintln!("fleet-sessions: git fetch of {rem} in {dir} did not finish in {FETCH_SECS}s");
+    let secs = left();
+    if secs <= 0 || git_overran(dir, &["fetch", "-q", rem], secs) {
+        eprintln!("fleet-sessions: git fetch of {rem} in {dir} did not finish in the {FETCH_SECS}s the pass has for fetches");
     }
 }
 
 /// `git -C dir <args>` under `timeout`: true when it was still running after `secs`.
-fn git_overran(dir: &str, args: &[&str], secs: &str) -> bool {
+fn git_overran(dir: &str, args: &[&str], secs: i64) -> bool {
     let ran = fleet_base::status(
         Command::new("timeout")
-            .args(["-k", "5", secs, "git", "-C", dir])
+            .args(["-k", "5", &secs.to_string(), "git", "-C", dir])
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -610,6 +613,14 @@ pub(crate) mod tests {
         fetch_once(d, &pass);
         fetch_once(d, "");
         assert_eq!(tip("refs/remotes/forgejo/master"), None);
+        // A pass whose fetch time is spent fetches nothing more.
+        let by = Path::new(&pass).join("fetch_by");
+        std::fs::write(&by, "1\n").unwrap();
+        fetch_within(d, "forgejo", &pass, ANSWER_SECS);
+        assert_eq!(tip("refs/remotes/forgejo/master"), None);
+        std::fs::remove_file(&by).unwrap();
+        fetch_within(d, "forgejo", &pass, ANSWER_SECS);
+        assert_eq!(tip("refs/remotes/forgejo/master"), tip("HEAD"));
     }
 
     /// ar-12480: a forge that takes the connection and never answers.
@@ -624,7 +635,7 @@ pub(crate) mod tests {
             let wt = s.0.join(repo);
             let url = format!("git://{at}/{repo}.git");
             git(&wt, &["remote", "add", "forgejo", &url]);
-            fetch_within(wt.to_str().unwrap(), "forgejo", &pass, "1");
+            fetch_within(wt.to_str().unwrap(), "forgejo", &pass, 1);
         }
         let mark = std::fs::read_to_string(Path::new(&pass).join("hung_127.0.0.1"));
         assert_eq!(mark.unwrap(), "hung\n");
