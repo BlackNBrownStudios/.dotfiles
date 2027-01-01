@@ -7,6 +7,9 @@ use fleet_base::json::{self, Value};
 use std::io::IsTerminal;
 use std::process::{Command, Stdio};
 
+/// The characters of a prompt its row keeps: fzf wraps a long row and searches all of it.
+const ROW: usize = 400; // mechanism: about three rows of the popup
+
 /// One typed prompt: the utc stamp (`claude-recall show`'s USER headers carry it), the row shown
 /// (local time, then the prompt on one line) and the needle `_jump` searches the pane for.
 struct Prompt {
@@ -17,7 +20,7 @@ struct Prompt {
 
 /// The prompt text of record `v`, or None for one nobody typed: tool results, sidechains, meta
 /// records, compaction summaries, harness notices (agent-core's table) and bash output. A slash
-/// command shows as its name and arguments, a `!cmd` as `! cmd`, a paste as its text.
+/// command shows as its name and arguments, a `!cmd` as `! cmd`.
 fn typed(v: &Value, harness: &[String]) -> Option<String> {
     if v.str_at("type") != "user"
         || v.at("isSidechain").truthy()
@@ -52,7 +55,7 @@ fn typed(v: &Value, harness: &[String]) -> Option<String> {
             t.replace("<bash-input>", "").replace("</bash-input>", "")
         )
     } else {
-        strip_paste_tags(&t)
+        t
     };
     (!p.trim().is_empty()).then_some(p)
 }
@@ -64,30 +67,36 @@ fn between<'a>(t: &'a str, open: &str, close: &str) -> Option<&'a str> {
     Some(&t[from..from + len])
 }
 
-/// `t` without its `<pasted_content ...>` and `</pasted_content>` tags.
-fn strip_paste_tags(t: &str) -> String {
-    let mut out = String::new();
-    let mut rest = t;
-    loop {
-        let open = rest.find("<pasted_content");
-        let close = rest.find("</pasted_content");
-        let i = match (open, close) {
-            (Some(a), Some(b)) => a.min(b),
-            (Some(a), None) | (None, Some(a)) => a,
-            (None, None) => break,
-        };
-        out.push_str(&rest[..i]);
-        match rest[i..].find('>') {
-            Some(j) => rest = &rest[i + j + 1..],
-            None => {
-                out.push_str(&rest[i..]);
-                rest = "";
-                break;
-            }
-        }
+/// `t` cut at its `<pasted_content ...>` and `</pasted_content ...>` tags: each piece, and whether it
+/// was pasted.
+fn pieces(t: &str) -> Vec<(bool, &str)> {
+    let (mut out, mut rest, mut pasted) = (Vec::new(), t, false);
+    while let Some(i) = ["<pasted_content", "</pasted_content"]
+        .iter()
+        .filter_map(|tag| rest.find(tag))
+        .min()
+    {
+        let Some(j) = rest[i..].find('>') else { break };
+        out.push((pasted, &rest[..i]));
+        pasted = !rest[i..].starts_with("</");
+        rest = &rest[i + j + 1..];
     }
-    out.push_str(rest);
+    out.push((pasted, rest));
     out
+}
+
+/// A table border or rule, as a paste from a terminal carries them.
+fn border(c: char) -> bool {
+    ('\u{2500}'..='\u{257f}').contains(&c)
+}
+
+/// The prompt as its row shows it, on one line: the human's own words, then what they pasted, with
+/// no table borders, so a paste never hides the words typed with it.
+fn shown(p: &str) -> String {
+    let all = pieces(p);
+    let side = |pasted| all.iter().filter(move |x| x.0 == pasted).map(|x| x.1);
+    let text = side(false).chain(side(true)).collect::<Vec<_>>().join(" ");
+    collapse(&text.replace(border, " ")).trim().to_string()
 }
 
 /// `s` with each run of whitespace one space, as jq's `gsub("\\s+"; " ")` leaves it (ends kept).
@@ -103,33 +112,36 @@ fn collapse(s: &str) -> String {
     out
 }
 
-/// The needle: the prompt's first line cut to 40 characters, trailing `;` and space dropped (tmux
-/// reads a trailing `;` as a command separator). A pane narrower than it wraps it and misses.
+/// The needle: the prompt's first line with a word in it, from past any table border, cut to 40
+/// characters, trailing `;` and space dropped (tmux reads a trailing `;` as a command separator). A
+/// pane narrower than it wraps it and misses.
 fn needle(p: &str) -> String {
-    let first = p
-        .trim_start()
-        .split('\n')
-        .next()
-        .unwrap_or("")
+    let text: String = pieces(p).iter().map(|x| x.1).collect();
+    let first = text
+        .lines()
+        .find(|l| l.contains(char::is_alphanumeric))
+        .unwrap_or(text.trim())
+        .trim_start_matches(|c: char| border(c) || c.is_whitespace())
         .replace('\t', " ");
     let cut = reg::chars(&first, 40); // mechanism: fits one row of any pane wide enough to read
     cut.trim_end_matches(|c: char| c == ';' || c.is_whitespace())
         .to_string()
 }
 
-/// The prompts the human typed in transcript `text`, in order.
+/// The prompts the human typed in transcript `text`, in order: the user records, and the messages
+/// sent while the session worked, which the harness stores as attachments (`queued_prompt`).
 fn rows(text: &str, harness: &[String]) -> Vec<Prompt> {
     text.lines()
-        .filter_map(json::parse)
-        .filter_map(|v| {
-            let p = typed(&v, harness)?;
+        .filter_map(|line| {
+            let v = json::parse(line)?;
+            let p = typed(&v, harness).or_else(|| agent_core::transcript::queued_prompt(line))?;
             let ts = v.str_at("timestamp");
             let head = ts.get(..19).unwrap_or(ts);
             let when = fleet_base::clock::iso_epoch(&format!("{head}Z"))
                 .map(fleet_base::clock::local_md_hm)?;
             Some(Prompt {
                 utc: head.replacen('T', " ", 1),
-                row: format!("{when}  {}", reg::chars(&collapse(&p), 160)),
+                row: format!("{when}  {}", reg::chars(&shown(&p), ROW)),
                 needle: needle(&p),
             })
         })
@@ -323,11 +335,44 @@ mod tests {
     }
 
     #[test]
-    fn paste_tags_go_and_the_needle_is_the_first_line() {
+    fn a_row_shows_the_typed_words_first_and_no_table_borders() {
         assert_eq!(
-            strip_paste_tags("a <pasted_content id=\"1\">b</pasted_content> c"),
-            "a b c"
+            shown("<pasted_content id=\"1\">\n\u{2500}\u{2500}\u{253c}\n \u{2502} Row \u{2502} PR</pasted_content id=\"1\">\nis this done?"),
+            "is this done? Row PR"
         );
+        assert_eq!(shown("a <pasted_content"), "a <pasted_content");
+    }
+
+    #[test]
+    fn the_needle_is_the_first_line_with_a_word() {
         assert_eq!(needle("  make the labels;\nshow"), "make the labels");
+        assert_eq!(
+            needle("\u{2500}\u{2500}\u{2524}\n  \u{2502} Agents waiting \u{2502} 3\n and this?"),
+            "Agents waiting \u{2502} 3"
+        );
+        assert_eq!(
+            needle("<pasted_content id=\"1\">\n\n  Asus: a problem\n</pasted_content>\nhm"),
+            "Asus: a problem"
+        );
+        assert_eq!(needle(" ?? "), "??");
+    }
+
+    #[test]
+    fn a_message_sent_while_the_session_worked_is_a_row() {
+        let line = |kind: &str, mode: &str| {
+            format!(
+                r#"{{"type":"attachment","timestamp":"2026-11-20T10:57:00.000Z","attachment":{{"type":"queued_command","prompt":"ok yes","commandMode":"{mode}","origin":{{"kind":"{kind}"}}}}}}"#
+            )
+        };
+        let text = [
+            line("human", "prompt"),
+            line("peer", "prompt"),
+            line("task-notification", "task-notification"),
+        ]
+        .join("\n");
+        let got = rows(&text, &h());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].utc, "2026-11-20 10:57:00");
+        assert!(got[0].row.ends_with("  ok yes"));
     }
 }

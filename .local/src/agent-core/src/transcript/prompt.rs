@@ -29,8 +29,9 @@ pub(super) fn human_typed(line: &str) -> bool {
 /// The words of a message the human sent while the session worked. The harness queues it and
 /// delivers it mid-turn as a `queued_command` attachment, never as a user entry, so read only as
 /// a user entry an answer typed mid-turn was refused ('ok yes' was one). A
-/// task notice or a peer's message queued the same way names another origin and is not theirs.
-pub(super) fn queued_prompt(line: &str) -> Option<String> {
+/// task notice or a peer's message queued the same way names another origin and is not theirs. With
+/// an image in it the prompt is a list of blocks, and its words are the text blocks.
+pub fn queued_prompt(line: &str) -> Option<String> {
     if !line.contains("\"queued_command\"") {
         return None;
     }
@@ -44,7 +45,16 @@ pub(super) fn queued_prompt(line: &str) -> Option<String> {
     {
         return None;
     }
-    let s = a.get("prompt")?.as_str()?.trim();
+    let words = match a.get("prompt")? {
+        Value::String(s) => s.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => return None,
+    };
+    let s = words.trim();
     (!s.is_empty() && !harness_text(s) && !fleet_typed(s)).then(|| s.to_string())
 }
 
@@ -185,6 +195,20 @@ mod tests {
             Some(base + 33 * 60)
         );
         assert_eq!(human_at(&lines[2..].join("\n")), None);
+    }
+
+    #[test]
+    fn a_queued_prompt_with_an_image_is_its_text_blocks() {
+        let line = |kind: &str| {
+            format!(
+                r#"{{"type":"attachment","attachment":{{"type":"queued_command","prompt":[{{"type":"text","text":"[Image #1] is this done?"}},{{"type":"image","source":{{"data":"x"}}}}],"commandMode":"prompt","origin":{{"kind":"{kind}"}}}}}}"#
+            )
+        };
+        assert_eq!(
+            queued_prompt(&line("human")).as_deref(),
+            Some("[Image #1] is this done?")
+        );
+        assert_eq!(queued_prompt(&line("peer")), None);
     }
 
     #[test]
