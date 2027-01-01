@@ -191,7 +191,7 @@ pub fn reds_json(cache: &Cache, now: i64, days: i64) -> Result<(Vec<Value>, bool
         }
         _ => String::new(),
     };
-    let moved = hold::ci_moved(&ledger_runs);
+    let moved = hold::reds_moved(&ledger_runs, &ledger, &items);
     let lines = |t: &str| -> Vec<String> {
         t.lines()
             .filter(|l| !l.is_empty())
@@ -337,7 +337,7 @@ fn reds_flag(
 
 /// Runs a scoring op, then prints its JSON or its table op's text.
 fn score(args: Vec<String>, json: bool, table: &str) -> i32 {
-    let (rc, j) = io::store(&args, b"");
+    let (rc, j) = crate::bench::cli::answer(&args, b"", false);
     if rc != 0 {
         return rc;
     }
@@ -345,7 +345,7 @@ fn score(args: Vec<String>, json: bool, table: &str) -> i32 {
         io::out(&j);
         return 0;
     }
-    let (rc, text) = io::store(&[table.into()], j.as_bytes());
+    let (rc, text) = crate::bench::cli::answer(&[table.into()], j.as_bytes(), false);
     io::out(&text);
     rc
 }

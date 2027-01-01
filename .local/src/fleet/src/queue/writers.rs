@@ -143,10 +143,7 @@ fn tag_gate(w: &World, e: &mut Eval, p: &Pending, t: &str, attag: &str) -> Resul
         }
         return Ok(true);
     }
-    if !["at:", "rbw:", "pr:", "hold:", "nightly:"]
-        .iter()
-        .any(|k| t.starts_with(k))
-    {
+    if Gate::parse(t).is_none() {
         return Ok(false);
     }
     // Judged with the item's at: date, as a nightly is judged: on that night.
@@ -679,6 +676,20 @@ mod tests {
         assert_eq!(g("").unwrap(), "pr/o/r/6 pr/o/r/7", "the board settles it");
         write(&w.pr_cache.join("o_r_7"), "MERGED\n");
         assert_eq!(g("").unwrap(), "pr/o/r/6");
+    }
+
+    #[test]
+    fn a_ci_gate_goes_back_to_the_row_until_its_build_is_green() {
+        let s = Scratch::new("pg-ci");
+        let mut w = world(&s);
+        let board = "ci/o/r/t.yml/0a1b2c3";
+        let back = |w: &World, tags: &str| pending_gates(w, &pending("x", "", tags, "", "return"));
+        for tag in [board, "ci:o/r/t.yml/0a1b2c3"] {
+            assert_eq!(back(&w, &format!("ui {tag}")).unwrap(), board);
+        }
+        w.glue = script(&s.0.join("bin/glue-green"), "echo GREEN");
+        w.pr_cache = s.0.join("pr-green");
+        assert_eq!(back(&w, board).unwrap(), "");
     }
 
     #[test]

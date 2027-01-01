@@ -56,9 +56,13 @@ WHAT IT DOES
      the way `stow --no-folding` lays it out: a link per deploy path, the ignored runtime
      entries moved out of the checkout into $HOME, the other repo's twins removed. A build
      cache (a directory holding a CACHEDIR.TAG, as cargo's target/ does) stays in the checkout:
-     dotfiles-autopull installs its builds there, and ~/.local/bin links point into it. A tracked absolute
-     link stow ignores (an enable into /usr/lib) is kept as it is; any other
-     tracked path stow ignores blocks it. Only a full --apply does it, never --missing. See unfold.
+     dotfiles-autopull installs its builds there, and ~/.local/bin links point into it. An untracked link
+     into a build cache is an install, and moves out with the runtime entries.
+     The fold also served every tracked path stow ignores (on a Mac, aerospace's config), and the
+     host may use any of them. Each stays linked, per file, and is printed as "kept"; --drop <path> is the
+     one way it leaves $HOME. An absolute link (an enable into /usr/lib) keeps its text. Skills
+     are linked by skill-deploy, which the unfold runs. Only a full --apply unfolds, never
+     --missing. See unfold.
   7. A STALE link (dangling, into a repo) is removed; --missing does that too. A checkout
      mid-rebase, merge or checkout, detached or off its default branch holds it (HELD). A
      link into a tracked crate link that is not built yet (crate_links: agent-queue) is no
@@ -73,7 +77,7 @@ WHAT IT DOES
      is .claude/fleet/settings.json, because the repo's own .claude/settings.json is its
      work-safe project file. A link row linking elsewhere is MISLINKED; --apply and
      --missing point it at the row's source, so autopull relinks it in the pass that pulls.
-     A repair that moves a shared ~/.claude entry (settings.json, hooks, ...) also re-shares
+     A repair that moves a shared ~/.claude entry (settings.json, hooks, ~/.claude itself) also re-shares
      every account home (claude-acct link's share step), which links one hop to the old file.
      Then it rewrites the old file with its own bytes (new inode): a running Claude session
      watches that file, not the link, and re-reads its settings through the moved link.
@@ -107,6 +111,10 @@ INTERFACE
   dotfiles-deploy --only <dir>  with any of the above, repeatable: only findings at or under
                              <dir> (relative to $HOME), or the fold above it, e.g. one fold
                              while its app is closed.
+  dotfiles-deploy --apply --drop <path>
+                             repeatable: the unfold leaves out the tracked paths stow ignores at
+                             or under <path> (relative to $HOME), which it keeps linked otherwise.
+                             One that drops nothing, and is not already gone, fails the run.
   dotfiles-deploy link <link> <source>
                              replace <link> with the relative link stow writes to <source>
                              (theme-switch's generated files); runs on a work machine too.

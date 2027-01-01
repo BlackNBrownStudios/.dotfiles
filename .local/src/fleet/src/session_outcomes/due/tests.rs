@@ -43,6 +43,21 @@ fn a_session_on_two_lines_is_due_once_by_its_newest_stop() {
 }
 
 #[test]
+fn a_backfilled_row_answers_for_the_stop_it_repairs_in_either_order() {
+    let (stop, filled) = (
+        r#"{"session_id":"s","updated":200}"#,
+        r#"{"session_id":"s","updated":200,"backfilled":300,"cost_usd":2}"#,
+    );
+    for text in [format!("{stop}\n{filled}"), format!("{filled}\n{stop}")] {
+        let got = due(&text, "[]", false, "{}");
+        assert_eq!((got.len(), got[0].at("cost_usd").f()), (1, 2.0));
+    }
+    let later = r#"{"session_id":"s","updated":250}"#;
+    let got = due(&format!("{later}\n{filled}"), "[]", false, "{}");
+    assert_eq!(got[0].at("updated").f(), 250.0);
+}
+
+#[test]
 fn an_observed_session_is_due_again_when_it_went_on_or_turned_final() {
     let is_due = |days: f64, seen: &str| !due(&session(days), seen, false, "{}").is_empty();
     assert!(!is_due(1.0, &row(1.0, r#""final":false"#)));
