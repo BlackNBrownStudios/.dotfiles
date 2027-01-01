@@ -208,7 +208,7 @@ fn lease(input: &mut dyn BufRead, out: &mut dyn Write) {
     if !exe.is_file() {
         say(
             out,
-            "no termux-lease here yet: run the phone-bins line in docs/phone.md, then re-run",
+            "no termux-lease here yet: fetch it with phone-bins (docs/phone.md), then re-run",
         );
         return;
     }

@@ -73,7 +73,7 @@ rm -f "$BIN/notes-sync"
 printf '#!%s/bin/sh\nexec "%s/store-sync" --store notes "$@"\n' "$PREFIX" "$BIN" > "$BIN/notes-sync"
 chmod +x "$BIN/notes-sync"
 [ -x "$BIN/store-sync" ] ||
-    die "no store-sync in $BIN, so notes-sync cannot run: on the phone run  ssh <host> '~/.local/bin/phone-bins' | tar -x -C $BIN  (docs/phone.md)"
+    die "no store-sync in $BIN, so notes-sync cannot run: fetch it with phone-bins (docs/phone.md, Rust binaries on the phone), then re-run"
 
 # 2b. Shared storage for home-screen widgets. On Android 11+ termux-setup-storage
 #     opens the "All files access" page; the person turns it on and comes back.

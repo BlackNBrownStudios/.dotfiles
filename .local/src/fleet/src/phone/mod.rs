@@ -1,7 +1,7 @@
 //! The phone's Rust: `phone-bins` on a fleet host builds the phone's binaries and streams them as a tar; `phone-setup`
 //! on the phone asks the setup questions. The phone has no Rust toolchain and nothing is published (ask YkJmXd,
-//! phone-only), so the host builds for it and the phone runs one line (docs/phone.md):
-//! `ssh <host> '~/.local/bin/phone-bins' | tar -x -C ~/.local/bin`.
+//! phone-only), so the host builds for it and the phone fetches over ssh, trying each
+//! binary before it replaces the old one (docs/phone.md, Rust binaries on the phone).
 //!
 //! The host builds a static `aarch64-unknown-linux-musl` binary in its own clone (rust-lld and Rust's bundled musl link
 //! it, so no C cross toolchain; rustup adds the target on first use). Cargo's output goes to stderr, the tar to stdout,

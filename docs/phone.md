@@ -4,27 +4,29 @@ The phone is a thin client: Termux, ssh over the tailnet into the workstation's 
 
 ## Set up a phone from nothing
 
-Install Termux, Termux:Boot and Termux:Widget from one source (F-Droid or the Termux GitHub releases; they must share a signing key), and connect Tailscale. The host you ssh to must hold this phone's key in its `authorized_keys`, and have a clone at `~/.dotfiles` with rustup. Then in Termux:
+Install Termux, Termux:Boot and Termux:Widget from one source (F-Droid or the Termux GitHub releases; they must share a signing key), and connect Tailscale. The host you ssh to needs a clone at `~/.dotfiles` with rustup. In Termux, make this phone's key:
 
 ```
 pkg install -y openssh
-mkdir -p ~/.local/bin
-ssh <host> '~/.local/bin/phone-bins' | tar -x -C ~/.local/bin
-~/.local/bin/phone-setup
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519   # answer n if it asks to overwrite
+cat ~/.ssh/id_ed25519.pub
 ```
 
-The second line asks the host to build every binary in `.config/phone-bins/bins` for the phone (`phone-bins`, a Rust verb in the fleet crate) and streams them back as a tar; `phone-setup` is one of them. It runs `pkg upgrade`, installs git, curl, openssh, cronie and termux-services, and prints the fleet check-in lines, which are not optional: the workstation's `agent-core fleet-pulse enroll --os termux --name <phone> --group android --out phone-curl.conf` writes the phone's config (a kebab-case name matching the gatus-fleet config), and you copy it to `~/.config/fleet-pulse/curl.conf` here. Then it asks y/N for each of: sshd on port 8022 (paste the workstation's `~/.ssh/id_ed25519.pub` when asked), notes on the phone (`notes-phone-setup`, troubleshooting in `.local/src/git/NOTES_SYNC_SETUP.md`), the terminal profile (`termux-style`, which needs the clone: `git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles`), and the fleet lease shortcuts ([below](#the-fleet-lease-from-the-phone)). <!-- skill-drift: ignore (paths on the phone only) -->
+Add the line it prints to `~/.ssh/authorized_keys` on the host, from a machine that already reaches it. The key has no passphrase because the lease shortcuts cannot ask for one. Then [fetch the binaries](#rust-binaries-on-the-phone) and run `~/.local/bin/phone-setup`. <!-- skill-drift: ignore (paths on the phone only) -->
+
+`phone-setup` runs `pkg upgrade`, installs git, curl, openssh, cronie and termux-services, and prints the fleet check-in lines, which are not optional: the workstation's `agent-core fleet-pulse enroll --os termux --name <phone> --group android --out phone-curl.conf` writes the phone's config (a kebab-case name matching the gatus-fleet config), and you copy it to `~/.config/fleet-pulse/curl.conf` here. Then it asks y/N for each of: sshd on port 8022 (paste the workstation's `~/.ssh/id_ed25519.pub` when asked), notes on the phone (`notes-phone-setup`, troubleshooting in `.local/src/git/NOTES_SYNC_SETUP.md`), the terminal profile (`termux-style`, which needs the clone: `git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles`), and the fleet lease shortcuts ([below](#the-fleet-lease-from-the-phone)). <!-- skill-drift: ignore (paths on the phone only) -->
 
 ## Update the phone
 
+[Fetch the binaries](#rust-binaries-on-the-phone), then:
+
 ```
-ssh <host> '~/.local/bin/phone-bins' | tar -x -C ~/.local/bin
 ~/.local/bin/termux-lease install   # on the phone (skill-drift: ignore)
 git -C ~/.dotfiles pull && ~/.dotfiles/.local/bin/termux-style
 pkg upgrade
 ```
 
-The second line rewrites the lease shortcuts. A phone whose shortcuts predate the Rust `termux-lease` (ar-12236) needs it once: its old shortcuts run the deleted clone script. The last two lines need the clone.
+The first line rewrites the lease shortcuts. A phone whose shortcuts predate the Rust `termux-lease` (ar-12236) needs it once: its old shortcuts run the deleted clone script. The last two lines need the clone.
 
 `termux-style` copies `.termux/termux.properties` and `colors.properties` into `~/.termux` and reloads Termux. It copies because Termux 0.119 and later ignores a `termux.properties` that is a symlink, so after every `git pull` re-run `termux-style`; a file there that is not the copy it last installed (a hand-rolled file, an edit in place, someone else's link) is kept as `<name>.bak.<stamp>`. <!-- skill-drift: ignore -->
 
@@ -51,16 +53,24 @@ Two Termux:Widget shortcuts reach the fleet lease when no desk is at hand. `leas
 
 ## Rust binaries on the phone
 
-The phone builds no Rust. `phone-bins [<bin>...]` runs on a fleet host and writes the phone's binaries as a tar on stdout, with cargo's output on stderr.
+The phone builds no Rust. `phone-bins [<bin>...]` runs on a fleet host and writes the phone's binaries as a tar on stdout, with cargo's output on stderr. To fetch them, on the phone:
+
+```
+new=~/.local/bin/.new; rm -rf $new; mkdir -p $new
+ssh <host> '~/.local/bin/phone-bins' | tar -x -C $new &&
+  for b in $new/*; do $b --version && mv -f $b ~/.local/bin/; done
+```
+
+A stream that breaks off moves nothing, and a binary that does not run here stays in `.new`, so the working one is kept.
 
 - It builds each binary in `.config/phone-bins/bins` (`<crate dir under .local/src> <bin>` a line; all of them by default) as a static `aarch64-unknown-linux-musl` binary in the host's `~/.dotfiles`, whatever that clone has checked out. `rust-lld` links it, so the host needs only rustup, which adds the target on first use.
-- `ssh <host> '~/.local/bin/phone-bins notes' | tar -x -C ~/.local/bin` fetches one. The host is any fleet machine the phone's key opens (try the workstation, then razer-laptop).
+- Name bins after `phone-bins`, inside the quotes, to fetch only those. The host is any fleet machine the phone's key opens (try the workstation, then razer-laptop).
 - Nothing is published and the work machine gets none (ask YkJmXd, 2026-12-29). A cold build took 1m27s on the workstation (2026-12-29); an unchanged tree rebuilds nothing.
 - To put another binary on the phone, add its line to the bins file. Notes sync needs `store-sync` (listed) and `agent-core`, whose merge drivers the notes store runs: add `fleet agent-core` to the list if a phone lacks it. <!-- skill-drift: ignore (paths on the phone only) -->
 
 ## Reach the phone from the workstation
 
-`ssh -p 8022 <phone tailnet IP>` (`tailscale status` lists it). The phone must run `sshd` (Termux:Boot starts it at boot through `~/.termux/boot/start-sshd.sh`) and hold the workstation key in `~/.ssh/authorized_keys`. <!-- skill-drift: ignore -->
+`ssh -p 8022 <phone tailnet IP>` (`tailscale status` lists it). The phone must run `sshd` (Termux:Boot starts it at boot through `~/.termux/boot/sshd`) and hold the workstation key in `~/.ssh/authorized_keys`. <!-- skill-drift: ignore -->
 
 ## Troubleshooting
 
@@ -75,9 +85,9 @@ The phone builds no Rust. `phone-bins [<bin>...]` runs on a fleet host and write
 | ssh says `Permission denied (publickey...)` | The workstation key is not in `~/.ssh/authorized_keys`, usually after a reinstall (Tailscale then lists the phone again with a `-1` suffix and the old name goes offline) | On the phone, add only the workstation key, once: `mkdir -p ~/.ssh && ssh <workstation> cat .ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys` (the same ssh you use to reach tmux) |
 | `lease-status` says `no host answered (...)` | The phone is off the tailnet, or every host on the list is asleep or off | Connect Tailscale. Then check `ssh <host> true` for each host on it, and add a host that is up to `~/.config/termux-lease/hosts` |
 | `lease-status` skips a host that is up | That host refuses the phone's key: the shortcut uses BatchMode, so it never asks for a password | Add the phone's `~/.ssh/id_ed25519.pub` to `~/.ssh/authorized_keys` on that host |
-| No `lease-status` in the Termux:Widget list | The shortcuts were never installed on this Termux, or the widget has not reloaded | `ssh <host> '~/.local/bin/phone-bins termux-lease' \| tar -x -C ~/.local/bin && ~/.local/bin/termux-lease install`, then refresh the widget <!-- skill-drift: ignore (paths on the phone only) --> |
-| `lease-status` says `No such file or directory` | The shortcuts predate the Rust `termux-lease` (ar-12236) and still run the deleted clone script | `ssh <host> '~/.local/bin/phone-bins termux-lease' \| tar -x -C ~/.local/bin && ~/.local/bin/termux-lease install` <!-- skill-drift: ignore (paths on the phone only) --> |
+| No `lease-status` in the Termux:Widget list | The shortcuts were never installed on this Termux, or the widget has not reloaded | [Fetch](#rust-binaries-on-the-phone) `termux-lease`, then run `~/.local/bin/termux-lease install`, then refresh the widget <!-- skill-drift: ignore (paths on the phone only) --> |
+| `lease-status` says `No such file or directory` | The shortcuts predate the Rust `termux-lease` (ar-12236) and still run the deleted clone script | [Fetch](#rust-binaries-on-the-phone) `termux-lease`, then run `~/.local/bin/termux-lease install` <!-- skill-drift: ignore (paths on the phone only) --> |
 | `lease-status` says `no host list` | No host list on this phone yet | Run `~/.local/bin/phone-setup` and take the lease shortcuts, or write `~/.config/termux-lease/hosts` by hand, one ssh destination a line |
 | `phone-bins` says `building notes exited 1` | The host's build failed: no rustup there, or its `~/.dotfiles` does not build | On the host, run by hand: `cd ~/.dotfiles/.local/src/notes-cli && cargo build --release --target aarch64-unknown-linux-musl --bin notes` (with `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`) |
-| `termux-lease` or another fetched binary says `Exec format error` or will not start | The binary built but Android would not run it | Report it with the host and the binary; re-fetch an earlier one by checking out its commit in the host clone |
+| `termux-lease` or another fetched binary says `Exec format error` or will not start | The binary built but Android would not run it | The fetch leaves it in `~/.local/bin/.new` and keeps the old one. Report it with the host and the binary |
 | `notes: command not found` after `phone-bins` | Termux's PATH has no `~/.local/bin` | Run `~/.local/bin/notes`, or add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` |

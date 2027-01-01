@@ -391,6 +391,18 @@ rust_inputs_missing() {
   [ "$n" -gt 0 ]
 }
 
+# A fleet bin with no link is no command on any host: phone-bins was called over ssh by a path nothing made (#8271).
+@test "every fleet [[bin]] has its .local/bin link, bar the phone's own two and CI's fleet-checks" {
+  local bin t n=0
+  while IFS= read -r bin; do
+    n=$((n + 1))
+    case $bin in termux-lease | phone-setup | fleet-checks) continue ;; esac
+    t=$(git -C "$REPO_ROOT" ls-files -- ".local/bin/$bin")
+    [ -n "$t" ] || fail "the fleet crate builds $bin, but .local/bin/$bin is not tracked: ln -s ../src/target/release/$bin"
+  done < <(awk '/^\[/ { b = ($0 == "[[bin]]") } b && /^name = / { gsub(/"/, "", $3); print $3 }' "$REPO_ROOT/.local/src/fleet/Cargo.toml")
+  [ "$n" -gt 0 ]
+}
+
 # The picker reads a test's dependencies from the names in it, and a directory only as
 # `<dir>/`. A recursive grep, find, rg, git grep or git ls-files over $REPO_ROOT that names no
 # such directory depends on files the picker cannot see, so it belongs in this file. A variable
