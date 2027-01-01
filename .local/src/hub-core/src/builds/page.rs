@@ -11,7 +11,7 @@ use crate::display::Shown;
 use crate::run_detail::{self, JobRow, RunDetail};
 use crate::run_page::{Artifacts, Chain, Changes, Page, Stages, TestsPart};
 use crate::table::{Row as _, Summary};
-use crate::view::{clock, Cell, Col, Fold, Head, Part, Row, Run, Section, Table, Tone};
+use crate::view::{clock, Cell, Col, Fold, Head, Part, Row, Run, Section, Table, Tile, Tone};
 
 /// The Runs table's search hint and element id; the web's `tblTab` is made under the id.
 pub const HINT: &str = "search, or repo:binks state:red owner:agent-3 workflow:Tests release:v1";
@@ -156,21 +156,21 @@ fn classes(totals: &[ClassTotal]) -> Option<Part> {
     })
 }
 
-/// The ledger's lateness and what it could not read, as warning lines.
+/// The ledger's lateness and what it could not read.
 fn warnings(errors: &[Shown], stale: bool) -> Vec<Part> {
-    let late = stale.then(|| {
-        Part::line(
-            &format!("ledger older than {}", dur_secs(STALE_SECS as f64)),
-            Tone::Warn,
-        )
-    });
-    late.into_iter()
-        .chain(
-            errors
-                .iter()
-                .map(|e| Part::line(&format!("unread: {}", e.full()), Tone::Warn)),
-        )
-        .collect()
+    let mut parts = crate::home_view::errors(errors).parts;
+    if stale {
+        parts.insert(
+            0,
+            Part::Tiles {
+                tiles: vec![Tile::figure("Ledger", "Stale", Tone::Warn).noted(&format!(
+                    "ledger older than {}",
+                    dur_secs(STALE_SECS as f64)
+                ))],
+            },
+        );
+    }
+    parts
 }
 
 /// The Runs list under `title`: the ledger's verdict, how late it is, what it could not read, the
@@ -226,15 +226,15 @@ pub fn runs_page(
 }
 
 /// A line of one note's words, none when it says nothing.
-fn note(text: &Shown, tone: Tone) -> Option<Part> {
-    (!text.is_empty()).then(|| Part::line(text.full(), tone))
+fn note(text: &Shown) -> Option<Part> {
+    (!text.is_empty()).then(|| Part::line(text.full(), Tone::Plain))
 }
 
 /// Summary: the opened run's title and header, then who and what it ran for.
 fn summary(r: &Ran, d: &RunDetail) -> Section {
     let mut parts = vec![
-        Part::line(d.title.full(), Tone::Head),
-        Part::line(d.header.full(), Tone::Dim),
+        Part::line(d.title.full(), Tone::Plain),
+        Part::line(d.header.full(), Tone::Plain),
     ];
     let id = format!(
         "{} {} #{}{}",
@@ -300,7 +300,7 @@ fn changes(c: &Changes) -> Section {
     } else {
         format!("since {}", c.since)
     };
-    let mut parts: Vec<Part> = note(&c.note, Tone::Dim).into_iter().collect();
+    let mut parts: Vec<Part> = note(&c.note).into_iter().collect();
     for k in &c.commits {
         let mut runs = vec![Run::new(&k.sha, Tone::Plain)];
         if let Some(n) = k.pr {
@@ -312,7 +312,7 @@ fn changes(c: &Changes) -> Section {
     if c.more > 0 {
         parts.push(Part::line(
             &format!("and {} more commits", c.more),
-            Tone::Dim,
+            Tone::Plain,
         ));
     }
     for pr in c.prs.iter().filter(|p| !p.title.is_empty()) {
@@ -338,10 +338,21 @@ fn changes(c: &Changes) -> Section {
 
 /// Tests: the run's junit, one line when nothing failed, else each failure with its message.
 fn tests(t: &TestsPart) -> Section {
-    let mut parts: Vec<Part> = note(&t.note, Tone::Dim).into_iter().collect();
+    let mut parts: Vec<Part> = note(&t.note).into_iter().collect();
     if t.note.is_empty() {
         let broken = t.totals.as_ref().is_some_and(|x| x.failed > 0);
-        parts.extend(note(&t.says, if broken { Tone::Bad } else { Tone::Plain }));
+        if let Some(totals) = &t.totals {
+            parts.push(Part::Tiles {
+                tiles: vec![Tile::figure(
+                    "Failed tests",
+                    &totals.failed.to_string(),
+                    if broken { Tone::Bad } else { Tone::Plain },
+                )
+                .noted(t.says.full())],
+            });
+        } else {
+            parts.extend(note(&t.says));
+        }
         for f in &t.failed {
             let (tag, tone) = match (f.quarantined, f.new) {
                 (true, _) => ("quarantined", Tone::Dim),
@@ -354,16 +365,16 @@ fn tests(t: &TestsPart) -> Section {
                     Run::new(&format!("{} {} {}", f.tier, f.suite, f.test), tone),
                 ],
             });
-            parts.extend(note(&f.message, Tone::Dim));
+            parts.extend(note(&f.message));
         }
         if t.more > 0 {
             parts.push(Part::line(
                 &format!("and {} more failed", t.more),
-                Tone::Dim,
+                Tone::Plain,
             ));
         }
-        parts.extend(note(&t.compared, Tone::Dim));
-        parts.extend(t.errors.iter().filter_map(|e| note(e, Tone::Warn)));
+        parts.extend(note(&t.compared));
+        parts.extend(crate::home_view::errors(&t.errors).parts);
     }
     Section {
         id: "tests",
@@ -375,7 +386,7 @@ fn tests(t: &TestsPart) -> Section {
 /// The staged graph as a table: a row per job, its stage on the first row of each, the row keyed
 /// by the job's id so a click opens its log.
 fn stages(s: &Stages) -> Vec<Part> {
-    let mut parts: Vec<Part> = note(&s.note, Tone::Warn).into_iter().collect();
+    let mut parts = crate::home_view::errors(std::slice::from_ref(&s.note)).parts;
     let mut rows = vec![];
     for col in &s.columns {
         for (i, j) in col.jobs.iter().enumerate() {
@@ -486,7 +497,7 @@ fn jobs(
 ) -> Section {
     let mut parts = stages_part;
     if d.jobs.is_empty() {
-        parts.push(Part::line("No job of this run is recorded.", Tone::Dim));
+        parts.push(Part::line("No job of this run is recorded.", Tone::Plain));
     } else {
         parts.push(Part::table(Table {
             pre: "j",
@@ -517,10 +528,14 @@ fn jobs(
             parts: steps,
         });
     }
-    let mut cover = vec![Part::line(
-        d.coverage_text.full(),
-        Tone::warn_if(d.coverage_state != "complete", Tone::Plain),
-    )];
+    let mut cover = vec![Part::Tiles {
+        tiles: vec![Tile::figure(
+            "Coverage",
+            &d.coverage_state,
+            Tone::warn_if(d.coverage_state != "complete", Tone::Plain),
+        )
+        .noted(d.coverage_text.full())],
+    }];
     if d.attempts.len() > 1 {
         let a: Vec<String> = d.attempts.iter().map(u32::to_string).collect();
         cover.push(field("Attempts", &a.join(", ")));
@@ -539,7 +554,7 @@ fn jobs(
 
 /// Artifacts: what a build run built, live ones first, an expired one dim.
 fn artifacts(a: &Artifacts) -> Section {
-    let mut parts: Vec<Part> = note(&a.note, Tone::Dim).into_iter().collect();
+    let mut parts: Vec<Part> = note(&a.note).into_iter().collect();
     for x in &a.items {
         let until = if x.expired {
             "expired".to_string()
@@ -559,7 +574,7 @@ fn artifacts(a: &Artifacts) -> Section {
             ],
         });
     }
-    parts.extend(a.errors.iter().filter_map(|e| note(e, Tone::Warn)));
+    parts.extend(crate::home_view::errors(&a.errors).parts);
     Section {
         id: "artifacts",
         head: Some(Head::new("Artifacts", Tone::Plain, Some(a.says.full()))),
@@ -593,7 +608,7 @@ fn chain(c: &Chain) -> Section {
             parts.push(field("Reached", &Shown::joined(&c.reached, ", ")));
         }
     }
-    parts.extend(c.notes.iter().filter_map(|n| note(n, Tone::Dim)));
+    parts.extend(c.notes.iter().filter_map(note));
     parts.push(Part::Line { runs: hop(&c.flow) });
     Section {
         id: "chain",

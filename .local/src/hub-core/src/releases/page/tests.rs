@@ -25,14 +25,24 @@ fn opts(now: i64) -> Opts<'static> {
 fn texts(s: &Section) -> Vec<String> {
     s.parts
         .iter()
-        .filter_map(|p| match p {
-            Part::Line { runs } => Some(
-                runs.iter()
-                    .map(|r| r.text.full())
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            ),
-            _ => None,
+        .flat_map(|p| match p {
+            Part::Line { runs } => vec![runs
+                .iter()
+                .map(|r| r.text.full())
+                .collect::<Vec<_>>()
+                .join(" ")],
+            Part::Tiles { tiles } => tiles
+                .iter()
+                .filter(|t| !t.sub.is_empty())
+                .map(|t| {
+                    t.sub
+                        .iter()
+                        .map(|r| r.text.full())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .collect(),
+            _ => vec![],
         })
         .collect()
 }
@@ -116,6 +126,12 @@ fn the_lead_carries_the_queue_build_form_over_the_table() {
 fn a_stale_snapshot_turns_the_head_amber_and_says_how_old_it_is() {
     let s = only(page(&sample(), &opts(OLD)));
     assert_eq!(s.head.as_ref().unwrap().tone, Tone::Warn);
+    assert!(tiles(&s)
+        .iter()
+        .flatten()
+        .any(|(label, value, tone)| label == "Release snapshot"
+            && value == "Stale"
+            && *tone == Tone::Warn));
     assert!(
         texts(&s)
             .iter()

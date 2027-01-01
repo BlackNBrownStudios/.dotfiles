@@ -129,7 +129,7 @@ fn since_last_night_names_what_is_not_ok_and_offers_f_on_the_next_fix() {
     let s = super::night(Some(&n), &Fixes::new());
     assert_eq!(s.head.as_ref().unwrap().tone, Tone::Bad);
     assert!(
-        matches!(&s.parts[0], Part::Line { .. }),
+        matches!(&s.parts[0], Part::Tiles { tiles } if tiles[0].tone == Tone::Warn && !tiles[0].sub.is_empty()),
         "the unread source leads"
     );
     let t = table(&s, 1);

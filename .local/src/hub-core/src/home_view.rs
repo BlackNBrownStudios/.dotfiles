@@ -38,7 +38,15 @@ pub fn errors(errs: &[Shown]) -> Section {
         head: None,
         parts: errs
             .iter()
-            .map(|e| Part::line(e.text(), Tone::Warn))
+            .filter(|e| !e.is_empty())
+            .map(|e| Part::Tiles {
+                tiles: vec![crate::view::Tile::figure(
+                    "Read",
+                    crate::reading::NOT_READ,
+                    Tone::Warn,
+                )
+                .noted(e.full())],
+            })
             .collect(),
     }
 }
@@ -197,11 +205,7 @@ pub fn night(n: Option<&Night>, fixes: &Fixes) -> Section {
         true => Tone::Bad,
         false => Tone::warn_if(!n.errors.is_empty() || !n.rows.is_empty(), Tone::Plain),
     };
-    let mut parts: Vec<Part> = n
-        .errors
-        .iter()
-        .map(|e| Part::line(e.text(), Tone::Warn))
-        .collect();
+    let mut parts = errors(&n.errors).parts;
     let next = next_fix(n, fixes).map(|(name, _)| name);
     if !n.rows.is_empty() {
         let rows = n
@@ -222,7 +226,7 @@ pub fn night(n: Option<&Night>, fixes: &Fixes) -> Section {
         }));
     }
     if !n.ok_line.is_empty() {
-        parts.push(Part::line(n.ok_line.full(), Tone::Dim));
+        parts.push(Part::line(n.ok_line.full(), Tone::Plain));
     }
     Section {
         id: "night",

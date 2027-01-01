@@ -14,6 +14,10 @@ fn said(parts: &[Part]) -> Vec<String> {
                 .map(|r| r.text.full())
                 .collect::<Vec<_>>()
                 .join(" ")],
+            Part::Tiles { tiles } => tiles
+                .iter()
+                .flat_map(|t| t.sub.iter().map(|r| r.text.full().to_string()))
+                .collect(),
             Part::Keys { keys } => vec![format!("keys {keys}")],
             Part::Table(t) => t
                 .rows
@@ -89,7 +93,7 @@ fn a_paused_link_says_why_its_path_and_its_key_and_a_state_has_neither() {
         words.iter().any(|w| w.starts_with("Held by human since ")),
         "{words:?}"
     );
-    assert!(words.iter().any(|w| w.starts_with("Path ")), "{words:?}");
+    assert!(words.iter().any(|w| w.starts_with("Path:")), "{words:?}");
     assert!(
         words.contains(&"keys H releases it".to_string()),
         "{words:?}"
@@ -106,7 +110,7 @@ fn a_paused_link_says_why_its_path_and_its_key_and_a_state_has_neither() {
     assert!(
         state
             .iter()
-            .all(|w| !w.starts_with("Path ") && !w.starts_with("keys")),
+            .all(|w| !w.starts_with("Path:") && !w.starts_with("keys")),
         "{state:?}"
     );
 }

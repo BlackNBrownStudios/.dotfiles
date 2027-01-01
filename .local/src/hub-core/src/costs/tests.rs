@@ -1332,3 +1332,74 @@ fn a_sessions_model_key_is_the_name_its_item_and_its_lane_use() {
         assert_eq!(keyed(said, asked), want, "{said:?} asked {asked:?}");
     }
 }
+
+#[test]
+fn cost_read_errors_and_token_figures_are_tiles() {
+    use crate::view::{Part, Tone};
+    let c = costs();
+    let mut b = board(
+        &c,
+        "harness",
+        "7d",
+        "",
+        "",
+        "",
+        Keys::default(),
+        &Default::default(),
+    );
+    b.errors = vec![Shown::note_kept("tokens: snapshot does not parse")];
+    let t = b.tokens.as_mut().expect("the fixture has token figures");
+    t.week.partial = 1;
+    let expected = [
+        agent_core::fmt::tokens(Some(t.week.context as f64)),
+        agent_core::fmt::tokens(Some(t.week.per_response as f64)),
+        format!("{:.1}%", t.week.carried_share * 100.0),
+    ];
+    let page = page_of(&b, &Opts::default(), &["totals", "tokens"]);
+    let error = page[0]
+        .parts
+        .iter()
+        .find_map(|p| match p {
+            Part::Tiles { tiles } => tiles.iter().find(|t| t.label.full() == "Read error"),
+            _ => None,
+        })
+        .expect("a failed source must remain visible");
+    assert_eq!(error.value.full(), "tokens: snapshot does not parse");
+    assert_eq!(error.tone, Tone::Warn);
+    let figures = page[1]
+        .parts
+        .iter()
+        .find_map(|p| match p {
+            Part::Tiles { tiles } if tiles.first().is_some_and(|t| t.label.full() == "Context") => {
+                Some(tiles)
+            }
+            _ => None,
+        })
+        .expect("the token window is three figures");
+    assert_eq!(
+        figures.iter().map(|t| t.value.full()).collect::<Vec<_>>(),
+        expected.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        figures[2].tone,
+        Tone::Warn,
+        "partial coverage remains a warning"
+    );
+    b.tokens.as_mut().unwrap().week.partial = 0;
+    let page = page_of(&b, &Opts::default(), &["tokens"]);
+    let figures = page[0]
+        .parts
+        .iter()
+        .find_map(|p| match p {
+            Part::Tiles { tiles } if tiles.first().is_some_and(|t| t.label.full() == "Context") => {
+                Some(tiles)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        figures[2].tone,
+        Tone::Plain,
+        "complete coverage has no warning"
+    );
+}

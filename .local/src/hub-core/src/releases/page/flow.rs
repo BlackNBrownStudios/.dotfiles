@@ -50,8 +50,18 @@ pub fn flow(f: Flow, now: i64) -> Vec<Section> {
         Part::Legend { marks: &MARKS },
     ];
     let clipped = (!f.clipped.is_empty()).then_some(&f.clipped);
-    for s in clipped.into_iter().chain(&f.errors) {
-        parts.push(Part::line(s.full(), Tone::Warn));
+    for (label, value, text) in clipped
+        .into_iter()
+        .map(|s| ("Timeline window", "Clipped", s))
+        .chain(
+            f.errors
+                .iter()
+                .map(|s| ("Timeline sources", crate::reading::NOT_READ, s)),
+        )
+    {
+        parts.push(Part::Tiles {
+            tiles: vec![crate::view::Tile::figure(label, value, Tone::Warn).noted(text.full())],
+        });
     }
     let (from, to) = axis(&f, now);
     for (name, lanes, empty) in [

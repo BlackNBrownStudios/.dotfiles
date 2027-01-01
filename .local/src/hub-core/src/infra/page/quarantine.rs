@@ -1,4 +1,4 @@
-//! Infra's Quarantine section described once (`view`): a red line when quarantine.json did not
+//! Infra's Quarantine section described once (`view`): a red tile when quarantine.json did not
 //! parse, a tile per repo (its entries over its nearest end and last nightly's counts) linking its
 //! nightly, then one row per quarantined test of every repo, soonest end first. agent-web's `page.js`
 //! draws it under the Tests section (ci.js wires its bar), hub-tui's `pagedraw` in the terminal.
@@ -73,7 +73,9 @@ pub fn section(
         return None;
     }
     let mut parts: Vec<Part> = error
-        .map(|e| Part::line(e.full(), Tone::Bad))
+        .map(|e| Part::Tiles {
+            tiles: vec![Tile::figure("Quarantine", "Read failed", Tone::Bad).noted(e.full())],
+        })
         .into_iter()
         .collect();
     if !lanes.is_empty() {
@@ -153,14 +155,15 @@ mod tests {
     }
 
     #[test]
-    fn no_quarantine_and_no_error_is_no_section_and_an_error_alone_is_its_red_line() {
+    fn no_quarantine_and_no_error_is_no_section_and_an_error_alone_is_its_red_tile() {
         let (rows, t) = View::default().summary::<Entry>(&[]);
         assert!(section(&[], None, &rows, t.clone()).is_none());
         let e = Shown::note_kept("quarantine.json: expected value");
         let s = section(&[], Some(&e), &rows, t).unwrap();
-        let Part::Line { runs } = &s.parts[0] else {
-            panic!("no line")
+        let Part::Tiles { tiles } = &s.parts[0] else {
+            panic!("no error tile")
         };
-        assert_eq!(runs[0].tone, Tone::Bad);
+        assert_eq!(tiles[0].tone, Tone::Bad);
+        assert_eq!(tiles[0].sub[0].text.full(), e.full());
     }
 }

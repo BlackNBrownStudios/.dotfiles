@@ -199,7 +199,7 @@ fn note(l: &Lanes, now: i64) -> Option<Part> {
     .collect();
     let miss = (!miss.is_empty()).then(|| format!("{}.", miss.join(", ")));
     let text: Vec<String> = at.into_iter().chain(miss).collect();
-    (!text.is_empty()).then(|| Part::line(&text.join(" "), Tone::Dim))
+    (!text.is_empty()).then(|| Part::line(&text.join(" "), Tone::Plain))
 }
 
 /// The table: each item's title opening it, its project, the step it is in, its stay there, and
