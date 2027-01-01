@@ -20,13 +20,20 @@ case "$*" in *--body-file\ -*) cat >> "$BATS_TEST_TMPDIR/stdin.log" ;; esac
 case "$*" in 'api rate_limit --jq .resources.core'*) [ -f "$BATS_TEST_TMPDIR/rate" ] && cat "$BATS_TEST_TMPDIR/rate"; exit 0 ;; esac
 # The rate-limit wait's probe: the reset of the spent bucket, from the file `spent`.
 case "$*" in 'api rate_limit'*) [ -f "$BATS_TEST_TMPDIR/spent" ] && cat "$BATS_TEST_TMPDIR/spent"; exit 0 ;; esac
+# The App's own budget probe: the headers of a read that spends the bucket, from the file served-<bucket>, "<left> <reset>".
+served() {
+  [ ! -f "$BATS_TEST_TMPDIR/served-$1" ] || { read -r left reset < "$BATS_TEST_TMPDIR/served-$1"
+    printf 'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: %s\r\nX-Ratelimit-Reset: %s\r\nX-Ratelimit-Resource: %s\r\n\r\n{}' "$left" "$reset" "$1"; }
+  exit 1
+}
+case "$*" in 'api -i repos/acme/x') served core ;; 'api -i graphql -f query={rateLimit{remaining}}') served graphql ;; esac
 # RATE=<n>: the first n reads fail on a rate limit (RATE_ERR replaces the message), on any token.
-if [ -n "${RATE:-}" ] && [ "$(grep -vc '^[^|]*|api rate_limit' "$BATS_TEST_TMPDIR/real.log")" -le "$RATE" ]; then
+if [ -n "${RATE:-}" ] && [ "$(grep -vc '^[^|]*|api \(rate_limit\|-i repos/acme/x$\|-i graphql\)' "$BATS_TEST_TMPDIR/real.log")" -le "$RATE" ]; then
   echo "${RATE_ERR:-GraphQL: API rate limit already exceeded for user ID 1.}" >&2; exit 1
 fi
 # FAIL5=<n>: the first n calls fail like a GitHub 5xx, body on stdout and status on stderr
 # (FAIL5_ERR replaces that stderr line).
-if [ -n "${FAIL5:-}" ] && [ "$(grep -vc '^[^|]*|api rate_limit' "$BATS_TEST_TMPDIR/real.log")" -le "$FAIL5" ]; then
+if [ -n "${FAIL5:-}" ] && [ "$(grep -vc '^[^|]*|api \(rate_limit\|-i repos/acme/x$\|-i graphql\)' "$BATS_TEST_TMPDIR/real.log")" -le "$FAIL5" ]; then
   echo '{"message":"Server Error"}'; echo "${FAIL5_ERR:-gh: Server Error (HTTP ${FAIL5_CODE:-504})}" >&2; exit 1
 fi
 # A refusal: `gh api` prints the error body on stdout, unterminated, and the status on stderr.
@@ -474,7 +481,7 @@ parent() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f4; }
 }
 
 # ar-4701: a lone 5xx on a read must not fail the caller (schedules-sync.service failed 3 times on a 504).
-calls() { grep -vc '^[^|]*|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || true; } # the budget probe is not a read
+calls() { grep -vc '^[^|]*|api \(rate_limit\|-i repos/acme/x$\|-i graphql\)' "$BATS_TEST_TMPDIR/real.log" || true; } # the budget probe is not a read
 
 @test "retry: a read that fails with a 5xx once is run again and answers once, on both tokens" {
   FAIL5=1 REAL_OUT=ok run --separate-stderr "$WRAP" api repos/acme/x/pulls
@@ -686,11 +693,13 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
 @test "app budget: a read the App's rate limit refuses exits 75 for a non-reserve caller, never reaching the user's token" {
   rate_setup
   reset=$(( $(date +%s) + 1800 ))
-  echo "0 $reset" > "$BATS_TEST_TMPDIR/rate" # the App token's rate_limit probe: core spent
+  echo "0 $reset" > "$BATS_TEST_TMPDIR/served-core"
+  # rate_limit reads another counter and still shows calls left (2026-12-31: 3901 of 5050, ar-13215)
+  echo "3901 $((reset - 600))" > "$BATS_TEST_TMPDIR/rate"
   RATE=99 RATE_ERR='HTTP 403: API rate limit exceeded for installation ID 1.' run -75 --separate-stderr as_caller fleet-bench run view 5 -R acme/x --json status
   assert_equal "$(grep -c '^none|' "$BATS_TEST_TMPDIR/real.log")" 0
   assert_equal "$(grep -c '^tok-acme|run view 5' "$BATS_TEST_TMPDIR/real.log")" 1
-  grep -q '^tok-acme|api rate_limit --jq .resources.core' "$BATS_TEST_TMPDIR/real.log"
+  grep -q '^tok-acme|api -i repos/acme/x$' "$BATS_TEST_TMPDIR/real.log"
   assert_equal "$(cat "$GH_CALLS_DIR/app-spent-acme-core")" "$reset"
   assert_equal "$(bucket)" deferred:app
   [[ "$stderr" == *"GitHub App's budget for acme is spent until $(date -d "@$reset" +%H:%M)"* ]]
@@ -723,13 +732,41 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
   assert_equal "$(bucket)" app:acme
 }
 
+# 2026-12-31: the App was spent for half of every hour, the ledger sync waited with everyone else, and the ledger's
+# readers failed on its age (playground-gate-spread, ar-13215).
+@test "app budget: while the App is spent schedules-sync reads on the user's token, and under the user's reserve it waits" {
+  rate_setup
+  local reset; reset=$(( $(date +%s) + 1800 ))
+  echo "0 $reset" > "$BATS_TEST_TMPDIR/served-core"
+  echo "4000 $reset" > "$BATS_TEST_TMPDIR/rate"
+  # refused by the App, then held by app-spent: both go on to the user
+  RATE=1 RATE_ERR='HTTP 403: API rate limit exceeded for installation ID 1.' REAL_OUT=ok \
+    run --separate-stderr as_caller schedules-sync api repos/acme/x/actions/runs
+  assert_success
+  assert_output ok
+  assert_equal "$(token)" none
+  assert_equal "$(cat "$GH_CALLS_DIR/app-spent-acme-core")" "$reset"
+  REAL_OUT=ok run --separate-stderr as_caller schedules-sync api repos/acme/x/actions/runs
+  assert_success
+  assert_equal "$(token)" none
+  assert_equal "$(bucket)" user:app-denied
+  # under the reserve it exits 75 at once, with no read and no wait
+  rm -f "$GH_CALLS_DIR/budget"
+  echo "40 $reset" > "$BATS_TEST_TMPDIR/rate"
+  local before; before=$(calls)
+  run -75 as_caller schedules-sync api repos/acme/x/actions/runs
+  assert_equal "$(calls)" "$before"
+  assert_equal "$(bucket)" deferred:app
+  assert_equal "$(slept)" ""
+}
+
 @test "app budget: a GraphQL limit on the App marks its graphql bucket only, so a REST read for the owner still goes to the App" {
   rate_setup
   reset=$(( $(date +%s) + 900 ))
-  echo "4000 $reset" > "$BATS_TEST_TMPDIR/rate" # core
-  echo "0 $reset" > "$BATS_TEST_TMPDIR/spent"   # the graphql probe
+  echo "4000 $reset" > "$BATS_TEST_TMPDIR/served-core"
+  echo "0 $reset" > "$BATS_TEST_TMPDIR/served-graphql"
   RATE=1 run -75 as_caller fleet-bench pr view 5 -R acme/x --json state
-  grep -q '^tok-acme|api rate_limit --jq .resources.graphql' "$BATS_TEST_TMPDIR/real.log"
+  grep -q '^tok-acme|api -i graphql ' "$BATS_TEST_TMPDIR/real.log"
   assert_equal "$(cat "$GH_CALLS_DIR/app-spent-acme-graphql")" "$reset"
   [ ! -e "$GH_CALLS_DIR/app-spent-acme-core" ]
   : > "$BATS_TEST_TMPDIR/real.log"
@@ -881,11 +918,11 @@ app_wait_setup() {
   mkdir -p "$GH_CALLS_DIR"
   local how now
   for how in refused held; do
-    rm -f "$BATS_TEST_TMPDIR/real.log" "$BATS_TEST_TMPDIR/slept" "$BATS_TEST_TMPDIR/rate" "$GH_CALLS_DIR/app-spent-acme-core"
+    rm -f "$BATS_TEST_TMPDIR/real.log" "$BATS_TEST_TMPDIR/slept" "$BATS_TEST_TMPDIR/served-core" "$GH_CALLS_DIR/app-spent-acme-core"
     now=$(date +%s)
     # refused: the App says so and the probe reads the reset; held: another read wrote the reset
     case "$how" in
-      refused) echo "0 $((now + 300))" > "$BATS_TEST_TMPDIR/rate" ;;
+      refused) echo "0 $((now + 300))" > "$BATS_TEST_TMPDIR/served-core" ;;
       held) echo "$((now + 300))" > "$GH_CALLS_DIR/app-spent-acme-core" ;;
     esac
     GH_APP_WAIT_UNTIL=$((now + 600)) RATE=$([ "$how" = held ] && echo 0 || echo 1) \
