@@ -34,10 +34,10 @@ Not for fixing or re-sending a failed release (`release`), what ships when (`rel
 
 - `first_live` is the time from a version's first run to the first channel it reached; each `reached` entry's `after` is the same for that channel. Answer "how long did it take" with these, naming the channel.
 - `wall` runs to the end of the last run, so a re-send days later stretches it. Read the runs under the cut before calling a long wall slow.
-- `wait` is every job's runner wait summed. Jobs wait side by side, so it can exceed the wall: it measures demand for runners, not delay.
+- `wait` is every job's runner wait summed. Jobs wait side by side, so it can exceed the wall. Read it as demand for runners.
 - `failed` reads each run's newest attempt: a run re-run to green is under `reruns`, and a second run of the same workflow under `resends`.
 - `no runs` means the cut is older than the run ledger keeps. Say so; never rebuild its numbers by hand.
-- `vs` and `wall_vs` compare with the cut before, which may itself be red or stretched by a re-send. Quote both numbers, not only the difference.
+- `vs` and `wall_vs` compare with the cut before, which may itself be red or stretched by a re-send. Quote both numbers with the difference.
 
 ## Steps
 
