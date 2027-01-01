@@ -238,7 +238,7 @@ const FJ_CHECKOUT: &str = "git fetch <remote> <head> && { git show-ref -q --veri
 /// in the branch is a dash in the directory.
 fn fj_checkout(fj: &str, n: &str) -> String {
     format!(
-        "{FJ_CHECKOUT}, where <remote> is this checkout's remote on {} (git remote -v), <dir> is <head> with each / made a - and <head> is .head.ref from {} (when git says <head> is already used by a worktree, work in that one)",
+        "{FJ_CHECKOUT}, where <remote> is this checkout's remote on {} (git remote -v), <dir> is <head> with each / made a - and <head> is .head.ref from {} (when git says <head> is already used by a worktree, work in that one, after git -C <that worktree> merge --ff-only <remote>/<head>)",
         host_repo(fj).0,
         fj_pr_read(fj, n)
     )

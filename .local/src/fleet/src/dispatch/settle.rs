@@ -330,13 +330,13 @@ fn host_claude(pass: &mut Pass, host: &str, sids: &str) -> Result<bool, i32> {
 /// Whether the run outlived its tmux session's name: tmux no longer knows the session the item records,
 /// but the run itself is live, so the session was renamed or the run moved. A Claude is known by the
 /// item's newest session id (`sid`; an earlier one may live on in other work, as restoring says), a run
-/// watched by its process by the slug in its environment, on this machine only. A worker that is lost,
-/// or cannot tell for good (no /proc, no agent-core), leaves tmux's word standing; one that did not
-/// answer this time reads live.
+/// watched by its process by the slug in its environment, on this machine only. A registry here that will
+/// not read, and a worker that is lost or cannot tell for good (no /proc, no agent-core), leave tmux's
+/// word standing; a worker that did not answer this time reads live.
 pub(super) fn run_moved(pass: &mut Pass, slug: &str, host: &str, agent: &str, sid: &str) -> bool {
     match run_liveness(pass, agent).as_str() {
         "panel" if sid.is_empty() => false,
-        "panel" if host.is_empty() => claude_pid_live(pass, sid) == Ok(0),
+        "panel" if host.is_empty() => live::rows().is_ok_and(|rows| live::alive(&rows, &[sid])),
         "panel" => {
             !host_lost(pass, host)
                 && match host_claude(pass, host, sid) {
