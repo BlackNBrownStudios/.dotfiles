@@ -313,6 +313,13 @@ const runnerRows = [
   row("shepherd-skip", "Skip", "due", { params: [{ name: "line", kind: "text", required: true }, { name: "why", kind: "text", required: true }] }),
   row("shepherd-say", "Nudge", "session", { params: [{ name: "target", kind: "target", required: true }, { name: "text", kind: "text", required: true }] }),
 ];
+// GET /api/action: the rows Triage, the Flow rail, Focus, Releases and Live settings ask on.
+const askRows = [
+  row("outbox-edit", "Edit", "intake", { params: [{ name: "target", kind: "line", required: true }, { name: "to", kind: "line", required: true }] }),
+  row("outbox-drop", "Drop", "intake", { params: [{ name: "target", kind: "line", required: true }, { name: "why", kind: "line", required: false }] }),
+  row("outbox-restore", "Restore", "intake", { params: [{ name: "target", kind: "line", required: true }] }),
+  row("hold-release", "Release", "hold", { params: TARGET }), row("batch-take", "Take all picks", "briefing"), row("renew", "Renew lease", "fleet"),
+];
 const watch = { state: { sessions: rows(39, (i) => ({ target: `lab/agent-${i}:1`, bucket: pick(BUCKET, i), age_min: 30 + i * 20 })), vocab: { buckets: sessions.buckets }, generated_at: iso(NOW) }, transitions: [],
   // hub_core::boards::lanes: one lane per live session over the last day, as served.
   lanes: { t0: (NOW - 86400) * 1000, until: NOW * 1000, lanes: [] } };
@@ -560,6 +567,8 @@ const WATCH_PARAM = { name: "target", kind: "word", required: true };
 const sentinelRows = [
   { name: "recheck", label: "Recheck", describe: TEXT[0], danger: false, confirm: "no", on: "watch", params: [{ ...WATCH_PARAM, required: false }] },
   { name: "resolve", label: "Resolve", describe: TEXT[1], danger: false, confirm: "once", on: "watch", params: [WATCH_PARAM, { name: "pr", kind: "pr", required: true }] },
+  { name: "watch-pause", label: "Pause", describe: TEXT[1], danger: false, confirm: "once", on: "watch", params: [WATCH_PARAM] },
+  { name: "watch-resume", label: "Resume", describe: TEXT[2], danger: false, confirm: "no", on: "watch", params: [WATCH_PARAM] },
   { name: "sentinel-run", label: "Run a pass", describe: TEXT[2], danger: false, confirm: "once", on: "sentinel", params: [] },
   { name: "flush", label: "Resend now", describe: TEXT[3], danger: false, confirm: "no", on: "pager", params: [] },
 ];
@@ -1183,7 +1192,7 @@ export const FIXTURES = {
   "/api/tasks/queued": queue, "/api/flow": flow, "/api/flow/lanes": flowLanes, "/api/flow/stats": flowStats, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/lanes": agentLanes, "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd,
-  "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
+  "/api/alerts": alerts, "/api/action": [...runnerRows, ...askRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
   "/api/log": log, "/api/tasks/work": logWork, "/api/log/bench": logBench, "/api/log/intake": logIntake, "/api/actions": actions, "/api/log/changes": logChanges,
   "/api/fleet": fleet, "/api/schedules": schedules, "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports, "/api/reports/today": reportsToday, "/api/reports/archive": reportsArchiveList,

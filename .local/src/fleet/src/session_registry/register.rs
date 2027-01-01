@@ -1,18 +1,15 @@
-//! The Stop hook's register step (`sessions stop`, fleet stop_hook): upsert this session's
-//! line in `{project}/sessions.jsonl` of the sessions store, the registry every other verb reads.
+//! The Stop hook's register step (`sessions stop`, fleet stop_hook): append this session's row to
+//! the project's registry (file.rs), which every other verb reads.
 //!
 //! A session is registered when it edited, ran interactive, left its tree dirty or ran under
-//! agentctl; a read-only headless one is not. The upsert drops this session's old line and the
-//! lines of this host whose transcript is gone, keeps every other line byte for byte (an
-//! unparseable one too), and renames a rewrite made beside the registry over it under its lock, so
-//! a failed write leaves the registry as it was (ar-2779). It always exits 0: a Stop is never held.
+//! agentctl; a read-only headless one is not. No row is changed or dropped: a later Stop's row
+//! answers for the session, and one whose transcript is gone keeps its cost. A failed write is the
+//! hook log's to say: a Stop is never held.
 
 use super::{file, Env};
 use crate::store::text::cut;
-use agent_core::files::{self, Mode};
 use agent_core::forge::remote::git;
 use fleet_base::json::{self, Value};
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -27,14 +24,10 @@ const USAGE_KEYS: [&str; 7] = [
     "cost_by_model",
     "duration_s",
 ];
-/// How long a Stop waits on another writer's registry lock before writing anyway, as `flock -w 10` did.
-const LOCK_SECS: u64 = 10; // mechanism: the bash hook's wait, unmeasured
 
 /// Register the session the Stop payload names; the Stop hook (`sessions stop`) calls it each Stop.
-pub(super) fn register(env: &Env, payload: &str) {
-    if let Some(hook) = Hook::from_env(payload) {
-        hook.register(&env.root, agent_core::now());
-    }
+pub(super) fn register(env: &Env, payload: &str) -> Result<(), String> {
+    Hook::from_env(payload).map_or(Ok(()), |hook| hook.register(&env.root, agent_core::now()))
 }
 
 /// One Stop's facts: the payload's, the environment's and the usage reader's.
@@ -46,7 +39,7 @@ struct Hook {
     history: PathBuf,
     agentctl: String,
     harness: String,
-    /// This machine's roster name; empty prunes nothing and stamps no host.
+    /// This machine's roster name, whose segment the row goes to.
     host: String,
     usage: fn(&str) -> Option<Value>,
 }
@@ -104,8 +97,16 @@ impl Hook {
         (dirty, head)
     }
 
-    /// Upsert the line under `root`; None where the bash hook exited early.
-    fn register(&self, root: &Path, now: i64) -> Option<()> {
+    /// Append the session's row under `root`.
+    fn register(&self, root: &Path, now: i64) -> Result<(), String> {
+        match self.row(root, now) {
+            Some((project, row)) => file::append(&file::of(root, &project), &self.host, &row),
+            None => Ok(()),
+        }
+    }
+
+    /// The project to register under and the row; None for a session that is not registered.
+    fn row(&self, root: &Path, now: i64) -> Option<(String, Value)> {
         let mut project = self.project.clone();
         // A reaped worktree's dir is gone, so its name resolves to a project of its own: stay
         // under the one an earlier Stop recorded.
@@ -135,34 +136,16 @@ impl Hook {
             ("updated", Value::Num(now as f64)),
             ("harness", s(&self.harness)),
         ]);
-        for (k, v) in [("agentctl", &self.agentctl), ("host", &self.host)] {
-            if !v.is_empty() {
-                row.put(k, s(v));
-            }
+        if !self.agentctl.is_empty() {
+            row.put("agentctl", s(&self.agentctl));
         }
+        row.put("host", s(&self.host));
         if let Some(u) = (self.usage)(&self.sid) {
             for k in USAGE_KEYS {
                 row.put(k, u.at(k).clone());
             }
         }
-        self.upsert(&file::of(root, &project), &row)
-    }
-
-    /// Under the registry's lock: the lines that stay, then `row`, written whole.
-    fn upsert(&self, reg: &Path, row: &Value) -> Option<()> {
-        fs::create_dir_all(reg.parent()?).ok()?;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(files::with_suffix(reg, ".lock"))
-            .ok()?;
-        let _held = files::flock_within(lock, Mode::Exclusive, LOCK_SECS);
-        let mut body = match reg.is_file() {
-            true => kept(&fs::read(reg).ok()?, &self.sid, &self.host),
-            false => Vec::new(),
-        };
-        body.extend_from_slice(format!("{}\n", row.to_json()).as_bytes());
-        files::replace(reg, body).ok()
+        Some((project, row))
     }
 }
 
@@ -181,15 +164,11 @@ fn agent_usage(sid: &str) -> Option<Value> {
 /// The project of the first registry, other than `project`'s, that holds a line of `sid`.
 fn prior_project(root: &Path, sid: &str, project: &str) -> Option<String> {
     let needle = format!("\"session_id\":\"{sid}\"");
-    let mut names: Vec<String> = fs::read_dir(root)
-        .ok()?
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.starts_with('.') && n != project)
-        .collect();
-    names.sort();
-    names.into_iter().find(|n| {
-        fs::read(file::of(root, n)).is_ok_and(|b| String::from_utf8_lossy(&b).contains(&needle))
+    // One that does not read cannot name the session, and the others still can.
+    file::files(root, "").found.iter().find_map(|f| {
+        let name = f.parent()?.file_name()?.to_string_lossy();
+        let holds = name != project && file::text(f).is_ok_and(|t| t.contains(&needle));
+        holds.then(|| name.into_owned())
     })
 }
 
@@ -261,44 +240,6 @@ fn first_prompt(history: &Path, sid: &str) -> String {
             .map_or(String::new(), |v| v.at("display").text()),
     };
     cut(&first.trim_end_matches('\n').replace('\n', " "), 140)
-}
-
-/// The first `n` characters of `s`.
-/// The registry's lines that stay: every non-empty line, verbatim, except this session's own and
-/// those of this host whose transcript is not on disk.
-fn kept(old: &[u8], sid: &str, host: &str) -> Vec<u8> {
-    let rows: Vec<(&[u8], Value)> = old
-        .split(|b| *b == b'\n')
-        .filter(|l| !l.is_empty())
-        .map(|l| {
-            (
-                l,
-                std::str::from_utf8(l)
-                    .ok()
-                    .and_then(json::parse)
-                    .unwrap_or_default(),
-            )
-        })
-        .collect();
-    let mine = |v: &Value| !host.is_empty() && v.at("host").as_str() == Some(host);
-    let dead: BTreeSet<&str> = rows
-        .iter()
-        .filter(|(_, v)| mine(v))
-        .filter_map(|(_, v)| v.at("transcript").as_str())
-        .filter(|p| !Path::new(p).is_file())
-        .collect();
-    let mut out = Vec::with_capacity(old.len());
-    for (raw, v) in &rows {
-        let gone = mine(v)
-            && v.at("transcript")
-                .as_str()
-                .is_some_and(|t| dead.contains(t));
-        if v.at("session_id").as_str() != Some(sid) && !gone {
-            out.extend_from_slice(raw);
-            out.push(b'\n');
-        }
-    }
-    out
 }
 
 #[cfg(test)]

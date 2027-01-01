@@ -42,6 +42,7 @@ pub fn rewrite(file: &Path, edit: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<(
 /// Touch the store's marker `name` (`.changed`, `.deliver`) under `root`, which a path unit
 /// watches. A store it cannot touch is no error: the next pass reads the change.
 pub fn touch(root: &Path, name: &str) {
+    // lossy: an empty marker; the next pass reads the change without it.
     let _ = File::create(root.join(name));
 }
 

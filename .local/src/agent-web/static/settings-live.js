@@ -2,10 +2,9 @@
 // Settings' Switches inner tab: the live state that has a writer of its own, from
 // /api/settings/live (hub_core::settings_live): the machine mode, every hold in force (the runners
 // hold stops every runner) and the fleet lease; a Sentinel watch's pause and quarantine are on
-// Alerts' Watches (alerts.js). Each button posts its route (hold, release, mode), which calls that
-// writer and audits the click. What stops work (a release) asks a second click first, since
-// the page has no confirm dialog. A mode or hold click that went
-// through shows a toast with what it was and what it is now, and an Undo that posts the opposite (a
+// Alerts' Watches (alerts.js). Each button is a row of the action table, which calls that writer and
+// audits the click. A release and the lease's Renew ask first on their bars (actbar.js); a mode pick
+// and a hold are their own confirm. A mode or hold click that went through shows a toast with what it was and what it is now, and an Undo that posts the opposite (a
 // mode's goes through `machine-mode undo`, which refuses once the mode has moved since). The page is
 // described once in hub_core::settings_view (the terminal draws the same) and drawn by page.js;
 // this file wires its controls (VIEW_CTL) and its writes. The holds are a shared table
@@ -16,12 +15,10 @@
 const SETTINGS_LIVE_MS = 15e3;
 
 const slive = {
-  // The switches, the last refusal per section, and the action waiting on its second click ("kind:arg"); a write in flight is mutating("live").
-  data: null, err: null, msg: {}, ask: "",
+  // The switches and the last refusal per section; a write in flight is mutating("live").
+  data: null, err: null, msg: {},
   // The hold form's draft.
   draft: { hours: "4", holdReason: "" },
-  // The fleet lease's Renew: what it printed, its refusal (in flight is mutating("live:renew")).
-  lease: { out: "", err: "" },
   // The toast of the last mode or hold click: its words and the write that undoes it.
   toast: null,
 };
@@ -36,14 +33,11 @@ const settingsLivePath = () => {
   return "/api/settings/live" + (p ? "?" + p : "");
 };
 
-// A hold, its release and the machine mode are rows of the typed action table
+// A hold, its Undo's release and the machine mode are rows of the typed action table
 // (hub_core::action_table), not routes of their own: `/api/action/<LIVE_ACTIONS[kind]>`.
 const LIVE_ACTIONS = { hold: "hold-set", release: "hold-release", mode: "machine-mode" };
-// What stops work asks twice.
-const LIVE_ASKS = new Set(["release"]);
 const liveReq = (kind, arg) => ({
   hold: () => ({ target: (slive.draft.holdResource || "").trim(), hours: String(slive.draft.hours), reason: slive.draft.holdReason.trim() }),
-  release: () => ({ target: arg }),
   mode: () => ({ mode: arg }),
 })[kind]();
 // The section a write's refusal shows under.
@@ -51,16 +45,6 @@ const liveSection = (kind) => (kind === "release" ? "hold" : kind);
 
 // A write's pending id: the control it was sent from spins until it answers.
 const livePend = (kind, arg) => `live:${kind}:${arg || ""}`;
-
-// A button, or for a dangerous one its second click: "Sure?" with a way out.
-function liveButton(kind, arg, label, cls = "btn") {
-  const key = `${kind}:${arg || ""}`;
-  const a = ` data-lk="${kind}" data-la="${esc(arg || "")}"`;
-  if (LIVE_ASKS.has(kind) && slive.ask === key) {
-    return `<span class="capask">Sure? <button class="btn sm primary"${a} data-yes>Yes</button> <button class="btn sm" data-keep>Keep it</button></span>`;
-  }
-  return `<button class="${cls}"${a}${pendingAttrs(livePend(kind, arg))}>${label}</button>`;
-}
 
 // The toast of a write that went through, from the switches as they were before it, or null when it changed nothing.
 const LIVE_TOAST = {
@@ -94,7 +78,7 @@ const settingsToast = () => slive.toast
 const liveMsg = (sec) => errPanel(slive.msg[sec], { id: `live-msg-${sec}` });
 
 // The page's controls (hub_core::settings_view): the mode's pick before the mode in force, the lease's
-// Renew with what it printed and either's refusal, the hold form, and a hold's Release under its reason.
+// Renew with what it printed, and the hold form; a hold's Release is alerts.js's `holdRelease`.
 VIEW_CTL["live-mode"] = () => {
   const m = slive.data.mode, c = { a: (w) => `data-lk="mode" data-la="${esc(w)}"`, pend: (w) => pendingAttrs(livePend("mode", w)) };
   return setSeg(m.by === "hand" ? m.mode : "auto", [...m.modes.map((r) => r.name), "auto"], c, "Machine mode", null, "seg fseg");
@@ -102,26 +86,14 @@ VIEW_CTL["live-mode"] = () => {
 // The fleet lease: Renew is the action table's `renew` (`fleet-lease renew`, then `fleet-lease
 // status`, whose words show here). fleet-lease.timer renews it every minute on every machine, so
 // this is for a lease that lapsed or a machine that should take it now.
-VIEW_CTL["live-lease"] = () => `<div class="set-row"><b>Fleet lease</b><button class="btn sm" data-renew${pendingAttrs("live:renew")}>Renew lease</button>` +
-  (slive.lease.out ? `<span class="muted wrap">${esc(slive.lease.out.split("\n").join(", "))}</span>` : "") + `</div>` + liveMsg("mode") + (slive.lease.err ? errPanel(slive.lease.err) : "");
+VIEW_CTL["live-lease"] = () => `<div class="set-row"><b>Fleet lease</b>${actBar("live:lease", ["renew"], {}, () => settingsLiveRefresh(), {
+  label: "Renew lease", ask: "Renew the fleet lease from this machine? It takes the lease when free, and starts or stops the singletons here to match." })}</div>` + liveMsg("mode");
 VIEW_CTL["hold-form"] = () => {
   const h = slive.data.holds;
   const form = `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="resource" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
-    `<input type="text" data-lf="holdReason" value="${esc(slive.draft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
+    `<input type="text" data-lf="holdReason" value="${esc(slive.draft.holdReason)}" placeholder="reason (optional)" maxlength="200"><button class="btn" data-lk="hold"${pendingAttrs(livePend("hold"))}>Hold</button></div>`;
   return `<div class="panel">${form}${liveMsg("hold")}</div>`;
 };
-VIEW_CTL["hold-release"] = (c) => `<div class="cline">${liveButton("release", c.target, "Release")}</div>`;
-
-async function settingsRenew() {
-  const l = slive.lease;
-  if (mutating("live:renew")) return;
-  l.err = "";
-  try {
-    const r = await mutate({ action: "renew", pending: "live:renew", ask: "Renew the fleet lease from this machine? It takes the lease when free, and starts or stops the singletons here to match.", throws: true });
-    if (r) l.out = r.output || "Renewed.";
-  } catch (e) { l.err = e.message; }
-  settingsRender();
-}
 
 // Switches as hub_core::settings_view describes it: the mode and lease, the line to Flow, and Holds,
 // a shared table (its tblTab made by page.js pageTable the first time a read holds it).
@@ -145,14 +117,14 @@ async function settingsLiveAct(kind, arg, undo = null) {
   const sec = liveSection(kind), was = slive.data, pending = livePend(kind, arg);
   if (mutating(pending)) return;
   settingsShowToast(null);
-  slive.msg[sec] = ""; slive.ask = "";
+  slive.msg[sec] = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
   try {
     const body = undo ? undo.body : liveReq(kind, arg);
     const action = LIVE_ACTIONS[undo ? undo.kind : kind];
     const reread = ["/api/settings/live"];
-    await mutate({ action, params: body, ask: true, pending, invalidates: reread, throws: true });
+    await actSend({ action, params: body, pending, invalidates: reread, throws: true });
     const toast = undo ? null : LIVE_TOAST[kind]?.(was, arg, body) ?? null;
     // The Undo of a mode names the switch it was shown for, which only the machine mode knows once the write is done.
     if (toast && kind === "mode") {
@@ -169,7 +141,7 @@ async function settingsLiveAct(kind, arg, undo = null) {
   settingsRender();
 }
 
-// The first click of a dangerous button asks, its Yes sends; any other click drops the ask.
+// A mode's pick, or the hold form's Hold, which needs its resource named.
 function settingsLiveClick(b) {
   const kind = b.dataset.lk, arg = b.dataset.la || "";
   if (kind === "hold" && !liveReq("hold").target) {
@@ -177,9 +149,7 @@ function settingsLiveClick(b) {
     settingsRender();
     return;
   }
-  if (b.dataset.yes !== undefined || !LIVE_ASKS.has(kind)) { settingsLiveAct(kind, arg); return; }
-  slive.ask = `${kind}:${arg}`;
-  settingsRender();
+  settingsLiveAct(kind, arg);
 }
 
 // The forms' drafts are kept as typed, so a repaint draws them back; settings.js handles every other field.
@@ -192,8 +162,6 @@ $("settings").addEventListener("click", (e) => {
   if (b.dataset.undo !== undefined) { const u = slive.toast?.undo; settingsShowToast(null); if (u) settingsLiveAct(u.kind, u.arg || "", u); else settingsRender(); }
   else if (b.dataset.toastX !== undefined) { settingsShowToast(null); settingsRender(); }
   else if (b.dataset.lk) settingsLiveClick(b);
-  else if (b.dataset.keep !== undefined) { slive.ask = ""; settingsRender(); }
-  else if (b.dataset.renew !== undefined) settingsRenew();
 });
 
 // Read while Switches shows (settings.js SETTINGS_LIVE), its tick stopped once it does not.

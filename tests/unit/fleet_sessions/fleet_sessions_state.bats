@@ -84,15 +84,15 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
   [ "$(jq -r '.sessions[0].bucket' "$doc")" = LANDED ]
   [ "$(jq -r '.sessions[0] | has("eta")' "$doc")" = false ]
   [ -s "$FLEET_SHEPHERD_DIR/watch.state" ]
-  [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
+  [ -z "$(watch_log)" ]
 
   "$REPO_ROOT/.local/bin/fleet-sessions" label s1 +quality:simplifying >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
-  run cat "$FLEET_SHEPHERD_DIR/watch.log"
+  run watch_log
   assert_line --regexp '^[0-9-]+ [0-9:]+  s1:1  quality - -> simplifying$'
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  [ "$(wc -l < "$FLEET_SHEPHERD_DIR/watch.log")" -eq 1 ]
+  [ "$(watch_log | wc -l)" -eq 1 ]
 }
 
 @test "a tick its unit's timeout stops still logs its line, as stopped, with the steps that finished (ar-8456)" {
@@ -176,11 +176,11 @@ seed_live() {
   assert_success
   [[ "$stderr" == *"tick skipped: this machine does not hold the fleet lease"* ]]
   cmp "$SANDBOX/holder.state" "$FLEET_SHEPHERD_DIR/watch.state"
-  [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
+  [ -z "$(watch_log)" ]
   # NEGATIVE CONTROL: the holder's tick logs the same change.
   : > "$SANDBOX/lease-held"
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  grep -q 'quality - -> simplifying' "$FLEET_SHEPHERD_DIR/watch.log"
+  grep -q 'quality - -> simplifying' <<<"$(watch_log)"
 }
 
 @test "a tick whose lease lapses during its pass leaves the shared ledger alone (ar-3439)" {
@@ -196,7 +196,7 @@ seed_live() {
   assert_success
   [[ "$stderr" == *"tick skipped: the fleet lease moved during this pass"* ]]
   cmp "$SANDBOX/holder.state" "$FLEET_SHEPHERD_DIR/watch.state"
-  [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
+  [ -z "$(watch_log)" ]
 }
 
 @test "SIGINT to fleet-sessions alone ends the pass at once, its children with it (nc-42)" {
@@ -309,7 +309,7 @@ seed_live() {
   # the doc marks the row a failed source fed blind, so fleet-bench never counts it as a stall (ar-5878)
   [ "$(jq -c '.sessions[] | select(.session_id == "sid-8") | .blind' "$doc")" = true ]
   [ "$(jq -c '.sessions[] | select(.session_id == "sid-9") | .blind' "$doc")" = false ]
-  run cat "$FLEET_SHEPHERD_DIR/watch.log"
+  run watch_log
   # s1 read clean, so its change is logged; s2 read a failed source, so it keeps its last cells
   assert_line --regexp '^[0-9-]+ [0-9:]+  s1:1  quality - -> simplifying$'
   refute_line --partial 's2:1'
@@ -319,9 +319,9 @@ seed_live() {
   rm "$down"
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  [ "$(grep -c 's2:1  quality - -> reviewing$' "$FLEET_SHEPHERD_DIR/watch.log")" = 1 ]
+  [ "$(watch_log | grep -c 's2:1  quality - -> reviewing$')" = 1 ]
   [ "$(jq -c '[.sessions[] | .blind] | unique' "$doc")" = '[false]' ]
-  [ "$(wc -l < "$FLEET_SHEPHERD_DIR/watch.log")" -eq 2 ]
+  [ "$(watch_log | wc -l)" -eq 2 ]
 
   # agent-panel exit 3 lists s1 only: s1's change is logged, s2 is a gap, not gone
   printf '#!/usr/bin/env bash\necho %q\nexit 3\n' "$line1" > "$SANDBOX/bin/agent-panel"
@@ -329,7 +329,7 @@ seed_live() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
   [ "$(jq -c .unreadable "$doc")" = '["agent-panel"]' ]
-  run cat "$FLEET_SHEPHERD_DIR/watch.log"
+  run watch_log
   assert_line --regexp '^[0-9-]+ [0-9:]+  s1:1  quality simplifying -> -$'
   refute_line --partial 's2:1  gone'
   grep -qP '^sid-8\t' "$FLEET_SHEPHERD_DIR/watch.state"

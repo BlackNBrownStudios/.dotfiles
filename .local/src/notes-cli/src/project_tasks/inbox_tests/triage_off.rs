@@ -1,6 +1,6 @@
 //! While inbox-triage is off (`agentctl enabled inbox-triage` exits 1), nothing files an outbox line:
 //! a writer whose row would wait there files it on its board itself, under the checks triage gives a
-//! follow-up, and `notes outbox file` files the lines already waiting (ar-7321).
+//! follow-up, and `notes outbox file` files the lines already waiting.
 
 use super::*;
 
@@ -20,7 +20,7 @@ fn queue_session() -> Writer {
 
 #[test]
 fn with_triage_off_a_runner_and_any_session_file_their_own_rows_and_with_it_on_they_wait() {
-    // The human's own claude session takes the one path too (ar-7422).
+    // The human's own claude session takes the one path too.
     let own_session = || Writer::of(None, s("c1"), None, None, &[], false);
     for w in [runner, queue_session, own_session] {
         let on = w().triage(Triage::On);
@@ -48,13 +48,10 @@ fn with_triage_off_an_automated_add_lands_on_the_board_and_with_it_on_it_goes_to
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &brief(),
-            None,
-            None,
-            Lane::Agent,
-            w,
+            &intake::Intake {
+                details: &brief(),
+                ..scratch_add(text, Lane::Agent, w)
+            },
             None,
         )
         .unwrap()
@@ -210,13 +207,7 @@ fn with_triage_off_an_agent_lane_epic_goes_to_the_human_sheet_as_triage_would_fi
     let rc = intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        "epic(cli): the outbox drains itself",
-        &[],
-        None,
-        None,
-        Lane::Agent,
-        &w,
+        &scratch_add("epic(cli): the outbox drains itself", Lane::Agent, &w),
         None,
     );
     let sheet = v.read();
@@ -235,13 +226,7 @@ fn with_triage_off_an_agent_lane_epic_goes_to_the_human_sheet_as_triage_would_fi
     let rc = intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        "epic(cli): the outbox drains itself",
-        &[],
-        None,
-        None,
-        Lane::Agent,
-        &person,
+        &scratch_add("epic(cli): the outbox drains itself", Lane::Agent, &person),
         None,
     );
     let e = rc.expect_err("the person's board epic").to_string();

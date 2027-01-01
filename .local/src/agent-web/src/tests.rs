@@ -462,7 +462,7 @@ fn classifies_watched_paths() {
         Some(r#"{"kind":"watch"}"#)
     );
     assert_eq!(
-        classify(&boards::shepherd_dir().join("watch.log")).as_deref(),
+        classify(&boards::watch_log().dir().join("live-razer.log")).as_deref(),
         Some(r#"{"kind":"watch"}"#)
     );
     // A new stages.json is Projects' Ladder; its .tmp and the filer's log beside it are not.
@@ -746,7 +746,7 @@ mod phone_routes {
             for (name, body) in scripts {
                 agent_core::exec_stub::write_exec(&dir.join(name), &format!("#!/bin/sh\n{body}"));
             }
-            std::env::set_var("AGENT_AUDIT_LOG", dir.join("audit.jsonl"));
+            agent_core::audit::log_to(dir.join("audit.jsonl"));
             dir
         })
     }

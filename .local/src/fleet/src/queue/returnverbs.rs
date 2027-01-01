@@ -48,7 +48,7 @@ const RETURN_USAGE: &str =
     "usage: agent-queue return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop] [--class <class>]";
 
 /// The gate kinds a return names, as the refusal of one that is none lists them.
-const GATE_KINDS: &str = "after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>, outbox/<slug>";
+const GATE_KINDS: &str = "after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>, ci/<owner>/<repo>/<workflow file>/<sha>, outbox/<slug>";
 
 /// return's words: the slug, --why, --ask, each --gate, --drop and --class.
 #[derive(Default)]

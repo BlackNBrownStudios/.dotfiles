@@ -234,13 +234,10 @@ fn a_want_that_joins_an_open_twin_marks_the_twin_requested() {
         add(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            want,
-            Lane::Agent,
-            &Writer::human(),
+            &intake::Intake {
+                want,
+                ..scratch_add(text, Lane::Agent, &Writer::human())
+            },
         )
         .unwrap()
     };
@@ -273,13 +270,11 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
         add(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &brief(),
-            None,
-            want,
-            Lane::Agent,
-            &Writer::human(),
+            &intake::Intake {
+                details: &brief(),
+                want,
+                ..scratch_add(text, Lane::Agent, &Writer::human())
+            },
         )
     };
     // A bad channel writes nothing; no channel is no stamp.
@@ -301,13 +296,10 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     add(
         &v.p,
         &v.log,
-        "scratch",
-        "fix(audio): s #size/s",
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        &story,
+        &intake::Intake {
+            details: &brief(),
+            ..scratch_add("fix(audio): s #size/s", Lane::Agent, &story)
+        },
     )
     .unwrap();
     let line = |w: &str| {
@@ -452,7 +444,7 @@ fn a_was_rewrite_keeps_the_old_words_tags_and_stamps_and_refuses_untyped_or_unch
 
 #[test]
 fn a_text_edit_of_a_gated_row_keeps_its_ask_gate() {
-    // `edit --text` is the path fleet-bench's reopen of a red takes (ar-3624).
+    // `edit --text` is the path fleet-bench's reopen of a red takes.
     let v = vault(
         "gatekeep",
         "",
@@ -608,18 +600,7 @@ fn run_marks_a_started_row_and_start_unstart_and_done_clear_it() {
 fn add_writes_no_default_priority() {
     let v = vault("addprio", "", "");
     for t in ["fix(ui): new thing", "fix(ui): hot #urgent"] {
-        add(
-            &v.p,
-            &v.log,
-            "scratch",
-            t,
-            &[],
-            None,
-            None,
-            Lane::Human,
-            &Writer::human(),
-        )
-        .unwrap();
+        add(&v.p, &v.log, &scratch_add(t, Lane::Human, &Writer::human())).unwrap();
     }
     let out = v.read();
     assert!(!out.contains("new thing #high"), "{out}");
@@ -629,7 +610,7 @@ fn add_writes_no_default_priority() {
     );
 }
 
-// nc-47: words on two open rows act on neither; the error names both ids.
+// Words on two open rows act on neither; the error names both ids.
 #[test]
 fn ambiguous_words_are_refused_with_every_id() {
     let v = vault(
@@ -663,8 +644,8 @@ fn ambiguous_words_are_refused_with_every_id() {
     assert_eq!(pick, Pick::Exact("- [ ] fix(ui): menu".into()));
 }
 
-// ar-5374: a dup's children carry its work, so they move to the row it duplicates; a dup of
-// its own descendant is the loop the cut made of ucp-2654 and ucp-652, refused by name.
+// A dup's children carry its work, so they move to the row it duplicates; a dup of
+// its own descendant would be a loop, refused by name.
 #[test]
 fn a_dup_moves_its_open_children_onto_the_kept_row_and_refuses_a_loop() {
     let v = vault("dup-kids", "", TREE);
@@ -691,10 +672,9 @@ fn a_dup_moves_its_open_children_onto_the_kept_row_and_refuses_a_loop() {
     );
 }
 
-// ar-6522: a move to another project leaves the row's open children on its source sheet, where no
-// row may name a parent on the destination (ucp-2670 stayed under ucp-2590, which was then
-// dup-closed on unity-core). A bare move over them is refused, and a refusal of the move itself
-// comes before any child is written.
+// A move to another project leaves the row's open children on its source sheet, where no row
+// may name a parent on the destination. A bare move over them is refused, and a refusal of the
+// move itself comes before any child is written.
 #[test]
 fn a_move_to_another_project_settles_the_children_it_leaves() {
     let v = vault("move-kids", "", TREE);
@@ -782,7 +762,7 @@ fn a_drop_moves_its_children_where_children_names() {
     assert!(row_of(&v, "sc-2").contains("#of/sc-4"), "{}", v.read());
 }
 
-// ar-5374: a parent whose children carry its work is done when they are, and an epic is not.
+// A parent whose children carry its work is done when they are, and an epic is not.
 #[test]
 fn a_parent_closes_itself_when_its_last_open_child_closes() {
     let v = vault(
@@ -823,9 +803,8 @@ fn a_parent_closes_itself_when_its_last_open_child_closes() {
     );
 }
 
-// ar-10338: `done ar-9193` also closed its parent ar-9091, read as a text match on the parent's
-// `children: ar-9193` stamp. An id query picks only its row; the parent closed because that was
-// its last open child. A child close closes a parent only once it is spent, and no other row.
+// An id query picks only its row, never a parent whose `children:` stamp names the id. A child
+// close closes a parent only once it is spent, and no other row.
 #[test]
 fn a_child_closed_by_id_closes_only_its_spent_parent() {
     let v = vault(
@@ -866,7 +845,7 @@ fn a_child_closed_by_id_closes_only_its_spent_parent() {
     open(&["sc-4", "sc-5", "sc-6"]);
 }
 
-// ar-5834: a parent with work of its own stays open when its last child closes: a human's
+// A parent with work of its own stays open when its last child closes: a human's
 // `#requested` row, and rows naming a plan's open phases in title or brief (a brief's
 // paragraph break included). Prose that merely says "plan" is no such row.
 #[test]
@@ -912,7 +891,7 @@ fn a_parent_with_work_of_its_own_stays_open_when_its_last_child_closes() {
     }
 }
 
-// ar-11104: the row of a red stays open when the rows split off it all close, done or dropped,
+// The row of a red stays open when the rows split off it all close, done or dropped,
 // and closes when its writer reads the red clear. The retro's row and another writer's caused
 // row are no red's, so they close as any parent does.
 #[test]
@@ -992,7 +971,7 @@ fn a_close_reaches_open_grandchildren_and_leaves_a_running_child_to_its_session(
     assert_eq!(v.read(), before, "a refusal writes nothing");
 }
 
-// ar-9526: a child whose queue item is only queued (`[/]`, no `run:`) is held as a running
+// A child whose queue item is only queued (`[/]`, no `run:`) is held as a running
 // one is: dropping its parent leaves it open for the item to close.
 #[test]
 fn a_close_leaves_a_child_a_queued_item_holds_to_its_session() {
@@ -1033,9 +1012,8 @@ fn a_parent_of_an_unverified_child_closes_unverified() {
     );
 }
 
-// ar-9515: `drop ar-9487 --dup ar-9066` closed its parent ar-9066 "every child was dropped or
-// moved" while an item was queued on it. A parent a live item holds is that item's to close, and
-// a dup target took the dropped row's work, so neither closes with its last child.
+// A parent a live item holds is that item's to close, and a dup target took the dropped row's
+// work, so neither closes with its last child.
 fn stub_queue(v: &Vault, script: &str) {
     let bin = v.root.join("agent-queue");
     agent_core::exec_stub::write_exec(&bin, script);
@@ -1101,9 +1079,9 @@ fn a_parent_stays_open_when_the_queue_cannot_say_who_holds_it() {
     );
 }
 
-// ar-10073: a row may sit under another project's row (`#of/` across projects, as ar-10068 under
-// home-config's ar-5278), which the parent's own tree never reads, so a drop, `--children drop`,
-// a spent close and unfile each left it open under a closed parent. Each now sees it.
+// A row may sit under another project's row (`#of/` across projects), which the parent's own
+// tree never reads. A drop, `--children drop`, a spent close and unfile each see it, so none
+// leaves it open under a closed parent.
 fn kid_elsewhere(tag: &str) -> (Vault, std::path::PathBuf) {
     let v = vault(
         tag,
@@ -1201,9 +1179,9 @@ fn a_closed_or_moved_row_elsewhere_holds_nothing_open() {
         .contains("<!-- id:sc-5"));
 }
 
-// ar-10233: the spent close climbed only the closing row's own tree, so a parent whose last open
-// child sat in another project stayed open when it closed, and `agent-queue store row-parent-unstart`
-// ("it closes with its open children") was false then.
+// The spent close climbs past the closing row's own tree, so a parent whose last open child sits in
+// another project closes with it, as `agent-queue store row-parent-unstart` says ("it closes with
+// its open children").
 #[test]
 fn a_parent_closes_when_its_last_child_in_another_project_closes() {
     let v = vault(
@@ -1260,7 +1238,7 @@ fn a_parent_closes_when_its_last_child_in_another_project_closes() {
     assert!(sc6.contains("children: sc-7 ot-3"), "{sc6}");
 }
 
-// ar-10233: the cross-project climb's other verdicts. A parent whose only children, in another
+// The cross-project climb's other verdicts. A parent whose only children, in another
 // project, were all dropped closes as dropped; a child whose parent no project holds closes with
 // no climb and no error.
 #[test]

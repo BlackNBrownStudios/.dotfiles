@@ -56,6 +56,19 @@ pub(crate) fn vault(tag: &str, inbox: &str, tasks: &str) -> Vault {
     Vault { root, p, log }
 }
 
+/// An add of `text` to the scratch board as `writer` types it, with no details, version or want.
+pub(crate) fn scratch_add<'a>(text: &'a str, lane: Lane, writer: &'a Writer) -> intake::Intake<'a> {
+    intake::Intake {
+        name: "scratch",
+        text,
+        details: &[],
+        to: None,
+        want: None,
+        lane,
+        writer,
+    }
+}
+
 /// A brief, so an agent row these tests file passes its ready check (ready.rs).
 pub(crate) fn brief() -> Vec<String> {
     vec![
@@ -87,7 +100,7 @@ fn rows(texts: &[&str]) -> Filing {
     }
 }
 
-/// The 2026-11-25 02:23 pair (ar-5824): two focus passes one session (ar-5604) split its plan
+/// The 2026-11-25 02:23 pair: two focus passes one session split its plan
 /// phase into. Their titles differ only in the group word, and `CI` is under 3 letters, so the
 /// CI title's words are all the notes title's (7 of 8, 87%).
 const SIBLINGS: &str = "## Tasks\n\

@@ -12,8 +12,8 @@ use crate::ask::sys::{run, Opt, Ran};
 use crate::dispatch_constants::{
     setting, DISPATCH_START_SSH_S, DISPATCH_START_WAIT, WORKER_PULL_SECS,
 };
+use crate::said::say;
 use crate::store::caller::Caller;
-use fleet_base::call::say;
 use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -614,7 +614,7 @@ fn worker_sync(host: &str) -> Ran {
 
 /// The worker's store pulls, then reads each item running, each miss said: a close there before its
 /// next sync conflicts. A hand start pulls once for its item, a pass's round once a worker for all of
-/// its starts there (queue.sh round_pull).
+/// its starts there (roundtail.rs round_pull).
 pub(super) fn worker_pull(host: &str, items: &[&str]) {
     if !worker_sync(host).ok() {
         let all = items.join(" ");
@@ -633,7 +633,7 @@ pub(super) fn worker_pull(host: &str, items: &[&str]) {
     }
 }
 
-/// A pass's round's two halves of the worker sync (queue.sh round_push, round_pull): one push for all
+/// A pass's round's two halves of the worker sync (roundtail.rs round_push, round_pull): one push for all
 /// its worker starts, then one pull a worker. A push that did not confirm exits 1.
 pub(crate) const OPS: &Ops = &[
     ("store-push", &[], 0, |_| Ok(i32::from(!store_push()))),

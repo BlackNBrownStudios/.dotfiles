@@ -94,7 +94,7 @@ The same read is published beside the document as `worker-panel.json` (`{at, ttl
 | `claude-acct` (`src/acct/lives.rs:others`, other machines' sessions on an account) | `generated_epoch` and `silent` (stale, or a silent machine: no working cost is published), and per session with a `host`: `account`, `harness`, `activity`, `idle_min`, `model` |
 | `fleet-bench sample` (agent-core `fleet_state.rs:fresh`) | `generated_epoch` (stale makes the sample BLOCKED), and per session its progress fields |
 | `sessions preflight` (`fleet/src/session_registry/preflight/`) | `vocab`, and per session `session_id`, `cwd`, `project`, `host`, `bucket` |
-| hub and agent-web Sessions tab | the whole document, plus `~/.agent/shepherd/watch.log` for the change feed |
+| hub and agent-web Sessions tab | the whole document, plus the segments of `~/.agent/shepherd/watch.log` (`watch.d/`) for the change feed |
 | agent-panel `rows --sort`, the phone widget | `vocab` |
 | the shepherd (`kblab shepherd list`), In flight, agent-web `etaText` | `overdue` and `eta` per session; `unreadable` |
 | hub-core `capacity`, hub Sessions BY column | `by` per session |
@@ -107,12 +107,12 @@ Runner and watch state are not in the document: each has its own contract file (
 
 ## Labels and stages on screen
 
-Labels live in `~/.agent/shepherd/labels/<session id>`, one per line, and nowhere else. The window options are a copy for display: nothing reads them back as fact. Each tick's sweep (`prune_ledger` in `shepherd/marks.rs`) removes a label file unseen `FLEET_LABEL_GRACE_H` (24) hours, so a reboot that reads no rows for a while keeps a `manual` hold, and a nudge entry or close claim unseen `FLEET_LEDGER_KEEP_D` (14) days. `kblab session label-clear <full id> label=<name>` removes a gone session's label at once.
+Labels live in `~/.agent/shepherd/labels/<session id>`, one per line, and nowhere else. The window options are a display copy, never read back as fact. Each tick's sweep (`prune_ledger` in `shepherd/marks.rs`) removes a label file unseen `FLEET_LABEL_GRACE_H` (24) hours, so a reboot that briefly reads no rows keeps a `manual` hold, and a nudge entry or close claim unseen `FLEET_LEDGER_KEEP_D` (14) days. `kblab session label-clear <full id> label=<name>` removes a gone session's label at once.
 
 | To | Do |
 | --- | --- |
 | Tag a session | `kblab session label-add <who> label=<name>`; `kblab session label-clear` clears it. `<who>` is a target, a tmux session or `self` (the live row in this pane, or `$CLAUDE_CODE_SESSION_ID` outside tmux) |
-| See a session's stage and labels in the status bar | Nothing: each tick sets `@fleet_stage` and `@fleet_labels` on its window and `.tmux.conf`'s `@fleet_fmt` draws them. STALLED red, LANDED and DONE green, PARKED dim, CHAT uncoloured, labels in orange brackets; WORKING and NEEDS print nothing |
+| See a session's stage and labels in the status bar and the Prefix+w tree | Nothing: each tick sets `@fleet_stage` and `@fleet_labels` on its window and `.tmux.conf`'s `@fleet_fmt` draws them. STALLED red, LANDED and DONE green, PARKED dim, CHAT uncoloured, labels in orange brackets; WORKING and NEEDS print nothing |
 | See how many sessions sit in each stage | `hub sessions` (the Sessions tab). The bar's running chip (`.config/waybar/chain.sh`) counts only sessions on running queue items, one hover line per machine (`machine_line` in hub-core `chain.rs`) |
 | See the fleet on the phone | The Home Assistant widget shows `hub phone --json`, published as `summary/overview` by `agent-mqtt-publish` |
 | See a label change at once | `label` sets the window option itself; a session too new to be in the document gets it at the next tick |

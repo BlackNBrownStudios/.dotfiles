@@ -131,15 +131,33 @@ pub fn clip(v: Value) -> Value {
 /// The log's file name in the audit store.
 const LOG: &str = "actions.jsonl";
 
+/// The log a test binary writes in place of the store's ([`log_to`]).
+#[cfg(feature = "exec_stub")]
+static TEST_LOG: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keep this process's log at `p`: a test binary's, set once, whose threads all record.
+#[cfg(feature = "exec_stub")]
+pub fn log_to(p: PathBuf) {
+    assert!(TEST_LOG.set(p).is_ok(), "the test log is set once");
+}
+
+/// The log named in place of the store's: `AGENT_AUDIT_LOG`, or a test's.
+fn named() -> Option<PathBuf> {
+    #[cfg(feature = "exec_stub")]
+    if let Some(p) = TEST_LOG.get() {
+        return Some(p.clone());
+    }
+    crate::paths::env_path("AGENT_AUDIT_LOG")
+}
+
 /// The log to read: `AGENT_AUDIT_LOG`, else `actions.jsonl` in the audit store.
 pub fn path() -> PathBuf {
-    crate::paths::env_path("AGENT_AUDIT_LOG")
-        .unwrap_or_else(|| crate::store::path("audit").join(LOG))
+    named().unwrap_or_else(|| crate::store::path("audit").join(LOG))
 }
 
 /// The log to append to: `path()`, resolved as the store's registered writer (this file).
 fn write_path() -> Result<PathBuf, String> {
-    match crate::paths::env_path("AGENT_AUDIT_LOG") {
+    match named() {
         Some(p) => Ok(p),
         None => crate::store_write_dir!("audit")
             .map(|d| d.join(LOG))
