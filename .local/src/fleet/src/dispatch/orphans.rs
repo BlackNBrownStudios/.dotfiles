@@ -436,21 +436,27 @@ mod tests {
             r#"{"rows":[
             {"project":"p","owner":"agent","state":"doing","id":"a-1","text":"x"},
             {"project":"p","owner":"agent","state":"open","id":"a-2","text":"x"},
-            {"project":"p","owner":"agent","state":"doing","id":"a-3","text":"x"},
+            {"project":"p","owner":"agent","state":"doing","id":"a-3","text":"fix(core): slots #tier/3 #size/m"},
+            {"project":"p","owner":"agent","state":"doing","id":null,"text":"plan pp","details":["Run the open phases of the approved plan /plans/pp.md in order"]},
             {"project":"p","owner":"agent","state":"doing","text":"Legacy Fix","profile":"bnb"},
             {"project":"p","owner":"human","state":"doing","id":"h-1","raw":"- [/] x <!-- id:h-1 run:1700 -->"},
             {"project":"p","owner":"human","state":"doing","id":"h-2","raw":"- [/] run:1 x <!-- id:h-2 -->"},
             {"project":"p","owner":"human","state":"doing","id":"h-3"},
-            {"project":"p","owner":"human","state":"doing","id":"h-4","automation":false,"raw":"- [/] x <!-- run:1700 -->"}]}"#,
+            {"project":"p","owner":"human","state":"doing","id":"h-4","automation":false,"raw":"- [/] x <!-- run:1700 -->"},
+            {"project":"p","owner":"human","state":"doing","id":"h-5","raw":"- [/] x <!-- id:h-5 run:1700 -->"}]}"#,
         )
         .unwrap();
-        let owners = all(r#"{"slug":"s","row":"p:a-3"}"#);
+        let owners = all(
+            r#"{"slug":"s","row":"p:a-3"}{"slug":"pp-p1","plan":"/plans/pp.md"}{"slug":"h","owner":"human","row":"p:h-5"}"#,
+        );
         let rows = orphans(&board, &owners);
         let keys: Vec<_> = rows
             .iter()
             .map(|r| (r.profile.as_str(), r.key.as_str()))
             .collect();
         assert_eq!(keys, [("", "a-1"), ("bnb", "legacy fix"), ("", "h-1")]);
+        // NEGATIVE CONTROL: with no live item, the rows they held are orphans too.
+        assert_eq!(orphans(&board, &[]).len(), 6);
     }
 
     #[test]
@@ -481,5 +487,29 @@ mod tests {
         assert_eq!(landed[&("agent".to_string(), "p:1".to_string())], "b");
         assert_eq!(landed[&("human".to_string(), "p:1".to_string())], "h");
         assert_eq!(landed.len(), 2);
+    }
+
+    #[test]
+    fn an_open_pr_holds_its_row_and_a_closed_or_missing_one_does_not() {
+        let land = |view: i32, line: &str, outcome: &str, open: bool| {
+            let s = fleet_base::test_util::calls::Script::new();
+            s.on("agent-core forge view", view, "{}", "")
+                .ok("agent-core forge dir", "")
+                .ok("agent-core pr-ci line", line);
+            let it = json::parse(&format!(
+                r#"{{"slug":"fix","project":"p","row":"p:a-1","pr":"o/r#12","outcome":"{outcome}"}}"#
+            ))
+            .unwrap();
+            land_orphan("fix", &it, open)
+        };
+        assert_eq!(land(0, "OPEN -\n", "landed", false), Land::Held);
+        assert_eq!(land(0, "OPEN -\n", "landed", true), Land::Held);
+        // A failed run's PR left open is nobody's.
+        assert_eq!(land(0, "OPEN -\n", "failed", true), Land::No);
+        // NEGATIVE CONTROL: closed unmerged or unknown to its forge holds nothing, and a forge that does not
+        // answer decides nothing.
+        assert_eq!(land(0, "CLOSED -\n", "landed", false), Land::No);
+        assert_eq!(land(3, "", "landed", false), Land::No);
+        assert_eq!(land(1, "", "landed", false), Land::Unread);
     }
 }
