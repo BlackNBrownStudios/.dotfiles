@@ -53,8 +53,6 @@ input .local/lib/cpu-temp.sh
 input .local/lib/dotfiles-repos.sh
 input .local/lib/end-reasons.conf
 input .local/lib/exit-codes.sh
-input .local/lib/fleet-hosts.sh
-input .local/lib/fleet-worker-panel.sh
 input .local/lib/gh-budget.sh
 input .local/lib/human-ask.sh
 input .local/lib/judge.sh
