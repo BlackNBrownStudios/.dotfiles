@@ -378,20 +378,21 @@ propose() {
 # epic-verify-never-improvement, 2026-12-31: reapepics queues an epic's verify item and its story row
 # goes to the outbox; the gate refused that copy and triage kept it in improvements.md, where 5 of 34
 # came back within hours of a cleanup with their verify items already done.
-@test "verify line: an epic's verify from a runner leaves the outbox and the Inbox before the model, in no improvements.md and on no board" {
+@test "verify line: an epic's verify from a runner leaves the outbox and the Inbox before the model, in no improvements.md and on no board; another check(epics) line goes on" {
   sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
   outbox '- [ ] #agent #from/fleet-dispatch #p:scratch check(epics): verify sc-7 the menu opens #high #of/sc-7 #needs/lease #owner/agent\n'
-  sheet '- [ ] #agent #from/fleet-dispatch check(epics): verify sc-8 the lobby loads #high #of/sc-8 #needs/lease #owner/agent\n' ''
-  answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "not critical"}' \
-    '{"n": 2, "action": "file", "rows": ["check(epics): verify sc-8 the lobby loads #high #size/s"], "lane": "agent"}'
+  sheet '- [ ] #agent #from/fleet-dispatch check(epics): verify sc-8 the lobby loads #high #of/sc-8 #needs/lease #owner/agent\n- [ ] #agent #from/ab12cd34 check(epics): a nicer summary line for each epic #owner/agent\n' ''
+  answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "not critical"}'
   run "$TRIAGE"
   assert_success
-  grep -q 'check(epics)' "$HOME/.notes/outbox.md" && fail "the verify line is still in the outbox"
+  grep -q 'verify sc-7' "$HOME/.notes/outbox.md" && fail "the verify line is still in the outbox"
   run inbox
-  refute_output --partial 'check(epics)'
+  refute_output --partial 'verify sc-'
   run tasks
-  refute_output --partial 'check(epics)'
-  [ ! -e "$PROJ/scratch/improvements.md" ] || ! grep -q 'check(epics)' "$PROJ/scratch/improvements.md" || fail "a verify line was kept as an improvement"
+  refute_output --partial 'verify sc-'
+  run cat "$PROJ/scratch/improvements.md"
+  refute_output --partial 'verify sc-'
+  assert_output --partial 'a nicer summary line for each epic'   # not a verify: the model's verdict stands
   run jq -r 'select(.action == "dropped") | .why' "$HOME/.local/state/notes/ingest.jsonl"
   assert_equal "$(grep -c "an epic's verify is its agent-queue item" <<<"$output")" 2
 }

@@ -217,10 +217,11 @@ impl Pass {
 const VERIFY_WHY: &str =
     "an epic's verify is its agent-queue item, which fleet-dispatch's reap queues";
 
-/// An epic's verify (`check(epics): verify <epic> ...`, [`crate::epics::is_epic_check`]) from a
-/// session or runner. A line a person typed is theirs and stays.
+/// The story row of an epic's verify item (`check(epics): verify <epic> ... #of/<epic>`,
+/// [`crate::gate::verify_check`]) from a session or runner. Another `check(epics)` line, such as a
+/// gap a verify files, goes on to the model, and a line a person typed is theirs and stays.
 fn verify_line(l: &Line) -> bool {
-    Ere::new(super::line::SESSION_RE).is_match(&l.text) && crate::epics::is_epic_check(&l.text)
+    Ere::new(super::line::SESSION_RE).is_match(&l.text) && crate::gate::verify_check(&l.text)
 }
 
 /// A validate item's story row: `check(validate):` (leading tags aside), from a session or with a
