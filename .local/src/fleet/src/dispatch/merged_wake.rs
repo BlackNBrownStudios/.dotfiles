@@ -99,7 +99,8 @@ pub(super) fn announce(list: &str, lines: &[String]) {
         let mut refs: Vec<&String> = t.iter().collect();
         refs.sort();
         let body: Vec<&str> = refs.iter().map(|s| s.as_str()).collect();
-        let _ = std::fs::write(dir.join(&m.slug), body.join(" "));
+        let mark = dir.join(&m.slug);
+        agent_core::files::report_write(&mark, std::fs::write(&mark, body.join(" ")));
     }
     // An item out of review is done with: its marks go, so a requeued one is told again.
     let held: HashSet<String> = list
