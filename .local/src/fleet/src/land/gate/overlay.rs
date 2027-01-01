@@ -209,7 +209,7 @@ struct Trees<'a> {
     /// Set once a CI build of the base tip's own inputs fit it (`ci_core`), the proof `behind` asks for.
     base_fit: std::cell::Cell<bool>,
     /// The runs `ci_runs` found for the base tip and the head, read once for both trees the gate builds (`ci_core`).
-    runs: std::cell::OnceCell<Result<HashMap<String, String>, String>>,
+    runs: std::cell::OnceCell<HashMap<String, Result<String, String>>>,
 }
 
 impl Drop for Trees<'_> {
@@ -509,7 +509,7 @@ impl<'a> Trees<'a> {
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
         let (mut shas, mut ids, mut whys) = (Vec::new(), Vec::new(), Vec::new());
         let mut head_run = None;
-        // REV is the base tip, the head, or the tree `merged` wrote, which has no run: asking for that one would read every page.
+        // REV is the base tip, the head, or the tree `merged` wrote, which has no run, so it is never asked for.
         let (base, head) = (self.base.as_str(), self.c.head.as_str());
         let runs = self.runs.get_or_init(|| ci_runs(self.conf, &[base, head]));
         for sha in [rev, base, head] {
@@ -517,8 +517,8 @@ impl<'a> Trees<'a> {
                 continue;
             }
             shas.push(sha);
-            match runs.as_ref().map(|r| r.get(sha)) {
-                Ok(Some(id)) => {
+            match runs.get(sha) {
+                Some(Ok(id)) => {
                     let id = id.clone();
                     if sha == self.c.head {
                         head_run = Some(id.clone());
@@ -527,9 +527,9 @@ impl<'a> Trees<'a> {
                         ids.push(id);
                     }
                 }
-                Ok(None) => {}
+                None => {}
                 // A failed read is said as such, never as a run CI did not make.
-                Err(e) => whys.push(format!(
+                Some(Err(e)) => whys.push(format!(
                     "reading the fleet-bin artifacts for {}: {e}",
                     cut(sha)
                 )),
@@ -850,50 +850,57 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The newest run that kept an unexpired `fleet-bin` artifact, for each of SHAS that has one, from ONE read of the
-/// repo's artifact list (newest first, up to [`ARTIFACT_PAGES`] pages, stopping once every sha is found); Err when the
-/// list could not be read. Why: the runs list plus one artifacts read per run made 1+N App reads per sha, 2285 a day
-/// (ar-13150); the artifact names its run's head sha, so one list answers every sha.
-fn ci_runs(conf: &Conf, shas: &[&str]) -> Result<HashMap<String, String>, String> {
-    let repo = &conf.repo;
-    let mut found: HashMap<String, u64> = HashMap::new();
-    for page in 1..=ARTIFACT_PAGES {
-        let rows = gh(&[
-            "api",
-            &format!("repos/{repo}/actions/artifacts?name=fleet-bin&per_page=100&page={page}"),
-            "--jq",
-            r#".artifacts[] | "\(.workflow_run.head_sha) \(.workflow_run.id) \(.expired)""#,
-        ]);
-        // A later page that fails keeps what the earlier ones found: the gate then takes those runs.
-        let rows = match rows {
-            Ok(r) => r,
-            Err(_) if page > 1 => break,
-            Err(e) => return Err(e),
-        };
-        let mut n = 0;
-        for row in rows.lines() {
-            let mut w = row.split(' ');
-            let (Some(sha), Some(id), Some(expired)) = (w.next(), w.next(), w.next()) else {
-                continue;
-            };
-            n += 1;
-            let Ok(id) = id.parse::<u64>() else { continue };
-            if expired == "false" && shas.contains(&sha) {
-                let best = found.entry(sha.to_string()).or_insert(id);
-                *best = (*best).max(id);
+/// The newest run that kept an unexpired `fleet-bin` artifact, for each of SHAS that has one, or why its read failed; a
+/// sha with no such run is left out. ONE read of the repo's newest 100 artifacts answers a recent sha, and only a sha
+/// not among them is asked for by itself (`ci_run`). Why: that lookup costs 1+N App reads a sha, 2285 a day (ar-13150),
+/// but the list alone is no proof of a missing run: 100 artifacts span under two hours (measured 2027-01-01) and each
+/// is kept 14 days. Only tests.yml uploads the name `fleet-bin`.
+fn ci_runs(conf: &Conf, shas: &[&str]) -> HashMap<String, Result<String, String>> {
+    let rows = gh(&[
+        "api",
+        &format!(
+            "repos/{}/actions/artifacts?name=fleet-bin&per_page=100",
+            conf.repo
+        ),
+        "--jq",
+        r#".artifacts[] | select(.expired | not) | "\(.workflow_run.head_sha) \(.workflow_run.id)""#,
+    ]);
+    let run = |sha: &str| match &rows {
+        Ok(rows) => {
+            let listed = rows
+                .lines()
+                .filter_map(|row| row.split_once(' '))
+                .filter(|(of, _)| *of == sha)
+                .filter_map(|(_, id)| id.parse::<u64>().ok())
+                .max();
+            match listed {
+                Some(id) => Ok(Some(id.to_string())),
+                None => ci_run(conf, sha),
             }
         }
-        // Raw rows, expired ones included: a full page may have a next.
-        if n < 100 || shas.iter().all(|s| found.contains_key(*s)) {
-            break;
-        }
-    }
-    Ok(found.into_iter().map(|(k, v)| (k, v.to_string())).collect())
+        Err(e) => Err(e.clone()),
+    };
+    shas.iter()
+        .filter_map(|sha| Some((sha.to_string(), run(sha).transpose()?)))
+        .collect()
 }
 
-/// Pages of the artifact list `ci_runs` reads at most, 100 artifacts each (newest first; a sha whose artifact is older
-/// reads as no run, which the gate refuses with its remedy, never as a pass). Only tests.yml uploads the name `fleet-bin`.
-const ARTIFACT_PAGES: u32 = 3; // mechanism: pages of GitHub's artifact list, 100 a page, newest first
+/// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact, None when none did; Err when the runs
+/// could not be read.
+fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
+    let repo = &conf.repo;
+    let runs = gh(&[
+        "api",
+        &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
+        "--jq",
+        ".workflow_runs[].id",
+    ])?;
+    Ok(runs
+        .lines()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        .find(|id| kept_bin(repo, id))
+        .map(str::to_string))
+}
 
 /// Whether tests.yml run ID kept an unexpired `fleet-bin` artifact; a failed read is no.
 fn kept_bin(repo: &str, id: &str) -> bool {
