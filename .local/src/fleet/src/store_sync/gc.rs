@@ -10,6 +10,7 @@
 
 use super::Ctx;
 use crate::store_remote::NO_DETACHED_EXPIRE;
+use agent_core::forge::remote::git_cmd;
 use std::process::{Command, Stdio};
 
 /// git's own gc.auto default: gc --auto packs once about this many loose objects pile up. Tests lower it
@@ -28,11 +29,8 @@ pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
 
 /// A git in the store with NO_DETACHED_EXPIRE, stdin closed, as the engine's `g`.
 fn g(ctx: &Ctx) -> Command {
-    let mut c = Command::new("git");
-    c.arg("-C")
-        .arg(&ctx.store)
-        .args(NO_DETACHED_EXPIRE)
-        .stdin(Stdio::null());
+    let mut c = git_cmd(&ctx.store, &NO_DETACHED_EXPIRE);
+    c.stdin(Stdio::null());
     c
 }
 
