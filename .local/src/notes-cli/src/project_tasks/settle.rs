@@ -179,16 +179,15 @@ pub(super) type Closer<'a> = (
 /// row that closes is refused whatever `how` says; `row_closes` is false for a move, whose row
 /// stays open under its id, so only the rows `--children drop` closes count. Every refusal comes
 /// before any write.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn settle_children(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     how: Option<&Children>,
     closer: Closer,
     row_closes: bool,
 ) -> Result<()> {
+    let RowEdit {
+        p, log, name, pick, ..
+    } = e;
     let Some((row, id)) = sheet_and_content(p, name)?
         .and_then(|(_, content)| find_open(&content, pick))
         .and_then(|row| md::row_id(&row).map(|id| (row, id)))
@@ -671,15 +670,14 @@ pub(super) fn fit_title(text: &str) -> (String, Option<String>) {
 /// ([`left_unbriefed`]), as `split` refuses a row that is not ready, unless `allow_unbriefed`
 /// (`--allow-unbriefed`): a writer copying text another record owns. One over what the dispatch
 /// judge reads is written with a warning ([`warn_long`]), as every verb that writes a brief does.
-pub fn rebrief(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    brief: &str,
-    allow_unbriefed: bool,
-    lane: Lane,
-) -> Result<i32> {
+pub fn rebrief(e: RowEdit, brief: &str, allow_unbriefed: bool) -> Result<i32> {
+    let RowEdit {
+        p,
+        log,
+        name,
+        pick,
+        lane,
+    } = e;
     let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet");
     };
@@ -736,24 +734,20 @@ pub fn rebrief(
 /// `systems` (`--link`, the triager's backlog link pass) names the systems command, and the new
 /// text then gets the standing-epic default link `add` gives a row ([`link_standing`]); a leaf
 /// with no `#of/` that would stay unlinked is refused, exit 1, so a caller never counts it linked.
-#[allow(clippy::too_many_arguments)]
 pub fn retext(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     text: Option<&str>,
     append: Option<&str>,
     details: &[String],
     was: bool,
     systems: Option<&str>,
-    lane: Lane,
     writer: &Writer,
 ) -> Result<i32> {
+    let RowEdit { p, name, pick, .. } = e;
     let (text, append) = edit_words(text, append)?;
     let rewrite;
     let (text, details): (Option<&str>, &[String]) = if was {
-        match was_rewrite(p, name, pick, text, details)? {
+        match was_rewrite(e, text, details)? {
             ControlFlow::Break(rc) => return Ok(rc),
             ControlFlow::Continue(r) => {
                 rewrite = r;
@@ -764,7 +758,7 @@ pub fn retext(
         (text, details)
     };
     let linked;
-    let text = match link_text(p, log, name, pick, text, systems)? {
+    let text = match link_text(e, text, systems)? {
         ControlFlow::Break(rc) => return Ok(rc),
         ControlFlow::Continue(l) => {
             linked = l;
@@ -777,10 +771,10 @@ pub fn retext(
         bail!("edit needs the new words: --text \"<new text>\", --append \"<more>\" or --detail \"<line>\"");
     }
     if let Some(t) = text {
-        refuse_text_change(p, name, pick, lane, t)?;
+        refuse_text_change(e, t)?;
     }
     if has_details {
-        if let Some(rc) = write_details(p, log, name, pick, lane, details, no_words)? {
+        if let Some(rc) = write_details(e, details, no_words)? {
             return Ok(rc);
         }
     }
@@ -793,7 +787,7 @@ pub fn retext(
         Some(md::retext_task(l, &new))
     };
     refuse_rewrite(p, name, pick, writer, |l| new_row(l).unwrap_or_default())?;
-    Ok(edit(p, log, name, pick, "edited", None, lane, new_row)?.0)
+    Ok(edit(e, "edited", None, new_row)?.0)
 }
 
 /// The words of `--text` and `--append` ([`row_words`]). Checked here as well as in
@@ -810,12 +804,11 @@ fn edit_words<'a>(
 /// lines led by `was: <old words>` (and `full: <title>` when the title was cut). Breaks with
 /// the exit code when no open row matches (1) or the words did not change (0).
 fn was_rewrite(
-    p: &Profile,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     text: Option<&str>,
     details: &[String],
 ) -> Result<ControlFlow<i32, (String, Vec<String>)>> {
+    let RowEdit { p, name, pick, .. } = e;
     let Some(t) = text.filter(|t| !t.is_empty()) else {
         bail!("--was rewrites a row, so it needs --text \"<type(area): title>\"");
     };
@@ -853,13 +846,13 @@ fn was_rewrite(
 /// exit 1 when no open row matches, or when the text wants a link and names no system of the
 /// project.
 fn link_text(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     text: Option<&str>,
     systems: Option<&str>,
 ) -> Result<ControlFlow<i32, Option<String>>> {
+    let RowEdit {
+        p, log, name, pick, ..
+    } = e;
     let (Some(t), Some(bin)) = (text.filter(|t| !t.is_empty()), systems) else {
         return Ok(ControlFlow::Continue(None));
     };
@@ -893,7 +886,14 @@ fn link_text(
 
 /// The new text may not move the row to another parent, and may not make a row an epic
 /// (nor put an epic on the board).
-fn refuse_text_change(p: &Profile, name: &str, pick: &Pick, lane: Lane, t: &str) -> Result<()> {
+fn refuse_text_change(e: RowEdit, t: &str) -> Result<()> {
+    let RowEdit {
+        p,
+        name,
+        pick,
+        lane,
+        ..
+    } = e;
     let row = sheet_and_content(p, name)?.and_then(|(_, c)| find_open(&c, pick));
     refuse_reparent(row.as_deref(), name, t)?;
     if crate::epics::is_epic(t) {
@@ -923,14 +923,17 @@ pub(super) fn refuse_reparent(row: Option<&str>, name: &str, text: &str) -> Resu
 /// `edit --detail`: the lines go at the end of the row's block, and the call is done there
 /// (`Some(exit code)`) when no new text comes with them.
 pub(super) fn write_details(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    lane: Lane,
+    e: RowEdit,
     details: &[String],
     only_details: bool,
 ) -> Result<Option<i32>> {
+    let RowEdit {
+        p,
+        log,
+        name,
+        pick,
+        lane,
+    } = e;
     let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet");
     };

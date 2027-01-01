@@ -14,7 +14,7 @@ use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
-use crate::land::queue::{Merge, QUEUED};
+use crate::land::queue::{Merge, FIRST, QUEUED, TOOK};
 use crate::plans;
 use crate::queue::planscan::realpath_m;
 use fleet_base::signals;
@@ -120,6 +120,7 @@ impl Land {
             turn_spent: false,
             outage: outage::Outage::default(),
             handoff_off: false,
+            keep_place: false,
             armed: false,
             start_dir: std::env::current_dir().map_or(String::new(), |d| d.display().to_string()),
             clone_dir: String::new(),
@@ -436,19 +437,43 @@ impl Land {
         print!("{}", r.out);
     }
 
-    /// One merge: the enqueue, or the direct merge.
+    /// One merge: the enqueue, or the direct merge. An urgent item's PR enters the queue first
+    /// (`~/.local/src/docs/ci.md`), save one a red base holds: at the front it would fail on that red.
     fn merge_op(&mut self) -> crate::kept::Ran {
         let queue = self.queue_base();
+        let first = queue && !self.keep_place && self.c.of("priority") == "urgent";
         let c = &self.c;
         let m = Merge {
             method: &c.method,
             base: &c.base,
             queue,
+            first,
             cross: c.cross,
             admin: self.admin,
             poll: self.k.queue_poll,
         };
-        c.merge(&m, &c.head)
+        let r = c.merge(&m, &c.head);
+        if first {
+            self.mark_first(&r);
+        }
+        r
+    }
+
+    /// What a move to the front leaves on the item: `queued_first: <head>` once it is there, or, for a PR taken out
+    /// and not put back, that the removal was ours.
+    fn mark_first(&self, r: &crate::kept::Ran) {
+        let said = |start: &str| r.err.lines().any(|l| l.starts_with(start));
+        if said(FIRST) && !self.c.item.is_empty() {
+            let at = format!("queued_first={}", self.c.head);
+            if let Err(why) = self.c.aq_do(&["set", &self.c.item, &at]) {
+                eprintln!(
+                    "agent-land: {} does not record that it was queued first ({why})",
+                    self.c.item
+                );
+            }
+        } else if said(TOOK) && r.rc != QUEUED && r.rc != 0 {
+            self.mark_dequeued();
+        }
     }
 
     /// A run that ends with its PR unmerged takes the auto-merge off, so GitHub never merges a later push no run gated; a

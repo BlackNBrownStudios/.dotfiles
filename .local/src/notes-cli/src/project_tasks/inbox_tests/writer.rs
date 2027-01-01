@@ -159,13 +159,10 @@ fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &details,
-            None,
-            None,
-            Lane::Agent,
-            &w,
+            &intake::Intake {
+                details: &details,
+                ..scratch_add(text, Lane::Agent, &w)
+            },
             None,
         )
         .unwrap()
@@ -213,13 +210,10 @@ fn a_plan_phase_row_files_at_once_so_the_next_phase_can_wait_on_its_id() {
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &brief(),
-            None,
-            None,
-            Lane::Agent,
-            &w,
+            &intake::Intake {
+                details: &brief(),
+                ..scratch_add(text, Lane::Agent, &w)
+            },
             None,
         )
         .unwrap()
@@ -302,19 +296,7 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
     let add = |text: &str, key: Option<&str>| {
         let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
             .keyed(key.map(str::to_string));
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
-            None,
-        )
-        .unwrap()
+        intake::file(&v.p, &v.log, &scratch_add(text, Lane::Agent, &w), None).unwrap()
     };
     let open = || crate::outbox::lines(&v.p).unwrap();
     assert_eq!(
@@ -363,19 +345,7 @@ fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
     let add = |text: &str| {
         let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
             .keyed(Some(key.into()));
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
-            None,
-        )
-        .unwrap()
+        intake::file(&v.p, &v.log, &scratch_add(text, Lane::Agent, &w), None).unwrap()
     };
     let open = || crate::outbox::lines(&v.p).unwrap();
     assert_eq!(add(&format!("{key} 2026-12-07 #size/s")), EXIT_INBOXED);
@@ -403,19 +373,7 @@ fn a_board_only_red_the_gate_refuses_writes_nothing() {
         let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
             .keyed(Some("check(watch): q tripped since".into()))
             .board_only(board_only);
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
-            None,
-        )
-        .unwrap()
+        intake::file(&v.p, &v.log, &scratch_add(text, Lane::Agent, &w), None).unwrap()
     };
     let open = || crate::outbox::lines(&v.p).unwrap();
     let low = "check(watch): q tripped since 2026-12-29 #size/s #normal #why/fault";
@@ -428,19 +386,7 @@ fn a_board_only_red_the_gate_refuses_writes_nothing() {
     // NEGATIVE CONTROL: without the flag the refused red is still sent, as every other writer's is
     let v2 = vault("board-only-off", "", "");
     let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false);
-    let rc = intake::file(
-        &v2.p,
-        &v2.log,
-        "scratch",
-        low,
-        &[],
-        None,
-        None,
-        Lane::Agent,
-        &w,
-        None,
-    )
-    .unwrap();
+    let rc = intake::file(&v2.p, &v2.log, &scratch_add(low, Lane::Agent, &w), None).unwrap();
     assert_eq!(rc, EXIT_INBOXED);
     assert_eq!(crate::outbox::lines(&v2.p).unwrap().len(), 1);
 }
@@ -463,19 +409,7 @@ fn a_red_or_alert_back_after_triage_dropped_it_is_proposed() {
         let add = |text: String| {
             let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
                 .keyed(Some(key.into()));
-            intake::file(
-                &v.p,
-                &v.log,
-                "scratch",
-                &text,
-                &[],
-                None,
-                None,
-                Lane::Agent,
-                &w,
-                None,
-            )
-            .unwrap()
+            intake::file(&v.p, &v.log, &scratch_add(&text, Lane::Agent, &w), None).unwrap()
         };
         assert_eq!(add(format!("{key} since 2026-12-07{rest}")), EXIT_INBOXED);
         let raw = open()[0].raw.clone();
@@ -573,19 +507,21 @@ fn close_row(v: &Vault, id: &str, how: &str) {
     };
     if how == "done" {
         done(
-            &v.p,
-            &v.log,
-            name,
-            &pick,
+            RowEdit::new(&v.p, &v.log, name, &pick, Lane::Human),
             proof,
             None,
             None,
-            Lane::Human,
             None,
         )
         .unwrap();
     } else {
-        drop(&v.p, &v.log, name, &pick, why, dup, Lane::Human, None).unwrap();
+        drop(
+            RowEdit::new(&v.p, &v.log, name, &pick, Lane::Human),
+            why,
+            dup,
+            None,
+        )
+        .unwrap();
     }
 }
 
@@ -617,18 +553,7 @@ fn a_key_whose_board_row_closed_done_or_dup_is_proposed_again() {
         let line = format!("{key} 2026-12-09 #size/s");
         let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
             .keyed(Some(key.clone()));
-        let code = intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            &line,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
-            None,
-        );
+        let code = intake::file(&v.p, &v.log, &scratch_add(&line, Lane::Agent, &w), None);
         assert_eq!(code.unwrap(), EXIT_INBOXED, "{key}");
         assert_eq!(crate::outbox::lines(&v.p).unwrap().len(), n + 1);
     }
@@ -743,18 +668,7 @@ fn no_writer_can_forge_the_origin_plan_or_want_tag() {
     let v = vault("origin-carry", "", "");
     let s = |x: &str| Some(x.to_string());
     let add = |w: &Writer, text: &str, lane| {
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            lane,
-            w,
-            None,
-        )
+        intake::file(&v.p, &v.log, &scratch_add(text, lane, w), None)
     };
     // NEGATIVE CONTROL: no caller claims the origin by writing the tag itself: not a runner, nor
     // a queue session's untyped words on the human lane (they go to the sheet's own inbox).
@@ -852,13 +766,14 @@ fn an_outbox_line_with_a_reason_and_no_priority_takes_the_reasons() {
     let rc = intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        "fix(telemetry): the approved items are logged #why/fault",
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        &w,
+        &intake::Intake {
+            details: &brief(),
+            ..scratch_add(
+                "fix(telemetry): the approved items are logged #why/fault",
+                Lane::Agent,
+                &w,
+            )
+        },
         None,
     );
     assert_eq!(rc.unwrap(), EXIT_INBOXED);
@@ -948,19 +863,8 @@ fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_
         ..session()
     };
     let add = |w: &Writer, text: &str, systems: Option<&str>| {
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Human,
-            w,
-            systems,
-        )
-        .map_err(|e| e.to_string())
+        intake::file(&v.p, &v.log, &scratch_add(text, Lane::Human, w), systems)
+            .map_err(|e| e.to_string())
     };
     let epic = format!("{title} #plan/pause-x");
     let e = add(&with(&ledger), &epic, Some("/nonexistent/systems")).expect_err("refused");

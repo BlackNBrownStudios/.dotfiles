@@ -24,10 +24,12 @@ pub fn fetch(
     std::fs::create_dir_all(&dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
     prune(&dir, id);
     let _held = agent_core::files::flock(&dir.join(format!("{id}.lock")))
+        .map(Held)
         .map_err(|e| format!("locking the kept fleet-bin of run {id}: {e}"))?;
     let kept = dir.join(id);
     if !kept.join("fleet-bin.ids").is_file() {
         let _download = agent_core::files::flock(&dir.join("download.lock"))
+            .map(Held)
             .map_err(|e| format!("locking the host fleet-bin download: {e}"))?;
         let _ = std::fs::remove_dir_all(&kept);
         let part = dir.join(format!("{id}.part.{}", std::process::id()));
@@ -43,6 +45,16 @@ pub fn fetch(
     }
     let _ = std::fs::remove_dir_all(into);
     link(&kept, into).map_err(|e| format!("linking the kept fleet-bin of run {id}: {e}"))
+}
+
+/// A run's lock or the host's download lock, unlocked when it drops. Why: a close alone leaves it held while a child another thread forked still has
+/// the descriptor (until its exec), and `prune` then skipped a copy no gate was reading (ar-13078).
+struct Held(std::fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 /// FROM's files hard-linked into TO, which it makes; a fleet-bin is flat.
@@ -200,13 +212,21 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_lock_is_free_though_a_forked_child_still_has_its_descriptor() {
+        let s = Scratch::new("cibin-held");
+        let path = s.0.join("10.lock");
+        let held = Held(agent_core::files::flock(&path).unwrap());
+        // A clone shares the lock's open file, as a fork's copy does.
+        let _child = held.0.try_clone().unwrap();
+        drop(held);
+        assert!(std::fs::File::open(&path).unwrap().try_lock().is_ok());
+    }
+
+    #[test]
     fn a_kept_fleet_bin_past_its_day_goes_when_another_run_is_fetched() {
         let s = Scratch::new("cibin-prune");
         let root = s.0.join("agent-land");
         fetch(&root, "10", &root.join("overlay.1/ci.10"), &fill).unwrap();
-        // A process another test is starting can still hold this fetch's lock, and prune rightly skips a held one: a new
-        // lock file has no holder.
-        std::fs::remove_file(root.join(DIR).join("10.lock")).unwrap();
         let old = SystemTime::now() - KEEP - Duration::from_secs(60);
         std::fs::File::open(root.join(DIR).join("10"))
             .unwrap()

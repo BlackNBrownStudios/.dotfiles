@@ -8,6 +8,11 @@ fn a_download_the_guard_cut_is_refused_naming_the_limit_never_with_an_empty_erro
     let mut f = Fx::new("ov-ci-cut");
     core_head(&f);
     let s = script();
+    // No rate-limit mark, so the cut is the guard's own (`limited.rs` has the other case).
+    s.env(
+        "GH_CALLS_DIR",
+        &f.s.0.join("gh-calls").display().to_string(),
+    );
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     s.ok(&format!("runs?head_sha={head}"), "11");
     s.ok("runs/11/artifacts", "5");

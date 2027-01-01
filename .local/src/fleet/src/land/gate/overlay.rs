@@ -718,16 +718,21 @@ fn gh(args: &[&str]) -> Result<String, String> {
     gh_in(None, args)
 }
 
-/// [`gh`] with its temp files in TMP when given, a dir the caller removes.
+/// [`gh`] with its temp files in TMP when given, a dir the caller removes. A call `timeout` cut with no word, while
+/// the wrapper marks a GitHub rate limit, fails as held until that reset, never as a timeout (ar-13251).
 fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
-    if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
-        return gh_said(guard(tmp), r.rc, r.out, &r.err);
-    }
-    let (rc, out, err) = run(gh_cmd(tmp, args).stdin(std::process::Stdio::null()));
+    let (rc, out, err) =
+        match fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
+            Some(r) => (r.rc, r.out, r.err),
+            None => super::ctx::run(gh_cmd(tmp, args).stdin(std::process::Stdio::null())),
+        };
+    #[cfg(not(test))]
+    let (rc, out, err) = super::ctx::run(gh_cmd(tmp, args).stdin(std::process::Stdio::null()));
     gh_said(guard(tmp), rc, out, &err)
 }
 
+/// The limit on a gh call: a download's when it is given a temp dir, else an API read's.
 fn guard(tmp: Option<&Path>) -> &'static str {
     tmp.map_or(CI_TIMEOUT, |_| DOWNLOAD_TIMEOUT)
 }
@@ -742,16 +747,24 @@ fn gh_cmd(tmp: Option<&Path>, args: &[&str]) -> Command {
     cmd
 }
 
-/// A gh call's stdout on exit 0, else why (`exit_why`), with the guard's cut (`timeout` exits 124) named by its limit
-/// (#7955 refused 3 times with an empty error, ar-13078).
+/// A gh call's stdout on exit 0, else why (`exit_why`). The guard's cut (`timeout` exits 124) is named by its limit
+/// (#7955 refused 3 times with an empty error, ar-13078), or by GitHub's reset when it printed nothing under a mark.
 fn gh_said(guard: &str, rc: i32, out: String, err: &str) -> Result<String, String> {
-    match rc {
-        0 => Ok(out),
-        124 => Err(format!(
-            "cut by the overlay gate's {guard} s limit on a gh call"
-        )),
-        _ => Err(super::ctx::exit_why(rc, &out, err)),
+    if rc == 0 {
+        return Ok(out);
     }
+    if rc != 124 {
+        return Err(super::ctx::exit_why(rc, &out, err));
+    }
+    let silent = format!("{out}{err}").trim().is_empty();
+    Err(match silent.then(crate::gh_wrap::limited_until).flatten() {
+        Some(reset) => format!(
+            "it timed out (exit 124) and printed nothing, while GitHub is marked rate limited until {} (in {} min), which its wait likely ran into; re-run agent-land after it, or at once if that passes",
+            fleet_base::clock::local_clock(reset),
+            (reset - fleet_base::clock::now() + 59) / 60
+        ),
+        None => format!("cut by the overlay gate's {guard} s limit on a gh call"),
+    })
 }
 
 /// The newest tests.yml run on BRANCH at its tip SHA (`tip_run`).
@@ -1089,6 +1102,8 @@ mod ready;
 
 #[cfg(test)]
 mod flow;
+#[cfg(test)]
+mod limited;
 
 #[cfg(test)]
 mod tests {
