@@ -9,6 +9,7 @@
 
 use super::Ctx;
 use agent_core::files::{flock_polled, Mode};
+use std::fs::File;
 use std::time::Duration;
 
 /// The least seconds between two background coordination commits on one host.
@@ -42,11 +43,16 @@ fn pace_for(ctx: &Ctx, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) -> 
         .write(true)
         .open(ctx.sync_dir.join("pace-wait"));
     let Ok(file) = open else { return true };
-    let lock = match flock_polled(file, Mode::Exclusive, 0) {
-        Ok(Some(f)) => f,
+    match flock_polled(file, Mode::Exclusive, 0) {
+        Ok(Some(held)) => wait_out(ctx, &held, pace, now, wait),
         Ok(None) => return false,
         Err(_) => return true,
-    };
+    }
+    true
+}
+
+/// Wait until `pace` has passed since the last carrying commit, then let `held` go.
+fn wait_out(ctx: &Ctx, held: &File, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) {
     loop {
         let at = now();
         match left(last_carrying(ctx, at - pace), at, pace) {
@@ -56,8 +62,7 @@ fn pace_for(ctx: &Ctx, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) -> 
     }
     // By name, not by the drop: a child another thread has forked and not yet exec'd holds a copy of the descriptor,
     // and only an unlock frees the lock for every copy. lossy: the drop is then the release.
-    let _ = lock.unlock();
-    true
+    let _ = held.unlock();
 }
 
 /// A write under [`URGENT`] is not committed yet.
@@ -97,7 +102,6 @@ mod tests {
     use agent_core::git_fixture::{command, git, run as run_git};
     use fleet_base::test_util::Scratch;
     use std::cell::{Cell, RefCell};
-    use std::os::fd::{BorrowedFd, OwnedFd};
     use std::path::Path;
 
     const T: i64 = 1_798_700_000;
@@ -178,30 +182,15 @@ mod tests {
         assert_eq!(paced(&ctx, T + 20, renew), (true, vec![40, 50]));
     }
 
-    /// This process's own copy of the open lock file, as a forked child holds one until it execs.
-    fn copy_of_lock(ctx: &Ctx) -> OwnedFd {
-        let path = ctx.sync_dir.join("pace-wait").canonicalize().unwrap();
-        let fd = std::fs::read_dir("/proc/self/fd")
-            .unwrap()
-            .flatten()
-            .find(|e| std::fs::read_link(e.path()).is_ok_and(|l| l == path))
-            .and_then(|e| e.file_name().to_str()?.parse::<i32>().ok())
-            .expect("the lock is open");
-        // SAFETY: pace_for holds the lock file open for the whole wait this is called from.
-        unsafe { BorrowedFd::borrow_raw(fd) }
-            .try_clone_to_owned()
-            .unwrap()
-    }
-
     #[test]
-    fn a_finished_wait_frees_the_lock_while_a_forked_child_still_holds_a_copy() {
-        let t = Scratch::new("pace-copy");
+    fn a_sync_done_waiting_frees_the_lock_a_forked_child_still_has_open() {
+        let t = Scratch::new("pace-forked");
         let ctx = store(&t.0, "h store-sync now x", T);
-        let copy = RefCell::new(None);
-        let keep = |_| *copy.borrow_mut() = Some(copy_of_lock(&ctx));
-        assert_eq!(paced(&ctx, T + 20, keep), (true, vec![40]));
-        assert!(copy.borrow().is_some());
-        assert_eq!(paced(&ctx, T + 20, |_| ()), (true, vec![40]));
+        let held = agent_core::files::flock(&ctx.sync_dir.join("pace-wait")).unwrap();
+        let _childs_copy = held.try_clone().unwrap();
+        wait_out(&ctx, &held, 60, || T + 60, |_| panic!("waited"));
+        drop(held);
+        assert_eq!(paced(&ctx, T + 60, |_| ()), (true, vec![]));
     }
 
     #[test]

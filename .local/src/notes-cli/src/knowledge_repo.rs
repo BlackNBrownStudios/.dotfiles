@@ -20,8 +20,8 @@ use crate::knowledge_gate::Item;
 use crate::knowledge_hubs::{exported, route, Facts};
 use crate::knowledge_registry::{self as registry, Kind};
 use crate::md;
+use agent_core::day::{self, Day};
 use anyhow::Result;
-use chrono::NaiveDate;
 use fleet_base::sha256::hex;
 use std::collections::BTreeMap;
 use std::fs;
@@ -163,10 +163,10 @@ pub fn record(p: &Profile, rows: &[Row], date: &str) -> Result<()> {
 /// oldest export first (path breaks a tie). A doc the model rejected is not pending again, changed
 /// or not, until `REJECTED_RETRY_DAYS` after its read. Absolute paths: the gate's source lines.
 pub fn pending(p: &Profile, limit: usize) -> Result<Vec<PathBuf>> {
-    pending_on(p, limit, chrono::Local::now().date_naive())
+    pending_on(p, limit, day::today())
 }
 
-fn pending_on(p: &Profile, limit: usize, today: NaiveDate) -> Result<Vec<PathBuf>> {
+fn pending_on(p: &Profile, limit: usize, today: Day) -> Result<Vec<PathBuf>> {
     let Some(reg) = registry::load(p)? else {
         return Ok(Vec::new());
     };
@@ -206,9 +206,8 @@ fn pending_on(p: &Profile, limit: usize, today: NaiveDate) -> Result<Vec<PathBuf
 
 /// A rejected read on `date` still holds off a re-read on `today`. An unreadable or future date
 /// does not: a bad stamp must not lock a doc out.
-fn waiting(date: &str, today: NaiveDate) -> bool {
-    date.parse::<NaiveDate>()
-        .is_ok_and(|d| (0..REJECTED_RETRY_DAYS).contains(&(today - d).num_days()))
+fn waiting(date: &str, today: Day) -> bool {
+    day::parse(date).is_some_and(|d| (0..REJECTED_RETRY_DAYS).contains(&day::between(d, today)))
 }
 
 /// `notes knowledge repo-pending [--limit N]`: one absolute path per line.
@@ -420,8 +419,8 @@ mod tests {
         );
     }
 
-    fn day(s: &str) -> NaiveDate {
-        s.parse().unwrap()
+    fn day(s: &str) -> Day {
+        day::parse(s).unwrap()
     }
 
     #[test]

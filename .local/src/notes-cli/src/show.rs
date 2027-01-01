@@ -19,8 +19,8 @@ use crate::config::Profile;
 use crate::md;
 use crate::outbox::Put;
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::{bail, Result};
-use chrono::NaiveDate;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -97,14 +97,14 @@ fn resolve_link(p: &Profile, roots: &[PathBuf], target: &str) -> Option<PathBuf>
 }
 
 /// The days that have a daily note, sorted.
-fn days(p: &Profile) -> Vec<NaiveDate> {
-    let mut out: Vec<NaiveDate> = fs::read_dir(&p.daily)
+fn days(p: &Profile) -> Vec<Day> {
+    let mut out: Vec<Day> = fs::read_dir(&p.daily)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            NaiveDate::parse_from_str(name.strip_suffix(".md")?, "%Y-%m-%d").ok()
+            day::parse(name.strip_suffix(".md")?)
         })
         .collect();
     out.sort();
@@ -113,20 +113,20 @@ fn days(p: &Profile) -> Vec<NaiveDate> {
 
 /// The note `target` names: `(file, date)`, where `file` may not exist (a day with no note yet)
 /// and `date` is set for a daily note. Errors only for a target that escapes the notes.
-fn locate(p: &Profile, roots: &[PathBuf], target: &str) -> Result<(PathBuf, Option<NaiveDate>)> {
+fn locate(p: &Profile, roots: &[PathBuf], target: &str) -> Result<(PathBuf, Option<Day>)> {
     let target = link_target(target);
     let date = if target.is_empty() || target == "daily" {
-        Some(chrono::Local::now().date_naive())
+        Some(day::today())
     } else if let Some(d) = target.strip_prefix("daily:") {
-        match NaiveDate::parse_from_str(d, "%Y-%m-%d") {
-            Ok(d) => Some(d),
-            Err(_) => bail!("'{d}' is not a date (want daily:YYYY-MM-DD)"),
+        match day::parse(d) {
+            Some(d) => Some(d),
+            None => bail!("'{d}' is not a date (want daily:YYYY-MM-DD)"),
         }
     } else {
         None
     };
     if let Some(d) = date {
-        let file = p.daily.join(format!("{}.md", d.format("%Y-%m-%d")));
+        let file = p.daily.join(format!("{}.md", day::text(d)));
         if file.exists() && confined(&file, roots).is_none() {
             bail!("{} is outside the notes", file.display());
         }
@@ -143,7 +143,7 @@ fn locate(p: &Profile, roots: &[PathBuf], target: &str) -> Result<(PathBuf, Opti
         Some(file) => {
             // A wikilink to a daily note is that day, so it gets day navigation too.
             let day = (file.parent() == fs::canonicalize(&p.daily).ok().as_deref())
-                .then(|| file.file_stem()?.to_str()?.parse::<NaiveDate>().ok())
+                .then(|| day::parse(file.file_stem()?.to_str()?))
                 .flatten();
             Ok((file, day))
         }
