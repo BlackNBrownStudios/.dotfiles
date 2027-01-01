@@ -21,7 +21,7 @@ use super::held::{claude_only_of, could_start, pass_held};
 use super::live::live_lines;
 use super::load::{machine_why, pending_load, reading};
 use super::op::{flags, int, Ops};
-use super::pace::{acct_pick, gate_id, num, other_room, units_on, Pick};
+use super::pace::{acct_pick, gate_id, has_tag, num, other_room, units_on, Pick};
 use super::place::Table;
 use fleet_base::call::{emit, need, say, Call};
 use fleet_base::clock;
@@ -290,9 +290,15 @@ fn acct_room(rows: &Value, floor: &str) -> (i32, String) {
 }
 
 /// The gate a pass reads (pace.sh gate): the dispatch hold, else every closed gate named; this
-/// machine's pace holds nothing while a worker takes a session.
-fn gate(c: &Call, t: &Table, rows: &Value, record: Option<&str>) -> Result<String, String> {
-    let held = hold_why();
+/// machine's pace holds nothing while a worker takes a session. For a `review` the hold is none.
+fn gate(
+    c: &Call,
+    t: &Table,
+    rows: &Value,
+    record: Option<&str>,
+    review: bool,
+) -> Result<String, String> {
+    let held = hold_why(review);
     if !held.is_empty() {
         return Ok(held);
     }
@@ -428,13 +434,22 @@ fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
         return Ok(None);
     };
     let runnable = items.len() as i64;
-    let why = gate(c, &t, &rows, record)?;
-    let held = held_items(c, held, &rows, &items)?;
-    let could = if why.is_empty() {
-        could_start(slots, runnable, Some(&held))
+    let why = gate(c, &t, &rows, record, false)?;
+    // The items the gates leave to start: all, or under the dispatch hold the validate ones (review_floor_start).
+    let open: Vec<Value> = if why.is_empty() {
+        items.clone()
+    } else if gate_id(&why) == "hold" && gate(c, &t, &rows, record, true)?.is_empty() {
+        let review = |it: &&Value| has_tag(it, "validate");
+        items.iter().filter(review).cloned().collect()
     } else {
-        0
+        Vec::new()
     };
+    let could = could_start(
+        slots,
+        open.len() as i64,
+        Some(&held_items(c, held, &rows, &open)?),
+    );
+    let held = held_items(c, held, &rows, &items)?;
     let (focus, focus_runnable) = focus(&items);
     Ok(Some(doc(&Reads {
         level: need(c, "--level")?.into(),

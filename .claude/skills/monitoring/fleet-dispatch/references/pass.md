@@ -51,7 +51,7 @@ Reap settles each item whose session is gone (`fleet-dispatch reap`, `kblab disp
 
 Each gate refuses when it cannot read its source. Every closed gate is named in the pass's line, joined by `; `.
 
-- No `dispatch` hold (`agent-hold`).
+- No `dispatch` hold (`agent-hold`), except for a `validate` item (`rows.md`, Stage switches).
 - `fleet-assess` not HOLD.
 - Load under `DISPATCH_MAX_LOAD` per core: on this machine the lower of the 1-minute load average and the CPU busy over the last minute (a `/proc/stat` delta, iowait counted busy); while the 15-minute load is over the line, the 1-minute load alone. Why: load average lags a spike and counts threads blocked in the kernel. The conf value is the `mid` level; the reserved machine mode (`kblab setting mode`) scales it down (`.config/machine-mode/levels`) and `headroom` prints the level in force.
 - `fleet-assess` and load read only this machine, so they hold only a start here; the pass still places items on fleet workers.

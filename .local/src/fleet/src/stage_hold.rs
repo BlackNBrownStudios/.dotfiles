@@ -110,9 +110,11 @@ fn unit_property(unit: &str, name: &str) -> String {
 /// (fleet-restore.service, a oneshot: activating until it exits, or a start of it queued) is reopening
 /// sessions: like a hold, nothing else matters until it ends. It is read from systemd, so a walk that
 /// dies holds nothing. session-snapshot up releases its dispatch hold once it hands the walk over, so
-/// the two keep this order.
-pub(crate) fn dispatch_hold(bin: &str, flags: &[&str]) -> String {
-    if let Some(held) = stage_line(bin, "dispatch", flags) {
+/// the two keep this order. For a `review` (a validate item) the stage's hold alone is none: its verdict is
+/// what lets a built PR land. A runners hold beside it, as session-snapshot down sets, still keeps the review.
+pub(crate) fn dispatch_hold(bin: &str, flags: &[&str], review: bool) -> String {
+    let past = || review && !runners_held(bin);
+    if let Some(held) = stage_line(bin, "dispatch", flags).filter(|_| !past()) {
         let who = hold_who(&held);
         let sp = if who.is_empty() { "" } else { " " };
         return format!("held (agent-hold dispatch){sp}{who}");
@@ -122,6 +124,13 @@ pub(crate) fn dispatch_hold(bin: &str, flags: &[&str]) -> String {
         return "a restore walk is reopening sessions (fleet-restore.service; systemctl --user stop fleet-restore.service ends it)".to_string();
     }
     String::new()
+}
+
+/// Whether a runners hold is set for this machine; an agent-hold that cannot answer reads as held.
+fn runners_held(bin: &str) -> bool {
+    crate::agentctl::unit::holds()
+        .iter()
+        .any(|r| stage_held(bin, r, Some(r), &["--no-caller"]).is_some())
 }
 
 #[cfg(test)]
