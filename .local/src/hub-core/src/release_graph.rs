@@ -386,7 +386,7 @@ enum Named {
     Cut(String),
 }
 
-/// The version a cut run cuts, from cut.yml's `run-name` (`Cut v0.5.8 at <sha>`, ucp#3567):
+/// The version a cut run cuts, from cut.yml's `run-name` (`Cut v0.5.8 at <sha>`):
 /// `0.5.8`, whose tag is `v0.5.8`. The version is `X.Y.Z`, with any `-suffix` kept.
 pub(crate) fn cut_version(title: &str) -> Option<&str> {
     let word = title.strip_prefix("Cut v")?.split_whitespace().next()?;
@@ -482,7 +482,7 @@ pub fn read_prs(dir: &Path) -> (Vec<Pr>, Vec<String>) {
                 Ok(p) if p.number > 0 => {
                     // A PR's row is its newest by updated_at, an equal time keeping the later line
                     // unless it is OPEN over a closed one (schedules-sync `older`): store-sync's
-                    // union merge can put a peer's older OPEN row after the MERGED one (ar-5949).
+                    // union merge can put a peer's older OPEN row after the MERGED one.
                     let k = (repo_key(&p.repo), p.number);
                     let older = by.get(&k).is_some_and(|had| {
                         matches!((&p.updated_at, &had.updated_at), (Some(new), Some(old))

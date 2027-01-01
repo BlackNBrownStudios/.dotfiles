@@ -13,7 +13,7 @@ pub fn named(runner: &(dyn Runner + Sync), name: &str, now: i64) -> Result<Page,
 }
 
 /// The stats row of `name` and its page. The stage is a 2 ms read, so the page's own reads start
-/// at once; the stats read (about 1 s) and the chain run beside them, never before (ar-9941).
+/// at once; the stats read (about 1 s) and the chain run beside them, never before.
 pub(super) fn staged(
     runner: &(dyn Runner + Sync),
     name: &str,
