@@ -238,6 +238,16 @@ pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
         .find(|p| agent_core::paths::executable(p))
 }
 
+extern "C" {
+    fn getuid() -> u32;
+}
+
+/// This process's real user id.
+pub(crate) fn uid() -> u32 {
+    // SAFETY: getuid takes nothing and cannot fail.
+    unsafe { getuid() }
+}
+
 /// A shell word in single quotes, one word to bash and zsh.
 pub(crate) fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))

@@ -370,6 +370,14 @@ fn running_builds_that_hold_every_job_hold_the_next_build_back() {
             "1 running builds hold the host's 8 build jobs, the hub's build goes first".into()
         ))
     );
+}
+
+#[test]
+fn the_deploy_takes_half_the_jobs_and_any_other_build_half_of_what_is_left() {
+    let a = Ask {
+        need: NEED_MB,
+        ..Ask::default()
+    };
     // The deploy never waits on it, and takes half the jobs.
     let deploy = Ask {
         first: true,

@@ -16,6 +16,7 @@ mod tests;
 
 pub use queue::{claim, take, Ask, Ticket, Turn};
 
+use crate::dispatch::sys::USER_SCOPE;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
@@ -143,7 +144,7 @@ impl Host {
             mem_override: fleet_base::var("DOTFILES_AUTOPULL_BUILD_MEM_MB"),
             cpus_override: fleet_base::var("DOTFILES_AUTOPULL_BUILD_CPUS"),
             bus: crate::env_set("XDG_RUNTIME_DIR").map(|d| Path::new(&d).join("bus")),
-            uid: uid(),
+            uid: crate::uid(),
             poll: ROOM_POLL,
             lock_secs: LOCK_SECS,
         }
@@ -312,14 +313,8 @@ impl Host {
             .filter(|_| self.bus_ok() && crate::which("systemd-run").is_some())
         {
             if scope_takes(&["-p", "MemorySwapMax=0"]) {
-                let mut scope = words(&[
-                    "systemd-run",
-                    "--user",
-                    "--scope",
-                    "--expand-environment=no",
-                    "--quiet",
-                    "--collect",
-                ]);
+                let mut scope = words(&["systemd-run"]);
+                scope.extend(words(&USER_SCOPE));
                 scope.extend(words(&[
                     "-p",
                     &format!("MemoryMax={mem}M"),
@@ -398,18 +393,12 @@ fn scope_takes(props: &[&str]) -> bool {
     } else {
         Command::new("systemd-run")
     };
-    c.args([
-        "--user",
-        "--scope",
-        "--expand-environment=no",
-        "--quiet",
-        "--collect",
-    ])
-    .args(props)
-    .arg("true")
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    c.args(USER_SCOPE)
+        .args(props)
+        .arg("true")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     fleet_base::succeeds(&mut c)
 }
 
@@ -502,13 +491,4 @@ fn nproc() -> u64 {
     ask("nproc", &[])
         .or_else(|| ask("getconf", &["_NPROCESSORS_ONLN"]))
         .unwrap_or(2)
-}
-
-extern "C" {
-    fn getuid() -> u32;
-}
-
-fn uid() -> u32 {
-    // SAFETY: getuid takes nothing and cannot fail.
-    unsafe { getuid() }
 }

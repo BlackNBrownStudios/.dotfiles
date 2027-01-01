@@ -105,6 +105,18 @@ load 'dotfiles_autopull'
   assert [ ! -e "$HOME/.local/bin/agent-web" ]
 }
 
+# turn_waits <fifo> -> the sandbox's agent-core, whose `build turn` also writes each of its waiting lines to <fifo>: a turn
+# says it waits once its first admission was refused, its ticket in runs/ by then, so the line is the event a test reads.
+turn_waits() {
+  local real="$SANDBOX/src/target/release/agent-core"
+  cat >"$DOTFILES_AGENT_CORE" <<EOF
+#!/usr/bin/env bash
+[ "\$1 \$2" = "build turn" ] || exec "$real" "\$@"
+"$real" "\$@" 2> >(while IFS= read -r l; do printf '%s\n' "\$l" >&2; case \$l in waiting*) printf '%s\n' "\$l" >"$1" ;; esac; done)
+EOF
+  chmod +x "$DOTFILES_AGENT_CORE"
+}
+
 # build_fixture -> a staged crate (fleet's agent-queue) and two after crates (agent-web, hub), all linked, the
 # installer listing the two, and a cargo that logs the lock it runs under
 build_fixture() {

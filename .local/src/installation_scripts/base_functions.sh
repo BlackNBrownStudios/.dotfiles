@@ -507,6 +507,17 @@ build_tool() {
 # installer_agent_core -> the agent-core build_tool runs each build through; DOTFILES_AGENT_CORE names another (tests).
 installer_agent_core() { echo "${DOTFILES_AGENT_CORE:-$HOME/.dotfiles/.local/bin/agent-core}"; }
 
+# installer_core_ready -> 0 once agent-core is built, from fleet-bootstrap, which on a tree with no .git stops
+# there. Each build then runs the way dotfiles-autopull's do (`agent-core build run`): its own memory-capped scope,
+# so a build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and in its
+# turn among the host's builds (ar-10550).
+installer_core_ready() {
+    bootstrap_fleet "$HOME/.dotfiles" agent-core
+    [[ -x "$(installer_agent_core)" ]] && return 0
+    log_warn "agent-core is not built, so no local Rust tool is; run fleet-bootstrap once the build is fixed."
+    return 1
+}
+
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
@@ -552,15 +563,7 @@ build_local_rust_tools() {
         bash "$HOME/.dotfiles/.local/bin/dotfiles-autopull" --build "${names[@]}" ||
             log_warn "dotfiles-autopull --build did not end every build; existing binaries (if any) left in place."
     else
-        # Each build runs the way dotfiles-autopull's do (`agent-core build run`): its own memory-capped scope, so a
-        # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and
-        # in its turn among the host's builds (ar-10550). agent-core itself comes first, from fleet-bootstrap,
-        # which on a tree with no .git stops once it is built.
-        bootstrap_fleet "$HOME/.dotfiles" agent-core
-        if [[ ! -x "$(installer_agent_core)" ]]; then
-            log_warn "agent-core is not built, so no local Rust tool is; run fleet-bootstrap once the build is fixed."
-            return 0
-        fi
+        installer_core_ready || return 0
     fi
 
     local i

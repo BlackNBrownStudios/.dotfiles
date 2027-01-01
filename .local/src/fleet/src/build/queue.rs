@@ -112,52 +112,20 @@ pub fn take(
     let runs = host.dir.join("runs");
     fs::create_dir_all(&runs).map_err(|_| 1)?;
     let since = now();
-    let (path, held) = match ticket {
-        Ticket::Own => {
-            // unique in this process too, whose threads (close-diff's, a test's) may each take a turn
-            let n = SEQ.fetch_add(1, Ordering::Relaxed);
-            let dot = runs.join(format!(".build-{}-{n}", std::process::id()));
-            let mut f = OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&dot)
-                .map_err(|_| 1)?;
-            f.try_lock().map_err(|_| 1)?;
-            (enter(&mut f, &dot, ask, since).map_err(|_| 1)?, Some(f))
-        }
-        Ticket::Fd(fd, dot) => {
-            // SAFETY: the shell opened fd N on <dot> for this call (checked below) and keeps its own copy; the lock
-            // is the open file's, so it stays the shell's when this process closes its copy.
-            let mut f = unsafe { File::from_raw_fd(fd) };
-            let same = match (f.metadata(), fs::metadata(&dot)) {
-                (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
-                _ => false,
-            };
-            if !same || f.try_lock().is_err() {
-                std::mem::forget(f);
-                return Err(1);
-            }
-            let path = enter(&mut f, &dot, ask, since).map_err(|_| 1)?;
-            (path, None)
-        }
-    };
+    let (path, held) = open_ticket(&runs, ticket, ask, since)?;
     let unit = path.file_name().map(|n| n.to_string_lossy().into_owned());
-    let (mut said, mut short, mut secs, mut start) =
-        (None, String::new(), ask.wait, Instant::now());
+    let mut w = Waits {
+        said: None,
+        short: String::new(),
+        secs: ask.wait,
+        start: Instant::now(),
+    };
     loop {
         let free = host.free_mb();
         let r = match admission_lock(host) {
             Ok(Some(_lock)) => admit(host, ask, &path, since, free),
             // A lock held past the guard is a busy admission, not a failure: the build waits one more poll.
-            Ok(None) => Err((
-                said.unwrap_or(NO_JOB),
-                if short.is_empty() {
-                    "other builds were being admitted".into()
-                } else {
-                    short.clone()
-                },
-            )),
+            Ok(None) => Err(w.busy()),
             Err(_) => Err((1, String::new())),
         };
         let (rc, why) = match r {
@@ -172,28 +140,104 @@ pub fn take(
             }
             Err(e) => e,
         };
-        short = why;
-        if said != Some(rc) && rc != 1 {
+        match w.refused(rc, why, host.poll, say) {
+            Some(pause) => std::thread::sleep(pause),
+            None => {
+                let _ = fs::remove_file(&path);
+                return Err(rc);
+            }
+        }
+    }
+}
+
+/// The ticket in runs/, its wait line written: one of this process's own, locked and held here, or the shell's on fd N.
+fn open_ticket(
+    runs: &Path,
+    ticket: Ticket,
+    ask: &Ask,
+    since: i64,
+) -> Result<(PathBuf, Option<File>), i32> {
+    match ticket {
+        Ticket::Own => {
+            // unique in this process too, whose threads (close-diff's, a test's) may each take a turn
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let dot = runs.join(format!(".build-{}-{n}", std::process::id()));
+            let mut f = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&dot)
+                .map_err(|_| 1)?;
+            f.try_lock().map_err(|_| 1)?;
+            Ok((enter(&mut f, &dot, ask, since).map_err(|_| 1)?, Some(f)))
+        }
+        Ticket::Fd(fd, dot) => {
+            // SAFETY: the shell opened fd N on <dot> for this call (checked below) and keeps its own copy; the lock
+            // is the open file's, so it stays the shell's when this process closes its copy.
+            let mut f = unsafe { File::from_raw_fd(fd) };
+            let same = match (f.metadata(), fs::metadata(&dot)) {
+                (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+                _ => false,
+            };
+            if !same || f.try_lock().is_err() {
+                std::mem::forget(f);
+                return Err(1);
+            }
+            Ok((enter(&mut f, &dot, ask, since).map_err(|_| 1)?, None))
+        }
+    }
+}
+
+/// A turn's waiting so far: the exit it last said it waits on, why, and its limit from `start` (None: no limit yet).
+struct Waits {
+    said: Option<i32>,
+    short: String,
+    secs: Option<i64>,
+    start: Instant,
+}
+
+impl Waits {
+    /// A busy build.lock, read as the last refusal.
+    fn busy(&self) -> (i32, String) {
+        let why = if self.short.is_empty() {
+            "other builds were being admitted".into()
+        } else {
+            self.short.clone()
+        };
+        (self.said.unwrap_or(NO_JOB), why)
+    }
+
+    /// Count a refusal: say why when the reason changed, start the room limit at the first NO_ROOM, and give the
+    /// pause before the next try, never past the limit; None when the turn gives up.
+    fn refused(
+        &mut self,
+        rc: i32,
+        why: String,
+        poll: Duration,
+        say: &mut dyn FnMut(&str),
+    ) -> Option<Duration> {
+        self.short = why;
+        if self.said != Some(rc) && rc != 1 {
             let what = if rc == NO_ROOM {
                 "waiting for memory"
             } else {
                 "waiting for a build job"
             };
-            say(&format!("{what}: {short}"));
-            said = Some(rc);
+            say(&format!("{what}: {}", self.short));
+            self.said = Some(rc);
         }
-        if rc == NO_ROOM && secs.is_none() {
-            secs = Some(ROOM_SECS);
-            start = Instant::now();
+        if rc == NO_ROOM && self.secs.is_none() {
+            self.secs = Some(ROOM_SECS);
+            self.start = Instant::now();
         }
-        if rc == 1 || secs.is_some_and(|s| start.elapsed().as_secs() as i64 >= s) {
-            let _ = fs::remove_file(&path);
-            return Err(rc);
+        let left = self
+            .secs
+            .map(|s| Duration::from_secs(s.max(0) as u64).saturating_sub(self.start.elapsed()));
+        if rc == 1 || left.is_some_and(|l| l.is_zero()) {
+            return None;
         }
-        // the one wait: no event says a build ended or a cgroup's memory fell (Host::poll); never past the caller's limit
-        let left =
-            secs.map(|s| Duration::from_secs(s.max(0) as u64).saturating_sub(start.elapsed()));
-        std::thread::sleep(left.map_or(host.poll, |l| l.min(host.poll)));
+        // the one wait: no event says a build ended or a cgroup's memory fell (Host::poll)
+        Some(left.map_or(poll, |l| l.min(poll)))
     }
 }
 
@@ -367,24 +411,7 @@ pub(super) fn decide(
     now: i64,
 ) -> Result<(u64, Option<u64>), (i32, String)> {
     let half = (n / 2).max(1) as i64;
-    let (mut kept, mut kjobs, mut why) = (0u64, 0i64, String::new());
-    if !ask.first {
-        if other_claim {
-            kept = NEED_MB;
-            kjobs = 1;
-            why.push_str(", the deploy's build goes first");
-        }
-        if let Some(h) = seen.hub {
-            kept += h;
-            kjobs += 1;
-            why.push_str(", the hub's build goes first");
-        }
-        if let Some((t0, need)) = seen.old {
-            kept += need;
-            kjobs += 1;
-            why.push_str(&format!(", a build waiting {}s goes first", now - t0));
-        }
-    }
+    let (kept, kjobs, why) = kept_for_others(seen, other_claim, ask, now);
     let left = n as i64 - seen.used as i64 - kjobs;
     let mut jobs = if ask.first {
         half
@@ -421,6 +448,30 @@ pub(super) fn decide(
         return Err((NO_ROOM, m));
     }
     Ok((jobs, Some((jobs * ask.need.max(NEED_MB)).min(room))))
+}
+
+/// What a build that is not the deploy's leaves for others, as [`decide`] says: MiB, jobs and the why's tail.
+fn kept_for_others(seen: &Seen, other_claim: bool, ask: &Ask, now: i64) -> (u64, i64, String) {
+    let (mut kept, mut kjobs, mut why) = (0u64, 0i64, String::new());
+    if ask.first {
+        return (kept, kjobs, why);
+    }
+    if other_claim {
+        kept = NEED_MB;
+        kjobs = 1;
+        why.push_str(", the deploy's build goes first");
+    }
+    if let Some(h) = seen.hub {
+        kept += h;
+        kjobs += 1;
+        why.push_str(", the hub's build goes first");
+    }
+    if let Some((t0, need)) = seen.old {
+        kept += need;
+        kjobs += 1;
+        why.push_str(&format!(", a build waiting {}s goes first", now - t0));
+    }
+    (kept, kjobs, why)
 }
 
 /// Another shell holds the deploy's claim now. A claim that cannot be read is none.
