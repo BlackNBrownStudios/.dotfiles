@@ -31,3 +31,4 @@ case "$act" in
   infra) hub 'infra machines' ;;
   ci) hub 'infra ci' ;;
 esac
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views

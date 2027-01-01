@@ -124,3 +124,51 @@ fn gh(sys: &Sys, checkout: &str, branch: &str) -> Ran {
     let sorted = fleet_base::json::sort_by(rows.collect(), |r| r.at("number").clone());
     said(0, format!("{}\n", Value::Arr(sorted).to_json()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_branchs_prs_are_its_own_and_those_at_the_sha_once_it_is_deleted() {
+        let pr = |n: i64, merged: bool, state: &str, head: &str, sha: &str| {
+            fleet_base::json::parse(&format!(
+                r#"{{"number":{n},"merged":{merged},"state":"{state}","head":{{"ref":"{head}","sha":"{sha}"}},
+                    "base":{{"repo":{{"full_name":"o/game"}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let all = [
+            pr(9, false, "open", "work", "bbb"),
+            pr(8, false, "open", "other", "aaa"),
+            pr(7, true, "closed", "refs/pull/7/head", "aaa"),
+            pr(6, true, "closed", "refs/pull/6/head", "ccc"),
+            pr(3, false, "closed", "work", "aaa"),
+        ];
+        let rows = |sha: &str| {
+            let got = pick(&all, "work", sha);
+            let row = |p: &Value| {
+                let n = p.at("number").text();
+                [
+                    n.as_str(),
+                    p.str_at("state"),
+                    p.str_at("headRefOid"),
+                    p.str_at("repo"),
+                ]
+                .join(" ")
+            };
+            got.items().iter().map(row).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows("aaa"),
+            [
+                "3 CLOSED aaa o/game",
+                "7 MERGED aaa o/game",
+                "9 OPEN bbb o/game"
+            ]
+        );
+        // NEGATIVE CONTROL: with no sha, a deleted branch's PR is anyone's.
+        assert_eq!(rows(""), ["3 CLOSED aaa o/game", "9 OPEN bbb o/game"]);
+        assert_eq!(pick(&[], "work", "aaa").to_json(), "[]");
+    }
+}

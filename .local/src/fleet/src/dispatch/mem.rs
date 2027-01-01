@@ -511,6 +511,19 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_under_the_memory_floor_has_no_room_and_the_floor_is_the_knob() {
+        // 14.3% of 64 GiB available: under the 20% floor, 1.5 GiB over a 12% one.
+        let at = |floor: &str| {
+            let k = Knobs {
+                floor_pct: floor.into(),
+                ..knobs()
+            };
+            mem_room("mem 67108864 9625927 - - - 0", 0.0, None, &k).slots
+        };
+        assert_eq!((at("20"), at("12")), (0, 1));
+    }
+
+    #[test]
     fn a_slice_keeps_what_its_sessions_grow_by_together_not_a_percent_of_a_small_slice() {
         let at = |mem: &str, burst: f64| {
             let k = Knobs {

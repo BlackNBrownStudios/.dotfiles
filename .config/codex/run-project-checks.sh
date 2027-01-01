@@ -61,3 +61,4 @@ if [ "$failed" -eq 1 ]; then
 fi
 
 echo "Project checks passed" >&2
+# Rust or bash: Rust: no caller but one line of the private AGENTS.md, so it is deleted, not ported | carried by: ar-13005 (moth P18) | system: notes
