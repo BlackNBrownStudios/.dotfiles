@@ -23,7 +23,7 @@ pub const WORKFLOW: &str = ".github/workflows/queue-doc.yml";
 const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (`private_main`) at
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
-const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
+const FETCH_TIMEOUT: u64 = 30; // mechanism: a guard on a hung fetch
 /// The tests.yml artifact the gate reads: agent-core and the git ids it was built from, and no other program. Why: it
 /// read both out of `fleet-bin`, every fleet program, which outgrew the guard on the download as programs were added (ar-13238).
 const CORE_BIN: &str = "agent-core";
@@ -59,10 +59,13 @@ pub struct Conf {
     pub root: PathBuf,
     /// A bats vendor directory tried before the checkout's own.
     pub vendor: String,
-    pub fetch_timeout: String,
+    /// Seconds.
+    pub fetch_timeout: u64,
     pub suite_timeout: String,
     pub search: Search,
     pub queued: Queued,
+    /// The home-config checkout read for callers of a command the landing deletes (`infra`).
+    pub home_config: infra::Checkout,
     /// Every line the gate printed, in order.
     said: RefCell<Vec<String>>,
     /// The base tip the gate refused on while a tests.yml run builds it (`base_run`): the landing waits for that run.
@@ -81,10 +84,11 @@ impl Conf {
             dir: ".".into(),
             root: PathBuf::from(cache).join("agent-land"),
             vendor: fleet_base::var("AGENT_LAND_OVERLAY_VENDOR"),
-            fetch_timeout: FETCH_TIMEOUT.into(),
+            fetch_timeout: FETCH_TIMEOUT,
             suite_timeout: SUITE_TIMEOUT.into(),
             search: Box::new(split::item_pr),
             queued: Box::new(|c| crate::land::queue::in_queue(&c.pr_ref)),
+            home_config: Box::new(infra::checkout),
             said: RefCell::default(),
             building: RefCell::default(),
         }
@@ -354,8 +358,9 @@ impl<'a> Trees<'a> {
         let own = format!("refs/agent-land/overlay/{}", std::process::id());
         let spec = format!("+{r}:{own}");
         let private = &self.conf.private;
+        let secs = self.conf.fetch_timeout.to_string();
         self.c
-            .forge_pr(&["fetch", private, &self.conf.fetch_timeout, "origin", &spec])?;
+            .forge_pr(&["fetch", private, &secs, "origin", &spec])?;
         let sha = git(&[
             "-C",
             private,
@@ -961,7 +966,7 @@ fn kept_bin(conf: &Conf, id: &str) -> Result<bool, String> {
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
-/// main, with each private caller of a `.local/bin` command the tree adds or deletes that the pair lacks (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
+/// main, with each private caller of a command the tree adds or deletes that the pair lacks (`calls`) as one more red (a home-config caller refuses before the suites run, `infra`), and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
 /// both ways (the private PR is red against the base too, and the head is green against it) cannot land private first, so
 /// the two land back to back and the line says so, and only while the private PR can land at once (`ready`). A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
@@ -1022,6 +1027,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
     t.core(&base)?;
     t.core(&landed)?;
     let main = t.private_main()?;
+    infra::held(c, conf, &t.changed, (&landed, &main))?;
     let new = t.new_in((&base, &main), (&landed, &main))?;
     if new.is_empty() {
         conf.say(format!(
@@ -1174,6 +1180,7 @@ mod calls;
 mod docs;
 mod fleet_bin;
 mod gh;
+mod infra;
 mod ready;
 
 #[cfg(test)]

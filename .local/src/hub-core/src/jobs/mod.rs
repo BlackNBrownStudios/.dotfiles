@@ -91,11 +91,14 @@ pub enum State {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum LogRef {
     /// An agentctl runner's `<name>.stdout.log` and `.stderr.log`, between byte offsets. `None`
-    /// as the end means "to the end of the file": the run is still going.
+    /// as the end means "to the end of the file": the run is still going. `ran` is when a finished
+    /// run started and finished, which finds its bytes once the logs have rotated.
     Runner {
         name: String,
         out: (u64, Option<u64>),
         err: (u64, Option<u64>),
+        #[serde(default)]
+        ran: Option<(i64, i64)>,
     },
     /// One systemd invocation in the user journal.
     Journal { invocation: String },
@@ -193,6 +196,11 @@ impl crate::table::Row for Job {
     ];
     const STATES: &'static [&'static str] = &["all", "running", "waiting", "done", "failed"];
     const FACETS: &'static [&'static str] = &["state", "source", "result", "host"];
+    const KEY: &'static [&'static str] = &["source", "name"];
+    const SUMS: &'static [(&'static str, crate::table::Sum)] = &[
+        ("runs", crate::table::Sum::Count),
+        ("took", crate::table::Sum::Secs),
+    ];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "started", "result"];
     const STATUS: &'static str = "state";
@@ -581,6 +589,7 @@ mod tests {
             name: "dream".into(),
             out: (0, None),
             err: (4, Some(9)),
+            ran: Some((1, 2)),
         });
         crate::assert_reads_back(&read);
         let listed = crate::table::View::new::<Job>(UNITY_FAILED, "", "", "")

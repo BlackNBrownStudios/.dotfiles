@@ -14,8 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn fail(msg: &str) -> i32 {
-    eprintln!("rbw-put: {msg}");
-    1
+    crate::die("rbw-put", 1, msg)
 }
 
 fn usage() -> i32 {
@@ -118,9 +117,7 @@ fn add(folder: &str, name: &str, body: &[u8]) -> Result<(), String> {
     if rc != 0 {
         return Err(format!("rbw add failed: {out}"));
     }
-    if !fleet_base::status(Command::new("rbw").arg("sync").stdin(Stdio::null()))
-        .is_ok_and(|s| s.success())
-    {
+    if !fleet_base::succeeds(Command::new("rbw").arg("sync").stdin(Stdio::null())) {
         return Err(format!(
             "{folder}/{name} added but rbw sync failed; run rbw sync"
         ));

@@ -87,5 +87,7 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 .local/src/fleet/src/queue/  unit/fleet_hosts.bats integ/agent_queue/agent_queue_move.bats integ/agent_queue/agent_queue_intake.bats
 # The house rules run on fixture repos (#7817, #7876). The ! files only name lint.sh.
 tests/lint.sh  unit/prepush_hook.bats unit/lint_base.bats !integ/lint_files.bats !integ/shell_test_harness_replaces.bats !unit/fleet_dispatch/fleet_dispatch_start_harness.bats
+# Why: #8261 gave it a .local/lib import the fixture repo did not copy, its PR ran no prepush_hook.bats, and only the merge queue failed it (ar-8114).
+tests/lint-port-ratchet.py  unit/prepush_hook.bats integ/tree_scans.bats
 # Why: a file a crate newly embeds is listed in rust-inputs.txt and needs its @notes row here; #8161 added one with no row, its PR ran no ci_gate.bats, and only the merge queue failed it (ar-13136).
 tests/rust-inputs.txt  unit/ci_gate.bats integ/tree_scans.bats unit/prepush_hook.bats !unit/fleet_bin.bats !integ/dotfiles_autopull_ci_bins.bats !integ/dotfiles_autopull_part2.bats
