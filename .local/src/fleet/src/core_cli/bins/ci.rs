@@ -103,9 +103,7 @@ const RATE_HELD: i32 = 75; // mechanism: EX_TEMPFAIL, the code gh itself gives a
 /// pass asked again inside the back-off (1009 log lines in a day, ar-13249).
 fn gh_read(cmd: &mut Command) -> (i32, String, String) {
     let held = build_dir().map(|b| b.join("ci-gh-held"));
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
+    let now = agent_core::now_secs() as i64;
     let kept = held
         .as_ref()
         .and_then(|h| std::fs::read_to_string(h).ok())
@@ -183,18 +181,10 @@ fn clock_in(line: &str) -> Option<&str> {
 }
 
 /// The epoch second of that local time nearest `now`, since gh names no day. A time with no seconds is the end of its
-/// minute: gh cut them off. None where `date` has no -d (macOS), so nothing is held there.
+/// minute: gh cut them off.
 fn clock_epoch(clock: &str, now: i64) -> Option<i64> {
-    let mut d = Command::new("date");
-    d.args(["-d", &format!("@{now}"), "+%F"]);
-    let (rc, day) = fleet_base::code_and_out(&mut d);
-    if rc != 0 {
-        return None;
-    }
-    let mut d = Command::new("date");
-    d.args(["-d", &format!("{} {clock}", day.trim()), "+%s"]);
-    let (rc, at) = fleet_base::code_and_out(&mut d);
-    let t: i64 = at.trim().parse().ok().filter(|_| rc == 0)?;
+    let day = fleet_base::clock::local_day(now);
+    let t = fleet_base::clock::local_epoch(&format!("{day} {clock}"))?;
     Some(nearest(
         t + if clock.matches(':').count() == 2 {
             0
