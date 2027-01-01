@@ -20,7 +20,8 @@ pub(super) fn run(anchor: &Path, project: &str) -> Result<String, String> {
     let Some((kept, aged)) = split(&text, keep, &link) else {
         return Ok(String::new());
     };
-    let old = std::fs::read_to_string(&sidecar).unwrap_or_default();
+    let old = agent_core::files::read_or_empty(&sidecar)
+        .map_err(|e| format!("{}: {e}", sidecar.display()))?;
     // Newest first, as the log is: the entries aged now are newer than everything already there.
     let rest = match old.split_once('\n') {
         Some((first, rest)) if first.starts_with("# ") => rest,
