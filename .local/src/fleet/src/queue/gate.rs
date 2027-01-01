@@ -785,7 +785,7 @@ mod tests {
 
     #[test]
     fn a_wait_clause_reads_as_gate_wait_said_it() {
-        // row-facts.sh gate_wait's words before they moved here: dead "gate #T never clears: WHY",
+        // gate_wait's words: dead "gate #T never clears: WHY",
         // any other state "waits on WHY", the tag for a gate with no why.
         assert_eq!(
             wait_clause("after/ar-5", "dead", "after ar-5: that row was dropped").as_deref(),

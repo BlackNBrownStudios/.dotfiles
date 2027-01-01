@@ -1058,7 +1058,7 @@ fn every_costs_section_the_layout_names_has_a_builder() {
 
 #[test]
 fn the_models_read_takes_a_row_fleet_bench_could_not_price() {
-    // fleet-bench writes `"work_usd": null` for a run type with no cost source (kpi.sh cmd_models).
+    // fleet-bench writes `"work_usd": null` for a run type with no cost source.
     let doc = r#"{"days":30,"models":[
         {"model":"opus","run_type":"oneshot","landed":4,"landed_n":5,"cost_usd":26.0,"work_usd":20.0,"priced":4,"source":"list"},
         {"model":"opus","run_type":"review","landed":2,"landed_n":2,"cost_usd":null,"work_usd":null,"priced":0,"source":"-"}]}"#;

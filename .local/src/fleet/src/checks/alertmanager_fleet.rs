@@ -13,7 +13,7 @@
 //! its job_name: triage keys a cause on the line, so one full pool is one red, not one per waiting
 //! job (9 items for one docker pool on 2026-12-22, ar-11295). Alerts on separate hosts stay separate.
 //! A silenced fleet=fix alert never trips the watch (no page, no red), but its name is written to
-//! <state dir>/alertmanager-fleet.silenced, a file the loop keeps on OK (it deletes .out): alerts-held
+//! <state dir>/alertmanager-fleet.silenced, a file the loop keeps on OK (it deletes .out): `alerts_held`
 //! (reds/settle.rs) reads it, so a silenced blind alert still holds the open check(alert) rows (ar-11354).
 //!
 //! It was the bash program `.local/bin/alertmanager-fleet`, and keeps its arguments, lines, exit

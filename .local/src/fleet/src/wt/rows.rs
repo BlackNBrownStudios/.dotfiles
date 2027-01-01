@@ -1,6 +1,5 @@
 //! `wt`'s picker: the repos it lists, their linked worktrees, one row each and the preview pane.
-//! Ported from worktree-rows.sh's wt_scan_repos, wt_worktrees_of, wt_row, cmd_list and cmd_preview
-//! (P7c, ar-12271). A row is `path TAB name TAB branch TAB state TAB label`: the label is last so
+//! A row is `path TAB name TAB branch TAB state TAB label`: the label is last so
 //! `--with-nth` can hide the rest, and the state is one word the tests assert on.
 
 use super::merged::{self, Scan};

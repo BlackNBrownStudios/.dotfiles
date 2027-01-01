@@ -252,7 +252,7 @@ BENCH_BIN=$SPLIT_BIN
 . "$BENCH_BIN/../lib/fmt.sh"   # JQ_EPOCH, the epoch def JQ_LIB opens with
 
 # shellcheck source=../lib/stage-hold.sh
-. "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: the flow registry pipeline-read hands its stages
+. "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: the flow registry its stages come from
 # shellcheck source=/dev/null
 . "$BENCH_BIN/../lib/main-state.sh"
 # shellcheck source=../lib/origin-repo.sh

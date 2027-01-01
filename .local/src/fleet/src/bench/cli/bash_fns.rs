@@ -1,23 +1,13 @@
-//! Ops that each replace the jq of one fleet-bench bash function whose reads stay bash: kpi-past
-//! and waits. The logic lives in its domain module; an arm here reads the flags and stdin and
-//! prints.
+//! The op that replaces the jq of a fleet-bench bash function whose reads stay bash: waits. The logic
+//! lives in its domain module; the arm here reads the flags and prints.
 
-use super::{flags_only, need, print, stdin_value, values_of, whole, Call, Fail};
-use crate::bench::kpi;
+use super::{flags_only, need, print, values_of, whole, Call, Fail};
 use crate::bench::waits;
 use fleet_base::json::Value;
 
 /// The ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        "kpi-past" => {
-            flags_only(c, &[])?;
-            let past = kpi::past(&stdin_value()?).map_err(Fail::Read)?;
-            print(&past)?;
-            if !past.is_empty() {
-                return Err(Fail::No);
-            }
-        }
         "waits" => waits_op(c)?,
         _ => return Ok(false),
     }

@@ -6,10 +6,6 @@
 //!
 //! The triage ops (fleet-triage's helpers, triage.rs):
 //!
-//! - `triage-log-recent --recur N`: of log_lines' lines on stdin, log_recent's keys (`runner <name>`
-//!   and each signature its newest N runs logged).
-//! - `triage-watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first
-//!   line is all digits, else nothing (a missing file too); exits 1 when the file cannot be read.
 //! - `triage-routed [--routes FILE] [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one
 //!   a line, the first FILE line whose ERE matches routes, else R, else none; no FILE is the
 //!   TRIAGE_ROUTES setting.
@@ -23,7 +19,7 @@
 //! - `watch-uncovered STATE_DIR W --quarantine DIR`: each red line no quarantine cover has;
 //!   `watch-quarantined STATE_DIR W [NOW] --quarantine DIR`: an open quarantine covers every red.
 
-use super::cli::{flags_only, known_flags, print, stdin_bytes, text_of, whole, Fail};
+use super::cli::{flags_only, known_flags, print, text_of, Fail};
 use super::{routes, triage, watch};
 use fleet_base::call::{need, Call};
 use std::path::Path;
@@ -32,9 +28,7 @@ use std::path::Path;
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         // by name: the other triage-* and watch-* ops (triage-route, watch-row, ...) are routes.rs's
-        "triage-log-recent" | "triage-watch-since" | "triage-routed" | "triage-settings" => {
-            triage_op(c)?
-        }
+        "triage-routed" | "triage-settings" => triage_op(c)?,
         "watch-level" | "watch-stale" | "watch-uncovered" | "watch-quarantined" => watch_op(c)?,
         _ => return Ok(false),
     }
@@ -137,17 +131,6 @@ pub fn red_rows(
 
 fn triage_op(c: &Call) -> Result<(), Fail> {
     let text = match c.op.as_str() {
-        "triage-log-recent" => {
-            flags_only(c, &["--recur"])?;
-            let recur = whole::<usize>(c, "--recur")?;
-            return print(&triage::logs(&stdin_bytes()?, recur).recent(recur));
-        }
-        "triage-watch-since" => {
-            flags_only(c, &["--watch-state", "--watch"])?;
-            let (state, w) = (need(c, "--watch-state")?, need(c, "--watch")?);
-            let since = triage::watch_since(Path::new(state), w).map_err(Fail::Read)?;
-            since.map_or(String::new(), |s| s + "\n")
-        }
         "triage-routed" => {
             flags_only(c, &["--routes", "--unrouted"])?;
             let table = routes::table_at(c.flag("--routes"))?;
@@ -174,7 +157,7 @@ mod tests {
 
     #[test]
     fn a_routes_triage_op_is_left_to_routes() {
-        for op in ["triage-route", "triage-lookup", "triage-coverage"] {
+        for op in ["triage-route", "watch-fault"] {
             let c = Call::parse(&[op.to_string()], &[]).unwrap();
             assert!(matches!(super::op(&c), Ok(false)), "{op} is routes.rs's");
         }
@@ -182,11 +165,8 @@ mod tests {
 
     #[test]
     fn a_kept_op_checks_its_flags_before_it_reads_stdin() {
-        assert_eq!(
-            run_args(&["triage-log-recent", "--recur", "2", "--state-dir", "/d"]),
-            EX_USAGE
-        );
-        assert_eq!(run_args(&["triage-watch-since", "--watch", "w"]), EX_USAGE);
+        assert_eq!(run_args(&["triage-routed", "--state-dir", "/d"]), EX_USAGE);
+        assert_eq!(run_args(&["triage-settings", "--watch", "w"]), EX_USAGE);
     }
 
     #[test]

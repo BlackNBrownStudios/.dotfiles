@@ -1,7 +1,7 @@
 //! The queue order: `item-list --order <states...>` sorts the listing it read, the one order every
 //! reader (next, list, fleet-dispatch next_items) takes as is, so a lower tier (after aging, below)
 //! starts only when no item of a higher one can: a pass takes the first it can place. It ports the
-//! jq ORDER, MIX_JQ, CLASS_JQ and STARTED_JQ (the last two gone with lib/list.sh in P156) and the bash order_filter, mix_json and class_window,
+//! jq ORDER, MIX_JQ, CLASS_JQ and STARTED_JQ and the bash order_filter, mix_json and class_window,
 //! byte for byte (plan hamster P160). The class helpers (class_index, class_of, started_counts,
 //! window_day) are also what the native `mix` verb counts with (tallies.rs).
 //!

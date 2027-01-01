@@ -725,7 +725,7 @@ pub fn effect_text(e: &Value) -> String {
     out
 }
 
-/// kpi.sh's kpi_past: `<kpi> <7d> (<bound> <threshold>)` for each KPI past its threshold.
+/// `<kpi> <7d> (<bound> <threshold>)` for each KPI past its threshold.
 pub fn past(kpis: &Value) -> Result<String, String> {
     let Value::Obj(kv) = kpis else {
         return Err(format!("kpi-past: no KPI object: {}", kpis.to_json()));

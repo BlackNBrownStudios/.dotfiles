@@ -1,6 +1,6 @@
 //! The tag reads release-state's native verbs, fleet-bench's release link and `agent-core project`
 //! make, and the `agent-core git-release` verbs the shell reads them by (core_cli/git_release.rs). The
-//! rules here have no shell twin since git-release.sh left bash; tests/unit/release_state*.bats pin
+//! rules here have no shell twin; tests/unit/release_state*.bats pin
 //! the verbs' output against fixtures of the same shape as the tests here.
 
 use fleet_base::ere::{glob, Ere};

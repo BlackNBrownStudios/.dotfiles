@@ -1,5 +1,4 @@
-//! `wt new`: cut a worktree off the repo a directory is in and open its tmux session. Ported from
-//! worktree-new.sh (P7d, ar-12272): [`new`] (cmd_new, with the slot claim and the cut on a fleet
+//! `wt new`: cut a worktree off the repo a directory is in and open its tmux session: [`new`] (cmd_new, with the slot claim and the cut on a fleet
 //! worker), [`prepare`] (wt_prepare, the slow half: fetch, then recycle or cut), [`pane`] (cmd_prepare,
 //! the first pane of a session opened inside tmux), [`hold`] (wt_hold) and [`ensure_session`].
 //!

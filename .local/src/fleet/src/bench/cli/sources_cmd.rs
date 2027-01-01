@@ -1,36 +1,16 @@
-//! The sources and sizes ops (sources.rs, sources_read.rs, sizes.rs):
+//! The sizes op (sizes.rs):
 //!
-//! - `sources-brief`: source_attr's object (sources_read.rs), read on stdin, without its per-session map; exit 1 when the
-//!   sources were unreadable.
 //! - `sizes --now EPOCH --days N --min N --items FILE --roadmap-cmd CMD [--json]`: the size
 //!   table, or its JSON. The roadmaps are asked of CMD, once for each project the items' `row:`
 //!   names.
 
-use super::{flags_only, need, print, stdin_value, whole, Fail};
-use crate::bench::{board, sizes, sources};
+use super::{flags_only, need, print, whole, Fail};
+use crate::bench::{board, sizes};
 use fleet_base::call::Call;
 use std::path::Path;
 
-/// The sources or sizes op: its exit code.
-pub(super) fn op(c: &Call) -> Result<i32, Fail> {
-    match c.op.as_str() {
-        "sources-brief" => sources_brief(c),
-        _ => sizes_op(c),
-    }
-}
-
-/// sources-brief: source_attr without its sessions; exit 1, printing nothing, when the sources were
-/// unreadable.
-fn sources_brief(c: &Call) -> Result<i32, Fail> {
-    flags_only(c, &[])?;
-    match sources::brief(&stdin_value()?) {
-        Some(j) => print(&(j.to_json() + "\n")).map(|()| 0),
-        None => Ok(1),
-    }
-}
-
 /// sizes: the table, or with `--json` the object.
-fn sizes_op(c: &Call) -> Result<i32, Fail> {
+pub(super) fn op(c: &Call) -> Result<i32, Fail> {
     flags_only(
         c,
         &[
@@ -79,11 +59,6 @@ mod tests {
 
     fn run_args(a: &[&str]) -> i32 {
         super::super::run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-    }
-
-    #[test]
-    fn the_sources_brief_op_takes_no_words() {
-        assert_eq!(run_args(&["sources-brief", "x"]), EX_USAGE);
     }
 
     #[test]

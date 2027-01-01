@@ -7,8 +7,7 @@
 //! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
 //! - The red routes (routes.rs), each taking the settings lib/core.sh routes_store passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
-//!   `watch-fault W`, `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage
-//!   --agents DIR --skill-cmd CMD [--count]`.
+//!   `watch-fault W`, `triage-route` (rows on stdin).
 //! - `findings-run --now EPOCH --dir DIR --kpi FILE --prom FILE --merges FILE
 //!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
@@ -43,7 +42,7 @@
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
 //!   or its JSON, over the chain event log and the board feed's rows (the first value in FILE with
 //!   a `rows` array).
-//! - `sources-brief`, `sizes`: in `cli/sources_cmd.rs`.
+//! - `sizes`: in `cli/sources_cmd.rs`.
 //!
 //! The queue ops read `agent-queue stats` on stdin.
 //!
@@ -71,7 +70,6 @@ use std::path::Path;
 
 mod events_cmd;
 mod findings_cmd;
-mod leadops;
 mod report;
 mod sources_cmd;
 
@@ -225,7 +223,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "churn" | "inflow" => return events_cmd::op(c),
-        "sources-brief" | "sizes" => return sources_cmd::op(c),
+        "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || links_op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
@@ -244,15 +242,6 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
             let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
             let rows = text_of(None)?;
             print(&ctx.triage_route(&rows))?;
-        }
-        "triage-lookup" => {
-            let (mut ctx, keys) = routes_ctx(c, None, &[])?;
-            print(&ctx.triage_lookup(keys))?;
-        }
-        "triage-coverage" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents", "--skill-cmd"])?;
-            let lines = ctx.coverage(need(c, "--agents")?, need(c, "--skill-cmd")?);
-            print(&lines)?;
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
@@ -479,11 +468,11 @@ fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result
     })
 }
 
-/// The flow op (flow.rs) and oldest-requested (cli/leadops.rs); false for an op that is neither.
+/// The flow op (flow.rs); false for any other op.
 fn flow_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "flow" => flow_cmd(c)?,
-        _ => return leadops::op(c),
+        _ => return Ok(false),
     }
     Ok(true)
 }

@@ -1,12 +1,10 @@
 //! `agent-core git-release <verb>`: the release reads the lab feed, the project index and wave-roll
 //! ask of a checkout: what shipped, what waits to ship, what is open, and the one version order. The
-//! rules live in [`crate::release_state::tags`]; this group replaced git-release.sh.
+//! rules live in [`crate::release_state::tags`].
 //!
 //! - `tag-version TAG`: the version a tag names (`shop-web-v1.4.0` -> `1.4.0`).
 //! - `version-ge A B`: exit 0 when A's version is B's or above.
-//! - `version-next-ok SHIPPED V`: exit 0 when V could be the next version after SHIPPED.
 //! - `version-max`: the highest of stdin's lines by version, as given; nothing for none.
-//! - `checkout REPO`: exit 0 when REPO is a checkout of its own (a submodule is, a worktree is not).
 //! - `shipping-next REPO TAG BRANCH [PATHFILTER] [LIMIT]`: the PR subjects on origin/BRANCH since
 //!   TAG, newest first, at most LIMIT (6).
 //! - `tag-date REPO TAG`: the day TAG was made, `YYYY-MM-DD`.
@@ -36,13 +34,11 @@ pub fn run(args: &[String]) -> i32 {
     match a.as_slice() {
         ["tag-version", tag] => print_lines([tags::tag_version(tag).to_string()]),
         ["version-ge", x, y] => i32::from(!tags::version_ge(x, y)),
-        ["version-next-ok", shipped, v] => i32::from(!tags::version_next_ok(shipped, v)),
         ["version-max"] => {
             let mut text = String::new();
             let _ = std::io::stdin().read_to_string(&mut text);
             print_lines(tags::version_max(text.lines()).map(String::from))
         }
-        ["checkout", repo] => i32::from(!tags::has_git(repo)),
         ["shipping-next", repo, tag, branch, rest @ ..] if rest.len() <= 2 => {
             match limit(rest.get(1), SHIPPING_LIMIT) {
                 Some(n) => print_lines(tags::shipping_next(
@@ -64,9 +60,8 @@ pub fn run(args: &[String]) -> i32 {
             None => usage("git-release: open-prs LIMIT is a number"),
         },
         _ => usage(
-            "git-release: tag-version TAG, version-ge A B, version-next-ok SHIPPED V, version-max, \
-             checkout REPO, shipping-next REPO TAG BRANCH [PATHFILTER] [LIMIT], tag-date REPO TAG \
-             or open-prs REPO [TITLE-ERE] [LIMIT]",
+            "git-release: tag-version TAG, version-ge A B, version-max, shipping-next REPO TAG BRANCH \
+             [PATHFILTER] [LIMIT], tag-date REPO TAG or open-prs REPO [TITLE-ERE] [LIMIT]",
         ),
     }
 }
@@ -130,10 +125,6 @@ mod tests {
         assert_eq!(code(&["version-ge", "shipper-v1.11.0", "1.11.0"]), 0);
         // NEGATIVE CONTROL: a string compare ranks 1.10.0 below 1.9.3
         assert_eq!(code(&["version-ge", "v1.9.3", "v1.10.0"]), 1);
-        assert_eq!(code(&["version-next-ok", "v1.2.3", "v1.2.4"]), 0);
-        assert_eq!(code(&["version-next-ok", "v1.2.3", "v1.4.0"]), 1);
-        assert_eq!(code(&["checkout", ""]), 1);
-        assert_eq!(code(&["checkout", "/nonexistent/repo"]), 1);
         // nothing to read is empty and successful, never a failure
         assert_eq!(code(&["tag-date", "/nonexistent/repo", "v1.0.0"]), 0);
         assert_eq!(code(&["shipping-next", "/nonexistent/repo", "", "main"]), 0);

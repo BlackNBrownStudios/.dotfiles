@@ -20,7 +20,7 @@ setup() {
   # The attach, relink and restart steps (`agent-core autopull`): the sandbox's built front, never the checkout's link,
   # which a sandbox checkout has no build for.
   export DOTFILES_AGENT_CORE="$SANDBOX/bin/agent-core"
-  # The /proc a pass reads for the processes that run a checkout build (pane-bins, restart's panes): a fixture dir, never
+  # The /proc a pass reads for the processes that run a checkout build (restart's panes): a fixture dir, never
   # the runner's own (runs).
   export DOTFILES_AUTOPULL_PROC="$SANDBOX/proc"
   pair pub "$PUB"
@@ -121,7 +121,7 @@ proc_runs() {
 }
 
 # runs <bin> -> a tmux pane's root process runs the checkout's build of <bin> (proc_runs): the server's socket, and a tmux
-# stub whose pane list (`agent-core autopull pane-bins`' format: id, pid, where) names it
+# stub whose pane list (id, pid, where) names it
 runs() {
   local sock="$TMUX_TMPDIR/tmux-$(id -u)/hub"
   mkdir -p "${sock%/*}"
