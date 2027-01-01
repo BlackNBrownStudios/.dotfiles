@@ -1,6 +1,7 @@
 //! The live-event watcher: file watches, retries and the event classifier.
 
 use super::*;
+use agent_core::seglog::Log;
 
 /// A directory just created directly under `projects`: a new project, whose transcripts need a
 /// watch of their own.
@@ -206,6 +207,11 @@ fn watch_targets(claude: &Path, projects: &Path) -> Result<Vec<Target>> {
     Ok(targets)
 }
 
+/// The one-file path that names the shepherd's log.
+fn shepherd_log() -> PathBuf {
+    boards::shepherd_dir().join("log.md")
+}
+
 /// The schedulers' and boards' state directories, made so the first write reaches an open page.
 fn state_targets(targets: &mut Vec<Target>) -> Result<()> {
     let flat = RecursiveMode::NonRecursive;
@@ -240,12 +246,13 @@ fn state_targets(targets: &mut Vec<Target>) -> Result<()> {
             targets.push((dir, flat));
         }
     }
-    // The operator audit log, for Log's Actions section. Made here, so the first line reaches an
-    // open page.
-    if let Some(dir) = hub_core::audit::path().parent() {
-        std::fs::create_dir_all(dir)?;
-        targets.push((dir.to_path_buf(), flat));
-    }
+    // The segments of the operator audit log and of the shepherd's log, for Log's Actions section. Made
+    // here, so the first line reaches an open page.
+    let audit = hub_core::audit::segments_dir().map_err(std::io::Error::other)?;
+    targets.push((audit, flat));
+    let segments = Log::at(&shepherd_log())?.dir().to_path_buf();
+    std::fs::create_dir_all(&segments)?;
+    targets.push((segments, flat));
     // fleet-dispatch's state directory, for its Candidates snapshot (replaced by a rename). Made
     // here, as the queue's is, so the first snapshot reaches an open page.
     let dispatch_state = boards::dispatch_state_dir();
@@ -571,9 +578,9 @@ pub(super) fn classify(p: &Path) -> Option<String> {
     // Log's Actions section's own ledgers: the shepherd's log, agent-notify's (which has no
     // extension) and the audit log. Dispatch's events (the chain record), the run ledger and the queue
     // reach it as their own kinds.
-    if (parent == "shepherd" && name == "log.md")
+    if Log::at(&shepherd_log()).is_ok_and(|l| l.is_part(p))
         || (parent == "agent-notify" && name == "log")
-        || (parent == "audit" && name == "actions.jsonl")
+        || hub_core::audit::is_part(p)
     {
         return Some(r#"{"kind":"actions"}"#.to_string());
     }
