@@ -126,7 +126,7 @@ read -r flying total errors next planned scheduled stuck < <(jq -r '[(.figures.p
   (.errors | length), (.board.sorted | .next // "-", .planned // "-", .scheduled // "-", .stuck // 0)] | @tsv' <<< "$raw")
 
 # The Board block: the agent rows nobody has started (what the OPEN columns add up to), then the groups that add
-# up to them, with the dated rows that start soonest, why the others wait, then the rows worked on now, which are not open. The human's own rows and the epics are outside that total, so they come after it.
+# up to them, with the dated rows that start soonest, why the others wait, then the rows worked on now, which are not open. What waits on the human is counted once, in the Needs you block. The human's own rows and the epics are outside that total, so they come after it.
 boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
   def n: if . == null then "?" else tostring end;
   def cut($n): if length > $n then .[:$n - 3] + "..." else . end;
@@ -140,11 +140,9 @@ boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
       (select(($s.unsorted // 0) > 0) | line("unsorted"; $s.unsorted)),
       line("planned"; $s.planned),
       why("planned"),
-      ((($s.ends_on_you // 0) - ($s.human // 0)) | select(. > 0) | sub(.; "of these end at a row that waits on you")),
+      (($s.ends_on_you // 0) | select(. > 0) | sub(.; "of these end at something that waits on you")),
       line("scheduled"; $s.scheduled),
       ($s.dates // [] | .[] | "    " + (.at | esc) + "  " + (.id | esc) + "  " + (.title | cut(44) | esc)),
-      line("waits on you"; $s.human),
-      why("human"),
       (select(($s.stuck // 0) > 0) | (line("stuck"; $s.stuck) | paint($y)), why("stuck"))] | join("\n")) + "</tt>"),
   "Worked on now: \(.board.sorted.started | n)",
   "Your own rows: \(.board_human | n), epics: \(.board_epics | n)",
