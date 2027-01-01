@@ -86,10 +86,8 @@ impl Lease {
         let Some(u) = self.url_of(remote) else {
             return false;
         };
-        if !self.ldir.is_dir() {
-            if !ok(git_cmd("", &["init", "-q", "--bare"]).arg(&self.ldir)) {
-                return false;
-            }
+        if !self.ldir.is_dir() && !ok(git_cmd("", &["init", "-q", "--bare"]).arg(&self.ldir)) {
+            return false;
         }
         let Some(tip) = out(
             self.net(remote).args(["ls-remote", &u, &self.refname()]),
