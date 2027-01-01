@@ -760,7 +760,7 @@ jobs:
           packages=$(tests/rust.sh --packages .local/src/agent-web "${crates[@]}")
           tests/docker.sh --run env GATE_PACKAGES="$packages" \
             node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
-      # The next step's pinned archive: Forgejo is asked only when the pin moves, so its outage fails no run (ar-13227).
+      # The next step's pinned archive: Forgejo is asked only on a miss (a moved pin, an evicted entry) (ar-13227).
       - name: Tilecast archive
         if: matrix.part != 'lint'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

@@ -7,6 +7,7 @@
 # unknown card id). Needs cargo, node and npm; the CI rust job runs it when hub-core is picked.
 # The archive of a revision never changes, so one fetched copy is kept in tests/.tilecast, which CI
 # caches: a Forgejo outage fails only a run that has no copy of the pinned revision (ar-13227).
+# The tilecast repo is public, so the fetch sends no token.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
@@ -40,10 +41,11 @@ if [ ! -f "$kept" ]; then
   done
 fi
 tar -xz -C "$scratch" -f "$archive"
-# Kept only once it has unpacked, so a cut download is never the cached copy.
+# Kept only once it has unpacked, and renamed into place, so a cut download or copy is never the kept one.
 if [ "$archive" != "$kept" ]; then
   mkdir -p "${kept%/*}"
-  mv "$archive" "$kept"
+  cp "$archive" "$kept.$$"
+  mv "$kept.$$" "$kept"
 fi
 npm ci --silent --no-audit --no-fund --prefix "$scratch/tilecast"
 
