@@ -431,25 +431,19 @@ STUB
   grep -qx 'pr: kblack0610/game#903' "$f" || fail "the returned adopt item lost its PR"
   run fb pipeline --check held
   assert_success
-}
-
-# ar-13420: the reap returned a chain of four rowless deploy steps. Its unit's rows go to the outbox (notes exits 4),
-# which read as "got none", so only the first was filed and the three after it closed with no row.
-@test "returning a chain of rowless items files a row for each, in the outbox or on the board, each waiting on the one before (ar-13420)" {
-  story_notes
+  # ar-13420: the reap returned a chain of four rowless deploy steps. Its unit's rows go to the outbox (notes exits 4),
+  # which read as "got none", so only the first was filed and the three after it closed with no row.
   # chain <p>: queued items <p>1 <- <p>2 <- <p>3 with no row, the first after the live item up; calls.log starts empty.
   chain() {
     local n prev=up
     for n in 1 2 3; do
-      "$AQ" add --project level --from item:up --after "$prev" --slug "$1$n" "check(deploy): adopt log $1$n" >/dev/null
+      AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project level --from item:up --after "$prev" --slug "$1$n" "check(deploy): adopt log $1$n" >/dev/null
       "$AQ" set "$1$n" row= >/dev/null
       prev=$1$n
     done
     : > "$NOTES_FIXTURE/calls.log"
   }
   adds() { grep -c '^notes ptask level --owner agent add ' "$NOTES_FIXTURE/calls.log"; }
-  "$AQ" add --project level --slug up "feat(menu): up" >/dev/null
-
   chain step
   echo 4 > "$NOTES_FIXTURE/story.rc"; echo 'inboxed: a line' > "$NOTES_FIXTURE/story.out"
   # As the reap's held-rows step returns it.
