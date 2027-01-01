@@ -25,7 +25,6 @@ mod settle;
 pub use settle::*;
 
 mod filing;
-mod followup_kind;
 pub use filing::*;
 
 mod continues;

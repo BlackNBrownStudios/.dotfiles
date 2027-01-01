@@ -1,7 +1,45 @@
-//! How triage's follow-up door (`filing::followup_refusal`) judges one row of a session's line: the
-//! intake kind check first, then the evidence gate.
+//! The intake kind check at the filing doors (`gate::kind_refusal`, then the evidence gate): a
+//! writer's own row ([`self_filed_refusal`]) and one row of a session's line triage files
+//! ([`followup_row_refusal`]), with the runners whose rows skip it.
 
 use super::*;
+
+/// The runner that files the one row for a test red on several branches at once
+/// (`AGENTCTL_NAME=shepherd`, its conf's NAME; fleet `shepherd/shared.rs`): the one writer whose
+/// CI or test row the gate admits ([`Writer::files_shared_red`]).
+pub(in crate::project_tasks) const SHARED_RED_FILER: &str = "shepherd";
+
+impl Writer {
+    /// Whether `row` is shepherd's one row for a test red on several branches at once
+    /// ([`crate::gate::shared_red`]), which the gate and its kind check admit: only from that
+    /// runner's own shell ([`SHARED_RED_FILER`]), so no session can claim it by its title.
+    pub(in crate::project_tasks) fn files_shared_red(&self, row: &str) -> bool {
+        self.runner
+            && self.name.as_deref() == Some(SHARED_RED_FILER)
+            && admission::exempt(admission::GATE_SHARED_RED)
+            && crate::gate::shared_red(row)
+    }
+}
+
+/// The refusal of a row `writer` files itself while triage is off: the kind check first, then the
+/// evidence gate; a plan phase's pass and a verify gap lift both. Dispatch's verify row and
+/// shepherd's shared-red row are their runners' alone and skip both.
+pub(super) fn self_filed_refusal(
+    p: &Profile,
+    canon: &str,
+    row: &str,
+    want: Option<&str>,
+    writer: &Writer,
+) -> Result<Option<String>> {
+    if !writer.gated() || writer.verifies_epic(row) || writer.files_shared_red(row) {
+        return Ok(None);
+    }
+    let why = match crate::gate::kind_refusal(canon, row, want) {
+        Some(why) => Some(why),
+        None => crate::gate::refusal(canon, row, want)?,
+    };
+    Ok(why.filter(|_| !crate::gate::pass_admits(p, writer.from.as_deref(), row)))
+}
 
 /// The refusal of `row`, filed from the session line `line` of item `from` onto the board at
 /// `dest` (`canon` its name), before any pass lifts it (`gate::pass_admits`). CI, test, build,

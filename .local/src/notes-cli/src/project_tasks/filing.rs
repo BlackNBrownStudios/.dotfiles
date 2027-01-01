@@ -1,7 +1,9 @@
 //! the inbox, intake refusals, filing a row and its ids
 
-use super::followup_kind::followup_row_refusal;
 use super::*;
+use kind_check::{followup_row_refusal, self_filed_refusal, SHARED_RED_FILER};
+
+mod kind_check;
 use crate::admission;
 
 /// The tag a human's want carries on the agent board, put there by the writer.
@@ -72,11 +74,6 @@ pub(crate) fn without_tags(text: &str, prefix: &str) -> String {
 /// The runner whose pass queues a landed epic's verify (`AGENTCTL_NAME=fleet-dispatch`,
 /// reconcile_epics): the one writer whose verify row the gate admits ([`Writer::verifies_epic`]).
 const EPIC_VERIFIER: &str = "fleet-dispatch";
-
-/// The runner that files the one row for a test red on several branches at once
-/// (`AGENTCTL_NAME=shepherd`, its conf's NAME; fleet `shepherd/shared.rs`): the one writer whose
-/// CI or test row the gate admits ([`Writer::files_shared_red`]).
-pub(super) const SHARED_RED_FILER: &str = "shepherd";
 
 /// The triage runner: its new epics, like a self-filing writer's, must name a listed system.
 pub(super) const TRIAGE: &str = "inbox-triage";
@@ -334,16 +331,6 @@ impl Writer {
             && crate::gate::verify_check(row)
     }
 
-    /// Whether `row` is shepherd's one row for a test red on several branches at once
-    /// ([`crate::gate::shared_red`]), which the gate and its kind check admit: only from that
-    /// runner's own shell ([`SHARED_RED_FILER`]), so no session can claim it by its title.
-    pub(super) fn files_shared_red(&self, row: &str) -> bool {
-        self.runner
-            && self.name.as_deref() == Some(SHARED_RED_FILER)
-            && admission::exempt(admission::GATE_SHARED_RED)
-            && crate::gate::shared_red(row)
-    }
-
     /// The `why` of this writer's `added` event: a row filed while triage was off.
     pub(super) fn added_why(&self) -> Option<String> {
         self.self_files().then(|| TRIAGE_OFF.into())
@@ -488,18 +475,7 @@ pub(super) fn intake_refusal(
     if lane != Lane::Agent {
         return Ok(None);
     }
-    // The kind check first (gate::kind_refusal), then the evidence gate; a plan phase's pass and a
-    // verify gap lift both. Dispatch's verify row and shepherd's shared-red row are their runners'
-    // alone and skip both.
-    let gate = if writer.gated() && !writer.verifies_epic(row) && !writer.files_shared_red(row) {
-        let why = match crate::gate::kind_refusal(canon, row, want) {
-            Some(why) => Some(why),
-            None => crate::gate::refusal(canon, row, want)?,
-        };
-        why.filter(|_| !crate::gate::pass_admits(p, writer.from.as_deref(), row))
-    } else {
-        None
-    };
+    let gate = self_filed_refusal(p, canon, row, want, writer)?;
     let why = gate.or_else(|| {
         writer
             .held_by_pause()
