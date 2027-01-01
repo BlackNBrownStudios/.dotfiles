@@ -37,7 +37,7 @@ fn plan_ask(root: &Path, plan: &str, keep: impl Fn(&Ask) -> bool) -> Option<Stri
     })
 }
 
-/// The plan a `run: plan-epic-answer <plan> <project>` resume names: everything up to its last word, so a
+/// The plan a `run: agent-queue plan-epic-answer <plan> <project>` resume names: everything up to its last word, so a
 /// path with a space in it stays whole (a project name has none).
 fn resume_plan(resume: &str) -> Option<&str> {
     let (_, rest) = resume.split_once("plan-epic-answer ")?;
@@ -92,7 +92,7 @@ fn plan_epic_ask(g: &Gate, plan: &str, state: &str) -> String {
         f.to_string_lossy().trim_end_matches(".md").to_string()
     });
     let context = format!("Plan {plan} proposes {title}, and {state}, so agent-queue add --plan refused it. Approve files that epic and queues every open phase; drop leaves it in the plan store.");
-    let resume = format!("run: plan-epic-answer {plan} {}", g.project);
+    let resume = format!("run: agent-queue plan-epic-answer {plan} {}", g.project);
     let question = format!(
         "Approve the plan {slug} and its new epic: {}?",
         title.chars().take(50).collect::<String>()
@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn a_resume_names_its_plan_whole_though_its_path_has_a_space() {
         assert_eq!(
-            resume_plan("run: plan-epic-answer /t/sb space/my-plan.md level"),
+            resume_plan("run: agent-queue plan-epic-answer /t/sb space/my-plan.md level"),
             Some("/t/sb space/my-plan.md")
         );
         assert_eq!(resume_plan("run: other /p.md level"), None);

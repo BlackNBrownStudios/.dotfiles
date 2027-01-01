@@ -711,8 +711,8 @@ cmd_sync() {
 case "${1:-}" in -h | --help) usage; exit 0 ;; esac   # help needs no scratch dir
 scratch_open store-sync || { echo "store-sync: no scratch dir in ${TMPDIR:-/tmp}, so nothing was synced" >&2; exit 1; }
 case "${1:-}" in
-  merge-* | follow-renumbered) rs "$@" ;;
-  join | fresh | gc) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
+  merge-* | follow-renumbered | gc) rs "$@" ;;
+  join | fresh) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
   *) cmd_sync "$@" ;;
 esac
 # Rust or bash: Rust: merge and renumber rules over queue item files | carried by: outbox: store-sync's merge and renumber logic in Rust | system: dispatch
