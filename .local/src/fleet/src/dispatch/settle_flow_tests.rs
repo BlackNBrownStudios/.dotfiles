@@ -1,0 +1,460 @@
+//! What reap does with an item whose session is gone, driven through settle_item, settle_sessionless and
+//! reap_settle over scripted calls: which move the queue is asked for, and what is left alone.
+use super::settle::{claude_gone, reap_confirm};
+use super::settle_state::Settle;
+use super::settle_tree::*;
+use super::switch::Pass;
+use crate::runtypes::RunTypes;
+use fleet_base::json::{self, Value};
+use fleet_base::test_util::calls::Script;
+use fleet_base::test_util::{write, Scratch};
+
+const RT: &str = r#"{"run_types":{
+  "claude":{"kind":"harness","default":true,"harnesses":["claude","lazer"],"end_classifier":"claude","liveness":"panel","process_match":""},
+  "codex":{"kind":"harness","default":false,"harnesses":["codex"],"end_classifier":"codex","liveness":"process","process_match":"agent-codex (run|resume)"}}}"#;
+
+fn it(text: &str) -> Value {
+    json::parse(text).expect("item json")
+}
+
+/// A codex item whose run was on the worker `far`, so why it ended is that host's answer.
+fn far(more: &str) -> Value {
+    it(&format!(
+        r#"{{"slug":"t","state":"running","project":"game","agent":"codex","host":"far","sessions":"c1"{more}}}"#
+    ))
+}
+
+/// A reap over scripted calls: the machine's files under one scratch folder, no hold set.
+struct Reap {
+    s: Script,
+    pass: Pass,
+    _scratch: Scratch,
+}
+
+fn reap(name: &str) -> Reap {
+    let scratch = Scratch::new(name);
+    let d = &scratch.0;
+    write(&d.join("run-types.json"), RT);
+    write(&d.join("harnesses.json"), r#"{"harnesses":{}}"#);
+    write(&d.join("map.json"), r#"{"paths":{}}"#);
+    let s = Script::new();
+    for (k, f) in [
+        ("DISPATCH_RUN_TYPES", "run-types.json"),
+        ("DISPATCH_HARNESSES", "harnesses.json"),
+        ("DISPATCH_PROJECT_MAP", "map.json"),
+        ("FLEET_DISPATCH_STATE", "state"),
+    ] {
+        s.env(k, d.join(f).to_str().unwrap());
+    }
+    s.env(
+        "AGENT_FACTORY_DIR",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/factory/factory"
+        ),
+    );
+    let pass = Pass {
+        dir: d.join("state"),
+        parked_dir: d.join("parked"),
+        fleet_host: "here".into(),
+        profiles: RunTypes::parse("rt", RT),
+        ..Pass::default()
+    };
+    Reap {
+        s,
+        pass,
+        _scratch: scratch,
+    }
+}
+
+impl Reap {
+    /// The run's end as its host names it, empty for none.
+    fn ended(self, why: &str) -> Reap {
+        self.s.ok("fleet-host-run far fleet-dispatch item-end", why);
+        self
+    }
+
+    /// The calls a settle may make whose answers no test reads, after a test's own rules; nothing is held.
+    fn settle(&mut self, item: &Value) {
+        self.settle_lost(item, "", "");
+    }
+
+    fn settle_lost(&mut self, item: &Value, host: &str, why: &str) {
+        self.quiet();
+        settle_item(&mut self.pass, "t", "s1", host, why, Some(item)).unwrap();
+    }
+
+    fn quiet(&self) {
+        self.s
+            .ok("logger", "")
+            .on("agent-queue after-open", 1, "", "")
+            .ok("agent-queue", "")
+            .ok("agent-ask", "")
+            .ok("agent-hold", "")
+            .ok("notes ingest", "");
+    }
+
+    #[track_caller]
+    fn one(&self, needle: &str) {
+        assert_eq!(self.s.count(needle), 1, "{needle}: {:#?}", self.s.log());
+    }
+
+    #[track_caller]
+    fn none(&self, needle: &str) {
+        assert_eq!(self.s.count(needle), 0, "{needle}: {:#?}", self.s.log());
+    }
+}
+
+#[test]
+fn a_run_that_ended_with_no_pr_fails_its_item_with_the_reason() {
+    let mut r = reap("flow-failed").ended("unauthorized");
+    r.settle(&far(r#","note":"half done""#));
+    r.one("agent-queue move t done --status failed --end unauthorized --if running");
+    r.one("(end_reason: unauthorized); was: half done");
+    drop(r);
+    // An end no record explains is `stopped`.
+    let mut r = reap("flow-stopped").ended("");
+    r.settle(&far(""));
+    r.one("agent-queue move t done --status failed --end stopped --if running");
+}
+
+#[test]
+fn a_refused_codex_run_reads_refused_without_asking_its_worker() {
+    let mut r = reap("flow-refused");
+    r.settle(&far(r#","end_reason":"refused""#));
+    r.one("agent-queue move t done --status failed --end refused --if running");
+    r.none("fleet-host-run");
+}
+
+#[test]
+fn a_usage_limit_requeues_the_item_with_or_without_an_open_pr() {
+    let mut r = reap("flow-limit").ended("limit");
+    r.settle(&far(r#","from":"human""#));
+    r.one("fleet-host-run far fleet-dispatch item-end codex c1");
+    r.one("agent-queue move t queued --end limit --if running");
+    r.one("the plan's usage limit; requeued (end_reason: limit)");
+    // Its next start waits for the plan's room, so a hand-started item is not started now.
+    r.none("agent-queue start");
+    r.none("done --status");
+    drop(r);
+    let mut r = reap("flow-limit-pr").ended("limit");
+    r.pass.pr_snap.insert("o/r#4".into(), "OPEN -".into());
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.one("agent-queue move t queued --end limit --if running");
+    r.one("the plan's usage limit, with PR o/r#4 open");
+    r.none("pr=");
+    r.none("agent-queue move t review");
+}
+
+#[test]
+fn an_open_pr_puts_the_item_in_review() {
+    let mut r = reap("flow-open").ended("stopped");
+    r.pass.pr_snap.insert("o/r#4".into(), "OPEN -".into());
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.one("agent-queue move t review --end stopped --if running");
+    r.one("session s1 ended with PR o/r#4 open (end_reason: stopped)");
+}
+
+#[test]
+fn a_pr_its_forge_cannot_read_moves_nothing() {
+    let mut r = reap("flow-pr-unread").ended("");
+    r.s.ok("agent-core forge dir", "/tmp")
+        .on("agent-core forge view", 1, "", "no answer");
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.none("agent-queue move");
+    r.none("note=");
+}
+
+#[test]
+fn a_refused_move_writes_no_note() {
+    // The item moved on while its PR was read: the note would be written over its new run's.
+    let mut r = reap("flow-moved").ended("");
+    r.s.on("agent-queue move", 1, "", "t is queued");
+    r.pass.pr_snap.insert("o/r#4".into(), "OPEN -".into());
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.one("agent-queue move t review --if running");
+    r.none("note=");
+    drop(r);
+    let mut r = reap("flow-moved-failed").ended("");
+    r.s.on("agent-queue move", 1, "", "t is queued");
+    r.settle(&far(""));
+    r.one("agent-queue move t done --status failed");
+    r.none("note=");
+}
+
+#[test]
+fn a_merge_is_recorded_before_the_close_and_one_with_no_commit_closes_nothing() {
+    let mut r = reap("flow-merged");
+    r.pass
+        .pr_snap
+        .insert("o/r#4".into(), "MERGED abc1234".into());
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.one("agent-queue move t done --status ok --if running --why reaped: PR o/r#4 merged");
+    let (set, _) = r.s.span("agent-queue set t merged=abc1234");
+    let (close, _) = r.s.span("agent-queue move t done");
+    assert!(set < close, "{:#?}", r.s.log());
+    drop(r);
+    let mut r = reap("flow-merged-bare");
+    r.pass.pr_snap.insert("o/r#4".into(), "MERGED -".into());
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.none("agent-queue move");
+    r.none("merged=");
+    drop(r);
+    // A refused record leaves the item, so the next pass records it.
+    let mut r = reap("flow-merged-refused");
+    r.s.on("agent-queue set t merged=", 1, "", "locked");
+    r.pass
+        .pr_snap
+        .insert("o/r#4".into(), "MERGED abc1234".into());
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.none("agent-queue move");
+}
+
+#[test]
+fn a_recorded_merge_closes_with_no_forge_read() {
+    let mut r = reap("flow-recorded");
+    r.settle(&far(r#","pr":"o/r#4","merged":"abc1234""#));
+    r.one("agent-queue move t done --status ok");
+    r.none("forge");
+    r.none("merged=");
+}
+
+#[test]
+fn a_report_closes_the_item_ok() {
+    let mut r = reap("flow-report");
+    r.settle(&far(r#","report":"docs/x.md""#));
+    r.one("agent-queue move t done --status ok --if running --why reaped: report docs/x.md");
+    r.none("fleet-host-run");
+}
+
+#[test]
+fn an_unread_ask_list_or_a_state_past_running_moves_nothing() {
+    let mut r = reap("flow-asks");
+    r.s.on("agent-ask list", 1, "", "no store");
+    r.settle(&far(""));
+    r.none("agent-queue move");
+    drop(r);
+    let mut r = reap("flow-done");
+    let mut done = far("");
+    done.put("state", Value::Str("done".into()));
+    r.settle(&done);
+    r.none("agent-queue move");
+}
+
+#[test]
+fn a_run_ended_before_what_it_waits_after_goes_back_to_its_row() {
+    let mut r = reap("flow-after").ended("");
+    r.s.ok("agent-queue after-open t", "ar-1");
+    r.settle(&far(r#","after":"ar-1""#));
+    r.one("agent-queue return t --class wait --why session s1 ended before ar-1, which it waits after");
+    r.none("agent-queue move");
+    drop(r);
+    // NEGATIVE CONTROL: with no row to go back to, it fails as any run.
+    let mut r = reap("flow-after-rowless").ended("");
+    r.s.ok("agent-queue after-open t", "ar-1")
+        .on("agent-queue return", 1, "", "no row");
+    r.settle(&far(r#","after":"ar-1""#));
+    r.one("agent-queue move t done --status failed");
+}
+
+#[test]
+fn a_pause_requeues_a_stopped_run_and_starts_nothing() {
+    let held = "held: runners since 10:00 by me: reboot";
+    let mut r = reap("flow-pause").ended("stopped");
+    r.s.on("agent-hold check runners --no-caller", 1, held, "");
+    r.settle(&far(r#","from":"human","fix_tries":"1""#));
+    r.one("agent-queue move t queued --end stopped --cause paused --if running");
+    r.one("the fleet is paused (runners since 10:00 by me: reboot)");
+    r.none("agent-queue start");
+    r.none("tries=");
+    drop(r);
+    // The dispatch hold is a pause too.
+    let mut r = reap("flow-pause-dispatch").ended("stopped");
+    let held = held.replace("runners", "dispatch");
+    r.s.on("agent-hold check dispatch --no-caller", 1, &held, "");
+    r.settle(&far(""));
+    r.one("agent-queue move t queued --end stopped --cause paused --if running");
+    drop(r);
+    let held = "held: runners since 10:00 by me: reboot";
+    // NEGATIVE CONTROL: a run with an end of its own failed, pause or not, and a check that failed is no pause.
+    let mut r = reap("flow-pause-own").ended("timeout");
+    r.s.on("agent-hold check runners --no-caller", 1, held, "");
+    r.settle(&far(""));
+    r.one("agent-queue move t done --status failed --end timeout");
+    drop(r);
+    let mut r = reap("flow-pause-unread").ended("stopped");
+    r.s.on("agent-hold check runners", 2, "", "no store");
+    r.settle(&far(""));
+    r.one("agent-queue move t done --status failed --end stopped");
+}
+
+#[test]
+fn a_provider_refusal_requeues_up_to_its_bound() {
+    let provider = |r: &mut Reap, tries: &str| {
+        r.quiet();
+        let item = far(&format!(r#","provider_tries":"{tries}""#));
+        Settle::new(&mut r.pass, "t", "s1", Some(&item), "provider".into())
+            .unwrap()
+            .provider_requeue(2)
+    };
+    let mut r = reap("flow-provider");
+    assert!(provider(&mut r, "1"));
+    r.one("agent-queue set t provider_tries=2");
+    r.one("agent-queue move t queued --end provider --if running");
+    r.one("a provider refusal, try 2 of 2");
+    drop(r);
+    let mut r = reap("flow-provider-none");
+    assert!(provider(&mut r, ""));
+    r.one("agent-queue set t provider_tries=1");
+    drop(r);
+    // At the bound the caller fails the item: nothing is moved here.
+    let mut r = reap("flow-provider-max");
+    assert!(!provider(&mut r, "2"));
+    r.none("agent-queue");
+    drop(r);
+    // A count that was not written moves nothing: the requeue would have no bound.
+    let mut r = reap("flow-provider-unset");
+    r.s.on("agent-queue set t provider_tries=", 1, "", "locked");
+    assert!(provider(&mut r, "1"));
+    r.none("agent-queue move");
+}
+
+#[test]
+fn a_lost_host_requeues_the_item_with_where_its_run_was() {
+    let mut r = reap("flow-lost");
+    r.settle_lost(&far(r#","oom":"b""#), "far", "oom-killed");
+    r.one("agent-queue move t queued --cause lost --if running");
+    r.one("lost=far c1 oom=b far");
+    r.none("fleet-host-run");
+}
+
+#[test]
+fn only_an_oom_kill_adds_its_host_to_the_ones_a_pick_skips() {
+    let item = it(r#"{"oom":"b a"}"#);
+    assert_eq!(oom_hosts(&item, "oom-killed: 1", "c"), "a b c");
+    assert_eq!(oom_hosts(&item, "oom-killed", "a"), "a b");
+    // NEGATIVE CONTROL
+    assert_eq!(oom_hosts(&item, "rebooted", "c"), "");
+}
+
+#[test]
+fn the_first_open_pr_is_the_one_an_item_of_several_owns() {
+    let mut pass = Pass::default();
+    for (pr, line) in [
+        ("o/r#1", "MERGED abc"),
+        ("o/r#2", "OPEN -"),
+        ("o/r#3", "OPEN -"),
+    ] {
+        pass.pr_snap.insert(pr.into(), line.into());
+    }
+    let item = it(r#"{"pr":"o/r#1 o/r#2 o/r#3"}"#);
+    let (pr, view, words) = first_open(&pass, "t", &item, "o/r#1 o/r#2 o/r#3", "").unwrap();
+    assert_eq!((pr.as_str(), words[0].as_str()), ("o/r#2", "OPEN"));
+    assert_eq!(view.at("pr").text(), "o/r#2");
+    assert_eq!(view.at("later_prs").text().trim(), "o/r#3");
+    // NEGATIVE CONTROL: the line already read is the one PR's, and none open is no owner.
+    assert!(first_open(&pass, "t", &item, "o/r#1", "").is_none());
+    assert!(first_open(&pass, "t", &item, "o/r#1", "OPEN -").is_some());
+}
+
+#[test]
+fn an_item_with_no_session_is_flagged_once_and_never_failed() {
+    let flag = "note=no session recorded: nothing watches this item";
+    let shown = |r: &Reap, note: &str| {
+        r.s.ok(
+            "agent-queue show t --json",
+            &format!(r#"{{"slug":"t","state":"running","project":"game","note":"{note}"}}"#),
+        );
+        r.quiet();
+    };
+    let mut r = reap("flow-sessionless");
+    shown(&r, "mine");
+    settle_sessionless(&mut r.pass, "t", "").unwrap();
+    r.one(flag);
+    r.one("; was: mine");
+    r.none("agent-queue move");
+    drop(r);
+    let mut r = reap("flow-sessionless-again");
+    shown(&r, "x; no session recorded: nothing watches this item; agent-queue claim it from a session, or close it");
+    settle_sessionless(&mut r.pass, "t", "").unwrap();
+    r.none("agent-queue set");
+    drop(r);
+    // An item that just started may not have its session yet: not even read.
+    let mut r = reap("flow-sessionless-young");
+    r.pass.reap_grace = Some(600);
+    let now = fleet_base::clock::utc_z(fleet_base::clock::now());
+    settle_sessionless(&mut r.pass, "t", &now).unwrap();
+    assert!(r.s.log().is_empty(), "{:?}", r.s.log());
+}
+
+#[test]
+fn an_item_started_again_during_the_pass_is_left_to_its_new_session() {
+    let shown = |r: &Reap| {
+        r.s.ok(
+            "agent-queue show t --json",
+            r#"{"slug":"t","state":"running","agent":"codex","host":"far","sessions":"c1","session":"lab:s1","started":"2026-12-01T10:00:00Z"}"#,
+        );
+        r.quiet();
+    };
+    let settle = |r: &mut Reap, sess: &str, started: &str| {
+        reap_settle(&mut r.pass, "t", "lab", sess, started, sess, "", "").unwrap();
+    };
+    for (i, (sess, started)) in [
+        ("s0", "2026-12-01T10:00:00Z"),
+        ("s1", "2026-12-01T09:00:00Z"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut r = reap(&format!("flow-restarted-{i}"));
+        let mark = r.pass.dir.join("reap-miss/t");
+        write(&mark, "1\n");
+        shown(&r);
+        settle(&mut r, sess, started);
+        r.none("agent-queue move");
+        r.one("it was started again during this pass");
+        assert!(!mark.exists(), "the new run starts with no miss on record");
+    }
+    // NEGATIVE CONTROL: the run the pass listed is settled, and the item is read twice, not once a helper (ar-9667).
+    let mut r = reap("flow-restarted-not").ended("");
+    shown(&r);
+    settle(&mut r, "s1", "2026-12-01T10:00:00Z");
+    r.one("agent-queue move t done --status failed");
+    assert_eq!(r.s.count("agent-queue show t"), 2, "{:#?}", r.s.log());
+}
+
+#[test]
+fn a_first_miss_is_recorded_and_only_a_later_reap_confirms_it() {
+    let mut r = reap("flow-miss");
+    r.pass.reap_confirm = Some(60);
+    r.quiet();
+    assert_eq!(reap_confirm(&mut r.pass, "t", "").unwrap(), 1);
+    let mark = r.pass.dir.join("reap-miss/t");
+    assert!(mark.exists());
+    assert_eq!(reap_confirm(&mut r.pass, "t", "").unwrap(), 1);
+    write(&mark, "1000\n");
+    assert_eq!(reap_confirm(&mut r.pass, "t", "").unwrap(), 0);
+}
+
+#[test]
+fn claude_is_gone_only_when_a_panel_that_reads_lacks_it() {
+    let mut r = reap("flow-gone");
+    r.quiet();
+    let other = it(r#"{"session_id":"other","target":"lab/s9:1.0"}"#);
+    let gone = |p: &mut Pass, sess: &str, agent: &str, started: &str| {
+        claude_gone(p, "lab", sess, agent, started, "").unwrap() == 0
+    };
+    r.pass.reap_panel = Some(vec![other.clone()]);
+    assert!(gone(&mut r.pass, "s1", "claude", ""));
+    // NEGATIVE CONTROL: on the panel, run by a harness the panel does not list, or recording neither session nor id
+    assert!(!gone(&mut r.pass, "s9", "claude", ""));
+    assert!(!gone(&mut r.pass, "s1", "codex", ""));
+    assert!(!gone(&mut r.pass, "", "claude", ""));
+    // just started
+    r.pass.reap_grace = Some(600);
+    let now = fleet_base::clock::utc_z(fleet_base::clock::now());
+    assert!(!gone(&mut r.pass, "s1", "claude", &now));
+    // an empty panel cannot tell
+    r.pass.reap_panel = Some(vec![]);
+    assert!(!gone(&mut r.pass, "s1", "claude", ""));
+}

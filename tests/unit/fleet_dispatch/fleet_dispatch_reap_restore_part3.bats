@@ -4,202 +4,214 @@
 
 load 'common'
 
-# 2026-11-19: opencode-go's 5h budget ran out in one burst and 8 canary and trainee runs died at their first message (ar-3778).
-@test "provider hold: a run that ended on a provider refusal holds its source until the harness's hold_min after its end; a source it does not name is open" {
-  oc_end_item ses_evalh 'error|provider.rate-limit'
-  harness_set() { jq "$@" "$HARNESSES" > "$SANDBOX/h.tmp" && mv "$SANDBOX/h.tmp" "$HARNESSES"; }
-  harness_set '.harnesses.go.provider_hold_min = 300 | .harnesses.nim = {launcher: "opencode", source: "nim", end_classifier: "opencode", timeout_min: 120, models: {glm: "nim (glm)"}}'
+@test "reap: an agent row started with no queue item is un-started only once it stays orphaned DISPATCH_ORPHAN_ROW_HOURS" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 '- [/] fix x <!-- id:gm-1 -->'
   run cmd_reap
-  run provider_hold_scan
-  run provider_hold_why go
   assert_success
-  assert_output --partial 'a run on go ended on a provider refusal, so it takes no start until'
-  # The window is the harness's own: 300 minutes after the end, not the 60 of the default.
-  until=$(awk -F'\t' '$2 == "go" { print $3 }' "$PROVIDER_ENDS")
-  [ "$until" -gt $(( $(date +%s) + 290 * 60 )) ] || fail "the hold ends at $until, short of the 300 minutes the harness names"
-  # One row a run, not a slug: a requeued item runs under a new session id and is read again.
-  assert_equal "$(awk -F'\t' '$2 == "go" { print $1 }' "$PROVIDER_ENDS")" "oc@ses_evalh"
-  run provider_hold_why nim
-  assert_failure
-  # The ledger already knows the run: a scan reads its end once.
-  rm -f "$HOME/.local/share/opencode/opencode.db"
-  provider_hold_scan
-  run provider_hold_why go
+  grep -qF -- '- [/] fix x' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started on first sight"
+  grep -qP '^bnb\tgame\tgm-1\t[0-9]+$' "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "first sighting not recorded"
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-1 23
+  run cmd_reap
+  grep -qF -- '- [/] fix x' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started before DISPATCH_ORPHAN_ROW_HOURS"
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-1 25
+  run cmd_reap
+  assert_output --partial 'un-started game: gm-1'
+  grep -qF -- '- [ ] fix x' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
+  assert_equal "$(jq -r 'select(.key == "gm-1") | .verdict + ": " + .reason' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'failed: started 24h with no queue item'
+  ! grep -q gm-1 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "un-started row still tracked"
+}
+
+@test "reap: an orphan whose promote was cut before its add is un-started past the reap grace with no verdict; an item event since its open, a start by anyone else, or a record it cannot read leaves it to the timer (ar-6517)" {
+  export DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl"; NOTES_INGEST=$DISPATCH_NOTES_INGEST
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-8 '- [/] fix z <!-- id:gm-8 -->'
+  ev() { jq -cn --arg a "$1" --arg b "$2" --arg s "$3" '{action: $a, from: "game", id: "gm-8", by: $b, stage: $s}' >> "$NOTES_INGEST"; }
+  # promoted once before: its item events precede the row's hand-back, so they do not count
+  ev started fleet-dispatch backlog; ev item-added fleet-dispatch queue; ev unstarted fleet-dispatch backlog
+  ev tagged fleet-dispatch backlog; ev started fleet-dispatch backlog
+  run cmd_reap
   assert_success
-}
-
-@test "provider hold: a run that ended on its own, or on a timeout, holds nothing (negative control), and a hold past its window lifts" {
-  oc_end_item ses_evals 'stop'
+  grep -qF -- '- [/] fix z' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started on first sight"
+  # an item filed after the start: its promote finished, so the row is the timer's
+  cp "$NOTES_INGEST" "$SANDBOX/cut"; ev item-added fleet-dispatch queue
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-8 1
   run cmd_reap
-  provider_hold_scan
-  run provider_hold_why go
-  assert_failure
-  assert_equal "$(awk -F'\t' '{ print $2 " " $3 }' "$PROVIDER_ENDS")" "go 0"
-  mkdir -p "${PROVIDER_ENDS%/*}"
-  printf 'old-run\tgo\t%s\n' "$(( $(date +%s) - 60 ))" > "$PROVIDER_ENDS"
-  run provider_hold_why go
-  assert_failure
-  printf 'old-run\tgo\t%s\n' "$(( $(date +%s) + 600 ))" > "$PROVIDER_ENDS"
-  run provider_hold_why go
+  refute_output --partial 'un-started game: gm-8'
+  # a start by a session, not by promote
+  sed 's/"by":"fleet-dispatch","stage":"backlog"}$/"by":"s-1","stage":"backlog"}/' "$SANDBOX/cut" > "$NOTES_INGEST"
+  run cmd_reap
+  refute_output --partial 'un-started game: gm-8'
+  # no record to read
+  rm "$NOTES_INGEST"
+  run cmd_reap
+  refute_output --partial 'un-started game: gm-8'
+  grep -qF -- '- [/] fix z' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started without a cut promote"
+  cp "$SANDBOX/cut" "$NOTES_INGEST"
+  run cmd_reap
   assert_success
+  assert_output --partial 'un-started game: gm-8 (its promote stopped before it filed an item)'
+  grep -qF -- '- [ ] fix z' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
+  ! grep -q gm-8 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a cut promote was judged failed"
+  ! grep -q gm-8 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "un-started row still tracked"
 }
 
-# 2026-11-26: 9 ocfree trainee runs ended on a provider refusal with no hold: a reject puts the item on claude, so the scan never read it (ar-4264).
-@test "provider hold: a trainee run sent back on a provider end holds the trainee's source, so the floor start is refused; a claude run's own end holds nothing (negative control)" {
-  jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", provider_hold_min: 300, timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
-  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
-  started_item tr lab:game-agent-1 run '' human queued
-  # sessions is no settable field (agent-queue claim writes it), so the test writes the front-matter line itself.
-  tr_sessions() { f=$(qitem queued tr); sed -i '/^sessions: /d' "$f"; sed -i "s/^agent: .*\$/&\nsessions: $1/" "$f"; }
-  agent-queue set tr trainee=go:glm end_reason=provider "ladder_provider_end=$(date -u +%FT%TZ)" >/dev/null; tr_sessions ses_evalt
-  provider_hold_scan
-  run provider_hold_why go
+@test "reap: an orphan whose newest item closed ok with no PR is closed on that item past the reap grace; a first sighting, a reopen since, or a log it cannot read, leaves it to the timer (ar-6517)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-7 '- [/] fix y <!-- id:gm-7 -->'
+  agent-queue add --project game --from board:game:gm-7 --slug gm-7 "fix y" >/dev/null
+  echo "no open task matches" > "$NOTES_FIXTURE/ptask.done.fail"   # the move's own close is lost
+  agent-queue move gm-7 done --status ok >/dev/null 2>&1
+  rm "$NOTES_FIXTURE/ptask.done.fail"
+  grep -qF -- '- [/] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "fixture: the move closed the row"
+  # first sighting: a row a session started a moment ago keeps it while its item is filed
+  run cmd_reap
   assert_success
-  assert_output --partial 'a run on go ended on a provider refusal, so it takes no start until'
-  until=$(awk -F'\t' '$2 == "go" { print $3 }' "$PROVIDER_ENDS")
-  [ "$until" -gt $(( $(date +%s) + 290 * 60 )) ] || fail "the hold ends at $until, short of the 300 minutes the harness names"
-  TRAINEE_CONF='{"candidates":[{"harness":"go","model":"glm"}]}' run ladder_open_why go
-  assert_failure
-  assert_output --partial 'go: a run on go ended on a provider refusal'
-  # A claude run after the trainee (a second session) that ended on its own provider fault is not the trainee source's refusal.
-  rm -f "$PROVIDER_ENDS"
-  agent-queue set tr ladder_provider_end= >/dev/null; tr_sessions "ses_evalt 6943f7d6-0cd9-409e-83ca-054eab88f04a"
-  provider_hold_scan
-  run provider_hold_why go
-  assert_failure
-  # A claude run alone (no ladder session, a uuid one) after a trainee that claimed none holds nothing either.
-  rm -f "$PROVIDER_ENDS"
-  tr_sessions 6943f7d6-0cd9-409e-83ca-054eab88f04a
-  provider_hold_scan
-  run provider_hold_why go
-  assert_failure
-  # A trainee item sent back on a non-provider end holds nothing.
-  rm -f "$PROVIDER_ENDS"
-  agent-queue set tr end_reason=timeout >/dev/null; tr_sessions ses_evalt
-  provider_hold_scan
-  run provider_hold_why go
-  assert_failure
-}
-
-# 2026-12-16: ar-10063's glm trainee ended on a provider refusal and a kick restarted the row on claude 3 minutes later,
-# before any pass read it queued; the start cleared its end_reason, so no hold was written (ar-11966).
-@test "provider hold: a trainee provider end holds its source after the row is re-run on claude, once, from its ladder_provider_end stamp" {
-  jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", provider_hold_min: 300, timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
-  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
-  started_item tr lab:game-agent-1 run '' human queued
-  ended=$(date -u -d '-10 minutes' +%FT%TZ)
-  agent-queue set tr trainee=go:glm end_reason=provider "ladder_provider_end=$ended" >/dev/null
-  # The re-run on claude: the start clears end_reason, and the claude session follows the trainee's.
-  agent-queue move tr running >/dev/null
-  f=$(qitem running tr); sed -i '/^sessions: /d' "$f"; sed -i 's/^agent: .*$/&\nsessions: ses_evalt 6943f7d6-0cd9-409e-83ca-054eab88f04a/' "$f"
-  assert_equal "$(qfield "$f" end_reason)" ''
-  : > "$FLEET_DISPATCH_JOURNAL"
-  provider_hold_scan
-  assert_equal "$(wc -l < "$PROVIDER_ENDS")" 1
-  IFS=$'\t' read -r key src until < "$PROVIDER_ENDS"
-  assert_equal "$key $src" "tr@$ended go"
-  # Held from the end, not from the scan: 300 minutes after the stamp.
-  assert_equal "$until" "$(( $(date -d "$ended" +%s) + 300 * 60 ))"
-  grep -q "^provider hold: tr ended on a provider refusal, so go takes no start until" "$FLEET_DISPATCH_JOURNAL" || fail "no hold line: $(cat "$FLEET_DISPATCH_JOURNAL")"
-  # A second pass reads the run once: one row, no second line.
-  provider_hold_scan
-  assert_equal "$(wc -l < "$PROVIDER_ENDS")" 1
-  assert_equal "$(grep -c '^provider hold: ' "$FLEET_DISPATCH_JOURNAL")" 1
-  run provider_hold_why go
+  refute_output --partial 'settled game: gm-7'
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-7 1
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '+1 min' -Iseconds)" > "$NOTES_FIXTURE/log.jsonl"
+  run cmd_reap
   assert_success
-}
-
-@test "provider hold: a hold still standing survives a scan that reads no queue, and ladder_open_why turns the harness away" {
-  mkdir -p "${PROVIDER_ENDS%/*}"
-  printf 'gone-run\tgo\t%s\n' "$(( $(date +%s) + 600 ))" > "$PROVIDER_ENDS"
-  jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
-  export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"; HARNESSES=$DISPATCH_HARNESSES
-  stub agent-queue 'exit 1'
-  provider_hold_scan
-  run provider_hold_why go
+  refute_output --partial 'settled game: gm-7'
+  touch "$NOTES_FIXTURE/log.fail"
+  run cmd_reap
   assert_success
-  TRAINEE_CONF='{"candidates":[{"harness":"go","model":"glm"}]}' run ladder_open_why go
-  assert_failure
-  assert_output --partial 'go: a run on go ended on a provider refusal'
-}
-
-@test "reap: an opencode run that finished its turn and never closed is stopped, failed and still reported to model-lane (negative control)" {
-  oc_end_item ses_evals 'stop'
+  refute_output --partial 'settled game: gm-7'
+  grep -qF -- '- [/] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "a reopened or unread row was closed"
+  # a reopen before the item finished is that item's own work: the close it lost is made now
+  rm "$NOTES_FIXTURE/log.fail"
+  printf '{"ts":"%s","action":"reopened"}\n' "$(date -d '-1 day' -Iseconds)" > "$NOTES_FIXTURE/log.jsonl"
   run cmd_reap
-  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)
-  assert_equal "$(qfield "$f" status) $(qfield "$f" end_reason)" 'failed stopped'
-  run grep -F 'model-lane outcome' "$NOTES_FIXTURE/calls.log"
-  assert_output 'model-lane outcome r-oc failed --why the run ended before it closed the item (end stopped) --cause close'
+  assert_success
+  assert_output --partial 'settled game: gm-7 (closed)'
+  grep -qF -- '- [x] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed"
+  grep -qF -- '--owner agent done gm-7 --proof item:gm-7' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
+  ! grep -q gm-7 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a lost close was judged failed"
 }
 
-@test "reap: an opencode run killed mid-work is a cut, or a timeout once the launcher's timeout has run; a provider fault is provider; a request the provider rejects is stopped" {
-  local reason
-  for spec in 'tool-calls|-|600|cut' 'tool-calls|-|7100|timeout' '-|aborted|600|cut' 'error|provider.rate-limit|60|provider' 'error|provider.error|60|provider' 'error|provider.internal|60|provider' 'error|provider.transport|60|provider' 'error|provider.go-limit|60|provider' 'error|provider.invalid-request|60|stopped' 'error|provider.invalid-output|60|stopped' 'error|provider.unheard-of|60|stopped'; do
-    IFS='|' read -r finish etype secs reason <<<"$spec"
-    rm -rf "$AGENT_QUEUE_DIR/done" "$AGENT_QUEUE_DIR/queued"
-    oc_end_item ses_evalk "$finish|$etype" "$secs"
-    run cmd_reap
-    # A provider refusal goes back to the queue behind its source's hold (settle_provider, ar-3463); the rest fail.
-    assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md "$AGENT_QUEUE_DIR"/queued/*-oc.md 2>/dev/null)" end_reason)" "$reason"
-  done
-}
-
-@test "reap: an opencode item whose newest session never got a model reply reads its older session" {
-  oc_end_item ses_evalo 'error|provider.auth'
-  sqlite3 "$OC_DB" "INSERT INTO session_message VALUES ('m9', 'ses_evalnew', 'user', 1, 1794200100000, 1794200100000, '{}')"
-  agent-queue claim oc --sid ses_evalnew >/dev/null
+@test "reap: an orphan parent whose item closed ok over open children is un-started past the reap grace, with no failed verdict (ar-6517)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-5 '- [/] fix parent <!-- id:gm-5 run:1130 -->'
+  agent-queue add --project game --from board:game:gm-5 --slug gm-5 "fix parent" >/dev/null
+  echo 'error: gm-5 has 1 open child row(s) (gm-6); pass --children drop to close them with it, or --children <id> to move them under another row' > "$NOTES_FIXTURE/ptask.done.fail"
+  agent-queue move gm-5 done --status ok >/dev/null 2>&1
+  # as a move before this fix left it, or one on a worker whose notes did not sync
+  printf 'gm-5\t- [/] fix parent <!-- id:gm-5 run:1130 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
+  : > "$NOTES_FIXTURE/log.jsonl"   # read, no reopen
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-5 1
   run cmd_reap
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)" end_reason)" refused
+  assert_success
+  assert_output --partial 'settled game: gm-5 (un-started, it closes with its open children (gm-6))'
+  grep -qF -- '- [ ] fix parent' "$NOTES_FIXTURE/rows.game.agent" || fail "parent still started"
+  ! grep -q gm-5 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a waiting parent was judged failed"
 }
 
-# 2026-12-22: 3% of the reads of a running lane's DB hit a writer's lock, and the run's end reason was lost (ar-11237).
-@test "reap: an opencode DB a writer holds locked is waited for, and the run's end reason is kept" {
-  local real
-  real=$(command -v sqlite3)
-  oc_end_item ses_evall 'error|provider.auth'
-  # A writer holds the DB until it reads COMMIT from its fifo.
-  mkfifo "$SANDBOX/writer" "$SANDBOX/held"
-  "$real" "$OC_DB" < "$SANDBOX/writer" > "$SANDBOX/held" 3>&- &
-  exec 8> "$SANDBOX/writer"
-  printf 'BEGIN EXCLUSIVE;\n.print held\n' >&8
-  read -r -t 20 < "$SANDBOX/held"
-  # NEGATIVE CONTROL: a read that does not wait is refused.
-  run "$real" -readonly "$OC_DB" 'SELECT count(*) FROM session_message'
-  assert_failure
-  assert_output --partial 'database is locked'
-  # The writer commits only once the reader under test has opened the DB and then sleeps in its busy wait, or
-  # is gone for want of one. No event tells that a process went to sleep, so its state is read until it
-  # does; the reader's own timeout bounds the loop.
-  stub sqlite3 "[ ! -e '$SANDBOX/read' ] || exec '$real' \"\$@\"
-    : > '$SANDBOX/read'
-    exec 9< <(inotifywait -t 20 -e open '$OC_DB' 2>&1)
-    grep -qm1 'Watches established' <&9
-    '$real' \"\$@\" & pid=\$!
-    cat <&9 > /dev/null
-    while read -r l < /proc/\$pid/stat && [[ \$l != *') S '* ]]; do :; done 2>/dev/null
-    echo 'COMMIT;' 1<> '$SANDBOX/writer'
-    wait \$pid"
+@test "reap: an orphan whose newest item ended failed long ago is handed back past the reap grace, not at the 24h timer (ar-8775)" {
+  # 2026-12-10: ar-8601 and ucp-4561 sat started with no live item; reap_done_rows reads only today's and yesterday's
+  # finished items, so an item that ended earlier never settled its row.
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-9 '- [/] fix w <!-- id:gm-9 -->'
+  local d; d=$(date -d '-3 days' +%F)
+  started_item fix-w lab:game-agent-1 run '' 'board:game:gm-9' "done/$d"
+  sed -i "s/^owner: human/owner: agent/; /^---$/i status: failed\nfinished: ${d}T10:00:00Z" "$AGENT_QUEUE_DIR/done/$d/20261103-100000-fix-w.md"
+  agent-queue set fix-w row=game:gm-9 >/dev/null
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  # first sight and inside the grace: the row keeps its start
+  run orphan_sweep
+  assert_success
+  grep -qF -- '- [/] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started on first sight"
+  # past the grace, well short of 24h
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-9 1
+  run orphan_sweep
+  assert_success
+  assert_output --partial 'un-started game: gm-9 (queue item fix-w ended failed)'
+  grep -qF -- '- [ ] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
+  assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" failed
+  [ ! -s "$FLEET_DISPATCH_DIR/orphans.tsv" ] || fail "settled orphan still tracked"
+  # NEGATIVE CONTROL: started again with no item, the same old failure is not charged a second time
+  sed -i 's/- \[ \] fix w/- [\/] fix w/' "$NOTES_FIXTURE/rows.game.agent"
+  orphan_seen game gm-9 1
+  run orphan_sweep
+  assert_success
+  grep -qF -- '- [/] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started again on an old failure"
+  assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | wc -l)" 1
+}
+
+@test "reap: orphan sweep reads every board profile and routes unstart to the row's profile" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-4 '- [/] outside dispatch <!-- id:gm-4 -->'
+  jq -cn '{profile: "extra", project: "game", owner: "agent", id: "gm-4", state: "doing"}' > "$NOTES_FIXTURE/board.rows"
+  run orphan_sweep
+  assert_success
+  grep -qP '^extra\tgame\tgm-4\t[0-9]+$' "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "profile outside dispatch unseen"
+  printf 'extra\tgame\tgm-4\t%s\n' "$(( $(date +%s) - 73 * 3600 ))" > "$FLEET_DISPATCH_DIR/orphans.tsv"
+  run orphan_sweep
+  assert_success
+  assert_output --partial 'un-started game: gm-4'
+  grep -qxF 'notes --profile extra ptask game --owner agent unstart gm-4' "$NOTES_FIXTURE/calls.log"
+  [ ! -s "$FLEET_DISPATCH_DIR/orphans.tsv" ] || fail "settled orphan still tracked"
+}
+
+@test "reap: a started legacy row without an id keeps its text key" {
+  row game agent 'legacy fix' '- [/] Legacy fix'
+  orphan_seen game 'legacy fix' 73
+  echo '{"profile":"bnb","project":"game","owner":"agent","id":null,"text":"Legacy fix","state":"doing"}' > "$NOTES_FIXTURE/board.rows"
+  run orphan_sweep
+  assert_success
+  assert_output --partial 'un-started game: legacy fix'
+  grep -qxF 'notes --profile bnb ptask game --owner agent unstart legacy fix' "$NOTES_FIXTURE/calls.log"
+}
+
+@test "reap: unreadable or malformed board preserves orphan sightings and changes no rows" {
+  orphan_seen game gm-5 96
+  cp "$FLEET_DISPATCH_DIR/orphans.tsv" "$SANDBOX/seen"
+  stub notes 'exit 1'
+  run orphan_sweep
+  assert_success
+  cmp "$SANDBOX/seen" "$FLEET_DISPATCH_DIR/orphans.tsv"
+  stub notes 'echo "{\"rows\": []}"; exit 1'
+  run orphan_sweep
+  assert_success
+  cmp "$SANDBOX/seen" "$FLEET_DISPATCH_DIR/orphans.tsv"
+  stub notes 'printf "notes %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"rows\": null}"'
+  run orphan_sweep
+  assert_success
+  cmp "$SANDBOX/seen" "$FLEET_DISPATCH_DIR/orphans.tsv"
+  ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log"
+}
+
+@test "reap: a done item's PR merged after its session closed it records merged: and closes the row on merge proof" {
+  landed_item MERGED
   run cmd_reap
-  exec 8>&-
-  [ -e "$SANDBOX/read" ] || fail 'the reap never read the DB'
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)" end_reason)" refused
+  assert_success
+  assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .merged)" "$OID"
+  run grep -F 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  assert_output "notes --profile bnb ptask game --owner agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
 }
 
-@test "reap: an opencode item whose sessions are in no database close failed with end_reason stopped, the read found nothing (ar-8380)" {
-  oc_end_item ses_evalx 'stop'
-  sqlite3 "$OC_DB" "UPDATE session_message SET session_id = 'ses_elsewhere'"   # its session is in no database
-  agent-queue claim oc --sid ses_nothere >/dev/null
+@test "reap: a done item whose pr: gh says does not exist is said and left to the orphan timer; a repo with a checkout here, or any other failure, is the forge not answering (ar-4702)" {
+  landed_item MERGED
+  gh_script 'echo "GraphQL: Could not resolve to a PullRequest with the number of 12. (repository.pullRequest)" >&2; exit 1'
   run cmd_reap
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)" end_reason)" stopped
-}
-
-@test "reap: a Claude item, and a Codex item whose rollout is missing, close failed with end_reason stopped, the read found nothing (ar-8380)" {
-  started_item cl lab:game-agent-2 run
-  agent-queue set cl lane_run=r-cl >/dev/null
-  codex_end_item th-none '{"type":"task_complete","error":null}'
-  rm -f "$HOME"/.codex/sessions/2026/11/09/*   # the thread the item names has no rollout
+  assert_success
+  assert_output --partial 'land_orphan: fix-crash: the forge has no PR o/game#12, so no PR holds its row'
+  refute_output --partial 'closed game: fix crash'
+  # a repo no checkout here holds is missing too
+  AQ_PR_PROVEN=1 agent-queue set fix-crash pr=o/gone#12 >/dev/null
+  gh_script 'echo "GraphQL: Could not resolve to a Repository with the name o/gone. (repository)" >&2; exit 1'
   run cmd_reap
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cl.md)" end_reason)" stopped
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cx.md)" end_reason)" stopped
+  assert_output --partial 'land_orphan: fix-crash: the forge has no PR o/gone#12'
+  # NEGATIVE CONTROLS: GitHub says the same of a repo the token cannot see, so one a checkout here has as
+  # a remote is not missing; nor is a forge that did not answer.
+  git -C "$SANDBOX/repos/game" remote add mirror https://github.com/O/Game.git
+  AQ_PR_PROVEN=1 agent-queue set fix-crash pr=o/game#12 >/dev/null
+  gh_script 'echo "GraphQL: Could not resolve to a Repository with the name o/game. (repository)" >&2; exit 1'
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land_orphan:'
+  gh_script 'echo "HTTP 502: Bad Gateway" >&2; exit 1'
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land_orphan:'
 }
-

@@ -361,6 +361,8 @@ fn time_out(row: &BoardRow, hours: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
+    use fleet_base::test_util::{write, Scratch};
 
     fn all(text: &str) -> Vec<Value> {
         json::values(text)
@@ -481,5 +483,84 @@ mod tests {
         assert_eq!(landed[&("agent".to_string(), "p:1".to_string())], "b");
         assert_eq!(landed[&("human".to_string(), "p:1".to_string())], "h");
         assert_eq!(landed.len(), 2);
+    }
+
+    /// land_orphan's verdict for a done item on `o/r#4` whose forge view exits `rc` and reads `line`.
+    fn verdict(s: &Script, rc: i32, line: &str, open: bool, more: &str) -> Land {
+        s.ok("agent-core forge dir", "/tmp")
+            .on("agent-core forge view", rc, "{}", "")
+            .ok("agent-core pr-ci line", line)
+            .ok("agent-queue show t", "{}")
+            .ok("agent-queue set t", "")
+            .ok("agent-hold", "")
+            .ok("logger", "");
+        let it = format!(r#"{{"slug":"t","pr":"o/r#4"{more}}}"#);
+        land_orphan("t", &json::parse(&it).unwrap(), open)
+    }
+
+    #[test]
+    fn a_done_items_pr_holds_its_row_until_it_merges_and_one_the_forge_lacks_holds_nothing() {
+        let case = |rc, line: &str, open, more: &str| verdict(&Script::new(), rc, line, open, more);
+        assert_eq!(case(0, "OPEN -", false, ""), Land::Held);
+        assert_eq!(case(0, "OPEN -", true, ""), Land::No);
+        assert_eq!(
+            case(0, "OPEN -", true, r#","outcome":"landed""#),
+            Land::Held
+        );
+        assert_eq!(case(0, "CLOSED -", false, ""), Land::No);
+        assert_eq!(case(3, "", false, ""), Land::No);
+        // NEGATIVE CONTROL: a forge that did not answer is no missing PR, so the row waits for the next pass
+        assert_eq!(case(1, "", false, ""), Land::Unread);
+    }
+
+    #[test]
+    fn a_merge_read_for_an_orphan_is_recorded_once_and_a_recorded_one_reads_no_forge() {
+        let s = Script::new();
+        assert_eq!(verdict(&s, 0, "MERGED abc1234", false, ""), Land::Held);
+        assert_eq!(s.count("agent-queue set t merged=abc1234"), 1);
+        drop(s);
+        let s = Script::new();
+        let more = r#","merged":"abc1234""#;
+        assert_eq!(verdict(&s, 1, "", false, more), Land::Held);
+        assert_eq!(s.count("forge view"), 0, "{:?}", s.log());
+        assert_eq!(s.count("agent-queue set"), 0);
+    }
+
+    #[test]
+    fn an_orphan_closes_on_its_item_and_a_cut_promote_goes_back_to_the_board() {
+        let row = BoardRow {
+            project: "p".into(),
+            key: "ar-1".into(),
+            lane: "agent".into(),
+            profile: String::new(),
+        };
+        let scratch = Scratch::new("orphan-settle");
+        let ingest = scratch.0.join("ingest.jsonl");
+        write(
+            &ingest,
+            &format!(
+                r#"{{"from":"p","id":"ar-1","action":"started","stage":"backlog","by":"{TOOL}"}}"#
+            ),
+        );
+        let settle = |s: &Script, rc| {
+            s.env("DISPATCH_NOTES_INGEST", ingest.to_str().unwrap());
+            s.on("agent-queue reclose p:ar-1", rc, "", "")
+                .ok("logger", "")
+                .ok("notes", "");
+            orphan_settle(&row, &[])
+        };
+        let s = Script::new();
+        assert!(settle(&s, 0));
+        assert_eq!(s.count("unstart"), 0, "{:?}", s.log());
+        drop(s);
+        let s = Script::new();
+        assert!(settle(&s, 1));
+        assert_eq!(s.count("unstart ar-1"), 1, "{:?}", s.log());
+        drop(s);
+        // NEGATIVE CONTROL: with no cut promote and no ended item, the row waits for its timer
+        write(&ingest, "");
+        let s = Script::new();
+        assert!(!settle(&s, 1));
+        assert_eq!(s.count("unstart"), 0, "{:?}", s.log());
     }
 }
