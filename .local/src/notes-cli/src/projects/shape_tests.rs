@@ -1192,16 +1192,16 @@ fn row_parts_reads_as_row_kind_row_type_area_and_row_title() {
         "- [ ] ",
     ];
     for row in rows {
-        let parts = RowParts::of(row);
+        let parts = md::RowParts::of(row);
         assert_eq!(parts.kind, row_kind(row), "{row}");
         assert_eq!(
             parts.area,
-            row_type_area(row).map(|(_, a)| a).unwrap_or_default(),
+            md::row_type_area(row).map(|(_, a)| a).unwrap_or_default(),
             "{row}"
         );
-        assert_eq!(parts.title, row_title(row), "{row}");
+        assert_eq!(parts.title, md::row_title(row), "{row}");
     }
-    let typed = RowParts::of(rows[0]);
+    let typed = md::RowParts::of(rows[0]);
     assert_eq!(
         (
             typed.kind.as_str(),
@@ -1210,14 +1210,14 @@ fn row_parts_reads_as_row_kind_row_type_area_and_row_title() {
         ),
         ("feat", "ui", "menus open")
     );
-    let plain = RowParts::of(rows[6]);
+    let plain = md::RowParts::of(rows[6]);
     assert_eq!(
         (
             plain.kind.as_str(),
             plain.area.as_str(),
             plain.title.as_str()
         ),
-        (UNTYPED, "", "a plain untyped row")
+        (md::UNTYPED, "", "a plain untyped row")
     );
 }
 

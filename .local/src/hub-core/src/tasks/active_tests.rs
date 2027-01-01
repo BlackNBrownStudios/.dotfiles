@@ -9,13 +9,13 @@ fn the_active_preset_lists_every_in_progress_stage_and_counts_their_sum() {
     let today = "2026-12-10";
     let feed = Feed {
         day: today.into(),
-        rows: vec![Row {
+        rows: vec![Row::from(board_feed::Row {
             project: Some("dotfiles".into()),
             owner: Some("agent".into()),
             state: "open".into(),
             id: Some("ar-1".into()),
-            ..Row::default()
-        }],
+            ..Default::default()
+        })],
         ..Feed::default()
     };
     let item = |slug: &str, state| Item {

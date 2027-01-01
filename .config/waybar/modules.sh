@@ -167,3 +167,4 @@ case "${1:-list}" in
     pin-down) pin_down ;;
     *)      echo "usage: modules.sh {gate|list|menu|on|off|toggle|pin-up|pin-down} [args]" >&2; exit 2 ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

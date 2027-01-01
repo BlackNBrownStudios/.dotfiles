@@ -140,8 +140,7 @@ fn added(diff: &str, refuse: &Ere) -> Vec<(String, usize, String)> {
 
 /// The refusals `files` gained since the merge base with no marker near above.
 fn unmarked(root: &Path, base: &str, files: &[String], m: &Marks) -> Vec<String> {
-    let root_dir = root.to_string_lossy();
-    let Some(mb) = git(&root_dir, &["merge-base", "HEAD", base]) else {
+    let Some(mb) = git(root, &["merge-base", "HEAD", base]) else {
         return Vec::new();
     };
     // a split tool's old single file, .local/bin/<tool>, is where its libs' refusals came from
@@ -153,7 +152,7 @@ fn unmarked(root: &Path, base: &str, files: &[String], m: &Marks) -> Vec<String>
     let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--src-prefix=a/"];
     args.extend(["--dst-prefix=b/", "-U0", &mb, "--"]);
     args.extend(paths.iter().map(String::as_str));
-    let diff = git(&root_dir, &args).unwrap_or_default();
+    let diff = git(root, &args).unwrap_or_default();
     let mut bodies: BTreeMap<String, String> = BTreeMap::new();
     added(&diff, &m.refuse)
         .into_iter()

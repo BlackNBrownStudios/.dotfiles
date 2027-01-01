@@ -50,7 +50,7 @@ The writer is read from the environment, never a flag.
 
 - **A person at a terminal** (no item, runner or session set) files at once.
 - **The intake runners** (`inbox-triage` and `inbox-plan`, known by their unit `agentctl@<name>.service`) file at once.
-- **A queue item or runner** (`AGENT_QUEUE_ITEM` or `AGENTCTL_NAME`): a typed add writes no row. The line goes to the outbox as `[#agent ]#p:<project> #from/<writer>[ #want/<channel>] <text>` and the verb exits 4. A twin is refused first (exit 3).
+- **A queue item or runner** (`AGENT_QUEUE_ITEM` or `AGENTCTL_NAME`): a typed add writes no row. The line goes to the outbox as `[#agent ]#p:<project> #from/<writer>[ #want/<channel>] <text>` and the verb exits 4. A twin is refused first (exit 3). Only `--want` writes `#want/`, a typed tag is refused, and triage files a line carrying a human channel as that want (`gate.rs` `carried_want`): the gate passes it and `notes improve` refuses it, so it is never kept in `improvements.md`.
 - **A session the human opened** (`CLAUDE_CODE_SESSION_ID`): the same path, `intake::file`. Its `--want` stamps `#requested`.
 - **Triage off** (`agentctl enabled inbox-triage` exits 1): nothing reads the outbox, so these writers file the row themselves under triage's checks: twins, `row_findings`, the gate and pause (exit 6), and for a session a priority tag and no standing epic. The event records `why: triage-off`.
 - **A keyed add** goes to the outbox once: while a waiting line holds the key, or triage dropped the same incident within 7 days, it exits 4 with `inboxed earlier:`. The incident is the words after the key up to the first `:` or `,`.
@@ -157,6 +157,7 @@ Its source is the chain event log `<state_dir>/ingest.jsonl`, one event per move
 `notes log` shows today's verb writes, one line each: action, id, board, lane, writer, words, reason. Filters: `--day`, `--days N`, `--project`, `--id`, `--action`, `--by`, `--item <slug>`, `--json`. The writer is `AGENT_QUEUE_ITEM`, else the session's first 8 characters, else `AGENTCTL_NAME`, else `human`.
 
 - `--trace <words> [--json]` follows one line through the whole record, oldest first; nothing matched exits 1, or with `--json` prints nothing and exits 0.
+- Day filters use the reader's local date, including imported events stamped in UTC or another host's timezone. If an evening event has tomorrow's UTC date, read it with today's local `--day`.
 - It reads `ingest.jsonl` plus the other hosts' ledgers under `~/.agent/intake/<host>/`.
 - Each event has a `stage`: `intake`, `backlog`, and the chain stages `promote`, `queue`, `dispatch` and `land` that shell writers add with `notes ingest record --stage`. The pairs are the factory definition's pipeline (`$AGENT_FACTORY_DIR`, else `~/.config/agentctl/factory`, `src/stages.rs`); any other is refused with exit 2.
 - Chain events carry `item`, `session_id`, `pr` and `sha`, so `--item <slug>` reads one item from intake to merge. Intake events carry `key`, the folded words (`agent_core::lines::fold_line`).

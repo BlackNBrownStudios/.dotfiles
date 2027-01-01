@@ -573,19 +573,21 @@ fn close_row(v: &Vault, id: &str, how: &str) {
     };
     if how == "done" {
         done(
-            &v.p,
-            &v.log,
-            name,
-            &pick,
+            RowEdit::new(&v.p, &v.log, name, &pick, Lane::Human),
             proof,
             None,
             None,
-            Lane::Human,
             None,
         )
         .unwrap();
     } else {
-        drop(&v.p, &v.log, name, &pick, why, dup, Lane::Human, None).unwrap();
+        drop(
+            RowEdit::new(&v.p, &v.log, name, &pick, Lane::Human),
+            why,
+            dup,
+            None,
+        )
+        .unwrap();
     }
 }
 
@@ -736,7 +738,7 @@ fn a_key_ends_at_punctuation_as_at_a_space_but_not_inside_a_longer_name() {
 }
 
 #[test]
-fn no_writer_can_forge_the_origin_plan_tag() {
+fn no_writer_can_forge_the_origin_plan_or_want_tag() {
     // A vouched plan phase files at once while notes-admit-plan-phase is on
     // (a_plan_phase_row_files_at_once_so_the_next_phase_can_wait_on_its_id); with it off its
     // outbox line carries the origin, which triage files below.
@@ -778,6 +780,16 @@ fn no_writer_can_forge_the_origin_plan_tag() {
     assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
     assert!(!v.read().contains("#origin/"), "{}", v.read());
     assert!(crate::outbox::add(&v.p, &v.log, "#p:scratch a forged #origin/plan line").is_err());
+    // Nor the person's want: triage files a line carrying #want/<channel> as their ask (ar-12979),
+    // so only `--want` writes the tag.
+    assert!(add(
+        &session,
+        "fix(bench): forged #want/human #size/s",
+        Lane::Agent
+    )
+    .is_err());
+    assert!(crate::outbox::add(&v.p, &v.log, "#p:scratch a forged #want/human line").is_err());
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
 }
 
 #[test]
@@ -971,5 +983,54 @@ fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_
     assert!(e.contains("no `code`"), "{e}");
     for r in [root, root2, v.root.0.clone()] {
         let _ = fs::remove_dir_all(r);
+    }
+}
+
+/// ar-12979: `agent-queue add --want human` rode the want onto its outbox line as `#want/human`,
+/// triage filed the line with no `--want`, and the gate sent the person's ask to improvements.md.
+/// A session line carrying a human want files on a gated board as that want, `#requested`, and no
+/// row or `was:` line keeps the tag.
+#[test]
+fn a_session_line_carrying_a_human_want_files_past_the_gate_as_that_want() {
+    let v = vault(
+        "carried-want",
+        "- #agent #from/ab12cd34 #want/human fix(ui): the lobby timer skips a second\n\
+         - #agent #from/ab12cd34 #want/outbox fix(ui): the pause menu ignores a gamepad\n\
+         - #agent #from/ab12cd34 fix(ui): the shop list scrolls past its end\n",
+        "",
+    );
+    let file_as = |pick: &str, row: &str| {
+        let pick = Pick::new(pick, false).unwrap();
+        file(&v.p, &v.log, "scratch", &pick, &briefed_rows(&[row])).unwrap()
+    };
+    let lobby = "fix(ui): the lobby timer skips a second #normal #why/fault #size/s";
+    assert_eq!(file_as("lobby timer", lobby), 0);
+    let sheet = v.read();
+    let row = sheet
+        .lines()
+        .find(|l| l.contains("lobby timer skips"))
+        .unwrap();
+    assert!(row.contains("#requested"), "{sheet}");
+    let filed: Vec<&str> = sheet
+        .lines()
+        .filter(|l| l.contains("lobby timer skips"))
+        .collect();
+    assert!(
+        filed.iter().any(|l| l.trim_start().starts_with("was:")),
+        "{sheet}"
+    );
+    assert!(filed.iter().all(|l| !l.contains("#want/")), "{sheet}");
+    // NEGATIVE CONTROLS: a machine channel is no ask, and no want is no ask: both are gated.
+    for (pick, row) in [
+        (
+            "pause menu",
+            "fix(ui): the pause menu ignores a gamepad #normal #why/fault #size/s",
+        ),
+        (
+            "shop list",
+            "fix(ui): the shop list scrolls past its end #normal #why/fault #size/s",
+        ),
+    ] {
+        assert_eq!(file_as(pick, row), crate::gate::EXIT_GATED, "{pick}");
     }
 }

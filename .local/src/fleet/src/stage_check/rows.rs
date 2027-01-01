@@ -1,16 +1,15 @@
 //! The rows already on a project's sheet and its frozen version notes, as `--file` reads them: one
-//! awk-like pass over the files, the titles through `notes row parse`, and the reads over them
+//! awk-like pass over the files, the titles through the row grammar (`agent_core::md`), and the reads over them
 //! (`twins`, `held`, a row's brief).
 
-use super::{die, R};
-use std::process::{Command, Stdio};
+use agent_core::md;
 
 /// One task row on the project's sheet or its frozen version notes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Row {
     /// `open`, or `closed` for a ticked row, done or dropped.
     pub state: String,
-    /// The title as `notes row parse` reads it.
+    /// The title as the row grammar (`agent_core::md::row_title_field`) reads it.
     pub title: String,
     /// The row's owner (`agent_core::rows::owner`), as `notes board --json` reads it.
     pub lane: String,
@@ -206,50 +205,18 @@ fn from_line(line: &str) -> Option<&str> {
         .or_else(|| tail.strip_prefix(" --file: "))
 }
 
-/// `cut -f3`: field 3 of a tab-separated line, the whole line when it has no tab.
-fn cut3(line: &str) -> &str {
-    if line.contains('\t') {
-        fleet_base::field(line, 2)
-    } else {
-        line
-    }
+/// The title of each line as the row grammar (`agent_core::md`) reads it, `-` for none.
+fn row_titles(lines: &[String]) -> Vec<String> {
+    lines.iter().map(|l| md::row_title_field(l)).collect()
 }
 
-/// `notes row parse` of these lines, field 3 of each answer; None when it fails or answers short.
-fn row_titles(lines: &[String]) -> Option<Vec<String>> {
-    let mut input = lines.join("\n");
-    input.push('\n');
-    let mut child = fleet_base::spawn(
-        Command::new("notes")
-            .args(["row", "parse"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit()),
-    )
-    .ok()?;
-    let mut stdin = child.stdin.take()?;
-    let writer =
-        std::thread::spawn(move || std::io::Write::write_all(&mut stdin, input.as_bytes()));
-    let mut out = String::new();
-    let read = std::io::Read::read_to_string(child.stdout.as_mut()?, &mut out);
-    let _ = writer.join();
-    let ok = child.wait().ok()?.success();
-    let got: Vec<String> = out.lines().map(|l| cut3(l).to_string()).collect();
-    (read.is_ok() && ok && got.len() == lines.len()).then_some(got)
-}
-
-/// The task rows of the sheet and its frozen version notes (`versions/`, `agent/versions/`). Err
-/// (said) when `notes row parse` fails or answers short.
-pub(super) fn sheet_rows(file_lab: &str) -> R<Vec<Row>> {
+/// The task rows of the sheet and its frozen version notes (`versions/`, `agent/versions/`).
+pub(super) fn sheet_rows(file_lab: &str) -> Vec<Row> {
     let raw = raw_rows(&sheet_files(file_lab), &format!("{file_lab}/agent/"));
     if raw.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    let short = || {
-        die("notes row parse failed or answered short (an old notes? notes-bootstrap --build-only)")
-    };
-    let titles =
-        row_titles(&raw.iter().map(|r| r.text.clone()).collect::<Vec<_>>()).ok_or_else(short)?;
+    let titles = row_titles(&raw.iter().map(|r| r.text.clone()).collect::<Vec<_>>());
     // Each `was:` line on its own, row words without the marker, so it parses as an open row.
     let was_lines: Vec<String> = raw
         .iter()
@@ -261,9 +228,8 @@ pub(super) fn sheet_rows(file_lab: &str) -> R<Vec<Row>> {
             }
         })
         .collect();
-    let mut was_titles = row_titles(&was_lines).ok_or_else(short)?.into_iter();
-    Ok(raw
-        .into_iter()
+    let mut was_titles = row_titles(&was_lines).into_iter();
+    raw.into_iter()
         .zip(titles)
         .map(|(r, title)| {
             let lane = if r.agent_file { "agent" } else { "human" };
@@ -281,7 +247,7 @@ pub(super) fn sheet_rows(file_lab: &str) -> R<Vec<Row>> {
                 ..r.row
             }
         })
-        .collect())
+        .collect()
 }
 
 /// The sheet and the version notes that exist, `(path, text)` each.

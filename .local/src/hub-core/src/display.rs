@@ -264,6 +264,15 @@ impl Shown {
         self.full.as_deref().unwrap_or(&self.text)
     }
 
+    /// Indent a child line while preserving its role and uncut words.
+    pub(crate) fn indented(&self) -> Shown {
+        Shown::fit(
+            self.role,
+            &format!("  {}", self.text()),
+            &format!("  {}", self.full()),
+        )
+    }
+
     /// No words: a part with nothing to say sends this, and a surface draws nothing for it.
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
@@ -635,7 +644,6 @@ pub const FIELD_ROLES: &[(&str, Role)] = &[
     ("what", Role::Note),
     ("next", Role::Next),
     ("needs", Role::Next),
-    ("decisions", Role::Next),
     ("landed", Role::Note),
     ("by_project", Role::Note),
     ("builds", Role::Note),
@@ -1047,7 +1055,6 @@ mod tests {
         let briefing = crate::briefing::Briefing {
             headline: Shown::note("Two things need you."),
             needs: vec![Shown::next("Answer the ask in the dotfiles session")],
-            decisions: vec![Shown::next("Take yes on: ship it? (dotfiles, 2h, ask a1)")],
             landed: vec![Shown::note("Merged 4 changes")],
             ..Default::default()
         };

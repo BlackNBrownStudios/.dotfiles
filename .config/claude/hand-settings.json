@@ -1,3 +1,8 @@
 {
-  "autoCompactWindow": 400000
+  "autoCompactWindow": 400000,
+  "modelSettings": {
+    "claude-opus-5-6": {
+      "effortLevel": "high"
+    }
+  }
 }
