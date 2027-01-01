@@ -1,4 +1,5 @@
-//! The hold on enqueueing a head the merge queue already removed on failed checks. Its merge_group run tested that
+//! Where a PR stands with its base's merge queue (`standing`, dispatch's read of a parked PR), and the hold on enqueueing
+//! a head the queue already removed on failed checks (`refusal`). Its merge_group run tested that
 //! head on the base and the entries ahead of it, so enqueued again it fails the same way and restarts every entry
 //! behind it. On 2026-12-29 dispatch's headless landings and lander sessions re-enqueued #7302, #7283, #7286 and #7325
 //! three times each at a head the queue had removed, which made most of the day's 55 failed queue runs (ar-12031).
@@ -10,18 +11,72 @@
 //! the runner's fault, gets one more enqueue, as a PR's infra red gets one rerun per head, and a second refuses. A
 //! read of the removals that fails holds nothing, with a line.
 
-use super::{graphql_vars, lastline, merge_group_runs, pull, run_jobs};
+use super::{gh_text, github_pr, graphql_vars, lastline, pull};
 use crate::land::pr::Pr;
-use fleet_base::call::emit;
+use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
 
 /// The PR's queue state, its removals, and when HEAD reached the forge.
 const QUERY: &str = "query($o: String!, $r: String!, $n: Int!, $h: GitObjectID!) { repository(owner: $o, name: $r) {
-        pullRequest(number: $n) { isInMergeQueue timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt } } } }
+        pullRequest(number: $n) { state baseRefName autoMergeRequest { enabledAt } isInMergeQueue timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt actor { login } } } } }
         object(oid: $h) { ... on Commit { committedDate checkSuites(first: 50) { nodes { createdAt } } } } } }";
 
 /// GitHub's reason for a removal on a red merge_group run (lowercase from gh, upper from the schema).
 const FAILED_CHECKS: &str = "failed_checks";
+
+/// GitHub's reason for a removal by a person, or by a dequeue.
+const MANUAL: &str = "manual";
+
+/// Where a PR stands with its base's merge queue at its head.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Standing {
+    /// In the queue, or armed to enter it: GitHub merges it with no session.
+    Queued,
+    /// Taken out by hand at this head, and by whom ("" unnamed): a hold, so nothing enqueues it but a person's landing
+    /// (ar-12804).
+    ByHand(String),
+    /// Removed on failed checks at this head: the line that refuses its next enqueue.
+    Red(String),
+    /// Out of it, free to land.
+    Free,
+}
+
+/// Where the GitHub PR PR_REF stands with its merge queue at HEAD; a failed read is Err with its last line.
+pub(crate) fn standing(pr_ref: &str, head: &str) -> Result<Standing, String> {
+    let pr = github_pr(pr_ref)?;
+    let out = graphql_vars(&pr, QUERY, &[("h", head)]).map_err(|e| lastline(&e).to_string())?;
+    let ans = json::parse(&out).unwrap_or(Value::Null);
+    let p = pull(&ans);
+    let Value::Bool(queued) = *p.at("isInMergeQueue") else {
+        return Err(format!("no queue state in {}", lastline(&out)));
+    };
+    if p.at("state").as_str().is_some_and(|s| s != "OPEN") {
+        return Ok(Standing::Free);
+    }
+    if queued || p.at("autoMergeRequest").truthy() {
+        return Ok(Standing::Queued);
+    }
+    if let Some(who) = by_hand(&ans) {
+        return Ok(Standing::ByHand(who));
+    }
+    let base = p.at("baseRefName").as_str().unwrap_or_default();
+    match judge(&pr, base, head, &ans) {
+        Judged::Red(line) => Ok(Standing::Red(line)),
+        Judged::Unread(line) => Err(line),
+        Judged::Clear | Judged::Again(_) => Ok(Standing::Free),
+    }
+}
+
+/// Who took the PR out, when its last removal since the head's push was by hand.
+fn by_hand(ans: &Value) -> Option<String> {
+    let pushed = pushed_at(ans)?;
+    let last = removals(ans)
+        .iter()
+        .rfind(|e| e.at("createdAt").as_str().is_some_and(|t| t >= pushed))?;
+    let manual = last.at("reason").as_str()?.eq_ignore_ascii_case(MANUAL);
+    let who = last.at("actor").at("login").as_str().unwrap_or_default();
+    manual.then(|| who.to_string())
+}
 
 /// The line that refuses the enqueue of HEAD, or None to enqueue it.
 pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
@@ -34,43 +89,68 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
         }
     };
     let ans = json::parse(&out).unwrap_or(Value::Null);
-    let reds = reds_since_push(&ans)?;
-    let (pushed, last) = (&reds.0, reds.1.last()?);
+    match judge(pr, base, head, &ans) {
+        Judged::Clear => None,
+        Judged::Again(line) => {
+            emit(line);
+            None
+        }
+        Judged::Red(line) | Judged::Unread(line) => Some(line),
+    }
+}
+
+/// What the head's failed-checks removals say of its next enqueue.
+enum Judged {
+    /// None since its push.
+    Clear,
+    /// Only the runner's fault: enqueue it once more, and the line that says so.
+    Again(String),
+    /// A red of its code: the line that refuses it.
+    Red(String),
+    /// Its runs or their jobs could not be read: a landing is refused as on a red, and dispatch waits a pass.
+    Unread(String),
+}
+
+fn judge(pr: &Pr, base: &str, head: &str, ans: &Value) -> Judged {
+    let n = &pr.n;
+    let Some((pushed, reds)) = reds_since_push(ans) else {
+        return Judged::Clear;
+    };
+    let Some(last) = reds.last() else {
+        return Judged::Clear;
+    };
     let short: String = head.chars().take(8).collect();
-    let why = |what: String| {
+    let line = |what: String| {
         format!("#{n} left {base}'s merge queue on failed checks at this head ({short}, {what}): enqueued again it tests the same code and fails the same way, restarting the entries behind it, so it is not enqueued; fix the red on the PR (fix-ci), or merge {base} in when it clashes with a PR that landed since, push, then re-run")
     };
-    let runs = match merge_group_runs(pr).and_then(|runs| entry_runs(&runs, base, n, pushed)) {
+    let removed = removed(reds.len(), last);
+    let runs = match merge_group_runs(pr).and_then(|runs| entry_runs(&runs, base, n, &pushed)) {
         Ok(runs) if runs.is_empty() => {
-            return Some(why(format!(
-                "{}, its merge_group runs not found",
-                removed(reds.1.len(), last)
-            )))
+            return Judged::Red(line(format!("{removed}, its merge_group runs not found")));
         }
         Ok(runs) => runs,
         Err(e) => {
-            return Some(why(format!(
-                "{}, its merge_group runs unread: {}",
-                removed(reds.1.len(), last),
+            return Judged::Unread(line(format!(
+                "{removed}, its merge_group runs unread: {}",
                 lastline(&e)
-            )))
+            )));
         }
     };
     let read: Vec<(String, String, Run)> = runs
         .into_iter()
         .map(|(entry, run, concl)| {
-            let v = run_jobs(pr, &run, ".jobs")
+            let v = run_jobs(pr, &run)
                 .and_then(|jobs| run_verdict(&jobs, &concl))
-                .unwrap_or_else(|e| Run::Red(format!("jobs unread: {}", lastline(&e))));
+                .unwrap_or_else(|e| Run::Unread(lastline(&e).to_string()));
             (entry, run, v)
         })
         .collect();
     match verdict(&read) {
         Verdict::Enqueue { stall, cut } => {
-            emit(format!("merge: #{n}'s queue removals at this head failed no job past checkout in their merge_group runs ({}): {cut} entr{} only cancelled (a queue restart) and {stall} stopped at checkout by a fetch stall, both the runner's fault, so it is enqueued once more", read.iter().map(|r| r.1.as_str()).collect::<Vec<_>>().join(", "), if cut == 1 { "y" } else { "ies" }));
-            None
+            Judged::Again(format!("merge: #{n}'s queue removals at this head failed no job past checkout in their merge_group runs ({}): {cut} entr{} only cancelled (a queue restart) and {stall} stopped at checkout by a fetch stall, both the runner's fault, so it is enqueued once more", read.iter().map(|r| r.1.as_str()).collect::<Vec<_>>().join(", "), if cut == 1 { "y" } else { "ies" }))
         }
-        Verdict::Refuse(what) => Some(why(format!("{}; {what}", removed(reds.1.len(), last)))),
+        Verdict::Refuse(what) => Judged::Red(line(format!("{removed}; {what}"))),
+        Verdict::Unread(what) => Judged::Unread(line(format!("{removed}; {what}"))),
     }
 }
 
@@ -84,12 +164,13 @@ fn removed(k: usize, last: &str) -> String {
 }
 
 /// What one merge_group run says of the code at the head: a job past checkout failed, a job stopped at checkout
-/// (a fetch stall), or neither (cancelled, a queue restart).
+/// (a fetch stall), neither (cancelled, a queue restart), or nothing, its jobs unread for this reason.
 #[derive(Debug, PartialEq)]
 enum Run {
     Red(String),
     Stall,
     Cut,
+    Unread(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -100,23 +181,29 @@ enum Verdict {
         cut: usize,
     },
     Refuse(String),
+    /// A run's jobs could not be read, so the head is neither red nor clear.
+    Unread(String),
 }
 
 /// The verdict on the head from its merge_group runs since the push, as (entry branch, run id, Run). A queue entry is
-/// one `gh-readonly-queue` branch, all its workflows' runs. Any red run refuses. An entry whose runs were only
-/// cancelled is a queue restart, no fault of the head, so it never counts; one entry stopped at checkout gets the one
-/// more enqueue a PR's infra red gets per head, and a second refuses, since two stalls at one head are the pool's or
-/// the code's (ar-13119: #7971 was refused on a cancelled entry plus one stall).
+/// one `gh-readonly-queue` branch, all its workflows' runs. Any unread run leaves the head unread, else any red one
+/// refuses. An entry whose runs were only cancelled is a queue restart, no fault of the head, so it never counts; one
+/// entry stopped at checkout gets the one more enqueue a PR's infra red gets per head, and a second refuses, since two
+/// stalls at one head are the pool's or the code's (ar-13119: #7971 was refused on a cancelled entry plus one stall).
 fn verdict(runs: &[(String, String, Run)]) -> Verdict {
-    let red: Vec<String> = runs
+    let held: Vec<String> = runs
         .iter()
         .filter_map(|(_, id, v)| match v {
             Run::Red(jobs) => Some(format!("run {id}, failed: {jobs}")),
-            _ => None,
+            Run::Unread(why) => Some(format!("run {id}'s jobs unread: {why}")),
+            Run::Stall | Run::Cut => None,
         })
         .collect();
-    if !red.is_empty() {
-        return Verdict::Refuse(red.join("; "));
+    if runs.iter().any(|r| matches!(r.2, Run::Unread(_))) {
+        return Verdict::Unread(held.join("; "));
+    }
+    if !held.is_empty() {
+        return Verdict::Refuse(held.join("; "));
     }
     let mut entries: Vec<(&str, bool)> = Vec::new();
     for (entry, _, v) in runs {
@@ -166,6 +253,29 @@ fn run_verdict(jobs: &str, concl: &str) -> Result<Run, String> {
             "the run concluded {concl} with no job past checkout to name"
         ))
     })
+}
+
+/// The repo's merge_group run list, newest first.
+fn merge_group_runs(pr: &Pr) -> Result<String, String> {
+    let mut a = strs(&["run", "list"]);
+    a.extend(pr.r());
+    a.extend(strs(&[
+        "--event",
+        "merge_group",
+        "--limit",
+        "200",
+        "--json",
+        "databaseId,headBranch,conclusion,createdAt",
+    ]));
+    gh_text(&a, pr)
+}
+
+/// RUN's jobs, as JSON.
+fn run_jobs(pr: &Pr, run: &str) -> Result<String, String> {
+    let mut a = strs(&["run", "view", run]);
+    a.extend(pr.r());
+    a.extend(strs(&["--json", "jobs", "-q", ".jobs"]));
+    gh_text(&a, pr)
 }
 
 /// The failed or timed-out jobs of a run (`gh run view --json jobs -q .jobs`) that got past checkout, joined by
@@ -240,25 +350,30 @@ fn entry_runs(
         .collect())
 }
 
-/// When the head reached the forge and the failed-checks removals at or after it, oldest first; None for a PR
-/// in the queue (a re-run waits on its entry) or an answer that names no head time.
-fn reds_since_push(ans: &Value) -> Option<(String, Vec<String>)> {
-    let p = pull(ans);
-    if p.at("isInMergeQueue").truthy() {
-        return None;
-    }
+/// When the head reached the forge: its first check suite (the push), else its commit date.
+fn pushed_at(ans: &Value) -> Option<&str> {
     let commit = ans.at("data").at("repository").at("object");
     let suites = commit.at("checkSuites").at("nodes").items();
-    let pushed = suites
+    suites
         .iter()
         .filter_map(|s| s.at("createdAt").as_str())
         .min()
-        .or_else(|| commit.at("committedDate").as_str())?
-        .to_string();
-    let reds = p
-        .at("timelineItems")
-        .at("nodes")
-        .items()
+        .or_else(|| commit.at("committedDate").as_str())
+}
+
+/// The PR's removals from its queue, oldest first.
+fn removals(ans: &Value) -> &[Value] {
+    pull(ans).at("timelineItems").at("nodes").items()
+}
+
+/// When the head reached the forge and the failed-checks removals at or after it, oldest first; None for a PR
+/// in the queue (a re-run waits on its entry) or an answer that names no head time.
+fn reds_since_push(ans: &Value) -> Option<(String, Vec<String>)> {
+    if pull(ans).at("isInMergeQueue").truthy() {
+        return None;
+    }
+    let pushed = pushed_at(ans)?;
+    let reds = removals(ans)
         .iter()
         .filter(|e| {
             e.at("reason")
@@ -266,10 +381,10 @@ fn reds_since_push(ans: &Value) -> Option<(String, Vec<String>)> {
                 .is_some_and(|r| r.eq_ignore_ascii_case(FAILED_CHECKS))
         })
         .filter_map(|e| e.at("createdAt").as_str())
-        .filter(|t| *t >= pushed.as_str())
+        .filter(|t| *t >= pushed)
         .map(str::to_string)
         .collect();
-    Some((pushed, reds))
+    Some((pushed.to_string(), reds))
 }
 
 #[cfg(test)]
@@ -375,6 +490,15 @@ mod tests {
         let stalls = [entry("a", "1", Run::Stall), entry("b", "2", Run::Stall)];
         assert!(
             matches!(verdict(&stalls), Verdict::Refuse(w) if w.contains("2 queue entries stopped at checkout"))
+        );
+        // Jobs gh could not read are no red, so dispatch spends no fix try on them, and no clear head either.
+        let unread = [
+            entry("a", "1", Run::Cut),
+            entry("b", "2", Run::Unread("HTTP 502".into())),
+        ];
+        assert_eq!(
+            verdict(&unread),
+            Verdict::Unread("run 2's jobs unread: HTTP 502".into())
         );
         // Two workflows of one entry stalled are still one entry.
         let one = [entry("a", "1", Run::Stall), entry("a", "2", Run::Stall)];

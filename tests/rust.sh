@@ -231,14 +231,15 @@ gate_run() {
 
   if [ "$CLIPPY" = 1 ]; then
     if [ "$CLIPPY_PER_CRATE" = 1 ]; then
-      # One crate per clippy: checks each member, tests included, with only the features it declares.
+      # One crate per clippy: checks each member, tests included, on its own. --all-features so code behind an
+      # opt-in feature (agent-core's md and cli) is linted too; a dependent's clippy lints only its own code.
       for c in "$@"; do
-        cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --quiet -- -D warnings || rc=1
+        cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --all-features --quiet -- -D warnings || rc=1
       done
     else
       # Shared clippy across the group's packages: avoids re-checking shared workspace crates per member.
-      # --all-targets so tests and benches are linted too, not just the bin/lib.
-      cargo_step clippy "$label" clean "${args[@]}" --locked --all-targets --quiet -- -D warnings || rc=1
+      # --all-targets so tests and benches are linted too, not just the bin/lib; --all-features as above.
+      cargo_step clippy "$label" clean "${args[@]}" --locked --all-targets --all-features --quiet -- -D warnings || rc=1
     fi
   fi
 

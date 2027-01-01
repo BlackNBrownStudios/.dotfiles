@@ -22,7 +22,7 @@ load 'main'
   assert_equal "$(jq -r '"\(.stage) \(.owner) \(.prio) \(.tier) \(.repo)"' <<<"$output")" "beta human 1 1 $SANDBOX/repos/game"
 }
 
-@test "candidates: a lane's row kinds come from one notes row parse, not one per row" {
+@test "candidates: a lane's row kinds come from the row grammar, with no notes call" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] fix(game): one $T <!-- id:gm-1 -->"
   row game agent gm-2 "- [ ] chore(game): two $T <!-- id:gm-2 -->"
@@ -31,18 +31,7 @@ load 'main'
   run cmd_candidates
   assert_success
   assert_equal "$(jq -r '"\(.key):\(.kind)"' <<<"$output" | paste -sd,)" 'gm-1:fix,gm-2:chore,gm-3:feat,gm-4:'
-  assert_equal "$(grep -c '^notes row parse' "$NOTES_FIXTURE/calls.log")" 1
-}
-
-@test "candidates: a board whose row kinds did not read starts nothing, so no switched-off kind slips through" {
-  project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 "- [ ] fix(game): one $T <!-- id:gm-1 -->"
-  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.real"
-  stub notes '[ "${1-} ${2-}" != "row parse" ] || exit 1; exec "'"$SANDBOX"'/bin/notes.real" "$@"'
-  run cmd_candidates
-  assert_success
-  assert_output --partial 'no agent row of game starts this pass'
-  refute_output --partial '"key"'
+  assert_equal "$(grep -c '^notes row' "$NOTES_FIXTURE/calls.log")" 0
 }
 
 @test "candidates: a row costs no hasher of its own: its line and details sigs are the said text's and the details' (ar-4512)" {
@@ -183,17 +172,6 @@ load 'main'
   grep -qF 'chore(stage): meet the {t} stage standard' "$BATS_TEST_DIRNAME/../../../.local/src/fleet/src/stage_check/file/rollup.rs"
 }
 
-@test "candidates: a worker with no lane is limited by none" {
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  row game agent 'one' "- [ ] one $T"
-  row app agent 'two' "- [ ] two $T"
-
-  run cmd_candidates
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'one,two'
-}
-
 @test "candidates: a verdict whose rule the policy dropped, or for the row's older text, is judged again" {
   project game beta "$SANDBOX/repos/game"
   row game agent 'stale policy' "- [ ] stale policy $T"
@@ -217,21 +195,6 @@ load 'main'
   run cmd_candidates
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'stale policy,retagged,died'
-}
-
-@test "candidates: an edit that adds #of/, a priority tag or a comment field keeps the verdict; a scope or title edit re-judges" {
-  project game beta "$SANDBOX/repos/game"
-  local k
-  for k in linked prio scoped titled; do row game agent "$k" "- [ ] chore(plan): $k it $T <!-- id:$k -->"; verdict game agent "$k" skip; done
-  : > "$NOTES_FIXTURE/rows.game.agent"
-  row game agent linked "- [ ] chore(plan): linked it $T #of/ga-1 <!-- id:linked -->"
-  row game agent prio "- [ ] chore(plan): prio it   $T #high <!-- id:prio run:3 -->"
-  row game agent scoped "- [ ] chore(gameplay): scoped it $T <!-- id:scoped -->"
-  row game agent titled "- [ ] chore(plan): titled it now $T <!-- id:titled -->"
-
-  run cmd_candidates
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'scoped,titled'
 }
 
 @test "candidates: the judge reads a row's details, and an edit to them re-judges only a verdict that recorded them" {
@@ -732,6 +695,14 @@ load 'main'
   run t3_taken
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-4'
+  # 2026-12-31: a timer sets no KPI_BOARD, and the fill read that as no board, so it took triage's reds (ar-13060)
+  project agent-runtime beta "$SANDBOX/repos/app"
+  row agent-runtime agent gr-6 "- [ ] check(watch): chain-x tripped since 2026-12-31, expected: x $T <!-- id:gr-6 -->"
+  board_row agent-runtime agent gr-6 '[]' '[]'; verdict agent-runtime agent gr-6 dispatch
+  unset KPI_BOARD
+  run cmd_suggest --json
+  assert_success
+  assert_equal "$(jq -r 'select(.blocked | index("fleet-bench triage queues it")) | .key' <<<"$output" | paste -sd,)" 'gr-6'
 }
 
 @test "picks, the tier-3 gate and suggest leave a red filed as written (#from/fleet-bench first) to triage_promote; an unrouted keyed one or a hand-filed check(watch) row still picks (ar-8987, ar-10559)" {

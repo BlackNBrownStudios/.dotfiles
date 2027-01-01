@@ -30,7 +30,7 @@ pub fn tag_of<'a>(text: &'a str, ns: &str) -> &'a str {
     ""
 }
 
-/// `row_size_set`: S, M, L or XL from the row's `#size/` tag in any case, "" for none or another word.
+/// S, M, L or XL from the row's `#size/` tag in any case, "" for none or another word.
 pub fn size(text: &str) -> &'static str {
     size_word(tag_of(text, "size"))
 }

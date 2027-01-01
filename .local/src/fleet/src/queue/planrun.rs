@@ -1014,7 +1014,7 @@ impl<'a> Run<'a> {
         }
         let c = add::call("add-run", &add::world_args(self.s), vec![]).map_err(addops::die)?;
         let w = cli::hold_world(&c).map_err(addops::die)?;
-        if let Some(m) = writers::dispatch_held(&w, &self.added.join(" ")) {
+        if let Some(m) = writers::dispatch_held(&w, &self.added.join(" "), false) {
             println!("{m}");
             return Ok(());
         }
@@ -1087,7 +1087,10 @@ mod tests {
         }
         let (prio, tags) = plantakes::phase_hold("normal", &r.size, &r.at);
         let gate = super::super::tags::board_tag(&r.at, None).unwrap_or_default();
-        let n = Fake::new(&[("propose", 0, title), ("--owner agent add", 0, "row ar-9")]);
+        let n = Fake::new(&[
+            ("propose", 0, title),
+            ("--owner agent add", 0, "<!-- id:ar-9 -->"),
+        ]);
         let task = r.task();
         let f = Filing {
             project: "dotfiles",
