@@ -596,19 +596,7 @@ pub fn status(s: &AppStatus, q: &HashMap<String, String>, now: i64) -> Vec<Secti
         }],
     }));
     parts.extend(field("Read", &clock(s.at, now), Tone::Dim));
-    parts.extend(
-        s.errors
-            .iter()
-            .map(Shown::full)
-            .filter(|text| !text.is_empty())
-            .map(|text| Part::Tiles {
-                tiles: vec![
-                    Tile::figure("Status sources", crate::reading::NOT_READ, Tone::Warn)
-                        .noted(text),
-                ],
-            })
-            .collect::<Vec<_>>(),
-    );
+    parts.extend(crate::home_view::errors(&s.errors).parts);
     let top = Some(Head::new(
         "Status",
         Tone::verdict(s.level),

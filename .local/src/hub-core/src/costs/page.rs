@@ -15,6 +15,8 @@ use crate::view::{
 
 mod burn;
 use burn::burn;
+mod budget;
+use budget::budget;
 
 /// The view keys the page reads past the board's own: the tokens section's window (`tw=day`) and
 /// the tool rows opened (`tok`, each a path like `Bash` or `Other/Edit`).
@@ -213,14 +215,7 @@ fn totals(b: &Board) -> Vec<Part> {
         Part::line(b.totals_note, Tone::Plain),
         as_of(b),
     ];
-    out.extend(
-        b.errors
-            .iter()
-            .filter(|e| !e.is_empty())
-            .map(|e| Part::Tiles {
-                tiles: vec![Tile::figure("Read error", e.full(), Tone::Warn)],
-            }),
-    );
+    out.extend(crate::home_view::errors(&b.errors).parts);
     out
 }
 
@@ -272,10 +267,11 @@ fn sessions(b: &Board) -> Built {
         out.push(Part::line(f.coverage.full(), Tone::Plain));
         out.extend(f.unpriced.iter().filter(|e| !e.is_empty()).map(|e| {
             tiles(vec![Tile::figure(
-                "Unpriced sessions",
-                e.full(),
+                "Session pricing",
+                "Incomplete",
                 Tone::Warn,
-            )])
+            )
+            .noted(e.full())])
         }));
     }
     (h, out)
@@ -814,6 +810,29 @@ fn sections(b: &Board) -> Option<Built> {
         ),
         t,
     );
+    let cols = section_cols(s, t);
+    let mut rows = vec![Row::plain(&s.all_cells).kind(Kind::Total)];
+    rows.extend(s.rows.iter().map(Row::plain));
+    let parts = vec![
+        Part::line(
+            &format!("The window covers the last {} days.", s.days),
+            Tone::Plain,
+        ),
+        Part::table(Table {
+            pre: "s",
+            id: "costs-sec",
+            hint: "search, or section:agent-web",
+            view: Some(t.clone()),
+            cols,
+            rows,
+            ..Table::default()
+        }),
+        notes("sections-notes", crate::sections::COUNTS, &s.notes),
+    ];
+    Some((h, parts))
+}
+
+fn section_cols(s: &crate::sections::Sections, t: &Summary) -> Vec<Col> {
     let mut order = vec![
         "section",
         "gate_min_per_pr",
@@ -847,25 +866,7 @@ fn sections(b: &Board) -> Option<Built> {
     if let Some(c) = cols.first_mut() {
         c.cap = 40;
     }
-    let mut rows = vec![Row::plain(&s.all_cells).kind(Kind::Total)];
-    rows.extend(s.rows.iter().map(Row::plain));
-    let parts = vec![
-        Part::line(
-            &format!("The window covers the last {} days.", s.days),
-            Tone::Plain,
-        ),
-        Part::table(Table {
-            pre: "s",
-            id: "costs-sec",
-            hint: "search, or section:agent-web",
-            view: Some(t.clone()),
-            cols,
-            rows,
-            ..Table::default()
-        }),
-        notes("sections-notes", crate::sections::COUNTS, &s.notes),
-    ];
-    Some((h, parts))
+    cols
 }
 
 /// Who spends: one row per LLM consumer, a runner with a priority or a gateway key.
@@ -896,12 +897,14 @@ fn consumers(b: &Board) -> Option<Built> {
             ])
         })
         .collect();
-    out.extend(
-        c.errors
-            .iter()
-            .filter(|e| !e.is_empty())
-            .map(|e| tiles(vec![Tile::figure("Read error", e.full(), Tone::Warn)])),
-    );
+    out.extend(crate::home_view::errors(&c.errors).parts);
+    out.push(consumer_table(c, t));
+    out.extend(Part::lines(c.pools.iter().map(String::as_str), Tone::Plain));
+    out.extend(Part::lines([c.routes.full()], Tone::Plain));
+    Some((h, out))
+}
+
+fn consumer_table(c: &crate::gateway::Consumers, t: &Summary) -> Part {
     let order = [
         "consumer", "status", "priority", "spent", "budget", "runs_on", "fallback",
     ];
@@ -919,8 +922,25 @@ fn consumers(b: &Board) -> Option<Built> {
                 .map_or(x, |(_, n)| x.capped(*n))
         })
         .collect();
-    let rows = c
-        .rows
+    let empty = if t.total > 0 {
+        "No consumer matches."
+    } else {
+        "No consumer configured."
+    };
+    Part::table(Table {
+        pre: "c",
+        id: "costs-cons",
+        hint: "search, or priority:low -status:ok",
+        view: Some(t.clone()),
+        cols,
+        rows: consumer_rows(c),
+        empty: Some(Shown::note_kept(empty)),
+        ..Default::default()
+    })
+}
+
+fn consumer_rows(c: &crate::gateway::Consumers) -> Vec<Row> {
+    c.rows
         .iter()
         .map(|r| {
             let tone = if r.level == "bad" {
@@ -942,25 +962,7 @@ fn consumers(b: &Board) -> Option<Built> {
                     .collect(),
             )
         })
-        .collect();
-    let empty = if t.total > 0 {
-        "No consumer matches."
-    } else {
-        "No consumer configured."
-    };
-    out.push(Part::table(Table {
-        pre: "c",
-        id: "costs-cons",
-        hint: "search, or priority:low -status:ok",
-        view: Some(t.clone()),
-        cols,
-        rows,
-        empty: Some(Shown::note_kept(empty)),
-        ..Default::default()
-    }));
-    out.extend(Part::lines(c.pools.iter().map(String::as_str), Tone::Plain));
-    out.extend(Part::lines([c.routes.full()], Tone::Plain));
-    Some((h, out))
+        .collect()
 }
 
 /// Each recorded queue-baseline run's cores per service.
@@ -1220,6 +1222,33 @@ fn langfuse(b: &Board) -> Option<Built> {
             ])
         })
         .collect();
+    let out = vec![
+        Part::table(Table {
+            pre: "l",
+            id: "costs-slow",
+            hint: "search a tool",
+            view: t.langfuse.table.clone(),
+            cols: vec![
+                col("tool", "slowest tools", false, 0),
+                col("calls", "calls", true, 3),
+                col("p50", "p50", true, 4),
+                col("p95", "p95", true, 2),
+                col("total", "total", true, 1),
+            ],
+            rows,
+            empty: Some(Shown::note_kept("no tool timed")),
+            ..Default::default()
+        }),
+        langfuse_errors(f),
+        Part::line(
+            &format!("Snapshot {}.", t.date.get(5..).unwrap_or(&t.date)),
+            Tone::Plain,
+        ),
+    ];
+    Some((h, out))
+}
+
+fn langfuse_errors(f: &crate::tokens::Langfuse) -> Part {
     let models = f
         .gateway_models
         .iter()
@@ -1250,154 +1279,9 @@ fn langfuse(b: &Board) -> Option<Built> {
         tokens(Some(f.gateway_tokens as f64)),
         if models.is_empty() { "none" } else { &models }
     );
-    let out = vec![
-        Part::table(Table {
-            pre: "l",
-            id: "costs-slow",
-            hint: "search a tool",
-            view: t.langfuse.table.clone(),
-            cols: vec![
-                col("tool", "slowest tools", false, 0),
-                col("calls", "calls", true, 3),
-                col("p50", "p50", true, 4),
-                col("p95", "p95", true, 2),
-                col("total", "total", true, 1),
-            ],
-            rows,
-            empty: Some(Shown::note_kept("no tool timed")),
-            ..Default::default()
-        }),
-        Part::Fold {
-            fold: Fold::web("langfuse-counts"),
-            name: Shown::title("Errors by class, and the gateway"),
-            parts: vec![Part::Line { runs: tool }, Part::line(&gateway, Tone::Plain)],
-        },
-        Part::line(
-            &format!("Snapshot {}.", t.date.get(5..).unwrap_or(&t.date)),
-            Tone::Plain,
-        ),
-    ];
-    Some((h, out))
-}
-
-/// This month's cash by bill, the one cash view on the page.
-fn budget(b: &Board) -> Built {
-    let u = &b.budget;
-    let fold = Some(Fold::web("budget"));
-    if let Some(why) = &u.why {
-        return (head("Budget", Tone::Warn, Some(why.full()), fold), vec![]);
+    Part::Fold {
+        fold: Fold::web("langfuse-counts"),
+        name: Shown::title("Errors by class, and the gateway"),
+        parts: vec![Part::Line { runs: tool }, Part::line(&gateway, Tone::Plain)],
     }
-    let warn = u.stale || !u.needs.is_empty() || !u.partial.is_empty();
-    let says = format!(
-        "{} so far, {} by month end",
-        u.spent.full(),
-        u.projected.full()
-    );
-    let h = head(
-        "Budget",
-        Tone::warn_if(warn, Tone::Plain),
-        Some(&says),
-        fold,
-    );
-    let as_of = u.as_of.map_or("-".into(), |t| clock(t, b.at));
-    let mut out = vec![];
-    if u.stale {
-        out.push(tiles(vec![Tile::figure(
-            "Budget snapshot",
-            "Stale",
-            Tone::Warn,
-        )
-        .noted(&format!("As of {as_of}"))]));
-    }
-    let tail = if u.stale {
-        String::new()
-    } else {
-        format!(", as of {as_of}")
-    };
-    out.push(Part::line(
-        &format!("Month {}, caps {}{tail}.", u.month, u.caps.full()),
-        Tone::Plain,
-    ));
-    if !u.partial.is_empty() {
-        out.push(tiles(vec![Tile::figure(
-            "Budget coverage",
-            "Partial",
-            Tone::Warn,
-        )
-        .noted(&format!(
-            "Not counted: {}",
-            Shown::joined(&u.partial, ", ")
-        ))]));
-    }
-    if !u.needs.is_empty() {
-        out.push(tiles(vec![Tile::figure(
-            "Needs a look",
-            &u.needs.len().to_string(),
-            Tone::Warn,
-        )
-        .noted(&Shown::joined(&u.needs, "; "))]));
-    }
-    let groups = u
-        .groups
-        .iter()
-        .map(|g| {
-            Tile::figure(g.name.full(), g.spent.full(), Tone::Plain)
-                .noted(&format!("so far, {} by month end", g.month))
-        })
-        .collect();
-    out.push(Part::line("By group", Tone::Plain));
-    out.push(tiles(groups));
-    let rows = u
-        .rows
-        .iter()
-        .map(|x| {
-            let t = Tone::warn_if(x.status != "ok", Tone::Plain);
-            let note = Cell {
-                tip: Some(x.note.clone()),
-                ..Cell::tone(x.note.text(), Tone::Dim)
-            };
-            Row::of(vec![
-                Cell::tone(&x.account, t),
-                Cell::tone(x.group.text(), Tone::Dim),
-                Cell::tone(&x.kind, Tone::Dim),
-                Cell::new(x.cap.text()),
-                Cell::tone(x.spent.text(), t),
-                Cell::new(&x.month),
-                note,
-            ])
-        })
-        .collect();
-    out.push(Part::table(Table {
-        pre: "b",
-        id: "costs-bill",
-        hint: "search, or group:ci kind:metered",
-        view: u.table.clone(),
-        cols: vec![
-            col("bill", "bill", false, 0),
-            col("group", "group", false, 5),
-            col("kind", "kind", false, 6),
-            col("cap", "cap", true, 3),
-            col("spent", "so far", true, 1),
-            col("month", "month est.", true, 2),
-            col("note", "note", false, 4),
-        ],
-        rows,
-        empty: Some(Shown::note_kept("no bill read")),
-        ..Default::default()
-    }));
-    let shares: Vec<Tile> = u
-        .by_project
-        .iter()
-        .map(|x| Tile::figure(&x.project, x.usd.full(), Tone::Plain))
-        .collect();
-    if !shares.is_empty() {
-        out.push(Part::line("By project", Tone::Plain));
-        out.push(tiles(shares));
-    }
-    let lanes: Vec<&str> = u.by_lane.iter().map(Shown::full).collect();
-    out.push(Part::line(
-        &format!("By lane: {}.", lanes.join(", ")),
-        Tone::Plain,
-    ));
-    (h, out)
 }

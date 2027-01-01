@@ -1334,7 +1334,7 @@ fn a_sessions_model_key_is_the_name_its_item_and_its_lane_use() {
 }
 
 #[test]
-fn cost_read_errors_and_token_figures_are_tiles() {
+fn token_figures_are_tiles_and_partial_coverage_warns() {
     use crate::view::{Part, Tone};
     let c = costs();
     let mut b = board(
@@ -1347,7 +1347,6 @@ fn cost_read_errors_and_token_figures_are_tiles() {
         Keys::default(),
         &Default::default(),
     );
-    b.errors = vec![Shown::note_kept("tokens: snapshot does not parse")];
     let t = b.tokens.as_mut().expect("the fixture has token figures");
     t.week.partial = 1;
     let expected = [
@@ -1356,16 +1355,6 @@ fn cost_read_errors_and_token_figures_are_tiles() {
         format!("{:.1}%", t.week.carried_share * 100.0),
     ];
     let page = page_of(&b, &Opts::default(), &["totals", "tokens"]);
-    let error = page[0]
-        .parts
-        .iter()
-        .find_map(|p| match p {
-            Part::Tiles { tiles } => tiles.iter().find(|t| t.label.full() == "Read error"),
-            _ => None,
-        })
-        .expect("a failed source must remain visible");
-    assert_eq!(error.value.full(), "tokens: snapshot does not parse");
-    assert_eq!(error.tone, Tone::Warn);
     let figures = page[1]
         .parts
         .iter()
@@ -1402,4 +1391,33 @@ fn cost_read_errors_and_token_figures_are_tiles() {
         Tone::Plain,
         "complete coverage has no warning"
     );
+}
+
+#[test]
+fn cost_read_errors_keep_their_reason_in_the_error_panel() {
+    use crate::view::{Part, Tone};
+    let c = costs();
+    let mut b = board(
+        &c,
+        "harness",
+        "7d",
+        "",
+        "",
+        "",
+        Keys::default(),
+        &Default::default(),
+    );
+    b.errors = vec![Shown::note_kept("tokens: snapshot does not parse")];
+    let page = page_of(&b, &Opts::default(), &["totals"]);
+    let error = page[0]
+        .parts
+        .iter()
+        .find_map(|p| match p {
+            Part::Tiles { tiles } => tiles.iter().find(|t| t.label.full() == "Read"),
+            _ => None,
+        })
+        .expect("a failed source must remain visible");
+    assert_eq!(error.value.full(), crate::reading::NOT_READ);
+    assert_eq!(error.sub[0].text.full(), "tokens: snapshot does not parse");
+    assert_eq!(error.tone, Tone::Warn);
 }

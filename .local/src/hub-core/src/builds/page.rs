@@ -528,6 +528,15 @@ fn jobs(
             parts: steps,
         });
     }
+    parts.push(coverage(d));
+    Section {
+        id: "jobs",
+        head: Some(Head::new("Jobs", Tone::Plain, Some(source))),
+        parts,
+    }
+}
+
+fn coverage(d: &RunDetail) -> Part {
     let mut cover = vec![Part::Tiles {
         tiles: vec![Tile::figure(
             "Coverage",
@@ -540,15 +549,10 @@ fn jobs(
         let a: Vec<String> = d.attempts.iter().map(u32::to_string).collect();
         cover.push(field("Attempts", &a.join(", ")));
     }
-    parts.push(Part::Fold {
+    Part::Fold {
         fold: Fold::web(COVER_FOLD),
         name: Shown::note_kept(&format!("Coverage {}", d.coverage_state)),
         parts: cover,
-    });
-    Section {
-        id: "jobs",
-        head: Some(Head::new("Jobs", Tone::Plain, Some(source))),
-        parts,
     }
 }
 

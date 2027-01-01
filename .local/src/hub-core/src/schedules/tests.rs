@@ -654,6 +654,31 @@ fn row(kind: &str, name: &str, streak: i32, purpose: &str) -> Schedule {
     r
 }
 
+fn said(s: &Schedules) -> (String, String, crate::view::Tone) {
+    let (rows, t) = crate::table::View::default().summary(&s.rows);
+    let p = super::page::page(s, &rows, t, "");
+    let crate::view::Part::Tiles { tiles } = &p[0].parts[0] else {
+        panic!("no tiles")
+    };
+    let t: Vec<String> = tiles
+        .iter()
+        .map(|t| format!("{} {}", t.label.full(), t.value.full()))
+        .collect();
+    let crate::view::Part::Tiles { tiles: read } = &p[0].parts[1] else {
+        panic!("no CI read tile")
+    };
+    assert_eq!(read[0].label.full(), "CI read");
+    assert_eq!(
+        read[0].tone,
+        crate::view::Tone::warn_if(s.ci_at.is_none(), crate::view::Tone::Plain)
+    );
+    (
+        t.join(", "),
+        read[0].value.full().to_string(),
+        tiles[1].tone,
+    )
+}
+
 #[test]
 fn exceptions_lead_and_the_page_tiles_count_them() {
     let mut quiet = row(TIMER, "quiet", 4, "why");
@@ -679,30 +704,6 @@ fn exceptions_lead_and_the_page_tiles_count_them() {
         ci_at: Some(AT - 600),
         rows,
         ..Schedules::default()
-    };
-    let said = |s: &Schedules| {
-        let (rows, t) = crate::table::View::default().summary(&s.rows);
-        let p = super::page::page(s, &rows, t, "");
-        let crate::view::Part::Tiles { tiles } = &p[0].parts[0] else {
-            panic!("no tiles")
-        };
-        let t: Vec<String> = tiles
-            .iter()
-            .map(|t| format!("{} {}", t.label.full(), t.value.full()))
-            .collect();
-        let crate::view::Part::Tiles { tiles: read } = &p[0].parts[1] else {
-            panic!("no CI read tile")
-        };
-        assert_eq!(read[0].label.full(), "CI read");
-        assert_eq!(
-            read[0].tone,
-            crate::view::Tone::warn_if(s.ci_at.is_none(), crate::view::Tone::Plain)
-        );
-        (
-            t.join(", "),
-            read[0].value.full().to_string(),
-            tiles[1].tone,
-        )
     };
     assert_eq!(
         said(&s),

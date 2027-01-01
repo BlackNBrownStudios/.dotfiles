@@ -778,7 +778,7 @@ mod the_page {
         let (rows, sum) = View::default().summary(&g.actions);
         let s = page(&g, &rows, sum, 24, 1000);
         assert!(
-            matches!(&s.parts[0], Part::Line { runs } if runs[0].text.full() == "unread: dispatch.log: denied")
+            matches!(&s.parts[0], Part::Tiles { tiles } if tiles[0].tone == Tone::Warn && tiles[0].sub[0].text.full() == "dispatch.log: denied")
         );
         let t = table(&g);
         assert_eq!(t.empty.unwrap().full(), "Nothing recorded in the last 24h.");
