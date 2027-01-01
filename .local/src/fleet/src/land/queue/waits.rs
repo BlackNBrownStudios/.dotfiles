@@ -485,21 +485,23 @@ fn removed_twice(s: &Script) {
     );
 }
 
-/// ar-13119: #7971 was removed twice at one head, run 53055456691 cancelled by a queue restart and run 53056911619
-/// stopped at checkout, and refused on the count alone, so a green PR needed a no-op merge-up to be queued again.
-#[test]
-fn two_removals_only_cancelled_or_stopped_at_checkout_enqueue_once_more_ar_13119() {
-    let s = Script::new();
-    removed_twice(&s);
+/// Removed twice: run 11's entry only cancelled (a queue restart), then run 12's with its one job JOB.
+fn cancelled_then(s: &Script, job: (&str, &str, &str)) {
+    removed_twice(s);
     s.ok(RUNS, &two_entries(("11", "cancelled"), ("12", "failure")));
     s.ok(
         "gh run view 11 ",
         &jobs(&[("lint", "cancelled", "Run lint")]),
     );
-    s.ok(
-        "gh run view 12 ",
-        &jobs(&[("lint", "failure", "Run actions/checkout@v4")]),
-    );
+    s.ok("gh run view 12 ", &jobs(&[job]));
+}
+
+/// ar-13119: #7971 was removed twice at one head, run 53055456691 cancelled by a queue restart and run 53056911619
+/// stopped at checkout, and refused on the count alone, so a green PR needed a no-op merge-up to be queued again.
+#[test]
+fn two_removals_only_cancelled_or_stopped_at_checkout_enqueue_once_more_ar_13119() {
+    let s = Script::new();
+    cancelled_then(&s, ("lint", "failure", "Run actions/checkout@v4"));
     s.ok("gh pr merge", "");
     reads(&s, &[MERGED]);
     assert_eq!(queued(), (0, String::new()));
@@ -519,16 +521,7 @@ fn negative_control_two_removals_stopped_at_checkout_or_one_red_are_refused() {
     assert_eq!(s.count("gh pr merge"), 0);
 
     let s = Script::new();
-    removed_twice(&s);
-    s.ok(RUNS, &two_entries(("11", "cancelled"), ("12", "failure")));
-    s.ok(
-        "gh run view 11 ",
-        &jobs(&[("lint", "cancelled", "Run lint")]),
-    );
-    s.ok(
-        "gh run view 12 ",
-        &jobs(&[("shard (unit, 7)", "failure", "Run tests")]),
-    );
+    cancelled_then(&s, ("shard (unit, 7)", "failure", "Run tests"));
     let (rc, line) = queued();
     assert_eq!(rc, 1);
     assert!(line.contains("run 12, failed: shard (unit, 7))"), "{line}");
