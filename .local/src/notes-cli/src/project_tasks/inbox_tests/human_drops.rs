@@ -27,13 +27,11 @@ fn add_as(v: &Vault, text: &str, want: Option<&str>, writer: &Writer) -> i32 {
     add(
         &v.p,
         &v.log,
-        "scratch",
-        text,
-        &brief,
-        None,
-        want,
-        Lane::Agent,
-        writer,
+        &intake::Intake {
+            details: &brief,
+            want,
+            ..scratch_add(text, Lane::Agent, writer)
+        },
     )
     .unwrap()
 }

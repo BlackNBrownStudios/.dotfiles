@@ -55,6 +55,7 @@ impl Fx {
             ("CC_GATUS_URL", String::new()),
             ("LAB_CURRENT", String::new()),
             ("STAGE_CHECK", String::new()),
+            ("SYSTEMS_DOC", String::new()),
         ] {
             s.env(k, &v);
         }
@@ -943,4 +944,73 @@ fn a_tag_two_projects_of_one_repo_list_fails() {
         ),
     );
     lacks(&out, "tag game-v0.2.0");
+}
+
+/// A systems doc with one base, one game and one infra system.
+const SYSTEMS: &str = "# Systems\n\n## Systems\n\n| System | Applies | Is |\n|---|---|---|\n\
+    | tests | base | The tests |\n| hud | game | The HUD |\n| cluster | infra | The cluster |\n";
+
+/// The doctor over the clean map with alpha, an app, declaring SYSTEMS_JSON, and the doc deployed.
+fn systems_run(systems_json: &str) -> (String, bool) {
+    let f = Fx::new();
+    f.write(".local/src/docs/systems.md", SYSTEMS);
+    let alpha = format!(
+        r#"{{"repo": "mono-canon", "path": "apps/alpha", "type": "app", "systems": {systems_json}}}"#
+    );
+    f.run(&clean(&[("alpha", &alpha)], ""))
+}
+
+#[test]
+fn a_systems_list_that_builds_passes() {
+    let (out, ok) = systems_run(
+        r#"{"tests": {"aliases": ["e2e"]}, "chat": {"is": "The chat", "aliases": ["dm"]}}"#,
+    );
+    assert!(ok, "{out}");
+    has(&out, "PASS  all 4 systems lists build");
+}
+
+#[test]
+fn a_systems_list_that_does_not_build_fails_naming_the_project_and_the_entry() {
+    let cases = [
+        (
+            r#"{"chat": {"aliases": ["dm"]}}"#,
+            r#"need an "is" line: chat"#,
+        ),
+        (
+            r#"{"chat": {"is": "The chat", "aliases": ["tests"]}}"#,
+            "an alias names two systems or is itself a system id: tests",
+        ),
+        (
+            r#"{"hud": {"aliases": ["ui"]}}"#,
+            "hud does not apply to a app project",
+        ),
+        (
+            r#"{"Chat": {"is": "The chat"}}"#,
+            "bad systems entries: Chat",
+        ),
+        (r#"["chat"]"#, "systems is not an object"),
+    ];
+    for (systems, want) in cases {
+        let (out, ok) = systems_run(systems);
+        assert!(!ok, "{systems} passed:\n{out}");
+        has(
+            &out,
+            "FAIL  trackers.alpha: the systems list did not build: ",
+        );
+        has(&out, want);
+        lacks(&out, "systems lists build");
+        lacks(&out, "trackers.labonly: the systems list");
+    }
+}
+
+#[test]
+fn an_unread_systems_doc_is_a_skip_and_a_named_one_a_fail() {
+    let f = Fx::new();
+    let (out, ok) = f.run(&clean(&[], ""));
+    assert!(ok, "{out}");
+    has(&out, "SKIP  no systems doc at");
+    f.s.env("SYSTEMS_DOC", &f.at("gone.md").display().to_string());
+    let (out, ok) = f.run(&clean(&[], ""));
+    assert!(!ok);
+    has(&out, "FAIL  no systems doc at");
 }
