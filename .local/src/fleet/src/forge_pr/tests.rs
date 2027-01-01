@@ -102,6 +102,35 @@ fn a_github_view_prints_jq_and_tells_a_lost_pr_from_an_unread_one() {
 }
 
 #[test]
+fn open_lists_a_github_repos_prs_in_one_read() {
+    let s = Scratch::new("forge-open");
+    let sys = sys(&s);
+    let x = Script::new();
+    x.on(
+        "gh pr list -R o/r --state open --limit 200 --json number,state,statusCheckRollup -q .[] | select((.statusCheckRollup // []) | length < 100) | tojson",
+        0,
+        "{\"number\":1}\n{\"number\":2}\n",
+        "",
+    )
+    .on("gh pr list -R o/held ", 75, "", "gh: backing off until 23:07:39\n");
+    let open = |repo: &str| verb(&["open", repo, "", "state,statusCheckRollup"], &sys);
+    let both = open("o/r");
+    assert_eq!(
+        (both.code, both.out.lines().count()),
+        (0, 2),
+        "{:?}",
+        x.log()
+    );
+    let held = open("o/held");
+    assert_eq!((held.code, held.out.as_str()), (1, ""));
+    assert!(
+        held.err.contains("backing off until 23:07:39"),
+        "{}",
+        held.err
+    );
+}
+
+#[test]
 fn a_ref_of_no_project_has_no_checkout() {
     let s = Scratch::new("forge-dir");
     let sys = sys(&s);

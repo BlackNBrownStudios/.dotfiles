@@ -22,6 +22,8 @@ const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (`private_main`) at
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
+/// How many green base-branch runs the gate reads for a fit, each a download of about 20s.
+const BRANCH_RUNS: usize = 5; // mechanism: bounds the gate's added wait
 /// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit. measured: a download of the
 /// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
@@ -496,7 +498,7 @@ impl<'a> Trees<'a> {
     /// The agent-core a tests.yml run on REV, the base tip or the PR's head built (queue-bin's `fleet-bin` artifact) from
     /// the inputs REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and
     /// each must be REV's (`same_inputs`), so a CI build of other inputs is never taken. Every run is tried in that order
-    /// and the first that fits is taken; with none, a landed tree behind a base tip whose own build fit takes the head's
+    /// and the first that fits is taken, then the green runs on the base branch (`main_runs`, ar-13170); with none, a landed tree behind a base tip whose own build fit takes the head's
     /// run (`behind`). Why: the overlay gate waited 5 to 34 minutes for the host's build slot after
     /// green checks (#6887, #7164) to build what CI had built (ar-11875); and the landed tree `merged` writes has no run
     /// of its own, the head's run built the head with an older base, so it missed on the first input the base had moved
@@ -534,6 +536,7 @@ impl<'a> Trees<'a> {
                 ),
             );
         }
+        self.main_runs(&mut ids, &mut whys);
         let mut stand_in = None;
         for id in &ids {
             match self.fit(rev, id) {
@@ -552,6 +555,24 @@ impl<'a> Trees<'a> {
         }
     }
 
+    /// Adds the green base-branch runs to IDS after the tip's and head's own: the tip's run is often cancelled by the next
+    /// push, and an earlier one fits whenever the tree has the same inputs (ar-13170).
+    fn main_runs(&self, ids: &mut Vec<String>, whys: &mut Vec<String>) {
+        match branch_runs(self.conf, &self.c.base) {
+            Ok(runs) => {
+                for id in runs {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            Err(e) => whys.push(format!(
+                "reading the tests.yml runs on {}: {e}",
+                self.c.base
+            )),
+        }
+    }
+
     /// Run ID's agent-core when its fleet-bin.ids are REV's inputs; Err says why not, with the build when it fetched and
     /// runs here but was built from other inputs (the head's may stand in, `behind`).
     fn fit(&self, rev: &str, id: &str) -> Result<PathBuf, (String, Option<PathBuf>)> {
@@ -567,7 +588,8 @@ impl<'a> Trees<'a> {
         Ok(core)
     }
 
-    /// Whether REV is the head merged with a base tip whose own CI build fit (`base_fit`), so the head's run may stand
+    /// Whether REV is the head merged with a base tip whose CI build fit (`base_fit`: the tip's own run, or an earlier
+    /// base run of the same inputs, `main_runs`), so the head's run may stand
     /// for it. Why: a PR run builds the head merged with the main of its moment, and an input both sides touch (the one
     /// `.local/src/fleet` tree) gets a new id in each merge-up, so on a main that keeps touching fleet the merge-up was
     /// stale again by the time CI built it and #7854 failed 3 runs (ar-12798). What that build lacks is main's newer
@@ -840,6 +862,12 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The ids in OUT, gh's one-id-a-line answer.
+fn run_ids(out: &str) -> impl Iterator<Item = &str> {
+    out.lines()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact, None when none did; Err when the runs
 /// could not be read.
 fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
@@ -850,11 +878,39 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
         "--jq",
         ".workflow_runs[].id",
     ])?;
-    Ok(runs
-        .lines()
-        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+    let found = run_ids(&runs)
         .find(|id| kept_bin(repo, id))
-        .map(str::to_string))
+        .map(str::to_string);
+    Ok(found)
+}
+
+/// The newest green tests.yml runs that built a commit of BRANCH, up to `BRANCH_RUNS`, each with an unexpired
+/// `fleet-bin`: the queue's merge_group runs (head_branch `gh-readonly-queue/BRANCH/...`, tests.yml has no push trigger)
+/// and a schedule or dispatch run on BRANCH itself, never a pull request's. Why: a tip's own build is cancelled by the
+/// next push while main moves faster than tests.yml finishes (3 tips in a row on 2026-12-31, ar-13170), yet the build of
+/// an earlier main commit fits the tip whenever they share every input, which `fit` reads, so it is not guessed here.
+fn branch_runs(conf: &Conf, branch: &str) -> Result<Vec<String>, String> {
+    if !branch
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        return Err(format!("the base {branch:?} is not a plain branch name"));
+    }
+    let repo = &conf.repo;
+    let keep = format!(
+        r#"[.workflow_runs[] | select(.head_branch == "{branch}" or (.head_branch | startswith("gh-readonly-queue/{branch}/"))) | .id][:{BRANCH_RUNS}][]"#
+    );
+    let runs = gh(&[
+        "api",
+        &format!("repos/{repo}/actions/workflows/tests.yml/runs?status=success&per_page=40"),
+        "--jq",
+        &keep,
+    ])?;
+    let found = run_ids(&runs)
+        .filter(|id| kept_bin(repo, id))
+        .map(str::to_string)
+        .collect();
+    Ok(found)
 }
 
 /// Whether tests.yml run ID kept an unexpired `fleet-bin` artifact; a failed read is no.
@@ -1086,6 +1142,8 @@ mod ready;
 mod flow;
 #[cfg(test)]
 mod limited;
+#[cfg(test)]
+mod main_run;
 
 #[cfg(test)]
 mod tests {

@@ -10,17 +10,17 @@ use fleet_base::test_util::Scratch;
 
 const PARTIAL: &str = "agent-queue set ship partial=yes";
 const STAMP: &str = "agent-queue set ship headless_land=0123456789abcdef ";
-const PARK: &str = "agent-queue move ship review --if running";
+pub(super) const PARK: &str = "agent-queue move ship review --if running";
 const RUNNING: &str = r#"{"slug":"ship","state":"running"}"#;
 
 /// A landing's world: the held script and the handoffs store.
-struct World {
-    s: Script,
-    store: Scratch,
+pub(super) struct World {
+    pub(super) s: Script,
+    pub(super) store: Scratch,
 }
 
 /// A queue base that takes the PR, in a session whose own item is SESSION.
-fn world(session: &str) -> World {
+pub(super) fn world(session: &str) -> World {
     let (s, store) = (Script::new(), Scratch::new("queue-end-store"));
     s.on(PR_MERGE, QUEUED, "", "");
     s.env("AGENT_STORE_DIR", &store.0.display().to_string())
@@ -30,7 +30,7 @@ fn world(session: &str) -> World {
 }
 
 /// Item ship's landing of o/r#42 at HEAD on a queue base, run as `agent-land 42 --item ship`.
-fn landing(s: &Script, partial: bool) -> Land {
+pub(super) fn landing(s: &Script, partial: bool) -> Land {
     let mut l = scripted(s, "queue yes");
     l.argv = fleet_base::call::strs(&["42", "--item", "ship"]);
     (l.c.item, l.c.pr_ref, l.c.head) = ("ship".into(), "o/r#42".into(), HEAD.into());

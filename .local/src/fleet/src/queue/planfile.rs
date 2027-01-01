@@ -158,17 +158,6 @@ pub(super) fn rewrite_bytes<T>(
     Ok(out)
 }
 
-/// The id notes printed for a row it added: `<!-- id:<code>-<N> -->`.
-fn filed_id(out: &str) -> Option<&str> {
-    out.match_indices("<!-- id:").find_map(|(i, m)| {
-        let r = &out[i + m.len()..];
-        let end = r
-            .find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
-            .unwrap_or(r.len());
-        (plans::is_epic_id(&r[..end]) && r[end..].starts_with(" -->")).then(|| &r[..end])
-    })
-}
-
 /// plan_epic_propose: files the plan's `epic: new` proposal `title` on `board` through notes' one
 /// intake path (agent-queue plan-approved at an approval, agent-queue plan-epic-answer when the human approves an ask) and
 /// says in one sentence what happened: filed (the plan's line now reads `epic: <id>`) or sent to the
@@ -185,9 +174,9 @@ pub(crate) fn propose(n: &dyn Notes, plan: &str, board: &str, title: &str) -> (i
         ..Extra::default()
     };
     let (rc, out) = n.call("", &["ptask", board, "add", "--", &text], &merged);
-    match (rc, filed_id(&out)) {
+    match (rc, agent_core::sheet_rows::printed_id(&out)) {
         (0, None) => (EX_NO, format!("epic: new was filed on {board} but its id was not in the output, so the plan still says epic: new. Find it with notes log --trace '{tag}' and write epic: <id>. Output: {out}")),
-        (0, Some(id)) if settle(plan, id) => (0, format!("epic: new filed as {id} on {board}, and the plan's line now reads epic: {id}.")),
+        (0, Some(id)) if settle(plan, &id) => (0, format!("epic: new filed as {id} on {board}, and the plan's line now reads epic: {id}.")),
         (0, Some(id)) => (EX_NO, format!("epic: new filed as {id} on {board}, but the plan could not be rewritten: write epic: {id} on its epic: line.")),
         (4, _) => (0, format!("epic: new went to the outbox for inbox-triage: agent-queue add --plan holds its phases until the verdict, which notes log --trace '{tag}' shows.")),
         (rc, _) => (EX_NO, format!("epic: new was not filed (notes exit {rc}). Fix the plan (name the twin on the epic: line), then run: notes ptask {board} add -- \"{text}\", and write its id on the epic: line. Output: {out}")),
@@ -405,7 +394,7 @@ mod tests {
         let outbox = Fake::new(&[("ptask", 4, "")]);
         let (rc, out) = propose(&outbox, &ps[1], "ar", "t");
         assert!(rc == 0 && out.contains("went to the outbox"), "{out}");
-        let no_id = Fake::new(&[("ptask", 0, "added <!-- id:Gm-1 -->")]);
+        let no_id = Fake::new(&[("ptask", 0, "added <!-- id:gm-1z -->")]);
         let (rc, out) = propose(&no_id, &ps[1], "ar", "t");
         assert!(
             rc == EX_NO && out.contains("its id was not in the output"),
@@ -425,10 +414,6 @@ mod tests {
         // an id the plan cannot take, or no plan, settles nothing
         assert!(!settle(&ps[1], "Gm-1"));
         assert!(!settle("/no/such/plan.md", "gm-1"));
-        assert_eq!(
-            filed_id("x <!-- id:ab-1-2 --> <!-- id:cd-3 -->"),
-            Some("cd-3")
-        );
     }
 
     #[test]
