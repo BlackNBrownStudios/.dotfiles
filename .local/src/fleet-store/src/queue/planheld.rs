@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// One held add.
-pub(crate) struct Held {
+pub struct Held {
     file: PathBuf,
     pub plan: String,
     pub project: String,
@@ -92,7 +92,7 @@ pub(super) fn hold(a: &Args, plan: &str, project: &str) {
 }
 
 /// Every held add, in file name order; a file that is no record is said and left.
-pub(crate) fn all() -> Vec<Held> {
+pub fn all() -> Vec<Held> {
     dir().map_or_else(
         |e| {
             eprintln!("agent-queue: the held adds cannot be read: {e}");
@@ -138,18 +138,18 @@ pub(super) fn forget(plan: &str) {
 }
 
 impl Held {
-    pub(crate) fn forget(&self) {
+    pub fn forget(&self) {
         let _ = std::fs::remove_file(&self.file);
     }
 
     /// How long ago the gate last held it: each hold writes the record again.
-    pub(crate) fn since_held(&self) -> Duration {
+    pub fn since_held(&self) -> Duration {
         let held = std::fs::metadata(&self.file).and_then(|m| m.modified());
         held.ok().and_then(|t| t.elapsed().ok()).unwrap_or_default()
     }
 
     /// Whether the record still stands: the gate drops it when it refuses the plan ([`forget`]).
-    pub(crate) fn stands(&self) -> bool {
+    pub fn stands(&self) -> bool {
         self.file.exists()
     }
 }
