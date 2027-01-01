@@ -89,12 +89,14 @@ pub mod propose;
 pub mod quarantine_expiry;
 pub mod questions;
 pub mod queue;
+pub mod rbw_put;
 pub mod release_cut;
 pub mod release_state;
 pub mod request;
 pub mod requeue;
 pub mod research;
 pub mod retired;
+pub mod rgs;
 pub mod row_tags;
 pub mod run;
 pub mod runtypes;
@@ -192,6 +194,41 @@ pub(crate) fn exec_rc(e: &std::io::Error) -> i32 {
     } else {
         126
     }
+}
+
+/// `$(cmd 2>&1 </dev/null)`: the exit as bash reads it (127 or 126 for one that would not start,
+/// with the error as its text) and both streams in the order written, trailing newlines cut.
+/// The one reader of a command's merged output: wave_roll, autopull and user_units_failed call it.
+pub(crate) fn joined(c: &mut std::process::Command) -> (i32, String) {
+    use std::process::Stdio;
+    let Ok((mut r, w)) = std::io::pipe() else {
+        return (126, String::new());
+    };
+    let Ok(w2) = w.try_clone() else {
+        return (126, String::new());
+    };
+    c.stdin(Stdio::null()).stdout(w).stderr(w2);
+    let child = fleet_base::spawn(c);
+    // The parent's copies of the write end go, or the read never ends.
+    c.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = match child {
+        Ok(ch) => ch,
+        Err(e) => {
+            return (
+                exec_rc(&e),
+                format!("{}: {e}", c.get_program().to_string_lossy()),
+            )
+        }
+    };
+    let mut b = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut r, &mut b);
+    let rc = child.wait().map(rc_of).unwrap_or(1);
+    (
+        rc,
+        String::from_utf8_lossy(&b)
+            .trim_end_matches('\n')
+            .to_string(),
+    )
 }
 
 /// `${K:-default}`.

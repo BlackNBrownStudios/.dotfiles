@@ -450,3 +450,18 @@ required-features = ["front"]
 name = "tmux-close"
 path = "src/bin/tmux-close.rs"
 required-features = ["front"]
+
+[[bin]]
+name = "forgejo-token"
+path = "src/bin/forgejo-token.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "rgs"
+path = "src/bin/rgs.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "rbw-put"
+path = "src/bin/rbw-put.rs"
+required-features = ["front"]
