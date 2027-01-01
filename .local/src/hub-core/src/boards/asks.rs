@@ -88,6 +88,8 @@ pub struct Ask {
     /// The answer judge's level (`self`, `repo`, `fleet` or `critical`); empty for an ask it never
     /// levelled (a gate sent past it, a floor approval, one judged before levels).
     pub judge_level: String,
+    /// The store's shared test says its check settles a machine wait.
+    pub machine_wait: bool,
 }
 
 impl Ask {
@@ -209,6 +211,7 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
                 judge_line: Shown::default(),
                 audit_of: col(32),
                 judge_level: col(33),
+                machine_wait: at(34) == "true",
             };
             a.judge_line = Shown::note(&a.judge_words());
             Some(a)

@@ -448,9 +448,10 @@ pub fn waits_turn(slug: &str, priority: &str) -> Option<String> {
 
 /// The dispatch hold a pass reads (fleet-dispatch's dispatch_hold: the dispatch stage's hold, or a
 /// restore walk reopening sessions) keeps agent-queue from starting these items itself, at add or when
-/// a start it asked for is taken (events.rs); a failing agent-hold holds. The one place both check it.
-pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
-    let why = crate::stage_hold::dispatch_hold(&w.hold_bin, &["--no-caller"]);
+/// a start it asked for is taken (events.rs); a failing agent-hold holds. The stage's hold alone keeps no
+/// `review`. The one place both check it.
+pub fn dispatch_held(w: &World, slugs: &str, review: bool) -> Option<String> {
+    let why = crate::stage_hold::dispatch_hold(&w.hold_bin, &["--no-caller"], review);
     (!why.is_empty()).then(|| {
         format!("agent-queue: no start while dispatch is held or a restore runs ({why}), so {slugs} stays queued for the next dispatch pass")
     })
@@ -471,7 +472,7 @@ pub(super) fn start_at_add(s: &Setting, w: &World, file: &str, slug: &str, prior
         println!("agent-queue: {slug} waits its turn ({h}), so a dispatch pass starts it");
         return;
     }
-    if let Some(m) = dispatch_held(w, slug) {
+    if let Some(m) = dispatch_held(w, slug, store::is_review(Path::new(file))) {
         eprintln!("{m}");
         return;
     }

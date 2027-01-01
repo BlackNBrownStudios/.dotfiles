@@ -12,8 +12,8 @@ use super::reap::{
 };
 use super::recycle::warn;
 use super::state::{self, Work};
-use super::{git, git_ok, repo, rows};
-use agent_core::forge::remote::main_checkout;
+use super::{git_ok, repo, rows};
+use agent_core::forge::remote::{git, main_checkout};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
