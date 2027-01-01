@@ -899,9 +899,9 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
     g(public, &["commit", "-qm", "the suite runs agent-core"]);
 }
 
-/// No tests.yml run on any sha: GitHub's empty list.
+/// No run kept a fleet-bin artifact: GitHub's empty list.
 fn no_ci(s: &Script) {
-    s.ok("actions/workflows/tests.yml", "");
+    s.ok("actions/artifacts?name=fleet-bin", "");
 }
 
 /// The gate's refusal for REV, whose agent-core no CI build fits for WHY: it names the remedy and built nothing.
@@ -981,12 +981,12 @@ fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not
     let mut f = Fx::new("ov-ci-502");
     core_head(&f);
     let s = script();
-    s.on("actions/workflows/tests.yml", 1, "", "HTTP 502");
+    s.on("actions/artifacts?name=fleet-bin", 1, "", "HTTP 502");
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     let why = f.refused();
     assert!(
         why.contains(&format!(
-            "reading the tests.yml runs on {}: HTTP 502",
+            "reading the fleet-bin artifacts for {}: HTTP 502",
             short(&head)
         )),
         "{why}"
@@ -1003,7 +1003,6 @@ fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
         str::to_string,
     );
     ci_run_on(s, &head, "11", fleet);
-    s.ok("actions/workflows/tests.yml", "");
 }
 
 /// tests.yml run ID on SHA kept a fleet-bin artifact built from FLEET, the git id of `.local/src/fleet`.
@@ -1071,7 +1070,6 @@ fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_onc
         "actions/artifacts?name=fleet-bin",
         &format!("{head} 11 false"),
     );
-    s.ok("actions/workflows/tests.yml", "");
     let root = f.root();
     let staged = Rc::new(RefCell::new(None));
     let seen = Rc::clone(&staged);
@@ -1150,7 +1148,6 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
         &s,
         &[(&base[..], "12", fleet), (&head[..], "11", "0".repeat(40))],
     );
-    s.ok("actions/workflows/tests.yml", "");
     let said = f.passed();
     assert!(said.contains("is behind origin/main"), "{said}");
     assert_eq!(
@@ -1212,7 +1209,6 @@ fn a_head_behind_a_main_that_moved_fleet_again_lands_on_the_heads_run_when_the_b
         &s,
         &[(&base[..], "12", base_fleet), (&head[..], "11", head_fleet)],
     );
-    s.ok("actions/workflows/tests.yml", "");
     let said = f.passed();
     assert!(said.contains("is behind origin/main"), "{said}");
     assert!(
@@ -1241,7 +1237,6 @@ fn a_head_behind_main_whose_base_tip_has_no_build_of_its_own_is_still_refused() 
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     let s = script();
     ci_run_on(&s, &head, "11", "0".repeat(40));
-    s.ok("actions/workflows/tests.yml", "");
     let why = f.refused();
     assert!(
         why.contains("has no CI build of the same inputs (run 11: .local/src/fleet is"),
@@ -1334,7 +1329,6 @@ fn onto_port(f: &mut Fx) -> String {
 fn port_runs(s: &Script, tip: &str) {
     ci_run_on(s, tip, "21", "0".repeat(40));
     s.ok("tests.yml/dispatches", "");
-    s.ok("actions/workflows/tests.yml", "");
 }
 
 /// The refusal for the port tip TIP, which run 21 does not fit, naming REMEDY.
@@ -1397,7 +1391,6 @@ fn a_pr_onto_a_port_branch_lands_on_the_dispatched_build_of_its_tip_and_builds_n
         &["rev-parse", &format!("{tip}:.local/src/fleet")],
     );
     ci_run_on(&s, &tip, "22", fleet);
-    s.ok("actions/workflows/tests.yml", "");
     let said = f.passed();
     assert_eq!(
         said.matches("is tests.yml run 22's build of the same inputs, so it builds nothing here")
@@ -1433,7 +1426,6 @@ fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_mai
         artifact(args.last().unwrap(), &fleet);
         g(&private, &["push", "-q", "origin", &push]);
     });
-    s.ok("actions/workflows/tests.yml", "");
     let said = f.passed();
     let pass = format!(
         "the queue doc suites pass with #42 against private main {}",

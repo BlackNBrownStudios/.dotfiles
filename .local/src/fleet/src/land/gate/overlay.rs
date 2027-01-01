@@ -205,6 +205,8 @@ struct Trees<'a> {
     seen: HashMap<(String, String), BTreeSet<String>>,
     /// Set once a CI build of the base tip's own inputs fit it (`ci_core`), the proof `behind` asks for.
     base_fit: std::cell::Cell<bool>,
+    /// The runs `ci_runs` found for the base tip and the head, read once for both trees the gate builds (`ci_core`).
+    runs: std::cell::OnceCell<Result<HashMap<String, String>, String>>,
 }
 
 impl Drop for Trees<'_> {
@@ -268,6 +270,7 @@ impl<'a> Trees<'a> {
             gone,
             seen: HashMap::new(),
             base_fit: std::cell::Cell::new(false),
+            runs: std::cell::OnceCell::new(),
         };
         let clone = |from: &str, to: &str| {
             git(&[
@@ -503,9 +506,10 @@ impl<'a> Trees<'a> {
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
         let (mut shas, mut ids, mut whys) = (Vec::new(), Vec::new(), Vec::new());
         let mut head_run = None;
-        let wanted = [rev, self.base.as_str(), self.c.head.as_str()];
-        let runs = ci_runs(self.conf, &wanted);
-        for sha in wanted {
+        // REV is the base tip, the head, or the tree `merged` wrote, which has no run: asking for that one would read every page.
+        let (base, head) = (self.base.as_str(), self.c.head.as_str());
+        let runs = self.runs.get_or_init(|| ci_runs(self.conf, &[base, head]));
+        for sha in [rev, base, head] {
             if shas.contains(&sha) {
                 continue;
             }
@@ -783,7 +787,7 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
 /// The newest run that kept an unexpired `fleet-bin` artifact, for each of SHAS that has one, from ONE read of the
 /// repo's artifact list (newest first, up to [`ARTIFACT_PAGES`] pages, stopping once every sha is found); Err when the
 /// list could not be read. Why: the runs list plus one artifacts read per run made 1+N App reads per sha, 2285 a day
-/// (ar-13150); the artifact names its run's head sha, so one list answers all three shas.
+/// (ar-13150); the artifact names its run's head sha, so one list answers every sha.
 fn ci_runs(conf: &Conf, shas: &[&str]) -> Result<HashMap<String, String>, String> {
     let repo = &conf.repo;
     let mut found: HashMap<String, u64> = HashMap::new();
