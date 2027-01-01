@@ -497,7 +497,7 @@ CALLERS
   assert_failure 6
   assert_output --partial 'start: far is still live in a Claude conversation on razer-laptop, where it last ran; it stays queued'
   assert_not_called 'wt new'
-  grep -q 'host-claude-live' "$NOTES_FIXTURE/calls.log" || fail "razer-laptop was not asked for its Claude"
+  grep -q 'host-claudes' "$NOTES_FIXTURE/calls.log" || fail "razer-laptop was not asked for its Claude"
   [ -n "$(qitem queued far)" ] || fail "the refused item left the queue"
   # NEGATIVE CONTROL: once that conversation ends there, the same start goes ahead.
   rm "$WORKER_HOME/.claude/sessions/$$.json"

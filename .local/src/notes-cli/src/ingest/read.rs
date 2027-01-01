@@ -3,17 +3,17 @@
 use super::*;
 use std::fs;
 
-/// Every event on `day` (`YYYY-MM-DD`), oldest first. A line that does not parse is skipped.
-/// `ts` is serialized first, so a line from another day is passed over without parsing it:
-/// `notes today` reads this on every shell start. Only tests read it whole.
+/// Every event on local `day` (`YYYY-MM-DD`), oldest first. A line that does not parse is skipped.
 #[cfg(test)]
 pub fn on_day(p: &Profile, day: &str) -> Vec<Event> {
     read_day(p, day).0
 }
 
 pub(super) fn read_day(p: &Profile, day: &str) -> (Vec<Event>, Vec<Reject>) {
-    let head = format!("{{\"ts\":\"{day}");
-    read(p, |l| l.starts_with(&head))
+    let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok();
+    read(p, |l| {
+        stamp(l).is_some_and(|t| Some(t.with_timezone(&chrono::Local).date_naive()) == day)
+    })
 }
 
 /// Every event the record holds, oldest first.
@@ -28,10 +28,10 @@ pub fn matching(p: &Profile, keep: impl Fn(&str) -> bool) -> Vec<Event> {
 }
 
 pub(super) fn read_since(p: &Profile, days: i64) -> (Vec<Event>, Vec<Reject>) {
-    let cut = (chrono::Local::now() - chrono::Duration::days(days - 1))
-        .format("%Y-%m-%d")
-        .to_string();
-    read(p, |l| l.get(7..17).is_some_and(|d| d >= &cut[..]))
+    let cut = chrono::Local::now().date_naive() - chrono::Duration::days(days - 1);
+    read(p, |l| {
+        stamp(l).is_some_and(|t| t.with_timezone(&chrono::Local).date_naive() >= cut)
+    })
 }
 
 /// A line of the record that does not read as an event (a torn write), as `notes log --json`
