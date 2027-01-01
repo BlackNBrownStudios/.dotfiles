@@ -74,21 +74,8 @@ const outboxOpen = () => st.arg === "outbox";
 
 // The Decisions' one reply, the control the briefing's line names (hub_core::action_table
 // `batch-take`): each ask of today's batch answered with its pick; one with no pick stays for its card.
-function takeAll() {
-  const t = fcs.take || {};
-  const said = t.err ? errPanel(t.err) : t.out ? `<div class="muted">${esc(t.out)}</div>` : "";
-  return `<div class="opts"><button class="btn sm" data-f="take"${pendingAttrs("focus:take")}>Take all picks</button></div>${said}`;
-}
-
-async function takePicks() {
-  if (mutating("focus:take")) return;
-  const t = fcs.take = {};
-  renderFocus();
-  const r = await mutate({ action: "batch-take", pending: "focus:take", ask: "Answer each ask of today's Decisions with its pick? Open asks park at the next batch.", say: (m) => { t.err = m; } });
-  if (!r && !t.err) { fcs.take = null; return renderFocus(); }
-  if (r) t.out = r.output || "Took each pick.";
-  await refreshFocus();
-}
+const takeAll = () => `<div class="opts">${actBar("focus:take", ["batch-take"], {}, refreshFocus,
+  { ask: "Answer each ask of today's Decisions with its pick? Open asks park at the next batch." })}</div>`;
 
 // The day's briefing, read whole with the day, as an open fold; a day without one draws none.
 function briefFold() {
@@ -424,7 +411,7 @@ function rowMenu(l) {
       : `<input name="${esc(p.name)}" data-free value="${esc(typed[p.name] || "")}" placeholder="${esc(p.name)}" aria-label="${esc(p.name)}" autocomplete="off" size="8">`).join("");
     return `<form class="tactf" data-id="act:${esc(a.name)}" data-act-name="${esc(a.name)}" title="${esc(a.describe)}">${fields}<button class="btn sm">${esc(a.label)}</button></form>`;
   }).join("");
-  return `<div class="tmenu" data-menu="${m.n}"><span class="muted">${esc(m.line.replace(TASK, "").trim())}</span>${forms}<button class="btn sm" data-f="menu-close">Close</button></div>`;
+  return `<div class="tmenu" data-menu="${m.n}"><span class="muted">${esc(m.line.replace(TASK, "").trim())}</span>${forms}<button class="btn sm" data-f="menu-close">Close</button>${actSlot(rowAskKey(m))}</div>`;
 }
 
 // What an action printed, and when it is a note it made (a zettel or meeting path in the vault),
@@ -438,23 +425,40 @@ function didLine(out) {
 }
 
 const ROW_GONE = /no open focus item matches/;
-// Runs a notes row of the action table with `params` through mutate, asking first when the row
-// says to; then reads the note again and says what it printed or why it refused. True when it ran.
+// Runs a notes row of the action table that asks nothing, with `params`. True when it ran.
 async function runAction(name, params) {
-  const a = [...actsOn("daily"), ...actsOn("focus")].find((x) => x.name === name);
-  if (!a || refusedBusy()) return false;
-  const q = `${a.label}: ${a.describe}?`;
-  const ask = { no: null, once: q, twice: [q, `Sure? ${a.label} cannot be undone here.`] }[a.confirm];
+  if (!abRow(name) || refusedBusy()) return false;
   let err = null;
-  const res = await mutate({ action: name, params, ask, pending: "focus:note", say: (m) => { err = m; } });
+  const res = await mutate({ action: name, params, pending: "focus:note", say: (m) => { err = m; } });
   if (!res && !err) return false;
+  await ranAction(err, res);
+  return !err;
+}
+// Reads the note again after a run, then says what it printed or why it was refused.
+async function ranAction(err, res) {
   // A refusal keeps the menu and what was typed in it, so the reader fixes it and sends again,
   // unless it says the row is gone (notes-cli focus_move.rs): then there is nothing to fix.
   fcs.undo = null; if (!err || ROW_GONE.test(err)) fcs.menu = null;
   await refreshFocus();
   fcs.err = err; fcs.did = err ? null : didLine(res.output);
   redraw();
-  return !err;
+}
+// A row's action that asks first, on the open menu's bar (actbar.js), with the form's fields as
+// sent: a refusal keeps the question, unless the row is gone or its menu shut.
+const rowAskKey = (m) => `focus:row:${m.line}`;
+function rowAsk(m, a, params) {
+  if (refusedBusy()) return;
+  fcs.err = fcs.did = null;
+  actAsk(rowAskKey(m), a.name, Object.fromEntries(a.params.map((p) => [p.name, params[p.name] ?? ""])), null, {
+    ask: `${a.label}: ${a.describe}?`, pending: "focus:note", draw: redraw, done: (r) => ranAction(null, r),
+    fail: (why) => { if (!ROW_GONE.test(why) && fcs.menu?.line === m.line) return false; ranAction(why); return true; },
+  });
+}
+// A question about what the form no longer says, or from the last time its menu was open, is dropped.
+function rowAskDrop() {
+  if (!fcs.menu || mutating("focus:note")) return;
+  const key = rowAskKey(fcs.menu);
+  abForget(key); abPaint(key);
 }
 
 // Undo writes the note back as it was, over the hash the remove left; a change since writes nothing.
@@ -487,6 +491,7 @@ $("d-note").addEventListener("click", (e) => {
     const n = Number(act.dataset.act);
     // The row is named by its line as drawn now, so a change before the click is no match.
     fcs.menu = fcs.menu && fcs.menu.n === n ? null : { n, line: (fcs.data.note.markdown.split("\n")[n] || "").trimEnd() };
+    rowAskDrop();
     renderFocus();
     return;
   }
@@ -494,7 +499,6 @@ $("d-note").addEventListener("click", (e) => {
   if (!b) return;
   const f = b.dataset.f;
   if (f === "refresh") refreshFocus();
-  else if (f === "take") takePicks();
   else if (f === "undo") undoRemove();
   else if (f === "menu-close") { fcs.menu = null; renderFocus(); }
   else if (f === "rendered" || f === "raw") { fcs.raw = f === "raw"; fcs.copied = false; renderFocus(); }
@@ -545,6 +549,8 @@ function runRowAction(form) {
   }
   const why = rowRefused(form.dataset.actName, params);
   if (why) { fcs.err = why; fcs.did = null; renderFocus(); return Promise.resolve(false); }
+  const a = abRow(form.dataset.actName);
+  if (a && a.confirm !== "no") { rowAsk(m, a, params); return Promise.resolve(false); }
   return runAction(form.dataset.actName, params);
 }
 // What the table would refuse in a row's form, said before any confirm (hub-core notes.rs `mv`).
@@ -558,6 +564,7 @@ const keepMenuField = (ev) => {
   const f = ev.target.closest && ev.target.closest("form.tactf"), m = fcs.menu;
   if (!f || !m || !ev.target.name) return;
   ((m.vals ||= {})[f.dataset.actName] ||= {})[ev.target.name] = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value;
+  rowAskDrop();
 };
 $("d-note").addEventListener("change", keepMenuField);
 $("d-note").addEventListener("input", (ev) => {

@@ -18,8 +18,6 @@ function held(o = {}) {
     if (k && (o.wait || []).includes(k)) return new Promise((done) => waiting.push(() => done(ok(o.reads[k]))));
     return k ? Promise.resolve(ok(o.reads[k])) : base(path, init);
   };
-  p.ctx.confirm = () => true;
-  p.ctx.prompt = () => "x";
   if (o.setup) p.run(o.setup);
   const free = async () => { for (const w of writes.splice(0)) w.go(); await p.settle(); };
   const freeReads = async () => { for (const go of waiting.splice(0)) go(); await p.settle(); };
@@ -58,6 +56,10 @@ async function midWrite(c) {
   if (c.lock) free(after, c.lock, `${c.id}: and frees ${c.lock}`);
   return h;
 }
+
+// Action-table rows, each asked once, as a bar draws them; `target` is the one param they take.
+const acts = (...names) => `AB.rows = ${JSON.stringify(names.map((name) => ({ name, label: name, describe: name, confirm: "once", on: "x", params: [{ name: "target", kind: "word", required: false }] })))}; `;
+const yes = (key) => `abPress("${key}", { abgo: "" })`;
 
 const NIGHT = `hst.night = { rows: [{ name: "W", fix: { project: "p", task: "t" }, details: [], link: "#", level: "bad", line: { role: "note", text: "" } }] }`;
 const DEMO = `({ profile: "personal", name: "demo", dispatch: "on", intake: "open", inbox: "on", prio: "normal" })`;
@@ -108,14 +110,14 @@ test("Settings: a project's switch spins and locks the project's others; a setti
     id: "set:pace.X:end:", start: `settingsAct("pace.X", "setting-end", { target: "pace.X", from: "" }, null, "set:pace.X:end:")`,
     draw: `setrowEnd({ key: "pace.X", source: "override", schedule: [{ value: "4", from: "", until: "", by: "", state: "In force", can_end: true }] })`,
   });
-  await midWrite({ id: "live:renew", start: `settingsRenew()`, draw: `VIEW_CTL["live-lease"]()` });
+  await midWrite({ id: "ab:live:lease", setup: acts("renew") + `VIEW_CTL["live-lease"](); abPress("live:lease", { abn: "renew" })`, start: yes("live:lease"), draw: `VIEW_CTL["live-lease"]()` });
   await midWrite({ id: "live:mode:calm", start: `settingsLiveAct("mode", "calm")`, draw: `liveButton("mode", "calm", "calm")` });
 });
 
 test("Flow: a rail switch spins and every other switch is locked until it answers", async () => {
   await midWrite({
     id: "rail:dispatch", lock: "rail:promote",
-    start: `railWrite("dispatch", "hold-release", { target: "dispatch" }, null, null, () => {})`,
+    setup: acts("hold-release") + `railAsk("rail:dispatch", "hold-release", { target: "dispatch" }, "Release dispatch?", null, () => {})`, start: yes("rail"),
     draw: `railSwitch({ key: "dispatch", switch: "release", label: "dispatch" }) + railSwitch({ key: "promote", switch: "hold", label: "promote" })`,
   });
 });
@@ -123,25 +125,25 @@ test("Flow: a rail switch spins and every other switch is locked until it answer
 test("Projects: a card's control spins and locks the card's others", async () => {
   await midWrite({
     id: "pact:personal/demo:target-clear", lock: "pact:personal/demo:version-release",
-    setup: `pst.data = { cards: [{ name: "demo", profile: "personal", version: "v1", on_time: { version: "v1", target_on: "2026-12-20" } }] }`,
-    start: `pAct("target-clear", "personal/demo")`, draw: `pActions(pCard("personal/demo"), { ladder: [] })`,
+    setup: acts("target") + `pst.data = { cards: [{ name: "demo", profile: "personal", version: "v1", on_time: { version: "v1", target_on: "2026-12-20" } }] }; pAct("target-clear", "personal/demo")`,
+    start: yes("pact:personal/demo"), draw: `pActions(pCard("personal/demo"), { ladder: [] })`,
   });
 });
 
 test("Triage: the clicked action spins and every other control of the inbox is locked", async () => {
-  await midWrite({ id: "tri:propose", lock: "tri:apply", setup: `tri.approved.add("h1")`, start: `triRun("intake-propose", {}, null, "tri:propose")`, draw: `viewCtl({ ctl: "inbox-review", target: "" })` });
+  await midWrite({ id: "tri:propose", lock: "tri:apply", setup: acts("intake-propose") + `tri.approved.add("h1"); triAsk(TRI_REVIEW, "intake-propose", { project: "" }, "Propose?", "tri:propose")`, start: yes("tri:review"), draw: `viewCtl({ ctl: "inbox-review", target: "" })` });
 });
 
 test("Releases: a flag's flip spins and locks every flip", async () => {
   const sw = (name, to) => `VIEW_CTL["rel-flip"]({ ctl: "rel-flip", target: "a/${name}", flip: { to: ${to}, confirm: false } })`;
   await midWrite({
-    id: "flip:a/X", lock: "flip:a/Y", setup: `flst.data = { page: [] }`, start: `flagsFlip("a/X", "false", false)`,
+    id: "flip:a/X", lock: "flip:a/Y", setup: `flst.data = { page: [] }`, start: `flagsFlip("a/X", "false")`,
     draw: `${sw("X", false)} + ${sw("Y", true)}`,
   });
 });
 
 test("Focus: Take all picks and the editor's Save spin", async () => {
-  await midWrite({ id: "focus:take", start: `takePicks()`, draw: `takeAll()` });
+  await midWrite({ id: "ab:focus:take", setup: acts("batch-take") + `takeAll(); abPress("focus:take", { abn: "batch-take" })`, start: yes("focus:take"), draw: `takeAll()` });
   // A refused save keeps the editor, so the draw after it is the same Save, free.
   const h = await midWrite({
     id: "focus:edit", fail: true, setup: `fcs.edit = { path: "n.md", rel: "n.md", target: "daily", orig: "a", base: "h0", text: "b", stale: null, err: null }`,
