@@ -720,6 +720,7 @@ stub_store_sync() {
 }
 
 @test "kubeconfig prints the scoped kubeconfig when it is readable, else kubectl's own" {
+  echo 'apiVersion: v1' >"$FLEET_KUBECONFIG_SCOPED"
   run "$FLEET_NODE" kubeconfig
   assert_success
   assert_output "$FLEET_KUBECONFIG_SCOPED"
