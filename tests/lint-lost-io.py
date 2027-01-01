@@ -29,7 +29,7 @@ import sys
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', '.local', 'lib')]  # python3 -I drops the script dir
 from rust_tests import is_rust_test_file  # noqa: E402  (.local/lib/rust_tests.py)
-from rust_text import FILE_TEST, ROOT, rust_code, rust_spans, strip_test_items, test_module_paths  # noqa: E402  (beside this script)
+from rust_text import FILE_TEST, ROOT, rust_code, strip_test_items, test_module_paths  # noqa: E402  (beside this script)
 
 BRACKET = re.compile(r'[()\[\]{}]')
 FN = re.compile(r'\bfn\s+(\w+)')
@@ -49,6 +49,12 @@ BIND = re.compile(r'\b(?:(?P<let>let)\s+(?P<pat>[^=;{}]+?)\s*=(?!=)|for\s+(?P<ea
 NAME = re.compile(r'\b[a-z_]\w*\b')
 NOT_BOUND = {'mut', 'ref', 'else', 'if', '_'}
 REASON = re.compile(r'//.*\blossy:\s*\S')
+TO_FILE = re.compile(r'\bwrite(?:ln)?!\s*\(\s*(?:&mut\s+)?(\w+)|\b(\w+)\s*\.\s*write_all\s*\(')
+# What may stand after a read and the calls chained on it.
+LINK = re.compile(r'\s*\.\s*\w+\s*(?:::\s*<[^()]*>\s*)?\(')
+BLOCK = re.compile(r'\s*\{')
+ENDS_FN = re.compile(r'\s*(?:\?|else\s*\{)')
+EMPTY_ARM = re.compile(r'(?:\bErr\s*\(\s*_\w*\s*\)|\b_)\s*=>\s*(?:String::new|Vec::new|vec!|None\b|[\w:]*default\()')
 
 
 def close(code, i):
@@ -129,10 +135,8 @@ class File:
             return True
         return False
 
-    def dropped(self, call, end):
-        """Whether the Result of the call at call, closed at end, goes nowhere."""
-        start = statement(self.code, call)
-        head = self.code[start:call]
+    def dropped(self, head, end):
+        """Whether the Result of a call closed at end, with head before it in its statement, goes nowhere."""
         if 'report_write' in head or re.match(r'\s*\?', self.code[end + 1:end + 40]):
             return False
         if re.match(r'let\s+_\s*(?::[^=]*)?=|(?:\w+\s*::\s*)*drop\s*\(', head):
@@ -141,11 +145,10 @@ class File:
 
     def check_write(self, call, end, what):
         self.seen['write'] += 1
-        if self.dropped(call, end):
-            start = statement(self.code, call)
-            if not self.excused(start, until(self.code, end + 1, ';')):
-                self.hits.add((self.line(start), f'write: {what} is dropped when it fails: pass it on, or report it '
-                                                 '(agent_core::files::report_write), or say why on a `// lossy:` comment'))
+        start = statement(self.code, call)
+        if self.dropped(self.code[start:call], end) and not self.excused(start, until(self.code, end + 1, ';')):
+            self.hits.add((self.line(start), f'write: {what} is dropped when it fails: pass it on, or report it '
+                                             '(agent_core::files::report_write), or say why on a `// lossy:` comment'))
 
     def binds(self, lo, hi):
         """(names, start, end, match) per binding in the code between: the names it sets and the span of the value."""
@@ -183,6 +186,10 @@ class File:
 
     def check_fn(self, lo, hi):
         """The faults in one fn body: a write through a file it opened, and a swallowed read it writes back."""
+        reads, calls = list(self.reader.finditer(self.code, lo, hi)), list(self.writer.finditer(self.code, lo, hi))
+        self.seen['read'] += len(reads)
+        if not (reads and calls or OPENED.search(self.code, lo, hi)):
+            return  # most fns: nothing below can find a fault, so their names are not followed
         opened, made, binds = set(), {}, list(self.binds(lo, hi))
         for names, start, end, _ in binds:
             if m := OPENED.search(self.code, start, end):
@@ -190,51 +197,51 @@ class File:
                 if m.group().startswith('File::create'):
                     made.update(dict.fromkeys(names, path_arg(self.code, self.words, m.end() - 1)[0]))
         writes = []  # (call, path, the span of what it writes)
-        for m in self.writer.finditer(self.code, lo, hi):
+        for m in calls:
             path, at = path_arg(self.code, self.words, m.end() - 1)
             if not re.search(r'append\w*\s*\($', m.group()):
                 writes.append((m.start(), path, at, close(self.code, m.end() - 1)))
-        for m in re.finditer(r'\bwrite(?:ln)?!\s*\(\s*(?:&mut\s+)?(\w+)|\b(\w+)\s*\.\s*write_all\s*\(', self.code[lo:hi]):
-            name, call = m[1] or m[2], lo + m.start()
+        for m in TO_FILE.finditer(self.code, lo, hi):
+            name, call = m[1] or m[2], m.start()
             end = close(self.code, self.code.index('(', call))
             if name in opened:
                 self.check_write(call, end, 'a write to a file opened here')
             if name in made:
-                writes.append((call, made[name], lo + m.end(), end))
+                writes.append((call, made[name], m.end(), end))
         for m in RENAME.finditer(self.code, lo, hi):
             tmp, at = path_arg(self.code, self.words, m.end() - 1)
             to = same_path(self.words[at + 1:close(self.code, m.end() - 1)].rstrip().rstrip(','))
             writes += [(m.start(), to, s, e) for _, p, s, e in writes if p == tmp]
-        for m in self.reader.finditer(self.code, lo, hi):
+        for m in reads:
             self.check_read(m, writes, binds)
+
+    def swallowed_from(self, m, head, end):
+        """Where the code that holds the read at m, closed at end, as if it were good starts; None when a failed one is handled."""
+        block = BLOCK.match(self.code, end)
+        if block and re.search(r'\bif\s+let\s+Ok\b', head):
+            return close(self.code, block.end() - 1)  # the block runs on a good read only
+        if block and re.search(r'\bmatch\s*$', head):
+            return end if EMPTY_ARM.search(self.code, end, close(self.code, block.end() - 1)) else None
+        swallowed = SWALLOWED.match(self.code, end)
+        if not swallowed:
+            return None
+        if not re.search(r'\.\s*ok\s*\(\s*\)$', swallowed.group()):
+            return end
+        chain = end
+        while link := LINK.match(self.code, chain):
+            chain = close(self.code, link.end() - 1) + 1
+        if ENDS_FN.match(self.code, chain):
+            return None
+        block = BLOCK.match(self.code, chain)
+        return close(self.code, block.end() - 1) if block and re.search(r'\bif\s+let\s+Some\b', head) else end
 
     def check_read(self, m, writes, binds):
         path, _ = path_arg(self.code, self.words, m.end() - 1)
         end = close(self.code, m.end() - 1) + 1
         start = statement(self.code, m.start())
-        head, after = self.code[start:m.start()], end
-        self.seen['read'] += 1
-        if m['fs']:
-            arms = re.compile(r'\s*\{').match(self.code, end)
-            swallowed = SWALLOWED.match(self.code, end)
-            if arms and re.search(r'\bif\s+let\s+Ok\b', head):
-                after = close(self.code, arms.end() - 1)  # the block runs on a good read only
-            elif arms and re.search(r'\bmatch\s*$', head):
-                if not re.search(r'(?:\bErr\s*\(\s*_\w*\s*\)|\b_)\s*=>\s*(?:String::new|Vec::new|vec!|None\b|[\w:]*default\()',
-                                 self.code[end:close(self.code, arms.end() - 1)]):
-                    return
-            elif not swallowed:
-                return
-            elif re.search(r'\.\s*ok\s*\(\s*\)$', swallowed.group()):
-                chain = end
-                while link := re.compile(r'\s*\.\s*\w+\s*(?:::\s*<[^()]*>\s*)?\(').match(self.code, chain):
-                    chain = close(self.code, link.end() - 1) + 1
-                if re.compile(r'\s*\?').match(self.code, chain):
-                    return  # the fn ends on a failed read
-                if re.compile(r'\s*else\s*\{').match(self.code, chain):
-                    return
-                if (arms := re.compile(r'\s*\{').match(self.code, chain)) and re.search(r'\bif\s+let\s+Some\b', head):
-                    after = close(self.code, arms.end() - 1)
+        after = self.swallowed_from(m, self.code[start:m.start()], end) if m['fs'] else end
+        if after is None:
+            return
         names = self.holders(m.start(), binds)
         for call, to, s, e in writes:
             if to != path or not (s <= m.start() < e or call > after and self.uses(names, s, e)):
@@ -252,7 +259,6 @@ class File:
             body = until(self.code, m.end(), '{;')
             if self.code[body:body + 1] == '{':
                 self.check_fn(body + 1, close(self.code, body))
-        return sorted(self.hits)
 
 
 def check_all(texts):
@@ -271,7 +277,7 @@ def check_all(texts):
     out = []
     for path, (text, code, words) in sorted(shipped.items()):
         f = File(path, text, code, words, writer, readers)
-        f.faults = f.check()
+        f.check()
         out.append(f)
     return out
 
@@ -332,7 +338,7 @@ def controls_hold():
     """Whether each planted fault is found, as its own kind and nothing else, and each planted good form passes."""
     def kinds(body):
         text = body if re.search(r'\bfn\b', body) else 'fn a(p: &Path) {\n' + body + '\n}'
-        return [what.split(':')[0] for f in check_all({'src/files.rs': FILES, 'src/control.rs': text}) for _, what in f.faults]
+        return [what.split(':')[0] for f in check_all({'src/files.rs': FILES, 'src/control.rs': text}) for _, what in f.hits]
     bad = [f'{kind}, {name}: wanted one, found {found}' for kind, cases in FAULTS.items() for name, body in cases.items()
            if (found := kinds(body)) != [kind]]
     bad += [f'good, {name}: found {found}' for name, body in GOOD.items() if (found := kinds(body))]
@@ -357,12 +363,12 @@ def main(argv):
         print(f'lint-lost-io: no Rust file read under {ROOT}', file=sys.stderr)
         return 1
     for f in seen:
-        for line, what in f.faults:
+        for line, what in sorted(f.hits):
             print(f'{f.path}:{line}: {what}')
     if argv:
         print(f"{len(seen)} files, {sum(f.seen['write'] for f in seen)} writes, {sum(f.seen['read'] for f in seen)} reads, "
-              f"{sum(f.reasons for f in seen)} lossy reasons, {sum(len(f.faults) for f in seen)} faults")
-    return 1 if any(f.faults for f in seen) else 0
+              f"{sum(f.reasons for f in seen)} lossy reasons, {sum(len(f.hits) for f in seen)} faults")
+    return 1 if any(f.hits for f in seen) else 0
 
 
 if __name__ == '__main__':
