@@ -94,6 +94,7 @@ impl Row for Action {
     const COLUMNS: &'static [&'static str] = &["when", "actor", "verb", "prio", "source", "text"];
     const STATES: &'static [&'static str] = &["all", "loud", "failed"];
     const FACETS: &'static [&'static str] = &["actor", "verb"];
+    const KEY: &'static [&'static str] = &["when", "actor", "text"];
     const LEAD: &'static str = "text";
     const GLANCE: &'static [&'static str] = &["when", "actor", "verb"];
 

@@ -33,7 +33,7 @@ use crate::reading;
 use crate::sections::{self, Sections};
 use crate::session_actions::{argv, Runner};
 use crate::spend_work::{Classes, Facts};
-use crate::table::{self, Keys, Row, Summary, Val, View};
+use crate::table::{self, Keys, Row, Sum, Summary, Val, View};
 
 mod evals;
 pub use evals::{evals_of, summed, Summed};
@@ -691,6 +691,10 @@ impl Row for Slice {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["harness", "model", "project", "kind", "work"];
+    const KEY: &'static [&'static str] = &[
+        "session", "title", "project", "harness", "model", "runner", "kind", "work", "account",
+    ];
+    const SUMS: &'static [(&'static str, Sum)] = &[("cost", Sum::Usd), ("tokens", Sum::Tokens)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -832,6 +836,18 @@ impl Row for Line {
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["model", "runner"];
+    const KEY: &'static [&'static str] = &[
+        "session", "tool", "skill", "kind", "work", "project", "harness", "model", "runner",
+    ];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("sessions", Sum::Count),
+        ("calls", Sum::Count),
+        ("tokens", Sum::Tokens),
+        ("cost", Sum::Usd),
+        ("landed", Sum::Count),
+        ("redo", Sum::Count),
+        ("reverts", Sum::Count),
+    ];
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &Option<String>| s.as_ref().map_or(Val::None, |s| Val::Text(s.clone()));
@@ -1456,8 +1472,6 @@ fn order_rows(
     let table = Summary {
         q: filter.q,
         state: String::new(),
-        sort: ord.sort,
-        dir: ord.dir,
         total,
         shown: rows.len(),
         states: Vec::new(),
@@ -1475,9 +1489,7 @@ fn order_rows(
             .into_iter()
             .filter(|f| !f.values.is_empty())
             .collect(),
-        links: vec![],
-        legend: None,
-        pager: None,
+        ..ord
     };
     (rows, shown_usd, table)
 }

@@ -2,7 +2,7 @@
 
 use super::{Account, Back, Burn};
 use crate::display::Shown;
-use crate::table::{Keys, Row, Val};
+use crate::table::{Keys, Row, Sum, Val};
 
 impl Burn {
     /// The top-level rows under `k`, `per` a page: the web lists no nested row (the pool's keys
@@ -40,6 +40,8 @@ impl Row for Account {
     const STATES: &'static [&'static str] =
         &["all", "over", "no room", "unreadable", "stale", "idle"];
     const FACETS: &'static [&'static str] = &["kind"];
+    const KEY: &'static [&'static str] = &["source"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("cost_24h", Sum::Usd)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "source";
     const GLANCE: &'static [&'static str] = &["used", "gone", "room"];
