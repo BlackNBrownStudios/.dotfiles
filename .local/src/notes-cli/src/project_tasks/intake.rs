@@ -373,15 +373,9 @@ fn inbox_unready(p: &Profile, log: &Logger, d: &Draft, block: &[String]) -> Resu
 
 /// Write `d`'s checked `block` on its sheet, print it and record its `added` event.
 fn write_row(p: &Profile, log: &Logger, d: &Draft, block: Vec<String>) -> Result<i32> {
-    let &Intake {
-        name,
-        text,
-        lane,
-        writer,
-        ..
-    } = &d.row;
+    let row = &d.row;
     // Checked once the row is final: a standing row's linked add reports it itself.
-    let overlaps = super::overlap::overlap(p, name, text, writer);
+    let overlaps = super::overlap::overlap(p, row.name, row.text, row.writer);
     // A frozen release window takes a new row only through its interrupt lane (window::route).
     let block = crate::window::admit(&d.proj_dir, d.cur, block);
     let new = md::insert_under_heading(&d.content, sheet::TASKS, &block);
@@ -389,9 +383,9 @@ fn write_row(p: &Profile, log: &Logger, d: &Draft, block: Vec<String>) -> Result
     note_ids(&d.proj_dir, &block)?;
     log.info(
         "ptask",
-        &format!("added to {} ({})", d.path.display(), name),
+        &format!("added to {} ({})", d.path.display(), row.name),
     );
-    let mut ev = added_event(writer, name, lane, &block[0], d.want);
+    let mut ev = added_event(row.writer, row.name, row.lane, &block[0], d.want);
     ev.overlaps = overlaps;
     crate::ingest::record(p, &ev);
     for l in &block {
