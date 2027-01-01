@@ -30,7 +30,7 @@ pub fn queue_stats(now: i64) -> Option<String> {
     let mut argv = io::words(&conf::get("BENCH_QUEUE_STATS_CMD"));
     argv.extend(["--since".into(), clock::local_day(now - days * 86400)]);
     let (_, text) = sources_read::read_cached(None, &argv);
-    match io::store_quiet(&["queue-stats".into()], text.as_bytes()) {
+    match crate::bench::cli::answer(&["queue-stats".into()], text.as_bytes(), true) {
         (0, s) => Some(s.trim_end_matches('\n').to_string()),
         _ => None,
     }
@@ -117,7 +117,7 @@ pub fn sizes_run(now: i64, flags: &[String], cache: &Cache) -> i32 {
         conf::get("BENCH_ROADMAP_CMD"),
     ]);
     args.extend(flags.iter().cloned());
-    let (rc, text) = io::store(&args, b"");
+    let (rc, text) = crate::bench::cli::answer(&args, b"", false);
     io::out(&text);
     rc
 }

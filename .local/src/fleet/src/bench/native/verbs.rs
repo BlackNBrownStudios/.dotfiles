@@ -80,9 +80,10 @@ fn queue(args: &[String]) -> i32 {
         io::out(&(stats + "\n"));
         return 0;
     }
-    let (rc, text) = io::store(
+    let (rc, text) = crate::bench::cli::answer(
         &["queue-line".into(), "--days".into(), io::s(days)],
         format!("{stats}\n").as_bytes(),
+        false,
     );
     io::out(&text);
     rc
@@ -143,9 +144,10 @@ fn requests_run(json: bool, since: Option<i64>) -> i32 {
         return 1;
     }
     // Done items go back to the oldest live chain as well as to T: an earlier phase holds its report.
-    let (rc, first) = io::store(
+    let (rc, first) = crate::bench::cli::answer(
         &["requests-first".into(), "--since".into(), io::s(since)],
         items.as_bytes(),
+        false,
     );
     if rc != 0 {
         return 1;
@@ -196,7 +198,7 @@ fn requests_print(since: i64, json: bool, items: &str) -> i32 {
     if json {
         call.push("--json".into());
     }
-    let (rc, text) = io::store(&call, b"");
+    let (rc, text) = crate::bench::cli::answer(&call, b"", false);
     io::out(&text);
     rc
 }
@@ -361,7 +363,7 @@ fn churn_run(days: String, check: bool, mode: &str) -> i32 {
         "--merges".into(),
         merges_file.arg(),
     ]);
-    let (rc, text) = io::store(&call, b"");
+    let (rc, text) = crate::bench::cli::answer(&call, b"", false);
     io::out(&text);
     rc
 }
@@ -443,7 +445,7 @@ fn inflow_run(project: String, days: String, json: bool) -> i32 {
     if json {
         call.push("--json".into());
     }
-    let (rc, text) = io::store(&call, b"");
+    let (rc, text) = crate::bench::cli::answer(&call, b"", false);
     io::out(&text);
     rc
 }

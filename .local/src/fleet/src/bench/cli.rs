@@ -61,7 +61,7 @@
 
 use super::{board, churn, flow, kpi, live, native, progress, queue, routes, sample};
 use crate::queue::requests;
-use crate::stream;
+use crate::stream::{self, Errs};
 use fleet_base::call::Call;
 use fleet_base::json;
 use std::path::Path;
@@ -460,6 +460,7 @@ const SWITCHES: [&str; 12] = [
     "--firing",
 ];
 
+/// The store op `args` names: its status.
 pub fn run(args: &[String]) -> i32 {
     match Call::parse(args, &SWITCHES).map_err(Fail::Usage).and_then(
         |c| match super::native::answer(&c) {
@@ -480,6 +481,14 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
+/// The op `args` names answered in this process, `input` as its stdin: its status and what it
+/// printed. What it says on stderr is the caller's, dropped when `quiet`.
+pub fn answer(args: &[String], input: &[u8], quiet: bool) -> (i32, String) {
+    let errs = if quiet { Errs::Dropped } else { Errs::Shown };
+    let ran = stream::run(input, errs, || run(args));
+    (ran.rc, String::from_utf8_lossy(&ran.out).into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,6 +496,23 @@ mod tests {
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn answer_reads_its_input_and_returns_what_the_op_printed_without_a_process() {
+        let args = ["queue-stats".to_string()];
+        let stats = br#"{"done":{"n":1},"by_project":{"a":1}}"#;
+        let (rc, out) = answer(&args, stats, true);
+        assert_eq!(rc, 0);
+        assert_eq!(out, "{\"done\":{\"n\":1},\"by_project\":{\"a\":1}}\n");
+        let (rc, out) = answer(&args, b"{}", true);
+        assert_eq!(
+            (rc, out.as_str()),
+            (1, ""),
+            "no stats: a refusal prints nothing"
+        );
+        let (rc, _) = answer(&args, stats, true);
+        assert_eq!(rc, 0, "a refusal leaves no input or output held");
     }
 
     #[test]

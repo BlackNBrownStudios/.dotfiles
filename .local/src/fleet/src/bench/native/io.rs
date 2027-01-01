@@ -1,7 +1,6 @@
 //! What the native verbs share: a run's read cache, the clock, `say`, and a store op run in this process.
 
 use crate::bench::{board, items, sources_read};
-use crate::stream::{self, Errs};
 use fleet_base::clock;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -158,22 +157,6 @@ impl Drop for Temp {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
-}
-
-/// The store op `args` names, run here with `input` on its stdin: its status and stdout. Its stderr is the
-/// caller's.
-pub fn store(args: &[String], input: &[u8]) -> (i32, String) {
-    run_store(args, input, Errs::Shown)
-}
-
-/// `store` with the op's stderr dropped.
-pub fn store_quiet(args: &[String], input: &[u8]) -> (i32, String) {
-    run_store(args, input, Errs::Dropped)
-}
-
-fn run_store(args: &[String], input: &[u8], errs: Errs) -> (i32, String) {
-    let r = stream::run(input, errs, || crate::bench::cli::run(args));
-    (r.rc, String::from_utf8_lossy(&r.out).into_owned())
 }
 
 /// A command's stdout when it exits 0, its stdin and stderr closed.
