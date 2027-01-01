@@ -101,7 +101,8 @@ fn refuse_existing(folder: &str, name: &str) -> Result<(), String> {
 /// `rbw add` under script(1), this binary as its editor writing body into the entry, then `rbw sync`.
 fn add(folder: &str, name: &str, body: &[u8]) -> Result<(), String> {
     let src = Private::new(body).map_err(|e| format!("temp file: {e}"))?;
-    let me = std::env::current_exe().map_err(|e| format!("cannot find this binary: {e}"))?;
+    let me =
+        fleet_base::checkout::own_exe().map_err(|e| format!("cannot find this binary: {e}"))?;
     let add = format!(
         "rbw add --folder {} {}",
         shell_quote(folder),
