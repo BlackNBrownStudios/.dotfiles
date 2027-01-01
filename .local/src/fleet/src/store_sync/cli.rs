@@ -5,6 +5,10 @@ use super::{drivers, renumber};
 
 /// git's own auto gc threshold, which `gc` runs at while it turns auto gc off for every other git.
 const GC_AUTO: &str = "6700"; // mechanism: git's default threshold, not an operator choice
+/// The delta search holds a window of whole objects per thread, and git's defaults are a thread per core and no window
+/// limit: 24 threads held 4.1G, and the OOM killer took the gc on a 6G slice (ar-13296). Measured on that 4G store with
+/// 27k loose objects: 3.9G anon at the defaults, 0.8G with these, in 75s instead of 39s.
+const GC_BOUNDS: [&str; 4] = ["-c", "pack.threads=2", "-c", "pack.windowMemory=256m"]; // mechanism: the memory bound store-gc.service's MemoryMax rests on
 
 /// The `store-sync` binary: its exit code.
 pub fn run(args: &[String]) -> i32 {
@@ -74,15 +78,9 @@ fn gc(run: &Run, args: &[String]) -> R<i32> {
         crate::env_set("STORE_SYNC_GC_AUTO").unwrap_or_else(|| GC_AUTO.into())
     );
     let mut c = run.g();
-    c.args([
-        "-c",
-        &at,
-        "-c",
-        "gc.autoDetach=false",
-        "gc",
-        "--auto",
-        "--quiet",
-    ]);
+    c.args(["-c", &at, "-c", "gc.autoDetach=false"])
+        .args(GC_BOUNDS)
+        .args(["gc", "--auto", "--quiet"]);
     if !fleet_base::status(&mut c).is_ok_and(|s| s.success()) {
         eprintln!("store-sync: git gc failed in {store}");
         return Ok(1);
