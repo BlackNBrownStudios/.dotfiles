@@ -5,4 +5,3 @@ A validate item records the PR it reviews in `review_pr:`. Before starting a que
 | Symptom | Check and resolution |
 |---|---|
 | A queued validate item refers to a PR already merged | `kblab item show <slug> --json` names `review_pr:`. Dispatch checks that PR before launching; a confirmed merge cancels the review as moot. |
-
