@@ -67,7 +67,7 @@ pub fn tail(log: &Path, max: u64) -> (String, bool, Option<String>) {
 
 /// The lines of `log` back to the newest file whose first row is `before` the time wanted, oldest first. Rows
 /// are in time order, so no older file holds one the caller wants.
-pub fn back_to(log: &Path, before: impl Fn(&Value) -> bool) -> Text {
+fn back_to(log: &Path, before: impl Fn(&Value) -> bool) -> Text {
     let reaches = |t: &str| t.lines().find_map(json::parse).is_some_and(|r| before(&r));
     // The live file is read before the rotations are listed: a rotation in between leaves its rows in both, never in neither.
     let (live, why) = lossy(read(log));

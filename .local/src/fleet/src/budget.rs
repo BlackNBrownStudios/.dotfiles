@@ -181,10 +181,8 @@ pub fn spent(name: &str) -> (String, i64) {
     let now = fleet_base::clock::now();
     let day = fleet_base::clock::local_day(now);
     let since = fleet_base::clock::local_is(now - 3600);
-    let from = day.as_str().min(since.as_str());
-    let (text, why) = crate::rotated::back_to(&crate::calls::path(), |c| {
-        c.at("at").as_str().is_some_and(|at| at < from)
-    });
+    // today began within this day, a clock change's extra hour inside the reader's own slack
+    let (text, why) = crate::rotated::calls(&crate::calls::path(), now - 86_400);
     if let Some(why) = why {
         eprintln!("calls: the call log does not read whole, so {name}'s spend may be short: {why}");
     }

@@ -421,8 +421,8 @@ pub(super) fn reap_job(it: &Value, grace: i64) {
                 close(&slug, "ok", &note, "running", name);
                 return;
             }
-            let filed_run = r.finished.map(|at| (dir.join(name).join("fail_filed"), at));
-            let finished = r.finished;
+            let finished = Some(r.ran.1).filter(|at| *at > 0);
+            let filed_run = finished.map(|at| (dir.join(name).join("fail_filed"), at));
             let owned = file_session(it, name, &r.word, || run_output(&dir, name, &r), filed_run);
             let closed = close(&slug, "failed", &note, "running", name);
             if closed && owned && finished.is_some_and(|at| !ran_after(&ledger, name, at)) {
@@ -493,7 +493,7 @@ mod tests {
             word: String::new(),
             out,
             err,
-            finished: None,
+            ran: (0, 0),
         };
         assert_eq!(
             run_output(dir, "b", &run((8, 16), (0, 5))),

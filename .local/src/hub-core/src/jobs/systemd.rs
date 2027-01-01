@@ -224,6 +224,7 @@ pub(super) fn parse_ledger(text: &str, since: i64) -> (Vec<Job>, usize) {
             name: r.runner.clone(),
             out: (r.out.0, Some(r.out.1)),
             err: (r.err.0, Some(r.err.1)),
+            ran: Some((r.started.unwrap_or(0), r.finished)),
         });
         if !r.invocation.is_empty() {
             j.detail = Shown::note(&format!(
@@ -270,6 +271,7 @@ pub(super) fn agentctl(paths: &Paths, since: i64, at: i64) -> Got {
                     name: name.to_string(),
                     out: (o, None),
                     err: (e, None),
+                    ran: None,
                 });
                 if !l.invocation.is_empty() {
                     j.detail = Shown::note(&format!(
@@ -905,7 +907,8 @@ not json at all
             Some(LogRef::Runner {
                 name: "dream".into(),
                 out: (50, Some(80)),
-                err: (0, Some(9))
+                err: (0, Some(9)),
+                ran: Some((1000, 1060)),
             })
         );
     }

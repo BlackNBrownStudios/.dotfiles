@@ -604,6 +604,7 @@ fn running(state: &Path, name: &str, at: i64) -> Option<Job> {
         name: name.to_string(),
         out: (n(2), None),
         err: (n(3), None),
+        ran: None,
     });
     if let Some(inv) = f.get(1).filter(|v| **v != "-") {
         j.detail = Shown::note(&format!("inv {}", &inv[..inv.len().min(8)]));
@@ -1136,7 +1137,8 @@ mod tests {
             Some(jobs::LogRef::Runner {
                 name: "inbox-triage".into(),
                 out: (40, None),
-                err: (7, None)
+                err: (7, None),
+                ran: None,
             })
         );
         assert_eq!(
@@ -1144,7 +1146,8 @@ mod tests {
             Some(jobs::LogRef::Runner {
                 name: "inbox-triage".into(),
                 out: (20, Some(40)),
-                err: (0, Some(0))
+                err: (0, Some(0)),
+                ran: Some((T - 3600, T - 3570)),
             })
         );
         assert_eq!((r.runs_total, r.failed_total), (2, 1));

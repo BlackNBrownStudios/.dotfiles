@@ -2,6 +2,7 @@
 //! night's runner passes.
 
 use super::{epoch, filled, local, run_json, seam, settings};
+use crate::rotated::{self, Text};
 use agent_core::fmt::round_to;
 use fleet_base::json::{self, count, Value};
 use std::collections::BTreeMap;
@@ -150,9 +151,8 @@ pub(super) fn confs(dir: &str) -> Result<Confs, String> {
     Ok(out)
 }
 
-/// A log's rows, back through its rotations to the first file that starts `before` the time wanted; a
-/// missing log is empty, as on a fresh install.
-fn log(var: &str, before: impl Fn(&Value) -> bool) -> Result<Vec<Value>, String> {
+/// The rows of a log as `read` reads it across its rotations; a missing log is empty, as on a fresh install.
+fn log(var: &str, read: impl Fn(&Path) -> Text) -> Result<Vec<Value>, String> {
     let path = settings::get(var);
     if path.is_empty() {
         return Err(format!("{var} is not set"));
@@ -160,7 +160,7 @@ fn log(var: &str, before: impl Fn(&Value) -> bool) -> Result<Vec<Value>, String>
     if !Path::new(&path).exists() {
         return Ok(Vec::new());
     }
-    match crate::rotated::back_to(Path::new(&path), before) {
+    match read(Path::new(&path)) {
         (text, None) => json::slurp(&text, &path),
         (_, Some(why)) => Err(why),
     }
@@ -169,8 +169,7 @@ fn log(var: &str, before: impl Fn(&Value) -> bool) -> Result<Vec<Value>, String>
 /// Every model call logged from `from` on, with its time.
 fn calls_since(from: f64) -> Result<Vec<(f64, Value)>, String> {
     let mut calls = Vec::new();
-    let before = |c: &Value| epoch(&c.at("at").text()).is_some_and(|t| t < from);
-    for c in log("DAYLOG_CALLS", before)? {
+    for c in log("DAYLOG_CALLS", |p| rotated::calls(p, from as i64))? {
         // A call with no time is of no night.
         if !filled(c.at("at")) {
             continue;
@@ -236,8 +235,7 @@ pub(super) fn runners(day: &str) -> Result<Value, String> {
     let (start, end) = (local(day, -1, NIGHT.0)?, local(day, 0, NIGHT.1)?);
     let (from, to) = (start as f64, end as f64);
     let began = |r: &Value| r.at("started").as_f64();
-    let ended = |r: &Value| r.at("finished").as_f64();
-    let mut runs = log("DAYLOG_RUNS", |r| ended(r).is_some_and(|t| t < from))?;
+    let mut runs = log("DAYLOG_RUNS", |p| rotated::runs(p, from))?;
     runs.retain(|r| began(r).is_some_and(|t| t.fract() == 0.0 && from <= t && t < to));
     runs.sort_by(|a, b| a.at("started").f().total_cmp(&b.at("started").f()));
 
