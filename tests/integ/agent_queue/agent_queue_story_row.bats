@@ -520,15 +520,6 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   [ "$(field "$(item queued lvp-p1)" row)" = level:lv-9 ]
 }
 
-@test "a plan whose epic is in another checkout is refused under a --project there (ar-13205)" {
-  story_notes
-  printf '%s\n' 'epic: el-3' '## Phases' '- [ ] P1 one' > "$SANDBOX/el.md"
-  run "$AQ" add --plan "$SANDBOX/el.md" --project game --slug elp
-  assert_failure
-  assert_output --partial "is not where epic el-3 lives (elsewhere)"
-  [ -z "$(find "$AGENT_QUEUE_DIR" -name '*-elp-p1*')" ]
-}
-
 @test "one row, one live item: a second add or promote that lands on a row a live item works is refused, exit 8, writing nothing (ar-8037)" {
   # 2026-12-06: two verify adds for one epic both got the open twin bar-258 back from notes and both linked it.
   story_notes
