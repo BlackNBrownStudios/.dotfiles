@@ -131,7 +131,7 @@ fn others_ask(r: &Value) -> bool {
     let count = |k: &str| n(r.at(k)) as i64;
     count("outside_asks") > 0
         && none_its_own(count("asks"), count("parked_asks"), count("outside_asks"))
-        && !s(r.at("reason")).contains("conflicts with the default branch")
+        && !s(r.at("reason")).contains("conflicts with its base branch")
 }
 
 /// `gateway_run`: a headless opencode eval, which no nudge reaches.
@@ -377,13 +377,13 @@ mod tests {
         }
         // A conflicting own PR beside the ask is a fresh fact (not nudged yet): the row is due its nudge.
         let conflict = format!(
-            r#"{{{base},"reason":"NEEDS 1 pending ask(s), PR #9 conflicts with the default branch","pr_state":"OPEN","conflicts":true}}"#
+            r#"{{{base},"reason":"NEEDS 1 pending ask(s), PR #9 conflicts with its base branch","pr_state":"OPEN","conflicts":true}}"#
         );
         assert!(d.needs_nudge(&row(&conflict), 120));
         // Another session's ask beside one of its own, or beside its own PR's conflict, leaves it its nudge.
         for extra in [
             r#""outside_asks":1,"asks":2"#,
-            r#""outside_asks":1,"asks":1,"reason":"1 pending ask(s), PR #9 conflicts with the default branch""#,
+            r#""outside_asks":1,"asks":1,"reason":"1 pending ask(s), PR #9 conflicts with its base branch""#,
         ] {
             let r = row(&format!("{{{base},{extra}}}"));
             assert!(d.needs_nudge(&r, 120), "{extra}");
