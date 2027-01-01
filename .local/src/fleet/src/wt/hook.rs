@@ -16,7 +16,7 @@
 use super::new::{ok, to_stderr};
 use super::reap;
 use super::recycle::warn;
-use agent_core::forge::remote::git_cmd;
+use agent_core::forge::remote::{git, git_cmd};
 use fleet_base::json::{self, Value};
 
 /// `wt hook <create|remove>`.
@@ -50,7 +50,7 @@ fn create(p: &Value) -> i32 {
         eprintln!("wt hook create: the payload names no name or cwd");
         return 1;
     }
-    let Some(common) = super::git(
+    let Some(common) = git(
         cwd,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     ) else {
@@ -59,7 +59,7 @@ fn create(p: &Value) -> i32 {
     };
     let path = tree_path(&fleet_base::var("HOME"), &common, name);
     // A resumed session asks for the same worktree again: hand back the one that is there.
-    let listed = super::git(cwd, &["worktree", "list", "--porcelain"]).unwrap_or_default();
+    let listed = git(cwd, &["worktree", "list", "--porcelain"]).unwrap_or_default();
     if listed.lines().any(|l| l == format!("worktree {path}")) {
         println!("{path}");
         return 0;
