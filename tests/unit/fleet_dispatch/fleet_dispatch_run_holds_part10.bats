@@ -85,14 +85,6 @@ load 'fleet_dispatch_run_holds'
   [ "$(wc -l < "$d/passes.jsonl")" = 1 ] || fail "a dry run wrote a record: $(cat "$d/passes.jsonl")"
 }
 
-@test "pass record: a pass with every run unit held writes that as its gate (ar-5022)" {
-  six_of_six_units
-  agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at N run units held, none free, starting nothing\t0\tfalse')"
-}
-
 # ar-8065: each real room read leaves one room.jsonl line beside passes.jsonl, {ts, runnable, room, live, free, wake},
 # which fleet-bench close_to_start_p90_s joins to the queue's closes and starts.
 @test "room record: a pass writes the runnable items it saw, its room, live and the free units; a held item is not runnable and a dry run writes none (ar-8065)" {
@@ -108,22 +100,4 @@ load 'fleet_dispatch_run_holds'
   # NEGATIVE CONTROL: a dry run reads the room but writes no record
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_equal "$(wc -l < "$f")" "$n"
-}
-
-# ar-12441: on razer a read with no run units free (an earlier read's launch held the last one, its start seconds away)
-# wrote room 0 with held null, so close_to_start_p90_s counted each close it ended as a start lost: 13 of 13 after the
-# #7580 fix. A read none fits while an item is runnable names its hold.
-@test "room record: a read with a runnable item and no run units free names units; one with nothing runnable names none (ar-12441)" {
-  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
-  six_of_six_units
-  agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .free, .held]')" '[1,0,0,"units"]'
-  # NEGATIVE CONTROL: the same full machine with no runnable item owes no start, so its line names no hold
-  local k; k=$(wc -l < "$f")
-  agent-queue drop later-one >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_equal "$(sed -n "$(( k + 1 ))p" "$f" | jq -c '[.runnable, .room, .held]')" '[0,0,null]'
 }

@@ -24,6 +24,7 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         search: Box::new(|_, _| Ok(None)),
         queued: Box::new(|_| Ok(false)),
         said: RefCell::default(),
+        building: RefCell::default(),
     }
 }
 
@@ -86,6 +87,8 @@ struct Fx {
     owners: Rc<RefCell<Vec<String>>>,
     repo: String,
     tweak: fn(&mut Conf),
+    /// The base tip the gate last refused on while a run builds it.
+    building: Option<String>,
 }
 
 /// A bare repo at TOP/NAME.git, cloned to TOP/NAME with FILE holding BODY pushed as main; the clone's path.
@@ -163,6 +166,7 @@ impl Fx {
             owners: Rc::default(),
             repo: "o/r".into(),
             tweak: |_| {},
+            building: None,
         }
     }
 
@@ -235,6 +239,7 @@ impl Fx {
         });
         (self.tweak)(&mut conf);
         let got = checked(&self.c, &conf);
+        self.building = conf.building.take();
         (got, conf.said())
     }
 
@@ -457,6 +462,36 @@ fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refuse
             "{why}"
         );
     }
+}
+
+#[test]
+fn a_head_that_deletes_a_lib_a_private_script_still_sources_is_refused() {
+    // ar-13155: #8026 deleted .local/lib/forge-pr.sh while the private watch-companion-loop sourced it.
+    let mut f = Fx::new("ov-calls-lib");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        ".local/bin/caller",
+        "#!/usr/bin/env bash\n( . \"$HOME/.local/lib/tool\" || exit 1; tool_view )\n",
+    );
+    // Its review: the private model-lane, a Python script, runs bash that sources a lib by its path.
+    f.private_main_has(
+        ".claude/skills/lane/lane",
+        "#!/usr/bin/env python3\nrun([\"bash\", \"-c\", '. \"$HOME/.local/lib/tool\" && tool_view'])\n",
+    );
+    // A bare name in Python is data, not a call.
+    f.private_main_has(
+        ".local/bin/names",
+        "#!/usr/bin/env python3\nNAMES = [\"tool\"]\n",
+    );
+    f.head_deletes(".local/lib/tool", TOOL);
+    let why = f.refused();
+    for caller in [".local/bin/caller", ".claude/skills/lane/lane"] {
+        assert!(
+            why.contains(&format!("calls: private {caller} runs .local/lib/tool")),
+            "{why}"
+        );
+    }
+    assert!(!why.contains("private .local/bin/names"), "{why}");
 }
 
 #[test]
@@ -798,88 +833,6 @@ fn a_pr_in_any_other_repo_runs_nothing() {
     assert_eq!(got, Ok(()));
     assert!(said.is_empty(), "{said:?}");
     assert!(!f.root().exists());
-}
-
-/// The private checkout's origin cannot be reached, as the private forge's 403 from 2026-12-12 to 12-14 (ar-9726).
-fn forge_down(f: &Fx) {
-    g(
-        &f.private,
-        &["remote", "set-url", "origin", &f.at("unreachable.git")],
-    );
-}
-
-#[test]
-fn the_private_forge_unreachable_the_gate_reads_the_cached_origin_main_not_the_local_main_and_the_head_lands(
-) {
-    let mut f = Fx::new("ov-down-cached");
-    f.private_main("a\nb\n");
-    let cached = g(&f.private, &["rev-parse", "origin/main"]);
-    g(&f.private, &["reset", "-q", "--hard", "HEAD~1"]);
-    forge_down(&f);
-    let said = f.passed();
-    assert!(said.contains("fetching private main failed ("), "{said}");
-    let reads = format!(
-        "so the gate reads the cached origin/main {}, committed 20",
-        short(&cached)
-    );
-    assert!(said.contains(&reads), "{said}");
-    let pass = format!(
-        "the queue doc suites pass with #42 against private main {}",
-        short(&cached)
-    );
-    assert!(said.contains(&pass), "{said}");
-}
-
-#[test]
-fn the_private_forge_unreachable_a_head_red_against_the_cached_main_is_still_refused() {
-    let mut f = Fx::new("ov-down-red");
-    forge_down(&f);
-    let (got, said) = f.land();
-    let Err(Stop::Die(why)) = got else {
-        panic!("not a refusal: {got:?}")
-    };
-    assert!(why.contains(RED), "{why}");
-    assert!(
-        said.join("\n")
-            .contains("so the gate reads the cached origin/main"),
-        "{said:?}"
-    );
-}
-
-#[test]
-fn the_private_forge_unreachable_and_no_cached_origin_main_refuses_nothing_touched() {
-    let mut f = Fx::new("ov-down-no-cache");
-    forge_down(&f);
-    g(
-        &f.private,
-        &["update-ref", "-d", "refs/remotes/origin/main"],
-    );
-    let why = f.refused();
-    assert!(
-        why.contains("has no cached origin/main, nothing touched"),
-        "{why}"
-    );
-    assert!(f.clones_gone());
-}
-
-#[test]
-fn a_private_fetch_that_hangs_is_cut_at_the_fetch_guard_and_falls_back_to_the_cached_main() {
-    let mut f = Fx::new("ov-fetch-hangs");
-    f.private_main("a\nb\n");
-    g(
-        &f.private,
-        &[
-            "config",
-            "remote.origin.uploadpack",
-            "sleep 5; git-upload-pack",
-        ],
-    );
-    f.tweak = |conf| conf.fetch_timeout = "1".into();
-    let said = f.passed();
-    assert!(
-        said.contains("fetching private main failed (timed out after 1s)"),
-        "{said}"
-    );
 }
 
 /// Private main gets row b, and the head adds a fleet crate, the checkout's .local/bin/agent-core link into its workspace
@@ -1291,7 +1244,7 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
             ],
         );
         let s = script();
-        s.ok("runs?branch=", &answer);
+        s.ok("runs?branch=", &answer).ok("runs/31/artifacts", "");
         s.ok("tests.yml/dispatches", "");
         no_ci(&s);
         let t = short(&base);
@@ -1300,6 +1253,9 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
             remedy.replace("{t}", t)
         );
         assert_eq!(f.refused(), want);
+        // The landing waits on a run that builds the tip, and on no run that ended.
+        let waits = remedy == started || remedy.contains("is building");
+        assert_eq!(f.building, waits.then(|| base.clone()));
         assert_eq!(
             s.count("api -X POST repos/o/r/actions/workflows/tests.yml/dispatches -f ref=main"),
             usize::from(remedy == started)
@@ -1369,7 +1325,8 @@ fn a_port_tip_whose_dispatched_run_is_building_or_failed_is_named_and_none_is_st
         let mut f = Fx::new("ov-port-run");
         let tip = onto_port(&mut f);
         let s = script();
-        s.ok("runs?branch=", &tip_runs(&[run]));
+        s.ok("runs?branch=", &tip_runs(&[run]))
+            .ok("runs/31/artifacts", "");
         port_runs(&s, &tip);
         let remedy = remedy.replace("{t}", short(&tip));
         assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));
@@ -1474,4 +1431,5 @@ fn another_fetch_in_the_private_checkout_after_the_gates_own_leaves_the_gate_rea
     assert_eq!(g(&f.private, &["for-each-ref", "refs/agent-land"]), "");
 }
 
+mod forge_down;
 mod stuck;
