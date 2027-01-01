@@ -34,6 +34,7 @@ pub mod scope;
 pub mod session;
 pub mod settle;
 pub mod settlehook;
+pub mod sheetline;
 pub mod state;
 pub mod sweep;
 pub mod sys;

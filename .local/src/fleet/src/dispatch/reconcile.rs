@@ -7,7 +7,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), one a reap step each, so the reap's
 //! pass_mark times each on its own:
 //! shaped-away       each queued shaping item whose row closed, cancelled as moot, a line each (cancel_shaped_away)
-//! sheets            each pending decision sheet tidied: no open row -> cancelled, finished lines off, one a board (sheet.rs tidy_sheets)
+//! sheets            each pending decision sheet tidied: no open row -> cancelled, finished lines off, one a board (sheettidy.rs tidy_sheets)
 //! failed-rows       each open agent row its failures hold, on its board's decision sheet, a line each (ask_failed_rows)
 //! answered-gates    each open agent row on a dead #ask/ gate, settled by its ask (settle_answered_gates)
 //! moved-gates       each open row gated #after/ on a dead row, moved to the rows its work went to (follow_moved_gates)
@@ -33,7 +33,7 @@ use std::collections::{BTreeSet, HashMap};
 
 pub(super) const OPS: &Ops = &[
     ("shaped-away", &[], 0, |_| Ok(cancel_shaped_away())),
-    ("sheets", &[], 0, |_| Ok(super::sheet::tidy_sheets())),
+    ("sheets", &[], 0, |_| Ok(super::sheettidy::tidy_sheets())),
     ("failed-rows", &[], 0, |_| Ok(ask_failed_rows())),
     ("answered-gates", &[], 0, |_| {
         settle_answered_gates(&mut Pass::default())

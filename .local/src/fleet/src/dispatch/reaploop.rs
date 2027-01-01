@@ -28,7 +28,7 @@ use super::settle::{self as witness, launcher};
 use super::settle_tree::{
     fleet_paused, handoff_ended, land_started, reap_settle, settle_row, settle_sessionless,
 };
-use super::sheet::tidy_sheets;
+use super::sheettidy::tidy_sheets;
 use super::switch::{reap_item, Pass};
 use super::{askhome, heldrows, key_text, partial, sys};
 use crate::agentctl::unit::{runners_held, Hold};
