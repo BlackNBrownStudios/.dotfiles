@@ -8,36 +8,63 @@
 //!   (`~/.agent/watches/flake-false-red.yaml`), and that row's work is the cause and quarantine
 //!   pass the watch's `action:` names.
 
+use std::collections::BTreeMap;
+
 use crate::flake_read::{File, Reading};
 
-/// The cases a false-red problem names: the ones that flipped most.
-pub const TOP_FLIPPERS: usize = 5;
-
-/// The gate false-red windows that are over their budget, each naming the cases that flipped most.
+/// The gate false-red windows that are over their budget: a line a repo, then one for each class
+/// that went red in its false-red runs, by name, with how many and the newest run.
+///
+/// Each line leads with `RED `, so a watch quarantine compares them one by one, every number
+/// dropped (fleet's `bench::watch::uncovered`): a new run of a covered class, or a class that left
+/// the window, stays covered, and a class the quarantine was not taken on does not.
 pub fn false_red_problems(f: &File) -> Vec<String> {
     let mut out = vec![];
     for (name, r) in &f.repos {
         let Some(w) = r.window.as_ref().filter(|w| w.over) else {
             continue;
         };
-        let mut top: Vec<_> = r.cases.iter().filter(|c| c.flip_count > 0).collect();
-        top.sort_by(|a, b| b.flip_count.cmp(&a.flip_count).then(a.case.cmp(&b.case)));
-        let names: Vec<String> = top
-            .iter()
-            .take(TOP_FLIPPERS)
-            .map(|c| format!("{} ({} flips)", c.case, c.flip_count))
-            .collect();
+        // plain digits, not `Window::says`: a grouped `1,015` is two numbers to the quarantine's key
         out.push(format!(
-            "{name}: {}; top flippers: {}",
-            w.says(),
-            if names.is_empty() {
-                "none in the ledger".to_string()
-            } else {
-                names.join(", ")
-            }
+            "RED {name}: gate false-red over budget: {} of {} runs in {} days ({:.1}%, budget {:.1}%)",
+            w.false_red,
+            w.runs,
+            w.days,
+            100.0 * w.rate,
+            100.0 * w.budget
         ));
+        // the runs are oldest first, so the last one seen is the newest
+        let mut classes: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+        for run in &w.false_red_runs {
+            for class in &run.classes {
+                let c = classes.entry(class).or_default();
+                *c = (c.0 + 1, run.run);
+            }
+        }
+        for (class, (n, newest)) in classes {
+            out.push(format!(
+                "RED {name}: false red in {class}{}: runs {n}, newest {newest}",
+                digit_mark(class)
+            ));
+        }
     }
     out
+}
+
+/// The digits of `class` as letters (0 is g, 9 is p), ` [i]` for `part2.bats`; empty with no digit.
+/// The quarantine's key drops every number, so without it `part3.bats` would read as covered by a
+/// quarantine taken on `part2.bats`. No letter is a hex digit, which the key drops too.
+fn digit_mark(class: &str) -> String {
+    let mark: String = class
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .map(|d| char::from(d - b'0' + b'g'))
+        .collect();
+    if mark.is_empty() {
+        mark
+    } else {
+        format!(" [{mark}]")
+    }
 }
 
 /// Why `flake.json` cannot be trusted: absent, unparseable, or not refreshed for `FLAKE_STALE_SECS`.
@@ -58,26 +85,86 @@ mod tests {
 
     const NOW: i64 = 1_796_000_000;
 
+    /// The fixture with its window's false-red runs: each a run id and its red classes.
+    fn with_runs(runs: &[(u64, &[&str])]) -> String {
+        let runs: Vec<_> = runs
+            .iter()
+            .map(|(run, classes)| serde_json::json!({"run": run, "classes": classes}))
+            .collect();
+        let runs = serde_json::Value::from(runs);
+        let over = r#""over":true"#;
+        let text = fixture(NOW).replace(over, &format!(r#"{over},"false_red_runs":{runs}"#));
+        assert!(text.contains("false_red_runs"));
+        text
+    }
+
+    fn problems(text: &str) -> Vec<String> {
+        false_red_problems(&parse(text).unwrap())
+    }
+
     #[test]
-    fn a_window_over_its_budget_is_a_problem_naming_its_top_flippers() {
-        let f = parse(&fixture(NOW)).unwrap();
-        let p = false_red_problems(&f);
-        assert_eq!(p.len(), 1, "{p:?}");
-        assert!(
-            p[0].starts_with("Org/yard: gate false-red, 7 days: 22 of 1,015 (2.2%)  budget 0.5%"),
-            "{}",
-            p[0]
+    fn a_window_over_its_budget_names_each_class_of_its_false_red_runs() {
+        let text = with_runs(&[
+            (20123456701, &["PlayMode/Yard.Gate", "EditMode/Yard.Fence"]),
+            (20123456702, &["PlayMode/Yard.Gate"]),
+        ]);
+        let rate = "RED Org/yard: gate false-red over budget: 22 of 1015 runs in 7 days (2.2%, budget 0.5%)";
+        assert_eq!(
+            problems(&text),
+            [
+                rate,
+                "RED Org/yard: false red in EditMode/Yard.Fence: runs 1, newest 20123456701",
+                "RED Org/yard: false red in PlayMode/Yard.Gate: runs 2, newest 20123456702",
+            ]
         );
-        assert!(
-            p[0].ends_with("top flippers: Yard.Gate.Opens (3 flips)"),
-            "{}",
-            p[0]
-        );
+        // a file from before the runs were named still says the rate
+        assert_eq!(problems(&fixture(NOW)), [rate]);
         // under budget, or with no window scored yet, is clean
-        let ok = fixture(NOW).replace(r#""over":true"#, r#""over":false"#);
-        assert!(false_red_problems(&parse(&ok).unwrap()).is_empty());
-        let none = fixture(NOW).replace("false_red_window", "unscored");
-        assert!(false_red_problems(&parse(&none).unwrap()).is_empty());
+        let ok = text.replace(r#""over":true"#, r#""over":false"#);
+        assert!(problems(&ok).is_empty());
+        let none = text.replace("false_red_window", "unscored");
+        assert!(problems(&none).is_empty());
+    }
+
+    #[test]
+    fn a_quarantine_covers_a_rerank_and_a_new_run_but_not_a_new_class() {
+        let d = std::env::temp_dir().join(format!("hub-flake-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let dir = d.display().to_string();
+        let taken = with_runs(&[(20123456701, &["P/A", "P/B"])]);
+        std::fs::write(d.join("w.quarantine.covers"), problems(&taken).join("\n")).unwrap();
+        // the quarantine's own compare, over what the check prints now
+        let uncovered = |text: &str| {
+            std::fs::write(d.join("w.out"), problems(text).join("\n")).unwrap();
+            fleet_tools::bench::watch::uncovered(&dir, &dir, "w")
+        };
+        // another case flips most now
+        let reranked = taken.replace(r#""flips":0"#, r#""flips":900"#);
+        assert_ne!(reranked, taken);
+        assert!(uncovered(&reranked).is_empty());
+        // a newer false red of a covered class, over a window whose run count lost its thousands
+        let newer = with_runs(&[(20123456701, &["P/A", "P/B"]), (20123456799, &["P/A"])])
+            .replace(r#""runs":1015"#, r#""runs":354"#);
+        assert!(uncovered(&newer).is_empty());
+        // a covered class whose false red left the window
+        assert!(uncovered(&with_runs(&[(20123456701, &["P/B"])])).is_empty());
+        // negative control: a class the quarantine was not taken on
+        let other = with_runs(&[(20123456701, &["P/A", "P/C"])]);
+        assert_eq!(
+            uncovered(&other),
+            ["RED Org/yard: false red in P/C: runs 1, newest 20123456701"]
+        );
+        // nor one whose name differs from a covered class in a number alone
+        let part = |class: &str| with_runs(&[(20123456701, &[class])]);
+        let covers = problems(&part("P/part2.bats")).join("\n");
+        std::fs::write(d.join("w.quarantine.covers"), covers).unwrap();
+        assert!(uncovered(&part("P/part2.bats")).is_empty());
+        assert_eq!(
+            uncovered(&part("P/part3.bats")),
+            ["RED Org/yard: false red in P/part3.bats [j]: runs 1, newest 20123456701"]
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -350,10 +350,7 @@ pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: 
 fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
     let dir = checkout.to_string_lossy();
     let rev = |spec: &str| {
-        agent_core::forge::remote::git(
-            &checkout.to_string_lossy(),
-            &["rev-parse", "--verify", "-q", spec],
-        )
+        agent_core::forge::remote::git(checkout, &["rev-parse", "--verify", "-q", spec])
     };
     // No default branch fetched is a fault to leave visible, not a reason to delete an export.
     let Some(default_ref) =

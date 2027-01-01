@@ -1,6 +1,6 @@
 //! Which Claude sessions are running, from the registry file each claude keeps under every account
 //! (`$HOME/.claude*/sessions/<pid>.json`): the one reader the fleet tools, the reapers and the
-//! panels share (`agent-core live`, docs/fleet-states.md Owners). A file counts only while its pid
+//! panels share (`agent-core live`, .config/fact-owners/owners.json). A file counts only while its pid
 //! runs as the same process that wrote it: the pid is alive, not a zombie, and, when the file names
 //! a `procStart`, `/proc/<pid>/stat` field 22 still equals it, so a pid the kernel reused for some
 //! other process is not a live session.
