@@ -461,7 +461,7 @@ fn a_job_that_failed_at_checkout_is_no_code_red_ar_12081() {
     assert!(line.contains("run 9, failed: shard (unit, 7))"), "{line}");
 }
 
-/// Two merge_group runs of one entry at the head, then two of a second entry, each (id, conclusion, jobs).
+/// The merge_group run of one entry at the head, then that of a second entry, each (id, conclusion).
 fn two_entries(first: (&str, &str), second: (&str, &str)) -> String {
     let run = |id: &str, branch: &str, concl: &str, at: &str| {
         format!(
@@ -528,7 +528,7 @@ fn negative_control_two_removals_stopped_at_checkout_or_one_red_are_refused() {
     assert_eq!(s.count("gh pr merge"), 0);
 }
 
-/// The one rerun per head an infra red gets: a run that failed no job, only cancelled or timed-out ones.
+/// A run that itself concluded cancelled is a queue restart, so it never holds the head.
 #[test]
 fn one_removal_whose_run_failed_no_job_enqueues_once_more() {
     let s = Script::new();
@@ -595,9 +595,12 @@ fn a_head_with_no_check_suite_reads_its_push_from_its_commit_date() {
             commit,
         ),
     );
+    s.ok(RUNS, &two_entries(("11", "failure"), ("12", "failure")));
+    s.ok(JOBS, &jobs(&[("shard (unit, 7)", "failure", "Run tests")]));
     let (rc, line) = queued();
     assert_eq!(rc, 1);
-    assert!(line.contains("removed 2 times"), "{line}");
+    assert!(line.contains("(01234567, removed 2 times, last at 2026-12-15T01:30:00Z; run 11, failed: shard (unit, 7); run 12, failed: shard (unit, 7))"), "{line}");
+    assert_eq!(s.count("gh pr merge"), 0);
 }
 
 #[test]
