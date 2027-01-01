@@ -155,61 +155,53 @@ impl Start<'_> {
 
     /// claude-acct's verdict on the source the harness spends, asked of the model's own route; a cloud
     /// session spends a Claude account, picked at launch, so it asks for any account with room.
-    fn room(&self, launcher: &str) -> Result<(), i32> {
+    fn no_room(&self, launcher: &str) -> Option<(i32, String)> {
         let h = self.h;
         if launcher == "claude-cloud" {
             let rows = claude_start::rooms();
-            if *rows.at("pick") != Value::Null {
-                return Ok(());
-            }
-            return Err(refuse(
-                1,
-                &format!("{h} has no room: {}", key_text(&rows, "why")),
-            ));
+            return (*rows.at("pick") == Value::Null)
+                .then(|| (1, format!("{h} has no room: {}", key_text(&rows, "why"))));
         }
         let src = self.text("source");
         if src.is_empty() {
             let f = &self.router.sources.file;
-            return Err(refuse(2, &format!("harness {h} has no source in {f}")));
+            return Some((2, format!("harness {h} has no source in {f}")));
         }
         let route = launch::route(&self.router.sources.map, h, self.model);
         let r = sys::acct(&["room", "--source", &src, "--model", &route]);
-        if r.ok() {
-            return Ok(());
-        }
-        let left = format!("{}{}", r.out, r.err);
-        Err(refuse(
-            1,
-            &format!("{h} has no room: {}", left.trim_end_matches('\n')),
-        ))
+        (!r.ok()).then(|| {
+            let left = format!("{}{}", r.out, r.err);
+            let left = left.trim_end_matches('\n');
+            (1, format!("{h} has no room: {left}"))
+        })
     }
 
-    /// Every check ahead of the launcher's own, in the order a start is refused.
-    fn check(&self, launcher: &str) -> Result<(), i32> {
+    /// The first of the checks ahead of the launcher's own that refuses the start: its exit and why.
+    fn refusal(&self, launcher: &str) -> Option<(i32, String)> {
         let (h, slug) = (self.h, &self.slug);
         if let Some(why) = self.project_refusal(launcher) {
-            return Err(refuse(2, &why));
+            return Some((2, why));
         }
-        self.room(launcher)?;
+        if let Some(no) = self.no_room(launcher) {
+            return Some(no);
+        }
         if !self.router.takes_plan(h) && self.plan_item() {
-            return Err(refuse(
-                2,
-                &format!("{h} runs to its end and cannot wait on a plan; {slug} is a plan item"),
-            ));
+            let why =
+                format!("{h} runs to its end and cannot wait on a plan; {slug} is a plan item");
+            return Some((2, why));
         }
         let sbx = self.text("sandbox");
         if sbx.is_empty() {
-            return Ok(());
+            return None;
         }
         if !matches!(launcher, "opencode" | "agy") {
-            return Err(refuse(2, &format!("{h} names lane sandbox '{sbx}', which only an opencode or agy harness holds; nothing started")));
+            return Some((2, format!("{h} names lane sandbox '{sbx}', which only an opencode or agy harness holds; nothing started")));
         }
-        if self.direct.is_empty() {
-            if let Some(why) = self.router.sandbox_why(self.it, h, "", &Value::Null) {
-                return Err(refuse(2, &format!("{h} {why} ({slug})")));
-            }
+        if !self.direct.is_empty() {
+            return None;
         }
-        Ok(())
+        let why = self.router.sandbox_why(self.it, h, "", &Value::Null)?;
+        Some((2, format!("{h} {why} ({slug})")))
     }
 
     /// `harness-prep` where the run runs, so every path and srt's own package are that machine's: on
@@ -460,36 +452,37 @@ impl Start<'_> {
         }
     }
 
+    /// Why a cloud session cannot take the item, whose checkout's origin is `url`.
+    fn cloud_refusal(&self, url: &str) -> Option<String> {
+        let slug = &self.slug;
+        if self.plan_item() {
+            return Some(format!(
+                "a cloud session cannot wait on a plan; {slug} is a plan item"
+            ));
+        }
+        if self.router.tier(self.it) == 3 {
+            return Some(format!(
+                "{slug} is tier 3, which merges behind a local gate a cloud session lacks"
+            ));
+        }
+        (remote::url_host(url) != "github.com" || remote::url_repo(url).is_empty()).then(|| {
+            format!(
+                "{slug} has no GitHub repo for a cloud session to clone: {}",
+                self.cwd
+            )
+        })
+    }
+
     /// A Claude cloud session: a fresh GitHub clone on Anthropic's VM, billed to the plan, with none of
     /// this machine's skills, hooks or queue. So only an oneshot item below tier 3 may go, and only from
     /// a GitHub repo; claude-cloud-run keeps the pane until the session's PR is found.
     fn cloud(&self) -> Result<Launch, i32> {
         let slug = &self.slug;
-        if self.plan_item() {
-            return Err(refuse(
-                2,
-                &format!("a cloud session cannot wait on a plan; {slug} is a plan item"),
-            ));
-        }
-        if self.router.tier(self.it) == 3 {
-            return Err(refuse(
-                2,
-                &format!(
-                    "{slug} is tier 3, which merges behind a local gate a cloud session lacks"
-                ),
-            ));
-        }
         let url = remote::git(self.cwd, &["remote", "get-url", "origin"]).unwrap_or_default();
-        let repo = remote::url_repo(&url);
-        if remote::url_host(&url) != "github.com" || repo.is_empty() {
-            return Err(refuse(
-                2,
-                &format!(
-                    "{slug} has no GitHub repo for a cloud session to clone: {}",
-                    self.cwd
-                ),
-            ));
+        if let Some(why) = self.cloud_refusal(&url) {
+            return Err(refuse(2, &why));
         }
+        let repo = remote::url_repo(&url);
         let dir = claude_start::account(self.account);
         let cmd = format!(
             "AGENT_QUEUE_ITEM={} {}CLOUD_TIMEOUT_MIN={} claude-cloud-run {} {} {}",
@@ -510,7 +503,9 @@ impl Start<'_> {
 
     fn launch(&self) -> Result<Launch, i32> {
         let launcher = ladder::launcher_of(&self.router.sources.map, self.h);
-        self.check(&launcher)?;
+        if let Some((rc, why)) = self.refusal(&launcher) {
+            return Err(refuse(rc, &why));
+        }
         let mut l = match launcher.as_str() {
             "claude-lazer" => return self.lazer(),
             "opencode" => self.opencode()?,
@@ -749,5 +744,82 @@ mod tests {
         assert!(in_repo_dir("/a/b/../b", "/a/b"));
         assert!(!in_repo_dir("", "/a/b") && !in_repo_dir("/a/b", ""));
         assert!(!in_repo_dir("/nowhere/x", "/nowhere"));
+    }
+
+    #[test]
+    fn a_start_is_refused_by_the_first_check_it_fails() {
+        let map = r#"{"harnesses":{
+            "go":{"launcher":"opencode","source":"go","headless":true,"models":{"glm":"go/glm-5"}},
+            "codex":{"source":"codex","headless":true,"resume":true,"sandbox":"pub","models":{"sol":"gpt-sol"}},
+            "bare":{"launcher":"opencode","models":{"glm":"go/glm-5"}},
+            "wide":{"launcher":"opencode","source":"go","projects":["web"],"models":{"glm":"go/glm-5"}}}}"#;
+        let r = Router::of(map, "{}");
+        let plan = parse(r#"{"slug":"x","mode":"plan","project":"game"}"#).unwrap();
+        let fix = parse(r#"{"slug":"x","project":"game"}"#).unwrap();
+        let s = fleet_base::test_util::calls::Script::new();
+        s.on("--source go", 1, "go: its key is spent\n", "")
+            .ok("--source go", "");
+        s.ok("--source codex", "");
+        let no = |why: &str| Some((1, why.to_string()));
+        let bad = |why: &str| Some((2, why.to_string()));
+        // no source, and another project's item, ask no room
+        assert_eq!(
+            start(&r, &fix, "bare", "glm").refusal("opencode"),
+            bad("harness bare has no source in M")
+        );
+        let wide = start(&r, &fix, "wide", "glm").refusal("opencode");
+        assert!(wide.is_some_and(|(rc, why)| rc == 2 && why.starts_with("wide refuses x")));
+        assert_eq!(s.count("claude-acct room --source"), 0);
+        // no room comes ahead of the plan
+        assert_eq!(
+            start(&r, &plan, "go", "glm").refusal("opencode"),
+            no("go has no room: go: its key is spent")
+        );
+        assert_eq!(
+            start(&r, &plan, "go", "glm").refusal("opencode"),
+            bad("go runs to its end and cannot wait on a plan; x is a plan item")
+        );
+        // NEGATIVE CONTROL: the same start of an item with no plan goes ahead
+        assert_eq!(start(&r, &fix, "go", "glm").refusal("opencode"), None);
+        // a harness that resumes takes the plan, and codex holds no lane sandbox
+        assert_eq!(
+            start(&r, &plan, "codex", "sol").refusal("codex"),
+            bad("codex names lane sandbox 'pub', which only an opencode or agy harness holds; nothing started")
+        );
+    }
+
+    #[test]
+    fn a_cloud_session_takes_a_github_item_while_an_account_has_room() {
+        let map =
+            r#"{"harnesses":{"claude-cloud":{"launcher":"claude-cloud","models":{"s":"s"}}}}"#;
+        let r = Router::of(map, "{}");
+        let s = fleet_base::test_util::calls::Script::new();
+        s.ok(
+            "claude-acct room --json",
+            r#"{"pick":null,"why":"no account has room"}"#,
+        )
+        .ok("claude-acct room --json", r#"{"pick":"beta"}"#);
+        let at = |it: &str, url: &str| {
+            let it = parse(it).unwrap();
+            start(&r, &it, "claude-cloud", "s").cloud_refusal(url)
+        };
+        let fix = parse(r#"{"slug":"x"}"#).unwrap();
+        let room = || start(&r, &fix, "claude-cloud", "s").no_room("claude-cloud");
+        assert_eq!(
+            room(),
+            Some((1, "claude-cloud has no room: no account has room".into()))
+        );
+        assert_eq!(room(), None);
+        let hub = "git@github.com:acme/game.git";
+        let said = |it: &str, url: &str| at(it, url).unwrap_or_default();
+        assert!(said(r#"{"slug":"x","mode":"plan"}"#, hub).contains("cannot wait on a plan"));
+        assert!(said(r#"{"slug":"x","tags":"cloud-ok tier3"}"#, hub).contains("x is tier 3"));
+        let forge = said(
+            r#"{"slug":"x","tags":"cloud-ok tier1"}"#,
+            "git@forge.example:acme/game.git",
+        );
+        assert!(forge.contains("no GitHub repo for a cloud session to clone: /repo"));
+        // NEGATIVE CONTROL
+        assert_eq!(at(r#"{"slug":"x","tags":"cloud-ok tier1"}"#, hub), None);
     }
 }

@@ -142,6 +142,15 @@ mod tests {
             "{b}"
         );
         assert!(!b.contains("gh pr"), "{b}");
+        for part in [
+            "git fetch <remote> pull/5/head && git checkout --detach FETCH_HEAD",
+            // the token reaches curl on its stdin, never its argv, where ps shows it
+            "| curl -s -K - https://git.example/",
+            "base: .base.ref",
+        ] {
+            assert!(b.contains(part), "no {part} in {b}");
+        }
+        assert!(!b.contains("curl -s -H"), "{b}");
         assert!(
             b.contains("`agent-land 5 --repo o/r --item ar-1 --partial --verdict"),
             "{b}"
@@ -155,6 +164,8 @@ mod tests {
         };
         let b = brief(&a, "validate-ar-1-01234567", " --plan p --phase 'x'");
         assert!(b.contains("`gh pr checkout 5 -R o/r --detach`"), "{b}");
+        // NEGATIVE CONTROL: a GitHub PR's brief names no other forge
+        assert!(!b.contains("Forgejo") && !b.contains("--partial"), "{b}");
         assert!(b.contains("Judge the design too"), "{b}");
         assert!(
             b.contains("--item ar-1 --plan p --phase 'x' --verdict"),

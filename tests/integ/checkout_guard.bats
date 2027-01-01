@@ -94,6 +94,32 @@ allowed() { assert_success; assert_output ''; }
   [ ! -e "$T/ledger/checkout-moves.tsv" ]
 }
 
+edit() { jq -nc --arg t "$1" --arg f "$2" '{tool_name:$t, cwd:"/tmp", tool_input:{file_path:$f}}' | python3 "$GUARD"; }
+
+@test "an edit that lands in a deployed checkout through a link is denied (ar-13225)" {
+  local t
+  mkdir -p "$T/dots/skills/s"; touch "$T/dots/skills/s/SKILL.md"
+  g -C "$T/dots" add skills; g -C "$T/dots" commit -m skill
+  ln -s "$T/dots/skills" "$T/home-skills"
+  for t in Edit Write MultiEdit; do
+    run edit "$t" "$T/home-skills/s/SKILL.md"
+    denied
+    assert_output --partial 'skills/s/SKILL.md in '
+    assert_output --partial 'worktree'
+  done
+  run edit Write "$T/dots/new/dir/file"
+  denied
+}
+
+@test "an edit of an ignored file, a linked worktree or any other path is allowed" {
+  echo 'state/' > "$T/dots/.gitignore"
+  local f
+  for f in "$T/dots/state/x" "$T/dots/.git/info/exclude" "$T/wt/f" "$T/other/f" "$T/dots-else/f" "$T/plain"; do
+    run edit Edit "$f"
+    allowed
+  done
+}
+
 @test "a worktree whose own fleet-shepherd predates the verb still checks out (ar-13148)" {
   export FLEET_SHEPHERD_DIR="$T/ledger"
   # razer's relative hooksPath, like the global dispatcher, runs each worktree's own .githooks

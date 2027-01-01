@@ -6,10 +6,9 @@
 //! dispatch's project map, each the way their bash reached it. Every queue call runs in this process
 //! (`queue`), as every landing does (land/landing.rs).
 
-use crate::child::{run, Opt, Ran};
+use crate::child::{run, Opt, Ran, USER_SCOPE};
 use crate::kept::Call;
 use crate::planlinks::{Commands, Feeds};
-use crate::queue::moveverbs::Ends;
 use fleet_base::json::{self, Value};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -31,13 +30,7 @@ pub(crate) fn no_inherit(argv: &[&str]) -> Command {
     let mut cmd = match crate::env_set("INVOCATION_ID") {
         Some(_) => {
             let mut c = Command::new("systemd-run");
-            c.args([
-                "--user",
-                "--scope",
-                "--expand-environment=no",
-                "--quiet",
-                "--collect",
-            ]);
+            c.args(USER_SCOPE);
             c.args(argv);
             c
         }
@@ -168,14 +161,6 @@ pub fn run_types() -> String {
             .display()
             .to_string()
     })
-}
-
-/// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
-pub(crate) fn end_lists() -> Result<Ends, String> {
-    let p = fleet_base::checkout::local()?.join("lib/end-reasons.conf");
-    std::fs::read_to_string(&p)
-        .map(|t| Ends::parse(&t))
-        .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
 pub use agent_core::store::dispatch_dir as dir;

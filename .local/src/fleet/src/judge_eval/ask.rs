@@ -436,7 +436,10 @@ fn promote_ask(c: &Value, demote_list: &str) -> Result<String, String> {
         task: &task,
         agent: TOOL,
         question: &question,
-        ..Post::to(&agent_core::asks::root(), &crate::dispatch::sys::map_path())
+        ..Post::to(
+            &agent_core::asks::root(),
+            &crate::dispatch_constants::map_path(),
+        )
     })
 }
 

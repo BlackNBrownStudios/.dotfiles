@@ -117,7 +117,6 @@ impl Land {
             ("ovpriv", ov.private),
             ("ovfetch", ov.fetch_timeout),
             ("queuepoll", k.queue_poll.to_string()),
-            ("redwait", k.red_main_wait.to_string()),
             ("tempfail", fleet_base::EX_TEMPFAIL.to_string()),
             ("method", c.method.clone()),
             ("admin", (if self.admin { " --admin" } else { "" }).into()),

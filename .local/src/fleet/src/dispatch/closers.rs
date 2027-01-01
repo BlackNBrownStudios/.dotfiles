@@ -459,7 +459,7 @@ fn counts_against_row(end: &str, line: &str) -> bool {
         return !Ere::new("(^|[[:space:]])#(at|after|ask|hold|pr|rbw|nightly|outbox)/")
             .is_match(words);
     }
-    !sys::end_lists()
+    !crate::queue::moveverbs::Ends::local()
         .map_err(|e| say(TOOL, &e))
         .is_ok_and(|e| e.unrated_end(end))
 }
@@ -652,10 +652,15 @@ pub(super) fn pr_line(pr: &str, project: &str, fields: &str, pick: &str) -> Resu
         3 => return Err(3),
         _ => return Err(1),
     }
+    ci_line(&view.out)
+}
+
+/// A PR's JSON, as `gh pr view -q .` prints it, as `agent-core pr-ci line` prints it.
+pub(super) fn ci_line(pr: &str) -> Result<String, i32> {
     let line = run(
         &["agent-core", "pr-ci", "line"],
         &Opt {
-            stdin: Some(&view.out),
+            stdin: Some(pr),
             ..Opt::default()
         },
     );

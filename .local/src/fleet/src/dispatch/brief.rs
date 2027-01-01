@@ -1010,6 +1010,10 @@ fn task_line(key: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "brief_tests.rs"]
+mod start_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use fleet_base::json::parse;
@@ -1057,7 +1061,7 @@ mod tests {
     }
 
     /// The brief `f` builds of `it` on `harness`, its lines joined.
-    fn said(it: &str, harness: &str, f: impl Fn(&Start) -> Vec<String>) -> String {
+    pub(super) fn said(it: &str, harness: &str, f: impl Fn(&Start) -> Vec<String>) -> String {
         let (it, map) = (v(it), v(MAP));
         let s = Start {
             it: &it,

@@ -335,19 +335,12 @@ fn add_sheet_row(ask: &Ask, board: &str, q: &str, capability: Option<&str>) -> S
     if row.code == 4 {
         return SheetRow::Filed(format!("(in the outbox for the {board} sheet)"));
     }
-    let rid = row
-        .out
-        .lines()
-        .find_map(|l| {
-            let rest = l.split_once("<!-- id:")?.1;
-            Some(rest.split_once(" -->")?.0.split(' ').next()?.to_string())
-        })
-        .unwrap_or_default();
-    SheetRow::Filed(if rid.is_empty() {
-        format!("on {board}")
-    } else {
-        rid
-    })
+    SheetRow::Filed(filed_name(&row.out, board))
+}
+
+/// What names the row an add printed: its id, else the board it is on.
+fn filed_name(out: &str, board: &str) -> String {
+    agent_core::sheet_rows::printed_id(out).unwrap_or_else(|| format!("on {board}"))
 }
 
 /// The `notes ptask` words that file the `run(` row: the reason is `blocks-work`, and the
@@ -1108,6 +1101,15 @@ mod tests {
                 row
             ]
         );
+    }
+
+    #[test]
+    fn a_filed_row_is_named_by_its_whole_id_else_its_board() {
+        let of = |m: &str| filed_name(&format!("- [ ] run(p): x <!-- {m} -->\n"), "demo");
+        assert_eq!(of("id:sh-9 filed:1"), "sh-9");
+        assert_eq!(of("by:me id:sh-9"), "sh-9");
+        // NEGATIVE CONTROL: a token that only opens like a row id
+        assert_eq!(of("id:sh-9z"), "on demo");
     }
 
     #[test]

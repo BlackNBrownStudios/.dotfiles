@@ -6,6 +6,7 @@
 mod audit;
 mod autopull;
 mod budget;
+mod build;
 mod calls;
 mod capabilities;
 mod checkout;
@@ -41,7 +42,7 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: audit, autopull, budget, build, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -67,6 +68,7 @@ pub fn run(args: &[String]) -> i32 {
         "audit" => audit::run(rest),
         "autopull" => autopull::run(rest),
         "budget" => budget::run(rest),
+        "build" => build::run(rest),
         "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
         "checkout" => checkout::run(rest),
@@ -115,6 +117,7 @@ mod tests {
         assert_eq!(code(&[]), EX_USAGE);
         assert_eq!(code(&["bogus"]), EX_USAGE);
         assert_eq!(code(&["hosts"]), EX_USAGE);
+        assert_eq!(code(&["build"]), EX_USAGE);
         assert_eq!(code(&["hosts", "ref"]), EX_USAGE);
         assert_eq!(code(&["pr-ci"]), EX_USAGE);
         assert_eq!(code(&["pr-ci", "verdict"]), EX_USAGE);
@@ -126,7 +129,7 @@ mod tests {
         assert_eq!(code(&["prom", "q"]), EX_USAGE);
         assert_eq!(code(&["prom", "range", "up", "1", "2"]), EX_USAGE);
         assert_eq!(code(&["telemetry"]), EX_USAGE);
-        assert_eq!(code(&["telemetry", "attr"]), EX_USAGE);
+        assert_eq!(code(&["telemetry", "env", "extra"]), EX_USAGE);
         assert_eq!(code(&["telemetry", "launch-env"]), EX_USAGE);
         assert_eq!(code(&["telemetry", "launch-env", "on", "dir"]), EX_USAGE);
         assert_eq!(code(&["plans"]), EX_USAGE);

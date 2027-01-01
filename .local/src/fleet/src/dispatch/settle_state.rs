@@ -136,14 +136,16 @@ impl<'a> Settle<'a> {
     /// provider that refuses every run fails the item instead of starting it once a hold window for good (ar-3463). False
     /// past the bound, for settle_item to fail the item; true when settled.
     pub(super) fn settle_provider(&mut self) -> bool {
+        fix_tries("settle_provider").is_none_or(|max| self.provider_requeue(max))
+    }
+
+    /// settle_provider's requeue, at most `max` times.
+    pub(super) fn provider_requeue(&mut self, max: i64) -> bool {
         let tries = key_text(&self.it, "provider_tries");
         let tries: i64 = if !tries.is_empty() && tries.bytes().all(|b| b.is_ascii_digit()) {
             tries.parse().unwrap_or(0)
         } else {
             0
-        };
-        let Some(max) = fix_tries("settle_provider") else {
-            return true;
         };
         if tries >= max {
             return false;

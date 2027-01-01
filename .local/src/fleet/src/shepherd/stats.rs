@@ -170,7 +170,7 @@ impl Reader {
             "" => (String::new(), Value::Null),
             id => (self.status(id), Value::Str(self.attach(&pass))),
         };
-        let verbs = log_verbs(&sys::slurp(&self.file("log.md")), now);
+        let verbs = log_verbs(&super::ledger::log_text(&self.ledger), now);
         let n = |w: &str| num(verbs.iter().filter(|v| *v == w).count());
         let due_text = sys::slurp(&self.file(".due"));
         let due = lines(&due_text);

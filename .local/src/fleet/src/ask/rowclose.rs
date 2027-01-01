@@ -1,11 +1,13 @@
 //! The asks a closed row answers: a routed ask once its sheet row closes, and a pending ask whose
 //! option waits on a board row once that row is ticked done (`waits_row:`, ar-12069). The due pass
-//! (`assume-due`) runs it on every pass.
+//! (`assume-due`) runs it on every pass. A routed ask that carries a `check:` closes its own row
+//! first once that check passes, so the human never ticks a row whose step is already done.
 
-use super::answer;
 use super::due::all_files;
-use super::sys::Env;
-use agent_core::asks::Scope;
+use super::sys::{self, Env};
+use super::{answer, check, delay, named};
+use crate::child::{self, Opt};
+use agent_core::asks::{Ask, Scope};
 use std::path::Path;
 
 /// Answer each ask whose row is closed, as the close does, delivered so its resume runs: a routed
@@ -24,6 +26,9 @@ pub(super) fn settle_released_at(env: &Env, notes: &Path) {
             continue;
         }
         let id = a.get("id");
+        if routed && delay::has_check(&a) {
+            close_on_check(env, &a, notes);
+        }
         if answer::released_at(env, id, notes).is_ok() {
             let (opt, why) = a.row_wait().map_or_else(
                 || {
@@ -37,6 +42,61 @@ pub(super) fn settle_released_at(env: &Env, notes: &Path) {
             eprintln!("agent-ask: {id} answered {opt}: {why}");
         }
     }
+}
+
+/// A routed ask's check went with it onto its sheet row: while that row stands, the due pass runs
+/// the check on the ask's host and, once it passes, ticks the row done with the ask as proof, which
+/// the release below then answers. Whether it closed the row.
+fn close_on_check(env: &Env, a: &Ask, notes: &Path) -> bool {
+    let (cmd, host) = (a.get("check"), a.get("host"));
+    if host.is_empty() {
+        return false;
+    }
+    let Some(rid) = agent_core::sheet_rows::ask_row_id(notes, a.get("id")) else {
+        return false;
+    };
+    if !check::passes(env, host, cmd) {
+        return false;
+    }
+    let words = close_words(a, &named::board_of_row(a, &rid), &rid);
+    let ran = child::run(
+        &words.iter().map(String::as_str).collect::<Vec<_>>(),
+        &Opt {
+            quiet: true,
+            capture_err: true,
+            ..Opt::default()
+        },
+    );
+    if ran.code != 0 {
+        eprintln!(
+            "agent-ask: {}: its check passed but row {rid} did not close: {}",
+            a.get("id"),
+            ran.err.trim()
+        );
+        return false;
+    }
+    eprintln!(
+        "agent-ask: {}: its check passed, so row {rid} is closed",
+        a.get("id")
+    );
+    true
+}
+
+/// The `notes ptask` words that tick a routed ask's row `rid` on `board` done, the ask its proof.
+fn close_words(a: &Ask, board: &str, rid: &str) -> Vec<String> {
+    let mut w: Vec<String> = vec!["notes".into(), "ptask".into()];
+    let profile = a.get("profile");
+    if !profile.is_empty() {
+        w.extend(["--profile".into(), profile.to_string()]);
+    }
+    w.extend([
+        board.to_string(),
+        "done".into(),
+        "--proof".into(),
+        format!("agent-ask:{} check passed", a.get("id")),
+        rid.to_string(),
+    ]);
+    w
 }
 
 #[cfg(test)]
@@ -98,5 +158,49 @@ mod tests {
         assert_eq!(read("F4").get("answered_at"), at);
         let h = read("H1");
         assert_eq!([h.get("answer"), h.get("answered_by")], ["close", ""]);
+    }
+
+    /// A routed ask's check closes its row only once it passes, on its host, while the row stands
+    /// (plan pelsae P6, ar-13071): F0D9nt's shape, whose check was never run after routing.
+    #[test]
+    fn a_routed_asks_check_closes_its_row_only_when_it_passes() {
+        use fleet_base::test_util::{write, Scratch};
+        let s = Scratch::new("routed-check-close");
+        let notes = s.0.join("notes");
+        let sheet = notes.join("lab/projects/current/agent-runtime/README.md");
+        write(&sheet, "- [ ] run(dotfiles): merge 8013 (agent-ask F0D9nt; close this row when done) #high #owner/human <!-- id:ar-9 -->\n");
+        let file = s.0.join("asks/dotfiles/F0D9nt.md");
+        let ask = |host: &str| {
+            write(
+                &file,
+                &format!("id: F0D9nt\nproject: dotfiles\nprofile: home\nstatus: cancelled\nrouted_row: ar-9\nquestion: Merge 8013?\ncheck: false\nhost: {host}\n"),
+            );
+        };
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        // No host, or a row that is gone: the check never runs.
+        ask("");
+        assert!(!close_on_check(&env, &env.ask(&file), &notes));
+        ask("here");
+        assert!(!close_on_check(&env, &env.ask(&file), &s.0.join("gone")));
+        // A check that fails leaves the row and the ask as they are.
+        assert!(!close_on_check(&env, &env.ask(&file), &notes));
+        assert!(std::fs::read_to_string(&sheet)
+            .unwrap()
+            .starts_with("- [ ]"));
+        // The words that close it name the profile, the board, the ask as proof and the row.
+        assert_eq!(
+            close_words(&env.ask(&file), "agent-runtime", "ar-9"),
+            [
+                "notes",
+                "ptask",
+                "--profile",
+                "home",
+                "agent-runtime",
+                "done",
+                "--proof",
+                "agent-ask:F0D9nt check passed",
+                "ar-9"
+            ]
+        );
     }
 }

@@ -4,7 +4,7 @@ Findings beyond this doc: `kblab knowledge show core/agents/sessions-and-shepher
 
 The session views (the shepherd, fleet-bench, `tmx pick`, the hub) read one file instead of working session state out for themselves: `~/.local/state/fleet/state.json` (`$FLEET_STATE_FILE`, `agent-core` `vocab.rs`).
 
-`fleet-sessions --write` is its only writer. `fleet-sessions tick` is `--write` after a fetch of each repo, and appends the stage changes since its last pass to `~/.agent/shepherd/watch.log`; only the fleet lease holder ticks, elsewhere it skips with exit 0 (`fleet-sessions` usage.txt). `fleet-state.timer` ticks every minute and `fleet-state.path` ticks when an ask changes. The holder sends every worker on the roster the whole document as that worker's own `state.json`, its rows local and the holder's under the holder's name (`driver/publish.rs` `workers`, `views.rs` `worker_view`).
+`fleet-sessions --write` is its only writer. `fleet-sessions tick` is `--write` after a fetch of each repo, and appends the stage changes since its last pass to `~/.agent/shepherd/watch.log`, kept as one segment file per machine in `watch.d/` beside it (`agent-core seglog read ~/.agent/shepherd/watch.log | sort -sk1,2` prints them all); only the fleet lease holder ticks, elsewhere it skips with exit 0 (`fleet-sessions` usage.txt). `fleet-state.timer` ticks every minute and `fleet-state.path` ticks when an ask changes. The holder sends every worker on the roster the whole document as that worker's own `state.json`, its rows local and the holder's under the holder's name (`driver/publish.rs` `workers`, `views.rs` `worker_view`).
 
 ## Two fields, never one word
 

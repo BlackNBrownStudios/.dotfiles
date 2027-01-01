@@ -1,12 +1,15 @@
-//! The shepherd's own records: its log (`log.md` and the rundowns), the lease and the pane that
-//! shows it, and the settled page.
+//! The shepherd's own records: its log (`log.md`, kept as `agent_core::seglog` segments, and the
+//! rundowns), the lease and the pane that shows it, and the settled page.
 
 use super::sys::{self, cmd, now};
 use super::Ctx;
 use crate::acct::park::sys::tmux_servers;
 use crate::env_set;
+use crate::hosts::this_host;
+use agent_core::seglog::{cap_bytes, Log};
 use fleet_base::clock::utc_iso;
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 /// The bash `die`: the message on stderr, exit 2.
@@ -31,15 +34,35 @@ pub(super) fn mkdir_ledger(ctx: &Ctx) -> Result<(), String> {
         .map_err(|_| format!("cannot create {}", ctx.ledger.display()))
 }
 
+/// The ledger's log.md, each machine's lines in its own segments.
+pub(super) fn log_md(ledger: &Path) -> Log {
+    Log::at(&ledger.join("log.md")).expect("log.md is a <name>.<ext> path")
+}
+
+/// The file this machine's next log.md line lands in: what a page points at and a pass's proof watches.
+pub(super) fn live_log(ledger: &Path) -> PathBuf {
+    log_md(ledger)
+        .live(&this_host())
+        .expect("this machine's name is a file name")
+}
+
+/// Every machine's log.md lines; empty when there is no log.
+pub(super) fn log_text(ledger: &Path) -> String {
+    log_md(ledger).read().unwrap_or_default()
+}
+
+/// Add `text` to log.md. The one writer of it.
+fn add(ctx: &Ctx, text: String) -> Result<(), String> {
+    mkdir_ledger(ctx)?;
+    log_md(&ctx.ledger)
+        .append(&this_host(), text, cap_bytes())
+        .map_err(|e| format!("cannot write {}/log.md: {e}", ctx.ledger.display()))
+}
+
 /// One line in log.md, stamped now: the rundown's only writer of times. A model that types the
 /// time guesses it: on 2026-10-28 entries stamped 00:55 and 01:00 UTC 10-29 were written at 23:44.
 pub fn log(ctx: &Ctx, text: &str) -> Result<(), String> {
-    mkdir_ledger(ctx)?;
-    sys::append(
-        &ctx.ledger.join("log.md"),
-        format!("- {}: {text}\n", line_stamp(now())),
-    )
-    .map_err(|e| format!("cannot write {}/log.md: {e}", ctx.ledger.display()))
+    add(ctx, format!("- {}: {text}\n", line_stamp(now())))
 }
 
 /// A sample's log line, which never stops the sample.
@@ -76,13 +99,7 @@ pub fn log_op(ctx: &Ctx, words: &[String]) -> i32 {
         return die("usage: fleet-shepherd log [--heading] <text>");
     }
     let r = if heading {
-        mkdir_ledger(ctx).and_then(|()| {
-            sys::append(
-                &ctx.ledger.join("log.md"),
-                format!("\n## {} {text}\n", day_stamp(now())),
-            )
-            .map_err(|e| format!("cannot write {}/log.md: {e}", ctx.ledger.display()))
-        })
+        add(ctx, format!("\n## {} {text}\n", day_stamp(now())))
     } else {
         log(ctx, &text)
     };
@@ -184,17 +201,17 @@ fn write_record(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let log = ctx.ledger.join("log.md");
     sys::report_write(
-        &log,
-        sys::append(
-            &log,
+        &live_log(&ctx.ledger),
+        log_md(&ctx.ledger).append(
+            &this_host(),
             format!(
                 "- {}: {}: {title} ({}/{file})\n",
                 line_stamp(t),
                 kind.verb(),
                 kind.dir()
             ),
+            cap_bytes(),
         ),
     );
     Ok(f)
@@ -372,7 +389,7 @@ pub fn settle(ctx: &Ctx) -> i32 {
     // hub-core, not filtered here. "?" when unread.
     let r = sys::run(cmd(&["hub-figure", "--fresh", "needs_only_you"]));
     let n = if r.rc == 0 { r.out } else { "?".into() };
-    let log = ctx.ledger.join("log.md");
+    let log = live_log(&ctx.ledger);
     let mut c = cmd(&[
         "agent-notify",
         "-p",
@@ -398,6 +415,28 @@ mod tests {
         assert_eq!(utc_iso(t)[..16].to_string(), "2026-12-17T21:30");
         assert_eq!(line_stamp(t), "21:30 UTC 12-17");
         assert_eq!(day_stamp(t), "2026-12-17 21:30 UTC");
+    }
+
+    #[test]
+    fn a_log_line_lands_in_this_machines_segment_and_reads_with_the_others() {
+        let s = fleet_base::test_util::Scratch::new("ledger-log");
+        let ctx = crate::shepherd::cli::tests::ctx(&s.0);
+        std::fs::create_dir_all(&ctx.ledger).unwrap();
+        log_md(&ctx.ledger)
+            .append("other-box", "- theirs", cap_bytes())
+            .unwrap();
+        log(&ctx, "ours").unwrap();
+        let mine = std::fs::read_to_string(live_log(&ctx.ledger)).unwrap();
+        assert!(
+            mine.ends_with(": ours\n") && !mine.contains("theirs"),
+            "{mine}"
+        );
+        let all = log_text(&ctx.ledger);
+        assert!(
+            all.contains("- theirs\n") && all.contains(": ours\n"),
+            "{all}"
+        );
+        assert!(!ctx.ledger.join("log.md").exists());
     }
 
     #[test]
@@ -436,7 +475,7 @@ mod tests {
             .collect();
         assert_eq!(in_rundowns.len(), 1);
         assert!(rd.starts_with(ctx.ledger.join("rundowns")));
-        let log = std::fs::read_to_string(ctx.ledger.join("log.md")).unwrap();
+        let log = log_text(&ctx.ledger);
         assert!(log.contains("answer: what is agent-48 doing (answers/2026-12-17T2131Z.md)"));
         assert!(log.contains("rundown: fleet (rundowns/2026-12-17T2130Z.md)"));
     }

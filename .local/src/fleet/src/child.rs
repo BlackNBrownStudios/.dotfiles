@@ -11,6 +11,15 @@ pub const EX_NO_RUN: i32 = 127; // mechanism: sh's command-not-found exit
 /// The lowest exit that says the program did not run, not that it answered no.
 const EX_UNRUN: i32 = 126; // mechanism: sh's found-but-not-executable exit
 
+/// The systemd-run options that run a command as given in a transient user scope, collected when it ends.
+pub(crate) const USER_SCOPE: [&str; 5] = [
+    "--user",
+    "--scope",
+    "--expand-environment=no",
+    "--quiet",
+    "--collect",
+];
+
 /// What a child printed on stdout, and how it ended.
 pub struct Ran {
     pub code: i32,

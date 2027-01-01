@@ -325,9 +325,8 @@ fn past_hold(r: &Row, hand: bool) -> Option<()> {
 /// The id and closed status of a row left started by its own item: one that closed cancelled or failed, before
 /// reap hands the row back (ar-5932), or ok with no PR for a repeat (ar-4654). Err is why it is not started again.
 fn restarted(project: &str, line: &str, repeat: bool) -> Result<(String, String), Option<String>> {
-    let (_, comment) = line.split_once("<!--").ok_or(None)?;
-    let id = Ere::new("id:([A-Za-z0-9_.-]+)").group(comment, 1);
-    let item = sys::show(&id).filter(|_| !id.is_empty()).ok_or(None)?;
+    let id = agent_core::sheet_rows::row_id(line).ok_or(None)?;
+    let item = sys::show(&id).ok_or(None)?;
     let active = sys::queue_items(&["list", "--json", "--state", "active"]);
     let said = startrows::row_restart(project, &id, &item, active.as_deref(), repeat)?;
     let (id, status) = said.split_once(' ').unwrap_or((&said, ""));

@@ -137,7 +137,9 @@ fn past(s: &Scorecard) -> (Head, Vec<Part>) {
     }
     let parts = past
         .iter()
-        .map(|p| Part::line(p.full(), Tone::Warn))
+        .map(|p| Part::Tiles {
+            tiles: vec![Tile::figure("KPI", "Past limit", Tone::Warn).noted(p.full())],
+        })
         .collect();
     (head(NAME, Some(past.len()), Tone::Warn, ""), parts)
 }
@@ -179,10 +181,7 @@ fn bottlenecks(s: &Scorecard) -> (Head, Vec<Part>) {
         ..Table::default()
     })];
     if !b.branches.is_empty() {
-        parts.push(Part::line(
-            "Branches by editor-hours on runs not passed. A suite is one run per class, so the run count alone overstates a retry.",
-            Tone::Dim,
-        ));
+        parts.push(Part::line("Branches by editor-hours on runs not passed. A suite is one run per class, so the run count alone overstates a retry.", Tone::Plain));
         parts.push(Part::table(Table {
             id: "scorecard-branches",
             cols: vec![

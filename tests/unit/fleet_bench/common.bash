@@ -9,7 +9,6 @@ setup() {
   sandbox_init basic
   export FLEET_BENCH_DIR="$HOME/.agent/bench"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
-  export BENCH_LIB_DIR="$REPO_ROOT/.local/lib"
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # fleet-bench reads the queue in its own process: a stub of agent-queue answers there too
   export BENCH_SESSIONS_CMD=sessions-stub   # on PATH: the sandbox path has a space
   export TRIAGE_ITEMS_CMD=true TRIAGE_WATCH_STATE="$SANDBOX/no-wc" TRIAGE_PROMOTE_CMD=false TRIAGE_ASK_CMD=false   # nor the real queue, watch state, dispatcher or asks for reds
@@ -43,8 +42,6 @@ setup() {
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SNAP" > "$SANDBOX/bin/sessions-stub"
   chmod +x "$SANDBOX/bin/sessions-stub"
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
-  # What a test sources: $SUBJECT is the Rust front, which a shell cannot source.
-  SUBJECT_SRC="$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
   SUBJECT_TRIAGE="$REPO_ROOT/.local/bin/fleet-triage"
   T0=1793160000
   # agent-queue stats, canned: records --since and every argument, and serves $QSTATS when it exists, else fails
@@ -79,8 +76,8 @@ board_up() {
   return "$rc"
 }
 
-# triage_spent_write <spent> [routed rows]: records a pass's spent causes and its held asks (needs bench_store: source "$SUBJECT_SRC").
-triage_spent_write() { bench_store triage-spent-write --spent "$1" <<<"${2:-}"; }
+# triage_spent_write <spent> [routed rows]: records a pass's spent causes and its held asks.
+triage_spent_write() { "$SUBJECT_TRIAGE" store triage-spent-write --spent "$1" <<<"${2:-}"; }
 
 # upsert_why <key> <priority>: the priority reason a triage row takes.
 upsert_why() { "$SUBJECT_TRIAGE" store upsert-why -- "$1" "$2"; }
@@ -540,7 +537,7 @@ item() {
 }
 
 # caused <text> <id>: the marker body of a row: its id, and on a keyed text (leading #tags cut, as
-# board_key_rows cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
+# the keyed-row read cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
 # pass's key, which has no trailing space: the native runner rows write `fix(runner): <name> is`)
 caused() {
   (

@@ -30,7 +30,12 @@ pub fn day(rec: Option<&Value>, grid: &HourGrid, now: i64) -> Vec<Section> {
         return vec![Section {
             id: "day",
             head: Some(Head::new("Day", Tone::Warn, None)),
-            parts: vec![Part::line(NO_RECORD, Tone::Warn)],
+            parts: vec![Part::Tiles {
+                tiles: vec![
+                    Tile::figure("Day record", crate::reading::NO_DATA, Tone::Warn)
+                        .noted(NO_RECORD),
+                ],
+            }],
         }];
     };
     let mut out = vec![Section {

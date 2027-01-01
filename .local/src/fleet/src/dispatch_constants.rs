@@ -48,7 +48,6 @@ pub const DISPATCH_REAP_CONFIRM: i64 = 120;
 pub const DISPATCH_HOST_DEAD: i64 = 1800;
 // mechanism: fixed age for treating a requested item as a fresh human ask.
 pub const DISPATCH_ASK_FRESH_H: i64 = 24;
-pub const DISPATCH_LANE_FLOOR: &str = "sonnet";
 // The bound on each of a start's two store syncs (the push here, the pull on the worker), its wait on the
 // sync lock included, so a slow remote holds a pass about two minutes at most (startfresh.rs worker_pull).
 // measured: a full sync 8 to 16 s on the busy fleet home (2026-12-02), p99 16s
@@ -167,7 +166,6 @@ const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
     (stringify!(DISPATCH_REAP_CONFIRM), &DISPATCH_REAP_CONFIRM),
     (stringify!(DISPATCH_HOST_DEAD), &DISPATCH_HOST_DEAD),
     (stringify!(DISPATCH_ASK_FRESH_H), &DISPATCH_ASK_FRESH_H),
-    (stringify!(DISPATCH_LANE_FLOOR), &DISPATCH_LANE_FLOOR),
     (stringify!(WORKER_PULL_SECS), &WORKER_PULL_SECS),
     (stringify!(DISPATCH_START_SSH_S), &DISPATCH_START_SSH_S),
     (stringify!(REAP_WATCH_WAIT_S), &REAP_WATCH_WAIT_S),

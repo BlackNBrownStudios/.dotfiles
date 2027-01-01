@@ -51,10 +51,7 @@ pub fn initial_stage<'a>(def: &'a Factory, root: &'a Value) -> Result<&'a str, S
         return Ok("build");
     }
     let facts = item_facts(root);
-    def.entry
-        .iter()
-        .find(|r| r.when.holds(&facts))
-        .map(|r| r.stage.as_str())
+    def.entry_stage(&facts)
         .ok_or_else(|| "no factory entry rule takes the item".into())
 }
 

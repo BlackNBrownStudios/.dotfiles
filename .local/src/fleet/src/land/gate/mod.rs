@@ -20,6 +20,7 @@ mod pair_cut;
 pub(super) mod pin;
 pub(super) mod quarantine;
 pub(super) mod redmain;
+pub(crate) use redmain::ask as red_main_ask;
 pub(super) mod review;
 pub(super) mod split;
 pub(super) mod stage;
