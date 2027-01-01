@@ -111,7 +111,9 @@ fn task_row(line: &str, ind: usize, agent_file: bool) -> RawRow {
             id: marker_token(line).unwrap_or("-").to_string(),
             mark: mark.into(),
             close,
-            prio: prio_of(line).unwrap_or("-").to_string(),
+            prio: md::task_priority(line)
+                .map_or("-", |t| t.trim_start_matches('#'))
+                .to_string(),
             from: "-".into(),
             ..Row::default()
         },
@@ -139,13 +141,9 @@ fn detail(r: &mut RawRow, line: &str) -> bool {
     }
 }
 
-/// The id token of the trailing `<!-- -->` marker, read whole as notes' marker_token does.
+/// The id token of the trailing `<!-- -->` marker: agent-core's one reader.
 fn marker_token(line: &str) -> Option<&str> {
-    let c = &line[line.rfind("<!--")? + 4..];
-    let c = c.find("-->").map_or(c, |e| &c[..e]);
-    c.split([' ', '\t'])
-        .filter_map(|w| w.strip_prefix("id:"))
-        .find(|t| !t.is_empty())
+    agent_core::sheet_rows::marker_value(line, "id:")
 }
 
 /// `[a-z0-9]+-[0-9]+` at the start of `s`: its length.
@@ -178,17 +176,6 @@ fn dup_of(line: &str) -> Option<String> {
     line.match_indices("dup:").find_map(|(i, _)| {
         let s = &line[i + 4..];
         row_id_len(s).map(|n| format!("dup:{}", &s[..n]))
-    })
-}
-
-/// The first `#urgent`, `#high`, `#normal` or `#low` word.
-fn prio_of(line: &str) -> Option<&'static str> {
-    line.match_indices('#').find_map(|(i, _)| {
-        let s = &line[i + 1..];
-        ["urgent", "high", "normal", "low"].into_iter().find(|p| {
-            s.strip_prefix(p)
-                .is_some_and(|r| r.is_empty() || r.starts_with([' ', '\t']))
-        })
     })
 }
 
