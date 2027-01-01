@@ -8,8 +8,8 @@
 use crate::config::Profile;
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::{bail, Result};
-use chrono::{Local, NaiveDate};
 use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
@@ -37,7 +37,7 @@ pub fn run(p: &Profile, log: &Logger, add: bool, task: Option<&str>) -> Result<(
     let input = to_add(add, task)?;
     let _lock = p.lock(LOCK)?;
     let content = fs::read_to_string(file)?;
-    let today = Local::now().date_naive();
+    let today = day::today();
     let mut updated = sweep(&content, today);
     if add {
         let (with_new, n) = add_lines(&updated, &input, today)?;
@@ -100,7 +100,7 @@ pub(crate) const LOCK: &str = "backlog";
 /// backlog already holds is skipped with its block: it is already where the caller sent it.
 /// Input with no task, or with a line of prose outside a task's block, is refused whole, because
 /// the editor deletes what it sent once this succeeds.
-pub fn add_lines(content: &str, input: &str, today: NaiveDate) -> Result<(String, usize)> {
+pub fn add_lines(content: &str, input: &str, today: Day) -> Result<(String, usize)> {
     // Only `## Active`: a finished copy under `## Done` is not the task being sent.
     let mut seen: HashSet<String> = md::section_lines(content, "Active")
         .unwrap_or_default()
@@ -141,7 +141,7 @@ pub fn add_lines(content: &str, input: &str, today: NaiveDate) -> Result<(String
 }
 
 /// `line` carrying exactly one backlog tag, for `date`, ahead of its priority tag.
-fn stamp(line: &str, date: NaiveDate) -> String {
+fn stamp(line: &str, date: Day) -> String {
     md::normalize_tags(&md::add_tag(
         &md::split_backlog(line).0,
         &md::backlog_tag(date),
@@ -152,7 +152,7 @@ fn stamp(line: &str, date: NaiveDate) -> String {
 /// with the lines indented under them, rewritten for Focus at `#low` with the backlog tag gone;
 /// and the backlog without them. An open task with no backlog tag is stamped `today`, so the
 /// clock starts the first time it is seen: a task typed in by hand returns like any other.
-pub fn stale(content: &str, today: NaiveDate) -> (Vec<String>, String) {
+pub fn stale(content: &str, today: Day) -> (Vec<String>, String) {
     let mut returned = Vec::new();
     let mut out: Vec<String> = Vec::new();
     let mut in_active = false;
@@ -171,7 +171,7 @@ pub fn stale(content: &str, today: NaiveDate) -> (Vec<String>, String) {
             && !line.starts_with(char::is_whitespace)
         {
             match md::split_backlog(line) {
-                (bare, Some(since)) if (today - since).num_days() >= MAX_DAYS => {
+                (bare, Some(since)) if day::between(since, today) >= MAX_DAYS => {
                     let low = md::add_tag(&md::strip_priority_tag(&bare), "#low");
                     returned.push(md::stamp_line(&low, today, today));
                     leaving = true;
@@ -195,7 +195,7 @@ pub fn stale(content: &str, today: NaiveDate) -> (Vec<String>, String) {
 
 /// Move checked items into the `## Done` section; recompute day-counts on the
 /// remaining active items.
-fn sweep(content: &str, today: NaiveDate) -> String {
+fn sweep(content: &str, today: Day) -> String {
     let mut before: Vec<String> = Vec::new();
     let mut done: Vec<String> = Vec::new();
     let mut moved: Vec<String> = Vec::new();
@@ -236,7 +236,7 @@ fn sweep(content: &str, today: NaiveDate) -> String {
     out
 }
 
-fn ensure_done_stamp(line: &str, today: NaiveDate) -> String {
+fn ensure_done_stamp(line: &str, today: Day) -> String {
     if md::has_done_tag(line) {
         line.trim_end().to_string()
     } else {
