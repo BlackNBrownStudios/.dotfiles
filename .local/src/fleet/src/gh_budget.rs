@@ -89,10 +89,9 @@ pub(crate) fn user_left(real: &str, dir: &Path, stale_s: i64) -> Option<Left> {
         .mode(0o600)
         .open(dir.join("budget.lock"));
     // held until the renewal is written: whoever else is stale meanwhile reads the old one
-    let held = lock.ok().filter(|l| l.try_lock().is_ok());
-    if held.is_none() {
+    let Some(held) = lock.ok().filter(|l| l.try_lock().is_ok()) else {
         return left;
-    }
+    };
     let seen = format!("If-None-Match: {etag}");
     let mut args = vec!["-i", USER_READ];
     if !etag.is_empty() {
@@ -112,6 +111,9 @@ pub(crate) fn user_left(real: &str, dir: &Path, stale_s: i64) -> Option<Left> {
     };
     // lossy: a lost reading only means the next call asks again.
     let _ = agent_core::files::replace_private(&dir.join("budget"), line.as_bytes());
+    // By name, not by the drop: a child another thread has forked and not yet exec'd holds a copy of the descriptor,
+    // and only an unlock frees the lock for every copy. lossy: the drop is then the release.
+    let _ = held.unlock();
     left
 }
 
