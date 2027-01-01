@@ -100,9 +100,8 @@ fi
 # The crate gate gates as many build units at once as the run has CPUs, never more than its picked
 # crates make (its CRATES= argument; none means every crate; tests/rust.sh --units: the .local/src
 # workspace is one), and gives each cargo its share of the CPUs, so one unit on a
-# 4-CPU pod builds with 4 rustc. The CI rust job runs on a set that books
-# 4 cores (tests.yml, LINUX_RUNNER_RUST), so cpus.sh reads 4 there (ar-9048, after ar-8963's
-# floor of 4 crates on a pod that booked 1).
+# 4-CPU runner builds with 4 rustc. The CI rust job runs on a 4-core hosted runner (tests.yml), so
+# cpus.sh reads 4 there (ar-9048, after ar-8963's floor of 4 crates on a pod that booked 1).
 if [ -n "${CI:-}" ] && { [ "${1:-}" = "--run" ] || [ "${1:-}" = "test-rust" ]; }; then
   cpus="$("$HERE/cpus.sh")"
   if [ "$1" = "test-rust" ]; then
