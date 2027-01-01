@@ -39,7 +39,8 @@ The rules:
    Store-op calls a change moves out of a file it deletes into that file's callers may rise elsewhere by as
    many as the deleted file held: a lib deleted with no wrapper left behind moves its calls, it adds none.
 2. lines: with a PR title (--title), a tool's lines may not rise over REV's, unless the title is a
-   `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge queue
+   `fix` (a fix to live bash is not blocked; a feature is written in Rust). A tool with no lines at REV has
+   no live bash to fix, so there a rise fails whatever the title, with none given too: a ported tool stays Rust. No title (a merge queue
    run, a local run with none given) skips this rule and says so.
 3. ratio: for each tool a `port` line of RATIO_CONF (read at REV, so a PR cannot loosen its own bar)
    names, its port ratio is the Rust code lines added under its crate dir since the line's start (not a
@@ -107,7 +108,7 @@ SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
 # retires with its lib.
 LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')
 # A bash call into a Rust store op: the tool run with `store`, or a wrapper that does.
-STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "_watch_store", "dispatch_store")
+STORE_WRAPPERS = ("aq_store", "acct_store", "_watch_store", "dispatch_store")
 STORE_CALL = re.compile(
     r"(?:\b(?:agent-queue|fleet-bench|fleet-sessions|claude-acct|agent-ask|fleet-shepherd|agent-land|fleet-dispatch)"
     r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s'
@@ -522,6 +523,16 @@ def size_controls(put, commit, against, run, code):
     return checks
 
 
+def regrown_cases(put, commit, against, dsh):
+    """self_test's controls on rule 2 for a tool with no bash at the base; it leaves the tool with some, committed."""
+    checks = []
+    put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(10)))
+    checks.append(("a fix that gives a tool with no bash at the base some fails", against("--title", "fix(dispatch): x") == 1))
+    checks.append(("so it does with no title", against() == 1))
+    commit("a tool with bash")
+    return checks
+
+
 def self_test():
     """The negative controls, in a scratch repo, each against its last commit: a planted bridge and
     store-op call, a count over its base, a site re-added after a shrink and a second store-op call on a
@@ -624,7 +635,7 @@ def self_test():
         def code(n, name="f"):
             return "".join(f"fn {name}{i}() {{}}\n" for i in range(n))
 
-        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(10)))
+        checks += regrown_cases(put, commit, against, dsh)
         put(drs, code(12))
         rc, out = run("--base", "HEAD")
         checks.append(("no ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
@@ -839,10 +850,11 @@ def main():
             print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {named[path]} sourcing script(s) that named no lib name it in place")
             continue
         out.append(f"{kind} {path}: {n - up[key]} at {a.base} -> {n} here. The port adds no {kind}; port the callee instead")
+    out += [f"lines {t}: 0 -> {now[t]}. {t} is all Rust: write it in the fleet crate" for t in TOOLS if now[t] and not then[t]]
     if a.title is not None:
         fix = FIX_TITLE.match(a.title) is not None
         for t in TOOLS:
-            if now[t] > then[t]:
+            if now[t] > then[t] > 0:
                 if fix:
                     print(f"port-ratchet: {t} grows {then[t]} -> {now[t]} lines of bash, allowed for a fix")
                 else:

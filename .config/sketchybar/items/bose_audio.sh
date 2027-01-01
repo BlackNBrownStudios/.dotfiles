@@ -18,3 +18,4 @@ sketchybar --add item bose_audio right \
                  script="$CONFIG_DIR/plugins/bose_audio.sh" \
                  click_script="$HOME/.local/bin/bose-audio toggle" \
            --subscribe bose_audio bose_audio system_woke
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

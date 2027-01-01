@@ -87,7 +87,7 @@ fn pass(p: &Pass, now: i64) -> Vec<Part> {
         .filter(|s| !s.is_empty())
         .collect();
     if !why.is_empty() {
-        out.push(Part::line(&why.join("; "), Tone::Dim));
+        out.push(Part::line(&why.join("; "), Tone::Plain));
     }
     out
 }
@@ -187,20 +187,8 @@ fn waiting(ws: &[Waiting]) -> Table {
     }
 }
 
-/// "Dispatch now": each source that failed says so in its own line and leaves the rest drawn.
-pub fn now(d: &DispatchNow, at: i64) -> Section {
-    let mut parts = match (&d.pass_error, &d.last_pass) {
-        (Some(e), _) => vec![Part::line(e.full(), Tone::Bad)],
-        (None, Some(p)) => pass(p, at),
-        (None, None) => vec![Part::line(
-            "No dispatch pass is recorded in the dispatch store.",
-            Tone::Dim,
-        )],
-    };
-    if let Some(h) = &d.held {
-        parts.push(Part::line(&format!("Held: {}", h.full()), Tone::Warn));
-    }
-    parts.push(match (&d.counts, &d.counts_error) {
+fn queue_counts(d: &DispatchNow) -> Part {
+    match (&d.counts, &d.counts_error) {
         (Some(c), _) => Part::Tiles {
             tiles: vec![
                 count_tile("Ready", count(c.ready), Tone::Plain),
@@ -216,18 +204,62 @@ pub fn now(d: &DispatchNow, at: i64) -> Section {
                 ),
             ],
         },
-        (None, Some(e)) => Part::line(e.full(), Tone::Bad),
-        (None, None) => Part::line("The queue was not read.", Tone::Bad),
-    });
+        (None, Some(e)) => Part::Tiles {
+            tiles: vec![
+                crate::view::Tile::figure("Queue", crate::reading::NOT_READ, Tone::Bad)
+                    .noted(e.full()),
+            ],
+        },
+        (None, None) => Part::Tiles {
+            tiles: vec![
+                crate::view::Tile::figure("Queue", crate::reading::NOT_READ, Tone::Bad)
+                    .noted("The queue was not read."),
+            ],
+        },
+    }
+}
+
+/// "Dispatch now": each source that failed says so in its own line and leaves the rest drawn.
+pub fn now(d: &DispatchNow, at: i64) -> Section {
+    let mut parts = match (&d.pass_error, &d.last_pass) {
+        (Some(e), _) => vec![Part::Tiles {
+            tiles: vec![crate::view::Tile::figure(
+                "Last pass",
+                crate::reading::NOT_READ,
+                Tone::Bad,
+            )
+            .noted(e.full())],
+        }],
+        (None, Some(p)) => pass(p, at),
+        (None, None) => vec![Part::line(
+            "No dispatch pass is recorded in the dispatch store.",
+            Tone::Plain,
+        )],
+    };
+    if let Some(h) = &d.held {
+        parts.push(Part::Tiles {
+            tiles: vec![crate::view::Tile::figure("Dispatch", "Held", Tone::Warn).noted(h.full())],
+        });
+    }
+    parts.push(queue_counts(d));
     parts.push(match &d.limits_error {
-        Some(e) => Part::line(&format!("Limits: {}", e.full()), Tone::Bad),
+        Some(e) => Part::Tiles {
+            tiles: vec![
+                crate::view::Tile::figure("Limits", crate::reading::NOT_READ, Tone::Bad)
+                    .noted(&format!("Limits: {}", e.full())),
+            ],
+        },
         None => Part::table(limits(&d.limits)),
     });
     match &d.waiting_error {
-        Some(e) => parts.push(Part::line(
-            &format!("Not taken now: {}", e.full()),
-            Tone::Bad,
-        )),
+        Some(e) => parts.push(Part::Tiles {
+            tiles: vec![crate::view::Tile::figure(
+                "Waiting projects",
+                crate::reading::NOT_READ,
+                Tone::Bad,
+            )
+            .noted(&format!("Not taken now: {}", e.full()))],
+        }),
         None if !d.waiting.is_empty() => parts.push(Part::table(waiting(&d.waiting))),
         None => {}
     }
@@ -346,7 +378,12 @@ pub fn controls(
 ) -> Section {
     let mut parts = vec![Part::Ctl(Ctl::new(REGISTRY, "dispatch"))];
     parts.push(match error {
-        Some(why) => Part::line(&format!("Projects: {}", why.full()), Tone::Bad),
+        Some(why) => Part::Tiles {
+            tiles: vec![
+                crate::view::Tile::figure("Projects", crate::reading::NOT_READ, Tone::Bad)
+                    .noted(&format!("Projects: {}", why.full())),
+            ],
+        },
         None => Part::table(projects(rows, total, view, hours)),
     });
     Section {

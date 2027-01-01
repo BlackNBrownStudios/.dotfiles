@@ -1,8 +1,8 @@
 //! A repo's trunk and base refs, the branch a cut starts on, the dirty and husk checks, the srt
 //! placeholders, submodules, and the editor and pid checks. Each answers one `agent-core wt` verb.
 
-use super::{git, git_ok};
-use agent_core::forge::remote::{self, Hosts, NotForgejo};
+use super::git_ok;
+use agent_core::forge::remote::{self, git, Hosts, NotForgejo};
 use agent_core::merge_proof;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -196,11 +196,8 @@ fn read_fields(line: &str, n: usize) -> Vec<&str> {
 /// A status that FAILS is not a clean tree: reading it as 0 let a razer-laptop slot whose submodule
 /// .git a canary run had overwritten read clean and land, and dispatch picked it on every pass (ar-6220).
 pub fn dirty_count(path: &str, masks: &Masks) -> Result<usize, String> {
-    let mut c = Command::new("git");
-    c.arg("-C")
-        .arg(path)
-        .args(["status", "--porcelain=v2"])
-        .stdin(Stdio::null());
+    let mut c = remote::git_cmd(path, &["status", "--porcelain=v2"]);
+    c.stdin(Stdio::null());
     let out = fleet_base::output(&mut c).map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {
         let (err, so) = (
@@ -466,10 +463,7 @@ pub fn heal_submodule_urls(path: &str) {
             continue;
         }
         crate::panel::warn("wt", &format!("{sub} had the URL {url} in the shared git config; restoring the one in .gitmodules"));
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(path)
-            .args(["submodule", "sync", "--quiet", "--", &sub]);
+        let mut c = remote::git_cmd(path, &["submodule", "sync", "--quiet", "--", &sub]);
         // its output is a message to the reader, never this verb's answer
         c.stdin(Stdio::null()).stdout(std::io::stderr());
         if !fleet_base::status(&mut c).is_ok_and(|s| s.success()) {
@@ -644,7 +638,7 @@ mod tests {
             &main,
             &["push", "--quiet", "origin", "main:agent-1-261110-120000-2"],
         );
-        run(&main, &["fetch", "--quiet", "origin"]);
+        run(&*main, &["fetch", "--quiet", "origin"]);
         assert_eq!(
             branch_name(m, "1", "261110-120000"),
             "agent-1-261110-120000-3"

@@ -1,6 +1,7 @@
 //! epic proof, settling children, rewriting and re-briefing rows
 
 use super::*;
+use agent_core::day::Day;
 use std::ops::ControlFlow;
 
 /// Move the `#after/<id>` gate of every open row on the project's live sheets off `id`, a row that
@@ -11,9 +12,8 @@ use std::ops::ControlFlow;
 /// command that drops it should its work have gone with `id`. It runs once `id` is closed, so a
 /// failure is printed with the command that frees each waiter by hand, never returned: the close
 /// stands and the caller's own follow-up (a parent's close) still runs. A dup needs none:
-/// `agent-queue gate` follows a dup-closed row to the row it was folded into. Why: naming the
-/// waiters alone (ar-5747) left db-1019, db-1033 and mkt-51 starved on 2026-12-18 (ar-10531). A row
-/// of `onto` itself only loses the gate ([`split_part`]).
+/// `agent-queue gate` follows a dup-closed row to the row it was folded into. A row of `onto`
+/// itself only loses the gate ([`split_part`]).
 pub(super) fn free_waiters(p: &Profile, log: &Logger, name: &str, id: &str, onto: &[String]) {
     match regate_waiters(p, log, name, id, onto) {
         Ok(lines) => lines.iter().for_each(|l| eprintln!("{l}")),
@@ -71,8 +71,8 @@ fn regate_waiters(
 
 /// Whether `line` is one of `onto`, the rows a split put in its parent's place: its gate on the parent
 /// comes off and none is added, since moving it onto `onto` would gate the row on itself, and split
-/// siblings never wait on each other (fleet movedgates.rs `Copies::of`). Why: ar-12333 was split off
-/// ar-11652 with `#after/ar-11652` in its text, got `#after/ar-12333`, and never started (ar-12444).
+/// siblings never wait on each other (fleet movedgates.rs `Copies::of`). Why: a row gated on itself
+/// never starts.
 fn split_part(line: &str, onto: &[String]) -> bool {
     md::row_id(line).is_some_and(|w| onto.iter().any(|c| c.eq_ignore_ascii_case(&w)))
 }
@@ -179,16 +179,15 @@ pub(super) type Closer<'a> = (
 /// row that closes is refused whatever `how` says; `row_closes` is false for a move, whose row
 /// stays open under its id, so only the rows `--children drop` closes count. Every refusal comes
 /// before any write.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn settle_children(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     how: Option<&Children>,
     closer: Closer,
     row_closes: bool,
 ) -> Result<()> {
+    let RowEdit {
+        p, log, name, pick, ..
+    } = e;
     let Some((row, id)) = sheet_and_content(p, name)?
         .and_then(|(_, content)| find_open(&content, pick))
         .and_then(|row| md::row_id(&row).map(|id| (row, id)))
@@ -328,17 +327,16 @@ fn started_refusal(row: &str, parent: &str) -> Option<String> {
 /// unneeded row stays open. Done (`children: <ids>`) when any child was done, dropped when every
 /// one was. A parent may sit in another project than `name` ([`crate::epics::holder`]), and its
 /// children in any project ([`rows_elsewhere`]): each is judged in the tree of the project holding
-/// it, with the other projects' rows under it added, so the climb crosses projects (ar-10233). An
+/// it, with the other projects' rows under it added, so the climb crosses projects. An
 /// epic never closes this way ([`crate::epics::Index::spent`]), nor does a row a live queue item
 /// holds, queued or running (its session closes it), nor one with an open child anywhere, nor
-/// `dup` when the climb reaches it, the row a drop folded its work into. Why: `drop ar-9487 --dup
-/// ar-9066` closed its parent ar-9066 while an item was queued on it (ar-9515).
+/// `dup` when the climb reaches it, the row a drop folded its work into.
 pub(super) fn close_spent_parents(
     p: &Profile,
     log: &Logger,
     name: &str,
     mut parent: Option<String>,
-    day: chrono::NaiveDate,
+    day: Day,
     dup: Option<&str>,
 ) -> Result<()> {
     let mut name = name.to_string();
@@ -567,8 +565,7 @@ pub(super) fn live_rows(p: &Profile, name: &str) -> Result<Vec<String>> {
 
 /// How a row of the project at `dir` under `#of/<parent>` moves when `parent` is closed, in
 /// this project or another ([`crate::epics::Parents`]): add, filing, tag and reopen each apply it
-/// before they write, so none leaves an open row under a closed one (ar-6522: ar-7162 was added
-/// under ar-7103 three hours after it closed).
+/// before they write, so none leaves an open row under a closed one.
 pub(super) fn relink(p: &Profile, dir: &Path, parent: &str) -> Option<crate::epics::Relink> {
     crate::epics::Parents::of(p, dir, &[parent.to_string()]).relink(parent)
 }
@@ -625,9 +622,10 @@ pub(super) fn rewrite_rows(
     Ok(out)
 }
 
-/// The marker a `drop` stamps, or the error saying it needs a reason.
+/// The marker a `drop` stamps, its reason on one line, or the error saying it needs a reason.
 pub(crate) fn drop_stamp(why: Option<&str>, dup: Option<&str>) -> Result<String> {
-    match (why.map(str::trim), dup.map(str::trim)) {
+    let why = why.map(agent_core::lines::one_line);
+    match (why, dup.map(str::trim)) {
         (Some(_), Some(_)) => bail!("--why and --dup are alternatives; pick one"),
         (Some(w), None) if !w.is_empty() => Ok(format!("dropped: {w}")),
         (None, Some(d)) if md::is_row_id(d) => Ok(format!("dup:{d}")),
@@ -670,15 +668,14 @@ pub(super) fn fit_title(text: &str) -> (String, Option<String>) {
 /// ([`left_unbriefed`]), as `split` refuses a row that is not ready, unless `allow_unbriefed`
 /// (`--allow-unbriefed`): a writer copying text another record owns. One over what the dispatch
 /// judge reads is written with a warning ([`warn_long`]), as every verb that writes a brief does.
-pub fn rebrief(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    brief: &str,
-    allow_unbriefed: bool,
-    lane: Lane,
-) -> Result<i32> {
+pub fn rebrief(e: RowEdit, brief: &str, allow_unbriefed: bool) -> Result<i32> {
+    let RowEdit {
+        p,
+        log,
+        name,
+        pick,
+        lane,
+    } = e;
     let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet");
     };
@@ -720,7 +717,8 @@ pub fn rebrief(
 /// one, and a gate tag (`#ask/<id>`, `#after/<row>`, `#hold/<res>`) is always kept
 /// ([`carry_sizing`]).
 /// A `#c` stamp or `#of/` link typed in `--text` is dropped when the row has one; a typed `#of/`
-/// naming another parent is refused (re-parent with `ptask tag`).
+/// naming another parent is refused (re-parent with `ptask tag`), and so is a line break in
+/// either ([`refuse_line_break`]).
 ///
 /// Each of `details` becomes an indented line at the end of the row's block, after its
 /// existing detail lines and child rows. `--detail` alone leaves the row's own line as it is.
@@ -734,24 +732,20 @@ pub fn rebrief(
 /// `systems` (`--link`, the triager's backlog link pass) names the systems command, and the new
 /// text then gets the standing-epic default link `add` gives a row ([`link_standing`]); a leaf
 /// with no `#of/` that would stay unlinked is refused, exit 1, so a caller never counts it linked.
-#[allow(clippy::too_many_arguments)]
 pub fn retext(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     text: Option<&str>,
     append: Option<&str>,
     details: &[String],
     was: bool,
     systems: Option<&str>,
-    lane: Lane,
     writer: &Writer,
 ) -> Result<i32> {
-    let (text, append) = (text.map(str::trim), append.map(str::trim));
+    let RowEdit { p, name, pick, .. } = e;
+    let (text, append) = edit_words(text, append)?;
     let rewrite;
     let (text, details): (Option<&str>, &[String]) = if was {
-        match was_rewrite(p, name, pick, text, details)? {
+        match was_rewrite(e, text, details)? {
             ControlFlow::Break(rc) => return Ok(rc),
             ControlFlow::Continue(r) => {
                 rewrite = r;
@@ -762,7 +756,7 @@ pub fn retext(
         (text, details)
     };
     let linked;
-    let text = match link_text(p, log, name, pick, text, systems)? {
+    let text = match link_text(e, text, systems)? {
         ControlFlow::Break(rc) => return Ok(rc),
         ControlFlow::Continue(l) => {
             linked = l;
@@ -775,10 +769,10 @@ pub fn retext(
         bail!("edit needs the new words: --text \"<new text>\", --append \"<more>\" or --detail \"<line>\"");
     }
     if let Some(t) = text {
-        refuse_text_change(p, name, pick, lane, t)?;
+        refuse_text_change(e, t)?;
     }
     if has_details {
-        if let Some(rc) = write_details(p, log, name, pick, lane, details, no_words)? {
+        if let Some(rc) = write_details(e, details, no_words)? {
             return Ok(rc);
         }
     }
@@ -791,19 +785,28 @@ pub fn retext(
         Some(md::retext_task(l, &new))
     };
     refuse_rewrite(p, name, pick, writer, |l| new_row(l).unwrap_or_default())?;
-    Ok(edit(p, log, name, pick, "edited", None, lane, new_row)?.0)
+    Ok(edit(e, "edited", None, new_row)?.0)
+}
+
+/// The words of `--text` and `--append` ([`row_words`]). Checked here as well as in
+/// [`refuse_row_edit`], since the details and a `--link` epic are written before that guard runs.
+fn edit_words<'a>(
+    text: Option<&'a str>,
+    append: Option<&'a str>,
+) -> Result<(Option<&'a str>, Option<&'a str>)> {
+    let words = |typed: Option<&'a str>| typed.map(row_words).transpose();
+    Ok((words(text)?, words(append)?))
 }
 
 /// `--was`: the new text checked and fitted, with the row's old tags carried, and the detail
 /// lines led by `was: <old words>` (and `full: <title>` when the title was cut). Breaks with
 /// the exit code when no open row matches (1) or the words did not change (0).
 fn was_rewrite(
-    p: &Profile,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     text: Option<&str>,
     details: &[String],
 ) -> Result<ControlFlow<i32, (String, Vec<String>)>> {
+    let RowEdit { p, name, pick, .. } = e;
     let Some(t) = text.filter(|t| !t.is_empty()) else {
         bail!("--was rewrites a row, so it needs --text \"<type(area): title>\"");
     };
@@ -841,13 +844,13 @@ fn was_rewrite(
 /// exit 1 when no open row matches, or when the text wants a link and names no system of the
 /// project.
 fn link_text(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     text: Option<&str>,
     systems: Option<&str>,
 ) -> Result<ControlFlow<i32, Option<String>>> {
+    let RowEdit {
+        p, log, name, pick, ..
+    } = e;
     let (Some(t), Some(bin)) = (text.filter(|t| !t.is_empty()), systems) else {
         return Ok(ControlFlow::Continue(None));
     };
@@ -881,7 +884,14 @@ fn link_text(
 
 /// The new text may not move the row to another parent, and may not make a row an epic
 /// (nor put an epic on the board).
-fn refuse_text_change(p: &Profile, name: &str, pick: &Pick, lane: Lane, t: &str) -> Result<()> {
+fn refuse_text_change(e: RowEdit, t: &str) -> Result<()> {
+    let RowEdit {
+        p,
+        name,
+        pick,
+        lane,
+        ..
+    } = e;
     let row = sheet_and_content(p, name)?.and_then(|(_, c)| find_open(&c, pick));
     refuse_reparent(row.as_deref(), name, t)?;
     if crate::epics::is_epic(t) {
@@ -911,14 +921,17 @@ pub(super) fn refuse_reparent(row: Option<&str>, name: &str, text: &str) -> Resu
 /// `edit --detail`: the lines go at the end of the row's block, and the call is done there
 /// (`Some(exit code)`) when no new text comes with them.
 pub(super) fn write_details(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    lane: Lane,
+    e: RowEdit,
     details: &[String],
     only_details: bool,
 ) -> Result<Option<i32>> {
+    let RowEdit {
+        p,
+        log,
+        name,
+        pick,
+        lane,
+    } = e;
     let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet");
     };

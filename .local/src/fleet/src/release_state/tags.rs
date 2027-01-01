@@ -1,6 +1,6 @@
 //! The tag reads release-state's native verbs, fleet-bench's release link and `agent-core project`
 //! make, and the `agent-core git-release` verbs the shell reads them by (core_cli/git_release.rs). The
-//! rules here have no shell twin since git-release.sh left bash; tests/unit/release_state*.bats pin
+//! rules here have no shell twin; tests/unit/release_state*.bats pin
 //! the verbs' output against fixtures of the same shape as the tests here.
 
 use fleet_base::ere::{glob, Ere};
@@ -26,8 +26,7 @@ pub fn release(v: &str) -> bool {
 
 /// Whether `repo` is a checkout of its own, which every git-release read needs: its `.git` is a
 /// directory, or a submodule's file naming its git dir under the parent's `.git/modules/`. A
-/// worktree's `.git` file names `.git/worktrees/` and is none. The shell asks it by
-/// `agent-core git-release checkout`.
+/// worktree's `.git` file names `.git/worktrees/` and is none.
 pub fn has_git(repo: &str) -> bool {
     if repo.is_empty() {
         return false;
@@ -43,10 +42,7 @@ pub fn has_git(repo: &str) -> bool {
 /// `git -C repo <args>`'s stdout and whether it succeeded; stderr dropped, stdin closed.
 pub fn git(repo: &str, args: &[&str]) -> (bool, String) {
     match fleet_base::output(
-        Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
+        agent_core::forge::remote::git_cmd(repo, args)
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     ) {
@@ -617,11 +613,8 @@ pub fn resolve(repo: &str, shas: &[&str]) -> Vec<Option<String>> {
     use std::io::Write;
     let input: String = shas.iter().map(|s| format!("{s}^{{commit}}\n")).collect();
     let child = fleet_base::spawn(
-        Command::new("git")
+        agent_core::forge::remote::git_cmd(repo, &["cat-file", "--batch-check=%(objectname)"])
             .env("GIT_NO_LAZY_FETCH", "1")
-            .arg("-C")
-            .arg(repo)
-            .args(["cat-file", "--batch-check=%(objectname)"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
@@ -705,24 +698,18 @@ fn section(text: &str, ver: &str) -> String {
 pub(super) mod tests {
     use super::*;
 
-    /// `git -C dir <args>` as a test user with no global config, a tag's creation time `at` when given.
+    /// `git -C dir <args>` in a fixture repo, a tag's creation time `at` when given.
     pub(in crate::release_state) fn sh(
         dir: &std::path::Path,
         at: Option<u64>,
         args: &[&str],
     ) -> String {
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(dir)
-            .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        use agent_core::git_fixture::{command, run};
+        let mut c = command(dir, args);
         if let Some(t) = at {
             c.env("GIT_COMMITTER_DATE", format!("@{t} +0000"));
         }
-        let out = fleet_base::output(&mut c).unwrap();
-        assert!(out.status.success(), "git {args:?}");
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
+        run(&mut c)
     }
 
     /// A tag line for first_tags: app tags out of version order by

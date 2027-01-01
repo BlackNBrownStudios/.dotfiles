@@ -12,8 +12,10 @@ use super::admit;
 use super::cli;
 use super::owners::{self, Ask};
 use super::plan::{self, Group};
+use super::plandrop::Closed;
 use super::planepic;
 use super::planfile;
+use super::planheld;
 use super::planhold::{base, word_in};
 use super::planseq;
 use super::plantakes::{self, Rank, Waits};
@@ -327,6 +329,10 @@ impl<'a> Run<'a> {
             },
             &planf,
         );
+        // a board row's own add is not kept: dispatch promotes the row again
+        if gated == Err(admit::EX_HELD) && !self.a.dry && self.plan_row.is_empty() {
+            planheld::hold(self.a, &planf, &self.project);
+        }
         self.epic_held = match gated {
             Ok(()) => false,
             Err(admit::EX_HELD) if !self.a.keep.is_empty() && !self.a.dry => true,
@@ -361,16 +367,14 @@ impl<'a> Run<'a> {
     /// the file, or on --dry-run only read so, so neither queues a phase its row already closed (ar-11961).
     /// The phases as they read when the board cannot be read.
     fn settle_closed(&self, planf: &str) -> Vec<Value> {
-        let board = |ids: &[String]| {
+        let board = |words: &[String]| {
             let mut ask = vec!["board", "--json"];
-            ask.extend(ids.iter().flat_map(|i| ["--id", i.as_str()]));
+            ask.extend(words.iter().map(String::as_str));
             let (rc, out) = super::story::call(self.n, "", &ask);
             (rc == 0).then_some(out)
         };
-        let Some(closed) = plantick::closes_of(
-            plantick::row_ids(&plans::phase_list(planf)).into_iter(),
-            &board,
-        ) else {
+        let now = plans::read(planf).unwrap_or_default();
+        let Some(closed) = Closed::read(std::iter::once((planf, now.as_str())), &board) else {
             eprintln!("agent-queue: could not read the board rows of {planf}'s phases, so a phase whose row closed is not settled first");
             return plans::phase_list(planf);
         };
@@ -681,15 +685,13 @@ impl<'a> Run<'a> {
             ("AQ_ITEM_TAKES", &ph.takes),
         ];
         for (k, v) in vars {
-            // SAFETY: the plan add is single-threaded; the children read these after the call starts.
-            unsafe { std::env::set_var(k, v) };
+            fleet_base::exported::set(k, v);
         }
     }
 
     pub(super) fn clear_phase_env() {
         for k in add::PHASE_ENV {
-            // SAFETY: as set_phase_env.
-            unsafe { std::env::remove_var(k) };
+            fleet_base::exported::unset(k);
         }
     }
 
@@ -1014,7 +1016,7 @@ impl<'a> Run<'a> {
         }
         let c = add::call("add-run", &add::world_args(self.s), vec![]).map_err(addops::die)?;
         let w = cli::hold_world(&c).map_err(addops::die)?;
-        if let Some(m) = writers::dispatch_held(&w, &self.added.join(" ")) {
+        if let Some(m) = writers::dispatch_held(&w, &self.added.join(" "), false) {
             println!("{m}");
             return Ok(());
         }

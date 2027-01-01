@@ -2,13 +2,17 @@
 //! cases. The public repo's queue-doc.yml names one suite, ids.bats, a shell script that prints TAP (a fake bats runs it):
 //! every id the public code names is a row of the private repo, and with a `both` file every row an id (a fact checked
 //! both ways). Main names id a and private main has row a; the PR head names b too, and the private PR #7 adds row b.
-//! The forge search and gh answer from the test; the gate builds nothing, so no cargo or build-scope stands in.
+//! The forge search and gh answer from the test; the gate builds nothing, so no cargo or `agent-core build` stands in.
 
 use super::*;
 use crate::land::gate::Stop;
+pub(super) use agent_core::git_fixture::git as g;
 use fleet_base::test_util::calls::Script;
 use fleet_base::test_util::Scratch;
 use std::rc::Rc;
+
+mod base_run;
+mod download;
 
 /// A gate's conf with every default and no override: its checkout DIR, the private checkout PRIVATE, its clones under
 /// ROOT, the public repo o/r, and a search that finds no private PR.
@@ -24,6 +28,7 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         search: Box::new(|_, _| Ok(None)),
         queued: Box::new(|_| Ok(false)),
         said: RefCell::default(),
+        building: RefCell::default(),
     }
 }
 
@@ -43,7 +48,7 @@ const BATS: &str = "#!/bin/sh\n[ \"$1\" = --tap ] && shift\nexec sh \"$1\"\n";
 /// The private checkout's origin, which the forge search reads its owner from.
 const ORIGIN: &str = "https://forge.example/kblack0610/.dotfiles-private.git";
 
-fn put(path: &str, body: &str) {
+pub(super) fn put(path: &str, body: &str) {
     fleet_base::test_util::write(Path::new(path), body);
 }
 
@@ -51,16 +56,9 @@ fn exe(path: &str, body: &str) {
     agent_core::exec_stub::write_exec(Path::new(path), body);
 }
 
-/// `git -C DIR ARGS` as a test user, its stdout.
-fn g(dir: &str, args: &[&str]) -> String {
-    let mut all = vec!["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"];
-    all.extend(args);
-    git(&all).unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")))
-}
-
 /// A script for one case: a call through `fleet_base::output` to the sandbox repos' git, the in-process forge fetch, the
 /// CI agent-core the gate copied in or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
-fn script() -> Script {
+pub(super) fn script() -> Script {
     let s = Script::new();
     s.real("git")
         .real("agent-core forge ")
@@ -73,11 +71,11 @@ fn short(sha: &str) -> &str {
     &sha[..8]
 }
 
-struct Fx {
-    s: Scratch,
+pub(super) struct Fx {
+    pub(super) s: Scratch,
     c: Ctx,
     /// The PR's checkout, on its head.
-    public: String,
+    pub(super) public: String,
     /// The private checkout, on main.
     private: String,
     /// What the forge search finds.
@@ -86,13 +84,15 @@ struct Fx {
     owners: Rc<RefCell<Vec<String>>>,
     repo: String,
     tweak: fn(&mut Conf),
+    /// The base tip the gate last refused on while a run builds it.
+    building: Option<String>,
 }
 
 /// A bare repo at TOP/NAME.git, cloned to TOP/NAME with FILE holding BODY pushed as main; the clone's path.
 fn repo(top: &str, name: &str, file: &str, body: &str) -> String {
     let (bare, dir) = (format!("{top}/{name}.git"), format!("{top}/{name}"));
-    git(&["init", "-q", "--bare", "-b", "main", &bare]).unwrap();
-    git(&["clone", "-q", &bare, &dir]).unwrap();
+    g(top, &["init", "-q", "--bare", "-b", "main", &bare]);
+    g(top, &["clone", "-q", &bare, &dir]);
     put(&format!("{dir}/{file}"), body);
     g(&dir, &["add", "-A"]);
     g(&dir, &["commit", "-qm", "base"]);
@@ -140,7 +140,7 @@ fn tools(top: &str) {
 }
 
 impl Fx {
-    fn new(name: &str) -> Fx {
+    pub(super) fn new(name: &str) -> Fx {
         let s = Scratch::new(name);
         let top = s.0.display().to_string();
         let (public, private) = (public_repo(&top), private_repo(&top));
@@ -163,6 +163,7 @@ impl Fx {
             owners: Rc::default(),
             repo: "o/r".into(),
             tweak: |_| {},
+            building: None,
         }
     }
 
@@ -235,11 +236,12 @@ impl Fx {
         });
         (self.tweak)(&mut conf);
         let got = checked(&self.c, &conf);
+        self.building = conf.building.take();
         (got, conf.said())
     }
 
     /// The gate's refusal, which changed nothing.
-    fn refused(&mut self) -> String {
+    pub(super) fn refused(&mut self) -> String {
         match self.land().0 {
             Err(Stop::Die(why)) => why,
             other => panic!("not a refusal: {other:?}"),
@@ -247,15 +249,17 @@ impl Fx {
     }
 
     /// The gate passed; what it said.
-    fn passed(&mut self) -> String {
+    pub(super) fn passed(&mut self) -> String {
         let (got, said) = self.land();
         assert_eq!(got, Ok(()), "said: {said:?}");
         said.join("\n")
     }
 
-    /// Nothing the gate made outlives it.
+    /// Nothing the gate made outlives it but the CI builds it keeps for the next one.
     fn clones_gone(&self) -> bool {
-        std::fs::read_dir(self.root()).map_or(true, |mut d| d.next().is_none())
+        std::fs::read_dir(self.root()).map_or(true, |d| {
+            d.flatten().all(|e| e.file_name() == fleet_bin::DIR)
+        })
     }
 }
 
@@ -454,6 +458,36 @@ fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refuse
             "{why}"
         );
     }
+}
+
+#[test]
+fn a_head_that_deletes_a_lib_a_private_script_still_sources_is_refused() {
+    // ar-13155: #8026 deleted .local/lib/forge-pr.sh while the private watch-companion-loop sourced it.
+    let mut f = Fx::new("ov-calls-lib");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        ".local/bin/caller",
+        "#!/usr/bin/env bash\n( . \"$HOME/.local/lib/tool\" || exit 1; tool_view )\n",
+    );
+    // Its review: the private model-lane, a Python script, runs bash that sources a lib by its path.
+    f.private_main_has(
+        ".claude/skills/lane/lane",
+        "#!/usr/bin/env python3\nrun([\"bash\", \"-c\", '. \"$HOME/.local/lib/tool\" && tool_view'])\n",
+    );
+    // A bare name in Python is data, not a call.
+    f.private_main_has(
+        ".local/bin/names",
+        "#!/usr/bin/env python3\nNAMES = [\"tool\"]\n",
+    );
+    f.head_deletes(".local/lib/tool", TOOL);
+    let why = f.refused();
+    for caller in [".local/bin/caller", ".claude/skills/lane/lane"] {
+        assert!(
+            why.contains(&format!("calls: private {caller} runs .local/lib/tool")),
+            "{why}"
+        );
+    }
+    assert!(!why.contains("private .local/bin/names"), "{why}");
 }
 
 #[test]
@@ -732,6 +766,21 @@ fn a_fact_checked_both_ways_whose_private_pr_has_a_red_check_of_its_own_is_refus
 }
 
 #[test]
+fn a_fact_checked_both_ways_whose_private_pr_is_behind_private_main_is_refused_before_its_checks_are_read(
+) {
+    // ar-13057: public #7589 landed on dotfiles-private#877's checks from a head seven hours behind private main.
+    let mut f = Fx::new("ov-both-behind");
+    both_ways(&f);
+    f.private_main_has("other", "x\n");
+    let s = script();
+    private_ready(&s);
+    let why = f.refused();
+    assert!(why.contains("it cannot now: its head "), "{why}");
+    assert!(why.contains("does not hold private main"), "{why}");
+    assert_eq!(s.count("pr-head-checks"), 0, "{:?}", s.log());
+}
+
+#[test]
 fn a_head_behind_main_is_checked_merged_with_main_so_a_row_private_main_dropped_with_it_gives_no_land_first_advice(
 ) {
     // ar-11510: #6823 and dotfiles-private#670. The head drops id a and its private PR row a, while public main and
@@ -870,7 +919,7 @@ fn a_private_fetch_that_hangs_is_cut_at_the_fetch_guard_and_falls_back_to_the_ca
 
 /// Private main gets row b, and the head adds a fleet crate, the checkout's .local/bin/agent-core link into its workspace
 /// target/release, and a suite that runs that link, as the settings callers do since P170 (ar-10754).
-fn core_head(f: &Fx) {
+pub(super) fn core_head(f: &Fx) {
     f.private_main("a\nb\n");
     let public = &f.public;
     put(
@@ -899,9 +948,10 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
     g(public, &["commit", "-qm", "the suite runs agent-core"]);
 }
 
-/// No tests.yml run on any sha: GitHub's empty list.
+/// No run kept a fleet-bin artifact: GitHub's empty lists.
 fn no_ci(s: &Script) {
-    s.ok("actions/workflows/tests.yml", "");
+    s.ok("actions/artifacts?name=fleet-bin", "");
+    s.ok("actions/workflows/tests.yml/runs", "");
 }
 
 /// The gate's refusal for REV, whose agent-core no CI build fits for WHY: it names the remedy and built nothing.
@@ -978,20 +1028,31 @@ fn a_queue_read_that_fails_runs_the_gate() {
 #[test]
 fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not_make() {
     // ar-12458 review: a 502 read as "no tests.yml run" blamed CI for an outage.
-    let mut f = Fx::new("ov-ci-502");
-    core_head(&f);
-    let s = script();
-    s.on("actions/workflows/tests.yml", 1, "", "HTTP 502");
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let why = f.refused();
-    assert!(
-        why.contains(&format!(
-            "reading the tests.yml runs on {}: HTTP 502",
-            short(&head)
-        )),
-        "{why}"
-    );
-    assert!(why.contains("nothing touched: re-run agent-land"), "{why}");
+    // The artifact list itself, then the head's own runs when the list does not name it (ar-13150).
+    let list = "actions/artifacts?name=fleet-bin";
+    for failed in [list, "runs?head_sha="] {
+        let mut f = Fx::new("ov-ci-502");
+        core_head(&f);
+        let s = script();
+        s.on(failed, 1, "", "HTTP 502");
+        if failed != list {
+            s.ok(list, "");
+        }
+        s.ok("runs?status=success", "");
+        let head = g(&f.public, &["rev-parse", "HEAD"]);
+        let why = f.refused();
+        assert!(
+            why.contains(&format!(
+                "reading the fleet-bin artifacts for {}: HTTP 502",
+                short(&head)
+            )),
+            "{failed}: {why}"
+        );
+        assert!(
+            why.contains("nothing touched: re-run agent-land"),
+            "{failed}: {why}"
+        );
+    }
 }
 
 /// gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the inputs it
@@ -1003,20 +1064,46 @@ fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
         str::to_string,
     );
     ci_run_on(s, &head, "11", fleet);
-    s.ok("actions/workflows/tests.yml", "");
 }
 
 /// tests.yml run ID on SHA kept a fleet-bin artifact built from FLEET, the git id of `.local/src/fleet`.
 fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
-    s.ok(&format!("runs?head_sha={sha}"), id);
-    s.ok(&format!("runs/{id}/artifacts"), "5");
-    s.effect(&format!("run download {id} "), move |args| {
+    ci_runs_on(s, &[(sha, id, fleet)]);
+}
+
+/// [`ci_run_on`] for each of RUNS (sha, run id, fleet id), newest first: the repo's ONE artifact list names them all
+/// (ar-13150), no other sha has a run, and no per-run artifacts read is scripted, so one made would panic.
+fn ci_runs_on(s: &Script, runs: &[(&str, &str, String)]) {
+    let rows: Vec<String> = runs
+        .iter()
+        .map(|(sha, id, _)| format!("{sha} {id}"))
+        .collect();
+    s.ok("actions/artifacts?name=fleet-bin", &rows.join("\n"));
+    s.ok("actions/workflows/tests.yml/runs", "");
+    for (_, id, fleet) in runs {
+        let fleet = fleet.clone();
+        s.effect(&format!("run download {id} "), move |args| {
+            artifact(args.last().unwrap(), &fleet);
+        });
+    }
+}
+
+/// gh finds run 11 on the head, built from its inputs, only when asked about the head by itself: it is older than the
+/// artifact list (ar-13150). Returns the head.
+fn ci_build_off_the_list(f: &Fx, s: &Script) -> String {
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    no_ci(s);
+    s.effect("run download 11 ", move |args| {
         artifact(args.last().unwrap(), &fleet);
     });
+    head
 }
 
 /// A fleet-bin artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
-fn artifact(d: &str, fleet: &str) {
+pub(super) fn artifact(d: &str, fleet: &str) {
     exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
     let ids = format!(
         "{}\n.github/actions/fleet-bin/fleet-bin.sh missing\n.local/src/fleet {fleet}\n",
@@ -1043,58 +1130,26 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
         "{said}"
     );
     assert_eq!(s.count("run download 11 -R o/r -n fleet-bin -D "), 1);
+    assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    assert_eq!(s.count(&format!("runs?head_sha={head}")), 0);
+    assert_eq!(s.count("runs?status=success"), 0);
 }
 
 #[test]
-fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_once_the_gate_ends() {
-    // ar-13054: gh left gh-artifact.*.zip in the tmpfs /tmp, 6.6G of them, and #8020 failed with ENOSPC
-    let mut f = Fx::new("ov-ci-tmp");
+fn a_head_whose_run_is_older_than_the_artifact_list_lands_on_it_read_once_by_its_own_sha() {
+    // ar-13150: the newest 100 artifacts span under two hours, and a run keeps its fleet-bin 14 days
+    let mut f = Fx::new("ov-ci-old");
     core_head(&f);
     let s = script();
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.ok("actions/workflows/tests.yml", "");
-    let root = f.root();
-    let staged = Rc::new(RefCell::new(None));
-    let seen = Rc::clone(&staged);
-    s.effect("run download 11 ", move |args| {
-        let d = args.last().unwrap();
-        let tmp = Path::new(d).parent().unwrap().join("tmp.11");
-        assert!(tmp.is_dir(), "no per-run tmp dir {} for gh", tmp.display());
-        assert!(
-            tmp.starts_with(&root),
-            "{} is not under the cache {}",
-            tmp.display(),
-            root.display()
-        );
-        let zip = tmp.join("gh-artifact.123.zip");
-        put(&zip.display().to_string(), "zip");
-        *seen.borrow_mut() = Some(zip);
-        artifact(d, &fleet);
-    });
-    f.passed();
-    let zip = staged.borrow().clone().expect("the download ran");
-    assert!(!zip.exists(), "{} outlived the gate", zip.display());
-    assert!(f.clones_gone());
-}
-
-#[test]
-fn the_download_command_sets_gh_s_tmpdir_to_the_dir_given() {
-    let cmd = gh_cmd(
-        Some(Path::new("/c/agent-land/overlay.9/tmp.11")),
-        &["run", "download", "11"],
+    let head = ci_build_off_the_list(&f, &s);
+    let said = f.passed();
+    assert!(
+        said.contains("is tests.yml run 11's build of the same inputs, so it builds nothing here"),
+        "{said}"
     );
-    let env: Vec<_> = cmd.get_envs().collect();
-    assert_eq!(
-        env,
-        [(
-            std::ffi::OsStr::new("TMPDIR"),
-            Some(std::ffi::OsStr::new("/c/agent-land/overlay.9/tmp.11"))
-        )]
-    );
-    assert_eq!(gh_cmd(None, &["api", "x"]).get_envs().count(), 0);
+    assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
+    assert_eq!(s.count(&format!("runs?head_sha={head}")), 1);
 }
 
 #[test]
@@ -1130,9 +1185,10 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     let head = g(&public, &["rev-parse", "HEAD"]);
     let fleet = g(&public, &["rev-parse", "origin/main:.local/src/fleet"]);
     let s = script();
-    ci_run_on(&s, &base, "12", fleet);
-    ci_run_on(&s, &head, "11", "0".repeat(40));
-    s.ok("actions/workflows/tests.yml", "");
+    ci_runs_on(
+        &s,
+        &[(&base[..], "12", fleet), (&head[..], "11", "0".repeat(40))],
+    );
     let said = f.passed();
     assert!(said.contains("is behind origin/main"), "{said}");
     assert_eq!(
@@ -1143,6 +1199,9 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     );
     assert!(!said.contains("builds here"), "{said}");
     assert_eq!(s.count("run download 11 "), 0);
+    // ar-13150: one artifact list names the run of the merged tree, the base tip and the head: no runs list, no per-run read
+    assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
+    assert_eq!(s.count("runs?head_sha="), 0);
 }
 
 /// The head adds `.local/src/fleet/head.rs` and main, moved on since, adds `main.rs` beside it, so the fleet tree of
@@ -1187,9 +1246,10 @@ fn a_head_behind_a_main_that_moved_fleet_again_lands_on_the_heads_run_when_the_b
     let mut f = Fx::new("ov-ci-stale");
     let (base_fleet, head_fleet, base, head) = both_touch_fleet(&f);
     let s = script();
-    ci_run_on(&s, &base, "12", base_fleet);
-    ci_run_on(&s, &head, "11", head_fleet);
-    s.ok("actions/workflows/tests.yml", "");
+    ci_runs_on(
+        &s,
+        &[(&base[..], "12", base_fleet), (&head[..], "11", head_fleet)],
+    );
     let said = f.passed();
     assert!(said.contains("is behind origin/main"), "{said}");
     assert!(
@@ -1218,7 +1278,6 @@ fn a_head_behind_main_whose_base_tip_has_no_build_of_its_own_is_still_refused() 
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     let s = script();
     ci_run_on(&s, &head, "11", "0".repeat(40));
-    s.ok("actions/workflows/tests.yml", "");
     let why = f.refused();
     assert!(
         why.contains("has no CI build of the same inputs (run 11: .local/src/fleet is"),
@@ -1226,163 +1285,6 @@ fn a_head_behind_main_whose_base_tip_has_no_build_of_its_own_is_still_refused() 
     );
     assert!(!why.contains("the head's tests.yml run"), "{why}");
     assert_eq!(s.count("run download 11 "), 1);
-}
-
-/// The runs API's answer for a base tip's tests.yml runs, newest first: (id, event, status, conclusion, "" for null).
-fn tip_runs(runs: &[(u64, &str, &str, &str)]) -> String {
-    let runs: Vec<String> = runs
-        .iter()
-        .map(|(id, event, status, conclusion)| {
-            let conclusion = if conclusion.is_empty() {
-                "null".to_string()
-            } else {
-                format!("\"{conclusion}\"")
-            };
-            format!(
-                r#"{{"id":{id},"event":"{event}","status":"{status}","conclusion":{conclusion}}}"#
-            )
-        })
-        .collect();
-    format!(
-        r#"{{"total_count":{},"workflow_runs":[{}]}}"#,
-        runs.len(),
-        runs.join(",")
-    )
-}
-
-#[test]
-fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_running_build_named() {
-    // ar-12958: main's tip merged around the queue had no tests.yml run when main-fronts.yml found its fronts cached, and
-    // the gate refused #7809 three times asking for a merge queue build that nothing starts. Once that run is green it
-    // fits the tip, and the head behind lands on it (`a_head_behind_main_lands_the_base_tips_ci_build_...`).
-    let pr = (7, "pull_request", "completed", "success");
-    let started = "the gate started tests.yml on main (workflow_dispatch), which builds its tip {t}: re-run agent-land once it is green (`gh run list -R o/r -w tests.yml -b main`)";
-    for (runs, remedy) in [
-        (vec![], started),
-        // A pull request's run built a merge with main, never the tip, so it is skipped.
-        (vec![pr], started),
-        // A schedule run building the tip is named past the newer pull request's, and none is started.
-        (vec![pr, (31, "schedule", "in_progress", "")], "tests.yml run 31 on main is building its tip {t} (in_progress): re-run agent-land once it is green"),
-        // A green run whose fleet-bin fits nothing is named with a rerun, never a second dispatch on each re-run.
-        (vec![(31, "workflow_dispatch", "completed", "success")], "tests.yml run 31 on main built its tip {t} green but left no fleet-bin that fits: `gh run rerun 31 -R o/r`, then re-run agent-land once it is green"),
-    ] {
-        let answer = tip_runs(&runs);
-        let mut f = Fx::new("ov-main-nobuild");
-        core_head(&f);
-        let base = main_takes(
-            &f,
-            &[
-                (".local/src/fleet/Cargo.toml", "[package]\n"),
-                ("other", "main moves\n"),
-            ],
-        );
-        let s = script();
-        s.ok("runs?branch=", &answer);
-        s.ok("tests.yml/dispatches", "");
-        no_ci(&s);
-        let t = short(&base);
-        let want = format!(
-            "overlay: agent-core at {t} has no CI build of the same inputs (no tests.yml run on {t}, the base tip or the PR's head kept a fleet-bin artifact), and the gate builds none here, nothing touched: {}",
-            remedy.replace("{t}", t)
-        );
-        assert_eq!(f.refused(), want);
-        assert_eq!(
-            s.count("api -X POST repos/o/r/actions/workflows/tests.yml/dispatches -f ref=main"),
-            usize::from(remedy == started)
-        );
-        assert!(f.clones_gone());
-    }
-}
-
-/// The PR goes onto port/x, a port branch that holds the fleet crate and the suite that runs agent-core (`core_head`),
-/// and the head is one commit on from its tip, which it returns. The first rule added answers, so a test adds the
-/// branch's run read before the tip's runs (`port_runs`).
-fn onto_port(f: &mut Fx) -> String {
-    core_head(f);
-    g(&f.public, &["push", "-q", "origin", "HEAD:port/x"]);
-    let tip = g(&f.public, &["rev-parse", "HEAD"]);
-    f.head_has("other", "the head moves\n");
-    f.c.base = "port/x".into();
-    tip
-}
-
-/// The port tip's only tests.yml run with a fleet-bin is 21, its own PR's, which built it merged with main (#7745);
-/// the head has none, and a workflow_dispatch the gate starts is answered.
-fn port_runs(s: &Script, tip: &str) {
-    ci_run_on(s, tip, "21", "0".repeat(40));
-    s.ok("tests.yml/dispatches", "");
-    s.ok("actions/workflows/tests.yml", "");
-}
-
-/// The refusal for the port tip TIP, which run 21 does not fit, naming REMEDY.
-fn port_refusal(f: &Fx, tip: &str, remedy: &str) -> String {
-    let fleet = g(
-        &f.public,
-        &["rev-parse", &format!("{tip}:.local/src/fleet")],
-    );
-    format!(
-        "overlay: agent-core at {t} has no CI build of the same inputs (run 21: .local/src/fleet is {fleet} here, CI built {z}), and the gate builds none here, nothing touched: {remedy}",
-        t = short(tip),
-        z = "0".repeat(40)
-    )
-}
-
-#[test]
-fn a_pr_onto_a_port_branch_whose_tip_has_only_its_own_prs_run_starts_tests_yml_on_it_and_names_that_run(
-) {
-    // ar-12663: tests.yml has no push trigger, so port/dispatch-switch's tip had only its PR's run, merged with main,
-    // and every PR onto it was refused with no remedy that could work.
-    let mut f = Fx::new("ov-port");
-    let tip = onto_port(&mut f);
-    let s = script();
-    s.ok("runs?branch=", &tip_runs(&[]));
-    port_runs(&s, &tip);
-    let remedy = format!("the gate started tests.yml on port/x (workflow_dispatch), which builds its tip {}: re-run agent-land once it is green (`gh run list -R o/r -w tests.yml -b port/x`)", short(&tip));
-    assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));
-    assert_eq!(
-        s.count("api -X POST repos/o/r/actions/workflows/tests.yml/dispatches -f ref=port/x"),
-        1
-    );
-    assert!(f.clones_gone());
-}
-
-#[test]
-fn a_port_tip_whose_dispatched_run_is_building_or_failed_is_named_and_none_is_started_again() {
-    for (run, remedy) in [
-        ((31, "workflow_dispatch", "in_progress", ""), "tests.yml run 31 on port/x is building its tip {t} (in_progress): re-run agent-land once it is green"),
-        ((31, "workflow_dispatch", "completed", "failure"), "tests.yml run 31 on port/x built its tip {t} and ended failure: fix it or `gh run rerun 31 -R o/r`, then re-run agent-land once it is green"),
-    ] {
-        let mut f = Fx::new("ov-port-run");
-        let tip = onto_port(&mut f);
-        let s = script();
-        s.ok("runs?branch=", &tip_runs(&[run]));
-        port_runs(&s, &tip);
-        let remedy = remedy.replace("{t}", short(&tip));
-        assert_eq!(f.refused(), port_refusal(&f, &tip, &remedy));
-        assert_eq!(s.count("tests.yml/dispatches"), 0);
-    }
-}
-
-#[test]
-fn a_pr_onto_a_port_branch_lands_on_the_dispatched_build_of_its_tip_and_builds_nothing() {
-    // ar-12663: once the run the gate started is green, its build fits the tip and the head that changes no input.
-    let mut f = Fx::new("ov-port-built");
-    let tip = onto_port(&mut f);
-    let s = script();
-    let fleet = g(
-        &f.public,
-        &["rev-parse", &format!("{tip}:.local/src/fleet")],
-    );
-    ci_run_on(&s, &tip, "22", fleet);
-    s.ok("actions/workflows/tests.yml", "");
-    let said = f.passed();
-    assert_eq!(
-        said.matches("is tests.yml run 22's build of the same inputs, so it builds nothing here")
-            .count(),
-        2,
-        "{said}"
-    );
-    assert_eq!(s.count("dispatches"), 0);
 }
 
 #[test]
@@ -1401,14 +1303,13 @@ fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_mai
         g(&f.public, &["rev-parse", "HEAD"]),
         g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]),
     );
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
+    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
+    s.ok("actions/workflows/tests.yml/runs", "");
     let (private, push) = (f.private.clone(), format!("{landed}:refs/heads/main"));
     s.effect("run download 11 ", move |args| {
         artifact(args.last().unwrap(), &fleet);
         g(&private, &["push", "-q", "origin", &push]);
     });
-    s.ok("actions/workflows/tests.yml", "");
     let said = f.passed();
     let pass = format!(
         "the queue doc suites pass with #42 against private main {}",

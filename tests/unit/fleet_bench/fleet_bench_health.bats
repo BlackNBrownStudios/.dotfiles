@@ -10,7 +10,7 @@ setup() {
   sandbox_init basic
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
   SM="$REPO_ROOT/.local/bin/sentinel-manifest"
-  export HEALTH_MANIFEST_CMD="$SM" BENCH_LIB_DIR="$REPO_ROOT/.local/lib"
+  export HEALTH_MANIFEST_CMD="$SM"
   export FLEET_ARCH_DOC="$SANDBOX/ARCHITECTURE.md" HEALTH_EXCLUDE="$SANDBOX/health-exclude"
   export TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_WATCH_STATE="$SANDBOX/state" SENTINEL_QUARANTINE="$SANDBOX/quarantine"
   mkdir -p "$TRIAGE_WATCHES" "$TRIAGE_WATCH_STATE" "$SENTINEL_QUARANTINE"

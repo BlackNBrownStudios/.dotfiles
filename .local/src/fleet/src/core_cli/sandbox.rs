@@ -1,5 +1,5 @@
 //! `sandbox <verb>`: the lane sandbox of `crate::sandbox`, for the bash of agent-run and
-//! fleet-dispatch. A `load` or `refuse` that refuses says why on stderr and exits 78; a harness
+//! fleet-dispatch. A `load` that refuses says why on stderr and exits 78; a harness
 //! verb that cannot hold the profile prints why on stdout and exits 1, for SANDBOX_WHY.
 
 use std::path::Path;
@@ -8,9 +8,8 @@ use crate::sandbox;
 use fleet_base::json::Value;
 use fleet_base::var;
 
-const USAGE: &str = "sandbox load|refuse <why> [--name N --role R --harness H] | claude-settings FILE | \
-codex-refusal FILE | codex-flags FILE BIN | srt-settings FILE [--ro P]... [--rw P]... | agy-bin | agy-settings FILE TMP | \
-env-clear | env-keep | hold CMD... | commondir-release COMMON LOCK";
+const USAGE: &str = "sandbox load [--name N --role R --harness H] | claude-settings FILE | \
+srt-settings FILE [--ro P]... [--rw P]... | env-clear | hold CMD... | commondir-release COMMON LOCK";
 
 /// Who a refusal is recorded for.
 #[derive(Default)]
@@ -92,17 +91,6 @@ fn mounts(mut args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     args.is_empty().then_some((ro, rw))
 }
 
-fn agy_settings(profile: &Value, tmp: &str) -> Answer {
-    refused(sandbox::srt_refusal().map(|w| format!("srt cannot hold it: {w}")))?;
-    match sandbox::agy_settings(profile, Path::new("."), tmp) {
-        Some(s) => Ok(vec![s.to_json()]),
-        None => Err(format!(
-            "its srt settings did not build (is {} on PATH?)",
-            sandbox::agy_bin()
-        )),
-    }
-}
-
 /// The verbs that answer a harness about one profile file; None when `verb` is none of them.
 fn harness_verb(verb: &str, args: &[String]) -> Option<i32> {
     let here = Path::new(".");
@@ -111,14 +99,6 @@ fn harness_verb(verb: &str, args: &[String]) -> Option<i32> {
             refused(sandbox::claude_refusal())?;
             Ok(vec![sandbox::claude_settings(p, here).to_json()])
         }),
-        ("codex-refusal", [file]) => over(file, |p| {
-            refused(sandbox::codex_refusal(p))?;
-            Ok(Vec::new())
-        }),
-        ("codex-flags", [file, codex]) => over(file, |p| {
-            refused(sandbox::codex_version_refusal(codex))?;
-            Ok(sandbox::codex_flags(p, here).into())
-        }),
         ("srt-settings", [file, rest @ ..]) => {
             let (ro, rw) = mounts(rest)?;
             over(file, |p| {
@@ -126,7 +106,6 @@ fn harness_verb(verb: &str, args: &[String]) -> Option<i32> {
                 Ok(vec![sandbox::srt_settings(p, here, &ro, &rw).to_json()])
             })
         }
-        ("agy-settings", [file, tmp]) => over(file, |p| agy_settings(p, tmp)),
         _ => return None,
     })
 }
@@ -140,13 +119,7 @@ pub(super) fn run(args: &[String]) -> i32 {
             Some(lane) => load(&lane),
             None => super::usage(USAGE),
         },
-        ("refuse", [text, flags @ ..]) => match Lane::parse(flags) {
-            Some(lane) => lane.refuse(text),
-            None => super::usage(USAGE),
-        },
-        ("agy-bin", []) => super::print_lines([sandbox::agy_bin()]),
         ("env-clear", []) => super::print_lines([sandbox::env_clear()]),
-        ("env-keep", []) => super::print_lines([sandbox::ENV_KEEP.to_string()]),
         ("hold", cmd) => sandbox::hold(cmd),
         ("commondir-release", [common, lock]) => {
             sandbox::commondir_release(common, lock);

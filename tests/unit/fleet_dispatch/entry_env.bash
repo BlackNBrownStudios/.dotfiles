@@ -102,7 +102,6 @@ units_on() { dispatch_store units-on --host "$1"; }
 workers() { dispatch_store workers --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING" "$@"; }
 item_tier() { dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1"; }
 record_read() { dispatch_store chain-record --scratch "${SCRATCH:-}" --ingest "$NOTES_INGEST"; }
-pass_order() { [ -z "$1" ] || dispatch_store pass-order --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" <<<"$1"; }
 item_state() { if [ $# -ge 2 ]; then jq -r '.state // empty' <<<"$2"; else agent-queue show "$1" --json | jq -r '.state // empty'; fi; }
 note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }
 dispatch_event() { (SPLIT_BIN=$REPO_ROOT/.local/bin; . "$REPO_ROOT/.local/lib/chain-event.sh"; chain_event dispatch "$@" --by fleet-dispatch); }
@@ -111,7 +110,6 @@ dispatch_event() { (SPLIT_BIN=$REPO_ROOT/.local/bin; . "$REPO_ROOT/.local/lib/ch
 load_pool_idle() { [ -n "${POOL_IDLE_LOADED:-}" ] || { POOL_IDLE_LOADED=1; POOL_IDLE=$(PROM_TIMEOUT=5 dispatch_store idle-repos "$DISPATCH_CLASSES") || POOL_IDLE=''; }; }
 runnable() { dispatch_store pass-queue --want kept ${1:+--sizes 1} --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"; }
 next_items() { runnable "$@"; }
-queued_items() { next_items --sizes; }
 walk_store() { load_gates; (walk_env; printf '%s\x1d%s\x1d%s' "${GATES_OUT:-}" "$2" "${POOL_IDLE:-}" | dispatch_store walk --mode "$1" ${3:+--judging "$3"}); }
 row_state_read() {
   load_gates
@@ -167,11 +165,9 @@ gate() {
 }
 # runnable_held -- the runnable rule's other half: the items it holds, each with why (pass-queue --want held).
 runnable_held() { dispatch_store pass-queue --want held --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"; }
-# lease_why <item json> [host] -- why only the lease holder may run the item, or nothing (lease.rs lease-why).
-lease_why() { route_store lease-why --host "${2:-}" <<<"$1"; }
 # k3s_prom -- the cluster read (shepherd/infra.rs infra_now, through CC_PROM_URL) answers as Prometheus would:
 # k3s nodes at $NOTES_FIXTURE/k3s_nodes (0 green, set by k3s_nodes), and the gateway's /health/readiness
-# answers $NOTES_FIXTURE/gateway (gateway_up), or no answer (curl exit 7) without one, each readiness call
+# answers $NOTES_FIXTURE/gateway, or no answer (curl exit 7) without one, each readiness call
 # logged to calls.log. A test that restubs curl keeps the k3s answer by calling k3s_answer from its case.
 k3s_prom() {
   export CC_PROM_URL=http://prom.test

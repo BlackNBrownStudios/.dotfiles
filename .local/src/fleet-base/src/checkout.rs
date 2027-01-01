@@ -26,7 +26,8 @@ fn exe_path(exe: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/target/release/<bin>`:
-/// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
+/// the shared bash libs sit in its `lib/`. Resolved from the binary, never from
+/// a path baked in at build time, so a CI artifact built in one checkout runs in another.
 pub fn local() -> Result<PathBuf, String> {
     local_of(&own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
 }
@@ -50,14 +51,15 @@ pub fn settings() -> Result<agent_core::settings::Settings, String> {
 #[cfg(test)]
 mod tests {
     use super::{exe_path, local_of};
-    use crate::test_util::{tool_checkout, Scratch};
+    use crate::test_util::{write, Scratch};
     use std::fs;
     use std::path::PathBuf;
 
     #[test]
     fn a_binary_deleted_under_its_run_still_names_its_path_and_checkout() {
         let s = Scratch::new("deleted");
-        let (_, exe) = tool_checkout(&s.0);
+        let exe = s.0.join(".local/src/target/release/fleet-bench");
+        write(&exe, "");
         fs::create_dir_all(s.0.join(".local/lib")).unwrap();
         assert_eq!(exe_path(&exe).unwrap(), exe);
         fs::remove_dir_all(s.0.join(".local/src/target")).unwrap();

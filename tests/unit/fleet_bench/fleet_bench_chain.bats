@@ -171,7 +171,7 @@ bats_require_minimum_version 1.5.0
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
   # and request_to_live_h reads BENCH_LEAD_DAYS (28) back, so a merge released this week counts, cut to the keys it reads (DONE_KEYS_SIZES)
-  assert_output "$({ printf -- '--keys %s --since %s\n' "$(sed -n 's/^DONE_KEYS_SIZES=//p' "$REPO_ROOT/.local/src/fleet-bench/fleet-bench")" "$(date -d "@$((T0 - 28 * 86400))" +%F)"
+  assert_output "$({ printf -- '--keys %s --since %s\n' "$(sed -nE '/^pub const DONE_KEYS_SIZES/{n;s/^ *"([^"]*)";$/\1/p}' "$REPO_ROOT/.local/src/fleet/src/bench/native/conf.rs")" "$(date -d "@$((T0 - 28 * 86400))" +%F)"
     printf -- '--since %s\n' "$(date -d "@$((T0 - 8 * 86400))" +%F)" "$(date -d "@$((T0 - 86400))" +%F)"; } | sort -u)"
 }
 
@@ -284,7 +284,6 @@ bats_require_minimum_version 1.5.0
 
 @test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
   local tsv="$REPO_ROOT/.config/inbox-triage/rules/priority-reasons.tsv" key pri why
-  source "$TRIAGE_SRC"
   # each kind of key at each priority triage files; the reason must exist and belong to that priority
   for key in 'check(watch): w tripped since' 'check(alert): a h firing' 'fix(hold): h went red' \
              'check(lesson): guard 0123abcd:' 'fix(runner): r is'; do
@@ -610,20 +609,6 @@ lead_fixture() {
   : > "$DONE"
   run "$SUBJECT" kpi
   assert_line '| cost_per_merged_item (now) | - | - | - | - |'
-}
-
-@test "chain: store chain-links reads a source it was not handed as ?, each KPI on its own flags" {
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101
-  assert_success
-  assert_equal "$(grep -c '=?$' <<<"$output")" 7
-  printf '[]\n' > "$SANDBOX/items.json"
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --items "$SANDBOX/items.json"
-  assert_success
-  assert_line 'ownerless_running=0'
-  assert_line 'cost_per_merged_item=?'
-  assert_equal "$(grep -c '=?$' <<<"$output")" 6
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --nope x
-  assert_failure 64
 }
 
 @test "chain: one count lists the queue once, but for lead-read's month of headers (ar-9440)" {

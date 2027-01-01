@@ -2,6 +2,7 @@
 //! open, and the same incident not again within a week of triage dropping it.
 
 use super::*;
+use agent_core::day;
 
 /// How long a line triage dropped stays proposed: triage dropped it, so a filer that re-proposes
 /// it every pass would burn a judgement each time.
@@ -52,9 +53,9 @@ fn incident(text: &str, key: &str) -> Option<String> {
 /// filed holds nothing), or a sweep left it waiting in the project's Inbox (a `moved` event with
 /// [`INBOXED_WHY`]), on this host or another (its verdicts are in the intake ledger). A turn-away
 /// holds that incident only: a drop of one `tripped since <day>` trip held every later trip's red
-/// for the window (ar-9640). A key whose lines carry no incident marker (`check(red): x is red`)
+/// for the window. A key whose lines carry no incident marker (`check(red): x is red`)
 /// is still held whole. A turn-away of a line that was not critical never holds a critical one: a
-/// watch shelved at normal that escalates in the same trip still gets its row (ar-10988). An
+/// watch shelved at normal that escalates in the same trip still gets its row. An
 /// unkeyed line needs no lookup: `outbox::append` writes an identical
 /// line once.
 pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str, text: &str) -> Result<bool> {
@@ -79,7 +80,7 @@ pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str, text: &str) -
         return Ok(true);
     }
     // Another host's triage keeps its verdicts in the synced intake ledger, not in this record.
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let from = cut.date_naive();
     Ok(crate::intake_ledger::verdicts_elsewhere(p, from, today)
         .iter()

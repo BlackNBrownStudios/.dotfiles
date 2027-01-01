@@ -2,7 +2,7 @@
 //! briefing), `sessions --json`, one row per window session (day-log's Sessions table), and `stats
 //! --json`, each session's whole life (session-outcomes). Each reads the progress log, the scores and
 //! pr-ci stores and, for sessions, the outcomes store and the fleet-cost file, and has scorecard.rs
-//! or stats.rs shape them. The daily scorecard itself stays the bash entry's until P254b.
+//! or stats.rs shape them.
 
 use super::{conf, io};
 use crate::bench::scorecard::{self, stats};

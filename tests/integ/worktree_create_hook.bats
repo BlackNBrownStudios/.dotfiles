@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# worktree-create.sh -- the Claude Code WorktreeCreate hook, as the harness calls it: JSON on
+# wt hook create|remove (fleet src/wt/hook.rs) -- the Claude Code WorktreeCreate and WorktreeRemove hooks, as the harness calls it: JSON on
 # stdin, and stdout read verbatim as the worktree path. A command hook must print ONLY the
 # absolute path (the hookSpecificOutput JSON shape is HTTP-only); printing JSON made the harness
 # take the last line `}` as the path and abort. So every case asserts stdout byte-for-byte.
@@ -12,7 +12,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  HOOK="$REPO_ROOT/.config/shared-hooks/worktree-create.sh"
+  WT="$REPO_ROOT/.local/bin/wt"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
   export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 
@@ -25,7 +25,7 @@ setup() {
 
 hook() {
   jq -n --arg cwd "$REPO" "$@" '{hook_event_name: "WorktreeCreate", cwd: $cwd} + $ARGS.named' \
-    | bash "$HOOK"
+    | "$WT" hook create
 }
 
 @test "detached: stdout is exactly the absolute path, and it is a directory" {
@@ -60,8 +60,7 @@ hook() {
 }
 
 remove_hook() {
-  bash "$REPO_ROOT/.config/shared-hooks/worktree-remove.sh" \
-    <<<"$(jq -n --arg p "$1" '{worktree_path: $p}')"
+  "$WT" hook remove <<<"$(jq -n --arg p "$1" '{worktree_path: $p}')"
 }
 
 @test "worktree-remove: an unlanded tree survives the hook, which reports the refusal" {

@@ -18,7 +18,7 @@ An ask file is the only record that something waits on the human, for attended s
 - The human answers either in the session ("What a reply does" below) or from a board (`agent-ask answer` records it, and its delivery types the answer into the live session's pane).
 - Lifecycle: pending -> answered | cancelled. A question has one home, its ask file. It stays pending until the human answers or drops it, or it settles itself ("Asks that settle themselves"), also after its session ends: nothing marks it stale and nothing copies it onto a board. The card says "session gone", where the answer will go, and that g reopens the session when it is a Claude conversation; an owner with no Claude transcript (a Codex thread) is answered on the card. `cancel` stamps `closed_at` and, when given, `closed_reason`.
 - An answer that no live session takes and no `resume` consumes becomes one plain agent board row, `<question> -> answered: <answer> (ask <id>)`, so the work it decides is not lost. An open twin (notes exit 3) or the outbox (exit 4) carries it too; a board that refuses the row fails the delivery, and its `delivery_note` names the refusal, so the boards show it not sent.
-- On the terminal: `Prefix y` opens the questions panel (`questions`, the fleet crate's `.local/src/fleet/src/questions/`): every pending ask in a list, each row marked `LIVE` (a running session waits, from `agent-ask live-sessions`), `dead` (its asking session ended), `unknown` (the running sessions cannot be read, sorted with the live ones) or `none` (no session filed it, sorted with the live ones) and its question, live rows first, with under it the judge when it did not defer (`judge leans answer`, `judge answers at HH:MM` for an armed ask, `judge error`; a deferral or an unjudged ask is bare, the card says which) and the session's registry title, the selected one's card beside it (pgup/pgdn scroll it), answered in place; parked asks stay hidden until `P` (see Parked asks below). Enter records the answer and returns: the row stays, tagged `sending`, below the open questions until its delivery goes out (`list --undelivered` adds those rows, `wait-delivered` reloads the panel when it ends), and the cursor moves to the next question. A failed delivery stays a `failed` row with its note until `d` then enter clears it (`delivery-seen`). Nothing locks while one sends, a dialog press included. The `Prefix g` preview shows the card above the pane.
+- On the terminal: `Prefix y` opens the questions panel (`questions`, `.local/src/fleet/src/questions/`): every pending ask in a list, each row marked `LIVE` (a running session waits, from `agent-ask live-sessions`), `dead` (its asking session ended), `unknown` (the running sessions cannot be read, sorted with the live ones) or `none` (no session filed it) and its question, live rows first, with under it the judge when it did not defer (`judge leans answer`, `judge answers at HH:MM` for an armed ask, `judge error`; a deferral or an unjudged ask is bare, the card says which) and the session's registry title, the selected one's card beside it, answered in place; parked asks stay hidden until `P` (see Parked asks below). Enter records the answer and returns: the row stays, tagged `sending`, below the open questions until its delivery goes out, and the cursor moves to the next question. A failed delivery stays a `failed` row with its note until `d` then enter clears it (`delivery-seen`). Nothing locks while one sends, a dialog press included. The `Prefix g` preview shows the card above the pane.
 - fleet-sessions NEEDS, the agent-panel `A` mark, the agent-web Waiting tab, the tmux status glyph and `fleet-bench asks` all read these files. None of them guesses from the chat text.
 - A human-only action the session will not wait on is a human-sheet row, not an ask, so it does not hold the session open.
 
@@ -28,6 +28,7 @@ A session asks the human only for what it can neither do nor decide itself. This
 
 - An action (run, click, sign in, label, merge, re-run): `~/.local/src/docs/capabilities.md` decides. Do every action outside its human-only table yourself. An ask for one inside it carries a `capability: <key>` line in `--context`.
 - A decision (taste, a private fact, an approval, anything external): post it. The judge's policy (`policy.md`, "The answer judge" below) decides which ones it answers and which wait for the human.
+- A wait on a machine (a hold, PR or CI run) is no question: `post` refuses it, naming where it goes.
 - A plan phase another PR already landed is not a cancel and needs no ask: tick its box with that PR and stop, and the queue closes the item (`landed_by_other`). Cancelling work the human asked for does need one: an ask with a `cancel` or `drop` option, answered so (`agent-queue` `cancel_guard`, contract.md).
 - To ask, ask in the conversation and run `agent-ask post` in the same turn, then end the turn on the card it prints ("One record" above). The flags and the rules `post` checks: "A question is one line" below and the `fleet-asks` skill.
 
@@ -35,12 +36,13 @@ A session asks the human only for what it can neither do nor decide itself. This
 
 When the human types into a session, the UserPromptSubmit hook `agent-ask settle-hook answered` runs `settle-session`, which takes every pending ask the session owns off the human's list:
 
-- A reply that picks one of the ask's options answers it with that option. A pick is the option or its card number ("rows", "2", "option 2") leading a clause, with only approval, filler or pick words before it ("ok b", "go with b", "no, wait for the row"). A reply holding a `?` picks nothing, and neither does an option inside a sentence about something else ("still many rows"): that reply leaves the ask pending and prints one `agent-ask: ask <id> ... stays pending` line, and the session answers the human in chat and relays a pick it reads there (`agent-ask answer --by human --quote`). 2026-12-06 a question recorded option `rows` of a decision sheet (ar-7791).
-- A reply that agrees and names no option answers with the recommendation. That holds only when the ask is the session's one pending ask, has a recommendation and no other session shares it. It agrees when it is a bare yes ("yes", "sure do it", "ok go off your rec": approval and filler words only) or ends in two or more of those words after a clause break ("why ask me, do it"). A `?` or a veto word (`AGENT_ASK_YES_VETO`: a no, a hold, or a word that makes the yes conditional or later, such as but, then, unless, after) makes it no answer.
-- An ask with no options takes the reply as its answer, unless the reply is a question or a slash command.
-- Any other reply cancels the ask as `replied in session` and prints one `agent-ask: ask <id> ... was cancelled` line, which `settle-hook` hands the session as context. The session then answers in chat. It posts a new ask only when a later step changes the question, never the same one again.
+- A reply that picks one of the ask's options answers it with that option. A pick is the option or its card number ("rows", "2", "option 2") leading a clause, with only approval, filler or pick words before it ("ok b", "go with b", "no, wait for the row"). A reply holding a `?` picks nothing, nor does an option inside a sentence about something else ("still many rows"): the ask stays pending, one `agent-ask: ask <id> ... stays pending` line says so, and the session answers in chat and relays a pick it reads there (`agent-ask answer --by human --quote`).
+- A reply that agrees and names no option answers with the recommendation. The ask must be the session's one pending ask, have a recommendation and be shared with no other session. It agrees when it is a bare yes ("yes", "sure do it", "ok go off your rec": approval and filler words only) or ends in two or more of those words after a clause break ("why ask me, do it"). A `?` or a veto word (`AGENT_ASK_YES_VETO`: a no, a hold, or a word that makes the yes conditional or later, such as but, then, unless, after) makes it no answer.
+- An ask with no options takes the reply as its answer, unless it is a question or slash command.
+- Any other reply cancels the ask as `replied in session` and prints one `agent-ask: ask <id> ... was cancelled` line, which `settle-hook` hands the session; it answers in chat and posts again only when a later step changes the question.
+- A message sent while the turn that posted the ask still runs only answers it by picking an option: the human may not have seen it. Any other leaves it pending and says so.
 - Some asks stay as they are. A prompt the fleet typed (`.config/agent-panel/typed-prefixes.conf`: `/wind-down`, a restore, a dispatch brief, a resume, a board's `Answer to ask <id>:`) or one the harness submitted (`.config/agent-panel/harness-prefixes.conf`: a task notification, a peer's message, an idle or delivery notice) settles nothing. A parked ask settles only on a picked option. A reply that would cancel (the case above) leaves an ask a queue item waits on pending, and only takes this session off a shared blocker ask.
-- The same reply also reviews a judge answer on the ask ("The answer judge" below).
+- It also reviews a judge answer ("The answer judge" below).
 
 ## Design: async is primary
 
@@ -84,9 +86,7 @@ On 2026-11-19, 25 of 44 open asks needed no human. The closers below handle thos
 
 ## An ask with a check is answered once the check passes
 
-An ask that waits on an act (a login, a key restored, a host back) can carry the proof that the act is done: `check:`, a command that exits 0 once it is, run on the ask's `host:`. `post --check '<cmd>'` gives it one (one line, run with `bash -c`) and refuses the ask while the check already passes here: rerun the step that failed, and if it still fails, find the real cause. `agent-ask check <id> '<cmd>'` gives a pending ask one later, from the machine it should run on, and answers it at once when it passes: the asker that finds the act done gives that proof, never only a `recommend` why, which is a claim no pass re-runs. Each fleet-state pass, `assume-due` runs every pending ask's check on its host (here, or a roster worker through `fleet_host_run`, `AGENT_ASK_CHECK_TIMEOUT` seconds) and, once it passes, answers it as the judge (rule `check`) with its recommendation when it has options and one, else "done: ...", which delivers to every waiting session and releases the queue items held on it. `sweep` does the same, parked asks included. A failing or unreachable check, an approval, an audit, a human-only ask, an ask whose answer would not release every item held on it, or one at the human floor (it names the judge's own authority, or its answer could take the human's own work off the queue) stays with the human; `expire` never closes an ask with a check. An ask that says gh is signed out (a question asking for `gh auth login` or saying gh or GitHub is signed out, logged out or lost its login, or a `<host>/gh:auth` blocker) gets the check `gh auth status --hostname github.com --active` with no flag. Why: on 2026-11-17 gh was back by 16:30, but asks filed at 17:00, 17:02 and 18:18 said it was still signed out, and 4 waited 6h on the human; on 2026-12-03 ask Rc359I's why said razer ssh worked since 12-02 14:20, and the high H2 item held on it waited for the human until 12-03 10:36 (ar-7494). Test: `tests/integ/agent_ask/agent_ask_blockers.bats`.
-
-Only its check passing or the human answers an ask with a check, so it holds as a gate: the judge still scores it, but no live verdict, armed wait or standing order answers it (`delay::live_answer`) and no verdict joins it to another ask. An action verdict may still route it to the human's sheet, which is the human's own act. Why: on 2026-12-11 ask AZxnPM's check exited 1 and the judge answered it at post, so the gate meant to park pmp-366 read clear (ar-9091). Tests: `the_live_answer_is_the_recommendation_or_the_judges_text_in_a_live_cell` in `.local/src/fleet/src/ask/delay.rs`, and `tests/integ/agent_ask/agent_ask_live.bats`.
+[Check commands and machine waits](checks.md) covers the machine waits `post` refuses, filing proof, automatic settlement and the human-only exceptions.
 
 ## Verbs
 
@@ -159,7 +159,7 @@ answer:                   # filled by `answer`
 answered_at:
 answered_by:              # human | judge | shepherd | agent | hold (a routed action's sheet row or the board row it waits on closed, `agent-ask released`; on a record written before 2026-11-24, the hold that settled it)
 answer_note:              # how it was answered: the session's words, or the row whose close answered it
-routed_row:               # set when the ask was routed to the human's sheet: the id of the ask whose id its open row carries (its own, or the one it joined); the row's close answers it
+routed_row:               # set when routed to the human's sheet: the ask id its open row carries (its own, or the one it joined); the row's close answers it
 waits_row:                # set at post when one option's note names one open board row: that row's close answers waits_option
 waits_option:             # the option the close of waits_row answers
 routed_cancelled:         # a routed ask was cancelled: the close of its row answers nothing
@@ -173,13 +173,13 @@ judge_call:               # the call's line in calls.jsonl
 judge_level:              # how far a wrong answer reaches: self | repo | fleet
 judge_level_evidence:     # the quote behind it, or the floor name the ask carries
 judge_level_raised:       # true when judge_level is above what the judge rated
-judge_human_only:         # true when external or takes-away is met or reversible is not: a human-stop rule, never a level; absent otherwise
+judge_human_only:         # true when external or takes-away is met or reversible is not (a human-stop rule, never a level), else absent
 judge_human_only_evidence: # the quote behind it
 judge_settled_by:         # ask:<id> when the judge says an older ask asks the same
 judge_human_said:         # <n> lines of what the human already said, from the last pass with any (human_fact)
 judged_at:
-judge_live_retried:       # set by `assume-due` when it judged again a live wait-0 verdict left pending: the one try such an ask gets
-judge_override:           # on a live answer: kept (the human named the judge's option), the other option they named, or none (silence)
+judge_live_retried:       # set by `assume-due` when it re-judged a live wait-0 verdict left pending: its one retry
+judge_override:           # on a live answer: kept (the human named the judge's option), the other option named, or none (silence)
 judge_override_note:      # that message
 judge_override_at:
 human_answer:             # the human's latest answer over the judge's or a hold's, empty when they kept it; it outlives the delivery, and `decision --brief` reads it
@@ -187,9 +187,10 @@ resume: /bug-bash resume
 parked_until:             # set by agent-web's Park button (or `expire`'s idle park): UTC, the ask is off the boards until then
 parked_at:
 parked_by:                # idle when `expire` parked it (its next idle return cancels it), batch on an ask the retired batch park took; a hand park drops it
+about_pr:                 # the one PR the question names: the session on it reads NEEDS until answered
 blocker:                  # set by post --blocker: <owner/repo>:<cause>, shared by every session it stops
-claude_session:           # one line per session waiting on it, the asker first (a shared blocker adds the rest)
-reopen:                   # one line per session reopen-on-answer restarts with the answer
+claude_session:           # one line per waiting session, the asker first (a shared blocker adds the rest)
+reopen:                   # one line per session reopen-on-answer restarts
 ```
 
 ## The answer judge
@@ -245,7 +246,7 @@ Scores come only from `judge-eval` (every judge lane against its ground truth, p
 
 ## The daily Decisions batch
 
-A pending question, gate or approval the judge levelled below critical, a cut (`judge_rule: takes-away`) included (it scores an approval's level only and never answers it; `batch --take` leaves an approval or a cut for its card, ar-12410) (`judge_level` self, repo or fleet), and a plan approval, no longer page and leave the briefing's Needs you. They list once a day under `## Decisions` in `briefing.md` (hub-core `briefing.rs`, `decisions`), each with its recommendation picked: `<ask> (project, age, ask <id>) -> <recommend>`. Everything else stays in Needs you and pages: a critical ask and any ask with no level (an approval the judge could not or may not level, such as one at the human floor), since nothing proves it can wait a day.
+A pending question, gate or approval the judge levelled below critical, a cut (`judge_rule: takes-away`) included (it scores an approval's level only and never answers it; `batch --take` leaves an approval or a cut for its card, ar-12410) (`judge_level` self, repo or fleet), and a plan approval, can wait a day: each is a row of Needs you, ranked last (hub-core `Need::can_wait`), and never pages. The briefing's Needs you ends in the one-reply line while the batch holds an ask it would answer. Everything else pages: a critical ask and any ask with no level (an approval the judge could not or may not level, such as one at the human floor), since nothing proves it can wait a day.
 
 `agentctl-briefing` runs `agent-ask batch` before its reader, once a day. The pass parks nothing: an ask stays in each day's batch until it is answered or closed, and only the human's Park button (or `expire`'s idle park) takes it off. It keeps today's batch in `AGENT_ASK_BATCH` (`~/.local/state/agent-ask/batch`, `<day> <id> <project> <recommend> <question>` a row). A second call the same day prints the same batch. `agent-ask batch --take` is the one reply: it answers each ask of the batch still pending with its recommendation, as the human; one with no recommendation stays for its card, one judged again since the cut that no longer belongs in the batch stays pending, and a session running it answers as an agent, so what only the human may answer stays pending. `[pager.needs]` pages only an ask outside the batch that holds a session or a queue item, at most `max_buzz_day` (2) a day.
 

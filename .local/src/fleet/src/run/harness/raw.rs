@@ -17,17 +17,17 @@
 //! It always supports a role (contract rule 3): it grants no tools at all, so every denial a role
 //! could express already holds.
 
+use agent_core::scratch::RunDir;
 use std::io::Write;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
-use super::{named, recorded, replace};
-use crate::run::Call;
+use super::{made, named, recorded, replace};
+use crate::run::{env::CallEnv, Call};
 use fleet_base::json::{self, Value};
 
 pub(super) fn exec(call: &Call) -> i32 {
     let args = &call.args;
-    let llm = |k: &str| fleet_base::var(k);
+    let llm = |k: &str| call.env.get(k);
     if args.first().map(String::as_str) == Some("--print-env") {
         // The key is emitted even when empty: a consumer holding a stale one must have it cleared.
         for k in ["LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY"] {
@@ -56,31 +56,36 @@ pub(super) fn exec(call: &Call) -> i32 {
     // A leading `--` ends agentctl-run's flags, as bash's exec builtin read it.
     let args = args.strip_prefix(&["--".to_string()]).unwrap_or(args);
     match args.first().map(String::as_str) {
-        Some("-p" | "--print") => print(args.get(1).cloned().unwrap_or_default()),
+        Some("-p" | "--print") => print(call, args.get(1).map_or("", String::as_str)),
         None => {
             eprintln!("agentctl-run: raw: nothing to run. Pass a command, or --print-env.");
             fleet_base::EX_USAGE
         }
         Some(program) => {
-            let mut cmd = Command::new(program);
+            let mut cmd = call.env.command(program);
             cmd.args(&args[1..]);
             replace(cmd)
         }
     }
 }
 
+/// The model of a -p call: the conf's MODEL pins it, as it does for claude, else the route's.
+fn model(env: &CallEnv) -> String {
+    env.filled("AGENTCTL_MODEL")
+        .unwrap_or_else(|| env.get("LLM_MODEL"))
+}
+
 /// The -p call. A failed call (no reply, an error object, empty content) exits non-zero, so a
 /// caller can fail instead of writing nothing.
-fn print(input: String) -> i32 {
-    // The conf's MODEL pins the model, as it does for claude; the route's model is the default.
-    if let Some(m) = crate::env_set("AGENTCTL_MODEL") {
-        std::env::set_var("LLM_MODEL", m);
+fn print(call: &Call, input: &str) -> i32 {
+    let model = model(&call.env);
+    if named(call) {
+        return recorded(made(call, "raw", model.clone()), || {
+            chat(call, input, &model)
+        });
     }
-    if named() {
-        return recorded("raw", || chat(&input));
-    }
-    let (rc, resp) = chat(&input);
-    if fleet_base::var("RAW_REPLY") == "json" {
+    let (rc, resp) = chat(call, input, &model);
+    if call.env.get("RAW_REPLY") == "json" {
         print!("{resp}");
     } else if let Some(v) = json::parse(&resp) {
         let c = v
@@ -95,45 +100,30 @@ fn print(input: String) -> i32 {
     rc
 }
 
-/// A dir removed when the call ends.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    /// A fresh 0700 dir holding `body` at 0600, as mktemp -d made it: the prompt is no one else's to read.
-    fn with_body(body: &str) -> std::io::Result<Scratch> {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        let dir = Scratch(std::env::temp_dir().join(format!(
-            "agentctl-raw.{}.{}",
-            std::process::id(),
-            fleet_base::clock::nanos()
-        )));
-        std::fs::DirBuilder::new().mode(0o700).create(&dir.0)?;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(dir.0.join("body"))?
-            .write_all(body.as_bytes())?;
-        Ok(dir)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// A fresh 0700 dir, removed when the call ends, holding `body` at 0600, as mktemp -d made it: the prompt
+/// is no one else's to read.
+fn dir_with_body(body: &str) -> std::io::Result<RunDir> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = RunDir::new("agentctl-raw")?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dir.join("body"))?
+        .write_all(body.as_bytes())?;
+    Ok(dir)
 }
 
 /// The request body, or None when RAW_MESSAGES or RAW_RESPONSE_FORMAT is not JSON.
-fn body(input: &str, system: &str) -> Option<String> {
-    let num = |k: &str, d: &str| json::tonumber(&crate::var_or(k, d));
+fn body(env: &CallEnv, input: &str, system: &str, model: &str) -> Option<String> {
+    let num = |k: &str, d: &str| json::tonumber(&env.get_or(k, d));
     let mut b = Value::obj(vec![
-        ("model", Value::Str(fleet_base::var("LLM_MODEL"))),
+        ("model", Value::Str(model.into())),
         ("temperature", num("AGENT_TEMPERATURE", "0")?),
         ("max_tokens", num("AGENT_MAX_TOKENS", "1024")?),
         ("stream", Value::Bool(false)),
     ]);
-    if let Some(rf) = crate::env_set("RAW_RESPONSE_FORMAT") {
+    if let Some(rf) = env.filled("RAW_RESPONSE_FORMAT") {
         let rf = json::parse(&rf)?;
         if rf.truthy() {
             b.put("response_format", rf);
@@ -146,7 +136,7 @@ fn body(input: &str, system: &str) -> Option<String> {
             ("content", Value::Str(system.into())),
         ]));
     }
-    if let Some(f) = crate::env_set("RAW_MESSAGES") {
+    if let Some(f) = env.filled("RAW_MESSAGES") {
         let text = std::fs::read_to_string(f).ok()?;
         if !text.trim().is_empty() {
             messages.extend(json::parse(&text)?.items().iter().cloned());
@@ -161,22 +151,23 @@ fn body(input: &str, system: &str) -> Option<String> {
 }
 
 /// One chat call: the exit and the response JSON (what stdout would carry).
-fn chat(input: &str) -> (i32, String) {
-    let (base, key, body) = match request(input) {
+fn chat(call: &Call, input: &str, model: &str) -> (i32, String) {
+    let env = &call.env;
+    let (base, key, body) = match request(call, input, model) {
         Ok(r) => r,
         Err(rc) => return (rc, String::new()),
     };
-    let Ok(dir) = Scratch::with_body(&body) else {
+    let Ok(dir) = dir_with_body(&body) else {
         return (1, String::new());
     };
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
-    let (rc, code, err) = post(&url, &key, &dir.0);
+    let (rc, code, err) = post(env, &url, &key, &dir);
     let code = if code.is_empty() {
         "000".to_string()
     } else {
         code
     };
-    if let Some(f) = crate::env_set("RAW_STATUS_FILE") {
+    if let Some(f) = env.filled("RAW_STATUS_FILE") {
         let f = std::path::Path::new(&f);
         agent_core::files::report_write(f, std::fs::write(f, format!("{code}\n")));
     }
@@ -187,8 +178,9 @@ fn chat(input: &str) -> (i32, String) {
         );
         return (rc.max(1), String::new());
     }
-    let resp = std::fs::read_to_string(dir.0.join("out")).unwrap_or_default();
-    reply(&code, resp.trim_end_matches('\n'), &key)
+    let resp = std::fs::read_to_string(dir.join("out")).unwrap_or_default();
+    let whole = env.get("RAW_REPLY") == "json";
+    reply(&code, resp.trim_end_matches('\n'), &key, model, whole)
 }
 
 /// The refusal for route `route` setting no base URL.
@@ -197,35 +189,35 @@ fn refusal_no_base_url(route: &str) -> String {
 }
 
 /// The route's base URL, its key and the request body, or the exit a refusal takes.
-fn request(input: &str) -> Result<(String, String, String), i32> {
-    let base = fleet_base::var("LLM_BASE_URL");
+fn request(call: &Call, input: &str, model: &str) -> Result<(String, String, String), i32> {
+    let env = &call.env;
+    let base = env.get("LLM_BASE_URL");
     if base.is_empty() {
-        // Route::apply leaves the resolved route name in ROUTE_NAME.
-        eprintln!("{}", refusal_no_base_url(&fleet_base::var("ROUTE_NAME")));
+        eprintln!("{}", refusal_no_base_url(&call.route.name));
         return Err(69);
     }
-    let key = fleet_base::var("LLM_API_KEY");
+    let key = env.get("LLM_API_KEY");
     // In a curl config line a quote or backslash would be parsed, and a newline would end the line.
     if key.contains(['"', '\\', '\n']) {
         eprintln!("agentctl-run: raw: the key has a quote, backslash or newline");
         return Err(78);
     }
-    let messages = fleet_base::var("RAW_MESSAGES");
+    let messages = env.get("RAW_MESSAGES");
     if !messages.is_empty() && std::fs::File::open(&messages).is_err() {
         eprintln!("agentctl-run: raw: cannot read RAW_MESSAGES {messages}");
         return Err(78);
     }
     // The PROMPT file is the system message, unless its caller rendered it into the input.
     let mut system = String::new();
-    let prompt = fleet_base::var("AGENT_PROMPT");
-    if !prompt.is_empty() && fleet_base::var("AGENT_PROMPT_RENDERED").is_empty() {
+    let prompt = env.get("AGENT_PROMPT");
+    if !prompt.is_empty() && env.get("AGENT_PROMPT_RENDERED").is_empty() {
         let b = crate::run::agent::expanded(&prompt).map_err(|e| {
             eprintln!("agentctl-run: {e}");
             78
         })?;
         system = String::from_utf8_lossy(&b).into_owned();
     }
-    let Some(body) = body(input, &system) else {
+    let Some(body) = body(env, input, &system, model) else {
         eprintln!("agentctl-run: raw: RAW_MESSAGES or RAW_RESPONSE_FORMAT is not JSON");
         return Err(78);
     };
@@ -235,20 +227,20 @@ fn request(input: &str) -> Result<(String, String, String), i32> {
 /// curl the body in `dir` to `url`, the reply into `dir`/out: the exit, the HTTP code and stderr.
 /// The input goes through a file, never argv (a changelog outgrew ARG_MAX once, #264), and the key
 /// goes to curl as a config line on stdin, never argv, where any `ps` would show it.
-fn post(url: &str, key: &str, dir: &std::path::Path) -> (i32, String, String) {
-    let mut cmd = Command::new("curl");
+fn post(env: &CallEnv, url: &str, key: &str, dir: &std::path::Path) -> (i32, String, String) {
+    let mut cmd = env.command("curl");
     if !key.is_empty() {
         cmd.args(["-K", "-"]);
     }
     cmd.args([
         "-sS",
         "--max-time",
-        &crate::var_or("RAW_TIMEOUT_S", "240"),
+        &env.get_or("RAW_TIMEOUT_S", "240"),
         "-o",
     ])
     .arg(dir.join("out"))
     .args(["-w", "%{http_code}", "-H", "Content-Type: application/json"]);
-    if let Some(tags) = crate::env_set("RAW_TAGS") {
+    if let Some(tags) = env.filled("RAW_TAGS") {
         cmd.args(["-H", &format!("x-litellm-tags: {tags}")]);
     }
     cmd.arg("--data-binary")
@@ -277,8 +269,9 @@ fn post(url: &str, key: &str, dir: &std::path::Path) -> (i32, String, String) {
 }
 
 /// An answered call's exit and printed response: a refused or failed call, or one with no content,
-/// exits 1 and says why.
-fn reply(code: &str, resp: &str, key: &str) -> (i32, String) {
+/// exits 1 and says why, naming `model`. `whole` takes an empty answer as it is (RAW_REPLY=json
+/// hands the whole response over).
+fn reply(code: &str, resp: &str, key: &str, model: &str, whole: bool) -> (i32, String) {
     let printed = format!("{resp}\n");
     let v = json::parse(resp);
     let error = v.as_ref().is_some_and(|v| v.at("error").truthy());
@@ -303,13 +296,12 @@ fn reply(code: &str, resp: &str, key: &str) -> (i32, String) {
             };
             eprintln!("agentctl-run: raw: the gateway refused the {what} ({code}): {msg}");
         } else {
-            let model = crate::env_set("LLM_MODEL").unwrap_or_else(|| "the model".into());
+            let model = if model.is_empty() { "the model" } else { model };
             eprintln!("agentctl-run: raw: {model} failed ({code}): {msg}");
         }
         return (1, printed);
     }
-    // RAW_REPLY=json hands the whole response over, an empty answer included.
-    if fleet_base::var("RAW_REPLY") == "json" {
+    if whole {
         return (0, printed);
     }
     let choice = v
@@ -323,10 +315,7 @@ fn reply(code: &str, resp: &str, key: &str) -> (i32, String) {
             .as_str()
             .unwrap_or("none")
             .to_string();
-        eprintln!(
-            "agentctl-run: raw: the reply has no content ({}, finish_reason {finish})",
-            fleet_base::var("LLM_MODEL")
-        );
+        eprintln!("agentctl-run: raw: the reply has no content ({model}, finish_reason {finish})");
         return (1, printed);
     }
     (0, printed)
@@ -339,14 +328,11 @@ mod tests {
 
     #[test]
     fn the_scratch_dir_and_body_are_owner_only() {
-        let dir = Scratch::with_body("secret").unwrap();
+        let dir = dir_with_body("secret").unwrap();
         let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&dir.0), 0o700);
-        assert_eq!(mode(&dir.0.join("body")), 0o600);
-        assert_eq!(
-            std::fs::read_to_string(dir.0.join("body")).unwrap(),
-            "secret"
-        );
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join("body")), 0o600);
+        assert_eq!(std::fs::read_to_string(dir.join("body")).unwrap(), "secret");
     }
 
     #[test]
@@ -357,13 +343,28 @@ mod tests {
 
     #[test]
     fn the_body_has_the_system_message_then_the_user_turn() {
-        let b = json::parse(&body("hi", "sys").unwrap()).unwrap();
+        let env = CallEnv::default();
+        let b = json::parse(&body(&env, "hi", "sys", "m-1").unwrap()).unwrap();
         let m = b.at("messages").items();
+        assert_eq!(b.str_at("model"), "m-1");
         assert_eq!(m.len(), 2);
         assert_eq!(m[0].str_at("role"), "system");
         assert_eq!(m[1].str_at("content"), "hi");
         assert_eq!(b.at("max_tokens").as_f64(), Some(1024.0));
-        let b = json::parse(&body("hi", "").unwrap()).unwrap();
+        let b = json::parse(&body(&env, "hi", "", "m-1").unwrap()).unwrap();
         assert_eq!(b.at("messages").items().len(), 1);
+    }
+
+    #[test]
+    fn the_conf_s_model_and_limits_win_over_the_route_s() {
+        let mut env = CallEnv::default();
+        env.set("LLM_MODEL", "route-model");
+        env.set("AGENTCTL_MODEL", "");
+        assert_eq!(model(&env), "route-model");
+        env.set("AGENTCTL_MODEL", "conf-model");
+        assert_eq!(model(&env), "conf-model");
+        env.set("AGENT_MAX_TOKENS", "64");
+        let b = json::parse(&body(&env, "hi", "", "m").unwrap()).unwrap();
+        assert_eq!(b.at("max_tokens").as_f64(), Some(64.0));
     }
 }

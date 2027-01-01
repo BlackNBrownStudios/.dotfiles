@@ -10,7 +10,7 @@ use crate::queue::Candidates;
 use crate::table::Summary;
 use crate::tasks::Row;
 use crate::view::{
-    BoardAt, Cell, Col, Ctl, Fold, Head, Part, Row as ViewRow, Run, Section, Table, Tone,
+    BoardAt, Cell, Col, Ctl, Fold, Head, Part, Row as ViewRow, Run, Section, Table, Tile, Tone,
 };
 
 /// The panel's table: its URL prefix and its id.
@@ -57,35 +57,44 @@ fn facts(
     let c = match cands {
         Ok(c) => c,
         Err(e) => {
-            let line = Part::line(&format!("No candidates: {e}"), Tone::Warn);
+            let line = Part::Tiles {
+                tiles: vec![
+                    Tile::figure("Candidates", crate::reading::NOT_READ, Tone::Warn).noted(e),
+                ],
+            };
             return (head(None, Tone::Warn, None), vec![line]);
         }
     };
-    let reasons: Vec<String> = c
-        .reasons()
-        .iter()
-        .map(|(r, n)| format!("{r} {n}"))
-        .collect();
-    let lines = [
-        (c.urgent_blocked > 0)
-            .then(|| (format!("{} urgent blocked", c.urgent_blocked), Tone::Warn)),
-        (!reasons.is_empty()).then(|| (format!("blocked: {}", reasons.join(", ")), Tone::Dim)),
-        (!c.uncovered.is_empty()).then(|| {
-            let gap = c.uncovered.join(", ");
-            (
-                format!("Worked on today, and no worker covers a row: {gap}"),
+    let mut tiles = vec![Tile::figure("Auto", &c.auto.to_string(), Tone::Plain)];
+    if c.urgent_blocked > 0 {
+        tiles.push(Tile::figure(
+            "Urgent blocked",
+            &c.urgent_blocked.to_string(),
+            Tone::Warn,
+        ));
+    }
+    tiles.extend(
+        c.reasons()
+            .iter()
+            .map(|(reason, n)| Tile::figure(reason, &n.to_string(), Tone::Plain)),
+    );
+    if !c.uncovered.is_empty() {
+        tiles.push(
+            Tile::figure(
+                "Projects without a worker",
+                &c.uncovered.len().to_string(),
                 Tone::Warn,
             )
-        }),
-    ];
+            .noted(&format!(
+                "Worked on today, and no worker covers a row: {}",
+                c.uncovered.join(", ")
+            )),
+        );
+    }
     let at = c.as_of(now);
     let says = (!at.is_empty()).then(|| Shown::note(&format!("as of {at}")));
     let tone = Tone::warn_if(c.urgent_blocked > 0, Tone::Plain);
-    let parts = lines
-        .into_iter()
-        .flatten()
-        .map(|(t, tone)| Part::line(&t, tone))
-        .collect();
+    let parts = vec![Part::Tiles { tiles }];
     (head(Some(format!("{} auto", c.auto)), tone, says), parts)
 }
 
@@ -133,19 +142,19 @@ fn cells(r: &Row) -> Vec<Cell> {
     } else {
         Tone::Plain
     };
-    let project = r.project.clone().unwrap_or_default();
+    let project = r.wire.project.clone().unwrap_or_default();
     // The key and task cells open the task's page.
     let task = r.task_key().map(|k| Link::to(Kind::Row, k).href());
     let board = BoardAt {
-        profile: r.profile.clone(),
+        profile: r.wire.profile.clone(),
         project: project.clone(),
         owner: r.who().to_string(),
-        raw: r.raw_line.clone(),
-        id: r.id.clone().unwrap_or_default(),
-        priority: r.priority.clone(),
+        raw: r.wire.raw.clone(),
+        id: r.wire.id.clone().unwrap_or_default(),
+        priority: r.wire.priority.clone(),
         held: r.held(),
     };
-    let block = if r.priority == "urgent" {
+    let block = if r.wire.priority == "urgent" {
         Tone::Bad
     } else {
         Tone::Warn
@@ -158,7 +167,7 @@ fn cells(r: &Row) -> Vec<Cell> {
         },
         Cell {
             href: task.clone(),
-            ..Cell::new(r.id.as_deref().unwrap_or(""))
+            ..Cell::new(r.wire.id.as_deref().unwrap_or(""))
         },
         Cell {
             href: task,
@@ -187,6 +196,7 @@ fn cells(r: &Row) -> Vec<Cell> {
 mod tests {
     use super::*;
     use crate::table::Row as _;
+    use agent_core::board_feed;
 
     /// The table's columns are the task rows' own, so the web's search and sort keys name them.
     #[test]
@@ -199,10 +209,10 @@ mod tests {
     /// The key and task cells open the task's page; the other cells keep their own links.
     #[test]
     fn the_key_and_task_open_the_task_page() {
-        let r = Row {
+        let r = Row::from(board_feed::Row {
             id: Some("ar-6518".into()),
-            ..Row::default()
-        };
+            ..Default::default()
+        });
         let c = cells(&r);
         let page = Some("#projects/rows/ar-6518");
         assert_eq!((c[2].href.as_deref(), c[3].href.as_deref()), (page, page));
@@ -210,5 +220,37 @@ mod tests {
             cells(&Row::default())[2].href.is_none(),
             "a row with no key links nothing"
         );
+    }
+
+    #[test]
+    fn backlog_counts_are_figures_and_a_failed_read_is_not_zero() {
+        let c = Candidates {
+            auto: 3,
+            urgent_blocked: 2,
+            uncovered: vec!["demo".into()],
+            ..Candidates::default()
+        };
+        let (_, parts) = facts(Ok(&c), chrono::Local::now());
+        let Part::Tiles { tiles } = &parts[0] else {
+            panic!("count tiles")
+        };
+        let counts: Vec<_> = tiles
+            .iter()
+            .map(|t| (t.label.full(), t.value.full(), t.tone))
+            .collect();
+        assert_eq!(
+            counts,
+            [
+                ("Auto", "3", Tone::Plain),
+                ("Urgent blocked", "2", Tone::Warn),
+                ("Projects without a worker", "1", Tone::Warn),
+            ]
+        );
+        let (_, parts) = facts(Err("bad snapshot"), chrono::Local::now());
+        let Part::Tiles { tiles } = &parts[0] else {
+            panic!("read failure tile")
+        };
+        assert_eq!(tiles[0].value.full(), crate::reading::NOT_READ);
+        assert_eq!(tiles[0].sub[0].text.full(), "bad snapshot");
     }
 }

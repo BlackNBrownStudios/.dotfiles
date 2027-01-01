@@ -1,4 +1,4 @@
-//! fleet-bench's prs verb (once lib/review.sh): the fleet's open PRs and pushed branches, classed
+//! fleet-bench's prs verb: the fleet's open PRs and pushed branches, classed
 //! by `bench::prs`. This gathers what it reads: GitHub's open PRs by one GraphQL search, every open
 //! PR of the Forgejo repos from the PR store, the pushed branches of each project-map checkout, the
 //! off and hidden projects, the live queue items, and each unread PR's own mergeable read. A good read

@@ -1,10 +1,10 @@
 //! `wt`'s picker: the repos it lists, their linked worktrees, one row each and the preview pane.
-//! Ported from worktree-rows.sh's wt_scan_repos, wt_worktrees_of, wt_row, cmd_list and cmd_preview
-//! (P7c, ar-12271). A row is `path TAB name TAB branch TAB state TAB label`: the label is last so
+//! A row is `path TAB name TAB branch TAB state TAB label`: the label is last so
 //! `--with-nth` can hide the rest, and the state is one word the tests assert on.
 
-use super::merged::{self, Scan};
+use super::merged;
 use super::repo::{self, Masks};
+use super::run::Run;
 use super::state;
 use agent_core::forge::remote::main_checkout;
 use std::path::Path;
@@ -48,7 +48,8 @@ pub fn scan_repos_env() -> Vec<String> {
 /// `(path, branch)` of every LINKED worktree of `main`. The main is the first record, skipped by
 /// position: in a submodule git names it by its .git/modules dir, which matches no checkout path.
 pub fn worktrees_of(main: &str) -> Vec<(String, String)> {
-    let Some(out) = super::git(main, &["worktree", "list", "--porcelain"]) else {
+    let Some(out) = agent_core::forge::remote::git(main, &["worktree", "list", "--porcelain"])
+    else {
         return Vec::new();
     };
     let mut rows = Vec::new();
@@ -115,7 +116,7 @@ impl Palette {
 }
 
 /// One row of `path`'s tree on `base`. `live` is the names of the live sessions.
-pub fn row(path: &str, branch: &str, base: &str, live: &[String], scan: &Scan) -> String {
+pub fn row(run: &Run, path: &str, branch: &str, base: &str, live: &[String]) -> String {
     let p = Palette::get();
     let name = path.rsplit('/').next().unwrap_or(path);
     // A gone directory has no status to fail; it reads as not landed.
@@ -127,7 +128,7 @@ pub fn row(path: &str, branch: &str, base: &str, live: &[String], scan: &Scan) -
     let (state, mut glyph, mut note) = match dirty {
         Err(e) => ("dirty", ("!", p.red), format!("git status fails: {e}")),
         Ok(n) if n > 0 => ("dirty", ("!", p.red), format!("{n} uncommitted")),
-        Ok(_) if !merged::landed(path, base, scan) => {
+        Ok(_) if !merged::landed(run, path, base) => {
             ("unlanded", ("·", p.dim), "not landed".into())
         }
         Ok(_) => ("reapable", ("✓", p.green), "reapable".into()),
@@ -145,23 +146,22 @@ pub fn row(path: &str, branch: &str, base: &str, live: &[String], scan: &Scan) -
 }
 
 /// Every row `wt --list` shows.
-pub fn list() -> Vec<String> {
-    let live = state::live_sessions();
-    let scan = Scan::from_env();
+pub fn list(run: &Run) -> Vec<String> {
+    let live = state::live_sessions(run);
     let mut out = Vec::new();
     for main in scan_repos_env() {
         let Some(base) = repo::default_branch(&main).and_then(|d| repo::base_ref(&main, &d)) else {
             continue;
         };
         for (path, branch) in worktrees_of(&main) {
-            out.push(row(&path, &branch, &base, &live, &scan));
+            out.push(row(run, &path, &branch, &base, &live));
         }
     }
     out
 }
 
 /// The preview pane of `path`: its branch, whether reap would take it, its status and commits.
-pub fn preview(path: &str) -> Vec<String> {
+pub fn preview(run: &Run, path: &str) -> Vec<String> {
     let p = Palette::get();
     let head = |t: &str| format!("{}── {t} ──{}", p.head, p.off);
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -174,15 +174,16 @@ pub fn preview(path: &str) -> Vec<String> {
         out.push(format!("{}  directory is gone{}", p.dim, p.off));
         return out;
     }
-    let branch = super::git(path, &["branch", "--show-current"]).unwrap_or_default();
+    let branch =
+        agent_core::forge::remote::git(path, &["branch", "--show-current"]).unwrap_or_default();
     out.push(format!("{}branch{}  {branch}", p.dim, p.off));
-    out.push(match state::reap_reason(path) {
+    out.push(match state::reap_reason(run, path) {
         None => format!("{}reap{}    {}eligible{}", p.dim, p.off, p.green, p.off),
         Some(r) => format!("{}reap{}    {}held: {r}{}", p.dim, p.off, p.yellow, p.off),
     });
     out.extend([String::new(), head("status")]);
     out.extend(
-        super::git(path, &["status", "--short"])
+        agent_core::forge::remote::git(path, &["status", "--short"])
             .unwrap_or_default()
             .lines()
             .take(20)
@@ -190,7 +191,7 @@ pub fn preview(path: &str) -> Vec<String> {
     );
     out.extend([String::new(), head("commits")]);
     out.extend(
-        super::git(path, &["log", "--oneline", "-8"])
+        agent_core::forge::remote::git(path, &["log", "--oneline", "-8"])
             .unwrap_or_default()
             .lines()
             .map(str::to_string),

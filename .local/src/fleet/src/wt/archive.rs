@@ -1,6 +1,5 @@
 //! `wt archive`, `wt bundle-state` and `wt revive <file.bundle>`: a held tree's work saved to a
-//! verified bundle, uncommitted work included, then the tree removed; and put back from it. Ported
-//! from worktree-archive.sh (P8, ar-11692).
+//! verified bundle, uncommitted work included, then the tree removed; and put back from it.
 //!
 //! The snapshot commit rides under `refs/wt-archive/` of the main checkout only while a bundle is
 //! written or read, under the repo's archive lock, and is cleared after.
@@ -8,12 +7,13 @@
 use super::new::{creds, hold, ok, to_stderr, Held};
 use super::reap::{add_tree, name_of, realpath, repo_lock, repo_of_name, work_reason_fetched};
 use super::recycle::warn;
+use super::run::Run;
 use super::state::{self, Work};
-use super::{git, git_fed, git_ok, merged, repo, rows, slots};
-use agent_core::forge::remote::main_checkout;
+use super::{git_fed, git_ok, merged, repo, rows, slots};
+use agent_core::forge::remote::{git, git_cmd, main_checkout};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const REFS: &str = "refs/wt-archive";
 
@@ -21,9 +21,9 @@ const REFS: &str = "refs/wt-archive";
 type Fail = (i32, String);
 
 /// The archive lock of `repo`, held until it drops.
-fn archive_lock(repo: &str) -> Option<Held> {
+fn archive_lock(run: &Run, repo: &str) -> Option<Held> {
     let lock = slots::lock_dir().join(format!("archive-{repo}.lock"));
-    slots::lock(&lock).then_some(Held(lock))
+    slots::lock(&lock, &run.pid).then(|| Held::by(run, lock))
 }
 
 /// Delete every ref under [`REFS`] in `main`.
@@ -52,37 +52,37 @@ impl Drop for Cleared<'_> {
 }
 
 /// `archive <path|name>`: rc 0 archived, 1 kept, 2 failed.
-pub fn archive(args: &[&str]) -> i32 {
+pub fn archive(run: &mut Run, args: &[&str]) -> i32 {
     let Some(arg) = args.first() else {
-        warn("usage: wt archive <path|name>");
+        warn(run, "usage: wt archive <path|name>");
         return 2;
     };
-    match archive_arg(arg) {
+    match archive_arg(run, arg) {
         Ok(line) => {
             println!("{line}");
             0
         }
         Err((rc, m)) => {
-            warn(&m);
+            warn(run, &m);
             rc
         }
     }
 }
 
-fn archive_arg(arg: &str) -> Result<String, Fail> {
+fn archive_arg(run: &mut Run, arg: &str) -> Result<String, Fail> {
     let path = archive_target(arg)?;
     let name = name_of(&path);
     let kept = |rc: i32, why: String| (rc, format!("kept {name}: {why}"));
-    archive_refusal(&path).map_or(Ok(()), |(rc, why)| Err(kept(rc, why)))?;
+    archive_refusal(run, &path).map_or(Ok(()), |(rc, why)| Err(kept(rc, why)))?;
     let main = main_checkout(&path)
         .map(|m| m.display().to_string())
         .ok_or_else(|| kept(2, "cannot resolve its repo".into()))?;
     let repo = state::session_name(&main);
-    let _lock = archive_lock(&repo)
+    let _lock = archive_lock(run, &repo)
         .ok_or_else(|| kept(2, format!("another archive or revive of {repo} is running")))?;
     refs_clear(&main);
     let _clear = Cleared(&main);
-    archive_tree(&path, &main, &repo)
+    archive_tree(run, &path, &main, &repo)
 }
 
 /// The tree `arg` names (a bare slot name is read under the root), resolved; an error when it is none.
@@ -121,13 +121,13 @@ fn archive_target(arg: &str) -> Result<String, Fail> {
 }
 
 /// Why `path` must not be archived (rc and reason), None when it may.
-fn archive_refusal(path: &str) -> Option<Fail> {
-    match work_reason_fetched(path) {
+fn archive_refusal(run: &mut Run, path: &str) -> Option<Fail> {
+    match work_reason_fetched(run, path) {
         Work::Safe => return Some((1, "its work has landed, so wt reap removes it".into())),
         Work::NotATree(r) => return Some((2, r)),
         Work::Held(_) => {}
     }
-    if let Some(occ) = state::occupied_reason(path) {
+    if let Some(occ) = state::occupied_reason(run, path) {
         return Some((1, occ));
     }
     if let Some(out) = super::clone::bundle_refusal(path) {
@@ -178,12 +178,8 @@ fn snapshot_tree(path: &str) -> Result<String, String> {
     let _gone = Gone(&idx);
     let env = [("GIT_INDEX_FILE", idx.as_str())];
     let in_idx = |args: &[&str]| {
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(path)
-            .args(args)
-            .envs(env)
-            .stdin(Stdio::null());
+        let mut c = git_cmd(path, args);
+        c.envs(env).stdin(Stdio::null());
         fleet_base::output(&mut c).ok()
     };
     if std::fs::copy(&gidx, &idx).is_err()
@@ -222,8 +218,8 @@ impl Drop for Gone<'_> {
 
 /// A git call in `dir`: Ok(stdout and stderr) when it succeeds, Err(the same) when it fails.
 fn git_both(dir: &str, args: &[&str]) -> Result<String, String> {
-    let mut c = Command::new("git");
-    c.arg("-C").arg(dir).args(args).stdin(Stdio::null());
+    let mut c = git_cmd(dir, args);
+    c.stdin(Stdio::null());
     let o = fleet_base::output(&mut c).map_err(|e| e.to_string())?;
     let out = format!(
         "{}{}",
@@ -238,7 +234,7 @@ fn git_both(dir: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
-fn archive_tree(path: &str, main: &str, repo: &str) -> Result<String, Fail> {
+fn archive_tree(run: &Run, path: &str, main: &str, repo: &str) -> Result<String, Fail> {
     let name = name_of(path);
     let kept = |(rc, why): Fail| (rc, format!("kept {name}: {why}"));
     let branch = git(path, &["branch", "--show-current"]).unwrap_or_default();
@@ -252,7 +248,7 @@ fn archive_tree(path: &str, main: &str, repo: &str) -> Result<String, Fail> {
     write_bundle(main, &file, &r#ref, repo).map_err(kept)?;
     let _ = git_ok(main, &["worktree", "unlock", path]);
     if let Err(out) = git_both(main, &["worktree", "remove", "--force", path]) {
-        hold(path);
+        hold(run, path);
         return Err((
             2,
             format!("kept {name} (bundle kept at {file}): git worktree remove refused: {out}"),
@@ -310,8 +306,7 @@ fn bundle_file(repo: &str, name: &str) -> Result<String, Fail> {
         .collect();
     let file = format!("{dir}/{repo}/{name}@{stamp}.bundle");
     let ignored = fleet_base::status(
-        Command::new("git")
-            .args(["-C", &dir, "check-ignore", "-q", "--", &file])
+        git_cmd(&dir, &["check-ignore", "-q", "--", &file])
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     );
@@ -388,12 +383,12 @@ fn branch_of(r#ref: &str) -> String {
 
 /// `bundle-state <file.bundle>`: `landed` (rc 0), `unlanded<TAB><what><TAB><branch>` (rc 1) or
 /// `unknown<TAB><why>` (rc 2).
-pub fn bundle_state(args: &[&str]) -> i32 {
+pub fn bundle_state(run: &Run, args: &[&str]) -> i32 {
     let Some(file) = args.first() else {
-        warn("usage: wt bundle-state <file.bundle>");
+        warn(run, "usage: wt bundle-state <file.bundle>");
         return 2;
     };
-    let (rc, line) = match state_of(file) {
+    let (rc, line) = match state_of(run, file) {
         Ok(None) => (0, "landed".to_string()),
         Ok(Some((what, branch))) => (
             1,
@@ -413,7 +408,7 @@ pub fn bundle_state(args: &[&str]) -> i32 {
 }
 
 /// None when every commit and edit in the bundle has landed, else what has not and its branch.
-fn state_of(file: &str) -> Result<Option<(String, String)>, String> {
+fn state_of(run: &Run, file: &str) -> Result<Option<(String, String)>, String> {
     if !Path::new(file).is_file() {
         return Err("no such bundle".into());
     }
@@ -427,8 +422,8 @@ fn state_of(file: &str) -> Result<Option<(String, String)>, String> {
         _ => "not a wt archive".into(),
     })?;
     let branch = branch_of(&r#ref);
-    let _lock =
-        archive_lock(&repo).ok_or_else(|| format!("an archive or revive of {repo} is running"))?;
+    let _lock = archive_lock(run, &repo)
+        .ok_or_else(|| format!("an archive or revive of {repo} is running"))?;
     refs_clear(&main);
     let _clear = Cleared(&main);
     let head = git_ok(&main, &["fetch", "-q", file, &format!("+{0}:{0}", r#ref)])
@@ -441,8 +436,7 @@ fn state_of(file: &str) -> Result<Option<(String, String)>, String> {
         .ok_or("cannot count its commits")?;
     let mut what = Vec::new();
     let in_base = base.is_some_and(|b| git_ok(&main, &["merge-base", "--is-ancestor", &head, &b]));
-    if n > 0 && !in_base && !merged::in_merged_pr(&main, &branch, &head, &merged::Scan::from_env())
-    {
+    if n > 0 && !in_base && !merged::in_merged_pr(&main, &branch, &head, &run.scan) {
         what.push(format!("{n} commits"));
     }
     if !git_ok(&main, &["diff", "--quiet", &head, &r#ref]) {
@@ -453,13 +447,13 @@ fn state_of(file: &str) -> Result<Option<(String, String)>, String> {
 
 /// Put an archived tree back at its old path from the bundle at `file` (absolute), its uncommitted
 /// work back in the files. The bundle stays, touched, so the gc runner's age counts from now.
-pub(super) fn revive_bundle(file: &str) -> Result<String, String> {
+pub(super) fn revive_bundle(run: &Run, file: &str) -> Result<String, String> {
     let name = bundle_name(file);
     let path = format!("{}/{name}", rows::root());
     if Path::new(&path).symlink_metadata().is_ok() {
         return Err(format!("{name} is taken: another tree is there now"));
     }
-    if state::session_server(&name).is_some() {
+    if state::session_server(run, &name).is_some() {
         return Err(format!("{name} is taken: a live session holds the name"));
     }
     let main =
@@ -471,11 +465,11 @@ pub(super) fn revive_bundle(file: &str) -> Result<String, String> {
         _ => format!("{file} is not a wt archive"),
     })?;
     let branch = branch_of(&r#ref);
-    let _lock = repo_lock(&repo)?;
-    let _alock =
-        archive_lock(&repo).ok_or_else(|| format!("an archive or revive of {repo} is running"))?;
+    let _lock = repo_lock(run, &repo)?;
+    let _alock = archive_lock(run, &repo)
+        .ok_or_else(|| format!("an archive or revive of {repo} is running"))?;
     let _clear = Cleared(&main);
-    if slots::slot_claimed(&name) {
+    if slots::slot_claimed(&name, &run.pid) {
         return Err(format!("{name} is taken: a wt new is preparing it"));
     }
     refs_clear(&main);
@@ -491,12 +485,12 @@ pub(super) fn revive_bundle(file: &str) -> Result<String, String> {
     let root = rows::root();
     std::fs::create_dir_all(&root).map_err(|_| format!("cannot create {root}"))?;
     check_out(&main, &path, &branch, &base, file)?;
-    put_back(&path, &snap);
+    put_back(run, &path, &snap);
     if let Ok(f) = std::fs::File::options().write(true).open(file) {
         let _ = f.set_modified(std::time::SystemTime::now());
     }
     repo::heal_submodule_urls(&path);
-    hold(&path);
+    hold(run, &path);
     let on = if branch.is_empty() {
         "a detached HEAD".to_string()
     } else {
@@ -524,7 +518,7 @@ fn check_out(main: &str, path: &str, branch: &str, base: &str, file: &str) -> Re
 }
 
 /// Restore the archive commit `snap`'s files into the tree, warning when git refuses.
-fn put_back(path: &str, snap: &str) {
+fn put_back(run: &Run, path: &str, snap: &str) {
     let source = format!("--source={snap}");
     let args = [
         "git",
@@ -537,8 +531,9 @@ fn put_back(path: &str, snap: &str) {
         ".",
     ];
     if !ok(to_stderr(&mut creds(&args))) {
-        warn(&format!(
-            "could not put back the uncommitted work; it is commit {snap}"
-        ));
+        warn(
+            run,
+            &format!("could not put back the uncommitted work; it is commit {snap}"),
+        );
     }
 }

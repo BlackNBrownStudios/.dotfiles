@@ -1,6 +1,4 @@
-//! What the native verbs share with each other and with the bash they replace: a run's read cache
-//! (core.sh `with_reads`), the clock, `say`, and a call of this binary's own `store` ops (core.sh
-//! `bench_store`).
+//! What the native verbs share: a run's read cache, the clock, `say`, and a store op run in this process.
 
 use crate::bench::{board, items, sources_read};
 use fleet_base::clock;
@@ -19,7 +17,7 @@ pub fn json_lines(vs: &[fleet_base::json::Value]) -> String {
     vs.iter().map(|v| v.to_json() + "\n").collect()
 }
 
-/// core.sh `now`: `$BENCH_NOW`, else the clock.
+/// `$BENCH_NOW`, else the clock.
 pub fn now() -> i64 {
     std::env::var("BENCH_NOW")
         .ok()
@@ -59,8 +57,8 @@ fn unique(tag: &str) -> PathBuf {
     ))
 }
 
-/// One run's read cache: `$BENCH_READ_CACHE` when a caller holds one open, else a directory of
-/// this run's own, removed when it ends (core.sh `with_reads`).
+/// One run's read cache: a directory of this run's own, removed when it ends, or a caller's
+/// ([`Cache::at`]).
 pub struct Cache {
     pub dir: PathBuf,
     own: bool,
@@ -70,13 +68,6 @@ pub struct Cache {
 
 impl Cache {
     pub fn open() -> Result<Cache, String> {
-        if let Some(d) = std::env::var_os("BENCH_READ_CACHE").filter(|v| !v.is_empty()) {
-            return Ok(Cache {
-                dir: PathBuf::from(d),
-                own: false,
-                share: None,
-            });
-        }
         let dir = unique("reads");
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -102,12 +93,7 @@ impl Cache {
         }
     }
 
-    /// The shared listing day, empty for none.
-    pub fn share(&self) -> &str {
-        self.share.as_deref().unwrap_or("")
-    }
-
-    /// core.sh `bench_read`: the command's status and stdout, once a run under this cache. Inside a
+    /// The command's status and stdout, once a run under this cache. Inside a
     /// chain count a `queue_view` read is cut from the count's one listing; an item that fails the
     /// cut fails the read.
     pub fn read(&self, argv: &[String]) -> (i32, String) {
@@ -173,44 +159,6 @@ impl Drop for Temp {
     }
 }
 
-/// core.sh `bench_store`: this binary's `store <args>`, `input` on its stdin; its status and stdout.
-/// Its stderr is this process's. A binary that cannot run itself is status 127.
-pub fn store(args: &[String], input: &[u8]) -> (i32, String) {
-    run_store(args, input, Stdio::inherit())
-}
-
-/// `store` with the op's stderr dropped (`2>/dev/null` in the bash that called it).
-pub fn store_quiet(args: &[String], input: &[u8]) -> (i32, String) {
-    run_store(args, input, Stdio::null())
-}
-
-fn run_store(args: &[String], input: &[u8], err: Stdio) -> (i32, String) {
-    let Ok(exe) = fleet_base::checkout::own_exe() else {
-        return (127, String::new());
-    };
-    let Ok(stdin) = Temp::new(input).and_then(|t| {
-        fs::File::open(&t.0)
-            .map(|f| (t, f))
-            .map_err(|e| e.to_string())
-    }) else {
-        return (127, String::new());
-    };
-    let (_keep, file) = stdin;
-    match fleet_base::output(
-        Command::new(exe)
-            .arg("store")
-            .args(args)
-            .stdin(Stdio::from(file))
-            .stderr(err),
-    ) {
-        Ok(o) => (
-            o.status.code().unwrap_or(1),
-            String::from_utf8_lossy(&o.stdout).into_owned(),
-        ),
-        Err(_) => (127, String::new()),
-    }
-}
-
 /// A command's stdout when it exits 0, its stdin and stderr closed.
 pub fn command_ok(argv: &[&str]) -> Option<String> {
     let (prog, args) = argv.split_first()?;
@@ -251,4 +199,4 @@ pub fn s(x: impl ToString) -> String {
     x.to_string()
 }
 
-pub(crate) use crate::out;
+pub(crate) use crate::stream::out_text as out;

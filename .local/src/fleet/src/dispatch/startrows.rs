@@ -20,7 +20,10 @@ use fleet_base::json::{self, Value};
 /// agent-queue handoff --await): a fix or land brief reads it after the comments. A plain handoff's
 /// note is not a lander's or a fix-ci session's plan, and `handoff:` outlives the run it was written for.
 pub(crate) fn awaiting_line(it: &Value) -> Option<String> {
-    if key_text(it, "awaiting").is_empty() {
+    // A PR its merge queue dropped reads green, so "re-run the landing" is the one thing its fix session must not do.
+    let dropped =
+        key_text(it, "pr_owner") == "fix" && key_text(it, "fix_tries").ends_with(" queue");
+    if key_text(it, "awaiting").is_empty() || dropped {
         None
     } else {
         handoff_line(it)
@@ -41,8 +44,13 @@ pub(super) fn start_origin(caller: &Caller) -> &'static str {
 /// The harness a start with no --harness runs (a hand start, or a run pass that routed the item to
 /// claude): its agent when that is a pin (core.sh item_pinned: neither claude nor claude-cloud, nor
 /// the harness a route recorded), else claude. One a routed start recorded is no pin (ar-5957
-/// failed 5 passes in a row relaunching the trainee its ladder had spent, ar-5747).
+/// failed 5 passes in a row relaunching the trainee its ladder had spent, ar-5747). The harness the
+/// item's worker names (stage_worker.rs) comes first: it is laid only on an item with no pin.
 pub fn start_harness(it: &Value) -> String {
+    let worker = super::stage_worker::harness(it);
+    if !worker.is_empty() {
+        return worker;
+    }
     let claude = Value::Str("claude".into());
     let agent = it.or("agent", &claude);
     let routed = it.or("routed", &Value::Null);
@@ -461,9 +469,12 @@ mod tests {
     #[test]
     fn awaiting_line_is_the_handoff_line_only_of_an_item_that_awaits() {
         let aw = awaiting_line(&v(r#"{"handoff":"/n.md","awaiting":"o/r#5"}"#)).unwrap();
-        assert!(aw.starts_with("An earlier run of this item ended its wait on the checks of o/r#5"));
+        assert!(aw.starts_with("An earlier run of this item left o/r#5 to its checks"));
         // NEGATIVE CONTROL: a plain handoff, or an await with no handoff note, gives none
         assert_eq!(awaiting_line(&v(r#"{"handoff":"/n.md"}"#)), None);
+        let dropped =
+            r#"{"handoff":"/n.md","awaiting":"o/r#5","pr_owner":"fix","fix_tries":"1 abc queue"}"#;
+        assert_eq!(awaiting_line(&v(dropped)), None);
         assert_eq!(awaiting_line(&v(r#"{"awaiting":"o/r#5"}"#)), None);
     }
 

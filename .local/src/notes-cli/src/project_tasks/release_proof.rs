@@ -1,7 +1,6 @@
 //! The release gate on `done --proof`: a row tagged `#security` or `#prod-data` closes only on
-//! proof that a release tag carries its merge commit. Merged is not shipped: bnb-platform #1264
-//! (admin self-signup) merged and its row was ticked while prod still ran v1.14.0, with
-//! `git tag --contains <sha>` empty (lesson bfbef480, 2026-09-16).
+//! proof that a release tag carries its merge commit. Merged is not shipped: prod runs the last
+//! tag, so a fix no tag holds is not live.
 
 use super::*;
 use agent_core::forge::remote::git;
@@ -76,10 +75,13 @@ pub(crate) fn check_release_proof(row: &str, stamp: &str, checkout: Option<PathB
     };
     let repo = dir.to_string_lossy();
     let commit = merge_commit(&repo, stamp)?;
-    let short = git(&repo, &["rev-parse", "--short", &commit]).unwrap_or_else(|| commit.clone());
+    let short = git(&*repo, &["rev-parse", "--short", &commit]).unwrap_or_else(|| commit.clone());
     let Some(tag) = proof_value(stamp, "tag") else {
-        let holding =
-            git(&repo, &["tag", "--contains", &commit, "--sort=creatordate"]).unwrap_or_default();
+        let holding = git(
+            &*repo,
+            &["tag", "--contains", &commit, "--sort=creatordate"],
+        )
+        .unwrap_or_default();
         if let Some(first) = holding.lines().next() {
             bail!(
                 "a #security or #prod-data row closes on the release tag that ships it, and --proof \
@@ -93,10 +95,10 @@ pub(crate) fn check_release_proof(row: &str, stamp: &str, checkout: Option<PathB
         );
     };
     let tag_ref = format!("refs/tags/{tag}");
-    if git(&repo, &["rev-parse", "--verify", "--quiet", &tag_ref]).is_none() {
+    if git(&*repo, &["rev-parse", "--verify", "--quiet", &tag_ref]).is_none() {
         bail!("--proof names tag:{tag}, and {repo} has no such tag (git fetch --tags, then close again)");
     }
-    if git(&repo, &["merge-base", "--is-ancestor", &commit, &tag_ref]).is_none() {
+    if git(&*repo, &["merge-base", "--is-ancestor", &commit, &tag_ref]).is_none() {
         bail!("--proof names tag:{tag}, and {tag} does not contain {short}: that release does not ship this row");
     }
     Ok(())
@@ -203,14 +205,14 @@ mod tests {
     }
 
     fn sha(dir: &Path, rev: &str) -> String {
-        git(&dir.to_string_lossy(), &["rev-parse", rev]).unwrap()
+        git(dir, &["rev-parse", rev]).unwrap()
     }
 
     const ROW: &str = "- [ ] fix(auth): block admin role on signup #security <!-- id:pmp-1 -->";
 
     #[test]
     fn a_security_row_merged_but_in_no_tag_is_refused_and_names_the_missing_tag() {
-        // NEGATIVE CONTROL: before this, `done --proof pr:1264` closed it while no tag held it.
+        // NEGATIVE CONTROL: `done --proof pr:1264` names a real merge, and no tag holds it.
         let dir = repo("untagged", &["init", "block admin role on signup (#1264)"]);
         let head = sha(&dir, "HEAD");
         for stamp in [

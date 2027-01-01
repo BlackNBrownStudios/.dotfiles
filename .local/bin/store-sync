@@ -13,7 +13,9 @@
 #
 # Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue, agent-ask and agent-hold run
 # `--now --bg` after each write, which commits the coordination paths (NOW_PATHS), plus any dirty
-# file the merge also changes, and pushes at once. A plain sync (fleet-dispatch's pushes, fresh) commits
+# file the merge also changes, at most once a minute per host (`store-sync pace` in agent-core; the fork
+# runs as `--now --paced`), at once for a hold or a watch request or without --bg. `fresh` commits those
+# paths too, and no others (`--fresh`): it is a read. A plain sync (fleet-dispatch's pushes) commits
 # every path but the bulk ones (agent.attributes, `store-sync=bulk`: the growing logs and per-minute
 # snapshots); only store-sync.timer's bulk pass (--bulk) commits those, and a bulk pass that finds the
 # lock busy leaves .sync/bulk-want for the next --now sync to carry. notes is
@@ -24,8 +26,8 @@
 # origin is unreachable or refuses the write. origin's commits come in by merge, never rebase, and a
 # conflict stops with every local commit kept and pages once. COMPLETE in sync.log means origin
 # holds HEAD, which store-sync-age reads. An unjoined agent clone never pushes.
-# Design, rollout and troubleshooting: ~/.config/agentctl/QUEUE.md, "The store: every machine a
-# peer"; the notes side: ~/.local/src/git/NOTES_SYNC_SETUP.md.
+# Design: ~/.local/src/agent-queue/docs/store.md; troubleshooting: troubleshooting.md beside it;
+# the notes side: ~/.local/src/git/NOTES_SYNC_SETUP.md.
 set -uo pipefail
 
 # mapfile and declare -A need bash 4. macOS ships 3.2 at /bin/bash, first on launchd's PATH even
@@ -338,7 +340,7 @@ heal_head() {
   # refetch can never help: roll back now. A remote that took the commit merges back on the pull.
   if ! g cat-file -e 'HEAD^{commit}' 2>/dev/null; then
     rollback_head "$head" && return 0
-    log "ERROR: HEAD $head names a commit missing here and no commit in its reflog reads; repair $STORE by hand (QUEUE.md, Troubleshooting)"
+    log "ERROR: HEAD $head names a commit missing here and no commit in its reflog reads; repair $STORE by hand (agent-queue docs/troubleshooting.md)"
     exit "$EXIT_NO_COMMIT"
   fi
   if [ "$(cat "$REFETCHED" 2>/dev/null)" != "$head" ]; then
@@ -356,7 +358,7 @@ heal_head() {
     printf '%s\n' "$head" > "$REFETCHED"
   fi
   rollback_head "$head" && return 0
-  log "ERROR: HEAD $head names trees missing here, no remote has them and no commit in its reflog reads; repair $STORE by hand (QUEUE.md, Troubleshooting)"
+  log "ERROR: HEAD $head names trees missing here, no remote has them and no commit in its reflog reads; repair $STORE by hand (agent-queue docs/troubleshooting.md)"
   exit "$EXIT_NO_COMMIT"
 }
 
@@ -452,6 +454,8 @@ record_conflict() {
 # paths_to_commit <ref>: the dirty paths to commit before merging <ref>, one a line. Every file the
 # remote changed since the merge base that is dirty here goes into a commit first, so the merge sees
 # both sides instead of refusing to touch the working tree.
+# A log moved into its segments (agent-core seglog adopt) is such a move too: its new segments go in with the
+# delete of the one-file path, or an older peer's append to that path conflicts with a bare delete (ar-13264).
 paths_to_commit() {
   # A queue item moved here since the last commit (a move mid-fetch) is dirty at both paths, and the
   # remote changed only the old one: its new path goes in too, so the merge reads a move, not a bare
@@ -466,7 +470,9 @@ paths_to_commit() {
     { n = $0; sub(/.*\//, "", n); sub(/^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-/, "", n) }
     FILENAME == ARGV[1] { changed[$0] = 1; if ($0 ~ /^queue\//) want[n] = 1; next }
     FILENAME == ARGV[2] { tracked[$0] = 1; next }
-    ($0 in changed) || (/^queue\// && (n in want) && !($0 in tracked))' \
+    # The one-file path of the log whose segment this is: a/log.d/<segment>.ext -> a/log.ext.
+    { one = $0; ext = n; sub(/.*\./, ".", ext); if (!sub(/\.d\/[^\/]*$/, ext, one)) one = "" }
+    ($0 in changed) || (/^queue\// && (n in want) && !($0 in tracked)) || ((one in changed) && !($0 in tracked))' \
     <(g diff -z --no-renames --name-only "HEAD...$1" | tr '\0' '\n') <(g ls-tree -r -z --name-only HEAD | tr '\0' '\n') \
     <(g status -z --porcelain=v1 -uall --no-renames | tr '\0' '\n' | cut -c4- | sort -u)
 }
@@ -485,9 +491,8 @@ merge_ref() {
   merge_ready || return 3
   tree=$(g merge-tree --write-tree --name-only --no-messages HEAD "$ref" 2>/dev/null); trc=$?
   merge_settle "$ref" "$trc" "$tree" "$msg"
-  if [ -n "$MERGE_ERR" ]; then
-    return 3
-  elif [ -n "$MERGED" ]; then
+  [ -z "$MERGE_ERR" ] || return 3
+  if [ -n "$MERGED" ]; then
     # HEAD is its first parent, so a fast-forward takes it; a write here on a path it changes
     # refuses it, and the next round commits that write and settles again.
     if ! err=$(g -c core.hooksPath=/dev/null merge -q --ff-only "$MERGED" 2>&1); then
@@ -596,12 +601,12 @@ at_head() {
 }
 
 cmd_sync() {
-  local mode=all paths=(. ':(exclude,attr:store-sync=bulk)') bg=0 a fwd=()
+  local mode=all paths=(. ':(exclude,attr:store-sync=bulk)') bg=0 paced=0 a fwd=()
   for a in "$@"; do
     case "$a" in
-      --now) mode=now; paths=("${NOW_PATHS[@]}"); fwd+=("$a") ;;
+      --now | --fresh) mode=${a#--}; paths=("${NOW_PATHS[@]}"); fwd+=("$a") ;;
       --bulk) mode=bulk; paths=(.); fwd+=("$a") ;;
-      --bg) bg=1 QUIET=1 ;;
+      --bg | --paced) paced=1; [ "$a" = --paced ] || bg=1 QUIET=1 ;;
       --no-backup) SYNC_NO_BACKUP=1; fwd+=("$a") ;;
       *) die "unknown flag $a (try --help)" ;;
     esac
@@ -633,10 +638,10 @@ cmd_sync() {
       [ -r "$cgf" ] && while IFS= read -r cg; do [[ "$cg" == 0::* ]] && break; cg=""; done < "$cgf"
       ( for a in /dev/fd/*; do a="${a##*/}"; [ "$a" -gt 2 ] && eval "exec $a>&-"; done
         if [[ "$cg" == *.service ]]; then
-          systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" && exit 0
+          systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" --paced && exit 0
           log "WARN: systemd-run gave the background sync no scope; it runs in ${cg#0::}, whose stop may kill it"
         fi
-        exec setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" ) </dev/null >/dev/null 2>/dev/null
+        exec setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" --paced ) </dev/null >/dev/null 2>/dev/null
       exit 0
     }
   fi
@@ -645,7 +650,7 @@ cmd_sync() {
   [ "$(g symbolic-ref -q --short HEAD)" = "$BRANCH" ] \
     || { log "ERROR: $STORE is on $(g symbolic-ref -q --short HEAD || echo a detached HEAD), not $BRANCH; nothing synced"; exit 1; }
   sync_lock
-  # A merge resolved by hand (QUEUE.md, Troubleshooting), or any other git step left with unmerged
+  # A merge resolved by hand (agent-queue docs/troubleshooting.md), or any other git step left with unmerged
   # files, is a person's work in progress: a sync that staged its paths would record the conflicted
   # files as resolved, markers and all. Our own merges finish or abort under this lock.
   if g rev-parse -q --verify MERGE_HEAD >/dev/null || [ -n "$(g ls-files -u 2>/dev/null)" ]; then

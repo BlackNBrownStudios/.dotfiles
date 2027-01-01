@@ -1,6 +1,6 @@
 //! store-sync's rules that read and write git objects, for the bash engine (`.local/bin/store-sync`), which calls
 //! them through `agent-core store-sync` (its `rs`): the ask and hold merge drivers ([`merge_ask`], [`merge_hold`]), the lost-copy
-//! last resort of every driver ([`keep_ours`]), and the queue twins and requeues a merge settles ([`twins`]).
+//! last resort of every driver ([`keep_ours`]), how often a background sync commits ([`pace`]), and the queue twins and requeues a merge settles ([`twins`]).
 //!
 //! The engine passes its state in the environment: STORE (the clone), SYNC_DIR (its `.sync`, where `sync.log`
 //! and `lost/` live), HOST_TAG (the log's host) and STORE_NAME (`agent` or `notes`). Its lock fds are closed for this process (`rs`), so a git here holds none of them.
@@ -11,11 +11,14 @@ pub mod merge_ask;
 pub mod merge_hold;
 pub mod merge_item;
 pub mod merge_plan;
+pub mod pace;
 pub mod renumber;
 pub mod settle;
 pub mod twins;
 
 use crate::hold::text::field_of as field;
+use agent_core::forge::remote::git_cmd;
+use agent_core::scratch::RunDir;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -46,11 +49,8 @@ impl Ctx {
     /// A git in the store. Plumbing only, which starts no auto maintenance, so the engine's NO_DETACHED_EXPIRE
     /// is not needed here.
     fn git(&self) -> Command {
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(&self.store)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
+        let mut c = git_cmd(&self.store, &[]);
+        c.stdin(Stdio::null()).stderr(Stdio::null());
         c
     }
 
@@ -96,18 +96,11 @@ impl Ctx {
             .collect()
     }
 
-    /// A temp path inside the clone's git dir, removed when dropped: a name only (`mk_dir` false, for an index
-    /// read-tree writes), or a fresh directory.
-    fn scratch(&self, mk_dir: bool) -> Option<Scratch> {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static N: AtomicUsize = AtomicUsize::new(0);
+    /// A temp dir inside the clone's git dir, removed when dropped (an index read-tree writes goes in it as
+    /// a file of its own).
+    fn scratch(&self) -> Option<RunDir> {
         let dir = self.text(&["rev-parse", "--absolute-git-dir"], None)?;
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let p = PathBuf::from(dir).join(format!("store-sync-rs.{}.{n}", std::process::id()));
-        if mk_dir {
-            std::fs::create_dir(&p).ok()?;
-        }
-        Some(Scratch(p))
+        RunDir::under(Path::new(&dir), "store-sync-rs").ok()
     }
 
     /// A line in sync.log as the engine's `log` writes it (`[date] [host] msg`); `loud` also prints it on
@@ -122,6 +115,7 @@ impl Ctx {
             .append(true)
             .open(self.sync_dir.join("sync.log"))
         {
+            // lossy: one log line; a loud one is on stderr too.
             let _ = writeln!(f, "[{at}] [{}] {msg}", self.host);
         }
         if loud {
@@ -130,24 +124,10 @@ impl Ctx {
     }
 }
 
-/// A temp path removed on drop, file or directory.
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 /// `git hash-object` of a file in the working directory (a driver's temp file), as git would store it.
 fn hash_file(f: &Path) -> Option<String> {
-    let mut c = Command::new("git");
-    c.arg("hash-object")
-        .arg("--")
-        .arg(f)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+    let mut c = git_cmd("", &["hash-object", "--"]);
+    c.arg(f).stdin(Stdio::null()).stderr(Stdio::null());
     let o = fleet_base::output(&mut c).ok()?;
     let h = String::from_utf8_lossy(&o.stdout).trim().to_string();
     (o.status.success() && !h.is_empty()).then_some(h)
@@ -167,9 +147,8 @@ fn merge_file_rc(
     ours: &Path,
     theirs: &Path,
 ) -> Option<(i32, Vec<u8>)> {
-    let mut c = Command::new("git");
-    c.args(["merge-file", "-q", "-p"])
-        .args(extra)
+    let mut c = git_cmd("", &["merge-file", "-q", "-p"]);
+    c.args(extra)
         .arg(ours)
         .arg(base)
         .arg(theirs)

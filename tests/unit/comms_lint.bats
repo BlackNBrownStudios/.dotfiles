@@ -90,7 +90,7 @@ EOF
 
 # The overview page: every section the briefing channel requires, under a headline.
 overview() { # NEEDS_ITEMS_FILE_CONTENT -> $SANDBOX/b.md
-  printf -- '---\ngenerated: true\n---\n\n# Briefing\n\nAs of Fri 06:45: 3 things need you. Yesterday 246 PRs, 12 urgent, 89 fixes.\n\n## Needs you\n\n%s\n## Decisions\n\n- nothing\n\n## Landed yesterday\n\n- fix(orb): the login loop (orbit, urgent)\n- Fleet tooling: 144 changes, 4 urgent (see the agents briefing).\n\n## Projects\n\n- unity-core-playground: 105 merged, nightly Multi red. [[lab/projects/current/unity-core-playground/summary]]\n\n## Builds and releases\n\n- orbit prod: v1.19.0 deployed at 06:12.\n\n## Overnight\n\n- Nothing broke overnight.\n\n## Money\n\n- Spent yesterday $846 (7-day avg $1170).\n\n## Agents\n\nAgent systems: all 6 areas ok. Detail: [[agents]].\n' "$1" > "$SANDBOX/b.md"
+  printf -- '---\ngenerated: true\n---\n\n# Briefing\n\nAs of Fri 06:45: 3 things need you. Yesterday 246 PRs, 12 urgent, 89 fixes.\n\n## Needs you\n\n%s\n## Landed yesterday\n\n- fix(orb): the login loop (orbit, urgent)\n- Fleet tooling: 144 changes, 4 urgent (see the agents briefing).\n\n## Projects\n\n- unity-core-playground: 105 merged, nightly Multi red. [[lab/projects/current/unity-core-playground/summary]]\n\n## Builds and releases\n\n- orbit prod: v1.19.0 deployed at 06:12.\n\n## Overnight\n\n- Nothing broke overnight.\n\n## Money\n\n- Spent yesterday $846 (7-day avg $1170).\n\n## Agents\n\nAgent systems: all 6 areas ok. Detail: [[agents]].\n' "$1" > "$SANDBOX/b.md"
 }
 
 @test "a briefing is linted whole, and caps only its Needs you items" {
@@ -120,18 +120,6 @@ overview() { # NEEDS_ITEMS_FILE_CONTENT -> $SANDBOX/b.md
   assert_success
 }
 
-@test "the overview's Decisions is required and capped at 8 lines" {
-  overview $'- Answer ask a1.\n'
-  sed -i '/^## Decisions$/,/^## Landed yesterday$/{/^## Decisions$/d;/^- nothing$/d}' "$SANDBOX/b.md"
-  run "$SUBJECT" --channel briefing "$SANDBOX/b.md"
-  assert_failure 1
-  assert_output --partial "missing: a Decisions section"
-  overview $'- Answer ask a1.\n'
-  for k in 1 2 3 4 5 6 7 8 9; do sed -i "s/^## Landed yesterday$/- Take yes on: Q$k? (p, 1h, ask a$k).\n&/" "$SANDBOX/b.md"; done
-  run "$SUBJECT" --channel briefing "$SANDBOX/b.md"
-  assert_failure 1
-  assert_output --partial "budget 8"
-}
 
 @test "the overview's Landed yesterday is capped at 10 lines" {
   overview $'- Answer ask a1.\n'
@@ -430,7 +418,7 @@ EOF
 @test "the shipped channels.toml loads and every channel is listed" {
   run "$SUBJECT" channels
   assert_success
-  for c in page report briefing briefing-agents morning rundown status lab-status pr-body client-eod client-weekly board proof ask queue fleet-log ui; do
+  for c in page report briefing briefing-agents morning rundown answer status lab-status pr-body client-eod client-weekly board proof ask queue fleet-log ui; do
     assert_output --partial "$c"
   done
 }
