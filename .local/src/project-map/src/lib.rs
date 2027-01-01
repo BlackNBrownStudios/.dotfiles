@@ -21,7 +21,7 @@ pub struct Registry {
     raw: Value,
     index: HashMap<String, String>,
     /// The `trackers` keys in the file's order, which serde_json's sorted Map loses: first-match
-    /// reads (`board`, `of-code`) go by file order.
+    /// reads (`board`, [`Registry::of_code`]) go by file order.
     order: Vec<String>,
     /// Every `(spelling, key, source)` the index was built from, in its order, the shadowed ones
     /// too: source is `key`, `names`, `slug` or `path` (the shell's `project_spellings`).
@@ -303,7 +303,7 @@ impl Registry {
         }
     }
 
-    /// Every `(spelling, key)` of the name index, in no order (`agent-core project index-json`).
+    /// Every `(spelling, key)` of the name index, in no order.
     pub fn spellings(&self) -> impl Iterator<Item = (&str, &str)> {
         self.index.iter().map(|(s, k)| (s.as_str(), k.as_str()))
     }
@@ -634,7 +634,7 @@ impl Registry {
     }
 
     /// The project whose row ids carry `code` (`ar` -> agent-runtime): the first tracker in the
-    /// file whose `code` is it. `agent-core project of-code`.
+    /// file whose `code` is it.
     pub fn of_code(&self, code: &str) -> Option<&str> {
         self.trackers_in_file_order()
             .find(|(_, t)| t.get("code").and_then(Value::as_str) == Some(code))

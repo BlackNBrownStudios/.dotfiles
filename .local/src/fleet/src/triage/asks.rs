@@ -1,4 +1,4 @@
-//! The ask a spent red gets (ar-6929) and the files that keep it, once lib/spent-asks.sh. A spent cause gets one
+//! The ask a spent red gets (ar-6929) and the files that keep it. A spent cause gets one
 //! ask: the one the last pass recorded (TRIAGE_SPENT_FILE), else the one it had when it left the spent set
 //! (TRIAGE_HELD_FILE) while that still holds it (`held`), else one posted now when its final item named a
 //! human-only action or it is a loop. The post names `--blocker fleet-bench/triage:<family>` (red_family), so

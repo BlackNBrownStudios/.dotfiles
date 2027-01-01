@@ -5,7 +5,6 @@
 //! - `watch FILE...`: print the watch text (T0, a newline, one `FILE=mtime:size` line each)
 //! - `changed T0 PRE`: exit 0 when a watched file changed, 1 when not
 //! - `verdict LOG RC T0 PRE`: print the verdict word; exit 1 on FAILED and STALLED
-//! - `reasons [WHY...]`: the reasons as one line, no newline
 //! - `report NAME VERDICT DETAIL [WHY...]`, `outcome NAME VERDICT WORDS [WHY...]`
 //! - `start-args NAME`
 
@@ -48,10 +47,6 @@ pub fn run(args: &[String]) -> i32 {
             let (word, good) = watch(t0, pre).verdict(log, rc, proof::STALL_RE, &env());
             println!("{word}");
             exit(good)
-        }
-        ("reasons", _) => {
-            print!("{}", proof::reasons(rest));
-            0
         }
         ("report", [name, verdict, detail, ..]) => {
             proof::report(&env(), name, verdict, detail, &whys(3));
