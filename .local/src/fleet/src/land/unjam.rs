@@ -715,7 +715,8 @@ fn changes_ci(files: &str) -> Option<String> {
 
 /// Why a squash would lose history, as the landing's merge-method step reads it (gate/tree.rs foreign): on the head's
 /// first-parent line a merge whose first parent is on BASE and another is not. COMMITS are the PR's own commits, one
-/// JSON object a line, so a parent that is not among them is on the base.
+/// JSON object a line, so a parent that is not among them is on the base. A PR stacked on a landed one reads as such too
+/// (the landing asks GitHub, `landed_head`), so it stays out here and lands by the queue.
 fn unsquashable(head: &str, commits: &str, base: &str) -> Option<String> {
     let rows = json::values(commits);
     let parents = |sha: &str| {
