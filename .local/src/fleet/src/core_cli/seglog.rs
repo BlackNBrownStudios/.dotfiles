@@ -17,9 +17,9 @@ fn act(verb: &str, path: &str) -> std::io::Result<()> {
     let host = crate::hosts::this_host;
     match verb {
         "append" => {
-            let mut text = String::new();
-            std::io::stdin().read_to_string(&mut text)?;
-            log.append(&host(), &text, cap_bytes())
+            let mut text = Vec::new();
+            std::io::stdin().read_to_end(&mut text)?;
+            log.append(&host(), text, cap_bytes())
         }
         "adopt" => log.adopt(&host()).map(|_| ()),
         _ => match std::io::stdout().write_all(log.read()?.as_bytes()) {
