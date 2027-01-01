@@ -1,6 +1,7 @@
 //! cutting a release: sheet rebuild, carry and the window
 
 use super::*;
+use agent_core::day::{self, Day};
 
 /// The body of a new sheet: title, the version line, and an empty task section.
 pub(super) fn sheet_body(title: &str, ver: &str) -> String {
@@ -510,7 +511,7 @@ pub fn release(
     let (content, cur, next, ix) = (n.content, n.cur, n.next, n.ix);
     // The note's name: the tag that shipped the version, else the version itself.
     let shipped = tag.unwrap_or(cur);
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let promised = target_of(&content).filter(|t| t.0 == cur);
 
     // The tag freezes what it shipped: each closed row goes by the first tag containing its
@@ -690,7 +691,7 @@ fn write_frozen(frozen: &Path, append: bool, body: &str) -> Result<()> {
     let stamped = format!("{body}\n<!-- rolled: {} -->\n", agent_core::now_secs());
     let text = if append {
         let prior = fs::read_to_string(frozen)?;
-        let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let date = day::text(day::today());
         append_closeout(&prior, &stamped, &date)
     } else {
         stamped
@@ -740,7 +741,7 @@ pub(super) fn open_next_window(
     dir: &Path,
     name: &str,
     (cur, next): (V, V),
-    today: chrono::NaiveDate,
+    today: Day,
     score: Option<&str>,
     log: &Logger,
 ) {
@@ -748,7 +749,7 @@ pub(super) fn open_next_window(
         println!("window {}: {l}", fmt_version(cur));
     }
     let next_s = fmt_version(next);
-    let due = today + chrono::Duration::days(cadence_of(dir));
+    let due = day::add(today, cadence_of(dir));
     let ix = crate::epics::Index::of(dir, Some(next));
     match crate::window::record(dir, name, next, today, Some(due), &ix) {
         Ok(Some(n)) => println!(
@@ -787,7 +788,7 @@ pub(crate) fn cadence_of(dir: &Path) -> i64 {
 
 pub(super) fn cadence_for_dir(dir: &Path, stage: &str) -> i64 {
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    config::release_shape().cadence_for(name, stage, chrono::Local::now().date_naive())
+    config::release_shape().cadence_for(name, stage, day::today())
 }
 
 /// `notes projects --commit <name>` - record the rows the open version commits to, for a window
@@ -893,7 +894,7 @@ fn report_lock(log: &Logger, name: &str, l: &crate::window::Locked, queued: bool
 fn record_window(dir: &Path, log: &Logger, name: &str, cur: V, content: &str) -> Result<()> {
     let ix = crate::epics::Index::of(dir, Some(cur));
     let due = crate::window::due_on(last_cut(dir), cadence_of(dir), cur, target_of(content));
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let v = fmt_version(cur);
     match crate::window::record(dir, name, cur, today, due, &ix)? {
         Some(n) => {

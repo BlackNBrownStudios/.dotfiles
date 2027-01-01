@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day::{self, Day};
 
 /// A note created before the briefing lands picks it up on the briefing's `link-refs`, not
 /// only on the next `notes today`.
@@ -327,8 +328,8 @@ fn the_footer_carries_no_counts_and_survives_a_changed_inbox() {
     std::fs::create_dir_all(&inbox).unwrap();
 
     let p = profile(dir.to_str().unwrap());
-    let today = Local::now().date_naive();
-    let note = daily.join(format!("{}.md", today.format("%Y-%m-%d")));
+    let today = day::today();
+    let note = daily.join(format!("{}.md", day::text(today)));
     let log = Logger::new(dir.join("log"), false);
     create_note(&p, &log, today, &note).unwrap();
     ensure_footer(&p, &note).unwrap();
@@ -336,7 +337,7 @@ fn the_footer_carries_no_counts_and_survives_a_changed_inbox() {
 
     // A capture arrives: what a count in the footer would follow.
     std::fs::write(
-        inbox.join(format!("{}.md", today.format("%Y-%m-%d"))),
+        inbox.join(format!("{}.md", day::text(today))),
         "- a captured thing\n- another\n",
     )
     .unwrap();
