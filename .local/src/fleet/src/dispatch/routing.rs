@@ -503,6 +503,7 @@ mod tests {
         "paid":{"source":"go","metered":true},
         "boxed":{"source":"go","sandbox":"lane","headless":true},
         "gw":{"source":"go","launcher":"opencode"},
+        "listed":{"source":"codex","projects":["game"]},
         "lazer":{"launcher":"claude-lazer"}}}"#;
     const ROWS: &str = r#"{"accounts":[{"dir":"","rank":2}],"sources":[
         {"name":"codex","rank":1,"room":{"ok":true}},{"name":"go","rank":3,"room":{"ok":true}}]}"#;
@@ -590,6 +591,28 @@ mod tests {
         // NEGATIVE CONTROL: the harness route itself recorded is no pin
         let own = r#"{"slug":"x","project":"game","type":"fix","title":"t","agent":"codex","routed":"codex","model":"sol"}"#;
         assert_eq!(routed(&r, own, &[("claude", 0)], &pass()).0, ["claude "]);
+    }
+
+    #[test]
+    fn a_project_a_harness_does_not_list_never_goes_to_it_pinned_or_routed() {
+        let r = router();
+        let item = |project: &str, more: &str| {
+            format!(r#"{{"slug":"x","project":"{project}","type":"fix","title":"t"{more}}}"#)
+        };
+        let pin = r#","agent":"listed","model":"m""#;
+        let (ok, why) = routed(&r, &item("private", pin), &[], &pass());
+        assert!(ok.is_empty() && why.contains("private"), "{ok:?} {why}");
+        let cands = [("listed", 0), ("codex", 1)];
+        assert_eq!(
+            routed(&r, &item("private", ""), &cands, &pass()).0,
+            ["codex m"]
+        );
+        // NEGATIVE CONTROL: the project it lists goes to it, pinned or routed
+        assert_eq!(routed(&r, &item("game", pin), &[], &pass()).0, ["listed m"]);
+        assert_eq!(
+            routed(&r, &item("game", ""), &cands, &pass()).0,
+            ["listed m", "codex m"]
+        );
     }
 
     #[test]

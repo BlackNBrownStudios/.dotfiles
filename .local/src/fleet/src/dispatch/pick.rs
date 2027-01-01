@@ -529,6 +529,33 @@ mod tests {
     }
 
     #[test]
+    fn a_start_here_waits_when_this_machine_does_not_run_its_harness() {
+        let here = env!("CARGO_MANIFEST_DIR");
+        let fleet = || items(&[r#"{"slug":"a","project":"fleet"}"#]);
+        let mut p = here_only("3");
+        repo_at(&mut p, here, "fleet");
+        let me = p.t.me.clone();
+        p.t.set("kit", &me, "");
+        let got = pick(&mut p, fleet(), &reads(""));
+        let Said::Skip(_, kind, cause, why) = &got.said[0] else {
+            panic!("{:?}", got.said)
+        };
+        assert_eq!(
+            (*kind, cause.as_str()),
+            ("harness", "harness login elsewhere")
+        );
+        assert!(why.starts_with("this machine does not run "), "{why}");
+        assert!(
+            why.ends_with(", and no fleet worker that runs it takes it now"),
+            "{why}"
+        );
+        // NEGATIVE CONTROL: before a probe read its kit, this machine runs any harness
+        let mut p = here_only("3");
+        repo_at(&mut p, here, "fleet");
+        assert!(pick(&mut p, fleet(), &reads("")).item.is_some());
+    }
+
+    #[test]
     fn held_items_head_the_why_and_every_queue_item_waits() {
         let mut p = here_only("0");
         let list: Vec<Value> = (1..=5)

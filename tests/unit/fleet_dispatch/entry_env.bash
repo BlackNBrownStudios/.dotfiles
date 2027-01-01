@@ -170,7 +170,7 @@ runnable_held() { dispatch_store pass-queue --want held --scratch "${SCRATCH:-}"
 lease_why() { route_store lease-why --host "${2:-}" <<<"$1"; }
 # k3s_prom -- the cluster read (shepherd/infra.rs infra_now, through CC_PROM_URL) answers as Prometheus would:
 # k3s nodes at $NOTES_FIXTURE/k3s_nodes (0 green, set by k3s_nodes), and the gateway's /health/readiness
-# answers $NOTES_FIXTURE/gateway (gateway_up), or no answer (curl exit 7) without one, each readiness call
+# answers $NOTES_FIXTURE/gateway, or no answer (curl exit 7) without one, each readiness call
 # logged to calls.log. A test that restubs curl keeps the k3s answer by calling k3s_answer from its case.
 k3s_prom() {
   export CC_PROM_URL=http://prom.test

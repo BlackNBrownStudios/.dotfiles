@@ -5,10 +5,9 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), under the settings
 //! trainee.sh exports (trainee_store):
 //! ladder-open H                          why H takes no more ladder rows, exit 1, or nothing and exit 0 (trainee.sh)
-//! direct-why --verdict V H M             why the pair cannot run the item on stdin directly, exit 1, or nothing and exit 0 (trainee.sh)
 
 use super::ladder;
-use super::op::{answer, item, Ops};
+use super::op::{answer, Ops};
 use super::sys;
 use super::trainee_gate::Gate;
 use crate::ask::sys::Ran;
@@ -269,25 +268,11 @@ fn waiting(h: &str) -> Option<usize> {
     ladder::ladder_counts(&super::runnow::slurp(&r.out).ok()?, h).ok()
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("ladder-open", &[], 1, |c| {
-        let conf = Gate::load()?.conf;
-        let h = c.word(0, "a harness")?;
-        Ok(answer(Sources::load().ladder_shut(&conf, h)))
-    }),
-    ("direct-why", &["--verdict"], 2, |c| {
-        let it = item(c)?;
-        let verdict = c.flag("--verdict").and_then(json::parse);
-        let (h, m) = (c.word(0, "a harness")?, c.words.get(1));
-        Ok(answer(Sources::load().direct_why(
-            &Gate::load()?,
-            &it,
-            h,
-            m.map_or("", String::as_str),
-            &verdict.unwrap_or(Value::Null),
-        )))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("ladder-open", &[], 1, |c| {
+    let conf = Gate::load()?.conf;
+    let h = c.word(0, "a harness")?;
+    Ok(answer(Sources::load().ladder_shut(&conf, h)))
+})];
 
 #[cfg(test)]
 impl Sources {
@@ -339,5 +324,40 @@ mod tests {
             why("gone", "a"),
             "its project allowlist cannot be read from M"
         );
+    }
+
+    #[test]
+    fn a_direct_run_needs_a_sandbox_a_promotion_a_tier_1_row_and_an_open_source() {
+        let s = Sources::of(r#"{"harnesses":{"g":{"sandbox":"lane"},"open":{}}}"#, "{}");
+        s.ladders.borrow_mut().insert("g".into(), None);
+        let gate = Gate::of_kinds("{}");
+        let verdict = json::parse(r#"{"direct":["g:a","open:a"]}"#).unwrap();
+        let why = |h: &str, m: &str, it: &str| {
+            s.direct_why(&gate, &json::parse(it).unwrap(), h, m, &verdict)
+        };
+        let row = r#"{"slug":"a","type":"fix","tags":"tier1"}"#;
+        assert_eq!(why("g", "a", row), None);
+        assert_eq!(
+            why("open", "a", row).unwrap(),
+            "open runs in no lane sandbox"
+        );
+        assert_eq!(
+            why("g", "b", row).unwrap(),
+            "model-lane promoted g:b for no class of this item"
+        );
+        assert_eq!(
+            why("g", "a", r#"{"slug":"a","type":"fix","tags":"tier2"}"#).unwrap(),
+            "it is tier 2, and a direct run takes tier 1 only"
+        );
+        assert_eq!(
+            why("g", "a", r#"{"slug":"a","tags":"tier1","direct":"g:a"}"#).unwrap(),
+            "a ladder run took it once already (g:a)"
+        );
+        // The row passes and its source is shut: the source's own words.
+        let shut = "g: go: its 1 live sessions are all it takes".to_string();
+        s.ladders
+            .borrow_mut()
+            .insert("g".into(), Some(shut.clone()));
+        assert_eq!(why("g", "a", row), Some(shut));
     }
 }

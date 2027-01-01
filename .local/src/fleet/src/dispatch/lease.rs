@@ -212,6 +212,24 @@ mod tests {
     }
 
     #[test]
+    fn the_default_ssh_words_name_work_on_the_mini_or_an_emulator_not_ci_work_about_one() {
+        let w = crate::dispatch_constants::SETTINGS
+            .iter()
+            .find(|(k, _)| *k == "DISPATCH_FLEET_SSH_WORDS")
+            .unwrap()
+            .1;
+        let names = |t: &str| fleet_ssh(&v(&format!(r#"{{"title":"{t}","task":null}}"#)), w);
+        for t in [
+            "Grep the Mac mini accelerator log",
+            "Walk the sign-in flow on the Android Emulator",
+        ] {
+            assert!(names(t), "{t}");
+        }
+        // NEGATIVE CONTROL: a CI fix that boots no emulator of ours
+        assert!(!names("Android emulator SDK download fails on the runner, so the emulator job never boots the emulator"));
+    }
+
+    #[test]
     fn a_repo_the_forge_bot_cannot_push_to_ties_its_item_to_the_tools_holder() {
         let l = Lease {
             map: v(r#"{"paths":{"/r/dot":"dot"}}"#),
