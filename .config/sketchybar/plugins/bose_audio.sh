@@ -12,3 +12,4 @@ if [ "$("$HOME/.local/bin/bose-audio" status 2>/dev/null)" = "claimed" ]; then
 else
   sketchybar --set "$NAME" icon="$ICON_BOSE" icon.color="$DIM"                # dim = guarding
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

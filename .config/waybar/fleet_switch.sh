@@ -56,3 +56,4 @@ case "$state" in
   partly) emit "$(paint "$C_PAUSED" "$ICON_HELD PARTLY")" "$title  partly held"$'\n'"$holds$paced$still" held ;;
   *) waybar_unknown "$ICON_ON" "$title  not read:" "${error:-summary/bar has no fleet state yet: the lease holder runs an older hub}" ;;
 esac
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views

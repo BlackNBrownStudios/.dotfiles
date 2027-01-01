@@ -45,7 +45,11 @@ pub struct Env {
 
 impl Env {
     pub fn from_env() -> Env {
-        let var = |k: &str| std::env::var(k).unwrap_or_default();
+        Env::read(|k| std::env::var(k).unwrap_or_default())
+    }
+
+    /// From an environment `var` reads: a call's own, or this process's ([`Env::from_env`]).
+    pub fn read(var: impl Fn(&str) -> String) -> Env {
         let state = Some(var("AGENTCTL_STATE_DIR"))
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)

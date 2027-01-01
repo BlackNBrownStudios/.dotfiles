@@ -152,3 +152,4 @@ for e in "${errs[@]}"; do
 done
 
 emit "$text" "$tip" "${LEVEL_CLASS[$lv]}"
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views
