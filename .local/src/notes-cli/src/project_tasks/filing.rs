@@ -37,19 +37,27 @@ pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
         .find(|o| tags.iter().any(|t| t.strip_prefix("origin/") == Some(*o)))
 }
 
-/// Refuse a caller's `#origin/plan` or `#origin/agent-queue`: only [`inbox_followup`] writes the
-/// tag, for a writer it vouched, so no line a caller types (`ptask add`, `outbox add`) can forge
-/// the gate and pause skip a carried line gets when triage files it ([`followup_refusal`]).
-pub(crate) fn refuse_carried_origin(text: &str) -> Result<()> {
+/// Refuse a caller's `#origin/plan`, `#origin/agent-queue` or `#want/<channel>`: only
+/// [`inbox_followup`] writes them, `#origin/` for a writer it vouched and `#want/` from the writer's
+/// `--want`, so no line a caller types (`ptask add`, `outbox add`) can forge the gate and pause
+/// skip a carried line gets when triage files it ([`followup_refusal`], `gate::carried_want`).
+pub(crate) fn refuse_carried_tags(text: &str) -> Result<()> {
     if carried_origin(text).is_some() {
         bail!("#origin/ is the tag notes writes for a vouched writer's row, never a caller's, so nothing was added");
+    }
+    if md::find_hashtags(text)
+        .iter()
+        .any(|t| t.starts_with("want/"))
+    {
+        bail!("#want/ is the tag notes writes for --want, never a caller's text: pass --want <channel> instead, so nothing was added");
     }
     Ok(())
 }
 
-/// `text` without any `#origin/...` tag: a row on the board never carries one.
-pub(crate) fn without_origin(text: &str) -> String {
-    without_tags(text, "origin/")
+/// `text` without the tags only notes carries on a waiting line ([`refuse_carried_tags`]):
+/// `#origin/...` and `#want/...`. A row on the board, and its `was:` line, never carries one.
+pub(crate) fn without_carried_tags(text: &str) -> String {
+    without_tags(&without_tags(text, "origin/"), "want/")
 }
 
 /// `text` without any tag whose name starts `prefix` (like `origin/`), in any case.
@@ -564,7 +572,7 @@ pub(super) fn filing_texts(
     // A text that names its own owner keeps it: the line's `#agent` only fills a row with none.
     let texts: Vec<String> = texts
         .iter()
-        .map(|t| without_origin(&md::without_agent_tag(&md::without_comments(t))))
+        .map(|t| without_carried_tags(&md::without_agent_tag(&md::without_comments(t))))
         .map(|t| match owner {
             Some(o) if agent_core::rows::owner_words(&t).is_empty() => {
                 md::add_tag(&t, &o.owner_tag())
@@ -595,7 +603,7 @@ pub(super) fn inbox_followup(
     details: &[String],
 ) -> Result<i32> {
     overlap(p, name, text, writer);
-    let text = &crate::reasons::priced(&without_origin(text))?;
+    let text = &crate::reasons::priced(&without_carried_tags(text))?;
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();
@@ -823,6 +831,7 @@ pub fn inbox(p: &Profile, name: &str, json: bool) -> Result<i32> {
 
 /// What [`file`] does with an inbox line, and on which board: `project`'s (default the
 /// line's own) in `lane`.
+#[derive(Clone)]
 pub(crate) struct Filing {
     pub project: Option<String>,
     pub lane: Lane,
@@ -836,8 +845,22 @@ pub(crate) struct Filing {
     pub gated: bool,
 }
 
+impl Filing {
+    /// This filing with the want `text` carries when it names none (`gate::carried_want`): an
+    /// automated writer's `--want human` rode on its outbox line, and filing it without the want
+    /// gated the person's ask into improvements.md (ar-12979).
+    fn with_line_want(&self, text: &str) -> Filing {
+        let want = self.want.or_else(|| crate::gate::carried_want(text));
+        Filing {
+            want,
+            ..self.clone()
+        }
+    }
+}
+
 /// The two ways an inbox line becomes board rows. A line that asks for none leaves by
 /// `ptask <name> inbox drop` ([`inbox_drop`]).
+#[derive(Clone)]
 pub(crate) enum How {
     /// File it as these typed rows (more than one splits a pile; none files a typed line as
     /// written), aimed at `to`, each with `details` under it.
@@ -946,11 +969,11 @@ pub(super) fn file_via(
     let Some((src, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet, so no inbox");
     };
-    let at = picked_line(pick, &sheet::inbox_lines(&content))?;
-    let Some((rest, line)) = at.and_then(|n| sheet::take_inbox(&content, |l| l.line == n)) else {
+    let Some((rest, line)) = take_picked(pick, &content)? else {
         eprintln!("no inbox line matches '{pick}' in {name}");
         return Ok(EXIT_NO_LINE);
     };
+    let how = &how.with_line_want(&line.text);
     let as_is = files_as_written(&how.how);
     let details = filing_details(&line, as_is);
     let dest = resolve_dest(p, name, how, &line.text, &src, &rest)?;
@@ -984,6 +1007,12 @@ pub(super) fn file_via(
     Ok(0)
 }
 
+/// The inbox line of `content` that `pick` names ([`picked_line`]), taken off it: (the rest, the line).
+fn take_picked(pick: &Pick, content: &str) -> Result<Option<(String, sheet::InboxLine)>> {
+    let at = picked_line(pick, &sheet::inbox_lines(content))?;
+    Ok(at.and_then(|n| sheet::take_inbox(content, |l| l.line == n)))
+}
+
 /// Whether `how` files the line as written: rows with no `--as` texts.
 pub(super) fn files_as_written(how: &How) -> bool {
     matches!(how, How::Rows { texts, .. } if texts.is_empty())
@@ -992,7 +1021,7 @@ pub(super) fn files_as_written(how: &How) -> bool {
 /// The detail lines every filing of `line` carries: the human's words as `was: <words>` (none
 /// when filed as written), then the line's own detail lines.
 pub(super) fn filing_details(line: &sheet::InboxLine, as_is: bool) -> Vec<String> {
-    let was = (!as_is).then(|| format!("was: {}", without_origin(&line.text)));
+    let was = (!as_is).then(|| format!("was: {}", without_carried_tags(&line.text)));
     was.into_iter()
         .chain(line.details.iter().cloned())
         .collect()
