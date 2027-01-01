@@ -768,19 +768,7 @@ pub fn expire(env: &Env, dry: bool) -> Out {
         let queue = env.queue();
         let unheld = queue.read && !queue.waits(&id);
         let free = unheld && ask.get("check").is_empty();
-        let mut moot = if free && !parked {
-            rules.moot(env, &ask, born)
-        } else if unheld {
-            Moot {
-                dropped: rules.dropped(env, &ask),
-                ..Moot::default()
-            }
-        } else {
-            Moot::default()
-        };
-        if moot.session_keeps() && any_session(env, &ask) {
-            moot = Moot::default();
-        }
+        let moot = rules.standing(env, &ask, born, (unheld, free && !parked));
         if parked && !moot.any() {
             continue;
         }
@@ -901,6 +889,25 @@ impl Expiry {
             open_gates: None,
             reopen: env.ctx.s("REOPEN_RESUME").to_string(),
         })
+    }
+
+    /// What makes the ask moot with no live session that keeps it. `(unheld, all)`: an unheld ask has
+    /// at least the dropped-row rule, and `all` the rest.
+    fn standing(&mut self, env: &Env, ask: &Ask, born: i64, (unheld, all): (bool, bool)) -> Moot {
+        let moot = if all {
+            self.moot(env, ask, born)
+        } else if unheld {
+            Moot {
+                dropped: self.dropped(env, ask),
+                ..Moot::default()
+            }
+        } else {
+            Moot::default()
+        };
+        if moot.session_keeps() && any_session(env, ask) {
+            return Moot::default();
+        }
+        moot
     }
 
     /// Why a free ask no one needs is moot, if it is.
