@@ -187,13 +187,13 @@ impl Run {
             return dir.join(DEFAULTS).is_file();
         }
         fleet_base::status(
-            Command::new("git")
-                .arg("-C")
-                .arg(&self.repo)
-                .args(["cat-file", "-e", &format!("{side}:{DEFAULTS}")])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
+            agent_core::forge::remote::git_cmd(
+                &self.repo,
+                &["cat-file", "-e", &format!("{side}:{DEFAULTS}")],
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
         )
         .is_ok_and(|s| s.success())
     }
@@ -237,10 +237,7 @@ impl Run {
     /// `git -C repo archive rev | tar -x -C tree`.
     fn extract(&self, rev: &str, tree: &Path) -> Result<(), ()> {
         let mut git = fleet_base::spawn(
-            Command::new("git")
-                .arg("-C")
-                .arg(&self.repo)
-                .args(["archive", rev])
+            agent_core::forge::remote::git_cmd(&self.repo, &["archive", rev])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped()),
         )

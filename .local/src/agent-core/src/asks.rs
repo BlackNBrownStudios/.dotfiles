@@ -129,6 +129,30 @@ impl Ask {
             .then_some((row, opt))
     }
 
+    /// Its check will answer this ask, so it asks no person: a question or gate with a check, that
+    /// the judge did not send to the human, that is no physical act or credential (a check on one
+    /// only observes it), and that the settle does not refuse (`check_left:`, agent-ask check.rs).
+    pub fn machine_wait(&self) -> bool {
+        matches!(self.get("kind"), "question" | "gate")
+            && !self.get("check").is_empty()
+            && !self.get("host").is_empty()
+            && self.get("audit_of").is_empty()
+            && self.get("set").replace('|', "").is_empty()
+            && self.get("judge") != "human"
+            && self.get("judge_human_only") != "true"
+            && !matches!(
+                self.get("judge_type"),
+                "human_physical_action" | "credential_or_account"
+            )
+            && self.get("check_left").is_empty()
+    }
+
+    /// A machine wait that has outlasted the p99 of the settled ones (`check_late:`, written by the
+    /// due pass): its check may never pass, so it is stuck on the board and back with the human.
+    pub fn check_late(&self) -> bool {
+        self.machine_wait() && self.get("check_late") == "true"
+    }
+
     /// The answer delivery runs: a human's given beside the judge's or a hold's
     /// (`delivery_answer`), else the ask's own `answer:`.
     pub fn delivered_answer(&self) -> &str {
@@ -429,6 +453,36 @@ pub fn without_live_owner(root: &Path, live: &HashSet<&str>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_wait_is_a_machines_except_for_a_persons_act_or_decision() {
+        let base = "kind: gate\ncheck: gh pr view 42\nhost: worker\n";
+        assert!(Ask::parse(base).machine_wait());
+        assert!(Ask::parse(&base.replace("gate", "question")).machine_wait());
+        for extra in [
+            "judge_type: human_physical_action\njudge_rule: knowledge\n",
+            "judge_type: credential_or_account\n",
+            "judge_human_only: true\n",
+            "audit_of: older\n",
+            "set: capacity=4\n",
+            "judge: human\njudge_rule: gate\n",
+            "judge: human\njudge_rule: ci-capacity\n",
+            "judge: human\njudge_rule: unclear-ask\n",
+            "check_left: its answer releases no item\n",
+        ] {
+            assert!(
+                !Ask::parse(&format!("{base}{extra}")).machine_wait(),
+                "{extra}"
+            );
+        }
+        for text in [
+            "kind: gate\n",
+            "kind: approval\ncheck: true\nhost: worker\n",
+            "kind: gate\ncheck: true\n",
+        ] {
+            assert!(!Ask::parse(text).machine_wait(), "{text}");
+        }
+    }
 
     fn ask(root: &Path, project: &str, id: &str, status: &str, session: &str) {
         let dir = root.join(project);

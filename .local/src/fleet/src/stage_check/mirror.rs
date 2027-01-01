@@ -74,7 +74,10 @@ fn fetch(m: &str, url: &str, refspec: &str, forgejo: &str) -> bool {
             .is_ok_and(|s| s.success())
     };
     if !Path::new(&format!("{m}/HEAD")).is_file()
-        && !quiet(Command::new("git").args(["init", "-q", "--bare", m]))
+        && !quiet(&mut agent_core::forge::remote::git_cmd(
+            "",
+            &["init", "-q", "--bare", m],
+        ))
     {
         return false;
     }
@@ -102,11 +105,11 @@ fn fetch(m: &str, url: &str, refspec: &str, forgejo: &str) -> bool {
 }
 
 /// The git config a fetch of URL needs here: on the Forgejo host, the bot token's credential helper
-/// ([`crate::forge::token_git_env`]). A GitHub URL is https already, so it needs none (host_creds only
+/// ([`crate::git_creds::forgejo_env`]). A GitHub URL is https already, so it needs none (host_creds only
 /// turns ssh remotes to https).
 fn creds(url: &str, forgejo: &str) -> Vec<(String, String)> {
     if forgejo.is_empty() || !url.starts_with(&format!("https://{forgejo}/")) {
         return Vec::new();
     }
-    crate::forge::token_git_env(&[forgejo])
+    crate::git_creds::forgejo_env(&[forgejo])
 }

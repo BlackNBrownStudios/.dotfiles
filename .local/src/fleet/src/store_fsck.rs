@@ -100,9 +100,14 @@ fn stores() -> Stores {
 /// Keep the damaged list current: `repo` off it when `ok`, on it otherwise.
 fn remember(repo: &str, ok: bool) {
     let file = damaged_file();
-    let mut lines: Vec<String> = std::fs::read_to_string(&file)
-        .map(|t| t.lines().filter(|l| *l != repo).map(String::from).collect())
-        .unwrap_or_default();
+    let Some(text) = crate::store::read_or_set_aside(&file) else {
+        return;
+    };
+    let mut lines: Vec<String> = text
+        .lines()
+        .filter(|l| *l != repo)
+        .map(String::from)
+        .collect();
     if !ok {
         lines.push(repo.to_string());
     }
@@ -154,14 +159,10 @@ fn empty_objects(objects: &Path) -> Vec<PathBuf> {
 
 /// None when `repo` is intact, else the line saying why.
 fn check(repo: &str) -> Option<String> {
-    let mut cmd = Command::new("git");
-    cmd.args([
-        "-C",
+    let mut cmd = agent_core::forge::remote::git_cmd(
         repo,
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-    ]);
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
     let out = match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => o,
         Ok(o) => {

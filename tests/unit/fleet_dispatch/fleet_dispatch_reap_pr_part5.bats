@@ -162,7 +162,7 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
-@test "reap: a Forgejo checkout's branch PR is read from the forge's API through so_branch_prs, not gh (ar-6862)" {
+@test "reap: a Forgejo checkout's branch PR is read from the forge's API through agent-core forge branch-prs, not gh (ar-6862)" {
   fj_branch_item
   fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 8 false open other "$WORK")"
   run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
@@ -352,11 +352,10 @@ base_red() {
 
 @test "reap: a Forgejo PR list longer than a page is read across its pages, and an unreadable page fails the read, never reads as no PR (ar-9642)" {
   fj_branch_item
-  export SO_FORGEJO_PAGE=2   # read by forge-pr, a child of the branch-pr op
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
 p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/fj.page$p"; [ "$p" -gt 3 ] || exit 22; echo "[]"'
-  printf '[%s,%s]' "$(fj_pr_json 9 false open a "$WORK")" "$(fj_pr_json 8 false open b "$WORK")" > "$NOTES_FIXTURE/fj.page1"
-  printf '[%s,%s]' "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 6 false open c "$WORK")" > "$NOTES_FIXTURE/fj.page2"
+  fj_page "$(fj_pr_json 9 false open a "$WORK")" "$(fj_pr_json 8 false open b "$WORK")" > "$NOTES_FIXTURE/fj.page1"
+  fj_page "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 6 false open c "$WORK")" > "$NOTES_FIXTURE/fj.page2"
   printf '[]' > "$NOTES_FIXTURE/fj.page3"   # past it, Forgejo answers [] (the stub, from page 4)
   run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
   assert_success
@@ -369,35 +368,33 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
 }
 
 
-# queue_gh <true|false|fail> -- what GitHub's merge queue read of a PR answers (stubs/gh).
+# queue_gh <true|false|fail|dropped|by-hand> -- what GitHub's merge queue read of a PR answers (stubs/gh).
 queue_gh() { echo "$1" > "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.queue"; }
-# land_state -> "<state>|<land_tries>|<queue_stall_given>|<ask>" of fix-crash.
-land_state() { agent-queue show fix-crash --json | jq -r '[.state, .land_tries // "", .queue_stall_given // "", .ask // ""] | join("|")'; }
+# land_state -> "<state>|<fix_tries>|<land_tries>|<headless_land's head>|<ask>" of fix-crash.
+land_state() { agent-queue show fix-crash --json | jq -r '[.state, .fix_tries // "", .land_tries // "", (.headless_land // "" | split(" ")[0] // ""), .ask // ""] | join("|")'; }
 
 # ar-11441: #6735 sat at position 96 of a queue merging 7 an hour, and each merge moved the base. ar-9179: 12 green PRs
 # each spent 2 land tries at position 59, then got their own row for that one cause.
-@test "reap: a green PR waiting in a moving merge queue gets no lander, spends no land try and raises no ask; out of it, it does" {
+@test "reap: a green PR waiting in a moving merge queue gets no lander, no headless run, spends no land try and raises no ask; out of it, it does" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
   run cmd_reap
   queue_gh true
-  agent-queue set fix-crash "land_tries=1 $h1" "queue_stall=$h1" "queue_stall_given=$h1" >/dev/null
+  agent-queue set fix-crash "land_tries=1 $h1" >/dev/null
   git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "other (#13)"
   git -C "$SANDBOX/repos/game" push -q origin HEAD:main
   fix_ended "$h1" PASS
   run cmd_reap
   assert_success
-  refute_output --partial 'land queue item fix-crash'
-  assert_equal "$(land_state)" "review|1 $h1|$h1|"
-  # its one headless agent-land was asked for, once per head
-  run cmd_reap
-  run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
-  assert_output 1
+  refute_output --partial 'queue item fix-crash (PR'
+  # parked with the stamp that says agent-land records its merge, and nothing started on it
+  assert_equal "$(land_state)" "review||1 $h1|$h1|"
   # both tries spent before the read: still no ask
   agent-queue set fix-crash "land_tries=2 $h1" >/dev/null
   run cmd_reap
   refute_output --partial 'asked about queue item fix-crash'
-  assert_equal "$(land_state)" "review|2 $h1|$h1|"
+  assert_equal "$(land_state)" "review||2 $h1|$h1|"
+  assert_not_called '--unit fleet-land-fix-crash'
   # NEGATIVE CONTROL: out of the queue, the same item takes its last try, then is asked about
   queue_gh false
   agent-queue set fix-crash "land_tries=1 $h1" >/dev/null
@@ -408,33 +405,30 @@ land_state() { agent-queue show fix-crash --json | jq -r '[.state, .land_tries /
   assert_output --partial 'asked about queue item fix-crash'
 }
 
-@test "reap: a land try spent waiting out the merge queue is given back once per head, a conflict's too; a stamp with no try to give clears" {
+# ar-12804: a person took a PR out of the queue and the next landing put it back. ar-12031: a dropped PR's own checks stay
+# green, so it got a lander, which agent-land refused the enqueue.
+@test "reap: a green PR a person took out of its merge queue stays parked with a note, one agent-land took out lands, and one the queue dropped goes to a fix session" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
   run cmd_reap
-  # the lander's agent-land timed out in the queue, then the PR left it; the stamp is one from before ar-11441
-  agent-queue set fix-crash "land_tries=1 $h1" "queue_stall=$h1 main $OID 1" >/dev/null
+  queue_gh by-hand
   fix_ended "$h1" PASS
-  reap_to_lander
+  run cmd_reap
+  run cmd_reap
+  assert_success
+  refute_output --partial 'queue item fix-crash (PR'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.note | contains("PR o/game#12 was taken out of its merge queue by hand by kb"))] | join("|")')" 'review|true'
+  run grep -c 'was taken out of its merge queue by hand by kb' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  # NEGATIVE CONTROL: GitHub records agent-land's own dequeue the same way, and that holds nothing.
+  agent-queue set fix-crash "dequeued=$h1" "headless_land=$h1 $(hostname -s)" >/dev/null
+  run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-  assert_equal "$(land_state)" "queued|1 $h1|$h1|"
-  # NEGATIVE CONTROL: a second stall on the same head is not given back a second time
-  agent-queue set fix-crash "queue_stall=$h1" >/dev/null
+  queue_gh dropped
   fix_ended "$h1" PASS
   run cmd_reap
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 2 of 2)"
-  # left the queue in conflict: the try that waited is still the queue's
-  agent-queue set fix-crash "land_tries=1 $h1" "queue_stall=$h1" queue_stall_given= >/dev/null
-  fix_ended "$h1" PASS CONFLICTING
-  run cmd_reap
-  assert_output --partial 'try 1 of 2'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.queue_stall_given')" "$h1"
-  # no try to give (only the headless run waited): the stamp clears, so it never pays for the lander's own failure
-  agent-queue set fix-crash land_tries= "queue_stall=$h1" queue_stall_given= >/dev/null
-  fix_ended "$h1" PASS
-  run cmd_reap
-  assert_output --partial 'try 1 of 2'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.queue_stall // "", .queue_stall_given // ""] | join("|")')" '|'
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red in its merge queue at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_tries, .pr_owner] | join("|")')" "queued|1 $h1 queue|fix"
 }
 
 @test "reap: a merge queue read that fails parks a green PR for that pass, with no lander, no try and no ask" {
@@ -446,8 +440,8 @@ land_state() { agent-queue show fix-crash --json | jq -r '[.state, .land_tries /
   fix_ended "$h1" PASS
   run cmd_reap
   refute_output --partial 'asked about queue item fix-crash'
-  assert_equal "$(land_state)" "review|2 $h1||"
-  run grep -c 'pr-queued: whether o/game#12 is in its merge queue could not be read (HTTP 502)' "$FLEET_DISPATCH_JOURNAL"
+  assert_equal "$(land_state)" "review||2 $h1||"
+  run grep -c 'merge queue: whether o/game#12 is in its merge queue could not be read (HTTP 502)' "$FLEET_DISPATCH_JOURNAL"
   refute_output 0
   # NEGATIVE CONTROL: the next pass reads it, out of the queue, and asks
   queue_gh false
