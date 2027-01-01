@@ -223,10 +223,10 @@ load 'common'
 
 # The plans step of fleet-dispatch reap, and the adds it still holds.
 reap_plans() { run "$REPO_ROOT/.local/bin/fleet-dispatch" store reconcile-plans </dev/null; assert_success; }
-held_adds() { find "$DISPATCH_HELD" -type f | wc -l; }
+held_adds() { find "$HELD_ADDS" -type f | wc -l; }
 
 @test "add --plan: an epic: new proposal holds the chain in triage but not the phase --keep names, refuses it dropped or unproposed, and the reap queues it once filed (ar-12624, ar-13267)" {
-  DISPATCH_HELD="$HOME/.agent/dispatch/plans-epic-held"
+  HELD_ADDS="$AGENT_QUEUE_DIR/plans-epic-held"
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
   sed -i '1a epic: new epic(ui): a lobby' "$SANDBOX/my-plan.md"
@@ -292,12 +292,12 @@ held_adds() { find "$DISPATCH_HELD" -type f | wc -l; }
   reap_plans # the epic still waits: nothing is queued and the add is kept
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued")" ]
   assert_equal "$(held_adds)" 1
-  cp "$NOTES_FIXTURE/trace" "$SANDBOX/trace.held"; cp -r "$DISPATCH_HELD" "$SANDBOX/held"
+  cp "$NOTES_FIXTURE/trace" "$SANDBOX/trace.held"; cp -r "$HELD_ADDS" "$SANDBOX/held"
   echo '{"action":"dropped","text":"epic(ui): a room #plan/lone","why":"a fix"}' >> "$NOTES_FIXTURE/trace"
   reap_plans # a dropped epic ends the retry
   assert_equal "$(held_adds)" 0
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued")" ]
-  cp "$SANDBOX/trace.held" "$NOTES_FIXTURE/trace"; cp "$SANDBOX/held"/* "$DISPATCH_HELD/"
+  cp "$SANDBOX/trace.held" "$NOTES_FIXTURE/trace"; cp "$SANDBOX/held"/* "$HELD_ADDS/"
   echo '{"action":"dup","id":"lv-51","text":"epic(ui): a room #plan/lone","why":"epic proposal: joins open epic lv-51"}' >> "$NOTES_FIXTURE/trace"
   reap_plans
   [ "$(field "$(item queued lone-p1)" priority)" = high ]

@@ -20,6 +20,7 @@ use fleet_base::call::{emit, say};
 use fleet_base::json::{text_at, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
+use std::time::Duration;
 
 pub(super) const OPS: &Ops = &[("reconcile-plans", &[], 0, |_| {
     reconcile_plans();
@@ -67,44 +68,84 @@ fn run_add(words: &[&str]) -> (i32, String) {
     (r.rc, r.out)
 }
 
+/// How long a held add whose epic is filed may fail before it becomes a fix(plan) row: a lock, the board or a
+/// plan still on its way here by store-sync clears well inside it.
+const RETRY_FOR: Duration = Duration::from_secs(24 * 3600);
+
+/// What a held add's new run means for its record.
+#[derive(Debug, PartialEq)]
+enum Retried {
+    /// The phases are filed, queued already or landed.
+    Filed,
+    /// The epic still waits in triage.
+    Waits,
+    /// The gate refused the epic, and dropped the record itself.
+    Refused,
+    /// It fails for some other reason, within [`RETRY_FOR`] of the last hold.
+    Failing,
+    /// It failed past [`RETRY_FOR`].
+    Stuck,
+}
+
+fn retried(rc: i32, out: &str, stands: bool, since_held: Duration) -> Retried {
+    if filed(rc, out) || rc == EX_FINISHED || out.contains("already queued or filed") {
+        Retried::Filed
+    } else if rc == EX_HELD {
+        Retried::Waits
+    } else if !stands {
+        Retried::Refused
+    } else if since_held < RETRY_FOR {
+        Retried::Failing
+    } else {
+        Retried::Stuck
+    }
+}
+
 /// retry_held: each `add --plan` the epic gate held, run again with its own words, so a plan's phases are
 /// queued on the first pass after triage files its epic, whoever added it and whether its session still runs
-/// (ar-13267). Its record goes once the phases are filed, have landed or got a fix(plan) row; the gate itself
+/// (ar-13267). Its record goes once the phases are filed or a fix(plan) row owns the failure; the gate itself
 /// drops it when the epic was refused. Answers the plans still waiting, by file name.
 fn retry_held() -> HashSet<String> {
     let mut waiting = HashSet::new();
     for h in planheld::all() {
         let name = basename(&h.plan).to_string();
-        if !std::path::Path::new(&h.plan).is_file() {
-            h.forget();
-            sys::logline(&format!("dropped the held add of {name}: the plan is gone"));
-            continue;
-        }
+        let since = h.since_held();
         let words: Vec<&str> = h.words.iter().map(String::as_str).collect();
         let (rc, out) = run_add(&words);
         let why = last(&out);
-        if filed(rc, &out) || rc == EX_FINISHED || out.contains("already queued or filed") {
+        let owned = match retried(rc, &out, h.stands(), since) {
+            Retried::Filed => {
+                unfiled_clear(&h.plan);
+                sys::logline(&format!("queued the held add of {name}: its epic is filed"));
+                true
+            }
+            Retried::Refused => {
+                sys::logline(&format!("dropped the held add of {name}: {why}"));
+                true
+            }
+            Retried::Waits => {
+                unfiled_mark(&h.plan, &format!("held: {why}"));
+                false
+            }
+            Retried::Failing => plan_fix_row(&h.plan, &h.project, &out),
+            Retried::Stuck => {
+                plan_fix_row(&h.plan, &h.project, &out)
+                    || fix_row(&h.plan, &h.project, "refuses its held add", &row_text(why))
+            }
+        };
+        if owned {
             h.forget();
-            unfiled_clear(&h.plan);
-            sys::logline(&format!("queued the held add of {name}: its epic is filed"));
-        } else if rc == EX_HELD {
-            unfiled_mark(&h.plan, &format!("held: {why}"));
-            waiting.insert(name);
-        } else if !h.stands() {
-            sys::logline(&format!("dropped the held add of {name}: {why}"));
-        } else if plan_fix_row(&h.plan, &h.project, &out) {
-            h.forget();
-        } else {
+            continue;
+        }
+        if rc != EX_HELD {
             say(
                 TOOL,
                 &format!("could not queue the held add of {}: {out}", h.plan),
             );
-            unfiled_mark(
-                &h.plan,
-                &format!("agent-queue add --plan exited {rc}: {why}"),
-            );
-            waiting.insert(name);
+            let why = format!("agent-queue add --plan exited {rc}: {why}");
+            unfiled_mark(&h.plan, &why);
         }
+        waiting.insert(name);
     }
     waiting
 }
@@ -436,8 +477,8 @@ fn plan_fix_retire(unheld: &[Value], orphans: &[Value]) {
     }
 }
 
-/// The refusal a failed add's last line carries when agent-queue cannot read the plan's checklist, its
-/// printable ASCII alone, `#` cut, at most 160 bytes; None for any other failure.
+/// The refusal a failed add's last line carries when agent-queue cannot read the plan's checklist, as
+/// [`row_text`]; None for any other failure.
 fn refusal(out: &str) -> Option<String> {
     let why = last(out);
     let why = why.strip_prefix("agent-queue: ").unwrap_or(why);
@@ -449,21 +490,28 @@ fn refusal(out: &str) -> Option<String> {
         None => why,
     };
     let why = why.strip_prefix("could not read its Phases checklist: ")?;
+    Some(row_text(why))
+}
+
+/// `why` as a board row's title takes it: its printable ASCII alone, `#` cut, at most 160 bytes.
+fn row_text(why: &str) -> String {
     let mut s: String = why
         .chars()
         .filter(|c| matches!(c, ' '..='~') && *c != '#')
         .collect();
     s.truncate(160);
-    Some(s)
+    s
 }
 
 /// plan_fix_row: when agent-queue refused the plan's Phases checklist, file one fix(plan) row on the project's
 /// board with the plan's cause (plan_fix_retire closes it once the plan is no orphan), so the plan is fixed once
 /// rather than retried every pass; false when the refusal is anything else or the row could not be filed.
 fn plan_fix_row(plan: &str, project: &str, out: &str) -> bool {
-    let Some(why) = refusal(out) else {
-        return false;
-    };
+    refusal(out).is_some_and(|why| fix_row(plan, project, "refuses its Phases checklist", &why))
+}
+
+/// Files the plan's fix(plan) row, which says agent-queue `refuses` it and why; false when it could not be.
+fn fix_row(plan: &str, project: &str, refuses: &str, why: &str) -> bool {
     let board = project_board(project);
     if board.is_empty() {
         return false;
@@ -471,7 +519,7 @@ fn plan_fix_row(plan: &str, project: &str, out: &str) -> bool {
     let name = basename(plan);
     let name = name.strip_suffix(".md").unwrap_or(name);
     let title = format!(
-        "fix(plan): {name}: agent-queue refuses its Phases checklist ({why}); fix it, then agent-queue add --plan {plan} #size/s"
+        "fix(plan): {name}: agent-queue {refuses} ({why}); fix it, then agent-queue add --plan {plan} #size/s"
     );
     let cause = plan_cause(plan);
     let r = sys::read(
@@ -496,7 +544,7 @@ fn plan_fix_row(plan: &str, project: &str, out: &str) -> bool {
     match r.code {
         0 | 3 | 4 => {
             sys::logline(&format!(
-                "filed a fix row for {}: agent-queue refuses its Phases checklist",
+                "filed a fix row for {}: agent-queue {refuses}",
                 basename(plan)
             ));
             true
@@ -525,6 +573,24 @@ mod tests {
             refusal("agent-queue: cannot hold orphan-p3 on the board"),
             None
         );
+    }
+
+    #[test]
+    fn a_held_add_is_kept_while_it_waits_and_ends_filed_refused_or_stuck() {
+        let (soon, late) = (Duration::from_secs(60), RETRY_FOR);
+        let held = "agent-queue: /p/a.md waits on its epic: new proposal in inbox-triage";
+        assert_eq!(retried(0, "queued a-p1", true, late), Retried::Filed);
+        assert_eq!(
+            retried(EX_HELD, "held a-p2 -> level:lv-2", true, soon),
+            Retried::Filed
+        );
+        assert_eq!(retried(EX_FINISHED, "", true, soon), Retried::Filed);
+        // an epic may wait in triage for any time
+        assert_eq!(retried(EX_HELD, held, true, late), Retried::Waits);
+        assert_eq!(retried(1, "was dropped", false, late), Retried::Refused);
+        // a lock timeout is tried again, a failure that lasts gets an owner
+        assert_eq!(retried(75, "lock", true, soon), Retried::Failing);
+        assert_eq!(retried(1, "no such file", true, late), Retried::Stuck);
     }
 
     #[test]

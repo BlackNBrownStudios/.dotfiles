@@ -18,7 +18,7 @@
     "comms": {"writer": ".local/bin/comms-lint", "holds": "comms-lint KPI snapshots"},
     "compact": {"writer": ".local/src/fleet/src/core_cli/compact.rs", "holds": "this machine's pending-compaction markers"},
     "daylog": {"writers": [".local/src/fleet/src/day_log/settings.rs"], "holds": "day-log JSON records, daily and weekly"},
-    "dispatch": {"writers": [".local/src/fleet/src/dispatch/judging.rs", ".local/src/fleet/src/dispatch/reapplans.rs", ".local/src/fleet/src/dispatch/restorepull.rs", ".local/src/fleet/src/queue/planheld.rs", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom, pane and held plan add records"},
+    "dispatch": {"writers": [".local/src/fleet/src/dispatch/judging.rs", ".local/src/fleet/src/dispatch/reapplans.rs", ".local/src/fleet/src/dispatch/restorepull.rs", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom and pane records"},
     "dreams": {"writer": "private:.local/bin/agentctl-dream", "holds": "the nightly dream sweep's state per project"},
     "evals": {"writers": ["skill:stack-review", "skill:ui-audit", "skill:manual-test"], "holds": "review reports and screenshots per project"},
     "drills": {"writer": ".local/src/fleet/src/node/drill/failover.rs", "holds": "each fleet-node drill failover run's lines, timestamped, as fleet-failover-<holder>-<date>-<time>.txt, so a session that cannot run the drill reads how it went", "lazy": true},

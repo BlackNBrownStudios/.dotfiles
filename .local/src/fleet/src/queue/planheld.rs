@@ -1,13 +1,15 @@
-//! The plan adds the epic gate held, one file each in the dispatch store's `plans-epic-held/`: the words of
+//! The plan adds the epic gate held, one file each in the queue store's `plans-epic-held/`: the words of
 //! an `add --plan` whose `epic: new` proposal had no verdict yet. fleet-dispatch's reap runs them again every
 //! pass (dispatch/reapplans.rs `retry_held`), so the phases are queued once triage files the epic, whoever ran
 //! the add. The approved-plan ledger cannot carry it: a line there is the human's approval, and a headless
 //! session earns none (ar-13267: store-log-segments.md sat a day with its epic filed and no phase queued).
 
-use super::add::Args;
+use super::add::{queue_dir, Args};
+use super::store;
 use agent_core::files;
 use fleet_base::json::{self, text_at, Value};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// One held add.
 pub(crate) struct Held {
@@ -18,8 +20,8 @@ pub(crate) struct Held {
     pub words: Vec<String>,
 }
 
-fn dir() -> PathBuf {
-    agent_core::store::dispatch_dir().join("plans-epic-held")
+fn dir() -> Result<PathBuf, String> {
+    queue_dir().map(|d| d.join("plans-epic-held"))
 }
 
 /// The add `a` of `plan` on `project` as the words to run it again. `--keep` is left out: that phase was
@@ -79,15 +81,25 @@ pub(super) fn hold(a: &Args, plan: &str, project: &str) {
             Value::Arr(all.into_iter().map(Value::Str).collect()),
         ),
     ]);
-    let path = file(&dir(), plan, &a.phase);
-    let wrote = std::fs::create_dir_all(dir())
-        .and_then(|()| files::replace(&path, format!("{}\n", record.to_json())));
-    files::report_write(&path, wrote);
+    match dir() {
+        Ok(d) => {
+            let path = file(&d, plan, &a.phase);
+            let wrote = store::write_record(&path, &format!("{}\n", record.to_json()));
+            files::report_write(&path, wrote);
+        }
+        Err(e) => eprintln!("agent-queue: the held add of {plan} is not recorded: {e}"),
+    }
 }
 
 /// Every held add, in file name order; a file that is no record is said and left.
 pub(crate) fn all() -> Vec<Held> {
-    read(&dir())
+    dir().map_or_else(
+        |e| {
+            eprintln!("agent-queue: the held adds cannot be read: {e}");
+            Vec::new()
+        },
+        |d| read(&d),
+    )
 }
 
 fn read(dir: &Path) -> Vec<Held> {
@@ -128,6 +140,12 @@ pub(super) fn forget(plan: &str) {
 impl Held {
     pub(crate) fn forget(&self) {
         let _ = std::fs::remove_file(&self.file);
+    }
+
+    /// How long ago the gate last held it: each hold writes the record again.
+    pub(crate) fn since_held(&self) -> Duration {
+        let held = std::fs::metadata(&self.file).and_then(|m| m.modified());
+        held.ok().and_then(|t| t.elapsed().ok()).unwrap_or_default()
     }
 
     /// Whether the record still stands: the gate drops it when it refuses the plan ([`forget`]).
