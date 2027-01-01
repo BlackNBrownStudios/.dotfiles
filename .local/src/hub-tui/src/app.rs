@@ -59,6 +59,12 @@ pub const DELIVERABLES_REFRESH: Duration = Duration::from_secs(300);
 /// A Schedules read shells out to systemd and Prometheus for seconds, and a schedule changes by
 /// the hour: agent-web's cache keeps one this long too.
 pub const SCHEDULES_REFRESH: Duration = Duration::from_secs(60);
+/// The floor between two reads of the fleet watch a file event asked for (`Read::paced`). About
+/// 35 Claude sessions write their status file every few seconds between them and the asks are
+/// rewritten as often, while one watch read takes one to two seconds (signals' curl waits up to
+/// 2s), so with no floor the reads ran back to back: half a core (2026-12-31). The first change
+/// after a quiet spell still shows at once; `r` and a tab switch read at once too.
+pub const WATCH_GAP: Duration = Duration::from_secs(15);
 /// A setting changes by hand (agent-web or the `settings` CLI) and no file is watched, so the tick
 /// re-reads the registry this often while the tab is shown; `r` reads it at once.
 pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
@@ -311,8 +317,8 @@ impl BoardFiles {
             watches: hub_core::alerts::watch_dirs().1,
         }
     }
-    fn watch_log(&self) -> PathBuf {
-        self.shepherd.join("watch.log")
+    fn watch_log(&self) -> agent_core::seglog::Log {
+        agent_core::seglog::watch_log(&self.shepherd)
     }
     /// The shepherd's ledger behind Sessions' Shepherd: what is due (`.due`) and the pass lease.
     pub fn is_due_file(&self, p: &Path) -> bool {
@@ -347,13 +353,18 @@ impl BoardFiles {
         hub_core::boards::is_release_snapshot(&self.releases, p)
     }
 
-    /// Whether a changed path is one the board tabs read (the shepherd dir holds other files).
-    pub fn is_board_file(&self, p: &Path) -> bool {
+    /// Whether a changed path is one the fleet watch reads: the fleet state, watch.log or an ask.
+    /// Only the watch is read again for it (`Msg::FleetFiles`), never the day records.
+    pub fn is_fleet_file(&self, p: &Path) -> bool {
         p == self.state
-            || p == self.watch_log()
-            || p.parent() == Some(self.rundowns().as_path())
-                && p.extension().is_some_and(|e| e == "md")
+            || self.watch_log().is_part(p)
             || p.starts_with(&self.asks) && p.extension().is_some_and(|e| e == "md")
+    }
+
+    /// Whether a changed path is one the board tabs read besides the watch: a kept rundown or a
+    /// day record (the shepherd dir holds other files).
+    pub fn is_board_file(&self, p: &Path) -> bool {
+        p.parent() == Some(self.rundowns().as_path()) && p.extension().is_some_and(|e| e == "md")
             || p.parent() == Some(self.daylog.as_path())
                 && p.file_name()
                     .and_then(|n| n.to_str())
@@ -412,8 +423,14 @@ pub enum Msg {
     Tick,
     /// agent-propose wrote a record.
     ProposalFiles,
-    /// A Claude session's status changed; only Home's NEEDS YOU reads it live.
+    /// A Claude session's status changed; only Home's NEEDS YOU reads it live, by a watch read.
     SessionFiles,
+    /// The fleet state, watch.log or an ask changed: the watch is read again, not the day records.
+    FleetFiles,
+    /// A watch read alone (`App::read_watch`), for the boards already read.
+    Watch(Box<Watch>),
+    /// The watch's floor (`WATCH_GAP`) ended with a read asked for inside it.
+    WatchDue,
     Proposals(Box<Result<Vec<Proposal>, String>>),
     /// Home's Since last night (hub_core::briefing::night).
     Night(Box<hub_core::briefing::Night>),
@@ -427,7 +444,7 @@ pub enum Msg {
     JobDir(PathBuf),
     /// The nightly token run wrote a snapshot (`~/.agent/token-usage`): Costs' token folds.
     TokenFiles,
-    /// The fleet state, watch.log or a day record changed.
+    /// A kept rundown or a day record changed.
     BoardFiles,
     /// `hub tab <name> [words]` asked for a page (tabreq.rs); the words name a project to open.
     Tab(Tab, Option<String>),
@@ -565,8 +582,10 @@ pub(crate) struct LogView {
 pub(crate) struct Read {
     busy: bool,
     again: bool,
-    /// A deferred read is on its way (`queue_files`), so another request arms none.
+    /// A deferred read is on its way (`queue_files`, `paced`), so another request arms none.
     armed: bool,
+    /// When the last paced read was let through (`paced`).
+    last: Option<std::time::Instant>,
 }
 
 impl Read {
@@ -798,9 +817,7 @@ pub struct App {
     infra_read: Read,
     jobs_read: Read,
     feed_read: Read,
-    boards_read: Read,
-    /// A board file changed while no page shown draws it (`boards_shown`): read it when one shows.
-    boards_stale: bool,
+    board_reads: boardread::BoardReads,
     reds_read: Read,
     deliverables_read: Read,
     ladder_read: Read,
@@ -857,6 +874,7 @@ mod handle;
 
 mod keys;
 
+mod boardread;
 mod draw;
 mod entered;
 mod queuedue;
@@ -1037,8 +1055,7 @@ impl App {
             infra_read: Read::default(),
             jobs_read: Read::default(),
             feed_read: Read::default(),
-            boards_read: Read::default(),
-            boards_stale: false,
+            board_reads: boardread::BoardReads::default(),
             reds_read: Read::default(),
             deliverables_read: Read::default(),
             ladder_read: Read::default(),
@@ -1085,6 +1102,7 @@ impl App {
             (self.paths.agentctl.clone(), false),
             (self.files.shepherd.clone(), false),
             (self.files.rundowns(), false),
+            (self.files.watch_log().dir().to_path_buf(), false),
             (self.files.daylog.clone(), false),
             (self.queue_dir.clone(), true),
             (self.files.asks.clone(), true),

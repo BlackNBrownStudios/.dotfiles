@@ -6,6 +6,7 @@
 //! built as it is on disk. Each side is compiled (cargo), so a run takes about a minute.
 //! Why: bats feeds hand-made rows; this is the same change read over the real fleet.
 
+use agent_core::scratch::RunDir;
 use fleet_base::json::{self, Value};
 use fleet_base::signals;
 use std::io::Write;
@@ -36,7 +37,7 @@ const CHANGED: i32 = 1; // mechanism: the tool's exit contract
 const DEFAULTS: &str = ".local/src/fleet/src/sessions/defaults.conf";
 
 pub fn main(args: &[String]) -> i32 {
-    // A signal is only recorded, so the run stops at its next step and Tmp's drop removes the
+    // A signal is only recorded, so the run stops at its next step and the scratch dir's drop removes the
     // scratch tree, as the bash's EXIT trap did.
     signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
     let rc = run(args);
@@ -63,23 +64,14 @@ fn go_on() -> Result<(), String> {
 }
 
 /// A scratch directory under the cache, gone with the run.
-struct Tmp(PathBuf);
-
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-impl Tmp {
-    fn new() -> Result<Tmp, String> {
-        let base = agent_core::paths::cache_home().join("fleet-close-diff");
-        let stamp = fleet_base::clock::since_epoch().subsec_nanos();
-        let dir = base.join(format!("{}-{stamp}", std::process::id()));
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("fleet-close-diff: cannot make {}: {e}", dir.display()))?;
-        Ok(Tmp(dir))
-    }
+fn tmp() -> Result<RunDir, String> {
+    let base = agent_core::paths::cache_home().join("fleet-close-diff");
+    RunDir::under(&base, "run").map_err(|e| {
+        format!(
+            "fleet-close-diff: cannot make a dir in {}: {e}",
+            base.display()
+        )
+    })
 }
 
 struct Run {
@@ -108,15 +100,15 @@ fn run(args: &[String]) -> Result<i32, String> {
     };
     let local = fleet_base::checkout::local()?;
     let repo = local.parent().map(Path::to_path_buf).unwrap_or_default();
-    let tmp = Tmp::new()?;
+    let tmp = tmp()?;
     // One copy for both sides: a pass rewrites the document while a side builds, and two reads
     // would report its new facts as verdict changes.
-    let state = tmp.0.join("state.json");
+    let state = tmp.join("state.json");
     std::fs::write(&state, &body).map_err(|e| format!("fleet-close-diff: {e}"))?;
     let r = Run {
         repo,
         state,
-        tmp: tmp.0.clone(),
+        tmp: tmp.to_path_buf(),
         own,
     };
     let doc = json::parse(&String::from_utf8_lossy(&body)).unwrap_or_default();
@@ -187,13 +179,13 @@ impl Run {
             return dir.join(DEFAULTS).is_file();
         }
         fleet_base::status(
-            Command::new("git")
-                .arg("-C")
-                .arg(&self.repo)
-                .args(["cat-file", "-e", &format!("{side}:{DEFAULTS}")])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
+            agent_core::forge::remote::git_cmd(
+                &self.repo,
+                &["cat-file", "-e", &format!("{side}:{DEFAULTS}")],
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
         )
         .is_ok_and(|s| s.success())
     }
@@ -237,10 +229,7 @@ impl Run {
     /// `git -C repo archive rev | tar -x -C tree`.
     fn extract(&self, rev: &str, tree: &Path) -> Result<(), ()> {
         let mut git = fleet_base::spawn(
-            Command::new("git")
-                .arg("-C")
-                .arg(&self.repo)
-                .args(["archive", rev])
+            agent_core::forge::remote::git_cmd(&self.repo, &["archive", rev])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped()),
         )

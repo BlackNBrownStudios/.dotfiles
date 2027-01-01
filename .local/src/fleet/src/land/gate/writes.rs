@@ -204,27 +204,15 @@ impl Ctx {
         )
     }
 
-    /// The merge of the PR at HEAD as M asks, and the queue's wait: its progress live, its verdict line on stderr.
+    /// The merge of the PR at HEAD as M asks, or its enqueue: its progress live, its verdict line on stderr.
     pub fn merge(&self, m: &Merge, head: &str) -> Ran {
         let pr = self.as_pr();
-        let num = |n: i64| n.to_string();
-        let (wait, poll, busy, tries) = (
-            m.wait.to_string(),
-            m.poll.to_string(),
-            m.busy.to_string(),
-            m.tries.to_string(),
-        );
-        let since = m.since.map(num).unwrap_or_default();
-        let handoff = m.handoff.map(num);
-        let mut flags = vec![
-            "--base", m.base, "--method", m.method, "--wait", &wait, "--poll", &poll,
-        ];
-        flags.extend([
-            "--item", m.item, "--busy", &busy, "--tries", &tries, "--since", &since,
-        ]);
+        let poll = m.poll.to_string();
+        let mut flags = vec!["--base", m.base, "--method", m.method, "--poll", &poll];
         flags.extend(
             [
                 ("--queue", m.queue),
+                ("--first", m.first),
                 ("--cross", m.cross),
                 ("--admin", m.admin),
             ]
@@ -232,9 +220,6 @@ impl Ctx {
             .filter(|(_, on)| *on)
             .map(|(f, _)| *f),
         );
-        if let Some(at) = &handoff {
-            flags.extend(["--handoff", at.as_str()]);
-        }
         let body = move || {
             let (rc, why) = queue::merge(&pr, head, m);
             if !why.is_empty() {

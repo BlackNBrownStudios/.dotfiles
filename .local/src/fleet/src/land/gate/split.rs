@@ -47,7 +47,7 @@ fn others(c: &Ctx, hits: &[Value]) -> Vec<String> {
 
 fn search(c: &Ctx, store_ok: bool) -> open_prs::Ctx {
     open_prs::Ctx {
-        pr_ref: c.pr_ref.clone(),
+        pr_ref: c.bare_ref(),
         fj: c.fj.clone(),
         pub_dir: c.pub_dir.clone(),
         priv_dir: c.priv_dir.clone(),
@@ -76,13 +76,30 @@ pub fn item_pr(c: &Ctx, owner: &str) -> Result<Option<String>, String> {
     naming(c, Some(owner)).map(|hits| private_pr(&hits, &c.item).map(full))
 }
 
+/// The number of each open PR of REPO, the other dotfiles repo, whose first "Item:" line names the item, on the forge
+/// that repo lives on.
+pub(super) fn item_prs(c: &Ctx, repo: &str) -> Result<Vec<String>, String> {
+    let hits = naming(c, None)?;
+    let forge = if repo == ".dotfiles" { "gh" } else { "fj" };
+    let of = half(&hits, &c.item, forge, repo);
+    Ok(of.into_iter().map(|p| text(p, "number")).collect())
+}
+
 /// The first of HITS that is a Forgejo .dotfiles-private PR whose first "Item:" line names ITEM.
 fn private_pr<'a>(hits: &'a [Value], item: &str) -> Option<&'a Value> {
-    hits.iter().find(|p| {
-        first_item(p) == item
-            && text(p, "forge") == "fj"
-            && repo(p).to_lowercase().ends_with("/.dotfiles-private")
-    })
+    half(hits, item, "fj", ".dotfiles-private")
+        .into_iter()
+        .next()
+}
+
+/// The PRs among HITS of the repo named NAME on FORGE whose first "Item:" line names ITEM.
+fn half<'a>(hits: &'a [Value], item: &str, forge: &str, name: &str) -> Vec<&'a Value> {
+    let named = |p: &&Value| {
+        let of = repo(p);
+        let bare = of.rsplit_once('/').map_or("", |(_, r)| r);
+        first_item(p) == item && text(p, "forge") == forge && bare.eq_ignore_ascii_case(name)
+    };
+    hits.iter().filter(named).collect()
 }
 
 /// The slug on a PR body's first "Item:" line, "" with none, as own_item reads it.
@@ -105,7 +122,7 @@ fn full(pr: &Value) -> String {
 /// PR is the one this landing merges.
 fn mine(c: &Ctx, pr: &Value) -> bool {
     let forge = if c.fj.is_empty() { "gh" } else { "fj" };
-    text(pr, "forge") == forge && full(pr).eq_ignore_ascii_case(&c.pr_ref)
+    text(pr, "forge") == forge && full(pr).eq_ignore_ascii_case(&c.bare_ref())
 }
 
 /// Refuse a full landing while the PRs OPEN are, naming the way out: this PR --partial, then the others, the last with
@@ -270,6 +287,13 @@ mod tests {
             full(private_pr(&hits, "a").unwrap()),
             "Me/.Dotfiles-Private#7"
         );
+        // the public half is the GitHub one, whatever Forgejo holds under that name
+        let public = [&others[..], &[pr("org/.dotfiles", 8, "gh", "Item: a")]].concat();
+        let of: Vec<_> = half(&public, "a", "gh", ".dotfiles")
+            .into_iter()
+            .map(full)
+            .collect();
+        assert_eq!(of, ["org/.dotfiles#8"]);
     }
 
     #[test]
@@ -293,6 +317,24 @@ mod tests {
         ];
         assert_eq!(others(&c, &hits), ["o/r#7"]);
         assert!(mine(&c, &hits[0]) && !mine(&c, &hits[1]));
+    }
+
+    /// An adopted Forgejo PR's ref carries its host (ar-12883): the search asks for its owner, not the host, and the
+    /// PR is still this landing's. NEGATIVE CONTROL: the host was searched as the owner, a Forgejo 400.
+    #[test]
+    fn a_host_prefixed_ref_searches_its_owner_and_is_still_this_pr() {
+        let c = Ctx {
+            pr_ref: "git.example/o/r#7".into(),
+            fj: "git.example/o/r".into(),
+            ..Ctx::default()
+        };
+        assert_eq!(search(&c, false).pr_ref, "o/r#7");
+        assert!(mine(&c, &pr("o/r", 7, "fj", "")));
+        let bare = Ctx {
+            pr_ref: "o/r#7".into(),
+            ..Ctx::default()
+        };
+        assert_eq!(bare.bare_ref(), "o/r#7");
     }
 
     /// ar-7279: an open PR whose first "Item:" line names the item stops a full landing, naming #42 --partial first and

@@ -67,5 +67,8 @@ pub(crate) fn inbox_changed(p: &Profile) {
     if let Some(dir) = flag.parent() {
         let _ = fs::create_dir_all(dir);
     }
-    let _ = fs::write(&flag, format!("{}\n", chrono::Local::now().to_rfc3339()));
+    agent_core::files::report_write(
+        &flag,
+        fs::write(&flag, format!("{}\n", chrono::Local::now().to_rfc3339())),
+    );
 }

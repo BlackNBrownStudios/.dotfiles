@@ -123,6 +123,51 @@ JSON
   assert_equal "$(sig 'Unit tests' why)" "job container gone from its pod (container hook)"
 }
 
+@test "a job whose container hook the kube API refused is infra with its own reason: the annotations of dotfiles job 141995487422 (ar-13017)" {
+  cat > "$SANDBOX/refused.json" <<'JSON'
+[{"annotation_level":"failure","message":"Executing the custom container implementation failed. Please contact your self hosted runner administrator."},{"annotation_level":"failure","message":"Process completed with exit code 1."},{"annotation_level":"failure","message":"Error: connect ECONNREFUSED 10.43.0.1:443"}]
+JSON
+  kubelet_job "$SANDBOX/refused.json"
+  assert_equal "$(sig 'Unit tests' bucket)" "infra"
+  assert_equal "$(sig 'Unit tests' why)" "kube API refused (container hook)"
+  assert_equal "$(sig 'Unit tests' signature | grep -c 'connect ECONNREFUSED')" "1"
+}
+
+@test "negative control: a refused connection to another address is not the kube API's, so not infra (ar-13017)" {
+  echo '[{"annotation_level": "failure", "message": "Error: connect ECONNREFUSED 127.0.0.1:443"}]' > "$SANDBOX/local.json"
+  kubelet_job "$SANDBOX/local.json"
+  refute [ "$(sig 'Unit tests' bucket)" = "infra" ]
+  assert_equal "$(sig 'Unit tests' why)" ""
+}
+
+# editor_hang <innermost frames> [extra annotation message]: run 106's red job is a gate naming that startup hang.
+editor_hang() {
+  jq -n --arg m "FAIL EditMode  error: editor hung at startup (no log output for 180s) in: $1" --arg x "${2:-}" \
+    '[{annotation_level:"failure",message:"Process completed with exit code 1."},{annotation_level:"failure",message:$m}]
+     + (if $x == "" then [] else [{annotation_level:"failure",message:$x}] end)' > "$SANDBOX/hang.json"
+  kubelet_job "$SANDBOX/hang.json"
+}
+
+@test "an editor hung at startup in a disk read is infra: the stacks of playground jobs 164275723778 and 164281997449 (ar-13215)" {
+  editor_hang 'read <- LocalFileSystemPosix::Read <- LocalFileSystemPosix::Read <- ArtifactFileSystem::Read'
+  assert_equal "$(sig 'editor hung' bucket)" "infra"
+  assert_equal "$(sig 'editor hung' why)" "editor startup stalled in a disk read"
+  editor_hang 'getdents64 <- readdir64 <- SystemNative_ReadDirR <- System.IO.Directory:GetFiles'
+  assert_equal "$(sig 'editor hung' bucket)" "infra"
+}
+
+@test "negative control: an editor hung at startup outside a disk read is not infra, a branch's code can do it (ar-13215)" {
+  editor_hang 'void <- ujob_execute_job <- LocalFileSystemPosix::Read'
+  refute [ "$(sig 'editor hung' bucket)" = "infra" ]
+  assert_equal "$(sig 'editor hung' why)" ""
+}
+
+@test "a test that failed beside a disk hang is the signature and not infra, as in playground job 164260049417 (ar-13215)" {
+  editor_hang 'read <- LocalFileSystemPosix::Read' 'FAIL ShapeCityFloorsPlayTests  ==> 0/1 passed, 1 failed'
+  refute [ "$(sig 'ShapeCityFloorsPlayTests' bucket)" = "infra" ]
+  assert_equal "$(field "[s for s in d['signatures'] if 'editor hung' in s['signature']]")" "[]"
+}
+
 @test "with only the generic exit-code annotation, the same job's log buckets it infra with the kubelet reason (ar-10238)" {
   echo '[{"annotation_level": "failure", "message": "Process completed with exit code 1."}]' > "$SANDBOX/generic.json"
   kubelet_job "$SANDBOX/generic.json" "$REPO_ROOT/tests/fixtures/ci-failures-kubelet-exec/log.txt"

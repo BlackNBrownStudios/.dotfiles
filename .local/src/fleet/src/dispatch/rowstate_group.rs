@@ -3,7 +3,7 @@
 //! rowstate_contract.rs decides the state; this names what is left. The words a surface shows for a
 //! key are the surface's.
 
-use agent_core::board_count::{group_of, DEAD_GATE, NEXT, QUEUED, STARTED};
+use agent_core::board_count::{group_of, ASK, DEAD_GATE, NEXT, QUEUED, STARTED};
 
 /// What stands between a row and its start.
 #[derive(Default)]
@@ -37,8 +37,8 @@ pub(super) struct Group {
 
 /// The gate kinds, the one that says most about a row first: a person's answer, then what clears by
 /// itself. A date is no kind here, since it says least: any other thing in the way comes before it.
-const KINDS: [(&str, &str); 9] = [
-    ("ask/", "ask"),
+const KINDS: [(&str, &str); 10] = [
+    ("ask/", ASK),
     ("rbw/", "secret"),
     // the two holds only the human lifts (Contract::gated)
     ("hold/row-", "held"),
@@ -47,6 +47,7 @@ const KINDS: [(&str, &str); 9] = [
     ("after/", "row"),
     ("pr/", "pr"),
     ("nightly/", "nightly"),
+    ("ci/", "ci"),
     ("outbox/", "outbox"),
 ];
 
@@ -125,7 +126,7 @@ pub(super) fn held(open: Vec<(&str, bool)>, off: bool) -> Group {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::board_count::{ON_HUMAN, PLANNED, SCHEDULED, STUCK};
+    use agent_core::board_count::{PLANNED, SCHEDULED, STUCK};
 
     type Said = (&'static str, &'static str, String);
 
@@ -166,7 +167,7 @@ mod tests {
         assert_eq!(said(&planned), is(PLANNED, "plan", ""));
         assert_eq!(
             read("human", &["ask/a1/line", at]),
-            is(ON_HUMAN, "ask", "a1")
+            is(PLANNED, "ask", "a1")
         );
     }
 
@@ -191,9 +192,9 @@ mod tests {
     fn a_hold_only_the_human_lifts_is_theirs_and_any_other_is_planned() {
         assert_eq!(
             read("human", &["hold/row-gm-1"]),
-            is(ON_HUMAN, "held", "gm-1")
+            is(PLANNED, "held", "gm-1")
         );
-        assert_eq!(read("human", &["hold/human-x"]), is(ON_HUMAN, "held", "x"));
+        assert_eq!(read("human", &["hold/human-x"]), is(PLANNED, "held", "x"));
         assert_eq!(
             read("waits", &["hold/deploy"]),
             is(PLANNED, "hold", "deploy")

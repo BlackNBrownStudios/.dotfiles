@@ -2,6 +2,7 @@
 //! run the way its `net` runs it (origin over ssh with the deploy key, backup through git's own
 //! credential helper, both bounded by ssh's connect timeout and git's low-speed limit).
 
+use agent_core::forge::remote::git_cmd;
 use std::path::Path;
 use std::process::Command;
 
@@ -98,7 +99,7 @@ pub(crate) fn ssh_cmd(remote: &str, key: &str, mux: bool) -> String {
 
 /// store-remote.sh's `net`: git for `remote`, its arguments still to add.
 pub(crate) fn net(remote: &str, key: &str, mux: bool) -> Command {
-    let mut g = Command::new("git");
+    let mut g = git_cmd("", &[]);
     g.env("GIT_TERMINAL_PROMPT", "0").args([
         "-c",
         "maintenance.reflog-expire.auto=0",

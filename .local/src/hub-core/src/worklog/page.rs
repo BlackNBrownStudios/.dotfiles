@@ -27,10 +27,7 @@ pub fn cols() -> Vec<Col> {
 /// The section: `rows` are the page the window and the view keep, `table` its summary, `today`
 /// the `YYYY-MM-DD` the window was cut on.
 pub fn section(errors: &[Shown], rows: &[&Row], table: Summary, today: &str) -> Section {
-    let mut parts: Vec<Part> = errors
-        .iter()
-        .map(|e| Part::line(&format!("unread: {}", e.full()), Tone::Warn))
-        .collect();
+    let mut parts = crate::home_view::errors(errors).parts;
     parts.push(Part::table(Table {
         id: "work",
         hint: HINT,
@@ -54,14 +51,14 @@ pub fn section(errors: &[Shown], rows: &[&Row], table: Summary, today: &str) -> 
 fn row(r: &Row, today: &str) -> ViewRow {
     let at = super::at(r).unwrap_or("");
     ViewRow::of(vec![
-        Cell::tone(r.r#type.as_deref().unwrap_or(""), Tone::Dim),
+        Cell::tone(r.wire.r#type.as_deref().unwrap_or(""), Tone::Dim),
         Cell {
             href: r
                 .task_key()
                 .map(|k| crate::links::Link::to(crate::links::Kind::Row, k).href()),
             ..Cell::new(&r.title.full().replace(['\t', '\n'], " "))
         },
-        Cell::new(r.project.as_deref().unwrap_or("")),
+        Cell::new(r.wire.project.as_deref().unwrap_or("")),
         pr(r),
         state(r),
         Cell::tone(r.plan.as_deref().unwrap_or(""), Tone::Dim),
@@ -172,8 +169,8 @@ mod tests {
             cell(1, 7)
         );
         assert!(
-            matches!(&s.parts[0], Part::Line { .. }),
-            "the unread line leads"
+            matches!(&s.parts[0], Part::Tiles { tiles } if tiles[0].tone == Tone::Warn),
+            "the unread panel leads"
         );
     }
 

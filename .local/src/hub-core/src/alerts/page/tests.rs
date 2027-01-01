@@ -286,8 +286,14 @@ fn history_shows_the_spool_and_its_flush_only_where_the_spool_is_read() {
     let p = page(&a, &o);
     let s = section(&p, "history");
     let said = texts(s);
-    assert_eq!(said[0], "2 pages waiting for ntfy");
-    assert!(said[1].starts_with("+4 older on "), "{said:?}");
+    let Part::Tiles { tiles } = &s.parts[0] else {
+        panic!("pending pages tile")
+    };
+    assert_eq!(
+        (tiles[0].label.full(), tiles[0].value.full(), tiles[0].tone),
+        ("Waiting for ntfy", "2", Tone::Warn)
+    );
+    assert!(said[0].starts_with("+4 older on "), "{said:?}");
     assert_eq!((ctls(s)[0].ctl, ctls(s)[0].count), ("flush", Some(2)));
     let t = tables(s);
     assert_eq!((t[0].id, t[0].rows.len()), ("al-p", 2));

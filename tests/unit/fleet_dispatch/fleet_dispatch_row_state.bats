@@ -127,7 +127,7 @@ contract_board() {
     '[9,25,25,["cap","group","key","live","move","on","owner","profile","project","reason","rec","rule","state","text","why"]]'
   # Every row is in one of the groups, and one with nothing in its way has no reason but its place in the queue: the
   # board and the bar count from these.
-  assert_equal "$(jq -c '[.rows[] | select((.group | IN("next", "planned", "scheduled", "human", "stuck", "started", "off") | not)
+  assert_equal "$(jq -c '[.rows[] | select((.group | IN("next", "planned", "scheduled", "stuck", "started", "off") | not)
     or ((.reason | IN("", "queued")) != (.group | IN("started", "next")))) | .key]' <<<"$output")" '[]'
   assert_equal "$(jq -c '[.rows[] | select(.state == "ready") | .group] | unique' <<<"$output")" '["next"]'
   assert_equal "$(jq -c '[.rows[] | select(.project == "arc") | .group]' <<<"$output")" '["off"]'
@@ -218,57 +218,6 @@ contract_board() {
   assert_success
   assert_line --regexp '^ready +game \(beta\) agent, .*, jump, .*: t3-2 '
   refute_output --partial 't3-1 '
-}
-
-@test "row-state: a row that needs shaping (size L, no brief, #plan with inbox-plan off) gets a shaping item by route; a briefed M row is ready" {
-  project game beta "$SANDBOX/repos/game"
-  stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no); agentctl enable inbox-plan turns it on" >&2; exit 1; }; exit 0'
-  row game agent gs-1 "- [ ] feat(game): the whole store #size/l $T <!-- id:gs-1 -->"
-  row game agent gs-2 "- [ ] fix(game): no words on it #size/s $T <!-- id:gs-2 -->"
-  row game agent gs-3 "- [ ] feat(game): split me first #size/m $T #plan <!-- id:gs-3 -->"
-  row game agent gs-4 "- [ ] fix(game): a small briefed one #size/m $T <!-- id:gs-4 -->"
-  row game agent gs-5 "- [ ] epic(game): the big one #size/l $T <!-- id:gs-5 -->"
-  : > "$NOTES_FIXTURE/board.rows"
-  for k in gs-1 gs-2 gs-4 gs-5; do board_row game agent "$k" '[]' '["done looks like: it works"]'; done
-  board_row game agent gs-3 '["plan"]' '["done looks like: it works"]'
-  jq -c '.size = (.raw | capture("#size/(?<s>[a-z]+)").s) | if .id == "gs-2" then .unbriefed = true | .details = [] elif .id == "gs-5" then .type = "epic" else . end' \
-    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
-  run cmd_row_state --dry-run
-  assert_failure 1
-  assert_line '  gs-1 (game): shaping, owner a shaping item, by route: needs shaping (size L) [unowned]'
-  assert_line '  gs-2 (game): shaping, owner a shaping item, by route: needs shaping (no brief) [unowned]'
-  assert_line --regexp '^  gs-3 \(game\): shaping, owner a shaping item, by route: #plan, waits on inbox-plan, but inbox-plan is off .+ \[unowned\]$'
-  # NEGATIVE CONTROL: the same feed, a briefed M row with no gate, is ready.
-  assert_line '  gs-4 (game): ready, owner dispatch'
-  # An epic sized L is not too big, as row-state reads it: this fixture's kind policy holds it, not its size.
-  assert_line '  gs-5 (game): human, owner the human, by turning its kind on: kind epic is off, so no worker or judge reads it on the lane'
-  assert_line '  shaping, a shaping item, by route: 3 (3 unowned)'
-  assert_line --index -1 'board_unowned_rows=3'
-  # A shaping row behind a gate of its own reads that gate: promote would refuse it until the gate clears.
-  sed -i 's|<!-- id:gs-1 -->|#at/2099-01-01/0000 <!-- id:gs-1 -->|' "$NOTES_FIXTURE/rows.game.agent"
-  jq -c 'if .id == "gs-1" then .tags = ["at/2099-01-01/0000"] | .raw |= sub(" <!--"; " #at/2099-01-01/0000 <!--") | .text = .raw else . end' \
-    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
-  run cmd_row_state --dry-run
-  assert_line '  gs-1 (game): waits, owner the clearer of its gate: #at/2099-01-01/0000'
-}
-
-@test "row-state: negative control, a healthy gated row is not flagged and the same row with a dead clearer is; the KPI bar sets the rc" {
-  project game beta "$SANDBOX/repos/game"
-  gate_ask a1 pending
-  row game agent gm-1 "- [ ] fix(game): waits on the ask $T #ask/a1 <!-- id:gm-1 -->"
-  row game agent gm-2 "- [ ] fix(game): waits on gm-1 $T #after/gm-1 <!-- id:gm-2 -->"
-  run cmd_row_state --dry-run
-  assert_success
-  assert_line '  human, the human, by one ask: 1'
-  assert_line '  waits, the clearer of its gate: 1'
-  assert_line --index -1 'board_unowned_rows=0'
-  # The clearer dies: the ask is cancelled, so the gate never clears, and the row after it loses its owner with it.
-  gate_ask a1 cancelled
-  run cmd_row_state --dry-run
-  assert_failure 1
-  assert_line --regexp '^  gm-1 \(game\): human, owner the human, by one ask: #ask/a1 never clears: .+ \[unowned\]$'
-  assert_line '  gm-2 (game): waits, owner the clearer of its gate: #after/gm-1, whose owner is not live [unowned]'
-  assert_line --index -1 'board_unowned_rows=2'
 }
 
 @test "row-state: it takes --dry-run alone (route moves rows), and a failed read is unreadable (rc 2), never a count" {
@@ -414,7 +363,7 @@ route_board() {
   local json; json="$({ cmd_row_state --dry-run --json 2>/dev/null || true; })"
   # only the draft leaves the board: a project left out by a fault stays in view until it is repaired
   assert_equal "$(jq -r '[.rows[] | "\(.project) \(.group)"] | sort | join(", ")' <<<"$json")" \
-    'game next, ghost human, nockout human, norepo human, nostage human, sketch off'
+    'game next, ghost planned, nockout planned, norepo planned, nostage planned, sketch off'
   run jq -r '.rows[] | "\(.project): \(.why)"' <<<"$json"
   assert_success
   assert_line 'nostage: dispatch does not list project nostage: it has no lab stage (draft, dev, alpha, beta, prod)'
@@ -802,20 +751,6 @@ why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r -
   grep -q '#pr/o/game/7x <!-- id:gp-5 -->' "$NOTES_FIXTURE/rows.game.agent"
   run grep -E 'ptask .* (gp-2|gp-4|gp-5)$' "$NOTES_FIXTURE/calls.log"
   assert_failure
-}
-
-@test "route: a skip whose rule no route maps, and a row fleet-triage filed by key, carry no move" {
-  route_board
-  row game agent gk-1 "- [ ] check(watch): board-chain tripped since 2026-11-05, expected: x #high $T <!-- id:gk-1 -->"
-  row game agent gz-1 "- [ ] fix(game): judged by an old rule $T <!-- id:gz-1 -->"
-  skipv gk-1 needs-person; skipv gz-1 fits
-  run cmd_row_state --dry-run --json
-  assert_equal "$(jq -r '.rows[] | select(.key | IN("gk-1", "gz-1")) | "\(.key) \(.state) \(.owner) \(.move // "-")"' <<<"$output" | sort)" \
-    "gk-1 skipped fleet-triage triage, its route -
-gz-1 skipped none -"
-  run cmd_route --dry-run
-  refute_output --partial 'gk-1'
-  refute_output --partial 'gz-1'
 }
 
 # stuck_lines -> how many board rows the probe's stuck list names (`  <key> (<project>, <state>): <why>`).

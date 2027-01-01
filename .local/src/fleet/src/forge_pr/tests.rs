@@ -8,15 +8,7 @@ fn sys(s: &Scratch) -> Sys {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let st = fleet_base::status(
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args),
-    )
-    .unwrap();
-    assert!(st.success(), "git {args:?}");
+    agent_core::git_fixture::git(dir, args);
 }
 
 #[test]
@@ -107,6 +99,35 @@ fn a_github_view_prints_jq_and_tells_a_lost_pr_from_an_unread_one() {
         five.err
     );
     assert_eq!(view("2").err, "");
+}
+
+#[test]
+fn open_lists_a_github_repos_prs_in_one_read() {
+    let s = Scratch::new("forge-open");
+    let sys = sys(&s);
+    let x = Script::new();
+    x.on(
+        "gh pr list -R o/r --state open --limit 200 --json number,state,statusCheckRollup -q .[] | select((.statusCheckRollup // []) | length < 100) | tojson",
+        0,
+        "{\"number\":1}\n{\"number\":2}\n",
+        "",
+    )
+    .on("gh pr list -R o/held ", 75, "", "gh: backing off until 23:07:39\n");
+    let open = |repo: &str| verb(&["open", repo, "", "state,statusCheckRollup"], &sys);
+    let both = open("o/r");
+    assert_eq!(
+        (both.code, both.out.lines().count()),
+        (0, 2),
+        "{:?}",
+        x.log()
+    );
+    let held = open("o/held");
+    assert_eq!((held.code, held.out.as_str()), (1, ""));
+    assert!(
+        held.err.contains("backing off until 23:07:39"),
+        "{}",
+        held.err
+    );
 }
 
 #[test]

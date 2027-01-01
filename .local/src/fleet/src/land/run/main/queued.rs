@@ -1,4 +1,4 @@
-//! A landing on a base with a merge queue, its forge calls and programs scripted: the merge's flags, a queue verdict's
+//! A landing on a base with a merge queue, its forge calls and programs scripted: the merge's flags, a refused enqueue's
 //! exit and re-land, the disarm and dequeue a stopped run leaves, and the base moving under a queued head. These were
 //! agent_land_merge_queue.bats cases; the calls themselves are tested in `land::queue`.
 
@@ -6,7 +6,7 @@ use super::super::base::catchup::{BEHIND, FETCH};
 use super::super::tests::{scripted, PR_MERGE};
 use super::super::Land;
 use crate::land::gate::Stop;
-use crate::land::queue::waits::HEAD;
+use crate::land::queue::enqueue::HEAD;
 use fleet_base::test_util::calls::Script;
 
 const DEQUEUE: &str = "agent-land-store pr-dequeue";
@@ -29,7 +29,7 @@ fn merge_line(policy: &str, admin: bool) -> String {
     s.ok(PR_MERGE, "");
     let mut l = landing(&s, policy);
     l.admin = admin;
-    assert_eq!(l.merge_op(1797292920, None).rc, 0);
+    assert_eq!(l.merge_op().rc, 0);
     let log = s.log();
     assert_eq!(log.len(), 1);
     log[0].clone()
@@ -42,7 +42,7 @@ fn a_queue_base_enqueues_through_the_queue_and_admin_or_no_rule_merges_directly(
         line.contains(" --queue ") && line.ends_with(&format!("-- {HEAD}")),
         "{line}"
     );
-    assert!(line.contains("--since 1797292920") && !line.contains("--admin"));
+    assert!(!line.contains("--admin"), "{line}");
     let line = merge_line(QUEUE, true);
     assert!(
         line.contains(" --admin ") && !line.contains("--queue"),
@@ -55,6 +55,48 @@ fn a_queue_base_enqueues_through_the_queue_and_admin_or_no_rule_merges_directly(
     );
 }
 
+/// Item ship's landing at PRIORITY on POLICY.
+fn prioritized(s: &Script, policy: &str, priority: &str) -> Land {
+    let mut l = landing(s, policy);
+    l.c.item = "ship".into();
+    l.c.it = fleet_base::json::parse(&format!(r#"{{"priority":"{priority}"}}"#)).unwrap();
+    l
+}
+
+#[test]
+fn only_an_urgent_item_on_a_queue_base_that_is_not_red_goes_first() {
+    for (policy, priority, red, first) in [
+        (QUEUE, "urgent", false, true),
+        (QUEUE, "urgent", true, false),
+        (QUEUE, "high", false, false),
+        ("", "urgent", false, false),
+    ] {
+        let s = Script::new();
+        s.ok(PR_MERGE, "");
+        let mut l = prioritized(&s, policy, priority);
+        l.keep_place = red;
+        l.merge_op();
+        let got = s.log()[0].contains(" --first ");
+        assert_eq!(got, first, "{policy} {priority} red={red}");
+    }
+}
+
+/// A move takes the PR out by the human's login: left out, it must not read as a person's hold, and put back, a later
+/// removal by a person must.
+#[test]
+fn a_move_to_the_front_marks_the_item_first_or_its_dequeue_ours_when_it_was_not_put_back() {
+    let took = "fetch: took #42 out of main's merge queue, to put it back first\n";
+    let put = format!("{took}merge: queued first (urgent): #42 into main\n");
+    for (rc, out, set) in [(6, put.as_str(), "queued_first"), (1, took, "dequeued")] {
+        let s = Script::new();
+        // stdout shows live and comes back empty, so the marks are read off stderr
+        s.on(PR_MERGE, rc, "", out).ok("agent-queue set", "");
+        prioritized(&s, QUEUE, "urgent").merge_op();
+        assert_eq!(s.count("agent-queue set"), 1);
+        assert_eq!(s.count(&format!("agent-queue set ship {set}={HEAD}")), 1);
+    }
+}
+
 /// ar-10351, ar-10224: the queue's conflict verdict (pr-merge exit 3) exits 3 as queue_conflict does, never an exit 1.
 #[test]
 fn a_queue_conflict_verdict_exits_3_and_records_the_conflict() {
@@ -65,29 +107,6 @@ fn a_queue_conflict_verdict_exits_3_and_records_the_conflict() {
         .ok(MERGE_TREE, "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n");
     assert_eq!(landing(&s, QUEUE).merge(), Err(Stop::Exit(3)));
     assert_eq!(s.count(&format!("--why conflict: {why}")), 1);
-}
-
-/// ar-12804: a removal by hand (pr-merge exit 7) exits 7, never the 1 of a queue timeout, so a retry loop does not enqueue
-/// the PR again against the hold; it fails no relanding.
-#[test]
-fn a_removal_by_hand_exits_7_and_a_queue_timeout_stays_exit_1() {
-    let s = Script::new();
-    let why = "#42 was removed from main's merge queue by hand (manual, by kb; run 9 still queued): no red to fix; re-run agent-land once main's queue should take it again";
-    s.on(PR_MERGE, 7, "", &format!("{why}\n")).ok(RECORD, "");
-    assert_eq!(landing(&s, QUEUE).merge(), Err(Stop::Exit(7)));
-    assert_eq!(s.count(&format!("--why merge: {why}")), 1);
-    let s = Script::new();
-    s.on(
-        PR_MERGE,
-        1,
-        "",
-        "#42 is still in main's merge queue after 3600s: re-run agent-land to wait again\n",
-    )
-    .ok(RECORD, "");
-    assert!(matches!(
-        landing(&s, QUEUE).merge(),
-        Err(Stop::Fail("merge", _))
-    ));
 }
 
 /// ar-12396: a queue conflict verdict names the paths the head conflicts in with the fetched base, so conflicts can

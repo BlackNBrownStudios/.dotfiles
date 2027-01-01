@@ -630,6 +630,14 @@ pub fn load(file: &Path) -> Result<Gate> {
     serde_json::from_str(&raw).with_context(|| format!("parsing the gate {}", file.display()))
 }
 
+/// The batch's gate when it has one; with none, the batch must name its pass.
+pub fn or_pass(gate: Option<&Path>, batch: &Path) -> Result<Option<Gate>> {
+    if gate.is_none() {
+        knowledge::require_pass(batch)?;
+    }
+    gate.map(load).transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

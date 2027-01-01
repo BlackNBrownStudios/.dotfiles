@@ -5,9 +5,7 @@
 use agent_core::factory::{self, Facts, Gates, CHECKS, LEADS};
 
 use super::{Gate, Land};
-use crate::land::gate::{
-    die, hold, item, overlay, pin, quarantine, review, split, tree, validate, Stop,
-};
+use crate::land::gate::{die, hold, item, pin, quarantine, review, split, tree, validate, Stop};
 
 type Step = fn(&mut Land) -> Gate;
 
@@ -26,7 +24,7 @@ fn step(name: &str) -> Option<Step> {
         "deploy-cmd" => |l| tree::deploy_cmd(&l.c),
         "dups" => |l| tree::dups(&l.c),
         CHECKS => Land::checks_gate,
-        "overlay" => |l| overlay::gate(&l.c),
+        "overlay" => Land::overlay_gate,
         "protected" => Land::protected_gate,
         "second-review" => |l| match &l.def {
             Some(def) => validate::gate(&mut l.c, def),
@@ -35,7 +33,7 @@ fn step(name: &str) -> Option<Step> {
                 die("the factory definition was not read, so whether a review is due is unknown")
             }
         },
-        "redmain" => Land::red_main_wait,
+        "redmain" => Land::red_main,
         _ => return None,
     };
     Some(f)

@@ -26,6 +26,7 @@ mod prom;
 mod prompt;
 mod proof;
 mod sandbox;
+mod seglog;
 mod session;
 pub(crate) mod settings;
 pub mod state;
@@ -40,7 +41,7 @@ use fleet_base::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, forge, git-release, hosts, judge, machine-mode, merge-proof, plans, pr-ci, project, prom, prompt, proof, sandbox, seglog, live, transcript, state, settings, store-sync, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -86,6 +87,7 @@ pub fn run(args: &[String]) -> i32 {
         "prompt" => prompt::run(rest),
         "proof" => proof::run(rest),
         "sandbox" => sandbox::run(rest),
+        "seglog" => seglog::run(rest),
         "live" => session::live(rest),
         "transcript" => session::transcript(rest),
         "state" => state::run(rest),
@@ -124,7 +126,7 @@ mod tests {
         assert_eq!(code(&["prom", "q"]), EX_USAGE);
         assert_eq!(code(&["prom", "range", "up", "1", "2"]), EX_USAGE);
         assert_eq!(code(&["telemetry"]), EX_USAGE);
-        assert_eq!(code(&["telemetry", "attr"]), EX_USAGE);
+        assert_eq!(code(&["telemetry", "env", "extra"]), EX_USAGE);
         assert_eq!(code(&["telemetry", "launch-env"]), EX_USAGE);
         assert_eq!(code(&["telemetry", "launch-env", "on", "dir"]), EX_USAGE);
         assert_eq!(code(&["plans"]), EX_USAGE);

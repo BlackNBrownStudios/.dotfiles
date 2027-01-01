@@ -316,6 +316,9 @@ fn no_yes_no_change_an_n_and_a_closed_stdin() {
         assert_eq!(unjam(&["7"]), 1, "{answer:?}");
         assert!(said(&s, "nothing was changed"));
         assert_eq!(s.count("tty Merge #7 now?"), 1);
+        // the price comes before the question, and reads the front build no second time
+        assert!(says(&s, "A forced merge restarts every build in flight"));
+        assert_eq!(s.count("check-runs"), 1);
         assert!(steps(&s).is_empty());
     }
 }
@@ -335,6 +338,8 @@ fn an_agent_and_the_humans_own_claude_session_are_refused_and_given_the_humans_c
             "{:?}",
             s.said()
         );
+        // an agent hands the price over with the command
+        assert!(says(&s, "A forced merge restarts every build in flight"));
         assert_eq!(unjam(&["--close"]), 1);
         assert!(says(
             &s,

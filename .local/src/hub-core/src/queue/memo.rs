@@ -285,9 +285,9 @@ impl Memo {
 
     /// From now on `today` is keyed on the day alone, so it answers its kept read until the TTL
     /// lapses however many store or board writes come in: this process lists the queue at most
-    /// once per TTL. Only the interactive hub calls it (`tui`): every queue write wakes it, the
+    /// once per TTL. The hub calls it: every queue write wakes the interactive one (`tui`), the
     /// fleet writes the store several times a minute, and its 6 lists in 20 s cost 2 to 4 CPU-s
-    /// each. agent-web keeps a read per write, since a page loaded after a POST must
+    /// each; a printed page (`print_once`) is one picture of the queue. agent-web keeps a read per write, since a page loaded after a POST must
     /// show it.
     pub fn hold(&self) {
         self.held.store(true, Ordering::Relaxed);

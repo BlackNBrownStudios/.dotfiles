@@ -117,7 +117,7 @@ pub fn state_with(
         return state;
     }
     live_waits(&mut state, live);
-    dialogs(&mut state, agent_core::session::jsonl_path);
+    dialogs(&mut state);
     // One read of the open asks, split by whether the human parked them (`parked_until` is filled
     // only while parked): a pending ask and a parked one are two lists of one snapshot, so no ask
     // falls between them as a park expires. The read is in process and cannot fail, so the board
@@ -149,11 +149,18 @@ fn unreadable(state: &mut Value, source: &str) {
 const AT_PROMPT: &str = "waiting on a prompt or permission";
 const PLAN_WAITING: &str = "plan awaiting approval";
 
+/// Whether session row `s` has a dialog open: the kind its row carries (`dialogs`), or the reason that names
+/// one when the row carries none (a dialog the pass has not read yet).
+pub(crate) fn at_dialog(s: &Value) -> bool {
+    s["dialog"].as_str().is_some_and(|d| !d.is_empty())
+        || matches!(s["reason"].as_str(), Some(AT_PROMPT | PLAN_WAITING))
+}
+
 /// Who waits on the human now, over the document's answer from a pass ago: a live agent that has
 /// left what made its row NEEDS ([`answered`]) stops being NEEDS the moment it is answered, and one
 /// at a dialog is NEEDS the moment it opens. Only an open dialog makes a row NEEDS here: an ask held
-/// by a queue item is handed over and stays the pass's call, and so does a row whose every ask the
-/// human parked (agent-core skips a parked ask). A row with no live agent keeps what the pass said,
+/// by a queue item is handed over and stays the pass's call, and so does a row whose every ask is
+/// parked or another session's (the live agent shows neither). A row with no live agent keeps what the pass said,
 /// which is every other machine's: each machine sees only its own agents live, so a correction is
 /// only ever the pass's own read moved forward, never a rule of its own, or the machines count one
 /// state.json differently. A partial read applies to the agents it saw.
@@ -175,7 +182,9 @@ fn live_waits(state: &mut Value, (agents, gaps): (Vec<Agent>, Gaps)) {
                 s["activity"] = a.status.as_str().into();
             }
             Some(s)
-                if s["bucket"] == "NEEDS" && answered(s, a) && !crate::home::waits_on_parked(s) =>
+                if s["bucket"] == "NEEDS"
+                    && answered(s, a)
+                    && !crate::home::no_ask_of_its_own(s) =>
             {
                 s["bucket"] = "WORKING".into();
                 s["reason"] = "answered, the next pass reads where it stands".into();
@@ -211,24 +220,19 @@ fn answered(s: &Value, a: &Agent) -> bool {
     seen_live || s["activity"] != a.status.as_str()
 }
 
-/// Each NEEDS session's open dialog, read live from the end of its transcript (`path`, by session
-/// id and cwd) into the row's `dialog`, so `home::needs` stays pure over this document. A row
-/// whose transcript has nothing pending or cannot be read gets none.
-fn dialogs(state: &mut Value, path: impl Fn(&str, &str) -> PathBuf) {
+/// Each NEEDS session's open dialog, as its row carries it: the pass copies the kind from the
+/// agent-panel row of the machine the session runs on, so every reader takes the one kind and
+/// none reads a transcript it may not have. A plan to approve takes its reason, and a row no
+/// longer NEEDS (answered live) drops a kind the pass read a moment ago.
+fn dialogs(state: &mut Value) {
     let sessions = state.get_mut("sessions").and_then(Value::as_array_mut);
     for s in sessions.into_iter().flatten() {
         if s["bucket"] != "NEEDS" {
-            continue;
-        }
-        let at = path(
-            s["session_id"].as_str().unwrap_or(""),
-            s["cwd"].as_str().unwrap_or(""),
-        );
-        if let Some(q) = agent_core::transcript::open_question_at(&at) {
-            if q.kind == "plan" {
-                s["reason"] = PLAN_WAITING.into();
+            if let Some(o) = s.as_object_mut() {
+                o.remove("dialog");
             }
-            s["dialog"] = q.kind.into();
+        } else if s["dialog"] == "plan" {
+            s["reason"] = PLAN_WAITING.into();
         }
     }
 }
@@ -236,6 +240,11 @@ fn dialogs(state: &mut Value, path: impl Fn(&str, &str) -> PathBuf) {
 /// Where `fleet-sessions` keeps watch.log (`FLEET_SHEPHERD_DIR`).
 pub fn shepherd_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")
+}
+
+/// watch.log there, as the log of segments it is kept as.
+pub fn watch_log() -> agent_core::seglog::Log {
+    agent_core::seglog::watch_log(&shepherd_dir())
 }
 
 /// `fleet-dispatch`'s derived state, out of the autocommitted ~/.agent: `candidates.jsonl`, the

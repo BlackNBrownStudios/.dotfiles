@@ -542,9 +542,9 @@ rule_old_names() {
 }
 
 # RULE 18: a fleet tool's Rust module imports no tool in a higher layer of .config/shape-grow/coupling.conf, runs no
-# tool built from the crate as a program and sources no bash lib, and no file of fleet or fleet-base runs sleep, date, uname,
+# tool built from the crate, itself included, as a program and sources no bash lib, and no file of fleet or fleet-base runs sleep, date, uname,
 # hostname or a fixed jq filter, which std and the fleet and fleet-base modules do. The first three hold past the `upward`,
-# `spawn` and `sourced` debt lines there; the max on such a line is read at rule 5's base too, so a PR cannot raise
+# `spawn`, `self` and `sourced` debt lines there; the max on such a line is read at rule 5's base too, so a PR cannot raise
 # its own. Once each tool is its own
 # crate an upward import is a cycle Cargo cannot build, and a spawn or sourced lib is that coupling by another road
 # (epic ar-10964). tests/lint-layers.py holds the rule; its --self-test is the negative control.
@@ -558,14 +558,14 @@ rule_layers() {
     echo "  Import down a layer or move the shared piece down; call the tool's code, not its binary; port the lib's function or run it as a program; call the function a program's line names. See tests/lint.sh rule 18." >&2
     rc=1
   else
-    echo "house-rules: no fleet tool's Rust imports up a layer, spawns a crate tool or a program std replaces, or sources a bash lib"
+    echo "house-rules: no fleet tool's Rust imports up a layer, spawns a crate tool, itself or a program std replaces, or sources a bash lib"
   fi
 }
 
 # RULE 19: an extern "C" declaration of a Linux-only symbol (memfd_create, inotify, pidfd, epoll...) carries a Linux
 # cfg. macOS has no such symbol, so one ungated line fails the whole crate's link there: the mac-mini built no fleet
-# tool from 2026-12-28, and its git-credential-forgejo answered nothing (hc-2515). CI builds only Linux, so this is
-# the check that holds the mac build; tests/lint-linux-ffi.awk is the match. The planted files are the controls.
+# tool from 2026-12-28, and its git-credential-forgejo answered nothing (hc-2515). CI's macOS
+# check (tests/rust.sh MAC_CHECK) only type-checks, so this holds the link; tests/lint-linux-ffi.awk is the match. The planted files are the controls.
 rule_linux_ffi() {
   lf_plant=$(mktemp -d "$T/plant.XXXXXX")
   printf '%s\n' 'extern "C" {' '    fn dup2(from: i32, to: i32) -> i32;' '    fn memfd_create(name: *const c_char, flags: u32) -> i32;' '}' >"$lf_plant/bad.rs"
@@ -661,6 +661,39 @@ rule_built_copy() {
   fi
 }
 
+# RULE 22: a tool's Rust builds no git command of its own. agent_core::forge::remote::git_cmd (and git, git_via,
+# git_result over it) is the one git client, and agent_core::git_fixture the one a test's throwaway repo uses; about 80
+# hand-built `Command::new("git")` calls with their own private helpers grew in fleet, hub-core and notes-cli before
+# (P9 and P11 of epic ar-12361). An argv a
+# fleet runner runs (`["git", "-C", dir, ...]` under timeout or creds) is the runner's words, not a built command. The
+# planted lines are the controls.
+rule_raw_git() {
+  local rg_re='Command::new\([[:space:]]*"git"' rg_hits rg_rc=0
+  if ! grep -qE "$rg_re" <<<'    let mut c = std::process::Command::new("git");' ||
+    ! grep -qE "$rg_re" <<<'        Command::new( "git").args(["status"])'; then
+    echo "house-rules: FAILED - the raw-git match missed its planted line (tests/lint.sh rule 22 is broken)" >&2
+    rc=1
+  elif grep -E "$rg_re" <<<$'    let c = git_cmd(dir, &["status"]);\n    Command::new("gitleaks");\n    Command::new(git_bin)'; then
+    echo "house-rules: FAILED - the raw-git match took a planted good line (tests/lint.sh rule 22 is broken)" >&2
+    rc=1
+  fi
+  [ "$rc" -eq 0 ] || return
+  rg_hits=$(git grep -nE "$rg_re" -- '*.rs' ':!.local/src/agent-core/src/forge/remote.rs' \
+    ':!.local/src/agent-core/src/git_fixture.rs') || rg_rc=$?
+  # git grep exits 1 for no match; above that the scan itself failed, which is no pass.
+  if [ "$rg_rc" -gt 1 ]; then
+    echo "house-rules: FAILED - the raw-git scan did not run cleanly (git grep status $rg_rc)" >&2
+    rc=1
+  elif [ "$rg_rc" -eq 0 ]; then
+    echo "house-rules: FAILED - Rust builds its own git command:" >&2
+    printf '%s\n' "$rg_hits" | sed 's/^/  /' >&2
+    echo "  Build it with agent_core::forge::remote::git_cmd (or call git, git_result or git_via); a test repo uses agent_core::git_fixture. See tests/lint.sh rule 22." >&2
+    rc=1
+  else
+    echo "house-rules: no Rust builds its own git command"
+  fi
+}
+
 # RULE 23: a doc names no repo file that is gone. tests/lint-doc-paths.py reads the code spans of every tracked
 # Markdown file but CHANGELOG.md that start with .local/, .config/, ./ or ../ and fails one whose path is neither
 # tracked nor ignored (the private overlay's files and build output stay unread). Its --self-test is the negative
@@ -720,34 +753,6 @@ rule_helpers() {
   fi
 }
 
-# RULE 22: Rust test code builds a throwaway git repo through agent_core::git_fixture (fleet-base's `fixtures` turns it
-# on for fleet), never a raw `Command::new("git")` of its own, which drops the identity, the no-signing config or the
-# GIT_DIR a pre-commit hook leaks (P34 of ar-12361 deleted fleet's session copies). It reads fleet's sessions tests;
-# P35 widens it to every crate. The match is tests/lint-test-copy.awk's `git` rule; the planted call is the control,
-# and the same call in production code after a `#[cfg(test)] mod tests;` line the good one.
-rule_git_fixture() {
-  local gf_hits gf_rc
-  gf_hits=$(git ls-files -z -- '.local/src/fleet/src/sessions/*.rs' | xargs -0 -r awk -v rule=git -f tests/lint-test-copy.awk)
-  gf_rc=$?
-  if ! grep -q . <<<"$(awk -v rule=git -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests {\n    fn sh() {\n        Command::new("git").arg("init");\n    }\n}')"; then
-    echo "house-rules: FAILED - the git-fixture match missed its planted call (tests/lint.sh rule 22 is broken)" >&2
-    rc=1
-  elif grep -q . <<<"$(awk -v rule=git -f tests/lint-test-copy.awk <<<$'#[cfg(test)]\nmod tests;\n\nfn top() {\n    Command::new("git").arg("rev-parse");\n}')"; then
-    echo "house-rules: FAILED - the git-fixture match took a planted production call (tests/lint.sh rule 22 is broken)" >&2
-    rc=1
-  elif [ "$gf_rc" -ne 0 ]; then
-    echo "house-rules: FAILED - the git-fixture scan did not run cleanly (status $gf_rc)" >&2
-    rc=1
-  elif [ -n "$gf_hits" ]; then
-    echo "house-rules: FAILED - a Rust test runs git through its own builder:" >&2
-    printf '%s\n' "$gf_hits" | sed 's/^/  /' >&2
-    echo "  Use agent_core::git_fixture::{git, command, run}. See tests/lint.sh rule 22." >&2
-    rc=1
-  else
-    echo "house-rules: every fleet sessions test builds its git repos with agent_core::git_fixture"
-  fi
-}
-
 # RULE 24: Rust test code writes a fake program through agent_core::exec_stub::write_exec (fleet-base's `fixtures`
 # turns it on for fleet), never by setting an exec mode itself: a stub written by hand races another test's fork into
 # ETXTBSY (seen on #6257), which write_exec waits out (P36 of ar-12361 folded about twenty copies). It reads every
@@ -776,13 +781,31 @@ rule_exec_stub() {
   fi
 }
 
+# RULE 25: no shipped Rust drops a file write's failure, or writes back what a swallowed read left empty, without a
+# `// lossy: <why>` comment (epic ar-12361). tests/lint-lost-io.py holds the match and says what it cannot see; its
+# --self-test plants each fault and each good form and is the negative control.
+rule_lost_io() {
+  local li_hits
+  if ! tests/lint-lost-io.py --self-test; then
+    echo "house-rules: FAILED - the lost-write lint's controls (tests/lint-lost-io.py is broken)" >&2
+    rc=1
+  elif ! li_hits=$(tests/lint-lost-io.py); then
+    echo "house-rules: FAILED - a file's content can be lost and nothing says so:" >&2
+    printf '%s\n' "$li_hits" | sed 's/^/  /' >&2
+    echo "  Report the write (agent_core::files::report_write), stop on the failed read, or say why on // lossy:. See tests/lint.sh rule 25." >&2
+    rc=1
+  else
+    echo "house-rules: every file write's failure and every read written back is handled or says why not (// lossy:)"
+  fi
+}
+
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
 rules untraced-source
 py_rules mktemp-owner
-rules redirect-order fork-loop built-copy linux-ffi scratch-copy git-fixture exec-stub
-py_rules dead-code port-ratchet old-names layers doc-paths helpers
+rules redirect-order fork-loop built-copy linux-ffi scratch-copy raw-git exec-stub
+py_rules dead-code port-ratchet old-names layers doc-paths helpers lost-io
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }

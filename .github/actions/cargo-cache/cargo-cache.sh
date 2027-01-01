@@ -19,8 +19,8 @@
 # never stored twice. A tag is <prefix>-<UTC stamp>-<key>, each a 16-hex sha256 of RESTORE_KEYS and
 # KEY (a tag holds 128 characters, a key about 150): an exact restore takes the newest tag of the
 # key, a prefix restore the newest of the restore-keys (none when they are empty), as actions/cache
-# does. cache-hit is true only for an exact key. The registry's retention keeps a repo's 3 newest
-# tags and any pulled in 7 days (home-config apps/ci-registry).
+# does. cache-hit is true only for an exact key. How long a tag stays is the
+# registry's retention, per repo (home-config apps/ci-registry/README.md).
 # A restore or lookup that cannot reach the registry, or a layer whose digest does not match, is a
 # miss with a warning: the job compiles cold, as on any cache miss. A failed save fails the step.
 # One request a run is tried again, when its answer was transient (twice): a job that needs a handed-over
@@ -198,3 +198,4 @@ cache_save() {
 }
 
 case $mode in save) cache_save ;; *) cache_fetch ;; esac
+# Rust or bash: Bash: not agent system (CI and the worker image's build: a job or image-stage step, like the installer, that reads no agent store) | carried by: stays | system: none

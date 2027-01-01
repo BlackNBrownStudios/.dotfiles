@@ -9,6 +9,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use super::Call;
+use crate::calls::Made;
 use fleet_base::json::Value;
 
 mod agy;
@@ -141,8 +142,8 @@ fn replace(mut cmd: Command) -> i32 {
 /// Run a named call's `cmd` with its stdout captured, then record it in calls.jsonl and print the
 /// reply: the exit it ends with. `fold` turns the CLI's own output into the reply calls.jsonl
 /// reads.
-fn record(harness: &str, mut cmd: Command, fold: Option<&dyn Fn(&str) -> String>) -> i32 {
-    recorded(harness, || {
+fn record(made: Made, mut cmd: Command, fold: Option<&dyn Fn(&str) -> String>) -> i32 {
+    recorded(made, || {
         let (rc, out) = run_group(&mut cmd, true);
         let out = String::from_utf8_lossy(&out).into_owned();
         (rc, fold.map_or_else(|| out.clone(), |f| f(&out)))
@@ -182,16 +183,38 @@ fn run_group(cmd: &mut Command, capture: bool) -> (i32, Vec<u8>) {
     (rc, out)
 }
 
-fn recorded(harness: &str, run: impl FnOnce() -> (i32, String)) -> i32 {
+/// What calls.jsonl names this call by, run on `harness` and asking for `model`.
+fn made(call: &Call, harness: &str, model: String) -> Made {
+    let env = &call.env;
+    Made {
+        id: env
+            .filled("AGENTCTL_CALL_ID")
+            .unwrap_or_else(crate::calls::new_id),
+        agent: env.name(),
+        role: call.role.name.clone(),
+        harness: harness.into(),
+        account: call
+            .route
+            .account
+            .as_ref()
+            .map(|(a, _)| a.clone())
+            .unwrap_or_default(),
+        sandbox: match &call.sandbox {
+            Some(_) => call.role.sandbox_profile.clone(),
+            None => String::new(),
+        },
+        model,
+        prompt: env.get("AGENT_PROMPT"),
+        prompt_sha: env.get("AGENT_PROMPT_SHA"),
+    }
+}
+
+/// Run a named call and record it as `made`: the exit it ends with.
+fn recorded(made: Made, run: impl FnOnce() -> (i32, String)) -> i32 {
     let t0 = std::time::Instant::now();
     let (rc, out) = run();
     let ms = t0.elapsed().as_millis() as i64;
-    // What calls.jsonl names the call by, kept out of the harness's own env until it has run.
-    for (k, v) in super::RECORD_ENV.get().into_iter().flatten() {
-        std::env::set_var(k, v);
-    }
-    let (text, rc) =
-        crate::calls::record(harness, &fleet_base::var("AGENTCTL_CALL_ID"), ms, rc, &out);
+    let (text, rc) = crate::calls::record(made, ms, rc, &out);
     if !text.is_empty() {
         println!("{text}");
     }
@@ -199,8 +222,8 @@ fn recorded(harness: &str, run: impl FnOnce() -> (i32, String)) -> i32 {
 }
 
 /// Whether this call is a named one, so recorded.
-fn named() -> bool {
-    !crate::calls::name().is_empty()
+fn named(call: &Call) -> bool {
+    !call.env.name().is_empty()
 }
 
 #[cfg(test)]
@@ -216,6 +239,53 @@ mod tests {
 
     fn s(a: &[&str]) -> Vec<String> {
         a.iter().map(|x| x.to_string()).collect()
+    }
+
+    /// A call of role `observe`, no agent and an empty overlay.
+    pub(super) fn call() -> Call {
+        Call {
+            role: crate::run::role::Role {
+                name: "observe".into(),
+                mcp: "inherit".into(),
+                sandbox_profile: "lane".into(),
+                ..Default::default()
+            },
+            args: Vec::new(),
+            explain: false,
+            sandbox: None,
+            route: Default::default(),
+            env: Default::default(),
+            scrubbed: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_call_is_recorded_by_its_own_values_and_none_reach_the_harness() {
+        let mut c = call();
+        c.env.set("AGENTCTL_AGENT", "judge");
+        c.env.set("AGENTCTL_CALL_ID", "ab12");
+        c.env.set("AGENT_PROMPT", "/p.md");
+        c.route.account = Some(("/acct/b".into(), "claude-acct pick"));
+        let m = made(&c, "claude", "m-1".into());
+        assert_eq!((m.id.as_str(), m.agent.as_str()), ("ab12", "judge"));
+        assert_eq!(
+            (m.role.as_str(), m.account.as_str()),
+            ("observe", "/acct/b")
+        );
+        assert_eq!((m.model.as_str(), m.prompt.as_str()), ("m-1", "/p.md"));
+        // The role's profile is named only when the call runs under it.
+        assert_eq!(m.sandbox, "");
+        c.sandbox = Some("/lane.json".into());
+        assert_eq!(made(&c, "claude", String::new()).sandbox, "lane");
+        let cmd = c.env.command("claude");
+        for k in [
+            "ROLE_NAME",
+            "ROUTE_ACCOUNT",
+            "SANDBOX_FILE",
+            "SANDBOX_PROFILE",
+        ] {
+            assert_eq!(crate::run::env::given(&cmd, k), None, "{k}");
+        }
     }
 
     #[test]

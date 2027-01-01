@@ -228,7 +228,12 @@ impl DataTable {
     /// The state chips with their counts (the one in force in the head style), the query and
     /// the sort.
     pub fn status<R: Row>(&self, rows: &[R], p: Palette) -> Vec<Span<'static>> {
-        let mut out = self.chips(rows, p);
+        self.status_over::<R>(&self.view.states(rows), p)
+    }
+
+    /// [`DataTable::status`] over `chips`, for a table that adds one its rows cannot give.
+    pub fn status_over<R: Row>(&self, chips: &[Chip], p: Palette) -> Vec<Span<'static>> {
+        let mut out = self.chips_of(chips, p);
         out.extend(self.asked::<R>(p));
         out
     }
@@ -251,13 +256,7 @@ impl DataTable {
             .collect()
     }
 
-    /// The state chips with their counts in their hue (`Chip::tone`), the one in force in the
-    /// head style.
-    pub fn chips<R: Row>(&self, rows: &[R], p: Palette) -> Vec<Span<'static>> {
-        self.chips_of(&self.view.states(rows), p)
-    }
-
-    /// [`DataTable::chips`] of chips counted elsewhere (`hub_core::flow::items::kept`); the first
+    /// State chips with their counts in their hue (`Chip::tone`), the one in force in the head style: the first
     /// is on with no chip picked or when it is the one picked.
     pub fn chips_of(&self, chips: &[Chip], p: Palette) -> Vec<Span<'static>> {
         let mut out = vec![];
@@ -315,7 +314,7 @@ mod tests {
     #[test]
     fn a_chip_wears_its_states_hue_only_while_it_holds_a_row() {
         let p = Palette { no_color: false };
-        let chips = DataTable::default().chips(&jobs(), p);
+        let chips = DataTable::default().chips_of(&View::default().states(&jobs()), p);
         let fg = |w: &str| {
             chips
                 .iter()

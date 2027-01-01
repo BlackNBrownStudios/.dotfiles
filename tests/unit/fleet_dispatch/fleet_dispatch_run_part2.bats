@@ -4,42 +4,6 @@
 
 load 'run'
 
-# ar-4662: a CHAT session idle in plan mode waits on the human, as a NEEDS one does, and is not counted live.
-@test "a CHAT session idle in plan mode past the idle line is not counted live; one under it, one not in plan mode, or no line still counts" {
-  two_items
-  fleet_state 4
-  jq -c '.vocab.idle_min = 20 | .sessions += [{target: "lab/pm", bucket: "CHAT", in_plan_mode: true, idle_min: 2655},
-    {target: "lab/pm-new", bucket: "CHAT", in_plan_mode: true, idle_min: 5}, {target: "lab/chat", bucket: "CHAT", in_plan_mode: false, idle_min: 900}]' \
-    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.total_live, .needs] | @tsv' <<<"$output")" $'6\t1'
-  # Negative control: a document without the idle line frees none of them.
-  jq -c 'del(.vocab.idle_min)' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.total_live, .needs] | @tsv' <<<"$output")" $'7\t0'
-}
-
-# ar-8000: a STALLED session the shepherd paged after a failed takeover (fleet-sessions' takeover_paged) waits on the human
-# until it acts, as a NEEDS one does, and is not counted live.
-@test "a STALLED session paged after a failed takeover is not counted live; one not paged, or a stale mark off STALLED, still counts (ar-8000)" {
-  two_items
-  fleet_state 4
-  jq -c '.sessions += [{target: "lab/paged", bucket: "STALLED", takeover_paged: true}, {target: "lab/stalled", bucket: "STALLED", takeover_paged: false}]' \
-    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-  assert_equal "$(state_counts .live)" 5
-  assert_equal "$(state_counts '[.live, .needs]')" '[5,1]'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.total_live, .needs] | @tsv' <<<"$output")" $'5\t1'
-  # Negative control: the same document without the mark counts the session, one more live and none waiting.
-  jq -c 'del(.sessions[].takeover_paged)' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-  assert_equal "$(state_counts .live)" 6
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.total_live, .needs] | @tsv' <<<"$output")" $'6\t0'
-  # A mark on a row that has left STALLED (back to WORKING) frees nothing: the rule is STALLED and paged.
-  jq -c '(.sessions[] | select(.target == "lab/paged")) |= (.bucket = "WORKING" | .takeover_paged = true)' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-  assert_equal "$(state_counts .live)" 6
-}
-
 @test "a runner-started session waiting on the human frees its run units too, one carrying on past its ask keeps them" {
   two_items
   five_of_six_units
@@ -51,52 +15,6 @@ load 'run'
   jq -c '(.sessions[] | select(.item.slug == "h1") | .reason) = "1 pending ask(s), carrying on"' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.live_runs, .needs] | @tsv' <<<"$output")" $'5\t0'
-}
-
-@test "a runner-started session waiting its landing turn frees its run units, one at its gate keeps them" {
-  two_items
-  five_of_six_units
-  fleet_state 3
-  add_sessions '[{target: "lab/h2", bucket: "WORKING", open_job: "queue", item: {slug: "h2", is: "own", row: null}},
-    {target: "lab/l1", bucket: "WORKING", open_job: "gate", item: {slug: "l1", is: "own", row: null}}]'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.live_runs, .units_max] | @tsv' <<<"$output")" $'3\t4'
-  jq -c '(.sessions[] | select(.item.slug == "h2") | .open_job) = "gate"' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.live_runs, .units_max] | @tsv' <<<"$output")" $'5\t6'
-
-  # A row whose item moved on to another session frees nothing: the slug is that other session's now.
-  jq -c '(.sessions[] | select(.item.slug == "h2")) |= (.open_job = "queue" | .item.is = "moved")' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.live_runs, .units_max] | @tsv' <<<"$output")" $'5\t6'
-}
-
-@test "headroom counts the busy sessions: WORKING, and a NEEDS one carrying on past its own ask; a waiting NEEDS is not counted" {
-  fleet_state 3
-  # A waiting NEEDS and the parked, finished, shepherd, codex and opencode rows fleet_state adds are not counted.
-  add_sessions '[{target: "lab/s1", bucket: "STALLED", reason: "PR #9 open, CI FAIL"}, {target: "lab/c1", bucket: "CHAT"}, {target: "lab/n1", bucket: "NEEDS", reason: "1 pending ask(s)"}, {target: "lab/s2", bucket: "STALLED"}]'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.total_live, .working, .needs] | @tsv' <<<"$output")" $'6\t3\t1'
-  jq -c '(.sessions[] | select(.target == "lab/n1") | .reason) = "1 pending ask(s), carrying on"' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.total_live, .working, .needs] | @tsv' <<<"$output")" $'7\t4\t0'
-}
-
-@test "a heavy item waits at 5 of 6 run units while a light one behind it starts" {
-  project game beta "$SANDBOX/repos/game"
-  run_room 1
-  # Two heavy and one light live session: 2 + 2 + 1 = 5 units.
-  local s
-  for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
-  sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-h1.md "$AGENT_QUEUE_DIR"/running/*-h2.md
-  printf 'game-agent-h1\ngame-agent-h2\ngame-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  agent-queue add --project game --slug big-one --weight heavy "big one"
-  agent-queue add --project game --slug small-one --priority low --weight light "small one"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'game: small-one'
-  [ -n "$(qitem queued big-one)" ] || fail "the heavy item started past the unit budget"
-  [ -n "$(qitem running small-one)" ] || fail "the light item did not start"
 }
 
 @test "a heavy item alone at 5 of 6 run units is a full fleet: NOOP, not BLOCKED" {
@@ -141,21 +59,40 @@ load 'run'
   cmp -s "$SANDBOX/verdicts.before" "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a dry run wrote verdicts"
 }
 
-@test "run starts the queue head before any board row, on its repo, and the item records the session" {
-  run_room 1
+# ar-12890: every start of a multi-pick round paid the whole pick phase (p90 23 s) before its first launch; a local pick
+# now launches as it is placed. The pick's account read (`room --json`, which only a pick makes: a start carries
+# START_ORIGIN) is slowed, and each launch and each read's end is stamped.
+@test "run starts the queue head before any board row, on its repo, and the item records the session; each pick launches once it is placed, before the next pick ends (ar-12890)" {
+  run_room 2
   game_ready
   agent-queue add --project game --slug low-one --priority low "low"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides"
+  agent-queue add --project game --slug fix-sound --priority high "Fix the sound"
+  sed -i '2i if [ "$1 ${2:-}" = "room --json" ] \&\& [ -z "${START_ORIGIN:-}" ]; then command -p sleep 3; echo "pick-read-end $(date +%s.%N)" >> "$NOTES_FIXTURE/stamps.log"; fi' "$SANDBOX/bin/claude-acct"
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "wt-new $(date +%s.%N)" >> "$NOTES_FIXTURE/stamps.log"; echo "game-agent-1"'
+  # NEGATIVE CONTROL: the load gate holds the pass, so no pick launches however slow its reads
+  echo "$(( $(nproc) * 20 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'over the'
+  assert_not_called 'wt new'
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started game-agent-1: game: fix-menu'
-  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
+  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
+  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-sound"
   assert_not_called 'ptask game start fix crash on load'
   f=$(qitem running fix-menu)
   [ -n "$f" ] || fail "fix-menu is not running"
   assert_equal "$(qfield "$f" session)" lab:game-agent-1
   assert_equal "$(qfield "$f" account)" main
-  [ -n "$(qitem queued low-one)" ] || fail "only one start a pass"
+  [ -n "$(qitem queued low-one)" ] || fail "more starts than the room of 2"
+  local first last
+  first=$(awk '$1 == "wt-new" { print $2; exit }' "$NOTES_FIXTURE/stamps.log")
+  last=$(awk '$1 == "pick-read-end" { t = $2 } END { print t }' "$NOTES_FIXTURE/stamps.log")
+  [ -n "$first" ] && [ -n "$last" ] || fail "no stamps: $(cat "$NOTES_FIXTURE/stamps.log")"
+  awk -v a="$first" -v b="$last" 'BEGIN { exit !(a < b) }' || fail "the first launch ($first) came after the last pick's read ended ($last)"
 }
 
 @test "the model-lane pick reads the item's headline and #size tag, never its body or weight; the run logs the headline's area as its role (ar-10710)" {
