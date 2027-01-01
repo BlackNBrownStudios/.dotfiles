@@ -63,7 +63,7 @@ function pickPrune(bodyId) {
 function pickBytes(n) {
   let at = 0;
   while (n >= 1024 && at < 4) { n /= 1024; at++; }
-  return n.toFixed(at && n < 10 ? 1 : 0) + "BKMGT"[at];
+  return n.toFixed(at && n < 10 ? 1 : 0) + ["B", "K", "M", "G", "T"][at];
 }
 
 const PICK_UNITS = {

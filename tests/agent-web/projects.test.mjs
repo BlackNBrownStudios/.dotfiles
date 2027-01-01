@@ -1357,7 +1357,10 @@ test("a selected task that left the board can be cleared without dispatching it"
   assert.match(gone, /1 selected.*1 not shown here.*data-pclear/s);
   assert.doesNotMatch(gone, /data-ppage/);
   ctx.PICK_BAR = { pickOf: { closest: (q) => (q === ".tbl-body" ? { id: "board-body", querySelectorAll: () => [] } : null), parentElement: { closest: () => null }, dataset: { pnone: "" } } };
-  vm.runInContext(`pickEvent({ type: "click", stopPropagation() {}, target: { closest: (q) => (q === ".tpickbar" ? PICK_BAR : q === "button" ? { dataset: { pclear: "" } } : null) } })`, ctx);
+  ctx.location = { hash: "#projects" };
+  try {
+    vm.runInContext(`pickEvent({ type: "click", stopPropagation() {}, target: { closest: (q) => (q === ".tpickbar" ? PICK_BAR : q === "button" ? { dataset: { pclear: "" } } : null) } })`, ctx);
+  } finally { delete ctx.location; }
   assert.equal(waveSize(), 0);
   assert.equal(ctx.sent.filter((x) => x.body).length, 0);
 });
