@@ -578,6 +578,11 @@ fn budget_stops(state: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The local clock a run ended at, empty while it has none.
+fn ended_at(j: &Job) -> String {
+    j.finished.map(local_clock).unwrap_or_default()
+}
+
 fn workers(i: &Inputs) -> Area {
     let Some(runs) = &i.runs else {
         return Area {
@@ -612,13 +617,7 @@ fn workers(i: &Inputs) -> Area {
         level = Level::Bad;
         let named: Vec<String> = failed
             .iter()
-            .map(|j| {
-                format!(
-                    "{} {}",
-                    j.job,
-                    j.finished.map(local_clock).unwrap_or_default()
-                )
-            })
+            .map(|j| format!("{} {}", j.job, ended_at(j)))
             .collect();
         line += &format!(". Failed: {}", names(&named, 3));
     }
@@ -634,14 +633,11 @@ fn workers(i: &Inputs) -> Area {
         name: "Workers overnight",
         level,
         line: Shown::note(&line),
-        details: notes(failed.iter().map(|j| {
-            format!(
-                "{} ended {} at {}",
-                j.job,
-                j.result,
-                j.finished.map(local_clock).unwrap_or_default()
-            )
-        })),
+        details: notes(
+            failed
+                .iter()
+                .map(|j| format!("{} ended {} at {}", j.job, j.result, ended_at(j))),
+        ),
         link: if failed.is_empty() {
             "#sessions/runners"
         } else {

@@ -4,7 +4,7 @@
 //! A source that could not be read carries its reason and no amount, so it is said as not read,
 //! never as $0.
 
-use agent_core::day::{self, Day};
+use agent_core::day;
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;

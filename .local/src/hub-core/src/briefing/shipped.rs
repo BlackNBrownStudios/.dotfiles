@@ -345,10 +345,8 @@ pub(super) fn builds(i: &Inputs) -> Vec<String> {
         ));
     }
     if !green.is_empty() {
-        out.push(cap(
-            &format!("Nightlies green: {}.", names(&green, 4)),
-            ITEM_MAX,
-        ));
+        let line = format!("Nightlies green: {}.", names(&green, 4));
+        out.push(cap(&line, ITEM_MAX));
     }
     if out.is_empty() {
         out.push(format!(
