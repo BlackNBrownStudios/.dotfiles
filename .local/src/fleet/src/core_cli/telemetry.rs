@@ -91,6 +91,7 @@ pub(crate) struct Computed {
 /// - ENABLE_CLAUDEAI_MCP_SERVERS: the claude.ai connectors add about 2.7k tokens to every call and 2905
 ///   sessions made 10 connector calls in 30 days; settings `env` is read after they load (2026-11-02).
 /// - CLAUDE_CODE_ARTIFACT: its schema is about 13K tokens on every call and 13 sessions used it in 7 days.
+///
 /// Both are off unless set at launch; CLAUDE_AUTO_DROP_TOOLS keeps a launch-time value, empty too, and a
 /// value that is not a tool list drops none, said on stderr.
 pub(crate) fn computed(get: &dyn Fn(&str) -> Option<String>, lan: bool) -> Computed {
@@ -335,7 +336,7 @@ pub fn run(args: &[String]) -> i32 {
         ["env"] => {
             let get = |k: &str| std::env::var(k).ok();
             let c = computed(&get, home_answers(&agent_core::session::home()));
-            let exe = std::env::current_exe().unwrap_or_else(|_| "agent-core".into());
+            let exe = fleet_base::checkout::own_exe().unwrap_or_else(|_| "agent-core".into());
             crate::out(&env_text(&c, &exe.to_string_lossy()));
             return 0;
         }
