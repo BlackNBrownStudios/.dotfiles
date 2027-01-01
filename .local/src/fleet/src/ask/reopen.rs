@@ -266,7 +266,7 @@ pub fn reopen_on_answer(env: &Env, words: &[String]) -> i32 {
         return EX_MISSING;
     }
     // The closing session is the caller; one not on the ask (a hand run) means the asker.
-    let me = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
+    let me = fleet_base::var("CLAUDE_CODE_SESSION_ID");
     let sid = if env.sessions(&ask).contains(&me) {
         me.as_str()
     } else {

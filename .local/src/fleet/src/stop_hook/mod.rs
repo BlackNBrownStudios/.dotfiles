@@ -286,23 +286,15 @@ fn post(stop: &mut Stop, armed: bool, failed: bool) {
     }
 }
 
-/// regen-anchor: refresh the project's anchor when it has one; never blocks.
+/// regen-anchor: refresh the project's anchor when it has one (`sessions anchor`, in process); never
+/// blocks, and a failure is a line in the Stop log.
 fn regen_anchor(stop: &mut Stop) -> Verdict {
     let anchor = agent_core::store::path("anchors").join(format!("{}.md", stop.project));
-    let Ok(regen) = crate::pmap::add::anchor_writer() else {
-        return None;
-    };
-    if stop.project.is_empty()
-        || !agent_core::paths::executable(Path::new(&regen))
-        || !anchor.is_file()
-    {
+    if stop.project.is_empty() || !anchor.is_file() {
         return None;
     }
-    let mut c = Command::new("timeout");
-    c.arg(REGEN_SECS).arg(regen).arg(&stop.project);
-    let _ = fleet_base::output(c.stdin(Stdio::null()));
+    if let Err(e) = crate::session_registry::regen_anchor(&stop.project) {
+        stop.note(&format!("regen-anchor: {e}"));
+    }
     None
 }
-
-/// How long the anchor regen may take before the Stop moves on.
-const REGEN_SECS: &str = "20"; // limit(fact): the bash hook's budget, unmeasured; the regen is a few file reads

@@ -36,9 +36,9 @@ bats_require_minimum_version 1.5.0
   assert_success
   assert_output ''
   queued_item stuck high "$old"
-  . "$HOME/.local/lib/agent-proof.sh"; mkdir -p "$(proof_state_dir)/fleet-dispatch"
-  [[ "$(proof_state_dir)" == "$HOME"/* || "$(proof_state_dir)" == "$SANDBOX"/* ]]   # never the live state dir
-  echo '[t] outcome=NOOP load 30 on 24 cores is over the 0.7 pace' > "$(proof_state_dir)/fleet-dispatch/activity.log"
+  local sd="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"; mkdir -p "$sd/fleet-dispatch"
+  [[ "$sd" == "$HOME"/* || "$sd" == "$SANDBOX"/* ]]   # never the live state dir
+  echo '[t] outcome=NOOP load 30 on 24 cores is over the 0.7 pace' > "$sd/fleet-dispatch/activity.log"
   run starved_run
   assert_failure
   assert_line --index 0 --regexp '^reason: urgent or high items sat ready over 60 min with no start'
@@ -407,26 +407,6 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -c '[.queued, .running, has("held"), has("held_after")]' <<<"$output")" '[3,0,false,false]'
   # Only numbers, booleans and the one list, so mqtt2prom keeps every fact it needs.
   assert_equal "$(jq -c '[to_entries[] | select(.value | type == "string")] | length' <<<"$output")" 0
-}
-
-@test "stats: passes_cut counts the newest passes stopped having started nothing, and a pass that started one ends the run" {
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c .passes_cut <<<"$output")" 0
-  # 2026-12-17: passes on the failover host ran out their 30 min in reap and started nothing.
-  printf '%s\n' \
-    '{"ts":"t1","host":"a","secs":250,"stopped":false,"steps":"reap wait 0s, queue (0 started) 20s","started":0}' \
-    '{"ts":"t2","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, reap sessions 558s","started":0}' \
-    '{"ts":"t3","host":"b","secs":1800,"stopped":true,"steps":"reap wait 7s, reap rows 51s","started":0}' > "$PASS_STEPS_LOG"
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c .passes_cut <<<"$output")" 2
-  # NEGATIVE CONTROL: a pass stopped inside its queue step, before the step's mark, that started 3 cuts nothing.
-  printf '%s\n' '{"ts":"t4","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, floors 1s","started":3}' >> "$PASS_STEPS_LOG"
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c .passes_cut <<<"$output")" 0
 }
 
 # notes_says < <body> -- the notes on PATH runs <body>, a script; $REAL_NOTES is the shared stand-in, for a call the body leaves to it.

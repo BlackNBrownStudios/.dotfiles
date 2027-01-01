@@ -61,7 +61,7 @@ fn around(s: &Script, item: &str, it: &str) {
         .ok(&format!("agent-queue show {item} --json"), it)
         .ok("agent-queue claim", "")
         .ok("agent-queue set", "")
-        .ok("forge-pr gh-files", "")
+        .ok("agent-core forge gh-files", "")
         .ok("agent-queue attribute", "")
         .ok("agent-queue store watch-gate", "")
         .ok("agent-queue move", "")
@@ -165,11 +165,11 @@ fn project_title_and_sheet_are_gone_the_item_is_the_record() {
 #[test]
 fn the_prs_changed_files_credit_the_item_through_agent_queue_attribute() {
     // Which project owns the most of them is agent-queue attribute's (queue/setverbs.rs); the landing hands it the
-    // list and says its answer. A diff too big for GitHub to list is read from git inside forge-pr gh-files
-    // (so_gh_pr_files, fleet_dispatch_adopt.bats), so the landing makes the same one call for it.
+    // list and says its answer. A diff too big for GitHub to list is read from git inside agent-core forge gh-files
+    // (forge_pr gh-files, fleet_dispatch_adopt.bats), so the landing makes the same one call for it.
     let s = checkout();
     s.ok(
-        "forge-pr gh-files o/r 42 . origin",
+        "agent-core forge gh-files o/r 42 . origin",
         "Assets/Arena/A.cs\nAssets/Arena/B.cs\nAssets/Level/L.cs\nAssets/Shared/S.cs\n",
     )
     .ok(
@@ -181,7 +181,7 @@ fn the_prs_changed_files_credit_the_item_through_agent_queue_attribute() {
     assert_eq!(
         s.log(),
         [
-            "forge-pr gh-files o/r 42 . origin",
+            "agent-core forge gh-files o/r 42 . origin",
             "agent-queue attribute played"
         ]
     );
@@ -190,7 +190,7 @@ fn the_prs_changed_files_credit_the_item_through_agent_queue_attribute() {
 #[test]
 fn files_that_cannot_be_read_leave_the_items_project_and_never_fail_the_landing() {
     let s = checkout();
-    s.on("forge-pr gh-files o/r", 1, "", "gh: HTTP 502");
+    s.on("agent-core forge gh-files o/r", 1, "", "gh: HTTP 502");
     around(&s, "unread", "{}");
     let mut l = merged(&s, "unread", "{}");
     assert_eq!(l.credit(), ", not credited (gh api: gh: HTTP 502)");
@@ -208,7 +208,7 @@ fn a_file_list_past_a_pipes_buffer_that_attribute_leaves_unread_credits_nothing_
     let files: String = (1..=5000)
         .map(|n| format!("docs/wide/file-{n:05}.md\n"))
         .collect();
-    s.ok("forge-pr gh-files", &files)
+    s.ok("agent-core forge gh-files", &files)
         .ok("agent-queue attribute wide", "");
     assert_eq!(merged(&s, "wide", "{}").credit(), "");
 }
@@ -218,7 +218,7 @@ fn an_attribute_that_fails_with_no_output_names_its_exit_code_and_the_landing_st
 {
     let s = checkout();
     s.on("agent-queue attribute mute", 3, "", "")
-        .ok("forge-pr gh-files o/r", "README.md\n");
+        .ok("agent-core forge gh-files o/r", "README.md\n");
     around(&s, "mute", "{}");
     let mut l = merged(&s, "mute", "{}");
     assert_eq!(
@@ -377,8 +377,8 @@ fn a_partial_landing_takes_only_its_own_pr_out_of_open_pr_ar_3852_ar_9167() {
     for open in ["o/r#9", "o/r#42"] {
         let s = checkout();
         // o/r#9 is open on its forge, so it stays.
-        s.ok("forge-pr dir o/r#9", ".\n")
-            .ok("forge-pr view o/r#9", "OPEN\n");
+        s.ok("agent-core forge dir o/r#9", ".\n")
+            .ok("agent-core forge view o/r#9", "OPEN\n");
         let it = format!(r#"{{"open_pr":"{open}"}}"#);
         around(&s, "tidy-loader", &it);
         let mut l = partial(&s, "tidy-loader", &it);

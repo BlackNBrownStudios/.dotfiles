@@ -6,11 +6,11 @@
 //! The fetch record lives in this process's environment (`WT_FETCHED_REPOS`, `WT_PRUNED_REPOS`,
 //! newline lists): [`super::merged::landed`] reads the second, and `gc` fetches each repo once.
 
-use super::new::{cause, creds, hold, local_tool, ok, to_stderr, Held};
+use super::new::{cause, creds, fetch_cmd, hold, local_tool, ok, to_stderr, Held};
 use super::recycle::warn;
 use super::state::{self, Work};
-use super::{git, repo, rows, slots};
-use agent_core::forge::remote::{is_linked_checkout, main_checkout};
+use super::{repo, rows, slots};
+use agent_core::forge::remote::{git, git_cmd, is_linked_checkout, main_checkout};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -66,7 +66,7 @@ pub(super) fn fetch_pruned(mains: &[String]) {
             continue;
         }
         add_to("WT_FETCHED_REPOS", main);
-        let mut c = creds(&["repo_fetch", main, FETCH_TIMEOUT, "--all", "--prune"]);
+        let mut c = fetch_cmd(main, FETCH_TIMEOUT, &["--all", "--prune"]);
         match fleet_base::output(c.stderr(Stdio::inherit())) {
             Ok(o) if o.status.success() => add_to("WT_PRUNED_REPOS", main),
             r => warn(&format!(
@@ -191,8 +191,7 @@ fn remove_tree(main: &str, path: &str) -> Result<(), String> {
         let _ = super::git_ok(main, &["worktree", "unlock", path]);
     }
     let remove = |force: bool| {
-        let mut c = Command::new("git");
-        c.args(["-C", main, "worktree", "remove"]);
+        let mut c = git_cmd(main, &["worktree", "remove"]);
         if force {
             c.arg("--force");
         }
@@ -357,7 +356,7 @@ fn revive_tree(path: &str, branch: &str) -> Result<String, String> {
 
 /// Fetch the trunk remote (a failure only warns), and clear wt's own lock and stale entries off `path`.
 fn refresh(main: &str, path: &str, remote: &str) {
-    let r = fleet_base::output(creds(&["repo_fetch", main, "0", remote]).stderr(Stdio::inherit()));
+    let r = fleet_base::output(fetch_cmd(main, "0", &[remote]).stderr(Stdio::inherit()));
     if !r.as_ref().is_ok_and(|o| o.status.success()) {
         warn(&format!(
             "fetch failed{}; reviving off the local refs",

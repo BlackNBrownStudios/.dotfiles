@@ -5,16 +5,13 @@
 pub mod mains;
 pub mod park;
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// One git call in `repo` with `env` set: stdout bytes when it exits 0, None when it fails or does not
 /// start. Bytes, not text, because the `-z` listings carry paths git does not promise are UTF-8.
 pub(crate) fn git_bytes(repo: &str, args: &[&str], env: &[(&str, &str)]) -> Option<Vec<u8>> {
-    let mut c = Command::new("git");
-    c.arg("-C")
-        .arg(repo)
-        .args(args)
-        .envs(env.iter().copied())
+    let mut c = agent_core::forge::remote::git_cmd(repo, args);
+    c.envs(env.iter().copied())
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     let o = fleet_base::output(&mut c).ok()?;

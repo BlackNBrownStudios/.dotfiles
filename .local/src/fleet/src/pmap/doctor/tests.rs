@@ -123,17 +123,7 @@ impl Fx {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let mut c = Command::new("git");
-    c.arg("-C")
-        .arg(dir)
-        .args(["-c", "user.email=t@e", "-c", "user.name=t"])
-        .args(args);
-    c.env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .stdout(Stdio::null());
-    assert!(
-        fleet_base::status(&mut c).unwrap().success(),
-        "git {args:?}"
-    );
+    agent_core::git_fixture::git(dir, args);
 }
 
 #[track_caller]
@@ -444,6 +434,9 @@ fn runtime_keys_are_registered_projects() {
     f.write("agent/anchors/alpha.decisions.md", "x\n");
     f.write("agent/anchors/README.md", "x\n");
     f.write("agent/sessions/index.tsv", "x\n");
+    // A dot entry is no key, as a shell `*` glob never listed one (`outcomes/.langfuse`).
+    f.mkdir("agent/plans/.langfuse");
+    f.write("agent/lessons/.hidden.md", "x\n");
     f.anchors(&["mono-canon", "other-canon", "alpha"]);
     let (out, ok) = f.run(&clean(&[], ""));
     assert!(ok, "{out}");

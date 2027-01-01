@@ -20,4 +20,4 @@ jq -nc --arg r "$REASON" '{hookSpecificOutput: {hookEventName: "PreToolUse", per
 # the one denial record (hooklib.py record), fail-open
 python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/hooklib.py" record "$REASON" <<<"$INPUT" 2>/dev/null || true
 exit 0
-# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions
+# Rust or bash: Rust: a hook verb with the payload read in process, once #7570 frees item-first-edit.sh, which names it | carried by: bash-glue-after-ports | system: sessions

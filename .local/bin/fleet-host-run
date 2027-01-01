@@ -11,4 +11,4 @@ HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 
 [ $# -ge 2 ] || { echo "usage: fleet-host-run <worker> <command> [args...]" >&2; exit 2; }
 fleet_host_run "$@"
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: fleet-node runs the one ssh path itself (host_ssh) and the Rust callers call it in process, once #7965 and #7589 settle fleet-hosts.sh | carried by: bash-glue-after-ports | system: dispatch

@@ -12,6 +12,7 @@ setup() {
   ROOT="$BATS_TEST_DIRNAME/../.."
   CORE="$ROOT/.claude/settings.json"
   FULL="$ROOT/.claude/fleet/settings.json"
+  HAND="$ROOT/.config/claude/hand-settings.json"
 }
 
 @test "core env equals the personal env" {
@@ -45,12 +46,31 @@ setup() {
   assert_output ''
 }
 
-# The human's own sessions run Opus 5.6 and dispatch pins 5.5 (DISPATCH_OPUS_MODEL), so a level saved for 5.6 alone
-# raises theirs and leaves every dispatched session at the default. An entry for another model would raise the fleet.
-@test "only Opus 5.6 has a saved effort level, and it is high" {
-  run jq -c '.modelSettings | map_values(.effortLevel)' "$FULL"
+# High effort is for the sessions the human opens, which alone load the hand file (claude-acct run). In the fleet file
+# it also reached each dispatched session on that model, once dispatch ran it.
+@test "only the hand settings save an effort level, high for Opus 5.6" {
+  run jq -c '.modelSettings | map_values(.effortLevel)' "$HAND"
   assert_success
   assert_output '{"claude-opus-5-6":"high"}'
+  run jq -r 'select(has("modelSettings")) | input_filename' "$CORE" "$FULL"
+  assert_success
+  assert_output ''
+}
+
+# A one-hour cache write costs 2x input, a five-minute one 1.25x. 34 of about 29,000 gaps between subagent replies
+# passed five minutes (3 days to 2026-12-31), and the last 14 days repriced at five minutes cost 17.7% less.
+@test "no settings file buys subagents a longer prompt cache than the default" {
+  run jq -r 'select(has("subagentPromptCacheTtl")) | input_filename' "$CORE" "$FULL" "$HAND"
+  assert_success
+  assert_output ''
+}
+
+# A full id goes stale at each release: the chain named 4.x models until 2026-12-31, and Sonnet 4.6 holds 200K tokens
+# where a hand session holds 400K.
+@test "the backup models are aliases, which follow each release" {
+  run jq -c '.fallbackModel' "$FULL"
+  assert_success
+  assert_output '["sonnet","haiku"]'
 }
 
 @test "every core deny rule is in the personal deny list" {
