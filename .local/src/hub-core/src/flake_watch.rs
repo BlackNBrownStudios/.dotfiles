@@ -43,11 +43,28 @@ pub fn false_red_problems(f: &File) -> Vec<String> {
         }
         for (class, (n, newest)) in classes {
             out.push(format!(
-                "RED {name}: false red in {class}: runs {n}, newest {newest}"
+                "RED {name}: false red in {class}{}: runs {n}, newest {newest}",
+                digit_mark(class)
             ));
         }
     }
     out
+}
+
+/// The digits of `class` as letters (0 is g, 9 is p), ` [i]` for `part2.bats`; empty with no digit.
+/// The quarantine's key drops every number, so without it `part3.bats` would read as covered by a
+/// quarantine taken on `part2.bats`. No letter is a hex digit, which the key drops too.
+fn digit_mark(class: &str) -> String {
+    let mark: String = class
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .map(|d| char::from(d - b'0' + b'g'))
+        .collect();
+    if mark.is_empty() {
+        mark
+    } else {
+        format!(" [{mark}]")
+    }
 }
 
 /// Why `flake.json` cannot be trusted: absent, unparseable, or not refreshed for `FLAKE_STALE_SECS`.
@@ -137,6 +154,15 @@ mod tests {
         assert_eq!(
             uncovered(&other),
             ["RED Org/yard: false red in P/C: runs 1, newest 20123456701"]
+        );
+        // nor one whose name differs from a covered class in a number alone
+        let part = |class: &str| with_runs(&[(20123456701, &[class])]);
+        let covers = problems(&part("P/part2.bats")).join("\n");
+        std::fs::write(d.join("w.quarantine.covers"), covers).unwrap();
+        assert!(uncovered(&part("P/part2.bats")).is_empty());
+        assert_eq!(
+            uncovered(&part("P/part3.bats")),
+            ["RED Org/yard: false red in P/part3.bats [j]: runs 1, newest 20123456701"]
         );
         let _ = std::fs::remove_dir_all(&d);
     }
