@@ -35,7 +35,7 @@ A red run counts once, in the bucket of its first root (non-derived) job. A run 
 conclusion is cancelled is not a red. These are red counts by cause; the pass rate is
 hub_core's (`hub ci pass`), which day-log reads. A finished attempt's jobs, annotations and logs never
 change, so they are cached under DIR (default ~/.cache/ci-failures/<owner>-<name>). --offline
-reads only that cache, the ledger and the archive. A job GitHub stored no log for is read from its annotations and step and listed in
+reads only that cache, the ledger and the archive. A job GitHub has no log for, or none until its run's next attempt ends, is read from its annotations and step and listed in
 logs_missing. An attempt's jobs list GitHub answers with a 5xx, while it answers that the attempt
 itself concluded success, is listed in unserved and read again by the next pass: a green attempt
 holds no red job, so every red count stays exact and only a green@sha lead from it can be missing.
@@ -132,10 +132,13 @@ class Unserved(Exception):
 
 # gh's stderr on a server error (the gh wrapper retries a read on these before it gives up).
 SERVER_ERROR = re.compile(r"HTTP 5\d\d")
+# gh's stderr when a failed job's log cannot be had, now or ever (Missing).
+NO_LOG = re.compile(r"log not found|run \d+ is still in progress; logs will be available")
 
 
 class Missing(Exception):
-    """GitHub stored no log for a finished job (`log not found`): a fact about that one job, so
+    """GitHub has no log for a failed job (`log not found`), or gives none yet because another attempt
+    of its run is going (`is still in progress`, ar-13405): a fact about that one job, so
     the job is read from its annotations and step and listed in logs_missing, never PARTIAL."""
 
 
@@ -187,7 +190,7 @@ class Source:
             return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
         except (subprocess.CalledProcessError, OSError) as e:
             err = (getattr(e, "stderr", "") or str(e)).strip()
-            if err.startswith("log not found"):
+            if NO_LOG.match(err):
                 print(f"gh {' '.join(args)}: {err[:200]}", file=sys.stderr)
                 raise Missing()
             call = " ".join(f"gh {' '.join(args)}: {err[:200]}".split())

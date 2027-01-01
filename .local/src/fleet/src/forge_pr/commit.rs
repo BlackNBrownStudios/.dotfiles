@@ -3,9 +3,12 @@
 use super::{fetch, pr_dir, Sys};
 use agent_core::forge::remote;
 
+/// A stalled remote never stalls the pass: past this the commit is asked of GitHub.
+const FETCH_HANG_S: u64 = 120; // mechanism: a hang guard, not a timing; measured: one commit takes 0.9 s
+
 /// The paths commit SHA of REPO (`[host/]owner/repo`) changes against its first parent, a rename's
-/// old path too, one a line. They are read from the repo's checkout, fetched once when it lacks the
-/// commit: an API read per merge spent the GitHub App's hourly budget, and every later PR of the
+/// old path too, one a line. They are read from the repo's checkout, the commit fetched there when it
+/// lacks it: an API read per merge spent the GitHub App's hourly budget, and every later PR of the
 /// night's review went uncounted (ar-13405). Only a repo with no checkout here, or a commit that
 /// checkout cannot give, is asked of GitHub. Err: why neither could say.
 pub fn commit_files(sys: &Sys, repo: &str, sha: &str) -> Result<String, String> {
@@ -13,7 +16,7 @@ pub fn commit_files(sys: &Sys, repo: &str, sha: &str) -> Result<String, String> 
     let dir = pr_dir(sys, &format!("{repo}#0"), "");
     if !dir.is_empty() {
         let got = from_checkout(sys, &dir, sha).or_else(|| {
-            let got = fetch::fetch(sys, &dir, 0, &[&remote::name_remote(&dir)]);
+            let got = fetch::fetch(sys, &dir, FETCH_HANG_S, &[&remote::name_remote(&dir), sha]);
             got.ok().then(|| from_checkout(sys, &dir, sha)).flatten()
         });
         if let Some(paths) = got {
