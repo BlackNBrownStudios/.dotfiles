@@ -29,7 +29,7 @@ const ctx = vm.createContext({
 });
 // watch.js loads before log.js in the page; its target helper is all the Sessions table uses.
 vm.runInContext('const shortTarget = (t) => String(t).split("/").pop();', ctx);
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "page.js", "work.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "select.js", "log.js", "page.js", "work.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // /api/log's answer: the page hub_core::day describes, as serde writes it.
 const shown = (text) => ({ role: "plain", text });
@@ -196,7 +196,7 @@ test("the sessions table is the shared table under the view keys b: a search bar
 test("a view over no matching session says so and offers the whole day back", () => {
   ctx.input = { a: answer(), b: benchData([], { total: 3, shown: 0, q: "zzz" }) };
   const html = vm.runInContext(`lst.data = input.a; logBench.data = input.b; logBench.q = logBench.path().split("?")[1] || ""; renderLog(); $("log-day").innerHTML`, ctx);
-  assert.match(html, /<div class="panel muted">No row on all matches &quot;zzz&quot;\. <button[^>]*data-tall="all">Show all<\/button>/);
+  assert.match(html, /<div class="panel muted" data-pnone>No row on all matches &quot;zzz&quot;\. <button[^>]*data-tall="all">Show all<\/button>/);
 });
 
 test("an answer kept from before the section draws no table until the next read lands", () => {

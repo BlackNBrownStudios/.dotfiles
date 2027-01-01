@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use chrono::NaiveDate;
+use agent_core::day::{self, Day};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -63,11 +63,11 @@ impl Flows {
 }
 
 /// The flow from the records in `dir` for the [`DAYS`] ending `today`.
-pub fn read(dir: &Path, today: NaiveDate) -> Flows {
-    let days: Vec<(NaiveDate, Value)> = crate::boards::days(dir)
+pub fn read(dir: &Path, today: Day) -> Flows {
+    let days: Vec<(Day, Value)> = crate::boards::days(dir)
         .into_iter()
         .filter_map(|d| {
-            let date = NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()?;
+            let date = day::parse(&d)?;
             in_window(date, today).then_some(())?;
             Some((date, crate::boards::record(dir, Some(&d))?))
         })
@@ -75,14 +75,14 @@ pub fn read(dir: &Path, today: NaiveDate) -> Flows {
     flows(&days, today)
 }
 
-fn in_window(date: NaiveDate, today: NaiveDate) -> bool {
-    let age = (today - date).num_days();
+fn in_window(date: Day, today: Day) -> bool {
+    let age = day::between(date, today);
     (0..DAYS).contains(&age)
 }
 
 /// Sum the days' `work.board` flow. A day whose points are null (no ids on the sheets the day
 /// before, or no notes history) adds nothing and is not a zero.
-pub fn flows(days: &[(NaiveDate, Value)], today: NaiveDate) -> Flows {
+pub fn flows(days: &[(Day, Value)], today: Day) -> Flows {
     let mut out = Flows::default();
     for (_, rec) in days.iter().filter(|(d, _)| in_window(*d, today)) {
         let board = &rec["work"]["board"];
@@ -119,8 +119,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn day(s: &str) -> NaiveDate {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    fn day(s: &str) -> Day {
+        day::parse(s).unwrap()
     }
 
     fn rec(o: i64, d: i64, r: i64, by: Value) -> Value {

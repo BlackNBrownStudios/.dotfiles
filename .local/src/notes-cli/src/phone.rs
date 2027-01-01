@@ -21,9 +21,9 @@ use crate::config::Profile;
 use crate::daily;
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::day;
 use agent_core::lines::one_line;
 use anyhow::{bail, Result};
-use chrono::Local;
 use clap::Subcommand;
 use std::fs;
 
@@ -288,7 +288,7 @@ fn list(p: &Profile, json: bool) -> Result<i32> {
         println!(
             "{}",
             serde_json::json!({
-                "date": Local::now().date_naive().format("%Y-%m-%d").to_string(),
+                "date": day::text(day::today()),
                 "path": note.display().to_string(),
                 "items": rows,
             })

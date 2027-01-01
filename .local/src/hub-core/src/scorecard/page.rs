@@ -89,7 +89,7 @@ fn minutes(m: Option<f64>) -> String {
     fleet_tools::bench::queue::minutes(&v).unwrap_or_else(|_| "-".into())
 }
 
-/// The front-page figures: the vitals, one line a question.
+/// The front-page figures: the vitals, one tile a question.
 fn front(s: &Scorecard) -> (Head, Vec<Part>) {
     const NAME: &str = "Front page";
     let v = match &s.vitals {
@@ -97,23 +97,7 @@ fn front(s: &Scorecard) -> (Head, Vec<Part>) {
         Err(e) => return unread(NAME, e),
     };
     let tone = if v.all_ok { Tone::Ok } else { Tone::Warn };
-    let tiles = v
-        .rows
-        .iter()
-        .map(|r| {
-            let tone = Tone::level(r.level.into());
-            let mut parts = r.parts.iter();
-            let first = parts.next().map_or("", Shown::full);
-            let rest = Shown::joined(&parts.cloned().collect::<Vec<_>>(), "; ");
-            let tile = Tile::figure(r.question.full(), first, tone);
-            if rest.is_empty() {
-                tile
-            } else {
-                tile.noted(&rest)
-            }
-        })
-        .collect();
-    let parts = vec![Part::Tiles { tiles }];
+    let parts = vec![Part::Tiles { tiles: v.tiles() }];
     (head(NAME, None, tone, v.head.full()), parts)
 }
 

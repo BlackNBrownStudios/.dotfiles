@@ -661,6 +661,7 @@ impl Row for App {
     ];
     const STATES: &'static [&'static str] = &["all", "attention", "ok"];
     const FACETS: &'static [&'static str] = &["project", "stage", "status"];
+    const KEY: &'static [&'static str] = &["project", "channel", "id"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage", "live", "status"];
     const STATUS: &'static str = "status";

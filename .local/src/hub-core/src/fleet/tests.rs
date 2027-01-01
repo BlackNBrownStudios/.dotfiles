@@ -592,10 +592,7 @@ fn a_tail_starts_at_a_whole_line() {
 
 /// A chain record line as the notes CLI writes it, stamped `at` in a -08:00 zone.
 fn record_line(at: i64, stage: &str, action: &str, from: &str) -> String {
-    let ts = chrono::DateTime::from_timestamp(at, 0)
-        .unwrap()
-        .with_timezone(&chrono::FixedOffset::west_opt(8 * 3600).unwrap())
-        .to_rfc3339();
+    let ts = fleet_base::clock::utc_iso(at - 8 * 3600).replace("+00:00", "-08:00");
     format!(r#"{{"ts":"{ts}","action":"{action}","from":"{from}","stage":"{stage}"}}"#)
 }
 
