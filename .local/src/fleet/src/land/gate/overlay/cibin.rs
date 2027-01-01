@@ -1,5 +1,6 @@
 //! One download of a CI run's fleet-bin a machine, shared by every overlay gate that lands on it. Why: three landings of
-//! one run each downloaded its 217 MB fleet-bin at once on 2026-12-31, and each hit the 120 s guard (#7955, ar-13078).
+//! one run each downloaded its 217 MB fleet-bin at once on 2026-12-31 (#7955, ar-13078). Different runs share one
+//! host download lock so concurrent cache misses cannot divide the link (ar-13211).
 
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -11,8 +12,8 @@ pub const DIR: &str = "ci-bin";
 const KEEP: Duration = Duration::from_secs(24 * 3600);
 
 /// Run ID's fleet-bin in INTO, hard links to the machine's one copy under ROOT/ci-bin/ID, which DOWNLOAD fills (given an
-/// empty directory) when no gate has, and kept only when DOWNLOAD says it is whole. The copy is read and written only under its lock, so a second gate waits for the
-/// first one's download (bounded by the gate's guard on it) and then links what that one fetched. Err says why.
+/// empty directory) when no gate has, and kept only when DOWNLOAD says it is whole. Each run has its own lock for
+/// readers and writers; a host lock serializes downloads of different runs. Cache hits need only the run lock.
 pub fn fetch(
     root: &Path,
     id: &str,
@@ -26,6 +27,8 @@ pub fn fetch(
         .map_err(|e| format!("locking the kept fleet-bin of run {id}: {e}"))?;
     let kept = dir.join(id);
     if !kept.join("fleet-bin.ids").is_file() {
+        let _download = agent_core::files::flock(&dir.join("download.lock"))
+            .map_err(|e| format!("locking the host fleet-bin download: {e}"))?;
         let _ = std::fs::remove_dir_all(&kept);
         let part = dir.join(format!("{id}.part.{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&part);
@@ -130,6 +133,50 @@ mod tests {
     }
 
     #[test]
+    fn different_runs_hold_the_same_host_lock_through_their_downloads() {
+        let s = Scratch::new("cibin-host");
+        let root = s.0.join("agent-land");
+        let active = AtomicUsize::new(0);
+        let start = Barrier::new(3);
+        std::thread::scope(|scope| {
+            for id in ["11", "12", "13"] {
+                let (root, active, start) = (&root, &active, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    fetch(root, id, &root.join(format!("overlay.{id}/ci")), &|d| {
+                        let other = std::fs::File::open(root.join(DIR).join("download.lock"))
+                            .expect("the host lock exists before downloading");
+                        assert!(other.try_lock().is_err(), "another run could download now");
+                        assert_eq!(active.fetch_add(1, Ordering::SeqCst), 0);
+                        fill(d)?;
+                        assert_eq!(active.fetch_sub(1, Ordering::SeqCst), 1);
+                        Ok(())
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        assert!(std::fs::File::open(root.join(DIR).join("download.lock"))
+            .unwrap()
+            .try_lock()
+            .is_ok());
+    }
+
+    #[test]
+    fn a_cached_run_does_not_wait_for_another_runs_download() {
+        let s = Scratch::new("cibin-hit");
+        let root = s.0.join("agent-land");
+        fetch(&root, "11", &root.join("overlay.1/ci.11"), &fill).unwrap();
+        let _held = agent_core::files::flock(&root.join(DIR).join("download.lock")).unwrap();
+        let into = root.join("overlay.2/ci.11");
+        fetch(&root, "11", &into, &|_| {
+            panic!("a cached run downloaded again")
+        })
+        .unwrap();
+        assert!(into.join("agent-core").is_file());
+    }
+
+    #[test]
     fn a_failed_download_keeps_nothing_and_the_next_gate_downloads_again() {
         let s = Scratch::new("cibin-failed");
         let root = s.0.join("agent-land");
@@ -144,7 +191,13 @@ mod tests {
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(kept, vec!["11.lock".to_string()]);
+        assert_eq!(kept.len(), 2);
+        assert!(kept.contains(&"11.lock".to_string()));
+        assert!(kept.contains(&"download.lock".to_string()));
+        assert!(std::fs::File::open(root.join(DIR).join("download.lock"))
+            .unwrap()
+            .try_lock()
+            .is_ok());
         let downloads = AtomicUsize::new(0);
         fetch(&root, "11", &into, &|d| {
             downloads.fetch_add(1, Ordering::SeqCst);

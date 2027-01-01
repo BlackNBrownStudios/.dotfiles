@@ -907,6 +907,7 @@ jobs:
           key: ${{ steps.key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # Each four-minute download guard leaves 36 s above measured p99 204 s (ar-13079, ar-13211).
       # Two steps, each with its own limit: a composite's steps take none, so one 2-minute limit covered both of
       # queue-bin's tries and a 113 s first pull left the retry 4 ms (runs 53048927395, 53049308996).
       - name: Download the front binaries

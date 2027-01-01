@@ -1059,7 +1059,7 @@ fn a_download_the_guard_cut_is_refused_naming_the_limit_never_with_an_empty_erro
     s.ok("actions/workflows/tests.yml", "");
     let why = f.refused();
     assert!(
-        why.contains(&format!("run 11: downloading its fleet-bin: cut by the overlay gate's {CI_TIMEOUT} s limit on a gh call")),
+        why.contains(&format!("run 11: downloading its fleet-bin: cut by the overlay gate's {DOWNLOAD_TIMEOUT} s limit on a gh call")),
         "{why}"
     );
     assert!(f.clones_gone());
@@ -1138,7 +1138,11 @@ fn the_download_command_sets_gh_s_tmpdir_to_the_dir_given() {
             Some(std::ffi::OsStr::new("/c/agent-land/overlay.9/tmp.11"))
         )]
     );
-    assert_eq!(gh_cmd(None, &["api", "x"]).get_envs().count(), 0);
+    assert_eq!(cmd.get_args().next().unwrap(), DOWNLOAD_TIMEOUT);
+    assert!(DOWNLOAD_TIMEOUT.parse::<u64>().unwrap() > 204);
+    let read = gh_cmd(None, &["api", "x"]);
+    assert_eq!(read.get_envs().count(), 0);
+    assert_eq!(read.get_args().next().unwrap(), CI_TIMEOUT);
 }
 
 #[test]

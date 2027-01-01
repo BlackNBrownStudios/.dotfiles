@@ -218,6 +218,7 @@ if len(pulls) == 2:
     print("first goes on" if first.get("continue-on-error") else "first stops the job")
     print("retry after it" if "steps.%s.outcome" % first["id"] in again.get("if", "") else "retry always")
     print("own limits" if all("timeout-minutes" in s for s in pulls) else "a shared limit")
+    print("above measured p99" if all(s.get("timeout-minutes", 0) * 60 > 204 for s in pulls) else "below measured p99")
     print("both feed the save" if all("steps.%s.outcome" % s["id"] in save["if"] for s in pulls) else "one feeds the save")' "$1" "$2"
 }
 
@@ -231,8 +232,13 @@ if len(pulls) == 2:
 first goes on
 retry after it
 own limits
+above measured p99
 both feed the save"
   done
+  # Negative control: guards below the measured p99 are named.
+  sed 's/timeout-minutes: 4$/timeout-minutes: 2/' "$WF" >"$BATS_TEST_TMPDIR/short.yml"
+  run save_retry "$BATS_TEST_TMPDIR/short.yml" queue-bin-save
+  assert_line 'below measured p99'
   # Negative control: the retry folded back into the first pull's step is named.
   awk '/^      - name: Download the front binaries again/ { d = 1 } /^      - name: Save the front binaries$/ { d = 0 }
     !d' "$WF" >"$BATS_TEST_TMPDIR/one.yml"
