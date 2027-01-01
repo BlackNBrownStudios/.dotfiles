@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse(Bash) guard: keep the checkouts stow deploys on their default branch.
+"""PreToolUse(Bash|Edit|Write|MultiEdit) guard: keep the checkouts stow deploys on their default branch, and clean.
 
 Stow links $HOME at ~/.dotfiles and ~/.dotfiles-private, so whatever they have checked out is what
 every session runs. 2026-11-06 13:47: a /code-review subagent (session 5d8358a8) reviewing PR 1240
@@ -9,7 +9,12 @@ and all 16 sessions there read STALLED on its 9 files.
 
 Denied in such a checkout: `git checkout` and `git switch` to anything but the default branch, a
 new branch or --detach, and `gh pr checkout`. Going back to the default branch and restoring files
-are allowed. A linked worktree is a different toplevel, so it is never touched. The directory each
+are allowed. Denied too: an Edit, Write or MultiEdit whose file, links followed, is in such a
+checkout and not git-ignored. 2026-12-31 16:22: session d0f53af5 edited ~/.claude-personal/skills/
+store-console/SKILL.md, a link into ~/.dotfiles-private, and ended; the next merge of that file could
+not fast-forward, and no private merge reached the workstation from 22:03 to 00:52 (ar-13225).
+Not covered: a Bash write (sed, cat >), which the dirty-mains watch catches.
+A linked worktree is a different toplevel, so it is never touched. The directory each
 command runs in comes from forge-guard's walker, which also sets what is not covered.
 `fleet-sessions` CHECKOUT rows and the main-checkout-branch watch catch what gets past this.
 Fail-open: any error allows the command.
@@ -30,9 +35,21 @@ MSG = (
     "<ref>:<path>`, `git diff main...<ref>`) or use a worktree (`wt new`, or `git worktree add "
     "~/.worktrees/<repo>-<slug> <ref>`)."
 )
+EDIT_MSG = (
+    "checkout-guard: {path} is {file} in {top}, the checkout stow deploys. An uncommitted edit there runs "
+    "in every session at once and stops the fast-forward pulls. Edit the same path in a worktree of that "
+    "repo (`wt new`, or `git -C {top} worktree add ~/.worktrees/<repo>-<slug> -b <branch> origin/main`) "
+    "and land it by PR."
+)
 
 
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py: it runs on every Bash call
+
+
+def deployed_tops():
+    """The checkouts stow deploys, links followed."""
+    named = (os.environ.get("DOTFILES", "~/.dotfiles"), os.environ.get("DOTFILES_PRIVATE", "~/.dotfiles-private"))
+    return {os.path.realpath(os.path.expanduser(r)) for r in named}
 
 
 def deployed(d):
@@ -40,8 +57,7 @@ def deployed(d):
     if not d or not os.path.isdir(d):
         return None
     top = FORGE.git(d, "rev-parse", "--show-toplevel")
-    roots = (os.environ.get("DOTFILES", "~/.dotfiles"), os.environ.get("DOTFILES_PRIVATE", "~/.dotfiles-private"))
-    if top and os.path.realpath(top) in {os.path.realpath(os.path.expanduser(r)) for r in roots}:
+    if top and os.path.realpath(top) in deployed_tops():
         return top
     return None
 
@@ -96,9 +112,30 @@ def check(head, argv, env, cwd):
     return None
 
 
+def check_edit(data):
+    """The deny reason for an edit tool's payload: its file is in a deployed checkout and git does not ignore it."""
+    global FORGE
+    path = (data.get("tool_input") or {}).get("file_path") or ""
+    if not path:
+        return None
+    real = os.path.realpath(os.path.join(hooklib.cwd_of(data), os.path.expanduser(path)))
+    if not any(real.startswith(r + os.sep) for r in deployed_tops()):
+        return None
+    FORGE = FORGE or hooklib.load("forge-guard")
+    d = os.path.dirname(real)
+    while not os.path.isdir(d):  # a new file in a new directory
+        d = os.path.dirname(d)
+    top = deployed(d)
+    if not top or FORGE.git(top, "check-ignore", "--", real):
+        return None
+    return EDIT_MSG.format(path=path, file=os.path.relpath(real, os.path.realpath(top)), top=top)
+
+
 def decide(data):
     # gate: hook-checkout-guard
-    """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
+    """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this for Bash."""
+    if data.get("tool_name", "Bash") != "Bash":  # the settings.json matcher sends only edit tools
+        return check_edit(data)
     cmd = hooklib.bash_command(data, ("checkout", "switch"))
     return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
 
