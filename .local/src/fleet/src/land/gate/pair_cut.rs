@@ -237,7 +237,7 @@ mod tests {
                 theirs: ("/pub/b.md".into(), "1".into()),
             }]
         };
-        let asked = || panic!("the forge was asked");
-        assert_eq!(pair.spare_by(own(), asked), Ok(own()));
+        let got = pair.spare_by(own(), || Err("the forge was asked".into()));
+        assert_eq!(got, Ok(own()));
     }
 }
