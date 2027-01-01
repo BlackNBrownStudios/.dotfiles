@@ -228,6 +228,15 @@ fn a_test_rerun_in_a_later_file_of_the_tier_is_the_later_result() {
 }
 
 #[test]
+fn each_result_has_its_hue_and_a_skip_is_grey() {
+    let hue = |r: &str| suite("unit", "A", &[r]).cases[0].level();
+    assert_eq!(
+        ["failed", "quarantined", "passed", "skipped"].map(hue),
+        [Level::Bad, Level::Warn, Level::Ok, Level::Neutral]
+    );
+}
+
+#[test]
 fn a_held_failure_is_quarantined_amber_and_not_counted_as_failed() {
     let mut held_suite = suite("playmode", "A", &["passed", "failed"]);
     held_suite.cases[1].fullname = "A.t1".into();
