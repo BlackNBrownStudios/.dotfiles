@@ -68,7 +68,7 @@ const propSection = {
 // What the server sends (agent-web home.rs home_shown): Needs you page 1 at SHOWN.
 const home = {
   errors: [], health: [{ name: "dispatch", tone: "ok" }, { name: "shepherd", tone: "warn" }, { name: "sentinel", tone: "ok" }], vitals: null,
-  needs: homeNeeds.slice(0, HOME_SHOWN), decisions: [], proposals, proposals_head: shown("sub", `${PROPOSALS} from 3 streams`), proposals_failed: false,
+  needs: homeNeeds.slice(0, HOME_SHOWN), proposals, proposals_head: shown("sub", `${PROPOSALS} from 3 streams`), proposals_failed: false,
   page: [
     { id: "errors", parts: [] },
     { id: "needs", parts: [{ kind: "table", pre: "n", id: "home-need", hint: "search, or kind:ask project:dotfiles -kind:red",

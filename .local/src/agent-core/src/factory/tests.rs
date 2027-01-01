@@ -569,3 +569,19 @@ fn the_hash_is_the_definition_whatever_its_key_order_and_moves_with_a_project_fi
     assert_ne!(p.hash(), base.hash());
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn a_review_prompt_needs_the_stage_that_can_post_its_proof() {
+    refused(
+        json!({"stages": {"plan": {"prompt": "review"}}}),
+        "review prompt belongs",
+    );
+}
+
+#[test]
+fn a_workerless_stage_needs_an_inline_executor() {
+    refused(
+        json!({"stages": {"plan": {"worker": null, "prompt": null}}, "workers": {"planner": null}}),
+        "only land has an inline executor",
+    );
+}

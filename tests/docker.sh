@@ -245,9 +245,8 @@ fi
 # CI turns a missing prerequisite (the agent-panel build session_send.bats drives) from a skip
 # into a failure, so a red cannot hide as a skip there. JUNIT=1 writes the JUnit reports CI
 # uploads (tests/Makefile). RUST_JOBS and CARGO_BUILD_JOBS are cargo's (tests/rust.sh; set above on CI), as is each
-# name in tests/cargo-ci.env (CARGO_CI_VARS, CI only),
-# TILECAST_READ_TOKEN the Tilecast schema check's (tests/agent-web/tilecast-schema.sh). CI_CPU_MILLI
-# is the runner pod's CPU request: the container sees the host's cores, so tests/cpus.sh needs it.
+# name in tests/cargo-ci.env (CARGO_CI_VARS, CI only).
+# CI_CPU_MILLI is the runner pod's CPU request: the container sees the host's cores, so tests/cpus.sh needs it.
 # SHARD_DEADLINE is the epoch second a full-run fast shard stops its bats run (tests/Makefile test-files),
 # SHARD_TREE_AT the one a fast shard still running prints its process tree at (tests/run-bats.sh),
 # LINT_DEADLINE the one the lint job's shellcheck pass stops at (tests/lint.sh shellcheck_batch), LINT_PR_TITLE
@@ -257,7 +256,7 @@ fi
 # is passed relative to the checkout's root.
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
-for v in BATS_FLAGS CI CI_CPU_MILLI GITHUB_EVENT_NAME JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE SHARD_TREE_AT TILECAST_READ_TOKEN UI_FILES "${CARGO_CI_VARS[@]}"; do
+for v in BATS_FLAGS CI CI_CPU_MILLI GITHUB_EVENT_NAME JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE SHARD_TREE_AT UI_FILES "${CARGO_CI_VARS[@]}"; do
   [ -n "${!v:-}" ] && export "${v?}" && run_args+=(--env "$v")
 done
 
