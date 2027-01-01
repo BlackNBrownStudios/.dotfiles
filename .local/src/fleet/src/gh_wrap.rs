@@ -65,7 +65,9 @@ use std::process::{Command, Stdio};
 use fleet_base::clock::now;
 use fleet_base::ere::{Ere, Grep};
 
+mod limit;
 mod pace;
+pub use limit::limited_until;
 pub(crate) use pace::poll_gap;
 
 /// gh's stderr on a 5xx, on an empty or cut-off reply, or on a request that got no reply for a
@@ -1254,6 +1256,18 @@ fn real_gh(me: &Me) -> Option<String> {
     found.map(|p| p.to_string_lossy().into_owned())
 }
 
+/// GH_CALLS_DIR, else gh-calls under XDG_STATE_HOME or HOME's .local/state: where the wrapper keeps its log and marks.
+fn calls_dir_of(home: &str) -> PathBuf {
+    crate::env_set("GH_CALLS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            crate::env_set("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(format!("{home}/.local/state")))
+                .join("gh-calls")
+        })
+}
+
 /// gh's `main`: every argument is the real gh's.
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args_os()
@@ -1281,14 +1295,7 @@ pub fn main() -> i32 {
     let Some(real) = real_gh(&me) else {
         return 127;
     };
-    let calls_dir = crate::env_set("GH_CALLS_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            crate::env_set("XDG_STATE_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(format!("{home}/.local/state")))
-                .join("gh-calls")
-        });
+    let calls_dir = calls_dir_of(&home);
     let k = Knobs::from_env();
     let mut gh = Gh {
         rpause: k.rate_pause_s,
