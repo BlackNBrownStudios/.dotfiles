@@ -310,7 +310,7 @@ fn stamp(s: &str) -> Option<i64> {
 }
 
 /// The whole minutes from `a` to `b` (epoch seconds), 0 when `b` is the earlier.
-fn mins(a: i64, b: i64) -> i64 {
+fn minutes_between(a: i64, b: i64) -> i64 {
     ((b - a) / 60).max(0)
 }
 
@@ -433,7 +433,7 @@ impl Item {
         ] {
             let Some(at) = said(v) else { continue };
             let when = stamp(at);
-            let gap_min = prev.zip(when).map(|(p, w)| mins(p, w));
+            let gap_min = prev.zip(when).map(|(p, w)| minutes_between(p, w));
             out.push(Step {
                 step,
                 at: Some(at.to_string()),
@@ -488,7 +488,7 @@ impl Item {
     /// `queued`, the start `timing`'s wait measures from. None for an item with neither stamp.
     pub fn ready_min(&self, now: i64) -> Option<i64> {
         let from = said(&self.ready).or(said(&self.filed)).and_then(stamp)?;
-        Some(mins(from, now))
+        Some(minutes_between(from, now))
     }
 
     /// The slugs its `after:` names, split on spaces or commas as `--after` takes them.
@@ -540,7 +540,7 @@ impl Item {
     /// measured from (a clock step, a re-run predecessor) counts 0, never a negative span.
     pub fn timing(&self, now: i64) -> Timing {
         let at = |v: &Option<String>| said(v).and_then(stamp);
-        let span = |a: Option<i64>, b: Option<i64>| Some(mins(a?, b?));
+        let span = |a: Option<i64>, b: Option<i64>| Some(minutes_between(a?, b?));
         let (queued, started, finished) = (at(&self.filed), at(&self.started), at(&self.finished));
         let waiting = at(&self.waiting);
         let done = self.state == State::Done;
