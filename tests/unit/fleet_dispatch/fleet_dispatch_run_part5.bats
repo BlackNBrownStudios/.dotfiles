@@ -131,6 +131,7 @@ load 'run'
   assert_output --partial 'start: fix-game is still live in Claude conversation conv-idle'
   assert_output --partial '1 queue item(s) this pass picked are still live in a run of their own'
   refute_output --partial 'another start took'
+  assert_equal "$(outcome)" NOOP
   assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"live"]'
   # NEGATIVE CONTROL: with the conversation gone the same item starts, and its line keeps the room it used
   local k; k=$(wc -l < "$f")

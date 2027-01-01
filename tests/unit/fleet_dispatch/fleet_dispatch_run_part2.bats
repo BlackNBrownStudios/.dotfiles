@@ -4,6 +4,35 @@
 
 load 'run'
 
+@test "a runner-started session waiting on the human frees its run units too, one carrying on past its ask keeps them" {
+  two_items
+  five_of_six_units
+  fleet_state 3
+  # fleet-sessions writes .item as {slug, is, row}: the shape the read must match (a bare string matched in tests only, ar-4554).
+  add_sessions '[{target: "lab/h1", bucket: "NEEDS", reason: "1 pending ask(s)", item: {slug: "h1", is: "own", row: null}}]'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.live_runs, .units_max, .needs] | @tsv' <<<"$output")" $'3\t4\t1'
+  jq -c '(.sessions[] | select(.item.slug == "h1") | .reason) = "1 pending ask(s), carrying on"' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.live_runs, .needs] | @tsv' <<<"$output")" $'5\t0'
+}
+
+@test "a heavy item alone at 5 of 6 run units is a full fleet: NOOP, not BLOCKED" {
+  project game beta "$SANDBOX/repos/game"
+  run_room 1
+  local s
+  for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
+  sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-h1.md "$AGENT_QUEUE_DIR"/running/*-h2.md
+  printf 'game-agent-h1\ngame-agent-h2\ngame-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  agent-queue add --project game --slug big-one --weight heavy "big one"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'heavy needs 2 run units, 1 free'
+  assert_not_called 'wt new'
+  assert_equal "$(outcome)" NOOP
+  [ -n "$(qitem queued big-one)" ] || fail "the heavy item left the queue"
+}
+
 @test "a pass whose judge fails still starts its queue item, and says it could not judge" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' "- [ ] fix crash $T"
