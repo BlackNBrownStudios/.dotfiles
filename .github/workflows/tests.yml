@@ -420,7 +420,7 @@ jobs:
       # A PR's run and main's full run name every red.
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["unit 1/2", "unit 2/2", "integ 1/1"]' || '["unit 1/16", "unit 2/16", "unit 3/16", "unit 4/16", "unit 5/16", "unit 6/16", "unit 7/16", "unit 8/16", "unit 9/16", "unit 10/16", "unit 11/16", "unit 12/16", "unit 13/16", "unit 14/16", "unit 15/16", "unit 16/16", "integ 1/4", "integ 2/4", "integ 3/4", "integ 4/4"]') }}
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["unit 1/2", "unit 2/2", "integ 1/1"]' || '["unit 1/9", "unit 2/9", "unit 3/9", "unit 4/9", "unit 5/9", "unit 6/9", "unit 7/9", "unit 8/9", "unit 9/9", "integ 1/4", "integ 2/4", "integ 3/4", "integ 4/4"]') }}
     steps:
       - &group-alive
         name: The merge group is still in the queue
@@ -746,7 +746,8 @@ jobs:
         env:
           SKIP: ${{ matrix.part == 'tests' && 'CLIPPY=0' || matrix.part == 'lint' && 'RUST_TESTS=0' || '' }}
           PER_CRATE: ${{ github.event_name != 'pull_request' && matrix.part != 'tests' && 'CLIPPY_PER_CRATE=1' || '' }}
-        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"} ${PER_CRATE:+"$PER_CRATE"}
+          MAC: ${{ matrix.part != 'tests' && 'MAC_CHECK=1' || '' }}  # the macOS type check (tests/rust.sh, ar-13239)
+        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"} ${PER_CRATE:+"$PER_CRATE"} ${MAC:+"$MAC"}
       # The pre-push hook's cases that build a crate need the toolchain the fast image lacks. About 30 s.
       - name: Pre-push hook cases that need the toolchain
         if: matrix.part != 'tests'

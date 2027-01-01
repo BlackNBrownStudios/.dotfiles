@@ -12,3 +12,4 @@ sketchybar --add item calendar right \
                  click_script="$CONFIG_DIR/plugins/calendar_click.sh" \
                  script="$CONFIG_DIR/plugins/calendar.sh" \
            --subscribe calendar system_woke
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

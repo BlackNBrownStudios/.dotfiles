@@ -16,3 +16,4 @@ while IFS=$'\t' read -r scope _ kv; do
   echo "    git config --$scope --unset-all ${kv%% *}"
 done <<<"$found" | sort -u >&2
 exit 1
+# Rust or bash: Bash: not agent system (the global git hooks of every clone, linked on the work Mac too, which runs no Rust) | carried by: stays | system: none

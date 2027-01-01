@@ -86,3 +86,4 @@ THEME_LG_MARKED_FG="#1b1d1e"
 THEME_LG_MARKED_BG="#feed6c"
 THEME_LG_UNSTAGED="#ff5555"
 THEME_LG_DEFAULT_FG="#c5c5be"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

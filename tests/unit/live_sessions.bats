@@ -99,7 +99,7 @@ reg() { printf '%s' "$3" >"$HOME/$1/sessions/$2.json"; }
   local t="$BATS_TEST_TMPDIR"
   printf '%s\n' '  for f in "$HOME"/.claude*/sessions/*.json; do' >"$t/loop"
   printf '%s\n' '  grep -lF "$id" "$HOME"/.claude*/sessions/*.json' >"$t/grep"
-  run "$REPO_ROOT/.local/bin/fact-owners" check --doc "$REPO_ROOT/.local/src/docs/fleet-states.md" --copies "$t/loop" "$t/grep" "$REPO_ROOT/.local/src/agent-core/src/live.rs"
+  run "$REPO_ROOT/.local/bin/fact-owners" check --owners "$REPO_ROOT/.config/fact-owners/owners.json" --copies "$t/loop" "$t/grep" "$REPO_ROOT/.local/src/agent-core/src/live.rs"
   assert_failure
   assert_output --partial "$t/loop:1:"
   assert_output --partial "$t/grep:1:"
