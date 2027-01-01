@@ -1228,3 +1228,41 @@ fn a_reopen_that_drops_holds_loses_the_at_gate_a_plain_one_keeps() {
     assert!(line("id:sc-1 ").contains("#after/sc-9"), "{sheet}");
     assert!(line("id:sc-2 ").contains("#at/2999-12-25/0900"), "{sheet}");
 }
+
+/// A line break ended the row early and left its `<!-- id: -->` on the next line, where no pick
+/// finds it.
+#[test]
+fn an_edit_refuses_a_line_break_and_writes_nothing() {
+    let v = vault("line-break", "", AT_ROW);
+    let before = v.read();
+    let refused = |r: Result<i32>| {
+        let e = r.expect_err("refused").to_string();
+        assert!(e.contains("line break"), "{e}");
+        assert_eq!(v.read(), before, "a refused write wrote nothing");
+    };
+    for text in ["fix(a): one\ntwo", "fix(a): one\r\ntwo", "fix(a): one\rtwo"] {
+        refused(edit_at(&v, Some(text), None));
+        refused(edit_at(&v, None, Some(text)));
+        // The detail is written before the row, so the refusal comes before both.
+        refused(retext(
+            &v.p,
+            &v.log,
+            "scratch",
+            &Pick::Id("sc-1".into()),
+            Some(text),
+            None,
+            &["goal: a".to_string()],
+            false,
+            None,
+            Lane::Human,
+            &Writer::human(),
+        ));
+    }
+    // The guard every row edit runs refuses it as well, whatever verb built the line.
+    assert!(refuse_row_edit("- [ ] fix(a): one", "- [ ] fix(a): one\ntwo").is_err());
+    // NEGATIVE CONTROL: a break at the ends is trimmed, and the row keeps its id.
+    assert_eq!(edit_at(&v, Some("fix(a): new words\n"), None).unwrap(), 0);
+    let row = v.read();
+    let row = row.lines().find(|l| l.contains("new words")).unwrap();
+    assert!(row.contains("<!-- id:sc-1 -->"), "{row}");
+}

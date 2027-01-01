@@ -656,12 +656,23 @@ pub(super) fn written(old: &str, new: String) -> String {
 }
 
 /// What every row edit refuses: a priority word no reader knows (`tag --add p1`, `edit --text
-/// "... #p1"`), a retired tag (`#pts/3`), a priority on an epic, a reason that is not one, an `#at/` gate no reader holds on.
+/// "... #p1"`), a retired tag (`#pts/3`), a priority on an epic, a reason that is not one, an `#at/` gate no reader holds on,
+/// a line break.
 pub(super) fn refuse_row_edit(old: &str, new: &str) -> Result<()> {
+    refuse_line_break(new)?;
     projects::refuse_retired(old, new)?;
     projects::refuse_epic_priority(new)?;
     crate::at_gate::refuse_unread(old, new)?;
     crate::reasons::refuse_bad(old, new)
+}
+
+/// Refuse words for a row line that hold a line break: written, they end the row there, and its id
+/// marker lands on the line below, where no pick or board reads it.
+pub(super) fn refuse_line_break(words: &str) -> Result<()> {
+    if words.contains(['\n', '\r']) {
+        bail!("a row is one line, and these words have a line break, so nothing was edited: keep the row to one line and put the rest under it with `edit --detail \"<line>\"`");
+    }
+    Ok(())
 }
 
 /// The sheet `name` and the first line `pick` finds on it, as a verb that edits it will find it.

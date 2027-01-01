@@ -625,9 +625,10 @@ pub(super) fn rewrite_rows(
     Ok(out)
 }
 
-/// The marker a `drop` stamps, or the error saying it needs a reason.
+/// The marker a `drop` stamps, its reason on one line, or the error saying it needs a reason.
 pub(crate) fn drop_stamp(why: Option<&str>, dup: Option<&str>) -> Result<String> {
-    match (why.map(str::trim), dup.map(str::trim)) {
+    let why = why.map(agent_core::lines::one_line);
+    match (why, dup.map(str::trim)) {
         (Some(_), Some(_)) => bail!("--why and --dup are alternatives; pick one"),
         (Some(w), None) if !w.is_empty() => Ok(format!("dropped: {w}")),
         (None, Some(d)) if md::is_row_id(d) => Ok(format!("dup:{d}")),
@@ -720,7 +721,8 @@ pub fn rebrief(
 /// one, and a gate tag (`#ask/<id>`, `#after/<row>`, `#hold/<res>`) is always kept
 /// ([`carry_sizing`]).
 /// A `#c` stamp or `#of/` link typed in `--text` is dropped when the row has one; a typed `#of/`
-/// naming another parent is refused (re-parent with `ptask tag`).
+/// naming another parent is refused (re-parent with `ptask tag`), and so is a line break in
+/// either ([`refuse_line_break`]).
 ///
 /// Each of `details` becomes an indented line at the end of the row's block, after its
 /// existing detail lines and child rows. `--detail` alone leaves the row's own line as it is.
@@ -749,6 +751,10 @@ pub fn retext(
     writer: &Writer,
 ) -> Result<i32> {
     let (text, append) = (text.map(str::trim), append.map(str::trim));
+    // Here too, not only in [`refuse_row_edit`]: the details and a `--link` epic are written first.
+    for words in [text, append].into_iter().flatten() {
+        refuse_line_break(words)?;
+    }
     let rewrite;
     let (text, details): (Option<&str>, &[String]) = if was {
         match was_rewrite(p, name, pick, text, details)? {
