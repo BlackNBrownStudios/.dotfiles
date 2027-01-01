@@ -47,12 +47,12 @@ pub(super) fn verb(s: &Setting, spec: &str) -> i32 {
     // ref-forge reads a PR ref; only its repo counts here.
     let r = format!("{repo}#1");
     let dir = pr_dir(s, &r, "").out;
-    let line = match forge(s, &["ref-forge", &r, &dir], true).code {
-        0 => Some(format!(
+    let line = match on_github(forge(s, &["ref-forge", &r, &dir], true).code) {
+        Some(true) => state(&gh, repo, wf, sha),
+        Some(false) => Some(format!(
             "{DEAD}{repo} is on Forgejo, and a ci gate reads GitHub Actions"
         )),
-        1 => state(&gh, repo, wf, sha),
-        _ => None,
+        None => None,
     };
     match line {
         Some(l) => {
@@ -60,6 +60,15 @@ pub(super) fn verb(s: &Setting, spec: &str) -> i32 {
             0
         }
         None => 1,
+    }
+}
+
+/// Whether ref-forge's exit code says GitHub: 0 is Forgejo's, 1 and 2 GitHub's, past 2 a forge it cannot read.
+fn on_github(code: i32) -> Option<bool> {
+    match code {
+        0 => Some(false),
+        1 | 2 => Some(true),
+        _ => None,
     }
 }
 
@@ -162,6 +171,12 @@ mod tests {
             line("identical", "404", "").as_deref(),
             Some("DEAD o/r has no workflow t.yml")
         );
+    }
+
+    #[test]
+    fn an_unlisted_checkout_is_githubs_and_an_unread_forge_is_neither() {
+        let read = [0, 1, 2, 3, -1].map(on_github);
+        assert_eq!(read, [Some(false), Some(true), Some(true), None, None]);
     }
 
     #[test]
