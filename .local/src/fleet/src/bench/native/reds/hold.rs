@@ -100,15 +100,20 @@ fn ci_slugs(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The moved map the reds join reads: the slugs of `ci` (the pr-ci store's text) and of the PRs
-/// `items` name, the only two sides of that join. It reads no outcome, as ci_moved does: parsing
-/// that store was over half the CPU of `fleet-bench reds` (ar-13218).
-pub(super) fn reds_moved(ledger: &Ledger, ci: &str, items: &Value) -> Value {
+/// The repo slugs of both sides of the reds join: each PR of `ci` (the pr-ci store's text) and each
+/// PR `items` name.
+fn join_slugs(ci: &str, items: &Value) -> Vec<String> {
     let mut slugs = ci_slugs(ci);
     for key in items.items().iter().flat_map(prkeys) {
         slugs.extend(key.split('#').next().map(str::to_string));
     }
-    ledger.moved(slugs.iter().map(String::as_str))
+    slugs
+}
+
+/// The moved map over join_slugs. It reads no outcome, as ci_moved does: parsing that store was over
+/// half the CPU of `fleet-bench reds` (ar-13218).
+pub(super) fn reds_moved(ledger: &Ledger, ci: &str, items: &Value) -> Value {
+    ledger.moved(join_slugs(ci, items).iter().map(String::as_str))
 }
 
 /// The moved map over the slugs of the pr-ci store and of the newest outcomes' PRs: every join on a
@@ -585,4 +590,24 @@ fn repo_holds(
         }
     }
     (out, unread)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn join_slugs_are_the_ledgers_repos_and_the_ones_the_items_name() {
+        let ci = "{\"repo\":\"N/r\",\"number\":5}\nnot json\n{\"repo\":\"no/number\"}\n";
+        let items = json::parse(
+            r#"[{"slug":"a","pr":"Old/r#5"},
+                {"slug":"b","pr":"https://github.com/Other/q/pull/7"},
+                {"slug":"c","pr":null},
+                {"slug":"d","pr":"9"}]"#,
+        )
+        .unwrap();
+        // an item is often the only record of a moved repo's old slug; a bare number names no repo
+        assert_eq!(join_slugs(ci, &items), ["N/r", "old/r", "other/q"]);
+        assert!(join_slugs("", &Value::Arr(Vec::new())).is_empty());
+    }
 }
