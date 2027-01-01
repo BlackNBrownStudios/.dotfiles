@@ -124,7 +124,7 @@ mod tests {
         assert_eq!(code(&["prom", "q"]), EX_USAGE);
         assert_eq!(code(&["prom", "range", "up", "1", "2"]), EX_USAGE);
         assert_eq!(code(&["telemetry"]), EX_USAGE);
-        assert_eq!(code(&["telemetry", "attr"]), EX_USAGE);
+        assert_eq!(code(&["telemetry", "env", "extra"]), EX_USAGE);
         assert_eq!(code(&["telemetry", "launch-env"]), EX_USAGE);
         assert_eq!(code(&["telemetry", "launch-env", "on", "dir"]), EX_USAGE);
         assert_eq!(code(&["plans"]), EX_USAGE);

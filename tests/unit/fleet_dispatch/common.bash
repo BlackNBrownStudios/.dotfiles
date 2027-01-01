@@ -191,18 +191,17 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_PROJECT_MAP="$DISPATCH_PROJECT_MAP" AGENT_QUEUE_START=0
   # Fixtures seed the queue as dispatch's pull would; a test of the board-only rule unsets it.
   export AGENT_CALLER_FAKE='{"kind":"dispatch"}'
-  # The launch env as stow deploys it, off the LAN (getent fails), so a start reads its defaults
+  # The launch env off the LAN (getent fails), so a start reads its defaults
   # (dropped_tools) and adds no telemetry unless a test stubs getent to answer the home address (stub_on_lan).
-  mkdir -p "$HOME/.config/shared-hooks" "$HOME/.config/command-center"
+  mkdir -p "$HOME/.config/command-center"
   echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
-  ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
   # The map a start reads when no test points DISPATCH_HARNESSES elsewhere: claude's ready, as the real map states it.
   mkdir -p "$HOME/.config/agentctl"
   jq -n "{harnesses: {claude: {ready: $READY_TUI}}}" > "$HOME/.config/agentctl/harnesses.json"
   stub getent 'exit 2'
   stubs_close
   unset CLAUDE_AUTO_DROP_TOOLS
-  # The prefix every launch line starts with (agent-core telemetry launch-env, tested in claude_telemetry.bats).
+  # The prefix every launch line starts with (agent-core telemetry launch-env).
   LAUNCH_ENV=$("$REPO_ROOT/.local/bin/agent-core" telemetry launch-env "$PWD" 2>/dev/null)
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "

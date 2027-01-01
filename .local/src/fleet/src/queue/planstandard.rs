@@ -79,13 +79,19 @@ pub fn hook_out(event: &str, kv: &[(&str, &str)]) -> String {
     Value::obj(vec![("hookSpecificOutput", Value::obj(o))]).to_json()
 }
 
-/// The one denial record every hook appends to (hooklib.py record), fail-open.
-fn record(home: &str, reason: &str, input: &str) {
+/// The one denial record every hook appends to (hooklib.py record), fail-open. The hooklib is this
+/// binary's checkout's, else the stowed one under `home`.
+pub(crate) fn record(home: &str, reason: &str, input: &str) {
     use std::io::Write;
-    let hooklib = format!("{home}/.claude/hooks/hooklib.py");
+    let hooklib = fleet_base::checkout::local()
+        .ok()
+        .and_then(|l| l.parent().map(|c| c.join(".claude/hooks/hooklib.py")))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from(format!("{home}/.claude/hooks/hooklib.py")));
     let child = fleet_base::spawn(
         Command::new("python3")
-            .args([hooklib.as_str(), "record", reason])
+            .arg(&hooklib)
+            .args(["record", reason])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),

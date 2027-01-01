@@ -172,7 +172,7 @@ fn lean_flags(ctx: &Ctx) -> String {
 
 /// The script the pass pane runs: the runner's environment, its live ssh agent (a worker takes
 /// only an agent key over BatchMode ssh, and a hub pane holds whatever the last client to attach
-/// brought, ar-5878), the conf's MODEL, the account, claude-telemetry.sh's exports, then `tail`,
+/// brought, ar-5878), the conf's MODEL, the account, the launch environment's exports, then `tail`,
 /// the agentctl-run command line.
 fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String {
     let z = fleet_base::clock::utc_z(sys::now());
@@ -207,11 +207,8 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
     let acct = if acct.is_empty() { "default" } else { acct };
     s += &format!("export AGENTCTL_ACCOUNT={}\n", shell_quote(acct));
     let home = home();
-    // Sourced here, in the runner's own environment: a pass starts without a telemetry file that is
-    // missing or fails to source.
-    if let Ok(tel) = telemetry::sourced(&home) {
-        s += &tel.exports();
-    }
+    // Computed here, from the runner's own environment.
+    s += &telemetry::sourced(&home).exports();
     s + "exec " + tail
 }
 

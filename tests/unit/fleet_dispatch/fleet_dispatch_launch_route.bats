@@ -17,7 +17,7 @@ load 'main'
   agent-queue add --project game --slug off "fix the footer" && CLAUDE_AUTO_DROP_TOOLS='' start_session --item off >/dev/null || fail "start off"
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
-  # The default is claude-telemetry.sh's, the one list every automated start reads.
+  # The default is agent-core telemetry's, the one list every automated start reads.
   assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "only plain drops tools: $(cat "$NOTES_FIXTURE/cmds.log")"
   assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
@@ -26,12 +26,6 @@ load 'main'
   CLAUDE_AUTO_DROP_TOOLS='Bash(rm:*);x' run start_session --item bad
   assert_output --partial 'CLAUDE_AUTO_DROP_TOOLS is not a comma list of tool names'
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "a bad list reached the command line"
-  # With the file that holds the list gone, a start says so and drops none.
-  rm "$HOME/.config/shared-hooks/claude-telemetry.sh"
-  agent-queue add --project game --slug gone "fix the sidebar" >/dev/null
-  run start_session --item gone
-  assert_output --partial 'claude-telemetry.sh is missing, so this start drops no tools'
-  [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "a start with no list file dropped tools"
 }
 
 

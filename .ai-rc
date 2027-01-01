@@ -1,15 +1,8 @@
 # --- AI Tool Aliases & Wrappers ---
 # Sourced from .commonrc
 
-# --- Claude Code OpenTelemetry ---
-# Moved to .config/shared-hooks/claude-telemetry.sh so the HEADLESS path can use it too.
-# It lived inline here, and .ai-rc is only sourced by interactive shells - so systemd user
-# services (`/bin/bash -c 'exec ${COMMAND}'`, neither interactive nor login) never saw it,
-# and 835 of the last 886 sessions exported nothing. The LAN guard that keeps prompt text
-# off the corporate VDI moved with it, unchanged; see that file before widening it.
-# shellcheck source=/dev/null
-[ -f "$HOME/.config/shared-hooks/claude-telemetry.sh" ] \
-    && . "$HOME/.config/shared-hooks/claude-telemetry.sh"
+# --- Claude Code launch environment and OpenTelemetry (LAN-guarded): `agent-core telemetry env` ---
+command -v agent-core >/dev/null 2>&1 && eval "$(agent-core telemetry env)"
 
 # Claude Code entry point: every start offers bypassPermissions in the Shift+Tab cycle
 # (--allow-dangerously-skip-permissions, available, not activated), on every machine, work
@@ -64,7 +57,7 @@ _claude_subcommand() {
 }
 
 # Claude Code reads OTEL_RESOURCE_ATTRIBUTES once, at start, so the project of the directory
-# it starts in is added here, per launch (claude-telemetry.sh says why not at shell start).
+# it starts in is added here, per launch (.local/src/fleet/src/core_cli/telemetry.rs says why not at shell start).
 _claude_launch() {
     local a
     if command -v claude_telemetry_launch >/dev/null 2>&1 && a="$(claude_telemetry_launch)"; then

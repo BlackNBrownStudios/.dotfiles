@@ -243,7 +243,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/manual-mode-investigate.sh"
+            "command": "~/.local/bin/sessions manual-mode"
           }
         ]
       },
@@ -252,7 +252,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/item-first-edit.sh || true",
+            "command": "~/.local/bin/agent-queue first-edit",
             "timeout": 10
           }
         ]
@@ -389,7 +389,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/worktree-create.sh"
+            "command": "~/.local/bin/wt hook create"
           }
         ]
       }
@@ -399,7 +399,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/worktree-remove.sh"
+            "command": "~/.local/bin/wt hook remove"
           }
         ]
       }

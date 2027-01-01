@@ -187,7 +187,7 @@ fn last_event_in(text: &str) -> String {
 }
 
 /// The permission mode a row marks. Manual is Claude's `default` mode, which
-/// `manual-mode-investigate.sh` makes investigate-only: the session answers and changes nothing,
+/// `sessions manual-mode` makes investigate-only: the session answers and changes nothing,
 /// so a tab left in it does no work on its own. `acceptEdits`, bypass and the rest are `Other`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {

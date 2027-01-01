@@ -92,36 +92,27 @@ fn token_env(dir: &str) -> String {
     }
 }
 
-/// claude-telemetry.sh's environment, the one home of a Claude start's export env and of the tools it
-/// drops, sourced once for a start; None, said, where it is missing or fails.
-fn sourced() -> Option<Sourced> {
-    let home = std::path::PathBuf::from(fleet_base::var("HOME"));
-    telemetry::sourced(&home)
-        .map_err(|why| say(TOOL, &format!("{why}, so this start drops no tools, exports no telemetry and keeps the tmux server's Claude session vars")))
-        .ok()
+/// The launch environment (`agent-core telemetry`), the one home of a Claude start's export env and of
+/// the tools it drops, computed once for a start.
+fn sourced() -> Sourced {
+    telemetry::sourced(&std::path::PathBuf::from(fleet_base::var("HOME")))
 }
 
-/// The launch-line prefix claude-telemetry.sh's environment gives: a parent Claude session's identity
+/// The launch-line prefix the launch environment gives: a parent Claude session's identity
 /// dropped, the shared launch env and (on the LAN) the OTel export, with spans labelled by the project
 /// of `cwd`, which on a placed start exists only on the worker, and by queue item. A pane runs no rc
 /// file, so only its launch line can carry these.
 pub(super) fn telemetry_env(cwd: &str, slug: &str) -> String {
-    prefix(sourced().as_ref(), cwd, slug)
+    sourced().prefix(cwd, slug)
 }
 
-fn prefix(tel: Option<&Sourced>, cwd: &str, slug: &str) -> String {
-    tel.map(|t| t.prefix(cwd, slug)).unwrap_or_default()
-}
-
-/// ` --disallowedTools <list>` for a queue item's claude, the list claude-telemetry.sh's
+/// ` --disallowedTools <list>` for a queue item's claude, the list the launch environment's
 /// CLAUDE_AUTO_DROP_TOOLS (which says why), or nothing. A task that names one of them exactly (case
 /// and whole word), ultracode or /loop keeps every tool. Why: matched in any case and inside words,
 /// "workflow" and "artifacts" (a CI task's words) kept them for 196 of 3690 items in a week; named
 /// exactly, 3 (ar-857).
-fn dropped_tools(it: &Value, tel: Option<&Sourced>) -> String {
-    let list = tel
-        .and_then(|t| t.var("CLAUDE_AUTO_DROP_TOOLS"))
-        .unwrap_or_default();
+fn dropped_tools(it: &Value, tel: &Sourced) -> String {
+    let list = tel.var("CLAUDE_AUTO_DROP_TOOLS").unwrap_or_default();
     drop_flag(&list, &key_text(it, "task"))
 }
 
@@ -292,9 +283,9 @@ pub(super) fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Laun
     if !slug.is_empty() {
         cmd = format!("AGENT_QUEUE_ITEM={} AGENT_QUEUE_SID={} ", q(&slug), q(&sid));
         // Ahead of the next flag: it takes a list, so a brief after it would join it.
-        flags += &dropped_tools(it, tel.as_ref());
+        flags += &dropped_tools(it, &tel);
     }
-    cmd += &prefix(tel.as_ref(), cwd, &slug);
+    cmd += &tel.prefix(cwd, &slug);
     cmd += &model_pin(it, resume, Conf::load).map_err(|why| refuse(EX_CONFIG, &why))?;
     cmd += &token_env(&dir);
     cmd += &account_env(&dir);

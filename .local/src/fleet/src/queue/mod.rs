@@ -28,6 +28,7 @@ pub mod closerows;
 pub mod codexstop;
 pub mod epicplans;
 pub mod events;
+pub mod firstedit;
 pub mod front;
 pub mod gate;
 pub mod gateops;
