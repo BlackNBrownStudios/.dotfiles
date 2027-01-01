@@ -31,7 +31,9 @@ pub(super) struct Closed {
 }
 
 impl Closed {
-    /// The closes the open phases of `plans` (each its path and text) stand on; None when a board read failed.
+    /// The closes the open phases of `plans` (each its path and text) stand on; None when the
+    /// read of the rows they name by id failed. A failed read of the dropped rows leaves only `named` empty: a
+    /// worker's older `notes` has no `--dropped`, and the phases that name a row still settle.
     pub fn read<'p>(
         plans: impl Iterator<Item = (&'p str, &'p str)>,
         board: Board,
@@ -62,7 +64,10 @@ impl Closed {
         } else {
             closes(&json::parse(&board(&by_id(&ids))?)?)
         };
-        let named = named(bare, board)?;
+        let named = named(bare, board).unwrap_or_else(|| {
+            eprintln!("plan tick: could not read the dropped rows, so only phases that name a row by id are settled");
+            HashMap::new()
+        });
         Some(Closed { rows, named })
     }
 
@@ -309,11 +314,15 @@ mod tests {
     }
 
     #[test]
-    fn an_unread_dropped_list_is_no_answer() {
-        let plans = || std::iter::once(("/p/big-turtle.md", PLAN));
+    fn an_unread_dropped_list_still_settles_the_rows_named_by_id() {
+        let text = "## Phases\n- [ ] P1 a <!-- row:hc-1 -->\n- [ ] P2 b\n";
+        let plans = || std::iter::once(("/p/big-turtle.md", text));
+        let feed = format!(r#"{{"rows":[{}]}}"#, row("hc-1", " dropped: no", "x", ""));
+        let old_notes = |ask: &[String]| (ask != ["--dropped"]).then(|| feed.clone());
+        let closed = Closed::read(plans(), &old_notes).unwrap();
+        assert_eq!(closed.rows.get("hc-1"), Some(&Close::Dropped));
+        assert!(closed.named.is_empty());
+        // NEGATIVE CONTROL: with the rows named by id unread there is no answer
         assert_eq!(Closed::read(plans(), &|_| None), None);
-        // NEGATIVE CONTROL: a plan with no labelled open phase asks the board nothing
-        let bare = std::iter::once(("/p/a.md", "## Phases\n- [ ] one\n"));
-        assert_eq!(Closed::read(bare, &|_| None), Some(Closed::default()));
     }
 }
