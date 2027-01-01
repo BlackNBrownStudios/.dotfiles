@@ -67,12 +67,9 @@ fn first_value(text: &str, what: &str) -> Result<Value, String> {
         .unwrap_or(Value::Null))
 }
 
-/// The proof record of the pass.
+/// The proof record of the pass: its runner's, else fleet-bench's own.
 pub(crate) fn outcome(verdict: &str, words: &str) {
-    let name = std::env::var("AGENTCTL_NAME")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "fleet-bench".into());
+    let name = fleet_store::proof::runner_name().unwrap_or_else(|| "fleet-bench".into());
     fleet_store::proof::outcome(
         &fleet_store::proof::Env::from_env(),
         &name,

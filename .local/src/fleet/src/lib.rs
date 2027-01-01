@@ -68,6 +68,7 @@ pub mod outcome_rows;
 pub mod outcomes;
 pub mod pane_guard;
 pub mod panel;
+pub mod phone;
 pub mod pmap;
 pub mod pr_ci;
 pub mod pr_viewer;
