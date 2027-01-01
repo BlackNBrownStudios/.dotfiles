@@ -376,7 +376,7 @@ fn a_runner_page_puts_its_summary_first_then_runs_status_calls_registry_extras_a
         "nightly memory consolidation",
         "- STATE: idle",
         "- RUNS 14D: 2, 1 failed",
-        "status: retry 17:30",
+        "Status: retry 17:30",
         "## Runs (2)",
         "runs/failed by day: 11-06 2/1",
         "WORKED",
@@ -581,7 +581,9 @@ fn the_answer_judges_page_tables_each_cell_then_what_it_said_and_why() {
     assert_eq!(cells.rows[1].cells[0].value, "(no type)");
     let s = markdown(&page);
     for want in [
-        "7d: 25% answered, 40% would answer, 91% right",
+        "Answered 7d: 25%",
+        "Would answer 7d: 40%",
+        "Right 7d: 91%",
         "\"CI green\" tests pass",
         "knowledge: only you know it",
         "which login?",
@@ -748,4 +750,26 @@ fn an_intake_steps_id_and_the_row_it_became_open_the_task_page() {
         step_row(&left, NOW).cells[3].more[0].href.is_none(),
         "no id links nothing"
     );
+}
+
+#[test]
+fn runner_read_errors_and_partial_call_coverage_are_tiles() {
+    let r = Runner {
+        errors: vec![Shown::note("runs: unreadable")],
+        ..runner()
+    };
+    let summary = summary(&r, NOW);
+    let Part::Tiles { tiles } = &summary.parts[0] else {
+        panic!("read errors have a tile");
+    };
+    assert_eq!(tiles[0].tone, Tone::Warn);
+    assert_eq!(tiles[0].value.full(), "Error");
+    assert_eq!(tiles[0].sub[0].text.full(), r.errors[0].full());
+    let calls = calls(&r, &RunnerOpts::default(), NOW);
+    let Part::Tiles { tiles } = &calls.parts[0] else {
+        panic!("partial coverage has a tile");
+    };
+    assert_eq!(tiles[0].label.full(), "7d coverage");
+    assert_eq!(tiles[0].tone, Tone::Warn);
+    assert_eq!(tiles[0].value.full(), "Partial");
 }

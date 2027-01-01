@@ -1,33 +1,25 @@
 //! `agent-core wt <verb>`: `wt`'s repo plumbing for the bash and bats that reach it ([`crate::wt`]). A yes-or-no verb answers
 //! by its exit code alone (0 yes, 1 no); a verb that names something prints it, one a line.
 //!
-//! - `trunk-remote <repo>`: the remote the repo lands on
-//! - `default-branch <repo>`, `base-ref <repo> <branch>`: the trunk's name and the ref to cut from (1: none)
+//! - `trunk-remote <repo>`: the remote the repo lands on; `default-branch <repo>`: the trunk's name (1: none)
 //! - `branch-name <repo> <n> [<stamp>]`: a fresh `agent-<n>-<stamp>` branch name (stamp: now, UTC)
-//! - `is-husk <path>`, `submodule-unfilled <dir>`, `submodule-pushed <dir> [<rev>]`, `editor-open <path>`
+//! - `submodule-pushed <dir> [<rev>]`
 //! - `dirty-count <path>`: the count of uncommitted work; 1 and git's first error line when status fails
-//! - `srt-masks`, `srt-unmask <path>`: srt's mask names; delete a tree's untracked placeholders
+//! - `srt-masks`: srt's mask names
 //! - `landed <path> <base>`, `in-merged-pr <dir> <branch> <rev>`, `merged-pr-heads <dir> <branch>`
 //! - `scan-warm <file> [<main>...]`: write what one scan reads of the PR store to a file, to time or look at
-//! - `submodule-list <path>` (`<name> TAB <path>`), `empty-submodules <path>`,
-//!   `submodule-worktrees <path>` (the first; 1: none), `heal-submodule-urls <path>`
+//! - `submodule-list <path>` (`<name> TAB <path>`), `submodule-worktrees <path>` (the first; 1: none),
+//!   `heal-submodule-urls <path>`
 //! - `pids-inside <path> [exe]`: pids whose cwd (or executable) is the path or below
-//! - `current-server`, `live-sessions`, `session-server <name>` (1: none), `pane-inside <path>`: tmux on
-//!   every server; wt's own calls go to `WT_SERVER`, else `$TMUX`'s
-//! - `orphans-inside <path>`, `end-orphans <path>`, `end-leftovers <path>`, `await-exit <pid>...`
+//! - `live-sessions`: tmux on every server; wt's own calls go to `WT_SERVER`, else `$TMUX`'s
 //! - `work-reason <path>` (0 safe, 1 held, 2 no worktree), `occupied-reason <path>`, `reap-reason <path>`
-//!   (1 with the reason), `foreign-lock <path>` (0 with its reason), `idle-prompt <path>` (`<server> <pid>...`)
+//!   (1 with the reason), `idle-prompt <path>` (`<server> <pid>...`)
 //! - `state <path>` (`<state> TAB <reason>`), `gc-states`: the gc state words
-//! - `scan-repos`, `worktrees-of <main>` (`<path> TAB <branch>`): the picker's repos and trees
-//! - `lock <path>` (waits `WT_LOCK_WAIT`), `repo-lock <repo>`, `repo-unlock <repo>`,
-//!   `slot-take <name>`, `slot-claim <name> <repo>`, `slot-drop <name>`, `slot-claimed <name>`: locks
-//!   and claims, held as this verb's caller
+//! - `worktrees-of <main>` (`<path> TAB <branch>`): the picker's trees
 //! - `slot-candidates <repo> <main>`, `next-slot <repo> <main> [-- <candidate>...]` (`N TAB fresh|recycle`)
-//! - `recycle <path> <n> <base>`; `agent-world [<session>]`, `focus <session>`, `pane-cmd <dir>` (the
-//!   command on stdin; prints the pane's command and its file), `run <file>`
+//! - `recycle <path> <n> <base>`, `run <file>`
 //! - `prepare <main> <path> <n> <recycle|fresh> [<commit>]`: `wt new`'s slow half, the fetch and the cut;
-//!   `hold <path>`, `ensure-session <name> <dir>`. `wt` itself (`new`, `list`, `orphans` and the rest) is
-//!   the `wt` binary ([`crate::wt::cli`])
+//!   `hold <path>`. `wt` itself (`new`, `list`, `orphans` and the rest) is the `wt` binary ([`crate::wt::cli`])
 
 use super::{print_lines, usage};
 use crate::wt::merged::{self, Scan};
@@ -56,14 +48,11 @@ fn one(v: Option<String>) -> i32 {
 }
 
 const USAGE: &str =
-    "wt: trunk-remote, default-branch, base-ref, branch-name, is-husk, dirty-count, srt-masks, srt-unmask, \
-     submodule-pushed, submodule-unfilled, submodule-list, empty-submodules, submodule-worktrees, \
-     heal-submodule-urls, editor-open, pids-inside, landed, in-merged-pr, merged-pr-heads, scan-warm, \
-     current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, end-leftovers, \
-     await-exit, work-reason, occupied-reason, reap-reason, foreign-lock, idle-prompt, state, gc-states, \
-     scan-repos, worktrees-of, lock, repo-lock, repo-unlock, slot-take, slot-claim, slot-drop, \
-     slot-claimed, slot-candidates, next-slot, recycle, agent-world, focus, pane-cmd, run, prepare, \
-     hold or ensure-session, with their arguments";
+    "wt: trunk-remote, default-branch, branch-name, dirty-count, srt-masks, submodule-pushed, \
+     submodule-list, submodule-worktrees, heal-submodule-urls, pids-inside, landed, in-merged-pr, \
+     merged-pr-heads, scan-warm, live-sessions, work-reason, occupied-reason, reap-reason, idle-prompt, \
+     state, gc-states, worktrees-of, slot-candidates, next-slot, recycle, run, prepare or hold, with their \
+     arguments";
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -71,10 +60,8 @@ pub fn run(args: &[String]) -> i32 {
     match a.as_slice() {
         ["trunk-remote", r] => print_lines([repo::trunk_remote(r)]),
         ["default-branch", r] => one(repo::default_branch(r)),
-        ["base-ref", r, b] => one(repo::base_ref(r, b)),
         ["branch-name", r, n] => print_lines([repo::branch_name(r, n, &repo::stamp_now())]),
         ["branch-name", r, n, stamp] => print_lines([repo::branch_name(r, n, stamp)]),
-        ["is-husk", p] => yes(repo::is_husk(p)),
         ["dirty-count", p] => match repo::dirty_count(p, &Masks::default()) {
             Ok(n) => print_lines([n.to_string()]),
             Err(e) => {
@@ -83,25 +70,18 @@ pub fn run(args: &[String]) -> i32 {
             }
         },
         ["srt-masks"] => print_lines(Masks::default().get().to_vec()),
-        ["srt-unmask", p] => {
-            repo::srt_unmask(p, &Masks::default());
-            0
-        }
         ["submodule-pushed", d] => yes(repo::submodule_pushed(d, "HEAD")),
         ["submodule-pushed", d, rev] => yes(repo::submodule_pushed(d, rev)),
-        ["submodule-unfilled", d] => yes(repo::submodule_unfilled(d)),
         ["submodule-list", p] => print_lines(
             repo::submodule_list(p)
                 .into_iter()
                 .map(|(n, s)| format!("{n}\t{s}")),
         ),
-        ["empty-submodules", p] => print_lines(repo::empty_submodules(p)),
         ["submodule-worktrees", p] => one(repo::submodule_worktrees(p)),
         ["heal-submodule-urls", p] => {
             repo::heal_submodule_urls(p);
             0
         }
-        ["editor-open", p] => yes(repo::editor_open(p)),
         ["pids-inside", p] => print_lines(repo::pids_inside(p, "cwd")),
         ["pids-inside", p, "exe"] => print_lines(repo::pids_inside(p, "exe")),
         ["landed", p, base] => yes(merged::landed(&run, p, base)),
@@ -141,7 +121,6 @@ fn new_verb(run: &Run, a: &[&str]) -> Option<i32> {
             new::hold(run, p);
             0
         }
-        ["ensure-session", name, dir] => yes(new::ensure_session(run, name, dir)),
         _ => return None,
     })
 }
@@ -150,17 +129,7 @@ fn new_verb(run: &Run, a: &[&str]) -> Option<i32> {
 /// reapable. None for any other verb, which `run` answers.
 fn state_verb(run: &Run, a: &[&str]) -> Option<i32> {
     Some(match a {
-        ["current-server"] => print_lines([state::current_server()]),
         ["live-sessions"] => print_lines(state::live_sessions(run)),
-        ["session-server", name] => one(state::session_server(run, name)),
-        ["pane-inside", p] => yes(state::pane_inside(run, p)),
-        ["orphans-inside", p] => print_lines(state::orphans_inside(p)),
-        ["end-orphans", p] => yes(state::end_orphans(p)),
-        ["end-leftovers", p] => yes(state::end_leftovers(p)),
-        ["await-exit", pids @ ..] => {
-            state::await_exit(&pids.iter().map(|p| p.to_string()).collect::<Vec<_>>());
-            0
-        }
         ["work-reason", p] => match state::work_reason(run, p) {
             Work::Safe => 0,
             Work::Held(r) => {
@@ -174,7 +143,6 @@ fn state_verb(run: &Run, a: &[&str]) -> Option<i32> {
         },
         ["occupied-reason", p] => reason(state::occupied_reason(run, p)),
         ["reap-reason", p] => reason(state::reap_reason(run, p)),
-        ["foreign-lock", p] => one(state::foreign_lock(p)),
         ["idle-prompt", p] => one(state::idle_prompt(run, p).map(|(srv, pids)| {
             std::iter::once(srv)
                 .chain(pids)
@@ -193,7 +161,6 @@ fn state_verb(run: &Run, a: &[&str]) -> Option<i32> {
 /// The `wt/rows.rs`, `slots.rs`, `recycle.rs` and `pane.rs` verbs (P7c). None for any other verb.
 fn rows_verb(run: &Run, a: &[&str]) -> Option<i32> {
     Some(match a {
-        ["scan-repos"] => print_lines(rows::scan_repos_env()),
         ["worktrees-of", m] => print_lines(
             rows::worktrees_of(m)
                 .into_iter()
@@ -216,51 +183,7 @@ fn rows_verb(run: &Run, a: &[&str]) -> Option<i32> {
             )])
         }
         ["recycle", p, n, base] => recycle::run(run, p, n, base),
-        ["agent-world"] => one(pane::agent_world(run, "")),
-        ["agent-world", s] => one(pane::agent_world(run, s)),
-        ["focus", s] => pane::focus(run, s),
-        ["pane-cmd", dir] => {
-            let mut cmd = String::new();
-            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut cmd);
-            if cmd.is_empty() {
-                return Some(print_lines([String::new(), String::new()]));
-            }
-            match pane::pane_cmd(&cmd, dir) {
-                Ok((run, file)) => print_lines([run, file]),
-                Err(e) => {
-                    eprintln!("agent-core wt pane-cmd: {e}");
-                    1
-                }
-            }
-        }
         ["run", f] => pane::run_file(f),
-        _ => return lock_verb(&run.pid, a),
-    })
-}
-
-/// The lock and claim verbs of `wt new`.
-fn lock_verb(me: &str, a: &[&str]) -> Option<i32> {
-    use std::path::Path;
-    Some(match a {
-        ["lock", p] => yes(slots::lock(Path::new(p), me)),
-        ["repo-lock", r] => yes(slots::lock(&slots::repo_lock_path(r), me)),
-        ["repo-unlock", r] => {
-            slots::unlock(&slots::repo_lock_path(r), me);
-            0
-        }
-        ["slot-take", n] => yes(slots::slot_take(n, me)),
-        ["slot-claim", n, r] => {
-            let taken = slots::slot_take(n, me);
-            if taken {
-                slots::unlock(&slots::repo_lock_path(r), me);
-            }
-            yes(taken)
-        }
-        ["slot-drop", n] => {
-            slots::unlock(&slots::claim_path(n), me);
-            0
-        }
-        ["slot-claimed", n] => yes(slots::slot_claimed(n, me)),
         _ => return None,
     })
 }

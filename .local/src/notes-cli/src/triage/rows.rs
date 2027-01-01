@@ -45,12 +45,13 @@ pub(super) fn why_checked(row: &str, list: Option<&[Reason]>) -> String {
 /// so prose naming one (`#at/2026-12-26`, `#pr/12`) is not copied to a row the writer refuses.
 fn line_gate(w: &str) -> bool {
     use fleet_base::ere::Ere;
-    const DAY: &str = "[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])/";
+    if let Some(at) = w.strip_prefix("#at/") {
+        return crate::at_gate::At::board(at).is_some();
+    }
     [
-        format!("^#at/({DAY})?([01][0-9]|2[0-3])[0-5][0-9]$"),
-        "^#pr/[^/]+/[^/]+/[0-9]+$".into(),
-        "^#hold/[A-Za-z0-9][A-Za-z0-9._-]*$".into(),
-        "^#needs/[a-z][a-z-]*$".into(),
+        "^#pr/[^/]+/[^/]+/[0-9]+$",
+        "^#hold/[A-Za-z0-9][A-Za-z0-9._-]*$",
+        "^#needs/[a-z][a-z-]*$",
     ]
     .iter()
     .any(|re| Ere::new(re).is_match(w))
@@ -407,6 +408,7 @@ mod tests {
         for bad in [
             "#at/2026-12-26",
             "#at/2026-13-01/0900",
+            "#at/2026-02-31/0900",
             "#at/2500",
             "#pr/12",
             "#pr/org/repo",

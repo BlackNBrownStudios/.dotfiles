@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use agent_core::paths::executable;
 
-use super::{capped, merged, quiet, units, Ctx};
+use super::{capped, quiet, units, Ctx};
+use crate::joined;
 
 /// The step names `attach` takes, in the order a pass runs them.
 pub(super) const STEPS: &[&str] = &["missing", "wanted", "skills", "runners", "timers"];
@@ -56,7 +57,7 @@ fn missing_what(n: usize, m: usize) -> String {
 
 /// A move can add a tracked file and stow never runs on pull, so link every deploy path (both
 /// checkouts) that resolves to nothing; then the user manager reload and the units whose file is back.
-/// The bash runs this step at a build's priority (idle_argv), so the deploy yields to sessions.
+/// The bash runs this step at a build's priority (idle), so the deploy yields to sessions.
 fn missing(c: &Ctx) {
     let deploy = tool(c, "DOTFILES_DEPLOY", ".local/bin/dotfiles-deploy");
     // The manager check needs no deploy, so a host without one still reloads a stale unit.
@@ -64,7 +65,7 @@ fn missing(c: &Ctx) {
         units::manager(c, "");
         return;
     }
-    let (rc, out) = merged(&mut capped(
+    let (rc, out) = joined(&mut capped(
         DEPLOY_SECS,
         &deploy.to_string_lossy(),
         &["--apply", "--missing"],
@@ -96,7 +97,7 @@ fn skills(c: &Ctx) {
     if !executable(&sd) {
         return;
     }
-    let (rc, out) = merged(&mut capped(
+    let (rc, out) = joined(&mut capped(
         DEPLOY_SECS,
         &sd.to_string_lossy(),
         &["--quiet"],
@@ -145,7 +146,7 @@ fn timers(c: &Ctx) {
         ));
         return;
     }
-    let (rc, out) = merged(&mut capped(
+    let (rc, out) = joined(&mut capped(
         DEPLOY_SECS,
         "agentctl",
         &["reload", "--if-stale"],

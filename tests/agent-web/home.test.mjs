@@ -531,7 +531,7 @@ test("Since last night shows only what is not ok, links each row and folds the o
 test("a failed briefing read says why instead of an all-clear", () => {
   vm.runInContext("hst.night = null; hst.nightErr = 'agent-web: 502'", ctx);
   const html = draw(home());
-  assert.match(html, /<h2 class="sec warn" id="sec-night">Since last night<\/h2><div class="cline warn">agent-web: 502<\/div>/);
+  assert.match(html, /<h2 class="sec warn" id="sec-night">Since last night<\/h2><div class="err">agent-web: 502<\/div>/);
   assert.doesNotMatch(html, /areas ok/);
   vm.runInContext("hst.nightErr = null", ctx);
 });
@@ -573,7 +573,7 @@ test("a fix the queue already holds shows its item, and a new window offers fixe
     await vm.runInContext("refreshHome()", ctx);
     assert.equal(vm.runInContext("hst.nightErr", ctx), "briefing: boom");
     html = draw(home());
-    assert.match(html, /<div class="cline warn">briefing: boom<\/div>/);
+    assert.match(html, /<div class="err">briefing: boom<\/div>/);
     assert.match(html, /data-fix="Nightly"/, "the last good read stays up under a failed one");
   } finally { ctx.fetch = before; ctx.input = tab; vm.runInContext("st.tab = input", ctx); }
   vm.runInContext("hst.night = null; hst.nightErr = null; hst.fix = {}", ctx);
@@ -738,6 +738,13 @@ test("a page's #home/ask/<id> opens that ask's answer card, and one no longer wa
     assert.deepEqual(picked, [['#home tr[data-key="ask\\:a2"]', "center"]], "and scrolls its row into view, once");
     assert.equal(vm.runInContext("hst.scroll", ctx), null);
     assert.doesNotMatch(vm.runInContext("drawWorkHome(); $('home').innerHTML", ctx), /no longer waits/);
+    // Dispatch lower-cases the ids a row waits on, so the board's link finds a mixed-case ask.
+    const mixed = home({ needs: [a("aB3")] });
+    ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : mixed) });
+    vm.runInContext(`hst.open = new Set(); st.arg = "ask/ab3"; takeAskArg()`, ctx);
+    await vm.runInContext("refreshHome()", ctx);
+    assert.equal(vm.runInContext("JSON.stringify([[...hst.open], hst.gone])", ctx), '[["ask:aB3"],null]');
+    ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : answer) });
     vm.runInContext(`askst.open = {}; st.arg = "ask/gone1"; takeAskArg()`, ctx);
     await vm.runInContext("refreshHome()", ctx);
     assert.match(vm.runInContext("drawWorkHome(); $('home').innerHTML", ctx), /Ask gone1 no longer waits on you: it was answered or withdrawn\./);

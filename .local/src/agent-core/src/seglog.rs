@@ -231,7 +231,7 @@ impl Log {
     }
 
     /// `host`'s live segment; an error for a host that cannot be part of a file name.
-    fn live(&self, host: &str) -> Result<PathBuf> {
+    pub fn live(&self, host: &str) -> Result<PathBuf> {
         if host.is_empty() || host.contains('/') {
             return Err(Error::new(
                 ErrorKind::InvalidInput,

@@ -24,6 +24,7 @@
 use super::orphans;
 use crate::ask::list::COLUMNS;
 use crate::queue::asks::item_asks;
+use agent_core::at_gate::At;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::collections::HashMap;
@@ -123,34 +124,11 @@ fn id_order(id: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// The time an `at/<date>/<hhmm>` tag or a queue hold `at:<date>T<hh:mm>` waits for, read as UTC
-/// (hours off, never days); `None` for any other step.
-fn at_ep(step: &str) -> Option<i64> {
-    let r = step
-        .strip_prefix("at:")
-        .or_else(|| step.strip_prefix("at/"))?;
-    let b = r.as_bytes();
-    let dig = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
-    if !(0..10).all(|i| {
-        if i == 4 || i == 7 {
-            b.get(i) == Some(&b'-')
-        } else {
-            dig(i)
-        }
-    }) {
-        return None;
-    }
-    let mut i = 10 + usize::from(matches!(b.get(10), Some(b'T' | b'/')));
-    let h = (dig(i) && dig(i + 1)).then(|| &r[i..i + 2]);
-    i += if h.is_some() { 2 } else { 0 };
-    i += usize::from(b.get(i) == Some(&b':'));
-    let m = (dig(i) && dig(i + 1)).then(|| &r[i..i + 2]);
-    clock::epoch(&format!(
-        "{}T{}:{}:00",
-        &r[..10],
-        h.unwrap_or("00"),
-        m.unwrap_or("00")
-    ))
+/// When the `at/` tag or queue hold (either spelling) that `step` leads with opens, a clock one on the day
+/// of `t`; `None` for any other step, and for one that never opens.
+fn at_ep(step: &str, t: i64) -> Option<i64> {
+    let at = At::tag(step.split([' ', ',']).next()?)?;
+    clock::local_epoch(&at.minute(&clock::local_day(t)))
 }
 
 /// The joins every epic reads: the board rows and the queue items, keyed.
@@ -458,7 +436,7 @@ impl<'a> Ctx<'a> {
             && step != "verified"
             && !agent.is_empty()
             && !its.iter().any(|i| i.str_at("state") == "running")
-            && blocked.last().and_then(|l| at_ep(l)).unwrap_or(0) <= self.t;
+            && blocked.last().and_then(|l| at_ep(l, self.t)).unwrap_or(0) <= self.t;
         let num = |x: Option<i64>| x.map_or(Value::Null, |x| Value::Num(x as f64));
         vec![
             ("last_moved", num(last)),
@@ -562,12 +540,15 @@ mod tests {
 
     #[test]
     fn at_ep_reads_a_tag_and_a_queue_hold_and_nothing_else() {
-        let day = clock::epoch("2027-01-12T00:00:00").unwrap();
-        assert_eq!(at_ep("at/2027-01-12/0900"), Some(day + 9 * 3600));
-        assert_eq!(at_ep("at:2027-01-12T09:30"), Some(day + 9 * 3600 + 1800));
-        assert_eq!(at_ep("at/2027-01-12"), Some(day));
-        assert_eq!(at_ep("ask pNWnAJ"), None);
-        assert_eq!(at_ep("at/soon"), None);
+        let t = clock::local_epoch("2027-01-10T12:00").unwrap();
+        let on = |s: &str| clock::local_epoch(s);
+        assert_eq!(at_ep("at/2027-01-12/0900", t), on("2027-01-12T09:00"));
+        assert_eq!(at_ep("at:2027-01-12T09:30", t), on("2027-01-12T09:30"));
+        assert_eq!(at_ep("at/1300", t), on("2027-01-10T13:00"));
+        // A tag with no hour never opens, so it waits for no time: the row is stuck, not scheduled.
+        assert_eq!(at_ep("at/2027-01-12", t), None);
+        assert_eq!(at_ep("ask pNWnAJ", t), None);
+        assert_eq!(at_ep("at/soon", t), None);
     }
 
     #[test]

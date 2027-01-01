@@ -1,6 +1,7 @@
 //! the status note and the stage, prio and target fields
 
 use super::*;
+use agent_core::day::{self, Day};
 use agent_core::lines::one_line;
 
 /// First real line of the summary's `<!-- STATUS:START --> … <!-- STATUS:END -->`
@@ -786,7 +787,7 @@ pub(crate) fn prio_of(dir: &Path) -> String {
 pub(super) const TARGET: &str = "Target:";
 
 /// A targeted version and the day it is promised for.
-pub(crate) type Target = (V, chrono::NaiveDate);
+pub(crate) type Target = (V, Day);
 
 /// Parse `vX.Y.Z YYYY-MM-DD`, refusing anything else: the one grammar `--set` and the head
 /// line share.
@@ -798,7 +799,7 @@ pub(super) fn parse_target(value: &str) -> Result<Target> {
     let Some(ver) = parse_version(v) else {
         bail!("'{v}' is not a version (want vX.Y.Z)");
     };
-    let Ok(on) = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d") else {
+    let Some(on) = day::parse(d) else {
         bail!("'{d}' is not a date (want YYYY-MM-DD)");
     };
     Ok((ver, on))

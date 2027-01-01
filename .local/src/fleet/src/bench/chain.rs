@@ -1,4 +1,4 @@
-//! fleet-bench chain's link KPIs over the reads bash gathers. Shared rules in links_rules.rs
+//! fleet-bench chain's link KPIs over the reads native/chain_run.rs gathers. Shared rules in links_rules.rs
 //! supply the ownership and landed-epic answers. A source with no input reads `?`.
 
 use super::items::{itemkey, landed, prkeys};

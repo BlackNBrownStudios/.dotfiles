@@ -410,9 +410,9 @@ mod tests {
         let i = it(r#"{"project":"game","branch":"fix/x@abc1234","open_pr":"o/game#5"}"#);
         let s = Script::new();
         quiet(&s);
-        // NEGATIVE CONTROL: a recorded PR or a report is never set again
+        // NEGATIVE CONTROL: a recorded PR or a report is never set again, whatever its open_pr:
         for done in [
-            r#"{"pr":"o/game#3"}"#,
+            r#"{"pr":"o/game#3","open_pr":"o/game#99"}"#,
             r#"{"report":"r.md","open_pr":"o/game#5"}"#,
         ] {
             assert_eq!(
