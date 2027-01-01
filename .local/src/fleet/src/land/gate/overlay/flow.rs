@@ -248,7 +248,7 @@ impl Fx {
     }
 
     /// The gate passed; what it said.
-    fn passed(&mut self) -> String {
+    pub(super) fn passed(&mut self) -> String {
         let (got, said) = self.land();
         assert_eq!(got, Ok(()), "said: {said:?}");
         said.join("\n")
@@ -948,7 +948,7 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
 /// No run kept a fleet-bin artifact: GitHub's empty lists.
 fn no_ci(s: &Script) {
     s.ok("actions/artifacts?name=fleet-bin", "");
-    s.ok("runs?head_sha=", "");
+    s.ok("actions/workflows/tests.yml/runs", "");
 }
 
 /// The gate's refusal for REV, whose agent-core no CI build fits for WHY: it names the remedy and built nothing.
@@ -1035,6 +1035,7 @@ fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not
         if failed != list {
             s.ok(list, "");
         }
+        s.ok("runs?status=success", "");
         let head = g(&f.public, &["rev-parse", "HEAD"]);
         let why = f.refused();
         assert!(
@@ -1075,7 +1076,7 @@ fn ci_runs_on(s: &Script, runs: &[(&str, &str, String)]) {
         .map(|(sha, id, _)| format!("{sha} {id}"))
         .collect();
     s.ok("actions/artifacts?name=fleet-bin", &rows.join("\n"));
-    s.ok("runs?head_sha=", "");
+    s.ok("actions/workflows/tests.yml/runs", "");
     for (_, id, fleet) in runs {
         let fleet = fleet.clone();
         s.effect(&format!("run download {id} "), move |args| {
@@ -1085,7 +1086,7 @@ fn ci_runs_on(s: &Script, runs: &[(&str, &str, String)]) {
 }
 
 /// A fleet-bin artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
-fn artifact(d: &str, fleet: &str) {
+pub(super) fn artifact(d: &str, fleet: &str) {
     exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
     let ids = format!(
         "{}\n.github/actions/fleet-bin/fleet-bin.sh missing\n.local/src/fleet {fleet}\n",
@@ -1115,6 +1116,7 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
     assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     assert_eq!(s.count(&format!("runs?head_sha={head}")), 0);
+    assert_eq!(s.count("runs?status=success"), 0);
 }
 
 #[test]
@@ -1149,7 +1151,7 @@ fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_onc
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
     s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
-    s.ok("runs?head_sha=", "");
+    s.ok("actions/workflows/tests.yml/runs", "");
     let root = f.root();
     let staged = Rc::new(RefCell::new(None));
     let seen = Rc::clone(&staged);
@@ -1343,7 +1345,7 @@ fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_mai
         g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]),
     );
     s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
-    s.ok("runs?head_sha=", "");
+    s.ok("actions/workflows/tests.yml/runs", "");
     let (private, push) = (f.private.clone(), format!("{landed}:refs/heads/main"));
     s.effect("run download 11 ", move |args| {
         artifact(args.last().unwrap(), &fleet);
