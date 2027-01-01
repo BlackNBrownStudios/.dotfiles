@@ -1333,12 +1333,26 @@ fn a_sessions_model_key_is_the_name_its_item_and_its_lane_use() {
     }
 }
 
+/// The token window's three tiles as `(value, tone)`.
+fn token_figures(b: &Board) -> Vec<(String, crate::view::Tone)> {
+    page_of(b, &Opts::default(), &["tokens"])[0]
+        .parts
+        .iter()
+        .find_map(|p| match p {
+            crate::view::Part::Tiles { tiles } if tiles[0].label.full() == "Context" => Some(tiles),
+            _ => None,
+        })
+        .expect("the token window is three figures")
+        .iter()
+        .map(|t| (t.value.full().to_string(), t.tone))
+        .collect()
+}
+
 #[test]
 fn token_figures_are_tiles_and_partial_coverage_warns() {
-    use crate::view::{Part, Tone};
-    let c = costs();
+    use crate::view::Tone;
     let mut b = board(
-        &c,
+        &costs(),
         "harness",
         "7d",
         "",
@@ -1347,60 +1361,29 @@ fn token_figures_are_tiles_and_partial_coverage_warns() {
         Keys::default(),
         &Default::default(),
     );
+    let week = crate::tokens::Split {
+        days: 7,
+        partial: 1,
+        context: 2000,
+        per_response: 100,
+        carried_share: 0.15,
+        ..Default::default()
+    };
+    let want = |tone| {
+        vec![
+            (agent_core::fmt::tokens(Some(2000.0)), Tone::Plain),
+            (agent_core::fmt::tokens(Some(100.0)), Tone::Plain),
+            ("15.0%".to_string(), tone),
+        ]
+    };
     let t = b.tokens.insert(crate::tokens::Tokens {
-        date: "2027-01-14".into(),
-        week: crate::tokens::Split {
-            days: 7,
-            partial: 1,
-            context: 2000,
-            per_response: 100,
-            carried_share: 0.15,
-            ..Default::default()
-        },
+        week,
         ..Default::default()
     });
-    let expected = [
-        agent_core::fmt::tokens(Some(t.week.context as f64)),
-        agent_core::fmt::tokens(Some(t.week.per_response as f64)),
-        format!("{:.1}%", t.week.carried_share * 100.0),
-    ];
-    let page = page_of(&b, &Opts::default(), &["totals", "tokens"]);
-    let figures = page[1]
-        .parts
-        .iter()
-        .find_map(|p| match p {
-            Part::Tiles { tiles } if tiles.first().is_some_and(|t| t.label.full() == "Context") => {
-                Some(tiles)
-            }
-            _ => None,
-        })
-        .expect("the token window is three figures");
-    assert_eq!(
-        figures.iter().map(|t| t.value.full()).collect::<Vec<_>>(),
-        expected.iter().map(String::as_str).collect::<Vec<_>>()
-    );
-    assert_eq!(
-        figures[2].tone,
-        Tone::Warn,
-        "partial coverage remains a warning"
-    );
+    t.date = "2027-01-14".into();
+    assert_eq!(token_figures(&b), want(Tone::Warn), "partial coverage");
     b.tokens.as_mut().unwrap().week.partial = 0;
-    let page = page_of(&b, &Opts::default(), &["tokens"]);
-    let figures = page[0]
-        .parts
-        .iter()
-        .find_map(|p| match p {
-            Part::Tiles { tiles } if tiles.first().is_some_and(|t| t.label.full() == "Context") => {
-                Some(tiles)
-            }
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(
-        figures[2].tone,
-        Tone::Plain,
-        "complete coverage has no warning"
-    );
+    assert_eq!(token_figures(&b), want(Tone::Plain), "complete coverage");
 }
 
 #[test]
