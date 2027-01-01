@@ -47,7 +47,7 @@ const CLOSE_WAIT_S: u64 = 2; // mechanism: the pace of that retry
 const BY_SIGNAL: i32 = 128; // mechanism: the shell's exit contract
 /// The job names one line shows.
 const NAMES: usize = 4; // mechanism: the width of one line
-/// A queue that merged a PR this recently is moving. ci.md "Budgets" calls a gate past about an hour a CI bug.
+/// A queue that merged a PR, or took its front one, this recently is not stuck. ci.md "Budgets" calls a gate past about an hour a CI bug.
 const MOVING_SECS: i64 = 3600; // mechanism: the words of one line, nothing is refused by it
 
 const PLACE_QUERY: &str = "query($o: String!, $r: String!) { repository(owner: $o, name: $r) {
@@ -435,19 +435,29 @@ fn report(at: &Place) -> Result<Jobs, String> {
 }
 
 /// What a forced merge costs: whether the queue is moving without it, the running work it throws away, and the test it
-/// skips.
+/// skips. A queue whose front PR came in lately is not stuck, however long ago it merged: it had nothing to merge.
 fn price(at: &Place, front: &Result<Jobs, String>) -> String {
     let n = at.through.at("number").text();
     let merged = at.through.at("mergedAt");
-    let moving = match merged.as_str().and_then(clock::jq_epoch) {
-        _ if !at.through.truthy() => {
-            "None of the newest merges came through the queue.".to_string()
-        }
-        None => "When the queue last merged a PR was not read.".to_string(),
-        Some(t) if clock::now_f64() as i64 - t < MOVING_SECS => {
-            format!("The queue is moving: it merged #{n} {}.", when(merged))
-        }
-        Some(_) => format!("The queue has merged nothing since #{n} {}.", when(merged)),
+    let queued = at.front.at("enqueuedAt");
+    let epoch = |iso: &Value| iso.as_str().and_then(clock::jq_epoch);
+    let lately =
+        |iso: &Value| epoch(iso).is_some_and(|t| clock::now_f64() as i64 - t < MOVING_SECS);
+    let moving = if at.queued == 0 {
+        "The queue is empty.".to_string()
+    } else if lately(merged) {
+        format!("The queue is moving: it merged #{n} {}.", when(merged))
+    } else if lately(queued) {
+        format!(
+            "The queue is not stuck: its front PR was queued {}.",
+            when(queued)
+        )
+    } else if !at.through.truthy() {
+        "None of the newest merges came through the queue.".to_string()
+    } else if epoch(merged).is_none() {
+        "When the queue last merged a PR was not read.".to_string()
+    } else {
+        format!("The queue has merged nothing since #{n} {}.", when(merged))
     };
     let lost = match front {
         _ if at.queued == 0 => "No build is in flight.".to_string(),
@@ -458,7 +468,7 @@ fn price(at: &Place, front: &Result<Jobs, String>) -> String {
         Err(why) => format!("A forced merge restarts every build in flight; the front one: {why}."),
     };
     format!(
-        "{moving} {lost} It also skips the test against the latest {}: a bad one breaks {} for every PR behind it.",
+        "{moving} {lost} A forced merge skips the test against the latest {}: a bad one breaks {} for every PR behind it.",
         at.base, at.base
     )
 }
@@ -1214,7 +1224,7 @@ mod tests {
             "{moving}"
         );
         assert!(
-            moving.ends_with("A forced merge restarts every build in flight; the front one has 44 passed, 1 running. It also skips the test against the latest main: a bad one breaks main for every PR behind it."),
+            moving.ends_with("A forced merge restarts every build in flight; the front one has 44 passed, 1 running. A forced merge skips the test against the latest main: a bad one breaks main for every PR behind it."),
             "{moving}"
         );
         // the newest merge was forced, so the queue's own older one speaks
@@ -1225,6 +1235,16 @@ mod tests {
             held.starts_with("The queue has merged nothing since #6 ")
                 && held.contains("(2h ago). "),
             "{held}"
+        );
+        // a quiet night is no jam: the front PR has only just come in
+        let mut idle = merged(&[("merged", 32_400)]);
+        let came = clock::utc_z(clock::now_f64() as i64 - 120);
+        idle.front = json::parse(&format!(r#"{{"enqueuedAt":"{came}"}}"#)).unwrap();
+        let idle = price(&idle, &front);
+        assert!(
+            idle.starts_with("The queue is not stuck: its front PR was queued ")
+                && idle.contains("(2m ago). "),
+            "{idle}"
         );
         let none = price(&merged(&[("manual", 60)]), &front);
         assert!(
@@ -1239,12 +1259,15 @@ mod tests {
         at.through = json::parse(r#"{"number":5,"mergedAt":null}"#).unwrap();
         let said = price(&at, &Err("no job has been created yet".into()));
         assert!(
-            said.starts_with("When the queue last merged a PR was not read. A forced merge restarts every build in flight; the front one: no job has been created yet. It also"),
+            said.starts_with("When the queue last merged a PR was not read. A forced merge restarts every build in flight; the front one: no job has been created yet. A forced merge skips"),
             "{said}"
         );
         at.queued = 0;
         let said = price(&at, &Err("no PR is in the queue".into()));
-        assert!(said.contains(" No build is in flight. It also"), "{said}");
+        assert!(
+            said.contains("The queue is empty. No build is in flight. A forced merge skips"),
+            "{said}"
+        );
     }
 
     #[test]
