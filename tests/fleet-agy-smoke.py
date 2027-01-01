@@ -66,34 +66,33 @@ class ViewerSmoke:
             shutil.copyfile(fixtures / "onboarding.json", state / "cache/onboarding.json")
         cwd = home / "worktree with spaces"
         subprocess.run(["git", "-C", str(self.root / "repo"), "worktree", "add", "--quiet", "--detach", str(cwd)], check=True, env=self.env)
-        log, err, status = home / "run.jsonl", home / "stderr", home / "status"
+        log, err = home / "run.jsonl", home / "stderr"
         log.touch()  # A run that emitted no init opens the gateway's fresh-conversation viewer.
         viewer = command(self.repo, self.seconds, log, untrusted)
-        shell = f"{viewer} 2>{shlex.quote(str(err))}; rc=$?; printf '%s\\n' \"$rc\" >{shlex.quote(str(status))}; exit \"$rc\""
+        shell = f"{viewer} 2>{shlex.quote(str(err))}"
         deadline = time.monotonic() + self.seconds
         self.tmux("new-window", "-d", "-t", "smoke", "-n", label, "-c", str(cwd), "-e", f"HOME={home}", "-e", f"GEMINI_API_KEY={'placeholder' if signed_in else ''}", shell)
         target = f"smoke:{label}"
         try:
-            return self.observe(label, target, status, err, deadline)
+            return self.observe(label, target, err, deadline)
         finally:
             self.tmux("kill-window", "-t", target)
 
-    def observe(self, label, target, status, err, deadline):
+    def observe(self, label, target, err, deadline):
         # agy emits no TUI-ready event; sample its real pane on one bounded cadence.
         while True:
             pane = self.tmux("capture-pane", "-p", "-t", target)
+            state = self.tmux("display-message", "-p", "-t", target, "#{pane_dead} #{pane_dead_status}").split()
             stderr = err.read_text() if err.exists() else ""
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise StartupTimeout(f"agy smoke: {label} timeout after ready_probe {self.seconds}s; pane still waiting:\n{pane}\nstderr:\n{stderr}")
-            if status.exists():
-                rc = int(status.read_text())
+            if state[0] == "1":
+                rc = int(state[1])
                 if rc == 0 or not stderr.strip():
                     raise RuntimeError(f"agy smoke: {label} exited {rc} without a failure reason: {pane}")
                 return "failed", stderr
             if "? for shortcuts" in pane and "Gemini API key" in pane:
-                if self.tmux("display-message", "-p", "-t", target, "#{pane_dead}").strip() != "0":
-                    raise RuntimeError(f"agy smoke: {label} painted ready then exited: {pane}")
                 return "ready", pane
             time.sleep(min(PANE_POLL_SECONDS, remaining))
 
@@ -114,7 +113,8 @@ class ViewerSmoke:
             try:
                 self.run("trust-control", True, untrusted=True)
             except StartupTimeout as error:
-                if "trust" not in str(error).split("pane still waiting:", 1)[1].lower():
+                pane = str(error).split("pane still waiting:", 1)[1].split("\nstderr:", 1)[0]
+                if "do you trust" not in pane.lower():
                     raise RuntimeError(f"agy smoke: control timed out without a trust prompt: {error}") from error
                 print(f"agy smoke: trust control failed as required: {error}", flush=True)
             else:
