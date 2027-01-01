@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::display::{Notes, Shown};
+use crate::job_archive::JobArchive;
 use crate::jobs::{self, LogRef};
 use crate::links::{Kind, Link};
 use crate::quarantine;
@@ -56,7 +57,7 @@ pub struct Paths {
     /// The PR store (`release_graph::prs_dir`): what a run's PRs are joined from.
     pub prs: PathBuf,
     /// The job archive: every job of each run, keyed as the ledger is.
-    pub jobs: PathBuf,
+    pub jobs: JobArchive,
     /// Each repo's test quarantine and its last nightly's counts.
     pub quarantine: PathBuf,
     /// The tags release runs' logs named, for runs whose title does not carry one.
@@ -81,7 +82,9 @@ impl Paths {
             ledger,
             fleet: crate::boards::fleet_state(),
             prs: crate::release_graph::prs_dir(),
-            jobs: env("SCHEDULES_JOBS_LEDGER").unwrap_or_else(|| state.join("ci/jobs.jsonl")),
+            jobs: env("SCHEDULES_JOBS_LEDGER")
+                .unwrap_or_else(|| state.join("ci/jobs.jsonl"))
+                .into(),
         }
     }
 
@@ -90,7 +93,7 @@ impl Paths {
     pub fn is_ledger_file(&self, p: &Path) -> bool {
         p == self.ledger
             || p == self.sync
-            || p == self.jobs
+            || self.jobs.is(p)
             || p == self.quarantine
             || p == self.run_tags
             || p == crate::flake::flake_json()
@@ -138,7 +141,7 @@ pub struct Run {
     /// It failed and every failed step of its complete job record is a setup step (a checkout
     /// fetch, a runner hook: `.config/ci/run-classes.toml` `[setup]`), so no code of the branch's
     /// is red; stamped by `schedules-sync`, false until then. A reader of a branch's state passes
-    /// over it as over a cancelled run (ar-8046).
+    /// over it as over a cancelled run.
     pub setup_only: bool,
     /// The PRs it ran for (`release_graph::Graph::run_prs`): joined on read, never stored.
     pub prs: Vec<u64>,
@@ -645,7 +648,7 @@ fn synced(text: &str) -> Result<(i64, Vec<String>), String> {
     Ok((at, errors))
 }
 
-pub fn read_text(p: &Path) -> Result<String, String> {
+fn read_text(p: &Path) -> Result<String, String> {
     std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
@@ -928,7 +931,7 @@ pub fn slots_of(runner: &str) -> &str {
 }
 
 /// The pass rate (`verdict`) of each runner group's (`slots_of`) last `last` jobs that completed
-/// before `until`, from the job archive's text: what `hub ci hosts` prints. A GitHub-hosted job is
+/// before `until`, from the job archive: what `hub ci hosts` prints. A GitHub-hosted job is
 /// no host's, so it is left out, and so is a job `verdict` does not count (cancelled, skipped).
 /// Hosted is told by the runner name (`run_detail::hosted`). A line that does not parse is an
 /// error, not a skip: a window of 50 short of its jobs reads as a real rate.
@@ -936,34 +939,36 @@ pub fn slots_of(runner: &str) -> &str {
 /// keeps its last jobs in the archive for good, and a host that is down is `runners_down`'s, not a
 /// pass rate with no job behind it.
 pub fn pass_by_runner(
-    archive: &str,
+    archive: &JobArchive,
     since: Option<i64>,
     until: i64,
     last: usize,
 ) -> Result<BTreeMap<String, Pass>, String> {
-    let (records, bad) = run_detail::archive(archive, |_| true);
-    if bad > 0 {
-        return Err(format!("job archive lines that do not parse: {bad}"));
-    }
-    // Each group's jobs as (completed, id, green), so a sort puts the newest last.
-    let mut by: BTreeMap<&str, Vec<(i64, u64, bool)>> = BTreeMap::new();
-    for j in records.values().flat_map(|r| &r.jobs) {
-        let Some(runner) = j
+    // A counted job as its group and (completed, id, green), so a sort puts the newest last.
+    let counted = |j: &run_detail::Job| {
+        let runner = j
             .runner_name
             .as_deref()
-            .filter(|r| !r.is_empty() && !run_detail::hosted(r))
-        else {
-            continue;
-        };
-        let Some(green) = agent_core::ci::verdict(j.result.as_deref()) else {
-            continue;
-        };
-        let Some(done) = run_detail::ts(&j.completed_at).filter(|&t| t < until) else {
-            continue;
-        };
-        by.entry(slots_of(runner))
-            .or_default()
-            .push((done, j.id, green));
+            .filter(|r| !r.is_empty() && !run_detail::hosted(r))?;
+        let green = agent_core::ci::verdict(j.result.as_deref())?;
+        let done = run_detail::ts(&j.completed_at).filter(|&t| t < until)?;
+        Some((slots_of(runner).to_string(), (done, j.id, green)))
+    };
+    let (runs, bad) = archive.read(
+        |_| true,
+        |r| {
+            let jobs: Vec<_> = r.jobs.iter().filter_map(counted).collect();
+            (!jobs.is_empty()).then_some(jobs)
+        },
+    )?;
+    if bad > 0 {
+        return Err(format!(
+            "{archive}: job archive lines that do not parse: {bad}"
+        ));
+    }
+    let mut by: BTreeMap<String, Vec<(i64, u64, bool)>> = BTreeMap::new();
+    for (group, job) in runs.into_values().flatten() {
+        by.entry(group).or_default().push(job);
     }
     Ok(by
         .into_iter()
@@ -976,7 +981,7 @@ pub fn pass_by_runner(
             for &(_, _, green) in jobs.iter().rev().take(last) {
                 pass.count(green);
             }
-            Some((group.to_string(), pass))
+            Some((group, pass))
         })
         .collect())
 }
@@ -1187,9 +1192,10 @@ fn find_in<'a>(b: &'a Builds, key: &RunKey) -> Result<&'a Run, String> {
 /// the partial archive one with why the live read failed. A missing archive is no record.
 fn job_record(o: &run_page::Env, run: &Run) -> (Option<run_detail::Record>, Option<String>) {
     let key = run.key();
-    let text = std::fs::read_to_string(&o.paths.jobs).unwrap_or_default();
     let id = key.id.to_string();
-    let (mut records, _) = run_detail::archive(&text, |l| l.contains(&id));
+    let (mut records, _) = (o.paths.jobs)
+        .read(|l| l.contains(&id), |r| (r.key() == key).then_some(r))
+        .unwrap_or_default();
     let archived = records.remove(&key);
     if archived.as_ref().is_some_and(|r| r.complete) || run.forge != "github" {
         return (archived, None);

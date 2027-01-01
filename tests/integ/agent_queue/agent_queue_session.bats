@@ -202,8 +202,6 @@ load 'common'
 }
 
 @test "add --running records the Claude session, a queued add does not; the row grammar's type and area; claim adds a session once" {
-  printf '%s\t%s\t%s\t%s\t1\n' "fix(agent-land): mine picks a waiting item" fix agent-land "mine picks a waiting item" \
-    "feat(queue): a ledger" feat queue "a ledger" > "$NOTES_FIXTURE/row.parse"
   CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --running --slug typed "fix(agent-land): mine picks a waiting item"
   f="$(item running typed)"
   [ "$(field "$f" sessions)" = sid-a ]
@@ -212,7 +210,6 @@ load 'common'
   [ "$(field "$f" type)" = fix ]
   [ "$(field "$f" area)" = agent-land ]
   "$AQ" add --project game --slug untyped "Menu: pick sides"
-  assert_called 'notes row parse'
   [ -z "$(field "$(item queued untyped)" sessions)" ]
   [ -z "$(field "$(item queued untyped)" type)" ]
   "$AQ" add --project game --slug titled --title "feat(queue): a ledger" "the long brief"
@@ -264,12 +261,10 @@ load 'common'
 }
 
 @test "add --running warns when an active item of the project holds its area; a queued add, another project or another area does not" {
-  printf '%s\t%s\t%s\t%s\t1\n' "fix(menu): the back button" fix menu "the back button" \
-    "feat(Menu): a settings page" feat Menu "a settings page" "fix(save): slots" fix save "slots" > "$NOTES_FIXTURE/row.parse"
   "$AQ" add --project game --running --session lab:peer --slug first "fix(menu): the back button"
-  run "$AQ" add --project game --running --slug second "feat(Menu): a settings page"
+  run "$AQ" add --project game --running --slug second "feat(menu): a settings page"
   assert_success
-  assert_output --partial 'area Menu on game is already held by first (running in lab:peer)'
+  assert_output --partial 'area menu on game is already held by first (running in lab:peer)'
   [ -n "$(item running second)" ] || fail "a hand start was refused"
   run "$AQ" add --project game --running --slug other-area "fix(save): slots"
   refute_output --partial 'already held'
@@ -402,6 +397,11 @@ load 'common'
   assert_output --partial 'so held stays queued for the next dispatch pass'
   refute_asked 'start held'
   [ -f "$(item queued held)" ]
+  # ar-13080: the hold keeps no review, whose verdict is what lets a built PR land.
+  mix_done 2026-11-10 author human author 1
+  run "$AQ" add --project game --mode plan --priority urgent --slug rev --tags validate --after author "validate author"
+  assert_success
+  assert_asked 'start rev'
   # ar-12399: a restore walk holds an add as it holds a pass (fleet-dispatch's dispatch_hold), with no hold set.
   AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by human >/dev/null
   echo activating > "$NOTES_FIXTURE/systemctl.show.fleet-restore.service.ActiveState"

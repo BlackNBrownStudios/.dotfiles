@@ -183,6 +183,7 @@ fn a_landing_waiting_out_an_outage_holds_the_incident_open_until_ci_is_re_trigge
     assert!(l.handoff_armed(), "no outage yet");
     let mut w = super::super::Wait {
         tries: 3,
+        start: 0,
         deadline: 0,
     };
     for _ in 0..2 {

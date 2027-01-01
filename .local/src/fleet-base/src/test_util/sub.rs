@@ -3,7 +3,6 @@
 //! test reads it through a [`Script`] whose dir is the superproject and whose git variables keep the user's config out.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use super::calls::Script;
 use super::Scratch;
@@ -36,8 +35,8 @@ pub struct Sub {
 
 /// `git -C DIR ARGS`, which must exit 0; its stdout, trimmed.
 pub fn git(dir: &Path, args: &[&str]) -> String {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir).args(args).envs(ENV.iter().copied());
+    let mut cmd = agent_core::forge::remote::git_cmd(dir, args);
+    cmd.envs(ENV.iter().copied());
     let o = crate::output(&mut cmd).unwrap();
     assert!(
         o.status.success(),
@@ -99,13 +98,15 @@ impl Sub {
         self.at("sub", &["rev-parse", "HEAD"])
     }
 
-    /// A script whose git and forge-pr calls run for real in the superproject's AT with these git variables.
+    /// A script whose git and agent-core forge calls (in process) run for real in the superproject's AT with these git variables.
     pub fn script(&self, at: &str) -> Script {
         let c = Script::new();
         ENV.iter().for_each(|(k, v)| {
             c.env(k, v);
         });
-        c.dir(&self.top.join(at)).real("git ").real("forge-pr ");
+        c.dir(&self.top.join(at))
+            .real("git ")
+            .real("agent-core forge ");
         c
     }
 }

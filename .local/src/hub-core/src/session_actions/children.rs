@@ -14,7 +14,7 @@ pub(super) static CHILDREN: OnceLock<Arc<Slots>> = OnceLock::new();
 /// alive at once, server-wide. A command past `answer_within` is left running and keeps its slot
 /// until it ends, so reads retried under load wait for one instead of starting another beside it:
 /// unbounded, every timed-out read, refresh and warm step ran on behind the next, and agent-web
-/// reached 77 processes and 3.1 GB until systemd-oomd killed it (2026-12-28, ar-11780). A command
+/// reached 77 processes and 3.1 GB until systemd-oomd killed it (2026-12-28). A command
 /// that gets no slot within its limit is not run, and says so; one that never ends gives its slot
 /// back after `CHILD_HOLD`.
 pub fn limit_children(max: usize) {

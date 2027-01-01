@@ -42,7 +42,7 @@ the git branch on every prompt, so a name-based marker never survives.
   are back to normal.
 - Status bar shows `*` for important and `+` for pinned.
 - `Prefix+w` is the window chooser with a tag column, then each session's stage and labels
-  (`fleet-states.md`, "Labels and stages on screen"); `Prefix+C-w` filters to tagged or
+  (`../fleet/docs/fleet-state.md`, "Labels and stages on screen"); `Prefix+C-w` filters to tagged or
   labelled windows only.
 - `tmux-tags pick` is an fzf picker over **every** window where you tag the row **under
   the cursor**: `C-i` important, `C-p` pinned, `C-a` agent, `C-x` clear, `Enter`

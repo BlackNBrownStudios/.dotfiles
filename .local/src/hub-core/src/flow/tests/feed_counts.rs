@@ -1,5 +1,5 @@
 //! The rail's inbox and backlog nodes read the board feed ([`Board`]), never fleet-bench's
-//! snapshot of it (ar-8423). The bar said 96 waiting for ten
+//! snapshot of it. The bar said 96 waiting for ten
 //! minutes while the inbox page said 84 (2026-12-19): the snapshot is a copy up to 10 minutes old.
 use super::*;
 

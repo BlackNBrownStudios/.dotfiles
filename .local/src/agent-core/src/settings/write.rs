@@ -8,7 +8,6 @@
 use super::{live_rows, text_if_there, Paths};
 use crate::files::{flock_within, replace_private, Mode};
 use serde_json::Value;
-use std::path::Path;
 
 /// How long a write waits for another one's lock.
 const LOCK_SECS: u64 = 10; // mechanism: a write holds the lock for one small file's rewrite
@@ -188,19 +187,6 @@ fn jn(s: &str) -> Result<String, String> {
         .map_err(|_| format!("'{s}' is not a number for the settings history"))
 }
 
-fn append(file: &Path, line: &str) -> Result<(), String> {
-    use std::io::Write;
-    if let Some(d) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(d).map_err(|e| format!("cannot make {}: {e}", d.display()))?;
-    }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file)
-        .and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()))
-        .map_err(|e| format!("cannot append to {}: {e}", file.display()))
-}
-
 /// One line appended to the history, the record `settings history` reads: OP is set, end or refused;
 /// an empty VALUE, FROM or UNTIL is null.
 pub fn log(
@@ -226,7 +212,12 @@ pub fn log(
         jn(until)?,
         js(by)
     );
-    append(&paths.history(), &line)
+    let file = paths.history();
+    if let Some(d) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(d).map_err(|e| format!("cannot make {}: {e}", d.display()))?;
+    }
+    crate::files::append(&file, format!("{line}\n"))
+        .map_err(|e| format!("cannot append to {}: {e}", file.display()))
 }
 
 #[cfg(test)]

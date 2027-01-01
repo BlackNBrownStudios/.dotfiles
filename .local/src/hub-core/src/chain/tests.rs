@@ -395,6 +395,61 @@ fn only_the_running_node_sums_up_the_machines_and_the_strip_has_none() {
         .all(|n| n.summary.is_empty()));
 }
 
+#[test]
+fn running_summary_keeps_each_host_note_below_its_machine_and_omits_absent_notes() {
+    let full = format!("{}booted 3d ago", "WorkerAlert firing, ".repeat(20));
+    let note = Shown::note(&full);
+    assert_ne!(note.text(), note.full());
+    let hosts = [
+        BarHost {
+            host: "worker-a".into(),
+            note: Some(note),
+            ..BarHost::default()
+        },
+        BarHost {
+            host: "worker-b".into(),
+            ..BarHost::default()
+        },
+        BarHost {
+            host: "worker-c".into(),
+            note: Some(Shown::note("booted 1d ago")),
+            ..BarHost::default()
+        },
+    ];
+    let (q, st, ready) = (queue(), stages(), Ready::default());
+    let chain = Chain::build(
+        &rail(&q, &Ok(Some(pipe(0.5))), &st),
+        &st,
+        &Feeds {
+            queue: &q,
+            sessions: &[],
+            hosts: &hosts,
+            unheld: Unheld::Unasked,
+            ready: &ready,
+            candidates: &[],
+            merged: None,
+            now: NOW,
+        },
+    );
+    let running = node(&chain, "running");
+    let serialized = serde_json::to_value(running).unwrap();
+    assert_eq!(
+        serialized["summary"],
+        serde_json::json!([
+            "worker-a 0 running",
+            format!("  {full}"),
+            "worker-b 0 running",
+            "worker-c 0 running",
+            "  booted 1d ago",
+        ])
+    );
+    assert!(chain
+        .nodes
+        .iter()
+        .filter(|n| n.key != "running")
+        .all(|n| n.summary.is_empty()));
+}
+
 /// The chain over three running items, the sessions fed as `unheld` says.
 fn three_running(unheld: Unheld) -> Chain {
     let mut q = queue();
@@ -425,7 +480,7 @@ fn three_running(unheld: Unheld) -> Chain {
 
 #[test]
 fn running_counts_live_sessions_and_says_the_ended_ones_return_to_the_queue() {
-    // 3 running items, 1 with a live session: Running reads 1, the other 2 beside it (ar-11644).
+    // 3 running items, 1 with a live session: Running reads 1, the other 2 beside it.
     let c = three_running(Unheld::Ended(2));
     let n = node(&c, "running");
     assert_eq!(n.count.as_deref(), Some("1"));

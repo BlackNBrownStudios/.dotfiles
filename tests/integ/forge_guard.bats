@@ -123,7 +123,7 @@ stale_clone() {
   denied
   run at "$T/gungan-speak-p8" 'git push -u forgejo HEAD'
   allowed
-  # forge-failover on (keyed by the GitHub name) lands it on GitHub again.
+  # agent-core forge failover on (keyed by the GitHub name) lands it on GitHub again.
   mkdir -p "$T/state" && touch "$T/state/gungan-speak"
   run env FORGE_STATE_DIR="$T/state" bash -c "jq -nc '{tool_name:\"Bash\", cwd:\"$T/gungan-speak-p8\", tool_input:{command:\"git push origin HEAD\"}}' | python3 '$GUARD'"
   allowed

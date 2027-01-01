@@ -7,7 +7,7 @@ use super::kickcycle::{pass_order, trainee_load};
 use super::kicklaunch::{item_pinned, start_items};
 use super::kickpace::{
     acct_room, gate, human_floor_start, item_headline, load_gateway_down, machine_why,
-    short_floor_start, FLOOR_SHUT,
+    review_floor_start, short_floor_start, FLOOR_SHUT,
 };
 use super::kickround::{place_store, Acct, STORE};
 use super::pace::{gate_id, short_item};
@@ -23,7 +23,7 @@ use std::io::Write;
 
 /// lib/queue.sh:33 `run_queue` <item json lines> <room> -- start up to <room> queued items nothing holds. The
 /// machine-wide gates are asked once: presence is none of them, and a board-filled item starts under them as
-/// the human's own items do. Under a gate the human's urgent items go past the weekly pace alone, then, with
+/// the human's own items do. Under the dispatch hold the validate items go past it. Under a gate the human's urgent items go past the weekly pace alone, then, with
 /// the room left, a class under its min_live; the rest of the queue stays held. A red waits here like any
 /// item: no floor starts one past load, memory or the weekly pace (plan floors-obey-load P1).
 /// A runnable item left waiting is BLOCKED, not NOOP: on 11-03 a gate held every pass for 7.5h and each one
@@ -35,6 +35,11 @@ pub fn run_queue(pass: &mut Pass, items: &str, room: i64) -> Result<i32, String>
     if !why.is_empty() {
         pass.run.run_gated = true;
         let (before, sf) = (pass.run.started, pass.round.start_failed.clone());
+        // One that started none leaves the hold's own BLOCKED to say: plain items may wait on it.
+        let frc = review_floor_start(pass, items, &room.to_string(), &why)?;
+        if frc != FLOOR_SHUT && (frc != 0 || pass.run.started != before) {
+            return Ok(frc);
+        }
         let frc = human_floor_start(pass, items, &room.to_string(), &why)?;
         if frc != FLOOR_SHUT && !(frc == 0 && launch_failed_only(pass, before, &sf)) {
             return Ok(frc);
