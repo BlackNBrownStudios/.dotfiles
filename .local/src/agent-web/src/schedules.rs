@@ -73,7 +73,14 @@ impl Cache {
     /// Alerts tab's cache, so `fleet-bench reds` runs once for both.
     pub async fn read(&self, alerts: &alerts::Cache) -> Result<Arc<Schedules>, String> {
         let reds = alerts.reds().await.map(|r| r.open);
-        let read = off(move || schedules::read_with(&Paths::from_env(), &System, || reds));
+        let read = off(move || {
+            schedules::read_with(
+                &Paths::from_env(),
+                &System,
+                || reds,
+                || hub_core::tasks::feed(&System),
+            )
+        });
         self.0.get((), read).await
     }
 }

@@ -491,6 +491,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         ids,
         later,
         waiting,
+        dropped,
         epics,
         weigh: _,
     } = cmd
@@ -501,6 +502,8 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         board::print_version(&v, &projects, json)
     } else if !ids.is_empty() {
         board::print_ids(&ids)
+    } else if dropped {
+        board::print_dropped()
     } else if epics {
         board::print_epics()
     } else if json {
@@ -594,6 +597,10 @@ fn cmd_config(prof: &Prof, profiles: bool, machine_profile: bool) -> Result<i32>
 fn cmd_projects(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<i32> {
     if let Some(code) = cmd_projects_flag(prof, log, &a)? {
         return Ok(code);
+    }
+    if a.dirs {
+        projects::dirs(a.name.as_deref(), a.json)?;
+        return Ok(0);
     }
     if a.json && !a.stats && a.roadmap.is_none() && a.sprints.is_none() {
         project_space::print_or_bail(prof, a.name.as_deref())?;

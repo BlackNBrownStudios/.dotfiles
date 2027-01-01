@@ -45,7 +45,7 @@ pub fn open_question_at(path: &Path) -> Option<Question> {
 /// (AskUserQuestion, ExitPlanMode), any other call (waiting on permission), or closing text that
 /// asks a question (`text_asks`) or asks the human to do something (`text_requests_action`).
 /// Closing text that does neither is a turn handed back, not a question.
-fn open_question(text: &str) -> Option<Question> {
+pub(super) fn open_question(text: &str) -> Option<Question> {
     let block = last_turn_block(text)?;
     let question = |kind, text: &str, options| Question {
         kind,

@@ -1,4 +1,4 @@
-//! The length of a brief against what the dispatch judge reads of it (ar-11440): fleet-dispatch cuts
+//! The length of a brief against what the dispatch judge reads of it: fleet-dispatch cuts
 //! a row's detail lines to `DISPATCH_DETAIL_CHARS` before the judge sees them, so a brief over it is
 //! judged on its first part, often without its `check:` lines. Each verb that writes a brief says so
 //! on stderr while its writer can still shorten it; the row is written either way.

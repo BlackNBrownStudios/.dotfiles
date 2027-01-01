@@ -383,7 +383,6 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
- "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -1676,6 +1675,7 @@ dependencies = [
 name = "project-map"
 version = "0.1.0"
 dependencies = [
+ "agent-core",
  "serde_json",
 ]
 
@@ -2310,8 +2310,8 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "anyhow",
- "chrono",
  "clap",
+ "jiff",
  "serde",
  "serde_json",
  "timebox-core",
@@ -2323,7 +2323,7 @@ name = "timebox-core"
 version = "0.1.0"
 dependencies = [
  "agent-core",
- "chrono",
+ "jiff",
  "serde",
  "serde_json",
 ]

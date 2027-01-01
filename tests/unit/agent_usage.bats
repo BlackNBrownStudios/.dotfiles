@@ -182,8 +182,9 @@ STUB
   run "$AU" backfill demo
   assert_success
   assert_output 'agent-usage: backfilled 1 session(s)'
-  assert_equal "$(jq -c '[.session_id, .n, .cost_usd, .usage_partial, .tokens.total, .models]' "$REG/sessions.jsonl")" \
-    "$(printf '%s\n' '["dedupe",1,null,true,1010,["m1"]]' '["gone",2,null,null,null,null]')"
+  assert_equal "$(jq -c '[.session_id, .n, .cost_usd, .usage_partial, .tokens.total, .models]' "$REG"/sessions.d/*.jsonl)" \
+    "$(printf '%s\n' '["dedupe",1,null,null,null,null]' '["gone",2,null,null,null,null]' '["dedupe",1,null,true,1010,["m1"]]')"
+  assert_equal "$("$AU" rows demo | awk -F'\t' '$1=="dedupe"{print $6}')" '1010'
 }
 
 @test "a null cost is flagged so a caller can render it as unknown" {

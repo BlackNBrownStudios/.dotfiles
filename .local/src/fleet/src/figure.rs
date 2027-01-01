@@ -10,7 +10,8 @@
 //! holder, where agent-web runs ([`crate::agent_web`]; no key or no holder known, no figure). A card
 //! figure absent from the answer is a card whose reader failed. chain_line is not a number: the work
 //! chain as one line (hub-core chain.rs), read from `hub bar --json` `.chain.line` for the tmux
-//! status line.
+//! status line. fleet_pulse is not a number either: the fleet bars' settings and roster, four lines
+//! from their own source and cache ([`pulse`]).
 //!
 //! Prints "?" and exits 1 when the figure cannot be read, and for a Needs you 0 counted while a read
 //! failed (`errors` in `hub needs --json`): never a made-up 0 (dashboards.md rule 6).
@@ -35,6 +36,8 @@ use std::time::SystemTime;
 use agent_core::files::{flock_within, replace_private, touch, with_suffix, Mode};
 
 use crate::{env_set, var_or};
+
+mod pulse;
 use fleet_base::json::{self, Value};
 
 /// mechanism: seconds after a failed read before another is started
@@ -215,7 +218,7 @@ fn refresh_behind(name: &str) {
     let _ = fleet_base::spawn(&mut c);
 }
 
-const USAGE: &str = "usage: hub-figure [--fresh] [NAME]\n\nOne number from a hub-core card (default needs_headline), cached; ? and exit 1 when it cannot be read.\nThe figure names and the cache: the fleet crate's src/figure.rs.";
+const USAGE: &str = "usage: hub-figure [--fresh] [NAME]\n\nOne number from a hub-core card (default needs_headline), cached; ? and exit 1 when it cannot be read.\nfleet_pulse: the fleet bars' gatus base, stale window, roster and display, four lines.\nThe figure names and the cache: the fleet crate's src/figure.rs.";
 
 /// hub-figure's entry.
 pub fn run(args: &[String]) -> i32 {
@@ -237,6 +240,9 @@ pub fn run(args: &[String]) -> i32 {
     if matches!(words.first(), Some(&"-h" | &"--help")) {
         println!("{USAGE}");
         return 0;
+    }
+    if words.first() == Some(&"fleet_pulse") {
+        return pulse::run();
     }
     let f = Figure::new(words.first().copied().unwrap_or("needs_headline"));
     let ttl: i64 = var_or("HUB_FIGURE_TTL", "60").parse().unwrap_or(60);
