@@ -1022,6 +1022,10 @@ mod tests {
         assert_eq!(auth(REPO, &hosts, "tok", &none).unwrap(), "tok");
         let f = auth(REPO, &hosts, "", &none).unwrap_err();
         assert_eq!(f.rc, 1);
-        assert!(f.err.ends_with(&format!("rbw e unread, {REPO} unread")), "{}", f.err);
+        assert!(
+            f.err.ends_with(&format!("rbw e unread, {REPO} unread")),
+            "{}",
+            f.err
+        );
     }
 }

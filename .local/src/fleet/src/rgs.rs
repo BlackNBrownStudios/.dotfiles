@@ -19,7 +19,7 @@ file. When they are more it prints the numbered hit list (at most 60 lines) and 
 last line saying how many there were, the same list `rg -n` gives. Lines are cut at 300 columns.";
 
 /// The most hit lines a many-hit call lists.
-const LIST: usize = 60;
+const LIST: usize = 60; // mechanism: the list fits one read of the context, the same cap the bash tool had
 const CUT: [&str; 3] = ["--max-columns", "300", "--max-columns-preview"];
 
 /// A call that already asks for an output shape (-l, -c, -o, --json, --files, -A, -B, -C, or a

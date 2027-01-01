@@ -10,6 +10,5 @@ sh-fn watch_uncovered  # private: .local/src/watch-companion-loop/quarantine.sh
 sh-fn proof_changed  # private: .local/bin/agentctl-project-index and agentctl-lab-sync
 sh-fn proof_report  # private: .local/bin/agentctl-briefing, agentctl-docker-gc, agentctl-cache-scratch-scan and comms-run.sh
 sh-fn proof_watch  # private: .local/bin/agentctl-nightly-sync, agentctl-project-index and agentctl-lab-sync
-bin rbw-put  # private: the vendor-accounts and store-console skills
 bin mercury-auth-probe  # run by hand: why an app's api pod cannot authenticate to Mercury
 bin sysz  # run by hand: the fzf picker for systemd units (it left `.bin/`, whose alias and abbr named it)

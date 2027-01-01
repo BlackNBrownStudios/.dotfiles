@@ -43,7 +43,11 @@ impl Sources {
         // Whitespace goes: a CRLF or trailing space would ride into the header and 401.
         let from_file = std::fs::read_to_string(&self.file)
             .ok()
-            .and_then(|t| t.lines().next().map(|l| l.split_whitespace().collect::<String>()))
+            .and_then(|t| {
+                t.lines()
+                    .next()
+                    .map(|l| l.split_whitespace().collect::<String>())
+            })
             .unwrap_or_default();
         if !from_file.is_empty() {
             return Ok(from_file);
@@ -89,7 +93,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut s = sources(&dir);
         let why = s.read().unwrap_err();
-        assert!(why.contains("FORGEJO_TOKEN unset") && why.contains("rbw e unread"), "{why}");
+        assert!(
+            why.contains("FORGEJO_TOKEN unset") && why.contains("rbw e unread"),
+            "{why}"
+        );
         std::fs::write(dir.join("token"), " t0k \r\nsecond\n").unwrap();
         assert_eq!(s.read().unwrap(), "t0k");
         s.env = "from-env".into();

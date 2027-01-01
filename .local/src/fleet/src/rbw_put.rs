@@ -42,10 +42,7 @@ struct Private(PathBuf);
 
 impl Private {
     fn new(body: &[u8]) -> std::io::Result<Self> {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let nanos = fleet_base::clock::since_epoch().as_nanos();
         let p = std::env::temp_dir().join(format!("rbw-put.{}.{nanos}", std::process::id()));
         let mut f = std::fs::OpenOptions::new()
             .write(true)
