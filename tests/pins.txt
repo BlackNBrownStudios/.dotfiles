@@ -79,5 +79,7 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 .local/src/fleet/src/dispatch/rowstate_contract.rs  unit/fleet_dispatch/fleet_dispatch_capability.bats
 # agent-queue's owner checks on another machine (#7575, #8012), its moves and returns (#7190, #7669), and what may enter the queue (#7523, #7575).
 .local/src/fleet/src/queue/  unit/fleet_hosts.bats integ/agent_queue/agent_queue_move.bats integ/agent_queue/agent_queue_intake.bats
+# What a worker's panel read prints and how the sessions view asks for it.
+.local/src/fleet/src/sessions/worker_panel.rs  unit/worker_panel.bats unit/fleet_sessions/fleet_sessions_bucket.bats
 # The house rules run on fixture repos (#7817, #7876). The ! files only name lint.sh.
 tests/lint.sh  unit/prepush_hook.bats unit/lint_base.bats !integ/lint_files.bats !integ/shell_test_harness_replaces.bats !unit/fleet_dispatch/fleet_dispatch_start_harness.bats

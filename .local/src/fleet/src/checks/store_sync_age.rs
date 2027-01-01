@@ -8,7 +8,7 @@
 //! line prints `unreadable: ...`, which the Sentinel companion reads as "could not check". A merge
 //! conflict with origin (the `conflict` file beside the log) is stuck, exit 1, whatever the COMPLETE
 //! line says, and so is a losing side store-sync kept in lost/ beside it. --peers also asks each
-//! worker that joined the store (fleet_peers) about its own, so the watch sees a stuck worker; one
+//! worker that joined the store about its own, so the watch sees a stuck worker; one
 //! that does not answer is fleet-liveness's. Every red line under --peers names its host,
 //! `store sync red on <host>: ...`, this one's too: the probe runs on the fleet-lease holder,
 //! which may be a worker (ar-10911). --notes also judges this machine's notes store

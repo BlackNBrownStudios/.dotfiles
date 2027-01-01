@@ -857,7 +857,7 @@ same() { printf 'pub fn %s(%s: &str) -> String {\n    %s.trim().trim_end_matches
 real() { mkdir -p "$R/.config/shape-grow"; cp "$BATS_TEST_DIRNAME/../../.config/shape-grow/coupling.conf" "$R/.config/shape-grow/"; }
 # fn <path> <name> <line>... -> a bash file of one function with those lines
 fn() { mkdir -p "$(dirname "$R/$1")"; { printf '#!/usr/bin/env bash\n%s() {\n' "$2"; printf '  %s\n' "${@:3}"; printf '}\n'; } >"$R/$1"; }
-EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a wake (dispatch-wake.sh) for the tool above'
+EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a wake (agent-core dispatch-wake) for the tool above'
 TOOLS='agent-queue fleet-dispatch agent-land agent-ask claude-acct fleet-shepherd fleet-triage fleet-bench fleet-sessions'
 # sg <arg>... -> shape-grow with every tool's bash growth covered by a Bash: line and its line left out, so a
 # coupling case reads only the edges, writes and placement it is about (the bash cases below read it whole)

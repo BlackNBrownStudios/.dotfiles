@@ -94,8 +94,8 @@ LIMIT_CLASSES = GATE_CLASSES + ("size",)
 LIMIT_MARKER = re.compile(r"(?:#|//)\s*limit\((?:" + "|".join(LIMIT_CLASSES) + r")\):\s*\S")
 LIMIT_LITERAL = re.compile(r"^\s*(?:(?:local|export|readonly|declare(?:\s+-[a-zA-Z]+)?)\s+)?([A-Z_][A-Z0-9_]*)\s*=\s*[0-9][0-9_]*(?:\.[0-9]+)?(?![\w.])")
 GATES = ".config/fleet-dispatch/gates.tsv"
-# The start-path rule's files: fleet-dispatch and the ssh layer under it.
-START_PATH = ("/.local/src/fleet-dispatch/", "/.local/lib/fleet-hosts.sh")
+# The start-path rule's files: fleet-dispatch. The ssh layer under it is Rust.
+START_PATH = ("/.local/src/fleet-dispatch/",)
 TIME_NAME = re.compile(r"SECS|_S$|TIMEOUT|DEADLINE|WAIT")
 SHELL_DEFAULT_VALUE = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):[-=]([0-9]+(?:\.[0-9]+)?)\}")
 SHELL_LITERAL = re.compile(r"^\s*(?:(?:local|export|readonly)\s+)?([A-Z_][A-Z0-9_]*)=([0-9]+(?:\.[0-9]+)?)(?![\w.])")

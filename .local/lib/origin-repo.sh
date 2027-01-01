@@ -15,8 +15,7 @@
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
 # from a linked worktree) and is_linked_checkout (whether it is a linked worktree). sessionizer.sh,
 # tmx/worlds.rs, agent-ask, dotfiles-autopull, fleet-bench,
-# fleet-dispatch and fleet-worker-panel.sh read them here. fleet-worker-panel.sh runs on a worker
-# from text, so fleet_host_panel sends this file ahead of it.
+# and fleet-dispatch read them here.
 
 # name_remote <dir> -> the remote that names <dir>'s repo: its only remote, else origin (agent-core's
 # forge::remote::name_remote). A home-config clone has only `forgejo`, so reading `origin` there named

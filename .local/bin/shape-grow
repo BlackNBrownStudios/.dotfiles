@@ -1147,7 +1147,7 @@ def coupling_hits(files, base, head, cwd):
     for (src, dst), n in sorted(e_new.items()):
         if n > e_old.get((src, dst), 0):
             hits.append(('Grow', f'{src}->{dst}', f'{src} edge {src} -> {dst} {e_old.get((src, dst), 0)}->{n} calls, '
-                         f'no allow line in {COUPLING_CONF}: call down, or leave a wake (dispatch-wake.sh) for the tool above'))
+                         f'no allow line in {COUPLING_CONF}: call down, or leave a wake (agent-core dispatch-wake) for the tool above'))
     u_old, u_new = upper_writes(old, conf), upper_writes(new, conf)
     for tool, n in sorted(u_new.items()):
         if n > u_old.get(tool, 0):

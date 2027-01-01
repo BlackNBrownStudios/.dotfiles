@@ -95,34 +95,55 @@ fn rows(worker: &str, secs: &str, roster: &[Value]) -> Vec<Value> {
     }
 }
 
-/// The row of session `sid` on whichever worker it is live, None when none has it. The published
-/// panel answers while it is fresh, and only the workers it names `silent` are asked; with none
-/// fresh every worker is, all at once, so a slow one costs its own read and never the sum.
-pub fn row_of(sid: &str) -> Option<Value> {
-    let me = hosts::this_host();
-    let has = |r: &Value| r.at("session_id").as_str() == Some(sid);
-    let roster = hosts::roster();
-    let ask: Vec<String> = match hosts::panel_snapshot().iter().find_map(|d| json::parse(d)) {
+/// Where a session's row is: read already, or for these workers to say.
+enum Lookup {
+    Found(Value),
+    Ask(Vec<String>),
+}
+
+fn has(r: &Value, sid: &str) -> bool {
+    r.at("session_id").as_str() == Some(sid)
+}
+
+/// Session `sid` in the published panel `doc`: a fresh one answers and leaves only the workers it names
+/// `silent` to ask; with none fresh every worker of `roster` is. Never this machine, `me`.
+fn lookup(sid: &str, me: &str, doc: Option<&Value>, roster: &[Value]) -> Lookup {
+    let mut ask: Vec<String> = match doc {
         Some(doc) => {
             let found = doc.at("rows").items().iter();
-            if let Some(r) = found.into_iter().find(|r| has(r) && r.str_at("host") != me) {
-                return Some(r.clone());
+            if let Some(r) = found
+                .into_iter()
+                .find(|r| has(r, sid) && r.str_at("host") != me)
+            {
+                return Lookup::Found(r.clone());
             }
             doc.at("silent").items().iter().map(Value::text).collect()
         }
         None => roster.iter().map(|h| h.at("name").text()).collect(),
     };
+    ask.retain(|n| !n.is_empty() && n != me);
+    Lookup::Ask(ask)
+}
+
+/// The row of session `sid` on whichever worker it is live, None when none has it. The workers
+/// [`lookup`] leaves are asked all at once, so a slow one costs its own read and never the sum.
+pub fn row_of(sid: &str) -> Option<Value> {
+    let roster = hosts::roster();
+    let doc = hosts::panel_snapshot().iter().find_map(|d| json::parse(d));
+    let ask = match lookup(sid, &hosts::this_host(), doc.as_ref(), &roster) {
+        Lookup::Found(r) => return Some(r),
+        Lookup::Ask(ask) => ask,
+    };
     let secs = hosts::panel_secs();
     std::thread::scope(|s| {
         let reads: Vec<_> = ask
             .iter()
-            .filter(|n| !n.is_empty() && **n != me)
             .map(|n| s.spawn(|| rows(n, &secs, &roster)))
             .collect();
         reads
             .into_iter()
             .flat_map(|r| r.join().unwrap_or_default())
-            .find(has)
+            .find(|r| has(r, sid))
     })
 }
 
@@ -347,6 +368,27 @@ mod tests {
                 r#"{"session_id":"s2","host":"razer","target":"razer@"}"#,
             ]
         );
+    }
+
+    #[test]
+    fn a_row_is_read_from_the_fresh_panel_and_only_the_silent_workers_are_asked() {
+        // found -> its target; not found -> the workers to ask, comma joined
+        let at = |sid: &str, doc: Option<&str>| {
+            let roster =
+                json::values("{\"name\":\"hub\"}\n{\"name\":\"razer\"}\n{\"name\":\"hp\"}\n");
+            let doc = doc.and_then(json::parse);
+            match lookup(sid, "hub", doc.as_ref(), &roster) {
+                Lookup::Found(r) => r.str_at("target").to_string(),
+                Lookup::Ask(a) => format!("ask {}", a.join(",")),
+            }
+        };
+        let doc = r#"{"rows":[{"session_id":"s1","host":"razer","target":"razer@lab/a:1"},
+            {"session_id":"s2","host":"hub","target":"hub@lab/b:1"}],"silent":["hp","hub"]}"#;
+        assert_eq!(at("s1", Some(doc)), "razer@lab/a:1");
+        // This machine's own row, and its own name among the silent, are never a worker's.
+        assert_eq!(at("s2", Some(doc)), "ask hp");
+        assert_eq!(at("s9", Some(r#"{"rows":[],"silent":[]}"#)), "ask ");
+        assert_eq!(at("s1", None), "ask razer,hp");
     }
 
     #[test]

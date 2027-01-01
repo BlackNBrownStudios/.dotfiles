@@ -577,7 +577,7 @@ mod tests {
     #[test]
     fn a_worker_rows_live_wait_reads_from_the_processes_its_worker_listed() {
         // ar-7461: a worker session read STALLED while its gate ran under a Monitor. A worker's own
-        // /proc read: fleet_hosts.bats, worker-panel.
+        // /proc read: worker_panel.bats.
         let s = Scratch::new("waits-worker");
         let conf = s.0.join("time-use.conf");
         write(&conf, "gate gate-run.sh\n");

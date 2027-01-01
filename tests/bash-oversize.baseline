@@ -27,9 +27,6 @@
 .local/bin/skill-drift
 .local/lib/agent-store.sh
 .local/lib/board-keys.sh
-.local/lib/dispatch-wake.sh
-.local/lib/fleet-hosts.sh
-.local/lib/fleet-worker-panel.sh
 .local/lib/frontmatter.sh
 .local/lib/lab-feed.sh
 .local/lib/md-splice.sh

@@ -85,7 +85,7 @@ fn dark<'a>(per: &[(&'a str, Option<&Value>)]) -> Vec<&'a str> {
 /// row.
 pub fn unreadable(rows: &[Value], hosts: &[String], t: i64, stale_h: i64) -> Option<String> {
     if hosts.is_empty() {
-        return Some("unreadable: worktrees_held reads each fleet roster host's worktree-gc row, and fleet_hosts read no roster here\n".into());
+        return Some("unreadable: worktrees_held reads each fleet roster host's worktree-gc row, and `agent-core hosts list` read no roster here\n".into());
     }
     let dark = dark(&newest(rows, hosts, t, stale_h));
     (!dark.is_empty()).then(|| {
@@ -166,6 +166,6 @@ mod tests {
         );
         assert!(unreadable(&r, &[], T, 48)
             .unwrap()
-            .contains("fleet_hosts read no roster"));
+            .contains("hosts list` read no roster"));
     }
 }
