@@ -41,7 +41,7 @@ pub fn watch_log(shepherd: &Path) -> Log {
 }
 
 /// How wide the stamp a watch.log line starts with is, `YYYY-MM-DD HH:MM`.
-pub const WATCH_STAMP: usize = 16;
+pub const WATCH_STAMP: usize = 16; // mechanism: the format the tick stamps its lines in
 
 /// `lines` in the order of the stamp each starts with, `width` bytes wide; lines of one stamp keep the
 /// order they came in, which within a machine is the order they were written.

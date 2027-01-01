@@ -669,10 +669,9 @@ fn waiting(state: &Value, questions: &str) -> Value {
     ])
 }
 
-/// The last 50 lines the shepherd logged on `day`.
-fn timeline(day: &str) -> Vec<Value> {
-    let log = Log::at(Path::new(&settings::get("DAYLOG_WATCH_LOG")));
-    let log = log.and_then(|l| l.read()).unwrap_or_default();
+/// The last 50 lines the shepherd logged on `day` in `log`, over every machine.
+pub(super) fn timeline(log: &Path, day: &str) -> Vec<Value> {
+    let log = Log::at(log).and_then(|l| l.read()).unwrap_or_default();
     let lead = format!("{day} ");
     let of_day = log.lines().filter(|l| l.starts_with(&lead));
     let lines = by_stamp(of_day, WATCH_STAMP);
@@ -719,7 +718,7 @@ pub(super) fn record(day: &str, prev: Value) -> Result<Value, String> {
         usage: usage(start, end),
         tokens,
         gates,
-        timeline: timeline(day),
+        timeline: timeline(Path::new(&settings::get("DAYLOG_WATCH_LOG")), day),
     };
     // The project each PR's repo belongs to (the project registry), merged and open alike.
     Ok(build(inputs, project_map::canonical))

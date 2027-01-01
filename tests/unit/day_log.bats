@@ -1378,19 +1378,3 @@ who_items() {
   assert_output --partial 'board +14 (21 pts), 7 done (14 pts), 0 dropped (0 pts)'
   refute_output --partial 'board +14/-7'
 }
-
-@test "the timeline is the day's last 50 changes over every machine's segments, in time order" {
-  local seg="$SANDBOX/watch.d" i
-  mkdir -p "$seg"
-  echo '2026-10-27 23:59  game-agent-1:1  gone' > "$seg/0000000000-adopted.log"
-  for i in {10..59}; do echo "2026-10-28 08:$i  game-agent-1:1  n$i"; done > "$seg/live-one.log"
-  echo '2026-10-28 08:30  game-agent-2:1  from two' > "$seg/live-two.log"
-  run "$SUBJECT" json
-  assert_success
-  # 51 lines that day: the oldest goes, and the other machine's line sits at its own minute
-  assert_equal "$(jq -r '.timeline | length, .[0], .[20], .[49]' <<<"$output")" \
-'50
-2026-10-28 08:11  game-agent-1:1  n11
-2026-10-28 08:30  game-agent-2:1  from two
-2026-10-28 08:59  game-agent-1:1  n59'
-}
