@@ -650,15 +650,20 @@ pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
     if !when.is_empty() {
         out.extend(field("about", &when, "  "));
     }
+    if let Some(at) = sheet_line(r) {
+        out.extend(field("sheet", &[at], ""));
+    }
+    out
+}
+
+/// The sheet and line a write on `r` lands on; none for a Needs you row, which is on no sheet.
+fn sheet_line(r: &Row) -> Option<String> {
     let home = hub_core::plans::home();
     let sheet = match r.wire.sheet.strip_prefix(&home) {
         Some(rest) if !home.is_empty() => format!("~{rest}"),
         _ => r.wire.sheet.clone(),
     };
-    if r.need.is_none() {
-        out.extend(field("sheet", &[format!("{sheet}:{}", r.wire.line)], ""));
-    }
-    out
+    r.need.is_none().then(|| format!("{sheet}:{}", r.wire.line))
 }
 
 fn status_line(v: &TaskView, p: Palette, w: usize) -> Line<'static> {
