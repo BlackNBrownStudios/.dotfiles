@@ -204,7 +204,7 @@ mod tests {
     /// The writer and this reader name one file: hooklib.py's path is BENCH_DENIALS's default.
     #[test]
     fn the_default_is_the_file_hooklib_writes() {
-        let d = conf::OWN_DEFAULTS
+        let d = conf::DEFAULTS
             .iter()
             .find(|(k, _)| *k == "BENCH_DENIALS")
             .unwrap()

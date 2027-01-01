@@ -178,7 +178,7 @@ Every fact above is filed under a project key, and each source spells the projec
 
 The index is lowercased and built in that order, trackers sorted by key and paths by path, and the first entry for a spelling wins; `default` and the `_comment` strings are not projects. A lookup tries the spelling's `/`-suffixes, longest first, each also without a leading dot. A spelling the index does not hold keeps its last path segment, leading dot stripped, case kept.
 
-The lookup is the `project-map` crate (`project_map::canonical`, `Registry`), which notes-cli, hub-core and through it hub-tui and agent-web use; shells call `agent-core project canonical` (and `lookup`, `of-repos-json`, `index-json`). `tests/fixtures/project-names.tsv` is read by the crate's cargo test and the `agent-core project` tests.
+The lookup is the `project-map` crate (`project_map::canonical`, `Registry`), which notes-cli, hub-core and through it hub-tui and agent-web use; shells call `agent-core project canonical` (and `lookup`, `of-repos-json`). `tests/fixtures/project-names.tsv` is read by the crate's cargo test and the `agent-core project` tests.
 
 `project-map doctor` check 4 fails on a `names` that is not a list of names, a slug that is not `owner/repo`, and a spelling two keys claim (the loser silently loses its rows). Check 4d reads the spellings the runtime has already written (the queue's `project:`, CI's `runs.jsonl` `repo`, each outcome's PR `repo`) and names each one the index does not resolve, with where it was seen: add it to its project's `names`, or its forge slug to the tracker.
 
@@ -221,7 +221,6 @@ The platform repo has a second drift reader by design: `release-drift.yml` and `
 
 | Symptom | Cause and fix |
 |---|---|
-| Any `release-state` command exits 3 naming its bash, or `refresh` dies with "the front cannot answer provenance" and leaves the snapshot as it was | The front at `.local/bin/release-state` was built against other bash than the checkout's (autopull rebuilds it; a failed build leaves the old one). Rebuild with `cargo build --release --manifest-path .local/src/fleet/Cargo.toml` and refresh again |
 | A row is `unknown` with `fetch failed` | The checkout's `origin` is unreachable (VPN, ssh agent). Fix the remote; the snapshot never reuses an older ref. When `origin` fetches by hand, check the row's source: a target with no `branch` reads `origin/HEAD`, and only the branch name after the remote is used, so a clone whose `origin/HEAD` points at `forgejo/master` still fetches `origin master` |
 | `agentctl@release-state` exits 2 with `jq: Argument list too long` and the snapshot stops moving | A JSON value passed to jq as `--argjson` grew past the kernel's 128 KB per-argument cap. Pass it through a file (`--slurpfile`) or stdin, never an argument |
 | A row is `unknown` with `kubectl get failed` | The context is missing from `kubectl config get-contexts`, or the deployment name is wrong |

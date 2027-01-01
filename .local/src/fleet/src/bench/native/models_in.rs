@@ -61,7 +61,8 @@ pub(super) fn models_json(a: &Ask) -> Result<String, String> {
     let subagents = models::subagents_since(a.by, a.now, &days);
     let outcomes = named_outcomes(&items, subagents, since)?;
     let sessions = sessions(a);
-    let lane_log = crate::outcomes::read(Path::new(&conf::lane_log())).unwrap_or_default();
+    let lane_log =
+        crate::lane_runs::so_far(&conf::lane_log()).map_err(|e| format!("lane runs: {e}"))?;
     let voids = crate::outcomes::read(Path::new(&conf::lane_voids())).unwrap_or_default();
     let ci = live::prefix(&conf::bench_dir()?.join("pr-ci.jsonl"));
     let moved = super::reds::ci_moved(&super::reds::Ledger::read());
@@ -145,10 +146,9 @@ fn day_start(day: &str) -> Result<i64, String> {
     clock::local_epoch(&format!("{day}T00:00")).ok_or_else(|| format!("cannot read the day {day}"))
 }
 
-/// The newest outcome row of each session, cut to what models_json reads (core.sh
-/// outcomes_latest), as `{session_id: row}`: kept to the sessions `items` name and, given
-/// `subagents`, to those with a subagent run since it, and given `runners`, to the runner rows
-/// updated since it.
+/// The newest outcome row of each session, cut to what models_json reads, as `{session_id: row}`:
+/// kept to the sessions `items` name and, given `subagents`, to those with a subagent run since it,
+/// and given `runners`, to the runner rows updated since it.
 fn named_outcomes(
     items: &[Value],
     subagents: Option<i64>,

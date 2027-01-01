@@ -51,7 +51,7 @@ pub fn load_snapshot(path: &Path) -> io::Result<Loaded> {
             set_aside: None,
         }),
         Err(e) => {
-            let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S%.3f");
+            let stamp = jiff::ZonedDateTime::now().strftime("%Y%m%dT%H%M%S%.3f");
             let to = files::with_suffix(path, &format!(".corrupt-{stamp}"));
             #[allow(
                 clippy::disallowed_methods,
@@ -105,7 +105,7 @@ pub fn read_events(path: &Path) -> Vec<Event> {
 mod tests {
     use super::*;
     use crate::event::EventKind;
-    use chrono::Local;
+    use jiff::Timestamp;
 
     #[test]
     fn snapshot_roundtrip_atomic() {
@@ -113,7 +113,7 @@ mod tests {
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("state.json");
         let mut snap = Snapshot::default();
-        snap.start(Local::now(), "op", Some(1500), Some(true));
+        snap.start(Timestamp::now(), "op", Some(1500), Some(true));
         save_snapshot(&path, &snap).unwrap();
         let back = load_snapshot(&path).unwrap().snap;
         assert!(back.stopwatches.contains_key("op"));
@@ -134,7 +134,7 @@ mod tests {
                     for i in 0..25 {
                         let _held = lock(&path).unwrap();
                         let mut snap = load_snapshot(&path).unwrap().snap;
-                        snap.start(Local::now(), &format!("{who}-{i}"), None, None);
+                        snap.start(Timestamp::now(), &format!("{who}-{i}"), None, None);
                         save_snapshot(&path, &snap).unwrap();
                     }
                 })
@@ -192,7 +192,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("timebox-ev-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("events.jsonl");
-        append_event(&path, &Event::new(Local::now(), EventKind::Start, "op")).unwrap();
+        append_event(&path, &Event::new(Timestamp::now(), EventKind::Start, "op")).unwrap();
         // a corrupt trailing line must not break the read
         let mut f = OpenOptions::new().append(true).open(&path).unwrap();
         f.write_all(b"{not json}\n").unwrap();

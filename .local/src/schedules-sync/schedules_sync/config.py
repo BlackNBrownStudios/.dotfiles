@@ -21,7 +21,7 @@ LEDGER = os.environ.get(
 )
 SYNC = os.path.join(os.path.dirname(LEDGER), "sync.json")
 # The gh wrapper's one shared reading of the REST budget, "<remaining> <reset epoch> <read at>"
-# (.local/bin/gh budget_left): a pass keeps its reset with a budget error, which `runs` names.
+# (fleet gh_budget.rs user_left): a pass keeps its reset with a budget error, which `runs` names.
 GH_BUDGET = os.path.join(os.environ.get("GH_CALLS_DIR")
                          or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local/state"), "gh-calls"), "budget")
 JOBS_LEDGER = os.environ.get("SCHEDULES_JOBS_LEDGER", os.path.join(os.path.dirname(LEDGER), "jobs.jsonl"))

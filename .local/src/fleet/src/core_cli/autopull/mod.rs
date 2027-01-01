@@ -12,8 +12,6 @@
 //! - `restart`: the binary paths on stdin, as the build rounds list them: a running unit older than its
 //!   binary is restarted and its .local/bin/<unit>-deploy-check run, and a tmux pane whose own process runs a
 //!   replaced binary is respawned.
-//! - `pane-bins`: the name of each binary a tmux pane's root process runs from a build of the public
-//!   checkout, one a line: the after round builds those first (ar-12390).
 //! - `served-crates`: the crate lines on stdin (rust_crates') whose binary a pane root or an active
 //!   `<bin>.service` user unit runs, each once, in order (served.rs; served.sh orders the after round by them).
 //! - `relink`: "<name><TAB><built path>" lines on stdin, the installer's tools with no home link, each
@@ -219,15 +217,6 @@ pub fn run(args: &[String]) -> i32 {
                 0
             },
         ),
-        ["pane-bins"] => ctx().map_or_else(
-            |rc| rc,
-            |c| {
-                for b in restart::pane_bins(&c) {
-                    println!("{b}");
-                }
-                0
-            },
-        ),
         ["served-crates"] => ctx().map_or_else(
             |rc| rc,
             |c| {
@@ -236,7 +225,7 @@ pub fn run(args: &[String]) -> i32 {
             },
         ),
         [] => usage("autopull: no verb"),
-        _ => usage("autopull: attach STEP... | restart | relink | pane-bins | served-crates"),
+        _ => usage("autopull: attach STEP... | restart | relink | served-crates"),
     }
 }
 

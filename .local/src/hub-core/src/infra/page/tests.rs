@@ -340,9 +340,13 @@ fn the_ci_head_says_the_glance_and_the_red_runs_link_to_runs() {
     let s = ci_section(&i, &o);
     assert_eq!(s.head.as_ref().map(|h| h.tone), Some(Tone::Bad));
     assert_eq!(
-        line_text(&s.parts[1]).map(|l| (l.0, l.1)),
-        Some(("no runner takes macos".into(), Tone::Bad))
+        tiles_of(&s.parts[1]).unwrap()[0],
+        ("CI".into(), "No runner".into(), Tone::Bad, None)
     );
+    let Part::Tiles { tiles } = &s.parts[1] else {
+        panic!("CI fault tile")
+    };
+    assert_eq!(tiles[0].sub[0].text.full(), "no runner takes macos");
 }
 
 /// A quiet CI with the runs read in is a green tile; before that read lands there is none.

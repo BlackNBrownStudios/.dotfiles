@@ -1045,6 +1045,9 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
 fn print_once(req: Option<tabreq::Req>) -> i32 {
     // The Queue tab draws a `size` column; none of the verbs in main shows it.
     hub_core::queue::join_sizes();
+    // One page, one queue list: the store is written several times a minute, and each write
+    // during the print would otherwise list it again.
+    hub_core::queue::Memo::system().hold();
     let section = req.as_ref().and_then(|r| r.1.clone());
     let section = section.as_deref();
     let tab = req.map(|r| r.0);
@@ -1207,6 +1210,7 @@ fn watch_files(app: &mut App, files: mpsc::Sender<Msg>) -> Option<impl Watcher> 
     std::fs::create_dir_all(&app.files.tokens).ok();
     std::fs::create_dir_all(&app.files.releases).ok();
     std::fs::create_dir_all(&app.files.watches).ok();
+    std::fs::create_dir_all(hub_core::boards::watch_log().dir()).ok();
     let paths = app.watched();
     let routes = Routes {
         probe: app.paths.clone(),

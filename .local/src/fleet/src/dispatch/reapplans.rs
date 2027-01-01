@@ -14,7 +14,11 @@
 use super::op::Ops;
 use super::sys::{self, TOOL};
 use crate::planlinks::{self, epoch_field as epoch, Commands, Feeds, Plans};
-use crate::queue::{addrun::EX_FINISHED, admit::EX_HELD, planheld};
+use crate::queue::{
+    addrun::{EX_FINISHED, EX_PLACED},
+    admit::EX_HELD,
+    planheld,
+};
 use agent_core::names::basename;
 use fleet_base::call::{emit, say};
 use fleet_base::json::{text_at, Value};
@@ -88,7 +92,7 @@ enum Retried {
 }
 
 fn retried(rc: i32, out: &str, stands: bool, since_held: Duration) -> Retried {
-    if filed(rc, out) || rc == EX_FINISHED || out.contains("already queued or filed") {
+    if filed(rc, out) || rc == EX_FINISHED || rc == EX_PLACED {
         Retried::Filed
     } else if rc == EX_HELD {
         Retried::Waits
@@ -164,7 +168,7 @@ fn last(out: &str) -> &str {
         .unwrap_or("")
 }
 
-/// reconcile_plans ticks the phases each orphan's taken rows already closed, then files, every pass and with
+/// reconcile_plans settles the phases whose rows other work closed or the human dropped, then files, every pass and with
 /// no daily cap, the loose rows (reconcile_loose) and then each orphan of every approved plan, of any age, that
 /// no session holds, the newest first. plan-approved files a chain at approval, so the orphans that reach this
 /// are a plan approved in a session the hook could not file from. An add the epic gate held is run again first
@@ -570,7 +574,7 @@ mod tests {
             "x\nagent-queue: --plan /p/o.md: could not read its Phases checklist: no  Phases #3\n";
         assert_eq!(refusal(out).as_deref(), Some("no  Phases 3"));
         assert_eq!(
-            refusal("agent-queue: cannot hold orphan-p3 on the board"),
+            refusal("agent-queue: game has no board row to file this on"),
             None
         );
     }
@@ -585,6 +589,8 @@ mod tests {
             Retried::Filed
         );
         assert_eq!(retried(EX_FINISHED, "", true, soon), Retried::Filed);
+        // every phase is on the board or in the queue already, however long the add was held
+        assert_eq!(retried(EX_PLACED, "", true, late), Retried::Filed);
         // an epic may wait in triage for any time
         assert_eq!(retried(EX_HELD, held, true, late), Retried::Waits);
         assert_eq!(retried(1, "was dropped", false, late), Retried::Refused);

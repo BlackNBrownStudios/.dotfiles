@@ -29,11 +29,11 @@
 
 use super::blocker::forgejo_blocker;
 use super::scope::workflow_scope;
+use super::stage::hash6;
 use super::sys::{
     self, forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref,
     TOOL,
 };
-use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
 use crate::dispatch::key_text;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
@@ -229,13 +229,14 @@ fn rows() -> Result<Vec<Pr>, String> {
 
 /// The returned item a blocked PR's keeper works for: the report's owner, when it is an item returned
 /// to its board row (bench/prs.rs owners puts `returned`) that no agent-hold holds (`held`: a paused item's
-/// PR stays parked, as own_parked_pr's tag_held keeps it). None for any other PR.
+/// PR stays parked, as own_parked_pr's tag_held keeps it). A returned keeper names the item it keeps (`keeps`),
+/// so a new head's keeper works for that item, never for the old keeper (ar-13416). None for any other PR.
 fn keeps_for(p: &Value) -> Option<String> {
     let o = p.at("owner");
     let returned = matches!(o.at("returned"), Value::Str(_)) && *o.at("held") == Value::Null;
     (p.at("class").as_str() == Some("blocked") && returned)
-        .then(|| key_text(o, "slug"))
-        .filter(|s| !s.is_empty())
+        .then(|| ["keeps", "slug"].map(|k| key_text(o, k)))
+        .and_then(|names| names.into_iter().find(|s| !s.is_empty()))
 }
 
 /// A keeper's owner and the try's suffix: fix-ci for a conflict or a red, since it lands nothing; None
@@ -650,6 +651,27 @@ fn keeper_slug(repo: &str, n: &str, head: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_keeper_works_for_the_returned_item_never_for_a_returned_keeper() {
+        let keeps = |owner: &str| {
+            let pr = format!(r#"{{"class":"blocked","owner":{owner}}}"#);
+            keeps_for(&json::parse(&pr).unwrap())
+        };
+        let item = r#"{"slug":"tr-717","state":"done","returned":"trader:tr-717"}"#;
+        assert_eq!(keeps(item).as_deref(), Some("tr-717"));
+        let keeper = r#"{"slug":"pr-o-r-29-keep-e60b47c","state":"done","returned":"trader:tr-9","keeps":"tr-717"}"#;
+        assert_eq!(keeps(keeper).as_deref(), Some("tr-717"));
+        // NEGATIVE CONTROLS: a live owner, and a returned one an agent-hold holds
+        assert_eq!(
+            keeps(r#"{"slug":"x","state":"review","keeps":"tr-717"}"#),
+            None
+        );
+        assert_eq!(
+            keeps(r#"{"slug":"x","returned":"t:1","held":"hold/x"}"#),
+            None
+        );
+    }
 
     #[test]
     fn a_forgejo_ref_keeps_its_host_and_a_github_one_itself() {
