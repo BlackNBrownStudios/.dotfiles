@@ -58,7 +58,7 @@ pub(super) fn waiting_rows(
 /// `r` marked as a `## Waiting` row: its `section` is `waiting`, whatever its line would sort
 /// under on the board.
 pub(super) fn waits(mut r: FeedRow) -> FeedRow {
-    r.section = Some("waiting");
+    r.wire.section = Some("waiting".to_string());
     r
 }
 
@@ -87,10 +87,16 @@ mod tests {
         );
         let today = chrono::Local::now().date_naive();
         let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
-        assert!(rows.iter().all(|r| r.id.as_deref() != Some("dm-2")));
+        assert!(rows.iter().all(|r| r.wire.id.as_deref() != Some("dm-2")));
         let later = later_rows("bnb", "demo", &dir, today);
         let got: Vec<_> = (later.iter())
-            .map(|r| (r.id.as_deref(), r.owner, r.version.as_deref()))
+            .map(|r| {
+                (
+                    r.wire.id.as_deref(),
+                    r.wire.owner.as_deref(),
+                    r.wire.version.as_deref(),
+                )
+            })
             .collect();
         // NEGATIVE CONTROL: dm-1 (open version), dm-3 (epic) and dm-4 (closed) stay out.
         assert_eq!(

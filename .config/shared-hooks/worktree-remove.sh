@@ -14,4 +14,4 @@ wt="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/bin/wt"
   exit 1
 }
 "$wt" reap "$path" >&2
-# Rust or bash: Bash: glue, a hook or sourced helper that calls our tools as programs or sets env | carried by: stays | system: dispatch
+# Rust or bash: Rust: a wt verb reads the WorktreeRemove payload and reaps in process, once #7570 and #7806 free shared-hooks/README.md | carried by: bash-glue-after-ports | system: dispatch

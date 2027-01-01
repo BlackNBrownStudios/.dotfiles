@@ -17,7 +17,7 @@ front = []
 
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
-agent-core = { path = "../agent-core" }
+agent-core = { path = "../agent-core", features = ["md"] }
 # JSON, EREs, clock, hashes, running a program: everything here that holds no fleet fact.
 fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
@@ -395,6 +395,16 @@ required-features = ["front"]
 [[bin]]
 name = "machine-mode"
 path = "src/bin/machine-mode.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-lease"
+path = "src/bin/fleet-lease.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-assess"
+path = "src/bin/fleet-assess.rs"
 required-features = ["front"]
 
 [[bin]]

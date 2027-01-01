@@ -49,7 +49,7 @@ An agent session may not set or end a `who: human` key: the human sets it on age
 
 An ask names the set per option, `kblab ask add --options 'on=...|off=...' --set 'KEY=VALUE|'`, and the human's answer applies the picked option (`setting` in `.local/src/fleet/src/ask/answer.rs`), its `by` reading `agent-web (ask <id>)`; a refused set leaves the ask pending. Post refuses a `--check` on a `who: human` key with no `--set` for it. Only the human's own answer on a pending ask applies a set: the judge, an agent, a standing order, a relayed answer or a pick in chat applies nothing, so the session gives the human the `kblab setting set` command.
 
-`set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) treat any caller with one of its `AGENT_ENV` variables set as an agent session, `kblab` calls included, and log the refusal to history as op `refused`. agent-web's audited path drops those variables. A shell that inherited one (a tmux server an agent started) is refused too. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
+`set`, `end` and `promote` (`Settings::refusal` in `.local/src/agent-core/src/settings/ops.rs`) treat any caller with one of its `AGENT_ENV` variables set as an agent session, `kblab` calls included, and log the refusal as op `refused`; `agent_core::caller::who` reads the same list for agent-queue writes. agent-web's audited path drops those variables. A shell that inherited one (a tmux server an agent started) is refused too. Any caller may end a malformed row of a `who: human` key, but not a well-formed window beside it.
 
 A locked key is refused to everyone, agent-web included: `kblab setting show` prints nothing for it, an override row of it is ignored, and changing one is a PR to its `file`, under its rule.
 
@@ -131,7 +131,7 @@ Each stage of the work flow (the factory definition's `pipeline`, fixture `tests
 
 | Stage | Hold | What stops while it is held | What still passes |
 | --- | --- | --- | --- |
-| intake | none | No switch on Flow. A board's valve is its own `#intake/paused` (notes `gate.rs` `pause_refusal`), before it the evidence gate (`gate.rs` `refusal`; rules in the private `QUEUE.md`, intake gate) | on a paused board: the person's own words, a fault happening now, work already on the board |
+| intake | none | No switch on Flow. A board's valve is its own `#intake/paused` (notes `gate.rs` `pause_refusal`), before it the evidence gate (`gate.rs` `refusal`; rules in the private `QUEUE.md`, intake gate) | on a paused board: the person's own words (a `--want`, or the `#want/` a session's outbox line carries, `gate.rs` `carried_want`), a fault happening now, work already on the board |
 | promote | `promote` | every automatic board -> queue move, each logged `promote held` | the human's own Start or promote (`promote.rs` `by_the_human`) |
 | dispatch | `dispatch` | starts only; the pass still promotes | a hand `fleet-dispatch start` |
 | land | `land` | `agent-land` merges nothing (a granted item still lands), and settle closes no row | nothing |

@@ -1,6 +1,6 @@
 //! `wt new` puts an idle worktree on a new branch: [`recycle`]. Ported from worktree-rows.sh's
 //! wt_recycle and wt_fill_unfilled (P7c, ar-12271). Network git calls run over the caller's
-//! credentials: [`super::new::prepare`] runs this verb under `forge-pr creds` (host_creds), which sets the git config env.
+//! credentials: [`super::new::prepare`] runs this verb under `agent-core forge creds` (host_creds), which sets the git config env.
 
 use super::repo::{self, stamp_now};
 use super::state::{self, PANEL};

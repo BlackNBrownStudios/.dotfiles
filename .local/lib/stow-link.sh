@@ -12,7 +12,7 @@
 # directory it really sits in, which differs from the lexical one under a folded parent.
 # Pure bash: macOS has neither `ln -r` nor `realpath --relative-to`.
 #
-# The bootstrap twin of fleet's deploy/stow.rs link_text_for: first-link.sh runs before that front is built.
+# The bash twin of fleet's deploy/stow.rs link_text_for, kept as the test oracle for that front.
 # A built caller runs `dotfiles-deploy link`; deploy/tests.rs (the_bootstrap_stow_link_answers_as_stow_rs_does)
 # holds the two equal.
 
