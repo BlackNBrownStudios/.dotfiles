@@ -4,23 +4,32 @@
 //! newest watch.log line, which must be its `gone`: a label file's mtime is not one, since a store
 //! pull rewrites it.
 
+use super::conf::{LedgerPaths, ENV};
 use super::views::Shown;
-use crate::shepherd::marks::Ledger;
+use crate::defaults::whole;
 use agent_core::seglog::{self, WATCH_STAMP};
 use fleet_base::{clock, json};
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
+use std::path::Path;
 
 /// The label the coordinate skill sets at its start and removes before its own close.
 const LABEL: &str = "coordinator"; // mechanism: the name the skill writes
 /// The exit of a probe that could not check, apart from 1, a coordinator gone.
 const UNREAD: i32 = 2; // mechanism: an exit code of the verb's contract
 
-/// Exit 0 when no labelled coordinator has been gone over `grace_min` minutes at `now`, 1 naming each
-/// one that has, 2 with an `unreadable: ` line when a source could not be read.
-pub fn view(l: &Ledger, grace_min: i64, now: i64) -> Shown {
-    let (code, err) = match gone(l, grace_min, now) {
+/// The probe over this machine's ledger and state document.
+pub fn probe(now: i64) -> Shown {
+    let key = "FLEET_COORDINATOR_GONE_MIN";
+    let state = agent_core::vocab::fleet_state_file();
+    view(whole(key, &ENV.value(key)).and_then(|min| gone(&LedgerPaths::here(), &state, min, now)))
+}
+
+/// Exit 0 when no labelled coordinator is gone past the grace, 1 naming each one that is, 2 with an
+/// `unreadable: ` line when a source or the grace could not be read.
+fn view(found: Result<Vec<String>, String>) -> Shown {
+    let (code, err) = match found {
         Ok(out) if out.is_empty() => return Shown::default(),
         Ok(out) => (
             1,
@@ -35,14 +44,14 @@ pub fn view(l: &Ledger, grace_min: i64, now: i64) -> Shown {
     }
 }
 
-fn gone(l: &Ledger, grace_min: i64, now: i64) -> Result<Vec<String>, String> {
-    let live = live(l)?;
+fn gone(l: &LedgerPaths, state: &Path, grace_min: i64, now: i64) -> Result<Vec<String>, String> {
+    let live = live(state)?;
     // Read on every call, so a log that moved is said at once and not when a coordinator dies.
-    let log = seglog::watch_log(l.dir)
+    let log = seglog::watch_log(&l.dir)
         .read()
         .map_err(|e| format!("watch.log: {e}"))?;
     let mut out = vec![];
-    for sid in labelled(l)?.iter().filter(|s| !live.contains(*s)) {
+    for sid in labelled(&l.labels)?.iter().filter(|s| !live.contains(*s)) {
         let end = format!(" sid={sid}");
         // By stamp, since the log is in order only within one machine's lines.
         let lines = log.lines().filter(|t| t.ends_with(&end));
@@ -62,9 +71,9 @@ fn gone(l: &Ledger, grace_min: i64, now: i64) -> Result<Vec<String>, String> {
 }
 
 /// The session ids the state document lists.
-fn live(l: &Ledger) -> Result<HashSet<String>, String> {
-    let at = l.state.display();
-    let text = fs::read_to_string(l.state).map_err(|e| format!("{at}: {e}"))?;
+fn live(state: &Path) -> Result<HashSet<String>, String> {
+    let at = state.display();
+    let text = fs::read_to_string(state).map_err(|e| format!("{at}: {e}"))?;
     let doc = json::parse(&text).ok_or_else(|| format!("{at}: not JSON"))?;
     let rows = doc
         .get("sessions")
@@ -75,9 +84,9 @@ fn live(l: &Ledger) -> Result<HashSet<String>, String> {
 }
 
 /// The ids of the sessions labelled a coordinator, sorted; none before the first label is set.
-fn labelled(l: &Ledger) -> Result<Vec<String>, String> {
-    let said = |e: std::io::Error| format!("{}: {e}", l.labels.display());
-    let dir = match fs::read_dir(l.labels) {
+fn labelled(labels: &Path) -> Result<Vec<String>, String> {
+    let said = |e: std::io::Error| format!("{}: {e}", labels.display());
+    let dir = match fs::read_dir(labels) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
         d => d.map_err(said)?,
     };
@@ -143,19 +152,9 @@ mod tests {
         write(&s.join(&format!("shepherd/watch.d/{name}.log")), text);
     }
 
-    fn probe(s: &Scratch) -> Shown {
-        let dir = s.join("shepherd");
-        view(
-            &Ledger {
-                closed: &dir.join(".closed"),
-                nudges: &dir.join("nudges.jsonl"),
-                labels: &dir.join("labels"),
-                state: &s.join("state.json"),
-                dir: &dir,
-            },
-            GRACE,
-            T,
-        )
+    fn judged(s: &Scratch) -> Shown {
+        let l = LedgerPaths::under(s.join("shepherd"));
+        view(gone(&l, &s.join("state.json"), GRACE, T))
     }
 
     #[test]
@@ -164,7 +163,7 @@ mod tests {
         segment(&s, "0000000000-adopted", &line(90, "x:1  gone sid=a"));
         segment(&s, "live-h1", &line(80, "x:2  new: WORKING (-) sid=a"));
         assert!(!s.join("shepherd/watch.log").exists());
-        assert_eq!(probe(&s), Shown::default());
+        assert_eq!(judged(&s), Shown::default());
     }
 
     #[test]
@@ -178,7 +177,7 @@ mod tests {
             &(line(10, "x:2  gone sid=b") + &line(90, "x:3  gone sid=w")),
         );
         let at = clock::local_minute(T - 90 * 60).replace('T', " ");
-        let said = probe(&s);
+        let said = judged(&s);
         assert_eq!(said.code, 1);
         assert_eq!(
             said.err,
@@ -194,17 +193,17 @@ mod tests {
         let s = fix("gone-coord-order", &["b", "c"]);
         segment(&s, "live-h1", &line(40, "x:1  new: WORKING (-) sid=a"));
         segment(&s, "live-h2", &line(90, "x:1  gone sid=a"));
-        assert_eq!(probe(&s), Shown::default());
+        assert_eq!(judged(&s), Shown::default());
         // NEGATIVE CONTROL: the same two lines the other way round in time are a coordinator gone.
         segment(&s, "live-h1", &line(40, "x:1  gone sid=a"));
         segment(&s, "live-h2", &line(90, "x:1  new: WORKING (-) sid=a"));
-        assert_eq!(probe(&s).code, 1);
+        assert_eq!(judged(&s).code, 1);
     }
 
     #[test]
     fn a_source_that_cannot_be_read_is_unreadable_never_a_pass() {
         let unread = |s: &Scratch, what: &str| {
-            let said = probe(s);
+            let said = judged(s);
             assert_eq!(said.code, UNREAD, "{what}");
             assert!(said.err[0].starts_with("unreadable: "), "{:?}", said.err);
             assert!(said.err[0].contains(what), "{:?}", said.err);
@@ -213,7 +212,7 @@ mod tests {
         let s = fix("gone-coord-unread", &["a", "b", "c"]);
         unread(&s, "watch.log");
         segment(&s, "live-h1", &line(5, "x:1  new: WORKING (-) sid=a"));
-        assert_eq!(probe(&s), Shown::default());
+        assert_eq!(judged(&s), Shown::default());
         for doc in ["{}", "not json"] {
             write(&s.join("state.json"), doc);
             unread(&s, "state.json");

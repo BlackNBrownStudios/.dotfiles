@@ -55,12 +55,17 @@ pub struct LedgerPaths {
     pub dir: PathBuf,
     closed: PathBuf,
     nudges: PathBuf,
-    labels: PathBuf,
+    pub(super) labels: PathBuf,
     takeovers: String,
 }
 
 impl LedgerPaths {
-    fn under(dir: PathBuf) -> LedgerPaths {
+    /// $FLEET_SHEPHERD_DIR, else the shepherd store.
+    pub fn here() -> LedgerPaths {
+        LedgerPaths::under(store::env_dir("FLEET_SHEPHERD_DIR", "shepherd"))
+    }
+
+    pub(super) fn under(dir: PathBuf) -> LedgerPaths {
         LedgerPaths {
             closed: dir.join(".closed"),
             nudges: dir.join("nudges.jsonl"),
@@ -142,7 +147,7 @@ impl Conf {
         let bin = |name: &str| text(local.join("bin").join(name));
         Ok(Conf {
             state: agent_core::vocab::fleet_state_file(),
-            ledger: LedgerPaths::under(store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")),
+            ledger: LedgerPaths::here(),
             order: vocab::BUCKET_ORDER.join(" "),
             finished: vocab::BUCKET_FINISHED.join(" "),
             progress: vocab::BUCKET_IN_PROGRESS.join(" "),
@@ -324,12 +329,6 @@ impl Conf {
     pub fn stale_secs(&self) -> i64 {
         use agent_core::fleet_state::{conf_path, stale_or_all, stale_secs};
         stale_or_all(stale_secs(&conf_path(&self.local)))
-    }
-
-    /// Minutes a coordinator may be out of the fleet before gone_coordinators.rs names it.
-    pub fn coordinator_gone_min(&self) -> Result<i64, String> {
-        let key = "FLEET_COORDINATOR_GONE_MIN";
-        whole(key, &ENV.value(key)).map_err(|why| format!("unreadable: {why}"))
     }
 }
 

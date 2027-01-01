@@ -34,6 +34,10 @@ pub fn main(args: &[String]) -> i32 {
     if verb == "gate-run" {
         return gate_run(words);
     }
+    // Nor does gone-coordinators: a setting it never uses would exit 1 here, its "a coordinator is gone".
+    if verb == "gone-coordinators" {
+        return shown(&gone_coordinators::probe(now()));
+    }
     // --fresh runs the pass whatever it is before: the table, --json or --write.
     let (verb, words) = match (verb, words.first()) {
         ("--fresh", Some(v)) => (v.as_str(), &words[1..]),
@@ -51,7 +55,6 @@ pub fn main(args: &[String]) -> i32 {
         },
         "close" => close,
         "stages" => stages,
-        "gone-coordinators" => |c, _| gone(c),
         "mark" => mark,
         "escalate" => |c, w| as_holder(c, "escalate", w),
         "label" => |c, w| ledger(c, "label", w),
@@ -152,14 +155,6 @@ fn judge(conf: &Conf, sid: &str) -> Result<i32, String> {
         eprintln!("fleet-sessions: close --judge: {why}");
         1
     }))
-}
-
-/// `gone-coordinators`, the coordinator-gone watch's probe (gone_coordinators.rs).
-fn gone(conf: &Conf) -> i32 {
-    said(
-        conf.coordinator_gone_min()
-            .map(|min| shown(&gone_coordinators::view(&conf.ledger(), min, now()))),
-    )
 }
 
 /// watch.log, every machine's lines in time order, replayed over a window by fleet-stages.py.
