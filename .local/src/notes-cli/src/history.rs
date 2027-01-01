@@ -104,10 +104,7 @@ fn row_home(
     let scope = scope.strip_prefix(vault).unwrap_or(scope);
     let grep = ["grep", "-l", "--untracked", "-E", marker, "--"];
     let scope_arg = scope.to_string_lossy();
-    let found = git(
-        &vault.to_string_lossy(),
-        &[&grep[..], &[&*scope_arg]].concat(),
-    );
+    let found = git(vault, &[&grep[..], &[&*scope_arg]].concat());
     let Some(hit) = found.as_deref().and_then(|o| o.lines().next()) else {
         return (scope.to_path_buf(), None);
     };
@@ -206,8 +203,7 @@ fn item_slugs(store: &Path, id: &str) -> Vec<String> {
         &takes,
         "--",
     ];
-    let found =
-        git(&store.to_string_lossy(), &[&grep[..], &["queue"]].concat()).unwrap_or_default();
+    let found = git(store, &[&grep[..], &["queue"]].concat()).unwrap_or_default();
     let mut slugs: Vec<String> = found
         .lines()
         .filter_map(|l| item_of(l).map(|(_, s)| s.to_string()))
@@ -220,17 +216,14 @@ fn item_slugs(store: &Path, id: &str) -> Vec<String> {
 
 /// `done:<status>` from the item file as commit `sha` added it, `done` when it names none.
 fn done_stage(store: &Path, sha: &str, path: &str) -> String {
-    git(
-        &store.to_string_lossy(),
-        &["show", &format!("{sha}:{path}")],
-    )
-    .and_then(|f| {
-        f.lines()
-            .find_map(|l| l.strip_prefix("status:"))
-            .map(|s| s.trim().to_string())
-    })
-    .filter(|s| !s.is_empty())
-    .map_or_else(|| "done".to_string(), |s| format!("done:{s}"))
+    git(store, &["show", &format!("{sha}:{path}")])
+        .and_then(|f| {
+            f.lines()
+                .find_map(|l| l.strip_prefix("status:"))
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| "done".to_string(), |s| format!("done:{s}"))
 }
 
 /// `git log --no-merges <args> -- <paths>` in `repo`, one `(sha, author time, host, body)` per
@@ -241,7 +234,7 @@ fn commits(repo: &Path, args: &[&str], paths: &[PathBuf]) -> Vec<(String, String
     all.push("--");
     let paths: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
     all.extend(paths.iter().map(|p| &**p));
-    let out = git(&repo.to_string_lossy(), &all).unwrap_or_default();
+    let out = git(repo, &all).unwrap_or_default();
     out.split('\x1e')
         .filter_map(|c| {
             let (head, body) = c.split_once('\n').unwrap_or((c, ""));

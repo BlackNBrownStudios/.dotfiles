@@ -440,10 +440,7 @@ fn class_ok(doc: &Value, mix: bool) -> bool {
 
 /// `git -C dir args`, its stderr dropped.
 fn git(dir: &str, args: &[&str]) -> Ran {
-    ran(Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+    ran(agent_core::forge::remote::git_cmd(dir, args)
         .stdin(Stdio::null())
         .stderr(Stdio::null()))
 }

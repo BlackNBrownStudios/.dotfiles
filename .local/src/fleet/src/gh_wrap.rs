@@ -256,9 +256,11 @@ fn owner_of(r: &str) -> Option<String> {
 /// set-default` names another: gh would pick a different repo otherwise.
 fn origin_owner() -> Option<String> {
     let (rc, cfg) = fleet_base::code_and_out(
-        Command::new("git")
-            .args(["config", "--get-regexp", r"^remote\..*\.(url|gh-resolved)$"])
-            .stderr(Stdio::null()),
+        agent_core::forge::remote::git_cmd(
+            "",
+            &["config", "--get-regexp", r"^remote\..*\.(url|gh-resolved)$"],
+        )
+        .stderr(Stdio::null()),
     );
     if rc != 0 {
         return None;

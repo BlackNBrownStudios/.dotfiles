@@ -12,7 +12,6 @@
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::Path;
-use std::process::Command;
 
 use super::calls::{lost, LIB};
 use super::{cut, die, fail, git, run, Gate};
@@ -225,10 +224,8 @@ fn lost_fns(public: &Path, private: &Path, fns: &[String]) -> Gate<BTreeSet<Stri
         if left.is_empty() {
             break;
         }
-        let mut cmd = Command::new("git");
-        cmd.arg("-C")
-            .arg(tree)
-            .args(["grep", "-h", "-o", "-w", "-F", "-I"]);
+        let mut cmd =
+            agent_core::forge::remote::git_cmd(tree, &["grep", "-h", "-o", "-w", "-F", "-I"]);
         for f in &left {
             cmd.args(["-e", f.as_str()]);
         }
