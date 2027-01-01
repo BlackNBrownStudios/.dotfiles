@@ -185,7 +185,7 @@ pub(super) fn anchors(c: &Ctx, r: &mut Report) {
     for name in &keys {
         let Ok(text) = std::fs::read(dir.join(format!("{name}.md"))) else {
             r.fail(format!(
-                "project \"{name}\" has no anchor (regen-anchor.sh {name} scaffolds one)"
+                "project \"{name}\" has no anchor (`sessions anchor {name}` scaffolds one)"
             ));
             bad += 1;
             continue;

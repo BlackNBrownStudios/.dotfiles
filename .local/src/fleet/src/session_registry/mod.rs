@@ -8,6 +8,7 @@
 //! Plans: `$XDG_CACHE_HOME/sessions/plans.tsv`, the titles of the plans store, for `plans`.
 //! Agent axis only: nothing here touches ~/.notes/captures.
 
+mod anchor;
 pub mod file;
 mod index;
 mod list;
@@ -31,6 +32,7 @@ const USAGE: &str = "sessions - list / resume important Claude sessions
   sessions resume [-w] <id|prefix|--pick>  reopen a session, cd'ing to its repo
   sessions prompts <id|prefix>             every prompt you typed in it, oldest first
   sessions prompts --pane <pane>           the same, for the session running in that tmux pane
+  sessions anchor [project] [--rotate]     refresh the project's anchor AUTO block (--all: every key)
 
 Ids are matched by prefix, so the 8-char ID column is enough:
   sessions resume d950ba9f
@@ -89,6 +91,11 @@ impl Env {
     }
 }
 
+/// The Stop hook's regen-anchor step and `project-map add`: refresh `project`'s anchor in process.
+pub(crate) fn regen_anchor(project: &str) -> Result<String, String> {
+    anchor::regen(project_map::Registry::load().as_ref(), project, false)
+}
+
 /// The Stop hook's register step: this session's line in the registry, or why it was not written.
 pub(crate) fn register(payload: &str) -> Result<(), String> {
     register::register(&Env::new()?, payload);
@@ -101,6 +108,7 @@ pub fn main(args: &[String]) -> i32 {
     // does not end them.
     match args.first().map(String::as_str) {
         Some("preflight") => return preflight::main(&args[1..]),
+        Some("anchor") => return anchor::main(&args[1..]),
         Some("stop") => return crate::stop_hook::main(&args[1..]),
         Some("sync-plans") => return crate::stop_hook::plans::main(),
         _ => {}

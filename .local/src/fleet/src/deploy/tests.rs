@@ -481,7 +481,7 @@ fn members_and_bins_read_as_the_bash_reads_them() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-/// Parity: stow-link.sh's stow_link_text (first-link.sh's, before this front is built) is link_text_for:
+/// Parity: stow-link.sh's stow_link_text is link_text_for:
 /// a link beside its source, one under a folded (linked) parent, one into a sibling tree, one unresolvable.
 #[test]
 fn the_bootstrap_stow_link_answers_as_stow_rs_does() {
