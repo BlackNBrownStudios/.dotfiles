@@ -929,7 +929,8 @@ qfield() { awk -v k="$2: " '$0 == "---" { exit } index($0, k) == 1 { print subst
 qitem() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md 2>/dev/null; }
 
 # pr_item <state> -- a board item on a gone session, its PR o/game#12 in <state> per the gh stub,
-# its row started, and the project's checkout a real clone whose origin/main holds one commit (OID).
+# its row started, and the project's checkout a real clone whose origin/main holds one commit (OID). gh runs its real
+# -q filter over pr.close.json for the read of a PR's close, which here has no comment.
 pr_item() {
   # Named o/game.git: forge_pr::pr_dir trusts a checkout only when a remote has the ref's repo name.
   git init -q --bare "$SANDBOX/o/game.git"
@@ -943,7 +944,9 @@ pr_item() {
   started_item fix-crash lab:game-agent-1 run '' 'board:game:fix crash'
   agent-queue set fix-crash pr=o/game#12 owner=agent >/dev/null
   printf '%s %s\n' "$1" "${2:-$OID}" > "$NOTES_FIXTURE/pr.state"
-  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+  echo '{"closedAt": null, "comments": []}' > "$NOTES_FIXTURE/pr.close.json"
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1
+case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
 }
 
 # fj_item <state> <status> [merge sha] -- pr_item's fix-crash on fj_checkout's Forgejo checkout. Forgejo's API
@@ -962,6 +965,7 @@ fj_checkout() {
   git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
   # merge proof reads the forgejo remote's main, as fetched; https is refused, so its fetch leaves it as set here
   git -C "$SANDBOX/repos/game" update-ref refs/remotes/forgejo/main "$OID"
+  echo '[]' > "$NOTES_FIXTURE/fj.comments"
   export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test GIT_ALLOW_PROTOCOL=file
   printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 1'

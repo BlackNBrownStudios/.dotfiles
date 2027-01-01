@@ -144,10 +144,11 @@ pub mod wt;
 /// resets within the hour, so one hour covers any back-off. day-log's nightly reads and every deploy-step step use it.
 pub const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 
-/// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
-pub(crate) fn die(tool: &str, msg: &str) -> i32 {
+/// The bash `die` of a front: TOOL's message on stderr, then the exit code the caller returns (2 is a usage or
+/// config error).
+pub(crate) fn die(tool: &str, code: i32, msg: &str) -> i32 {
     eprintln!("{tool}: {msg}");
-    2
+    code
 }
 
 /// The project registry, None when it cannot be read.

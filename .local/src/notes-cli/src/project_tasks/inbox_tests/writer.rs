@@ -6,6 +6,12 @@ use super::*;
 use agent_core::caller::{Caller, Kind};
 use agent_core::day;
 
+/// The stamp of an event `days` days old.
+fn days_ago(days: i64) -> String {
+    let at = jiff::ZonedDateTime::now() - jiff::SignedDuration::from_hours(days * 24);
+    crate::moment::text(&at)
+}
+
 /// A derived caller of `kind`, with a claude ancestor when `session` is set.
 fn caller(kind: Kind, item: &str, session: &str, unit: &str) -> Caller {
     Caller {
@@ -431,12 +437,12 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     let key = "check(watch): bench-stale tripped since";
     let line = format!("#from/x {key} 2026-11-01");
     let mut old = crate::ingest::Event::new("dropped", "outbox", "", &line);
-    old.ts = (chrono::Local::now() - chrono::Duration::days(DROPPED_DAYS + 1)).to_rfc3339();
+    old.ts = days_ago(DROPPED_DAYS + 1);
     crate::ingest::record(&v.p, &old);
     assert!(!proposed_earlier(&v.p, "scratch", key, &line).unwrap());
     // NEGATIVE CONTROL: the same drop today holds the line.
     let mut new = old.clone();
-    new.ts = chrono::Local::now().to_rfc3339();
+    new.ts = crate::moment::now_text();
     crate::ingest::record(&v.p, &new);
     assert!(proposed_earlier(&v.p, "scratch", key, &line).unwrap());
     // NEGATIVE CONTROL: a key the dropped one only starts with is another watch's.
@@ -472,7 +478,7 @@ fn a_shelved_normal_row_does_not_hold_the_same_trip_at_high() {
 #[test]
 fn a_dropped_key_with_a_varying_payload_holds_its_next_wording() {
     let v = vault("keyed-payload", "", "");
-    let today = chrono::Local::now().to_rfc3339();
+    let today = crate::moment::now_text();
     for (key, dropped, next) in [
         (
             "fix(unit): u.service failed",
@@ -586,7 +592,7 @@ fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
     // A drop older than the window, a page edit's, another key's and a line this host's own
     // record never held are no hold.
     let mut old = dropped(&line);
-    old.ts = (chrono::Local::now() - chrono::Duration::days(DROPPED_DAYS + 1)).to_rfc3339();
+    old.ts = days_ago(DROPPED_DAYS + 1);
     ledger("old-host", &old);
     let mut edited = dropped(&line);
     edited.why = Some(crate::outbox::PUT_WHY.into());
