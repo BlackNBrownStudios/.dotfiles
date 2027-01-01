@@ -145,24 +145,6 @@ fn kid_closed(feed: &Value) -> HashMap<String, Value> {
     out
 }
 
-/// A row's `reopened:<UTC second>` marker token (notes ptask reopen stamps it in the shared
-/// store) as epoch seconds; 0 when it has none or it does not read.
-fn reopened_at(row: &Value) -> i64 {
-    let mut rest = match row.at("marker") {
-        Value::Str(m) => m.as_str(),
-        _ => "",
-    };
-    while let Some(i) = rest.find("reopened:") {
-        let tail = &rest[i + "reopened:".len()..];
-        let tok: &str = tail.split(' ').next().unwrap_or("");
-        if !tok.is_empty() {
-            return fromdate(tok).unwrap_or(0);
-        }
-        rest = tail;
-    }
-    0
-}
-
 /// What merged_open_rows reads of the queue and board: the rows an item works, the open rows
 /// by key, the open parents and the day each parent's newest child closed.
 struct Open<'a> {
@@ -233,7 +215,7 @@ fn lost_close(o: &Open, l: &Links, key: &str, f: Option<i64>) -> bool {
         .at(key)
         .as_f64()
         .unwrap_or(0.0)
-        .max(reopened_at(row) as f64);
+        .max(crate::row_tags::reopened_at(row) as f64);
     if seen > f as f64 {
         return false;
     }
@@ -578,20 +560,6 @@ mod tests {
             r#"[{{"outcome":"landed","finished":"{new}","cost_usd":"4"}},{{"outcome":"landed","finished":"{old}","cost_usd":"50"}}]"#
         )));
         assert_eq!(at(&l, "cost_per_merged_item"), "4");
-    }
-
-    #[test]
-    fn reopened_at_reads_the_first_marker_token() {
-        let t = clock::utc_z(T);
-        assert_eq!(
-            reopened_at(&v(&format!(r#"{{"marker":"run:1 reopened:{t}"}}"#))),
-            T
-        );
-        assert_eq!(
-            reopened_at(&v(r#"{"marker":"reopened: x reopened:nope"}"#)),
-            0
-        );
-        assert_eq!(reopened_at(&v("{}")), 0);
     }
 
     #[test]

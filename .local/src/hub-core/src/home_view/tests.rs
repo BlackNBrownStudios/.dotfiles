@@ -32,7 +32,7 @@ fn values(r: &Row) -> Vec<&str> {
 }
 
 #[test]
-fn a_need_row_is_keyed_marks_a_machine_answerable_one_and_counts_the_rest() {
+fn a_need_row_is_keyed_marks_a_machine_answerable_one_and_none_is_folded() {
     let (mine, auto) = (need("a1", true), need("b2", false));
     let all = [
         mine.clone(),
@@ -42,7 +42,7 @@ fn a_need_row_is_keyed_marks_a_machine_answerable_one_and_counts_the_rest() {
         mine.clone(),
     ];
     let (_, view) = View::new::<Need>("", "", "", "").summary(&all);
-    let s = needs(&[&mine, &auto], view, 3, 1_000);
+    let s = needs(&[&mine, &auto], view, 1_000);
     let t = table(&s, 0);
     assert_eq!(t.head.as_ref().unwrap().count.as_deref(), Some("5"));
     assert_eq!(t.rows[0].key.as_deref(), Some("ask:a1"));
@@ -55,23 +55,19 @@ fn a_need_row_is_keyed_marks_a_machine_answerable_one_and_counts_the_rest() {
     assert_eq!(t.rows[0].cells[4].tone, Tone::Dim, "holds reads muted");
     assert_eq!(t.cols[0].name, "rank ^", "unsorted, the rank is the order");
     let (_, by) = View::new::<Need>("", "", "waited", "desc").summary(&all);
-    let sorted = needs(&[&mine, &auto], by, 3, 1_000);
+    let sorted = needs(&[&mine, &auto], by, 1_000);
     assert_eq!(table(&sorted, 0).cols[0].name, "rank");
-    assert_eq!(t.more.as_ref().unwrap().full(), "+3 more");
+    assert!(t.more.is_none(), "every row is drawn, none folded");
     assert!(
         t.cols.iter().any(|c| c.lead),
         "a phone card needs a lead column"
     );
 
     let (_, view) = View::new::<Need>("", "", "", "").summary::<Need>(&[]);
-    let none = needs(&[], view, 0, 1_000);
+    let none = needs(&[], view, 1_000);
     assert_eq!(
         table(&none, 0).empty.as_ref().unwrap().full(),
         "Nothing waits on you."
-    );
-    assert!(
-        decide(&[], 1_000).is_none(),
-        "no Decide with nothing to decide"
     );
 }
 
