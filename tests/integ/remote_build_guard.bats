@@ -97,6 +97,23 @@ allowed() { assert_success; assert_output ''; }
   assert_output --partial 'start the built binary without `agent-core build run`'
 }
 
+@test "build run with no -- is still unwrapped, and --idle, which takes no turn or cap, is no wrap (code review, ar-12986)" {
+  run at "agent-core build run ssh hp-victus 'agent-core build run --idle -- cargo test'"
+  denied
+  assert_output --partial 'hp-victus'
+  capped
+  local c
+  for c in "agent-core build run --idle -- cargo build --release" "agent-core build run --idle cargo check" "nice agent-core build run --idle --quiet -- cargo test"; do
+    run at "$c"
+    denied
+    assert_output --partial 'capped at 20 GiB'
+  done
+  for c in "agent-core build run --need release --cap 590 cargo build" "agent-core build run --idle -- agent-core autopull"; do
+    run at "$c"
+    allowed
+  done
+}
+
 @test "a container's own limit counts when the user slice has none" {
   echo 6442450944 >"$BUILD_CGROUP/memory.max"
   run at "cargo test"
@@ -133,7 +150,8 @@ ci_checkout() {
     "cargo run --bin x" "cargo nextest run a" "agent-core build run -- cargo test a" "timeout 590 agent-core build run -- cargo check" \
     "bash -c 'cargo t'" "ssh hp-victus 'cd $CI/src && agent-core build run -- cargo test'" \
     "cargo install --path ." "cargo install --path=." 'cd "$WT" && cargo test' 'cd "$(git rev-parse --show-toplevel)" && cargo clippy' \
-    "agent-core build run -- nice cargo test" "agent-core build run -- timeout 600 cargo clippy" "agent-core build run -- env A=1 cargo test" "agent-core build run -- bash -c 'cargo test'"; do
+    "agent-core build run -- nice cargo test" "agent-core build run -- timeout 600 cargo clippy" "agent-core build run -- env A=1 cargo test" "agent-core build run -- bash -c 'cargo test'" \
+    "agent-core build run cargo clippy -p fleet" "agent-core build run --need test --wait 60 cargo test" "agent-core build run --idle -- cargo build"; do
     CWD="$CI/src" run at "$c"
     denied
     assert_output --partial 'open the PR'

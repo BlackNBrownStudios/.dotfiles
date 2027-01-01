@@ -138,7 +138,7 @@ fn run_cmd(o: &Opts) -> i32 {
     let turn = match build::take(&host, &o.ask(build::TEST_NEED_MB), Ticket::Own, &mut say(o)) {
         Ok(t) => t,
         Err(rc) => {
-            if !quiet {
+            if !o.quiet {
                 eprintln!(
                     "agent-core build: {}, not run: {}",
                     build::why(rc),

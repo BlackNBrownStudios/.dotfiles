@@ -63,6 +63,7 @@ RUN_MSG = " Then start the built binary without `agent-core build run`, which ho
 
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py
 SESSION_CWD = None  # the payload's cwd
+BUILD_RUN_ARG = {"--need", "--wait", "--cap", "--jobs", "--fd", "--ticket"}  # its options that take a value
 CI = "ci:"  # marks a remote build CI runs, until ssh_build knows the host is a worker
 
 
@@ -88,11 +89,32 @@ def wrapped(argv):
     return []
 
 
-def under_build(head, argv):
-    """The command `agent-core build run [opts] -- <cmd>` starts, or None for any other command."""
-    if head != "agent-core" or argv[1:3] != ["build", "run"] or "--" not in argv:
+def build_run(head, argv):
+    """(idle, cmd) for `agent-core build run [opts] [--] <cmd>`, read as agent-core's own parse reads it, else None."""
+    if head != "agent-core" or argv[1:3] != ["build", "run"]:
         return None
-    return argv[argv.index("--") + 1 :] or None
+    words, idle = iter(argv[3:]), False
+    for a in words:
+        if a in BUILD_RUN_ARG:
+            next(words, None)
+        elif a == "--idle":
+            idle = True
+        elif a == "--" or not a.startswith("--"):
+            cmd = list(words) if a == "--" else [a, *words]
+            return (idle, cmd) if cmd else None
+    return None
+
+
+def under_build(head, argv):
+    """The command a queued `agent-core build run` starts, or None for any other command."""
+    run = build_run(head, argv)
+    return run[1] if run and not run[0] else None
+
+
+def under_idle(head, argv):
+    """The command `agent-core build run --idle` starts: it takes no turn, memory cap or job cap, so it is no wrap."""
+    run = build_run(head, argv)
+    return run[1] if run and run[0] else None
 
 
 def build_verb(head, argv):
@@ -173,8 +195,9 @@ def slice_cap_gib():
 
 def remote_build(head, argv, env, cwd):
     """The build a remote simple command runs outside `agent-core build run`, or None."""
-    if head in WRAPPERS:
-        return FORGE.reason(shlex.join(wrapped(argv)), cwd, remote_build)
+    inner = under_idle(head, argv) or (head in WRAPPERS and wrapped(argv))
+    if inner:
+        return FORGE.reason(shlex.join(inner), cwd, remote_build)
     ci = ci_under_build_run(head, argv, env, cwd)
     return CI + ci if ci else build_verb(head, argv) or ssh_build(head, argv, env, cwd)
 
@@ -208,8 +231,9 @@ def ssh_build(head, argv, env, cwd):
 
 def session_build(head, argv, env, cwd):
     """The deny reason for one simple command a session runs: a build sent to a worker, or one run here."""
-    if head in WRAPPERS:
-        return FORGE.reason(shlex.join(wrapped(argv)), cwd, session_build)
+    inner = under_idle(head, argv) or (head in WRAPPERS and wrapped(argv))
+    if inner:
+        return FORGE.reason(shlex.join(inner), cwd, session_build)
     # An unreadable cd (a variable) or a directory the command itself makes: the session's own checkout stands in.
     ci = ci_under_build_run(head, argv, env, cwd if cwd and os.path.isdir(cwd) else SESSION_CWD)
     if ci:

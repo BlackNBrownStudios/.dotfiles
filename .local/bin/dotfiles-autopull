@@ -518,7 +518,8 @@ build_crate() {
   if [ "$3" = staged ]; then
     # The mark first, then the stop: an after build that writes its pid after this read sees the mark (staged_waits).
     [ "$CRATE_NEED" != release ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
-    turn "$(($4 - $(date +%s)))" "$CRATE_NEED"
+    left=$(($4 - $(date +%s)))
+    turn "$((left > 0 ? left : 0))" "$CRATE_NEED"
     rc=$?
     rm -f "$STAGED_WAIT"
     [ "$rc" -eq 0 ] || return "$rc"
