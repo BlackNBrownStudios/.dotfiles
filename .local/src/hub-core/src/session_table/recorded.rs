@@ -1,4 +1,4 @@
-//! The session registry, `~/.agent/sessions/<project>/sessions.jsonl`: what each session cost and
+//! The session registry (`fleet_tools::session_registry::file`): what each session cost and
 //! where its transcript is, once it has ended too.
 
 use std::collections::HashMap;

@@ -1,12 +1,12 @@
-//! The one ready check at the door of an agent board (plan mighty-dawn P2, ar-7752). The QUEUE.md
-//! "Board contract" says what may sit on an agent board; a row waiting there for dispatch is ready:
-//! typed, with a brief (notes-cli docs/board.md, "The brief"), sized S or M when sized, and no `#plan`. Every writer
-//! that puts a row on an agent board asks [`unready`] first: `ptask add` and an outbox line filed
-//! while triage is off ([`intake::file`], which sends the row to the project's `## Inbox`),
-//! triage's `ptask file` (the line stays in the Inbox), and the verbs that move a filed row onto a
-//! board, `reopen`, `lane agent` and `move --project` ([`door`], the row stays where it
-//! is). The queue's return and hand-back paths write through those verbs. A row a live queue item
-//! works is in the contract's queued or running state, so it passes.
+//! The one ready check at the door of an agent board. The QUEUE.md "Board contract" says what may
+//! sit on an agent board; a row waiting there for dispatch is ready: typed, with a brief (notes-cli
+//! docs/board.md, "The brief"), sized S or M when sized, and no `#plan`. Every writer that puts a
+//! row on an agent board asks [`unready`] first: `ptask add` and an outbox line filed while triage
+//! is off ([`intake::file`], which sends the row to the project's `## Inbox`), triage's `ptask
+//! file` (the line stays in the Inbox), and the verbs that move a filed row onto a board, `reopen`,
+//! `lane agent` and `move --project` ([`door`], the row stays where it is). The queue's return and
+//! hand-back paths write through those verbs. A row a live queue item works is in the contract's
+//! queued or running state, so it passes.
 
 use super::*;
 
@@ -85,7 +85,7 @@ pub(super) fn edited_agent_row(
 }
 
 /// The row an `edit --brief` just rewrote ([`edited_agent_row`]) when its new brief leaves it
-/// unbriefed ([`projects::needs_brief`]): its text and why, so the edit writes nothing (ar-9989).
+/// unbriefed ([`projects::needs_brief`]): its text and why, so the edit writes nothing.
 /// The brief alone is checked, as the doctor's `no brief` count does: a row already on the board
 /// is not refused for its size or tags.
 pub(super) fn left_unbriefed(
@@ -150,8 +150,8 @@ fn capabilities_doc() -> std::path::PathBuf {
 /// The door of the human sheet for `owner <id> human` (capabilities.md: an action only the human
 /// can do is a row there, a choice is an ask). A person moves any row; a session, queue item or
 /// runner moves only one whose brief or new `details` carry a `capability: <key>` line naming a
-/// key of the human-only table, so nothing lands there without the reason (plan pelsae P2). Some
-/// refusal, to print before exiting `agent_core::capabilities::NO_KEY_EXIT`, when the row names no such key; an error
+/// key of the human-only table, so nothing lands there without the reason. Some refusal, to print
+/// before exiting `agent_core::capabilities::NO_KEY_EXIT`, when the row names no such key; an error
 /// when the keys cannot be read, which is no fault of the row.
 pub(super) fn human_door(writer: &Writer, row: &str, brief: &[String]) -> Result<Option<String>> {
     if !writer.automated {
@@ -336,7 +336,7 @@ mod tests {
 
     /// agent-queue add --plan files a gated phase's row with one `--detail` holding its brief line
     /// and its goal: and check: lines (fleet `plan::goal_check`), and no `item:` line: the row is
-    /// ready, so it waits on the board instead of the Inbox (ar-10634).
+    /// ready, so it waits on the board instead of the Inbox.
     #[test]
     fn a_gated_plan_phase_row_with_its_goal_and_check_is_ready() {
         let detail = "Phase 4 of the plan /p/plan.md: four. Read the plan whole.\ngoal: four, merged as the plan lays out\ncheck: the plan's Phases checklist ticks phase 4 with the PR that landed it, and its checks ran green";
@@ -351,7 +351,7 @@ mod tests {
 
     /// fleet's answer row (`ask::deliver::answer_row_words`) for an answer whose session ended:
     /// its `(ask <id>)` tag is no `ask:` marker, so it needs the goal: and check: lines it is filed
-    /// with, and with them it is ready (ar-12244).
+    /// with, and with them it is ready.
     #[test]
     fn an_answered_ask_row_with_its_brief_is_ready() {
         let row = "- [ ] chore(ask): Keep it? -> answered: keep (ask A1) #size/s #owner/agent <!-- id:dm-9 -->";
