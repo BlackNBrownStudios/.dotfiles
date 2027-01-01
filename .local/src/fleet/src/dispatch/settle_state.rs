@@ -217,26 +217,39 @@ impl<'a> Settle<'a> {
         }
     }
 
-    /// The item whose closed PR a merged one replaced closes ok as landed_by_other, then records that PR and its merge
-    /// commit, as settle_landed does, so its row closes on their proof. A red item's watch hold stands as for its own
-    /// merge: a refused close writes no PR, and the next pass reads the replacement again.
+    /// Writes the item's `pr:` and `merged:`, here and in the queue, as refs this pass read; false when the queue refused.
+    fn record_pr(&mut self, prs: &str, oids: &str) -> bool {
+        self.it.put("pr", Value::Str(prs.into()));
+        self.it.put("merged", Value::Str(oids.into()));
+        let set = [
+            "set",
+            self.slug,
+            &format!("pr={prs}"),
+            &format!("merged={oids}"),
+        ];
+        sys::queue_quiet(sys::queue(&set).env("AQ_PR_PROVEN", "1")) == 0
+    }
+
+    /// The item whose closed PR a merged one replaced closes ok as landed_by_other. That PR and its merge commit are
+    /// recorded first, as `merged` records a merge, so its row closes on their proof and a refused record is tried
+    /// again next pass. A close refused (a red item's watch hold, a busy lock) puts the item's own PR back, so the next
+    /// pass reads the replacement again and closes with the same end.
     fn superseded(&mut self, pr: &str, by: &Replaced) {
         let (slug, sess) = (self.slug, self.sess);
-        let (prs, oids) = (by.prs.join(" "), by.oids.join(" "));
-        self.it.put("pr", Value::Str(prs.clone()));
-        self.it.put("merged", Value::Str(oids.clone()));
         let what = format!("landed by {}, which superseded PR {pr}", by.first);
+        let own = (key_text(&self.it, "pr"), key_text(&self.it, "merged"));
+        if !self.record_pr(&by.prs.join(" "), &by.oids.join(" ")) {
+            sys::logline(&format!(
+                "queue item {slug}: {what}, but recording it failed"
+            ));
+            return;
+        }
         if !self.close_ok(Proof {
             what: &what,
             end: "landed_by_other",
         }) {
+            self.record_pr(&own.0, &own.1);
             return;
-        }
-        let set = ["set", slug, &format!("pr={prs}"), &format!("merged={oids}")];
-        if sys::queue_quiet(sys::queue(&set).env("AQ_PR_PROVEN", "1")) != 0 {
-            sys::logline(&format!(
-                "queue item {slug}: {what}, but recording it failed"
-            ));
         }
         sys::logline(&format!(
             "reaped {sess}: session gone, queue item {slug} done, {what} (end_reason landed_by_other)"

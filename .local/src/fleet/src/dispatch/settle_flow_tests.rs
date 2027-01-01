@@ -236,11 +236,19 @@ fn a_pr_closed_for_a_merged_one_closes_the_item_landed_by_other() {
     r.one("agent-queue set t pr=o/r#9 merged=abc1234");
     r.none("--status failed");
     drop(r);
-    // A refused close records nothing, so the next pass reads the replacement again.
+    // A refused close puts the item's own PR back, so the next pass reads the replacement again.
     let mut r = closed_for("flow-superseded-refused", said, "MERGED abc1234");
     r.s.on("agent-queue move t done", 1, "", "locked");
     r.settle(&far(r#","pr":"o/r#4""#));
-    r.none("agent-queue set t pr=");
+    let (set, _) = r.s.span("agent-queue set t pr=o/r#9 merged=abc1234");
+    let (back, _) = r.s.span("agent-queue set t pr=o/r#4 merged=");
+    assert!(set < back, "{:#?}", r.s.log());
+    drop(r);
+    // A refused record closes nothing.
+    let mut r = closed_for("flow-superseded-unrecorded", said, "MERGED abc1234");
+    r.s.on("agent-queue set t pr=", 1, "", "locked");
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.none("agent-queue move");
 }
 
 #[test]
