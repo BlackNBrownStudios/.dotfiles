@@ -24,7 +24,10 @@ const UNITS: &str = ".config/systemd/";
 
 /// The dirs a private file runs a public command from: `.local/bin` by PATH, `.config/shared-hooks` and the sourced
 /// `.local/lib` by `$HOME` path.
-const COMMANDS: [&str; 3] = [".local/bin/", ".config/shared-hooks/", ".local/lib/"];
+const COMMANDS: [&str; 3] = [".local/bin/", ".config/shared-hooks/", LIB];
+
+/// The dir whose files are used by path only, never typed as a command, so a doc's bare `fmt.sh` names none of them.
+pub(super) const LIB: &str = ".local/lib/";
 
 /// The command paths under COMMANDS that one of BASE and HEAD has and the other does not, in the repo at DIR.
 // gate: none
