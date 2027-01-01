@@ -214,8 +214,8 @@ struct Run {
     /// Its byte ranges in agentctl's appended stdout and stderr logs.
     out: (u64, u64),
     err: (u64, u64),
-    /// When it finished, epoch seconds; None when the line has no readable finish.
-    finished: Option<i64>,
+    /// When it started and finished, epoch seconds; 0 for one the line does not name.
+    ran: (i64, i64),
 }
 
 /// The first finished run of `runner` in `ledger` that started at or after `since`.
@@ -228,12 +228,13 @@ fn finished_run(ledger: &str, runner: &str, since: i64) -> Option<Run> {
         let n = r.at(key).items().get(i).and_then(Value::as_f64);
         n.unwrap_or(0.0) as u64
     };
+    let when = |key: &str| r.at(key).as_f64().unwrap_or(0.0) as i64;
     let word = key_text(&r, "outcome");
     Some(Run {
         word: if word.is_empty() { "NONE".into() } else { word },
         out: (at("out", 0), at("out", 1)),
         err: (at("err", 0), at("err", 1)),
-        finished: r.at("finished").as_f64().map(|f| f as i64),
+        ran: (when("started"), when("finished")),
     })
 }
 
@@ -244,7 +245,7 @@ const OUTPUT_LINES: usize = 40; // mechanism: the length of one brief's quote
 fn run_output(dir: &Path, runner: &str, r: &Run) -> String {
     let read = |log: &str, range| {
         Output::of(&dir.join(format!("{runner}.{log}.log")))
-            .range(range, r.finished.unwrap_or(0))
+            .range(range, r.ran)
             .unwrap_or_default()
     };
     let mut all = read("stdout", r.out);

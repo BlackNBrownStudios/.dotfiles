@@ -1,6 +1,7 @@
 //! A log logrotate rotates (`copytruncate`, private `logrotate.conf`), read across its rotations: `<log>`,
 //! then `<log>.1`, `<log>.2.gz` and on, newest to oldest. The run ledger (`runs.jsonl`) and the call log
-//! (`calls.jsonl`) are read only here: a reader of the live file alone loses every row the moment it rotates.
+//! (`calls.jsonl`) are read only here, by this crate and by hub-core: a reader of the live file alone loses
+//! every row the moment it rotates.
 //! 2027-01-01: a deploy step's WORKED row was rotated out 6 minutes before the reap looked, and its item
 //! was closed as a run with no record (after-deploy-2962).
 
@@ -25,15 +26,64 @@ pub fn runs(ledger: &Path, since: f64) -> Text {
     })
 }
 
+/// How much earlier than its line's append a call can have started: a session's line names its start, so the
+/// call log is only nearly in time order.
+const CALL_SPAN_S: i64 = 86_400; // mechanism: a day is far past the longest call; too long reads one more file
+
+/// The call log's lines back to `since`, epoch seconds: every call that started at or after it.
+pub fn calls(ledger: &Path, since: i64) -> Text {
+    back_to(ledger, |c| {
+        let at = c.at("at").as_str().and_then(fleet_base::clock::epoch_of);
+        at.is_some_and(|t| t < since - CALL_SPAN_S)
+    })
+}
+
+/// The last `max` bytes of `log` and its rotations, from the start of a line, whether that left any out, and
+/// why it is not all of them when a file did not read.
+pub fn tail(log: &Path, max: u64) -> (String, bool, Option<String>) {
+    let (live, cut, why) = match agent_core::files::tail(log, max) {
+        Ok((t, cut)) => (t, cut, None),
+        Err(e) if e.kind() == ErrorKind::NotFound => (Vec::new(), false, None),
+        Err(e) => (Vec::new(), false, Some(format!("{}: {e}", log.display()))),
+    };
+    let (live, why) = lossy((live, why));
+    if cut {
+        return (live, true, why);
+    }
+    let (mut held, mut full) = (live.len() as u64, false);
+    let (mut text, why) = with_older(log, live, why, |t| {
+        held += t.len() as u64;
+        full = held > max;
+        full
+    });
+    let over = text.len().saturating_sub(max as usize);
+    if over > 0 {
+        let rest = &text.as_bytes()[over - 1..];
+        let start = rest.iter().position(|b| *b == b'\n');
+        text.drain(..start.map_or(text.len(), |i| over + i));
+    }
+    (text, full, why)
+}
+
 /// The lines of `log` back to the newest file whose first row is `before` the time wanted, oldest first. Rows
 /// are in time order, so no older file holds one the caller wants.
 pub fn back_to(log: &Path, before: impl Fn(&Value) -> bool) -> Text {
     let reaches = |t: &str| t.lines().find_map(json::parse).is_some_and(|r| before(&r));
     // The live file is read before the rotations are listed: a rotation in between leaves its rows in both, never in neither.
-    let (live, mut why) = lossy(read(log));
+    let (live, why) = lossy(read(log));
     if reaches(&live) {
         return (live, why);
     }
+    with_older(log, live, why, reaches)
+}
+
+/// `live`, read from `log`, with its rotations before it, newest first until one is the `last` wanted.
+fn with_older(
+    log: &Path,
+    live: String,
+    mut why: Option<String>,
+    mut last: impl FnMut(&str) -> bool,
+) -> Text {
     let older = rotations(log).unwrap_or_else(|e| {
         why.get_or_insert(e);
         Vec::new()
@@ -42,7 +92,7 @@ pub fn back_to(log: &Path, before: impl Fn(&Value) -> bool) -> Text {
     for f in older {
         let (t, bad) = lossy(read(&f));
         why = why.or(bad);
-        let done = reaches(&t);
+        let done = last(&t);
         // A copy made since the live file was read holds all of it.
         if parts
             .last()
@@ -87,14 +137,22 @@ impl Output {
         Output(files)
     }
 
-    /// The bytes `from..to` a run that finished at `at` wrote; None when no file holds them. The range is the
-    /// oldest file's that was written at or after the finish, or ends where the run did: a live log truncated
-    /// since and grown past `to` holds another run's bytes there.
-    pub fn range(&mut self, (from, to): (u64, u64), at: i64) -> Option<Vec<u8>> {
+    /// The bytes `from..to` the run of `started..finished` wrote; None when no file holds them. The range is the
+    /// oldest file's that was written at or after the finish, or that ends where the run did and was written
+    /// since its start: a live log truncated since and grown past `to` holds another run's bytes there, and so
+    /// does an older rotation that happens to end at `to`.
+    pub fn range(
+        &mut self,
+        (from, to): (u64, u64),
+        (started, finished): (i64, i64),
+    ) -> Option<Vec<u8>> {
+        if from == to {
+            return Some(Vec::new());
+        }
         let f = self
             .0
             .iter_mut()
-            .find(|f| f.len == to || (f.len > to && f.wrote >= at))?;
+            .find(|f| (f.len == to && f.wrote >= started) || (f.len > to && f.wrote >= finished))?;
         if gzipped(&f.path) {
             let text = f.text.get_or_insert_with(|| unzip(&f.path).0);
             return text.get(from as usize..to as usize).map(<[u8]>::to_vec);
@@ -316,12 +374,53 @@ mod tests {
         write(&log, "another run wrote this\n");
         let mut out = Output::of(&log);
         // finished before the rotated file's last write: its bytes, though the live log is longer
-        assert_eq!(out.range((4, 8), now - 200).unwrap(), b"two\n");
+        assert_eq!(out.range((4, 8), (now - 210, now - 200)).unwrap(), b"two\n");
         // the rotated file's last run, quiet before its finish
-        assert_eq!(out.range((8, 14), now - 90).unwrap(), b"three\n");
+        assert_eq!(
+            out.range((8, 14), (now - 110, now - 90)).unwrap(),
+            b"three\n"
+        );
         // NEGATIVE CONTROL: a run since the rotation reads the live log
-        assert_eq!(out.range((0, 7), now - 50).unwrap(), b"another");
-        assert!(out.range((0, 99), now - 200).is_none());
+        assert_eq!(out.range((0, 7), (now - 60, now - 50)).unwrap(), b"another");
+        assert!(out.range((0, 99), (now - 210, now - 200)).is_none());
+        // a later run that ends at the rotated file's length reads the live log
+        assert_eq!(out.range((8, 14), (now - 60, now - 50)).unwrap(), b"run wr");
+        // a run that wrote nothing has an empty range, whatever the files hold
+        assert_eq!(out.range((99, 99), (now - 60, now - 50)).unwrap(), b"");
+    }
+
+    #[test]
+    fn a_tail_runs_on_into_the_rotations_and_says_when_it_left_some_out() {
+        let t = Scratch::new("rotated-tail");
+        let log = t.0.join("calls.jsonl");
+        write(&log, "");
+        write(&t.0.join("calls.jsonl.1"), "dd\nee\n");
+        gz(&t.0.join("calls.jsonl.2"), "aa\nbb\n");
+        // just rotated: the live file alone is empty
+        assert_eq!(tail(&log, 6), ("dd\nee\n".into(), true, None));
+        assert_eq!(tail(&log, 99), ("aa\nbb\ndd\nee\n".into(), false, None));
+        // cut from the start of a line
+        assert_eq!(tail(&log, 7), ("dd\nee\n".into(), true, None));
+        assert_eq!(tail(&log, 9), ("bb\ndd\nee\n".into(), true, None));
+        // NEGATIVE CONTROL: a live file that fills the tail is all that is read
+        write(&log, "ff\ngg\n");
+        assert_eq!(tail(&log, 3), ("gg\n".into(), true, None));
+        assert_eq!(tail(&t.0.join("none"), 9), (String::new(), false, None));
+    }
+
+    #[test]
+    fn a_call_that_started_long_before_its_line_does_not_end_the_read() {
+        let t = Scratch::new("rotated-calls");
+        let log = t.0.join("calls.jsonl");
+        let call = |at: &str| format!("{{\"at\":\"{at}\"}}\n");
+        let (early, late) = (call("2026-12-10T01:00:00Z"), call("2026-12-10T05:00:00Z"));
+        write(&log, &early);
+        write(&t.0.join("calls.jsonl.1"), &late);
+        let since = |s: &str| fleet_base::clock::epoch_of(s).unwrap();
+        let (got, _) = calls(&log, since("2026-12-10T04:00:00Z"));
+        assert_eq!(got, late + &early);
+        // NEGATIVE CONTROL: a live file that starts days before is all that is read
+        assert_eq!(calls(&log, since("2026-12-20T00:00:00Z")).0, early);
     }
 
     fn gz_kept(path: &Path) {

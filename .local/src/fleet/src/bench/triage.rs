@@ -454,7 +454,7 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<V
     };
     let mut out = Vec::new();
     let mut logs: BTreeMap<String, Output> = BTreeMap::new();
-    for (name, a_text, b_text, at) in log_runs(&runs, since) {
+    for (name, a_text, b_text, ran) in log_runs(&runs, since) {
         // the bash read each through `[ -ge ]`, which takes a whole number only
         let (Ok(a), Ok(b)) = (a_text.parse::<i64>(), b_text.parse::<i64>()) else {
             continue;
@@ -467,7 +467,7 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<V
             .or_insert_with(|| Output::of(&sd.join(format!("{name}.stderr.log"))));
         let end = b.max(0) as u64;
         let from = u64::try_from(a).unwrap_or(end);
-        let Some(range) = log.range((from, end), at) else {
+        let Some(range) = log.range((from, end), ran) else {
             continue;
         };
         out.extend_from_slice(format!("{name}\t{a_text}\n").as_bytes());
@@ -480,7 +480,7 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<V
 /// ledger finished at or after `since` whose err range is two numbers in order, oldest first. A
 /// ledger jq could not read gives none: a text that is no JSON, or a selected run that is no object
 /// or whose err is no array (`.err[0]` fails the whole read).
-fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String, i64)> {
+fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String, (i64, i64))> {
     use fleet_base::json::{self, Value};
     let Ok(runs) = json::stream(ledger)
         .map(|r| r.map(|(v, _)| v))
@@ -516,7 +516,8 @@ fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String, i64)> {
         ) else {
             break;
         };
-        rows.push((name, a, b, r.at("finished").as_f64().unwrap_or(0.0) as i64));
+        let when = |key: &str| r.at(key).as_f64().unwrap_or(0.0) as i64;
+        rows.push((name, a, b, (when("started"), when("finished"))));
     }
     rows
 }

@@ -366,10 +366,10 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
         &[&files[..], &events_cmd::CHURN, &["--at", "--no-asks"]].concat(),
     )?;
     let t = whole(c, "--at")?;
-    // sandbox_kpi reads no calls from an empty file, nor from one jq cannot read whole
-    let calls = Path::new(need(c, "--calls")?);
-    let calls = (std::fs::metadata(calls).is_ok_and(|m| m.len() > 0))
-        .then(|| board::values(calls).ok())
+    // sandbox_kpi reads no calls from an empty log, nor from one that does not read whole
+    let (calls, unread) = crate::rotated::calls(Path::new(need(c, "--calls")?), t - 28 * 86400);
+    let calls = (unread.is_none() && !calls.is_empty())
+        .then(|| json::slurp(&calls, "calls").ok())
         .flatten();
     let i = live::Inputs {
         comms: objects_flag(c, "--comms")?,

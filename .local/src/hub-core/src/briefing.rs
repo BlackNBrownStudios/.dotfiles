@@ -1380,10 +1380,12 @@ fn finished_runs(since: i64, errors: &mut Vec<String>) -> Vec<Job> {
 /// The agentctl calls made since `since`, None and an error line when the log is unread.
 fn read_calls(since: i64, errors: &mut Vec<String>) -> Option<Vec<Call>> {
     let calls_path = crate::fleet::Paths::from_env().calls;
-    std::fs::read_to_string(&calls_path)
-        .map(|t| crate::costs::calls(&t, since))
-        .map_err(|e| errors.push(format!("{}: {e}", calls_path.display())))
-        .ok()
+    let (text, unread) = crate::fleet::calls_since(&calls_path, since);
+    if let Some(why) = unread {
+        errors.push(why);
+        return None;
+    }
+    Some(crate::costs::calls(&text, since))
 }
 
 /// The day-log records of the `AVG_DAYS + 1` days before today, oldest first.

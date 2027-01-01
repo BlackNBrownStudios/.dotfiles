@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::log::run;
-use super::{read_or_empty, Got, Job, LogRef, Paths, Source, State};
+use super::{Got, Job, LogRef, Paths, Source, State};
 use crate::display::Shown;
 
 /// Journald message ids for a unit's job starting, its job finishing, and the unit failing.
@@ -247,13 +247,9 @@ fn run_offsets(paths: &Paths, name: &str) -> (u64, u64) {
 pub(super) fn agentctl(paths: &Paths, since: i64, at: i64) -> Got {
     let mut errors = vec![];
     let ledger = paths.agentctl.join("runs.jsonl");
-    let (mut jobs, bad) = match read_or_empty(&ledger) {
-        Ok(t) => parse_ledger(&t, since),
-        Err(e) => {
-            errors.push(e);
-            (vec![], 0)
-        }
-    };
+    let (text, unread) = fleet_tools::rotated::runs(&ledger, since as f64);
+    errors.extend(unread);
+    let (mut jobs, bad) = parse_ledger(&text, since);
     if bad > 0 {
         errors.push(format!(
             "{bad} unreadable line(s) in {} skipped",

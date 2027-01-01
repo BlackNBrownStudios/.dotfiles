@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone};
+use fleet_tools::rotated;
 use serde::Serialize;
 
 use crate::display::{Notes, Shown};
@@ -351,7 +352,8 @@ pub fn gather(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
 
 /// Every action and reject at or after `since`, none dropped: what `hub actions --records` streams.
 pub fn window(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
-    let mut errors = vec![];
+    let (runs, unread) = rotated::runs(&paths.runs, since as f64);
+    let mut errors: Vec<String> = unread.into_iter().collect();
     let mut read = |p: &PathBuf| {
         read_or_empty(p).unwrap_or_else(|e| {
             errors.push(e);
@@ -361,7 +363,7 @@ pub fn window(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
     let (shepherd, notify, runs, ingest, audit) = (
         read(&paths.shepherd_log),
         read(&paths.notify_log),
-        read(&paths.runs),
+        runs,
         read(&paths.ingest),
         read(&paths.audit),
     );
