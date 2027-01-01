@@ -7,9 +7,13 @@ fn a_download_the_guard_cut_is_refused_naming_the_limit_never_with_an_empty_erro
     // ar-13078: #7955 was refused 3 times with "downloading its fleet-bin: " and nothing after it.
     let mut f = Fx::new("ov-ci-cut");
     core_head(&f);
+    let s = script();
     // No rate-limit mark, so the cut is the guard's own (`limited.rs` has the other case).
-    let calls = f.s.0.join("gh-calls").display().to_string();
-    let why = refused_cut(&mut f, &calls);
+    s.env(
+        "GH_CALLS_DIR",
+        &f.s.0.join("gh-calls").display().to_string(),
+    );
+    let why = cut_download(&mut f, &s);
     assert!(
         why.contains(&format!("run 11: downloading its fleet-bin: cut by the overlay gate's {DOWNLOAD_TIMEOUT} s limit on a gh call")),
         "{why}"

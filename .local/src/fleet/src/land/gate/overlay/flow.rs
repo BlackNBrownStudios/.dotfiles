@@ -952,6 +952,16 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
     g(public, &["commit", "-qm", "the suite runs agent-core"]);
 }
 
+/// The refusal of F's head when the guard cuts the download of its CI run 11 with no word.
+pub(super) fn cut_download(f: &mut Fx, s: &Script) -> String {
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    s.on("run download 11 ", 124, "", "");
+    s.ok("actions/workflows/tests.yml", "");
+    f.refused()
+}
+
 /// No tests.yml run on any sha: GitHub's empty list.
 fn no_ci(s: &Script) {
     s.ok("actions/workflows/tests.yml", "");
@@ -979,19 +989,6 @@ fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_is_refused_naming_t
     assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
     assert!(!said.join("\n").contains("suites pass"));
     assert!(!said.join("\n").contains("builds here"));
-}
-
-/// The gate's refusal of a `core_head` whose fleet-bin download `timeout` cut without a word; CALLS is the gh wrapper's dir
-/// of rate-limit marks.
-pub(super) fn refused_cut(f: &mut Fx, calls: &str) -> String {
-    let s = script();
-    s.env("GH_CALLS_DIR", calls);
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.on("run download 11 ", 124, "", "");
-    s.ok("actions/workflows/tests.yml", "");
-    f.refused()
 }
 
 /// A head whose suite runs agent-core (`core_head`), behind main by one commit, with no CI build of any tree.
