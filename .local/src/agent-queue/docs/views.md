@@ -7,15 +7,15 @@ Which programs read and write the queue, and the views built on it. It describes
 | Part | Reads | Writes |
 | --- | --- | --- |
 | `agent-queue` | the store ([store.md](store.md)) | the store (the only writer) |
-| `fleet-dispatch run`, `reap`, `fill` | the store, board rows (fill only), agent-panel, asks | through `agent-queue`; board rows are started and closed by `notes ptask` |
-| `/one-shot` | `AGENT_QUEUE_ITEM`, or the item it adds with `add --running` | `pr:` and done on its item, and a board item's row, through `agent-land --item`, or `agent-queue move done --status ok` when it has no PR |
-| The shepherd (`fleet-lead` pass, `shepherd` skill) | the store, `state.json` | `agent-queue add --from shepherd --want human` after planning a task with the human, which files a `#requested` board row (exit 5, [admission.md](admission.md)); `fleet-shepherd check` files the shared-red owner the same way ([doors.md](doors.md)); it never starts a session |
-| `fleet-sessions` | `session:` on running and review items | `state.json` |
-| `hub-core::queue` | `agent-queue list --json` and `stats --json`, never the files | nothing itself; drop and bump run `agent-queue`. The one typed reader the views share |
+| `kblab dispatch run`, `reap`, `fill` | the store, board rows (fill only), agent-panel, asks | through `agent-queue`; board rows are started and closed by notes ptask |
+| `/one-shot` | `AGENT_QUEUE_ITEM`, or the item it adds with `add --running` | `pr:` and done on its item, and a board item's row, through `kblab land merge --item`, or agent-queue `move done --status ok` when it has no PR |
+| The shepherd (`fleet-lead` pass, `shepherd` skill) | the store, `state.json` | `kblab item add --from shepherd --want human` after planning a task with the human, which files a `#requested` board row (exit 5, [admission.md](admission.md)); `fleet-shepherd check` files the shared-red owner the same way ([doors.md](doors.md)); it never starts a session |
+| fleet-sessions | `session:` on running and review items | `state.json` |
+| `hub-core::queue` | `kblab item list --json` and `stats --json`, never the files | nothing itself; drop and bump run `agent-queue`. The one typed reader the views share |
 | agent-web, hub TUI | `hub-core::queue` | through `agent-queue` |
 | `fleet-bench` | `agent-queue stats --json --since` (`queue`, the scorecard's Queue section), `list --json --state active` (`board`, `chain`, `prs`, the sample's session holds) | its own documents |
 | `agentctl-briefing` | `hub briefing --md`, which reads the queue for Delivery and Needs you | the briefing |
-| Agent boards | | board rows; a row reaches the queue only by promote: `fill` on a timer, or a human (Start on the Board tab, `fleet-dispatch promote`) |
+| Agent boards | | board rows; a row reaches the queue only by promote: `fill` on a timer, or a human (Start on the Board tab, `kblab dispatch promote`) |
 
 ## Views
 
@@ -28,4 +28,4 @@ All of them are views of the store through `hub-core::queue`; adding one never a
 - agent-web's Sessions > Shepherd pane: the shepherd's transcript and a compose box. `GET /api/shepherd` finds the live pane by the agent-panel `shepherd` tag, which is set only while the `@shepherd` lease is live, and the pane says "No shepherd armed." when there is none.
 - `fleet-bench queue [--json]` prints the last `BENCH_QUEUE_DAYS` (7) days: done by outcome, PRs, per day, wait and time to PR. The scorecard's Queue section adds active now, per day, and outcomes by project and by source. The morning briefing carries the `queue` line.
 - `fleet-bench requests [--json]` prints the human's urgent requests, a plan chain as one row, then what finished since the last rundown. It heads every shepherd summary, and `fleet-shepherd log --rundown` writes it into each record.
-- CLI: `agent-queue list`.
+- CLI: `kblab item list`.

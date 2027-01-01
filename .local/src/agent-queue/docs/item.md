@@ -12,7 +12,7 @@ What `agent-queue` is, what an item file holds, the four states, and which proje
 
 ## The flow: inbox to ledger
 
-Work arrives from the human (the CLI, the hub's Add, a `--want`), from a session's own `add --running`, from a plan chain, or from the board through `fleet-dispatch`. The item waits in `queued/` until dispatch starts it (order and holds: [order.md](order.md), [admission.md](admission.md)), works in `running/`, waits on its PR in `review/`, and ends in `done/<date>/`, where it stays as the ledger. `fleet-dispatch run` starts the queue head before any board row and promotes the rows the board offers each pass. `agent-land` closes an item with merge proof. The step flow of the whole chain is in [ledger.md](ledger.md).
+Work arrives from the human (the CLI, the hub's Add, a `--want`), from a session's own `add --running`, from a plan chain, or from the board through `fleet-dispatch`. The item waits in `queued/` until dispatch starts it (order and holds: [order.md](order.md), [admission.md](admission.md)), works in `running/`, waits on its PR in `review/`, and ends in `done/<date>/`, where it stays as the ledger. `kblab dispatch run` starts the queue head before any board row and promotes the rows the board offers each pass. agent-land closes an item with merge proof. The step flow of the whole chain is in [ledger.md](ledger.md).
 
 ## Where a task's record lives
 
@@ -28,9 +28,9 @@ One record per piece of work, so nothing is marked done in two places.
 
 An item that did not come from the board gets a story row, filed started (`[/]`, so dispatch never promotes it), under `#of/<epic>` from `--epic` or the plan's `epic:` line. Only a project whose registry entry has `lab` and `code` gets one. The item's `row:` names the row, and the item finishing closes it: on the merge with `--proof pr:<owner>/<repo>#<N> commit:<12 of the sha>`, or on an ok close with no `pr:` with `--proof item:<slug>`. A failed or cancelled item does not close it, and `return` un-starts it.
 
-`/one-shot` writes one record per task, its item. A session `fleet-dispatch` started has it in `AGENT_QUEUE_ITEM`. A one-shot started by hand adds it with `agent-queue add --running`, which records the tmux session from `$TMUX`. Every hand-started session adds its item.
+`/one-shot` writes one record per task, its item. A session `fleet-dispatch` started has it in `AGENT_QUEUE_ITEM`. A one-shot started by hand adds it with `kblab item add --running`, which records the tmux session from `$TMUX`. Every hand-started session adds its item.
 
-`agent-land <N>` finds the item in this order (`land/run/args.rs`, `find_item`):
+`kblab land merge <N>` finds the item in this order (`land/run/args.rs`, `find_item`):
 
 1. `--item <slug>`.
 2. `$AGENT_QUEUE_ITEM`.
@@ -42,7 +42,7 @@ An item not named by `--item` (found from the env or `mine`) takes only a PR in 
 
 The merge commit is checked first by `agent-core merge-proof`: it must be an ancestor of `origin/<base>`, else landing fails with `REFUSING` before any record step. After the merge the item gets `pr: <owner>/<repo>#<N>`, this session in `sessions:`, and moves to `done/`, and its `row:` is closed.
 
-Critical work merges only on a second agent's pass. The factory land rules (`.local/src/docs/factory.md`) plus `judge::work_level` over `.config/agent-ask/policy.md` decide it. When a PR reads as critical, `agent-land` queues a validate item through `fleet-dispatch validate` and exits 5 (`VALIDATE_WAIT`, `land/gate/validate.rs`). That item's session records its verdict and lands the PR, or sends the author item back with the findings. Test: `tests/unit/agent_land/agent_land_gates.bats`, "validate:".
+Critical work merges only on a second agent's pass. The factory land rules (`.local/src/docs/factory.md`) plus `judge::work_level` over `.config/agent-ask/policy.md` decide it. When a PR reads as critical, agent-land queues a validate item through `fleet-dispatch validate` and exits 5 (`VALIDATE_WAIT`, `land/gate/validate.rs`). That item's session records its verdict and lands the PR, or sends the author item back with the findings. Test: `tests/unit/agent_land/agent_land_gates.bats`, "validate:".
 
 ## The item
 
@@ -73,8 +73,8 @@ sessions: <id> <id>
 | --- | --- | --- |
 | `slug` | The name; unique among active items. The file stem is the id that stays unique forever. A board row redispatched later reuses its slug | `add` |
 | `title` | What the views show. Else the task's first sentence, cleaned of `type(area):`, ids and `#tags` and capped (`hub_core::queue::Item::title`) | `add` |
-| `project` | The lab project credited (see [Which project an item counts on](#which-project-an-item-counts-on)) | `add`, `agent-land`, `set` |
-| `touches` | Every project whose registry `path` the PR changed | `agent-land` |
+| `project` | The lab project credited (see [Which project an item counts on](#which-project-an-item-counts-on)) | `add`, agent-land, `set` |
+| `touches` | Every project whose registry `path` the PR changed | agent-land |
 | `mode` | `oneshot`, `plan` or `job`. A job runs an agentctl runner with no session ([jobs.md](jobs.md)) | `add` |
 | `run` | A `mode: job` item only: the runner and its arguments | `add --run` |
 | `priority` | `urgent`, `high`, `normal` or `low` (table below) | `add`, `set` |
@@ -82,17 +82,17 @@ sessions: <id> <id>
 | `tags` | Free tags. The queue holds on `at:`, `pr:`, `ask:`, `hold:`, `rbw:`, `nightly:` and `ci:` ([order.md](order.md)) | `add`, `set` |
 | `after` | Start only once every slug named is done ok. Space separated; `--after` and `set after=` take a comma or space list and refuse an unknown slug, the item's own and a cycle. An item live with an open PR still holds it until it closes ok, and a plan phase's too, except a `#why/red-main` fix, which holds only until its test passes on main. A `validate` item stacks on the PR it reviews | `add`, `set` |
 | `from` | Where it came from: `human`, `session`, `shepherd`, `trainee`, `research:<facet>`, `auto:<filer>`, `item:<slug>`, `ask:<id>` or `board:<project>:<id>`. An old `canary` value is read only. `--row` is refused for `board:` and trainee items | `add` |
-| `row` | The item's row: from `board:`, else the open row named by `--row` or the title's subject, else the story row `add` filed. `agent-land` closes it; settable | `add` |
+| `row` | The item's row: from `board:`, else the open row named by `--row` or the title's subject, else the story row `add` filed. agent-land closes it; settable | `add` |
 | `agent` | The harness: `claude`, or an entry of `harnesses.json` ([harnesses.md](harnesses.md)) | `add`, dispatch at start |
 | `type`, `area` | Parsed from a `type(area): title` task or `--title`, the board's row grammar | `add` |
 | `plan`, `phases` | The plan file and this item's phase numbers | `add --plan` |
-| `validate`, `review_pr` | The validate item that reviews this head, and on a validate item the PR it reviews (it owns no `pr:`) | `agent-land`, `fleet-dispatch validate` |
+| `validate`, `review_pr` | The validate item that reviews this head, and on a validate item the PR it reviews (it owns no `pr:`) | agent-land, `fleet-dispatch validate` |
 | `verdict`, `verdict_head`, `note` | On a validate item: `pass` or `fail`, the 7 to 40 character sha it read, and its findings | the validate session |
-| `proves_at` | A red fix's UTC time when its probe can first read the fix: `agent-queue set <slug> proves_at=<time>`. Triage counts the closed item as its cause's owner until then, at most `TRIAGE_PROVES_MAX` (86400 seconds) after the close, or `TRIAGE_PROVES_DAYS` when the close stamped `proves_run`. Done ok on a red item with no `merged:` and no `proves_at` exits 6 while triage still lists its cause (gate `aq-red-close`, `queue/redclose.rs`) | the fix's session |
-| `report` | The url or path of what the session made instead of a PR: `agent-queue set <slug> report=<url>` | the session |
+| `proves_at` | A red fix's UTC time when its probe can first read the fix: `kblab item set <slug> proves_at=<time>`. Triage counts the closed item as its cause's owner until then, at most `TRIAGE_PROVES_MAX` (86400 seconds) after the close, or `TRIAGE_PROVES_DAYS` when the close stamped `proves_run`. Done ok on a red item with no `merged:` and no `proves_at` exits 6 while triage still lists its cause (gate `aq-red-close`, `queue/redclose.rs`) | the fix's session |
+| `report` | The url or path of what the session made instead of a PR: `kblab item set <slug> report=<url>` | the session |
 | `ask` | The id of the ask a doc-and-ask kind handed over | the session |
 | `fix_tries`, `land_tries`, `pr_owner`, `fix_human` | Parked-PR bookkeeping (below) | `fleet-dispatch` |
-| `lane_run` | The model-lane run id that `agent-queue move` reports the outcome to | dispatch at start (`dispatch/lanepick.rs`) |
+| `lane_run` | The model-lane run id that agent-queue `move` reports the outcome to | dispatch at start (`dispatch/lanepick.rs`) |
 | `size`, `host`, `routed`, `pin`, `trainee`, `direct` | Start-time routing facts | dispatch at start |
 
 A session that only queues an item is not one of the item's `sessions`. `priority` is decided in `additem.rs`:
@@ -112,7 +112,7 @@ A slug whose latest item finished ok is refused unless `add --repeat` says the n
 ### Plans and starts
 
 - `agent-queue plan-approved`, the approval hook, records each approval in `~/.agent/plans/approved.jsonl` and files the plan's phases as a chain (`add --plan <plan> --project <p> --from auto:plans`) only when the plan has more than one open phase. Each phase is its own item, held `after:` only on a phase its line names with `(after N[, M]; needs <result>)`. A human's own session with no item keeps the first open phase. Mark a dropped phase `- [-]`.
-- `fleet-dispatch reap` (`reconcile_plans`, `dispatch/reapplans.rs`) files every pass any plan no session holds, once its transcript has been quiet for 60 minutes. A plan left unfiled shows in the `plans_unqueued` KPI, and a failed or held filing writes `plans-unfiled/<plan name>`.
+- `kblab dispatch reap` (`reconcile_plans`, `dispatch/reapplans.rs`) files every pass any plan no session holds, once its transcript has been quiet for 60 minutes. A plan left unfiled shows in the `plans_unqueued` KPI, and a failed or held filing writes `plans-unfiled/<plan name>`.
 - A start at add: `add` writes a start event the dispatcher serves (`events/<slug>.start`, `queue/writers.rs`) when the item is not `--running`, `AGENT_QUEUE_START` is unset or `1`, it has no plan phase, and it is plan mode, or a human is at hand and it is urgent, has `--want`, or comes from their own session. Normal and low never start at add. The dispatch hold also blocks the start. `AGENT_QUEUE_START=0` only queues. A failed start leaves the item in `queued/` for the next `run` pass.
 - On an ok close of an item, `pull_after` (`queue/moveverbs.rs`) writes a `pull` event for its row id, else its slug, and `fleet-dispatch pull-after <id>` (`dispatch/restorepull.rs`) promotes each open row gated `#after/<row>` whose other gates are clear, starting urgent and high ones at once. Low and normal wait for a `run` pass. The promote hold pulls nothing, the dispatch hold lets only a review start, and `--queue-only` starts none.
 
@@ -120,17 +120,17 @@ A slug whose latest item finished ok is refused unless `add --repeat` says the n
 
 | State | Meaning | Moved there by |
 | --- | --- | --- |
-| `queued/` | Set up, waiting its turn | `agent-queue add` |
-| `running/` | A session is working on it | `fleet-dispatch run` through `agent-queue move`, or `add --running`; neither starts an item whose hold is pending (`move`, [contract.md](contract.md)) |
-| `review/` | On its open PR: its session ended or stopped there, and reap closes it when the PR merges. A partial landing waits here for its final one | `fleet-dispatch reap`, or the session (`agent-queue move <slug> review` after a `--pr-only` run) |
-| `done/<date>/` | Finished; `status: ok`, `failed` or `cancelled` | `agent-land`, `agent-queue move <slug> done`, `drop` (it folds cancel in), or `reap` when the session is gone |
+| `queued/` | Set up, waiting its turn | `kblab item add` |
+| `running/` | A session is working on it | `kblab dispatch run` through agent-queue `move`, or `add --running`; neither starts an item whose hold is pending (`move`, [contract.md](contract.md)) |
+| `review/` | On its open PR: its session ended or stopped there, and reap closes it when the PR merges. A partial landing waits here for its final one | `kblab dispatch reap`, or the session (agent-queue `move <slug> review` after a `--pr-only` run) |
+| `done/<date>/` | Finished; `status: ok`, `failed` or `cancelled` | agent-land, agent-queue `move <slug> done`, `drop` (it folds cancel in), or `reap` when the session is gone |
 
-The active states are `queued`, `running` and `review` (`ACTIVE` in `store.rs`). Once a session that named a pending ask ends with the work unfinished, `fleet-dispatch` `ask_home` (`dispatch/askhome.rs`) sends the item back to its board row gated `#ask/<id>` (`agent-queue return <slug> --gate #ask/<id>`) when that row can carry the wait, keeping `pr:`, the branch and the salvage. Otherwise it keeps the item in `queued/` tagged `ask:<id>[=<options>]`. Dispatch starts nothing held on a pending ask, and the answer releases it.
+The active states are `queued`, `running` and `review` (`ACTIVE` in `store.rs`). Once a session that named a pending ask ends with the work unfinished, `fleet-dispatch` `ask_home` (`dispatch/askhome.rs`) sends the item back to its board row gated `#ask/<id>` (agent-queue `return <slug> --gate #ask/<id>`) when that row can carry the wait, keeping `pr:`, the branch and the salvage. Otherwise it keeps the item in `queued/` tagged `ask:<id>[=<options>]`. Dispatch starts nothing held on a pending ask, and the answer releases it.
 
 ## Which project an item counts on
 
 One resolver in `agent-queue`, so the mapping has one writer. It only moves an item between projects that share a checkout (a playground's games, dotfiles' agent-runtime and notes-cockpit, the apps of a monorepo).
 
 - At `add` (`addsteps.rs`, `project_resolve`): an alias becomes its project, and a repo key with an `owner` in the project map becomes that project (`dotfiles` -> `agent-runtime`), so no item stays on a repo with no sheet. The project must reach a checkout. Then the item's own evidence wins (`project_credit`): the sheet its row is on (`from: board:<p>:<id>`), else the project whose row code the plan's `epic: <code>-<N>` line carries, if it shares the same checkout.
-- At land: `agent-land` pipes the changed files of each PR it lands before the item is done into `agent-queue attribute <slug>` (`land/run/item.rs`, `setops.rs` `credit_of`). Among the registry trackers on the item project's repo that have a `path`, a file belongs to a project when it is under its `path`, else when a directory is named after the project. The project owning the most files gets the item, and every one owning any is written to `touches:`. Files outside every path, or a tie for the most, leave `project:` as it is. A failed file read says so on the item line and never fails the landing.
-- A wrong credit is fixed with `agent-queue set <slug> project=<p>`.
+- At land: agent-land pipes the changed files of each PR it lands before the item is done into `agent-queue attribute <slug>` (`land/run/item.rs`, `setops.rs` `credit_of`). Among the registry trackers on the item project's repo that have a `path`, a file belongs to a project when it is under its `path`, else when a directory is named after the project. The project owning the most files gets the item, and every one owning any is written to `touches:`. Files outside every path, or a tie for the most, leave `project:` as it is. A failed file read says so on the item line and never fails the landing.
+- A wrong credit is fixed with `kblab item set <slug> project=<p>`.

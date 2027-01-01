@@ -4,7 +4,7 @@ A job item runs one named runner instead of a model session. This doc covers how
 
 ## Job items
 
-An item added with `--mode job --run "<runner> [args]"` runs the runner `agentctl start <runner> --no-block -- <args>`, takes no run unit and no session. The usage is in `queue/usage.txt`.
+An item added with `--mode job --run "<runner> [args]"` runs the runner agentctl `start <runner> --no-block -- <args>`, takes no run unit and no session. The usage is in `queue/usage.txt`.
 
 ### Admission
 

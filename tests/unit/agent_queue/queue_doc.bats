@@ -80,7 +80,7 @@ native_lease_verbs() {
 
 @test "Doors negative control: a caller with no row and a row with no file are each reported" {
   local d="$BATS_TEST_TMPDIR/doors.md" gone
-  gone=$(door_files "$DOCS/doors.md" | head -n 1)
+  gone=$(door_files "$DOCS/doors.md" | awk 'NR == 1')
   grep -vF "$gone" "$DOCS/doors.md" > "$d"
   run doors_missing "$PUB" "$d"; assert_failure; assert_output --partial "no Doors row: $gone"
   sed "s#$gone#.local/bin/no-such-door#" "$DOCS/doors.md" > "$d"
