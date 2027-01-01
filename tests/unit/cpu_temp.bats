@@ -19,21 +19,23 @@ setup() {
 
 zone() { mkdir -p "$BOOT_CAUSE_THERMAL/thermal_zone$1"; echo "$2" > "$BOOT_CAUSE_THERMAL/thermal_zone$1/temp"; }
 
+# Keep the asserted diagnostic out of bats' --print-output-on-failure regression verdict.
+read_tctl_logged() { read_tctl 2>"$BATS_TEST_TMPDIR/read_tctl.stderr"; }
+
 @test "missing boot-cause fails with a reason instead of a no-sensor dash" {
   rm "$BATS_TEST_TMPDIR/local/bin/boot-cause"
-  # Keep stderr out of a failed status assertion so fail-before sees the swallowed error.
-  run --separate-stderr read_tctl
+  run -127 read_tctl_logged
   assert_failure 127
-  [[ "$stderr" == *'boot-cause: No such file or directory'* ]]
   assert_output ''
+  [[ "$(cat "$BATS_TEST_TMPDIR/read_tctl.stderr")" == *'boot-cause: No such file or directory'* ]]
 }
 
 @test "dangling boot-cause fails with a reason instead of a no-sensor dash" {
   ln -sfn "$BATS_TEST_TMPDIR/missing-build" "$BATS_TEST_TMPDIR/local/bin/boot-cause"
-  run --separate-stderr read_tctl
+  run -127 read_tctl_logged
   assert_failure 127
-  [[ "$stderr" == *'boot-cause: No such file or directory'* ]]
   assert_output ''
+  [[ "$(cat "$BATS_TEST_TMPDIR/read_tctl.stderr")" == *'boot-cause: No such file or directory'* ]]
 }
 
 @test "k10temp Tctl wins over a hotter thermal zone" {
