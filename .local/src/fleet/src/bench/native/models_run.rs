@@ -109,7 +109,7 @@ fn run_types_file() -> String {
     crate::dispatch::sys::run_types()
 }
 
-/// The newest outcome row of each session, cut to what models_json reads (core.sh outcomes_latest).
+/// The newest outcome row of each session, cut to what models_json reads.
 fn outcomes_latest() -> Result<String, String> {
     let dir = conf::outcomes_dir()?;
     let (rc, newest) = io::store(
@@ -125,7 +125,7 @@ fn outcomes_latest() -> Result<String, String> {
     }
 }
 
-/// The newest outcome row of each session, whole (core.sh outcomes_newest).
+/// The newest outcome row of each session, whole.
 pub(crate) fn outcomes_newest() -> String {
     let Ok(dir) = conf::outcomes_dir() else {
         return String::new();
@@ -137,7 +137,7 @@ pub(crate) fn outcomes_newest() -> String {
     .1
 }
 
-/// The PR-CI rows a session claims, one a line (core.sh ci_claimed); a repo with sections also
+/// The PR-CI rows a session claims, one a line; a repo with sections also
 /// holds every other merged PR, and only `sections` and the review itself read those.
 pub(super) fn ci_claimed(ci: &Path) -> String {
     let Ok(text) = fs::read_to_string(ci) else {

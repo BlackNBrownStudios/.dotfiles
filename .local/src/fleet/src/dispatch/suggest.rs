@@ -178,8 +178,7 @@ impl Facts {
         let verdicts = candidates::latest()?;
         let keys = Keys::new();
         let board = kpi_board();
-        // None of these is a watch red, so of triage_queues (lib/triage-routes.sh) only its agent
-        // route can hold. An unreadable table routes none.
+        // None of these is a watch red, so only an agent route can queue it. An unreadable table routes none.
         let titles = rows
             .clone()
             .filter(|r| field(r, "project") == board)
@@ -193,7 +192,6 @@ impl Facts {
             .filter(|t| triage_files::route_of(&table, t) == Some("agent"))
             .map(str::to_string)
             .collect();
-        // lib/triage-routes.sh's default, which the bash entry sourced for its walks.
         let spent = agent_core::paths::state_dir("TRIAGE_SPENT_FILE", "agentctl/triage-spent");
         let spent = triage_files::fresh(&spent, triage_files::SPENT_STALE_MIN, SystemTime::now())
             .unwrap_or_default();
@@ -324,7 +322,7 @@ impl Facts {
     }
 }
 
-/// The ask of the spent cause (lib/triage-routes.sh TRIAGE_SPENT_FILE: cause, row key, ask id,
+/// The ask of the spent cause (TRIAGE_SPENT_FILE, fleet-bench's conf.rs: cause, row key, ask id,
 /// every key of the cause) one of whose keys opens `title`; empty when no ask holds it.
 fn spent_on<'a>(spent: &'a str, title: &str) -> Option<&'a str> {
     spent.lines().find_map(|l| {

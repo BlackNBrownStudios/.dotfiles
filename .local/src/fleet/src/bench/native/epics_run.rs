@@ -1,4 +1,4 @@
-//! `fleet-bench epics`, and the store op the bash that remains calls for it (epics_json, and
+//! `fleet-bench epics`, and its store op (epics_json, and
 //! epic-idle.sh's epics_idle_json). It reads what the pure documents (epics.rs, epic_idle.rs) take, side
 //! by side where the reads are independent, and hands it over.
 //!
@@ -10,7 +10,7 @@
 use super::io::{self, Cache};
 use super::{conf, reads, review};
 use crate::bench::epic_idle::Ask;
-use crate::bench::{board, epic_idle, epic_projects, epics, epics_view};
+use crate::bench::{board, epic_idle, epic_projects, epics, epics_view, stream};
 use crate::queue::{epicplans, story::Real};
 use fleet_base::call::Call;
 use fleet_base::json::Value;
@@ -78,12 +78,15 @@ struct Gathered {
 fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String> {
     std::thread::scope(|s| {
         let items = s.spawn(|| all_items(r.cache));
-        let projects = s.spawn(|| {
-            epic_projects::read(&epic_projects::Reads {
-                projects_cmd: &conf::get("BENCH_PROJECTS_CMD"),
-                roadmap_cmd: &conf::get("BENCH_ROADMAP_CMD"),
-                cache: Some(&r.cache.dir),
-                project,
+        let errs = stream::errs();
+        let projects = s.spawn(move || {
+            stream::with_errs(errs, || {
+                epic_projects::read(&epic_projects::Reads {
+                    projects_cmd: &conf::get("BENCH_PROJECTS_CMD"),
+                    roadmap_cmd: &conf::get("BENCH_ROADMAP_CMD"),
+                    cache: Some(&r.cache.dir),
+                    project,
+                })
             })
         });
         let plans = s.spawn(|| epicplans::read(&Real, &crate::planlinks::plan_dirs()));
@@ -176,7 +179,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
             0
         }
         false => {
-            eprintln!("fleet-bench: store: {e}");
+            crate::bench::stream::err_line(&format!("fleet-bench: store: {e}"));
             1
         }
     }))

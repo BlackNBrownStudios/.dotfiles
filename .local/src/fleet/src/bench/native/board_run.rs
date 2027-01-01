@@ -55,7 +55,7 @@ fn parse(args: &[String]) -> Result<Opts, i32> {
     Ok(o)
 }
 
-/// The refusals of flags that do not go together, as the bash entry made them.
+/// The refusals of flags that do not go together.
 fn refuse(o: &Opts) -> Result<usize, i32> {
     let no = |m: &str| {
         io::say(m);

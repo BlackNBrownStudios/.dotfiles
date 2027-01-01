@@ -1,6 +1,5 @@
-//! What the native verbs gather before a store op shapes it: the reads fleet-bench's bash did with
-//! `bench_read`, `par_go` and a few helper functions, each now one function here. The bash that
-//! still wants one of them calls the store op in `ops.rs`, never a copy.
+//! What the native verbs gather before a store op shapes it: one function a read.
+//! A caller outside this crate asks for one by its store op in `ops.rs`.
 
 use super::conf;
 use super::io::{self, Cache, Temp};
@@ -25,7 +24,7 @@ pub(super) fn projects(cache: &Cache) -> Option<Vec<Value>> {
 
 /// kpi.sh `queue_stats`: agent-queue's own stats over the last BENCH_QUEUE_DAYS days as one compact
 /// JSON line, or none when they cannot be read. The command's own status is not looked at: what it
-/// printed is what `store queue-stats` accepts or refuses, as the bash pipe left it.
+/// printed is what `store queue-stats` accepts or refuses.
 pub fn queue_stats(now: i64) -> Option<String> {
     let days = conf::whole("BENCH_QUEUE_DAYS").ok()?;
     let mut argv = io::words(&conf::get("BENCH_QUEUE_STATS_CMD"));
@@ -267,7 +266,7 @@ pub fn ingest_path(cache: &Cache) -> PathBuf {
     f
 }
 
-/// core.sh `kpi_limits`: the kpi-thresholds as one JSON object, `{}` with no readable file.
+/// The kpi-thresholds as one JSON object, `{}` with no readable file.
 pub fn kpi_limits() -> String {
     let file = conf::get("KPI_THRESHOLDS");
     if !agent_core::paths::readable(Path::new(&file)) {

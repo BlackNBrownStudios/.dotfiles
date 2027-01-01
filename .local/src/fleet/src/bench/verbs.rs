@@ -1,11 +1,11 @@
-//! fleet-bench's native verbs, registered in the front (`src/bin/fleet-bench.rs`): the findings verbs (P243) `findings`, `health`, `loop` and `respond`,
-//! run over bench_store, findings.rs, findings_text.rs and watch.rs. The bash entry never sees them.
-//! The findings verbs read the settings the bash entry's globals held: `FLEET_BENCH_DIR` (else the
+//! fleet-bench's native verbs, registered in `bench::main`: the findings verbs (P243) `findings`, `health`, `loop` and `respond`,
+//! run over bench_store, findings.rs, findings_text.rs and watch.rs.
+//! The findings verbs read these settings: `FLEET_BENCH_DIR` (else the
 //! bench store), `KPI_THRESHOLDS`, `TRIAGE_WATCHES`, `TRIAGE_WATCH_STATE`, `SENTINEL_QUARANTINE`,
 //! `HEALTH_MANIFEST_CMD` and `BENCH_NOW`.
 
 use super::flow_verbs::{flow_verb, waits_verb};
-use super::{findings, findings_text, flow, routes, watch};
+use super::{findings, findings_text, flow, routes, stream, watch};
 use crate::bench_store::{
     bench_dir, findings::limits, is_response, now, respond, RESPONSE_ACTIONS,
 };
@@ -29,7 +29,7 @@ pub const VERBS: [(&str, Verb); 6] = [
 pub const LOOP_WINDOW_S: i64 = 7 * 86400; // mechanism: the loop_dark KPI is defined over 7 days, not an operator choice
 
 fn fail(e: &str) -> i32 {
-    agent_core::settings::say("fleet-bench", e);
+    stream::say(e);
     1
 }
 
@@ -52,7 +52,7 @@ fn findings_verb(args: &[String]) -> i32 {
         None | Some("--open") => false,
         Some("--json") => true,
         Some(_) => {
-            println!("usage: fleet-bench findings [--open|--json]");
+            stream::out_line("usage: fleet-bench findings [--open|--json]");
             return 2;
         }
     };
@@ -60,21 +60,23 @@ fn findings_verb(args: &[String]) -> i32 {
         Ok(r) => r,
         Err(e) => {
             if !json {
-                println!("findings: the store could not be read, so this is no healthy read");
+                stream::out_line(
+                    "findings: the store could not be read, so this is no healthy read",
+                );
             }
             return fail(&e);
         }
     };
     match &stale {
-        Some(s) if json => agent_core::settings::say("fleet-bench", &format!("findings: {s}")),
-        Some(s) => println!("findings: {s}"),
+        Some(s) if json => stream::say(&format!("findings: {s}")),
+        Some(s) => stream::out_line(&format!("findings: {s}")),
         None => {}
     }
     if json {
-        rows.iter().for_each(|r| println!("{}", r.to_json()));
+        rows.iter().for_each(|r| stream::out_line(&r.to_json()));
     } else if rows.is_empty() {
         if stale.is_none() {
-            println!("findings: none open");
+            stream::out_line("findings: none open");
         }
     } else {
         for r in &rows {
@@ -85,14 +87,14 @@ fn findings_verb(args: &[String]) -> i32 {
                 format!(" ({})", cost.text())
             };
             let cell = |k: &str| fleet_base::json::tsv_escape(&r.at(k).text());
-            println!(
+            stream::out_line(&format!(
                 "{:<8} {:<15} {:<24} {:<15} {}",
                 cell("decision_class"),
                 cell("rule"),
                 cell("scope"),
                 format!("since {}", flow::hm(r.at("episode"))),
                 cell("conclusion") + &fleet_base::json::tsv_escape(&cost)
-            );
+            ));
         }
     }
     0
@@ -102,10 +104,10 @@ fn respond_verb(args: &[String]) -> i32 {
     let arg = |i: usize| args.get(i).map_or("", String::as_str);
     let (fact, actor, action, rf) = (arg(0), arg(1), arg(2), arg(3));
     if !is_response(fact, actor, action) {
-        println!(
+        stream::out_line(&format!(
             "usage: fleet-bench respond '<rule> <scope> @<episode>' <actor> <{}> [ref]",
             RESPONSE_ACTIONS.join("|")
-        );
+        ));
         return 2;
     }
     respond(fact, actor, action, rf).map_or_else(|e| fail(&e), |()| 0)
@@ -114,7 +116,7 @@ fn respond_verb(args: &[String]) -> i32 {
 fn loop_verb(args: &[String]) -> i32 {
     let mode = args.first().map(String::as_str);
     if !matches!(mode, None | Some("--json" | "--firing")) {
-        println!("usage: fleet-bench loop [--json|--firing]");
+        stream::out_line("usage: fleet-bench loop [--json|--firing]");
         return 2;
     }
     let read = || -> Result<(i64, Vec<Value>), String> {
@@ -139,7 +141,7 @@ fn loop_verb(args: &[String]) -> i32 {
             Err(e) => return fail(&e),
         },
     };
-    print!("{text}");
+    stream::out_text(&text);
     0
 }
 
@@ -209,7 +211,7 @@ fn health_verb(args: &[String]) -> i32 {
         [] => false,
         [a] if a == "--coverage" => true,
         _ => {
-            println!("usage: fleet-bench health [--coverage]");
+            stream::out_line("usage: fleet-bench health [--coverage]");
             return 2;
         }
     };
@@ -218,8 +220,8 @@ fn health_verb(args: &[String]) -> i32 {
         Ok(r) => r,
         Err(e) => {
             if coverage {
-                println!(
-                    "unreadable: fleet-bench health could not join the parts to their watches"
+                stream::out_line(
+                    "unreadable: fleet-bench health could not join the parts to their watches",
                 );
             }
             return fail(&e);
@@ -227,11 +229,11 @@ fn health_verb(args: &[String]) -> i32 {
     };
     if coverage {
         let gaps = findings::health_coverage(&rows);
-        print!("{gaps}");
+        stream::out_text(&gaps);
         return i32::from(!gaps.is_empty());
     }
     let (out, down) = findings_text::health_text(&rows);
-    print!("{out}");
+    stream::out_text(&out);
     i32::from(down)
 }
 

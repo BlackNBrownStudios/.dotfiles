@@ -52,7 +52,9 @@ pub fn read(r: &Reads) -> Result<Vec<Value>, String> {
     for ((name, profile, dir), rm) in rows.into_iter().zip(rms) {
         match rm {
             Some(rm) => out.push(project(name, profile, dir, rm)),
-            None => eprintln!("fleet-bench: epics: no roadmap for {name}"),
+            None => crate::bench::stream::err_line(&format!(
+                "fleet-bench: epics: no roadmap for {name}"
+            )),
         }
     }
     if out.is_empty() {
@@ -272,7 +274,7 @@ mod tests {
         let s = Scratch::new("bench-epic-projects-cache");
         let cache = s.0.join("cache");
         std::fs::create_dir_all(&cache).unwrap();
-        // bash's bench_read of `notes projects --stats --json game` left this answer
+        // an earlier read of `notes projects --stats --json game` left this answer
         let key = fleet_base::sha1::hex(b"notes\0projects\0--stats\0--json\0game\0");
         std::fs::write(
             cache.join(format!("read.{key}.out")),

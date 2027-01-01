@@ -38,7 +38,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
         Ok(rc)
     })();
     Some(result.unwrap_or_else(|e| {
-        eprintln!("fleet-bench: store: {e}");
+        crate::bench::stream::err_line(&format!("fleet-bench: store: {e}"));
         1
     }))
 }
@@ -308,7 +308,7 @@ fn projects(r: &Run) -> Option<String> {
     Some(kept.iter().map(|v| v.to_json() + "\n").collect())
 }
 
-/// The claimed merges of the CI record (core.sh ci_claimed) in one array.
+/// The claimed merges of the CI record in one array.
 fn ci_claimed(ci: &Path) -> Option<String> {
     let text = fs::read_to_string(ci).ok()?;
     let rows = json::slurp(&text, "the CI record").ok()?;
@@ -503,7 +503,7 @@ fn gated(feed: &str, gated_re: &str) -> String {
 fn board(r: &Run) -> String {
     match super::board_links::links_value(r.t, r.cache) {
         Some(bl) => crate::bench::chain_local::board_kv(&bl).unwrap_or_else(|e| {
-            eprintln!("chain: the board counts: {e}");
+            crate::bench::stream::err_line(&format!("chain: the board counts: {e}"));
             String::new()
         }),
         None => BOARD_KEYS.iter().map(|k| format!("{k}=?\n")).collect(),
@@ -750,7 +750,7 @@ fn fresh(f: &Path) -> bool {
         .is_some_and(|age| age.as_secs() < 45 * 60)
 }
 
-/// core.sh bench_profile: BENCH_PROFILE, else the `profile` notes config names.
+/// BENCH_PROFILE, else the `profile` notes config names.
 pub fn profile() -> String {
     if let Some(p) = std::env::var("BENCH_PROFILE")
         .ok()
@@ -776,7 +776,9 @@ fn stopped_read() -> Option<String> {
     if rc <= 1 {
         return Some(out);
     }
-    eprintln!("fleet-bench: BENCH_STOPPED_CMD ({cmd}) answered {rc}, no stopped read");
+    crate::bench::stream::err_line(&format!(
+        "fleet-bench: BENCH_STOPPED_CMD ({cmd}) answered {rc}, no stopped read"
+    ));
     None
 }
 

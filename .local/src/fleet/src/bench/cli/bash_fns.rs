@@ -1,29 +1,18 @@
-//! Ops that each replace one fleet-bench bash function whole, its body now one call to the op
-//! (the call graph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
-//! P145: waits; plan P146, `band1`: the jq, awk and sed of
-//! chain, core, findings and scorecard; plan P147, `band2`: those of kpi, forecast and sample at
-//! depth 2 and 3). The logic lives in its domain module; an arm here reads the flags and stdin and
-//! prints.
+//! Two ops over gathered inputs: `prio-defaults` (the priority defaults the chain record shows) and
+//! `local-figures` (chain's machine-local lines). The logic lives in its domain module; an arm here
+//! reads the flags and stdin and prints.
 
-use super::{flags_only, need, print, stdin_value, stdin_values, values_of, whole, Call, Fail};
+use super::{flags_only, need, print, stdin_values, whole, Call, Fail};
 use crate::bench::chain_local::{self as chain, Local};
-use crate::bench::waits;
-use crate::bench::{kpi, prio};
+use crate::bench::prio;
 use fleet_base::json::Value;
 
 /// The ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        "kpi-past" => {
-            flags_only(c, &[])?;
-            let past = kpi::past(&stdin_value()?).map_err(Fail::Read)?;
-            print(&past)?;
-            if !past.is_empty() {
-                return Err(Fail::No);
-            }
-        }
-        "waits" => waits_op(c)?,
-        _ => return band1(c),
+        "prio-defaults" => prio_defaults(c)?,
+        "local-figures" => local_figures(c)?,
+        _ => return Ok(false),
     }
     Ok(true)
 }
@@ -57,16 +46,6 @@ fn prio_defaults(c: &Call) -> Result<(), Fail> {
     }
 }
 
-/// P146's ops, each the jq, awk or sed of one band-1 function whose reads stay bash.
-fn band1(c: &Call) -> Result<bool, Fail> {
-    match c.op.as_str() {
-        "prio-defaults" => prio_defaults(c)?,
-        "local-figures" => local_figures(c)?,
-        _ => return Ok(false),
-    }
-    Ok(true)
-}
-
 /// local-figures: chain_local's lines, from the doctor's last run in --doctor, the dups command
 /// --dups-cmd run now (words split on blanks; one that fails reads `?`) and the stock file; a file
 /// that cannot be read reads `?`.
@@ -89,32 +68,6 @@ fn local_figures(c: &Call) -> Result<(), Fail> {
         stock: stock.as_deref(),
         stock_max_s: whole(c, "--stock-max-s")?,
     }))
-}
-
-/// waits: the job archive's runs and the run ledger (each its first value, none read as []).
-fn waits_op(c: &Call) -> Result<(), Fail> {
-    flags_only(
-        c,
-        &["--to", "--job", "--repo", "--jobs", "--runs", "--json"],
-    )?;
-    let first = |f| -> Result<Value, Fail> {
-        Ok(values_of(c, f)?
-            .into_iter()
-            .next()
-            .unwrap_or(Value::Arr(Vec::new())))
-    };
-    let (jobs, runs) = (first("--jobs")?, first("--runs")?);
-    let d = waits::waits(
-        &jobs,
-        &runs,
-        whole(c, "--to")?,
-        need(c, "--job")?,
-        need(c, "--repo")?,
-    );
-    match c.flag("--json") {
-        Some(_) => print(&(d.to_json() + "\n")),
-        None => print(&waits::waits_text(&d)),
-    }
 }
 
 /// A file's text, a bad byte read as U+FFFD as jq reads it; none when it cannot be read.

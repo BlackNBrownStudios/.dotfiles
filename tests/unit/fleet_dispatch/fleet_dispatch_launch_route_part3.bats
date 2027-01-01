@@ -71,11 +71,10 @@ load 'main'
   assert_success
   title=$(agent-queue show gm-1 --json | jq -r .title)
   assert_equal "$title" 'check(alert): HomelabCronJobFailed k3s-server-backup firing'
-  # brief.rs cause_line and fleet-bench triage-red-family test the title for this prefix; triage-kind reads it as an alert.
-  source_untraced "$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
-  run bench_store triage-red-family -- "$title" c1
+  # brief.rs cause_line and fleet-triage's triage-red-family test the title for this prefix; triage-kind reads it as an alert.
+  run "$REPO_ROOT/.local/bin/fleet-triage" store triage-red-family -- "$title" c1
   assert_output HomelabCronJobFailed
-  run bench_store triage-kind -- "$title"
+  run "$REPO_ROOT/.local/bin/fleet-triage" store triage-kind -- "$title"
   assert_output ' alert'
 }
 

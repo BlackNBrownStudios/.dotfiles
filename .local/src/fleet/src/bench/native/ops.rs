@@ -1,4 +1,4 @@
-//! The store ops the bash that remains calls for what the native verbs gather (core.sh `bench_store`):
+//! The store ops a caller outside this crate asks for what the native verbs gather:
 //!
 //! - `epics-read`: epics_run.rs.
 //! - `prom-snapshot` and `merge-rows`: throughput_run.rs.

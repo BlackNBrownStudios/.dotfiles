@@ -18,7 +18,7 @@
 # private jobs' view of this repo) computes the same key as queue-bin-save's text-only one. That job saves
 # under it on the schedule and a manual run, and main-fronts.yml on each merge, a minute or so after the
 # commit is on main, so a fetch waits for a missing key (FRONTS_TRIES). It takes the exact key or fails:
-# a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
+# a nearby build is of other sources than the checkout's.
 # Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, the image job's fail-before-base and base-key) and action.yml beside this.
 set -euo pipefail
 
@@ -132,7 +132,7 @@ fetch_fronts() {
   fi
   rm -f "$out"
   for f in "$@"; do
-    "$dir/$REL/$f" --version || { echo "::error::fleet-bin: $f --version failed (exit 3 is a build of other bash than this checkout's)"; exit 1; }
+    "$dir/$REL/$f" --version || { echo "::error::fleet-bin: $f --version failed"; exit 1; }
   done
 }
 

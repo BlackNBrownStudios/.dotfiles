@@ -761,7 +761,7 @@ load 'main'
   # 2026-12-03: triage reopened the closed unit row while ar-5746 held its cause, and the fill queued it untagged
   for i in 1 2 3 4 5 6 8 9; do verdict game agent "gf-$i" dispatch; done
   verdict game agent gf-7 dispatch S 3
-  # the route table (lib/triage-routes.sh): an agent route for every keyed row but the runner red and the lesson guard
+  # the route table (fleet/src/triage_files.rs): an agent route for every keyed row but the runner red and the lesson guard
   export TRIAGE_ROUTES="$SANDBOX/triage-routes"
   printf '%s\tagent\t-\tfix it\t-\n' '^fix\((unit|runner|hold|logs)\): ' '^check\(red\): watch ' > "$TRIAGE_ROUTES"
   export KPI_BOARD=game

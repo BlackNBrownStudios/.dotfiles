@@ -1,4 +1,4 @@
-//! The lead time over the done items and the release graph, and the oldest open request on the board.
+//! The lead time over the done items and the release graph.
 //!
 //! The lead-time ops read what `lead_time_json` gathered: `--items` (the done items, JSON lines)
 //! and `--graph` (`hub releases --json`).
@@ -8,19 +8,16 @@
 //! - `lead-time-json --now EPOCH --days N --items FILE --graph FILE [--released-dir DIR]`: the
 //!   compact `{hours, p50, at_merge, in_release, unreleased, unknown}`; DIR holds each
 //!   project's `release-state released` output, one file a project.
-//! - `oldest-requested --now EPOCH`: the board feed on stdin, its oldest open `#requested` agent
-//!   row as compact `{project, id, since, h}`; nothing when there is none.
 
-use super::{flags_only, print, stdin_values, whole, Fail};
-use crate::bench::{lead, oldest_request};
+use super::{flags_only, print, whole, Fail};
+use crate::bench::lead;
 use fleet_base::call::Call;
 use std::path::Path;
 
-/// Runs a lead-time op or oldest-requested; false for an op that is neither.
+/// Runs a lead-time op; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "lead-queries" | "lead-time-json" => lead_cmd(c)?,
-        "oldest-requested" => oldest_cmd(c)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -53,12 +50,4 @@ fn lead_cmd(c: &Call) -> Result<(), Fail> {
     };
     let v = lead::lead_time(&items, &graph, &recs, &w).map_err(Fail::Read)?;
     print(&(v.to_json() + "\n"))
-}
-
-/// oldest-requested: the oldest open request of each board feed on stdin.
-fn oldest_cmd(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now"])?;
-    let t = whole::<i64>(c, "--now")?;
-    let rows = oldest_request::oldest(&stdin_values()?, t).map_err(Fail::Read)?;
-    print(&rows.iter().map(|r| r.to_json() + "\n").collect::<String>())
 }

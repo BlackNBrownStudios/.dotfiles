@@ -356,18 +356,13 @@ mod tests {
     /// The line a bash lib sets `key` by, under .local/lib, with this default in it.
     #[test]
     fn a_default_a_shared_lib_sets_too_is_that_libs() {
-        const MAIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/main-state.sh");
         const HOSTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/fleet-hosts.sh");
         const PANEL: &str = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../lib/fleet-worker-panel.sh"
         );
         let cache = agent_core::paths::cache_home();
-        for (lib, key, line) in [
-            (MAIN, "MAIN_CACHE", ": \"${MAIN_CACHE:={}}\""),
-            (MAIN, "MAIN_STALE_HOURS", ": \"${MAIN_STALE_HOURS:={}}\""),
-            (PANEL, "FLEET_GATE_LOGS", ": \"${FLEET_GATE_LOGS:={}}\""),
-        ] {
+        for (lib, key, line) in [(PANEL, "FLEET_GATE_LOGS", ": \"${FLEET_GATE_LOGS:={}}\"")] {
             let text = std::fs::read_to_string(lib).unwrap();
             let want = line.replace("{}", &ENV.of(key).unwrap());
             let want = want.replace(&*cache.to_string_lossy(), "${XDG_CACHE_HOME:-$HOME/.cache}");

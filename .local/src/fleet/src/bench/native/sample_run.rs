@@ -268,7 +268,7 @@ fn session_rows(t: i64, cache: &Cache) -> Result<Vec<Value>, (i32, String)> {
     let out = fleet_base::output(Command::new(prog).args(args).stdin(Stdio::null()))
         .map_err(|e| fail(1, format!("cannot run {prog}: {e}")))?;
     let err = String::from_utf8_lossy(&out.stderr);
-    eprint!("{err}");
+    crate::bench::stream::err(&err);
     let why = err.lines().rev().find(|l| !l.trim().is_empty());
     let why = why.unwrap_or("no reason given").to_string();
     match out.status.code() {

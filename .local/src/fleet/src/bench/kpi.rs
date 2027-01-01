@@ -1,6 +1,5 @@
 //! fleet-bench kpi (native/kpi_run.rs gathers its rows): the windowed KPIs over the outcome, CI and
-//! token rows the bash gathers. `report` grades
-//! them with the live and counted-now KPIs against the thresholds (kpi_json), `table` renders
+//! token rows. `report` grades them with the live and counted-now KPIs against the thresholds (kpi_json), `table` renders
 //! that (kpi_table), `trend` is one 7d row a day (kpi --trend) and `effect` reads the windows
 //! either side of a change. Each prints what the jq it replaced printed, byte for byte.
 //!
@@ -115,7 +114,7 @@ pub struct Rows {
     o: Vec<Value>,
     c: Vec<Value>,
     tk: Vec<Value>,
-    /// the entry's `bots`: runner sessions and canary evals (an item slug of `CANARY_SLUG_RE`)
+    /// runner sessions and canary evals (an item slug of `CANARY_SLUG_RE`)
     bots: HashSet<String>,
 }
 
@@ -347,7 +346,7 @@ impl Rows {
 }
 
 /// What kpi_json grades the windows with: the live KPI object (kpi_live), the thresholds (as kv_json
-/// printed them), the ledger's `key=value` counts, and the entry's key lists that order them.
+/// printed them), the ledger's `key=value` counts, and the key lists (conf.rs) that order them.
 pub struct Grade {
     pub live: Value,
     pub limits: Value,

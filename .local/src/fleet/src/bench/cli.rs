@@ -1,14 +1,12 @@
-//! `fleet-bench store <op> ...`: the readers core.sh calls (its `bench_store`) until the verbs that
-//! call them are ported. Not a user verb. A call the op does not know exits EX_USAGE; a store the
+//! `fleet-bench store <op> ...`: the reads of this crate's stores that the fleet's other tools, the
+//! bash libs and the bats ask for. Not a user verb. A call the op does not know exits EX_USAGE; a store the
 //! op cannot read exits 1 with nothing printed, as the jq it replaced failed.
 //!
 //! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
 //!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions FILE names.
 //! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
-//! - The red routes (routes.rs), each taking the settings lib/core.sh routes_store passes (`--routes --watches
-//!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
-//!   `watch-fault W`, `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage
-//!   --agents DIR --skill-cmd CMD [--count]`.
+//! - `watch-fault W` (routes.rs), with its settings (`--routes --watches --state --skills --system-skills
+//!   --alert-watch --notes --key-ere --reserved-ere`).
 //! - `findings-run --now EPOCH --dir DIR --kpi FILE --prom FILE --merges FILE
 //!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
@@ -46,7 +44,7 @@
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
 //!   or its JSON, over the chain event log and the board feed's rows (the first value in FILE with
 //!   a `rows` array).
-//! - `sources-brief`, `sizes`: in `cli/sources_cmd.rs`.
+//! - `sizes`: in `cli/sources_cmd.rs`.
 //!
 //! The queue ops read `agent-queue stats` on stdin.
 //!
@@ -72,11 +70,12 @@
 
 mod band2;
 mod bash_fns;
-use super::{board, churn, flow, kpi, live, native, pipeline, progress, queue, routes, sample};
+use super::{
+    board, churn, flow, kpi, live, native, pipeline, progress, queue, routes, sample, stream,
+};
 use crate::queue::requests;
 use fleet_base::call::Call;
 use fleet_base::json;
-use std::io::{Read, Write};
 use std::path::Path;
 
 mod chain;
@@ -167,7 +166,7 @@ fn newest_rows(
     crate::outcomes::newest(&files, only).map_err(Fail::Read)
 }
 
-/// The settings every routes op reads.
+/// The settings watch-fault reads.
 const ROUTE_FLAGS: [&str; 9] = [
     "--routes",
     "--watches",
@@ -180,17 +179,12 @@ const ROUTE_FLAGS: [&str; 9] = [
     "--reserved-ere",
 ];
 
-/// A routes op's settings and its words, exactly `n` of them (any number for `None`); `extra` are
-/// the op's own flags.
-pub(super) fn routes_ctx<'a>(
-    c: &'a Call,
-    n: Option<usize>,
-    extra: &[&str],
-) -> Result<(routes::Ctx, &'a [String]), String> {
-    known_flags(c, &[ROUTE_FLAGS.as_slice(), extra].concat())?;
-    if let Some(n) = n.filter(|&n| n != c.words.len()) {
-        return Err(format!("{} takes {n} words", c.op));
-    }
+/// watch-fault: the fault a watch's manifest names, over the routes settings its caller passes.
+fn watch_fault(c: &Call) -> Result<(), Fail> {
+    known_flags(c, &ROUTE_FLAGS)?;
+    let [watch] = c.words.as_slice() else {
+        return Err(Fail::Usage("watch-fault takes 1 word".into()));
+    };
     let ctx = routes::Ctx::new(
         need(c, "--routes")?,
         need(c, "--watches")?,
@@ -202,22 +196,16 @@ pub(super) fn routes_ctx<'a>(
         need(c, "--key-ere")?,
         need(c, "--reserved-ere")?,
     );
-    Ok((ctx, &c.words))
+    print(&ctx.watch_fault(watch))
 }
 
 pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
-    let mut out = std::io::stdout().lock();
-    out.write_all(text.as_ref())
-        .and_then(|()| out.flush())
-        .map_err(|e| Fail::Read(format!("stdout: {e}")))
+    stream::out(text.as_ref()).map_err(|e| Fail::Read(format!("stdout: {e}")))
 }
 
 /// stdin's bytes, as awk and sed read a log that need not be UTF-8.
-pub(super) fn stdin_bytes() -> Result<Vec<u8>, Fail> {
-    let (mut b, mut stdin) = (Vec::new(), std::io::stdin());
-    let read = stdin.read_to_end(&mut b);
-    read.map(|_| b)
-        .map_err(|e| Fail::Read(format!("stdin: {e}")))
+fn stdin_bytes() -> Result<Vec<u8>, Fail> {
+    stream::input().map_err(|e| Fail::Read(format!("stdin: {e}")))
 }
 
 fn dispatch(c: &Call) -> Result<i32, Fail> {
@@ -229,49 +217,20 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
                 None => None,
             };
             let rows = newest_rows(c, only.as_ref())?;
-            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-            for text in rows.values() {
-                let _ = out.write_all(text.as_bytes());
-                let _ = out.write_all(b"\n");
-            }
+            let lines: String = rows.values().flat_map(|t| [t.as_str(), "\n"]).collect();
+            stream::out_text(&lines);
         }
         _ if findings_cmd::op(c)? => {}
         _ if sample_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "churn" | "inflow" => return events_cmd::op(c),
-        "sources-brief" | "sizes" => return sources_cmd::op(c),
+        "sizes" => return sources_cmd::sizes(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? => {}
-        _ => return routes_op(c).map(|()| 0),
-    }
-    Ok(0)
-}
-
-/// The red routes ops (routes.rs). stdin is read as text_of reads it, a bad byte as U+FFFD (as
-/// the route table and jq read one), so one bad row does not fail the batch.
-fn routes_op(c: &Call) -> Result<(), Fail> {
-    match c.op.as_str() {
-        "watch-fault" => {
-            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
-            print(&ctx.watch_fault(&w[0]))?;
-        }
-        "triage-route" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
-            let rows = text_of(None)?;
-            print(&ctx.triage_route(&rows))?;
-        }
-        "triage-lookup" => {
-            let (mut ctx, keys) = routes_ctx(c, None, &[])?;
-            print(&ctx.triage_lookup(keys))?;
-        }
-        "triage-coverage" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents", "--skill-cmd"])?;
-            let lines = ctx.coverage(need(c, "--agents")?, need(c, "--skill-cmd")?);
-            print(&lines)?;
-        }
+        "watch-fault" => watch_fault(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
-    Ok(())
+    Ok(0)
 }
 
 /// The whole text of stdin, or of the file a flag names.
@@ -585,12 +544,8 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 16] = [
+const SWITCHES: [&str; 12] = [
     "--past",
-    "--no-items",
-    "--cells",
-    "--report",
-    "--phases",
     "--hourly",
     "--text",
     "--json",
@@ -613,11 +568,11 @@ pub fn run(args: &[String]) -> i32 {
     ) {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {
-            eprintln!("fleet-bench: store: {e}");
+            stream::err_line(&format!("fleet-bench: store: {e}"));
             EX_USAGE
         }
         Err(Fail::Read(e)) => {
-            eprintln!("fleet-bench: store: {e}");
+            stream::err_line(&format!("fleet-bench: store: {e}"));
             1
         }
         Err(Fail::No) => 1,

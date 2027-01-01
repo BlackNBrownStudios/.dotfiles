@@ -6,8 +6,7 @@ description: >-
   on light runners (ar-9054), and fail-before here for the merge base's (ar-11348), each of which must reach the LAN registry (home-config
   check-runner-seat-routes.py, ar-10617). It never builds; a key the registry lacks, or a registry
   it cannot reach, fails the step, the error saying which. The checkout
-  must hold .github/actions (this action and cargo-cache) and each named front's bash folder, which
-  --version hashes; a blob:none sparse checkout does.
+  must hold .github/actions (this action and cargo-cache); a blob:none sparse checkout does.
 inputs:
   path:
     description: the checkout of this repo to fill, relative to the workspace

@@ -180,7 +180,7 @@ STUB
   # the reading as watch-companion-loop records it (the TRIP line, then the probe's output): it reads held
   printf TRIP > "$SANDBOX/wstate/fleet-bottleneck.state"
   printf 'TRIP exit 2 (want 0)\n%s\n' "$stderr" > "$SANDBOX/wstate/fleet-bottleneck.out"
-  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$BENCH_LIB_DIR" "$SANDBOX/wq" "$SANDBOX/wstate"
+  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$REPO_ROOT/.local/lib" "$SANDBOX/wq" "$SANDBOX/wstate"
   assert_success
   # NEGATIVE CONTROL: a hold set after the sampler had already gone stale (past the newest sample plus 20
   # minutes) did not stop it, so the dead sampler stays a red
@@ -195,7 +195,7 @@ STUB
   [[ "$stderr" == *'older than 20 minutes' ]]
   [[ "$stderr" != *'source held:'* ]]
   printf 'TRIP exit 2 (want 0)\n%s\n' "$stderr" > "$SANDBOX/wstate/fleet-bottleneck.out"
-  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$BENCH_LIB_DIR" "$SANDBOX/wq" "$SANDBOX/wstate"
+  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$REPO_ROOT/.local/lib" "$SANDBOX/wq" "$SANDBOX/wstate"
   assert_failure 1
 }
 
