@@ -4,7 +4,7 @@
 use super::conf;
 use super::io::{self, Cache};
 use agent_core::names::basename;
-use fleet_base::call::{strs, Call};
+use fleet_base::call::strs;
 use fleet_base::clock;
 use fleet_base::json::Value;
 use fleet_store::planlinks::{self, Feeds, Plans, Unfiled};
@@ -100,14 +100,11 @@ fn unqueued_lines(plans: &[Unfiled]) -> String {
         .collect()
 }
 
-/// What `store chain-notes` prints of the plans: [`unqueued_lines`] and the loose rows, over the cache
-/// `--read-cache` names. A read that fails names nothing: the counts above it read `?`.
-pub fn plan_notes(c: &Call) -> (String, Vec<Value>) {
-    let Ok(cache) = super::ops::cache(c) else {
-        return (String::new(), Vec::new());
-    };
-    let unqueued = unfiled(&cache).map_or_else(String::new, |p| unqueued_lines(&p));
-    (unqueued, loose(&cache).unwrap_or_default())
+/// What the chain notes print of the plans: [`unqueued_lines`] and the loose rows. A read that fails
+/// names nothing: the counts above it read `?`.
+pub(super) fn plan_notes(cache: &Cache) -> (String, Vec<Value>) {
+    let unqueued = unfiled(cache).map_or_else(String::new, |p| unqueued_lines(&p));
+    (unqueued, loose(cache).unwrap_or_default())
 }
 
 #[cfg(test)]

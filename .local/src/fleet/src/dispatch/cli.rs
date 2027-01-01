@@ -56,9 +56,6 @@ const TABLES: &[&Ops] = &[
     super::board::OPS,
     super::runend::OPS,
     super::provscan::OPS,
-    // pidfd and inotify are Linux's; elsewhere round-next is an op the table does not know (exit 64).
-    #[cfg(target_os = "linux")]
-    super::roundnext::OPS,
     super::closers::OPS,
     super::profiles::OPS,
     super::partial::OPS,

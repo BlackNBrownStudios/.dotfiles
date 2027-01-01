@@ -416,6 +416,14 @@ mod tests {
         )
     }
 
+    #[test]
+    fn a_bad_day_count_is_a_usage_error() {
+        for bad in [&["x"][..], &["0"], &["7", "7"]] {
+            let args: Vec<String> = bad.iter().map(|a| a.to_string()).collect();
+            assert_eq!(verb(&args), 2, "{bad:?}");
+        }
+    }
+
     fn pick(v: &Value, keys: &[&str]) -> String {
         let mut out = Vec::new();
         for k in keys {

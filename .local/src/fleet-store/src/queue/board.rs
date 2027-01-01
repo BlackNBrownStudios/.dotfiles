@@ -119,8 +119,12 @@ fn row(v: &Value) -> Row {
 
 /// The board in `json`; none when it is not one JSON value.
 pub fn parse(json: &str) -> Option<Board> {
-    let v = json::parse(json)?;
-    Some(Board {
+    json::parse(json).as_ref().map(of_value)
+}
+
+/// The board in a feed already parsed.
+pub fn of_value(v: &Value) -> Board {
+    Board {
         rows: v
             .get("rows")
             .map(|r| r.items().iter().map(row).collect())
@@ -138,7 +142,7 @@ pub fn parse(json: &str) -> Option<Board> {
             .and_then(|i| i.get("lines"))
             .map(|l| l.items().iter().map(|x| text(x, "raw")).collect())
             .unwrap_or_default(),
-    })
+    }
 }
 
 /// `notes [--profile P] board --json [--id K]...`: none when notes fails, prints nothing or prints
