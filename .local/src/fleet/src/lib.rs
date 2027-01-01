@@ -73,6 +73,7 @@ pub mod outcome_rows;
 pub mod outcomes;
 pub mod pane_guard;
 pub mod panel;
+pub mod phone;
 pub mod planlinks;
 pub mod planphase;
 pub mod planrules;

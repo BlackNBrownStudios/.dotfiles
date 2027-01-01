@@ -1,0 +1,4 @@
+usage: phone-bins [<bin>...]
+
+Builds each bin in the clone's .config/phone-bins/bins (default: all) for the phone and writes them as a tar on stdout.
+On the phone:  ssh <host> '~/.local/bin/phone-bins' | tar -x -C ~/.local/bin

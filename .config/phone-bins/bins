@@ -1,0 +1,5 @@
+# The Rust binaries phone-bins builds for the phone: "<crate dir under .local/src> <bin>" a line.
+notes-cli notes
+fleet termux-lease
+fleet store-sync
+fleet phone-setup
