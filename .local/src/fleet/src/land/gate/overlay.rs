@@ -7,13 +7,14 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
-use super::ctx::{cut, exit_why, git, run, Ctx};
+use super::ctx::{cut, git, run, Ctx};
 use super::{die, fail, hold, split, Gate};
 use crate::land::outage;
 use crate::land::plumb::{lastline, origin_owner, Forge};
 use fleet_base::json::{self, Value};
+use gh::{gh, gh_in};
 
 /// The workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
 pub const WORKFLOW: &str = ".github/workflows/queue-doc.yml";
@@ -25,10 +26,6 @@ const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
 /// The tests.yml artifact the gate reads: agent-core and the git ids it was built from, and no other program. Why: it
 /// read both out of `fleet-bin`, every fleet program, which outgrew the guard below as programs were added (ar-13238).
 const CORE_BIN: &str = "agent-core";
-/// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit, and the refusal names it.
-/// measured: the whole `fleet-bin` of run 53059022648 took about 144s (workstation, 2026-12-31, ar-6520) and is 227M
-/// zipped in run 53076552208; agent-core alone is 3.7M gzipped.
-const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung call
 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
 pub const REPO: &str = "BlackNBrownStudios/.dotfiles";
@@ -690,50 +687,6 @@ impl<'a> Trees<'a> {
     }
 }
 
-/// `gh ARGS` under the guard, its stdout or why it failed.
-fn gh(args: &[&str]) -> Result<String, String> {
-    gh_in(None, args)
-}
-
-/// [`gh`] with its temp files in TMP when given, a dir the caller removes.
-fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
-    #[cfg(test)]
-    if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
-        return if r.rc == 0 {
-            Ok(r.out)
-        } else {
-            Err(lastline(&format!("{}{}", r.out, r.err)).to_string())
-        };
-    }
-    match run(gh_cmd(tmp, args).stdin(Stdio::null())) {
-        (0, out, _) => Ok(out),
-        (rc, out, err) => Err(gh_why(rc, &out, &err)),
-    }
-}
-
-/// Why a guarded gh call that exited RC failed: a cut one names the guard, then the last line gh said, since the guard
-/// and not that line ended it (ar-13238).
-fn gh_why(rc: i32, out: &str, err: &str) -> String {
-    if rc != 124 {
-        return exit_why(rc, out, err);
-    }
-    let cut = format!("still running at its {CI_TIMEOUT}s guard, which ended it (exit 124)");
-    match lastline(err).trim() {
-        "" => cut,
-        said => format!("{cut}; gh last said: {said}"),
-    }
-}
-
-/// The guarded `gh ARGS` command, its TMPDIR set to TMP when given.
-fn gh_cmd(tmp: Option<&Path>, args: &[&str]) -> Command {
-    let mut cmd = Command::new("timeout");
-    cmd.arg(CI_TIMEOUT).arg("gh").args(args);
-    if let Some(tmp) = tmp {
-        cmd.env("TMPDIR", tmp);
-    }
-    cmd
-}
-
 /// The newest tests.yml run on BRANCH at its tip SHA (`tip_run`).
 fn newest_run(
     repo: &str,
@@ -1072,6 +1025,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 
 mod calls;
 mod docs;
+mod gh;
 mod ready;
 
 #[cfg(test)]

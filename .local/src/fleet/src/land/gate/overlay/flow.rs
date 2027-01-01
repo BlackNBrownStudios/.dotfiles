@@ -1042,27 +1042,10 @@ fn an_artifact_read_that_fails_is_said_as_the_failed_read_never_as_a_build_ci_di
     s.on("runs/11/artifacts", 75, "", spent);
     no_ci(&s);
     let why = f.refused();
-    assert!(
-        why.contains(&format!(
-            "reading the tests.yml runs on {}: {spent}",
-            short(&head)
-        )),
-        "{why}"
-    );
+    let want = format!("reading the tests.yml runs on {}: {spent}", short(&head));
+    assert!(why.contains(&want), "{why}");
     assert!(!why.contains("no tests.yml run on"), "{why}");
     assert_eq!(s.count("run download"), 0);
-}
-
-#[test]
-fn a_gh_call_the_guard_cut_names_the_guard_and_gh_s_last_line_and_any_other_failure_its_own() {
-    // ar-13238: three downloads the guard cut read as a gh that hung with no reason.
-    let cut = "still running at its 120s guard, which ended it (exit 124)";
-    assert_eq!(gh_why(124, "", ""), cut);
-    assert_eq!(
-        gh_why(124, "", "gh: this read waits 9s\n"),
-        format!("{cut}; gh last said: gh: this read waits 9s")
-    );
-    assert_eq!(gh_why(1, "", "HTTP 502\n"), "HTTP 502");
 }
 
 /// gh finds tests.yml run 11 on the head, whose agent-core artifact holds an agent-core and the git ids of the inputs it
@@ -1149,23 +1132,6 @@ fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_onc
     let zip = staged.borrow().clone().expect("the download ran");
     assert!(!zip.exists(), "{} outlived the gate", zip.display());
     assert!(f.clones_gone());
-}
-
-#[test]
-fn the_download_command_sets_gh_s_tmpdir_to_the_dir_given() {
-    let cmd = gh_cmd(
-        Some(Path::new("/c/agent-land/overlay.9/tmp.11")),
-        &["run", "download", "11"],
-    );
-    let env: Vec<_> = cmd.get_envs().collect();
-    assert_eq!(
-        env,
-        [(
-            std::ffi::OsStr::new("TMPDIR"),
-            Some(std::ffi::OsStr::new("/c/agent-land/overlay.9/tmp.11"))
-        )]
-    );
-    assert_eq!(gh_cmd(None, &["api", "x"]).get_envs().count(), 0);
 }
 
 #[test]
