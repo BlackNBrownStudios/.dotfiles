@@ -18,7 +18,7 @@ pub(super) mod overlay;
 mod pair;
 pub(super) mod pin;
 pub(super) mod quarantine;
-pub(super) mod redmain;
+pub(crate) mod redmain;
 pub(super) mod review;
 pub(super) mod split;
 pub(super) mod tree;

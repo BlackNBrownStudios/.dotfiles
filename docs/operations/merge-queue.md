@@ -31,6 +31,7 @@ Nobody. `kblab land merge` puts the PR in the queue and ends at exit 6 with its 
 | The PR is | Dispatch does |
 | --- | --- |
 | in the queue | nothing |
+| held, main is red on a test it does not fix | asks each pass whether main is still red, and lands it with no session once it is green; a fix pushed to the PR lands without the wait |
 | merged | records it with no session: After deploy steps, item, board row, plan phase |
 | dropped on failed checks | starts a `fix-ci` session once the window that landed it has closed; this head is never queued again |
 | taken out by a person | leaves it parked, with a note, until a person runs `kblab land merge` |
