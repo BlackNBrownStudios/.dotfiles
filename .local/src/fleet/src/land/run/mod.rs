@@ -49,8 +49,6 @@ struct Knobs {
     poll: u64,
     /// Between two reads for a run that has not started, paced to the REST budget.
     queued_poll: u64,
-    /// Between two reads of a check that runs: it takes minutes.
-    pending_poll: u64,
     /// One pr-checks-watch: a check left IN_PROGRESS with conclusion SUCCESS never ends it.
     watch_timeout: u64,
     /// One whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22).
@@ -97,7 +95,6 @@ impl Knobs {
         Knobs {
             poll: knob("CHECKS_POLL", 10),
             queued_poll: knob("CHECKS_QUEUED_POLL", 60),
-            pending_poll: 60, // mechanism: the one cadence while a check runs, paced to the App's budget
             watch_timeout: knob("CHECKS_WATCH_TIMEOUT", 600),
             wait_timeout,
             queue_poll: knob("QUEUE_POLL", 30),
