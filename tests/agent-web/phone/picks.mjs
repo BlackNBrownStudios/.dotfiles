@@ -53,8 +53,10 @@ async function triage(page, origin, out, width) {
   await bar.getByText("2 selected").waitFor();
   assert.equal(await panel.locator("tr.wdet").count(), 0, "a tick does not open its line");
   await page.screenshot({ path: join(out, `picks-triage-${width}.png`) });
-  page.once("dialog", (d) => d.accept());
   await bar.getByRole("button", { name: "Apply 2 approved" }).click();
+  await bar.getByText("File the 2 approved lines as their kept answers say?").waitFor();
+  assert.deepEqual(posts, [], "nothing goes before the Yes");
+  await bar.locator("[data-abgo]").click();
   await bar.waitFor({ state: "detached" });
   assert.deepEqual(posts, [{ only: "0123456789,abcdefabcd", confirm: true }]);
 }

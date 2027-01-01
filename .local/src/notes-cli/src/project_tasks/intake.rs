@@ -1,6 +1,6 @@
-//! The one intake path to a board (ar-7422, plan jaunty-dancing-goblet P2): [`file`] writes every
-//! row a `ptask add` or an outbox line becomes, for every writer. Its `added` event is built only
-//! here ([`added_event`] is private to this module), so a row on a board came through it.
+//! The one intake path to a board: [`file`] writes every row a `ptask add` or an outbox line
+//! becomes, for every writer. Its `added` event is built only here ([`added_event`] is private to
+//! this module), so a row on a board came through it.
 
 use super::*;
 
@@ -30,7 +30,7 @@ pub struct Intake<'a> {
 /// Twin refusals (exit 3) come first; a self-filing writer's or triage's epic names a system, and
 /// a row like one a live queue item holds is reported as `overlaps <slug>`, never refused.
 /// One row type never reaches a sheet from those writers: a human-lane `decide(` row is an ask
-/// ([`decision`], ar-8192), posted by `ptask add` before the lock and refused here.
+/// ([`decision`]), posted by `ptask add` before the lock and refused here.
 pub(crate) fn file(
     p: &Profile,
     log: &Logger,
@@ -261,7 +261,7 @@ fn propose(
 /// judges the line ([`crate::gate::kind_refusal`], then [`crate::gate::refusal`], both lifted by
 /// [`crate::gate::pass_admits`]): refused with
 /// [`crate::gate::EXIT_GATED`] and nothing written, so a red below the gate sends no outbox line
-/// (ar-12242: about 996 a day, none filed). A self-filing writer meets the gate in
+/// (about 996 a day, none filed). A self-filing writer meets the gate in
 /// [`intake_refusal`] instead.
 fn board_or_nothing(p: &Profile, d: &Draft, row: &str, inbox: bool) -> Result<Option<i32>> {
     let writer = d.row.writer;

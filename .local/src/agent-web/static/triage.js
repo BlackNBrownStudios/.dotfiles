@@ -50,6 +50,9 @@ function triSelect(mode) {
 // line still waiting with a kept answer stays approved, by the server's `live`, every such line
 // whether this view shows it or not. One write runs at a time: every control locks on `tri` while
 // one is pending (triPend), and only the clicked one spins.
+// The bar Apply asks on, drawn in the selection's own; a selection changed under it drops the question,
+// which names the lines approved before.
+const TRI_APPLY = "tri:apply";
 const tri = tblTab({
   tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: TRI_API,
   table: () => { const t = triInboxTable(); return t && viewSummary(t); },
@@ -59,9 +62,10 @@ const tri = tblTab({
   got: () => pickPrune("qi-body"),
   pick: {
     scope: () => "triage", lock: "tri", rows: () => triRows(),
+    ask: TRI_APPLY, changed: () => abForget(TRI_APPLY),
     off: (l) => (l.off ? "No dry run reads this line: its project's inbox is off, or it waits on an agent sheet." : l.hash ? "" : "No kept answer yet: Propose makes one."),
     keep: (l) => (tri.data?.live || []).includes(l.hash),
-    acts: (picked) => [{ id: "tri:apply", label: `Apply ${picked.size} approved`, run: () => triApply([...picked.values()].map(({ row }) => row.hash)) }],
+    acts: (picked) => [{ id: TRI_APPLY, label: `Apply ${picked.size} approved`, run: () => triApply([...picked.values()].map(({ row }) => row.hash)) }],
   },
   wrap: (h) => `<div data-tbl="i">${h}</div>`,
   head: () => viewParts((tri.data?.page?.[0]?.parts || []).filter((p) => p.kind !== "table")) + triSaid(),
@@ -82,15 +86,19 @@ const triDropped = tblTab({
 });
 const triTable = () => triMode() === "dropped" ? triDropped : tri;
 const triRead = () => triTable().refresh();
+// A line's question (actbar.js), drawn in a row of its own under the line.
+const triAskKey = (l) => `tri:${triMode()}:${triKey(l)}`;
+const triAskRow = (l, n) => { const k = triAskKey(l); return AB.armed[k] || AB.msg[k] ? `<tr class="wdet"><td colspan="${n}">${actSlot(k)}</td></tr>` : ""; };
 const triSaid = () => tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
-const triPlace = (l) => l.owner == null ? {} : { project: l.from, owner: l.owner || "", ...(l.profile ? { profile: l.profile } : {}) };
+// Where a project's line waits; a blank one is still given, so its question has no input for it.
+const triPlace = (l) => l.owner == null ? {} : { project: l.from, owner: l.owner || "", profile: l.profile || "" };
 
 function triDroppedBody(d) {
   if (!d.rows.length) return tblEmpty(d.table, "No dropped lines remain in the outbox, the project inboxes or the captures.");
   const cols = d.table.columns.map((c) => c.key).filter((k) => TRI_DROPPED_COLS[k]);
   const rows = d.rows.map((l, i) => {
     const cell = { text: `${esc(shownFull(l.text))} <button type="button" class="btn sm" data-t="restore" data-i="${i}"${triPend(`restore:${l.raw}`)}>Restore</button>`, from: triFrom(l), profile: esc(l.profile), owner: esc(l.owner || ""), day: esc(l.day || ""), why: esc(shownFull(l.why)), by: esc(l.by) };
-    return `<tr>${cols.map((k) => `<td>${cell[k]}</td>`).join("")}</tr>`;
+    return `<tr>${cols.map((k) => `<td>${cell[k]}</td>`).join("")}</tr>${triAskRow(l, cols.length)}`;
   });
   return tblPanel(tblHead(d.table, TRI_DROPPED_COLS), rows);
 }
@@ -120,8 +128,8 @@ function triBody() {
     return key ? { ...r, key, kind: key === tri.open ? "sel" : r.kind } : r;
   });
   const opened = (r, n) => {
-    const l = r.key === tri.open && lines.find((x) => triKey(x) === r.key);
-    return l ? `<tr class="wdet"><td colspan="${n}">${triOpened(l)}</td></tr>` : "";
+    const l = r.key && lines.find((x) => triKey(x) === r.key);
+    return !l ? "" : triAskRow(l, n) + (r.key === tri.open ? `<tr class="wdet"><td colspan="${n}">${triOpened(l)}</td></tr>` : "");
   };
   return viewRows({ ...t, rows }, opened);
 }
@@ -189,7 +197,7 @@ VIEW_CTL["inbox-actions"] = (c) => {
   });
   return `<div class="cline">${acts.join(" ")}</div>`;
 };
-VIEW_CTL["inbox-review"] = () => `<div class="cline"><button type="button" class="btn" data-t="propose"${triPend("propose")}>Propose</button></div>`;
+VIEW_CTL["inbox-review"] = () => `<div class="cline"><button type="button" class="btn" data-t="propose"${triPend("propose")}>Propose</button></div>${actSlot(TRI_REVIEW)}`;
 VIEW_CTL["inbox-switches"] = () => `<div class="cline">${tri.data.inboxes.map((b) => {
   const key = `${b.profile}/${b.project}`, to = b.off ? "on" : "off";
   return `<button type="button" class="btn sm" data-t="inbox" data-p="${esc(key)}" data-v="${to}" title="${esc(b.project)} inbox ${b.off ? "off" : "on"}: click for ${to}"${triPend(`inbox:${key}`)}>${esc(b.project)} ${b.off ? `<span class="warn">off</span>` : "on"}</button>`;
@@ -206,25 +214,40 @@ function triHtml() {
 // card are left as they are; with focus in the inbox's own bar, only around it.
 function triRender() {
   const el = $("q-inbox");
-  if (!el || triTable().repaint()) return;
-  paint(el, triHtml());
+  if (el) abKeep(() => { if (!triTable().repaint()) paint(el, triHtml()); });
 }
 
-// One action-table row through mutate, after `ask` when the row asks first; the review is read again
-// (mutate's invalidates) and the panel says what the CLI printed or why it refused.
-// `pending` is the id of the control it was sent from.
-async function triRun(name, params, ask, pending) {
+// What a run that worked says: the last line the CLI printed, then the review read again.
+function triDone(name, r) {
+  tri.said = { ok: true, text: String(r?.output || "").trim().split("\n").pop() || `${name}: done.` };
+  return triRead().then(triRender);
+}
+const TRI_DROPS = [TRI_API, TRI_DROPPED_API];
+// The bar Propose asks on; Apply's is TRI_APPLY, a line's triAskKey.
+const TRI_REVIEW = "tri:review";
+// A question can sit in the panel or in the selection's bar, which a panel drawn the same leaves as it is.
+const triAskDraw = () => { triRender(); pickDraw(); };
+// An action-table row that asks first, on bar `key` (actbar.js), which also says why it was refused.
+// `pending` is the id of the control it was asked from; `draft` what an input starts with.
+function triAsk(key, name, params, ask, pending, draft) {
+  if (mutating("tri")) return;
+  tri.said = null;
+  actAsk(key, name, params, null, { ask, draft, pending, lock: "tri", draw: triAskDraw, invalidates: TRI_DROPS, done: (r) => triDone(name, r) });
+}
+
+// A kept answer's change, which asks nothing: the review is read again (mutate's invalidates) and
+// the panel says what the CLI printed or why it refused.
+async function triRun(name, params, pending) {
   if (mutating("tri")) return;
   tri.said = null;
   triRender();
   try {
-    const r = await mutate({ action: name, params, ask, pending, invalidates: [TRI_API, TRI_DROPPED_API], throws: true });
-    if (r) { tri.said = { ok: true, text: String(r.output || "").trim().split("\n").pop() || `${name}: done.` }; await triRead(); }
+    await triDone(name, await mutate({ action: name, params, pending, invalidates: TRI_DROPS, throws: true }));
   } catch (e) { tri.said = { ok: false, text: e.message }; }
   triRender();
 }
 
-const triApply = (only) => triRun("intake-apply", { only: only.join(",") }, `File the ${only.length} approved line${only.length === 1 ? "" : "s"} as their kept answers say?`, "tri:apply");
+const triApply = (only) => triAsk(TRI_APPLY, "intake-apply", { only: only.join(",") }, `File the ${only.length} approved line${only.length === 1 ? "" : "s"} as their kept answers say?`, TRI_APPLY);
 
 // A project's inbox switched through Settings' writer, `notes projects` under it; the review and the
 // registry are read again.
@@ -234,23 +257,28 @@ async function triSet(key, value) {
   tri.said = null;
   triRender();
   try {
-    await mutate({ action: "project-switch", ask: true, pending: `tri:inbox:${key}`, params: { profile, target: name, field: "inbox", value }, invalidates: [TRI_API, "/api/settings/projects"], throws: true });
+    await actSend({ action: "project-switch", pending: `tri:inbox:${key}`, params: { profile, target: name, field: "inbox", value }, invalidates: [TRI_API, "/api/settings/projects"], throws: true });
     tri.said = { ok: true, text: `${name} inbox ${value}.` };
   } catch (e) { tri.said = { ok: false, text: `${name} inbox: ${e.message}` }; }
   triRender();
 }
 
-// What each row button asks and runs, [row, params, ask]; a prompt said no to runs nothing (null).
-// An empty value is an absent param (action_table), so an optional field is sent as typed.
-const TRI_ACTS = {
+// The row buttons that ask first, each [row, params, ask, draft]: an edit's new words and a drop's
+// why are the bar's own inputs.
+const TRI_ASKS = {
   edit(l) {
-    const to = prompt("Edit the line:", l.written || shownFull(l.text));
-    if (to == null || !to.trim()) return null;
-    return [`${triStore(l)}-edit`, { target: l.raw, ...triPlace(l), to: to.trim(), confirm: true }];
+    return [`${triStore(l)}-edit`, { target: l.raw, ...triPlace(l) }, "Edit the line:", { to: l.written || shownFull(l.text) }];
   },
   restore(l) {
     return [`${triStore(l)}-restore`, { target: l.raw, ...triPlace(l) }, `Restore "${shownFull(l.text)}" to ${triWhere(l)}?`];
   },
+  drop(l) {
+    return [`${triStore(l)}-drop`, { target: l.raw, ...triPlace(l) }, `Drop "${shownFull(l.text)}" from ${triWhere(l)}?`];
+  },
+};
+// The row buttons that change a kept answer, each [row, params]; a prompt left is no change (null).
+// An empty value is an absent param (action_table), so an optional field is sent as typed.
+const TRI_ACTS = {
   file(l) {
     const rows = prompt("File as: the row's words with its tags (empty files the line as it reads).", l.written);
     if (rows == null) return null;
@@ -266,12 +294,6 @@ const TRI_ACTS = {
   },
   // Filed as it reads on the human's sheet once applied; a changed answer asks nothing.
   sheet: (l) => ["intake-change", { target: l.hash, action: "file", lane: "human" }],
-  drop(l) {
-    // The prompt is the drop's one ask: OK with no words drops it with no why.
-    const why = prompt(`Drop "${shownFull(l.text)}" from ${triWhere(l)}? Why (optional):`, "");
-    if (why == null) return null;
-    return [`${triStore(l)}-drop`, { target: l.raw, ...triPlace(l), why: why.trim(), confirm: true }];
-  },
 };
 
 // The listeners sit on the Flow tab, since a redraw of its table replaces the panel.
@@ -293,9 +315,11 @@ function triClick(e) {
   }
   const l = (triMode() === "dropped" ? triDropped.data?.rows || [] : triRows())[Number(b.dataset.i)];
   if (t === "inbox") return triSet(b.dataset.p, b.dataset.v);
-  if (t === "propose") return triRun("intake-propose", {}, "Propose: run a triage dry run over every waiting line and keep its answers?", b.dataset.pending);
-  const run = l && TRI_ACTS[t] && TRI_ACTS[t](l);
-  if (run) triRun(run[0], run[1], run[2], b.dataset.pending);
+  if (t === "propose") return triAsk(TRI_REVIEW, "intake-propose", { project: "" }, "Propose: run a triage dry run over every waiting line and keep its answers?", b.dataset.pending);
+  const asked = l && TRI_ASKS[t]?.(l);
+  if (asked) { const [name, params, ask, draft] = asked; return triAsk(triAskKey(l), name, params, ask, b.dataset.pending, draft); }
+  const run = l && TRI_ACTS[t]?.(l);
+  if (run) return triRun(run[0], run[1], b.dataset.pending);
 }
 
 function triChange(e) {
@@ -303,7 +327,7 @@ function triChange(e) {
   if (!s || !s.value || mutating("tri")) return;
   const l = triRows()[Number(s.dataset.i)], to = s.value;
   s.value = "";
-  if (l) triRun("outbox-move", { target: l.raw, project: to }, `Move "${shownFull(l.text)}" to ${to}'s inbox?`, s.dataset.pending);
+  if (l) triAsk(triAskKey(l), "outbox-move", { target: l.raw, project: to }, `Move "${shownFull(l.text)}" to ${to}'s inbox?`, s.dataset.pending);
 }
 
 // queue.js calls these: html under the rail, bind when the inbox shows (its listeners, once; Flow's

@@ -20,6 +20,7 @@ const ctx = vm.createContext({
   console,
   document: doc,
   window: { addEventListener() {} },
+  CSS: { escape: (s) => s },
   URLSearchParams,
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
 });
@@ -422,38 +423,6 @@ test("the day's briefing comes with the day and is drawn as one open fold after 
   assert.doesNotMatch(draw(day), /data-k="brief"/, "a day with no briefing draws none");
 });
 
-test("the briefing's Needs you carries Take all picks when its line offers it, which runs the batch-take action after a confirm", async () => {
-  const brief = { note: { ...day.note, target: "journal/refs/2026-11-05/briefing", rel: "journal/refs/2026-11-05/briefing", date: null, links: [] }, focus: null,
-    sections: [{ title: { role: "title", text: "Needs you" }, markdown: "- ask one\n- Reply once: Take all picks (Briefing, agent-web); approvals and cuts need their own answer." }, { title: { role: "title", text: "Money" }, markdown: "- spent" }] };
-  const h = draw({ ...day, brief });
-  assert.equal(h.split('data-f="take"').length, 2, "one button, under the line that names it");
-  assert.ok(h.indexOf('data-f="take"') < h.indexOf("<h3>Money</h3>"));
-  assert.ok(h.indexOf('data-f="take"') > h.indexOf("ask one"));
-  const was = ctx.fetch, wasConfirm = ctx.confirm, asked = [], said = [];
-  let picks = reply(200, [{ role: "note", text: "yes: Rename...", full: "yes: Rename the lane? (p, ask a1)" }, { role: "note", text: "b: Which repo? (p, ask a2)" }]);
-  ctx.fetch = async (url, init) => { if (url === "/api/home/picks") return picks(); if (init?.body === undefined) return reply(200, { ...day, brief })(); asked.push([url, init.body]); return reply(200, { action: "batch-take", output: "took 2" })(); };
-  ctx.confirm = (q) => { said.push(q); return false; };
-  await run("takePicks()");
-  assert.match(said[0], /these 2 asks[\s\S]*yes: Rename the lane\? \(p, ask a1\)\nb: Which repo\? \(p, ask a2\)/, "the confirm names each ask and its pick, uncut");
-  assert.deepEqual(asked, [], "declined: nothing is posted");
-  ctx.confirm = () => true;
-  await run("takePicks()");
-  assert.deepEqual(asked, [["/api/action/batch-take", JSON.stringify({ confirm: true })]]);
-  assert.equal(run("fcs.data.brief.sections.length"), 2, "the note is read again after a take");
-  assert.match(box("d-note").innerHTML, /<div class="muted">took 2<\/div>/);
-  ctx.fetch = async (url, init) => url === "/api/home/picks" ? picks() : (init?.body === undefined ? reply(200, { ...day, brief })() : reply(400, { error: "no picks" })());
-  await run("takePicks()");
-  assert.match(box("d-note").innerHTML, /no picks/);
-  picks = reply(502, { error: "down" });
-  const before = said.length;
-  ctx.confirm = (q) => { said.push(q); return true; };
-  await run("takePicks()");
-  assert.match(box("d-note").innerHTML, /could not be read, so nothing was answered/);
-  assert.equal(said.length, before, "unread picks are never confirmed");
-  ctx.fetch = was; ctx.confirm = wasConfirm;
-  run("fcs.take = null");
-});
-
 // The notes rows of GET /api/action as agent-web's `action.rs` describes them (its test pins the shape).
 const param = (name, kind, required = false) => ({ name, kind, required });
 const LINE = param("target", "line", true);
@@ -462,7 +431,49 @@ const ACTS = [
   { name: "zettel-create", label: "Zettel", describe: "create a zettel titled with the line", danger: false, confirm: "no", on: "daily", params: [LINE] },
   { name: "focus-start", label: "Start / back to todo", describe: "toggle the row between todo and doing", danger: false, confirm: "no", on: "focus", params: [LINE] },
   { name: "focus-move", label: "Move", describe: "move the row to another profile's Focus", danger: false, confirm: "once", on: "focus", params: [LINE, param("to", "word"), param("tag", "word"), param("untag", "flag")] },
+  { name: "batch-take", label: "Take all picks", describe: "answer each ask with its pick", danger: false, confirm: "once", on: "briefing", params: [] },
 ];
+// A press on bar `key`'s button, as actbar.js's click listener hands it over, and the ticks its run takes.
+const abPress = (key, d) => run(`abPress(${JSON.stringify(key)}, ${JSON.stringify(d)})`);
+const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
+
+test("the briefing's Needs you carries Take all picks when its line offers it, which runs the batch-take action after a confirm", async () => {
+  const brief = { note: { ...day.note, target: "journal/refs/2026-11-05/briefing", rel: "journal/refs/2026-11-05/briefing", date: null, links: [] }, focus: null,
+    sections: [{ title: { role: "title", text: "Needs you" }, markdown: "- ask one\n- Reply once: Take all picks (Briefing, agent-web); approvals and cuts need their own answer." }, { title: { role: "title", text: "Money" }, markdown: "- spent" }] };
+  const h = draw({ ...day, brief }, { acts: ACTS });
+  assert.equal(h.split('data-f="take"').length, 2, "one button, under the line that names it");
+  assert.ok(h.indexOf('data-f="take"') < h.indexOf("<h3>Money</h3>"));
+  assert.ok(h.indexOf('data-f="take"') > h.indexOf("ask one"));
+  const was = ctx.fetch, asked = [], bar = () => run(`abInner("focus:take")`);
+  let picks = reply(200, [{ role: "note", text: "yes: Rename...", full: "yes: Rename the lane? (p, ask a1)" }, { role: "note", text: "b: Which repo? (p, ask a2)" }]);
+  ctx.fetch = async (url, init) => { if (url === "/api/home/picks") return picks(); if (init?.body === undefined) return reply(200, { ...day, brief })(); asked.push([url, init.body]); return reply(200, { action: "batch-take", output: "took 2" })(); };
+  try {
+    await run("takePicks()");
+    assert.match(bar(), /these 2 asks[\s\S]*yes: Rename the lane\? \(p, ask a1\)\nb: Which repo\? \(p, ask a2\)/, "the confirm names each ask and its pick, uncut");
+    abPress("focus:take", { abno: "" });
+    await settle();
+    assert.deepEqual(asked, [], "declined: nothing is posted");
+    await run("takePicks()");
+    abPress("focus:take", { abgo: "" });
+    await settle();
+    assert.deepEqual(asked, [["/api/action/batch-take", JSON.stringify({ confirm: true })]]);
+    assert.equal(run("fcs.data.brief.sections.length"), 2, "the note is read again after a take");
+    assert.match(box("d-note").innerHTML, /<pre class="joblog">took 2<\/pre>/);
+    ctx.fetch = async (url, init) => url === "/api/home/picks" ? picks() : (init?.body === undefined ? reply(200, { ...day, brief })() : reply(400, { error: "no picks" })());
+    await run("takePicks()");
+    abPress("focus:take", { abgo: "" });
+    await settle();
+    assert.match(bar(), /no picks/);
+    picks = reply(502, { error: "down" });
+    await run("takePicks()");
+    assert.match(box("d-note").innerHTML, /could not be read, so nothing was answered/);
+    assert.equal(bar(), "", "unread picks are never confirmed");
+  } finally {
+    ctx.fetch = was;
+    run("abForget('focus:take'); AB.rows = null; fcs.take = null");
+  }
+});
+
 // Answers POST /api/action/{name} with `action` (status and body) and every note read with `live`.
 function acting(status, body) {
   const sent = [];
@@ -485,17 +496,21 @@ test("today's note has a capture bar and a ... on each open or doing Focus row; 
   assert.doesNotMatch(draw(live, { acts: [] }), /capbar|tact/, "a table that could not be read draws neither");
 });
 
+// The bar a row's Move asks on.
+const ROW_ASK = "focus:row:- [ ] fix the menu #p:demo #urgent";
+
 test("a row's ... opens its actions under its lane, a field per param, and Move sends the row's whole line", async () => {
   const h = draw(live, { acts: ACTS, menu: { n: 8, line: "- [ ] fix the menu #p:demo #urgent" } });
   assert.match(h, /<div class="tmenu" data-menu="8"><span class="muted">fix the menu #p:demo #urgent<\/span>/);
   assert.match(h, /<form class="tactf" data-id="act:focus-move" data-act-name="focus-move"[^>]*><input name="to" data-free[^>]*><input name="tag" data-free[^>]*><label class="muted"><input type="checkbox" name="untag"> untag<\/label><button class="btn sm">Move<\/button><\/form>/);
-  const asked = [];
-  ctx.confirm = (q) => (asked.push(q), true);
   const sent = acting(200, { action: "focus-move", output: "moved to work - [ ] fix the menu" });
   ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: " work " }, { type: "text", name: "tag", value: "" }, { type: "checkbox", name: "untag", checked: true }] };
   await run("runRowAction(input)");
+  assert.deepEqual(sent, [], "a once row asks first");
+  assert.match(box("d-note").innerHTML, /data-abar="focus:row:- \[ \] fix the menu #p:demo #urgent"><span class="capask">Move: move the row to another profile&#39;s Focus\?/, "on the menu it was pressed in");
+  abPress(ROW_ASK, { abgo: "" });
+  await settle();
   assert.deepEqual(sent, [{ url: "/api/action/focus-move", body: { target: "- [ ] fix the menu #p:demo #urgent", to: "work", untag: "1", confirm: true } }]);
-  assert.equal(asked.length, 1, "a once row asks once");
   const after = box("d-note").innerHTML;
   assert.match(after, /<span class="muted">moved to work - \[ \] fix the menu<\/span>/);
   assert.doesNotMatch(after, /class="tmenu"/, "the menu closes after an action");
@@ -503,11 +518,13 @@ test("a row's ... opens its actions under its lane, a field per param, and Move 
 
 test("a stale row is refused by the CLI and shown, a declined confirm sends nothing, and a new zettel links to itself", async () => {
   draw(live, { acts: ACTS, menu: { n: 8, line: "- [ ] fix the menu #p:demo #urgent" } });
-  ctx.confirm = () => false;
   let sent = acting(200, {});
-  await run(`runAction("focus-move", { target: "- [ ] fix the menu #p:demo #urgent", to: "work" })`);
+  ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: "work" }] };
+  await run("runRowAction(input)");
+  abPress(ROW_ASK, { abno: "" });
+  await settle();
   assert.deepEqual(sent, [], "no confirm, no send");
-  ctx.confirm = () => true;
+  assert.doesNotMatch(box("d-note").innerHTML, /class="capask"/);
   sent = acting(400, "no open focus item matches '- [ ] fix the menu'");
   assert.equal(await run(`runAction("focus-start", { target: "- [ ] fix the menu" })`), false);
   assert.match(box("d-note").innerHTML, /<div class="kb-card err">Could not send to action \(HTTP 400\): .*no open focus item matches/);
@@ -528,13 +545,11 @@ test("a stale row is refused by the CLI and shown, a declined confirm sends noth
 test("Move with no profile, tag or untag asks nothing and sends nothing; it says why and keeps the menu", async () => {
   const menu = { n: 8, line: "- [ ] fix the menu #p:demo #urgent" };
   draw(live, { acts: ACTS, menu });
-  const asked = [];
-  ctx.confirm = (q) => (asked.push(q), true);
   const sent = acting(200, {});
   ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: " " }, { type: "text", name: "tag", value: "" }, { type: "checkbox", name: "untag", checked: false }] };
   assert.equal(await run("runRowAction(input)"), false);
   assert.deepEqual(sent, [], "nothing is posted");
-  assert.deepEqual(asked, [], "no confirm is shown for a form the server refuses");
+  assert.doesNotMatch(box("d-note").innerHTML, /class="capask"/, "no confirm is shown for a form the server refuses");
   assert.match(box("d-note").innerHTML, /<div class="kb-card err">Move needs a profile to move to, a tag, or untag\.<\/div>/);
   assert.match(box("d-note").innerHTML, /class="tmenu" data-menu="8"/, "the menu stays open");
   ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: "" }, { type: "text", name: "tag", value: "x" }, { type: "checkbox", name: "untag", checked: true }] };
@@ -546,11 +561,12 @@ test("Move with no profile, tag or untag asks nothing and sends nothing; it says
 
 test("a refused row action keeps its menu open with what was typed in it; a done one closes it", async () => {
   draw(live, { acts: ACTS, menu: { n: 8, line: "- [ ] fix the menu #p:demo #urgent" } });
-  ctx.confirm = () => true;
   run(`fcs.menu.vals = { "focus-move": { to: "work", tag: "later" } }`);
   let sent = acting(400, "no profile named work");
   ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: "work" }, { type: "text", name: "tag", value: "" }, { type: "checkbox", name: "untag", checked: false }] };
-  assert.equal(await run("runRowAction(input)"), false);
+  await run("runRowAction(input)");
+  abPress(ROW_ASK, { abgo: "" });
+  await settle();
   assert.equal(sent.length, 1);
   let h = box("d-note").innerHTML;
   assert.match(h, /class="tmenu" data-menu="8"/, "a refusal keeps the menu");
@@ -559,17 +575,20 @@ test("a refused row action keeps its menu open with what was typed in it; a done
   assert.match(h, /no profile named work/);
   // NEGATIVE CONTROL: a run that went through closes the menu.
   sent = acting(200, { action: "focus-move", output: "moved" });
-  await run("runRowAction(input)");
+  abPress(ROW_ASK, { abgo: "" });
+  await settle();
+  assert.equal(sent.length, 1, "the question kept its Yes for another try");
   assert.doesNotMatch(box("d-note").innerHTML, /class="tmenu"/);
   run("fcs.err = null; fcs.menu = null; fcs.did = null");
 });
 
 test("a refusal that says the row is gone closes its menu, since there is nothing left to fix", async () => {
   draw(live, { acts: ACTS, menu: { n: 8, line: "- [ ] fix the menu #p:demo #urgent" } });
-  ctx.confirm = () => true;
   acting(400, "no open focus item matches 'fix the menu'");
   ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: "work" }] };
-  assert.equal(await run("runRowAction(input)"), false);
+  await run("runRowAction(input)");
+  abPress(ROW_ASK, { abgo: "" });
+  await settle();
   const h = box("d-note").innerHTML;
   assert.doesNotMatch(h, /class="tmenu"/);
   assert.match(h, /no open focus item matches/, "and says why");

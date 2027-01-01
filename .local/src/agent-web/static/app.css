@@ -250,9 +250,7 @@ details.csec > summary { cursor: pointer; }
   .rdot { top: calc(var(--rail-y) - 6px); left: 8px; } .rnode.arrow .rdot { top: calc(var(--rail-y) - 5px); }
 }
 .qhold { font-size: var(--fs-sm); color: var(--b-stalled); margin-bottom: var(--sp-2); }
-.badge-line { margin: var(--sp-2) 0; }
 .more { padding: var(--sp-1) var(--sp-2); }
-.qitem .btn.quiet { margin-left: auto; border-color: transparent; background: none; color: var(--muted); }
 /* A control row of fields and buttons edited in place (settings-live.js, alerts.js, projects.js), not a create form. */
 .set-row { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); align-items: center; }
 /* setrow.js: a setting's row; its label is the button that opens its detail. */
@@ -281,7 +279,10 @@ details.csec > summary { cursor: pointer; }
 .captext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .capline > .abar { flex: none; max-width: 100%; }
 .capwarn { color: var(--b-stalled); font-weight: 600; }
-.capask { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); align-items: center; }
+.abar:empty { display: none; }
+/* An inbox line's new words, typed whole. */
+#q-inbox [data-abin="to"] { width: min(40em, 80vw); }
+.capask { white-space: pre-line; display: inline-flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); align-items: center; }
 /* The Settings toast of a mode, hold or Resume click (settings.js): pinned under the strip while it lasts. */
 .toast { position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); align-items: center; margin: var(--sp-2) 0; padding: var(--sp-2) var(--sp-3); background: var(--accent-bg); border: 1px solid var(--line); border-radius: var(--radius); }
 /* mutate's toast (ui.js) for a write's failure no tab says itself: fixed at the foot of the page. */
@@ -352,7 +353,6 @@ summary > h2.sec { display: inline-flex; gap: var(--sp-2); align-items: baseline
 .chip { --c: var(--muted); display: inline-flex; align-items: center; gap: var(--sp-1); padding: var(--sp-half) var(--sp-2); border-radius: var(--radius-pill); font: 500 var(--fs-xs)/1.5 var(--sans); white-space: nowrap; color: color-mix(in srgb, var(--c) 78%, var(--ink)); background: color-mix(in srgb, var(--c) 13%, var(--panel)); }
 .chip::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
 .chip.sm { padding: 0 var(--sp-2); }
-.wgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: var(--sp-3); }
 .wcard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--sp-3); min-width: 0; }
 .wh { display: flex; gap: var(--sp-2); align-items: center; }
 .wt { font: 600 var(--fs-md) var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
@@ -369,7 +369,6 @@ summary > h2.sec { display: inline-flex; gap: var(--sp-2); align-items: baseline
 .wcard .rec { margin-top: var(--sp-1); }
 .ci { font-weight: 600; }
 .ci.pass { color: var(--b-done); } .ci.fail { color: var(--b-needs); } .ci.pending { color: var(--b-stalled); }
-.feed { max-height: 420px; overflow-y: auto; padding: var(--sp-2) var(--sp-3); }
 /* Log tab */
 /* A table's state tiles are one row at every width (ui.md rule 8): equal tracks, one wider only when its
    label or number needs it, and the strip scrolls inside itself (.kb-scroll) when they do not all fit.
@@ -404,16 +403,11 @@ summary > h2.sec { display: inline-flex; gap: var(--sp-2); align-items: baseline
 }
 .kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .kb-tiles.roomy + .cline { margin-top: var(--sp-2); }
-.kb-tiles.stats { margin-bottom: var(--sp-2); }
-.kb-tiles.stats .tv { font-size: var(--fs-xl); overflow-wrap: anywhere; }
 .daynav .btn:disabled { opacity: .4; cursor: default; }
 .tpager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); padding: var(--sp-1) 0; }
 .tpager .btn.sm { margin: 0; }
 .tpager .btn.on { border-color: var(--accent); color: var(--accent); }
 .tpager .btn:disabled { opacity: .4; cursor: default; }
-.headline { font-size: var(--fs-sm); margin: var(--sp-3) auto 0; }
-.g2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: var(--sp-3); margin-top: var(--sp-3); }
-.g2 > .panel { min-width: 0; }
 .panel h3 { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); font-weight: 600; color: var(--ink); display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); align-items: baseline; }
 .cols { padding-left: calc(9 * var(--sp-1)); }
 .cplot { position: relative; height: var(--h); border-bottom: 1px solid var(--line); }
@@ -476,43 +470,19 @@ summary > h2.sec { display: inline-flex; gap: var(--sp-2); align-items: baseline
 .tbl .m .meter { width: 100%; }
 .tbl .mp { display: flex; align-items: center; gap: var(--sp-2); }
 .tbl .mp > .meter { flex: 1 1 auto; width: auto; min-width: 32px; }
-/* No floor of its own: a strip keeps its bars' minimum, so 64 cores never run over the percent. */
-.tbl .mp > .cores { flex: 1 1 auto; width: auto; }
 .tbl .mp > span:last-child { flex: none; }
 /* A metered fact on a phone card (TAKEN BY's share) stays on the facts' one line, after its label, its bar short. */
 .kb-rowcard:not(.tx) > [data-role=glance] .mp { display: inline-flex; vertical-align: middle; }
 .kb-rowcard:not(.tx) > [data-role=glance] .mp > .meter { flex: none; width: 3em; min-width: 0; }
-.cores { display: flex; gap: var(--sp-half); width: 100%; height: 16px; }
-.cores i { display: flex; align-items: flex-end; flex: 1 1 0; min-width: 2px; max-width: 12px; height: 100%; background: var(--line); border-radius: 1px; overflow: hidden; }
-.cores b { display: block; width: 100%; }
-.tbl tr.tot td { font-weight: 600; border-bottom: 0; border-top: 1px solid var(--muted); }
-.tbl tr.hgrp td { padding-top: var(--sp-3); font-weight: 600; }
-.month { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); align-items: center; padding: var(--sp-2) 0 var(--sp-1); border-top: 1px solid var(--line); font-size: var(--fs-md); }
-.month .m { flex: 1 1 120px; max-width: 240px; }
-details.area { margin-bottom: var(--sp-2); }
-details.area summary { cursor: pointer; font-weight: 600; display: flex; gap: var(--sp-2); align-items: center; }
-.sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
-/* A row's links wrap under it rather than squeeze its title out (Alerts' Fixes at 1280). */
-.pr { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); align-items: baseline; padding: var(--sp-1) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-md); min-width: 0; }
-.pr:last-child { border-bottom: 0; }
-.pr a { flex: none; color: var(--accent); text-decoration: none; font-family: var(--mono); font-size: var(--fs-sm); }
-.pr .pt { flex: 1 1 24ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr .lbl { flex: none; max-width: 28%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--muted); }
-.pr .by { flex: none; font: var(--fs-sm) var(--mono); color: var(--muted); }
-.pr a.by { color: var(--accent); }
 details.sec-d summary { list-style: none; cursor: pointer; }
 details.sec-d summary::-webkit-details-marker { display: none; }
 /* Infra tab */
-.sp { height: 8px; }
 .glink { color: var(--accent); text-decoration: none; margin-left: var(--sp-3); font-family: var(--sans); }
-.burn.bad { color: var(--b-needs); } .burn.warn { color: var(--b-stalled); } .burn.ok { color: var(--b-done); }
 :is(span, a).warn { color: var(--b-stalled); } :is(span, a).bad { color: var(--b-needs); }
 .panel a:is(.warn, .bad) { font-weight: 600; }
 .tbl td.warn, .tbl td.bad { font-weight: 600; }
 .tbl td.warn { color: var(--b-stalled); } .tbl td.bad { color: var(--b-needs); }
 .tbl td.wrap { white-space: normal; min-width: 160px; }
-.stack { display: flex; gap: var(--sp-half); height: 8px; border-radius: 4px; overflow: hidden; min-width: 80px; }
-.stack i { display: block; }
 .fold { font-size: var(--fs-sm); margin-top: var(--sp-2); }
 .trail { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
 .trail a { text-decoration: none; }
@@ -539,8 +509,7 @@ details.sec-d summary::-webkit-details-marker { display: none; }
 /* Projects: the opened row, under its line (board.js). The record stays in view when the table scrolls sideways. */
 .tbl tr.bopen > td { white-space: normal; padding: 0; }
 .bopen .kb-card { position: sticky; left: 0; max-width: min(100%, calc(100vw - 32px)); box-sizing: border-box; }
-.tbl tr.rc, .tbl tr.rh { cursor: pointer; }
-@media (min-width: 761px) { .tbl tr.jr:hover td, .tbl tr.wr:hover td, .tbl tr.rc:hover td, .tbl tr.rh:hover td, .tbl tr.click:hover td, .tbl tr.lnr:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); } }
+@media (min-width: 761px) { .tbl tr.jr:hover td, .tbl tr.wr:hover td, .tbl tr.click:hover td, .tbl tr.lnr:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); } }
 /* Any opened row is the accent tint: the one cue it has, so no row class is left out. */
 .tbl tr.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 /* Ticked rows (select.js): the box leads the row's lead cell, and the bar under the table says what is
@@ -583,15 +552,8 @@ table.rrep tr.wdet > td { overflow-wrap: anywhere; }
 .rel-cl { max-height: 320px; overflow: auto; margin-top: var(--sp-1); }
 /* A project's Changelog tab is all changelog, so the page scrolls and the text is whole. */
 [data-pin="changelog"] .rel-cl { max-height: none; }
-/* Run page: its sections, and the Jobs stage graph (a column per depth of needs:, scrolls sideways). */
+/* Run page: its sections. */
 .rhead { font-size: var(--fs-sm); margin-bottom: var(--sp-2); padding-bottom: var(--sp-1); border-bottom: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); }
-.rgraph { display: flex; flex-direction: column; gap: var(--sp-3); margin-bottom: var(--sp-2); }
-.rcol { display: flex; flex-direction: column; gap: var(--sp-2); align-items: stretch; }
-@media (min-width: 600px) { .rgraph { flex-direction: row; flex-wrap: wrap; gap: var(--sp-4); } .rcol { min-width: 150px; } }
-.rjob { font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; color: var(--ink); background: transparent; border: 1px solid color-mix(in srgb, var(--ink) 24%, transparent); border-radius: var(--radius); padding: var(--sp-1) var(--sp-2); overflow-wrap: anywhere; }
-/* A job's state is its box's soft tint and hairline in the state's hue (ui.md rule 4), never a stripe. */
-.rjob.green { border-color: color-mix(in srgb, var(--idle) 45%, transparent); background: var(--ok-bg); } .rjob.red { border-color: color-mix(in srgb, var(--wait) 45%, transparent); background: var(--bad-bg); }
-.rjob.running, .rjob.queued, .rjob.open { border-color: color-mix(in srgb, var(--busy) 45%, transparent); background: var(--warn-bg); } .rjob.on { outline: 2px solid var(--accent); }
 pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; overflow-y: auto; margin: 0; }
 .pfold > summary { display: none; }
 @media (min-width: 761px) { .pfold.hfold > summary { display: block; list-style: none; pointer-events: none; } .pfold.hfold > summary::-webkit-details-marker { display: none; } }
@@ -620,8 +582,6 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .pfold[open] > summary::before, details.csec[open] > summary::before { content: "-"; }
   details.csec > summary { display: flex; align-items: baseline; gap: var(--sp-2); }
   details.csec > summary::-webkit-details-marker { display: none; }
-  /* A feed row's own words are why it is there: they wrap, and what follows goes under. */
-  .pr .pt { flex: 1 1 60%; white-space: normal; overflow-wrap: anywhere; }
   .pfold[open] > summary { margin-bottom: var(--sp-2); }
   /* On a phone the state tiles are as wide as their words, label beside number, so the table starts in the first screen. */
   .stiles { display: flex; flex-wrap: nowrap; gap: var(--sp-2); scrollbar-width: none; }
@@ -630,10 +590,6 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .stiles .kb-tile .tl { flex: none; }
   .stiles .tv { font-size: var(--fs-lg); }
   .stiles .ts1 { display: none; }
-  /* Infra Machines: two tiles a row, a smaller figure, so the table is not pushed off the first screen. */
-  .kb-tiles.stats { grid-template-columns: repeat(2, 1fr); gap: var(--sp-2); }
-  .kb-tiles.stats .kb-tile { padding: var(--sp-2) var(--sp-3); }
-  .kb-tiles.stats .tv { font-size: var(--fs-lg); }
   /* A row on a phone is web-kit's .kb-rowcard; table.js stamps its roles. The panel round the cards draws no
      box, since a box never sits inside a box (ui.md rule 10). Direct children only, so a table nested in a
      detail is left alone. */
@@ -711,9 +667,6 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 
 /* Daily's outbox (#daily/outbox): the doc as tall as the screen allows, on a phone too. */
 #o-doc { display: block; width: 100%; box-sizing: border-box; min-height: 40vh; max-height: none; font: var(--fs-lg)/1.5 var(--mono); }
-.o-steps { font-size: var(--fs-md); }
-.o-steps td { overflow-wrap: anywhere; }
-.o-steps tr.warn { color: var(--wait); }
 
 /* Needs you (home.js, waiting.js): one card per thing that waits on the human, its kind a band
    label in its colour. Waiting is the status, so the kind takes the categorical colours (rule 5):
@@ -817,9 +770,3 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 .tundo { margin: 0 0 var(--sp-3); }
 .ntag { display: inline-block; text-indent: 0; font: 600 var(--fs-xs) var(--mono); padding: 0 var(--sp-2); border-radius: var(--radius-pill); background: var(--fill); color: var(--muted); }
 #daily details.cfold { --kb-scroll-bg: var(--panel); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--sp-2) var(--sp-4); margin: 0 auto var(--sp-3); }
-/* Costs > Spend: the 30-day chart beside the month bars on a wide screen, stacked on a phone. */
-.spendcharts { display: grid; gap: var(--sp-2); }
-@media (min-width: 900px) { .spendcharts { grid-template-columns: 3fr 1fr; } }
-#sec-spend tr[data-sid] { cursor: pointer; }
-#sec-tokens tr[data-tokpart] { cursor: pointer; }
-#sec-spend tr[data-sid].sel, #sec-tokens tr.tokpart.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); }

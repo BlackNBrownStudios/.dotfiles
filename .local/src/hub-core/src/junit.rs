@@ -168,6 +168,18 @@ impl Suite {
     }
 }
 
+impl Case {
+    /// The result's hue: a skipped test is grey, since it gave no verdict.
+    pub fn level(&self) -> Level {
+        match self.result.as_str() {
+            "failed" => Level::Bad,
+            "quarantined" => Level::Warn,
+            "passed" => Level::Ok,
+            _ => Level::Neutral,
+        }
+    }
+}
+
 /// A suite's state or a test's result in the order they list: the worst first.
 fn rank_of(result: &str) -> u8 {
     match result {

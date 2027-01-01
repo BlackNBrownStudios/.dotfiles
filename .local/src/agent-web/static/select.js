@@ -9,6 +9,8 @@
 //   off(row)    why this row cannot be ticked, or ""
 //   keep(row)   whether a ticked row still stands after a read; pickPrune drops the rest (needs scope)
 //   lock        the pending id (ui.js pendingAttrs) whose writes hold the boxes and the bar
+//   ask         the action bar (actbar.js) an act asks on: its question is drawn in this bar
+//   changed()   what is ticked changed, so a question asked over it no longer holds
 //   acts(set)   the bar's buttons: { id, label, off, run }, `id` the control's pending id
 // What is ticked lives here, by the table's place, so a sort, a filter, another page or a push
 // keeps it; Clear, an action or a reload ends it.
@@ -38,6 +40,7 @@ const pickFigures = (p, i) => Object.fromEntries(p.sums.map(([key], at) => [key,
 function pickTick(v, i, on) {
   const key = v.p?.rows[i]?.[0];
   if (key == null || pickLocked(v) || (on && pickOff(v, i))) return;
+  v.spec.changed?.();
   if (!on) { v.set.rows.delete(key); return; }
   PICKED.set(v.scope, v.set);
   v.set.sums = v.p.sums;
@@ -55,7 +58,7 @@ function pickFresh(v) {
 
 function pickPrune(bodyId) {
   const spec = PICK_TABS.get(bodyId), { set } = pickView(bodyId, "", null);
-  for (const [key, { row }] of set.rows) if (!spec.keep(row)) set.rows.delete(key);
+  for (const [key, { row }] of set.rows) if (!spec.keep(row)) { set.rows.delete(key); spec.changed?.(); }
   pickDraw();
 }
 
@@ -99,7 +102,7 @@ function pickBar(v) {
     pickSums(v.set).map((s) => `<span><span class="muted">${esc(s.label)}</span> ${esc(s.sum)}<span class="muted">${s.of}</span></span>`).join("") +
     `<span class="pacts">${pickActs(v).map((a, i) => `<button type="button" class="btn" data-pact="${i}"${pendingAttrs(a.id, { lock, off: a.off })}>${esc(a.label)}</button>`).join("")}` +
     (v.p && !all ? `<button type="button" class="btn ppage" data-ppage${pendingAttrs("pick:page", { lock })}>Select page</button>` : "") +
-    `<button type="button" class="btn" data-pclear${pendingAttrs("pick:clear", { lock })}>Clear</button></span>`;
+    `<button type="button" class="btn" data-pclear${pendingAttrs("pick:clear", { lock })}>Clear</button></span>${v.spec.ask ? actSlot(v.spec.ask) : ""}`;
 }
 
 // Where a table or an emptied one (tblEmpty) sits: the page, its block, its body, and its place
@@ -193,7 +196,8 @@ function pickDraw() {
 // own click handler never sees it.
 function pickEvent(e) {
   const bar = e.target.closest?.(".tpickbar"), pick = e.target.closest?.(".tpick");
-  if (!bar && !pick) return;
+  // A question in the bar is the action bar's, whose own listener answers it.
+  if ((!bar && !pick) || e.target.closest("[data-abar]")) return;
   e.stopPropagation();
   tblMenuClose();
   const el = pick ? pick.closest("table") : bar.pickOf, v = pickOf(el);
@@ -206,7 +210,7 @@ function pickEvent(e) {
     if (!b || b.disabled) return;
     if (b.dataset.pact != null) { pickActs(v)[b.dataset.pact].run(); return; }
     if (pickLocked(v)) return;
-    if ("ppage" in b.dataset) pickPage(v, true); else v.set.rows.clear();
+    if ("ppage" in b.dataset) pickPage(v, true); else { v.set.rows.clear(); v.spec.changed?.(); }
   }
   pickStamp(el);
 }
