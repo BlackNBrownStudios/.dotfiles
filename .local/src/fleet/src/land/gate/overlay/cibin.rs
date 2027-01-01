@@ -23,6 +23,7 @@ pub fn fetch(
     std::fs::create_dir_all(&dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
     prune(&dir, id);
     let _held = agent_core::files::flock(&dir.join(format!("{id}.lock")))
+        .map(Held)
         .map_err(|e| format!("locking the kept fleet-bin of run {id}: {e}"))?;
     let kept = dir.join(id);
     if !kept.join("fleet-bin.ids").is_file() {
@@ -40,6 +41,16 @@ pub fn fetch(
     }
     let _ = std::fs::remove_dir_all(into);
     link(&kept, into).map_err(|e| format!("linking the kept fleet-bin of run {id}: {e}"))
+}
+
+/// A run's lock, unlocked when it drops. Why: a close alone leaves it held while a child another thread forked still has
+/// the descriptor (until its exec), and `prune` then skipped a copy no gate was reading (ar-13078).
+struct Held(std::fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 /// FROM's files hard-linked into TO, which it makes; a fleet-bin is flat.
@@ -152,6 +163,17 @@ mod tests {
         })
         .unwrap();
         assert_eq!(downloads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_dropped_lock_is_free_though_a_forked_child_still_has_its_descriptor() {
+        let s = Scratch::new("cibin-held");
+        let path = s.0.join("10.lock");
+        let held = Held(agent_core::files::flock(&path).unwrap());
+        // A clone shares the lock's open file, as a fork's copy does.
+        let _child = held.0.try_clone().unwrap();
+        drop(held);
+        assert!(std::fs::File::open(&path).unwrap().try_lock().is_ok());
     }
 
     #[test]
