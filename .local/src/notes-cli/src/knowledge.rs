@@ -17,7 +17,9 @@
 //!     `knowledge_retired.rs`), so a sold machine is never written back as a host;
 //!   - a hand-written article is copied to `_log/originals/` the first time it is rewritten;
 //!   - every date gets exactly one immutable log, `_log/YYYY/MM/YYYY-MM-DD.md`, which is also
-//!     the checkpoint: git syncs it, so no machine re-runs a date another already did.
+//!     the checkpoint: git syncs it, so no machine re-runs a date another already did;
+//!   - a batch with no gate is a hand batch: it names its `pass` and logs to
+//!     `YYYY-MM-DD-<pass>.md`, which is no checkpoint, so the day is still compiled.
 //!
 //! `morning_lines` renders the knowledge half of the daily note's `## Morning` from those logs.
 
@@ -70,6 +72,10 @@ pub struct Batch {
     pub sources: Vec<Source>,
     #[serde(default, deserialize_with = "null_default")]
     pub ops: Vec<Op>,
+    /// The cleanup pass a hand batch belongs to. Its log is `<date>-<pass>.md`, so the nightly
+    /// still owes the day.
+    #[serde(default)]
+    pub pass: Option<String>,
 }
 
 /// A field the batch contract lets the model leave out reads the same when it writes `null`
@@ -153,6 +159,33 @@ pub fn log_path(p: &Profile, date: NaiveDate) -> PathBuf {
         .join(date.format("%Y").to_string())
         .join(date.format("%m").to_string())
         .join(format!("{}.md", date.format("%Y-%m-%d")))
+}
+
+/// A hand batch's log, beside the day's own and never read as one (`log_dates`).
+fn pass_log_path(p: &Profile, date: NaiveDate, pass: &str) -> Result<PathBuf> {
+    if pass.is_empty()
+        || !pass
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        bail!("pass `{pass}` is not a slug (a-z, 0-9, -)");
+    }
+    Ok(log_path(p, date).with_file_name(format!("{}-{pass}.md", date.format("%Y-%m-%d"))))
+}
+
+/// A batch applied with no gate must name its pass: under the day's own name its log would mark
+/// the day compiled, and the nightly would never read that day's sources.
+pub fn require_pass(batch_file: &Path) -> Result<()> {
+    if parse_batch(batch_file)?.pass.is_none() {
+        bail!("a batch with no --gate names its `pass` (\"pass\": \"docs-cleanup\"): its log would claim the day");
+    }
+    Ok(())
+}
+
+fn parse_batch(batch_file: &Path) -> Result<Batch> {
+    let raw = fs::read_to_string(batch_file)
+        .with_context(|| format!("reading {}", batch_file.display()))?;
+    serde_json::from_str(&raw).context("parsing the ops batch")
 }
 
 /// The tag vocabulary: every backticked word in the template's `## Tags` section, plus the last
@@ -638,12 +671,13 @@ fn read_batch(
     batch_file: &Path,
     gate: Option<&Gate>,
 ) -> Result<(Batch, NaiveDate, PathBuf)> {
-    let raw = fs::read_to_string(batch_file)
-        .with_context(|| format!("reading {}", batch_file.display()))?;
-    let batch: Batch = serde_json::from_str(&raw).context("parsing the ops batch")?;
+    let batch = parse_batch(batch_file)?;
     let date = NaiveDate::parse_from_str(&batch.date, "%Y-%m-%d")
         .with_context(|| format!("batch date `{}` is not YYYY-MM-DD", batch.date))?;
-    let log_file = log_path(p, date);
+    let log_file = match &batch.pass {
+        Some(pass) => pass_log_path(p, date, pass)?,
+        None => log_path(p, date),
+    };
     refuse_batch(&batch, gate, &log_file)?;
     Ok((batch, date, log_file))
 }
