@@ -20,15 +20,17 @@ hub --once                       print Overview, Home, Alerts and Infra as plain
 hub --once --tab 'projects NAME' print one project's opened card over its rows, what Enter shows (the tmux Prefix p preview)
 hub conversation ID --limit N    print a page of what an ended session said, from the log its harness kept on this machine (`hub_core::conversation`), or null; agent-web asks it of the other machines
 hub board --json                 print every sheet's head line and per-row hints (queue state, forecast day, epic rollup) as JSON, each `text` a `hub_core::display::Shown` (`{role, text, full}`, `hub ui-text` grades it), with the annotated rows; nvim draws them as virtual text on a README.md sheet
+hub releases page APP VERSION --json   one release in numbers (`hub_core::release_page::report`): totals, then each cut's times, runs and channels; exit 2 when not found
+hub releases versions APP [--json]     those totals, one line a version, newest first
 hub transcript PATH --uses       the models that answered and the skills it called, counted, as JSON ({skills, models}); the session page runs it on that host for its Model and Skills parts; exit 3 when the file is gone
-hub cards --json                 the status cards as the Tilecast widget document agent-web serves at /widget.json, read cold; a reader of the cards' whole numbers (agent-mqtt-publish, hub-figure) takes agent-web's `/widget.json?figures=true`, which answers from kept reads (ar-6913, ar-7576)
+hub cards --json                 the status cards as the Tilecast widget document agent-web serves at /widget.json, read cold; a reader of the cards' whole numbers (agent-mqtt-publish, hub-figure) takes agent-web's `/widget.json?figures=true`, which answers from kept reads
 hub ci [--pods|--json|--pool-match S]   the CI runners section plain (one row per CI machine, the queue by workflow; --pods adds each pod), as JSON, or the rows fleet-bench's starved-pool match reads (jobs waiting S seconds or more)
 hub booked --json                what every k3s node owes its pods, CI node or not: {node: {cpu, cpu_alloc, mem, mem_alloc}}, every pod's requests against allocatable, keyed by the cluster's node name (the inventory name); fleet-dispatch's worker room reads it once a pass; exit 1 when Prometheus or kube-state-metrics did not answer
 hub scorecard --md | --json     the Scorecard tab's page (`hub_core::scorecard`) as markdown, which the briefing (`agentctl-briefing`, private repo) writes to today's refs and links, or as the page JSON; exit 1 when a fleet-bench read failed, that section saying "unread"
 hub --once --tab jobs            print one tab (`jobs` is Infra's jobs table); exit 1 when Prometheus did not answer
 ```
 
-The tmux keys run `hub tab <name>; tmx goto hub hub:board`. The running hub listens on `~/.local/state/hub/tab.sock` and switches when the request arrives, with no file watch involved. When no hub is listening, the request is left in `~/.local/state/hub/tab`, `tmx goto` rebuilds the window, and the new hub starts on that tab. Only the first hub binds the socket; a second one still works by its keys.
+The tmux keys run `hub tab <name>; tmx goto hub hub:board`. The running hub listens on `~/.local/state/hub/tab.sock` and switches when the request arrives. When no hub is listening, the request is left in `~/.local/state/hub/tab`, `tmx goto` rebuilds the window, and the new hub starts on that tab. Only the first hub binds the socket; a second one still works by its keys.
 
 ## Tabs
 

@@ -58,6 +58,8 @@ export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN L
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
 # started under a write hook's sync must still start the hook it tests.
 export STORE_SYNC_FG=1
+# A background sync waits out its host's pace (store_sync_pace.bats tests it); no other suite waits.
+export STORE_SYNC_PACE_S=0
 unset AGENT_STORE_HOOK
 
 # The settings registry is private (~/.config/agentctl/settings.json, absent in CI), and claude-acct
