@@ -63,7 +63,9 @@ A `land` rule reads only what agent-land knows at its review gate: `project`, `t
 
 ## A project's own file
 
-`factory/projects/<project>.json` holds only what the project changes, under its name in the project map. It lays over the base as a JSON Merge Patch (RFC 7396): objects merge by key, any other value replaces the base's, lists included, and null removes a key. The file sits beside the base and not in the project's repo, so a PR cannot loosen the gates that judge it.
+`factory/projects/<project>.json` holds only what the project changes, under the project its work runs as: the name in the project map, or the `owner` its tracker there names. Dotfiles work runs as `agent-runtime`, so its file is `agent-runtime.json`; `check` refuses a `dotfiles.json`, which no item would read, and `show dotfiles` prints agent-runtime's. It lays over the base as a JSON Merge Patch (RFC 7396): objects merge by key, any other value replaces the base's, lists included, and null removes a key. The file sits beside the base and not in the project's repo, so a PR cannot loosen the gates that judge it.
+
+A project that changes one of a stage's `to` rules carries that stage's whole list, so a rule later added to the base does not reach it by itself. `tests/unit/factory_definition.bats` fails when a project's `land` rules lack one of the base's, its `sample` rule aside: copy the new rule in, in the same private PR.
 
 ## What is refused
 

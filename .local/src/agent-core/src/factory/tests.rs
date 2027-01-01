@@ -535,7 +535,7 @@ fn check_names_each_bad_project_file_and_passes_a_good_tree() {
     assert!(view::check(&dir, known, false).0);
     let (ok, said) = view::check(&dir, |_| Ok("other".into()), false);
     assert!(
-        !ok && said[0].contains("the project's name is other"),
+        !ok && said[0].contains("its work runs as other"),
         "{said:?}"
     );
     std::fs::write(dir.join("projects/z.json"), r#"{"nope": 1}"#).unwrap();

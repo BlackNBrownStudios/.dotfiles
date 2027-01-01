@@ -46,7 +46,7 @@ pub fn changes(dir: &Path, project: &str, as_json: bool) -> Result<Vec<String>, 
 }
 
 /// Whether the base and every project file are valid, and the lines that say so or name each fault.
-/// `known` answers a project's canonical name, or why it has none.
+/// `known` answers the project a name's work runs as, or why there is none: a file under any other name governs nothing.
 pub fn check(
     dir: &Path,
     known: impl Fn(&str) -> Result<String, String>,
@@ -59,9 +59,9 @@ pub fn check(
     faults.extend(load(dir, None).err());
     for p in &projects {
         faults.extend(match known(p) {
-            Ok(name) if name != *p => {
-                Some(format!("projects/{p}.json: the project's name is {name}"))
-            }
+            Ok(name) if name != *p => Some(format!(
+                "projects/{p}.json: its work runs as {name}, so name it {name}.json"
+            )),
             Ok(_) => load(dir, Some(p)).err(),
             Err(e) => Some(format!("projects/{p}.json: {e}")),
         });
