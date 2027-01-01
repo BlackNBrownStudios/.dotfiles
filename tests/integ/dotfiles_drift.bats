@@ -297,6 +297,49 @@ merged_not_checked_out() {
   assert_output --partial 'BEHIND'
 }
 
+# ---------------------------------------------------------------- HELPER
+
+# 2027-01-01, razer-laptop, hp-victus and mac-mini: #8108 deleted git-credential-forgejo, the overlay
+# clone's config still named it, every plain fetch failed, and this tool said "clean" (ar-13440).
+@test "HELPER: a git config that names a missing credential helper is reported" {
+  git -C "$PRIV" config credential.https://git.example.helper "!HOSTS=git.example '$SANDBOX/gone-helper'"
+
+  run "$DRIFT"
+  assert_failure
+  assert_output --partial 'HELPER'
+  assert_output --partial "credential.https://git.example.helper names $SANDBOX/gone-helper, which is not there"
+  assert_output --partial "$PRIV/.git/config"
+}
+
+@test "...and the same config with the helper in place is clean" {
+  git -C "$PRIV" config credential.https://git.example.helper "!HOSTS=git.example '$SANDBOX/gone-helper'"
+  printf '#!/bin/sh\n' > "$SANDBOX/gone-helper"
+  chmod +x "$SANDBOX/gone-helper"
+
+  run "$DRIFT"
+  assert_success
+  assert_output --partial 'clean'
+}
+
+@test "HELPER: a helper git has no command for is reported, one it ships is not" {
+  git -C "$PUB" config credential.helper store
+  run "$DRIFT" --quiet
+  assert_success
+
+  git -C "$PUB" config credential.helper no-such-helper
+  run "$DRIFT"
+  assert_failure
+  assert_output --partial 'names git-credential-no-such-helper, which is not there'
+}
+
+@test "HELPER: a fault in the user's own config, which both repos read, is one finding" {
+  git config --file "$SANDBOX/user.gitconfig" credential.helper /no/such/helper
+
+  GIT_CONFIG_GLOBAL="$SANDBOX/user.gitconfig" run "$DRIFT" --json
+  assert_failure
+  assert_equal "$(jq -r '[.findings[] | select(.type == "HELPER") | .path] | join(" ")' <<<"$output")" "$SANDBOX/user.gitconfig"
+}
+
 # ---------------------------------------------------------------- worktrees
 
 @test "MIRROR is still detected when the PRIVATE repo is a git worktree" {
