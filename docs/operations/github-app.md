@@ -50,18 +50,6 @@ Every step deploy-step runs sets `GH_APP_WAIT_UNTIL` an hour ahead (fleet `deplo
 
 A `gh` that `timeout` cuts with no word while a limit is marked (`app-spent-*`, `budget` at 0) is reported by agent-land's overlay gate as `GitHub is rate limited until <time>`, not as a missing CI build (`gh_wrap::limited_until`, ar-13251).
 
-The hour the budget ran out (2026-11-13 05:35Z to 06:35Z, 4,651 calls, all on the user token because the App was off):
-
-| Caller | Calls | What |
-|---|---|---|
-| playground gate pollers (deleted in unity-core-playground#4156) | 2,021 | `test.yml` runs per branch 409, `pulls/N` 387, issue events 410, runs lists 167 |
-| `schedules-sync` | 628 | run reads for the Builds section, already conditional (ETag) |
-| `ci-failures.py` | 336 | annotations, jobs and logs of finished runs |
-| `fleet-sessions` | 300 | 287 of them `repo view` for the default branch, now kept an hour |
-| `gh-run-wait` | 202 | one `run view` a minute per waiting session |
-
-The gate pollers were the largest; unity-core-playground#4156 deleted them, and its PRs now land through `kblab land merge` on the Unity tests check.
-
 The reserve has held since it landed (2026-11-13 19:04Z): on 2026-11-14 the budget dipped under it once (03Z, 58 deferred reads) and no night logged a 403. The day still spent 3,000 to 5,100 an hour, so it runs close. The top callers on the user token that day:
 
 | Caller | Calls/day | What | Owner |
@@ -89,6 +77,7 @@ awk -F'\t' -v s=$(( $(date +%s) - 3600 )) '$1 >= s && $2 ~ /^user/ { n[$4]++ } E
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| `schedules-fresh` trips, and the sync's journal says the App's budget "is rate limited, backing off" | The App's secondary limit, above, from total load. On 2026-12-31 the reap's PR snap made 2,224 of the host's `pr view` calls in 2 hours (ar-13061) | Count callers in the day's log; read a repo's open PRs in one call with `agent-core forge open`, as the snap does |
 | `gh-app status` prints `off` | No `~/.config/gh-app/fleet.env` | Setup step 6 |
 | Log rows read `user:app-error` | Minting failed: wrong App ID, unreadable key, or no network to api.github.com | `gh-app token <owner>` prints the error |
 | Log rows read `user:app-denied` | GitHub refused the App's token (a missing read permission or an uninstalled App) and the read reran on your token; or the App's budget was spent and a terminal or `GH_RESERVE_CALLERS` read used yours | Add the permission as Read-only in the App's settings and accept it on each installation, or reinstall |

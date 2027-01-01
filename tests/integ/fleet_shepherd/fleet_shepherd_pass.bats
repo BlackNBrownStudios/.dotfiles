@@ -699,26 +699,19 @@ aged() {
   done
 }
 
-@test "a pass exports claude-telemetry.sh's variables before agentctl-run, and starts without them where the file is missing or fails" {
+@test "a pass exports the launch environment before agentctl-run: the defaults, a value the runner set kept, no OTel off the LAN" {
   doc "[$(row a STALLED false false)]"
   run "$SH" run
-  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
-  assert_output --regexp '^exec agentctl-run '
-  mkdir -p "$HOME/.config/shared-hooks"
-  printf 'export ENABLE_CLAUDEAI_MCP_SERVERS=sourced\n' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
-  idle_pass; doc "[$(row b STALLED false false)]"
-  run "$SH" run
   run tail -n 2 "$FLEET_SHEPHERD_DIR/.pass.sh"
-  assert_line --index 0 'export ENABLE_CLAUDEAI_MCP_SERVERS=sourced'
+  assert_line --index 0 --partial 'export ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_ARTIFACT=0 CLAUDE_AUTO_DROP_TOOLS='
   assert_line --index 1 --regexp '^exec agentctl-run '
+  refute_output --partial 'OTEL_'
   prompt >/dev/null
   assert_equal "$(grep -c 'holder=runner' "$HOME/run.env")" 1
-  # One that fails to source: the pass still starts, without it.
-  echo 'if then' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
-  idle_pass; doc "[$(row c STALLED false false)]"
-  run "$SH" run
+  idle_pass; doc "[$(row b STALLED false false)]"
+  ENABLE_CLAUDEAI_MCP_SERVERS=true run "$SH" run
   run tail -n 2 "$FLEET_SHEPHERD_DIR/.pass.sh"
-  refute_output --partial 'ENABLE_CLAUDEAI_MCP_SERVERS'
+  assert_line --index 0 --partial 'export ENABLE_CLAUDEAI_MCP_SERVERS=true '
   assert_line --index 1 --regexp '^exec agentctl-run '
 }
 

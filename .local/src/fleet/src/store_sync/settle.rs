@@ -112,8 +112,9 @@ fn settle_lease(ctx: &Ctx, rf: &str, out: &str, theirs: bool) -> Option<Vec<Stri
         }
     }
     let win = if theirs { rf } else { "HEAD" };
-    let idx = ctx.scratch(false)?;
-    let i = idx.0.as_path();
+    let idx = ctx.scratch()?;
+    let idx_file = idx.join("index");
+    let i = idx_file.as_path();
     ctx.run(&["read-tree", &tree], Some(i))?;
     if !remove(ctx, i, &lease) || !lease.iter().all(|p| put(ctx, i, win, p, p)) {
         return None;
@@ -248,8 +249,9 @@ fn settle_closes(ctx: &Ctx, rf: &str, out: &str, msg: &str) -> Option<String> {
     let twin_names = twin_closes(ctx, rf, &tree, &paths, &mut done_at);
     let mut mb: Option<String> = None;
     let moves = merged_moves(ctx, rf, &paths, &done_at, &twin_names, &mut mb)?;
-    let idx = ctx.scratch(false)?;
-    let i = idx.0.as_path();
+    let idx = ctx.scratch()?;
+    let idx_file = idx.join("index");
+    let i = idx_file.as_path();
     ctx.run(&["read-tree", &tree], Some(i))?;
     let all: Vec<&str> = paths.iter().map(String::as_str).collect();
     if !remove(ctx, i, &all) {
@@ -378,8 +380,8 @@ fn merged_moves(
 /// An open move's two copies merged by merge-item with the winner as ours, the result added at the winner's path to
 /// the index `i`.
 fn put_merged(ctx: &Ctx, i: &Path, m: &Move, mb: &str) -> Option<()> {
-    let tmp = ctx.scratch(true)?;
-    let f = |n: &str| tmp.0.join(n);
+    let tmp = ctx.scratch()?;
+    let f = |n: &str| tmp.join(n);
     let base = ctx.cat(&format!("{mb}:{}", m.bp)).unwrap_or_default();
     let ours = ctx.cat(&format!("{}:{}", m.side, m.win))?;
     let theirs = ctx.cat(&format!("{}:{}", m.other, m.lose))?;
@@ -412,7 +414,8 @@ fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
         .iter()
         .map(|p| (agent_core::caller::base(p), p.as_str()))
         .collect();
-    let Some(f) = ctx.scratch(false) else { return };
+    let Some(dir) = ctx.scratch() else { return };
+    let f = dir.join("item");
     let mut seen = HashSet::new();
     for p in dropped.lines() {
         let Some((st @ ("queued" | "running" | "review"), n)) = item_state(p) else {
@@ -428,10 +431,10 @@ fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
         let Some(body) = ctx.cat(&format!("HEAD:{close}")) else {
             continue;
         };
-        if std::fs::write(&f.0, body).is_err() {
+        if std::fs::write(&f, body).is_err() {
             continue;
         }
-        let get = |k: &str| crate::queue::store::field(&f.0, k);
+        let get = |k: &str| crate::queue::store::field(&f, k);
         let slug = get("slug");
         if slug.is_empty() {
             continue;
