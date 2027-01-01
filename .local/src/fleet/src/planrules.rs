@@ -331,7 +331,7 @@ pub fn owners_line(text: &str) -> Option<Owners> {
 }
 
 /// The Owners: rule's gap: a `none:` names its search, a line names something, and each name is a
-/// row key or writer file of the Owners table or a store (`known`, fact-owners names). A plan with
+/// row key or writer file of owners.json or a store (`known`, fact-owners names). A plan with
 /// no line has one gap only when its `## Changes` names script-tree code (`touched`).
 pub fn owners_gap(
     owners: Option<Owners>,
@@ -341,12 +341,12 @@ pub fn owners_gap(
     match owners {
         Some(Owners::Unnamed(t)) => (!Ere::new("^none:[[:space:]]+rg[[:space:]]+[^[:space:]]").is_match(&t))
             .then(|| format!("Owners: line says \"{t}\": a none: names the search that found no owner, as \"none: rg <query>\", never free text")),
-        Some(Owners::Names(v)) if v.is_empty() => Some("Owners: line is empty: name the Owners-table rows and the stores this plan reads or writes, or \"none: rg <query>\"".into()),
+        Some(Owners::Names(v)) if v.is_empty() => Some("Owners: line is empty: name the Owners rows and the stores this plan reads or writes, or \"none: rg <query>\"".into()),
         Some(Owners::Names(v)) => {
             let unknown: Vec<&str> = v.iter().filter(|n| !known.contains(n)).map(String::as_str).collect();
-            (!unknown.is_empty()).then(|| format!("Owners: line names {}, no row key or writer file of the Owners table and no store (fact-owners names lists them): fix the name, or say \"none: rg <query>\"", unknown.join(", ")))
+            (!unknown.is_empty()).then(|| format!("Owners: line names {}, no row key or writer file of owners.json and no store (fact-owners names lists them): fix the name, or say \"none: rg <query>\"", unknown.join(", ")))
         }
-        None => touched.map(|t| format!("## Changes names {t} but ## Reviewed has no Owners: line: name the Owners-table rows (fleet-states.md) and the stores (stores.json) this change reads or writes, or \"none: rg <query>\" for the search that found none")),
+        None => touched.map(|t| format!("## Changes names {t} but ## Reviewed has no Owners: line: name the Owners rows (.config/fact-owners/owners.json) and the stores (stores.json) this change reads or writes, or \"none: rg <query>\" for the search that found none")),
     }
 }
 

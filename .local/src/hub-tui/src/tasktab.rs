@@ -82,7 +82,11 @@ pub struct TaskView {
 
 /// A row's `profile/project`, as a write's label says it.
 fn group(r: &Row) -> String {
-    format!("{}/{}", r.profile, r.project.as_deref().unwrap_or_default())
+    format!(
+        "{}/{}",
+        r.wire.profile,
+        r.wire.project.as_deref().unwrap_or_default()
+    )
 }
 
 /// The rows of the project in view before the search and the chip: open by section and rank,
@@ -107,8 +111,8 @@ pub fn shown<'a>(f: &'a Feed, v: &TaskView) -> Vec<&'a Row> {
 /// A write on a row, or None for a row with no project (the feed has none).
 fn on(r: &Row, verb: Verb) -> Option<Write> {
     Some(Write {
-        profile: r.profile.clone(),
-        project: r.project.clone()?,
+        profile: r.wire.profile.clone(),
+        project: r.wire.project.clone()?,
         owner: r.who().to_string(),
         verb,
     })
@@ -128,7 +132,7 @@ impl TaskView {
     pub fn reselect(&mut self, was: Option<Row>, f: &Feed) {
         let rows = shown(f, self);
         self.table.reselect(&rows, was, |r, w| {
-            r.sheet == w.sheet && r.raw_line == w.raw_line
+            r.wire.sheet == w.wire.sheet && r.wire.raw == w.wire.raw
         });
     }
 
@@ -137,7 +141,7 @@ impl TaskView {
         let why = match self.selected(f) {
             _ if self.running.is_some() => "a write is still running",
             None => "no row selected",
-            Some(r) if r.state == "done" => "a closed row: o opens it on its sheet",
+            Some(r) if r.wire.state == "done" => "a closed row: o opens it on its sheet",
             Some(r) => {
                 self.said = None;
                 return Some(r.clone());
@@ -161,7 +165,7 @@ impl TaskView {
 
     fn submit(&mut self, p: Prompt) -> Ask {
         let r = p.row;
-        let (at, raw) = (group(&r), &r.raw_line);
+        let (at, raw) = (group(&r), &r.wire.raw);
         let (label, verb) = match p.kind {
             Kind::Add => (
                 format!("add to {at} ({})", r.who()),
@@ -286,13 +290,13 @@ impl TaskView {
             KeyCode::Char('s') => {
                 if let Some(r) = self.target(f) {
                     let label = format!("start in {}", group(&r));
-                    let raw = r.raw_line.clone();
+                    let raw = r.wire.raw.clone();
                     return self.ask(label, on(&r, Verb::Start { raw }));
                 }
             }
             KeyCode::Char(c @ ('+' | '-')) => {
                 if let Some(r) = self.target(f) {
-                    let raw = r.raw_line.clone();
+                    let raw = r.wire.raw.clone();
                     let (word, verb) = if c == '+' {
                         ("sooner", Verb::Promote { raw })
                     } else {
@@ -303,7 +307,7 @@ impl TaskView {
             }
             KeyCode::Char('o') => {
                 return match self.selected(f) {
-                    Some(r) => Ask::Open(r.sheet.clone(), r.line),
+                    Some(r) => Ask::Open(r.wire.sheet.clone(), r.wire.line),
                     None => Ask::Done,
                 };
             }
@@ -367,7 +371,7 @@ impl TaskView {
                 if let Some(r) = self.target(f) {
                     self.prompt = Some(Prompt {
                         kind: Kind::Edit,
-                        text: r.row_text.clone(),
+                        text: r.wire.text.clone(),
                         row: r,
                     });
                 }
@@ -461,35 +465,38 @@ fn prio_style(priority: &str, p: Palette) -> ratatui::style::Style {
 /// On the tree chip in its own order, the title steps in by the row's depth.
 fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
     let tree = view.chip_order::<Row>().is_some();
-    let prio = prio_style(&r.priority, p);
-    let tone = if r.state == "doing" || r.in_group() == Some(STARTED) {
+    let prio = prio_style(&r.wire.priority, p);
+    let tone = if r.wire.state == "doing" || r.in_group() == Some(STARTED) {
         p.good()
     } else {
         Default::default()
     };
     let state = cell(r.state_word().to_string(), tone);
     let mut title = "  ".repeat(if tree { r.depth } else { 0 }) + r.title.text();
-    if r.requested {
+    if r.wire.requested {
         title += "  #requested";
     }
     let or_dash = |s: Option<&str>| s.unwrap_or("-").to_string().into();
     let when = r.when();
     vec![
         cell(section, p.head()),
-        or_dash(r.r#type.as_deref()),
-        or_dash(r.area.as_deref()),
+        or_dash(r.wire.r#type.as_deref()),
+        or_dash(r.wire.area.as_deref()),
         title.into(),
-        or_dash(r.epic.as_deref().or(r.parent.as_deref())),
-        cell(r.priority.clone(), prio),
+        or_dash(r.epic.as_deref().or(r.wire.parent.as_deref())),
+        cell(r.wire.priority.clone(), prio),
         state,
         or_dash((!when.is_empty()).then_some(when.as_str())),
-        or_dash(r.project.as_deref()),
+        or_dash(r.wire.project.as_deref()),
         r.who().to_string().into(),
-        or_dash(r.id.as_deref()),
-        or_dash(r.version.as_deref()),
-        or_dash(r.size.as_deref()),
-        r.tier.map_or("-".to_string(), |t| t.to_string()).into(),
-        or_dash(r.since.as_deref().map(|d| d.get(5..).unwrap_or(d))),
+        or_dash(r.wire.id.as_deref()),
+        or_dash(r.wire.version.as_deref()),
+        or_dash(r.wire.size.as_deref()),
+        r.wire
+            .tier
+            .map_or("-".to_string(), |t| t.to_string())
+            .into(),
+        or_dash(r.wire.since.as_deref().map(|d| d.get(5..).unwrap_or(d))),
     ]
 }
 
@@ -580,19 +587,19 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
 /// (its id, tags, worker, dates, marker and the sheet line a write lands on).
 pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut head = vec![
-        r.id.clone().unwrap_or_else(|| "no id".into()),
+        r.wire.id.clone().unwrap_or_else(|| "no id".into()),
         group(r),
         r.who().to_string(),
     ];
-    head.extend(r.version.iter().cloned());
-    head.push(r.state.clone());
-    head.push(r.priority.clone());
-    head.extend(r.size.iter().map(|s| format!("size/{s}")));
+    head.extend(r.wire.version.iter().cloned());
+    head.push(r.wire.state.clone());
+    head.push(r.wire.priority.clone());
+    head.extend(r.wire.size.iter().map(|s| format!("size/{s}")));
     let mut out: Vec<Line<'static>> = wrap(&head, "  ", w)
         .into_iter()
         .map(|l| clip_line(Line::styled(l, p.head()), w))
         .collect();
-    let words: Vec<&str> = r.row_text.split_whitespace().collect();
+    let words: Vec<&str> = r.wire.text.split_whitespace().collect();
     out.extend(
         wrap(&words, " ", w)
             .into_iter()
@@ -612,9 +619,9 @@ pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
             })
             .collect()
     };
-    if !r.tags.is_empty() || r.requested {
-        let mut t: Vec<String> = r.tags.iter().map(|t| format!("#{t}")).collect();
-        if r.requested && !r.tags.iter().any(|t| t == "requested") {
+    if !r.wire.tags.is_empty() || r.wire.requested {
+        let mut t: Vec<String> = r.wire.tags.iter().map(|t| format!("#{t}")).collect();
+        if r.wire.requested && !r.wire.tags.iter().any(|t| t == "requested") {
             t.push("#requested".into());
         }
         out.extend(field("tags", &t, " "));
@@ -623,24 +630,24 @@ pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
     if let Some(wk) = &r.worker {
         when.push(format!("worker {wk}"));
     }
-    if let Some(d) = &r.since {
+    if let Some(d) = &r.wire.since {
         when.push(format!("since {d}"));
     }
-    if let Some(d) = &r.filed {
+    if let Some(d) = &r.wire.filed {
         when.push(format!("filed {d}"));
     }
-    if let Some(m) = &r.marker {
+    if let Some(m) = &r.wire.marker {
         when.push(m.clone());
     }
     if !when.is_empty() {
         out.extend(field("about", &when, "  "));
     }
     let home = hub_core::plans::home();
-    let sheet = match r.sheet.strip_prefix(&home) {
+    let sheet = match r.wire.sheet.strip_prefix(&home) {
         Some(rest) if !home.is_empty() => format!("~{rest}"),
-        _ => r.sheet.clone(),
+        _ => r.wire.sheet.clone(),
     };
-    out.extend(field("sheet", &[format!("{sheet}:{}", r.line)], ""));
+    out.extend(field("sheet", &[format!("{sheet}:{}", r.wire.line)], ""));
     out
 }
 
@@ -673,29 +680,37 @@ fn status_line(v: &TaskView, p: Palette, w: usize) -> Line<'static> {
 pub(crate) mod tests {
     use super::*;
     use crate::fit::plain;
+    use agent_core::board_feed;
+
+    /// One open row on a sheet of `profile`, in the section its priority names.
+    fn sheet_row(profile: &str, project: Option<&str>, owner: &str, prio: &str, text: &str) -> Row {
+        Row {
+            wire: board_feed::Row {
+                section: Some(
+                    match prio {
+                        "urgent" => "now",
+                        "high" => "next",
+                        _ => "backlog",
+                    }
+                    .to_string(),
+                ),
+                profile: profile.into(),
+                project: project.map(String::from),
+                owner: Some(owner.into()),
+                version: Some("v0.1.0".into()),
+                state: "open".into(),
+                priority: prio.into(),
+                text: text.into(),
+                sheet: format!("/v/{profile}/{}/{owner}.md", project.unwrap_or_default()),
+                raw: format!("- [ ] {text}"),
+                ..Default::default()
+            },
+            title: hub_core::display::Shown::title(text),
+            ..Default::default()
+        }
+    }
 
     pub fn fixture() -> Feed {
-        let row = |profile: &str, project: Option<&str>, owner: &str, prio: &str, text: &str| Row {
-            section_id: Some(
-                match prio {
-                    "urgent" => "now",
-                    "high" => "next",
-                    _ => "backlog",
-                }
-                .to_string(),
-            ),
-            profile: profile.into(),
-            project: project.map(String::from),
-            owner: Some(owner.into()),
-            version: Some("v0.1.0".into()),
-            state: "open".into(),
-            priority: prio.into(),
-            row_text: text.into(),
-            title: hub_core::display::Shown::title(text),
-            sheet: format!("/v/{profile}/{}/{owner}.md", project.unwrap_or_default()),
-            raw_line: format!("- [ ] {text}"),
-            ..Default::default()
-        };
         Feed {
             day: "2026-11-04".into(),
             projects: vec![
@@ -713,16 +728,17 @@ pub(crate) mod tests {
                 },
             ],
             rows: vec![
-                row("personal", Some("garden"), "human", "low", "water the beds"),
-                row("bnb", Some("demo"), "human", "urgent", "fix the menu"),
-                row("bnb", Some("demo"), "agent", "high", "sweep the logs"),
+                sheet_row("personal", Some("garden"), "human", "low", "water the beds"),
+                sheet_row("bnb", Some("demo"), "human", "urgent", "fix the menu"),
+                sheet_row("bnb", Some("demo"), "agent", "high", "sweep the logs"),
             ],
-            done: vec![Row {
-                state: "done".into(),
-                section_id: Some("done".into()),
-                closed: Some("2026-11-03".into()),
-                prs: vec!["63".into()],
-                ..row("bnb", Some("demo"), "agent", "high", "ship the title")
+            done: vec![{
+                let mut r = sheet_row("bnb", Some("demo"), "agent", "high", "ship the title");
+                r.wire.state = "done".into();
+                r.wire.section = Some("done".into());
+                r.wire.closed = Some("2026-11-03".into());
+                r.wire.prs = vec!["63".into()];
+                r
             }],
             focus: vec![tasks::FocusOpen {
                 profile: "bnb".into(),
@@ -799,7 +815,7 @@ pub(crate) mod tests {
         assert!(at("TITLE") > at("AREA") && at("AREA") > at("TYPE"), "{s}");
         assert!(text(&f, &v, 160).contains("v0.1.0"));
         // j/k follow the page's order, not the feed's.
-        let order: Vec<&str> = shown(&f, &v).iter().map(|r| r.row_text.as_str()).collect();
+        let order: Vec<&str> = shown(&f, &v).iter().map(|r| r.wire.text.as_str()).collect();
         assert_eq!(order, ["fix the menu", "sweep the logs", "water the beds"]);
         let (_, line) = page(&f, &v, Palette { no_color: true }, 120);
         // heading, chips, status, focus count, blank, table header, then the first row.
@@ -853,7 +869,7 @@ pub(crate) mod tests {
         v.key(key('/'), Some(&f), 10);
         typed(&mut v, &f, "owner:agent");
         enter(&mut v, &f);
-        assert_eq!(shown(&f, &v)[0].row_text, "sweep the logs");
+        assert_eq!(shown(&f, &v)[0].wire.text, "sweep the logs");
         assert!(
             text(&f, &v, 120).contains("1 row on tree, 1 on done;"),
             "the open agent row, and the closed one on its own chip"
@@ -882,7 +898,7 @@ pub(crate) mod tests {
         assert_eq!(v.table.view.sort, "priority");
         assert!(text(&f, &v, 120).contains("PRIORITY v"));
         v.key(key('S'), Some(&f), 10);
-        assert_eq!(shown(&f, &v)[0].row_text, "water the beds");
+        assert_eq!(shown(&f, &v)[0].wire.text, "water the beds");
         assert!(matches!(v.key(key('s'), Some(&f), 10), Ask::Write(..)));
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
         assert_eq!(
@@ -992,7 +1008,7 @@ pub(crate) mod tests {
     fn move_edit_and_the_version_keys_carry_the_rows_raw_line() {
         let f = fixture();
         let mut v = every_owner();
-        assert_eq!(v.selected(&f).unwrap().row_text, "fix the menu");
+        assert_eq!(v.selected(&f).unwrap().wire.text, "fix the menu");
 
         v.key(key('m'), Some(&f), 10);
         typed(&mut v, &f, "garden v0.2.0");
@@ -1113,7 +1129,7 @@ pub(crate) mod tests {
         let mut fewer = fixture();
         fewer.rows.remove(1);
         v.reselect(was, &fewer);
-        assert_eq!(v.selected(&fewer).unwrap().row_text, "sweep the logs");
+        assert_eq!(v.selected(&fewer).unwrap().wire.text, "sweep the logs");
         v.reselect(None, &Feed::default());
         assert_eq!(v.table.sel, 0);
     }
@@ -1121,9 +1137,9 @@ pub(crate) mod tests {
     #[test]
     fn one_project_wraps_its_rows_whole_and_t_tags_the_selected_one() {
         let mut f = fixture();
-        f.rows[1].row_text = "fix the menu so the back button maps".into();
-        f.rows[1].title = hub_core::display::Shown::title(&f.rows[1].row_text);
-        f.rows[1].size = Some("m".into());
+        f.rows[1].wire.text = "fix the menu so the back button maps".into();
+        f.rows[1].title = hub_core::display::Shown::title(&f.rows[1].wire.text);
+        f.rows[1].wire.size = Some("m".into());
         let mut v = TaskView {
             project: Some(("bnb".into(), "demo".into())),
             ..Default::default()
@@ -1199,13 +1215,13 @@ pub(crate) mod tests {
     fn the_preview_shows_the_selected_row_whole_with_what_the_table_leaves_out() {
         let mut f = fixture();
         let r = &mut f.rows[1];
-        r.id = Some("bnb-7".into());
-        r.size = Some("m".into());
-        r.tags = vec!["p1".into(), "size/m".into()];
-        r.since = Some("2026-10-27".into());
-        r.marker = Some("carried:3 id:bnb-7".into());
-        r.line = 36;
-        r.row_text = "fix the menu so the back button returns to the map".into();
+        r.wire.id = Some("bnb-7".into());
+        r.wire.size = Some("m".into());
+        r.wire.tags = vec!["p1".into(), "size/m".into()];
+        r.wire.since = Some("2026-10-27".into());
+        r.wire.marker = Some("carried:3 id:bnb-7".into());
+        r.wire.line = 36;
+        r.wire.text = "fix the menu so the back button returns to the map".into();
         let l: Vec<String> = preview(&f.rows[1], Palette { no_color: true }, 30)
             .iter()
             .map(plain)

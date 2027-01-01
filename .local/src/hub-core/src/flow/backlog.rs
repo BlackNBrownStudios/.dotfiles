@@ -133,19 +133,19 @@ fn cells(r: &Row) -> Vec<Cell> {
     } else {
         Tone::Plain
     };
-    let project = r.project.clone().unwrap_or_default();
+    let project = r.wire.project.clone().unwrap_or_default();
     // The key and task cells open the task's page.
     let task = r.task_key().map(|k| Link::to(Kind::Row, k).href());
     let board = BoardAt {
-        profile: r.profile.clone(),
+        profile: r.wire.profile.clone(),
         project: project.clone(),
         owner: r.who().to_string(),
-        raw: r.raw_line.clone(),
-        id: r.id.clone().unwrap_or_default(),
-        priority: r.priority.clone(),
+        raw: r.wire.raw.clone(),
+        id: r.wire.id.clone().unwrap_or_default(),
+        priority: r.wire.priority.clone(),
         held: r.held(),
     };
-    let block = if r.priority == "urgent" {
+    let block = if r.wire.priority == "urgent" {
         Tone::Bad
     } else {
         Tone::Warn
@@ -158,7 +158,7 @@ fn cells(r: &Row) -> Vec<Cell> {
         },
         Cell {
             href: task.clone(),
-            ..Cell::new(r.id.as_deref().unwrap_or(""))
+            ..Cell::new(r.wire.id.as_deref().unwrap_or(""))
         },
         Cell {
             href: task,
@@ -187,6 +187,7 @@ fn cells(r: &Row) -> Vec<Cell> {
 mod tests {
     use super::*;
     use crate::table::Row as _;
+    use agent_core::board_feed;
 
     /// The table's columns are the task rows' own, so the web's search and sort keys name them.
     #[test]
@@ -199,10 +200,10 @@ mod tests {
     /// The key and task cells open the task's page; the other cells keep their own links.
     #[test]
     fn the_key_and_task_open_the_task_page() {
-        let r = Row {
+        let r = Row::from(board_feed::Row {
             id: Some("ar-6518".into()),
-            ..Row::default()
-        };
+            ..Default::default()
+        });
         let c = cells(&r);
         let page = Some("#projects/rows/ar-6518");
         assert_eq!((c[2].href.as_deref(), c[3].href.as_deref()), (page, page));
