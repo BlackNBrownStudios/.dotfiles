@@ -26,7 +26,7 @@ pub fn section(
     rows: &[&Row],
     view: Option<Summary>,
     cands: Result<&Candidates, &str>,
-    now: chrono::DateTime<chrono::Local>,
+    now: i64,
 ) -> Section {
     let (head, mut parts) = facts(cands, now);
     parts.push(Part::Keys {
@@ -43,10 +43,7 @@ pub fn section(
 /// The head (the auto count, as of the snapshot's time, warn on an urgent row blocked) and the
 /// lines over the table: urgent rows blocked, each reason rows are, the projects worked on today
 /// that no worker covers; or the read's error.
-fn facts(
-    cands: Result<&Candidates, &str>,
-    now: chrono::DateTime<chrono::Local>,
-) -> (Head, Vec<Part>) {
+fn facts(cands: Result<&Candidates, &str>, now: i64) -> (Head, Vec<Part>) {
     let head = |count, tone, says| Head {
         name: Shown::note("Candidates"),
         count,

@@ -14,6 +14,9 @@
 //!
 //! A runner with no run in the window is an empty `runs`, not an error; an unknown name is.
 
+use agent_core::day;
+use fleet_base::clock;
+
 use super::*;
 use crate::display::{Notes, Shown};
 use crate::outbox::Step;
@@ -562,12 +565,10 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
         }
     };
     mine.sort_by_key(|j| std::cmp::Reverse(j.finished));
-    let today = local_day(at);
     let mut days: Vec<Day> = (0..RUN_DAYS)
         .rev()
-        .filter_map(|i| today.map(|d| d - chrono::Days::new(i as u64)))
-        .map(|d| Day {
-            day: d.format("%m-%d").to_string(),
+        .map(|i| Day {
+            day: month_day(at, i),
             ..Default::default()
         })
         .collect();
@@ -575,10 +576,9 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
     for j in &mine {
         total += 1;
         failed += u32::from(j.ok == Some(false));
-        let Some(d) = j.finished.and_then(local_day) else {
+        let Some(key) = j.finished.map(|t| month_day(t, 0)) else {
             continue;
         };
-        let key = d.format("%m-%d").to_string();
         if let Some(b) = days.iter_mut().find(|b| b.day == key) {
             b.runs += 1;
             b.failed += u32::from(j.ok == Some(false));
@@ -592,8 +592,11 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
     (mine, total, older, failed, days, since)
 }
 
-fn local_day(t: i64) -> Option<chrono::NaiveDate> {
-    Local.timestamp_opt(t, 0).single().map(|d| d.date_naive())
+/// The local day `back` days before the one holding `t`, as `MM-DD`.
+fn month_day(t: i64, back: i64) -> String {
+    let today = clock::local_day(t);
+    let on = day::parse(&today).map_or(today, |d| day::text(day::add(d, -back)));
+    crate::text::short_day(&on).to_string()
 }
 
 /// The run in flight, from the `run` sidecar agentctl writes at a start and removes at the stop:
@@ -937,9 +940,7 @@ mod tests {
     }
 
     fn iso(t: i64) -> String {
-        DateTime::<chrono::Utc>::from_timestamp(t, 0)
-            .unwrap()
-            .to_rfc3339()
+        clock::utc_iso(t)
     }
 
     fn ledger(

@@ -545,7 +545,7 @@ impl Card {
             Some(_) => self.held += 1,
             None => {
                 self.queued += 1;
-                self.oldest_ready_min = self.oldest_ready_min.max(i.ready_min(now));
+                self.oldest_ready_min = self.oldest_ready_min.max(i.ready_min(now.timestamp()));
             }
         }
     }
@@ -1300,7 +1300,7 @@ fn gather_read<R: Runner + Sync>(
 /// The 7-day board flow ending today from the day-log records in `daylog`
 /// (`boards::daylog_dir`): one read per projects load, never per draw.
 pub fn board_flow(daylog: &std::path::Path) -> crate::board_flow::Flows {
-    crate::board_flow::read(daylog, chrono::Local::now().date_naive())
+    crate::board_flow::read(daylog, agent_core::day::today())
 }
 
 /// The cards ([`build`]) with the board's 7-day flow joined, which the Projects card's Growing

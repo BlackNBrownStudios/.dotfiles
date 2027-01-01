@@ -1,5 +1,8 @@
 //! The release windows the board feed carries and the Sprints table drawn from them.
 
+use agent_core::day;
+use jiff::civil::{DateTime, Time};
+use jiff::SignedDuration;
 use serde::Serialize;
 
 use crate::display::Shown;
@@ -110,33 +113,33 @@ pub const SPRINT_HEADS: [(&str, &str); 8] = [
 ];
 
 /// `MM-DD HH:MM` of a `YYYY-MM-DDTHH:MM`.
-fn short_moment(m: &chrono::NaiveDateTime) -> String {
-    m.format("%m-%d %H:%M").to_string()
+fn short_moment(m: &DateTime) -> String {
+    m.strftime("%m-%d %H:%M").to_string()
 }
 
-fn parse_moment(s: Option<&str>) -> Option<chrono::NaiveDateTime> {
-    chrono::NaiveDateTime::parse_from_str(s?, "%Y-%m-%dT%H:%M").ok()
+fn parse_moment(s: Option<&str>) -> Option<DateTime> {
+    DateTime::strptime("%Y-%m-%dT%H:%M", s?).ok()
 }
 
 /// A window's clock: when it ends, and its times at a moment, read the one way both surfaces show.
 pub trait SprintClock {
     /// The moment the sprint ends: its cut, else the end of its due day.
-    fn end(&self) -> Option<chrono::NaiveDateTime>;
+    fn end(&self) -> Option<DateTime>;
     /// Its start, cut, time left and projected finish at `now`.
-    fn times(&self, now: chrono::NaiveDateTime) -> SprintTimes;
+    fn times(&self, now: DateTime) -> SprintTimes;
 }
 
 impl SprintClock for SprintLine {
-    fn end(&self) -> Option<chrono::NaiveDateTime> {
+    fn end(&self) -> Option<DateTime> {
         parse_moment(self.cut.as_deref()).or_else(|| {
-            let due = chrono::NaiveDate::parse_from_str(self.due.as_deref()?, "%Y-%m-%d").ok()?;
-            (due + chrono::Duration::days(1)).and_hms_opt(0, 0, 0)
+            let due = day::parse(self.due.as_deref()?)?;
+            Some(day::at(day::add(due, 1), Time::midnight()))
         })
     }
 
     /// The one place either surface reads them. The finish is an estimate: the open weight over
     /// the project's 7-day shipped rate, and no estimate at all when that rate is 0.
-    fn times(&self, now: chrono::NaiveDateTime) -> SprintTimes {
+    fn times(&self, now: DateTime) -> SprintTimes {
         let start = parse_moment(self.start.as_deref());
         let started = start
             .or_else(|| parse_moment(self.locked.as_deref()))
@@ -153,7 +156,7 @@ impl SprintClock for SprintLine {
         };
         let left = end.map_or_else(
             || "-".to_string(),
-            |e| match (e - now).num_minutes() {
+            |e| match e.duration_since(now).as_mins() {
                 _ if self.queued => "queued".to_string(),
                 _ if e <= now => "over".to_string(),
                 0 => "<1m".to_string(),
@@ -165,14 +168,14 @@ impl SprintClock for SprintLine {
         let finish_at = (self.remaining_weight > 0 && self.rate_per_hour > 0.0).then(|| {
             let mins = (f64::from(self.remaining_weight) / self.rate_per_hour * 60.0).ceil();
             let from = start.filter(|s| self.queued && *s > now).unwrap_or(now);
-            from + chrono::Duration::minutes(mins.min(1e7) as i64)
+            from.saturating_add(SignedDuration::from_mins(mins.min(1e7) as i64))
         });
         let finish = match finish_at {
             // A feed from a notes that predates the weights reads 0 weight with rows still open:
             // no data, never done.
             _ if self.done >= self.committed => "done".to_string(),
             None => crate::reading::NO_DATA.to_string(),
-            Some(f) if f.date() == now.date() => format!("~{}", f.format("%H:%M")),
+            Some(f) if f.date() == now.date() => format!("~{}", f.strftime("%H:%M")),
             Some(f) => format!("~{}", short_moment(&f)),
         };
         SprintTimes {

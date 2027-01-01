@@ -606,7 +606,7 @@ mod tests {
             {"repo": ".dotfiles", "project": "dotfiles", "merged_at": "2026-11-03T16:07:38Z"},
             {"repo": "trader", "project": "trader", "merged_at": "2026-11-03T17:04:06Z"}
         ]});
-        let g = hub_core::boards::merges_by_hour(&rec, &chrono::Utc);
+        let g = hub_core::boards::merges_by_hour(&rec, &jiff::tz::TimeZone::UTC);
         let mut r = rail();
         r.open_key = "done".into();
         let t: Vec<String> = lines(&r, &LineView::default(), true, Some(&g), P, 80)
