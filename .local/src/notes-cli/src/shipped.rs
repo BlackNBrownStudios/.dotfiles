@@ -94,7 +94,7 @@ impl Family {
     /// when the checkout has fetched it: no tag of this repo ever holds it. `git tag --contains`
     /// fails on a commit the checkout does not have, and this repo's is a merge no fetched tag
     /// holds yet (the roll fetches tags only), so it waits as `Untagged`. Why: the playground's
-    /// checkout fetches unity-core, whose rows read as untagged and waited forever (ar-5591).
+    /// checkout fetches unity-core, whose rows read as untagged and waited forever.
     pub(crate) fn shipped(&self, commit: &str, pr_repo: Option<&str>) -> Shipped {
         if pr_repo.is_some_and(|r| repo_name(r) != self.name) {
             return Shipped::Elsewhere;

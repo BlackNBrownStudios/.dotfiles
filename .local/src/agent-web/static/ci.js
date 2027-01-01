@@ -358,8 +358,6 @@ const shutSuite = () => Object.assign(cas, { run: null, tier: "", suite: "", key
 // the same name.
 const suiteOf = (key) => { const [run, tier, ...file] = key.split("|"); return { run: Number(run), tier, suite: file.join("|") }; };
 const testTime = (s) => (s >= 60 ? secs(s) : s > 0 ? `${s.toFixed(s < 10 ? 2 : 0)}s` : "-");
-// A test case's result (hub_core::junit: passed, failed, quarantined, skipped) as its pill's level.
-const testLevel = (result) => (result === "failed" ? "bad" : result === "quarantined" ? "warn" : result === "passed" ? "ok" : "neutral");
 
 // The opened suite's tests, failed first, under their result tiles and search, across the lane's
 // `n` columns.
@@ -370,7 +368,7 @@ function suiteDetail(key, n) {
 }
 
 function casesBody(d) {
-  const lines = d.cases.map((t) => `<div class="cline">${statePill(t.result, testLevel(t.result))} ${dotted(t.name)} <span class="muted">${testTime(t.time)}</span>` +
+  const lines = d.cases.map((t) => `<div class="cline">${statePill(t.result, t.level)} ${dotted(t.name)} <span class="muted">${testTime(t.time)}</span>` +
     (t.message ? `<pre class="joblog">${esc(t.message)}</pre>` : "") + `</div>`).join("");
   return lines || `<div class="muted">${d.table.total ? "No test matches." : "No tests in this suite."}</div>`;
 }

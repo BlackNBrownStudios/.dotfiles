@@ -146,7 +146,7 @@ impl Pass {
     /// One `ptask file`, counted, `filed_id` the first row it wrote (or the open row a twin or
     /// `--dup` joined). 0, or GATE_RC (`gate_why` notes' words) and DOOR_RC (`door_why`) for the
     /// caller to leave or keep the line, recording nothing; else 1, the refusal recorded. The row
-    /// is linked and regated on the board it was filed on, `--project`'s else `p`'s (ar-9700).
+    /// is linked and regated on the board it was filed on, `--project`'s else `p`'s.
     pub(super) fn file_line(&mut self, p: &str, raw: &str, text: &str, args: &[String]) -> i32 {
         let on = Some(opt_arg("--project", args))
             .filter(|o| !o.is_empty())
@@ -218,7 +218,7 @@ impl Pass {
 
     /// A row written with the detail `item: <slug>` is agent-queue's story row for an item that
     /// ran with none, so `agent-queue link` marks it. A row for an item that already works another
-    /// row is a second copy of its story, so it is dropped (ar-8254, ar-8401): that other row then
+    /// row is a second copy of its story, so it is dropped: that other row then
     /// stands for it in `filed_id` (empty on another board).
     fn link_item(&mut self, p: &str, out: &str) {
         let item = Ere::new("^ {4,}item: ([a-z0-9][a-z0-9.-]*)$");
@@ -271,7 +271,7 @@ impl Pass {
 
     /// A line filed with `#from/<slug>` is the prerequisite the rows gated `#outbox/<slug>` wait
     /// on, so they now wait `#after/<id>` (`agent-queue outbox-filed`); a `#why/blocks-work` line
-    /// is passed as the blocker (ar-9166). A failed move says so and never fails the filing.
+    /// is passed as the blocker. A failed move says so and never fails the filing.
     fn regate_outbox(&mut self, p: &str, raw: &str, id: &str) {
         let slug = super::route::follow_up_of(raw);
         if slug.is_empty() || id.is_empty() {

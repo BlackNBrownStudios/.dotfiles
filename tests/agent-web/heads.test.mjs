@@ -106,7 +106,6 @@ test("negative control: an inner page with no pageHead of its title is refused",
 // marker in one file excuses no other. `qadd` was the inline composer's class, gone with epic
 // ar-6924.
 const PRIMARY_IN_PLACE = [
-  [["alerts.js", "settings-live.js"], /class="capask"/, "the second click a dangerous action asks (rule 7), the one action of its prompt"],
   [["flow.js", "settings-live.js"], /class="toast"/, "a toast's Undo, the one action of the toast"],
   [["home.js"], /\bdata-accept=/, "a proposal row's Accept beside its Reject: the row's yes, not a form"],
   [["queue.js"], /\bdata-open=/, "an active queue item's Open session, its one way to the session"],

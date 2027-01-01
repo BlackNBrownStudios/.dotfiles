@@ -305,7 +305,7 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
         )?;
     }
     if !a.running {
-        let mut e = Eval::new(w);
+        let e = Eval::new(w);
         out.under_way = admit::land_step(a.caller_item, a.title, a.line, a.pr, |r| e.pr_state(r));
     }
     if !a.running && (!a.held.is_empty() || !a.pull || !a.from.starts_with("board:")) {

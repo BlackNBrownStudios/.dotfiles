@@ -1,8 +1,8 @@
-//! the rows triage shows its model for a session's follow-up (ar-11563)
+//! the rows triage shows its model for a session's follow-up
 
 use super::*;
 
-/// Triage's shortlist, as ids (ar-11563).
+/// Triage's shortlist, as ids.
 fn closest_ids(board: &str, text: &str) -> Vec<String> {
     closest(board, text, 10)
         .into_iter()
