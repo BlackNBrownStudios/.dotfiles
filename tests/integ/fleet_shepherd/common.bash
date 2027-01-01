@@ -15,7 +15,8 @@ setup() {
   export FLEET_STATE_FILE="$HOME/state.json" FLEET_SHEPHERD_DIR="$HOME/.agent/shepherd"
   # every run may start a pass; the debounce has its own test
   agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 0
-  export SHLOG="$FLEET_SHEPHERD_DIR/log.d/live-${FLEET_HOST:-$(uname -n | cut -d. -f1)}.md" # this machine's segment of log.md
+  export FLEET_HOST=here # the name fleet_ssh_here gives this machine too, so a test that calls it keeps its log
+  export SHLOG="$FLEET_SHEPHERD_DIR/log.d/live-$FLEET_HOST.md" # this machine's segment of log.md
   mkdir -p "$FLEET_SHEPHERD_DIR/log.d" "$HOME/.config/agentctl"
   # The shepherd runs agent-queue, claude-acct and agent-ask in its own process (src/kept.rs): this puts a stub of one in its place there too.
   export FLEET_TOOL_STUBS="$SANDBOX/bin"

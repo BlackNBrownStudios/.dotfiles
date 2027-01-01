@@ -125,9 +125,11 @@ EOF
   version "$BATS_TEST_TMPDIR/all" '.close = {verdict: "now", why: "quiet 90m, nothing to land"}'
   # HEAD of a repo holding just what HEAD's binary reads beside itself: CI's checkout is a partial clone with
   # no network in the test container, so `git archive` of this repo cannot fetch the blobs it skipped.
-  local rev="$BATS_TEST_TMPDIR/rev" f
-  f=src/fleet/src/sessions/defaults.conf
+  # A binary knows its checkout by .local/lib (fleet-base checkout.rs), which git keeps only with a file in it.
+  local rev="$BATS_TEST_TMPDIR/rev" f=src/fleet/src/sessions/defaults.conf
   install -D "$REPO_ROOT/.local/$f" "$rev/.local/$f"
+  mkdir "$rev/.local/lib"
+  : > "$rev/.local/lib/any"
   git init -q "$rev"
   git -C "$rev" add -A
   git -C "$rev" -c user.name=t -c user.email=t@example.invalid commit -qm flow
