@@ -2,6 +2,7 @@
 //! and dropped. A drop is the report's `dropped: <why> <day> by <who>` frontmatter line.
 
 use super::*;
+use agent_core::day::{self, Day};
 
 #[derive(clap::Subcommand)]
 pub enum StoreCmd {
@@ -71,7 +72,7 @@ pub fn run(p: &Profile, log: &Logger, cmd: StoreCmd, now: DateTime<FixedOffset>)
 
 impl Entry {
     /// The why, day and who of the drop's stamp.
-    fn drop_parts(&self) -> (String, Option<NaiveDate>, String) {
+    fn drop_parts(&self) -> (String, Option<Day>, String) {
         let words: Vec<String> = self
             .dropped
             .split_whitespace()
@@ -84,7 +85,7 @@ impl Entry {
     /// id before the title, `-` for an undated stamp.
     pub(super) fn dropped_tsv(&self) -> String {
         let (why, on, by) = self.drop_parts();
-        let on = on.map_or_else(|| "-".into(), |d| d.format("%Y-%m-%d").to_string());
+        let on = on.map_or_else(|| "-".into(), day::text);
         format!("{on}\t{by}\t{why}\t{}\t{}", self.id(), self.title)
     }
 
@@ -94,7 +95,7 @@ impl Entry {
             "id": self.id(),
             "title": self.title,
             "why": why,
-            "day": on.map(|d| d.format("%Y-%m-%d").to_string()),
+            "day": on.map(day::text),
             "by": by,
             "path": self.path.display().to_string(),
         })

@@ -1089,8 +1089,9 @@ EOS
   assert_failure
   assert_output --partial 'add failed for check(watch): links'
   assert_output --partial '1 queued as red fixes'
-  # the failed write is the last line, which fleet-dispatch names a failed triage by (ar-5583)
-  assert_equal "${lines[-1]}" 'fleet-bench: board write failed for check(watch): links tripped since'
+  # the failed write is the last line before the timing line (ar-13231), which fleet-dispatch names a failed triage by (ar-5583)
+  assert_regex "${lines[-1]}" '^fleet-bench: triage: timing '
+  assert_equal "${lines[-2]}" 'fleet-bench: board write failed for check(watch): links tripped since'
   run grep -c 'fix(logs): alpha error' "$BOARD"
   assert_output 1
   run cat "$PLOG"
@@ -1110,7 +1111,7 @@ EOS
   rm -f "$log"
   BENCH_UPSERT_LOCK_WAIT=x run "$SUBJECT_TRIAGE" triage
   assert_failure
-  assert_regex "${lines[-1]}" 'BENCH_UPSERT_LOCK_WAIT is "x", not a whole number\)?$'
+  assert_regex "${lines[-2]}" 'BENCH_UPSERT_LOCK_WAIT is "x", not a whole number\)?$'
   [ ! -s "$BOARD.home" ]
   # a WORKED or NOOP would reset the bad streak that pages (the review of #7950)
   run grep -E 'outcome=(WORKED|NOOP)' "$log"

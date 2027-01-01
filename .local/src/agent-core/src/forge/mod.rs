@@ -9,6 +9,7 @@
 
 pub mod api;
 pub mod remote;
+pub mod token;
 
 /// A commit's sha, or 7 or more characters of one.
 pub fn is_sha(s: &str) -> bool {

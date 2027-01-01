@@ -51,7 +51,7 @@ fn event_gate(tag: &str) -> bool {
 }
 
 /// The passes.jsonl gate of a pass the weekly pace held: claude-acct's verdict, cut by dispatch/pass_lines.rs
-/// (fleet-dispatch lib/pass.sh) to its first clause.
+/// to its first clause.
 const PACE_GATE: &str = "no account has room";
 
 /// The holds that stop every start: `runners` keeps fleet-dispatch's unit from running at all
