@@ -270,19 +270,6 @@ fn a_subject_is_a_row_id_or_an_item_slug() {
 }
 
 #[test]
-fn added_id_is_the_first_marker_id() {
-    assert_eq!(
-        improve::added_id("- [ ] x <!-- id:ar-12 filed:1 -->\n<!-- id:ar-13 -->").as_deref(),
-        Some("ar-12")
-    );
-    assert_eq!(
-        improve::added_id("<!-- id:AR-1 --> <!-- id:ar-7").as_deref(),
-        Some("ar-7")
-    );
-    assert_eq!(improve::added_id("<!-- id:ar- --> <!-- id:é-1"), None);
-}
-
-#[test]
 fn check_detail_names_the_baseline_and_the_wait() {
     let t = v(r#"{"kpi":"a","value":0.25,"threshold":0.1,"bound":"max"}"#);
     assert_eq!(

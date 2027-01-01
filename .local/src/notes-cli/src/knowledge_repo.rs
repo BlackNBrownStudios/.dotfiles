@@ -33,7 +33,7 @@ const LEDGER: &str = "repo-docs.tsv";
 
 /// Days a doc the model read and rejected waits before a change to it makes it pending again.
 /// Provisional: 22 of 72 repo-doc reads in the first nine nights (2026-11-20 to 11-30) were
-/// re-reads of a changed README or index, every one rejected (ar-8049).
+/// re-reads of a changed README or index, every one rejected.
 // mechanism: the backoff of a re-read, one bound the ledger code needs; the night's volume is REPO_DOCS_PER_NIGHT
 const REJECTED_RETRY_DAYS: i64 = 30;
 

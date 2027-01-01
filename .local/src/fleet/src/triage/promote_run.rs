@@ -736,7 +736,7 @@ impl Run<'_> {
             return Some(false);
         }
         if raw.starts_with("- [/]") {
-            let done = family::row_id(raw).is_some_and(|id| {
+            let done = agent_core::sheet_rows::row_id(raw).is_some_and(|id| {
                 self.items
                     .items()
                     .iter()

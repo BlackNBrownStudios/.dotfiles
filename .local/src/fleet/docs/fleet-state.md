@@ -94,7 +94,7 @@ The same read is published beside the document as `worker-panel.json` (`{at, ttl
 | `claude-acct` (`src/acct/lives.rs:others`, other machines' sessions on an account) | `generated_epoch` and `silent` (stale, or a silent machine: no working cost is published), and per session with a `host`: `account`, `harness`, `activity`, `idle_min`, `model` |
 | `fleet-bench sample` (agent-core `fleet_state.rs:fresh`) | `generated_epoch` (stale makes the sample BLOCKED), and per session its progress fields |
 | `sessions preflight` (`fleet/src/session_registry/preflight/`) | `vocab`, and per session `session_id`, `cwd`, `project`, `host`, `bucket` |
-| hub and agent-web Sessions tab | the whole document, plus `~/.agent/shepherd/watch.log` for the change feed |
+| hub and agent-web Sessions tab | the whole document, plus the segments of `~/.agent/shepherd/watch.log` (`watch.d/`) for the change feed |
 | agent-panel `rows --sort`, the phone widget | `vocab` |
 | the shepherd (`kblab shepherd list`), In flight, agent-web `etaText` | `overdue` and `eta` per session; `unreadable` |
 | hub-core `capacity`, hub Sessions BY column | `by` per session |
