@@ -60,7 +60,7 @@ allowed() { run on "$1"; assert_success; assert_output ''; }
 
 @test "the real deny lists refuse a force push wherever the flag sits, and a +refspec (ar-13486)" {
   # Both files: the work-safe core and the fleet file. Claude reads each entry with the same glob meaning.
-  local home
+  local home c
   for home in "$ROOT/.claude" "$ROOT/.claude/fleet"; do
     export CLAUDE_HOME="$home"
     denied 'git push --force' 'git push --force*'
@@ -70,14 +70,16 @@ allowed() { run on "$1"; assert_success; assert_output ''; }
     denied 'git push -u origin x --force-if-includes' 'git push * --force*'
     denied 'git push origin -f' 'git push * -f*'
     denied 'cd /x && git push origin x -f' 'git push * -f*'
-    denied 'git push -uf origin x' 'git push -uf*'
-    denied 'git push origin -uf x' 'git push * -uf*'
+    for c in u v q n; do # Claude's globs have no character class, so each pair is its own entry
+      denied "git push -${c}f origin x" "git push* -${c}f*"
+      denied "git push origin x -${c}f" "git push* -${c}f*"
+      denied "git -C /x push -${c}f origin x" "git -* push* -${c}f*"
+    done
     denied 'git push origin +x' 'git push *+*'
     denied 'git push origin "+HEAD:refs/heads/x"' 'git push *+*'
     denied 'git -C /x push --force' 'git -* push* --force*'
     denied 'git -C /x push origin x --force-with-lease' 'git -* push* --force*'
     denied 'git -C /x push origin x -f' 'git -* push* -f*'
-    denied 'git -C /x push -uf origin x' 'git -* push* -uf*'
     denied 'git -c a.b=c push origin +x' 'git -* push *+*'
   done
 }
