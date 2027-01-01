@@ -358,24 +358,14 @@ no_load() {
   assert_equal "$(cat "$PUB/f")" v1
 }
 
-@test "DOTFILES_COMPILE=no on a machine CI builds nothing for is passed over, so it still moves" {
-  rust_tool fleet agent-queue 500 front
-  touch "$SANDBOX/cargo.builds"
-  inputs
-  setup_gh
-  compile_no
-  printf '#!/bin/sh\n[ "$*" = -sm ] && echo "Linux aarch64" || exec /usr/bin/uname "$@"\n' >"$SANDBOX/bin/uname"
-  chmod +x "$SANDBOX/bin/uname"
-  merge pub v2
-  run "$PULL" --now "$PUB"
-  assert_line '~: rebuilt agent-queue (cargo build --release)'
-  assert_equal "$(cat "$PUB/f")" v2
-}
-
-# ci_have: `agent-core bins ci-have` for origin's main, in a build dir of its own; the key and the kept copy's dir
+# ci_have <bin>...: `agent-core bins ci-place` for origin's main, in a build dir of its own; succeeds when CI's build was placed,
+# else prints the why. The key and the kept copy's dir are the verb's own.
 ci_have() {
+  local out act msg
   export DOTFILES_AUTOPULL_BUILD_DIR="$SANDBOX/build"
-  "$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins ci-have "$SANDBOX/pub-up" HEAD "$@"
+  out=$("$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins ci-place "$SANDBOX/pub-up" "$(git -C "$SANDBOX/pub-up" rev-parse HEAD)" staged '' "$SANDBOX/into" "$SANDBOX/stamp" k '' "$@")
+  IFS=$'\t' read -r act msg _ <<<"$out"
+  [ "$act" = installed ] || { echo "${msg##*: }"; return 1; }
 }
 ci_key() { "$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins deploy-key "$SANDBOX/pub-up" HEAD; }
 

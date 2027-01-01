@@ -33,16 +33,22 @@ fn paths_at(checkout: &str, rev: &str) -> Option<Vec<String>> {
 
 /// What names the machine kind in a key.
 fn kind(deploy: bool) -> Vec<u8> {
-    let mut cmd = if deploy {
-        let mut c = std::process::Command::new("uname");
-        c.arg("-sm");
-        c
-    } else {
-        let mut c = std::process::Command::new("rustc");
-        c.arg("-vV");
-        c
-    };
-    cmd.stdin(std::process::Stdio::null())
+    if deploy {
+        // `uname -sm`, which the workflow's key step prints too (Linux x86_64 is the one kind CI builds for)
+        let os = match std::env::consts::OS {
+            "linux" => "Linux",
+            "macos" => "Darwin",
+            o => o,
+        };
+        let arch = match (os, std::env::consts::ARCH) {
+            ("Darwin", "aarch64") => "arm64",
+            (_, a) => a,
+        };
+        return format!("{os} {arch}\n").into_bytes();
+    }
+    let mut cmd = std::process::Command::new("rustc");
+    cmd.arg("-vV")
+        .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     fleet_base::output(&mut cmd)
         .map(|o| o.stdout)

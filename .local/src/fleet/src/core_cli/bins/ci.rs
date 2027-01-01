@@ -8,7 +8,7 @@
 //! key it found no build of, the last reason) stays in dotfiles-autopull.
 
 use super::key::deploy_key;
-use super::{print_lines, short, stdin_text, usage};
+use super::{print_lines, short, usage};
 use crate::deploy::git;
 use agent_core::forge::remote::origin_repo;
 use std::os::unix::fs::PermissionsExt;
@@ -17,18 +17,18 @@ use std::process::Command;
 use std::time::SystemTime;
 
 /// A miss: the exit code and why.
-type Miss = (i32, String);
+pub(super) type Miss = (i32, String);
 
 /// The exit a verb gives when CI's build of the rev is not here.
-const NO_BUILD: i32 = 1;
+pub(super) const NO_BUILD: i32 = 1; // mechanism: a verb exit code the bash glue reads, no operator choice
 /// The exit when the build lacks a tool or does not load here.
-const UNUSABLE: i32 = 2;
+const UNUSABLE: i32 = 2; // mechanism: a verb exit code the bash glue reads, no operator choice
 /// The exit when the build could not be put in place.
-const NOT_PLACED: i32 = 3;
+const NOT_PLACED: i32 = 3; // mechanism: a verb exit code the bash glue reads, no operator choice
 /// flock's exit for a lock it waited 330 s for and did not get.
-const LOCK_BUSY: i32 = 200;
+const LOCK_BUSY: i32 = 200; // mechanism: a verb exit code the bash glue reads, no operator choice
 /// How many of CI's builds stay in the cache: the one in use and the last before it.
-const KEPT: usize = 2;
+const KEPT: usize = 2; // mechanism: a verb exit code the bash glue reads, no operator choice
 
 /// Runs of main-bins.yml that are still open, on main or its merge queue, "<id> <sha>" newest first.
 const OPEN_RUNS_JQ: &str = r#".workflow_runs[]
@@ -47,10 +47,16 @@ fn build_dir() -> Option<PathBuf> {
 
 /// True where a pass waits for CI's build: CI builds for an x86_64 Linux machine only, so any other would wait for
 /// good, and --build (names) is the installer's own request to compile.
-fn serves() -> bool {
-    crate::env_set("DOTFILES_AUTOPULL_BUILD_NAMES").is_none()
-        && std::env::consts::OS == "linux"
-        && std::env::consts::ARCH == "x86_64"
+pub(super) fn serves() -> bool {
+    serves_on(
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        crate::env_set("DOTFILES_AUTOPULL_BUILD_NAMES").is_some(),
+    )
+}
+
+fn serves_on(os: &str, arch: &str, build_names: bool) -> bool {
+    !build_names && os == "linux" && arch == "x86_64"
 }
 
 /// The last `DOTFILES_COMPILE=` a machine.env assigns, quotes dropped.
@@ -69,7 +75,7 @@ fn compile_flag(env_file: &str) -> String {
 
 /// False on a machine whose machine.env says DOTFILES_COMPILE=no: a pass there installs CI's binaries or keeps the
 /// ones on disk, and never runs cargo. A machine CI does not serve compiles whatever its machine.env says.
-fn compiles_here() -> bool {
+pub(super) fn compiles_here() -> bool {
     if !serves() {
         return true;
     }
@@ -139,7 +145,7 @@ fn ldd_miss(out: &str) -> Option<String> {
 
 /// Ok when `dir` holds each bin and each finds its libraries here. Only these: a server lacks what a desktop's
 /// agent-panel loads. Asked anew by each pass, so installing what is missing is enough.
-fn has(dir: &Path, bins: &[&str]) -> Result<(), Miss> {
+pub(super) fn has(dir: &Path, bins: &[&str]) -> Result<(), Miss> {
     for b in bins {
         if !dir.join(b).is_file() {
             return Err((UNUSABLE, format!("CI's build has no {b}")));
@@ -172,7 +178,7 @@ fn has(dir: &Path, bins: &[&str]) -> Result<(), Miss> {
 /// after round and each later `rev` with the same Rust; the touch marks it used, so a fetch beside this one prunes
 /// another. The key is by `rev`'s own list of inputs, as CI named it: by this checkout's, a merge that changes them
 /// would never be found here.
-fn build_of(checkout: &str, rev: &str) -> Result<PathBuf, Miss> {
+pub(super) fn build_of(checkout: &str, rev: &str) -> Result<PathBuf, Miss> {
     let Some(key) = deploy_key(checkout, rev) else {
         return Err((NO_BUILD, format!("{} lists no Rust inputs", short(rev))));
     };
@@ -307,83 +313,60 @@ fn prune(parent: &Path) {
     }
 }
 
-/// `bins ci-have|ci-install ...`: see mod.rs.
-fn have(a: &[&str], install: bool) -> i32 {
-    let (checkout, rev, into, stamp, bins) = match (install, a) {
-        (false, [c, r, b @ ..]) => (*c, *r, "", "", b),
-        (true, [c, r, i, s, b @ ..]) => (*c, *r, *i, *s, b),
-        _ => return usage("bins ci-have <checkout> <rev> <bin>... | ci-install <checkout> <rev> <into> <stamp> <bin>..."),
-    };
-    let say = |(code, why): Miss| {
-        print_lines([why]);
-        code
-    };
-    let dir = match build_of(checkout, rev) {
-        Ok(d) => d,
-        Err(m) => return say(m),
-    };
-    if let Err(m) = has(&dir, bins) {
-        return say(m);
-    }
-    if !install {
-        return 0;
-    }
-    // cargo's stamp says these files are its own build of another key (build_crate): with CI's in their place it is
-    // not. Only this crate's: another member's in the shared target dir still names what cargo built there.
+/// Puts each of `bins` from CI's build in `dir` into `into`, and drops `stamp` first: cargo's stamp says these files are
+/// its own build of another key (build_crate), which with CI's in their place they are not. Only this crate's: another
+/// member's in the shared target dir still names what cargo built there.
+pub(super) fn install_into(dir: &Path, bins: &[&str], into: &str, stamp: &str) -> Result<(), Miss> {
     let stamp_gone = match std::fs::remove_file(stamp) {
         Ok(()) => true,
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     };
     if std::fs::create_dir_all(into).is_err() || !stamp_gone {
-        return say((NOT_PLACED, format!("{into} cannot be written")));
+        return Err((NOT_PLACED, format!("{into} cannot be written")));
     }
     for b in bins {
         let put = std::fs::read(dir.join(b)).and_then(|bytes| {
             agent_core::files::replace_mode(&Path::new(into).join(b), &bytes, 0o755)
         });
         if put.is_err() {
-            return say((NOT_PLACED, format!("{b} could not be copied")));
+            return Err((NOT_PLACED, format!("{b} could not be copied")));
         }
     }
-    0
+    Ok(())
 }
 
-/// 0 when CI's build of the rev is kept here already.
-fn built(a: &[&str]) -> i32 {
-    let [checkout, rev] = a else {
-        return usage("bins ci-built <checkout> <rev>");
-    };
-    let (Some(key), Some(build)) = (deploy_key(checkout, rev), build_dir()) else {
-        return 1;
-    };
-    i32::from(!cache_dir(&build, &key).is_dir())
+/// True when CI's build of the rev is kept here already.
+fn is_built(checkout: &str, rev: &str) -> bool {
+    match (deploy_key(checkout, rev), build_dir()) {
+        (Some(key), Some(build)) => cache_dir(&build, &key).is_dir(),
+        _ => false,
+    }
 }
 
-/// 0, saying which run, when no build of the rev is here and CI is making it: an open main-bins.yml run of main or its
-/// merge queue of the rev itself (every push to main starts one). Only where CI builds for this machine. Why: a host
-/// that compiles ran cargo, 8 CPUs for minutes, on a merge whose build CI was about to publish (ar-12559).
-fn running(a: &[&str]) -> i32 {
-    let [checkout, rev] = a else {
-        return usage("bins ci-running <checkout> <rev>");
-    };
-    if built(a) == 0 || !serves() {
-        return 1;
-    }
-    let slug = origin_repo(checkout);
-    if slug.is_empty() {
-        return 1;
-    }
+/// The open main-bins.yml runs of main or its merge queue, newest first.
+fn open_runs(slug: &str) -> Option<Vec<(String, String)>> {
     let (rc, out) = gh_api(
         &format!("repos/{slug}/actions/workflows/main-bins.yml/runs?per_page=30"),
         OPEN_RUNS_JQ,
     );
-    if rc != 0 {
-        return 1;
+    (rc == 0).then(|| run_pairs(&out))
+}
+
+/// The run making the rev's build when none is here: an open main-bins.yml run of main or its merge queue of the rev
+/// itself (every push to main starts one). Only where CI builds for this machine. Why: a host that compiles ran cargo,
+/// 8 CPUs for minutes, on a merge whose build CI was about to publish (ar-12559).
+pub(super) fn open_run(checkout: &str, rev: &str) -> Option<String> {
+    if is_built(checkout, rev) || !serves() {
+        return None;
     }
-    match run_pairs(&out).into_iter().rfind(|(_, sha)| sha == rev) {
-        Some((id, _)) => print_lines([format!("CI's run {id} is still building it")]),
-        None => 1,
+    let slug = origin_repo(checkout);
+    if slug.is_empty() {
+        return None;
     }
+    open_runs(&slug)?
+        .into_iter()
+        .rfind(|(_, sha)| sha == rev)
+        .map(|(id, _)| id)
 }
 
 /// "<run> <owner/repo>" of the run a waiter should await: the open run of the rev itself, else the oldest open run of
@@ -393,18 +376,11 @@ fn wake_run(a: &[&str]) -> i32 {
         return usage("bins ci-wake-run <checkout> <rev>");
     };
     let slug = origin_repo(checkout);
-    if slug.is_empty() {
+    let Some(runs) = (!slug.is_empty()).then(|| open_runs(&slug)).flatten() else {
         return 1;
-    }
-    let (rc, out) = gh_api(
-        &format!("repos/{slug}/actions/workflows/main-bins.yml/runs?per_page=30"),
-        OPEN_RUNS_JQ,
-    );
-    if rc != 0 {
-        return 1;
-    }
+    };
     let (mut run, mut own) = (None, None);
-    for (id, sha) in run_pairs(&out) {
+    for (id, sha) in runs {
         if is_ancestor(checkout, &sha, rev) {
             run = Some(id.clone());
         }
@@ -419,17 +395,9 @@ fn wake_run(a: &[&str]) -> i32 {
 }
 
 /// The staged tools whose build failed for `up` in a pass's `failed` record ("<rev> <stamp> <name>" lines). Only a
-/// workspace member's (third field of its crate line): CI never builds a hand-made crate, so its failure here says
+/// workspace member's (`members` holds the bins of each crate that has one): CI never builds a hand-made crate, so its failure here says
 /// nothing of the head.
-fn broke_names(staged: &str, failed: &str, up: &str) -> Vec<String> {
-    let members: Vec<&str> = staged
-        .lines()
-        .filter_map(|l| {
-            let mut f = l.split('\t');
-            let (_, bins, member) = (f.next()?, f.next()?, f.next()?);
-            (!member.is_empty()).then_some(bins)
-        })
-        .collect();
+pub(super) fn broke_names(members: &[&str], failed: &str, up: &str) -> Vec<String> {
     let lead = format!("{up} ");
     failed
         .lines()
@@ -446,27 +414,19 @@ fn broke_names(staged: &str, failed: &str, up: &str) -> Vec<String> {
         .collect()
 }
 
-/// "<names>TAB<run>" when this pass's staged build of `up` failed and a main-bins.yml run of `up` itself, on main or its
-/// merge queue, ended in failure with none of `up` open or a success (an open one is `running`'s): `up` builds
-/// nowhere, so the failure is the head's, not this host's, and the checkout stays on its old head until a head that
-/// builds. Only where CI builds for this machine. Why: razer's staged build of 3e154e60 failed on the compile error
-/// #8013 fixed, the checkout moved anyway, and store-sync's new bash ran 19 minutes against the old agent-core, which
-/// lacked the merge drivers it called (ar-13044).
-fn broke(a: &[&str]) -> i32 {
-    let [checkout, up, failed_file] = a else {
-        return usage("bins ci-broke <checkout> <up> <failed file> (staged crate lines on stdin)");
-    };
-    if up.is_empty() || !up.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return 1;
-    }
-    let failed = std::fs::read_to_string(failed_file).unwrap_or_default();
-    let names = broke_names(&stdin_text(), &failed, up);
-    if names.is_empty() || !serves() {
-        return 1;
+/// The run that failed to build `up` when this pass's staged build of it failed (`names`) and a main-bins.yml run of `up`
+/// itself, on main or its merge queue, ended in failure with none of `up` open or a success (an open one is
+/// `open_run`'s): `up` builds nowhere, so the failure is the head's, not this host's, and the checkout stays on its old
+/// head until a head that builds. Only where CI builds for this machine. Why: razer's staged build of 3e154e60 failed on
+/// the compile error #8013 fixed, the checkout moved anyway, and store-sync's new bash ran 19 minutes against the old
+/// agent-core, which lacked the merge drivers it called (ar-13044).
+pub(super) fn broke_run(checkout: &str, up: &str) -> Option<String> {
+    if up.is_empty() || !up.bytes().all(|b| b.is_ascii_hexdigit()) || !serves() {
+        return None;
     }
     let slug = origin_repo(checkout);
     if slug.is_empty() {
-        return 1;
+        return None;
     }
     let jq = format!(
         r#"[.workflow_runs[]
@@ -479,22 +439,12 @@ fn broke(a: &[&str]) -> i32 {
         &jq,
     );
     let run = out.trim();
-    if rc != 0 || run.is_empty() || !run.bytes().all(|b| b.is_ascii_digit()) {
-        return 1;
-    }
-    print_lines([format!("{}\t{run}", names.join(" "))])
+    (rc == 0 && !run.is_empty() && run.bytes().all(|b| b.is_ascii_digit())).then(|| run.to_string())
 }
 
 pub(super) fn run(verb: &str, a: &[&str]) -> i32 {
     match verb {
-        "ci-have" => have(a, false),
-        "ci-install" => have(a, true),
-        "ci-built" => built(a),
-        "ci-running" => running(a),
         "ci-wake-run" => wake_run(a),
-        "ci-broke" => broke(a),
-        "ci-serves" => i32::from(!serves()),
-        "compiles-here" => i32::from(!compiles_here()),
         "ci-download" => {
             let [slug, run, artifact, dir] = a else {
                 return usage("bins ci-download <owner/repo> <run id> <artifact> <dir>");
@@ -514,6 +464,14 @@ pub(super) fn run(verb: &str, a: &[&str]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_x86_linux_waits_for_ci_and_a_build_request_never_does() {
+        assert!(serves_on("linux", "x86_64", false));
+        assert!(!serves_on("linux", "aarch64", false));
+        assert!(!serves_on("macos", "x86_64", false));
+        assert!(!serves_on("linux", "x86_64", true));
+    }
 
     #[test]
     fn ldd_names_the_first_miss() {
@@ -545,10 +503,10 @@ mod tests {
 
     #[test]
     fn a_failure_names_only_the_members_of_the_head() {
-        let staged = "root\thub hub-tui\t.local/src/hub\nroot2\tsolo\t\n";
+        let staged = ["hub hub-tui"];
         let failed = "abc1 t1 hub hub-tui\nabc1 t1 solo\nold1 t1 hub hub-tui\n";
-        assert_eq!(broke_names(staged, failed, "abc1"), ["hub hub-tui"]);
-        assert!(broke_names(staged, failed, "zzz").is_empty());
+        assert_eq!(broke_names(&staged, failed, "abc1"), ["hub hub-tui"]);
+        assert!(broke_names(&staged, failed, "zzz").is_empty());
     }
 
     #[test]

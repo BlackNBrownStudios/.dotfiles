@@ -19,9 +19,11 @@
 //! `build-named <name>...` (named.rs): dotfiles-autopull --build.
 
 mod ci;
+mod decide;
 mod key;
 mod named;
 mod plan;
+mod targets;
 
 use super::{print_lines, usage};
 use std::io::Read;
@@ -54,8 +56,11 @@ pub fn run(args: &[String]) -> i32 {
         "borrow" => plan::borrow(a),
         "build-key" => key::build_key_verb(a),
         "deploy-key" => key::deploy_key_verb(a),
-        "ci-have" | "ci-install" | "ci-built" | "ci-running" | "ci-wake-run" | "ci-broke"
-        | "ci-serves" | "compiles-here" | "ci-download" => ci::run(verb, a),
+        "targets" | "crates" | "notes-live" | "unlinked-tools" | "live-paths" => {
+            targets::run(verb, a)
+        }
+        "ci-place" | "ci-hold" => decide::run(verb, a),
+        "ci-wake-run" | "ci-download" => ci::run(verb, a),
         "build-named" => named::run(a),
         other => usage(&format!("bins: unknown verb '{other}'")),
     }

@@ -12,9 +12,9 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// The exit a staged round gives when its budget cut a build, which the next round resumes.
-const BUDGET_CUT: i32 = 76;
+const BUDGET_CUT: i32 = 76; // mechanism: the exit the autopull rounds give, no operator choice
 /// The exit an after round gives when it gave way to a staged build.
-const GAVE_WAY: i32 = 77;
+const GAVE_WAY: i32 = 77; // mechanism: the exit the autopull rounds give, no operator choice
 
 struct Ctx {
     me: String,

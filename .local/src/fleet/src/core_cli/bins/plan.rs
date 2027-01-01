@@ -21,10 +21,7 @@ pub(super) fn crate_links(a: &[&str]) -> i32 {
 /// The built binary of each tool whose bash entry (`.local/src/<tool>/<tool>`) `rev` deletes, when a
 /// workspace member at `rev` still builds it. The old binary is a front that needs that entry and exits 78
 /// once a fast-forward deletes it, so the pass stages its native build first (ar-11572).
-pub(super) fn gone_entries(a: &[&str]) -> i32 {
-    let [checkout, rev] = a else {
-        return usage("bins gone-entries <checkout> <rev>");
-    };
+pub(super) fn gone_list(checkout: &str, rev: &str) -> Vec<String> {
     let Some(out) = git(
         checkout,
         &[
@@ -38,15 +35,24 @@ pub(super) fn gone_entries(a: &[&str]) -> i32 {
             ".local/src",
         ],
     ) else {
-        return 0;
+        return Vec::new();
     };
-    let text = String::from_utf8_lossy(&out);
-    print_lines(text.lines().filter_map(|path| {
-        let t = path.strip_prefix(".local/src/")?;
-        let (dir, file) = t.split_once('/')?;
-        (dir == file && stow::bin_crate_at(checkout, dir, Some(rev)).is_some())
-            .then(|| format!("{checkout}/.local/src/target/release/{dir}"))
-    }))
+    String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|path| {
+            let t = path.strip_prefix(".local/src/")?;
+            let (dir, file) = t.split_once('/')?;
+            (dir == file && stow::bin_crate_at(checkout, dir, Some(rev)).is_some())
+                .then(|| format!("{checkout}/.local/src/target/release/{dir}"))
+        })
+        .collect()
+}
+
+pub(super) fn gone_entries(a: &[&str]) -> i32 {
+    let [checkout, rev] = a else {
+        return usage("bins gone-entries <checkout> <rev>");
+    };
+    print_lines(gone_list(checkout, rev))
 }
 
 pub(super) fn bin_crate(a: &[&str]) -> i32 {
@@ -109,23 +115,33 @@ pub(super) fn bin_build_dir(a: &[&str]) -> i32 {
     }
 }
 
-/// `<name><TAB><built binary path>` per tool of installation_scripts/local-rust-tools.list, the list
+/// `(name, built binary path)` per tool of installation_scripts/local-rust-tools.list, the list
 /// fleet-node ready reads.
-pub(super) fn installer_tools(a: &[&str]) -> i32 {
-    let [checkout] = a else {
-        return usage("bins installer-tools <checkout>");
-    };
+pub(super) fn installer_list(checkout: &str) -> Vec<(String, String)> {
     let list = std::fs::read_to_string(format!(
         "{checkout}/.local/src/installation_scripts/local-rust-tools.list"
     ))
     .unwrap_or_default();
+    list.lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let name = l.split(':').next().unwrap_or(l);
+            (
+                name.to_string(),
+                format!("{checkout}/.local/src/target/release/{name}"),
+            )
+        })
+        .collect()
+}
+
+pub(super) fn installer_tools(a: &[&str]) -> i32 {
+    let [checkout] = a else {
+        return usage("bins installer-tools <checkout>");
+    };
     print_lines(
-        list.lines()
-            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-            .map(|l| {
-                let name = l.split(':').next().unwrap_or(l);
-                format!("{name}\t{checkout}/.local/src/target/release/{name}")
-            }),
+        installer_list(checkout)
+            .into_iter()
+            .map(|(n, p)| format!("{n}\t{p}")),
     )
 }
 

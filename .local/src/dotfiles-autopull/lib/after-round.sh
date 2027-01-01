@@ -3,12 +3,12 @@
 #
 # after-round.sh - dotfiles-autopull's after round: the crates no pass stages (agent-web, hub), built under after.lock
 # once the pass let the pass lock go (after_build). It uses dotfiles-autopull's globals and functions (REPOS, BUILD_DIR,
-# BUILD_NAMES, AFTER_SECS, build_at, build_slot_why, crate_built, ci_or_kept, install_built, unlinked_tools, steps, restart_built), so only that script sources it.
+# BUILD_NAMES, AFTER_SECS, build_at, build_slot_why, crate_built, ci_or_kept, install_built, steps, restart_built), so only that script sources it.
 
 # after_round -> what build_at (which installs and restarts each build as it ends, at the HEAD of that moment),
 # `agent-core autopull relink` (link the installer's unlinked tools, move links off a member's old target, prune those),
 # restart_built (for each tool this round did not build: a unit older than the binary on disk) and the timers step
-# say for the after tools (rust_targets) at the
+# say for the after tools (`bins targets`) at the
 # public checkout's HEAD, in a build tree of their own ($BUILD_DIR/after): after_build runs it once a
 # pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
 # the build a fleet change needs instead of cutting it at the pass's budget and starting it over. A build
@@ -21,8 +21,8 @@ after_round() {
   [ ! -f "$BUILD_DIR/failed" ] || { mkdir -p "$BUILD_TREE" && cp "$BUILD_DIR/failed" "$BUILD_TREE/failed"; }
   build_at HEAD after
   keep_failed
-  { [ -n "$BUILD_NAMES" ] || unlinked_tools; } | steps relink # the installer links what it asked for
-  restart_built < <(rust_targets HEAD after | grep -vxF -f <(printf '%s' "$BUILT"))
+  { [ -n "$BUILD_NAMES" ] || "$AGENT_CORE" bins unlinked-tools "${REPOS[0]}"; } | steps relink # the installer links what it asked for
+  restart_built < <("$AGENT_CORE" bins targets "${REPOS[0]}" HEAD after | grep -vxF -f <(printf '%s' "$BUILT"))
   [ -z "$REBUILT" ] || steps attach timers
   [ -z "$YIELDED" ] || return 77
 }
