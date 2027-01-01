@@ -1254,12 +1254,7 @@ pub(super) mod tests {
         );
         assert_eq!(e.hold("", "at/2026-12-08/1200", "", "", false).why, "");
         // A time no clock or calendar has never opens: dead in either spelling, never open.
-        for t in [
-            "at:25:99",
-            "at:2026-02-31T09:00",
-            "at/2599",
-            "at/2026-02-31/0900",
-        ] {
+        for t in "at:25:99 at:2026-02-31T09:00 at/2599 at/2026-02-31/0900".split(' ') {
             assert!(e.hold("", t, "", "", false).dead, "{t}");
         }
     }
