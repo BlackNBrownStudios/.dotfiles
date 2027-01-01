@@ -19,10 +19,23 @@ What to do when PRs stop merging into `main` of a GitHub repo with a merge queue
 | The read shows | Cause | Fix |
 | --- | --- | --- |
 | jobs waiting for a machine, none running | no free runner | find what holds the runners (home-config `apps/actions-runner-controller/README.md`); PRs that are not urgent can wait. A forced merge helps only when the PR itself gives runners back |
-| the front build has failed jobs | the front PR is red on the combined tree | GitHub removes that PR and builds the rest again; its session fixes it (`fix-ci`) |
+| the front build has failed jobs | the front PR is red on the combined tree | GitHub removes that PR and builds the rest again; dispatch starts a `fix-ci` session on its item at the next pass |
 | the same job fails for one front PR after another | `main` is broken | land the fix or the revert; this is the case a forced merge is for |
 | no job has been created | GitHub has not started the run | check for a GitHub Actions incident; with one open, `kblab land merge <pr> --outage` is the path |
 | `bypass: ON` with nobody merging | a forced run was killed before it could close it | the human runs `kblab land unjam --close --repo BlackNBrownStudios/.dotfiles` |
+
+## Who waits on a queued PR
+
+Nobody. `kblab land merge` puts the PR in the queue and ends at exit 6 with its item in review. Dispatch's pass reads where the PR stands (`.local/src/fleet/src/dispatch/parked.rs`):
+
+| The PR is | Dispatch does |
+| --- | --- |
+| in the queue | nothing |
+| merged | records it with no session: After deploy steps, item, board row, plan phase |
+| dropped on failed checks | starts a `fix-ci` session once the window that landed it has closed; this head is never queued again |
+| taken out by a person | leaves it parked, with a note, until a person runs `kblab land merge` |
+
+A queued PR whose item does not close after it merged: `kblab item show <slug>` names the ask or the hold.
 
 ## Merge window
 
@@ -44,7 +57,7 @@ For when the human sits down to force-merge a batch (`/fix merge`). Steps 1, 6 a
 - Every PR needs a green full run on its exact head, or `--anyway`, whatever it changes: the merge skips the queue, where a PR otherwise gets the full suite. Start one with `gh workflow run tests.yml -R <owner>/<repo> --ref <branch>`; since 2026-12-17 a green one took 17 minutes at the median and 56 at p90. Use `--anyway` when that cannot pass or cannot wait: `main` has a second break, or the home runners are down. A PR's own run tests a small fixed set. Why: #7656 passed it, was merged past the queue on 2026-12-30 and broke the full suite, and almost nothing merged for three hours.
 - A draft, a conflict, a closed PR or a head that moved after it was shown is always skipped. So is a PR that merges a history from outside `main`, since a squash would drop that history: only `kblab land merge <pr>` lands it.
 - It does not start while a bypass is already on, and `--close` asks before it removes a bypass this command did not add.
-- The merge skips the test against the latest `main`. A bad one breaks `main` for every PR behind it.
+- Before the y/N, and to an agent too, one line says whether the queue is moving, what the forced merge throws away, and that it skips the test against the latest `main`. Only a merge the queue made itself counts as moving, within the last hour, and a queue whose front PR came in within the hour is not stuck. In both cases leave it alone: the forced merge restarts every build in flight. Why: on 2026-12-31 forcing #8017 restarted a front build with 44 jobs passed and 1 running, 2 minutes after the queue had merged a PR.
 
 Why the human's alone: every session uses the human's GitHub login, so an open bypass lets any of them merge past the tests.
 
