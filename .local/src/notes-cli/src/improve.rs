@@ -728,8 +728,8 @@ const EVICTED: &str = "note:evicted at cap";
 /// While `path` holds more than [`CAP`] lines, close its oldest line through [`remove_line`].
 /// Lines are appended in order, so the first is the oldest and the last is the one just written,
 /// which is never evicted. A line [`board_work`] or [`names_plan`] refuses (written before its
-/// gate, or by hand) is work, not a nicety: it goes to the outbox as an agent follow-up first, so a failed
-/// second write leaves it in both places, never in neither. The caller holds the
+/// gate, or by hand) is work, not a nicety: it goes to the outbox as an agent follow-up first,
+/// so a failed second write leaves it in both places, never in neither. The caller holds the
 /// improvements lock.
 fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
     loop {
@@ -743,7 +743,7 @@ fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
         if lines.len() <= CAP {
             return Ok(());
         }
-        // The last line is the one just written: it is never its own eviction.
+        // More than CAP lines, so the first is never the one just written.
         let (i, l) = lines[0];
         let text = strip_stamp(&l[2..]);
         let work = if names_plan(text) {
