@@ -4,14 +4,14 @@
 //! compared before the run: a role with ROLE_WRITE=no pointed at an agent with write:true would look
 //! enforced and be wide open. ROLE_OPENCODE_AGENT names the agent when it is not the role's name.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use super::{explain, input, print_value, replace};
-use crate::run::{die, Call, Exit};
+use crate::run::{die, env::CallEnv, Call, Exit};
 use fleet_base::json::{self, Value};
 
-fn config() -> String {
-    crate::env_set("OPENCODE_CONFIG").unwrap_or_else(|| {
+fn config(env: &CallEnv) -> String {
+    env.filled("OPENCODE_CONFIG").unwrap_or_else(|| {
         format!(
             "{}/.config/opencode/opencode.json",
             agent_core::session::home().display()
@@ -41,7 +41,7 @@ fn granted(tools: &Value, key: &str) -> bool {
 }
 
 pub(super) fn supports(call: &Call) -> Result<(), String> {
-    let (file, name) = (config(), agent(call));
+    let (file, name) = (config(&call.env), agent(call));
     let Some(cfg) = std::fs::read_to_string(&file)
         .ok()
         .and_then(|t| json::parse(&t))
@@ -84,7 +84,7 @@ pub(super) fn exec(call: &Call) -> Result<i32, Exit> {
         eprintln!(
             "agentctl-run: note - ROLE_MCP='{}' is not enforceable per-run on opencode;\n  its server set comes from the 'mcp' block in {}.",
             call.role.mcp,
-            config()
+            config(&call.env)
         );
     }
     let flags = vec!["--agent".to_string(), agent(call).to_string()];
@@ -101,7 +101,7 @@ pub(super) fn exec(call: &Call) -> Result<i32, Exit> {
         }
         args.remove(p);
     }
-    let mut cmd = Command::new("opencode");
+    let mut cmd = call.env.command("opencode");
     cmd.arg("run").args(&flags).args(&args);
     if let Some(t) = text.filter(|t| !t.is_empty()) {
         let f = input(&t).map_err(|e| die(format!("no stdin for opencode: {e}")))?;
@@ -116,6 +116,16 @@ mod tests {
 
     fn tools(t: &str) -> Value {
         json::parse(t).unwrap()
+    }
+
+    #[test]
+    fn a_scrubbed_config_path_is_not_read() {
+        let t = fleet_base::test_util::calls::Script::new();
+        t.env("OPENCODE_CONFIG", "/ambient.json");
+        let mut env = CallEnv::default();
+        assert_eq!(config(&env), "/ambient.json");
+        env.unset("OPENCODE_CONFIG");
+        assert!(config(&env).ends_with("/.config/opencode/opencode.json"));
     }
 
     #[test]

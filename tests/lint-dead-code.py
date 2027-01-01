@@ -14,8 +14,9 @@ covers the rest, one kind per line of output:
   bin      a .local/bin file that no other tracked file outside tests/ names, docs included.
   src-dir  a .local/src/<dir> that no tracked file outside it and tests/ names.
 
-For sh-fn and py-fn, a comment line (one that starts with # or //) or a .md file is no caller: a doc that
-names a function does not run it. For rs-pub, test code is a #[cfg(test)] item (or one gated on test and a
+For sh-fn and py-fn, a comment line (one that starts with # or //), a .md file or the Owners rows
+(.config/fact-owners/owners.json, which name each writer to check it) is no caller: a doc that names a
+function does not run it. For rs-pub, test code is a #[cfg(test)] item (or one gated on test and a
 feature), a file such an item declares (`#[cfg(test)] mod tests;`) and any path with a tests/ directory;
 comments, string literals and use lines are no caller either. A bin or a src dir only a doc names is live:
 a skill or a runbook that tells someone to run it is its caller. An inventory (tests/doc_inventory.py), a doc
@@ -124,12 +125,16 @@ def rust_scan(sources):
     return {n: where[n] for n in defs if uses[n] <= defs[n]}
 
 
+# Data files that name functions without calling them, read as a .md is (no caller for sh-fn and py-fn).
+NAMES_ONLY = {".config/fact-owners/owners.json"}
+
+
 def word_scan(sources):
     """sh-fn and py-fn: names defined in a lib or a module that no line outside tests/, a comment or a .md names."""
     sh, py, defs = {}, {}, Counter()
     lines_of = {}
     for base, rel, home in sources:
-        if in_tests(rel) or rel.endswith(".md"):
+        if in_tests(rel) or rel.endswith(".md") or rel in NAMES_ONLY:
             continue
         text = read_text(base, rel)
         if text is None:

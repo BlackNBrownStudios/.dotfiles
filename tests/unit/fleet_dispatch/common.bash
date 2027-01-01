@@ -730,6 +730,14 @@ two_items() {
   agent-queue add --project app --slug fix-app --priority low "fix the app"
 }
 
+# review_item: a runnable validate item `review` of app, its author closed ok.
+review_item() {
+  project app beta "$SANDBOX/repos/app"
+  started_item author '' '' '' '' done/2026-11-03 app
+  sed -i '/^---$/i status: ok' "$AGENT_QUEUE_DIR"/done/2026-11-03/*-author.md
+  agent-queue add --project app --slug review --tags validate --after author "validate author" >/dev/null
+}
+
 # cluster_red <projects>: those projects are cluster work and the k3s cluster reads red, so their items wait
 # (the hold scoped to a project).
 cluster_red() {

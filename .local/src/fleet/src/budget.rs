@@ -3,13 +3,12 @@
 //! dir (`agentctl budget <name> raise <usd>`, lifted at midnight), and the batch size a runner fits
 //! to BUDGET_CALL_USD. Only a named call (--agent, or AGENTCTL_NAME from the unit) is budgeted; a
 //! hand run is not an automated lane. A cap is a checkpoint, not a wall: development comes first.
-//! The caps a call runs on come from its environment (BUDGET_CALL_USD, BUDGET_DAY_USD,
-//! MAX_CALLS_HOUR), an empty one read as unset, else the DEFAULT_* below.
+//! The caps a call runs on come from its environment ([`Caps::read`]: BUDGET_CALL_USD,
+//! BUDGET_DAY_USD, MAX_CALLS_HOUR), an empty one read as unset, else the DEFAULT_* below.
 
 use crate::proof::{self, Env};
 use fleet_base::clock::today;
 use fleet_base::json;
-use fleet_base::var;
 use std::path::PathBuf;
 
 /// The most one print call may spend: claude's --max-budget-usd.
@@ -20,6 +19,40 @@ const DEFAULT_DAY_USD: &str = "1000"; // tuning: ar-4732
 const DEFAULT_CALLS_HOUR: &str = "120"; // tuning: ar-4732
 /// The reason a budget stop holds its name with (agent-proof's held_why); a call let through ends it.
 const HELD_WHY: &str = "at its budget cap";
+
+/// Whom a call is budgeted under ([`crate::calls::name`], empty for a hand run) and the caps its
+/// environment sets, each empty for the default.
+#[derive(Default)]
+pub struct Caps {
+    pub name: String,
+    pub call: String,
+    pub day: String,
+    pub hour: String,
+}
+
+impl Caps {
+    /// From the call's environment, which `var` reads.
+    pub fn read(var: impl Fn(&str) -> String) -> Caps {
+        let [call, day, hour] = KEYS.map(&var);
+        Caps {
+            name: crate::calls::name(var),
+            call,
+            day,
+            hour,
+        }
+    }
+
+    /// Runner `name`'s, from its conf's lines ([`conf`]).
+    pub fn of_conf(name: &str) -> Caps {
+        let [call, day, hour] = conf(name);
+        Caps {
+            name: name.into(),
+            call,
+            day,
+            hour,
+        }
+    }
+}
 
 fn state(env: &Env, name: &str) -> PathBuf {
     env.state_dir.join(name)
@@ -117,15 +150,8 @@ pub(crate) fn awk_print(n: f64) -> String {
     trim(&format!("{n:.places$}"))
 }
 
-/// `(<day cap>, <hour cap>)`: BUDGET_DAY_USD and MAX_CALLS_HOUR (or the defaults) plus today's
-/// raise.
-pub fn caps(env: &Env, name: &str) -> (String, String) {
-    caps_of(env, name, &var("BUDGET_DAY_USD"), &var("MAX_CALLS_HOUR"))
-}
-
-/// [`caps`] from a day and hour cap given (a conf's lines, as `agentctl budget` reads them), each
-/// empty for the default.
-pub fn caps_of(env: &Env, name: &str, day: &str, hour: &str) -> (String, String) {
+/// `(<day cap>, <hour cap>)`: the day and hour cap of `caps` (or the defaults) plus today's raise.
+pub fn caps_of(env: &Env, caps: &Caps) -> (String, String) {
     let or = |v: &str, d: &str| {
         if v.is_empty() {
             d.to_string()
@@ -133,9 +159,9 @@ pub fn caps_of(env: &Env, name: &str, day: &str, hour: &str) -> (String, String)
             v.to_string()
         }
     };
-    let (usd, calls) = raise(env, name);
-    let day = awk_num(&or(day, DEFAULT_DAY_USD)) + awk_num(&usd);
-    let hour = awk_num(&or(hour, DEFAULT_CALLS_HOUR)) + awk_num(&calls);
+    let (usd, calls) = raise(env, &caps.name);
+    let day = awk_num(&or(&caps.day, DEFAULT_DAY_USD)) + awk_num(&usd);
+    let hour = awk_num(&or(&caps.hour, DEFAULT_CALLS_HOUR)) + awk_num(&calls);
     (awk_print(day), awk_print(hour))
 }
 
@@ -186,10 +212,10 @@ pub fn conf(name: &str) -> [String; 3] {
     KEYS.map(|k| kv.remove(k).unwrap_or_default())
 }
 
-/// Why `name` is over its day or hour cap ([`caps`]), None when it may call.
-pub fn over(env: &Env, name: &str) -> Option<String> {
-    let (day, cap) = caps(env, name);
-    let (usd, hour) = spent(name);
+/// Why `caps.name` is over its day or hour cap ([`caps_of`]), None when it may call.
+pub fn over(env: &Env, caps: &Caps) -> Option<String> {
+    let (day, cap) = caps_of(env, caps);
+    let (usd, hour) = spent(&caps.name);
     if awk_num(&usd) >= awk_num(&day) {
         Some(format!(
             "over its daily budget: ${usd} of ${day} (BUDGET_DAY_USD)"
@@ -215,6 +241,10 @@ pub fn page(env: &Env, name: &str, why: &str) {
     let title = format!("{name} stopped at its budget");
     let body = format!("{name} {why}. To go on today: agentctl budget {name} raise <usd>");
     let mut cmd = std::process::Command::new("agent-notify");
+    // The page's caller stamp reads it, and a run keeps it out of the process environment.
+    if !env.name.is_empty() {
+        cmd.env("AGENTCTL_NAME", &env.name);
+    }
     cmd.args(["-p", "high", "-k", "decision", "-t", &title, &body])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -262,39 +292,38 @@ pub fn stop(env: &Env, name: &str, why: &str, whys: &[String]) -> String {
     format!("{name} {why}; not calling. To go on today: agentctl budget {name} raise <usd>")
 }
 
-/// A named call ([`crate::calls::name`]) over its day or hour cap is stopped ([`stop`], Err with
-/// its line); one under them ends a budget hold. A hand run is never checked.
-pub fn check(env: &Env, whys: &[String]) -> Result<(), String> {
-    let name = crate::calls::name();
-    if name.is_empty() {
+/// A named call over its day or hour cap is stopped ([`stop`], Err with its line); one under them
+/// ends a budget hold. A hand run is never checked.
+pub fn check(env: &Env, caps: &Caps, whys: &[String]) -> Result<(), String> {
+    if caps.name.is_empty() {
         return Ok(());
     }
-    if let Some(why) = over(env, &name) {
-        return Err(stop(env, &name, &why, whys));
+    if let Some(why) = over(env, caps) {
+        return Err(stop(env, &caps.name, &why, whys));
     }
-    proof::unhold(env, &name, HELD_WHY);
+    proof::unhold(env, &caps.name, HELD_WHY);
     Ok(())
 }
 
 /// The per-call cap of a named call, empty for a hand run.
-pub fn call_usd() -> String {
-    if crate::calls::name().is_empty() {
+pub fn call_usd(caps: &Caps) -> String {
+    if caps.name.is_empty() {
         return String::new();
     }
-    call_cap(&var("BUDGET_CALL_USD"))
+    call_cap(&caps.call)
 }
 
 /// The one line agentctl-run's explain prints.
-pub fn explain(env: &Env) -> String {
-    let name = crate::calls::name();
+pub fn explain(env: &Env, caps: &Caps) -> String {
+    let name = &caps.name;
     if name.is_empty() {
         return "budget:      none (a hand run)".into();
     }
-    let (usd, hour) = spent(&name);
-    let (day, cap) = caps(env, &name);
+    let (usd, hour) = spent(name);
+    let (day, cap) = caps_of(env, caps);
     format!(
         "budget:      {name}: ${} a call, ${usd} of ${day} today, {hour} of {cap} calls this hour",
-        call_usd()
+        call_usd(caps)
     )
 }
 

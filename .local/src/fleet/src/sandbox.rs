@@ -172,10 +172,17 @@ impl Git {
     /// None outside a repo. One `rev-parse`: in a bare dir `--show-toplevel` fails after the two
     /// dirs are printed, so the exit status is not read.
     fn at(cwd: &Path) -> Option<Git> {
-        let mut cmd = Command::new("git");
-        cmd.args(["rev-parse", "--path-format=absolute"])
-            .args(["--git-common-dir", "--git-dir", "--show-toplevel"])
-            .current_dir(cwd);
+        let mut cmd = agent_core::forge::remote::git_cmd(
+            "",
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+                "--git-dir",
+                "--show-toplevel",
+            ],
+        );
+        cmd.current_dir(cwd);
         let out = fleet_base::code_and_out(&mut cmd).1;
         let mut lines = out.lines();
         let common = lines.next().filter(|l| !l.is_empty())?.to_string();
