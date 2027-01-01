@@ -26,10 +26,13 @@ install_apt_package() {
     fi
     
     log_info "Installing $package..."
-    if sudo apt install -y "$package" &>/dev/null; then
+    # apt's output is kept so a failure names its reason (the fleet-agent image build log shows it).
+    local apt_out
+    if apt_out=$(sudo apt install -y "$package" 2>&1); then
         log_info "✓ $package installed"
     else
         log_warn "✗ Failed to install $package"
+        printf '%s\n' "$apt_out" | tail -n 20 | sed 's/^/    apt: /' >&2
     fi
 }
 
@@ -362,3 +365,4 @@ install_all() {
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     run_install
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

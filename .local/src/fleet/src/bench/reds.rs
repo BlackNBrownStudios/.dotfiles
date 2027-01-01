@@ -4,9 +4,11 @@
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
+use super::comeback::{came_back, instance, later};
 use super::vals::{self, s};
 use super::R;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
+use agent_core::md;
 use fleet_base::ere::Ere;
 use fleet_base::json::put_key as put;
 use fleet_base::json::{self, head, Value};
@@ -20,7 +22,7 @@ pub struct Facts {
     pub watches: Value,
     /// The cleanup holds, each with the merges it holds.
     pub holds: Value,
-    /// Each red title's area and name (`notes row parse`).
+    /// Each red title's area and name (the row grammar, `agent_core::md`).
     pub parsed: Value,
     /// Each red title routed elsewhere, with the outcome that names.
     pub alerted: Value,
@@ -314,6 +316,7 @@ fn red_row(item: &Value, repeat: bool, f: &Facts) -> R<Value> {
     kv.push(("row".into(), rowid(item)?));
     kv.push(("project".into(), item.or("project", &s("")).clone()));
     kv.push(("red".into(), s(&label)));
+    kv.push(("instance".into(), s(&instance(&flat, &label))));
     kv.push(("cause".into(), cause));
     kv.extend(pick(
         item,
@@ -366,25 +369,8 @@ fn p90(reds: &[Value], samples: f64) -> Option<f64> {
 }
 
 /// `(.k | ep) // 0`: an epoch, 0 for no time.
-fn ep0(row: &Value, k: &str) -> R<f64> {
+pub(super) fn ep0(row: &Value, k: &str) -> R<f64> {
     Ok(ep(row.at(k))?.unwrap_or(0.0))
-}
-
-/// REDS_CAME_BACK_JQ's `came_back`: a fixed red the same red was queued again after reads came
-/// back, whether or not it is red at this moment (#4907).
-fn came_back(reds: &mut [Value]) -> R<()> {
-    let mut back = Vec::with_capacity(reds.len());
-    for i in reds.iter() {
-        back.push(*i.at("outcome") == s("fixed") && !later(i, reds)?.is_empty());
-    }
-    for (r, again) in reds.iter_mut().zip(back) {
-        if let (true, Value::Obj(kv)) = (again, r) {
-            if let Some((_, o)) = kv.iter_mut().find(|(k, _)| k == "outcome") {
-                *o = s("came back");
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Who owns each miss (a still red or came back row), so reds_unfixed leaves it out (ar-9159):
@@ -415,20 +401,6 @@ fn owners(reds: &mut [Value], titles: &[&str], f: &Facts) -> R<()> {
 /// The live key a red fix's title opens with, if its red is live.
 fn live_key<'a>(t: &str, f: &'a Facts) -> Option<&'a String> {
     f.live.iter().find(|k| t.starts_with(k.as_str()))
-}
-
-/// The indexes of the items queued for the same red after a finished red fix `i` finished.
-fn later(i: &Value, reds: &[Value]) -> R<Vec<usize>> {
-    let fin = ep0(i, "finished")?;
-    let mut out = Vec::new();
-    if fin > 0.0 {
-        for (n, j) in reds.iter().enumerate() {
-            if j.at("red") == i.at("red") && ep0(j, "queued")? > fin {
-                out.push(n);
-            }
-        }
-    }
-    Ok(out)
 }
 
 /// A red fix that can own a miss: one in hand (queued, fixing, a PR to merge) or merged, whose
@@ -597,7 +569,7 @@ fn words(rows: &[&Value]) -> String {
     parts.join(", ")
 }
 
-/// The reds queued again after `backs` or more of their items closed ok (no cancelled, no-fix or
+/// The reds, an alert by its name on any host as triage's family is, queued again after `backs` or more of their items closed ok (no cancelled, no-fix or
 /// unmerged-PR close), each with its item count, most items first: `red n`.
 fn loops(fixes: &[&Value], backs: f64) -> R<Vec<String>> {
     let mut by: Vec<&Value> = fixes.to_vec();
@@ -673,9 +645,8 @@ pub fn table(rows: &[Value], days: &str, backs: f64) -> R<String> {
 }
 
 /// The text of each red item's title, a newline read as a space, unique and in jq's order: the
-/// lines `notes row parse` and triage_line read (red_titles, routed_titles). An empty title is
-/// left out: it parses as no row and no route reads it, and as the one line a shell `$(...)`
-/// would drop it, so its parse would answer short.
+/// lines the row grammar and triage_line read (red_titles, routed_titles). An empty title is
+/// left out: it parses as no row and no route reads it.
 pub fn titles(items: &Value) -> R<Vec<String>> {
     let mut out = Vec::new();
     for it in each(items)? {
@@ -691,43 +662,25 @@ pub fn titles(items: &Value) -> R<Vec<String>> {
     Ok(out)
 }
 
-/// `{<title>: {area, name}}` for each of `titles` whose `notes row parse` line (`parse`, one a
-/// title, in step) reads as `type(area): <name> ...` with a name word. A parse that answers short
-/// fails, as does a line with no text field.
-pub fn parsed(titles: &[String], parse: &str) -> R<Value> {
-    let body = parse.strip_suffix('\n').unwrap_or(parse);
-    let lines: Vec<&str> = if body.is_empty() {
-        Vec::new()
-    } else {
-        body.split('\n').collect()
-    };
-    if lines.len() != titles.len() {
-        return Err(format!(
-            "notes row parse answered {} lines for {} titles",
-            lines.len(),
-            titles.len()
-        ));
-    }
+/// `{<title>: {area, name}}` for each of `titles` the row grammar (`agent_core::md`) reads as
+/// `type(area): <name> ...` with a name word.
+pub fn parsed(titles: &[String]) -> Value {
     let mut kv = Vec::new();
-    for (t, l) in titles.iter().zip(lines) {
-        let f: Vec<&str> = l.split('\t').collect();
-        if f.get(3) != Some(&"1") {
+    for t in titles {
+        let Some((_, area)) = md::row_type_area(t) else {
             continue;
-        }
-        let rest = f
-            .get(2)
-            .ok_or_else(|| format!("notes row parse line {l:?} has no text"))?;
-        let name = rest.split([' ', ',', ';']).next().unwrap_or("");
+        };
+        let title = md::row_title(t);
+        let name = title.split([' ', ',', ';']).next().unwrap_or("");
         if name.is_empty() {
             continue;
         }
-        let area = f.get(1).map_or(Value::Null, |a| s(a));
         kv.push((
             t.clone(),
-            Value::Obj(vec![("area".into(), area), ("name".into(), s(name))]),
+            Value::Obj(vec![("area".into(), s(&area)), ("name".into(), s(name))]),
         ));
     }
-    Ok(Value::Obj(kv))
+    Value::Obj(kv)
 }
 
 /// `{<title>: <outcome>}` from routed_titles' `<route> TAB <title>` lines: a row routed to alert
@@ -916,7 +869,7 @@ mod tests {
         );
         assert_eq!(
             got[0],
-            r#"{"slug":"a","row":null,"project":"","red":"gone red","cause":"ci","state":"done","session":null,"queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z","pr":null,"merged":"m","fix_min":60,"outcome":"fixed","owner":null,"due":null}"#
+            r#"{"slug":"a","row":null,"project":"","red":"gone red","instance":"gone red","cause":"ci","state":"done","session":null,"queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z","pr":null,"merged":"m","fix_min":60,"outcome":"fixed","owner":null,"due":null}"#
         );
         assert_eq!(v(&got[3]).at("red"), &s("watch w1"));
         // fix minutes 10, 30, 60, 120: the 90th percentile by nearest rank is 120
@@ -1019,6 +972,53 @@ not json
         let got = rows(&items, &facts(&[], "{}")).unwrap();
         let outcomes: Vec<String> = got.iter().map(|r| r.at("outcome").text()).collect();
         assert_eq!(outcomes, ["came back", "queued", "fixed"]);
+    }
+
+    // ar-13085: matched by alertname, a frigate fix read came back when jellyfin fired; matched by
+    // cause:, which a watch gets anew each trip, a watch that did return read fixed
+    #[test]
+    fn a_red_comes_back_by_its_instance_never_its_label_or_cause() {
+        let parsed = r#"{"check(alert): Mem frigate firing since 2026-12-08":{"area":"alert","name":"Mem"},
+          "check(alert): Mem jellyfin firing since 2026-12-08":{"area":"alert","name":"Mem"},
+          "check(watch): prs tripped since 2026-12-08":{"area":"watch","name":"prs"},
+          "check(watch): prs errored since 2026-12-09":{"area":"watch","name":"prs"},
+          "fix(logs): run error aa11: x":{"area":"logs","name":"run"},
+          "fix(logs): run error bb22: y":{"area":"logs","name":"run"}}"#;
+        let fix = |slug: &str, title: &str, cause: &str, h: u32| {
+            format!(
+                r#"{{"slug":"{slug}","tags":"red cause:{cause}","title":"{title}","state":"done","merged":"{slug}","queued":"2026-12-08T{h:02}:00:00Z","finished":"2026-12-08T{h:02}:30:00Z"}}"#
+            )
+        };
+        let items = v(&format!(
+            "[{}]",
+            [
+                fix(
+                    "a1",
+                    "check(alert): Mem frigate firing since 2026-12-08",
+                    "c1",
+                    1
+                ),
+                fix(
+                    "a2",
+                    "check(alert): Mem jellyfin firing since 2026-12-08",
+                    "c2",
+                    5
+                ),
+                fix("w1", "check(watch): prs tripped since 2026-12-08", "c3", 1),
+                fix("w2", "check(watch): prs errored since 2026-12-09", "c4", 5),
+                fix("l1", "fix(logs): run error aa11: x", "c5", 1),
+                fix("l2", "fix(logs): run error bb22: y", "c6", 5),
+            ]
+            .join(",")
+        ));
+        let got = rows(&items, &facts(&[], parsed)).unwrap();
+        let outcomes: Vec<String> = got.iter().map(|r| r.at("outcome").text()).collect();
+        assert_eq!(
+            outcomes,
+            ["fixed", "fixed", "came back", "fixed", "fixed", "fixed"]
+        );
+        assert_eq!(got[0].at("red"), got[1].at("red"));
+        assert_eq!(got[0].at("instance"), &s("alert Mem frigate"));
     }
 
     // a live miss is owned only by a later item on its own live key still in hand or merged: a
@@ -1130,7 +1130,7 @@ not json
     // ar-9156's read (2026-12-11): 46 misses, 42 with a later item for the same red and the
     // other 4 live with an open board row keyed on their red; nothing is left for a fix-red item.
     #[test]
-    fn ar_9156s_46_misses_each_have_an_owner_so_reds_unfixed_reads_clear() {
+    fn ar_9156s_misses_each_have_an_owner_so_reds_unfixed_reads_clear() {
         let fx = v(include_str!("testdata/ar9156_reds.json"));
         let mut f = facts(
             &[
@@ -1155,7 +1155,8 @@ not json
         let got = rows(fx.at("items"), &f).unwrap();
         let miss = |r: &&Value| [s("still red"), s("came back")].contains(r.at("outcome"));
         let misses: Vec<&Value> = got.iter().filter(miss).collect();
-        assert_eq!(misses.len(), 46);
+        // of the 46 matched by label, 5 were another instance and 1 an alert still settling (ar-13085)
+        assert_eq!(misses.len(), 40);
         assert!(misses.iter().all(|r| r.at("owner").truthy()), "{misses:?}");
         let mut by_row: Vec<String> = misses
             .iter()
@@ -1288,27 +1289,17 @@ not json
         let ts = titles(&items).unwrap();
         assert_eq!(ts, ["check(red): b is red", "fix(watch): w1 down again"]);
         assert!(titles(&v(r#"[{"tags":"red","title":5}]"#)).is_err());
-        let p = parsed(
-            &ts,
-            "check\tred\tb is red\t1\nfix\twatch\tw1, down again\t1\n",
-        )
-        .unwrap();
         assert_eq!(
-            p.to_json(),
+            parsed(&ts).to_json(),
             r#"{"check(red): b is red":{"area":"red","name":"b"},"fix(watch): w1 down again":{"area":"watch","name":"w1"}}"#
         );
-        let none = parsed(&ts, "x\t\t\t0\nfix\twatch\t ,lead\t1").unwrap();
+        let none = parsed(&["not a row".into(), "fix(watch):  ,lead".into()]);
         assert_eq!(
             none.to_json(),
             "{}",
             "not a row, and a text with no name word"
         );
-        assert!(parsed(&ts, "a\tb\tc\t1\n").is_err(), "short");
-        assert!(
-            parsed(&ts, "a\tb\tc\t1\nx\ty\n").is_ok(),
-            "a line not parsed needs no text"
-        );
-        assert!(parsed(&[], "\n").unwrap().to_json() == "{}");
+        assert!(parsed(&[]).to_json() == "{}");
     }
 
     #[test]

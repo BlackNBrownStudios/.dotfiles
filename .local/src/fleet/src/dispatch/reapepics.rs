@@ -26,7 +26,7 @@ use super::sys::{self, TOOL};
 use super::{epicask, key_text, parked};
 use crate::dispatch_constants::REAP_DIED_NOTE;
 use crate::planlinks::{Commands, Feeds};
-use crate::queue::{addcheck::EX_OWNED, addrun::EX_FINISHED, admit::EX_GATED};
+use crate::queue::{addcheck::EX_OWNED, addrun::EX_FINISHED, admit::EX_GATED, close::VERIFY_TITLE};
 use fleet_base::call::say;
 use fleet_base::ere::{re_quote, Ere};
 use fleet_base::json::{self, text_at, Value};
@@ -208,7 +208,7 @@ fn queue_verify(
     held: &mut BTreeMap<String, Vec<String>>,
 ) -> Result<(), String> {
     let task = verify_text(pass, e, again, ev)?;
-    let title = format!("check(epics): verify {} {}", e.id, e.title);
+    let title = format!("{VERIFY_TITLE}{} {}", e.id, e.title);
     let r = sys::queue(&[
         "add",
         "--project",
@@ -304,9 +304,15 @@ fn notes(profile: &str, words: &[&str]) -> Option<String> {
 /// epic_gaps_live: true when the epic's gaps may still be live where its open count cannot see them: a line
 /// naming `#of/<id>` in the profile's outbox or any project's `## Inbox` (the sweep routes a gap's line by its
 /// `#p:`, not its epic's project), or an open or not yet resumed ask naming the epic; and when one of those
-/// reads failed, which the pass says once. False when none names it. Each read runs once a pass; the Inboxes
-/// read are those `board` counts lines in.
+/// reads failed, which the pass says once; and when an open `board` row carries `#of/<id>`. That row is no leaf
+/// when it is a `check(epics)` row, so the open count skips it: the carry-out an answered ask's resume filed
+/// (answer_resume, a board-only add when the queue held it) is one, and a second ask over it dropped mkt-34 and
+/// mkt-46 under their open drop rows, which orphan_request_rows counted (ar-13060). False when none names it.
+/// Each read runs once a pass; the Inboxes read are those `board` counts lines in.
 fn gaps_live(pass: &mut Pass, seen: &mut Seen, board: &Value, profile: &str, id: &str) -> bool {
+    if row_of(board, id) {
+        return true;
+    }
     let k = seen.outbox_of(profile);
     seen.inboxes(board);
     seen.asks_of(pass);
@@ -328,6 +334,24 @@ fn gaps_live(pass: &mut Pass, seen: &mut Seen, board: &Value, profile: &str, id:
         )
 }
 
+/// Whether an open row of `board` (the open board's `rows`, each with its lower-cased `tags`) is tagged `of/<id>`
+/// and is no verify of it: a verify's own story row carries the tag too, and verify_slug owns that one, as
+/// queue::close's epic_gap_filed skips it.
+fn row_of(board: &Value, id: &str) -> bool {
+    let tag = format!("of/{}", id.to_lowercase());
+    board
+        .at("rows")
+        .items()
+        .iter()
+        .filter(|r| text_at(r, "state") != "done" && !text_at(r, "text").starts_with(VERIFY_TITLE))
+        .any(|r| {
+            r.at("tags")
+                .items()
+                .iter()
+                .any(|t| t.as_str() == Some(tag.as_str()))
+        })
+}
+
 /// epic_verify_slug: the epic's next verify slug, and the one before it when that one closed ok (again_note);
 /// Err with the last try's slug, which epicask::spent reads, when the slug is spent. A slug the queue ever held
 /// is spent, with three exceptions, which share DISPATCH_FIX_TRIES runs as a board row does, each under its own
@@ -347,19 +371,38 @@ fn verify_slug(
     board: &Value,
     e: &Landed,
 ) -> Result<(String, Option<String>), String> {
-    let mut slug = format!("verify-{}-{}", e.id, e.done);
+    let show = |slug: &str| {
+        let r = sys::queue_read(&["show", slug, "--json"]);
+        r.ok().then_some(r.out)
+    };
+    next_slug(
+        &format!("verify-{}-{}", e.id, e.done),
+        show,
+        || parked::fix_tries("reconcile_epics"),
+        || gaps_live(pass, seen, board, &e.profile, &e.id),
+    )
+}
+
+/// verify_slug's rule over its reads: `show` is an item's JSON, None when the queue never held the slug; `tries`
+/// is DISPATCH_FIX_TRIES, None when it does not read; `live` is whether anything live carries the epic's gaps.
+fn next_slug(
+    first: &str,
+    show: impl Fn(&str) -> Option<String>,
+    tries: impl Fn() -> Option<i64>,
+    mut live: impl FnMut() -> bool,
+) -> Result<(String, Option<String>), String> {
+    let mut slug = first.to_string();
     let mut again = None;
     let mut try_n: i64 = 1;
     loop {
-        let r = sys::queue_read(&["show", &slug, "--json"]);
-        if !r.ok() {
+        let Some(shown) = show(&slug) else {
             return Ok((slug, again));
-        }
+        };
         try_n += 1;
-        if !matches!(parked::fix_tries("reconcile_epics"), Some(t) if try_n <= t) {
+        if !matches!(tries(), Some(t) if try_n <= t) {
             return Err(slug);
         }
-        let Some(it) = json::parse(&r.out) else {
+        let Some(it) = json::parse(&shown) else {
             return Err(slug);
         };
         let st = format!(
@@ -373,16 +416,14 @@ fn verify_slug(
         let died = st.starts_with("done failed")
             && head.starts_with("session ")
             && head["session ".len()..].contains(REAP_DIED_NOTE);
-        if died
-            || (st == "done cancelled returned" && !gaps_live(pass, seen, board, &e.profile, &e.id))
-        {
+        if died || (st == "done cancelled returned" && !live()) {
             again = None;
-        } else if st.starts_with("done ok") && !gaps_live(pass, seen, board, &e.profile, &e.id) {
+        } else if st.starts_with("done ok") && !live() {
             again = Some(slug.clone());
         } else {
             return Err(slug);
         }
-        slug = format!("verify-{}-{}-t{try_n}", e.id, e.done);
+        slug = format!("{first}-t{try_n}");
     }
 }
 
@@ -426,6 +467,83 @@ mod tests {
             gated_why("agent-queue: see above"),
             "agent-queue printed no reason"
         );
+    }
+
+    #[test]
+    fn an_open_row_of_the_epic_carries_it_and_a_done_or_other_one_does_not() {
+        let board = |rows: &str| json::parse(&format!(r#"{{"rows": [{rows}]}}"#)).unwrap();
+        let drop = r#"{"id": "mkt-79", "state": "open", "text": "check(epics): drop epic mkt-34, the answer to ask FnJqtB", "tags": ["of/mkt-34"]}"#;
+        assert!(row_of(&board(drop), "mkt-34"));
+        assert!(row_of(&board(drop), "MKT-34"));
+        // NEGATIVE CONTROLS: a closed row, another epic's, and an id that only starts the same
+        assert!(!row_of(
+            &board(&drop.replace("\"open\"", "\"done\"")),
+            "mkt-34"
+        ));
+        // the epic's own verify row is verify_slug's, no carry-out
+        let verify = drop.replace(
+            "drop epic mkt-34, the answer to ask FnJqtB",
+            "verify mkt-34 visits",
+        );
+        assert!(!row_of(&board(&verify), "mkt-34"));
+        assert!(!row_of(&board(drop), "mkt-46"));
+        assert!(!row_of(&board(drop), "mkt-3"));
+        assert!(!row_of(&board(""), "mkt-34"));
+    }
+
+    /// The next slug when the queue holds `items` (slug, its fields) and DISPATCH_FIX_TRIES is `tries`.
+    fn next(items: &[(&str, &str)], tries: Option<i64>, live: bool) -> Result<String, String> {
+        let show = |slug: &str| {
+            let it = items.iter().find(|(s, _)| *s == slug)?;
+            Some(format!("{{{}}}", it.1))
+        };
+        next_slug("verify-gm-5-3", show, || tries, || live).map(|(slug, again)| match again {
+            Some(last) => format!("{slug} after {last}"),
+            None => slug,
+        })
+    }
+
+    const DIED: &str = r#""state":"done","status":"failed","note":"session game-agent-3 ended before it closed the item (end_reason: stopped)""#;
+
+    #[test]
+    fn a_check_whose_session_died_runs_again_until_the_tries_are_spent() {
+        let (one, two) = (("verify-gm-5-3", DIED), ("verify-gm-5-3-t2", DIED));
+        assert_eq!(next(&[], Some(2), false).unwrap(), "verify-gm-5-3");
+        // the death found nothing, so a live gap does not hold the next try
+        assert_eq!(next(&[one], Some(2), true).unwrap(), "verify-gm-5-3-t2");
+        assert_eq!(
+            next(&[one, two], Some(2), false).unwrap_err(),
+            "verify-gm-5-3-t2"
+        );
+        assert_eq!(
+            next(&[one, two], Some(3), false).unwrap(),
+            "verify-gm-5-3-t3"
+        );
+        assert_eq!(next(&[one], None, false).unwrap_err(), "verify-gm-5-3");
+    }
+
+    #[test]
+    fn a_closed_check_runs_again_only_while_nothing_live_carries_its_gaps() {
+        let next = |fields: &str, live| next(&[("verify-gm-5-3", fields)], Some(2), live);
+        let ok = r#""state":"done","status":"ok""#;
+        assert_eq!(
+            next(ok, false).unwrap(),
+            "verify-gm-5-3-t2 after verify-gm-5-3"
+        );
+        assert!(next(ok, true).is_err());
+        let returned = r#""state":"done","status":"cancelled","end_reason":"returned""#;
+        assert_eq!(next(returned, false).unwrap(), "verify-gm-5-3-t2");
+        assert!(next(returned, true).is_err());
+        // NEGATIVE CONTROLS: these stay spent with no gap live
+        for spent in [
+            r#""state":"queued""#,
+            r#""state":"done","status":"cancelled""#,
+            // the death is an older run's
+            r#""state":"done","status":"failed","note":"PR o/r#1 closed unmerged; session game-agent-4 ended; was: session game-agent-4 ended before it closed the item""#,
+            "not json",
+        ] {
+            assert!(next(spent, false).is_err(), "{spent}");
+        }
     }
 
     #[test]

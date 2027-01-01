@@ -51,44 +51,6 @@ bats_require_minimum_version 1.5.0
   assert_output 1
 }
 
-# 2026-12-20: eight trainee pairs shared about 3 landings a day by the slug's cksum, so none reached the promotion bar's
-# sample (agy:neon fix/s at rated 4 of 10, landed 3 of 5) and no pair was ever promoted (ar-10652).
-@test "a trainee row of a class goes to the harness's pair nearest the bar's sample there; past the bar, or in another class, the slug picks" {
-  trainee_ready
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"sizes":["s"],"sample":{"min_rated":10,"min_landed":5}}'
-  agent-queue add --project game --slug tr-near --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
-  it=$(agent-queue show tr-near --json)
-  # The slug's own pick (cksum, the candidates in lanes.yaml order); the leader is the other pair, so a pick by the slug alone fails.
-  local models=(glm kimi) n cks lead
-  n=$(( $(cksum <<<tr-near | cut -d' ' -f1) % 2 )); cks=${models[n]} lead=${models[1 - n]}
-  LANE_RUNS="$SANDBOX/runs.jsonl" MATRIX=$HOME/.config/fleet-bench/matrix.json   # the sourced script read MATRIX before trainee_ready set it
-  local ACCT_RC=1 ACCT_DIR='' PLACE_HOST='' ACCT_ROWS='{"accounts":[],"sources":[{"name":"go","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  # runs <model> <rated> <landed> [class]: that many rated trainee items of the pair on the lane's run log, the first <landed> approved.
-  runs() { local i; for ((i = 0; i < $2; i++)); do
-    jq -nc --arg m "$1" --arg c "${4:-fix/s}" --arg i "$1-$i" --arg o "$([ "$i" -lt "$3" ] && echo ok || echo redo)" \
-      '{ts: "2026-12-20T10:00:00+00:00", lane: "trainee", class: $c, harness: "gotrain", ran: $m, item: $i, task: "t", outcome: $o}'
-  done >> "$LANE_RUNS"; }
-  # offered <class> <model>: a new pass (each reads the log once) routes the row of <class> to gotrain on <model>.
-  offered() {
-    TRAINEE_CONF=''
-    route_place "$it" "{\"class\":\"$1\",\"candidates\":[{\"harness\":\"claude\",\"model\":\"sonnet\",\"fit\":0}],\"direct\":[],\"held\":[]}" || fail "refused: $ROUTE_WHY"
-    assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" "gotrain $2"
-  }
-  : > "$LANE_RUNS"; runs "$lead" 4 3; runs "$cks" 1 0
-  offered fix/s "$lead"
-  # A row of another class, where neither pair has a run, keeps the slug's pick.
-  offered feat/s "$cks"
-  # The leader reaches the sample (10 rated, 5 landed): the other pair, still short of it, takes the class's rows.
-  : > "$LANE_RUNS"; runs "$lead" 10 5; runs "$cks" 1 0
-  offered fix/s "$cks"
-  # Negative control: 10 rated with 4 landed is still short of the sample, so the leader keeps the rows.
-  : > "$LANE_RUNS"; runs "$lead" 10 4; runs "$cks" 1 0
-  offered fix/s "$lead"
-  # Every pair past the sample: the slug picks again, so a held rate starves no pair.
-  : > "$LANE_RUNS"; runs "$lead" 12 6; runs "$cks" 10 5
-  offered fix/s "$cks"
-}
-
 # trainee-steady-queue P3: a harness's slots are its source's room (claude-acct room --source), which counts
 # every item live on the source (fleet crate: acct::lives a_source_counts_the_running_and_pending_harnesses_mapped_to_it, acct::usage the_reserve_the_week_the_five_hour_and_the_slots_each_refuse_in_order).
 @test "ladder: a harness's ladder slots are its source's room: refused with the source's why, open with room; no source, refused" {

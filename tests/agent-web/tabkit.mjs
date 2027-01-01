@@ -58,6 +58,7 @@ export function page(o = {}) {
     EventSource: function () { return { close() {} }; },
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
     requestAnimationFrame: (f) => frames.push(f),
+    CSS: { escape: (s) => s.replace(/[:"\\]/g, "\\$&") },
     customElements: { define() {}, get: () => undefined },
     MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
     IntersectionObserver: class { observe() {} disconnect() {} },

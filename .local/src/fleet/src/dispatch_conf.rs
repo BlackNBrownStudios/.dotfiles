@@ -51,7 +51,7 @@ impl Conf {
 
     /// `$DISPATCH_CONF`, else `~/.config/agentctl/agents/fleet-dispatch.conf`.
     pub fn path() -> PathBuf {
-        std::env::var_os("DISPATCH_CONF")
+        fleet_base::exported::var_os("DISPATCH_CONF")
             .filter(|v| !v.is_empty())
             .map_or_else(
                 || agent_core::session::home().join(".config/agentctl/agents/fleet-dispatch.conf"),

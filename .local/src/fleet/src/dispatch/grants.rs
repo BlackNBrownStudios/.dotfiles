@@ -266,7 +266,8 @@ mod tests {
         let s = Scratch::new("grants");
         let f = s.0.join("bot-grants");
         write(&f, "/a|h/o/a read|\n/b|h/o/b write|\n/c||h/o/c: skipped\n");
-        std::env::set_var("DISPATCH_GRANT_CACHE", &f);
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("DISPATCH_GRANT_CACHE", &f.to_string_lossy());
         assert_eq!(below_write("/a").as_deref(), Some("h/o/a read"));
         for d in ["/b", "/c", "/d", ""] {
             assert_eq!(below_write(d), None, "{d}");

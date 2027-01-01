@@ -230,6 +230,8 @@ main_fronts_ok() {
   step=$(grep -B6 -E '^ +gh workflow run' "$wf")
   [[ $step == *"if: steps.bin.outputs.cache-hit != 'true' && steps.run.outputs.id == ''"* ]] || { echo "tests.yml is started outside a miss with no queue run"; return 1; }
   [[ $step == *'gh workflow run tests.yml --repo "$GITHUB_REPOSITORY" --ref main'* ]] || { echo "the dispatch is not tests.yml on main"; return 1; }
+  # A full manual run shares one group, where each newer main replaced it while pending (ar-13118).
+  [[ $step == *'--ref main -f fronts-only=true'* ]] || { echo "the dispatch is not fronts-only"; return 1; }
 }
 
 @test "a merge around the queue that left no fronts starts the tests.yml run that stores them (ar-11871)" {
@@ -247,4 +249,8 @@ main_fronts_ok() {
   run main_fronts_ok "$BATS_TEST_TMPDIR/always.yml"
   assert_failure
   assert_output 'tests.yml is started outside a miss with no queue run'
+  sed 's/ -f fronts-only=true//' "$wf" >"$BATS_TEST_TMPDIR/full.yml"
+  run main_fronts_ok "$BATS_TEST_TMPDIR/full.yml"
+  assert_failure
+  assert_output 'the dispatch is not fronts-only'
 }

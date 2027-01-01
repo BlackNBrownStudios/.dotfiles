@@ -1034,3 +1034,68 @@ EOF
   assert_failure
   assert_output --partial "crate_borrow: tool: the copy's --version refused"
 }
+
+@test "crate_borrow replaces a tree's build that checks no bash unless it is the main checkout's (ar-11282)" {
+  # An all-Rust front's --version prints `bash none` and exits 0 however old it is, so a tree kept a
+  # fleet-shepherd from before .githooks/post-checkout linked to it, and every checkout there failed.
+  . "$REPO_ROOT/.local/lib/crate-links.sh"
+  MAIN="$SANDBOX/main" WT="$SANDBOX/tree"
+  for d in "$MAIN" "$WT"; do
+    mkdir -p "$d/.local/bin" "$d/.local/src/target/release"
+    ln -s ../src/target/release/tool "$d/.local/bin/tool"
+  done
+  # build <path> <name> <--version line>: a front stub that prints its name and answers --version with the line.
+  build() { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "%s"; exit 0; }\necho %s\n' "$3" "$2" >"$1" && chmod +x "$1"; }
+  build "$WT/.local/src/target/release/tool" old-build "tool 0.1.0 src old bash none"
+  # NEGATIVE CONTROL: with no build in the main checkout the tree's own is kept, and the call passes.
+  run crate_borrow "$MAIN" "$WT"
+  assert_success
+  assert_equal "$("$WT/.local/bin/tool")" old-build
+  build "$MAIN/.local/src/target/release/tool" main-build "tool 0.1.0 src new bash none"
+  run crate_borrow "$MAIN" "$WT"
+  assert_success
+  assert_equal "$("$WT/.local/bin/tool")" main-build
+  build "$WT/.local/src/target/release/tool" same-build "tool 0.1.0 src new bash none"
+  run crate_borrow "$MAIN" "$WT"
+  assert_equal "$("$WT/.local/bin/tool")" same-build
+  build "$WT/.local/src/target/release/tool" bash-build "tool 0.1.0 src old bash abc123"
+  run crate_borrow "$MAIN" "$WT"
+  assert_equal "$("$WT/.local/bin/tool")" bash-build
+  # A main build that refuses never replaces one that runs.
+  build "$WT/.local/src/target/release/tool" old-build "tool 0.1.0 src old bash none"
+  printf '#!/bin/sh\nexit 3\n' >"$MAIN/.local/src/target/release/tool"
+  run crate_borrow "$MAIN" "$WT"
+  assert_success
+  assert_equal "$("$WT/.local/bin/tool")" old-build
+}
+
+@test "wt prepare refreshes a recycled tree's builds before its checkout runs a hook linked to one (ar-11282)" {
+  # dotfiles' .githooks/post-checkout links to .local/bin/fleet-shepherd, in a worktree the tree's own
+  # copy; an old copy died on git's hook args, git made that the checkout's exit, and the recycle failed.
+  make_repo
+  mkdir -p "$MAIN/.local/bin" "$MAIN/.local/src/target/release" "$MAIN/.githooks"
+  ln -s ../src/target/release/tool "$MAIN/.local/bin/tool"
+  ln -s ../.local/bin/tool "$MAIN/.githooks/post-checkout"
+  printf '/target\n' >"$MAIN/.local/src/.gitignore"
+  git -C "$MAIN" add .local .githooks
+  git -C "$MAIN" commit --quiet -m crate
+  git -C "$MAIN" push --quiet origin main
+  git -C "$MAIN" config core.hooksPath .githooks
+  # build <path> <--version line> <exit of every other call>
+  build() { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "%s"; exit 0; }\nexit %s\n' "$2" "$3" >"$1" && chmod +x "$1"; }
+  build "$MAIN/.local/src/target/release/tool" "tool 0.1.0 src new bash none" 0
+  WT="$WT_ROOT/platform-agent-1"
+  git -C "$MAIN" worktree add --quiet "$WT" -b agent-1 origin/main
+  mkdir -p "$WT/.local/src/target/release"
+  build "$WT/.local/src/target/release/tool" "tool 0.1.0 src old bash none" 1
+  # NEGATIVE CONTROL: the tree's hook, as it stands, fails.
+  run "$WT/.githooks/post-checkout" a b 1
+  assert_failure
+  printf 'next\n' >"$MAIN/file.txt"
+  git -C "$MAIN" commit --quiet -am next
+  git -C "$MAIN" push --quiet origin main
+  run agent-core wt prepare "$MAIN" "$WT" 1 recycle
+  assert_success
+  assert_output --partial 'reusing idle'
+  assert_equal "$(git -C "$WT" rev-parse HEAD)" "$(git -C "$MAIN" rev-parse origin/main)"
+}

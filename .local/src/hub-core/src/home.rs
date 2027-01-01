@@ -348,11 +348,12 @@ impl Need {
     }
 
     /// Whether the daily Decisions batch lists it, and Needs you and the needs pager leave it
-    /// out: a levelled ask (`levelled`) that holds no board row (`Score::rows`), or a
-    /// session waiting on a plan approval. What is not a decision waits on the human today.
+    /// out: a levelled ask (`levelled`) that holds no board row (`Score::rows`) and no security
+    /// fix (`Score::security`), or a session waiting on a plan approval. What is not a decision
+    /// waits on the human today.
     pub fn is_decision(&self) -> bool {
         match self.kind {
-            Kind::Ask => self.levelled() && self.rows() == 0,
+            Kind::Ask => self.levelled() && self.rows() == 0 && !self.security(),
             Kind::Session => self.need == NeedKind::Plan,
             _ => false,
         }
@@ -366,6 +367,10 @@ impl Need {
 
     fn rows(&self) -> u64 {
         self.score.as_ref().map_or(0, |s| s.rows)
+    }
+
+    fn security(&self) -> bool {
+        self.score.as_ref().is_some_and(|s| s.security)
     }
 
     /// Whether the needs pager may page it: an ask that is not levelled and holds a session, a
@@ -872,10 +877,10 @@ fn pr_item_failed(i: &Item) -> bool {
 /// [`human_only`] type.
 fn needs_the_human(r: &Row) -> bool {
     r.who() == "human"
-        && r.state == "open"
+        && r.wire.state == "open"
         && !r.held()
-        && SHEET_PRIORITIES.contains(&r.priority.as_str())
-        && r.r#type.as_deref().is_some_and(human_only)
+        && SHEET_PRIORITIES.contains(&r.wire.priority.as_str())
+        && r.wire.r#type.as_deref().is_some_and(human_only)
 }
 
 pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -959,11 +964,11 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
             let board_row = i.board_row();
             let epic = board_row
                 .zip(board)
-                .and_then(|((p, id), f)| f.row(p, id)?.parent.clone());
+                .and_then(|((p, id), f)| f.row(p, id)?.wire.parent.clone());
             let area = board_row
                 .zip(board)
                 .zip(epic.as_deref())
-                .and_then(|(((p, _), f), e)| f.row(p, e)?.area.clone());
+                .and_then(|(((p, _), f), e)| f.row(p, e)?.wire.area.clone());
             let (pr, pr_url) = pr_of(live, i).map_or((None, None), |(l, u)| (Some(l), u));
             let ci = said_lower(live, "ci").filter(|_| pr.is_some());
             Running {
@@ -1029,8 +1034,9 @@ fn ask_need(
 
 /// Whether ask `a` waits on a decision. An audit (`audit_of`, posted before ar-4765) reviews an
 /// answer and the fleet reads it: it stands for its item in `needs` and lists nothing.
+/// A machine wait likewise claims its session and item without asking the human.
 fn has_decision(a: &Value) -> bool {
-    str_of(a, "audit_of").is_empty()
+    str_of(a, "audit_of").is_empty() && a["machine_wait"] != true
 }
 
 /// The queued item ask `a` holds once its session is gone: the one tagged `ask:<id>`, or the one
