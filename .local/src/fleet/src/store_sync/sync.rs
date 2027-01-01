@@ -358,7 +358,7 @@ impl Run {
         }
         let rf = self.ref_of(r);
         // merge_plan's id clash check reads the merge's other tip.
-        std::env::set_var("STORE_SYNC_MERGE_REF", &rf);
+        fleet_base::exported::set("STORE_SYNC_MERGE_REF", &rf);
         let conflict = self.sync_file("conflict");
         if !rf.is_empty() && !self.ancestor(&rf, "HEAD") {
             if !self.write_lock() {

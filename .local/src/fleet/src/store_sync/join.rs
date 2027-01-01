@@ -199,7 +199,11 @@ impl Run {
     fn mark_peer(&self, how: &str) {
         let _ = std::fs::create_dir_all(&self.ctx.sync_dir);
         let at = fleet_base::clock::local_is(fleet_base::clock::now());
-        let _ = std::fs::write(self.peer_file(), format!("joined {at} {how}\n"));
+        let peer = self.peer_file();
+        agent_core::files::report_write(
+            &peer,
+            std::fs::write(&peer, format!("joined {at} {how}\n")),
+        );
     }
 
     /// Merge the replaced store's own writes, less the paths and rows origin deleted, which stay in `old`.

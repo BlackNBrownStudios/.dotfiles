@@ -258,7 +258,7 @@ impl Run {
             lines.len(),
             lines.join(", ")
         ));
-        let _ = std::fs::write(&seen, out);
+        agent_core::files::report_write(&seen, std::fs::write(&seen, out));
     }
 
     /// One remote's turn: backup paced while it refuses HEAD, else its snapshot; origin by sync_one.

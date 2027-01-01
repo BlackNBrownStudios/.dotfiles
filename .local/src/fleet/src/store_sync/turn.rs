@@ -52,8 +52,10 @@ impl Run {
             false => {
                 let mut next = "the next sync pushes this write";
                 if self.mode == "bulk" {
-                    let _ = std::fs::write(self.sync_file("bulk-want"), "");
-                    next = "the first sync through it carries this pass's paths";
+                    let want = self.sync_file("bulk-want");
+                    if agent_core::files::report_write(&want, std::fs::write(&want, "")) {
+                        next = "the first sync through it carries this pass's paths";
+                    }
                 }
                 let Some(f) = flock_polled(f, Mode::Exclusive, self.lock_wait).map_err(io)? else {
                     self.log(&format!(
