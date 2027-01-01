@@ -68,18 +68,10 @@ native_lease_verbs() {
 
 # Doors: the table is the one list of this repo's doors into the fleet. The scanner is tests/helpers/intake_callers.pl.
 
-@test "Doors: every file that runs agent-queue add or notes ptask add is a row of the table" {
-  run doors_missing "$PUB" "$DOCS/doors.md"
-  assert_success
-}
-
-@test "Doors: every file the table names exists" {
-  run doors_gone "$PUB" "$DOCS/doors.md"
-  assert_success
-}
-
-@test "Doors negative control: a caller with no row and a row with no file are each reported" {
+@test "Doors: every file that files work is a row of the table and every file it names exists; a caller with no row and a row with no file are each reported" {
   local d="$BATS_TEST_TMPDIR/doors.md" gone
+  run doors_missing "$PUB" "$DOCS/doors.md"; assert_success
+  run doors_gone "$PUB" "$DOCS/doors.md"; assert_success
   gone=$(door_files "$DOCS/doors.md" | awk 'NR == 1')
   grep -vF "$gone" "$DOCS/doors.md" > "$d"
   run doors_missing "$PUB" "$d"; assert_failure; assert_output --partial "no Doors row: $gone"

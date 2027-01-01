@@ -52,14 +52,11 @@ setup() {
   assert_success
 }
 
-@test "Doors: every overlay file that files work is a row of its QUEUE.md, and every file a row names exists" {
+@test "Doors: every overlay file that files work is a row of its QUEUE.md, every file a row names exists, and none dies on exit 4" {
   run doors_missing "$PRIV" "$INDEX"
   assert_success
   run doors_gone "$PRIV" "$INDEX"
   assert_success
-}
-
-@test "Doors: no overlay ptask add dies on a nonzero exit, which would fail the run on exit 4" {
   run perl "$PUB/tests/helpers/intake_callers.pl" --exit4 "$PRIV"
   assert_success
   assert_output ""
@@ -169,13 +166,9 @@ jobs_named() {
   done
 }
 
-@test "Job items: each runner named is a conf job_check takes" {
-  run jobs_named "$PRIV"
-  assert_success
-}
-
-@test "Job items negative control: an EFFECT a job cannot run and a missing conf each fail" {
+@test "Job items: each runner named is a conf job_check takes; an EFFECT a job cannot run and a missing conf each fail" {
   local fx="$BATS_TEST_TMPDIR/priv"
+  run jobs_named "$PRIV"; assert_success
   mkdir -p "$fx/.config/agentctl/agents"
   cp "$PRIV/.config/agentctl/agents/"*.conf "$fx/.config/agentctl/agents/"
   ln -s "$PRIV/.local" "$fx/.local"
