@@ -14,6 +14,7 @@ use std::rc::Rc;
 mod base_run;
 mod download;
 mod forge_down;
+mod infra;
 mod stuck;
 
 /// A gate's conf with every default and no override: its checkout DIR, the private checkout PRIVATE, its clones under
@@ -592,82 +593,6 @@ fn a_deleted_command_the_private_bin_still_has_holds_nothing() {
     f.private_main_has(".local/bin/tool", "#!/bin/sh\n");
     f.head_deletes(".local/bin/tool", TOOL);
     assert!(f.passed().contains("the queue doc suites pass with #42"));
-}
-
-/// home-config's role file that named the helper #8108 deleted, and the line that did.
-const ROLE: &str = "ansible/roles/fleet-worker/tasks/forgejo-login.yml";
-const HELPER: &str = "    value: \"!'{{ ansible_env.HOME }}/.dotfiles/.local/bin/tool'\"\n";
-
-#[test]
-fn a_head_that_deletes_a_command_home_config_still_runs_is_refused_until_its_branch_stops() {
-    // ar-13224: #8108 deleted git-credential-forgejo while a role wrote its path into every Forgejo clone's git config.
-    let mut f = Fx::new("ov-infra");
-    f.private_main("a\nb\n");
-    f.head_deletes(".local/bin/tool", TOOL);
-    f.home_config_has(ROLE, HELPER);
-    f.home_config_has("scripts/sweep", "#!/bin/sh\ntool --all\n");
-    // A doc, a test and a comment name it and run nothing.
-    f.home_config_has("docs/runbooks/x.md", "run `.local/bin/tool`\n");
-    f.home_config_has("ansible/roles/x/tests/sweep", "#!/bin/sh\ntool\n");
-    f.home_config_has("apps/x.yaml", "# was .local/bin/tool\na: 1\n");
-    let why = f.refused();
-    for caller in [ROLE, "scripts/sweep"] {
-        assert!(
-            why.contains(&format!("home-config {caller} runs .local/bin/tool")),
-            "{why}"
-        );
-    }
-    for quiet in ["docs/runbooks", "x/tests/sweep", "apps/x.yaml"] {
-        assert!(!why.contains(quiet), "{why}");
-    }
-    // The home-config half lands, and the same head passes.
-    f.home_config_has(ROLE, "    value: \"!fleet-forge credential\"\n");
-    f.home_config_has("scripts/sweep", "#!/bin/sh\ntrue\n");
-    let said = f.passed();
-    assert!(
-        said.contains("calls none of the 1 command(s) #42 deletes"),
-        "{said}"
-    );
-}
-
-#[test]
-fn a_deletion_with_no_home_config_checkout_to_read_is_refused() {
-    let mut f = Fx::new("ov-infra-none");
-    f.private_main("a\nb\n");
-    f.head_deletes(".local/bin/tool", TOOL);
-    f.tweak = |conf| conf.home_config = Box::new(|| None);
-    let why = f.refused();
-    assert!(why.contains("names no home-config checkout here"), "{why}");
-}
-
-#[test]
-fn an_unreachable_home_config_forge_reads_the_branch_as_last_fetched_and_says_so() {
-    let mut f = Fx::new("ov-infra-cached");
-    f.private_main("a\nb\n");
-    f.head_deletes(".local/bin/tool", TOOL);
-    f.home_config_has(ROLE, HELPER);
-    g(f.at("hc"), &["fetch", "-q", "origin"]);
-    std::fs::remove_dir_all(f.at("hc.git")).unwrap();
-    let (got, said) = f.land();
-    assert!(
-        matches!(&got, Err(Stop::Die(why)) if why.contains(ROLE)),
-        "{got:?}"
-    );
-    assert!(
-        said.iter().any(|l| l.contains("reads it as last fetched")),
-        "{said:?}"
-    );
-}
-
-#[test]
-fn a_head_that_deletes_no_command_never_reads_home_config() {
-    let mut f = Fx::new("ov-infra-unread");
-    f.private_main("a\nb\n");
-    f.tweak = |conf| {
-        conf.home_config =
-            Box::new(|| -> Option<(String, String)> { panic!("home-config was read") });
-    };
-    f.passed();
 }
 
 /// A tool's body, and a library that defines canary_top_up, which #7368 deleted.

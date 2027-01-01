@@ -167,6 +167,7 @@ pub mod settle;
 mod settle_flow_tests;
 mod settle_state;
 pub mod settle_tree;
+pub mod superseded;
 pub mod switch;
 
 use fleet_base::json::Value;
