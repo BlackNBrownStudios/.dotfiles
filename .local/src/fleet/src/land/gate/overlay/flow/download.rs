@@ -31,6 +31,8 @@ fn a_download_the_guard_cuts_is_refused_saying_it_timed_out_never_with_an_empty_
     let mut f = Fx::new("ov-ci-timeout");
     core_head(&f);
     let s = script();
+    // No rate limit is marked, whatever the machine the test runs on has marked (`gh_wrap::limited_until`).
+    s.env("GH_CALLS_DIR", &format!("{}/gh-calls", f.s.0.display()));
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     s.ok(&format!("runs?head_sha={head}"), "11");
     s.ok("runs/11/artifacts?name=fleet-core", "5");

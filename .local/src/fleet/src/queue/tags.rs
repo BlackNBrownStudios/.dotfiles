@@ -80,6 +80,9 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
     if glob("nightly/?*", t) {
         return Some(format!("nightly:{}", after(t, "nightly/")));
     }
+    if glob("ci/?*", t) {
+        return Some(format!("ci:{}", after(t, "ci/")));
+    }
     None
 }
 
@@ -113,6 +116,8 @@ pub fn board_tag(t: &str, day: Option<&str>) -> Option<String> {
             Some(d) => format!("nightly/{}/{d}", after(t, "nightly:")),
             None => format!("nightly/{}", after(t, "nightly:")),
         }
+    } else if glob("ci:?*", t) {
+        format!("ci/{}", after(t, "ci:"))
     } else {
         return None;
     };
@@ -251,6 +256,11 @@ fn colon_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
             name(after(tag, "nightly:"), b"_.-"),
             "a nightly tag is nightly/<repo>, the repo's name, not {tag}",
         )
+    } else if tag.starts_with("ci:") {
+        refuse(
+            gatetag::ci_parts(after(tag, "ci:")).is_some(),
+            &format!("{}, not {{tag}}", gatetag::CI_FORM),
+        )
     } else if tag.starts_with("ask:") {
         check_ask(tag, ctx, asks)
     } else if tag.starts_with("hold:") {
@@ -307,7 +317,9 @@ pub fn unread_at(t: &str) -> Option<String> {
 }
 
 /// The prefixes of a board row's gate tags, which an item's tags never carry.
-const BOARD_FORMS: [&str; 7] = ["at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/"];
+const BOARD_FORMS: [&str; 8] = [
+    "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "ci/", "after/",
+];
 
 /// A pr: tag's shape, and that it is not the item's own PR (a gate on it never releases).
 fn check_pr(tag: &str, ctx: &Ctx) -> Result<(), String> {
@@ -446,6 +458,9 @@ mod tests {
             ("hold/mac", "hold:mac"),
             ("nightly/ci/2026-12-05", "at:2026-12-05T00:00 nightly:ci"),
             ("nightly/ci", "nightly:ci"),
+            ("ci/o/r/t.yml/0a1b2c3", "ci:o/r/t.yml/0a1b2c3"),
+            // a misshapen one is a gate too, which check refuses, so the gate verb calls it dead
+            ("ci/o/r", "ci:o/r"),
         ] {
             assert_eq!(q(board).as_deref(), Some(queue), "{board}");
         }
@@ -479,6 +494,7 @@ mod tests {
             ("pr:o/r#12", "pr/o/r/12"),
             ("hold:mac", "hold/mac"),
             ("nightly:ci", "nightly/ci"),
+            ("ci:o/r/t.yml/0a1b2c3", "ci/o/r/t.yml/0a1b2c3"),
         ] {
             assert_eq!(board_tag(queue, None).as_deref(), Some(board), "{queue}");
         }
@@ -535,6 +551,7 @@ mod tests {
             "rbw/dev/key",
             "pr/o/r/12",
             "hold/mac",
+            "ci/o/r/t.yml/0a1b2c3",
             "ask/Zz",
             "ask/A1/go/stop",
         ] {
@@ -616,6 +633,11 @@ mod tests {
         assert!(refuse("pr:o#1").starts_with("a PR tag"));
         assert!(refuse("nightly:").starts_with("a nightly tag"));
         assert!(refuse("nightly:a/b").starts_with("a nightly tag"));
+        for bad in ["ci:o/r", "ci:o/r/t.yml/main", "ci/o/r/tests/0a1b2c3", "ci/"] {
+            let e = refuse(bad);
+            assert!(e.contains(bad), "{e}");
+        }
+        assert!(refuse("ci/o/r").starts_with("a ci tag is ci/<owner>/<repo>/<workflow file>/<sha>"));
         assert!(refuse("hold:..").starts_with("a hold tag"));
         assert!(refuse("hold:a/b").starts_with("a hold tag"));
         assert!(refuse("needs:gpu").starts_with("a needs tag"));
@@ -732,6 +754,7 @@ mod tests {
             "rbw/infra/key",
             "hold/gpu",
             "nightly/ci",
+            "ci/o/r/t.yml/0a1b2c3",
             "ask/A1/go",
         ] {
             check(ok, &ctx, &a).unwrap_or_else(|e| panic!("{ok}: {e}"));
