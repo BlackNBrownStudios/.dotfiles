@@ -279,7 +279,8 @@ mod tests {
             "{top:?}"
         );
         assert!(
-            top.iter().any(|l| l == "unread: k8s: prometheus down"),
+            top.iter()
+                .any(|l| l == "Read not read k8s: prometheus down"),
             "{top:?}"
         );
         assert!(

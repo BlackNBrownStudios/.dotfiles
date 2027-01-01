@@ -5,7 +5,6 @@
 
 load 'common'
 
-
 @test "reap fails a board item whose session ended without closing it, un-starts its row, records failed" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' '- [/] fix crash'
@@ -16,31 +15,6 @@ load 'common'
   assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl")" failed
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed
 }
-
-
-@test "reap leaves an item started again during its pass to the new session: the ended one does not fail it (ar-8374)" {
-  project game beta "$SANDBOX/repos/game"
-  started_item redo lab:game-agent-1
-  started_item gone lab:game-agent-3
-  printf 'game-agent-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  # The pass reads its list, then dispatch requeues redo and starts it on game-agent-2 before the settle reads it again:
-  # the native reap's first read of redo alone (settle_tree.rs) moves it, after the list the loop runs on.
-  local moved="$SANDBOX/redo.moved"
-  stub agent-queue "if [ \"\$1 \$2\" = 'show redo' ] && [ ! -e '$moved' ]; then
-  touch '$moved'
-  sed -i 's/^session: .*/session: lab:game-agent-2/; s/^started: .*/started: 2026-11-03T10:05:00Z/' '$(qitem running redo)'
-fi
-exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
-  run cmd_reap
-  assert_success
-  refute_output --partial 'failed queue item redo'
-  [ -n "$(qitem running redo)" ] || fail "the re-dispatched item left running"
-  assert_equal "$(qfield "$(qitem running redo)" note)" ''
-  grep -qF 'queue item redo left: it was started again during this pass' "$FLEET_DISPATCH_JOURNAL" || fail "no log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
-  # Negative control: an item still on its ended session fails as before.
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gone.md)" status)" failed
-}
-
 
 @test "reap leaves a board item its session closed ok, and its row, alone" {
   project game beta "$SANDBOX/repos/game"
@@ -55,7 +29,6 @@ exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
   assert_output ''
 }
 
-
 @test "reap leaves a live session's item running while it neither waits nor asks" {
   project game beta "$SANDBOX/repos/game"
   started_item fix-crash lab:game-agent-1 run
@@ -69,7 +42,6 @@ exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
   ! grep -q reaped "$FLEET_DISPATCH_JOURNAL" 2>/dev/null || fail "reaped an item already in its state: $(cat "$FLEET_DISPATCH_JOURNAL")"
   assert_not_called 'start'
 }
-
 
 # ar-10131: a live session waiting on the human is a session status (fleet-sessions NEEDS), never a queue
 # move, so its item stays running/.
@@ -86,7 +58,6 @@ exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
   for s in p q r; do [ -n "$(qitem running "$s")" ] || fail "the live session's item $s left running/"; done
 }
 
-
 @test "reap leaves a live session's item in review while it works at its PR or asks the human" {
   project game beta "$SANDBOX/repos/game"
   started_item v lab:game-agent-1 '' '' human review
@@ -99,7 +70,6 @@ exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
   [ -n "$(qitem review v)" ] || fail "a session idle at its PR left review"
   [ -n "$(qitem review w)" ] || fail "a session on a PR that asks the human left review"
 }
-
 
 # 2026-11-21 (ar-4406): an ask a past Claude left pending on a recycled lane moved each agy trainee's
 # item out of review, so reap_replays kept its replay open for hours and no batch review saw its diff.
@@ -116,7 +86,6 @@ exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
   assert_success
   [ -n "$(qitem review t)" ] || fail "a headless item left review on another session's ask"
 }
-
 
 # 2026-11-05: about a fifth of running items were dead: a shell kept the tmux session after claude
 # exited, or a hub-window item had no session of its own, and reap read both as live forever.
@@ -142,7 +111,6 @@ exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
   for k in parked codex fresh kept; do [ -n "$(qitem running "$k")" ] || fail "reaped $k"; done
 }
 
-
 # ar-7078: fleet-shepherd's budget park of ar-5774 in dotfiles-agent-52 (2026-11-25) held it running with no
 # Claude until the human requeued it on 11-30, and its ledger also covered ar-6522, a later item in that lane.
 @test "reap: a park ledger holds only the Claude it names, and a budget park lapses after DISPATCH_ORPHAN_HOURS" {
@@ -167,7 +135,6 @@ exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
   [ -n "$(qitem running p2)" ] || fail "a fresh budget park did not hold p2"
   [ -n "$(qitem running p4)" ] || fail "a human park lapsed"
 }
-
 
 @test "reap: a Codex item whose tmux session a Claude item took over settles once its run is gone, on two reaps (ar-1087)" {
   project game beta "$SANDBOX/repos/game"

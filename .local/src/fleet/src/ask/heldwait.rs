@@ -1,11 +1,12 @@
-//! A gate that only waits on a machine is no question: "resume once the CPU hold clears" asks the human nothing, and
+//! An ask that only waits on a machine is no question: "resume once the CPU hold clears" asks the human nothing, and
 //! about 17 of the 31 gates filed with a check from 2026-12-17 to 12-31 were such waits, each on the human's list until
-//! its check passed. `post` refuses one and names where that wait lives. A wait it does not know still posts, and the
-//! machine-wait test (`agent_core::asks`) keeps it off the list.
+//! its check passed. `post` and `check` refuse one and name the queue gate that holds the item instead. A wait this does
+//! not know still posts, and is the human's to see.
 
 const HOLD: &str = "a hold: `agent-queue requeue <slug> --hold <resource>`, and wind down; dispatch starts the item once the hold frees";
 const PR: &str = "a PR's merge: your own lands with `kblab land merge <pr>`, which waits for it; for another's, `agent-queue return <slug> --why <text> --gate pr/<owner>/<repo>/<N>`, and wind down; dispatch starts the item once it merged";
-const RUN: &str = "a CI run: `kblab land merge <pr>` waits for its own checks and its base's build, so run it again; for any other run, `gh-run-wait` in the background";
+const RUN: &str = "a CI run: `kblab land merge <pr>` waits for its own checks and its base's build, so run it again; for a green build of main, `agent-queue return <slug> --why <text> --gate ci/<owner>/<repo>/<workflow file>/<sha>`, and wind down; dispatch starts the item once a green build on main holds that commit; for any other run, `gh-run-wait` in the background";
+const ROW: &str = "another row's work: `agent-queue return <slug> --why <text> --gate after/<row id>`, and wind down; dispatch starts the item once that row lands";
 
 /// The blocker prefix of an action only the human does (`human-actions.conf`).
 const HUMAN_ACTION: &str = "kblack0610/fleet:";
@@ -22,35 +23,58 @@ pub(super) struct Wait<'a> {
 }
 
 impl Wait<'_> {
-    /// Where this ask belongs when all it asks is to resume once a machine is done: a gate that leads with `resume` or
-    /// `retry`, on a check that reads a hold, a PR's merge or a CI run, or with no check, on a question that says so. An
-    /// ask for the human's own act or choice names that act in its first option (merge, ship, fix), or says so, and posts.
-    pub(super) fn belongs(&self) -> Option<&'static str> {
-        let first = self.options.split('|').next().unwrap_or_default().trim();
-        if self.kind != "gate" || !matches!(first, "resume" | "retry") || self.needs_the_human() {
-            return None;
-        }
-        if self.check.is_empty() {
+    /// The refusal `verb` prints for an ask that only waits on a machine (`belongs`).
+    pub(super) fn refusal(&self, verb: &str) -> Option<String> {
+        self.belongs().map(|home| format!("agent-ask {verb}: this asks the human nothing, it waits on a machine. That wait is {home}. If only the human can end it, ask them for that act."))
+    }
+
+    /// Where this ask belongs when all it asks is to carry on once a machine is done (`carries_on`), on a check that
+    /// reads a hold, a PR's merge, a CI run or a row's work, or with no check, on a question that says so. An ask for the
+    /// human's own act or choice names that act in its first option (merge, ship, fix), or says so, and posts.
+    fn belongs(&self) -> Option<&'static str> {
+        if !matches!(self.kind, "gate" | "question") || !self.carries_on() || self.needs_the_human()
+        {
+            None
+        } else if self.check.is_empty() {
             self.said()
         } else {
             self.read()
         }
     }
 
+    /// It asks to go on with the asker's own work: a gate that leads with `resume` or `retry`, or any ask that says what
+    /// it waits for and leads with one of those or with `land` or `push`, or opens on "Resume" or "Retry".
+    fn carries_on(&self) -> bool {
+        let first = self.options.split('|').next().unwrap_or_default().trim();
+        let again = |w: &str| matches!(w, "resume" | "retry");
+        if self.kind == "gate" && again(first) {
+            return true;
+        }
+        self.says(&["once", "when", "after"])
+            && (again(first)
+                || matches!(first, "land" | "push")
+                || words(self.question).next().is_some_and(|w| again(&w)))
+    }
+
     /// It names an act of the human's: a `capability:` line, a known human-only action, or "you".
     fn needs_the_human(&self) -> bool {
         self.context.contains("capability:")
             || self.blocker.starts_with(HUMAN_ACTION)
-            || words(self.question).any(|w| matches!(w.as_str(), "you" | "your"))
+            || self.says(&["you", "your"])
     }
 
-    /// The wait its check reads. A PR read for anything but its merge is a landing's own wait.
+    /// The wait its check reads. A PR read for anything but its merge is a landing's own wait, and a file read on a
+    /// remote branch is a wait for the row that lands it.
     fn read(&self) -> Option<&'static str> {
         let reads = |any: &[&str]| any.iter().any(|r| self.check.contains(r));
         if reads(&["agent-hold check "]) {
             Some(HOLD)
-        } else if reads(&["gh pr view ", "forge-pr view ", "pullRequest("]) {
-            Some(if reads(&["MERGED"]) { PR } else { RUN })
+        } else if reads(&["gh pr view ", "forge-pr view ", "pullRequest(", "/pulls/"]) {
+            Some(if reads(&["MERGED", "merged"]) {
+                PR
+            } else {
+                RUN
+            })
         } else if reads(&[
             "gh run view ",
             "gh run list ",
@@ -58,6 +82,13 @@ impl Wait<'_> {
             "/actions/workflows/",
         ]) {
             Some(RUN)
+        } else if reads(&[
+            "agent-queue show ",
+            "kblab item show ",
+            "/contents/",
+            " show origin/",
+        ]) {
+            Some(ROW)
         } else {
             None
         }
@@ -65,18 +96,24 @@ impl Wait<'_> {
 
     /// The wait its question names, for a post that dropped its check: with none it would never settle itself.
     fn said(&self) -> Option<&'static str> {
-        let has = |any: &[&str]| words(self.question).any(|w| any.contains(&w.as_str()));
-        if !has(&["once", "when", "after"]) {
+        if !self.says(&["once", "when", "after"]) {
             None
-        } else if has(&["merges", "merged"]) {
+        } else if self.says(&["merges", "merged"]) {
             Some(PR)
-        } else if has(&["ci", "build"]) {
+        } else if self.says(&["ci", "build"]) {
             Some(RUN)
-        } else if has(&["hold"]) {
+        } else if self.says(&["hold"]) {
             Some(HOLD)
+        } else if self.says(&["lands", "landed"]) {
+            Some(ROW)
         } else {
             None
         }
+    }
+
+    /// Its question has one of these words.
+    fn says(&self, any: &[&str]) -> bool {
+        words(self.question).any(|w| any.contains(&w.as_str()))
     }
 }
 
@@ -199,11 +236,111 @@ mod tests {
             ..w
         };
         assert_eq!(w.belongs(), None);
+        // An approval is the human's own review.
         w = Wait {
             context: "",
-            kind: "question",
+            kind: "approval",
             ..w
         };
         assert_eq!(w.belongs(), None);
+    }
+
+    #[test]
+    fn the_asks_the_human_sent_back_are_refused_with_the_gate_that_holds_them() {
+        // x4zRO1, 9lfnAi and mPFkJ1 (ar-13254), the last with its repo renamed and its check cut short.
+        for (options, question, check, tag) in [
+            (
+                "resume",
+                "Resume landing PR #7958 after current main has a successful CI build?",
+                "gh run list -R BlackNBrownStudios/.dotfiles --workflow tests.yml --branch main --limit 1 --json conclusion --jq '.[0].conclusion' | rg -qx success",
+                "--gate ci/<owner>/<repo>/<workflow file>/<sha>`",
+            ),
+            (
+                "retry|close",
+                "Resume landing PR #7746 after its main-branch CI build is green, or close it?",
+                r#"test "$(gh run view 53039176996 -R BlackNBrownStudios/.dotfiles --json conclusion --jq .conclusion)" = success"#,
+                "--gate ci/<owner>/<repo>/<workflow file>/<sha>`",
+            ),
+            (
+                "resume|hold",
+                "Can db-1057 resume once main proves real-client test re-admission, as required by D6UQRH?",
+                "set -o pipefail; gh api repos/o/game/contents/config/ci/nightly.json?ref=main --jq .content | base64 --decode | python3 -c 'import json'",
+                "--gate after/<row id>`",
+            ),
+        ] {
+            for kind in ["gate", "question"] {
+                let w = Wait {
+                    kind,
+                    ..gate(options, question, check)
+                };
+                let why = w.refusal("post").unwrap_or_default();
+                assert!(
+                    why.starts_with("agent-ask post: this asks the human nothing"),
+                    "{question}: {why}"
+                );
+                assert!(why.contains("agent-queue return <slug> --why <text> --gate"), "{why}");
+                assert!(why.contains(tag), "{question}: {why}");
+            }
+        }
+        // gBOo6u: only a person fixes the speaker Pi, whatever settles the ask.
+        let pi = gate(
+            "fix|retire",
+            "The bedroom speaker Pi is dead (bad supply, failed SD card): fix it with a new PSU and SD card, or retire it?",
+            "ping -c1 -W2 192.0.2.1",
+        );
+        assert_eq!(pi.refusal("post"), None);
+    }
+
+    const MERGED: &str = r#"test "$(gh pr view 8019 --json state -q .state)" = MERGED"#;
+    const GREEN: &str =
+        "gh run view 53009809064 --json conclusion --jq .conclusion | rg -qx success";
+
+    fn question<'a>(options: &'a str, question: &'a str, check: &'a str) -> Option<&'static str> {
+        Wait {
+            kind: "question",
+            ..gate(options, question, check)
+        }
+        .belongs()
+    }
+
+    #[test]
+    fn a_question_that_says_what_it_waits_for_is_refused() {
+        // Real asks: VBat9f, 5FJZTy, OX7isf, and tAAPOE's words as a question.
+        let land = "Land PR #7971 once #8019 unblocks the overlay gate, or close it?";
+        assert_eq!(question("land|close", land, MERGED), Some(PR));
+        let push = "Push slice 1 once private #814 lands?";
+        let row = "kblab item show a-row | grep -q '^state: done'";
+        assert_eq!(question("push|hold", push, row), Some(ROW));
+        assert_eq!(question("push|hold", push, ""), Some(ROW));
+        let keep =
+            "Keep the reviewed board fix and resume landing once main has a matching CI build?";
+        assert_eq!(question("resume|close", keep, GREEN), Some(RUN));
+        let stage = "Resume landing the stage runner PR once the required main build passes?";
+        assert_eq!(question("land|hold", stage, GREEN), Some(RUN));
+    }
+
+    #[test]
+    fn a_question_that_asks_for_a_choice_or_an_act_posts() {
+        let file = "gh api 'repos/o/r/contents/a.yml?ref=develop'";
+        for (options, asks, check) in [
+            (
+                "retry|drop",
+                "The nightly failed twice: retry it, or drop it?",
+                GREEN,
+            ),
+            ("merged|hold", "Force-merge #7983 now?", MERGED),
+            (
+                "now|drop",
+                "Park it until the workflow can push tags, or drop it?",
+                file,
+            ),
+            (
+                "done|hold",
+                "Run the one command that unjams the queue?",
+                MERGED,
+            ),
+        ] {
+            assert_eq!(question(options, asks, check), None, "{asks}");
+        }
     }
 }

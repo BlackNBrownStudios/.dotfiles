@@ -2,7 +2,8 @@
 //! kept as per-host segments in `sessions.d/` ([`agent_core::seglog`]) and named by its one-file path,
 //! `sessions.jsonl`. Each Stop appends a row, so a session has many, on more than one machine and under
 //! more than one project: the newest by [`Seen`] answers for it, never the last in the log, whose
-//! order across machines is not time. A line that is no row is skipped and never ends a log's read.
+//! order across machines is not time. A segment is folded to each session's newest row as it is sealed,
+//! so replaced rows do not pile up. A line that is no row is skipped and never ends a log's read.
 
 use crate::outcomes::Seen;
 use agent_core::seglog::{cap_bytes, Log};
@@ -82,9 +83,48 @@ pub fn append(f: &Path, host: &str, row: &Value) -> Result<(), String> {
         std::fs::create_dir_all(f.parent().unwrap_or(Path::new(".")))?;
         let log = Log::at(f)?;
         log.adopt(host)?;
-        log.append(host, row.to_json(), cap_bytes())
+        log.append_folded(host, row.to_json(), cap_bytes(), fold)
     };
     add().map_err(|e| format!("{}: {e}", f.display()))
+}
+
+/// A live segment's text as it is sealed: each session's newest row by [`Seen`], and its newest row
+/// with a title (`ask/session.rs` reads that one), a later line winning a tie, in the order the kept
+/// rows had. A line that is no JSON, or has no session id, is kept. What a reader takes of a session
+/// across segments is unchanged, since only a row a newer one in this segment replaces goes.
+fn fold(whole: &str) -> String {
+    let parsed: Vec<(&str, Option<Value>)> = whole
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| (l, json::parse(l)))
+        .collect();
+    let mut newest: HashMap<String, (Seen, usize)> = HashMap::new();
+    let mut titled: HashMap<String, (Seen, usize)> = HashMap::new();
+    for (i, (_, row)) in parsed.iter().enumerate() {
+        let Some(row) = row else { continue };
+        let Some(id) = row.at("session_id").as_str() else {
+            continue;
+        };
+        let has_title = row.at("title").as_str().is_some_and(|t| !t.is_empty());
+        for (held, take) in [(&mut newest, true), (&mut titled, has_title)] {
+            let seen = Seen::of(row);
+            if take && held.get(id).is_none_or(|(h, _)| !seen.before(h)) {
+                held.insert(id.to_string(), (seen, i));
+            }
+        }
+    }
+    let mut out = String::with_capacity(whole.len());
+    for (i, (line, row)) in parsed.iter().enumerate() {
+        let replaced = row
+            .as_ref()
+            .and_then(|r| r.at("session_id").as_str())
+            .is_some_and(|id| newest[id].1 != i && titled.get(id).is_none_or(|t| t.1 != i));
+        if !replaced {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// Each line of `f` that `want` takes, parsed: None for one that is no JSON.
@@ -294,6 +334,35 @@ mod tests {
         ids.sort();
         assert_eq!(ids, ["a", "b", "c", "late"]);
         assert!(append(&f, "", &row("d")).is_err());
+    }
+
+    #[test]
+    fn a_sealed_segment_keeps_the_newest_titled_row_too() {
+        let rows = "{\"session_id\":\"x\",\"updated\":1,\"title\":\"T\"}\n{\"session_id\":\"x\",\"updated\":2}\n{\"session_id\":\"x\",\"updated\":3,\"title\":\"\"}\n";
+        assert_eq!(fold(rows).lines().count(), 2);
+    }
+
+    #[test]
+    fn a_sealed_segment_keeps_the_newest_row_of_each_session() {
+        let rows = [
+            "{\"session_id\":\"x\",\"updated\":5,\"n\":1}",
+            "not json",
+            "{\"session_id\":\"y\",\"updated\":1,\"n\":2}",
+            "{\"session_id\":\"x\",\"updated\":9,\"n\":3}",
+            "{\"session_id\":\"x\",\"updated\":2,\"n\":4}",
+            "{\"updated\":1,\"n\":5}",
+        ]
+        .join("\n");
+        let kept: Vec<String> = fold(&rows).lines().map(str::to_string).collect();
+        assert_eq!(
+            kept,
+            [
+                rows.lines().nth(1).unwrap(),
+                rows.lines().nth(2).unwrap(),
+                rows.lines().nth(3).unwrap(),
+                rows.lines().nth(5).unwrap()
+            ]
+        );
     }
 
     // A link to itself fails to open for root too, which a mode of 000 does not.

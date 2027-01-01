@@ -1,7 +1,7 @@
 //! File writes the stores share, and the flock with a deadline they take.
 
 use std::fs::{self, File, TryLockError};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -39,6 +39,22 @@ pub fn append(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
         .append(true)
         .open(path)?
         .write_all(text.as_ref())
+}
+
+/// The last `max` bytes of `p`, from the start of a line, and whether that cut anything.
+pub fn tail(p: &Path, max: u64) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut f = File::open(p)?;
+    let from = f.metadata()?.len().saturating_sub(max);
+    let mut out = Vec::new();
+    if from == 0 {
+        f.read_to_end(&mut out)?;
+        return Ok((out, false));
+    }
+    // From the byte before, so a cut that falls on a line's start keeps that line.
+    f.seek(SeekFrom::Start(from - 1))?;
+    f.read_to_end(&mut out)?;
+    let line = out.iter().position(|b| *b == b'\n');
+    Ok((out.split_off(line.map_or(out.len(), |i| i + 1)), true))
 }
 
 /// Whether the write to `path` went through; a failed one is said on stderr, the program's name,

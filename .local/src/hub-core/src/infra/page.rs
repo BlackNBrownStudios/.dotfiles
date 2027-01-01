@@ -165,7 +165,9 @@ fn machines(i: &Infra, o: &Opts, now: i64) -> Vec<Part> {
         Some("Machines"),
     )));
     if let Some(l) = &i.ci.glance.pending_line {
-        parts.push(Part::line(l.full(), Tone::Warn));
+        parts.push(Part::Tiles {
+            tiles: vec![Tile::figure("Pending jobs", l.full(), Tone::Warn)],
+        });
     }
     parts
 }
@@ -201,7 +203,7 @@ fn space(sp: &Space, v: &View) -> Vec<Part> {
     })];
     parts.extend(Part::lines(
         [&sp.notes, &sp.no_split_note, &sp.no_owner_note].map(Shown::full),
-        Tone::Dim,
+        Tone::Plain,
     ));
     parts
 }
