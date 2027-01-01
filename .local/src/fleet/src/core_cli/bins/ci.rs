@@ -124,7 +124,11 @@ fn cache_dir(build: &Path, key: &str) -> PathBuf {
 /// not found`).
 fn ldd_miss(out: &str) -> Option<String> {
     const TAIL: &str = "not found";
-    let token = |s: &str| s.len() - s.trim_end_matches(|c: char| c != ' ' && c != '`').len();
+    let token = |s: &str| {
+        s.len()
+            - s.trim_end_matches(|c: char| !c.is_whitespace() && c != '`')
+                .len()
+    };
     for line in out.lines() {
         for (at, _) in line.match_indices(TAIL) {
             let Some(before) = line[..at].strip_suffix(' ') else {
