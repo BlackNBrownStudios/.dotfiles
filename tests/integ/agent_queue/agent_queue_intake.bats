@@ -443,7 +443,7 @@ STUB
     done
     : > "$NOTES_FIXTURE/calls.log"
   }
-  adds() { grep -c '^notes ptask level --owner agent add ' "$NOTES_FIXTURE/calls.log"; }
+  adds() { grep -c '^notes .*ptask level --owner agent add ' "$NOTES_FIXTURE/calls.log"; }
   chain step
   echo 4 > "$NOTES_FIXTURE/story.rc"; echo 'inboxed: a line' > "$NOTES_FIXTURE/story.out"
   # As the reap's held-rows step returns it.
