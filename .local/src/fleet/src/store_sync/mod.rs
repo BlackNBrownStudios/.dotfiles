@@ -15,6 +15,8 @@ pub mod renumber;
 pub mod settle;
 pub mod twins;
 
+use crate::hold::text::field_of as field;
+use agent_core::forge::remote::git_cmd;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -45,11 +47,8 @@ impl Ctx {
     /// A git in the store. Plumbing only, which starts no auto maintenance, so the engine's NO_DETACHED_EXPIRE
     /// is not needed here.
     fn git(&self) -> Command {
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(&self.store)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
+        let mut c = git_cmd(&self.store, &[]);
+        c.stdin(Stdio::null()).stderr(Stdio::null());
         c
     }
 
@@ -141,12 +140,8 @@ impl Drop for Scratch {
 
 /// `git hash-object` of a file in the working directory (a driver's temp file), as git would store it.
 fn hash_file(f: &Path) -> Option<String> {
-    let mut c = Command::new("git");
-    c.arg("hash-object")
-        .arg("--")
-        .arg(f)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+    let mut c = git_cmd("", &["hash-object", "--"]);
+    c.arg(f).stdin(Stdio::null()).stderr(Stdio::null());
     let o = fleet_base::output(&mut c).ok()?;
     let h = String::from_utf8_lossy(&o.stdout).trim().to_string();
     (o.status.success() && !h.is_empty()).then_some(h)
@@ -166,9 +161,8 @@ fn merge_file_rc(
     ours: &Path,
     theirs: &Path,
 ) -> Option<(i32, Vec<u8>)> {
-    let mut c = Command::new("git");
-    c.args(["merge-file", "-q", "-p"])
-        .args(extra)
+    let mut c = git_cmd("", &["merge-file", "-q", "-p"]);
+    c.args(extra)
         .arg(ours)
         .arg(base)
         .arg(theirs)
@@ -178,19 +172,9 @@ fn merge_file_rc(
     Some((o.status.code().unwrap_or(255), o.stdout))
 }
 
-/// The value of the first `<key>: ` line of a file, as `sed -n '/^key: /{s///p;q;}'` reads it; empty when
-/// there is none.
-fn field(text: &str, key: &str) -> String {
-    let pre = format!("{key}: ");
-    text.split('\n')
-        .find_map(|l| l.strip_prefix(pre.as_str()))
-        .unwrap_or("")
-        .to_string()
-}
-
 /// A file's text, empty when it cannot be read (a driver's missing base).
 fn read(f: &Path) -> String {
-    String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()).into_owned()
+    crate::read_text(f).unwrap_or_default()
 }
 
 /// Lines as awk prints them: each ends in a newline, a last one without included.
@@ -248,14 +232,6 @@ pub fn keep_ours(ctx: &Ctx, theirs: &Path, path: &str, keys: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_field_is_the_first_key_line_and_empty_when_absent() {
-        let t = "resource: promote\nroster: \nby: a\nby: b\n";
-        assert_eq!(field(t, "by"), "a");
-        assert_eq!(field(t, "roster"), "");
-        assert_eq!(field(t, "until"), "");
-    }
 
     #[test]
     fn lines_end_each_in_a_newline() {

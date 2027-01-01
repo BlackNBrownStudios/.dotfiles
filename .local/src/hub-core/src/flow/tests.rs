@@ -4,6 +4,7 @@ use crate::pipeline::Reason;
 use crate::queue::{Item, Stats, LIST_FAILED};
 use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
+use agent_core::board_feed;
 
 mod feed_counts;
 mod figures;
@@ -280,7 +281,7 @@ pub(super) fn fresh() -> Rail {
     )
 }
 
-/// A fact as the old rail wrote it: the count again, the 24h in and out, or the drain.
+/// A fact that restates the node: the count again, the 24h in and out, or the drain.
 fn old_style(f: &str) -> bool {
     f.contains(" items") || f.contains("/-") || f.contains("drain") || f.contains("switch:")
 }
@@ -304,7 +305,7 @@ fn no_fact_repeats_the_count_or_the_in_and_out() {
         lines(&node_at(&r, "queued").facts),
         ["Age: p90 2.8d, oldest 3.8d, limit 12h00m"]
     );
-    // NEGATIVE CONTROL: the old rail's line trips the check.
+    // NEGATIVE CONTROL: a restated fact trips the check.
     assert!(old_style(
         "2 items, p90 2.8d, oldest 3.8d, bound 12h00m (5.7x), 24h +110/-220"
     ));
@@ -494,7 +495,7 @@ fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
     assert_eq!(link_at(&on, "dispatch").state, LinkState::On);
 }
 
-/// ar-7621: intake read `on` with no reason while inbox-triage stopped at its budget.
+/// Intake never reads `on` with no reason while inbox-triage is stopped at its budget.
 #[test]
 fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail() {
     let mut p = pipe(0.5);
@@ -793,7 +794,7 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     );
 }
 
-/// ar-10157: a red verdict line ("sat ready too long") headed the rail while the work piled up
+/// A red verdict line ("sat ready too long") must not head the rail while the work piles up
 /// elsewhere. A verdict line is said under its entry and a bound on its node; neither heads it.
 #[test]
 fn a_verdict_line_or_a_bound_is_said_on_its_entry_never_as_the_head() {
@@ -1225,7 +1226,7 @@ fn drain_is_added_against_finished_over_six_hours() {
 }
 
 /// Each problem with the homes the pipeline names for its states and arrows: a `table` that is no
-/// section of its layout tab, an action no action row is (plan can-we-do-a-frolicking-mitten P2).
+/// section of its layout tab, an action no action row is.
 fn home_problems(reg: &serde_json::Value) -> Vec<String> {
     let mut bad = Vec::new();
     let mut steps = Vec::new();
@@ -1248,12 +1249,12 @@ fn home_problems(reg: &serde_json::Value) -> Vec<String> {
         }
         // The backlog is open agent board rows, so its actions are the Board's row verbs.
         let board = if id == "backlog" {
-            crate::tasks::Row {
+            crate::tasks::Row::from(board_feed::Row {
                 state: "open".into(),
                 owner: Some("agent".into()),
                 id: Some("ar-1".into()),
                 ..Default::default()
-            }
+            })
             .actions()
         } else {
             Vec::new()
@@ -1298,7 +1299,7 @@ fn a_planted_table_and_action_that_exist_nowhere_are_reported() {
     assert_eq!(home_problems(&reg), vec!["arrows is no list of steps"]);
 }
 
-/// A rail whose dispatch stage carries `gates` (P4, plan i-want-the-cleaneast-flickering-wave), and
+/// A rail whose dispatch stage carries `gates`, and
 /// the facts it draws on `key`'s link.
 fn gate_facts(gates: Option<Vec<crate::pipeline::GateWait>>, key: &str) -> Vec<String> {
     let mut p = pipe(0.5);
@@ -1310,8 +1311,8 @@ fn gate_facts(gates: Option<Vec<crate::pipeline::GateWait>>, key: &str) -> Vec<S
     lines(&link_at(&build(Some(&queue()), Some(p), &stages()), key).facts)
 }
 
-/// P4: the dispatch link says how long each gate's ended waits took; what is held now is the
-/// pass's own count (ar-10156), so the snapshot's held column says nothing here.
+/// The dispatch link says how long each gate's ended waits took; what is held now is the
+/// pass's own count, so the snapshot's held column says nothing here.
 #[test]
 fn dispatch_says_how_long_each_gates_waits_took() {
     use crate::pipeline::GateWait;
@@ -1357,7 +1358,7 @@ fn dispatch_says_how_long_each_gates_waits_took() {
     }
 }
 
-/// P2 (no daily cap): the intake link says nothing about a cap, read or not.
+/// With no daily cap, the intake link says nothing about a cap, read or not.
 #[test]
 fn intake_says_nothing_about_a_daily_cap() {
     let facts = gate_facts(None, "intake");
@@ -1372,13 +1373,15 @@ fn intake_says_nothing_about_a_daily_cap() {
 /// Two agent board rows, a human one, one closed today and an item in each live queue state.
 fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
     use crate::tasks::{self, Feed, Row, Sources};
-    let row = |id: &str, owner: &str, state: &str| Row {
-        project: Some("dotfiles".into()),
-        owner: Some(owner.into()),
-        state: state.into(),
-        id: Some(id.into()),
-        closed: (state == "done").then(|| today.to_string()),
-        ..Row::default()
+    let row = |id: &str, owner: &str, state: &str| {
+        Row::from(board_feed::Row {
+            project: Some("dotfiles".into()),
+            owner: Some(owner.into()),
+            state: state.into(),
+            id: Some(id.into()),
+            closed: (state == "done").then(|| today.to_string()),
+            ..Default::default()
+        })
     };
     let feed = Feed {
         day: today.into(),
@@ -1424,7 +1427,7 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
         },
         0,
     );
-    // The rail counts the queue's items alone; the list it opens also reads the feed (ar-12766).
+    // The rail counts the queue's items alone; the list it opens also reads the feed.
     let rail = Rail::build(Some(&q), None, fed(), &stages(), 0);
     let listed = |s: &str| {
         let p = tasks::preset(s, today).unwrap();
@@ -1432,7 +1435,7 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
     };
     assert_eq!(listed("backlog"), 2, "the human's row is no agent board");
     assert!(!rail.nodes.is_empty());
-    // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
+    // Each queue node reads its list; done, inbox and backlog read their one figure.
     for n in (rail.nodes.iter()).filter(|n| !SOURCED.contains(&n.key.as_str())) {
         assert_eq!(n.count, Some(listed(&n.key).to_string()), "{}", n.key);
     }
@@ -1453,8 +1456,8 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
 }
 
 /// Two live items on one board row are one task: the rail says 1 running, as agent-web's Flow
-/// table for running lists, where the queue's own per-item count says 2 (ar-12766). Before it, the
-/// bar's chain and the hub counted the queue's items and agent-web counted the list.
+/// table for running lists, where the queue's own per-item count says 2. The bar's chain,
+/// the hub and agent-web all count the same way.
 #[test]
 fn two_items_on_one_board_row_count_once_on_every_rail() {
     let item = |slug: &str| Item {

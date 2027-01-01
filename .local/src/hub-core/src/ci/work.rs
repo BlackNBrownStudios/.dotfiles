@@ -193,7 +193,7 @@ pub fn running_by_host(infra: &Infra) -> BTreeMap<String, Vec<String>> {
 /// its labels fit (`Queued::can`, `fits`), the same subset rule GitHub uses to hand a job to a
 /// runner. A job no runner can take (`stuck`) fits nowhere and is on no machine's row, and a
 /// pool fit (`POOL_FIT`) is none either: keyed by the pool's name it made a machine with no
-/// reading, a Health `no data` row (ar-6935, `arc-org-light`).
+/// reading, a Health `no data` row (`arc-org-light`).
 pub fn next_by_host(infra: &Infra) -> BTreeMap<String, Next> {
     let mut by: BTreeMap<String, Next> = BTreeMap::new();
     for q in &infra.ci.queue {

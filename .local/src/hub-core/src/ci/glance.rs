@@ -82,7 +82,7 @@ pub struct Part {
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Glance {
     /// `cc:domain_status{domain="ci"}`: the whole domain, queue waits and pass rate too. The
-    /// System health strip and agent-web's CI RUNNING tile read it (ar-5013); the phone's CI row
+    /// System health strip and agent-web's CI RUNNING tile read it; the phone's CI row
     /// reads `alert`.
     pub level: Level,
     /// The one CI alert: Red while a runner is down (`Infra::runners_down`) or a queued job has

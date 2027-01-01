@@ -19,6 +19,7 @@ use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -27,7 +28,7 @@ const HELP: &str = "agent-mqtt-publish - mirror the agent fleet's status into Ho
 
   agent-mqtt-publish            publish what changed since the last run
   agent-mqtt-publish --full     republish everything (the timer; refreshes expire_after)
-  agent-mqtt-publish --bar      only summary/bar, read now (agent-mqtt-bar.timer, every minute)
+  agent-mqtt-publish --bar      summary/bar, read now, and summary/projects after a newer dispatch record (agent-mqtt-bar.timer, every minute)
   agent-mqtt-publish --dry-run  print `topic<TAB>payload` lines, touch nothing
   agent-mqtt-publish --runner <name>  that runner's entity and the feed line, deleting nothing (agentctl's status hook)
 
@@ -130,22 +131,9 @@ fn cat(p: impl AsRef<Path>) -> String {
     crate::text::cat(p).unwrap_or_default()
 }
 
-fn mtime(p: &Path) -> Option<SystemTime> {
-    fs::metadata(p)
-        .ok()
-        .filter(|m| m.is_file())?
-        .modified()
-        .ok()
-}
-
-fn secs(t: SystemTime) -> i64 {
-    t.duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
-
 /// `<p>` exists and was written under `<within>` seconds ago.
 fn young(p: &Path, within: i64) -> bool {
-    mtime(p).is_some_and(|t| clock::now() - secs(t) < within)
+    agent_core::files::written_ago(p).is_some_and(|ago| ago < within)
 }
 
 /// A command's output as `$(cmd 2>/dev/null)` gives it, and whether it exited 0.
@@ -749,7 +737,7 @@ impl Ctx {
                     .ok()
                     .flatten()
             });
-        match (held, mtime(read), mtime(lock)) {
+        match (held, crate::mtime(read), crate::mtime(lock)) {
             (Some(_), Some(r), Some(l)) if r > l => cat(read),
             _ => last_read(read, sent),
         }
@@ -873,15 +861,8 @@ impl Ctx {
         if let Some(p) = r.bar {
             out.extend(self.bar_line(self.resolve(p)));
         }
-        // Projects: retained with no HA discovery, like summary/bar. hub stamps no time, so the line
-        // adds `as_of` when it read the document; a repeat of the last send keeps that send's.
         if let Some(p) = r.projects {
-            if let Some(mut d) = json::parse(&self.resolve(p)).filter(|d| is_arr(d.at("cards"))) {
-                if !d.at("as_of").truthy() {
-                    d.put("as_of", Value::Num(clock::now() as f64));
-                }
-                out.push((self.summary("projects"), d.to_json()));
-            }
+            out.extend(self.projects_line(self.resolve(p)));
         }
         // Cards: agent-web's widget document plus `figures`; a stopped agent-web sends none, so the
         // last send stands until EXPIRE_AFTER and then the topic drops.
@@ -897,6 +878,17 @@ impl Ctx {
         out
     }
 
+    /// The summary/projects line: retained with no HA discovery, like summary/bar. hub stamps no
+    /// time, so the line adds `as_of` when it read the document; a repeat of the last send keeps
+    /// that send's. A hub that fails or prints no cards sends nothing.
+    fn projects_line(&self, text: String) -> Option<Line> {
+        let mut d = json::parse(&text).filter(|d| is_arr(d.at("cards")))?;
+        if !d.at("as_of").truthy() {
+            d.put("as_of", Value::Num(clock::now() as f64));
+        }
+        Some((self.summary("projects"), d.to_json()))
+    }
+
     /// The summary/bar line, what the chip hovers lay out; a hub that fails or prints no sessions
     /// list sends nothing, so the chips see no topic rather than an old one.
     fn bar_line(&self, text: String) -> Option<Line> {
@@ -905,16 +897,44 @@ impl Ctx {
             .map(|d| (self.summary("bar"), d.to_json()))
     }
 
-    /// The run's lines: under --bar the lease holder's summary/bar alone, read fresh; one runner's
-    /// under --runner, else the whole snapshot; the feed line with either of those, since a lease
-    /// skip is when a former holder's retained lease_holder:true must turn false.
+    /// Whether dispatch wrote a row record newer than the published board count, so the minute
+    /// --bar tick reads `hub projects` again. Compares the record's time with the count's, not the
+    /// send time: dispatch may write while hub reads.
+    fn projects_changed(&self) -> bool {
+        let record = agent_core::paths::home_state_dir("FLEET_DISPATCH_STATE", "agentctl/dispatch")
+            .join("row-state.json");
+        let Some(written) = crate::mtime(&record) else {
+            return false;
+        };
+        let as_of = json::parse(&cat(self.tfile(&self.summary("projects"))))
+            .and_then(|d| d.dig(&["board", "sorted", "as_of"]).as_f64())
+            .unwrap_or(0.0)
+            .floor() as i64;
+        written
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+            > as_of
+    }
+
+    /// The run's lines: under --bar the lease holder's summary/bar, read fresh, plus summary/projects
+    /// when dispatch wrote a newer row record; one runner's under --runner, else the whole snapshot;
+    /// the feed line with either of those, since a lease skip is when a former holder's retained
+    /// lease_holder:true must turn false.
     fn snapshot_lines(&self, watch_rc: i32) -> Vec<Line> {
         if self.mode == Mode::Bar {
             if !self.bar_here() {
                 return Vec::new();
             }
-            let p = self.slow_reader("bar", 0, vec!["hub".into(), "bar".into(), "--json".into()]);
-            return self.bar_line(self.resolve(p)).into_iter().collect();
+            let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            let bar = self.slow_reader("bar", 0, v(&["hub", "bar", "--json"]));
+            let projects = self
+                .projects_changed()
+                .then(|| self.slow_reader("projects", 0, v(&["hub", "projects", "--json"])));
+            let mut out: Vec<Line> = self.bar_line(self.resolve(bar)).into_iter().collect();
+            if let Some(p) = projects {
+                out.extend(self.projects_line(self.resolve(p)));
+            }
+            return out;
         }
         let mut out = if self.runner.is_empty() {
             self.snapshot(watch_rc)
@@ -975,10 +995,14 @@ impl Ctx {
     }
 
     /// One retained publish, retried RETRIES more times: a retained publish is idempotent, so a
-    /// repeat cannot act twice, and a refused connection and a timeout look alike.
+    /// repeat cannot act twice, and a refused connection and a timeout look alike. The payload goes
+    /// on stdin (`-s`), never as `-m <payload>`: Linux refuses one argument of 128 KiB or more, and
+    /// `hub projects --json` passed 150 KB, so the exec failed before it connected (ar-13053).
+    /// The last try's stderr reaches the journal, so a failed run names its cause.
     fn publish(&self, addr: &str, topic: &str, payload: &str) -> bool {
         (0..=self.retries).any(|i| {
             self.backoff(i);
+            let last = i == self.retries && !self.quiet;
             let mut c = Command::new("timeout");
             c.args([
                 &self.pub_timeout,
@@ -988,10 +1012,29 @@ impl Ctx {
                 "-p",
                 &self.port,
             ])
-            .args(["-q", "1", "-r", "-t", topic, "-m", payload])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
-            fleet_base::status(&mut c).is_ok_and(|s| s.success())
+            .args(["-q", "1", "-r", "-t", topic])
+            // An empty payload deletes a retained topic: -n is mosquitto_pub's null message.
+            .arg(if payload.is_empty() { "-n" } else { "-s" })
+            .stdin(Stdio::piped())
+            .stderr(if last {
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            });
+            let mut child = match fleet_base::spawn(&mut c) {
+                Ok(child) => child,
+                Err(e) => {
+                    if last {
+                        self.say(&format!("cannot run mosquitto_pub: {e}"));
+                    }
+                    return false;
+                }
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                // A publish that fails exits without reading; its exit status is the verdict.
+                let _ = stdin.write_all(payload.as_bytes());
+            }
+            child.wait().is_ok_and(|s| s.success())
         })
     }
 

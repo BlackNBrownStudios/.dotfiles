@@ -17,7 +17,19 @@ setup() {
   cp -r "$REPO_ROOT/tests/fixtures/ci-failures" "$CACHE"
   export SCHEDULES_SYNC="$REPO_ROOT/.local/bin/schedules-sync" SCHEDULES_RUNS_LEDGER="$CACHE/runs.jsonl" SCHEDULES_JOBS_LEDGER="$CACHE/jobs.jsonl"
   export SCHEDULES_NOW=1793750700 # 2026-11-04T00:05Z, the fixture's sync.json synced_at
+  # No junit unless a test gives one: an online run never reaches a real hub-cases.
+  export HUB_CASES="$SANDBOX/hub-cases"
+  printf '#!/bin/sh\necho "[]"\n' > "$HUB_CASES" && chmod +x "$HUB_CASES"
 }
+
+# junit_reply <json>: what the stub `hub-cases failed` prints for every attempt, with its argv logged
+junit_reply() {
+  printf '%s\n' "$1" > "$SANDBOX/junit.json"
+  printf '#!/bin/sh\necho "$*" >> "%s/hub-cases.calls"\ncat "%s/junit.json"\n' "$SANDBOX" "$SANDBOX" > "$HUB_CASES"
+}
+
+# A junit report.xml failure of run 101's PlayMode tier, as hub_core::junit reads it (an NUnit case).
+BROKEN_CASE='[{"tier":"playmode","suite":"Playground.PlayTests","name":"Broken","fullname":"Playground.PlayTests.Broken","message":"Expected 3 but was 4\n  at Playground.PlayTests.Broken () [0x00001] in Broken.cs:12"}]'
 
 count() { python3 "$SCRIPT" --repo o/r --cache "$CACHE" --offline --until 2026-11-04T00:00:00Z --days 3 "$@"; }
 
@@ -324,4 +336,61 @@ SH
   run --separate-stderr online "log not found: 1061"
   assert_success
   assert_equal "$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['partial_why'])" "$output")" "None"
+}
+
+@test "a failed job whose attempt's junit holds a failure of its tier is named by that case: name and message are its line and signature, the stack its errors (ar-13014)" {
+  printf '%s\n' "$BROKEN_CASE" > "$CACHE/junit-101-1.json"
+  rec="[r for r in d['records'] if r['run'] == 101 and r['job'] == 'PlayMode 1'][0]"
+  assert_equal "$(field "$rec['line']")" "Playground.PlayTests.Broken: Expected 3 but was 4"
+  assert_equal "$(field "$rec['case']")" "Playground.PlayTests.Broken"
+  assert_equal "$(field "$rec['signature']")" "test.yml / PlayMode N / Run suite :: Playground.PlayTests.Broken: Expected N but was N"
+  assert_equal "$(field "$rec['errors'][1]")" "at Playground.PlayTests.Broken () [0x00001] in Broken.cs:12"
+  assert_equal "$(field "$rec['bucket']")" "test"
+  # the bucket counts are the same as with no junit
+  assert_equal "$(field "sorted(d['buckets'].items())")" "[('check', 1), ('infra', 2), ('test', 2)]"
+}
+
+@test "negative control: with no junit for the attempt the line is the log's, and a case of another tier is not lent to the job (ar-13014)" {
+  rec="[r for r in d['records'] if r['run'] == 101 and r['job'] == 'PlayMode 1'][0]"
+  assert_equal "$(field "$rec['case']")" "None"
+  assert_equal "$(field "'Broken' in $rec['line'] and 'Expected' not in $rec['line']")" "True"
+  printf '%s\n' "${BROKEN_CASE//playmode/editmode}" > "$CACHE/junit-101-1.json"
+  assert_equal "$(field "$rec['case']")" "None"
+}
+
+@test "online, the junit comes from hub-cases failed for the repo, run and attempt, is cached, and leaves an infra job's line alone (ar-13014)" {
+  junit_reply "${BROKEN_CASE//playmode/checks}"
+  gh_script 'echo "[]"'
+  run --separate-stderr python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+  assert_success
+  grep -qx 'failed --repo o/r --run 101 --attempt 1' "$SANDBOX/hub-cases.calls"
+  [ -f "$CACHE/junit-101-1.json" ]
+  # job 1061 "Checks" is infra (exit 137): the checks-tier case does not replace its line
+  assert_equal "$(python3 -c "import json,sys; print([r['case'] for r in json.loads(sys.argv[1])['records'] if r['run'] == 106][0])" "$output")" "None"
+  # job 1041 "Checks" is a docs check red: it takes the case
+  assert_equal "$(python3 -c "import json,sys; print([r['case'] for r in json.loads(sys.argv[1])['records'] if r['run'] == 104][0])" "$output")" "Playground.PlayTests.Broken"
+}
+
+@test "negative control: a hub-cases failed that exits non-zero is not cached and not PARTIAL; the line is the log's (ar-13014)" {
+  printf '#!/bin/sh\necho "gh: no such run" >&2\nexit 1\n' > "$HUB_CASES"
+  gh_script 'echo "[]"'
+  run --separate-stderr python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+  assert_success
+  assert_equal "$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['partial'])" "$output")" "False"
+  [ ! -f "$CACHE/junit-101-1.json" ]
+}
+
+@test "negative control: two red shards of the tier in one attempt cannot say whose failure it is, so neither takes the case; the derived gate never does (ar-13014)" {
+  printf '%s\n' "$BROKEN_CASE" > "$CACHE/junit-101-1.json"
+  jq -c 'if .run_id == 101 then .jobs += [(.jobs[0] | .id = 1013 | .name = "PlayMode 2")] else . end' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
+  assert_equal "$(field "[r['case'] for r in d['records'] if r['run'] == 101]")" "[None, None, None]"
+}
+
+@test "negative control: a hub-cases failed reply that is not JSON is a failed read, not a traceback (ar-13014)" {
+  printf '#!/bin/sh\necho "warning: old build"\n' > "$HUB_CASES"
+  gh_script 'echo "[]"'
+  run --separate-stderr python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+  assert_success
+  [ ! -f "$CACHE/junit-101-1.json" ]
+  [[ "$stderr" == *"not JSON: warning: old build"* ]]
 }

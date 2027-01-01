@@ -257,8 +257,22 @@ STUB
   : > "$BATS_TEST_TMPDIR/conflict"
   run "$BIN" --peers "$LOG"
   assert_failure 1
-  assert_line --index 0 --regexp '^store sync stuck: '
+  assert_line --index 0 --regexp '^store sync red on home: store sync stuck: '
   refute_line --regexp '^unreadable: '
+}
+
+# ar-10911: the probe runs on the fleet-lease holder, a worker when the lease is pinned there, so a red line
+# about its own stores names the host as a worker's line does.
+@test "--peers: this host's own conflict names the host, as a worker's does" {
+  peers_setup
+  : > "$BATS_TEST_TMPDIR/conflict"
+  run "$BIN" --peers "$LOG"
+  assert_failure 1
+  assert_line --index 0 --regexp '^store sync red on home: store sync stuck: a merge conflict'
+  # Negative control: without --peers the line is about this host alone and stays bare.
+  run "$BIN" "$LOG"
+  assert_failure 1
+  assert_output --regexp '^store sync stuck: '
 }
 
 # --notes: the notes store's sync.log (store-sync --store notes, outside the vault) is judged too.
@@ -353,6 +367,15 @@ peer_notes_setup() {
   assert_failure 1
   assert_line --index 0 --regexp '^store sync red on razer-laptop: notes store sync stuck: a merge conflict'
   refute_output --partial "hp-victus"
+}
+
+@test "--peers --notes: this host's own notes conflict names the host (ar-10911)" {
+  peer_notes_setup
+  : > "$BATS_TEST_TMPDIR/notes-sync/conflict"
+  run "$BIN" --peers --notes "$LOG"
+  assert_failure 1
+  assert_line --regexp '^store sync red on home: notes store sync stuck: a merge conflict'
+  assert_line --index 0 --partial "store sync current"
 }
 
 @test "--peers --notes: a worker's stale notes store is red beside a current agent store" {

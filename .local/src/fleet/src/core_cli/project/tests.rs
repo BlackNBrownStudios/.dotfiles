@@ -75,23 +75,7 @@ fn reg_of(json: &str) -> Registry {
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) {
-    let out = fleet_base::output(
-        std::process::Command::new("git")
-            .args([
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "user.name=t",
-                "-c",
-                "tag.gpgSign=false",
-                "-C",
-            ])
-            .arg(dir)
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null"),
-    )
-    .expect("git runs");
-    assert!(out.status.success(), "git {args:?} in {}", dir.display());
+    agent_core::git_fixture::git(dir, args);
 }
 
 /// A repo at `dir` with one commit and the given directories.
@@ -188,6 +172,8 @@ fn lab_names_are_the_repo_and_every_project_filed_under_it() {
     );
     // NEGATIVE CONTROL: the string-valued comment key is never a project
     assert!(!tool.iter().any(|k| k.starts_with("_comment")), "{tool:?}");
+    // an unmapped repo has no board: its own name here files a row on a board that does not exist
+    assert!(ask(Some(&r), "lab-names", &["unmapped"]).is_empty());
     assert_eq!(ask(None, "lab-names", &["toolrepo"]), ["toolrepo"]);
 }
 
