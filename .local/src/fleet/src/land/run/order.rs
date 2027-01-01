@@ -5,7 +5,9 @@
 use agent_core::factory::{self, Facts, Gates, CHECKS, LEADS};
 
 use super::{Gate, Land};
-use crate::land::gate::{die, hold, item, pin, quarantine, review, split, tree, validate, Stop};
+use crate::land::gate::{
+    comeback, die, hold, item, pin, quarantine, review, split, tree, validate, Stop,
+};
 
 type Step = fn(&mut Land) -> Gate;
 
@@ -23,6 +25,7 @@ fn step(name: &str) -> Option<Step> {
         "subtract" => |l| tree::subtract(&l.c),
         "deploy-cmd" => |l| tree::deploy_cmd(&l.c),
         "dups" => |l| tree::dups(&l.c),
+        "comeback" => |l| comeback::gate(&l.c),
         CHECKS => Land::checks_gate,
         "overlay" => Land::overlay_gate,
         "protected" => Land::protected_gate,

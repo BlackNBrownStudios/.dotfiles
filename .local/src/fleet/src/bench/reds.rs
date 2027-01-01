@@ -4,7 +4,7 @@
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
-use super::comeback::{came_back, instance, later};
+use super::comeback::{came_back, instance, label, later};
 use super::vals::{self, s};
 use super::R;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
@@ -123,7 +123,7 @@ pub fn red_cleanup(items: Vec<Value>) -> R<Vec<Value>> {
 }
 
 /// `.title // .task // ""`, which must be text.
-fn title(item: &Value) -> R<&str> {
+pub(super) fn title(item: &Value) -> R<&str> {
     let t = [item.at("title"), item.at("task")]
         .into_iter()
         .find(|v| v.truthy())
@@ -299,12 +299,7 @@ fn red_row(item: &Value, repeat: bool, f: &Facts) -> R<Value> {
     let cause = cause(text_or_empty(item, "tags")?);
     let red = live_key(t, f).is_some();
     let fin = ep(item.at("finished"))?;
-    let name = key(parsed, "name")?;
-    let label = if name.truthy() {
-        format!("{} {}", key(parsed, "area")?.text(), name.text())
-    } else {
-        head(t, 60).to_string()
-    };
+    let label = label(t, parsed)?;
     let fix_min = match (!repeat && *item.at("merged") != Value::Null, fin) {
         (true, Some(fin)) => match ep(item.at("queued"))? {
             Some(q) => Value::Num(((fin - q) / 60.0).floor()),

@@ -52,7 +52,7 @@ When the cause is not clear after one pass over the evidence, work it through `d
 
 ## 4. Fix it
 
-Fix the thing that is broken, in the repo that owns it (`dotfiles-land` decides between the two dotfiles repos). Add the test that would have caught it.
+Fix the thing that is broken, in the repo that owns it (`dotfiles-land` decides between the two dotfiles repos). Add the test that would have caught it. When an earlier merged PR fixed this same red, read why it missed and put `Came back: #N` in the PR body: agent-land's comeback gate refuses a second fix without that line and an added test or check, and for a fix in two PRs the one that lands first carries both (a PR of reverts only passes).
 
 Never make a red go away by changing the alarm: no widening a threshold, editing a probe, pausing a watch, raising a timeout, adding a retry, or deleting a row. If the watch itself is wrong, that is a real finding: say so in the PR, and change the watch only with the evidence that it is wrong.
 

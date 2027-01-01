@@ -1,10 +1,11 @@
 //! Whether a merged red fix came back: what a red's title names on every trip (`instance`), the
 //! later items queued for it (`later`), and the word a fixed red queued again reads (`came_back`).
 
-use super::reds::ep0;
+use super::items::prkeys;
+use super::reds::{ep0, key, parsed, tagged, title};
 use super::vals::s;
 use super::R;
-use fleet_base::json::Value;
+use fleet_base::json::{head, Value};
 
 /// How long after a fix its alert may be queued again and still be that fix settling: a rule keeps
 /// firing for up to 1h after its cause clears (`keep_firing_for`). measured: in the 7 days to
@@ -26,6 +27,42 @@ pub(super) fn instance(title: &str, label: &str) -> String {
         Some(rest) => format!("logs {}", rest.split(':').next().unwrap_or(rest)),
         None => label.to_string(),
     }
+}
+
+/// A red title's short name: its area and name as PARSED (the row grammar) read them, else its first words.
+pub(super) fn label(title: &str, parsed: &Value) -> R<String> {
+    let name = key(parsed, "name")?;
+    Ok(if name.truthy() {
+        format!("{} {}", key(parsed, "area")?.text(), name.text())
+    } else {
+        head(title, 60).to_string()
+    })
+}
+
+/// The `instance` of a queue item.
+fn instance_of(item: &Value) -> R<String> {
+    let flat = title(item)?.replace('\n', " ");
+    let all = parsed(std::slice::from_ref(&flat));
+    Ok(instance(&flat, &label(&flat, all.at(&flat))?))
+}
+
+/// The newest of ITEMS that fixed the red ITEM is queued for and finished before ITEM was queued: tagged red,
+/// merged, and naming a PR other than OWN (`owner/repo#N`, the PR that would land). None on a first fix.
+pub(crate) fn earlier_fix<'a>(item: &Value, items: &'a [Value], own: &str) -> R<Option<&'a Value>> {
+    let (mine, queued) = (instance_of(item)?, ep0(item, "queued")?);
+    let own = own.to_lowercase();
+    let mut newest: Option<(f64, &Value)> = None;
+    for i in items {
+        if !tagged(i, "red")? || i.at("merged").as_str().unwrap_or("").is_empty() {
+            continue;
+        }
+        let (fin, prs) = (ep0(i, "finished")?, prkeys(i));
+        let before = fin > 0.0 && fin < queued && newest.is_none_or(|(t, _)| fin > t);
+        if before && !prs.is_empty() && !prs.contains(&own) && instance_of(i)? == mine {
+            newest = Some((fin, i));
+        }
+    }
+    Ok(newest.map(|(_, i)| i))
 }
 
 /// A fixed red queued again after the fix finished came back, whether or not it is red at this
@@ -101,6 +138,56 @@ mod tests {
         ] {
             let got = instance(&format!("check(alert): {title}"), "alert label");
             assert_eq!(got, format!("alert {want}"));
+        }
+    }
+
+    #[test]
+    fn the_earlier_fix_is_the_newest_merged_red_of_the_same_instance_finished_before() {
+        let row = |title: &str, tags: &str, merged: &str, finished: &str, pr: &str| {
+            json::parse(&format!(
+                r#"{{"title":"{title}","tags":"{tags}","merged":"{merged}","queued":"2026-12-28T00:00:00Z","finished":"{finished}","pr":"{pr}"}}"#
+            ))
+            .unwrap()
+        };
+        let item = json::parse(
+            r#"{"title":"check(watch): chain-lag errored since today","tags":"red","queued":"2026-12-30T00:00:00Z"}"#,
+        )
+        .unwrap();
+        let (t, day) = (
+            "check(watch): chain-lag tripped since then",
+            "2026-12-29T00:00:00Z",
+        );
+        let found = |rows: &[Value], own: &str| {
+            earlier_fix(&item, rows, own)
+                .unwrap()
+                .map(|i| i.at("pr").text())
+        };
+        let fix = row(t, "x red", "abc", day, "O/R#7");
+        let older = row(t, "red", "abc", "2026-12-28T12:00:00Z", "O/R#5");
+        let rows = [older.clone(), fix.clone(), older];
+        assert_eq!(found(&rows, "o/r#9").as_deref(), Some("O/R#7"));
+        assert_eq!(found(&rows, "O/r#7").as_deref(), Some("O/R#5"), "own PR");
+        for (why, other) in [
+            (
+                "another red",
+                row(
+                    "check(watch): chain-lags tripped",
+                    "red",
+                    "abc",
+                    day,
+                    "o/r#7",
+                ),
+            ),
+            ("no red tag", row(t, "redo", "abc", day, "o/r#7")),
+            ("no merge", row(t, "red", "", day, "o/r#7")),
+            (
+                "finished after",
+                row(t, "red", "abc", "2026-12-30T01:00:00Z", "o/r#7"),
+            ),
+            ("still open", row(t, "red", "abc", "", "o/r#7")),
+            ("names no PR", row(t, "red", "abc", day, "7")),
+        ] {
+            assert_eq!(found(&[other], "o/r#9"), None, "{why}");
         }
     }
 
