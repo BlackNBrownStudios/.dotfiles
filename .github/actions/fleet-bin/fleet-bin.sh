@@ -18,8 +18,7 @@
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
 # private jobs' view of this repo) computes the same key as queue-bin-save's text-only one. That job saves
 # under it on the schedule and a manual run, and main-fronts.yml on each merge, minutes after the commit is
-# on main. A fetch takes an exact key: a nearby build would carry other bash than the checkout's, and the
-# front's --version refuses that. So a checkout of main whose HEAD has no fronts yet is moved back to the
+# on main. A fetch takes an exact key: a nearby build is of other sources than the checkout's. So a checkout of main whose HEAD has no fronts yet is moved back to the
 # newest first-parent commit that has them (FRONTS_BACK), the tools as they stood a few merges earlier,
 # as if the job had started then. A merge base, which must stay put, a checkout off main, and a main one no
 # walk served wait for the key (FRONTS_TRIES).
@@ -195,7 +194,7 @@ fetch_fronts() {
     exit 1
   fi
   for f in "$@"; do
-    "$dir/$REL/$f" --version || { echo "::error::fleet-bin: $f --version failed (exit 3 is a build of other bash than this checkout's)"; exit 1; }
+    "$dir/$REL/$f" --version || { echo "::error::fleet-bin: $f --version failed"; exit 1; }
   done
 }
 
