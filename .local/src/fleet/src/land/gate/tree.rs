@@ -283,7 +283,7 @@ fn restated(scored: &Value, added: &[(String, usize)]) -> Vec<Hit> {
 /// base (second parent on it) or a `git pull` of the PR's own branch (first parent off it) still squashes. Only the
 /// first-parent line: a merge inside a side branch is that branch's own history, which a squash is meant to fold. A
 /// second parent off the base is checked again after a fetch, so a base that moved on since catch_up's fetch never reads
-/// a merge-up as foreign. Nor is the branch of a PR that already landed on the base (`landed_head`).
+/// a merge-up as foreign. Nor is the branch of a PR that already landed on the base (`in_landed_pr`).
 pub fn merge_method(c: &Ctx) -> Gate<String> {
     let method = if c.method == "--squash" {
         foreign(c)?
@@ -326,7 +326,7 @@ fn foreign(c: &Ctx) -> Gate<Option<&'static str>> {
                 continue;
             }
         }
-        if landed_head(c, &second)? {
+        if in_landed_pr(c, &second)? {
             continue;
         }
         eprintln!("merge: {} merges a history from outside {onto} onto it, so #{} lands as a merge commit, which keeps that parent, not a squash", cut(m), c.pr);
@@ -335,22 +335,21 @@ fn foreign(c: &Ctx) -> Gate<Option<&'static str>> {
     Ok(None)
 }
 
-/// REV is the head of a PR that merged into the base. Its squash put that head's tree on the base, so a PR stacked on it
-/// drops no work when it squashes too; read as foreign, #8177 could never land, since the queue refuses a merge commit
-/// and its ruleset has no bypass actor. GitHub only: a Forgejo base has no merge queue, so a merge commit lands there. A
-/// failed read fails the merge step, as `on_base`'s does.
-fn landed_head(c: &Ctx, rev: &str) -> Gate<bool> {
+/// REV is a commit of a PR that merged into the base, its head or an earlier one. That PR's squash put its work on the
+/// base, so a PR stacked on it drops nothing when it squashes too; read as foreign, #8177 could never land, since the
+/// queue refuses a merge commit and its ruleset has no bypass actor. GitHub only: a Forgejo base has no merge queue, so
+/// a merge commit lands there. A failed read fails the merge step, as `on_base`'s does.
+fn in_landed_pr(c: &Ctx, rev: &str) -> Gate<bool> {
     let (true, Some(repo)) = (c.fj.is_empty(), c.nwo()) else {
         return Ok(false);
     };
     let sha = git_for("merge", &["rev-parse", rev])?;
     let path = format!("repos/{repo}/commits/{sha}/pulls?per_page=100");
-    let each = r#".[] | select(.merged_at != null) | "\(.head.sha) \(.base.ref)""#;
+    let each = ".[] | select(.merged_at != null) | .base.ref";
     let prs = gh_text(&strs(&["api", &path, "--jq", each]), &c.as_pr())
         // gate: none
         .or_else(|e| fail("merge", format!("reading the PRs of {}: {e}", cut(&sha))))?;
-    let want = format!("{sha} {}", c.base);
-    Ok(prs.lines().any(|l| l == want))
+    Ok(prs.lines().any(|base| base == c.base))
 }
 
 /// REV is on ONTO. A git error (a missing ref or object) fails the merge step: read as either answer, it would pick the
@@ -488,9 +487,9 @@ mod tests {
     /// refuses.
     #[test]
     fn a_pr_stacked_on_a_landed_pr_squashes() {
-        assert_eq!(stacked_on(0, "d00d main\n"), Ok("--squash".into()));
-        // NEGATIVE CONTROL: no merged PR, one whose head is another commit, and one merged into another base
-        for prs in ["", "beef main\n", "d00d dev\n"] {
+        assert_eq!(stacked_on(0, "main\n"), Ok("--squash".into()));
+        // NEGATIVE CONTROL: no merged PR, and one merged into another base
+        for prs in ["", "dev\n"] {
             assert_eq!(stacked_on(0, prs), Ok("--merge".into()), "{prs:?}");
         }
         assert!(matches!(stacked_on(1, ""), Err(Stop::Fail("merge", _))));
