@@ -1,7 +1,7 @@
 //! An append-only log of the `~/.agent` store kept as segments, so a sync commits one small file and
 //! not the whole log again. The log callers name by its one-file path, `<dir>/<name>.<ext>`, lives in
 //! `<dir>/<name>.d/`: each machine appends to its own `live-<host>.<ext>`, and the append that finds
-//! the live file at the cap ([`cap_bytes`]) first renames it to `<epoch ms>-<host>.<ext>`, a sealed
+//! the live file at the cap ([`cap_bytes`]) first renames it to `<epoch secs>-<host>.<ext>`, a sealed
 //! segment that never changes again. No file has two machines writing it, so none needs a union merge.
 //!
 //! [`Log::read`] is the one read path: the one-file path first when it is still there (a peer on
@@ -20,8 +20,9 @@ use crate::files::Mode;
 const LIVE: &str = "live-";
 
 /// The sealed segment [`Log::adopt`] makes: the same name on every machine, so two that adopt their
-/// synced copies of one log before either pulls make one file, not its lines twice. It sorts first.
-const ADOPTED: &str = "0000000000000-adopted";
+/// synced copies of one log before either pulls make one file, not its lines twice (the store's union
+/// merge joins copies that differ). It sorts first.
+const ADOPTED: &str = "0000000000-adopted";
 
 /// The size at which a live segment is sealed: `seglog.cap_bytes` of the store registry
 /// (`.config/agent-stores/stores.json`), which is built in.
@@ -136,13 +137,11 @@ impl Log {
         let newest = self
             .segments()?
             .iter()
-            .filter_map(|n| n.strip_suffix(&tail)?.parse::<u128>().ok())
+            .filter_map(|n| n.strip_suffix(&tail)?.parse::<u64>().ok())
             .max();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis());
+        let now = crate::now_secs();
         let at = newest.map_or(now, |n| now.max(n + 1));
-        Ok(self.dir.join(format!("{at:013}{tail}")))
+        Ok(self.dir.join(format!("{at:010}{tail}")))
     }
 
     /// The segments' file names, sealed ones by stamp, then the live ones.
