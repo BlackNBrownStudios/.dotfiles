@@ -149,6 +149,18 @@ fn a_tier_3_item_merges_behind_the_red_fix_gate_or_stops_at_its_pr_headless() {
     let run = worked(it, "codex");
     has(&run, &["follow it with --pr-only for this task"]);
     lacks(&run, &["This is tier 3", "Merge with agent-land"]);
+    // its run is gone once it stops, so it waits for its checks and moves to review on green alone (ar-13459)
+    has(
+        &run,
+        &[
+            "timeout 65m agent-land <N> --checks-only",
+            "Exit 0 is green: agent-queue move x review",
+            "A red your diff caused is yours",
+            "schedules-sync prs <owner>/<repo> --branch <branch> --checks",
+        ],
+    );
+    lacks(&run, &["When the PR is open, its body"]);
+    lacks(&pane, &["--checks-only"]);
     // NEGATIVE CONTROL
     let t2 = worked(r#"{"slug":"x","task":"fix it","tags":"tier2"}"#, "claude");
     lacks(&t2, &["This is tier 3"]);

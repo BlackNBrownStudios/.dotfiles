@@ -8,6 +8,7 @@ use super::driver::{self, Scratch};
 use super::tail::RUNS;
 use super::views::{self, str_val, Shown};
 use super::{close, git, gitfacts, probes, prs, wakes};
+use crate::checkout_work;
 use crate::hosts;
 use fleet_base::clock::now;
 use fleet_base::json::{self, Value};
@@ -54,7 +55,11 @@ fn self_row(conf: &Conf, me: &str, live: &[Value]) -> Result<Value, Shown> {
         let base_of = |d: &str| git::remote_base(d, "");
         let base = base_of(&cwd);
         (dirty, ahead) = gitfacts::unlanded_here(&cwd, &base, base_of);
-        row = pr_now(conf, row, &cwd, &base).map_err(Shown::said)?;
+        let open;
+        (row, open) = pr_now(conf, row, &cwd, &base).map_err(Shown::said)?;
+        if let Some(pr) = open.filter(|_| ahead > 0) {
+            ahead = beyond_pr(&cwd, ahead, &git::canonical_remote(&cwd, ""), &pr);
+        }
     }
     let mut row = items_now(row, me);
     left_here(&mut row, dirty, ahead);
@@ -122,6 +127,19 @@ fn left_here(row: &mut Value, dirty: usize, ahead: usize) {
     set_blockers(row, &b);
 }
 
+/// How many of the `ahead` files off the default branch the open PR `found` (its store row) does not hold:
+/// the fewest off its head, read from the store's oid and from `remote`'s branch of it, which a push from
+/// here moves first. A PR handed to another item leaves the holder's row with no blocker, and its pushed
+/// files read as work left here (ar-13453: dotfiles#7964). A head this clone lacks or cannot compare says nothing, so all stay.
+fn beyond_pr(dir: &str, ahead: usize, remote: &str, found: &str) -> usize {
+    let pushed = format!("refs/remotes/{remote}/{}", fleet_base::field(found, 0));
+    [fleet_base::field(found, 4), &pushed]
+        .into_iter()
+        .filter(|head| gitfacts::has_commit(dir, head))
+        .filter_map(|head| checkout_work::ahead_proven(dir, head))
+        .fold(ahead, usize::min)
+}
+
 const NO_PR: &str = ", no PR";
 
 /// The row with its PR read again from this machine's own PR store, or the line to wait on. The holder's
@@ -133,11 +151,17 @@ const NO_PR: &str = ", no PR";
 /// the checkout's branch, newest first (never the default branch). A store that cannot be read is a wait
 /// for the first, never the holder's stale OPEN; a PR the store does not list (no origin, an unlisted
 /// repo) or still reads open, or a no-PR row it cannot answer for, keeps the holder's row, which keeps the
-/// session. The lookup is in the cwd's repo only: a worker row's PR is always its checkout's.
-fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, String> {
+/// session. The lookup is in the cwd's repo only: a worker row's PR is always its checkout's. With the row
+/// comes the store row of its PR while that is open (`beyond_pr`).
+fn pr_now(
+    conf: &Conf,
+    row: Value,
+    cwd: &str,
+    base: &str,
+) -> Result<(Value, Option<String>), String> {
     let pr = Some(row.at("pr").text()).filter(|p| agent_core::digits(p));
     let (by_number, key) = match pr {
-        Some(_) if row.at("pr_state").as_str() != Some("OPEN") => return Ok(row),
+        Some(_) if row.at("pr_state").as_str() != Some("OPEN") => return Ok((row, None)),
         Some(pr) => (true, pr),
         // Only a row that says it has no PR, on a branch that is not the default one (an unresolved base reads nothing).
         None => {
@@ -147,7 +171,7 @@ fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, Strin
             let says_none = blockers(&row).iter().any(|b| b.ends_with(NO_PR));
             let on_base = crate::text::after_slash(base) == branch;
             if base.is_empty() || branch.is_empty() || on_base || !says_none {
-                return Ok(row);
+                return Ok((row, None));
             }
             (false, branch)
         }
@@ -166,18 +190,19 @@ fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, Strin
                 &failed,
                 &format!(" for PR #{key}"),
             )),
-            false => Ok(row),
+            false => Ok((row, None)),
         };
     }
     let cell = usize::from(by_number); // a store row's branch, then its number
     let Some(found) = rows.iter().find(|r| fleet_base::field(r, cell) == key) else {
-        return Ok(row);
+        return Ok((row, None));
     };
     // A branch name can be reused: the PR found by it is this work's only when its head is in HEAD.
     if !by_number && !prs::is_ancestor(cwd, fleet_base::field(found, 4), "HEAD") {
-        return Ok(row);
+        return Ok((row, None));
     }
-    settled(row, found, by_number, &conf.rule()?)
+    let open = (fleet_base::field(found, 2) == "OPEN").then(|| found.clone());
+    Ok((settled(row, found, by_number, &conf.rule()?)?, open))
 }
 
 /// `row` once its PR reads as the store row `found`: a MERGED or CLOSED one replaces the row's open-PR and
@@ -349,6 +374,52 @@ mod tests {
         let mut clean = row(&[]);
         left_here(&mut clean, 0, 0);
         assert!(blockers(&clean).is_empty());
+    }
+
+    /// ar-13453: the holder's row of a session whose open PR another item took has no blocker.
+    #[test]
+    fn a_handed_off_prs_own_pushed_files_are_not_work_left_here() {
+        use agent_core::git_fixture::git;
+        let s = fleet_base::test_util::Scratch::new("held-beyond-pr");
+        let dir = s.0.to_str().unwrap();
+        let commit = |file: &str| {
+            std::fs::write(s.0.join(file), file).unwrap();
+            git(dir, &["add", file]);
+            git(dir, &["commit", "-qm", file]);
+            git(dir, &["rev-parse", "HEAD"])
+        };
+        git(dir, &["init", "-q", "-b", "main"]);
+        let base = commit("a");
+        commit("b");
+        let head = commit("c");
+        let left = |oid: &str| {
+            let ahead = checkout_work::ahead_paths(dir, &base).len();
+            let found = format!("feat/x\t7\tOPEN\tPASS\t{oid}\t-");
+            let mut r = row(&[]);
+            left_here(&mut r, 0, beyond_pr(dir, ahead, "origin", &found));
+            blockers(&r)
+        };
+        let off = |n: usize| {
+            vec![format!(
+                "{n} file(s) not on the default branch here since the lease holder last read"
+            )]
+        };
+        let unknown = "0123456789012345678901234567890123456789";
+        assert!(left(&head).is_empty());
+        // negative control: a PR head this clone lacks, and no ref of its branch, hides nothing
+        assert_eq!(left(unknown), off(2));
+        // nor does a head that shares no history with HEAD, or an unrelated PR's
+        let orphan = git(dir, &["commit-tree", "HEAD^{tree}", "-m", "o"]);
+        assert_eq!(left(&orphan), off(2));
+        let tree = format!("{base}^{{tree}}");
+        let other = git(dir, &["commit-tree", &tree, "-p", &base, "-m", "o"]);
+        assert_eq!(left(&other), off(2));
+        // a push from here moves the remote's ref before the store reads it
+        git(dir, &["update-ref", "refs/remotes/origin/feat/x", &head]);
+        assert!(left(unknown).is_empty());
+        // a commit since the push is the one file left here
+        commit("d");
+        assert_eq!(left(&head), off(1));
     }
 
     #[test]
