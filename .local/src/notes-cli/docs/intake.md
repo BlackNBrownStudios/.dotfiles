@@ -50,7 +50,7 @@ The writer is read from the environment, never a flag.
 
 - **A person at a terminal** (no item, runner or session set) files at once.
 - **The intake runners** (`inbox-triage` and `inbox-plan`, known by their unit `agentctl@<name>.service`) file at once.
-- **A queue item or runner** (`AGENT_QUEUE_ITEM` or `AGENTCTL_NAME`): a typed add writes no row. The line goes to the outbox as `[#agent ]#p:<project> #from/<writer>[ #want/<channel>] <text>` and the verb exits 4. A twin is refused first (exit 3).
+- **A queue item or runner** (`AGENT_QUEUE_ITEM` or `AGENTCTL_NAME`): a typed add writes no row. The line goes to the outbox as `[#agent ]#p:<project> #from/<writer>[ #want/<channel>] <text>` and the verb exits 4. A twin is refused first (exit 3). Only `--want` writes `#want/`, a typed tag is refused, and triage files a line carrying a human channel as that want (`gate.rs` `carried_want`): the gate passes it and `notes improve` refuses it, so it is never kept in `improvements.md`.
 - **A session the human opened** (`CLAUDE_CODE_SESSION_ID`): the same path, `intake::file`. Its `--want` stamps `#requested`.
 - **Triage off** (`agentctl enabled inbox-triage` exits 1): nothing reads the outbox, so these writers file the row themselves under triage's checks: twins, `row_findings`, the gate and pause (exit 6), and for a session a priority tag and no standing epic. The event records `why: triage-off`.
 - **A keyed add** goes to the outbox once: while a waiting line holds the key, or triage dropped the same incident within 7 days, it exits 4 with `inboxed earlier:`. The incident is the words after the key up to the first `:` or `,`.
