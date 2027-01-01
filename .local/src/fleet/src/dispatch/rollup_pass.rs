@@ -138,13 +138,6 @@ fn before_last_blank(s: &str) -> &str {
     s.rfind(' ').map_or(s, |i| &s[..i])
 }
 
-/// The board row id an open row's text carries (its last `<!-- id:...` marker), else none.
-fn row_id(hit: &str) -> Option<&str> {
-    let i = hit.rfind("<!-- id:")?;
-    let id = hit[i + 8..].split(' ').next().unwrap_or("");
-    (!id.is_empty()).then_some(id)
-}
-
 /// What a filed row says of its kind: the events, the command that lists them, and where to fix it.
 fn kind_text(p: &Pass, kind: &str, title: &str, pairs: &str, hs: &str) -> (String, String, String) {
     let many = format!("the harness or source ({hs}): more than one model hits it");
@@ -170,15 +163,12 @@ fn kind_text(p: &Pass, kind: &str, title: &str, pairs: &str, hs: &str) -> (Strin
 
 /// The reason the conf's priority tag names (priority-reasons.tsv); a priority with no fit files untagged.
 fn reason(tags: &str) -> Option<&'static str> {
-    let t = format!(" {tags} ");
-    [
-        (" #low ", "minor-fault"),
-        (" #normal ", "fault"),
-        (" #high ", "runtime-fault"),
-    ]
-    .iter()
-    .find(|(tag, _)| t.contains(tag))
-    .map(|(_, r)| *r)
+    match agent_core::md::task_priority(tags)? {
+        "#low" => Some("minor-fault"),
+        "#normal" => Some("fault"),
+        "#high" => Some("runtime-fault"),
+        _ => None,
+    }
 }
 
 /// Every input's causes, in order; false when one could not be read (the others still count).
@@ -355,7 +345,7 @@ fn act(p: &Pass, lines: &[String], open: &[(String, String)], stamps: &mut Value
             .map(|(_, v)| v.as_str())
             .filter(|v| !v.is_empty());
         if let Some(hit) = hit {
-            let id = row_id(hit).unwrap_or("its open row");
+            let id = agent_core::sheet_rows::row_id(hit).unwrap_or_else(|| "its open row".into());
             emit(format!("joined {id}: {title} ({tally})"));
         } else if p.dry {
             emit(format!("would file: {title} ({tally})"));
@@ -503,15 +493,22 @@ mod tests {
     #[test]
     fn a_rows_id_reason_and_pair_read_as_the_bash_did() {
         assert_eq!(
-            row_id("- [ ] fix x <!-- id:ar-12 origin:fleet-dispatch -->"),
-            Some("ar-12")
+            agent_core::sheet_rows::row_id("- [ ] fix x <!-- id:ar-12 origin:fleet-dispatch -->"),
+            Some("ar-12".into())
         );
         assert_eq!(before_last_blank("claude sonnet"), "claude");
         assert_eq!(before_last_blank("solo"), "solo");
         assert_eq!(reason("#size/s #low"), Some("minor-fault"));
         assert_eq!(reason("#high"), Some("runtime-fault"));
         // NEGATIVE CONTROL
-        assert_eq!(row_id("- [ ] fix x <!-- origin:fleet-dispatch -->"), None);
+        assert_eq!(
+            agent_core::sheet_rows::row_id("- [ ] fix x <!-- origin:fleet-dispatch -->"),
+            None
+        );
+        // a tag is a whole word in any case, and the most urgent one names the reason
+        assert_eq!(reason("#High"), Some("runtime-fault"));
+        assert_eq!(reason("#low #high"), Some("runtime-fault"));
+        assert_eq!(reason("#urgent"), None);
         assert_eq!(reason("#size/s #lowish"), None);
         // a dry pass reports nothing, and only FAILED is a failed pass
         assert_eq!(done(true, "NOOP", "x"), 0);

@@ -191,12 +191,14 @@ pub fn row_id(line: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The value of the first `<key>value` token in a row's trailing marker (`key` ends in `:`).
+/// The value of the first `<key>value` token in a row's trailing marker (`key` ends in `:`); a bare
+/// `id:` with no value is no token, so `<!-- id: by:me id:ar-5 -->` reads `ar-5`.
 pub fn marker_token<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let t = line.trim_end().strip_suffix("-->")?;
     t[t.rfind("<!--")? + 4..]
         .split_whitespace()
-        .find_map(|tok| tok.strip_prefix(key))
+        .filter_map(|tok| tok.strip_prefix(key))
+        .find(|v| !v.is_empty())
 }
 
 /// True when `s` is shaped like a row id: 2-4 lowercase letters, a hyphen, a number.
@@ -277,6 +279,21 @@ mod tests {
         assert!(!is_row_id("games-1"));
         assert!(!is_row_id("ar-"));
         assert!(!is_row_id("Ar-1"));
+    }
+
+    #[test]
+    fn a_marker_token_skips_a_bare_key_and_reads_the_first_with_a_value() {
+        assert_eq!(
+            marker_token("- [ ] x <!-- id: by:me id:ar-5 -->", "id:"),
+            Some("ar-5")
+        );
+        assert_eq!(
+            marker_token("- [ ] x <!-- by:me id:ab-3 at:now -->", "id:"),
+            Some("ab-3")
+        );
+        // NEGATIVE CONTROL: a bare key, or no marker at the end, reads nothing
+        assert_eq!(marker_token("- [ ] x <!-- id: -->", "id:"), None);
+        assert_eq!(marker_token("- [ ] x id:ar-5", "id:"), None);
     }
 
     #[test]

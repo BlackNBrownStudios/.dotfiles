@@ -161,17 +161,12 @@ pub fn sig_text(text: &str) -> String {
     kept.collect::<Vec<_>>().join(" ")
 }
 
-/// `prio_text_rank_set`: the rank of the first priority word (in rank order, the default skipped)
-/// whose `#word` the text holds anywhere, else the row grammar's default.
+/// The rank of the row's priority tag (agent-core's reader: a whole tag, any case, the most urgent
+/// of several), else the row grammar's default.
 pub fn prio(text: &str) -> usize {
-    let (words, d) = (
-        agent_core::priority::words(),
-        agent_core::priority::row_default(),
-    );
-    let hit = words
-        .iter()
-        .position(|w| *w != d && text.contains(&format!("#{w}")));
-    hit.or_else(|| agent_core::priority::rank(d)).unwrap_or(0)
+    agent_core::md::priority_index(text)
+        .or_else(|| agent_core::priority::rank(agent_core::priority::row_default()))
+        .unwrap_or(0)
 }
 
 /// The queue priority a row asks for; the lowest word is high on a cleanup row
@@ -338,6 +333,9 @@ mod tests {
         // NEGATIVE CONTROL: a low row of no cleanup stays low, a high cleanup row stays high
         assert_eq!(priority(prio("- [ ] a #low"), false), "low");
         assert_eq!(priority(prio("- [ ] a #high"), true), "high");
+        // NEGATIVE CONTROL: a word that only opens like a tag is no priority, and a tag reads in any case
+        assert_eq!(priority(prio("- [ ] a #highest"), false), "normal");
+        assert_eq!(priority(prio("- [ ] a #URGENT"), false), "urgent");
     }
 
     #[test]

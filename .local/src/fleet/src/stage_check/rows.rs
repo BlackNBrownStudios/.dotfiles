@@ -139,13 +139,9 @@ fn detail(r: &mut RawRow, line: &str) -> bool {
     }
 }
 
-/// The id token of the trailing `<!-- -->` marker, read whole as notes' marker_token does.
+/// The id token of the trailing `<!-- -->` marker: agent-core's one reader.
 fn marker_token(line: &str) -> Option<&str> {
-    let c = &line[line.rfind("<!--")? + 4..];
-    let c = c.find("-->").map_or(c, |e| &c[..e]);
-    c.split([' ', '\t'])
-        .filter_map(|w| w.strip_prefix("id:"))
-        .find(|t| !t.is_empty())
+    agent_core::sheet_rows::marker_token(line, "id:")
 }
 
 /// `[a-z0-9]+-[0-9]+` at the start of `s`: its length.
