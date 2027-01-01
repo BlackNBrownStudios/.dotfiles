@@ -62,7 +62,6 @@ mod tests {
     use crate::land::gate::{die, Stop};
     use crate::land::run::handoff::HANDED_OFF;
     use crate::land::run::tests::{checkout, scripted, HANDED, HANDOFF};
-    use fleet_base::test_util::calls::Script;
     use fleet_base::test_util::Scratch;
     use std::cell::Cell;
     use std::time::{Duration, Instant};
