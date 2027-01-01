@@ -4,6 +4,7 @@
 
 use super::*;
 use agent_core::caller::{Caller, Kind};
+use agent_core::day;
 
 /// A derived caller of `kind`, with a claude ancestor when `session` is set.
 fn caller(kind: Kind, item: &str, session: &str, unit: &str) -> Caller {
@@ -574,7 +575,7 @@ fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
     let ledger = |host: &str, ev: &crate::ingest::Event| {
         let dir = v.p.intake_ledger.join(host);
         std::fs::create_dir_all(&dir).unwrap();
-        let day = chrono::Local::now().date_naive();
+        let day = day::today();
         let mut text = serde_json::to_string(ev).unwrap();
         text.push('\n');
         std::fs::write(dir.join(format!("{day}.jsonl")), text).unwrap();
@@ -608,7 +609,7 @@ fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
     moved.why = Some(crate::outbox::INBOXED_WHY.into());
     let dir = v.p.intake_ledger.join("sweep-host");
     std::fs::create_dir_all(&dir).unwrap();
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     let text = serde_json::to_string(&moved).unwrap() + "\n";
     std::fs::write(dir.join(format!("{day}.jsonl")), text).unwrap();
     assert!(proposed_earlier(&v.p, "scratch", key, &line).unwrap());
@@ -720,7 +721,7 @@ fn triage_files_a_carried_origin_plan_line_with_the_origin_on_its_event_never_on
         );
     }
     assert!(!v.read().contains("#origin/"), "{}", v.read());
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let today = day::text(day::today());
     let origins: Vec<Option<String>> = crate::ingest::on_day(&v.p, &today)
         .into_iter()
         .filter(|e| e.action == "filed")
@@ -884,6 +885,34 @@ fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_
     for r in [root, root2, v.root.0.clone()] {
         let _ = fs::remove_dir_all(r);
     }
+}
+
+/// ar-13071: a session's `ptask add` (and an outbox line, the same writer kind) of a human-lane row
+/// that is a choice or no keyed act is refused at the add, so nothing waits in the outbox or lands
+/// on the sheet; the intake runner relaying the person's words keeps its non-choice rows.
+#[test]
+fn a_sessions_human_row_that_is_no_act_reaches_neither_the_outbox_nor_the_sheet() {
+    let v = vault("human-door", "", "");
+    let add = |w: &Writer, text: &str| {
+        intake::file(&v.p, &v.log, &scratch_add(text, Lane::Human, w), None)
+    };
+
+    let before = v.read();
+    for w in [
+        Writer::outbox_line(None, Some("ar-1")),
+        Writer::of(None, Some("c1".into()), None, None, &[], false),
+    ] {
+        for text in [
+            "decide(ui): rename the chip #size/s",
+            "fix(ui): the chip #high",
+        ] {
+            assert!(add(&w, text).is_err(), "{text}");
+        }
+    }
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
+    assert_eq!(v.read(), before);
+    // NEGATIVE CONTROL: the person's own row files.
+    assert_eq!(add(&Writer::human(), "fix(ui): the chip #high").unwrap(), 0);
 }
 
 /// `agent-queue add --want human` rode the want onto its outbox line as `#want/human`,

@@ -44,8 +44,13 @@ pub(super) fn start_origin(caller: &Caller) -> &'static str {
 /// The harness a start with no --harness runs (a hand start, or a run pass that routed the item to
 /// claude): its agent when that is a pin (core.sh item_pinned: neither claude nor claude-cloud, nor
 /// the harness a route recorded), else claude. One a routed start recorded is no pin (ar-5957
-/// failed 5 passes in a row relaunching the trainee its ladder had spent, ar-5747).
+/// failed 5 passes in a row relaunching the trainee its ladder had spent, ar-5747). The harness the
+/// item's worker names (stage_worker.rs) comes first: it is laid only on an item with no pin.
 pub fn start_harness(it: &Value) -> String {
+    let worker = super::stage_worker::harness(it);
+    if !worker.is_empty() {
+        return worker;
+    }
     let claude = Value::Str("claude".into());
     let agent = it.or("agent", &claude);
     let routed = it.or("routed", &Value::Null);

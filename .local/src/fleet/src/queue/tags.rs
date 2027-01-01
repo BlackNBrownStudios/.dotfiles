@@ -6,6 +6,7 @@
 use super::asks;
 use super::gatetag::{self, Gate};
 use super::glob::matches as glob;
+use agent_core::at_gate::{self, At};
 
 /// requested: the tags of a row the human asked for (#requested).
 pub fn requested(tags: &str) -> bool {
@@ -106,50 +107,11 @@ fn digits(b: &[u8]) -> bool {
     b.iter().all(u8::is_ascii_digit)
 }
 
-fn num_in(b: &[u8], lo: u32, hi: u32) -> bool {
-    b.len() == 2
-        && digits(b)
-        && (lo..=hi).contains(&std::str::from_utf8(b).unwrap().parse().unwrap())
-}
-
-/// `HH:MM`, 00:00 to 23:59.
-fn clock(b: &[u8]) -> bool {
-    b.len() == 5 && b[2] == b':' && num_in(&b[..2], 0, 23) && num_in(&b[3..], 0, 59)
-}
-
-/// `HH:MM` or `YYYY-MM-DDTHH:MM`, a real clock time and calendar day.
-fn valid_when(v: &str) -> bool {
-    let b = v.as_bytes();
-    match b.len() {
-        5 => clock(b),
-        16 => {
-            digits(&b[..4])
-                && b[4] == b'-'
-                && num_in(&b[5..7], 1, 12)
-                && b[7] == b'-'
-                && num_in(&b[8..10], 1, 31)
-                && b[10] == b'T'
-                && clock(&b[11..])
-        }
-        _ => false,
-    }
-}
-
 /// The time gate (`at/HHMM`, `at/YYYY-MM-DD/HHMM`) of a time written `HH:MM` or
 /// `YYYY-MM-DDTHH:MM`, as a plan's `(at ...)` and a PR body's `After deploy: at:` hold write it;
 /// None when it names no real time.
 pub(crate) fn time_gate(when: &str) -> Option<String> {
-    if !valid_when(when) {
-        return None;
-    }
-    Some(
-        if when.len() == 5 {
-            Gate::Clock(when.to_string())
-        } else {
-            Gate::Moment(when.to_string())
-        }
-        .board(),
-    )
+    At::colon(when).map(|a| format!("at/{}", a.board_form()))
 }
 
 fn name_char(b: u8, extra: &[u8]) -> bool {
@@ -240,8 +202,8 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         }
     };
     match Gate::parse(tag).filter(|g| g.board() == tag) {
-        Some(Gate::Clock(v) | Gate::Moment(v)) => refuse(
-            valid_when(&v),
+        None if tag.starts_with("at/") => refuse(
+            false,
             "a time tag is at/HHMM or at/YYYY-MM-DD/HHMM, not {tag}",
         ),
         Some(Gate::Pr(r)) => check_pr(tag, &r, ctx),
@@ -281,24 +243,10 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     }
 }
 
-/// Why board tag `t` (bare, as `at/...`) is an `#at/` gate in neither form [`item_gates`] reads, so it
-/// never opens: the gate verb calls it dead, and dispatch does not start the row. None for any other
-/// tag. notes refuses the same tag where a row is written (notes-cli `at_gate::refusal`);
-/// `tests/fixtures/at-gates.tsv` holds both to it (ar-10069: a date-only `#at/2026-12-23` read as
-/// no gate, and the row started a week early).
+/// Why board tag `t` (bare, as `at/...`) is an `#at/` gate that never opens (`at_gate::refusal`): the gate
+/// verb calls it dead, and dispatch does not start the row. None for any other tag.
 pub fn unread_at(t: &str) -> Option<String> {
-    let rest = t.strip_prefix("at/")?;
-    if item_gates(t, &|_| Vec::new()).is_some() {
-        return None;
-    }
-    let form = "a gate is #at/YYYY-MM-DD/HHMM or #at/HHMM, local time";
-    Some(
-        if glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]", rest) {
-            format!("#{t} names no hour, so it never opens: write #{t}/HHMM ({form})")
-        } else {
-            format!("#{t} is in neither gate form, so it never opens: {form}")
-        },
-    )
+    at_gate::refusal(t.strip_prefix("at/")?)
 }
 
 /// The prefixes of a board row's gate tags, which an item's tags never carry.
@@ -417,9 +365,11 @@ mod tests {
     fn an_at_tag_in_neither_form_is_dead_and_names_its_hour() {
         let why = unread_at("at/2026-12-31").expect("dead");
         assert!(why.contains("write #at/2026-12-31/HHMM"), "{why}");
-        assert!(unread_at("at/9am")
-            .expect("dead")
-            .contains("neither gate form"));
+        // at/2599 and a day its month does not have were read as times by their shape.
+        for t in ["at/9am", "at/2599", "at/2026-02-31/0900"] {
+            assert!(unread_at(t).expect(t).contains("neither gate form"), "{t}");
+            assert_eq!(q(t), None, "{t}");
+        }
         // NEGATIVE CONTROL: both forms read, and a tag that is no at/ gate is not judged here.
         for t in ["at/0900", "at/2026-12-31/0900", "size/s", "after/ar-1"] {
             assert_eq!(unread_at(t), None, "{t}");
@@ -627,20 +577,18 @@ mod tests {
         for t in [
             "at/2400",
             "at/0960",
+            "at/900",
             "at/2026-13-01/0900",
             "at/2026-12-32/0900",
             "at/2026-12-00/0900",
+            "at/2026-02-31/0900",
+            "at/2026-12-05/900",
+            "at/2026-12-31",
+            "at/",
         ] {
             assert_eq!(
                 refuse(t),
                 format!("a time tag is at/HHMM or at/YYYY-MM-DD/HHMM, not {t}"),
-                "{t}"
-            );
-        }
-        for t in ["at/900", "at/2026-12-05/900"] {
-            assert_eq!(
-                refuse(t),
-                format!("{t} is a board row's gate form, which an item does not read"),
                 "{t}"
             );
         }

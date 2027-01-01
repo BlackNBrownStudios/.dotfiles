@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch, reap: harness run ends, orphan rows, lost hosts, and record and restore of sessions.
-# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them; its fixtures are in common.bash. Its tests continue in fleet_dispatch_reap_restore_part2.bats to _part4.bats (ar-8167), fleet_dispatch_reap_rows.bats, fleet_dispatch_restore.bats and fleet_dispatch_reap_ended.bats (ar-6542, ar-6688).
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them; its fixtures are in common.bash. Its tests continue in fleet_dispatch_reap_restore_part2.bats to _part3.bats (ar-8167), fleet_dispatch_reap_rows.bats, fleet_dispatch_restore.bats and fleet_dispatch_reap_ended.bats (ar-6542, ar-6688).
 # The fixtures and setup they share are in common.bash beside it.
 
 load 'common'
@@ -165,21 +165,31 @@ load 'common'
   [ -n "$(qitem queued f1)" ] || fail "the next pass returned a follower"
 }
 
-@test "reap: a queued item held on a pending ask with a follower (after: a comma list) stays queued on it and returns neither" {
+@test "reap: a queued item held on a pending ask with a follower (after: a comma list) stays queued with one no row can carry, and goes back after one that returns (ar-12084)" {
   project game beta "$SANDBOX/repos/game"
   id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
   agent-queue add --project game --slug root "work root" >/dev/null
   agent-queue set root row=game:gm-5 >/dev/null
   sed -i "1a tags: ask/$id/yes/no" "$(qitem queued root)"
   agent-queue add --project game --slug other "other work" >/dev/null
+  # A machine filer's item with no row, which no return files one for, so it keeps root in the queue.
   agent-queue add --project game --slug multi --after other,root "follows both" >/dev/null
-  agent-queue set multi row=game:gm-6 >/dev/null
+  agent-queue set multi from=auto:plans >/dev/null
+  # One with its own row goes back first, gated on both (other has no row, so its slug), and frees the item it follows.
+  agent-queue add --project game --slug lead "work lead" >/dev/null
+  agent-queue set lead row=game:gm-7 >/dev/null
+  sed -i "1a tags: ask/$id/yes/no" "$(qitem queued lead)"
+  agent-queue add --project game --slug rowed --after other,lead "follows both" >/dev/null
+  agent-queue set rowed row=game:gm-6 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
   assert_equal "$(agent-queue show root --json | jq -r '[.state, .tags] | join(" ")')" "queued ask/$id/yes/no"
   [ -n "$(qitem queued multi)" ] || fail "its follower was returned with it"
-  assert_not_called "tag --add ask/"
+  assert_not_called "tag --add ask/$id/yes/no gm-5"
+  assert_called 'tag --add after/other --add after/gm-7 gm-6'
+  assert_called "tag --add ask/$id/yes/no gm-7"
+  for s in rowed lead; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
 }
 
 # ar-7309, ar-10131, ar-11992: a queued item held on a pending ask whose row can carry the wait goes back to it, its PR

@@ -192,7 +192,7 @@ pub fn set_checkbox(line: &str, mark: char) -> String {
 /// A priority tag (`#low` etc.) is normalised to sit last, deduped. The checkbox is kept: an
 /// in-progress `[/]` stays in progress across days until the human flips it (2026-11-17).
 /// Non-task lines pass through.
-pub fn stamp_line(line: &str, today: NaiveDate, origin_if_new: NaiveDate) -> String {
+pub fn stamp_line(line: &str, today: Day, origin_if_new: Day) -> String {
     if !is_task(line) {
         return line.to_string();
     }

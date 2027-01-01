@@ -7,7 +7,7 @@ use super::story::{
 };
 use super::writers::row_shaped;
 use super::{hold, store};
-use agent_core::{md, priority};
+use agent_core::priority;
 use fleet_base::json::Value;
 use project_map::Registry;
 use std::path::Path;
@@ -428,7 +428,7 @@ fn file_new(t: &Target, code: &str, said: &mut Said) {
             ..Extra::default()
         },
     );
-    let id = out.lines().find_map(md::row_id).unwrap_or_default();
+    let id = agent_core::sheet_rows::printed_id(&out).unwrap_or_default();
     if f.overlap_out {
         if let Some(slug) = story_overlap(&out) {
             said.out.push(format!("overlaps\t{slug}"));

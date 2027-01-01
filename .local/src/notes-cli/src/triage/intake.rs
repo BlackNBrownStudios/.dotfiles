@@ -12,6 +12,7 @@ use super::model::clean;
 use super::route::want_channel;
 use super::{field, Line, Pass, NAME};
 use crate::project_tasks::Cause;
+use agent_core::day;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -542,7 +543,7 @@ impl Pass {
             return 0;
         }
         let cell = |s: &str| s.replace(['|', '\n'], "/");
-        println!("# Intake answers, {}\n", chrono::Local::now().format("%F"));
+        println!("# Intake answers, {}\n", day::text(day::today()));
         println!("Kept answers: {} of the {} lines waiting where a dry run kept any. `apply --only <hash>` files one; `--change <hash> <json>` sets your own answer first.", kept.len(), live.len());
         for (from, g) in super::grouped(&kept, |e| field(e, "from").to_string()) {
             println!("\n## {from}\n\n| hash | answer | line |\n|---|---|---|");

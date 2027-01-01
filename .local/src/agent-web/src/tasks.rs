@@ -19,6 +19,7 @@ use hub_core::queue::{self as hub_queue, pr_live, Candidate, Candidates, Item, Q
 
 use crate::cache::ReadCache;
 use hub_core::table::{self, View};
+use hub_core::tasks::needs::Listed;
 use hub_core::tasks::{self, Feed, Row, Sources};
 use hub_core::view::{Part, Section};
 use serde::Deserialize;
@@ -45,6 +46,8 @@ struct Read<'a> {
     candidates: &'a [Candidate],
     /// The registry's actions by state id, none when it could not be read (`errors` says why).
     actions: &'a BTreeMap<String, Vec<String>>,
+    /// Home's Needs you, the `human` chip's rows on the Tasks tab; Flow lists stages and has none.
+    needs: &'a Listed,
     /// Why a part could not be read; the rest still shows.
     errors: Vec<String>,
     /// Epoch seconds of the local midnight: the done items shown are today's.
@@ -72,16 +75,22 @@ fn row_json(r: &Read, t: &Row) -> Value {
 }
 
 fn shown(r: &Read, q: &TasksQuery) -> Value {
-    let rows = rows_of(r);
+    let mut rows = rows_of(r);
+    rows.extend(r.needs.rows.iter().cloned());
     let view = View::new::<Row>(&q.q, &q.s, &q.sort, &q.dir);
     let (kept, mut table) =
         view.shown_page(&rows, q.pg.parse().unwrap_or(1), layout::page_rows("tasks"));
+    table.states = r.needs.chips(table.states);
     if let Some(first) = table.states.first_mut() {
         first.state = FIRST_CHIP.into();
         first.means = Some(hub_core::display::Shown::note(FIRST_MEANS));
     }
     let uncounted = r.feed.uncounted().map(|e| e.full().to_string());
-    let errors: Vec<String> = r.errors.iter().cloned().chain(uncounted).collect();
+    let short = (r.needs.unread.as_ref()).map(|e| e.full().to_string());
+    let errors: Vec<String> = (r.errors.iter().cloned())
+        .chain(uncounted)
+        .chain(short)
+        .collect();
     let tree = view.chip_order::<Row>().is_some();
     let rows: Vec<Value> = kept
         .iter()
@@ -109,6 +118,7 @@ struct Got {
     inbox: std::sync::Arc<Review>,
     cands: Result<std::sync::Arc<Candidates>, String>,
     actions: BTreeMap<String, Vec<String>>,
+    needs: Listed,
     errors: Vec<String>,
 }
 
@@ -156,6 +166,7 @@ impl Got {
             inbox,
             cands,
             actions,
+            needs: Listed::default(),
             errors,
         }
     }
@@ -167,6 +178,7 @@ impl Got {
             inbox: &self.inbox.lines,
             candidates: self.cands.as_ref().map_or(&[], |c| c.rows.as_slice()),
             actions: &self.actions,
+            needs: &self.needs,
             errors: self.errors.clone(),
             midnight: hub_core::text::local_day_start(chrono::Utc::now().timestamp()),
         }
@@ -184,9 +196,10 @@ fn rows_of(r: &Read) -> Vec<Row> {
 }
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiResult<Json<Value>> {
-    let got = Got::read(&s).await;
-    if let Err(e) = got.feed.as_ref() {
-        return Err(bad(StatusCode::BAD_GATEWAY, e.clone()));
+    let (mut got, home) = tokio::join!(Got::read(&s), crate::home::home_read(&s));
+    match got.feed.as_ref() {
+        Ok(f) => got.needs = crate::board::needs_of(&home, f),
+        Err(e) => return Err(bad(StatusCode::BAD_GATEWAY, e.clone())),
     }
     Ok(Json(shown(&got.of(), &q)))
 }
@@ -657,6 +670,7 @@ mod tests {
                 inbox: &inbox,
                 candidates: &[],
                 actions: &actions,
+                needs: &Listed::default(),
                 errors: vec![],
                 midnight: 0,
             },
@@ -710,7 +724,8 @@ mod tests {
             errors(json!({"why": "the record is 70 minutes old"})),
             json!(["the groups are not counted: the record is 70 minutes old"])
         );
-        let sorted = json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0, "off": 0});
+        let sorted =
+            json!({"next": 1, "planned": 0, "scheduled": 0, "stuck": 0, "started": 0, "off": 0});
         assert_eq!(errors(json!({ "sorted": sorted })), json!([]));
         assert_eq!(
             errors(json!({"sorted": {"working": 1}}))
@@ -815,6 +830,7 @@ mod tests {
             inbox: &inbox,
             candidates: &[],
             actions: &actions,
+            needs: &Listed::default(),
             errors: vec![],
             midnight: 0,
         };
@@ -871,6 +887,7 @@ mod tests {
             inbox: &inbox,
             candidates: &[],
             actions: &actions,
+            needs: &Listed::default(),
             errors: vec![],
             midnight: hub_core::text::local_day_start(now.timestamp()),
         };
@@ -1011,6 +1028,7 @@ mod tests {
             inbox: &[],
             candidates: &[],
             actions: &actions,
+            needs: &Listed::default(),
             errors: vec![],
             midnight: 0,
         };

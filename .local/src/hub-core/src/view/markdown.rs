@@ -168,7 +168,9 @@ mod tests {
                 id: "front",
                 head: head("Front", None, Some("3 of 4 off target")),
                 parts: vec![
-                    Part::labelled("You", "35.9 decisions a day", Tone::Warn),
+                    Part::Tiles {
+                        tiles: vec![Tile::figure("You", "35.9 decisions a day", Tone::Warn)],
+                    },
                     Part::Tiles {
                         tiles: vec![Tile {
                             label: Shown::name("Queued"),
@@ -210,7 +212,7 @@ mod tests {
         ];
         assert_eq!(
             markdown(&page),
-            "## Front\n\n3 of 4 off target\n\nYou 35.9 decisions a day\n\n- Queued: 4\n\n\
+            "## Front\n\n3 of 4 off target\n\n- You: 35.9 decisions a day\n\n- Queued: 4\n\n\
              ## Bottlenecks (1)\n\n| What | Hours |\n| --- | ---: |\n| CI \\| merge | 12 |\n\n1 more\n\n\
              ### Detail\n\n[the run](https://example.com/r/1) inside\n"
         );

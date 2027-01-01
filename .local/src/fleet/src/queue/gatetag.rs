@@ -5,7 +5,7 @@
 //! One tag to one gate: a row gate that means more than its tag (an `ask/<id>` that names no
 //! option, a dated `nightly/`) becomes item tags by `tags::item_gates` first.
 
-use super::glob::matches as glob;
+use agent_core::at_gate::At;
 
 /// One gate tag, each value as a reader wants it (a time as `HH:MM`, a PR as `<owner>/<repo>#<N>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,20 +110,21 @@ pub fn leads_with(text: &str, kind: &str) -> bool {
     text.strip_prefix(kind).is_some_and(|r| r.starts_with('/'))
 }
 
+fn at(a: At) -> Gate {
+    if a.dated() {
+        Gate::Moment(a.colon_form())
+    } else {
+        Gate::Clock(a.colon_form())
+    }
+}
+
 fn board(tag: &str) -> Option<Gate> {
     let (kind, v) = tag.split_once('/')?;
     if v.is_empty() {
         return None;
     }
     Some(match kind {
-        "at" if glob("[0-9][0-9][0-9][0-9]", v) => Gate::Clock(format!("{}:{}", &v[..2], &v[2..])),
-        "at" if glob(
-            "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/[0-9][0-9][0-9][0-9]",
-            v,
-        ) =>
-        {
-            Gate::Moment(format!("{}T{}:{}", &v[..10], &v[11..13], &v[13..]))
-        }
+        "at" => at(At::board(v)?),
         "pr" => {
             let (repo, n) = v.rsplit_once('/')?;
             if !repo.contains('/') || n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
@@ -229,6 +230,10 @@ mod tests {
         for t in [
             "at/2027-01-21",
             "at/9",
+            "at/2599",
+            "at:25:99",
+            "at/2026-02-31/0900",
+            "at:2026-02-31T09:00",
             "pr/o/42",
             "pr/o/r/x",
             "ask/",

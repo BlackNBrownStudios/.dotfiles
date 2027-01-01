@@ -707,7 +707,7 @@ EOF
   [ "$(st rbw/infra/y)" = "pending|rbw infra/y (not in rbw yet)|rbw/infra/y" ]
   [ "$(st at/1100)" = "clear||at/1100" ]
   [ "$(st at/1300)" = "pending|at 1300|at/1300" ]
-  [[ "$(st at/2599)" == dead"|"*"a time tag is at/HHMM"* ]]
+  [[ "$(st at/2599)" == dead"|"*"is in neither gate form"* ]]
   [ "$(st at/2026-01-02/0900)" = "clear||at/2026-01-02/0900" ]
   [[ "$(st ask/a1/a)" == "pending|ask a1/a (pending)|ask/a1/a" ]]
   # A judge's answer releases the gate like the human's.
@@ -853,7 +853,7 @@ EOF
   assert_output --partial "hold/critical (since"
 }
 
-@test "gate names the fix for a dead after/: a date or time is an at/ gate, a queue item's slug is its row (ar-4471)" {
+@test "gate names the fix for a dead after/: a date or time is an at/ gate; a queue item's slug reads its row (ar-4471, ar-12084)" {
   jq -n '{rows: [{id: "ar-1", state: "open", tags: []}], done: []}' > "$NOTES_FIXTURE/board.json"
   mkdir -p "$AGENT_QUEUE_DIR/queued"
   printf 'slug: build-it\nproject: game\nrow: game:ar-1\nqueued: 2026-11-07T01:00:00Z\n---\nbuild it\n' > "$AGENT_QUEUE_DIR/queued/20261107-010000-build-it.md"
@@ -862,7 +862,7 @@ EOF
   st() { jq -r --arg t "$1" 'select(.tag == $t) | "\(.state)|\(.why)"' <<<"$output"; }
   [ "$(st after/2026-11-23)" = "dead|after 2026-11-23: no board row has that id; a date is an at gate: #at/2026-11-23/HHMM" ]
   [ "$(st after/0900)" = "dead|after 0900: no board row has that id; a time is an at gate: #at/0900" ]
-  [ "$(st after/build-it)" = "dead|after build-it: no board row has that id; build-it is a queue item, its row is #after/ar-1" ]
+  [ "$(st after/build-it)" = "pending|after build-it (its row ar-1) (open)" ]
   [ "$(st after/nothing-here)" = "dead|after nothing-here: no board row has that id" ]
 }
 

@@ -297,6 +297,20 @@ fn an_epic_new_title_needs_a_system_no_priority_and_a_feature_outcome() {
     );
     let g = epic_title_gaps("epic(ui): a lobby the player can open #low").1;
     assert!(g[0].contains("carries a priority, which notes refuses on an epic"));
+    // a priority is a whole tag in any case, whatever punctuation ends it
+    for tag in ["#High", "#high."] {
+        let g = epic_title_gaps(&format!("epic(ui): a lobby the player can open {tag}")).1;
+        assert!(
+            g.iter().any(|g| g.contains("carries a priority")),
+            "{tag}: {g:?}"
+        );
+    }
+    // NEGATIVE CONTROL: a word that only opens like a priority is none
+    assert!(
+        epic_title_gaps("epic(ui): a lobby the player can open #highest")
+            .1
+            .is_empty()
+    );
     assert!(epic_title_gaps("epic(ui): ui to standard").1[0]
         .contains("title, which notes and project-stage-check file"));
     let (sys, g) = epic_title_gaps("epic(ui) a lobby");

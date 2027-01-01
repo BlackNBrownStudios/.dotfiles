@@ -361,7 +361,7 @@ STUB
   run "$AQ" add --project game --plan "$SANDBOX/p.md"
   assert_success
   run "$AQ" add --project game --plan "$SANDBOX/p.md"
-  assert_failure; assert_output --partial "already queued"
+  assert_failure 9; assert_output --partial "are on the board or in the queue already"
   [ ! -s "$SANDBOX/gh.log" ] || fail "a writer asked gh: $(cat "$SANDBOX/gh.log")"
 }
 

@@ -48,7 +48,7 @@ fn churn_op(c: &Call) -> Result<i32, Fail> {
     );
     let check = c.flag("--check").is_some();
     let Some(ch) = churn_in(c)? else {
-        eprintln!("churn: the chain event log cannot be read");
+        crate::stream::err_line("churn: the chain event log cannot be read");
         return Ok(if check { 2 } else { 1 });
     };
     let rows = churn::table_rows(&ch, t, days);

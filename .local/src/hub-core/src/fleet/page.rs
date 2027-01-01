@@ -184,7 +184,7 @@ fn counted_head(name: &str, count: Option<String>, tone: Tone, says: Option<&str
 /// What each kind means: reference text, which the web keeps shut under a fold and the terminal
 /// draws open; none when the legend is empty.
 fn legend_fold(legend: &[Shown]) -> Option<Part> {
-    let lines = Part::lines(legend.iter().map(Shown::full), Tone::Dim);
+    let lines = Part::lines(legend.iter().map(Shown::full), Tone::Plain);
     (!lines.is_empty()).then(|| Part::Fold {
         fold: Fold::web("kinds"),
         name: Shown::note_kept("What each kind means"),
@@ -198,7 +198,9 @@ fn legend_fold(legend: &[Shown]) -> Option<Part> {
 pub fn runners_page(f: &Fleet, view: &View, now: i64) -> Vec<Section> {
     let (shown, t) = view.summary(&f.who);
     let mut parts = vec![Part::Ctl(Ctl::new(RELOAD_CTL, ""))];
-    parts.extend(f.errors.iter().map(|e| Part::line(e.full(), Tone::Warn)));
+    parts.extend(f.errors.iter().map(|e| Part::Tiles {
+        tiles: vec![Tile::figure("Read", "Error", Tone::Warn).noted(e.full())],
+    }));
     parts.extend(legend_fold(&f.legend));
     if !f.unled.is_empty() {
         parts.push(Part::Line {
@@ -303,7 +305,9 @@ fn summary(r: &Runner, now: i64) -> Section {
     let mut parts: Vec<Part> = r
         .errors
         .iter()
-        .map(|e| Part::line(e.full(), Tone::Warn))
+        .map(|e| Part::Tiles {
+            tiles: vec![Tile::figure("Read", "Error", Tone::Warn).noted(e.full())],
+        })
         .collect();
     parts.push(Part::Keys { keys: PAGE_KEYS });
     if !r.description.is_empty() {
@@ -324,7 +328,7 @@ fn summary(r: &Runner, now: i64) -> Section {
     )));
     parts.push(summary_tiles(r, now));
     if let Some(d) = r.status.get("detail").filter(|d| !d.is_empty()) {
-        parts.push(Part::labelled("status:", d, Tone::Plain));
+        parts.push(Part::line(&format!("Status: {d}"), Tone::Plain));
     }
     Section {
         id: "runner",
@@ -414,7 +418,7 @@ fn runs(r: &Runner, o: &RunnerOpts, now: i64) -> Section {
     } else {
         String::new()
     };
-    let none = Part::line(&format!("no run in {RUN_DAYS} days{call}"), Tone::Dim);
+    let none = Part::line(&format!("no run in {RUN_DAYS} days{call}"), Tone::Plain);
     parts.extend(list(
         "runs",
         Table {
@@ -508,7 +512,7 @@ fn ok_tone(ok: Option<bool>) -> Tone {
 /// Its status file's keys, `updated` and `next` as clocks.
 fn status_keys(r: &Runner, now: i64) -> Part {
     if r.status.is_empty() {
-        return Part::line("No status file.", Tone::Dim);
+        return Part::line("No status file.", Tone::Plain);
     }
     let rows = r
         .status
@@ -596,10 +600,10 @@ fn calls(r: &Runner, o: &RunnerOpts, now: i64) -> Section {
     let plus = if c.partial { "+" } else { "" };
     let mut parts = vec![];
     if c.partial {
-        parts.push(Part::line(
-            "7d is a floor: the week starts past the tail read",
-            Tone::Warn,
-        ));
+        parts.push(Part::Tiles {
+            tiles: vec![Tile::figure("7d coverage", "Partial", Tone::Warn)
+                .noted("7d is a floor: the week starts past the tail read")],
+        });
     }
     parts.push(Part::table(Table {
         cols: vec![
@@ -695,16 +699,18 @@ fn registry(g: &Registry, o: &RunnerOpts, now: i64) -> Section {
         ],
     }];
     if !g.role_desc.is_empty() && g.role_desc.full() != g.caps.full() {
-        parts.push(Part::labelled("role:", g.role_desc.full(), Tone::Dim));
+        parts.push(Part::line(
+            &format!("Role: {}", g.role_desc.full()),
+            Tone::Plain,
+        ));
     }
-    parts.push(Part::line(
-        &format!(
-            "model {}  prompt {prompt}  effect {}",
-            dash(&g.model),
-            dash(&g.effect_mode)
-        ),
-        Tone::Dim,
-    ));
+    parts.push(Part::Tiles {
+        tiles: vec![
+            Tile::figure("Model", dash(&g.model), Tone::Plain),
+            Tile::figure("Prompt", &prompt, Tone::Plain),
+            Tile::figure("Effect", dash(&g.effect_mode), Tone::Plain),
+        ],
+    });
     parts.push(calls_line(g.trigger.full(), c));
     parts.extend(c.recent.first().map(|x| last_call(x, now)));
     if let Some(e) = &g.eval {
@@ -803,7 +809,7 @@ fn rules(e: &Eval, o: &RunnerOpts) -> Option<Part> {
         .collect();
     let none = Part::line(
         &format!("No verdicts under prompt {}.", dash(&e.prompt_sha)),
-        Tone::Dim,
+        Tone::Plain,
     );
     list(
         "rules",
@@ -938,7 +944,7 @@ fn dispatch_parts(d: &Dispatch, now: i64) -> Vec<Part> {
     let mut parts = vec![Part::Tiles { tiles }];
     let total = d.table.as_ref().map_or(d.recent.len(), |t| t.total);
     if d.recent.is_empty() {
-        parts.push(Part::line("No verdicts yet.", Tone::Dim));
+        parts.push(Part::line("No verdicts yet.", Tone::Plain));
         return parts;
     }
     let rows = d.recent.iter().map(|v| dispatch_row(v, now)).collect();
@@ -1021,6 +1027,7 @@ fn judge_parts(j: &Judge, o: &RunnerOpts, now: i64) -> Vec<Part> {
     let prompt = dash(&j.prompt_sha);
     let prompt = if prompt == "-" { "none" } else { prompt };
     let tiles = vec![
+        Tile::figure("Prompt", prompt, Tone::Plain),
         tile(
             "agree",
             &j.agree.to_string(),
@@ -1055,7 +1062,6 @@ fn judge_parts(j: &Judge, o: &RunnerOpts, now: i64) -> Vec<Part> {
         ),
     ];
     let mut parts = vec![
-        Part::line(&format!("prompt {prompt}"), Tone::Dim),
         Part::Tiles { tiles },
         Part::Fold {
             fold: Fold::web("cells"),
@@ -1064,15 +1070,13 @@ fn judge_parts(j: &Judge, o: &RunnerOpts, now: i64) -> Vec<Part> {
             ),
             parts: cells(j, prompt, o).into_iter().collect(),
         },
-        Part::line(
-            &format!(
-                "7d: {} answered, {} would answer, {} right",
-                share(j.week.live_pct),
-                share(j.week.coverage),
-                share(j.week.precision)
-            ),
-            Tone::Dim,
-        ),
+        Part::Tiles {
+            tiles: vec![
+                Tile::figure("Answered 7d", &share(j.week.live_pct), Tone::Plain),
+                Tile::figure("Would answer 7d", &share(j.week.coverage), Tone::Plain),
+                Tile::figure("Right 7d", &share(j.week.precision), Tone::Plain),
+            ],
+        },
     ];
     parts.push(verdicts(j, now));
     parts
@@ -1106,7 +1110,7 @@ fn cells(j: &Judge, prompt: &str, o: &RunnerOpts) -> Option<Part> {
             ])
         })
         .collect();
-    let none = Part::line(&format!("No verdicts under prompt {prompt}."), Tone::Dim);
+    let none = Part::line(&format!("No verdicts under prompt {prompt}."), Tone::Plain);
     list(
         "cells",
         Table {
@@ -1229,7 +1233,7 @@ fn steps_parts(steps: &[Step], o: &RunnerOpts, now: i64) -> Vec<Part> {
         },
         None,
     ) else {
-        return vec![Part::line("No intake step in 7 days.", Tone::Dim)];
+        return vec![Part::line("No intake step in 7 days.", Tone::Plain)];
     };
     let mut out = vec![Part::Fold {
         fold: Fold::web("steps"),
@@ -1293,7 +1297,7 @@ fn step_row(s: &Step, now: i64) -> Row {
 fn conf(r: &Runner) -> Section {
     let mut parts = vec![];
     if r.conf.is_empty() {
-        parts.push(Part::line("Empty.", Tone::Dim));
+        parts.push(Part::line("Empty.", Tone::Plain));
     } else {
         // Folded: a conf runs to 20 lines and more, which held the web's page past its height.
         parts.push(Part::Fold {
@@ -1323,7 +1327,7 @@ fn conf(r: &Runner) -> Section {
                         "judge-eval prompts {}: its prompt files, schema and the gates it is held to",
                         r.runner
                     ),
-                    Tone::Dim,
+                    Tone::Plain,
                 ),
                 Part::Pre {
                     text: r.prompt_md.clone(),

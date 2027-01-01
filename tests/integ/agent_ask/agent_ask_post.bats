@@ -79,6 +79,21 @@ load 'common'
   run "$AGENT_ASK" show "$id"
   assert_line 'claude_session: sid-1'
   assert_line 'session: agent-1'
+  # ar-13235: a question on one PR records that PR, and leaves task: (the item that asked) empty: dispatch
+  # would park the PR's own item on the ask, in review too, and a resume would be filed on its row
+  unset AGENT_QUEUE_ITEM
+  id="$(CLAUDE_CODE_SESSION_ID=sid-5 post demo 'rework o/r#8053 or keep it as built?')"
+  grep -qx 'about_pr: o/r#8053' "$HOME/.agent/asks/demo/$id.md"
+  grep -qx 'task: ' "$HOME/.agent/asks/demo/$id.md"
+  # negative controls: two PRs, a post with no session
+  id="$(CLAUDE_CODE_SESSION_ID=sid-6 post demo 'rework o/r#8053 or o/r#7 in two parts?')"
+  run ! grep '^about_pr:' "$HOME/.agent/asks/demo/$id.md"
+  id="$(CLAUDE_CODE_SESSION_ID='' post demo 'rework o/r#8053 from scratch?')"
+  run ! grep '^about_pr:' "$HOME/.agent/asks/demo/$id.md"
+  id="$(AGENT_QUEUE_ITEM=mine CLAUDE_CODE_SESSION_ID=sid-8 post demo 'rework o/r#8053 as a module?')"
+  # an asker that runs an item of its own records both: task: the item that asked, about_pr: the PR
+  grep -qx 'about_pr: o/r#8053' "$HOME/.agent/asks/demo/$id.md"
+  grep -qx 'task: mine' "$HOME/.agent/asks/demo/$id.md"
 }
 
 @test "a session with a pending ask cannot post a second one, and is told how to fold it" {

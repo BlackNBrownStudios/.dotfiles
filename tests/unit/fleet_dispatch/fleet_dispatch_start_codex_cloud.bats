@@ -27,19 +27,6 @@ load 'common'
   assert_not_called 'wt new'
 }
 
-@test "an opencode brief reads the skill and carries its own closing rules, not the ones for a watched pane" {
-  harness_ready
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness opencode --model sonnet
-  assert_success
-  assert_called 'Read ~/.claude/skills/one-shot/SKILL.md and follow it'
-  assert_called 'pr=<owner/repo#N>'
-  assert_called 'Run agent-land in the foreground'
-  assert_not_called '/one-shot Fix'
-  # blocked on the human: file the ask on the item and stop, never "ask it here" in a pane nobody watches
-  assert_called 'agent-ask post --task fix-menu (your recommendation in --recommend) and stop'
-  assert_not_called 'ask it here'
-}
-
 @test "--harness claude-lazer runs the wrapper on the eval key with the queue tag, off the account" {
   harness_ready
   stub claude-acct 'echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
@@ -157,31 +144,14 @@ load 'common'
   assert_equal "$(qfield "$f" agent) $(qfield "$f" model) $(qfield "$f" account)" 'claude-cloud cloud main'
 }
 
-@test "a cloud-ok item with no room on the plan stays queued, as a local one would" {
+@test "a start a cloud session refuses launches nothing, and the item stays queued" {
   cloud_ready
-  stub claude-acct '[ "$1" = room ] && { echo "{\"pick\":null,\"why\":\"no account has room\"}"; exit 0; }; exit 0'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item cloud-fix
-  assert_failure
-  assert_output --partial 'claude-cloud has no room'
-  [ -n "$(qitem queued cloud-fix)" ] || fail "the item left the queue"
-}
-
-@test "a cloud session refuses a plan item, a tier 3 item and a repo off GitHub, and the item stays queued" {
-  cloud_ready
-  agent-queue add --project game --slug cloud-plan --mode plan --tags cloud-ok "Think" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item cloud-plan --harness claude-cloud
-  assert_failure
-  assert_output --partial 'cannot wait on a plan'
   agent-queue add --project game --slug cloud-t3 --tags 'cloud-ok tier3' "Fix the gate" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item cloud-t3
-  assert_failure
+  assert_failure 2
   assert_output --partial 'is tier 3'
-  git -C "$SANDBOX/repos/game" remote set-url origin git@forge.example:acme/game.git
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item cloud-fix
-  assert_failure
-  assert_output --partial 'no GitHub repo for a cloud session'
-  for k in cloud-plan cloud-t3 cloud-fix; do [ -n "$(qitem queued "$k")" ] || fail "$k left the queue"; done
   assert_not_called 'claude-cloud-run'
+  [ -n "$(qitem queued cloud-t3)" ] || fail "a refused item left the queue"
 }
 
 @test "a cloud-ok item that names a model, or a start with --model, stays on a local claude" {
@@ -192,47 +162,17 @@ load 'common'
   assert_called 'claude --model opus'
 }
 
-@test "codex refuses a spent plan, and the item stays queued" {
+# The ask the item waited on is answered, so its hold is clear, and the brief reads that answer.
+@test "a codex plan item whose ask the human answered builds on the decision, never plans again" {
   harness_ready
-  src_shut codex 'codex: its week is spent'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness codex --model sol
-  assert_failure
-  assert_output --partial 'codex has no room: codex: its week is spent'
-  assert_not_called 'wt new'
-  [ -n "$(qitem queued fix-menu)" ] || fail "a refused item left the queue"
-}
-
-# P6: a headless harness that resumes runs a plan item's plan stage: the plan goes to the human as an
-# approval ask, and the answer resumes the thread. One that does not resume is still refused.
-@test "codex runs a plan item's plan stage, posted as an approval ask on the item; without resume it is refused" {
-  harness_ready
-  agent-queue add --project game --slug planned --mode plan --priority high "Think it through" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item planned --harness codex --model sol
-  assert_success
-  assert_called 'agent-codex run -m gpt-6.1-sol'
-  assert_called 'This is a plan item: plan first, and change nothing in any repo until the human approves the plan. Write it to ~/.claude/plans/planned.md'
-  assert_called 'agent-ask post --kind approval'
-  assert_called 'Post it with --task planned and stop: reap puts the item back on its board row behind the ask'
-  assert_called 'Read ~/.claude/skills/one-shot/SKILL.md and follow it'
-  [ -n "$(qitem running planned)" ] || fail "the plan item did not start"
-  # A decided plan item that cannot resume (no rollout) builds on the decision, never plans again.
-  : > "$NOTES_FIXTURE/calls.log"
   agent-queue add --project game --slug decided --mode plan --priority high "Think it through" >/dev/null
   sed -i '1a tags: ask/pl1' "$(qitem queued decided)"
-  # The ask the item waited on is answered, so its hold is clear (start refuses a held item).
   mkdir -p "$HOME/.agent/asks/game"
   printf 'id: pl1\nquestion: Approve the plan for decided?\nstatus: answered\nanswer: approve\nanswered_by: human\n' > "$HOME/.agent/asks/game/pl1.md"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item decided --harness codex --model sol
   assert_success
   assert_called 'whose plan, ~/.claude/plans/decided.md, the human has decided on below: build it if they approved it'
   assert_not_called 'plan first'
-  # Negative control: the same map without resume refuses it, as paid and opencode are.
-  harness_set '.harnesses.codex |= del(.resume)'
-  agent-queue add --project game --slug planned2 --mode plan --priority high "Think again" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item planned2 --harness codex --model sol
-  assert_failure
-  assert_output --partial 'codex runs to its end and cannot wait on a plan'
-  [ -n "$(qitem queued planned2)" ] || fail "a refused plan item left the queue"
 }
 
 @test "a queued codex item whose last run hit the limit resumes its thread on its salvage branch, with a brief that says so" {

@@ -346,6 +346,28 @@ fn a_session_whose_every_ask_is_parked_is_not_a_needs_you_row() {
 }
 
 #[test]
+fn a_session_held_by_another_sessions_ask_is_one_row_the_asks_own() {
+    // The PR's session reads NEEDS on an ask another session filed: the ask's row is the decision (ar-13235).
+    let mut st = state();
+    st["asks"] = json!([]);
+    st["sessions"][0]["asks"] = json!(1);
+    st["sessions"][0]["outside_asks"] = json!(1);
+    let shown = |st: &Value| {
+        let h = build(Some(st), None, None, None, NOW);
+        h.needs
+            .iter()
+            .any(|n| n.kind == Kind::Session && n.id == "lab/repo-agent-1:1")
+    };
+    assert!(!shown(&st));
+    // negative controls: an ask of its own beside it, or a dialog in its own terminal, is its own wait
+    st["sessions"][0]["asks"] = json!(2);
+    assert!(shown(&st));
+    st["sessions"][0]["asks"] = json!(1);
+    st["sessions"][0]["dialog"] = json!("plan");
+    assert!(shown(&st));
+}
+
+#[test]
 fn a_row_carries_its_label_holds_and_kind_words_and_an_ask_row_its_whole_record() {
     let h = build_all(Some(&state()), None, None, None, NOW);
     let rows = serde_json::to_value(&h).unwrap()["needs"].clone();
@@ -1261,7 +1283,7 @@ fn a_levelled_ask_blocking_an_idle_epic_pages_with_the_epic_and_its_hours() {
 /// no row, or whose row is started (no group), can wait.
 #[test]
 fn a_levelled_ask_holding_a_board_row_cannot_wait_and_does_not_page() {
-    use agent_core::board_count::{RowGroup, ON_HUMAN};
+    use agent_core::board_count::{RowGroup, ASK, PLANNED};
     let mut st = state();
     st["asks"] = json!([
         {"id": "Ab2", "project": "repo", "question": "Fleet level?", "kind": "question",
@@ -1276,8 +1298,8 @@ fn a_levelled_ask_holding_a_board_row_cannot_wait_and_does_not_page() {
             id: Some(id.into()),
             state: "open".into(),
             group: Some(RowGroup {
-                group: ON_HUMAN.into(),
-                reason: "ask".into(),
+                group: PLANNED.into(),
+                reason: ASK.into(),
                 on: on.into(),
             }),
             ..Default::default()

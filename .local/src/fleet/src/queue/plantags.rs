@@ -7,8 +7,8 @@
 //! in words it waits on a time ("merge nothing before 2026-12-29 22:00Z", [`prose_at`]) holds the same
 //! way: ar-11799 started 23 hours early with its time only in prose (ar-11861).
 
-use super::gatetag::Gate;
 use super::tags::{item_gates, time_gate};
+use agent_core::at_gate::At;
 use fleet_base::clock;
 
 /// The words that make the time after them a start no earlier than it, never a deadline ("done
@@ -71,10 +71,8 @@ pub(super) fn size_tag(tags: &str) -> Option<&str> {
 
 /// The time gate an `at/` tag names, None for any other tag or one that names no real time.
 fn at_of(t: &str) -> Option<String> {
-    match Gate::parse(t)? {
-        Gate::Clock(v) | Gate::Moment(v) => time_gate(&v),
-        _ => None,
-    }
+    let at = At::board(t.strip_prefix("at/")?)?;
+    Some(format!("at/{}", at.board_form()))
 }
 
 /// The tags of a phase line read onto its item.
@@ -378,6 +376,14 @@ mod tests {
             refusal("2", "P2 b #at/tomorrow", None, true).unwrap(),
             "phase 2: #at/tomorrow names no time the queue reads; write #at/YYYY-MM-DD/HHMM or (at YYYY-MM-DD HH:MM)"
         );
+        // at/2599 was carried as at:25:99, and a day its month does not have as that day.
+        for t in ["at/2599", "at/2026-02-31/0900"] {
+            let line = format!("P2 b #{t}");
+            assert_eq!(line_tags(&line).at, None, "{t}");
+            let e = refusal("2", &line, None, false).unwrap();
+            assert!(e.contains("names no time the queue reads"), "{e}");
+        }
+        assert!(prose_at("P2 b: not before 2026-02-31 09:00").is_err());
         let two = Some("phase 2: its line names two start times; hold the phase to one");
         assert_eq!(
             refusal("2", "P2 b #at/0900 #at/1000", None, false).as_deref(),

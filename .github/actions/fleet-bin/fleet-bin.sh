@@ -18,8 +18,7 @@
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
 # private jobs' view of this repo) computes the same key as queue-bin-save's text-only one. That job saves
 # under it on the schedule and a manual run, and main-fronts.yml on each merge, minutes after the commit is
-# on main. A fetch takes an exact key: a nearby build would carry other bash than the checkout's, and the
-# front's --version refuses that. So a checkout of main whose HEAD has no fronts yet is moved back to the
+# on main. A fetch takes an exact key: a nearby build is of other sources than the checkout's. So a checkout of main whose HEAD has no fronts yet is moved back to the
 # newest first-parent commit that has them (FRONTS_BACK), the tools as they stood a few merges earlier,
 # as if the job had started then. A merge base, which must stay put, a checkout off main, and a main one no
 # walk served wait for the key (FRONTS_TRIES).
@@ -38,8 +37,8 @@ esac
 # from created to done (93 green runs to 2026-12-31), one that finds no queue run first builds them in a run of
 # its own, one that fails saves nothing, and the callers have 5 minutes. So a main checkout does not wait: it walks
 # back at most FRONTS_BACK first-parent commits to the newest key the registry holds. measured: main took 534 merges in the 48 h to
-# 2026-12-31 (about 11 an hour), so 20 is over an hour of merges; the registry keeps the 3 newest keys and any
-# pulled in 7 days (cargo-cache.sh), so a key further back is gone anyway.
+# 2026-12-31 (about 11 an hour), so 20 is over an hour of merges; the registry keeps the 50 newest tags
+# whatever their age (home-config apps/ci-registry), so a quiet day leaves these in place.
 FRONTS_BACK=20
 # A checkout that cannot move (fail-before's merge base, a commit off main) or found nothing to move to asks again for
 # its key. The registry sends no event when a tag lands and this job may be on another forge: one loop, one cadence,
@@ -195,7 +194,7 @@ fetch_fronts() {
     exit 1
   fi
   for f in "$@"; do
-    "$dir/$REL/$f" --version || { echo "::error::fleet-bin: $f --version failed (exit 3 is a build of other bash than this checkout's)"; exit 1; }
+    "$dir/$REL/$f" --version || { echo "::error::fleet-bin: $f --version failed"; exit 1; }
   done
 }
 
