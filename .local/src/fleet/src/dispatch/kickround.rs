@@ -122,6 +122,8 @@ pub struct Round {
     /// the round's picks, which its steps line says).
     pub fails: i64,
     pub rd_pick: u64,
+    /// When this start_items call began, its items read before it: a store push begun since carries them.
+    pub read_at: Option<std::time::Instant>,
     /// round_wait's `serve_started`: the slugs a serve beside its launches started, which its round skips.
     pub serve_started: String,
     /// The wake file's mtime as the kick's queue read found it (kick_start's queue_seen, else KICK_SEEN): a

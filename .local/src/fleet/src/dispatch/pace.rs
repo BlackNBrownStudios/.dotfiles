@@ -426,6 +426,7 @@ mod tests {
             "edit vault.sops.yaml",
             "ansible-playbook site.yml",
             "kubectl get pods",
+            "Set the secret: rbw get github/x | gh secret set X",
         ] {
             let it = v(&format!(r#"{{"title":"{t}","task":null}}"#));
             assert!(cluster_login(&it, "home-config", w), "{t}");

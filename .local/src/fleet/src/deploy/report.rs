@@ -18,9 +18,10 @@ const LEGEND: &str = "
   ABSLINK -> --apply rewrites the absolute link as the relative one stow writes, so
              `stow --no-folding .` stops aborting on it.
   FOLDED  -> --apply unfolds it: a link per file, runtime entries moved out of the checkout
-             into $HOME (a CACHEDIR.TAG build cache stays). An untracked file git does not
-             ignore blocks it; commit, ignore or move that file. Close an app whose state
-             lives there first, or use --only.
+             into $HOME (a CACHEDIR.TAG build cache stays). A tracked path stow ignores stays
+             linked; --drop <path> leaves it out. An untracked file git does not ignore
+             blocks it; commit, ignore or move that file. Close an app whose state lives
+             there first, or use --only.
   STALE   -> --apply (and --missing) removes the dangling link, once its checkout is settled.
   MISLINKED -> a link row's path (.stow-local-links) links elsewhere; --apply (and --missing)
              points it at the row's source; a shared ~/.claude entry re-shares the account homes.
@@ -47,6 +48,7 @@ struct Args {
     format: Format,
     only_missing: bool,
     only: Vec<String>,
+    drops: Vec<String>,
 }
 
 /// Parses the flags; Err is the exit code (help printed, or a usage error said).
@@ -56,6 +58,7 @@ fn parse(args: &[String]) -> Result<Args, i32> {
         format: Format::Text,
         only_missing: false,
         only: Vec::new(),
+        drops: Vec::new(),
     };
     let mut i = 0;
     while i < args.len() {
@@ -66,16 +69,11 @@ fn parse(args: &[String]) -> Result<Args, i32> {
             "--json" => a.format = Format::Json,
             "--missing" => a.only_missing = true,
             "--only" => {
-                let Some(p) = args.get(i + 1) else {
-                    eprintln!("dotfiles-deploy: --only needs a directory");
-                    return Err(2);
-                };
-                if p.starts_with('/') || p == "." || p == "./" || p == ".." || p.starts_with("../")
-                {
-                    eprintln!("dotfiles-deploy: --only takes a path under ~, relative: {p}");
-                    return Err(2);
-                }
-                a.only.push(p.strip_suffix('/').unwrap_or(p).to_string());
+                a.only.push(home_path("--only", args.get(i + 1))?);
+                i += 1;
+            }
+            "--drop" => {
+                a.drops.push(home_path("--drop", args.get(i + 1))?);
                 i += 1;
             }
             "-h" | "--help" => return Err(super::print_help(HELP)),
@@ -86,7 +84,24 @@ fn parse(args: &[String]) -> Result<Args, i32> {
         }
         i += 1;
     }
+    if !a.drops.is_empty() && !a.apply {
+        eprintln!("dotfiles-deploy: --drop goes with --apply, whose unfold it changes");
+        return Err(2);
+    }
     Ok(a)
+}
+
+/// The path `flag` names, relative to $HOME; Err is the exit code of the usage error it said.
+fn home_path(flag: &str, word: Option<&String>) -> Result<String, i32> {
+    let Some(p) = word else {
+        eprintln!("dotfiles-deploy: {flag} needs a path");
+        return Err(2);
+    };
+    if p.starts_with('/') || p == "." || p == "./" || p == ".." || p.starts_with("../") {
+        eprintln!("dotfiles-deploy: {flag} takes a path under ~, relative: {p}");
+        return Err(2);
+    }
+    Ok(p.strip_suffix('/').unwrap_or(p).to_string())
 }
 
 /// dotfiles-deploy: exit 0 clean (or converged), 1 work to do (or did not converge), 2 refused.
@@ -114,6 +129,7 @@ pub fn cli(args: &[String]) -> i32 {
         Ok(s) => s,
         Err(rc) => return rc,
     };
+    s.drops = a.drops.into_iter().map(|d| (d, false)).collect();
     s.classify();
     if a.format == Format::Text {
         for h in &s.held {
@@ -154,7 +170,7 @@ fn apply(s: &mut State) -> i32 {
         } else {
             println!("dotfiles-deploy: nothing to do - all {n} deploy path(s) already resolve to their tracked source");
         }
-        return 0;
+        return i32::from(unused_drops(s) > 0);
     }
     println!("dotfiles-deploy: repairing {} path(s)", s.findings.len());
     print!("{}", diffs(s));
@@ -163,6 +179,7 @@ fn apply(s: &mut State) -> i32 {
         s.failed += reshare(&s.pub_dir);
         wake(&old);
     }
+    s.failed += unused_drops(s);
     s.classify();
     if s.findings.is_empty() && s.failed == 0 {
         if s.only_missing {
@@ -183,6 +200,20 @@ fn apply(s: &mut State) -> i32 {
     );
     eprint!("{}", text(s));
     1
+}
+
+/// How many --drop paths did not leave $HOME: a typo, or a link no unfold of this run made.
+fn unused_drops(s: &State) -> usize {
+    let left = |d: &str| !super::present(format!("{}/{d}", s.home)) && s.tracked_anywhere(d);
+    let unused: Vec<_> = s
+        .drops
+        .iter()
+        .filter(|(d, used)| !used && !left(d))
+        .collect();
+    for (d, _) in &unused {
+        eprintln!("  FAIL  --drop {d} - not a tracked path stow ignores under a directory unfolded now; a link an earlier unfold kept is removed by hand");
+    }
+    unused.len()
 }
 
 /// Every account home links one hop to the file `~/.claude/<entry>` resolved to when it was
