@@ -48,7 +48,7 @@ function renderLog() {
   const nav = `<div class="bhead daynav"><span><button class="btn" data-step="-1"${d.prev ? "" : " disabled"}>Previous day</button>
     <button class="btn" data-step="1"${d.next ? "" : " disabled"}>Next day</button>
     <button class="btn" data-today${lst.day ? "" : " disabled"}>Today</button></span></div>`;
-  paint(el, pageHead("", "Day") + viewSays(day.head) + nav + stalePanel(lst.err) + viewParts(day.parts, lst.open) + rest.map(daySection).join(""), lst.open);
+  paint(el, pageHead("", "Day", null, "", viewLevel(day.head)) + viewSays(day.head) + nav + stalePanel(lst.err) + viewParts(day.parts, lst.open) + rest.map(daySection).join(""), lst.open);
 }
 
 $("log").addEventListener("click", (e) => {

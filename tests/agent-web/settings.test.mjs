@@ -316,9 +316,9 @@ test("End on the row ends what is in force; the opened row lists each window wit
   assert.match(h, /data-set="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:set" data-lock="set:pace\.PACE_SLACK_PCT">Set<\/button> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button>/, "the row's End is the window in force");
   assert.match(h, /<td><span class="cchip state warn">Window to Tue 22:00<\/span><\/td><td class="muted">hand<\/td><td class="muted">Mon 09:00<\/td>/, "a window's source says when it ends");
   const o = opened();
-  assert.match(o, /<div class="cline"><b>400<\/b> from Mon 14:02 until Tue 22:00, by agent-web <span class="cchip state ok">In force<\/span> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
-  assert.match(o, /<div class="cline"><b>9<\/b>, by hand <span class="cchip state">Shadowed<\/span> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:end:" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
-  assert.match(o, /<div class="cline"><b>5<\/b>, by config file <span class="cchip state">Default<\/span><\/div>/);
+  assert.match(o, /<div class="stline"><span class="cchip state ok">In force<\/span> <b>400<\/b> from Mon 14:02 until Tue 22:00, by agent-web <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
+  assert.match(o, /<div class="stline"><span class="cchip state">Shadowed<\/span> <b>9<\/b>, by hand <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:end:" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
+  assert.match(o, /<div class="stline"><span class="cchip state">Default<\/span> <b>5<\/b>, by config file<\/div>/);
   assert.doesNotMatch(show(page([item({ source: "default", source_text: sub("default"), schedule: [] })])), /data-end=/, "a default has no End");
 });
 

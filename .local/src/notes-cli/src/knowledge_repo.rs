@@ -22,7 +22,7 @@ use crate::knowledge_registry::{self as registry, Kind};
 use crate::md;
 use anyhow::Result;
 use chrono::NaiveDate;
-use sha2::{Digest, Sha256};
+use fleet_base::sha256::hex;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -46,14 +46,6 @@ pub enum Read {
     Kept,
     /// The model read it and no op cites it.
     Rejected,
-}
-
-/// The content hash the ledger holds: lowercase hex SHA-256.
-pub fn sha(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 /// A vault-relative source path (`.repos/<checkout>/<path>`) is an exported repo doc.
@@ -198,7 +190,7 @@ fn pending_on(p: &Profile, limit: usize, today: NaiveDate) -> Result<Vec<PathBuf
         };
         let key = format!("{EXPORT_DIR}/{doc}");
         let read_before = match ledger.get(&key) {
-            Some(e) if e.sha == sha(text.as_bytes()) => continue,
+            Some(e) if e.sha == hex(text.as_bytes()) => continue,
             Some(e) if e.rejected && waiting(&e.date, today) => continue,
             Some(_) => true,
             None => false,
@@ -257,14 +249,6 @@ mod tests {
     }
 
     #[test]
-    fn a_sha_is_the_hex_sha256_of_the_content() {
-        assert_eq!(
-            sha(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-    }
-
-    #[test]
     fn only_unledgered_core_and_subject_docs_are_pending_oldest_first() {
         let root = vault("pending");
         write(&root, "knowledge/domains.toml", REGISTRY);
@@ -279,7 +263,7 @@ mod tests {
         // A ledgered doc at its current content is skipped, a changed one is pending again.
         record(
             &p,
-            &[(".repos/home/docs/a.md".into(), sha(b"# A\n"), false)],
+            &[(".repos/home/docs/a.md".into(), hex(b"# A\n"), false)],
             "2026-11-21",
         )
         .unwrap();
@@ -322,7 +306,7 @@ mod tests {
         let p = config::test_profile(root.to_str().unwrap());
         record(
             &p,
-            &[(".repos/home/docs/a.md".into(), sha(b"# A, old\n"), false)],
+            &[(".repos/home/docs/a.md".into(), hex(b"# A, old\n"), false)],
             "2026-11-21",
         )
         .unwrap();
@@ -450,7 +434,7 @@ mod tests {
         let index = ".repos/home/docs/index.md";
         record(
             &p,
-            &[(index.into(), sha(b"# Index v1\n"), true)],
+            &[(index.into(), hex(b"# Index v1\n"), true)],
             "2026-11-22",
         )
         .unwrap();
@@ -470,7 +454,7 @@ mod tests {
         // A row dated in the future (a bad stamp) does not hold a doc back.
         record(
             &p,
-            &[(index.into(), sha(b"# Index v0\n"), true)],
+            &[(index.into(), hex(b"# Index v0\n"), true)],
             "2027-01-05",
         )
         .unwrap();
@@ -478,7 +462,7 @@ mod tests {
         // Negative control: the same change to a doc that was compiled is pending at once.
         record(
             &p,
-            &[(index.into(), sha(b"# Index v1\n"), false)],
+            &[(index.into(), hex(b"# Index v1\n"), false)],
             "2026-11-22",
         )
         .unwrap();
@@ -486,7 +470,7 @@ mod tests {
         // An unchanged rejected doc is never pending, whatever the date.
         record(
             &p,
-            &[(index.into(), sha(b"# Index v2\n"), true)],
+            &[(index.into(), hex(b"# Index v2\n"), true)],
             "2026-11-22",
         )
         .unwrap();

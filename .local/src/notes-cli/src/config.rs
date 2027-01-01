@@ -621,32 +621,6 @@ pub struct Comms {
     pub accounts: Vec<Account>,
 }
 
-/// The kernel's hostname, cut at the first dot like `hostname -s`. Read by gethostname(2), not
-/// the `hostname` binary: razer-laptop has none and no $HOSTNAME outside zsh, so it wrote no
-/// intake ledger.
-#[cfg(unix)]
-pub(crate) fn system_hostname() -> String {
-    let mut buf = [0u8; 256];
-    // SAFETY: gethostname writes at most `buf.len()` bytes into a buffer this function owns.
-    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
-        return String::new();
-    }
-    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    short_hostname(&String::from_utf8_lossy(&buf[..end]))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn system_hostname() -> String {
-    // set-by: Windows, in every process
-    std::env::var("COMPUTERNAME")
-        .map(|h| short_hostname(&h.to_lowercase()))
-        .unwrap_or_default()
-}
-
-fn short_hostname(h: &str) -> String {
-    h.trim().split('.').next().unwrap_or_default().to_string()
-}
-
 /// `$NOTES_CONFIG`, expanded, when set and not empty.
 fn env_config() -> Option<PathBuf> {
     std::env::var("NOTES_CONFIG")
@@ -810,7 +784,7 @@ fn pick_profile(raw: &RawConfig, override_name: Option<&str>) -> (String, String
         return (o.to_string(), "--profile flag".into());
     }
     let named = std::env::var("NOTES_PROFILE").unwrap_or_default();
-    profile_for(raw, named, &system_hostname())
+    profile_for(raw, named, &agent_core::host::short_name())
 }
 
 /// The profile with no flag: `named` (`$NOTES_PROFILE`, empty for unset), else `host`'s in the map, else the default.

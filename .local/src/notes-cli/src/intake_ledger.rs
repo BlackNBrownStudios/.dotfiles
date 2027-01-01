@@ -59,7 +59,7 @@ fn dir(p: &Profile) -> Option<std::path::PathBuf> {
 fn host() -> Option<&'static str> {
     static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let host = HOST.get_or_init(|| {
-        let h = crate::config::system_hostname();
+        let h = agent_core::host::short_name();
         h.split('.').next().unwrap_or_default().to_string()
     });
     (!host.is_empty()).then_some(host.as_str())

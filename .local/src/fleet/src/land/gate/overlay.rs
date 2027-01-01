@@ -24,11 +24,12 @@ const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (`private_main`) at
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 const FETCH_TIMEOUT: u64 = 30; // mechanism: a guard on a hung fetch
-/// How many green base-branch runs the gate reads for a fit, each a download of about 20s.
+/// How many green base-branch runs the gate reads for a fit.
 const BRANCH_RUNS: usize = 5; // mechanism: bounds the gate's added wait
-/// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit. measured: a download of the
-/// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
-const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
+/// A guard on one GitHub API read for a CI build of agent-core.
+const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung read
+/// measured: 93 home-pool fleet-bin downloads, p99 204 s, max 223 s (250 runs, 2026-12-31, ar-13079).
+const DOWNLOAD_TIMEOUT: &str = "240"; // matches tests.yml's four-minute download guards
 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
 pub const REPO: &str = "BlackNBrownStudios/.dotfiles";
@@ -787,7 +788,12 @@ fn gh_with(env: Option<(&str, &OsStr)>, args: &[&str]) -> Result<String, String>
 /// The guarded `gh ARGS` command, with ENV set for it when given.
 fn gh_cmd(env: Option<(&str, &OsStr)>, args: &[&str]) -> Command {
     let mut cmd = Command::new("timeout");
-    cmd.arg(CI_TIMEOUT).arg("gh").args(args);
+    let guard = if args.starts_with(&["run", "download"]) {
+        DOWNLOAD_TIMEOUT
+    } else {
+        CI_TIMEOUT
+    };
+    cmd.arg(guard).arg("gh").args(args);
     cmd.envs(env);
     cmd
 }
