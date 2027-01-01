@@ -515,8 +515,8 @@ fn add_progress(w: &mut TargetWork, p: &Progress) {
 /// version's closes) plus every later version of `dir` at or below `to` that a row on either lane
 /// is aimed at. When the open version has a release window, its share of the open and filed
 /// weight is the window's ([`crate::window::promise`]): the committed scope and the interrupts
-/// filed into it in 28 days, not every untagged row (ar-3540: 4338 points on a version whose
-/// window held a fraction of that). Rows the window did not commit are outside the promise.
+/// filed into it in 28 days, not every untagged row. Rows the window did not commit are outside
+/// the promise.
 pub(super) fn target_work_of(
     dir: &Path,
     human: &str,
@@ -709,7 +709,7 @@ impl Progress {
     }
 
     /// [`Progress::filed`] for a row whose kind its [`LeafRow`] already read: a row's text is
-    /// parsed once, not once per count (ar-10008).
+    /// parsed once, not once per count.
     fn filed_as(&mut self, line: &str, kind: Option<&str>, weight: u32, today: chrono::NaiveDate) {
         let on = project_tasks::filed_on(line)
             .and_then(|d| chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok())

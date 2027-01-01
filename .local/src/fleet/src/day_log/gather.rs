@@ -5,8 +5,10 @@
 
 use super::{epoch, local, run, settings};
 use agent_core::caller::base;
+use agent_core::seglog::{by_stamp, Log, WATCH_STAMP};
 use fleet_base::json::{self, text, Value};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// The command of setting `var` with `args` after it, run to its end; `None` when it could not start.
 fn ask(var: &str, args: &[&str]) -> Option<super::Ran> {
@@ -667,20 +669,14 @@ fn waiting(state: &Value, questions: &str) -> Value {
     ])
 }
 
-/// The last 50 lines the shepherd logged on `day`.
-fn timeline(day: &str) -> Vec<Value> {
-    let log = std::fs::read(settings::get("DAYLOG_WATCH_LOG")).unwrap_or_default();
+/// The last 50 lines the shepherd logged on `day` in `log`, over every machine.
+pub(super) fn timeline(log: &Path, day: &str) -> Vec<Value> {
+    let log = Log::at(log).and_then(|l| l.read()).unwrap_or_default();
     let lead = format!("{day} ");
-    let log = String::from_utf8_lossy(&log);
-    let mut lines: Vec<Value> = log
-        .lines()
-        .rev()
-        .filter(|l| l.starts_with(&lead))
-        .take(50)
-        .map(text)
-        .collect();
-    lines.reverse();
-    lines
+    let of_day = log.lines().filter(|l| l.starts_with(&lead));
+    let lines = by_stamp(of_day, WATCH_STAMP);
+    let older = lines.len().saturating_sub(50);
+    lines[older..].iter().copied().map(text).collect()
 }
 
 /// The record of `day` from every source, over the previous one at `prev`.
@@ -722,7 +718,7 @@ pub(super) fn record(day: &str, prev: Value) -> Result<Value, String> {
         usage: usage(start, end),
         tokens,
         gates,
-        timeline: timeline(day),
+        timeline: timeline(Path::new(&settings::get("DAYLOG_WATCH_LOG")), day),
     };
     // The project each PR's repo belongs to (the project registry), merged and open alike.
     Ok(build(inputs, project_map::canonical))

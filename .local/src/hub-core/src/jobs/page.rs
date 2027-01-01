@@ -149,18 +149,14 @@ pub fn jobs_page(js: &Jobs, name: Option<&str>, rows: &[&Job], table: Summary) -
             ],
         });
     }
-    parts.extend(
-        js.errors
-            .iter()
-            .map(|e| Part::line(&format!("unread: {}", e.full()), Tone::Warn)),
-    );
+    parts.extend(crate::home_view::errors(&js.errors).parts);
     parts.push(Part::line(
         &format!(
             "Read {}, over the last {}.",
             clock(js.at, now),
             dur_secs(js.window_secs as f64)
         ),
-        Tone::Dim,
+        Tone::Plain,
     ));
     let empty = if table.total == 0 {
         "No jobs in the window."
@@ -306,7 +302,7 @@ mod tests {
         assert_eq!(h.count.as_deref(), Some("3 of 4"));
         assert_eq!(h.tone, Tone::Warn, "a source not read warns the head");
         assert!(s[0].parts.iter().any(|p| matches!(p,
-            Part::Line { runs } if runs[0].text.full() == "unread: k8s: prometheus down")));
+            Part::Tiles { tiles } if tiles.iter().any(|tile| tile.tone == Tone::Warn && tile.sub.iter().any(|r| r.text.full() == "k8s: prometheus down")))));
         assert_eq!(the_table(&s).rows.len(), 3);
         let none = page(&js, None, "nothing-like-it");
         assert_eq!(

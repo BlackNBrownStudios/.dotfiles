@@ -36,8 +36,8 @@ fn add_as(v: &Vault, text: &str, want: Option<&str>, writer: &Writer) -> i32 {
     .unwrap()
 }
 
-/// 2026-12-29: the human saw pmp-458, hc-2273, hc-1451 and hc-1627 filed again after dropping
-/// them, since ptask add compared only open rows (ar-12065).
+/// A row the human dropped is not filed again: ptask add compares dropped rows as well as
+/// open ones.
 #[test]
 fn a_near_twin_of_a_row_the_human_dropped_is_refused_unless_the_human_files_it() {
     let v = dropped_vault("humandrop");

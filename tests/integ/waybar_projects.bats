@@ -3,7 +3,7 @@
 # number about the human: Home's Needs you card from the retained agents/+/summary/overview, never the rows it
 # holds up. The hover is Needs you and its split, a Sprint block when one runs, one row per project in flight (or with a
 # window) with its running work by category under it, one line naming the rest, and the Board block:
-# the six groups that add up to the total, why rows wait, agent and human rows per org, the 7d flow and each project's rows. What these pin:
+# the groups that add up to the total, why rows wait, agent and human rows per org, the 7d flow and each project's rows. What these pin:
 # the chip prints hub's numbers and computes none; it reads the retained agents/+/summary/projects (the
 # lease holder's `hub projects --json`) and the newest as_of wins; no document, a stale one or no
 # broker reads ? in amber, never blank; a name is escaped; hub's errors show amber on the hover.
@@ -70,7 +70,7 @@ feed() {
   shift
   printf '%s\n' "$@" | jq -s --argjson e "$errors" '{cards: ., unlinked: [], errors: $e,
       board: {open: ([.[].agent_tiers.board // 0] | add // 0), why: null, sorted: {as_of: 100000, started: 0,
-        next: ([.[].agent_tiers.board // 0] | add // 0), planned: 0, scheduled: 0, human: 0, stuck: 0, ends_on_you: 0,
+        next: ([.[].agent_tiers.board // 0] | add // 0), planned: 0, scheduled: 0, stuck: 0, ends_on_you: 0,
         reasons: [], dates: []}},
       board_human: 0, board_profiles: [], board_epics: 0}
     | .figures = (if $e == [] then {projects_in_flight: ([.cards[] | select(.in_flight)] | length),
@@ -109,8 +109,7 @@ class() { jq -r .class <<< "$output"; }
 <b>Board</b>  0 open agent rows
 <tt>  next$(sp 15)0
   planned$(sp 12)0
-  scheduled$(sp 10)0
-  waits on you$(sp 7)0</tt>
+  scheduled$(sp 10)0</tt>
 Worked on now: 0
 Your own rows: 0, epics: 0
 
@@ -241,35 +240,34 @@ Not running: done, base</tt>"
 # the org table `board_profiles`, and each project row a card's `agent_tiers.board` with its `net7d_cell`, amber when hub says it
 # grew; the flow is hub's `board_7d` in points. Negative control for a chip that recounts: a total
 # that differs from the rows and orgs prints as sent.
-@test "the board: the bar's next, planned, scheduled, human and stuck are hub's counts, they add up to the hover's open total, which leaves out the rows worked on now; it has each reason, the next dates, each org, the 7d flow and one row per project, the most first" {
+@test "the board: the bar's next, planned, scheduled and stuck are hub's counts, they add up to the hover's open total, which leaves out the rows worked on now; it has each reason, the next dates, each org, the 7d flow and one row per project, the most first" {
   rows() { jq -c --argjson b "$1" --arg n "$2" --argjson g "$3" '.agent_tiers = {board: $b} | .net7d_cell = $n | .growing = $g'; }
   set_doc() { jq "$1" "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"; }
   feed '[]' "$(card web alpha - 5 1 0 | rows 12 -30 false)" "$(card a\&b dev - 2 0 0 | rows 140 +7 true)" \
     "$(card idle dev - 0 0 0 | rows 0 - false)"
-  set_doc '.board = {open: 99, why: null, sorted: {as_of: 100000, started: 83, next: 2, planned: 20, scheduled: 18, human: 53, stuck: 6, ends_on_you: 62,
-      reasons: [{group: "human", reason: "ask", says: "waiting on your answer", n: 53}, {group: "planned", reason: "row", says: "waiting on another row", n: 20}, {group: "stuck", reason: "gate", says: "on a gate that never clears", n: 6}],
+  set_doc '.board = {open: 99, why: null, sorted: {as_of: 100000, started: 83, next: 2, planned: 73, scheduled: 18, stuck: 6, ends_on_you: 62,
+      reasons: [{group: "planned", reason: "ask", says: "waiting on your answer", n: 53}, {group: "planned", reason: "row", says: "waiting on another row", n: 20}, {group: "stuck", reason: "gate", says: "on a gate that never clears", n: 6}],
       dates: [{project: "web", id: "w-1", title: "a <b> title that runs on well past the width the hover gives it", at: "12-31 09:00"}]}}
     | .board_human = 90 | .board_epics = 12
     | .board_profiles = [{profile: "bnb", agent: 100, human: 40}, {profile: "personal", agent: 60, human: 50}]
     | .board_7d = {in: 40, done: 50, dropped: 10, net: -20}'
-  # NEGATIVE CONTROL: 53 rows wait on the human behind 47 things to do; the bar shows the 47.
+  # NEGATIVE CONTROL: 53 rows wait on an answer behind 47 things to do; the bar shows the 47.
   needs main 100010 47 warn
   run "$MODULE"
-  assert_equal "$(text)" "$ICON $(counts 2 20 18 47 "$Y") <span color='$Y'>x6</span>"
+  assert_equal "$(text)" "$ICON $(counts 2 73 18 47 "$Y") <span color='$Y'>x6</span>"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   # The dropdown opens on the counts the bar shows, above the fold; the open rows close it.
   assert_line --index 0 "<b>Needs you</b>  47 to do"
   assert_line "<b>Board</b>  99 open agent rows"
   assert_equal "$(grep -o '^<b>[A-Za-z ]*' <<< "$output" | tr '\n' ' ')" "<b>Needs you <b>Board <b>Projects <b>Open rows "
   assert_line "<tt>  next$(sp 15)2"
-  assert_line "  planned$(sp 11)20"
-  assert_line "       9  of these end at a row that waits on you"
+  assert_line "  planned$(sp 11)73"
+  assert_line "      62  planned and stuck rows end at something that waits on you"
   assert_line "  scheduled$(sp 9)18"
   assert_line "    12-31 09:00  w-1  a &lt;b&gt; title that runs on well past the wi..."
-  assert_line "  waits on you$(sp 6)53"
   assert_line "<span color=\"$Y\">  stuck$(sp 14)6</span>"
   assert_line "Worked on now: 83"
-  assert_equal "$(grep -E '^(<tt>|<span[^>]*>)?  (next|planned|scheduled|waits on you|stuck) ' <<< "$output" | awk '{gsub(/<[^>]*>|[^0-9]/, ""); n += $0} END {print n}')" 99
+  assert_equal "$(grep -E '^(<tt>|<span[^>]*>)?  (next|planned|scheduled|stuck) ' <<< "$output" | awk '{gsub(/<[^>]*>|[^0-9]/, ""); n += $0} END {print n}')" 99
   assert_line "      53  waiting on your answer"
   assert_line "      20  waiting on another row"
   assert_line "       6  on a gate that never clears</tt>"
@@ -322,7 +320,7 @@ Not running: done, base</tt>"
 
 @test "rows filed since dispatch are shown as unsorted beside the unchanged N P S H counts" {
   feed '[]'
-  jq '.board = {open: 11, sorted: {as_of: 100000, next: 9, unsorted: 2, planned: 0, scheduled: 0, human: 0, stuck: 0, started: 0}}' "$FX/projects.json" > "$FX/new.json"
+  jq '.board = {open: 11, sorted: {as_of: 100000, next: 9, unsorted: 2, planned: 0, scheduled: 0, stuck: 0, started: 0}}' "$FX/projects.json" > "$FX/new.json"
   mv "$FX/new.json" "$FX/projects.json"
   run "$MODULE"
   assert_success
