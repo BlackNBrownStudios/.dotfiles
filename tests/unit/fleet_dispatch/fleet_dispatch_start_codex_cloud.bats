@@ -144,6 +144,16 @@ load 'common'
   assert_equal "$(qfield "$f" agent) $(qfield "$f" model) $(qfield "$f" account)" 'claude-cloud cloud main'
 }
 
+@test "a start a cloud session refuses launches nothing, and the item stays queued" {
+  cloud_ready
+  agent-queue add --project game --slug cloud-t3 --tags 'cloud-ok tier3' "Fix the gate" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item cloud-t3
+  assert_failure 2
+  assert_output --partial 'is tier 3'
+  assert_not_called 'claude-cloud-run'
+  [ -n "$(qitem queued cloud-t3)" ] || fail "a refused item left the queue"
+}
+
 @test "a cloud-ok item that names a model, or a start with --model, stays on a local claude" {
   cloud_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item cloud-fix --model opus
