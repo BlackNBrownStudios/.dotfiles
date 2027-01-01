@@ -965,3 +965,77 @@ SH
     assert_equal "$(ls "$TMPDIR" | wc -l)" 0
   done
 }
+
+# --- the shared answer (gh_wrap/share.rs, ar-13295) ---
+
+asked() { grep -c "$1" "$BATS_TEST_TMPDIR/real.log"; }
+
+@test "share: a caller that sets GH_SHARE_S takes an answer that young from another one, and no request leaves" {
+  export GH_SHARE_S=45 REAL_OUT='the runs'
+  run "$WRAP" api repos/acme/x/actions/runs --jq .a
+  assert_output 'the runs'
+  assert_equal "$(bucket)" app:acme
+  REAL_OUT='never read' run "$WRAP" api repos/acme/x/actions/runs --jq .a
+  assert_success
+  assert_output 'the runs'
+  assert_equal "$(asked actions/runs)" 1
+  assert_equal "$(bucket)" shared
+  # Another question, or the same one of another repo, is its own.
+  "$WRAP" api repos/acme/x/actions/runs --jq .b
+  "$WRAP" api repos/acme/y/actions/runs --jq .a
+  assert_equal "$(asked actions/runs)" 3
+  # A read on the human's token shares the same way.
+  "$WRAP" run list -R other/x
+  "$WRAP" run list -R other/x
+  assert_equal "$(asked 'run list')" 1
+  assert_equal "$(stat -c %a "$GH_CALLS_DIR/shared")" 700
+}
+
+@test "share: an old answer, a fresh read asked for, and a caller that sets nothing each make the request" {
+  GH_SHARE_S=45 "$WRAP" api repos/acme/x/actions/runs
+  "$WRAP" api repos/acme/x/actions/runs
+  assert_equal "$(asked actions/runs)" 2
+  # 0 takes none, and leaves its own for the next one
+  GH_SHARE_S=0 REAL_OUT=fresh "$WRAP" api repos/acme/x/actions/runs
+  assert_equal "$(asked actions/runs)" 3
+  GH_SHARE_S=45 run "$WRAP" api repos/acme/x/actions/runs
+  assert_output fresh
+  assert_equal "$(asked actions/runs)" 3
+  find "$GH_CALLS_DIR/shared" -type f -exec touch -d '46 seconds ago' {} +
+  GH_SHARE_S=45 "$WRAP" api repos/acme/x/actions/runs
+  assert_equal "$(asked actions/runs)" 4
+}
+
+@test "share: a failed read, a write, and a read that names no repo are never kept" {
+  export GH_SHARE_S=45
+  REAL_RC=1 run "$WRAP" api repos/acme/x/actions/runs
+  assert_failure
+  run "$WRAP" api repos/acme/x/actions/runs
+  assert_success
+  assert_equal "$(asked actions/runs)" 2
+  "$WRAP" api -X POST repos/acme/x/dispatches
+  "$WRAP" api -X POST repos/acme/x/dispatches
+  assert_equal "$(asked dispatches)" 2
+  "$WRAP" run view 5 --json status
+  "$WRAP" run view 5 --json status
+  assert_equal "$(asked 'run view 5')" 2
+}
+
+@test "share: callers asking one question at once make one request" {
+  export GH_SHARE_S=45 REAL_OUT='the runs'
+  for n in 1 2 3 4 5; do "$WRAP" api repos/acme/x/actions/runs > "$BATS_TEST_TMPDIR/out.$n" & done
+  wait
+  assert_equal "$(asked actions/runs)" 1
+  assert_equal "$(cat "$BATS_TEST_TMPDIR"/out.* | sort | uniq -c | xargs)" '5 the runs'
+}
+
+@test "share: an answer is served while the App is backed off, when a new read would be refused" {
+  export GH_SHARE_S=45
+  REAL_OUT='the runs' "$WRAP" api repos/acme/x/actions/runs
+  echo "$(( $(date +%s) + 600 )) 60" > "$GH_CALLS_DIR/app-spent-acme-core"
+  run "$WRAP" api repos/acme/x/actions/runs
+  assert_success
+  assert_output 'the runs'
+  run "$WRAP" api repos/acme/x/actions/jobs
+  assert_equal "$status" 75
+}

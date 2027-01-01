@@ -48,6 +48,9 @@
 //! it runs ([`pace::pace_app`], GH_CALLS_DIR/app-pace), so one agent's loop cannot spend the installation's secondary
 //! limit for the fleet (ar-13106).
 //!
+//! Sharing: a poller that sets GH_SHARE_S takes another process's answer to the same read while it is that young
+//! ([`share`], GH_CALLS_DIR/shared), logged in the bucket `shared`, which spends nobody's budget.
+//!
 //! Run logs: a `run view --log` or `--log-failed` gets a private XDG_CACHE_HOME, so gh's run-log zip
 //! cache, which one interrupted write poisons, is never shared (ar-3387).
 //!
@@ -65,6 +68,8 @@ use fleet_base::ere::{Ere, Grep};
 
 mod pace;
 pub(crate) use pace::poll_gap;
+mod share;
+pub(crate) use share::{FIXED_SHARE_S, POLL_SHARE_S, SHARE_ENV};
 
 /// gh's stderr on a 5xx, on an empty or cut-off reply, or on a request that got no reply for a
 /// transient cause: Go's `Get "https://...": <cause>` (a timeout, a reset, a refused or dropped
@@ -413,13 +418,22 @@ fn api_repo(n: &Named) -> Option<String> {
     }
 }
 
+/// The repo a github.com call names, as [`api_repo`] reads an api call's; Some("") when it names none.
+fn named_repo(args: &[String]) -> Option<String> {
+    let api = crate::nth(args, 0) == "api";
+    let n = named(args, if api { 1 } else { 2 })?;
+    if api {
+        api_repo(&n)
+    } else {
+        Some(n.repo)
+    }
+}
+
 fn route_owner(args: &[String]) -> Option<String> {
     if !app_kind(args) {
         return None;
     }
-    let api = crate::nth(args, 0) == "api";
-    let n = named(args, if api { 1 } else { 2 })?;
-    let repo = if api { api_repo(&n)? } else { n.repo };
+    let repo = named_repo(args)?;
     if repo.is_empty() {
         origin_owner()
     } else {
@@ -640,6 +654,8 @@ struct Gh {
     spent_pause: Option<String>,
     /// A `run view --log`'s private gh cache.
     lcache: Option<PathBuf>,
+    /// Where this read's answer goes for other callers, under GH_SHARE_S.
+    slot: Option<share::Slot>,
     bucket: String,
     tok: String,
 }
@@ -750,6 +766,7 @@ impl Gh {
                 .mode(0o700)
                 .create(dir)?;
             sweep(dir);
+            sweep(&dir.join("shared"));
         }
         let what: String = redact(&self.args)
             .chars()
@@ -965,6 +982,45 @@ impl Gh {
         settle(r, &why, n, self.k.rate_tries, cap_out, cap_err)
     }
 
+    /// Prints the answer another process fetched as young as GH_SHARE_S allows, or takes the slot to keep this one in.
+    /// A terminal's gh prints its own colors, which no other caller wants, so it never shares.
+    fn shared(&mut self) -> bool {
+        let max_age = crate::env_set(SHARE_ENV).and_then(|s| crate::count(&s));
+        if self.stdout_tty {
+            return false;
+        }
+        match share::look(&self.calls_dir, &self.args, max_age) {
+            share::Look::Off => false,
+            share::Look::Miss(slot) => {
+                self.slot = Some(slot);
+                false
+            }
+            share::Look::Hit(out) => {
+                self.bucket = "shared".into();
+                emit_out(&out);
+                true
+            }
+        }
+    }
+
+    /// The call on the user's token, its stdout held only when it is to be shared.
+    fn as_user(&mut self) -> i32 {
+        let r = self.exec_retry("", self.slot.is_some(), false);
+        self.answer(&r)
+    }
+
+    /// The run that counts: what was held of it is printed, and kept for other callers when it succeeded.
+    fn answer(&self, r: &Ran) -> i32 {
+        if let Some(out) = &r.out {
+            if let (0, Some(slot)) = (r.rc, &self.slot) {
+                slot.keep(out);
+            }
+            emit_out(out);
+        }
+        emit_err(r.err());
+        r.rc
+    }
+
     fn spent_file(&self, okey: &str, bkt: &str) -> PathBuf {
         self.calls_dir.join(format!("app-spent-{okey}-{bkt}"))
     }
@@ -1173,7 +1229,7 @@ fn settle(mut r: Ran, why: &str, n: i64, rate_tries: i64, cap_out: bool, cap_err
     }
 }
 
-/// Deletes day logs over 7 days old and app-spent files over a day old, as `find -mtime +N` does
+/// Deletes day logs over 7 days old, and shared answers and app-spent files over a day old, as `find -mtime +N` does
 /// (whole days, rounded down).
 fn sweep(dir: &Path) {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -1183,7 +1239,7 @@ fn sweep(dir: &Path) {
         let name = e.file_name().to_string_lossy().into_owned();
         let keep_days = if name.ends_with(".tsv") {
             7
-        } else if name.starts_with("app-spent-") {
+        } else if name.starts_with("app-spent-") || dir.ends_with("shared") {
             1
         } else {
             continue;
@@ -1285,6 +1341,7 @@ pub fn main() -> i32 {
         lcache: None,
         bucket: "user".into(),
         tok: String::new(),
+        slot: None,
     };
     run(&mut gh)
 }
@@ -1293,6 +1350,8 @@ fn run(gh: &mut Gh) -> i32 {
     let (mut owner, mut okey, mut abkt) = (String::new(), String::new(), String::new());
     if crate::env_set("GH_TOKEN").is_some() || crate::env_set("GITHUB_TOKEN").is_some() {
         gh.bucket = "env".into();
+    } else if gh.shared() {
+        gh.exit(0);
     } else if let Some(o) = route_owner(&gh.args) {
         // GitHub logins ignore case: every spelling shares one app-spent file
         okey = o.to_lowercase();
@@ -1327,7 +1386,7 @@ fn run(gh: &mut Gh) -> i32 {
     let rc = if !gh.tok.is_empty() {
         via_app(gh, &owner, &okey, abkt)
     } else {
-        gh.exec_retry("", false, false).rc
+        gh.as_user()
     };
     gh.exit(rc)
 }
@@ -1342,26 +1401,26 @@ fn via_app(gh: &mut Gh, owner: &str, okey: &str, mut abkt: String) -> i32 {
     // only, so their stdout streams, except a retryable read, which exec_retry buffers.
     let tok = gh.tok.clone();
     pace::pace_app(&gh.calls_dir);
-    let r = gh.exec_retry(&tok, crate::nth(&gh.args, 0) == "api", true);
+    let r = gh.exec_retry(
+        &tok,
+        gh.slot.is_some() || crate::nth(&gh.args, 0) == "api",
+        true,
+    );
     if r.rc != 0 && has(&gh.k.rate_err, r.err()) {
         if contains(r.err(), "GraphQL:") {
             abkt = "graphql".into();
         }
         gh.mark_app_refused(okey, &abkt, &tok, r.err());
         gh.app_overflow(owner);
-        gh.exec_retry("", false, false).rc
+        gh.as_user()
     } else if r.rc != 0 && has(DENIED_ERR, r.err()) {
         gh.bucket = "user:app-denied".into();
-        gh.exec_retry("", false, false).rc
+        gh.as_user()
     } else {
         if r.rc == 0 {
             gh.app_answered(okey, &abkt);
         }
-        if let Some(o) = &r.out {
-            emit_out(o);
-        }
-        emit_err(r.err());
-        r.rc
+        gh.answer(&r)
     }
 }
 

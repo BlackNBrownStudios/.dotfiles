@@ -258,9 +258,11 @@ impl Fx {
         said.join("\n")
     }
 
-    /// Nothing the gate made outlives it.
+    /// Nothing the gate made outlives it but the CI builds it keeps for the next one.
     fn clones_gone(&self) -> bool {
-        std::fs::read_dir(self.root()).map_or(true, |mut d| d.next().is_none())
+        std::fs::read_dir(self.root()).map_or(true, |d| {
+            d.flatten().all(|e| e.file_name() == fleet_bin::DIR)
+        })
     }
 }
 
@@ -1116,9 +1118,27 @@ fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_onc
 }
 
 #[test]
+fn a_build_an_earlier_gate_kept_on_this_host_is_neither_asked_about_nor_downloaded_again() {
+    // ar-13295: 2019 artifact reads and 158 downloads of about 60 runs in an hour, all on the App's calls
+    let mut f = Fx::new("ov-ci-kept");
+    core_head(&f);
+    let s = script();
+    ci_build(&f, &s, None);
+    f.passed();
+    let (read, got) = ("runs/11/artifacts", "run download 11 ");
+    assert_eq!((s.count(read), s.count(got)), (1, 1));
+    let kept = f.root().join(fleet_bin::DIR).join("11");
+    let mut names = agent_core::files::names(&kept);
+    names.sort();
+    assert_eq!(names, ["agent-core", "fleet-bin.ids"]);
+    f.passed();
+    assert_eq!((s.count(read), s.count(got)), (1, 1));
+}
+
+#[test]
 fn the_download_command_sets_gh_s_tmpdir_to_the_dir_given() {
     let cmd = gh_cmd(
-        Some(Path::new("/c/agent-land/overlay.9/tmp.11")),
+        Some(("TMPDIR", "/c/agent-land/overlay.9/tmp.11".as_ref())),
         &["run", "download", "11"],
     );
     let env: Vec<_> = cmd.get_envs().collect();

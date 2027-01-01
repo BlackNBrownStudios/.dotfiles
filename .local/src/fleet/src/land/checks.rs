@@ -24,7 +24,8 @@ use std::time::Instant;
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use super::pr::{gh, pause, reaped, Pr};
+use super::pr::{gh, gh_aged, pause, reaped, Pr};
+use crate::gh_wrap::POLL_SHARE_S;
 use crate::kept::Ran;
 use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
@@ -209,7 +210,7 @@ pub(super) fn open_pending(pr: &Pr, base: &str) -> Ran {
         "--json",
         "number,isDraft,headRefOid,statusCheckRollup",
     ]));
-    let Ok(out) = gh(&a, None, pr) else {
+    let Ok(out) = gh_aged(&a, pr, POLL_SHARE_S) else {
         return said(NO_ANSWER, String::new());
     };
     let Some(list) = json::parse(&String::from_utf8_lossy(&out)) else {
