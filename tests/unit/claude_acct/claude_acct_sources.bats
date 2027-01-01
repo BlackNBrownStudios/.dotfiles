@@ -11,7 +11,7 @@ load 'common'
   src_setup
   sed -i 's/^codex   codex         \(.*\)$/codex   codex         \1 host=ws,other/' "$CLAUDE_ACCT_SOURCES"
   rollout 40 10 84
-  # razer asks ws (fleet_host_run, here since FLEET_HOST is ws), whose claude-acct reads the row as its own
+  # razer asks ws (fleet-host-run, here since FLEET_HOST is ws), whose claude-acct reads the row as its own
   mkdir -p "$HOME/.local/bin"
   ln -s "$ACCT" "$HOME/.local/bin/claude-acct"
   CLAUDE_ACCT_HOST=razer FLEET_HOST=ws run --separate-stderr "$ACCT" status --json

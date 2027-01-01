@@ -631,7 +631,7 @@ fleet_state() {
   refute [ -S "${TMUX_TMPDIR}/tmux-$(id -u)/" ]
 }
 
-@test "pick on a fleet host opens a session named after it in \$HOME running fleet_host_run ssh" {
+@test "pick on a fleet host opens a session named after it in \$HOME running fleet-host-run ssh" {
   sandbox_fleet razer
   tmux_passthrough_shim
   export TMX_SSH_SERVER="$SRV_A"

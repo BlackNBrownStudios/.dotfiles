@@ -431,6 +431,14 @@ fn the_chain_record_is_outbox_and_costs() {
 }
 
 #[test]
+fn classifies_the_verdicts_segments_as_the_fleet_event() {
+    for p in ["live-razer.jsonl", "1767225600-razer.jsonl"] {
+        let path = Path::new("/h/.agent/dispatch/verdicts.d").join(p);
+        assert_eq!(classify(&path).as_deref(), Some(FLEET_EVENT));
+    }
+}
+
+#[test]
 fn every_part_of_an_actions_ledger_is_an_actions_event() {
     // Sets the test audit log once, so another test cannot move the audit log between two reads here.
     phone_routes::stubs();

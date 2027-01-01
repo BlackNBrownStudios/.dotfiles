@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 mod base_run;
 mod download;
+mod infra;
 
 /// A gate's conf with every default and no override: its checkout DIR, the private checkout PRIVATE, its clones under
 /// ROOT, the public repo o/r, and a search that finds no private PR.
@@ -589,82 +590,6 @@ fn a_deleted_command_the_private_bin_still_has_holds_nothing() {
     assert!(f.passed().contains("the queue doc suites pass with #42"));
 }
 
-/// home-config's role file that named the helper #8108 deleted, and the line that did.
-const ROLE: &str = "ansible/roles/fleet-worker/tasks/forgejo-login.yml";
-const HELPER: &str = "    value: \"!'{{ ansible_env.HOME }}/.dotfiles/.local/bin/tool'\"\n";
-
-#[test]
-fn a_head_that_deletes_a_command_home_config_still_runs_is_refused_until_its_branch_stops() {
-    // ar-13224: #8108 deleted git-credential-forgejo while a role wrote its path into every Forgejo clone's git config.
-    let mut f = Fx::new("ov-infra");
-    f.private_main("a\nb\n");
-    f.head_deletes(".local/bin/tool", TOOL);
-    f.home_config_has(ROLE, HELPER);
-    f.home_config_has("scripts/sweep", "#!/bin/sh\ntool --all\n");
-    // A doc, a test and a comment name it and run nothing.
-    f.home_config_has("docs/runbooks/x.md", "run `.local/bin/tool`\n");
-    f.home_config_has("ansible/roles/x/tests/sweep", "#!/bin/sh\ntool\n");
-    f.home_config_has("apps/x.yaml", "# was .local/bin/tool\na: 1\n");
-    let why = f.refused();
-    for caller in [ROLE, "scripts/sweep"] {
-        assert!(
-            why.contains(&format!("home-config {caller} runs .local/bin/tool")),
-            "{why}"
-        );
-    }
-    for quiet in ["docs/runbooks", "x/tests/sweep", "apps/x.yaml"] {
-        assert!(!why.contains(quiet), "{why}");
-    }
-    // The home-config half lands, and the same head passes.
-    f.home_config_has(ROLE, "    value: \"!fleet-forge credential\"\n");
-    f.home_config_has("scripts/sweep", "#!/bin/sh\ntrue\n");
-    let said = f.passed();
-    assert!(
-        said.contains("calls none of the 1 command(s) #42 deletes"),
-        "{said}"
-    );
-}
-
-#[test]
-fn a_deletion_with_no_home_config_checkout_to_read_is_refused() {
-    let mut f = Fx::new("ov-infra-none");
-    f.private_main("a\nb\n");
-    f.head_deletes(".local/bin/tool", TOOL);
-    f.tweak = |conf| conf.home_config = Box::new(|| None);
-    let why = f.refused();
-    assert!(why.contains("names no home-config checkout here"), "{why}");
-}
-
-#[test]
-fn an_unreachable_home_config_forge_reads_the_branch_as_last_fetched_and_says_so() {
-    let mut f = Fx::new("ov-infra-cached");
-    f.private_main("a\nb\n");
-    f.head_deletes(".local/bin/tool", TOOL);
-    f.home_config_has(ROLE, HELPER);
-    g(f.at("hc"), &["fetch", "-q", "origin"]);
-    std::fs::remove_dir_all(f.at("hc.git")).unwrap();
-    let (got, said) = f.land();
-    assert!(
-        matches!(&got, Err(Stop::Die(why)) if why.contains(ROLE)),
-        "{got:?}"
-    );
-    assert!(
-        said.iter().any(|l| l.contains("reads it as last fetched")),
-        "{said:?}"
-    );
-}
-
-#[test]
-fn a_head_that_deletes_no_command_never_reads_home_config() {
-    let mut f = Fx::new("ov-infra-unread");
-    f.private_main("a\nb\n");
-    f.tweak = |conf| {
-        conf.home_config =
-            Box::new(|| -> Option<(String, String)> { panic!("home-config was read") });
-    };
-    f.passed();
-}
-
 /// A tool's body, and a library that defines canary_top_up, which #7368 deleted.
 const TOOL: &str = "#!/bin/sh\n";
 const LIB: &str = ".local/lib/canary.py";
@@ -1070,15 +995,15 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
     g(public, &["commit", "-qm", "the suite runs agent-core"]);
 }
 
-/// No run kept a fleet-bin artifact: GitHub's empty lists.
-fn no_ci(s: &Script) {
-    s.ok("actions/artifacts?name=fleet-bin", "");
+/// No run kept an agent-core artifact: GitHub's empty lists.
+pub(super) fn no_ci(s: &Script) {
+    s.ok("actions/artifacts?name=agent-core", "");
     s.ok("actions/workflows/tests.yml/runs", "");
 }
 
 /// The gate's refusal for REV, whose agent-core no CI build fits for WHY: it names the remedy and built nothing.
 fn no_build(rev: &str, why: &str) -> String {
-    format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml has built the head and, for a head behind origin/main, its tip", short(rev))
+    format!("overlay: agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here, nothing touched: re-run agent-land once tests.yml has built the head and, for a head behind origin/main, its tip; a head whose green run kept no build needs origin/main merged in", short(rev))
 }
 
 #[test]
@@ -1092,7 +1017,7 @@ fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_is_refused_naming_t
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     let (got, said) = f.land();
     let why = format!(
-        "no tests.yml run on {}, the base tip or the PR's head kept a fleet-bin artifact",
+        "no tests.yml run on {}, the base tip or the PR's head kept an agent-core artifact",
         short(&head)
     );
     assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
@@ -1151,7 +1076,7 @@ fn a_queue_read_that_fails_runs_the_gate() {
 fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not_make() {
     // ar-12458 review: a 502 read as "no tests.yml run" blamed CI for an outage.
     // The artifact list itself, then the head's own runs when the list does not name it (ar-13150).
-    let list = "actions/artifacts?name=fleet-bin";
+    let list = "actions/artifacts?name=agent-core";
     for failed in [list, "runs?head_sha="] {
         let mut f = Fx::new("ov-ci-502");
         core_head(&f);
@@ -1165,7 +1090,7 @@ fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not
         let why = f.refused();
         assert!(
             why.contains(&format!(
-                "reading the fleet-bin artifacts for {}: HTTP 502",
+                "reading the agent-core artifacts for {}: HTTP 502",
                 short(&head)
             )),
             "{failed}: {why}"
@@ -1174,10 +1099,11 @@ fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not
             why.contains("nothing touched: re-run agent-land"),
             "{failed}: {why}"
         );
+        assert!(!why.contains("no tests.yml run on"), "{failed}: {why}");
     }
 }
 
-/// gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the inputs it
+/// gh finds tests.yml run 11 on the head, whose agent-core artifact holds an agent-core and the git ids of the inputs it
 /// was built from: the head's fleet crate (or FLEET when given) and fleet-bin.sh, which the sandbox lacks.
 fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
     let head = g(&f.public, &["rev-parse", "HEAD"]);
@@ -1188,7 +1114,7 @@ fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
     ci_run_on(s, &head, "11", fleet);
 }
 
-/// tests.yml run ID on SHA kept a fleet-bin artifact built from FLEET, the git id of `.local/src/fleet`.
+/// tests.yml run ID on SHA kept an agent-core artifact built from FLEET, the git id of `.local/src/fleet`.
 fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
     ci_runs_on(s, &[(sha, id, fleet)]);
 }
@@ -1200,7 +1126,7 @@ fn ci_runs_on(s: &Script, runs: &[(&str, &str, String)]) {
         .iter()
         .map(|(sha, id, _)| format!("{sha} {id}"))
         .collect();
-    s.ok("actions/artifacts?name=fleet-bin", &rows.join("\n"));
+    s.ok("actions/artifacts?name=agent-core", &rows.join("\n"));
     s.ok("actions/workflows/tests.yml/runs", "");
     for (_, id, fleet) in runs {
         let fleet = fleet.clone();
@@ -1224,7 +1150,7 @@ fn ci_build_off_the_list(f: &Fx, s: &Script) -> String {
     head
 }
 
-/// A fleet-bin artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
+/// An agent-core artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
 pub(super) fn artifact(d: &str, fleet: &str) {
     exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
     let ids = format!(
@@ -1251,8 +1177,8 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
         said.contains("the queue doc suites pass with #42"),
         "{said}"
     );
-    assert_eq!(s.count("run download 11 -R o/r -n fleet-bin -D "), 1);
-    assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
+    assert_eq!(s.count("run download 11 -R o/r -n agent-core -D "), 1);
+    assert_eq!(s.count("actions/artifacts?name=agent-core"), 1);
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     assert_eq!(s.count(&format!("runs?head_sha={head}")), 0);
     assert_eq!(s.count("runs?status=success"), 0);
@@ -1260,7 +1186,7 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
 
 #[test]
 fn a_head_whose_run_is_older_than_the_artifact_list_lands_on_it_read_once_by_its_own_sha() {
-    // ar-13150: the newest 100 artifacts span under two hours, and a run keeps its fleet-bin 14 days
+    // ar-13150: the newest 100 artifacts span under two hours, and a run keeps its agent-core 14 days
     let mut f = Fx::new("ov-ci-old");
     core_head(&f);
     let s = script();
@@ -1270,7 +1196,7 @@ fn a_head_whose_run_is_older_than_the_artifact_list_lands_on_it_read_once_by_its
         said.contains("is tests.yml run 11's build of the same inputs, so it builds nothing here"),
         "{said}"
     );
-    assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
+    assert_eq!(s.count("actions/artifacts?name=agent-core"), 1);
     assert_eq!(s.count(&format!("runs?head_sha={head}")), 1);
 }
 
@@ -1322,7 +1248,7 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     assert!(!said.contains("builds here"), "{said}");
     assert_eq!(s.count("run download 11 "), 0);
     // ar-13150: one artifact list names the run of the merged tree, the base tip and the head: no runs list, no per-run read
-    assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
+    assert_eq!(s.count("actions/artifacts?name=agent-core"), 1);
     assert_eq!(s.count("runs?head_sha="), 0);
 }
 
@@ -1425,7 +1351,7 @@ fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_mai
         g(&f.public, &["rev-parse", "HEAD"]),
         g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]),
     );
-    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
+    s.ok("actions/artifacts?name=agent-core", &format!("{head} 11"));
     s.ok("actions/workflows/tests.yml/runs", "");
     let (private, push) = (f.private.clone(), format!("{landed}:refs/heads/main"));
     s.effect("run download 11 ", move |args| {

@@ -1,5 +1,5 @@
 //! `green-reap --bin <fleet-dispatch>`: a kick's start of the reap that lands a PR that just turned
-//! green (ar-11873). schedules-sync's green wake (prs.py, `dispatch_wake_green`) leaves the marker
+//! green (ar-11873). schedules-sync's green wake (prs.py, `agent-core dispatch-wake green`) leaves the marker
 //! `.green` in DIR, and the kick (pass.sh kick_start) asks this op once a kick.
 //!
 //! Why its own unit: the kick does not reap, and a green PR waited 15 to 30 minutes for the timed
