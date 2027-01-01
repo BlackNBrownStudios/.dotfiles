@@ -103,14 +103,6 @@ pub(crate) fn read(f: &Path) -> Result<String, String> {
         .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
-/// The string session ids the values in `f` name (`$rows[].session_id | strings`).
-pub fn ids(f: &Path) -> Result<BTreeSet<String>, String> {
-    let text = read(f)?;
-    values(f, &text)
-        .filter_map(|r| r.and_then(|row| row.id).transpose())
-        .collect()
-}
-
 /// The newest value's text for each string session id, by session id: the one seen last, and on a tie
 /// the later one, files in the order given and values in file order (a session can
 /// have rows under two projects, and the path that sorts last may hold the older). With `only`, just those sessions. A
@@ -232,16 +224,5 @@ mod tests {
         write(&f, "{\"session_id\":\"s\"}\n[1]\n");
         let e = newest(std::slice::from_ref(&f), None).unwrap_err();
         assert!(e.ends_with("line 2: a value that is not an object"), "{e}");
-    }
-
-    #[test]
-    fn ids_are_the_string_session_ids_a_rows_file_names() {
-        let s = Scratch::new("outcomes-ids");
-        let f = s.0.join("rows");
-        write(
-            &f,
-            "{\"session_id\":\"a\"} {\"session_id\":3}\nnull {\"x\":1}\n{\"session_id\":\"b\"}",
-        );
-        assert_eq!(ids(&f).unwrap(), ["a".to_string(), "b".to_string()].into());
     }
 }

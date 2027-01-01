@@ -12,13 +12,14 @@ use crate::queue::planfollow::{follow, store_plans, Rows};
 use fleet_base::ere::Ere;
 use fleet_base::json::{text_at, Value};
 
-/// The verbs this module answers, `None` for any other.
-pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
-    match verb {
-        "follow-renumbered" => Some(follow_renumbered(ctx, &Here::find(), args)),
-        "follow-merges" => Some(follow_merges(ctx, &Here::find())),
-        _ => None,
-    }
+/// `follow-renumbered MERGE...`: follow the renumbers the merges named.
+pub(super) fn follow_named(ctx: &Ctx, merges: &[&str]) -> i32 {
+    follow_renumbered(ctx, &Here::find(), merges)
+}
+
+/// The sync's exit: follow the renumbers of each merge since the last sync.
+pub(super) fn follow_since(ctx: &Ctx) -> i32 {
+    follow_merges(ctx, &Here::find())
 }
 
 /// What a follow rewrites on this host: agent-queue for the items, none without its build (the phone), and the plan

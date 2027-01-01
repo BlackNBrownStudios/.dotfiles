@@ -1,6 +1,7 @@
 //! moving, finishing, reopening, tagging and dropping rows
 
 use super::*;
+use agent_core::day::{self, Day};
 
 /// `notes ptask <name> move <query> --to vX.Y.Z` - aim the first open task matching `<query>`
 /// at `<ver>`. The row stays where it is; only its tag changes.
@@ -567,11 +568,11 @@ pub fn done(
 
 /// The day a close is stamped with: `--on <day>`, else today. A future day is refused: a close
 /// is something that happened, and the pace counts read a later day as not yet closed.
-pub(super) fn close_day(on: Option<&str>) -> Result<chrono::NaiveDate> {
-    let today = chrono::Local::now().date_naive();
+pub(super) fn close_day(on: Option<&str>) -> Result<Day> {
+    let today = day::today();
     let Some(raw) = on else { return Ok(today) };
-    let day = chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
-        .map_err(|_| anyhow::anyhow!("--on takes a day as YYYY-MM-DD, not '{raw}'"))?;
+    let day = day::parse(raw.trim())
+        .ok_or_else(|| anyhow::anyhow!("--on takes a day as YYYY-MM-DD, not '{raw}'"))?;
     if day > today {
         bail!("--on {raw} is in the future");
     }
@@ -778,14 +779,13 @@ pub(crate) fn reopened_token(at: chrono::DateTime<chrono::Utc>) -> String {
 
 /// The marker token `done` stamps beside the proof: the day the row closed, what a project's
 /// pace counts (`notes projects --stats --json`). Before the proof, so a prose proof stays last.
-pub(crate) fn done_token(day: chrono::NaiveDate) -> String {
-    format!("done:{}", day.format("%Y-%m-%d"))
+pub(crate) fn done_token(day: Day) -> String {
+    format!("done:{}", day::text(day))
 }
 
 /// The day a closed row closed, from its `done:` marker token.
-pub(crate) fn done_on(line: &str) -> Option<chrono::NaiveDate> {
-    md::marker_token(line, "done:")
-        .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+pub(crate) fn done_on(line: &str) -> Option<Day> {
+    md::marker_token(line, "done:").and_then(day::parse)
 }
 
 /// `notes ptask <name> tag <query> [--add T]... [--remove T]...` - add or take hashtags off the
@@ -995,7 +995,7 @@ pub fn drop(
     {
         free_waiters(p, log, name, &id, &[]);
     }
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     close_spent_parents(
         p,
         log,

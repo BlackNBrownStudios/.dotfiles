@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use agent_core::paths::executable;
 
-use super::{capped, merged, quiet, units, Ctx};
+use super::{capped, quiet, units, Ctx};
+use crate::joined;
 
 /// The step names `attach` takes, in the order a pass runs them.
 pub(super) const STEPS: &[&str] = &[
@@ -72,7 +73,7 @@ fn missing(c: &Ctx) {
         units::manager(c, "");
         return;
     }
-    let (rc, out) = merged(&mut capped(
+    let (rc, out) = joined(&mut capped(
         DEPLOY_SECS,
         &deploy.to_string_lossy(),
         &["--apply", "--missing"],
@@ -104,7 +105,7 @@ fn skills(c: &Ctx) {
     if !executable(&sd) {
         return;
     }
-    let (rc, out) = merged(&mut capped(
+    let (rc, out) = joined(&mut capped(
         DEPLOY_SECS,
         &sd.to_string_lossy(),
         &["--quiet"],
@@ -153,7 +154,7 @@ fn timers(c: &Ctx) {
         ));
         return;
     }
-    let (rc, out) = merged(&mut capped(
+    let (rc, out) = joined(&mut capped(
         DEPLOY_SECS,
         "agentctl",
         &["reload", "--if-stale"],

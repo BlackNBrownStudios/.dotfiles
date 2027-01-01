@@ -157,21 +157,36 @@ fn put(path: &Path, body: impl AsRef<[u8]>, s: &mut Said) -> bool {
 }
 
 /// The tools whose files a run writes: all of them on a hand run; on the autopull run, only one
-/// whose home is here, so a host with Codex alone grows no `~/.gemini` or opencode dir.
+/// whose home is here, so a host with Codex alone grows no `~/.gemini` or opencode dir. opencode's
+/// two files are links into the private checkout on a stowed host: the pull itself brings those, and an
+/// unattended write there would leave it dirty and block the next pull.
 #[derive(Clone, Copy)]
 struct Here {
     codex: bool,
     gemini: bool,
     opencode: bool,
+    /// opencode's home is here and its files came with the pull.
+    pulled: bool,
 }
 
 impl Here {
     fn of(p: &Paths, auto: bool) -> Here {
         let at = |h: &Path| !auto || h.is_dir();
+        let home = &p.opencode_home;
+        let pulled = auto
+            && home.is_dir()
+            && [
+                home.clone(),
+                home.join("AGENTS.md"),
+                home.join("opencode.json"),
+            ]
+            .iter()
+            .any(|f| f.is_symlink());
         Here {
             codex: at(&p.codex_home),
             gemini: at(&p.gemini_home),
-            opencode: at(&p.opencode_home),
+            opencode: at(home) && !pulled,
+            pulled,
         }
     }
 }
@@ -192,9 +207,7 @@ fn write(p: &Paths, stage: &Path, here: Here, s: &mut Said) {
     // Claude's CLAUDE.md is a stow link and its MCP servers live in each repo's .mcp.json: never here.
     if here.codex {
         put(&p.codex_home.join("AGENTS.md"), &agents, s);
-        if let Err(e) = codex_config(p, stage) {
-            s.fail(e);
-        }
+        codex_config(p, stage, s);
     }
     let denies = if here.gemini {
         gemini_and_agy(p, stage, &agents, gemini, s)
@@ -295,6 +308,8 @@ fn summary(p: &Paths, here: Here, gemini: bool, denies: &str, s: &mut Said) {
     }
     if here.opencode {
         s.out(format!("  OpenCode: {o}/AGENTS.md and {o}/opencode.json"));
+    } else if here.pulled {
+        s.out("  OpenCode: AGENTS.md and opencode.json came with the private checkout's pull");
     } else {
         skipped(s, "OpenCode", &o);
     }
@@ -306,15 +321,20 @@ fn summary(p: &Paths, here: Here, gemini: bool, denies: &str, s: &mut Said) {
 fn opencode_dirty(p: &Paths, s: &mut Said) {
     use agent_core::forge::remote::git;
     // -C the home itself, not the resolved root, so the pathspec stays inside what git sees.
-    let dir = &p.opencode_home;
-    let Some(repo) = git(dir, &["rev-parse", "--show-toplevel"]).filter(|r| !r.is_empty()) else {
+    let dir = p.opencode_home.to_string_lossy();
+    let Some(repo) =
+        git(&p.opencode_home, &["rev-parse", "--show-toplevel"]).filter(|r| !r.is_empty())
+    else {
         return;
     };
-    let dirty = git(dir, &["status", "--porcelain", "--", "AGENTS.md"]).unwrap_or_default();
+    let dirty = git(
+        &p.opencode_home,
+        &["status", "--porcelain", "--", "AGENTS.md"],
+    )
+    .unwrap_or_default();
     if !dirty.trim().is_empty() {
         s.err(format!(
-            "note: {}/AGENTS.md changed and left {repo} dirty.",
-            dir.display()
+            "note: {dir}/AGENTS.md changed and left {repo} dirty."
         ));
         s.err("  Land it there (dotfiles-land) before anything tries to fast-forward its main -");
         s.err("  agent-land cannot otherwise.");
@@ -323,7 +343,11 @@ fn opencode_dirty(p: &Paths, s: &mut Said) {
 
 /// A file's JSON object: `{}` when it is missing or blank.
 fn read_obj(path: &Path) -> Result<Value, String> {
-    let text = read_text(path)?;
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Obj(vec![])),
+        Err(e) => return Err(format!("{}: unreadable ({e})", path.display())),
+    };
     if text.trim().is_empty() {
         return Ok(Value::Obj(vec![]));
     }
@@ -572,20 +596,34 @@ pub(super) fn merge_config(current: &str, owned: &str, rulesync_toml: &str) -> S
     out.join("\n") + "\n"
 }
 
-/// A file's text, empty when it is missing; any other failed read is the error.
-fn read_text(path: &Path) -> Result<String, String> {
-    agent_core::files::read_or_empty(path)
-        .map_err(|e| format!("{}: unreadable ({e})", path.display()))
-}
-
-fn codex_config(p: &Paths, stage: &Path) -> Result<(), String> {
+fn codex_config(p: &Paths, stage: &Path, s: &mut Said) {
     let path = p.codex_home.join("config.toml");
-    let current = read_text(&path)?;
-    let owned = read_text(&p.codex_owned_toml)?;
-    let rs = read_text(&stage.join(".codex/config.toml"))?;
+    let staged = stage.join(".codex/config.toml");
+    // Only a file that is not there is empty: any other failed read would write the human's part away.
+    let read = |f: &Path| match std::fs::read_to_string(f) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!(
+            "{}: unreadable ({e}); {} left as it is",
+            f.display(),
+            path.display()
+        )),
+        r => Ok(r.unwrap_or_default()),
+    };
+    let merged = read(&path).and_then(|current| {
+        Ok(merge_config(
+            &current,
+            &read(&p.codex_owned_toml)?,
+            &read(&staged)?,
+        ))
+    });
+    let merged = match merged {
+        Ok(m) => m,
+        Err(e) => return s.fail(e),
+    };
     let _ = std::fs::create_dir_all(&p.codex_home);
-    agent_core::files::replace_private(&path, merge_config(&current, &owned, &rs).as_bytes())
-        .map_err(|e| format!("could not write {}: {e}", path.display()))
+    // Private: an MCP server's env can hold a token.
+    if let Err(e) = agent_core::files::replace_private(&path, merged.as_bytes()) {
+        s.fail(format!("could not write {}: {e}", path.display()));
+    }
 }
 
 /// Gemini's mcpServers replaced whole from the stage, so a removed server goes.
@@ -641,7 +679,7 @@ fn agy_mcp(path: &Path, stage: &Path, s: &mut Said) -> Result<(), String> {
     let managed = path.with_extension("managed");
     let shared = read_obj(stage)?.at("mcpServers").clone();
     let names: Vec<&str> = shared.entries().iter().map(|(n, _)| n.as_str()).collect();
-    let was = read_text(&managed)?;
+    let was = std::fs::read_to_string(&managed).unwrap_or_default();
     let was: Vec<&str> = was.split_whitespace().collect();
     let mut cur = read_obj(path)?;
     let mut servers: Vec<(String, Value)> = cur

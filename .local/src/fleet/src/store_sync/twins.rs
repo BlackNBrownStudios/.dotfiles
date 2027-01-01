@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::process::{Command, Stdio};
 
-use super::{lines_of, Ctx};
+use super::Ctx;
 use crate::text::records;
 
 /// What a merge left to fast-forward to after its twins and requeues (`None`: a requeue it could not keep, so no
@@ -584,13 +584,6 @@ fn keep_requeues(
     ctx.text(&["write-tree"], i).filter(|t| !t.is_empty())
 }
 
-/// The answer lines of `settle`: the merge to fast-forward to (empty for none), then each dropped copy.
-pub fn settle_lines(merged: Option<String>, dropped: Vec<String>) -> Vec<u8> {
-    let mut all = vec![merged.unwrap_or_default()];
-    all.extend(dropped);
-    lines_of(&all.iter().map(String::as_str).collect::<Vec<_>>())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,11 +631,5 @@ mod tests {
             drop_headers(q, out),
             b"slug: x\nrequeued: 2026-12-22T05:00:00Z\nhost: a\nopen_pr: 4\n---\nsession: in body\n".to_vec()
         );
-    }
-
-    #[test]
-    fn the_answer_is_the_merge_then_the_drops() {
-        assert_eq!(settle_lines(Some("c".into()), vec!["p".into()]), b"c\np\n");
-        assert_eq!(settle_lines(None, vec![]), b"\n");
     }
 }
