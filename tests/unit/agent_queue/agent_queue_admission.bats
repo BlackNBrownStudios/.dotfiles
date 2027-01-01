@@ -135,7 +135,7 @@ COND=(
   'caller_start;[ "$CALLER_TOOL" = fleet-dispatch ];tool `fleet-dispatch`;-'
   'caller_land;[ "$CALLER_KIND" = land ];kind `land`;-'
   'caller_land;[ "$CALLER_KIND" = human ];-;-'
-  'caller_land;[ "$CALLER_TOOL" = agent-land ];tool `agent-land`;-'
+  'caller_land;[ "$CALLER_TOOL" = agent-land ];tool agent-land;-'
   'hand;self.human();-;-'
   'hand;!from_given;no `--from`;--from'
   'hand;from == "human";other than `human`;"human"'
@@ -223,7 +223,7 @@ check_admit_names() { # <statics.rs>
 }
 
 @test "negative control: a May add bullet that drops a condition fails" {
-  printf '%s\n' '## Admission' '' '- May add: `--running`, the board'"'"'s own pull (kind `dispatch`, kind `land`, kind `human` with tool `fleet-dispatch` or tool `agent-land`), a queue item'"'"'s landing of an open PR (`land_step`), a plan'"'"'s phases and the human: no `--from` other than `human`.' '## Next' > "$BATS_TEST_TMPDIR/q.md"
+  printf '%s\n' '## Admission' '' '- May add: `--running`, the board'"'"'s own pull (kind `dispatch`, kind `land`, kind `human` with tool `fleet-dispatch` or tool agent-land), a queue item'"'"'s landing of an open PR (`land_step`), a plan'"'"'s phases and the human: no `--from` other than `human`.' '## Next' > "$BATS_TEST_TMPDIR/q.md"
   run check_doc "$BATS_TEST_TMPDIR/q.md"
   assert_success
   sed -i 's/ no `--from` other than `human`//; s/kind `land`, //' "$BATS_TEST_TMPDIR/q.md"
