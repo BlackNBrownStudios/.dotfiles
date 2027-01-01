@@ -6,6 +6,7 @@
 use super::asks;
 use super::gatetag::{self, Gate};
 use super::glob::matches as glob;
+use agent_core::at_gate::{self, At};
 
 /// requested: the tags of a row the human asked for (#requested).
 pub fn requested(tags: &str) -> bool {
@@ -34,14 +35,8 @@ fn after<'a>(t: &'a str, prefix: &str) -> &'a str {
 /// `asks::releasing`) is left out.
 pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Option<String> {
     let t = board_tag.strip_prefix('#').unwrap_or(board_tag);
-    if glob("at/[0-9][0-9][0-9][0-9]", t) {
-        return Some(format!("at:{}:{}", &t[3..5], &t[5..7]));
-    }
-    if glob(
-        "at/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/[0-9][0-9][0-9][0-9]",
-        t,
-    ) {
-        return Some(format!("at:{}T{}:{}", &t[3..13], &t[14..16], &t[16..18]));
+    if let Some(v) = t.strip_prefix("at/") {
+        return At::board(v).map(|a| format!("at:{}", a.colon_form()));
     }
     if glob("rbw/?*/?*", t) || glob("rbw//?*", t) {
         return Some(format!("rbw:{}", after(t, "rbw/")));
@@ -91,13 +86,8 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
 /// (letters, digits and `_ . / -`, not ending in `/`, `-` or `.`). An `ask:<id>=<options>` goes to
 /// the row as its releasing options only (`asks::releasing`), so a wait option is never written.
 pub fn board_tag(t: &str, day: Option<&str>) -> Option<String> {
-    let gb = if glob("at:[0-9][0-9]:[0-9][0-9]", t) {
-        format!("at/{}{}", &t[3..5], &t[6..8])
-    } else if glob(
-        "at:[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]",
-        t,
-    ) {
-        format!("at/{}/{}{}", &t[3..13], &t[14..16], &t[17..19])
+    let gb = if let Some(v) = t.strip_prefix("at:") {
+        format!("at/{}", At::colon(v)?.board_form())
     } else if glob("rbw:?*", t) {
         format!("rbw/{}", after(t, "rbw:"))
     } else if glob("ask:?*=?*", t) {
@@ -141,35 +131,6 @@ pub struct Ctx {
 
 fn digits(b: &[u8]) -> bool {
     b.iter().all(u8::is_ascii_digit)
-}
-
-fn num_in(b: &[u8], lo: u32, hi: u32) -> bool {
-    b.len() == 2
-        && digits(b)
-        && (lo..=hi).contains(&std::str::from_utf8(b).unwrap().parse().unwrap())
-}
-
-/// `HH:MM`, 00:00 to 23:59.
-fn clock(b: &[u8]) -> bool {
-    b.len() == 5 && b[2] == b':' && num_in(&b[..2], 0, 23) && num_in(&b[3..], 0, 59)
-}
-
-/// `at:HH:MM` or `at:YYYY-MM-DDTHH:MM` (agent-land reads an `After deploy:` hold with it too).
-pub(crate) fn time_tag(tag: &str) -> bool {
-    let b = tag.strip_prefix("at:").unwrap_or("").as_bytes();
-    match b.len() {
-        5 => clock(b),
-        16 => {
-            digits(&b[..4])
-                && b[4] == b'-'
-                && num_in(&b[5..7], 1, 12)
-                && b[7] == b'-'
-                && num_in(&b[8..10], 1, 31)
-                && b[10] == b'T'
-                && clock(&b[11..])
-        }
-        _ => false,
-    }
 }
 
 fn name_char(b: u8, extra: &[u8]) -> bool {
@@ -244,9 +205,9 @@ fn colon_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
             Err(msg.replace("{tag}", tag))
         }
     };
-    if tag.starts_with("at:") {
+    if tag.starts_with("at:") || tag.starts_with("at/") {
         refuse(
-            time_tag(tag),
+            At::tag(tag).is_some(),
             "a time tag is at/HHMM or at/YYYY-MM-DD/HHMM, not {tag}",
         )
     } else if tag.starts_with("pr:") {
@@ -296,24 +257,10 @@ fn colon_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     }
 }
 
-/// Why board tag `t` (bare, as `at/...`) is an `#at/` gate in neither form [`queue_tag`] reads, so it
-/// never opens: the gate verb calls it dead, and dispatch does not start the row. None for any other
-/// tag. notes refuses the same tag where a row is written (notes-cli `at_gate::refusal`);
-/// `tests/fixtures/at-gates.tsv` holds both to it (ar-10069: a date-only `#at/2026-12-23` read as
-/// no gate, and the row started a week early).
+/// Why board tag `t` (bare, as `at/...`) is an `#at/` gate that never opens (`at_gate::refusal`): the gate
+/// verb calls it dead, and dispatch does not start the row. None for any other tag.
 pub fn unread_at(t: &str) -> Option<String> {
-    let rest = t.strip_prefix("at/")?;
-    if queue_tag(t, &|_| Vec::new()).is_some() {
-        return None;
-    }
-    let form = "a gate is #at/YYYY-MM-DD/HHMM or #at/HHMM, local time";
-    Some(
-        if glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]", rest) {
-            format!("#{t} names no hour, so it never opens: write #{t}/HHMM ({form})")
-        } else {
-            format!("#{t} is in neither gate form, so it never opens: {form}")
-        },
-    )
+    at_gate::refusal(t.strip_prefix("at/")?)
 }
 
 /// The prefixes of a board row's gate tags, which an item's tags never carry.
@@ -433,9 +380,11 @@ mod tests {
     fn an_at_tag_in_neither_form_is_dead_and_names_its_hour() {
         let why = unread_at("at/2026-12-31").expect("dead");
         assert!(why.contains("write #at/2026-12-31/HHMM"), "{why}");
-        assert!(unread_at("at/9am")
-            .expect("dead")
-            .contains("neither gate form"));
+        // at/2599 and a day its month does not have were read as times by their shape.
+        for t in ["at/9am", "at/2599", "at/2026-02-31/0900"] {
+            assert!(unread_at(t).expect(t).contains("neither gate form"), "{t}");
+            assert_eq!(q(t), None, "{t}");
+        }
         // NEGATIVE CONTROL: both forms read, and a tag that is no at/ gate is not judged here.
         for t in ["at/0900", "at/2026-12-31/0900", "size/s", "after/ar-1"] {
             assert_eq!(unread_at(t), None, "{t}");
@@ -615,6 +564,9 @@ mod tests {
             "at:2026-13-01T09:00",
             "at:2026-12-32T09:00",
             "at:2026-12-00T09:00",
+            "at:2026-02-31T09:00",
+            "at/2026-02-31/0900",
+            "at/2026-12-31",
             "at:2026-12-05T9:00",
             "at:",
         ] {

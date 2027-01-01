@@ -51,7 +51,7 @@ pub fn forgejo_ledger(hostrepo: &str) -> Option<String> {
     })
 }
 
-/// One ledger row as main-state.sh main_runs maps it, the shape every reader of branch_runs takes.
+/// One ledger row in the shape every reader of branch_runs takes.
 fn main_run(r: &Value) -> Value {
     let or1 = Value::Num(1.0);
     Value::obj(vec![

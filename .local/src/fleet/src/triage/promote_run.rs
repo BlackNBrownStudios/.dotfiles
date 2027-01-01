@@ -26,16 +26,15 @@ use fleet_base::call::{say, Call, Input};
 use fleet_base::json::{self, Value};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
-pub const OPS: [&str; 5] = [
+pub const OPS: [&str; 4] = [
     "triage-spent-write",
     "triage-spent-ask",
     "triage-red-family",
     "triage-human-key",
-    "triage-kind",
 ];
 
 /// The keys the older read keeps of each fix still waiting on its CronJob's run (ar-10954).
@@ -49,7 +48,6 @@ pub(super) struct Pass {
     /// TRIAGE_NOTIFY_CMD and TRIAGE_PROMOTE_CMD, split.
     notify: Vec<String>,
     promote: Vec<String>,
-    cache: Option<PathBuf>,
     fix_tries: i64,
     after: i64,
     most: i64,
@@ -70,9 +68,6 @@ impl Pass {
             items_cmd: native::words(&conf::get("TRIAGE_ITEMS_CMD")),
             notify: asks::cmd("TRIAGE_NOTIFY_CMD")?,
             promote: asks::cmd("TRIAGE_PROMOTE_CMD")?,
-            cache: Some(fleet_base::var("BENCH_READ_CACHE"))
-                .filter(|c| !c.is_empty())
-                .map(PathBuf::from),
             fix_tries: conf::whole("TRIAGE_FIX_TRIES")?,
             after: conf::whole("TRIAGE_WATCH_AFTER")?,
             most: conf::whole("TRIAGE_PROVES_MAX")?,
@@ -161,7 +156,7 @@ impl Pass {
     fn read_items(&self, args: &[&str]) -> Result<Vec<Value>, String> {
         let mut argv = self.items_cmd.clone();
         argv.extend(args.iter().map(|a| a.to_string()));
-        let (rc, out) = sources_read::read_cached(self.cache.as_deref(), &argv);
+        let (rc, out) = sources_read::read_cached(None, &argv);
         if rc != 0 {
             return Err(format!("{} failed", argv.join(" ")));
         }
@@ -346,7 +341,7 @@ fn stands(p: &Pass, items: &Value, cause: &str) -> Option<String> {
     asks::stands(&p.set, &p.cause(None, false, 0).tried(&mine))
 }
 
-/// board_key_rows of `board`, its stderr dropped unless `shown`.
+/// The keyed rows of `board`, its stderr dropped unless `shown`.
 fn board_rows(board: &str, sheet: bool, shown: bool) -> Option<Vec<Row>> {
     if shown {
         return upsert_run::key_rows(board, sheet);
@@ -958,14 +953,6 @@ pub fn op(c: &Call) -> Result<i32, String> {
 /// The op's exit code and the text it prints, `input` its stdin; `c.op` is one of OPS.
 pub fn text(c: &Call, input: Input) -> Result<(i32, String), String> {
     let t = match c.op.as_str() {
-        "triage-kind" => {
-            let key = c.word(0, "a key")?;
-            let watch = Set::read()?.routes.key_watch(key);
-            match family::kind(watch.is_some(), key) {
-                "" => String::new(),
-                k => format!("{k}\n"),
-            }
-        }
         "triage-red-family" => {
             asks::red_family(&Set::read()?, c.word(0, "a key")?, c.word(1, "a cause")?)
         }

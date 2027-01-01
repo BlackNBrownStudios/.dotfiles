@@ -831,9 +831,8 @@ jobs:
         env:
           DOCKER_NETWORK: bridge
         run: tests/docker.sh --run cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml --bins
-      # Exit 3 when a binary was built against other bash than this checkout's: the bats jobs
-      # would test a front that a node refuses.
-      - name: The fronts match this checkout's bash
+      # A node refuses a front whose --version fails.
+      - name: The fronts answer --version
         run: |
           for b in agent-queue agent-land claude-acct agent-ask fleet-bench fleet-dispatch fleet-sessions fleet-forge skill-drift fleet-node fleet-shepherd; do
             tests/docker.sh --run ".local/src/target/release/$b" --version

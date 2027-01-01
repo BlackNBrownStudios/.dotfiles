@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Every systemd-run --scope call passes --expand-environment=no (ar-11567). systemd 262 otherwise expands the
 # command it is given: ${X} becomes the manager's value or empty and $$ becomes $, so a bash -c body, a prompt or
-# an env value reaches the program rewritten (build-run printed an empty ${PIPESTATUS[0]} on hp-victus).
+# an env value reaches the program rewritten (the old bash build-run printed an empty ${PIPESTATUS[0]} on hp-victus).
 
 setup() {
   load '../vendor/bats-support/load'

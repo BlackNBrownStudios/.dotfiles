@@ -5,6 +5,7 @@ use kind_check::{followup_row_refusal, self_filed_refusal, SHARED_RED_FILER};
 
 mod kind_check;
 use crate::admission;
+use agent_core::day::{self, Day};
 
 /// The tag a human's want carries on the agent board, put there by the writer.
 pub(super) const WANT_TAG: &str = "#requested";
@@ -708,14 +709,14 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
 
 /// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The tiers line's
 /// Filed today reads it back with [`filed_on`].
-pub(crate) fn filed_token(day: chrono::NaiveDate) -> String {
-    format!("filed:{}", day.format("%Y-%m-%d"))
+pub(crate) fn filed_token(day: Day) -> String {
+    format!("filed:{}", day::text(day))
 }
 
 /// The day a row was filed from an inbox, from its `filed:` marker token.
 pub(crate) fn filed_on(line: &str) -> Option<String> {
     md::marker_token(line, "filed:")
-        .filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok())
+        .filter(|d| day::parse(d).is_some())
         .map(str::to_string)
 }
 
@@ -1118,7 +1119,7 @@ fn rows_block(
         dest.lane,
         &texts.iter().map(String::as_str).collect::<Vec<_>>(),
     )?;
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let block = new_rows(
         p,
         &dest.name,

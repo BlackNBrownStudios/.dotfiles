@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 
 const PROGRESS_SHEET: &str = "\
 # demo
@@ -31,7 +32,7 @@ const PROGRESS_NOTE: &str = "\
 
 #[test]
 fn progress_weighs_open_and_closed_rows_of_the_open_version_by_size() {
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let cur = Some((0, 2, 0));
     let mut p = Progress::default();
     let ix = crate::epics::Index::default();
@@ -119,7 +120,7 @@ fn the_roadmap_counts_both_owners_and_keeps_its_leading_columns() {
         &dir,
         "- [ ] feat(a): board #size/s\n- [ ] feat(b): next #v1.5.0\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
     let cols: Vec<(&str, &str, usize, u32)> = r
         .iter()
@@ -193,7 +194,7 @@ fn a_leaf_row_weighs_its_size_tag_and_a_retired_points_tag_weighs_nothing() {
 fn the_roadmap_json_carries_the_rows_the_join_needs() {
     // Counts alone could not say which rows sit under which epic.
     let dir = journey_project("rows");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
     assert_eq!(r[0].goal, "the page reads itself");
     let rows: Vec<(&str, &str, &str, &str, &str)> = r[0]
@@ -245,7 +246,7 @@ fn a_closed_epic_stays_listed_with_what_closed_it() {
     // Dropped from the list, a closed epic would leave no reader able to tell verified
     // from landed.
     let dir = journey_project("closed");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
     let closed: Vec<(&str, &str, bool)> = r[0]
         .closed_epics
@@ -269,7 +270,7 @@ fn a_closed_epic_stays_listed_with_what_closed_it() {
 fn a_shipped_version_reads_from_its_notes_and_stays_out_of_the_tsv() {
     // The roadmap does not stop at the open version.
     let dir = journey_project("shipped");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
     assert_eq!(
         r.iter()
@@ -308,7 +309,7 @@ Version: v0.2.0
 #[test]
 fn by_kind_counts_bugs_as_fix_rows_and_splits_them_by_priority() {
     // NEGATIVE CONTROL: before by_kind, a fix row and a feat row were one undivided count.
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let cur = Some((0, 2, 0));
     let mut p = Progress::default();
     p.sheet(KIND_SHEET, cur, cur, &crate::epics::Index::default(), today);
@@ -340,12 +341,12 @@ fn by_kind_counts_bugs_as_fix_rows_and_splits_them_by_priority() {
 
 #[test]
 fn a_close_window_counts_today_and_stops_at_its_edge() {
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let mut p = Progress::default();
-    for ago in [0, 6, 7, 27, 28] {
-        p.close("fix", Some(today - chrono::Days::new(ago)), 1, today);
+    for ago in [0_i64, 6, 7, 27, 28] {
+        p.close("fix", Some(day::add(today, -ago)), 1, today);
     }
-    p.close("fix", Some(today + chrono::Days::new(1)), 1, today);
+    p.close("fix", Some(day::add(today, 1)), 1, today);
     p.close("fix", None, 1, today);
     assert_eq!((p.closed_7d, p.closed_28d), (2, 4));
     assert_eq!(
@@ -354,7 +355,7 @@ fn a_close_window_counts_today_and_stops_at_its_edge() {
         "the newest close dates it, never one after today"
     );
     let mut old = Progress::default();
-    old.close("fix", Some(today - chrono::Days::new(40)), 1, today);
+    old.close("fix", Some(day::add(today, -40)), 1, today);
     assert_eq!(
         (old.closed_28d, old.last_closed.as_deref()),
         (0, Some("2026-09-26"))
@@ -567,13 +568,12 @@ fn a_tag_names_the_note_it_freezes_and_a_skipped_tag_gets_an_empty_one() {
             &p,
             &log,
             "demo",
-            None,
-            false,
-            true,
-            Some(next),
-            false,
-            Some(tag),
-            None,
+            &ReleaseOpts {
+                carry: true,
+                next_at: Some(next),
+                tag: Some(tag),
+                ..Default::default()
+            },
         )
     };
 
@@ -606,13 +606,10 @@ fn a_tag_names_the_note_it_freezes_and_a_skipped_tag_gets_an_empty_one() {
             &p,
             &log,
             "demo",
-            None,
-            false,
-            false,
-            None,
-            false,
-            Some(tag),
-            None,
+            &ReleaseOpts {
+                tag: Some(tag),
+                ..Default::default()
+            },
         )
     };
 
@@ -640,13 +637,13 @@ fn a_tag_names_the_note_it_freezes_and_a_skipped_tag_gets_an_empty_one() {
         &p,
         &log,
         "demo",
-        None,
-        false,
-        true,
-        Some("v1.19.5"),
-        true,
-        Some("v1.19.2"),
-        None,
+        &ReleaseOpts {
+            carry: true,
+            next_at: Some("v1.19.5"),
+            renumber: true,
+            tag: Some("v1.19.2"),
+            ..Default::default()
+        }
     )
     .is_err());
 }
@@ -698,13 +695,13 @@ fn a_tag_freezes_each_row_under_the_first_tag_containing_its_commit() {
         &p,
         &log,
         "demo",
-        None,
-        false,
-        true,
-        Some("v1.1.1"),
-        false,
-        Some("v1.1.0"),
-        Some(&family),
+        &ReleaseOpts {
+            carry: true,
+            next_at: Some("v1.1.1"),
+            tag: Some("v1.1.0"),
+            family: Some(&family),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -795,13 +792,13 @@ fn a_tag_sorts_the_rows_already_in_the_versions_agent_note() {
         &p,
         &log,
         "demo",
-        None,
-        false,
-        true,
-        Some("v1.1.1"),
-        false,
-        Some("v1.1.0"),
-        Some(&family),
+        &ReleaseOpts {
+            carry: true,
+            next_at: Some("v1.1.1"),
+            tag: Some("v1.1.0"),
+            family: Some(&family),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -850,13 +847,10 @@ fn a_release_note_lists_the_prs_of_both_owners_closed_rows() {
         &p,
         &log,
         "demo",
-        Some(Bump::Patch),
-        false,
-        false,
-        None,
-        false,
-        None,
-        None,
+        &ReleaseOpts {
+            level: Some(Bump::Patch),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -896,13 +890,11 @@ fn a_carry_release_carries_the_agents_tagged_open_rows() {
         &p,
         &log,
         "demo",
-        Some(Bump::Minor),
-        false,
-        true,
-        None,
-        false,
-        None,
-        None,
+        &ReleaseOpts {
+            level: Some(Bump::Minor),
+            carry: true,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -976,13 +968,10 @@ fn a_release_freezes_the_sheet_rows_that_rolled_off() {
         &p,
         &log,
         "demo",
-        Some(Bump::Patch),
-        false,
-        false,
-        None,
-        false,
-        None,
-        None,
+        &ReleaseOpts {
+            level: Some(Bump::Patch),
+            ..Default::default()
+        },
     )
     .unwrap();
 

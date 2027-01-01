@@ -4,6 +4,19 @@ use super::*;
 
 impl App {
     pub fn handle(&mut self, m: Msg) {
+        // What Home is built from beside the board feed, which `tasks_in` takes.
+        let homes = matches!(
+            m,
+            Msg::Boards(_) | Msg::Watch(_) | Msg::Infra(_) | Msg::Queue(_)
+        );
+        self.take(m);
+        if homes {
+            let was = self.task_selected();
+            self.needs_in(was);
+        }
+    }
+
+    fn take(&mut self, m: Msg) {
         match m {
             Msg::Input(Event::Key(k)) if k.kind != KeyEventKind::Release => self.key(k),
             Msg::Input(_) => {}

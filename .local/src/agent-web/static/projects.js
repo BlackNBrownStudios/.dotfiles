@@ -403,7 +403,7 @@ function pOverview(c, pg) {
   // The running items are Queue's Running table, one full home; here the served count links to it
   // filtered to this project (hub_core::projects::flight_line), then the card's own counts.
   html += secHead("p-flight", "In flight", c.running.length) +
-    `<div class="kb-card">${c.flight ? countLine(c.flight) : `<div class="cline warn">In flight: ${NOT_READ}</div>`}` + (c.counts ? `<div class="cline muted">${esc(c.counts)}</div>` : "") + `</div>`;
+    `<div class="kb-card">${c.flight ? countLine(c.flight) : errPanel(`In flight: ${NOT_READ}`)}` + (c.counts ? `<div class="cline muted">${esc(c.counts)}</div>` : "") + `</div>`;
   if (pg) html += secHead("p-systems", "Systems", pg.systems.length) + pSysTable(pg.systems);
   return html;
 }

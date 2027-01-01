@@ -207,7 +207,7 @@ mod tests {
                 .any(|s| s.starts_with("GATE warn report only until 2026-11-19")),
             "{t:#?}"
         );
-        assert!(t.iter().any(|s| s.starts_with("Read from stages.md")));
+        assert!(t.iter().any(|s| s.starts_with("Read from: stages.md")));
         let head = t
             .iter()
             .position(|s| s.starts_with("PROJECTS BY STAGE (2)"))

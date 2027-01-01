@@ -784,10 +784,9 @@ SH
   factory_with '.arrows[0] |= del(.id)'
   run "$SUBJECT" pipeline --json
   assert_failure 1
-  source "$SUBJECT_SRC"
-  run bench_store chain-counts --now "$T0"
+  run "$SUBJECT" store chain-counts --now "$T0"
   assert_output --partial 'cannot be read'
-  run --separate-stderr bench_store chain-counts --now "$T0"
+  run --separate-stderr "$SUBJECT" store chain-counts --now "$T0"
   local k
   for k in chain_drift queue_net_24h; do assert_line "$k=?"; done
 }
