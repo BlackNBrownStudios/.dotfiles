@@ -3,6 +3,8 @@
 //! the cutover with open phases nothing carries, its chain filed (`agent-queue add --plan`). A plan whose
 //! checklist agent-queue refuses gets one fix(plan) row, closed again once the plan is no orphan.
 //!
+//! Before those, each `add --plan` the epic gate held is run again (crate::queue::planheld), approved or not.
+//!
 //! The plans reconcile_plans may write to are crate::planlinks' reads (unheld, orphaned, loose, carried),
 //! which fleet-bench counts with too; the tick is crate::queue::plantick.
 //!
@@ -12,7 +14,7 @@
 use super::op::Ops;
 use super::sys::{self, TOOL};
 use crate::planlinks::{self, epoch_field as epoch, Commands, Feeds, Plans};
-use crate::queue::{addrun::EX_FINISHED, admit::EX_HELD};
+use crate::queue::{addrun::EX_FINISHED, admit::EX_HELD, planheld};
 use agent_core::names::basename;
 use fleet_base::call::{emit, say};
 use fleet_base::json::{text_at, Value};
@@ -49,7 +51,7 @@ fn project_board(project: &str) -> String {
 
 /// `AGENT_QUEUE_START=0 agent-queue add --plan <plan> --project <project> --from auto:plans 2>&1`.
 fn add_plan(plan: &str, project: &str) -> (i32, String) {
-    let r = sys::queue(&[
+    run_add(&[
         "add",
         "--plan",
         plan,
@@ -58,9 +60,53 @@ fn add_plan(plan: &str, project: &str) -> (i32, String) {
         "--from",
         "auto:plans",
     ])
-    .env("AGENT_QUEUE_START", "0")
-    .run_both();
+}
+
+fn run_add(words: &[&str]) -> (i32, String) {
+    let r = sys::queue(words).env("AGENT_QUEUE_START", "0").run_both();
     (r.rc, r.out)
+}
+
+/// retry_held: each `add --plan` the epic gate held, run again with its own words, so a plan's phases are
+/// queued on the first pass after triage files its epic, whoever added it and whether its session still runs
+/// (ar-13267). Its record goes once the phases are filed, have landed or got a fix(plan) row; the gate itself
+/// drops it when the epic was refused. Answers the plans still waiting, by file name.
+fn retry_held() -> HashSet<String> {
+    let mut waiting = HashSet::new();
+    for h in planheld::all() {
+        let name = basename(&h.plan).to_string();
+        if !std::path::Path::new(&h.plan).is_file() {
+            h.forget();
+            sys::logline(&format!("dropped the held add of {name}: the plan is gone"));
+            continue;
+        }
+        let words: Vec<&str> = h.words.iter().map(String::as_str).collect();
+        let (rc, out) = run_add(&words);
+        let why = last(&out);
+        if filed(rc, &out) || rc == EX_FINISHED || out.contains("already queued or filed") {
+            h.forget();
+            unfiled_clear(&h.plan);
+            sys::logline(&format!("queued the held add of {name}: its epic is filed"));
+        } else if rc == EX_HELD {
+            unfiled_mark(&h.plan, &format!("held: {why}"));
+            waiting.insert(name);
+        } else if !h.stands() {
+            sys::logline(&format!("dropped the held add of {name}: {why}"));
+        } else if plan_fix_row(&h.plan, &h.project, &out) {
+            h.forget();
+        } else {
+            say(
+                TOOL,
+                &format!("could not queue the held add of {}: {out}", h.plan),
+            );
+            unfiled_mark(
+                &h.plan,
+                &format!("agent-queue add --plan exited {rc}: {why}"),
+            );
+            waiting.insert(name);
+        }
+    }
+    waiting
 }
 
 /// The add filed it: done, or the board took it (a `held ` line; exit 5 alone is a hold for next pass).
@@ -80,10 +126,12 @@ fn last(out: &str) -> &str {
 /// reconcile_plans ticks the phases each orphan's taken rows already closed, then files, every pass and with
 /// no daily cap, the loose rows (reconcile_loose) and then each orphan of every approved plan, of any age, that
 /// no session holds, the newest first. plan-approved files a chain at approval, so the orphans that reach this
-/// are a plan whose epic: new proposal held that add, and a plan approved in a session the hook could not file
-/// from. A filing that fails or is held writes its reason to plans-unfiled/<plan name>, which fleet-bench's
-/// plans_unqueued names beside the plan (ar-12392).
+/// are a plan approved in a session the hook could not file from. An add the epic gate held is run again first
+/// ([`retry_held`]), and a plan still waiting there is not added a second time. A filing that fails or is held
+/// writes its reason to plans-unfiled/<plan name>, which fleet-bench's plans_unqueued names beside the plan
+/// (ar-12392).
 pub fn reconcile_plans() {
+    let waiting = retry_held();
     let home = crate::env_set("HOME").unwrap_or_default();
     let recent = planlinks::recent_transcripts(&home, planlinks::QUIET_MIN);
     let ledger = planlinks::approvals();
@@ -120,7 +168,10 @@ pub fn reconcile_plans() {
     let record = planlinks::filed();
     for c in newest_first(orphans) {
         let plan = text_at(&c, "plan");
-        if !loose_filed.contains(&plan) && !planlinks::carried(&plan, &rows, &record) {
+        if !waiting.contains(basename(&plan))
+            && !loose_filed.contains(&plan)
+            && !planlinks::carried(&plan, &rows, &record)
+        {
             file_orphan(&plan, &text_at(&c, "project"));
         }
     }
@@ -252,6 +303,10 @@ fn plan_filed_mark(plan: &str, open: &str) {
             &format!("could not record the filing of {plan} in {path}: {e}"),
         );
     }
+    unfiled_clear(plan);
+}
+
+fn unfiled_clear(plan: &str) {
     let _ = std::fs::remove_file(format!("{}/{}", planlinks::unfiled_dir(), basename(plan)));
 }
 
