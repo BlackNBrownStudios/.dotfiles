@@ -1050,6 +1050,27 @@ mod flow;
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_download_command_sets_gh_s_tmpdir_to_the_dir_given() {
+        let cmd = gh_cmd(
+            Some(Path::new("/c/agent-land/overlay.9/tmp.11")),
+            &["run", "download", "11"],
+        );
+        let env: Vec<_> = cmd.get_envs().collect();
+        assert_eq!(
+            env,
+            [(
+                std::ffi::OsStr::new("TMPDIR"),
+                Some(std::ffi::OsStr::new("/c/agent-land/overlay.9/tmp.11"))
+            )]
+        );
+        assert_eq!(cmd.get_args().next().unwrap(), DOWNLOAD_TIMEOUT);
+        assert!(DOWNLOAD_TIMEOUT.parse::<u64>().unwrap() > 204);
+        let read = gh_cmd(None, &["api", "x"]);
+        assert_eq!(read.get_envs().count(), 0);
+        assert_eq!(read.get_args().next().unwrap(), CI_TIMEOUT);
+    }
+
     fn set(lines: &[&str]) -> BTreeSet<String> {
         lines.iter().map(|l| l.to_string()).collect()
     }
