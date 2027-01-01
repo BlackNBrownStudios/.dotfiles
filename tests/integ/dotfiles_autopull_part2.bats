@@ -105,6 +105,18 @@ load 'dotfiles_autopull'
   assert [ ! -e "$HOME/.local/bin/agent-web" ]
 }
 
+# turn_waits <fifo> -> the sandbox's agent-core, whose `build turn` also writes each of its waiting lines to <fifo>: a turn
+# says it waits once its first admission was refused, its ticket in runs/ by then, so the line is the event a test reads.
+turn_waits() {
+  local real="$SANDBOX/src/target/release/agent-core"
+  cat >"$DOTFILES_AGENT_CORE" <<EOF
+#!/usr/bin/env bash
+[ "\$1 \$2" = "build turn" ] || exec "$real" "\$@"
+"$real" "\$@" 2> >(while IFS= read -r l; do printf '%s\n' "\$l" >&2; case \$l in waiting*) printf '%s\n' "\$l" >"$1" ;; esac; done)
+EOF
+  chmod +x "$DOTFILES_AGENT_CORE"
+}
+
 # build_fixture -> a staged crate (fleet's agent-queue) and two after crates (agent-web, hub), all linked, the
 # installer listing the two, and a cargo that logs the lock it runs under
 build_fixture() {
@@ -339,8 +351,6 @@ LANDING
   assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
   rm "$SANDBOX/cargo.env"
   merge pub v2
-  # A sleep that returns at once: the wait ends on its own limit, not on the poll.
-  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
   assert_success
   assert_line 'waiting for memory: a build needs 3532 MiB and the user slice has 1208 MiB of room'
@@ -350,12 +360,11 @@ LANDING
 
 @test "an autopull build never starts in a scope under its measured peak, on a slice whose half is under it (hc-2392)" {
   local need
-  need=$(bash -c '. "$1" && echo "$BUILD_NEED_MB"' _ "$BATS_TEST_DIRNAME/../../.local/lib/build-scope.sh")
+  need=3532 # NEED_MB, .local/src/fleet/src/build/mod.rs
   rust_tool agent-web agent-web 500
   printf '#!/bin/sh\necho "jobs=$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\nprintf "systemd-run %%s\\n" "$*" >>"%s/scope.log"\ncase "$1" in true) exit 0;; esac\nwhile :; do case "$1" in -p) shift 2;; --*) shift;; *) break;; esac; done\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/systemd-run"
-  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep"
-  chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/systemd-run" "$SANDBOX/bin/sleep"
+  chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/systemd-run"
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
   # hp-victus's 6 GiB slice: half is 3072, where rustc was killed seven times on 2026-12-28. Its room is
   # 6144 - 768 - (used - 1500) - 200 = 6676 - used; here one MiB short of the need.
@@ -389,7 +398,6 @@ LANDING
   assert_success
   refute_output --partial 'waiting for memory'
   assert_equal "$(cat "$PUB/f")" v2
-  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   add_upstream pub conf/embedded v2
   DOTFILES_AUTOPULL_BUILD_SECS=2 run "$PULL" --now "$PUB"
   assert_line --partial 'waiting for memory: a build needs'
@@ -407,7 +415,6 @@ LANDING
   assert_line --partial '~: cargo build of agent-queue failed (exit 101)'
   refute_line --partial 'cargo build of kblab failed'
   slice_fixture "$SANDBOX/cg" 9216 8156
-  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   DOTFILES_AUTOPULL_BUILD_SECS=2 run "$PULL" --now "$PUB"
   assert_line --partial 'the user slice had no room for a build, agent-queue not rebuilt'
 }
@@ -451,7 +458,6 @@ LANDING
   run command -v cargo rustc
   assert_failure
   printf '#!/bin/sh\ncat "%s/rustc.version"\n' "$SANDBOX" >"$HOME/.cargo/bin/rustc" && chmod +x "$HOME/.cargo/bin/rustc"
-  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   add_upstream pub tests/rust-inputs.txt '.local/src/agent-web conf/embedded'
   echo 'rustc 1' >"$SANDBOX/rustc.version"
   slice_fixture "$SANDBOX/cg" 9216 5800
@@ -565,6 +571,64 @@ LANDING
   run "$PULL" --now "$PUB"
   assert_success
   assert_called 'agentctl reload --if-stale'
+}
+
+@test "a pass whose agent-core is gone or cannot run a build builds it first with no turn, then every crate through it (ar-12986)" {
+  rust_tool aaa aaa-front 500 front
+  rust_tool fleet agent-core 500 front
+  local bin="$PUB/.local/src/target/release/agent-core" kind
+  # The agent-core cargo writes is the sandbox's real front, so the builds after it take their turns through it.
+  cat >>"$SANDBOX/bin/cargo" <<'STUB'
+case " $bins" in *' agent-core '*) printf '#!/bin/sh\nexec "%s/src/target/release/agent-core" "$@"\n' "$SANDBOX" >"$CARGO_TARGET_DIR/release/agent-core" ;; esac
+STUB
+  touch "$SANDBOX/cargo.builds"
+  export DOTFILES_AGENT_CORE="$PUB/.local/bin/agent-core"
+  for kind in gone broken; do
+    rm -rf "$bin" "$(build_dir)"
+    : >"$NOTES_FIXTURE/calls.log"
+    # An agent-core of before the build group: it starts, and refuses the verb.
+    [ "$kind" = gone ] || { printf '#!/bin/sh\nexit 64\n' >"$bin" && chmod +x "$bin"; }
+    run "$PULL" --now "$PUB"
+    assert_success
+    refute_output --partial 'not rebuilt'
+    run grep -o -- '--bin [a-z-]* in' "$NOTES_FIXTURE/calls.log"
+    assert_output "$(printf '%s\n' '--bin agent-core in' '--bin aaa-front in' '--bin agent-core in')"
+    run "$bin" build why 75
+    assert_success
+  done
+  run grep -c 'outside the build queue' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output 2
+  # A build of it that fails is tried once a round, and every crate is said as not rebuilt.
+  rm -rf "$bin" "$(build_dir)"
+  : >"$NOTES_FIXTURE/calls.log"
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --after-round
+  assert_success
+  assert_line --partial 'building it failed, agent-core not rebuilt'
+  assert_equal "$(grep -c -- '--bin agent-core in' "$NOTES_FIXTURE/calls.log")" 1
+  rm "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_success
+  # Negative control: an agent-core that works takes its turn like any other.
+  rm -rf "$(build_dir)"
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$PULL" --now "$PUB"
+  assert_success
+  run grep -o -- '--bin [a-z-]* in' "$NOTES_FIXTURE/calls.log"
+  assert_output "$(printf '%s\n' '--bin aaa-front in' '--bin agent-core in')"
+  run grep -c 'outside the build queue' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output 4
+}
+
+@test "the deploy steps of a pass run on an agent-core from before its build group (code review, ar-12986)" {
+  printf '#!/bin/sh\n[ "$1" != build ] || exit 64\necho "core $*" >>"%s"\nexec "%s" "$@"\n' "$SANDBOX/core.log" "$SANDBOX/src/target/release/agent-core" >"$SANDBOX/old-core"
+  chmod +x "$SANDBOX/old-core"
+  merge pub v2
+  DOTFILES_AGENT_CORE="$SANDBOX/old-core" run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'its steps did not run'
+  run cat "$SANDBOX/core.log"
+  assert_output --partial 'core autopull attach'
 }
 
 @test "an after build is installed as it ends, so a later crate's failed build does not hold it back (ar-11420)" {
@@ -750,19 +814,17 @@ spared_round() {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   rust_tool agent-web agent-web 500
   touch "$SANDBOX/cargo.builds"
-  # A build's second admission says whose it is on a fifo: its first was refused, so it waits with its ticket in. Held
-  # open both ways, so a read never sees the end of file one writer leaves before the next opens.
+  # A build that waits says so on a fifo (turn_waits), held open both ways, so a read never sees the end of file one
+  # writer leaves before the next opens.
   local waits t
   mkfifo "$SANDBOX/waits" && exec {waits}<>"$SANDBOX/waits"
-  printf '#!/bin/sh\ncase " $* " in *" 4 ") echo >>"%s/asks.$PPID"; [ "$(wc -l <"%s/asks.$PPID")" -ne 2 ] || echo "$PPID" >"%s" ;; esac\nexec %s "$@"\n' \
-    "$SANDBOX" "$SANDBOX" "$SANDBOX/waits" "$(command -v flock)" >"$SANDBOX/bin/flock"
-  chmod +x "$SANDBOX/bin/flock"
+  turn_waits "$SANDBOX/waits"
   # A running build holds every build job.
   hold_build "$(build_dir)"
   "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
   local round=$!
   read -r _ <&"$waits"
-  # The ordering by that mark: install_rust_tools.bats.
+  # The ordering by that mark: .local/src/fleet/src/build/tests.rs.
   for t in "$(build_dir)"/runs/build-*; do
     run cat "$t"
     assert_output --regexp '^wait [0-9]+ [0-9]+ 1$'
@@ -773,11 +835,11 @@ spared_round() {
   assert_line --partial 'rebuilt agent-web'
   # Negative control: a build not told next waits unmarked.
   hold_build "$(build_dir)"
-  DOTFILES_AUTOPULL_BUILD_DIR="$(build_dir)" bash -c '. "$1" && BUILD_ROOM_POLL=0.1 && build_slot' _ \
-    "$REPO_ROOT/.local/lib/build-scope.sh" {HELD}>&- 2>/dev/null &
+  DOTFILES_AUTOPULL_BUILD_DIR="$(build_dir)" bash -c 'exec 7>"$1" && exec "$2" build turn --fd 7 "$1" --need light' _ \
+    "$(build_dir)/runs/.build-other" "$DOTFILES_AGENT_CORE" {HELD}>&- >/dev/null 2>&1 &
   local other=$!
   read -r _ <&"$waits"
-  run cat "$(build_dir)/runs/build-$other-"*
+  run cat "$(build_dir)/runs/build-other"
   assert_output --regexp '^wait [0-9]+ [0-9]+ 0$'
   exec {HELD}>&-
   wait "$other"
@@ -1034,20 +1096,18 @@ STUB
   add_upstream pub tests/rust-inputs.txt '.local/src/agent-web f'
   git -C "$PUB" pull -q --ff-only
   touch "$SANDBOX/cargo.builds"
-  # Another build holds every job, so build_slot waits in its poll; the sleep stub is the event.
-  printf '#!/bin/sh\n[ ! -p "%s/slot.wait" ] || { echo >"%s/slot.wait"; read -r _ <"%s/slot.go"; }\nexit 0\n' \
-    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/sleep"
-  chmod +x "$SANDBOX/bin/sleep"
-  mkfifo "$SANDBOX/slot.wait" "$SANDBOX/slot.go"
+  # Another build holds every job, so the after build's turn waits in its poll; its waiting line is the event
+  # (turn_waits), and it is admitted at the poll after the test lets the held build go, once the merge is in.
+  local waits
+  mkfifo "$SANDBOX/waits" && exec {waits}<>"$SANDBOX/waits"
+  turn_waits "$SANDBOX/waits"
   hold_build "$(build_dir)"
   "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
   local round=$!
-  read -r _ <"$SANDBOX/slot.wait"
-  rm "$SANDBOX/slot.wait"
+  read -r _ <&"$waits"
   merge pub v2
   git -C "$PUB" pull -q --ff-only
   exec {HELD}>&-
-  echo >"$SANDBOX/slot.go"
   wait "$round"
   run cat "$PUB/.local/src/target/release/agent-web"
   assert_output --partial 'built from f=v2 '
@@ -1055,35 +1115,30 @@ STUB
   merge pub v3
   git -C "$PUB" pull -q --ff-only
   : >"$NOTES_FIXTURE/calls.log"
-  mkfifo "$SANDBOX/slot.wait"
   hold_build "$(build_dir)"
   "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
   round=$!
-  read -r _ <"$SANDBOX/slot.wait"
-  rm "$SANDBOX/slot.wait"
+  read -r _ <&"$waits"
   merge pub v2
   add_upstream pub docs/x.md note
   git -C "$PUB" pull -q --ff-only
   exec {HELD}>&-
-  echo >"$SANDBOX/slot.go"
   wait "$round"
   assert_not_called 'cargo build'
   # A build that fails after moving during its slot wait records the post-wait head in failed.
   touch "$SANDBOX/cargo.fail"
   merge pub v3
   git -C "$PUB" pull -q --ff-only
-  mkfifo "$SANDBOX/slot.wait"
   hold_build "$(build_dir)"
   "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
   round=$!
-  read -r _ <"$SANDBOX/slot.wait"
-  rm "$SANDBOX/slot.wait"
+  read -r _ <&"$waits"
   merge pub v4
   git -C "$PUB" pull -q --ff-only
   exec {HELD}>&-
-  echo >"$SANDBOX/slot.go"
   wait "$round"
   assert_equal "$(awk '{print $1}' "$(build_dir)/after/failed")" "$(head_of "$PUB")"
+  exec {waits}>&-
 }
 
 @test "a round builds the crate a running unit serves first, and again at a merge it pulled meanwhile before the next crate (ar-12448)" {
