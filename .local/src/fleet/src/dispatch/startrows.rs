@@ -668,7 +668,7 @@ mod tests {
     fn failed_jobs_whose_titles_differ_only_at_the_end_differ_in_the_board_s_80_characters() {
         let title = |n: u32| {
             let it = format!(
-                r#"{{"slug":"after-merge-928dc4d-{n}-home-config","project":"home-config","task":"check(deploy): apply ansible at master to the hosts that run roles: all, by apps/ansible-runner/README.md (left by kblack0610/home-config#{n})\\n\\nRoles: all"}}"#
+                r#"{{"slug":"after-merge-928dc4d-{n}-home-config","project":"home-config","task":"check(deploy): apply ansible at master to the hosts that run roles: all, by apps/ansible-runner/README.md (left by kblack0610/home-config#{n})\n\nRoles: all"}}"#
             );
             let task = job_fail_item(&v(&it), "deploy-step", "failed", "").task;
             assert!(task.contains("\n\nRoles: all\n\nIts job item"), "{task}");
