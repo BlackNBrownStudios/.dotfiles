@@ -128,7 +128,7 @@ load 'common'
   assert_success
   [ "$(jq -c .unreadable "$doc")" = '["agent-queue"]' ]
   cmp "$SANDBOX/state.ok" "$FLEET_SHEPHERD_DIR/watch.state"
-  [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
+  [ -z "$(watch_log)" ]
   # and the session asking to close itself is told to wait, where an item-less CHAT would close now
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
   assert_failure 1
@@ -141,7 +141,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
   [ "$(jq -c .unreadable "$doc")" = '[]' ]
-  run cat "$FLEET_SHEPHERD_DIR/watch.log"
+  run watch_log
   assert_line --regexp '^[0-9-]+ [0-9:]+  s1:1  stage STALLED -> CHAT'
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
   assert_success

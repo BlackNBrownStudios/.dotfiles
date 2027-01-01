@@ -174,9 +174,10 @@ echo \"game-agent-\$k\""
 # waits, so the pass waits one round's launches at most.
 @test "a kick stops picking when a pass starts waiting on its lock, after the round it launched (ar-8430)" {
   five_items
-  # The first launch marks a pass waiting on the kick, as pass_wait does: the kick's own pid, written before it
-  # exec'd, so the mark names a live fleet-dispatch that started before it.
-  wt_counted "[ "\$k" != 1 ] || cp '$SANDBOX/kick.pid' '$FLEET_DISPATCH_DIR/.pass-wait'; echo "game-agent-\$k""
+  # The first wave's third and last launch marks a pass waiting on the kick, as pass_wait does: the kick's own pid,
+  # written before it exec'd, so the mark names a live fleet-dispatch that started before it. Not the first launch:
+  # launches run while the round still picks (ar-12890), so its mark could end the picks at one, two or three.
+  wt_counted "[ "\$k" != 3 ] || cp '$SANDBOX/kick.pid' '$FLEET_DISPATCH_DIR/.pass-wait'; echo "game-agent-\$k""
   run bash -c 'echo $$ > "$1"; exec "$2" kick' _ "$SANDBOX/kick.pid" "$REPO_ROOT/.local/bin/fleet-dispatch"
   assert_success
   # The round's first wave launches three (DISPATCH_LAUNCH_FAIL_RUN caps a wave before any start worked).

@@ -50,21 +50,9 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
     facts.judged = judged()?;
     facts.asked = asked(&facts.gates)?;
     facts.capabilities = capabilities()?;
-    facts.machine_waits = machine_waits(&agent_core::asks::root());
     let value = Contract::new(&facts, &r.board).report();
     let over = over(&value);
     Ok(Report { value, over })
-}
-
-/// The pending machine waits by ask id, and whether the due pass marked each late.
-fn machine_waits(root: &std::path::Path) -> HashMap<String, bool> {
-    use agent_core::asks::{files, Ask};
-    files(root, Scope::All)
-        .iter()
-        .filter_map(|p| Ask::read(p))
-        .filter(|a| a.get("status") == "pending" && a.machine_wait())
-        .map(|a| (a.get("id").to_lowercase(), a.check_late()))
-        .collect()
 }
 
 /// Whether a record's count is above 0, the Board contract's bar.
