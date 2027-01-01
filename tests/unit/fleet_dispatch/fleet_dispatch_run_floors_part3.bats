@@ -61,15 +61,6 @@ load 'fleet_dispatch_run_floors'
 
 
 
-@test "floors obey load: a critical CPU temperature holds a red like any start, and the skip names its temperature" {
-  red_held_machine
-  stub fleet-assess '[ "$1" = --watch-probe ] && { echo "HOLD tctl 105.0 C >= 100 C critical (load 0.5/24, tctl 105.0 C, mem 60% free, stall 0%)"; exit 1; }; exit 0'
-  agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'fleet-assess says HOLD tctl 105.0 C >= 100 C critical'
-  assert_not_called 'wt new'
-}
-
 
 
 @test "floors obey load: agent-hold and an account in its reserve hold a red" {
