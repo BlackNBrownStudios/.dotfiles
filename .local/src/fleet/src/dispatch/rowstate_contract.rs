@@ -13,6 +13,7 @@ use super::rowstate_group::{self as group, Group};
 use super::stalled::Id;
 use super::suggest::Keys;
 use crate::links_rules::{started_owner, Started};
+use crate::queue::gate::ITEM_CANCELLED;
 use agent_core::board_count::DEAD_GATE;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -176,14 +177,16 @@ struct Open<'a> {
 }
 
 impl Open<'_> {
-    /// A dead gate route takes off: an #after/ on a row dropped or never filed (ar-7842), an #outbox/
-    /// line that is gone (ar-8441), or a PR closed unmerged (ar-8776).
+    /// A dead gate route takes off: an #after/ on a row dropped or never filed (ar-7842) or on an item
+    /// with no row that closed cancelled (gate.rs item_line), an #outbox/ line that is gone (ar-8441), or a
+    /// PR closed unmerged (ar-8776).
     fn lifts(&self) -> bool {
         self.dead
             && (self.tag.starts_with("outbox/")
                 || (self.tag.starts_with("pr/") && self.why.contains(" closed unmerged, "))
                 || (self.tag.starts_with("after/")
                     && (self.why.contains(": that row was dropped, ")
+                        || self.why.contains(ITEM_CANCELLED)
                         || self.why.ends_with(": no board row has that id"))))
     }
 
