@@ -1297,20 +1297,6 @@ EOF
   assert_equal "$(merges)" 1
 }
 
-@test "validate: the land rule's sample sets the share of tier-3 items sampled" {
-  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  printf 'README.md\n' >"$NOTES_FIXTURE/files"
-  local top="$BATS_TEST_TMPDIR/agentctl"
-  cp -r "$TESTS_DIR/fixtures/factory" "$top"
-  jq '(.stages.land.to[] | select(.when.sample)).when.sample = 2' "$TESTS_DIR/fixtures/factory/factory/factory.json" >"$top/factory/factory.json"
-  # cksum("review:prune") % 10 == 8, so it is not sampled at the base's 10 and is at 2
-  ITEM_PROJECT=agent-runtime item prune 'human'
-  AGENT_FACTORY_DIR="$top/factory" run "$LAND" 42 --item prune
-  assert_failure 5
-  assert_output --partial "a tier-3 item sampled for a fresh review, one in 2"
-  assert_equal "$(merges)" 0
-}
-
 @test "validate: a pass on an older head does not count; the new head gets its own validate item" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'

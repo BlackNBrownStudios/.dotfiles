@@ -123,6 +123,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       ~/.local/src/docs/planning.md: the hook JSON on stdin, a deny naming each gap on stdout (planstandard.rs)
   plan-approved   the Claude hook on an approved ExitPlanMode: a line in the plans store's approved.jsonl, the chain of a plan with more than
       one open phase filed (add --plan), an epic: new proposed (planapproved.rs)
+  plan-epic-answer <plan> <project> <ask id>   the resume of the ask add --plan posts for a plan whose epic: new was never
+      proposed: approve files the epic, writes the approved.jsonl line and queues the phases; drop leaves it (planepicanswer.rs)
   codex-stop      the Codex Stop hook: the hook JSON on stdin; a fleet run whose $AGENT_QUEUE_ITEM is running with no PR, no
       pending ask filed for it and this thread among its sessions gets one block naming how to close it (codexstop.rs)
   first-edit      the Claude PreToolUse hook on the edit tools: the hook JSON on stdin; an attended session with no queue item

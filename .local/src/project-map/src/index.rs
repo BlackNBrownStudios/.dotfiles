@@ -1,6 +1,5 @@
 //! The name index's claims: every spelling the registry gives a project, in the order the index
-//! takes them, and the key list both are read against (`agent-core project all-keys`,
-//! `project-map doctor`).
+//! takes them, and the key list both are read against (`project-map doctor`).
 
 use crate::{suffixes, Registry};
 use serde_json::{Map, Value};
@@ -15,8 +14,7 @@ impl Registry {
         &self.claims
     }
 
-    /// Every project key, sorted: the `paths` names plus the object trackers but `default`
-    /// (`agent-core project all-keys`).
+    /// Every project key, sorted: the `paths` names plus the object trackers but `default`.
     pub fn keys(&self) -> Vec<String> {
         let mut keys = self.path_projects();
         keys.extend(

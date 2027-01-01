@@ -1,6 +1,6 @@
 //! fleet-bench queue (native/verbs.rs queue): `agent-queue stats`' answer for the last
 //! BENCH_QUEUE_DAYS days as the one line the briefing prints.
-//! kpi.sh runs `agent-queue stats`; agent-queue owns the store and the formulas, this only reads
+//! agent-queue owns the store and the formulas, this only reads
 //! them. Each prints what the jq it replaced printed, byte for byte, and an answer jq could not
 //! read (a count that is no number, a table that is no object) fails with nothing printed.
 
