@@ -151,7 +151,7 @@ CI_WAITED="$CACHE_DIR/ci-waited"
 ci_or_kept() {
   local act msg b new='' stamp
   stamp=$(built_key "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel")
-  IFS=$'\t' read -r act msg CI_STATE < <("$AGENT_CORE" bins ci-place "${REPOS[0]}" "$rev" "$1" "$CI_STATE" "$BUILD_TREE/target/$rel/release" "$stamp" "$key" "$member" $bins) || act=cargo msg="~: cargo builds $bins at ${rev:0:8}"
+  IFS=$'\t' read -r act msg CI_STATE < <("$AGENT_CORE" bins ci-place "${REPOS[0]}" "$rev" "$1" "$CI_STATE" "$BUILD_TREE/target/$rel/release" "$stamp" "$key" "$member" $bins) || { act=cargo msg="~: cargo builds $bins at ${rev:0:8}"; machine_compiles || { act=kept msg="~: $bins not updated to ${rev:0:8}, the binary on disk stays: agent-core bins ci-place failed, and this machine compiles nothing"; }; }
   case $act in
     installed)
       for b in $bins; do new+="$crate/target/release/$b"$'\n' CI_TOOK+=" $b "; done
@@ -353,7 +353,7 @@ NOTES_TARGET="${REPOS[0]}/.local/src/target/release/notes"
 # A failing `bins crates` (no agent-core, or one older than the verb) is logged, never read as "nothing to build".
 rust_crates() {
   local out
-  out=$("$AGENT_CORE" bins crates "${REPOS[0]}" "$@" 2>&1) || { log_report "agent-core bins crates: cannot list the builds" 1 "$out"; return 1; }
+  out=$("$AGENT_CORE" bins crates "${REPOS[0]}" "$@" 2>"$BUILD_DIR/crates.err") || { out=$(cat "$BUILD_DIR/crates.err" 2>/dev/null); log_report "agent-core bins crates: cannot list the builds" 1 "$out"; return 1; }
   if [ "${2:-}" = after ]; then served_first <<<"$out"; else printf '%s\n' "$out"; fi
 }
 
@@ -386,14 +386,14 @@ build_at() {
   local rev crate bins member b rel skip out rc left deadline how key new crates pkgs='' synced='' CRATE_NEED='' i=0 again=0 once='' moved='' todo=() AGENT_CORE=$AGENT_CORE
   BUILT='' CI_TOOK=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
+  # A runner's or a unit's PATH often lacks rustup's bin dir.
+  command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
   # What to build comes from agent-core's bins group, so one without it (gone, broken, from before it) is replaced first
   left=$AFTER_SECS front_ready bins || { announce "~: no agent-core here can list or run a build and building it failed, the builds not rebuilt; report in ${LOG/#"$HOME"/\~}"; return 0; }
-  crates=$(rust_crates "$rev" "$2")
+  crates=$(rust_crates "$rev" "$2") || return 0
   [ "$2" != staged ] || pkgs=$("$AGENT_CORE" bins member-pkgs "${REPOS[0]}" "$rev" <<<"$crates")
   mapfile -t todo <<<"$crates"
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
-  # A runner's or a unit's PATH often lacks rustup's bin dir.
-  command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
   key=$(build_key "$rev") # after the PATH line: it reads rustc's version
   while [ "$i" -lt "${#todo[@]}" ]; do
     IFS=$'\t' read -r crate bins member <<<"${todo[i++]}" && [ -n "$crate" ] || continue

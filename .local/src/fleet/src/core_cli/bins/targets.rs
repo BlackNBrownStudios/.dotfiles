@@ -44,16 +44,32 @@ pub(super) fn notes_live(checkout: &str) -> Option<String> {
     if !crate::deploy::is_link(&link) {
         return None;
     }
-    let live = std::fs::canonicalize(&link)
-        .ok()?
-        .to_string_lossy()
-        .into_owned();
+    let live = resolve_link(&link)?.to_string_lossy().into_owned();
     let phys = phys_dir(checkout)?;
     let own = format!("{phys}/.local/src/");
     let inside = live.strip_prefix(&own).is_some_and(|rest| {
         rest.starts_with("target/release/") || rest.contains("/target/release/")
     });
     (!live.is_empty() && !inside).then_some(live)
+}
+
+/// `readlink -f` of a link: the canonical path, kept when only the last component is missing (a published copy deleted
+/// or half-replaced), so the pass still rebuilds and restores it.
+fn resolve_link(link: &Path) -> Option<PathBuf> {
+    if let Ok(p) = std::fs::canonicalize(link) {
+        return Some(p);
+    }
+    let target = std::fs::read_link(link).ok()?;
+    let full = if target.is_absolute() {
+        target
+    } else {
+        link.parent()?.join(target)
+    };
+    Some(
+        std::fs::canonicalize(full.parent()?)
+            .ok()?
+            .join(full.file_name()?),
+    )
 }
 
 /// The installer's tools with nothing at ~/.local/bin/<name> here, but agent-web: only the holder serves it and the
@@ -230,5 +246,16 @@ mod tests {
         );
         assert_eq!(select(lines.clone(), &staged, &[], "after"), ["/r/b"]);
         assert_eq!(select(lines, &staged, &v(&["b", "c"]), "staged"), ["/r/c"]);
+    }
+
+    #[test]
+    fn resolve_link_keeps_a_missing_last_component() {
+        let d = std::env::temp_dir().join(format!("resolve-link-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("lib")).unwrap();
+        let link = d.join("notes");
+        std::os::unix::fs::symlink("lib/notes", &link).unwrap();
+        let want = std::fs::canonicalize(d.join("lib")).unwrap().join("notes");
+        assert_eq!(resolve_link(&link), Some(want));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

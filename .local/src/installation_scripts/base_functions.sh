@@ -515,7 +515,7 @@ agent_core_bins() {
     shift
     "$ac" bins "$@" 2>/dev/null && return 0
     [ -r "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
-    (cd "$d/.local/src" && cargo build --release -j1 -p fleet --features front --bin agent-core) >&2 || return 1
+    (cd "$d/.local/src" && cargo build --release -j1 -p fleet --features front --bin agent-core) >&2 || { echo "agent_core_bins: building agent-core failed, so 'bins $*' has no answer" >&2; return 1; }
     "$ac" bins "$@"
 }
 

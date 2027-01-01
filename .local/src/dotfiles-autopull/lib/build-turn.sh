@@ -20,6 +20,7 @@ front_ready() {
   front_up "$@" && return
   [ "$AGENT_CORE" != "$built" ] && AGENT_CORE=$built || return
   front_up "$@" && return
+  machine_compiles || { log "~: agent-core cannot run a build, and this machine compiles nothing"; return 1; }
   log "~: agent-core cannot run a build, so cargo builds it first, outside the build queue"
   sync_tree "$rev" && (cd "$BUILD_TREE/src/.local/src" && CARGO_TARGET_DIR="$BUILD_TREE/target/.local/src" capped "$left" nice -n 19 cargo build --release --quiet -p fleet --features front --bin agent-core) >>"$LOG" 2>&1 6>&-
   front_up "$@"
