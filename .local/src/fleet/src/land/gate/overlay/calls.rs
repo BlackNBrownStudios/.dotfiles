@@ -2,7 +2,9 @@
 //! Why: #7484 deleted agentctl-inbox-triage while the private inbox-triage.conf COMMAND and agentctl-project-index
 //! still ran it, and the inbox sweep exited 127 from its merge until the private half landed (2026-12-29). #7562 did
 //! the same from `.config/shared-hooks`: it deleted archive-stale-plans.sh while plan-archive.conf ran it, and the
-//! 04:15 run exited 127 (2026-12-30, ar-12479), so both public command dirs are read, and every private file that can
+//! 04:15 run exited 127 (2026-12-30, ar-12479). #8026 deleted `.local/lib/forge-pr.sh` while the private
+//! watch-companion-loop sourced it, and private main was red until its half landed an hour later (2026-12-31, ar-13155).
+//! So each public dir a private file runs or sources from is read, and every private file that can
 //! run one: a runner conf's COMMAND, a shell script under `.local`, `.config` or `.claude`, and a systemd unit. A
 //! crate's bin is a tracked `.local/bin` link into its target, so a path either repo still has is never missing. A path
 //! the PR adds is read too: a private PR that calls it is red at the public base, so the pair reads as checked both ways
@@ -19,8 +21,9 @@ const CONFS: &str = ".config/agentctl/";
 const SCRIPTS: [&str; 3] = [".local/", ".config/", ".claude/"];
 const UNITS: &str = ".config/systemd/";
 
-/// The dirs a private file runs a public command from: `.local/bin` by PATH, `.config/shared-hooks` by `$HOME` path.
-const COMMANDS: [&str; 2] = [".local/bin/", ".config/shared-hooks/"];
+/// The dirs a private file runs a public command from: `.local/bin` by PATH, `.config/shared-hooks` and the sourced
+/// `.local/lib` by `$HOME` path.
+const COMMANDS: [&str; 3] = [".local/bin/", ".config/shared-hooks/", ".local/lib/"];
 
 /// The command paths under COMMANDS that one of BASE and HEAD has and the other does not, in the repo at DIR.
 // gate: none
@@ -208,10 +211,12 @@ mod tests {
     }
 
     #[test]
-    fn a_command_is_a_file_right_in_bin_or_shared_hooks() {
+    fn a_command_is_a_file_right_in_bin_shared_hooks_or_lib() {
         // ar-12479: #7562 deleted .config/shared-hooks/archive-stale-plans.sh, which the gate did not read.
         assert!(command(".local/bin/agentctl-inbox-triage"));
         assert!(command(".config/shared-hooks/archive-stale-plans.sh"));
+        // ar-13155: #8026 deleted .local/lib/forge-pr.sh, which the gate did not read.
+        assert!(command(".local/lib/forge-pr.sh"));
         assert!(!command(".config/shared-hooks/README.md"));
         assert!(!command(".config/shared-hooks/lib/x.sh"));
         assert!(!command(".local/bin/"));

@@ -457,6 +457,23 @@ fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refuse
 }
 
 #[test]
+fn a_head_that_deletes_a_lib_a_private_script_still_sources_is_refused() {
+    // ar-13155: #8026 deleted .local/lib/forge-pr.sh while the private watch-companion-loop sourced it.
+    let mut f = Fx::new("ov-calls-lib");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        ".local/bin/caller",
+        "#!/usr/bin/env bash\n( . \"$HOME/.local/lib/tool.sh\" || exit 1; tool_view )\n",
+    );
+    f.head_deletes(".local/lib/tool.sh", TOOL);
+    let why = f.refused();
+    assert!(
+        why.contains("calls: private .local/bin/caller runs .local/lib/tool.sh"),
+        "{why}"
+    );
+}
+
+#[test]
 fn the_same_deletion_lands_once_the_private_half_is_on_main() {
     let mut f = Fx::new("ov-calls-landed");
     f.private_main("a\nb\n");
