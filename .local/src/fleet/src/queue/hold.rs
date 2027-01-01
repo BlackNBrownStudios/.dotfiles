@@ -532,6 +532,12 @@ impl<'a> Eval<'a> {
         .into()
     }
 
+    /// The item of `slug`: its active file, else its latest done one.
+    pub(super) fn item_of(&mut self, slug: &str) -> Option<PathBuf> {
+        let live = self.active_of(slug).into_iter().next();
+        live.or_else(|| self.done_of(slug))
+    }
+
     /// The latest done file of `slug`; the done dirs are listed once per evaluation.
     fn done_of(&mut self, slug: &str) -> Option<PathBuf> {
         let dir = &self.w.dir;

@@ -22,20 +22,24 @@ load 'common'
   assert_called "ptask game --owner agent tag --add after/gm-7 gm-8"
   # The gates go on while the row is still started.
   [ "$(grep -n 'tag --add after/gm-9' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" -lt "$(grep -n 'unstart gm-7' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" ]
-  # An after: on an item with no row has no board form: the return is refused and nothing closes.
+  # An after: on an item with no row goes back as that item's slug, which the gate reads (ar-12084).
   "$AQ" add --project game --running --from shepherd --slug norow "no row" >/dev/null
   legacy behind "after: norow" --project game --from shepherd "behind"
   "$AQ" set behind row=game:gm-6 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" return behind --class hand --why "back"
-  assert_failure
-  assert_output --partial "cannot return behind: it waits on norow, which has no board row"
-  [ -n "$(item queued behind)" ]
-  # Returning norow takes behind with it: norow closes here, so behind's row waits on nothing.
+  assert_success
+  assert_called "ptask game --owner agent tag --add after/norow gm-6"
+  run "$AQ" gate after/norow
+  assert_output --partial "after norow (open)"
+  # Returning norow takes the item after it along: norow closes here, so that one's row waits on nothing.
+  legacy behind2 "after: norow" --project game --from shepherd "behind it too"
+  "$AQ" set behind2 row=game:gm-4 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" return norow --class hand --why "back"
   assert_success
-  assert_called "ptask game --owner agent unstart gm-6"
-  [ -z "$(grep "tag .*gm-6" "$NOTES_FIXTURE/calls.log")" ]
+  assert_called "ptask game --owner agent unstart gm-4"
+  [ -z "$(grep "tag .*gm-4" "$NOTES_FIXTURE/calls.log")" ]
   # --drop closes the rows, so it writes no gate.
   : > "$NOTES_FIXTURE/calls.log"
   legacy dg "tags: rbw:infra/y" --project game --from shepherd "dropped"
