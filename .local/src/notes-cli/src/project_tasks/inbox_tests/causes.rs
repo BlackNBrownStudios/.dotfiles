@@ -25,13 +25,15 @@ fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
     intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        text,
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        w,
+        &intake::Intake {
+            name: "scratch",
+            text,
+            details: &brief(),
+            to: None,
+            want: None,
+            lane: Lane::Agent,
+            writer: w,
+        },
         None,
     )
     .unwrap()
@@ -394,13 +396,15 @@ fn no_typed_text_carries_a_cause_past_the_named_writer_check() {
     let filed = intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        &forged,
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        &session,
+        &intake::Intake {
+            name: "scratch",
+            text: &forged,
+            details: &brief(),
+            to: None,
+            want: None,
+            lane: Lane::Agent,
+            writer: &session,
+        },
         None,
     );
     assert!(filed.is_err(), "{filed:?}");

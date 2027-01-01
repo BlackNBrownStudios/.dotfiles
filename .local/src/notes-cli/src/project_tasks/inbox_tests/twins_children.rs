@@ -234,13 +234,15 @@ fn a_want_that_joins_an_open_twin_marks_the_twin_requested() {
         add(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            want,
-            Lane::Agent,
-            &Writer::human(),
+            &intake::Intake {
+                name: "scratch",
+                text,
+                details: &[],
+                to: None,
+                want,
+                lane: Lane::Agent,
+                writer: &Writer::human(),
+            },
         )
         .unwrap()
     };
@@ -273,13 +275,15 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
         add(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &brief(),
-            None,
-            want,
-            Lane::Agent,
-            &Writer::human(),
+            &intake::Intake {
+                name: "scratch",
+                text,
+                details: &brief(),
+                to: None,
+                want,
+                lane: Lane::Agent,
+                writer: &Writer::human(),
+            },
         )
     };
     // A bad channel writes nothing; no channel is no stamp.
@@ -301,13 +305,15 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     add(
         &v.p,
         &v.log,
-        "scratch",
-        "fix(audio): s #size/s",
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        &story,
+        &intake::Intake {
+            name: "scratch",
+            text: "fix(audio): s #size/s",
+            details: &brief(),
+            to: None,
+            want: None,
+            lane: Lane::Agent,
+            writer: &story,
+        },
     )
     .unwrap();
     let line = |w: &str| {
@@ -623,13 +629,15 @@ fn add_writes_no_default_priority() {
         add(
             &v.p,
             &v.log,
-            "scratch",
-            t,
-            &[],
-            None,
-            None,
-            Lane::Human,
-            &Writer::human(),
+            &intake::Intake {
+                name: "scratch",
+                text: t,
+                details: &[],
+                to: None,
+                want: None,
+                lane: Lane::Human,
+                writer: &Writer::human(),
+            },
         )
         .unwrap();
     }

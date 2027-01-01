@@ -355,7 +355,16 @@ fn child_block(
 ) -> Result<Vec<String>> {
     let texts: Vec<String> = children.iter().map(|c| c.text.clone()).collect();
     let cur = version_in(dir, content);
-    let rows = new_rows(p, name, dir, &texts, None, cur, &[], &[])?;
+    let rows = new_rows(
+        p,
+        name,
+        dir,
+        &NewRows {
+            texts: &texts,
+            cur,
+            ..Default::default()
+        },
+    )?;
     let mut block = Vec::new();
     for (row, child) in rows.into_iter().zip(children) {
         block.push(row);

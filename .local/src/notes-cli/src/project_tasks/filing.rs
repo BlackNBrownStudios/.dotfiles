@@ -591,17 +591,20 @@ pub(super) fn filing_texts(
 /// waiting there joins that line (`outbox::append`). A human-lane row and an epic
 /// (which lives on the human sheet) carry no `#agent`, and a `--want` channel rides as
 /// `#want/<channel>`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn inbox_followup(
     p: &Profile,
     log: &Logger,
-    writer: &Writer,
-    name: &str,
-    lane: Lane,
-    text: &str,
+    row: &intake::Intake,
     want: Option<&str>,
-    details: &[String],
 ) -> Result<i32> {
+    let &intake::Intake {
+        name,
+        text,
+        details,
+        lane,
+        writer,
+        ..
+    } = row;
     overlap(p, name, text, writer);
     let text = &crate::reasons::priced(&without_carried_tags(text))?;
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
@@ -704,22 +707,37 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
         .fold(out, |out, t| md::add_tag(&out, &format!("#{t}")))
 }
 
+/// The rows [`new_rows`] stamps: one per text, all with the same version, marker and details.
+#[derive(Default)]
+pub(super) struct NewRows<'a> {
+    pub texts: &'a [String],
+    /// The version each row is tagged for.
+    pub to: Option<V>,
+    /// The project's open version.
+    pub cur: Option<V>,
+    /// Tokens added to each row's marker.
+    pub marker: &'a [String],
+    pub details: &'a [String],
+}
+
 /// The stamped rows for `texts` on `name`'s board, each followed by `details`: created tag,
 /// default priority, the `to` tag, `marker` tokens and an id per row when the registry gives
 /// the project a `code`. The ids run consecutively from [`next_id`], so rows written in one
 /// call never share one. A row naming a closed parent, in this project or another, goes under
 /// the open row above it, or off it ([`crate::epics::Parents`]), saying so on stderr.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn new_rows(
     p: &Profile,
     name: &str,
     proj_dir: &Path,
-    texts: &[String],
-    to: Option<V>,
-    cur: Option<V>,
-    marker: &[String],
-    details: &[String],
+    rows: &NewRows,
 ) -> Result<Vec<String>> {
+    let &NewRows {
+        texts,
+        to,
+        cur,
+        marker,
+        details,
+    } = rows;
     let today = chrono::Local::now().date_naive();
     let code = project_map::Registry::load().and_then(|r| r.code(name));
     if code.is_none() {
@@ -1186,11 +1204,13 @@ fn rows_block(
         p,
         &dest.name,
         &dest.proj,
-        texts,
-        to,
-        cur,
-        &[filed_token(today)],
-        details,
+        &NewRows {
+            texts,
+            to,
+            cur,
+            marker: &[filed_token(today)],
+            details,
+        },
     )?;
     let block = stamp_wants(block, want, dest.lane);
     let block = crate::agent_sheet::stamp_owner(block, dest.lane);
@@ -1370,7 +1390,16 @@ pub(super) fn link_standing(
             None => {
                 let cur = version_in(proj_dir, &content);
                 let title = [crate::standing::title(system)];
-                let block = new_rows(p, name, proj_dir, &title, None, cur, &[], &[])?;
+                let block = new_rows(
+                    p,
+                    name,
+                    proj_dir,
+                    &NewRows {
+                        texts: &title,
+                        cur,
+                        ..Default::default()
+                    },
+                )?;
                 let id = md::row_id(&block[0]).context("a new standing epic got no id")?;
                 write_sheet(
                     &sheet,

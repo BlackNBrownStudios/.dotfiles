@@ -422,13 +422,15 @@ fn a_new_row_and_an_edit_refuse_a_retired_tag() {
         add(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Human,
-            &w,
+            &intake::Intake {
+                name: "scratch",
+                text,
+                details: &[],
+                to: None,
+                want: None,
+                lane: Lane::Human,
+                writer: &w,
+            },
         )
     };
     for tag in ["worker/fleet", "worker/requested"] {
@@ -462,25 +464,29 @@ fn a_raw_add_waits_in_the_inbox_and_a_typed_one_goes_to_tasks() {
     add(
         &v.p,
         &v.log,
-        "scratch",
-        "the gun sound is off",
-        &[],
-        None,
-        None,
-        Lane::Human,
-        &Writer::human(),
+        &intake::Intake {
+            name: "scratch",
+            text: "the gun sound is off",
+            details: &[],
+            to: None,
+            want: None,
+            lane: Lane::Human,
+            writer: &Writer::human(),
+        },
     )
     .unwrap();
     add(
         &v.p,
         &v.log,
-        "scratch",
-        "fix(audio): gun sound",
-        &[],
-        None,
-        None,
-        Lane::Human,
-        &Writer::human(),
+        &intake::Intake {
+            name: "scratch",
+            text: "fix(audio): gun sound",
+            details: &[],
+            to: None,
+            want: None,
+            lane: Lane::Human,
+            writer: &Writer::human(),
+        },
     )
     .unwrap();
     let s = v.read();
@@ -677,13 +683,15 @@ fn a_frozen_window_takes_an_add_next_time_unless_the_row_says_interrupt() {
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            want,
-            Lane::Human,
-            w,
+            &intake::Intake {
+                name: "scratch",
+                text,
+                details: &[],
+                to: None,
+                want,
+                lane: Lane::Human,
+                writer: w,
+            },
             None,
         )
         .unwrap()
@@ -1159,13 +1167,15 @@ fn a_new_row_with_an_at_gate_no_reader_holds_on_is_refused() {
     let added = intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        text,
-        &[],
-        None,
-        None,
-        Lane::Human,
-        &w,
+        &intake::Intake {
+            name: "scratch",
+            text,
+            details: &[],
+            to: None,
+            want: None,
+            lane: Lane::Human,
+            writer: &w,
+        },
         None,
     );
     names_the_hour_form(added.expect_err("add refused"));
@@ -1173,7 +1183,16 @@ fn a_new_row_with_an_at_gate_no_reader_holds_on_is_refused() {
     let dir = v.root.join("projects/scratch");
     let texts = [text.to_string()];
     names_the_hour_form(
-        new_rows(&v.p, "scratch", &dir, &texts, None, None, &[], &[]).expect_err("filed"),
+        new_rows(
+            &v.p,
+            "scratch",
+            &dir,
+            &NewRows {
+                texts: &texts,
+                ..Default::default()
+            },
+        )
+        .expect_err("filed"),
     );
     assert_eq!(v.read(), before, "a refused write wrote nothing");
 }

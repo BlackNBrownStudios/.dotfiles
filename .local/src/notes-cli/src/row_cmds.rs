@@ -294,7 +294,17 @@ pub(super) fn ptask_add(
     let r = add_row(&add, owner)?.expect("ptask_add takes the add verb only");
     let (to, want) = (r.to.as_deref(), r.want.as_deref());
     project_tasks::add(
-        prof, log, name, &r.text, &r.detail, to, want, lane, &r.writer,
+        prof,
+        log,
+        &project_tasks::intake::Intake {
+            name,
+            text: &r.text,
+            details: &r.detail,
+            to,
+            want,
+            lane,
+            writer: &r.writer,
+        },
     )
 }
 

@@ -17,13 +17,15 @@ fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
     intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        text,
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        w,
+        &intake::Intake {
+            name: "scratch",
+            text,
+            details: &brief(),
+            to: None,
+            want: None,
+            lane: Lane::Agent,
+            writer: w,
+        },
         None,
     )
     .unwrap()

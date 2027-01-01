@@ -159,13 +159,15 @@ fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &details,
-            None,
-            None,
-            Lane::Agent,
-            &w,
+            &intake::Intake {
+                name: "scratch",
+                text,
+                details: &details,
+                to: None,
+                want: None,
+                lane: Lane::Agent,
+                writer: &w,
+            },
             None,
         )
         .unwrap()
@@ -213,13 +215,15 @@ fn a_plan_phase_row_files_at_once_so_the_next_phase_can_wait_on_its_id() {
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &brief(),
-            None,
-            None,
-            Lane::Agent,
-            &w,
+            &intake::Intake {
+                name: "scratch",
+                text,
+                details: &brief(),
+                to: None,
+                want: None,
+                lane: Lane::Agent,
+                writer: &w,
+            },
             None,
         )
         .unwrap()
@@ -305,13 +309,15 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
+            &intake::Intake {
+                name: "scratch",
+                text,
+                details: &[],
+                to: None,
+                want: None,
+                lane: Lane::Agent,
+                writer: &w,
+            },
             None,
         )
         .unwrap()
@@ -366,13 +372,15 @@ fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
+            &intake::Intake {
+                name: "scratch",
+                text,
+                details: &[],
+                to: None,
+                want: None,
+                lane: Lane::Agent,
+                writer: &w,
+            },
             None,
         )
         .unwrap()
@@ -406,13 +414,15 @@ fn a_board_only_red_the_gate_refuses_writes_nothing() {
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
+            &intake::Intake {
+                name: "scratch",
+                text,
+                details: &[],
+                to: None,
+                want: None,
+                lane: Lane::Agent,
+                writer: &w,
+            },
             None,
         )
         .unwrap()
@@ -431,13 +441,15 @@ fn a_board_only_red_the_gate_refuses_writes_nothing() {
     let rc = intake::file(
         &v2.p,
         &v2.log,
-        "scratch",
-        low,
-        &[],
-        None,
-        None,
-        Lane::Agent,
-        &w,
+        &intake::Intake {
+            name: "scratch",
+            text: low,
+            details: &[],
+            to: None,
+            want: None,
+            lane: Lane::Agent,
+            writer: &w,
+        },
         None,
     )
     .unwrap();
@@ -466,13 +478,15 @@ fn a_red_or_alert_back_after_triage_dropped_it_is_proposed() {
             intake::file(
                 &v.p,
                 &v.log,
-                "scratch",
-                &text,
-                &[],
-                None,
-                None,
-                Lane::Agent,
-                &w,
+                &intake::Intake {
+                    name: "scratch",
+                    text: &text,
+                    details: &[],
+                    to: None,
+                    want: None,
+                    lane: Lane::Agent,
+                    writer: &w,
+                },
                 None,
             )
             .unwrap()
@@ -620,13 +634,15 @@ fn a_key_whose_board_row_closed_done_or_dup_is_proposed_again() {
         let code = intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            &line,
-            &[],
-            None,
-            None,
-            Lane::Agent,
-            &w,
+            &intake::Intake {
+                name: "scratch",
+                text: &line,
+                details: &[],
+                to: None,
+                want: None,
+                lane: Lane::Agent,
+                writer: &w,
+            },
             None,
         );
         assert_eq!(code.unwrap(), EXIT_INBOXED, "{key}");
@@ -746,13 +762,15 @@ fn no_writer_can_forge_the_origin_plan_or_want_tag() {
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            lane,
-            w,
+            &intake::Intake {
+                name: "scratch",
+                text,
+                details: &[],
+                to: None,
+                want: None,
+                lane,
+                writer: w,
+            },
             None,
         )
     };
@@ -852,13 +870,15 @@ fn an_outbox_line_with_a_reason_and_no_priority_takes_the_reasons() {
     let rc = intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        "fix(telemetry): the approved items are logged #why/fault",
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        &w,
+        &intake::Intake {
+            name: "scratch",
+            text: "fix(telemetry): the approved items are logged #why/fault",
+            details: &brief(),
+            to: None,
+            want: None,
+            lane: Lane::Agent,
+            writer: &w,
+        },
         None,
     );
     assert_eq!(rc.unwrap(), EXIT_INBOXED);
@@ -951,13 +971,15 @@ fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_
         intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            None,
-            Lane::Human,
-            w,
+            &intake::Intake {
+                name: "scratch",
+                text,
+                details: &[],
+                to: None,
+                want: None,
+                lane: Lane::Human,
+                writer: w,
+            },
             systems,
         )
         .map_err(|e| e.to_string())

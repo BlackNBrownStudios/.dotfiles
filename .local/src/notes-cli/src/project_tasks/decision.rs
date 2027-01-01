@@ -327,13 +327,15 @@ mod tests {
         let e = intake::file(
             &v.p,
             &v.log,
-            "scratch",
-            "decide(ui): rename it?",
-            &[],
-            None,
-            None,
-            Lane::Human,
-            &agent,
+            &intake::Intake {
+                name: "scratch",
+                text: "decide(ui): rename it?",
+                details: &[],
+                to: None,
+                want: None,
+                lane: Lane::Human,
+                writer: &agent,
+            },
             None,
         )
         .unwrap_err();
