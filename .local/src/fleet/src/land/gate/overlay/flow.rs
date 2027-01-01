@@ -255,10 +255,11 @@ impl Fx {
         said.join("\n")
     }
 
-    /// Nothing the gate made outlives it but the machine's kept fleet-bins (`cibin`).
+    /// Nothing the gate made outlives it but the CI builds it keeps for the next one.
     fn clones_gone(&self) -> bool {
-        std::fs::read_dir(self.root())
-            .map_or(true, |d| d.flatten().all(|e| e.file_name() == cibin::DIR))
+        std::fs::read_dir(self.root()).map_or(true, |d| {
+            d.flatten().all(|e| e.file_name() == fleet_bin::DIR)
+        })
     }
 }
 
@@ -947,15 +948,6 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
     g(public, &["commit", "-qm", "the suite runs agent-core"]);
 }
 
-/// The refusal of F's head when the guard cuts the download of its CI run 11 with no word.
-pub(super) fn cut_download(f: &mut Fx, s: &Script) -> String {
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
-    s.ok("actions/workflows/tests.yml/runs", "");
-    s.on("run download 11 ", 124, "", "");
-    f.refused()
-}
-
 /// No run kept a fleet-bin artifact: GitHub's empty lists.
 fn no_ci(s: &Script) {
     s.ok("actions/artifacts?name=fleet-bin", "");
@@ -1096,6 +1088,20 @@ fn ci_runs_on(s: &Script, runs: &[(&str, &str, String)]) {
     }
 }
 
+/// gh finds run 11 on the head, built from its inputs, only when asked about the head by itself: it is older than the
+/// artifact list (ar-13150). Returns the head.
+fn ci_build_off_the_list(f: &Fx, s: &Script) -> String {
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    no_ci(s);
+    s.effect("run download 11 ", move |args| {
+        artifact(args.last().unwrap(), &fleet);
+    });
+    head
+}
+
 /// A fleet-bin artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
 pub(super) fn artifact(d: &str, fleet: &str) {
     exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
@@ -1136,14 +1142,7 @@ fn a_head_whose_run_is_older_than_the_artifact_list_lands_on_it_read_once_by_its
     let mut f = Fx::new("ov-ci-old");
     core_head(&f);
     let s = script();
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    no_ci(&s);
-    s.effect("run download 11 ", move |args| {
-        artifact(args.last().unwrap(), &fleet);
-    });
+    let head = ci_build_off_the_list(&f, &s);
     let said = f.passed();
     assert!(
         said.contains("is tests.yml run 11's build of the same inputs, so it builds nothing here"),

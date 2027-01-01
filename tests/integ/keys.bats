@@ -51,7 +51,6 @@ case "$*" in
   "list-keys -N -P  -T prefix") echo 'K   Every key' ;;
   "list-keys -N -P  -T root"|"list-keys -N -P  -T copy-mode") ;;
   "list-keys -N -P  -T copy-mode-vi") echo 'v   Begin a selection' ;;
-  "list-keys -T prefix -- K") echo 'bind-key -T prefix K display-popup keys' ;;
   *) echo "unexpected tmux call: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -144,7 +143,7 @@ live_socket() {
   live_socket hub
   run "$KEYS" preview tmux prefix 'Prefix K' ''
   assert_success
-  assert_line 'bind-key -T prefix K display-popup keys'
+  assert_line 'bind-key -N "Every key" -T prefix K display-popup keys'
 }
 
 @test "--md is one table, pipes in a description escaped" {

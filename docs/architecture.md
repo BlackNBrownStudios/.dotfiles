@@ -78,7 +78,7 @@ Every headless call goes through `agentctl-run`: conf, agent, scrub, role, route
 
 ## Work to a merged PR
 
-- Want to queue item to done: `~/.config/agentctl/ARCHITECTURE.md`, "Words" (the arrows, loops and exits; the list is the pipeline), and `~/.config/agentctl/QUEUE.md` for the store; the steps from idea to verified: `.local/src/docs/lifecycle.md`.
+- Want to queue item to done: `~/.config/agentctl/ARCHITECTURE.md`, "Words" (the arrows, loops and exits; the list is the pipeline), and `.local/src/agent-queue/docs/store.md` for the store; the steps from idea to verified: `.local/src/docs/lifecycle.md`.
 - Item to session: `.local/src/fleet-dispatch/docs/contract.md` (`fleet-dispatch start`, the one start path).
 - PR to merged: the gates `agent-land` runs, in order, are its `--help` (`.local/src/fleet/src/land/usage.txt`); the merge proof is `.local/src/agent-core/src/merge_proof.rs`.
 - Merged to scored: `.local/src/docs/fleet-states.md`.
@@ -116,26 +116,20 @@ A port is clean when its switch PR does all five. It deletes every bash file its
 
 ### Call edges
 
-The layers are `fleet-base` < stores < actors < read-only observers: `fleet-base` (`.local/src/fleet-base/`) holds what no fleet fact is in (`call`, `clock`, `json`, the exec helpers) and depends on agent-core alone; `agent-queue` and its shared `fleet-store` module are the store layer; `fleet-dispatch`, `agent-land`, `agent-ask`, `claude-acct`, `fleet-shepherd` and `fleet-triage` are actors; `fleet-bench` and `fleet-sessions` are observers. `.config/shape-grow/coupling.conf` holds the layers and the `allow` lines, and an allow line must point down a layer. Every tool may call `agent-queue`, and nothing else is allowed. `shape-grow` fails a change that adds a call site on any other pair; the fix is to call down, or to leave a wake (`dispatch-wake.sh`) for the tool above. The same layers hold over the Rust: each tool's `module` line in the conf names its dir under `.local/src/fleet/src/`, and `tests/lint.sh` rule 18 (`tests/lint-layers.py`) fails a `crate::<module>` path that names a tool in a higher layer, so the crate splits of epic ar-10964 build without a cycle. The queue imports no actor. The shared `store/` module owns ask and item header writes, caller identity, store sync, account rows and field text; the same layer check covers it. Ask and account actors import these helpers from the store.
+The layers are `fleet-base` < stores < actors < read-only observers: `fleet-base` (`.local/src/fleet-base/`) holds what no fleet fact is in (`call`, `clock`, `json`, the exec helpers) and depends on agent-core alone; `agent-queue` and its shared `fleet-store` module are the store layer; `fleet-dispatch`, `agent-land`, `agent-ask`, `claude-acct`, `fleet-shepherd` and `fleet-triage` are actors; `fleet-bench` and `fleet-sessions` are observers. `.config/shape-grow/coupling.conf` holds the layers: each tool's `module` line names its dir under `.local/src/fleet/src/`, and `tests/lint.sh` rule 18 (`tests/lint-layers.py`) fails a `crate::<module>` path that names a tool in a higher layer, so the crate splits of epic ar-10964 build without a cycle. The queue imports no actor. The shared `store/` module owns ask and item header writes, caller identity, store sync, account rows and field text; the same layer check covers it. Ask and account actors import these helpers from the store.
 
 A Rust tool runs another crate tool's verb in its own process: `crate::queue::TOOL.call(&["show", slug, "--json"]).run()` (`src/kept.rs`) gives the exit, stdout and stderr the program would have, and `FLEET_TOOL_STUBS=<dir>` puts a test's stub in its place. `fleet-dispatch` makes every queue call this way, and lands by `land/landing.rs`, which runs this checkout's `agent-land` as a child, so a landing's exit and signals stay its own. `fleet-bench` reads on many threads, where that call is not safe, so its reads of the queue, dispatch, `claude-acct` and `agent-ask` are functions in `src/bench/own_reads.rs`; a `BENCH_*_CMD` setting's default names one, and an override is still a program it runs.
 
 fleet and fleet-base run no program for what std and their own modules do: a wait is `std::thread::sleep`, a time is read by `crate::clock::epoch_of` (every `date -d` form a caller passes), the machine's name is `crate::hosts::host_name`, and a fixed jq filter is code over `fleet_base::json`. jq stays only where the filter is data written in jq's language, in the files `JQ_DATA` of `tests/lint-layers.py` names. `tests/lint.sh` rule 18 fails a new run of `sleep`, `date`, `uname`, `hostname` or `jq`.
 
-### Placement and globals
+### Placement
 
 - A new `.local/lib/*.sh` needs two or more tools sourcing it; a helper one tool uses goes in that tool's folder.
 - New code for a tool that has a `.local/src/<tool>/` folder goes there; a new `.local/bin/<tool>-*` or `.local/lib/<tool>-*` file for it fails.
-- A change may not add an UPPER_CASE write that is not `local` to a tool, outside its conf-load functions (`conf-load` lines in the conf). `shape-grow --coupling` prints the count per tool.
-- Fleet bash only shrinks: a change that adds lines of shell code to one of the nine tools fails with `<tool> fleet_bash_lines grew`; comments and blank lines are free. New logic goes in the fleet crate, or the change deletes as many lines of the tool. `shape-grow --coupling` prints the count per tool (`bash <tool> <n>`).
+- Fleet bash is gone and stays gone: `tests/lint-port-ratchet.py` rule 2 fails a change, a `fix` too, that adds shell lines to a fleet tool with none at the base.
 
-The confs are read at the base commit, so a PR cannot loosen its own check. Only a copy and grown fleet bash have an escape (`Dup: <row> <name>`, `Bash: <row> <tool>` in the PR body, the row open and naming each one: for `Bash:`, the row that carries the tool to Rust, and no tool whose `.local/bin` entry at the base is already a Rust front, so agent-land's or fleet-dispatch's new logic goes in the fleet crate); a grown function, file or call site has none, so the fix is the split. The facts the tools share (caller identity, harness readiness, admission, priority) are rows in `.config/fact-owners/owners.json`.
+The confs are read at the base commit, so a PR cannot loosen its own check. Only a copy has an escape (`Dup: <row> <name>` in the PR body, the row open and naming each one); a grown function or file has none, so the fix is the split. The facts the tools share (caller identity, harness readiness, admission, priority) are rows in `.config/fact-owners/owners.json`.
 
-### Tool libs block
-
-Each tool entry sources its libs in one block, `# >>> tool libs` to `# <<< tool libs`, kept by hand: a new lib gets its `. "$SPLIT_DIR/lib/<concern>.sh"` line there. `shape-grow` reads the block as one text by design, so its lines are no copy across entries. Every tool is split, so the splitter and its function map are gone (P5 of `what-coudl-we-cut-tidy-fairy`).
-
-A tool's tests are in `tests/<tier>/<tool>/` beside a `common.bash` and a `setup_suite.bash` (`tests/unit/suite_home.bats` fails a folder without one); the shards run every `.bats` file under `tests/<tier>/`. `fleet-triage` is the monolith's second half, ported whole: `src/triage/` is its main (`pass.rs` the pass, `retire.rs` its reads and the rows it closes), so it has no bash entry and its `--version` says `bash none`.
 
 ## Tests
 

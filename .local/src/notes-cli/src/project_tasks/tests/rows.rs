@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 
 #[test]
 fn an_exact_pick_hits_only_its_own_line_byte_for_byte() {
@@ -179,8 +180,8 @@ fn the_board_budget_is_the_weight_shipped_with_a_pr_per_day() {
     let dir = std::env::temp_dir().join(format!("ptask-budget-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let today = chrono::Local::now().date_naive();
-    let old = today - chrono::Duration::days(30);
+    let today = day::today();
+    let old = day::add(today, -30);
     fs::write(
         dir.join("README.md"),
         format!(
@@ -251,7 +252,7 @@ fn a_moved_row_takes_its_new_tag_and_survives_a_sweep() {
         "urgent is only legal in the open version: {line}"
     );
     let ctx = project_sweep::Ctx {
-        today: chrono::Local::now().date_naive(),
+        today: day::today(),
         shape: crate::config::SheetShape::default(),
         open: ROADMAP_CUR,
         rewrite: true,
@@ -497,13 +498,11 @@ fn a_text_edit_keeps_the_rows_owner_unless_it_types_one() {
 
 #[test]
 fn close_day_takes_a_past_day_and_refuses_a_future_or_malformed_one() {
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     assert_eq!(close_day(None).unwrap(), today);
-    let past = chrono::NaiveDate::from_ymd_opt(2026, 10, 3).unwrap();
+    let past = day::new(2026, 10, 3).unwrap();
     assert_eq!(close_day(Some("2026-10-03")).unwrap(), past);
-    let next = (today + chrono::Duration::days(1))
-        .format("%Y-%m-%d")
-        .to_string();
+    let next = day::text(day::add(today, 1));
     assert!(close_day(Some(&next))
         .unwrap_err()
         .to_string()
@@ -513,7 +512,7 @@ fn close_day_takes_a_past_day_and_refuses_a_future_or_malformed_one() {
 
 #[test]
 fn done_stamps_the_day_it_closed_and_reads_it_back() {
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let day = day::new(2026, 11, 5).unwrap();
     let row = md::add_marker("- [x] shipped <!-- id:ar-1 -->", &done_token(day));
     assert_eq!(row, "- [x] shipped <!-- id:ar-1 done:2026-11-05 -->");
     assert_eq!(done_on(&row), Some(day));
