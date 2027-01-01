@@ -28,3 +28,4 @@ if [ -n "$hits" ]; then
   exit 1
 fi
 exit 0
+# Rust or bash: Bash: not agent system (the public repo's leak scan, run by every committer, the work Mac included) | carried by: stays | system: none
