@@ -24,6 +24,7 @@ const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
 /// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit. measured: a download of the
 /// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
+const BRANCH_RUNS: usize = 5; // mechanism: how many green base-branch runs the gate reads for a fit, each a download
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
@@ -531,6 +532,21 @@ impl<'a> Trees<'a> {
                 ),
             );
         }
+        // The tip's own run is often cancelled by the next push: an earlier green run on the base branch fits whenever the
+        // tree has the same inputs (ar-13170).
+        match branch_runs(self.conf, &self.c.base) {
+            Ok(runs) => {
+                for id in runs {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            Err(e) => whys.push(format!(
+                "reading the tests.yml runs on {}: {e}",
+                self.c.base
+            )),
+        }
         let mut stand_in = None;
         for id in &ids {
             match self.fit(rev, id) {
@@ -774,6 +790,24 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether tests.yml run ID kept an unexpired `fleet-bin` artifact.
+fn kept(conf: &Conf, id: &str) -> bool {
+    let repo = &conf.repo;
+    gh(&[
+        "api",
+        &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
+        "--jq",
+        ".artifacts[] | select(.expired | not) | .id",
+    ])
+    .is_ok_and(|a| !a.trim().is_empty())
+}
+
+/// The ids in OUT, gh's one-id-a-line answer.
+fn run_ids(out: &str) -> impl Iterator<Item = &str> {
+    out.lines()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact, None when none did; Err when the runs
 /// could not be read.
 fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
@@ -784,19 +818,25 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
         "--jq",
         ".workflow_runs[].id",
     ])?;
-    Ok(runs
-        .lines()
-        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-        .find(|id| {
-            gh(&[
-                "api",
-                &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
-                "--jq",
-                ".artifacts[] | select(.expired | not) | .id",
-            ])
-            .is_ok_and(|a| !a.trim().is_empty())
-        })
-        .map(str::to_string))
+    Ok(run_ids(&runs).find(|id| kept(conf, id)).map(str::to_string))
+}
+
+/// The newest green tests.yml runs on BRANCH that a push or the queue made, not a pull request's, up to
+/// `BRANCH_RUNS`, each with an unexpired `fleet-bin`. Why: a tip's own build is cancelled by the next push while main
+/// moves faster than tests.yml finishes (3 tips in a row on 2026-12-31, ar-13170), yet the build of an earlier main
+/// commit fits the tip whenever they share every input, which `fit` reads, so it is not guessed here.
+fn branch_runs(conf: &Conf, branch: &str) -> Result<Vec<String>, String> {
+    let repo = &conf.repo;
+    let runs = gh(&[
+        "api",
+        &format!("repos/{repo}/actions/workflows/tests.yml/runs?status=success&branch={branch}&per_page={BRANCH_RUNS}"),
+        "--jq",
+        r#".workflow_runs[] | select(.event != "pull_request") | .id"#,
+    ])?;
+    Ok(run_ids(&runs)
+        .filter(|id| kept(conf, id))
+        .map(str::to_string)
+        .collect())
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
