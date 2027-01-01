@@ -1,9 +1,11 @@
-//! Who spends each account now: the claudes running on it, each marked working or idle and
-//! weighed by its model, the sessions a dispatch pass is about to start (CLAUDE_ACCT_PENDING),
+//! Who spends each account now: the claudes running on it on every machine (this one's from /proc,
+//! the others' from the fleet state document), each marked working or idle and weighed by its
+//! model, the sessions a dispatch pass is about to start (CLAUDE_ACCT_PENDING),
 //! and the running and pending queue items each non-Claude source carries. The usage loop
 //! (fetch.rs) counts these into a row's live, working and cost.
 
 use super::core;
+use agent_core::fleet_state::{self, FleetState};
 use fleet_base::env_set;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -100,6 +102,57 @@ impl Weights {
                 }
             })
             .collect()
+    }
+
+    /// Every claude another machine runs on one of `accounts` (name, dir), marked and weighed as
+    /// `live` does this machine's: the rows of the fleet state document that name a `host`. A parked
+    /// row, a finished run's replay (`done`) and a vacated pane (`gone`) have no claude; a status
+    /// that could not be read is working, as in `mark_of`. A session on no listed account (the gateway) spends none.
+    fn on_others(&self, doc: &FleetState, accounts: &[(String, String)]) -> Vec<Life> {
+        doc.sessions()
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r["host"].as_str().is_some_and(|h| !h.is_empty()))
+            .filter(|r| r["harness"] == "claude")
+            .filter(|r| !matches!(r["activity"].as_str(), Some("parked" | "done" | "gone")))
+            .filter_map(|r| {
+                let (_, dir) = accounts.iter().find(|(n, _)| r["account"] == n.as_str())?;
+                let idle = matches!(r["activity"].as_str(), Some("idle" | "waiting"))
+                    || r["idle_min"].as_i64().is_some_and(|m| m > self.active_min);
+                Some(Life {
+                    dir: dir.clone(),
+                    mark: if idle { Mark::Idle } else { Mark::Working },
+                    weight: self.of(&r["model"].as_str().unwrap_or_default().to_lowercase()),
+                })
+            })
+            .collect()
+    }
+
+    /// The other machines' claudes from the state document at `file`, and why that count is short:
+    /// the document is missing or over `stale` seconds old, or a machine did not answer its pass.
+    /// Empty when every machine was read.
+    pub fn others(
+        &self,
+        file: &Path,
+        now: i64,
+        stale: i64,
+        accounts: &[(String, String)],
+    ) -> (Vec<Life>, String) {
+        match fleet_state::fresh(file, now, stale, fleet_state::TIMER) {
+            Ok(doc) => {
+                let silent: Vec<&str> = doc
+                    .silent()
+                    .iter()
+                    .filter_map(|s| s["host"].as_str())
+                    .collect();
+                let gap = match silent.is_empty() {
+                    true => String::new(),
+                    false => format!("no answer from {}", silent.join(", ")),
+                };
+                (self.on_others(&doc, accounts), gap)
+            }
+            Err(why) => (Vec::new(), why),
+        }
     }
 }
 
@@ -212,6 +265,7 @@ pub fn pending_harnesses() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_session_is_idle_when_its_registry_says_so_or_it_went_quiet() {
@@ -262,6 +316,105 @@ mod tests {
         assert_eq!(count(&lives, ""), (3.0, 2.0, 1.5));
         assert_eq!(count(&lives, "/a"), (1.0, 1.0, 1.0));
         assert_eq!(count(&lives, "/b"), (0.0, 0.0, 0.0));
+    }
+
+    /// One session as the state document has it: its host ("" for the machine that reads it).
+    fn doc_row(host: &str, account: &str, activity: &str, idle_min: i64, model: &str) -> String {
+        let host = match host {
+            "" => "null".to_string(),
+            h => format!("\"{h}\""),
+        };
+        format!(
+            r#"{{"host":{host},"account":"{account}","harness":"claude","activity":"{activity}","idle_min":{idle_min},"model":"{model}"}}"#
+        )
+    }
+
+    fn doc(at: i64, silent: &str, rows: &[String]) -> String {
+        format!(
+            r#"{{"generated_epoch":{at},"silent":[{silent}],"sessions":[{}]}}"#,
+            rows.join(",")
+        )
+    }
+
+    #[test]
+    fn the_other_machines_sessions_are_the_documents_rows_with_a_host() {
+        let s = Scratch::new("others");
+        let file = s.0.join("state.json");
+        let accounts = [
+            ("main".to_string(), String::new()),
+            ("alt".to_string(), "/alt".to_string()),
+        ];
+        let rows = [
+            doc_row("", "alt", "busy", 0, "claude-opus-5"), // this machine's: /proc has it
+            doc_row("b", "alt", "busy", 0, "claude-opus-5"),
+            doc_row("b", "alt", "shell", 20, "claude-sonnet-5"),
+            doc_row("b", "alt", "shell", 21, "claude-opus-5"), // silent past the active window
+            doc_row("b", "alt", "idle", 0, "claude-opus-5"),
+            doc_row("b", "alt", "parked", 0, "claude-opus-5"), // no claude runs in these three
+            doc_row("b", "alt", "done", 0, "claude-opus-5"),
+            doc_row("b", "alt", "gone", 0, "claude-opus-5"),
+            doc_row("b", "gateway", "busy", 0, "claude-opus-5"), // spends no account
+            doc_row("c", "main", "waiting", 0, "claude-opus-5"),
+        ];
+        write(&file, &doc(1000, "", &rows));
+        let (lives, gap) = WEIGHTS.others(&file, 1300, 300, &accounts);
+        assert_eq!(gap, "");
+        assert_eq!(count(&lives, "/alt"), (4.0, 2.0, 1.6));
+        assert_eq!(count(&lives, ""), (1.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn two_machines_count_an_account_alike_whichever_reads_it() {
+        let s = Scratch::new("two-hosts");
+        let (home, alt) = (s.0.join("home"), s.0.join("alt"));
+        let accounts = [("alt".to_string(), alt.display().to_string())];
+        // one machine: its own claudes in /proc, the other's in the state document
+        let cost = |name: &str, here: &[&str], there: &[&str]| {
+            let (proc, file) = (s.0.join(name), s.0.join(format!("{name}.json")));
+            for (i, model) in here.iter().enumerate() {
+                let p = proc.join((100 + i).to_string());
+                write(&p.join("comm"), "claude\n");
+                let env = format!("CLAUDE_CONFIG_DIR={}\0", alt.display());
+                write(&p.join("environ"), &env);
+                write(&p.join("cmdline"), &format!("claude\0--model\0{model}\0"));
+            }
+            let row = |host: &'static str| {
+                move |m: &&str| doc_row(host, "alt", "busy", 0, &format!("claude-{m}-5"))
+            };
+            let rows: Vec<String> = here
+                .iter()
+                .map(row(""))
+                .chain(there.iter().map(row("b")))
+                .collect();
+            write(&file, &doc(1000, "", &rows));
+            let (away, gap) = WEIGHTS.others(&file, 1000, 300, &accounts);
+            assert_eq!(gap, "");
+            let mut lives = WEIGHTS.live(&proc, &home, 1000);
+            assert_eq!(lives.len(), here.len(), "{name}: its own /proc");
+            lives.extend(away);
+            count(&lives, &accounts[0].1)
+        };
+        let (small, large) = (["opus"], ["opus", "opus", "sonnet"]);
+        assert_eq!(cost("a", &small, &large), (4.0, 4.0, 3.6));
+        assert_eq!(cost("b", &large, &small), (4.0, 4.0, 3.6));
+    }
+
+    #[test]
+    fn a_count_short_of_a_machine_says_why() {
+        let s = Scratch::new("others-gap");
+        let file = s.0.join("state.json");
+        let accounts = [("main".to_string(), String::new())];
+        let (lives, gap) = WEIGHTS.others(&file, 1000, 300, &accounts);
+        assert!(
+            lives.is_empty() && gap.starts_with("no state document at "),
+            "{gap}"
+        );
+        let rows = [doc_row("b", "main", "busy", 0, "claude-opus-5")];
+        write(&file, &doc(1000, r#"{"host":"c","why":"ssh"}"#, &rows));
+        let (lives, gap) = WEIGHTS.others(&file, 1000, 300, &accounts);
+        assert_eq!((lives.len(), gap.as_str()), (1, "no answer from c"));
+        let (lives, gap) = WEIGHTS.others(&file, 1301, 300, &accounts);
+        assert!(lives.is_empty() && gap.contains("old"), "{gap}");
     }
 
     #[test]

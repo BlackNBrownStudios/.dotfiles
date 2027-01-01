@@ -41,6 +41,10 @@ pub struct Reader<'a> {
     pub reserve: String,
     /// How long a measured session rate is kept, seconds.
     pub rate_ttl: i64,
+    /// The fleet state document, which has the other machines' sessions, and the age in seconds
+    /// past which it is stale.
+    pub fleet_state: PathBuf,
+    pub fleet_stale: i64,
 }
 
 /// The cache file's text when it is nonempty and written less than `ttl` seconds ago.
@@ -172,7 +176,8 @@ pub fn agy_usage(out: &str, stem: &str) -> Result<Value, String> {
 
 /// The Prometheus query of the measured session rate: week percent per working session-hour over
 /// the last 6 h, of the Claude accounts or of one source. Only the accounts the numerator has a
-/// 6h-old sample for count their working sessions.
+/// 6h-old sample for count their working sessions. The week is spent by every machine, so the
+/// published working cost counts every machine's sessions too (lives.rs `others`).
 pub fn rate_query(source: Option<&str>) -> String {
     let sel = match source {
         Some(s) => format!("account=\"{s}\""),
@@ -550,6 +555,14 @@ impl Reader<'_> {
             true => self.session_rate(nospend, None),
             false => String::new(),
         };
+        let (away, count_gap) = lives::WEIGHTS.others(
+            &self.fleet_state,
+            self.probe.now,
+            self.fleet_stale,
+            &self.accounts(),
+        );
+        let mut live = lives::WEIGHTS.live(&self.proc, &self.home, self.probe.now);
+        live.extend(away);
         Ok(Base {
             key: base_key(nospend),
             scaled,
@@ -563,7 +576,8 @@ impl Reader<'_> {
             } else {
                 Vec::new()
             },
-            lives: lives::WEIGHTS.live(&self.proc, &self.home, self.probe.now),
+            lives: live,
+            count_gap,
             rows: rows
                 .iter()
                 .map(|s| self.read_row(s, nospend, &claude_rate))
@@ -608,6 +622,7 @@ impl Reader<'_> {
             own: b.scaled[2..].to_vec(),
             spend: b.spend.clone(),
             lives: live,
+            count_gap: b.count_gap.clone(),
             srclive,
         })
     }
@@ -684,6 +699,10 @@ impl Reader<'_> {
             live,
             working,
             cost,
+            count_gap: match s.kind.as_str() {
+                "claude" => p.count_gap.clone(),
+                _ => String::new(), // its running items come from the queue, which every machine shares
+            },
             spend: p.spend.clone(),
             now: self.probe.now,
             reserve,
@@ -734,6 +753,7 @@ struct Pass {
     own: Vec<String>,
     spend: Value,
     lives: Vec<lives::Life>,
+    count_gap: String,
     srclive: Value,
 }
 
@@ -804,6 +824,8 @@ mod tests {
             slack: "5".into(),
             reserve: "10".into(),
             rate_ttl: 3600,
+            fleet_state: "/no/state.json".into(),
+            fleet_stale: 300,
         }
     }
 
