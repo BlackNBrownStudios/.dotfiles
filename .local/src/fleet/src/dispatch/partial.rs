@@ -158,9 +158,9 @@ fn open_prs(repo: &str, project: &str, fields: &str) -> HashMap<String, Value> {
 }
 
 /// The refs one list per repo answers, each with its PR's JSON: a read per PR was the top caller
-/// on the App's secondary limit, 3261 reads in 3 hours over 117 repo lists' worth of PRs (ar-13061). A list asks
-/// GitHub to work out each UNKNOWN mergeable, so a repo with two or more left is listed once more. A repo with
-/// one ref, a PR not open, and one still UNKNOWN are left to their own read.
+/// on the App's secondary limit, 2,224 reads in 2 hours (ar-13061). A list asks GitHub to work
+/// out each UNKNOWN mergeable, so a repo with two or more left is listed once more. A repo with one ref,
+/// a PR not open, and one still UNKNOWN are left to their own read.
 fn listed(refs: &[(String, String)], fields: &str) -> HashMap<String, String> {
     let mut repos: BTreeMap<&str, Vec<&(String, String)>> = BTreeMap::new();
     for r in refs {
