@@ -13,7 +13,7 @@
 //! said in the headline's next line, never left to read as an all-clear (comms-standard).
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::{Local, TimeZone};
 use serde::Serialize;
@@ -1217,18 +1217,10 @@ pub fn issues(md: &str) -> Vec<String> {
 /// personal one: the roots are tried in that order and the first link kept. Read from the
 /// directories' listings.
 fn drill_links(home: &Path) -> BTreeMap<String, String> {
-    let list = |dir: PathBuf| -> Vec<String> {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect()
-    };
     let notes = home.join(".notes");
     let mut out = BTreeMap::new();
     for root in ["lab/projects/current", "lab/bnb/projects/current"] {
-        for p in list(notes.join(root)) {
+        for p in agent_core::files::names(&notes.join(root)) {
             if !out.contains_key(&p) && notes.join(root).join(&p).join("summary.md").is_file() {
                 out.insert(p.clone(), format!("[[{root}/{p}/summary]]"));
             }

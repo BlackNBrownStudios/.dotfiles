@@ -1314,6 +1314,67 @@ fn a_levelled_ask_holding_a_board_row_cannot_wait_and_does_not_page() {
     assert_eq!(can_wait(&h), ["Ab2", "a4", "a5"]);
 }
 
+/// Dispatch's merge approval names no task or owner: the item names it, by `merge_ask:`. When
+/// that item works an access-hole or live-exposure row the ask cannot wait and pages no more than
+/// before; an ordinary levelled merge ask can wait.
+#[test]
+fn a_merge_ask_on_a_security_row_cannot_wait_and_an_ordinary_one_can() {
+    let mut st = state();
+    st["asks"] = json!([
+        {"id": "70JCeI", "project": "repo", "question": "Merge PR o/r#1 at 1ef8992?",
+         "kind": "approval", "judge_level": "fleet", "created": 1793894400},
+        {"id": "Plain1", "project": "repo", "question": "Merge PR o/r#2 at 2ab0000?",
+         "kind": "approval", "judge_level": "fleet", "created": 1793894400},
+    ]);
+    let review = |slug: &str, why: &str, ask: &str| {
+        let mut i = item(slug, State::Review, None);
+        i.item_text = format!("fix(net): close {slug} #why/{why} #high");
+        i.extra
+            .insert("merge_ask".into(), json!(format!("{ask} 1ef8992")));
+        i
+    };
+    let q = Queue {
+        items: vec![
+            review("ssh", "access-hole", "70JCeI"),
+            review("plain", "runtime-fault", "Plain1"),
+        ],
+        ..Default::default()
+    };
+    let h = build(Some(&st), Some(&q), None, None, NOW);
+    assert_eq!(can_wait(&h), ["Plain1"]);
+    let held = h
+        .needs
+        .iter()
+        .find(|n| n.id == "70JCeI")
+        .expect("70JCeI needs you");
+    assert_eq!(held.queue_item.as_deref(), Some("ssh"));
+    assert!(held.score.as_ref().unwrap().security);
+    assert!(!held.pages(), "a security row adds no page");
+    let plain = h.needs.iter().find(|n| n.id == "Plain1").unwrap();
+    assert_eq!(plain.queue_item.as_deref(), Some("plain"));
+    assert!(held.rank < plain.rank, "the security row ranks first");
+    // The item adds nothing to what an ask holds, so an unlevelled merge ask whose item has a
+    // queued dependent pages no more than before.
+    let mut st2 = st.clone();
+    st2["asks"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("judge_level");
+    let mut after = item("next", State::Queued, None);
+    after.deps = Some("ssh".into());
+    let mut q2 = q.clone();
+    q2.items.push(after);
+    let h = build(Some(&st2), Some(&q2), None, None, NOW);
+    let unlevelled = h.needs.iter().find(|n| n.id == "70JCeI").unwrap();
+    assert_eq!(unlevelled.holds(), "");
+    assert!(!unlevelled.pages());
+    // live-exposure is the other security reason.
+    let mut q = q;
+    q.items[1].item_text = "fix(net): close plain #why/live-exposure #urgent".into();
+    let h = build(Some(&st), Some(&q), None, None, NOW);
+    assert!(can_wait(&h).is_empty(), "{:?}", can_wait(&h));
+}
+
 #[test]
 fn the_human_only_kinds_come_from_kinds_json() {
     for kind in ["run", "decide", "check"] {

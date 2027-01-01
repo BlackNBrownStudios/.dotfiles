@@ -347,11 +347,12 @@ impl Need {
     }
 
     /// Whether it can wait a day: a levelled ask (`levelled`) that holds no board row
-    /// (`Score::rows`), or a session waiting on a plan approval. Needs you lists and counts it
-    /// like any row, ranked after the rows that cannot wait (`rank_needs`), and it never pages.
+    /// (`Score::rows`) and no security fix (`Score::security`), or a session waiting on a plan
+    /// approval. Needs you lists and counts it like any row, ranked after the rows that cannot
+    /// wait (`rank_needs`), and it never pages.
     pub fn can_wait(&self) -> bool {
         match self.kind {
-            Kind::Ask => self.levelled() && self.rows() == 0,
+            Kind::Ask => self.levelled() && self.rows() == 0 && !self.security(),
             Kind::Session => self.need == NeedKind::Plan,
             _ => false,
         }
@@ -365,6 +366,10 @@ impl Need {
 
     fn rows(&self) -> u64 {
         self.score.as_ref().map_or(0, |s| s.rows)
+    }
+
+    fn security(&self) -> bool {
+        self.score.as_ref().is_some_and(|s| s.security)
     }
 
     /// Whether the needs pager may page it: an ask that is not levelled and holds a session, a
