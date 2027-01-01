@@ -11,7 +11,7 @@ Rules for this repo only, read by every CLI (Claude through `CLAUDE.md`; Codex, 
 
 ## Operating model
 
-- Shared rules and MCP definitions for non-Claude tools: `~/.dotfiles-private/.config/rulesync-global/`, fanned out by `.config/codex/sync-ai-global-config.sh` (it skips Claude by design).
+- Shared rules and MCP definitions for non-Claude tools: `~/.dotfiles-private/.config/rulesync-global/`, fanned out by `agent-core ai-sync run` (it skips Claude by design; `agent-core autopull` runs it when a pull moves one of its inputs).
 - Runtime state stays in each tool's home (`~/.codex`, `~/.claude`, `~/.gemini`, `~/.config/opencode`) and in `~/.agent/`, never in this tree.
 
 ## Path-scoped rules
