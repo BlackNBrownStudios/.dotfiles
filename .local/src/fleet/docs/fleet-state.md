@@ -119,7 +119,7 @@ Labels live in `~/.agent/shepherd/labels/<session id>`, one per line, and nowher
 
 | Problem | Fix |
 | --- | --- |
-| A window keeps a stage after its session ended | The next tick clears any window carrying `@fleet_stage` that no session claims; check `fleet-state.timer` is running |
+| The agent panel shows no stage or labels, or an ended session's | Run `fleet-sessions store windows` there and read its error; if `~/.local/state/fleet/state.json` is old, check `fleet-state.timer` on the lease holder |
 | The phone widget says `<chip>: the chip printed nothing` | Run that chip by hand (`.config/waybar/<chip>.sh`): it crashed or printed no JSON |
 | The Sessions card lists Missing machines, its count `-` when no session was read | The lease holder could not read that machine. From the holder (`kblab lease show`), `ssh <host> true`: on `Permission denied`, authorize the holder's key with home-config `authorized_keys_extra`; on a timeout the machine is down or asleep |
 | A chain chip reads `?`, its hover `the newest summary/bar is <N>m old` | The lease holder stopped sending the bar: check `agent-mqtt-bar.timer` (`agent-mqtt-publish --bar`, every minute) there |
