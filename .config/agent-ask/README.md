@@ -186,7 +186,7 @@ resume: /bug-bash resume
 parked_until:             # set by agent-web's Park button (or `expire`'s idle park): UTC, the ask is off the boards until then
 parked_at:
 parked_by:                # idle when `expire` parked it (its next idle return cancels it), batch on an ask the retired batch park took; a hand park drops it
-about_pr:                 # the one PR an item-less asker's question names: its session reads NEEDS until answered
+about_pr:                 # the one PR the question names: the session on it reads NEEDS until answered
 blocker:                  # set by post --blocker: <owner/repo>:<cause>, shared by every session it stops
 claude_session:           # one line per waiting session, the asker first (a shared blocker adds the rest)
 reopen:                   # one line per session reopen-on-answer restarts

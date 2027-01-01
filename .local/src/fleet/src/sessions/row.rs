@@ -163,6 +163,8 @@ pub struct Asks {
     pub heavy: bool,
     /// How many of `ids` are parked.
     pub parked: usize,
+    /// How many of `ids`, not parked, a session outside the item filed (outside_of).
+    pub outside: usize,
     /// `<slug>=<ask id>` of each item running here that waits on one of `ids` (asks_waited).
     pub waited: Vec<String>,
 }
@@ -223,6 +225,7 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
         }
     }
     let parked = facts::parked_of(&p.pending, &ids.join(","));
+    let outside = facts::outside_of(&p.pending, &p.live, &item, r.sid, &ids);
     let waited = facts::asks_waited(&p.pending, &p.live, &item, &ids);
     Asks {
         item,
@@ -230,6 +233,7 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
         ids,
         heavy,
         parked,
+        outside,
         waited,
     }
 }
@@ -536,6 +540,7 @@ mod tests {
             "H1 is handed on; sorted, each once"
         );
         assert_eq!((a.own, a.parked, a.heavy), (5, 1, true));
+        assert_eq!(a.outside, 1, "T1, which sid-x filed");
         assert_eq!(a.waited, ["it=A1"], "a run of its own posted it");
         let mut r = ask_row();
         r.local = false;

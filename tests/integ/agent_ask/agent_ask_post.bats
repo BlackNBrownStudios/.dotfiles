@@ -85,13 +85,14 @@ load 'common'
   id="$(CLAUDE_CODE_SESSION_ID=sid-5 post demo 'rework o/r#8053 or keep it as built?')"
   grep -qx 'about_pr: o/r#8053' "$HOME/.agent/asks/demo/$id.md"
   grep -qx 'task: ' "$HOME/.agent/asks/demo/$id.md"
-  # negative controls: two PRs, a post with no session, an asker that runs an item of its own
+  # negative controls: two PRs, a post with no session
   id="$(CLAUDE_CODE_SESSION_ID=sid-6 post demo 'rework o/r#8053 or o/r#7 in two parts?')"
   run ! grep '^about_pr:' "$HOME/.agent/asks/demo/$id.md"
   id="$(CLAUDE_CODE_SESSION_ID='' post demo 'rework o/r#8053 from scratch?')"
   run ! grep '^about_pr:' "$HOME/.agent/asks/demo/$id.md"
   id="$(AGENT_QUEUE_ITEM=mine CLAUDE_CODE_SESSION_ID=sid-8 post demo 'rework o/r#8053 as a module?')"
-  run ! grep '^about_pr:' "$HOME/.agent/asks/demo/$id.md"
+  # an asker that runs an item of its own records both: task: the item that asked, about_pr: the PR
+  grep -qx 'about_pr: o/r#8053' "$HOME/.agent/asks/demo/$id.md"
   grep -qx 'task: mine' "$HOME/.agent/asks/demo/$id.md"
 }
 

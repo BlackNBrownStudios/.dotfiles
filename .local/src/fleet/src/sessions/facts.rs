@@ -124,6 +124,29 @@ fn own_list(rel: &str, kinds: &[&str]) -> Option<String> {
         .then(|| rest.split(' ').next().unwrap_or("").to_string())
 }
 
+/// How many of `ids` a session outside the item filed, the parked ones left to parked_of: none of an ask's
+/// sessions is `me` or a run of an item running here (`rel`, `own:`). Only its asker can drop or reroute
+/// such an ask, so this session is not nudged about it (needs_nudge, ar-13235).
+pub fn outside_of(pending: &str, items: &str, rel: &str, me: &str, ids: &[String]) -> usize {
+    let own = own_list(rel, &["own"]).unwrap_or_default();
+    let items = values(items);
+    let mut runs: HashSet<&str> = owned(&items, &own)
+        .flat_map(|i| i.at("sessions").as_str().unwrap_or("").split(' '))
+        .collect();
+    runs.insert(me);
+    let lines: Vec<Vec<&str>> = records(pending).map(|l| l.split('\t').collect()).collect();
+    ids.iter()
+        .filter(|id| {
+            let mut asked = lines
+                .iter()
+                .filter(|c| c.get(1) == Some(&id.as_str()))
+                .peekable();
+            asked.peek().is_some()
+                && asked.all(|c| !runs.contains(c[0]) && c.get(2).is_none_or(|u| u.is_empty()))
+        })
+        .count()
+}
+
 /// The live items (JSON lines) whose slug is in `own` (`a,b`).
 fn owned<'a>(items: &'a [Value], own: &'a str) -> impl Iterator<Item = &'a Value> {
     items.iter().filter(move |i| {
@@ -633,6 +656,16 @@ mod tests {
         let p = "sid-out\tPr1\t\t\to/R#8\nsid-out\tPr2\t\t\to/r#80\nsid-run\tPr3\t\t\to/r#8\n";
         assert_eq!(of(p, ""), "Pr1\n");
         assert_eq!(of(p, "validate"), "");
+        // filed outside the item: not its own, its earlier run's, a parked one, or one it also waits on
+        let p = "sid-out\tOut\t\ta\nsid-me\tMine\t\t\nsid-run\tRun\t\ta\nsid-out\tPark\t2999-01-01T00:00:00Z\ta\nsid-out\tBoth\t\t\nsid-me\tBoth\t\t\n";
+        let it = r#"{"slug":"a","sessions":"sid-run sid-me"}"#;
+        let n = |rel: &str, ids: &[&str]| {
+            let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+            outside_of(p, it, rel, "sid-me", &ids)
+        };
+        assert_eq!(n("own:a", &["Out", "Mine", "Run", "Park", "Both"]), 1);
+        assert_eq!(n("own:a", &["Mine", "Run", "Park", "Both", "Gone"]), 0);
+        assert_eq!(n("-", &["Mine"]), 0);
         // every ask an item's run posts names the item: a live or a later run's stays its own (ar-4650)
         let p = "sid-live\tLive1\t\ta\nsid-x\tLive1\t\ta\nsid-new\tNew1\t\ta\n";
         let panel = r#"{"session_id":"sid-live"}"#;

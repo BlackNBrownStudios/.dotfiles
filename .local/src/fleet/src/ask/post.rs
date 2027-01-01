@@ -1119,14 +1119,11 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     Ok(p)
 }
 
-/// The PR a session's question is about, when the asker runs no item: the session on that PR then reads as
-/// waiting on the answer (facts::item_asks, ar-13235). Its own field, not `task:`, which names the item that
+/// The PR a session's question is about, whoever asks: the session on that PR then reads as waiting on the
+/// answer (facts::item_asks, ar-13235). Its own field, not `task:`, which names the item that
 /// asked: dispatch would park the PR's item on the ask, and a resume would be filed on its row.
 fn about_pr(p: &Post) -> Option<String> {
-    if p.owner.is_empty() || p.file_answer || !p.task.is_empty() {
-        return None;
-    }
-    if !var("AGENT_QUEUE_ITEM").is_empty() {
+    if p.owner.is_empty() || p.file_answer {
         return None;
     }
     let here = agent_core::forge::remote::origin_repo(".");

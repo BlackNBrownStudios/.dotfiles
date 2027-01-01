@@ -322,6 +322,11 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
   [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask For1' ]
+  # another session's ask, so the shepherd sends no nudge about it; the session's own beside it still counts
+  [ "$(jq -c '[.asks, .outside_asks]' <<<"$output")" = '[1,1]' ]
+  sed -i "s/^claude_session: .*/claude_session: $(jq -r .session_id <<<"$output")/" "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -c '[.asks, .outside_asks]' <<<"$output")" = '[1,0]' ]
 }
 
 @test "end to end: a session whose own ask the human parked waits on the human's later step: NEEDS, never STALLED, and its window reopens on the answer (ar-7872)" {

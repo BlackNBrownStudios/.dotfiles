@@ -48,6 +48,7 @@ pub const CELLS: &[&str] = &[
     "dlive",
     "landers",
     "parkn",
+    "outn",
     "wend",
     "askids",
     "askfor",
@@ -679,6 +680,7 @@ const COLS: &[Col] = {
         Or("parkn", "0"),
         WaitProject,
         Or("iat", "-"),
+        Or("outn", "0"),
     ]
 };
 
