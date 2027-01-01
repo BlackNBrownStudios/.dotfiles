@@ -63,7 +63,7 @@ mod tests {
             "journalctl --file x",
             "systemctl status x.service",
             "systemctl list-units",
-            "systemd-run --user --scope cargo build --wait",
+            "systemd-run --user --scope --expand-environment=no cargo build --wait",
             "systemd-run --user make",
             "grep journalctl -f notes",
             "vim journalctl -f",

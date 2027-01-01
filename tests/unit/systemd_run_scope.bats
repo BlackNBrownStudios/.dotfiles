@@ -18,6 +18,7 @@ scan() {
     FNR == 1 { if (open) flush() }
     /^[[:space:]]*(#|\/\/)/ { next }
     open && (/^[[:space:]]*$/ || FNR - start > 6) { flush() }
+    /^[[:space:]]*"systemd-run"[[:space:]]*=>/ { next }
     /systemd-run/ { if (open) flush(); open = 1; file = FILENAME; start = FNR; scope = 0; expand = 0 }
     open { if ($0 ~ /--scope([^-[:alnum:]_]|$)/) scope = 1; if ($0 ~ /--expand-environment=no/) expand = 1 }
     END { if (open) flush() }
@@ -30,6 +31,7 @@ scan() {
   printf '%s\n' 'let mut c = Command::new("systemd-run");' 'c.args([' '    "--user",' '    "--scope",' '    "--quiet",' ']);' >"$d/bad.rs"
   printf '%s\n' 'systemd-run --user --scope --expand-environment=no --quiet true' \
     'let a = vec![' '    "systemd-run",' '    "--scope",' '    "--expand-environment=no",' '];' \
+    '' '"systemd-run" => {' '    !has("--scope")' '}' '' \
     '# a comment naming systemd-run --scope' 'systemd-run --user --unit x --collect true' '' 'set --scope "$2"' >"$d/ok.sh"
   run scan "$d/bad.sh" "$d/bad.rs" "$d/ok.sh"
   assert_output "$d/bad.sh:2"$'\n'"$d/bad.rs:1"
