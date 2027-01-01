@@ -1,6 +1,6 @@
 //! The worker rows of a pass: every fleet worker's panel rows, read in one walk of the roster
 //! (FLEET_HOSTS_JSON when the caller holds it, else `hosts::list`), less this machine
-//! (FLEET_HOST). Each peer's ssh call (`worker_panel::argv`) starts at once and each is read in
+//! (FLEET_HOST). Each peer's ssh call (`worker_rows::argv`) starts at once and each is read in
 //! roster order. A peer's exit code decides its
 //! rows: 0 hands them on; 3 hands them on too and marks the pass blind (`agent-panel@<host>` in
 //! CACHE/unreadable, `+` in CACHE/blind); any other drops them and writes `{host, why}` to
@@ -26,7 +26,7 @@
 
 use super::append;
 use crate::hosts;
-use crate::sessions::worker_panel::{self, GAP};
+use crate::worker_rows::{self, GAP};
 use fleet_base::json::Value;
 use std::io::Read;
 use std::os::unix::process::ExitStatusExt;
@@ -104,7 +104,7 @@ fn start<'s>(
     secs: &str,
     roster: &[Value],
 ) -> Result<Peer<'s>, String> {
-    let argv = worker_panel::argv(name, secs, roster)
+    let argv = worker_rows::argv(name, secs, roster)
         .map_err(|rc| format!("could not be called (exit {rc})"))?;
     let t0 = Instant::now();
     let mut ch = fleet_base::spawn(
@@ -141,7 +141,7 @@ fn reap(peer: Peer<'_>, name: &str, cpu: &mut u64, prof: Option<&Path>) -> (i32,
         profile(p, name, wall.as_millis(), used);
     }
     *cpu += used;
-    let rows: String = worker_panel::named(name, &String::from_utf8_lossy(&buf))
+    let rows: String = worker_rows::named(name, &String::from_utf8_lossy(&buf))
         .iter()
         .map(|r| r.to_json() + "\n")
         .collect();

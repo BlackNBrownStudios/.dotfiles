@@ -7,10 +7,7 @@
 //! object goes through as it came. fleet-sessions reads them in gitfacts.rs (worker_git_facts),
 //! probes.rs (live_wait, detached_gate, gate_log_idle) and stops.rs.
 //!
-//! On the machine that asks, [`argv`] is the one call to a worker, [`named`] its rows under the
-//! worker's name, and [`row_of`] the one row of a session on whichever worker it is live. The call
-//! needs agent-core on the worker at a build that has the verb: an older one reads as a worker that
-//! did not answer, until its next pull.
+//! The machine that asks is `worker_rows.rs`.
 //!
 //! - `git`: `{in: "gone"}` when the cwd is missing, `{in: 0}` outside git, else `{in: 1, main,
 //!   origin, branch, head, upstream, unpushed, ahead, based, head_at, ahead_paths, dirty}`. `main` is
@@ -23,7 +20,7 @@
 
 use super::{conf, empty_wakes, probes, waits};
 use crate::checkout_work as work;
-use crate::{claude_end::claude_end, host_ssh, hosts, rc_of};
+use crate::{claude_end::claude_end, rc_of, worker_rows::GAP};
 use agent_core::forge::remote;
 use agent_core::merge_proof::merge_proof_ref;
 use fleet_base::json::{self, Value};
@@ -32,9 +29,6 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-
-/// The exit code agent-panel's read gives for a read with a gap: its rows still print.
-pub const GAP: i32 = 3; // mechanism: agent-panel's exit code, its README's contract
 
 /// Rows built at once: one at a time, the workstation's 71 rows took 22.8 s of a razer pass, and
 /// razer's ticks ran past fleet-state.service's 120 s timeout (2026-12-08, ar-8353).
@@ -49,105 +43,6 @@ const CMD_MAX: usize = 500; // limit(size): bounds one row's size, no work waits
 
 /// The transcript lines [`claude_end`] reads.
 const END_LINES: usize = 100; // mechanism: claude_end's own window
-
-// The side that asks.
-
-/// The call that reads `worker`'s rows, for the caller to start: `Err` is the exit when `roster` has
-/// no such worker. It ends after `secs` on the worker, as exit 124.
-pub fn argv(worker: &str, secs: &str, roster: &[Value]) -> Result<Vec<String>, i32> {
-    let logs = crate::env_set("FLEET_GATE_LOGS").map(|l| format!("FLEET_GATE_LOGS={l}"));
-    let cmd = logs
-        .into_iter()
-        .chain(["timeout", secs, "agent-core", "hosts", "worker-panel"].map(String::from))
-        .collect();
-    host_ssh::argv(worker, cmd, &host_ssh::Env::from_env(), Some(roster))
-}
-
-/// The rows in `text` under `worker`'s name: `host`, and the target as
-/// `<host>@<server>/<session>:<window>`, which names no tmux server here.
-pub fn named(worker: &str, text: &str) -> Vec<Value> {
-    text.lines()
-        .filter_map(json::parse)
-        .filter(|r| matches!(r, Value::Obj(_)))
-        .map(|mut r| {
-            let target = format!("{worker}@{}", r.str_at("target"));
-            r.put("host", json::text(worker));
-            r.put("target", Value::Str(target));
-            r
-        })
-        .collect()
-}
-
-/// `worker`'s rows, none when it did not answer.
-fn rows(worker: &str, secs: &str, roster: &[Value]) -> Vec<Value> {
-    let Ok(argv) = argv(worker, secs, roster) else {
-        return Vec::new();
-    };
-    let mut c = Command::new(&argv[0]);
-    c.args(&argv[1..])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    match fleet_base::output(&mut c) {
-        Ok(o) if matches!(rc_of(o.status), 0 | GAP) => {
-            named(worker, &String::from_utf8_lossy(&o.stdout))
-        }
-        _ => Vec::new(),
-    }
-}
-
-/// Where a session's row is: read already, or for these workers to say.
-enum Lookup {
-    Found(Value),
-    Ask(Vec<String>),
-}
-
-fn has(r: &Value, sid: &str) -> bool {
-    r.at("session_id").as_str() == Some(sid)
-}
-
-/// Session `sid` in the published panel `doc`: a fresh one answers and leaves only the workers it names
-/// `silent` to ask; with none fresh every worker of `roster` is. Never this machine, `me`.
-fn lookup(sid: &str, me: &str, doc: Option<&Value>, roster: &[Value]) -> Lookup {
-    let mut ask: Vec<String> = match doc {
-        Some(doc) => {
-            let found = doc.at("rows").items().iter();
-            if let Some(r) = found
-                .into_iter()
-                .find(|r| has(r, sid) && r.str_at("host") != me)
-            {
-                return Lookup::Found(r.clone());
-            }
-            doc.at("silent").items().iter().map(Value::text).collect()
-        }
-        None => roster.iter().map(|h| h.at("name").text()).collect(),
-    };
-    ask.retain(|n| !n.is_empty() && n != me);
-    Lookup::Ask(ask)
-}
-
-/// The row of session `sid` on whichever worker it is live, None when none has it. The workers
-/// [`lookup`] leaves are asked all at once, so a slow one costs its own read and never the sum.
-pub fn row_of(sid: &str) -> Option<Value> {
-    let roster = hosts::roster();
-    let doc = hosts::panel_snapshot().iter().find_map(|d| json::parse(d));
-    let ask = match lookup(sid, &hosts::this_host(), doc.as_ref(), &roster) {
-        Lookup::Found(r) => return Some(r),
-        Lookup::Ask(ask) => ask,
-    };
-    let secs = hosts::panel_secs();
-    std::thread::scope(|s| {
-        let reads: Vec<_> = ask
-            .iter()
-            .map(|n| s.spawn(|| rows(n, &secs, &roster)))
-            .collect();
-        reads
-            .into_iter()
-            .flat_map(|r| r.join().unwrap_or_default())
-            .find(|r| has(r, sid))
-    })
-}
-
-// The worker.
 
 /// `agent-core hosts worker-panel`.
 pub fn main() -> i32 {
@@ -356,40 +251,6 @@ fn wait(cwd: &str, pid: &str, target: &str, panel: &str, snap: &probes::Snap) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_workers_rows_carry_its_name_and_a_line_that_is_no_object_is_dropped() {
-        let text = "{\"session_id\":\"s1\",\"target\":\"default/a:1\"}\nnoise\n[1]\n{\"session_id\":\"s2\"}\n";
-        let got: Vec<String> = named("razer", text).iter().map(Value::to_json).collect();
-        assert_eq!(
-            got,
-            [
-                r#"{"session_id":"s1","target":"razer@default/a:1","host":"razer"}"#,
-                r#"{"session_id":"s2","host":"razer","target":"razer@"}"#,
-            ]
-        );
-    }
-
-    #[test]
-    fn a_row_is_read_from_the_fresh_panel_and_only_the_silent_workers_are_asked() {
-        // found -> its target; not found -> the workers to ask, comma joined
-        let at = |sid: &str, doc: Option<&str>| {
-            let roster =
-                json::values("{\"name\":\"hub\"}\n{\"name\":\"razer\"}\n{\"name\":\"hp\"}\n");
-            let doc = doc.and_then(json::parse);
-            match lookup(sid, "hub", doc.as_ref(), &roster) {
-                Lookup::Found(r) => r.str_at("target").to_string(),
-                Lookup::Ask(a) => format!("ask {}", a.join(",")),
-            }
-        };
-        let doc = r#"{"rows":[{"session_id":"s1","host":"razer","target":"razer@lab/a:1"},
-            {"session_id":"s2","host":"hub","target":"hub@lab/b:1"}],"silent":["hp","hub"]}"#;
-        assert_eq!(at("s1", Some(doc)), "razer@lab/a:1");
-        // This machine's own row, and its own name among the silent, are never a worker's.
-        assert_eq!(at("s2", Some(doc)), "ask hp");
-        assert_eq!(at("s9", Some(r#"{"rows":[],"silent":[]}"#)), "ask ");
-        assert_eq!(at("s1", None), "ask razer,hp");
-    }
 
     #[test]
     fn a_remotes_credential_stays_on_the_worker() {

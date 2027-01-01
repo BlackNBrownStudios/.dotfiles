@@ -163,7 +163,7 @@ impl Conf {
             assess: which("fleet-assess").map_or_else(|| bin("fleet-assess"), text),
             main_cache: ENV.value("MAIN_CACHE"),
             worktrees: crate::checkout_work::worktrees(),
-            panel_secs: crate::hosts::panel_secs(),
+            panel_secs: crate::hosts::PANEL_SECS.into(),
             map: ENV.value("SO_PROJECT_MAP"),
             gated_re: crate::planlinks::BOARD_GATED_RE.into(),
             edit_re: agent_core::transcript::edit_tools_re(),

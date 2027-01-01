@@ -2,11 +2,11 @@
 //! that row sits in a dialog, whether a Claude process holds it, its transcript and what that
 //! records (the directory it started in, the branch it last ran on), and the registry's titles.
 //! The transcript lookup and the live-process read are agent-core's (`session::transcript`,
-//! `live`); the workers' rows are sessions/worker_panel.rs's.
+//! `live`); the workers' rows are worker_rows.rs's.
 
 use super::sys::{self, Opt};
 use crate::session_registry::file;
-use crate::sessions::worker_panel::row_of;
+use crate::worker_rows::row_of;
 use fleet_base::json::{self, Value};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;

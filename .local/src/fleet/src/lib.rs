@@ -134,6 +134,7 @@ pub mod wake_signal;
 pub mod wave_roll;
 pub mod web_check;
 pub mod wind_down;
+pub mod worker_rows;
 pub mod wt;
 
 /// How long a job's GitHub reads may wait out a rate limit (`GH_APP_WAIT_UNTIL`, .local/bin/gh): a spent budget

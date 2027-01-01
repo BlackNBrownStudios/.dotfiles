@@ -22,7 +22,6 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The characters of the wake's words a log line names.
 pub(crate) const WAKE_WORDS: usize = 160; // mechanism: a log line's width, not a limit on work
@@ -257,10 +256,8 @@ pub fn wake_holder(why: &str) {
     let Some(h) = live().then(other_holder).flatten() else {
         return;
     };
-    let Ok(at) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-        return;
-    };
-    let (me, at) = (hosts::this_host(), at.as_nanos().to_string());
+    let at = clock::since_epoch().as_nanos().to_string();
+    let me = hosts::this_host();
     let why = format!("{me}: {why}");
     unit(
         HOLDER_UNIT_SECS,
@@ -434,7 +431,7 @@ mod tests {
         let (events, mark) = (d.join("events"), d.join(".events-run"));
         fs::create_dir(&events).unwrap();
         let at = |f: &Path, secs: u64| {
-            let t = UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
             let f = File::create(f).unwrap();
             f.set_modified(t).unwrap();
         };

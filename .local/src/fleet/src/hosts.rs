@@ -1,8 +1,8 @@
 //! The fleet roster: home-config's `ansible/inventory.yml` read as the fleet's hosts, its fetch, and
 //! the worker panel file. The ssh path is `host_ssh.rs`, the panel's read and walk
-//! `sessions/worker_panel.rs` and `sessions/collect/remote.rs`, the verbs `core_cli/hosts.rs`.
+//! `worker_rows.rs` and `sessions/collect/remote.rs`, the verbs `core_cli/hosts.rs`.
 //!
-//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS and _FH_PANEL_SECS) are [`DEFAULTS`];
+//! The defaults (FLEET_HOSTS_GROUP and FLEET_CI_HOSTS_GROUP) are [`DEFAULTS`];
 //! [`Cfg::from_env`] reads each from the environment and falls back to it, so a Rust caller
 //! (fleet-bench's worktrees op) reads the roster with no bash.
 
@@ -123,33 +123,34 @@ pub struct Timing {
 }
 
 /// Each roster setting's environment name and default.
-pub const DEFAULTS: [(&str, &str); 4] = [
+pub const DEFAULTS: [(&str, &str); 2] = [
     ("FLEET_HOSTS_GROUP", "fleet_workers"),
     // home-config's group of hosts that run CI
     ("FLEET_CI_HOSTS_GROUP", "ci_hosts"),
-    // seconds a fetch may take before the roster stays as last fetched
-    ("FLEET_FETCH_SECS", "20"),
-    // seconds a worker's panel read may run, which a `ran past` note names
-    ("_FH_PANEL_SECS", "45"),
 ];
 
-/// A roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence.
 /// The prefix of what the roster reads say (`crate::said`).
 const TOOL: &str = "fleet-hosts";
+/// A roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence.
 const ROSTER_FRESH_SECS: u64 = 900; // mechanism: a roster younger than one pass cadence is read as it is
 /// Seconds after a failed fetch before a read tries again.
 const ROSTER_RETRY_SECS: u64 = 60; // mechanism: one retry a minute
+/// What a roster read fetches by.
+pub const TIMING: Timing = Timing {
+    fetch_secs: FETCH_SECS,
+    max_secs: ROSTER_FRESH_SECS,
+    retry_secs: ROSTER_RETRY_SECS,
+};
+
+/// Seconds a fetch may take before the roster stays as last fetched.
+pub const FETCH_SECS: u64 = 20; // mechanism: a roster that cannot fetch in time is read as it is
+/// The seconds a worker's panel read may run, which a `ran past` note names: fleet-sessions' walk, a
+/// dispatch pass and an ask's lookup bound it alike. Text, as `timeout`'s argument.
+pub const PANEL_SECS: &str = "45"; // mechanism: a worker past it reads as silent until the next walk
 
 /// The default of the setting named `name`.
 pub fn default_of(name: &str) -> Option<&'static str> {
     crate::table_default(&DEFAULTS, name)
-}
-
-/// The seconds a worker's panel read may run: `_FH_PANEL_SECS` from the environment when set, else its
-/// default, so fleet-sessions' walk and a dispatch start bound it alike with no bash export.
-pub fn panel_secs() -> String {
-    crate::env_set("_FH_PANEL_SECS")
-        .unwrap_or_else(|| default_of("_FH_PANEL_SECS").unwrap_or_default().to_string())
 }
 
 /// What the roster verbs read from the environment.
@@ -158,8 +159,6 @@ pub struct Cfg {
     pub inventory: Option<PathBuf>,
     pub group: String,
     pub ci_group: String,
-    /// Err names the time variable that is not a whole number of seconds.
-    pub timing: Result<Timing, String>,
 }
 
 /// The variable's value, else its default.
@@ -170,12 +169,6 @@ fn env_or(k: &str) -> String {
     }
 }
 
-fn env_secs(k: &str) -> Result<u64, String> {
-    let v = env_or(k);
-    v.parse()
-        .map_err(|_| format!("{k} is {v}, not a whole number of seconds"))
-}
-
 impl Cfg {
     pub fn from_env() -> Cfg {
         Cfg {
@@ -184,13 +177,6 @@ impl Cfg {
                 .map(PathBuf::from),
             group: env_or("FLEET_HOSTS_GROUP"),
             ci_group: env_or("FLEET_CI_HOSTS_GROUP"),
-            timing: (|| {
-                Ok(Timing {
-                    fetch_secs: env_secs("FLEET_FETCH_SECS")?,
-                    max_secs: ROSTER_FRESH_SECS,
-                    retry_secs: ROSTER_RETRY_SECS,
-                })
-            })(),
         }
     }
 }
@@ -362,13 +348,7 @@ pub fn text(cfg: &Cfg) -> Option<String> {
         );
         return None;
     };
-    match &cfg.timing {
-        Ok(t) => fresh(&hc, &rf, t),
-        Err(e) => {
-            crate::said::say(TOOL, e);
-            return None;
-        }
-    }
+    fresh(&hc, &rf, &TIMING);
     let out = fleet_base::output(
         agent_core::forge::remote::git_cmd(&hc, &["show", &format!("{rf}:ansible/inventory.yml")])
             .stdin(Stdio::null())
@@ -1040,10 +1020,7 @@ all:
     #[test]
     fn each_setting_has_one_default_and_an_unknown_name_has_none() {
         assert_eq!(default_of("FLEET_HOSTS_GROUP"), Some("fleet_workers"));
-        assert_eq!(default_of("FLEET_FETCH_SECS"), Some("20"));
-        assert!(DEFAULTS
-            .iter()
-            .all(|(k, v)| !k.ends_with("_SECS") || v.parse::<u64>().is_ok()));
+        assert_eq!(default_of("FLEET_CI_HOSTS_GROUP"), Some("ci_hosts"));
         assert_eq!(default_of("FLEET_NOT_A_SETTING"), None);
     }
 
@@ -1056,7 +1033,6 @@ all:
             inventory: Some(inv),
             group: "fleet_workers".into(),
             ci_group: "ci_hosts".into(),
-            timing: Err(String::new()),
         };
         assert_eq!(names(&cap(&cfg)), ["here"]);
         assert_eq!(ci_only(&cfg, "fleet_workers", "ci_hosts"), ["builder"]);
