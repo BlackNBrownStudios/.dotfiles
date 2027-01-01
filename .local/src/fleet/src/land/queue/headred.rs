@@ -43,24 +43,24 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
     let runs = match merge_group_runs(pr).and_then(|runs| entry_runs(&runs, base, n, pushed)) {
         Ok(runs) if runs.is_empty() => {
             return Some(why(format!(
-                "removed {} at {last}, its merge_group runs not found",
-                times(reds.1.len())
+                "{}, its merge_group runs not found",
+                removed(reds.1.len(), last)
             )))
         }
         Ok(runs) => runs,
         Err(e) => {
             return Some(why(format!(
-                "removed {} at {last}, its merge_group runs unread: {}",
-                times(reds.1.len()),
+                "{}, its merge_group runs unread: {}",
+                removed(reds.1.len(), last),
                 lastline(&e)
             )))
         }
     };
     let read: Vec<(String, String, Run)> = runs
         .into_iter()
-        .map(|(entry, run)| {
+        .map(|(entry, run, concl)| {
             let v = run_jobs(pr, &run, ".jobs")
-                .and_then(|jobs| run_verdict(&jobs))
+                .and_then(|jobs| run_verdict(&jobs, &concl))
                 .unwrap_or_else(|e| Run::Red(format!("jobs unread: {}", lastline(&e))));
             (entry, run, v)
         })
@@ -70,18 +70,16 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
             emit(format!("merge: #{n}'s queue removals at this head failed no job past checkout in their merge_group runs ({}): {cut} entr{} only cancelled (a queue restart) and {stall} stopped at checkout by a fetch stall, both the runner's fault, so it is enqueued once more", read.iter().map(|r| r.1.as_str()).collect::<Vec<_>>().join(", "), if cut == 1 { "y" } else { "ies" }));
             None
         }
-        Verdict::Refuse(what) => Some(why(format!(
-            "removed {} at {last}; {what}",
-            times(reds.1.len())
-        ))),
+        Verdict::Refuse(what) => Some(why(format!("{}; {what}", removed(reds.1.len(), last)))),
     }
 }
 
-fn times(k: usize) -> String {
+/// "removed at LAST", or "removed K times, last at LAST" for more than one removal.
+fn removed(k: usize, last: &str) -> String {
     if k == 1 {
-        "once".into()
+        format!("removed at {last}")
     } else {
-        format!("{k} times")
+        format!("removed {k} times, last at {last}")
     }
 }
 
@@ -146,8 +144,10 @@ fn verdict(runs: &[(String, String, Run)]) -> Verdict {
     }
 }
 
-/// The Run of JOBS (`gh run view --json jobs -q .jobs`).
-fn run_verdict(jobs: &str) -> Result<Run, String> {
+/// The Run of JOBS (`gh run view --json jobs -q .jobs`) of a run that concluded CONCL. Only a run that itself
+/// concluded cancelled is a Cut: a failed or timed-out run with no job past checkout to name (no jobs, a job killed at
+/// `timeout-minutes` read cancelled) failed on its own, so it stays red.
+fn run_verdict(jobs: &str, concl: &str) -> Result<Run, String> {
     let red = code_red_jobs(jobs)?;
     if !red.is_empty() {
         return Ok(Run::Red(red));
@@ -157,7 +157,15 @@ fn run_verdict(jobs: &str) -> Result<Run, String> {
         matches!(j.at("conclusion").as_str(), Some("failure" | "timed_out"))
             && stopped_at_checkout(j)
     });
-    Ok(if stalled { Run::Stall } else { Run::Cut })
+    Ok(if stalled {
+        Run::Stall
+    } else if concl == "cancelled" {
+        Run::Cut
+    } else {
+        Run::Red(format!(
+            "the run concluded {concl} with no job past checkout to name"
+        ))
+    })
 }
 
 /// The failed or timed-out jobs of a run (`gh run view --json jobs -q .jobs`) that got past checkout, joined by
@@ -200,13 +208,14 @@ fn stopped_at_checkout(job: &Value) -> bool {
 }
 
 /// The PR's merge_group runs (`gh-readonly-queue/BASE/pr-N-`, every workflow) created at or after PUSHED that did
-/// not pass, as (head branch, run id): a passed run has no red job to read, and the branch names its queue entry.
+/// not pass, as (head branch, run id, conclusion): a passed run has no red job to read, and the branch names its
+/// queue entry.
 fn entry_runs(
     runs: &str,
     base: &str,
     n: &str,
     pushed: &str,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<(String, String, String)>, String> {
     let ans = json::parse(runs).ok_or("the run list is not JSON")?;
     let Value::Arr(list) = &ans else {
         return Err("the run list is not a list".into());
@@ -221,7 +230,13 @@ fn entry_runs(
         })
         .filter(|r| r.at("createdAt").as_str().is_some_and(|t| t >= pushed))
         .filter(|r| r.at("conclusion").as_str() != Some("success"))
-        .map(|r| (r.at("headBranch").text(), r.at("databaseId").text()))
+        .map(|r| {
+            (
+                r.at("headBranch").text(),
+                r.at("databaseId").text(),
+                r.at("conclusion").text(),
+            )
+        })
         .collect())
 }
 
@@ -307,10 +322,21 @@ mod tests {
         let stall = job("lint", "failure", "Run actions/checkout@v4");
         let cut = job("lint", "cancelled", "Run lint");
         let red = job("lint", "failure", "Run lint");
-        assert_eq!(run_verdict(&format!("[{stall}]")), Ok(Run::Stall));
-        assert_eq!(run_verdict(&format!("[{cut}]")), Ok(Run::Cut));
         assert_eq!(
-            run_verdict(&format!("[{cut},{red}]")),
+            run_verdict(&format!("[{stall}]"), "failure"),
+            Ok(Run::Stall)
+        );
+        assert_eq!(run_verdict(&format!("[{cut}]"), "cancelled"), Ok(Run::Cut));
+        assert_eq!(run_verdict("[]", "cancelled"), Ok(Run::Cut));
+        // NEGATIVE CONTROL: a run that failed on its own with no job to name (none, or one killed at timeout-minutes
+        // read cancelled) is no queue restart.
+        assert!(matches!(run_verdict("[]", "failure"), Ok(Run::Red(_))));
+        assert!(matches!(
+            run_verdict(&format!("[{cut}]"), "failure"),
+            Ok(Run::Red(_))
+        ));
+        assert_eq!(
+            run_verdict(&format!("[{cut},{red}]"), "failure"),
             Ok(Run::Red("lint".into()))
         );
     }
