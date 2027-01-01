@@ -986,7 +986,7 @@ ended_on_row() {
   run dispatch_store answered-gates </dev/null
   assert_success
   assert_output --partial 'game row gm-1 did not join its board'"'"'s decision sheet (the judge answered'
-  assert_output --partial 'could not take #ask/mint1/a off game row gm-2 (the human answered'
+  assert_output --partial 'could not free game row gm-2 from #ask/mint1/a (the human answered'
   # both rows keep their gate; the new sheet no row took is cancelled, never left open with no line gated on it
   grep -q $'\t- \\[ \\] .*#ask/judge1/a <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent"
   grep -q $'\t- \\[ \\] .*#ask/mint1/a <!-- id:gm-2 -->' "$NOTES_FIXTURE/rows.game.agent"
@@ -996,7 +996,7 @@ ended_on_row() {
   run dispatch_store answered-gates </dev/null
   assert_success
   grep -q '#ask/sheet2/line <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent"
-  ! grep -q '#ask/.*id:gm-2 ' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -q '#ask/mint1 <!-- id:gm-2 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
   ! grep -q '^agent-hold ' "$NOTES_FIXTURE/calls.log" || fail "settle set a hold"
 }
 
