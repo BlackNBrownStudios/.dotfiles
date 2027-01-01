@@ -127,11 +127,7 @@ fn add_lands_on_the_local_day_with_no_zone_files() {
         |hours: i64| fleet_base::clock::utc_z(agent_core::now() + hours * 3600)[..10].to_string();
     for (zone, ahead) in [("AAA-14", 14), ("BBB+12", -12), ("No/Such_Zone", 0)] {
         let before = day_at(ahead);
-        let add = h
-            .cmd(&["phone", "add", zone])
-            .env("TZ", zone)
-            .output()
-            .unwrap();
+        let add = fleet_base::output(h.cmd(&["phone", "add", zone]).env("TZ", zone)).unwrap();
         assert_eq!(
             code(&add),
             0,
