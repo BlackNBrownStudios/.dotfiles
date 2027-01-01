@@ -298,7 +298,8 @@ impl Plan {
     /// Start the runner's unit, unless it is at its conf's budget: every line needs a model call,
     /// and a kick follows each triage pass, so each would be a pass that plans nothing.
     fn kick(&mut self) -> i32 {
-        if let Some(over) = fleet::budget::over_conf(&self.env, NAME) {
+        let caps = fleet::budget::Caps::of_conf(NAME);
+        if let Some(over) = fleet::budget::over(&self.env, &caps) {
             self.say(&format!("at its budget, not started: {over}"));
             fleet::budget::skip(&self.env, NAME, &over, &self.whys);
             return 0;
