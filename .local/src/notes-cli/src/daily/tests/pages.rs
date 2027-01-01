@@ -1,5 +1,5 @@
 use super::*;
-use agent_core::day::{self, Day};
+use agent_core::day;
 
 /// A note created before the briefing lands picks it up on the briefing's `link-refs`, not
 /// only on the next `notes today`.
