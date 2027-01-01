@@ -824,7 +824,8 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
         "--jq",
         ".workflow_runs[].id",
     ])?;
-    Ok(run_ids(&runs).find(|id| kept(conf, id)).map(str::to_string))
+    let found = run_ids(&runs).find(|id| kept(conf, id)).map(str::to_string);
+    Ok(found)
 }
 
 /// The newest green tests.yml runs that built a commit of BRANCH, up to `BRANCH_RUNS`, each with an unexpired
@@ -849,10 +850,11 @@ fn branch_runs(conf: &Conf, branch: &str) -> Result<Vec<String>, String> {
         "--jq",
         &keep,
     ])?;
-    Ok(run_ids(&runs)
+    let found = run_ids(&runs)
         .filter(|id| kept(conf, id))
         .map(str::to_string)
-        .collect())
+        .collect();
+    Ok(found)
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
