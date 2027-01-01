@@ -5,7 +5,8 @@
 //! 04:15 run exited 127 (2026-12-30, ar-12479). #8026 deleted `.local/lib/forge-pr.sh` while the private
 //! watch-companion-loop sourced it, and private main was red until its half landed an hour later (2026-12-31, ar-13155).
 //! So each public dir a private file runs or sources from is read, and every private file that can
-//! run one: a runner conf's COMMAND, a shell script under `.local`, `.config` or `.claude`, and a systemd unit. A
+//! run one: a runner conf's COMMAND, a shell script or a Python one (by the whole path) under `.local`, `.config` or
+//! `.claude`, and a systemd unit. A
 //! crate's bin is a tracked `.local/bin` link into its target, so a path either repo still has is never missing. A path
 //! the PR adds is read too: a private PR that calls it is red at the public base, so the pair reads as checked both ways
 //! and the public PR lands first, its private half next, never the private half first onto a command not yet live.
@@ -95,11 +96,17 @@ pub(super) fn missing(public: &Path, private: &Path, changed: &[String]) -> Gate
             // gate: none
             Err(e) => return fail("overlay", format!("reading private {rel}: {e}")),
         };
-        if !conf && !unit && !shell(rel, &text) {
+        let by_name = conf || unit || shell(rel, &text);
+        if !by_name && !python(rel, &text) {
             continue;
         }
         for path in &lost {
-            let name = path.rsplit('/').next().unwrap_or(path);
+            // A bare name in Python is as often data as a call, so only the whole path counts there.
+            let name: &str = if by_name {
+                path.rsplit('/').next().unwrap_or(path)
+            } else {
+                path
+            };
             if text.lines().any(|l| calls(l, name, conf)) {
                 out.push(format!(
                     "calls: private {rel} runs {path}, which neither repo has with this pair"
@@ -128,8 +135,15 @@ fn is_doc(rel: &str) -> bool {
             .any(|d| matches!(d, "tests" | "docs" | "target" | "node_modules"))
 }
 
+/// Whether the file REL holding TEXT is a Python script: a `.py` name, or python on its `#!` line. The private
+/// model-lane runs bash that sources `$HOME/.local/lib/agent-proof.sh` (ar-13155 review).
+fn python(rel: &str, text: &str) -> bool {
+    let first = text.lines().next().unwrap_or_default();
+    rel.ends_with(".py") || first.starts_with("#!") && first.contains("python")
+}
+
 /// Whether the file REL holding TEXT is a shell script: a `.sh` or `.bash` name, or a shell on its `#!` line. A
-/// Rust, Python or data file that names a command only mentions it.
+/// Rust or data file that names a command only mentions it.
 fn shell(rel: &str, text: &str) -> bool {
     let first = text.lines().next().unwrap_or_default();
     rel.ends_with(".sh")

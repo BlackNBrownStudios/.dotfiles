@@ -465,12 +465,25 @@ fn a_head_that_deletes_a_lib_a_private_script_still_sources_is_refused() {
         ".local/bin/caller",
         "#!/usr/bin/env bash\n( . \"$HOME/.local/lib/tool.sh\" || exit 1; tool_view )\n",
     );
+    // Its review: the private model-lane, a Python script, runs bash that sources a lib by its path.
+    f.private_main_has(
+        ".claude/skills/lane/lane",
+        "#!/usr/bin/env python3\nrun([\"bash\", \"-c\", '. \"$HOME/.local/lib/tool.sh\" && tool_view'])\n",
+    );
+    // A bare name in Python is data, not a call.
+    f.private_main_has(
+        ".local/bin/names",
+        "#!/usr/bin/env python3\nNAMES = [\"tool.sh\"]\n",
+    );
     f.head_deletes(".local/lib/tool.sh", TOOL);
     let why = f.refused();
-    assert!(
-        why.contains("calls: private .local/bin/caller runs .local/lib/tool.sh"),
-        "{why}"
-    );
+    for caller in [".local/bin/caller", ".claude/skills/lane/lane"] {
+        assert!(
+            why.contains(&format!("calls: private {caller} runs .local/lib/tool.sh")),
+            "{why}"
+        );
+    }
+    assert!(!why.contains("private .local/bin/names"), "{why}");
 }
 
 #[test]
