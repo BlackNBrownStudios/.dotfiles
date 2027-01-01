@@ -1,7 +1,9 @@
 //! the status note and the stage, prio and target fields
 
 use super::*;
+use agent_core::day::{self, Day};
 use agent_core::lines::one_line;
+use jiff::{SignedDuration, Timestamp};
 
 /// First real line of the summary's `<!-- STATUS:START --> … <!-- STATUS:END -->`
 /// block — the agent-written "where we are" note. Skips blank / comment / italic
@@ -45,8 +47,8 @@ impl StatusNote {
 /// The labels a STATUS block carries, in the order they are written, and where each lands.
 pub(super) const STATUS_LABELS: [&str; 4] = ["Done:", "Doing:", "Next:", "Needs you:"];
 
-/// What opens the numbers the lab-status writer used to paste after `Needs you:`; the page
-/// data owns them, so a note that still carries them is read without them.
+/// What opens the numbers an older note carries after `Needs you:`; the page data owns
+/// them, so such a note is read without them.
 pub(super) const STATUS_NUMBERS: [&str; 6] = [
     "State:",
     "Waves:",
@@ -142,8 +144,8 @@ pub(super) fn is_placeholder(t: &str) -> bool {
 //
 // A project's WIRING (lab profile, type, repo, path, branch, tracker ids, release epic, tag
 // glob) is a field of its `trackers.<name>` entry in project-map.json, read with
-// `agent-core project field`. The `<!-- cockpit: -->` marker that used to carry it in `summary.md` is
-// retired: it was a second registry that six scripts grepped and nothing checked.
+// `agent-core project field`. A `<!-- cockpit: -->` marker in `summary.md` is not read: it would be
+// a second registry.
 //
 // What a person CHANGES does not belong in an HTML comment either. See the stage/group
 // section below: that is a hashtag on the sheet, where every other per-project fact is.
@@ -462,29 +464,26 @@ pub(super) const FOCUS_MAX_HOURS: f64 = 24.0;
 pub(super) const FOCUS_FMT: &str = "%Y-%m-%d %H:%M %z";
 
 /// When the head's focus ends; `None` with no line or a malformed one, which reads as ended.
-pub(super) fn focus_until_of(content: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    head_field(content, FOCUS_UNTIL)
-        .and_then(|t| chrono::DateTime::parse_from_str(t, FOCUS_FMT).ok())
-        .map(|t| t.with_timezone(&chrono::Utc))
+pub(super) fn focus_until_of(content: &str) -> Option<Timestamp> {
+    head_field(content, FOCUS_UNTIL).and_then(|t| Timestamp::strptime(FOCUS_FMT, t).ok())
 }
 
 /// `end` as a `Focus until:` value, in this host's zone.
-pub(super) fn fmt_focus(end: chrono::DateTime<chrono::Utc>) -> String {
-    end.with_timezone(&chrono::Local)
-        .format(FOCUS_FMT)
+pub(super) fn fmt_focus(end: Timestamp) -> String {
+    end.to_zoned_datetime(jiff::tz::TimeZone::system())
+        .strftime(FOCUS_FMT)
         .to_string()
 }
 
 /// A locked sprint on a focus project keeps the focus at least to its cut: a sprint is a time box
 /// the human set, and its row freeze reads the focus (`window::runs_sprints`). A project whose tag
 /// is not focus is left alone; the caller warns that it runs no sprint.
-pub(super) fn extend_focus(dir: &Path, cut: chrono::NaiveDateTime) -> Result<()> {
+pub(super) fn extend_focus(dir: &Path, cut: jiff::civil::DateTime) -> Result<()> {
     let page = front_page(dir);
     let content = fs::read_to_string(&page)?;
-    let Some(cut) = cut.and_local_timezone(chrono::Local).earliest() else {
+    let Some(cut) = crate::moment::of_local(cut) else {
         return Ok(());
     };
-    let cut = cut.with_timezone(&chrono::Utc);
     if head_tag(&content, &PRIOS).as_deref() != Some("prio/focus")
         || focus_until_of(&content).is_some_and(|end| end >= cut)
     {
@@ -535,7 +534,7 @@ pub fn prio(
             bail!("a focus lasts at least a minute and at most {FOCUS_MAX_HOURS} hours, not {h}");
         }
         Some(fmt_focus(
-            chrono::Utc::now() + chrono::Duration::minutes(minutes as i64),
+            Timestamp::now() + SignedDuration::from_mins(minutes as i64),
         ))
     } else {
         if hours.is_some() {
@@ -751,10 +750,10 @@ pub fn prios() -> Result<()> {
 /// `focus` while the head's focus is live, else empty. A focus whose `Focus until:` has
 /// passed, or that has none, reads empty: focus never stays on by itself.
 pub(super) fn prio_of_str(content: &str) -> String {
-    prio_at(content, chrono::Utc::now())
+    prio_at(content, Timestamp::now())
 }
 
-pub(super) fn prio_at(content: &str, now: chrono::DateTime<chrono::Utc>) -> String {
+pub(super) fn prio_at(content: &str, now: Timestamp) -> String {
     let word = head_tag(content, &PRIOS)
         .and_then(|t| t.strip_prefix("prio/").map(str::to_string))
         .unwrap_or_default();
@@ -786,7 +785,7 @@ pub(crate) fn prio_of(dir: &Path) -> String {
 pub(super) const TARGET: &str = "Target:";
 
 /// A targeted version and the day it is promised for.
-pub(crate) type Target = (V, chrono::NaiveDate);
+pub(crate) type Target = (V, Day);
 
 /// Parse `vX.Y.Z YYYY-MM-DD`, refusing anything else: the one grammar `--set` and the head
 /// line share.
@@ -798,7 +797,7 @@ pub(super) fn parse_target(value: &str) -> Result<Target> {
     let Some(ver) = parse_version(v) else {
         bail!("'{v}' is not a version (want vX.Y.Z)");
     };
-    let Ok(on) = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d") else {
+    let Some(on) = day::parse(d) else {
         bail!("'{d}' is not a date (want YYYY-MM-DD)");
     };
     Ok((ver, on))

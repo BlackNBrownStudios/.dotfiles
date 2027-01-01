@@ -81,6 +81,7 @@ pub fn batch(env: &Env, name: &str, max: i64) -> i64 {
 /// batch file is there and the call was full).
 pub fn batch_note(env: &Env, name: &str, capped: bool, n: i64) {
     let f = state(env, name).join("batch");
+    // lossy: an unread batch size only starts the learned size again.
     let cur = std::fs::read_to_string(&f).ok().and_then(|t| count(&t));
     let next = if capped {
         Some(if n > 1 { n / 2 } else { 1 })
@@ -177,12 +178,14 @@ pub fn call_cap(conf: &str) -> String {
 /// time, so a string compare against a local cutoff orders it. A line that is not JSON is
 /// skipped.
 pub fn spent(name: &str) -> (String, i64) {
-    let Ok(text) = std::fs::read_to_string(crate::calls::path()) else {
-        return ("0".into(), 0);
-    };
     let now = fleet_base::clock::now();
     let day = fleet_base::clock::local_day(now);
     let since = fleet_base::clock::local_is(now - 3600);
+    // today began within this day, a clock change's extra hour inside the reader's own slack
+    let (text, why) = crate::rotated::calls(&crate::calls::path(), now - 86_400);
+    if let Some(why) = why {
+        eprintln!("calls: the call log does not read whole, so {name}'s spend may be short: {why}");
+    }
     let (mut usd, mut calls) = (0.0, 0);
     for c in text.lines().filter_map(json::parse) {
         if c.at("agent").as_str() != Some(name) {

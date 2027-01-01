@@ -36,12 +36,13 @@ A session asks the human only for what it can neither do nor decide itself. This
 
 When the human types into a session, the UserPromptSubmit hook `agent-ask settle-hook answered` runs `settle-session`, which takes every pending ask the session owns off the human's list:
 
-- A reply that picks one of the ask's options answers it with that option. A pick is the option or its card number ("rows", "2", "option 2") leading a clause, with only approval, filler or pick words before it ("ok b", "go with b", "no, wait for the row"). A reply holding a `?` picks nothing, and neither does an option inside a sentence about something else ("still many rows"): that reply leaves the ask pending and prints one `agent-ask: ask <id> ... stays pending` line, and the session answers the human in chat and relays a pick it reads there (`agent-ask answer --by human --quote`). 2026-12-06 a question recorded option `rows` of a decision sheet (ar-7791).
-- A reply that agrees and names no option answers with the recommendation. That holds only when the ask is the session's one pending ask, has a recommendation and no other session shares it. It agrees when it is a bare yes ("yes", "sure do it", "ok go off your rec": approval and filler words only) or ends in two or more of those words after a clause break ("why ask me, do it"). A `?` or a veto word (`AGENT_ASK_YES_VETO`: a no, a hold, or a word that makes the yes conditional or later, such as but, then, unless, after) makes it no answer.
-- An ask with no options takes the reply as its answer, unless the reply is a question or a slash command.
-- Any other reply cancels the ask as `replied in session` and prints one `agent-ask: ask <id> ... was cancelled` line, which `settle-hook` hands the session as context. The session then answers in chat. It posts a new ask only when a later step changes the question, never the same one again.
+- A reply that picks one of the ask's options answers it with that option. A pick is the option or its card number ("rows", "2", "option 2") leading a clause, with only approval, filler or pick words before it ("ok b", "go with b", "no, wait for the row"). A reply holding a `?` picks nothing, nor does an option inside a sentence about something else ("still many rows"): the ask stays pending, one `agent-ask: ask <id> ... stays pending` line says so, and the session answers in chat and relays a pick it reads there (`agent-ask answer --by human --quote`).
+- A reply that agrees and names no option answers with the recommendation. The ask must be the session's one pending ask, have a recommendation and be shared with no other session. It agrees when it is a bare yes ("yes", "sure do it", "ok go off your rec": approval and filler words only) or ends in two or more of those words after a clause break ("why ask me, do it"). A `?` or a veto word (`AGENT_ASK_YES_VETO`: a no, a hold, or a word that makes the yes conditional or later, such as but, then, unless, after) makes it no answer.
+- An ask with no options takes the reply as its answer, unless it is a question or slash command.
+- Any other reply cancels the ask as `replied in session` and prints one `agent-ask: ask <id> ... was cancelled` line, which `settle-hook` hands the session; it answers in chat and posts again only when a later step changes the question.
+- A message sent while the turn that posted the ask still runs only answers it by picking an option: the human may not have seen it. Any other leaves it pending and says so.
 - Some asks stay as they are. A prompt the fleet typed (`.config/agent-panel/typed-prefixes.conf`: `/wind-down`, a restore, a dispatch brief, a resume, a board's `Answer to ask <id>:`) or one the harness submitted (`.config/agent-panel/harness-prefixes.conf`: a task notification, a peer's message, an idle or delivery notice) settles nothing. A parked ask settles only on a picked option. A reply that would cancel (the case above) leaves an ask a queue item waits on pending, and only takes this session off a shared blocker ask.
-- The same reply also reviews a judge answer on the ask ("The answer judge" below).
+- It also reviews a judge answer ("The answer judge" below).
 
 ## Design: async is primary
 
@@ -85,7 +86,7 @@ On 2026-11-19, 25 of 44 open asks needed no human. The closers below handle thos
 
 ## An ask with a check is answered once the check passes
 
-[Check commands and machine waits](checks.md) covers filing proof, automatic settlement, the human-only exceptions, and how Needs you and the board show a wait.
+[Check commands and machine waits](checks.md) covers the machine waits `post` refuses, filing proof, automatic settlement and the human-only exceptions.
 
 ## Verbs
 
@@ -158,7 +159,7 @@ answer:                   # filled by `answer`
 answered_at:
 answered_by:              # human | judge | shepherd | agent | hold (a routed action's sheet row or the board row it waits on closed, `agent-ask released`; on a record written before 2026-11-24, the hold that settled it)
 answer_note:              # how it was answered: the session's words, or the row whose close answered it
-routed_row:               # set when the ask was routed to the human's sheet: the id of the ask whose id its open row carries (its own, or the one it joined); the row's close answers it
+routed_row:               # set when routed to the human's sheet: the ask id its open row carries (its own, or the one it joined); the row's close answers it
 waits_row:                # set at post when one option's note names one open board row: that row's close answers waits_option
 waits_option:             # the option the close of waits_row answers
 routed_cancelled:         # a routed ask was cancelled: the close of its row answers nothing
@@ -172,13 +173,13 @@ judge_call:               # the call's line in calls.jsonl
 judge_level:              # how far a wrong answer reaches: self | repo | fleet
 judge_level_evidence:     # the quote behind it, or the floor name the ask carries
 judge_level_raised:       # true when judge_level is above what the judge rated
-judge_human_only:         # true when external or takes-away is met or reversible is not: a human-stop rule, never a level; absent otherwise
+judge_human_only:         # true when external or takes-away is met or reversible is not (a human-stop rule, never a level), else absent
 judge_human_only_evidence: # the quote behind it
 judge_settled_by:         # ask:<id> when the judge says an older ask asks the same
 judge_human_said:         # <n> lines of what the human already said, from the last pass with any (human_fact)
 judged_at:
-judge_live_retried:       # set by `assume-due` when it judged again a live wait-0 verdict left pending: the one try such an ask gets
-judge_override:           # on a live answer: kept (the human named the judge's option), the other option they named, or none (silence)
+judge_live_retried:       # set by `assume-due` when it re-judged a live wait-0 verdict left pending: its one retry
+judge_override:           # on a live answer: kept (the human named the judge's option), the other option named, or none (silence)
 judge_override_note:      # that message
 judge_override_at:
 human_answer:             # the human's latest answer over the judge's or a hold's, empty when they kept it; it outlives the delivery, and `decision --brief` reads it
@@ -186,9 +187,10 @@ resume: /bug-bash resume
 parked_until:             # set by agent-web's Park button (or `expire`'s idle park): UTC, the ask is off the boards until then
 parked_at:
 parked_by:                # idle when `expire` parked it (its next idle return cancels it), batch on an ask the retired batch park took; a hand park drops it
+about_pr:                 # the one PR the question names: the session on it reads NEEDS until answered
 blocker:                  # set by post --blocker: <owner/repo>:<cause>, shared by every session it stops
-claude_session:           # one line per session waiting on it, the asker first (a shared blocker adds the rest)
-reopen:                   # one line per session reopen-on-answer restarts with the answer
+claude_session:           # one line per waiting session, the asker first (a shared blocker adds the rest)
+reopen:                   # one line per session reopen-on-answer restarts
 ```
 
 ## The answer judge

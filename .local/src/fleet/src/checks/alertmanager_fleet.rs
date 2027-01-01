@@ -15,7 +15,7 @@
 //! A pod alert is named by the pod's workload and its node for the same reason (12 items for one
 //! fault on 2026-12-31, ar-13352).
 //! A silenced fleet=fix alert never trips the watch (no page, no red), but its name is written to
-//! <state dir>/alertmanager-fleet.silenced, a file the loop keeps on OK (it deletes .out): alerts-held
+//! <state dir>/alertmanager-fleet.silenced, a file the loop keeps on OK (it deletes .out): `alerts_held`
 //! (reds/settle.rs) reads it, so a silenced blind alert still holds the open check(alert) rows (ar-11354).
 //!
 //! It was the bash program `.local/bin/alertmanager-fleet`, and keeps its arguments, lines, exit
@@ -70,8 +70,7 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 fn usage(why: &str) -> i32 {
-    eprintln!("{ME}: {why}");
-    fleet_base::EX_USAGE
+    crate::die(ME, fleet_base::EX_USAGE, why)
 }
 
 /// The Alertmanager base and its host, the name every `unreadable:` line gives.
@@ -180,7 +179,10 @@ fn record_silenced(am: &Am) {
         let _ = std::fs::remove_file(&file);
         return;
     }
-    let _ = agent_core::files::replace(&file, format!("{names}\n"));
+    agent_core::files::report_write(
+        &file,
+        agent_core::files::replace(&file, format!("{names}\n")),
+    );
 }
 
 /// jq's `.[] | select((.status.silencedBy // []) | length > 0) | .labels.alertname`, raw: the names

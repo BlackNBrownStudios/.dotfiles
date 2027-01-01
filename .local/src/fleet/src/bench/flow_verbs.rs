@@ -1,29 +1,22 @@
 //! fleet-bench's native waits and flow verbs: each reads what it reports from, then hands it to the
-//! pure op (waits.rs, flow.rs). The settings are the bash entry's, the same env names and defaults,
-//! so a caller or a bats seam that set one still does.
+//! pure op (waits.rs, flow.rs). The settings are conf.rs's.
 
 use super::native::{conf, now, time_arg};
+use super::routes::say;
 use super::{board, flow, progress, waits};
+use crate::stream;
 use fleet_base::clock;
 use fleet_base::json::Value;
-use std::io::Write;
 use std::process::{Command, Stdio};
-
-const TOOL: &str = "fleet-bench";
-
-fn say(msg: &str) {
-    fleet_base::call::say(TOOL, msg);
-}
 
 /// A BENCH_*_CMD's words with `args` after them: its stdout when it exits 0, stderr passing through.
 fn read(cmd: &str, args: &[&str]) -> Option<String> {
     let mut words = cmd.split_whitespace();
-    let out = fleet_base::output(
+    let out = stream::output(
         Command::new(words.next()?)
             .args(words)
             .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::inherit()),
+            .stdin(Stdio::null()),
     )
     .ok()?;
     out.status
@@ -40,12 +33,7 @@ fn first(text: &str, name: &str) -> Result<Value, String> {
 }
 
 fn out(text: &str) -> i32 {
-    let mut o = std::io::stdout().lock();
-    i32::from(
-        o.write_all(text.as_bytes())
-            .and_then(|()| o.flush())
-            .is_err(),
-    )
+    i32::from(stream::out(text.as_bytes()).is_err())
 }
 
 /// `--from`/`--to` as epochs, `to` defaulting to now and `from` to `to` less `span` seconds; a window

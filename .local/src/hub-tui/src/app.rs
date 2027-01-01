@@ -317,8 +317,8 @@ impl BoardFiles {
             watches: hub_core::alerts::watch_dirs().1,
         }
     }
-    fn watch_log(&self) -> PathBuf {
-        self.shepherd.join("watch.log")
+    fn watch_log(&self) -> agent_core::seglog::Log {
+        agent_core::seglog::watch_log(&self.shepherd)
     }
     /// The shepherd's ledger behind Sessions' Shepherd: what is due (`.due`) and the pass lease.
     pub fn is_due_file(&self, p: &Path) -> bool {
@@ -357,7 +357,7 @@ impl BoardFiles {
     /// Only the watch is read again for it (`Msg::FleetFiles`), never the day records.
     pub fn is_fleet_file(&self, p: &Path) -> bool {
         p == self.state
-            || p == self.watch_log()
+            || self.watch_log().is_part(p)
             || p.starts_with(&self.asks) && p.extension().is_some_and(|e| e == "md")
     }
 
@@ -399,7 +399,7 @@ impl Boards {
             .as_ref()
             .or(rec.as_ref())
             .filter(|r| r["date"].as_str() == Some(today.as_str()))
-            .map(|r| hub_core::boards::merges_by_hour(r, &chrono::Local));
+            .map(|r| hub_core::boards::merges_by_hour(r, &jiff::tz::TimeZone::system()));
         Boards {
             watch: boards::watch(&f.state, &f.watch_log(), &actions::System),
             days: boards::days(&f.daylog),
@@ -1102,6 +1102,7 @@ impl App {
             (self.paths.agentctl.clone(), false),
             (self.files.shepherd.clone(), false),
             (self.files.rundowns(), false),
+            (self.files.watch_log().dir().to_path_buf(), false),
             (self.files.daylog.clone(), false),
             (self.queue_dir.clone(), true),
             (self.files.asks.clone(), true),
@@ -1232,7 +1233,7 @@ fn edit_in_tmux(sheet: &str, line: usize) -> Result<String, String> {
         .ok()
         .filter(|e| !e.trim().is_empty() && !e.contains(char::is_whitespace))
         .unwrap_or_else(|| "nvim".into());
-    let ok = fleet_base::status(
+    let ok = fleet_base::succeeds(
         std::process::Command::new("tmux")
             .args(["new-window", "-n", "sheet", "--", &editor])
             .arg(format!("+{}", line.max(1)))
@@ -1240,8 +1241,7 @@ fn edit_in_tmux(sheet: &str, line: usize) -> Result<String, String> {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),
-    )
-    .is_ok_and(|s| s.success());
+    );
     if ok {
         Ok(format!("opened {sheet}:{line}"))
     } else {

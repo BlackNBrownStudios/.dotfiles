@@ -9,7 +9,7 @@
 .local/src/fleet/src/settings_cli/* .local/src/docs/settings.md
 .local/src/agent-core/src/settings/* .local/src/docs/settings.md
 # A stage's hold is its one switch (settings.md, Stage switches).
-.local/lib/stage-hold.sh .local/src/docs/settings.md
+.local/src/fleet/src/stage_hold.rs .local/src/docs/settings.md
 # The priority words, their ranks and their reader.
 .config/priority/priorities.json .local/src/docs/priority.md
 .local/lib/priority.sh .local/src/docs/priority.md
@@ -18,3 +18,7 @@
 # The list store verbs: the registry and its check.
 .config/notes/stores.json .local/src/docs/stores.md
 .local/bin/store-verbs-check .local/src/docs/stores.md
+# The fleet lease and the store sync: their design docs beside the queue's code.
+.local/src/fleet/src/lease/* .local/src/agent-queue/docs/lease.md
+.local/bin/store-sync .local/src/agent-queue/docs/store.md
+.local/src/fleet/src/store_sync/* .local/src/agent-queue/docs/store.md

@@ -690,6 +690,90 @@ fn a_pr_that_merges_outside_history_and_a_red_one_that_changes_ci_stay_out_even_
     assert!(steps(&s).is_empty());
 }
 
+#[test]
+fn critical_work_with_no_passed_review_is_refused_even_on_the_humans_yes() {
+    for review in [None, Some("PENDING"), Some("FAILURE")] {
+        let unreviewed = Pr {
+            review,
+            ..Pr::of("7")
+        };
+        let mut r = Repo::new().pr("7", vec![unreviewed]);
+        r.caller = AGENT;
+        r.files = vec![("7", ".local/src/fleet/src/judge.rs")];
+        let s = r.script();
+        let policy = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../.config/agent-ask/policy.md"
+        );
+        s.env("AGENT_ASK_PROMPT", policy);
+        let asks = Asks::new();
+        asks.ask("A1", APPROVED);
+        asks.hold(&s, "A1 head7");
+        assert_eq!(unjam(&["7"]), 1, "{review:?}");
+        assert!(
+            says(&s, "#7 pr 7: skipped, it is critical work"),
+            "{:?}",
+            s.said()
+        );
+        assert_eq!(s.count("agent-queue show"), 0);
+        assert!(steps(&s).is_empty());
+    }
+}
+
+/// #8 changes FILES and its review reads as REVIEWS in order, rated by the repo's own ask policy, or with
+/// POLICY false by one that is not there.
+fn rated(files: &'static str, reviews: &[Option<&'static str>], policy: bool) -> Script {
+    let read = |review: &Option<&'static str>| Pr {
+        review: *review,
+        ..Pr::of("8")
+    };
+    let mut r = Repo::new().pr("8", reviews.iter().map(read).collect());
+    r.files = vec![("8", files)];
+    let s = r.script();
+    let name = if policy { "policy.md" } else { "none.md" };
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../.config/agent-ask");
+    s.env("AGENT_ASK_PROMPT", &format!("{dir}/{name}"));
+    s
+}
+
+#[test]
+fn critical_work_stays_out_even_with_anyway_until_its_review_passes() {
+    const JUDGE: &str = "docs/a.md\n.local/src/fleet/src/judge.rs";
+    for review in [None, Some("PENDING"), Some("FAILURE")] {
+        let s = rated(JUDGE, &[review], true);
+        assert_eq!(unjam(&["--anyway", "8"]), 1, "{review:?}");
+        assert!(
+            says(&s, "#8 pr 8: skipped, it is critical work (the diff touches .local/src/fleet/src/judge.rs, a Judge authority name in "),
+            "{:?}",
+            s.said()
+        );
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = rated(JUDGE, &[Some("SUCCESS")], true);
+        assert_eq!(unjam(&["8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+    // the review turns on the same head after the yes
+    let s = rated(JUDGE, &[Some("SUCCESS"), Some("FAILURE")], true);
+    assert_eq!(unjam(&["--anyway", "8"]), 1);
+    assert!(says(&s, "#8: NOT merged, it is critical work"));
+    assert_eq!(steps(&s), ["bypass on", "bypass off"]);
+}
+
+#[test]
+fn other_work_with_no_review_and_any_work_under_an_unread_policy_still_merge_by_anyway() {
+    for (files, policy) in [
+        ("docs/a.md", true),
+        (".local/src/fleet/src/judge.rs", false),
+    ] {
+        let s = rated(files, &[None], policy);
+        assert_eq!(unjam(&["--anyway", "8"]), 0, "{files}");
+        assert_eq!(steps(&s), MERGED);
+        assert_eq!(says(&s, "whether #8 is critical work is unknown"), !policy);
+    }
+}
+
 /// #8 changes CI, its required check reads CHECK, and each read of the suite's runs on its head is the next of READS.
 fn ci_change_at(check: &'static str, reads: &[Runs]) -> Script {
     let mut r = Repo::new().pr(

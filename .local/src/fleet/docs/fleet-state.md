@@ -34,7 +34,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | --- | --- |
 | `bucket`, `reason` | the stage and why (fleet-states.md) <!-- derived: buckets --> |
 | `target`, `pane`, `session_id`, `cwd`, `branch` | where the session runs |
-| `close_sent` | the shepherd has claimed its window close |
+| `close_sent` | the shepherd has claimed its window close; not a nudge, so it never sets `nudged` |
 | `blind` | a source its row reads failed this pass (see below) |
 | `takeover_paged` | the shepherd paged the human after a failed takeover at its current fact; false once the fact moves on |
 | `pr`, `pr_state`, `ci`, `behind`, `conflicts`, `dirty`, `ahead` | its git and PR facts |
@@ -43,7 +43,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | `plan_file`, `phases_done`, `phases_total`, `next_phase`, `phases`, `finished`, `blockers[]` | its plan; `blockers[]` is every reason `finished` is false, empty when it is true |
 | `nudged`, `escalated`, `owners[]`, `dispatch`, `labels[]`, `activity` | what the shepherd and dispatch did, its labels, its activity word |
 | `fact` | the key the shepherd nudges once per (see below) |
-| `asks`, `parked_asks`, `own_asks` | its pending asks, how many of those the human parked, and every unanswered ask it or an earlier session of its item filed |
+| `asks`, `parked_asks`, `outside_asks`, `own_asks` | its pending asks, how many of those the human parked, how many of the rest a session outside its item filed (the shepherd does not nudge it about those, and Home lists the ask's row alone), and every unanswered ask it or an earlier session of its item filed, or anyone filed for its item (the ask's `task:`) or about its PR (`about_pr:`) |
 | `prs[]` | `{repo, number, state, merged_at}` for each PR its own `gh pr create` or `gh pr merge` printed; `state` null when the repo's list did not reach it |
 | `time`, `active_min` | where its minutes went (see below) |
 | `compactions`, `topic`, `doing`, `said`, `account` | agent-panel's summary (`topic`), its last tool call (`<Tool>: <description>`, never a Bash command), its last text, clipped |
@@ -54,7 +54,7 @@ Adding a field does not bump `schema`. Readers ignore fields they do not know. A
 | `host` | null on this machine, else the worker it runs on |
 | `activity_line` | the ACTIVITY column on Fleet and Sessions: `activity` in `sessions/health.rs` names its words and their order |
 | `in_plan_mode`, `in_manual_mode`, `attached` | agent-panel's flags: plan mode, Claude's `default` (investigate-only) permission mode, its window is the one a client is looking at |
-| `open_job` | what its open background shell waits on, such as `gate`, `queue` (a gate waiting for its landing turn), `test`, `build`, `hung` (`sessions/waits.rs`) |
+| `open_job` | what its open background shell waits on, such as `gate`, `queue` (a gate waiting for its landing turn), `test`, `build`, `wait` (an event, such as `journalctl -f`), `hung` (`sessions/waits.rs`) |
 | `wait_min`, `wait_repo`, `wait_pr`, `wait_project` | a landing wait: minutes its gate has waited, and the repo, PR and project it lands when not the session's own |
 | `phase_runner`, `phase_queued` | the session running the queue item that holds its next phase; whether that item is still queued |
 | `wake` | the soonest thing that will wake it by itself, in words ("a one-shot cron <id> at Fri 04:33", "+N more"), else null |
@@ -94,7 +94,7 @@ The same read is published beside the document as `worker-panel.json` (`{at, ttl
 | `claude-acct` (`src/acct/lives.rs:others`, other machines' sessions on an account) | `generated_epoch` and `silent` (stale, or a silent machine: no working cost is published), and per session with a `host`: `account`, `harness`, `activity`, `idle_min`, `model` |
 | `fleet-bench sample` (agent-core `fleet_state.rs:fresh`) | `generated_epoch` (stale makes the sample BLOCKED), and per session its progress fields |
 | `sessions preflight` (`fleet/src/session_registry/preflight/`) | `vocab`, and per session `session_id`, `cwd`, `project`, `host`, `bucket` |
-| hub and agent-web Sessions tab | the whole document, plus `~/.agent/shepherd/watch.log` for the change feed |
+| hub and agent-web Sessions tab | the whole document, plus the segments of `~/.agent/shepherd/watch.log` (`watch.d/`) for the change feed |
 | agent-panel `rows --sort`, the phone widget | `vocab` |
 | the shepherd (`kblab shepherd list`), In flight, agent-web `etaText` | `overdue` and `eta` per session; `unreadable` |
 | hub-core `capacity`, hub Sessions BY column | `by` per session |

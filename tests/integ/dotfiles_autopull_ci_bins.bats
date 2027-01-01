@@ -34,7 +34,7 @@ case "$*" in
     [ ! -d "$SANDBOX/artifact/$name" ] || jq -r "$4" "$SANDBOX/artifacts.json" ;;
   'api repos/'*'/actions/workflows/main-bins.yml/runs'*)
     [ ! -f "$SANDBOX/runs.json" ] || jq -r "$4" "$SANDBOX/runs.json" ;;
-  'run view 8 '*)
+  'api repos/'*'/actions/runs/8 '*)
     # CI's run 8 is open until the test writes to its fifo
     read -r _ <"$SANDBOX/run8" && echo 'completed https://github.test/runs/8 success' ;;
   'run download 7 '*)
@@ -369,8 +369,8 @@ gh_refuses() {
   setup_gh
   compile_no
   merge pub v2
-  local at why
-  at=$(date -d '+20 minutes' +%H:%M:%S)
+  local at why ends=$(($(date +%s) + 1200))
+  at=$(date -d "@$ends" +%H:%M:%S)
   why="gh could not list CI's builds, exit 75: the GitHub App's budget for acme is rate limited, backing off until $at"
   gh_refuses "gh: the GitHub App's budget for acme is rate limited, backing off until $at; dotfiles-autopull waits, since only some use your token"
   run "$PULL" --now "$PUB"
@@ -380,6 +380,9 @@ gh_refuses() {
   assert_equal "$(grep -cE '^gh (api|run) ' "$NOTES_FIXTURE/calls.log")" 1
   run grep -hF "$why" "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   assert_success
+  # deploy-step waits for the time --gh-held prints
+  run "$PULL" --gh-held
+  assert_output "$ends"
   # CI has the build and gh would answer, but the time is ahead
   setup_gh
   ci_built agent-queue
@@ -390,6 +393,9 @@ gh_refuses() {
   run ! grep -qE '^gh (api|run) ' "$NOTES_FIXTURE/calls.log"
   # NEGATIVE CONTROL: once it has passed, the next pass asks and moves
   sed -i "s/^[0-9]*/$(date +%s)/" "$(build_dir)/ci-gh-held"
+  run "$PULL" --gh-held
+  assert_success
+  refute_output
   run "$PULL" --now "$PUB"
   assert_line "~: installed agent-queue (CI's build)"
   assert_equal "$(cat "$PUB/f")" v2

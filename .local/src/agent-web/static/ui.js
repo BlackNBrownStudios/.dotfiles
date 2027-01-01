@@ -142,8 +142,6 @@ function missingParams(name, params) {
 //                close reads its row): the control is pending through that read, and a throw in
 //                it is the write's failure; such a write is told apart from another only by pending,
 //                so one with no pending is refused
-//   ask          the row's confirm: a prompt, [first, second] for a row that asks twice, or true
-//                when the page already asked (a two-click card), which sends the confirm unasked
 //   pending      the id of the control the write runs from, drawn with pendingAttrs(id): every
 //                control drawn with it is disabled and aria-busy="true" in the click itself, and
 //                a redraw while the write runs draws it so again, until the write settles
@@ -168,9 +166,9 @@ function missingParams(name, params) {
 // A failure, a refusal most often (a row that moved under kept data), puts every patch back, says
 // why, and marks the invalidates stale too, so the key is read as it really is. The same write
 // while one is in flight (a double click), or any write from a control still pending, sends
-// nothing. Resolves the answer ({} when the server sent none), or null: a prompt said no, the same
-// write in flight, or a failure (said). With o.throws, the same write in flight and a failure are
-// thrown instead.
+// nothing. Resolves the answer ({} when the server sent none), or null: the same write in
+// flight, or a failure (said). With o.throws, the same write in flight and a failure are thrown
+// instead. It asks nothing: a row that confirms is asked by actbar.js.
 const MUTATING = new Set(), MUTATE_PENDING = new Set();
 async function mutate(o) {
   const path = o.action ? `/api/action/${encodeURIComponent(o.action)}` : o.route, method = o.method || "POST";
@@ -180,11 +178,8 @@ async function mutate(o) {
     if (o.throws) throw new Error("The same write is still running; try again when it answers.");
     return null;
   }
-  // A plain body is checked before any confirm is asked: no one confirms a write that cannot go.
   const lacks = o.action && typeof o.params !== "function" && missingParams(o.action, o.params);
   if (lacks) { if (o.throws) throw new Error(lacks); (o.say || mutateToast)(lacks); return null; }
-  const asks = o.ask == null || o.ask === true ? [] : [].concat(o.ask);
-  for (const q of asks) if (!confirm(q)) return null;
   if (one) MUTATING.add(one);
   if (id) { MUTATE_PENDING.add(id); mutateMark(id, true); }
   // The control is freed before anything redraws from the answer, so that redraw draws it free.
@@ -195,8 +190,7 @@ async function mutate(o) {
     const params = typeof o.params === "function" ? await o.params() : o.params;
     const need = o.action && typeof o.params === "function" && missingParams(o.action, params);
     if (need) throw new Error(need);
-    const body = o.action && (asks.length || o.ask === true) ? { ...params, confirm: true } : params;
-    const r = await reach(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+    const r = await reach(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(params ?? {}) });
     if (r.status === 401) signedOut();
     const based = o.base && (r.ok || r.status === 409);
     if (!r.ok && !based) throw await refusal(path, r, "send to");
@@ -389,6 +383,8 @@ const statePill = (word, level) => {
   const w = word == null ? "" : String(word);
   return w ? cchip(`state${level ? ` ${level}` : ""}`, esc(w[0].toUpperCase() + w.slice(1))) : "-";
 };
+// A line led by a state (ui.md rule 8): its pill (html), then what it says (html). Small text (`.cline`) never holds one.
+const stateLine = (pill, html) => `<div class="stline">${pill} ${html}</div>`;
 // A word in a status pill (ui.md rule 6): sentence case, whatever case the vocabulary sends it in.
 const pillWord = (w) => { const t = String(w ?? "").toLowerCase(); return t[0] ? t[0].toUpperCase() + t.slice(1) : t; };
 // The card's title (text) and its chips (html); tip is the title's tooltip.

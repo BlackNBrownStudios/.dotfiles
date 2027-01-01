@@ -1,11 +1,12 @@
 //! days owed a log, backfill and tracing a note
 
 use super::*;
+use agent_core::day::{self, Day};
 
 /// The days the engine still owes, oldest first: every day from the first nightly log through
 /// yesterday that has no log. A vault with no log yet owes yesterday. Today is never due: its
 /// note is still being written. Days before the first nightly log are [`backfill`].
-pub fn pending(p: &Profile, today: NaiveDate) -> Vec<NaiveDate> {
+pub fn pending(p: &Profile, today: Day) -> Vec<Day> {
     let done = log_dates(p);
     owed_days(&done, live_floor(p, &done), today)
 }
@@ -13,17 +14,13 @@ pub fn pending(p: &Profile, today: NaiveDate) -> Vec<NaiveDate> {
 /// The days before the first nightly log still to compile, oldest first: every day from the
 /// oldest dated source file through the day before that log, with no log. Empty until the
 /// nightly has logged a day, so a new vault starts at yesterday rather than at its oldest note.
-pub fn backfill(p: &Profile) -> Vec<NaiveDate> {
+pub fn backfill(p: &Profile) -> Vec<Day> {
     let done = log_dates(p);
     backfill_days(p, &done, live_floor(p, &done))
 }
 
 /// [`backfill`] over the dates already logged and the first nightly log.
-pub(super) fn backfill_days(
-    p: &Profile,
-    done: &BTreeSet<NaiveDate>,
-    floor: Option<NaiveDate>,
-) -> Vec<NaiveDate> {
+pub(super) fn backfill_days(p: &Profile, done: &BTreeSet<Day>, floor: Option<Day>) -> Vec<Day> {
     let (Some(floor), Some(first)) = (floor, first_source_day(p)) else {
         return Vec::new();
     };
@@ -35,13 +32,13 @@ pub(super) fn backfill_days(
 }
 
 /// A day older than the first nightly log is a backfill, so `pending` never counts from it.
-pub(super) fn is_backfill(p: &Profile, date: NaiveDate) -> bool {
+pub(super) fn is_backfill(p: &Profile, date: Day) -> bool {
     live_floor(p, &log_dates(p)).is_some_and(|f| date < f)
 }
 
 /// The first log that is not a backfill: the day the nightly started. Backfill logs sit before
 /// it, so the logs read here are the backfilled ones plus one.
-pub(super) fn live_floor(p: &Profile, done: &BTreeSet<NaiveDate>) -> Option<NaiveDate> {
+pub(super) fn live_floor(p: &Profile, done: &BTreeSet<Day>) -> Option<Day> {
     done.iter().copied().find(|d| {
         let content = fs::read_to_string(log_path(p, *d)).unwrap_or_default();
         frontmatter(&content).is_none_or(|fm| fm.get("backfill").is_none_or(|v| v != "true"))
@@ -50,54 +47,47 @@ pub(super) fn live_floor(p: &Profile, done: &BTreeSet<NaiveDate>) -> Option<Naiv
 
 /// The oldest date a source file is named for: a daily note (live or archived), an inbox day,
 /// a refs day, or a zettel or meeting id (`YYYYMMDDTHHMM-...`).
-pub(super) fn first_source_day(p: &Profile) -> Option<NaiveDate> {
+pub(super) fn first_source_day(p: &Profile) -> Option<Day> {
     // Only the names the runner's `sources_for` reads count, so a stray file cannot move the
     // start: `DATE.md` (daily, inbox, archive), a `DATE/` folder (refs), `YYYYMMDDT*.md`
     // (zettels, meetings).
-    type Day = fn(&str) -> Option<NaiveDate>;
-    pub(super) fn iso(s: &str) -> Option<NaiveDate> {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
-    }
-    let note: Day = |n| n.strip_suffix(".md").and_then(iso);
-    let id: Day = |n| {
+    type Reader = fn(&str) -> Option<Day>;
+    let note: Reader = |n| n.strip_suffix(".md").and_then(day::parse);
+    let id: Reader = |n| {
         n.strip_suffix(".md")
             .and_then(|s| s.get(..9))
             .and_then(|s| s.strip_suffix('T'))
-            .and_then(|s| NaiveDate::parse_from_str(s, "%Y%m%d").ok())
+            .and_then(|s| day::parse_as(s, "%Y%m%d"))
     };
     // The archive nests by year and month (`2026/2026-10/2026-10-12.md`); the rest are flat.
-    pub(super) fn walk(dir: &Path, depth: u8, day: Day, min: &mut Option<NaiveDate>) {
+    pub(super) fn walk(dir: &Path, depth: u8, read: Reader, min: &mut Option<Day>) {
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = e.path();
             if depth > 0 && path.is_dir() {
-                walk(&path, depth - 1, day, min);
-            } else if let Some(d) = day(&e.file_name().to_string_lossy()) {
+                walk(&path, depth - 1, read, min);
+            } else if let Some(d) = read(&e.file_name().to_string_lossy()) {
                 *min = Some(min.map_or(d, |m| m.min(d)));
             }
         }
     }
     let mut min = None;
-    let dirs: [(&Path, u8, Day); 6] = [
+    let dirs: [(&Path, u8, Reader); 6] = [
         (&p.daily, 0, note),
         (&p.captures, 0, note),
         (&p.archive, 2, note),
-        (&p.refs, 0, iso),
+        (&p.refs, 0, day::parse),
         (&p.zettel, 0, id),
         (&p.meetings, 0, id),
     ];
-    for (dir, depth, day) in dirs {
-        walk(dir, depth, day, &mut min);
+    for (dir, depth, read) in dirs {
+        walk(dir, depth, read, &mut min);
     }
     min
 }
 
 /// [`pending`] over the dates already logged and the first nightly log.
-pub(super) fn owed_days(
-    done: &BTreeSet<NaiveDate>,
-    floor: Option<NaiveDate>,
-    today: NaiveDate,
-) -> Vec<NaiveDate> {
-    let yesterday = today - Duration::days(1);
+pub(super) fn owed_days(done: &BTreeSet<Day>, floor: Option<Day>, today: Day) -> Vec<Day> {
+    let yesterday = day::add(today, -1);
     let first = floor.unwrap_or(yesterday).min(yesterday);
     first
         .iter_days()
@@ -183,7 +173,7 @@ pub(super) struct Traced {
 }
 
 impl Traced {
-    pub(super) fn bare(d: NaiveDate, status: Status) -> Self {
+    pub(super) fn bare(d: Day, status: Status) -> Self {
         Traced {
             date: d.to_string(),
             status,
@@ -266,26 +256,26 @@ pub(super) fn moved_note(
 /// `notes knowledge trace <day|path>`: what the engine did with each source of a day, or where
 /// one source went; a page a later `knowledge mv` moved or merged says where it is now. Exit 1
 /// when there is nothing to show.
-pub fn trace(p: &Profile, target: &str, today: NaiveDate, json: bool) -> Result<i32> {
+pub fn trace(p: &Profile, target: &str, today: Day, json: bool) -> Result<i32> {
     let done = log_dates(p);
     let floor = live_floor(p, &done);
-    let owed: HashSet<NaiveDate> = owed_days(&done, floor, today)
+    let owed: HashSet<Day> = owed_days(&done, floor, today)
         .into_iter()
         .chain(backfill_days(p, &done, floor))
         .collect();
-    if let Ok(d) = NaiveDate::parse_from_str(target, "%Y-%m-%d") {
+    if let Some(d) = day::parse(target) {
         return trace_day(p, d, &owed, json);
     }
     trace_path(p, target, done, &owed, json)
 }
 
 /// The knowledge log of one night, if it was written.
-fn read_log(p: &Profile, d: NaiveDate) -> Option<String> {
+fn read_log(p: &Profile, d: Day) -> Option<String> {
     fs::read_to_string(log_path(p, d)).ok()
 }
 
 /// `trace` of one day: its log's lines, or pending or no log. Exit 1 when it has no log.
-fn trace_day(p: &Profile, d: NaiveDate, owed: &HashSet<NaiveDate>, json: bool) -> Result<i32> {
+fn trace_day(p: &Profile, d: Day, owed: &HashSet<Day>, json: bool) -> Result<i32> {
     let t = match read_log(p, d) {
         Some(c) => {
             let (lines, rebuilt) = dispositions_of(&c);
@@ -311,8 +301,8 @@ fn trace_day(p: &Profile, d: NaiveDate, owed: &HashSet<NaiveDate>, json: bool) -
 fn trace_path(
     p: &Profile,
     target: &str,
-    done: BTreeSet<NaiveDate>,
-    owed: &HashSet<NaiveDate>,
+    done: BTreeSet<Day>,
+    owed: &HashSet<Day>,
     json: bool,
 ) -> Result<i32> {
     // A path: a log links a vault file by its path with no `.md`, and backticks one outside it.
@@ -331,10 +321,8 @@ fn trace_path(
         .chain([format!("[[{key}]]"), format!("`{raw}`")])
         .collect();
     // The day in the path first (a ref is compiled the night of its date), then every log.
-    let dated = rel
-        .split(['/', '.'])
-        .find_map(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
-    let mut days: Vec<NaiveDate> = dated.into_iter().collect();
+    let dated = rel.split(['/', '.']).find_map(day::parse);
+    let mut days: Vec<Day> = dated.into_iter().collect();
     days.extend(done.into_iter().rev().filter(|d| Some(*d) != dated));
     let found = logged_hits(p, days, &needles, &moves);
     if found.is_empty() {
@@ -356,7 +344,7 @@ fn trace_path(
 /// The lines of each of `days`' logs that name one of `needles`, one entry per log with any.
 fn logged_hits(
     p: &Profile,
-    days: Vec<NaiveDate>,
+    days: Vec<Day>,
     needles: &[String],
     moves: &HashMap<String, (String, bool)>,
 ) -> Vec<Traced> {

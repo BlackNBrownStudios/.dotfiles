@@ -40,6 +40,7 @@ Nobody. `kblab land merge` puts the PR in the queue and ends at exit 6 with its 
 | The PR is | Dispatch does |
 | --- | --- |
 | in the queue | nothing |
+| held, main is red on a test it does not fix | asks each pass whether main is still red, and lands it with no session once it is green; a fix pushed to the PR lands without the wait |
 | merged | records it with no session: After deploy steps, item, board row, plan phase |
 | dropped on failed checks | starts a `fix-ci` session once the window that landed it has closed; this head is never queued again |
 | taken out by a person | leaves it parked, with a note, until a person runs `kblab land merge` |
@@ -63,6 +64,7 @@ For when the human sits down to force-merge a batch (`/fix merge`). Steps 1, 5 a
 
 - A PR is skipped unless it is named as `--anyway <pr>` when its checks are red or unfinished, a check `main` requires has not passed, or its review failed. The same goes for a PR with no review status that is not in the queue: a landing queues a PR only after it has settled whether the PR needs a review.
 - A PR that changes `.github/workflows`, `.github/actions` or `tests/` is always skipped, `--anyway` or not, until its own `tests.yml` run has passed the required check; a run by hand never counts for or against that. When CI itself is broken, revert the change that broke it: the revert runs the old CI, so its own check can pass. Why: #7129 was merged red on 2026-12-28 and no PR could merge for 96 minutes.
+- Critical work (a changed path that matches a `Judge authority` name in the ask policy, such as `judge.rs`) is always skipped, `--anyway` or not, until its head's `review` status is a success. Land it with `kblab land merge <pr>`, which queues the review. When the policy cannot be read the run says so and holds nothing on it. Why: #7544 was forced on 2026-12-31 before its review ran, and the review then found a bug.
 - Every PR needs a green full run on its exact head, or `--anyway`, whatever it changes: the merge skips the queue, where a PR otherwise gets the full suite. Start one with `gh workflow run tests.yml -R <owner>/<repo> --ref <branch>`; since 2026-12-17 a green one took 17 minutes at the median and 56 at p90. Use `--anyway` when that cannot pass or cannot wait: `main` has a second break, or the home runners are down. A PR's own run tests a small fixed set. Why: #7656 passed it, was merged past the queue on 2026-12-30 and broke the full suite, and almost nothing merged for three hours.
 - A draft, a conflict, a closed PR or a head that moved after it was shown is always skipped. So is a PR that merges a history from outside `main`, since a squash would drop that history: only `kblab land merge <pr>` lands it.
 - It does not start while a bypass is already on, and `--close` asks before it removes a bypass this command did not add. Only the human's terminal runs `--close` or a batch.

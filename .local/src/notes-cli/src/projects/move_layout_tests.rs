@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 use agent_core::scratch::Scratch;
 
 /// A scratch vault holding two orgs laid out like the live one: `personal` rooted at the
@@ -300,7 +301,7 @@ fn unreasoned_counts_open_priorities_with_no_reason() {
 // share; tagged, closed, placeholder and child rows are not counted (the negative control).
 #[test]
 fn untriaged_counts_open_untagged_rows_and_the_old_ones() {
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let today = day::new(2026, 11, 9).unwrap();
     let sheet = "## Tasks\n\
             - [ ] fine #low #c1101\n\
             - [ ] new today #c1109\n\
@@ -495,7 +496,7 @@ fn doctor_flags_a_dangling_lane_line_and_a_dir_in_no_lane() {
 fn migrate_folds_loose_versions_of_an_archived_project_and_is_idempotent() {
     let v = vault("migrate");
     let d = project(&v.personal, "Archived", "home");
-    // The old layout: no working sheet, so the root version notes ARE the history.
+    // The legacy layout: no working sheet, so the root version notes ARE the history.
     fs::remove_file(d.join("README.md")).unwrap();
     fs::write(d.join("v2.0.0.md"), "the release\n").unwrap();
     fs::write(d.join("changelog.md"), "v1.0.0\n- a\nv2.0.0\n- b\n").unwrap();

@@ -1,8 +1,9 @@
 use super::tests::sheet;
 use super::*;
+use agent_core::day;
 
 // `notes board --json --epics` reads the open epic rows alone, each the same row the whole feed
-// gives it, ranked by its children whatever their owner (ar-9144).
+// gives it, ranked by its children whatever their owner.
 #[test]
 fn the_epics_read_gives_the_feeds_epic_rows() {
     let dir = sheet(
@@ -17,7 +18,7 @@ fn the_epics_read_gives_the_feeds_epic_rows() {
         "- [ ] fix(a): the fault #urgent #of/dm-1 <!-- id:dm-4 -->\n\
              - [ ] epic(c): an agent epic <!-- id:dm-5 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let today = day::new(2026, 11, 9).unwrap();
     let json = |r: &FeedRow| serde_json::to_string(r).unwrap();
     let (_, all) = feed_for_dir("bnb", "demo", &dir, today);
     let want: Vec<String> = (all.iter())
@@ -57,7 +58,7 @@ fn the_epics_read_gives_the_done_reads_epic_rows() {
         "# v0.2.0\n\n## Done rows\n- [x] epic(c): rolled <!-- id:dm-4 done:2026-11-01 -->\n",
     )
     .unwrap();
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let today = day::new(2026, 11, 9).unwrap();
     let json = |r: &FeedRow| serde_json::to_string(r).unwrap();
     let all = done_for_dir("bnb", "demo", &dir, today, Closed::Sheet);
     let want: Vec<String> = (all.iter())

@@ -19,6 +19,7 @@
 
 use std::collections::HashSet;
 
+use agent_core::day;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -448,6 +449,7 @@ impl crate::table::Row for Need {
         "Stopped",
     ];
     const FACETS: &'static [&'static str] = &["project"];
+    const KEY: &'static [&'static str] = &["kind", "project", "what"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["kind", "project", "waited"];
@@ -793,10 +795,7 @@ impl Home {
             .filter(|u| !u.is_empty())
             .min()?;
         let day = at.get(..10).unwrap_or(at);
-        Some(
-            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                .map_or_else(|_| day.to_string(), |d| d.format("%b %-d").to_string()),
-        )
+        Some(day::parse(day).map_or_else(|| day.to_string(), |d| day::text_as(d, "%b %-d")))
     }
 }
 
@@ -861,12 +860,9 @@ fn worked_rows(items: &[&Item]) -> HashSet<String> {
 
 /// Unix seconds at the local start of a `YYYY-MM-DD` day, a sheet row's `since`.
 pub(crate) fn day_start(day: &str) -> Option<i64> {
-    use chrono::TimeZone;
-    let d = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
-    chrono::Local
-        .from_local_datetime(&d.and_hms_opt(0, 0, 0)?)
-        .earliest()
-        .map(|t| t.timestamp())
+    let midnight = day::at(day::parse(day)?, jiff::civil::Time::midnight());
+    let at = jiff::tz::TimeZone::system().to_timestamp(midnight).ok()?;
+    Some(at.as_second())
 }
 
 /// A tier-3 queue item (tag `tier3`, merging behind the red-fix gate) that finished failed: it ran unattended, so its failure is the human's.
@@ -893,11 +889,14 @@ pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
 
-/// A session row (fleet-sessions state.json) whose every ask the human parked (`parked_asks`):
-/// it waits on the human's later step, so it is not a Needs you row, and no live read flips it.
-pub(crate) fn waits_on_parked(s: &Value) -> bool {
-    let parked = s["parked_asks"].as_i64().unwrap_or(0);
-    parked > 0 && parked >= s["asks"].as_i64().unwrap_or(0)
+/// A session row (fleet-sessions state.json) whose every ask is parked (`parked_asks`) or filed by a
+/// session outside its item (`outside_asks`, whose own row shows the decision): it is not a Needs you
+/// row, and no live read flips it, since its agent shows neither kind. A dialog open in its own
+/// terminal is its own wait, whatever asks it has.
+pub(crate) fn no_ask_of_its_own(s: &Value) -> bool {
+    let n = |k: &str| s[k].as_i64().unwrap_or(0);
+    !boards::at_dialog(s)
+        && agent_core::asks::none_its_own(n("asks"), n("parked_asks"), n("outside_asks"))
 }
 
 /// The first line, whitespace squeezed, capped at `TEXT_MAX` chars.
@@ -1040,9 +1039,8 @@ fn ask_need(
 
 /// Whether ask `a` waits on a decision. An audit (`audit_of`, posted before ar-4765) reviews an
 /// answer and the fleet reads it: it stands for its item in `needs` and lists nothing.
-/// A machine wait likewise claims its session and item without asking the human.
 fn has_decision(a: &Value) -> bool {
-    str_of(a, "audit_of").is_empty() && a["machine_wait"] != true
+    str_of(a, "audit_of").is_empty()
 }
 
 /// The queued item ask `a` holds once its session is gone: the one tagged `ask:<id>`, or the one

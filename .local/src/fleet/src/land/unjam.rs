@@ -16,6 +16,7 @@ use super::gate::split::first_item;
 use super::plumb::lastline;
 use super::pr::{gh, gh_required, gh_text, pause, Pr};
 use super::queue::{entry, mutate, MERGE_WAIT_S};
+use crate::judge;
 use crate::pr_ci::{Checks, Settings};
 use crate::store::caller::Caller;
 use fleet_base::call::strs;
@@ -509,6 +510,10 @@ struct Facts {
     lacks: Vec<String>,
     /// Its head has no review status at all.
     unruled: bool,
+    /// Its head's review status is a success.
+    reviewed: bool,
+    /// What makes it critical work, read at the first look.
+    critical: Option<String>,
     /// The checks the base requires that have not passed on its head.
     unpassed: Vec<String>,
     /// The first file its head changes that tests every PR, read at the first look.
@@ -538,8 +543,18 @@ impl Facts {
         let path = format!("repos/{}/pulls/{n}/files?per_page=100", at.repo);
         let each = ".[] | .filename, (.previous_filename // empty)";
         let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
+        f.hold_critical(critical(n, &ans));
         f.read_ci(at, &pr, changes_ci(&ans))?;
         Ok(f)
+    }
+
+    /// Stop critical work whose review has not passed, whatever the human says (#7544). The review can change on the same
+    /// head, so the re-read before the merge asks this again.
+    fn hold_critical(&mut self, critical: Option<String>) {
+        self.critical = critical;
+        if let (Some(why), false) = (&self.critical, self.reviewed) {
+            self.never.push(format!("it is critical work ({why}) and its review has not passed, so it merges only on a second agent's pass: kblab land merge {}", self.n));
+        }
     }
 
     /// Keep what the head changes in CI and what its runs of the suite say. A check can be re-run on the same head, so
@@ -615,7 +630,7 @@ impl Facts {
             _ => f.lacks.push("it has no checks".into()),
         }
         match review(&v, set) {
-            Some(s) if s == "SUCCESS" => {}
+            Some(s) if s == "SUCCESS" => f.reviewed = true,
             Some(s) => f.lacks.push(format!("its review is {}", s.to_lowercase())),
             None => f.unruled = true,
         }
@@ -723,9 +738,24 @@ fn changes_ci(files: &str) -> Option<String> {
     Some(f.unwrap_or("more files than GitHub lists").into())
 }
 
+/// What makes PR N critical work by the FILES it changes, one path a line: the rating the landing's validate gate holds
+/// it to (gate/validate.rs), less the item's own asks, since no item is read here. None, said, when the policy cannot
+/// be read: a stuck queue is not held on that.
+fn critical(n: &str, files: &str) -> Option<String> {
+    let bin = fleet_base::checkout::local().map(|d| d.join("bin").display().to_string());
+    let policy = judge::policy(&bin.unwrap_or_default());
+    let Some((level, why)) = judge::work_level(&policy, &agent_core::asks::root(), "", files)
+    else {
+        err(format!("the ask policy ({policy}) could not be read, so whether #{n} is critical work is unknown"));
+        return None;
+    };
+    (level == "critical").then_some(why)
+}
+
 /// Why a squash would lose history, as the landing's merge-method step reads it (gate/tree.rs foreign): on the head's
 /// first-parent line a merge whose first parent is on BASE and another is not. COMMITS are the PR's own commits, one
-/// JSON object a line, so a parent that is not among them is on the base.
+/// JSON object a line, so a parent that is not among them is on the base. A PR stacked on a landed one reads as such too
+/// (the landing asks GitHub, `in_landed_pr`), so it stays out here and lands by the queue.
 fn unsquashable(head: &str, commits: &str, base: &str) -> Option<String> {
     let rows = json::values(commits);
     let parents = |sha: &str| {
@@ -804,6 +834,7 @@ impl Force<'_> {
             if now.head != shown.head {
                 return Err("its head changed after it was shown".into());
             }
+            now.hold_critical(shown.critical.clone());
             now.read_ci(self.at, &self.at.pr(&shown.n), shown.ci.clone())?;
             if let Some(stop) = now.stop(self.anyway.contains(&shown.n)) {
                 return Err(stop);

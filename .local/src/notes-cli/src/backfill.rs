@@ -16,8 +16,8 @@ use crate::projects::{self, Bump};
 use crate::sheet::V;
 use crate::standing;
 use agent_core::cli::Logger;
+use agent_core::day::{self, Day};
 use anyhow::{bail, Result};
-use chrono::{Datelike, NaiveDate};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ const PROOF_HEAD: [&str; 2] = ["| task | proof | when |", "|---|---|---|"];
 #[derive(Clone, Debug)]
 struct Block {
     lines: Vec<String>,
-    day: Option<NaiveDate>,
+    day: Option<Day>,
 }
 
 impl Block {
@@ -61,9 +61,9 @@ impl Note {
 }
 
 /// The day a proof table line names in its last cell (`| task | proof | 2026-08-12 |`).
-fn proof_day(line: &str) -> Option<NaiveDate> {
+fn proof_day(line: &str) -> Option<Day> {
     let cell = line.trim().trim_end_matches('|').rsplit('|').next()?.trim();
-    NaiveDate::parse_from_str(cell.get(..10)?, "%Y-%m-%d").ok()
+    day::parse(cell.get(..10)?)
 }
 
 /// Group a section's lines into row blocks (a `- [` line and the indented lines under it); the
@@ -145,7 +145,7 @@ fn row_key(line: &str) -> String {
 
 /// Row key -> the first day a notes commit shows it checked on the project's sheet or board.
 /// Empty when the project is not in git.
-fn checked_days(dir: &Path) -> HashMap<String, NaiveDate> {
+fn checked_days(dir: &Path) -> HashMap<String, Day> {
     let log = agent_core::forge::remote::git(
         dir,
         &[
@@ -164,8 +164,8 @@ fn checked_days(dir: &Path) -> HashMap<String, NaiveDate> {
     log.map_or_else(HashMap::new, |l| parse_checked_days(&l))
 }
 
-fn parse_checked_days(log: &str) -> HashMap<String, NaiveDate> {
-    let mut first: HashMap<String, NaiveDate> = HashMap::new();
+fn parse_checked_days(log: &str) -> HashMap<String, Day> {
+    let mut first: HashMap<String, Day> = HashMap::new();
     let mut day = None;
     for l in log.lines() {
         if let Some(t) = l.strip_prefix("@@T") {
@@ -173,8 +173,7 @@ fn parse_checked_days(log: &str) -> HashMap<String, NaiveDate> {
                 .trim()
                 .parse::<i64>()
                 .ok()
-                .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
-                .map(|d| d.with_timezone(&chrono::Local).date_naive());
+                .and_then(crate::moment::epoch_day);
         } else if let (Some(row), Some(d)) = (l.strip_prefix('+'), day) {
             if row.starts_with("- [") && md::is_checked(row) {
                 first
@@ -187,13 +186,12 @@ fn parse_checked_days(log: &str) -> HashMap<String, NaiveDate> {
     first
 }
 
-fn monday(d: NaiveDate) -> NaiveDate {
-    d - chrono::Duration::days(i64::from(d.weekday().num_days_from_monday()))
+fn monday(d: Day) -> Day {
+    day::add(d, -(day::weekday(d) as i64))
 }
 
-fn week_label(m: NaiveDate) -> String {
-    let w = m.iso_week();
-    format!("{}-W{:02}", w.year(), w.week())
+fn week_label(m: Day) -> String {
+    day::text_as(m, "%G-W%V")
 }
 
 /// The closed rows of one backfilled version.
@@ -237,7 +235,7 @@ impl Bucket {
 struct Cut {
     version: V,
     /// The week it covers, by its Monday; `None` for the baseline.
-    week: Option<NaiveDate>,
+    week: Option<Day>,
     rows: Bucket,
     /// For the baseline: commits before the first week, per repo, as `(repo, system counts)`.
     commits: Vec<(String, BTreeMap<String, usize>)>,
@@ -247,22 +245,15 @@ struct Cut {
 impl Cut {
     /// The epoch that bounds this version's work, the `rolled:` stamp `last_cut` reads: the
     /// last second of its week, or of the day before `first` for the baseline.
-    fn rolled(&self, first: NaiveDate) -> i64 {
-        let end =
-            self.week.unwrap_or(first - chrono::Duration::days(7)) + chrono::Duration::days(7);
-        end.and_hms_opt(0, 0, 0)
-            .and_then(|t| t.and_local_timezone(chrono::Local).earliest())
-            .map_or(0, |t| t.timestamp() - 1)
+    fn rolled(&self, first: Day) -> i64 {
+        let end = self.week.map_or(first, |m| day::add(m, 7));
+        crate::moment::of_local(day::at(end, jiff::civil::Time::midnight()))
+            .map_or(0, |t| t.as_second() - 1)
     }
 
-    fn label(&self, first: NaiveDate) -> String {
+    fn label(&self, first: Day) -> String {
         match self.week {
-            Some(m) => format!(
-                "{} ({} to {})",
-                week_label(m),
-                m,
-                m + chrono::Duration::days(6)
-            ),
+            Some(m) => format!("{} ({} to {})", week_label(m), m, day::add(m, 6)),
             None => format!("baseline (before {first})"),
         }
     }
@@ -284,11 +275,11 @@ fn plan(
     mut note_rows: Bucket,
     cur: V,
     frozen: bool,
-    commits: &dyn Fn(NaiveDate) -> Vec<(String, BTreeMap<String, usize>)>,
-    today: NaiveDate,
+    commits: &dyn Fn(Day) -> Vec<(String, BTreeMap<String, usize>)>,
+    today: Day,
 ) -> Plan {
     let this_week = monday(today);
-    let mut weeks: BTreeMap<NaiveDate, Bucket> = BTreeMap::new();
+    let mut weeks: BTreeMap<Day, Bucket> = BTreeMap::new();
     let mut undated = Bucket::default();
     let mut left = Bucket::default();
     let mut sort = |blocks: Vec<Block>, pick: fn(&mut Bucket) -> &mut Vec<Block>| {
@@ -314,10 +305,7 @@ fn plan(
             b.sheet.append(&mut undated.sheet);
             b.proof.append(&mut undated.proof);
         } else if undated.rows() > 0 {
-            weeks.push((
-                monday(first - chrono::Duration::days(7)),
-                std::mem::take(&mut undated),
-            ));
+            weeks.push((monday(day::add(first, -7)), std::mem::take(&mut undated)));
         }
     } else {
         let before = commits(first);
@@ -361,11 +349,8 @@ fn plan(
 
 /// A week with proof lines but no closed row cuts nothing: its lines join the next week that
 /// has rows, else the last one, else the undated rows.
-fn fold_proof_only(
-    weeks: Vec<(NaiveDate, Bucket)>,
-    undated: &mut Bucket,
-) -> Vec<(NaiveDate, Bucket)> {
-    let mut out: Vec<(NaiveDate, Bucket)> = Vec::new();
+fn fold_proof_only(weeks: Vec<(Day, Bucket)>, undated: &mut Bucket) -> Vec<(Day, Bucket)> {
+    let mut out: Vec<(Day, Bucket)> = Vec::new();
     let mut waiting: Vec<Block> = Vec::new();
     for (m, mut b) in weeks {
         if b.tasks() == 0 {
@@ -393,7 +378,7 @@ fn system_for(systems: &[standing::System], area: &str) -> String {
 /// project, counts under `other`.
 fn commits_before(
     repo: &Path,
-    first: NaiveDate,
+    first: Day,
     systems: &[standing::System],
 ) -> Result<BTreeMap<String, usize>> {
     let before = format!("--before={first}T00:00:00");
@@ -430,7 +415,7 @@ fn count_scopes(subjects: &str, systems: &[standing::System]) -> BTreeMap<String
 /// a baseline summarises.
 fn shipped(
     cut: &Cut,
-    first: NaiveDate,
+    first: Day,
     systems: &[standing::System],
     epics_by_id: &HashMap<String, String>,
 ) -> String {
@@ -651,10 +636,10 @@ fn plan_with_repos(
     frozen: bool,
     repos: &[PathBuf],
     systems: &[standing::System],
-    today: NaiveDate,
+    today: Day,
 ) -> Result<Plan> {
     let failed: std::cell::RefCell<Option<anyhow::Error>> = std::cell::RefCell::default();
-    let commits = |first: NaiveDate| {
+    let commits = |first: Day| {
         repos
             .iter()
             .filter_map(|r| match commits_before(r, first, systems) {
@@ -674,7 +659,7 @@ fn plan_with_repos(
 }
 
 /// Print one version's line of the plan.
-fn print_cut(c: &Cut, first: NaiveDate) {
+fn print_cut(c: &Cut, first: Day) {
     let why = c
         .feature
         .as_deref()
@@ -697,7 +682,7 @@ fn print_cut(c: &Cut, first: NaiveDate) {
 }
 
 /// Print the plan: the row totals, each version, and the closed-row count.
-fn print_plan(src: &Source, plan: &Plan, written: usize, first: NaiveDate) {
+fn print_plan(src: &Source, plan: &Plan, written: usize, first: Day) {
     println!(
         "{}: {} rows in {} -> {} versions, {} rows stay open at {}",
         src.name,
@@ -771,7 +756,7 @@ fn refuse_existing(t: &Targets, note_path: &Path) -> Result<()> {
 fn write_cuts(
     src: &Source,
     plan: &Plan,
-    first: NaiveDate,
+    first: Day,
     systems: &[standing::System],
     titles: &HashMap<String, String>,
     title: &str,
@@ -794,7 +779,7 @@ fn write_cuts(
 fn write_versions(
     src: &Source,
     plan: &Plan,
-    first: NaiveDate,
+    first: Day,
     systems: &[standing::System],
     t: &Targets,
 ) -> Result<()> {
@@ -856,7 +841,7 @@ pub fn backfill(
     if frozen && !repos.is_empty() {
         println!("{name} already has a frozen version, so there is no baseline: --repo ignored");
     }
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let plan = plan_with_repos(rows, src.cur, frozen, repos, &systems, today)?;
     let first = plan
         .cuts
@@ -911,7 +896,7 @@ mod tests {
         }
     }
 
-    fn none(_: NaiveDate) -> Vec<(String, BTreeMap<String, usize>)> {
+    fn none(_: Day) -> Vec<(String, BTreeMap<String, usize>)> {
         Vec::new()
     }
 
@@ -937,10 +922,7 @@ mod tests {
     fn history_dates_a_row_by_the_first_commit_that_shows_it_checked() {
         let log = "@@T1754300000\n+- [ ] fix(views): two <!-- id:ar-2 -->\n@@T1754900000\n+- [x] fix(views): two <!-- id:ar-2 -->\n@@T1755900000\n+- [x] fix(views): two #high <!-- id:ar-2 -->\n";
         let days = parse_checked_days(log);
-        let want = chrono::DateTime::from_timestamp(1_754_900_000, 0)
-            .unwrap()
-            .with_timezone(&chrono::Local)
-            .date_naive();
+        let want = d(&fleet_base::clock::local_day(1_754_900_000));
         assert_eq!(days.get("ar-2"), Some(&want));
     }
 
@@ -1008,7 +990,7 @@ mod tests {
             ..Bucket::default()
         };
         let called = std::cell::Cell::new(false);
-        let commits = |_: NaiveDate| {
+        let commits = |_: Day| {
             called.set(true);
             Vec::new()
         };
@@ -1128,14 +1110,8 @@ mod tests {
             "an area the project does not list is other: {out}"
         );
         assert!(out.contains("- pr:12\n- pr:13\n"), "{out}");
-        let end = d("2026-08-10")
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_local_timezone(chrono::Local)
-            .earliest()
-            .unwrap()
-            .timestamp()
-            - 1;
+        let midnight = "2026-08-10T00:00:00".parse().unwrap();
+        let end = crate::moment::of_local(midnight).unwrap().as_second() - 1;
         assert!(out.ends_with(&format!("<!-- rolled: {end} -->\n")), "{out}");
     }
 }

@@ -19,6 +19,6 @@ function cardHtml(c) {
     `<div class="kbig ${toneClass(c.tone)}">${esc(shownFull(c.big))}<span class="ku">${esc(c.unit)}</span></div>` +
     `<div class="kbar" title="${esc(TONE_SAYS[c.tone])}">${bar}</div>` +
     (parts ? `<div class="kparts">${parts}</div>` : "") +
-    (c.error ? `<div class="cline warn">${esc(shownFull(c.error))}</div>` : "") +
+    (c.error ? errPanel(shownFull(c.error)) : "") +
     lists + (c.more ? `<a class="kmore" href="${to}">+${c.more} more -&gt;</a>` : "") + "</section>";
 }

@@ -1,7 +1,7 @@
 //! What this machine lacks, one line per need: the sign-in lines, the lease needs and the tools lease's.
 //! Each check is local to this machine or asks one peer, store remote or the cluster, bounded.
 
-use super::{digits, first_line, go, md_hm, ok, pq, uid, Ctx};
+use super::{digits, first_line, go, md_hm, ok, pq, Ctx};
 use crate::deploy::is_repo_root;
 use fleet_base::json::{self, Value};
 use std::path::Path;
@@ -154,7 +154,8 @@ fn image_behind(c: &Ctx) -> Option<String> {
 }
 
 /// One line per stowed dotfiles checkout below origin/main, fetched first (a failed fetch reads the last
-/// one). dotfiles-drift owns the comparison, including the grace a merge gets while its pull is in flight.
+/// one), and per git config that names a credential helper that is gone. dotfiles-drift owns both checks,
+/// including the grace a merge gets while its pull is in flight.
 fn behind(c: &Ctx) -> Vec<String> {
     let mut v: Vec<String> = image_behind(c).into_iter().collect();
     for repo in [&c.public, &c.private] {
@@ -183,6 +184,12 @@ fn behind(c: &Ctx) -> Vec<String> {
             };
             v.push(format!(
                 "{p} is behind origin/main ({}): dotfiles-autopull --now {p}",
+                f.at("detail").text()
+            ));
+        } else if f.at("type").text() == "HELPER" {
+            v.push(format!(
+                "{}: {}, so plain git there has no login: dotfiles-drift gives the fix",
+                f.at("path").text(),
                 f.at("detail").text()
             ));
         }
@@ -242,7 +249,7 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
 }
 
 /// One line per agent store remote this peer cannot reach the way store-sync and fleet-lease do
-/// (store-remote.sh): a holder renews the lease and syncs through both.
+/// (store_remote.rs): a holder renews the lease and syncs through both.
 fn store_unreachable(c: &Ctx) -> Vec<String> {
     let conf = crate::store_remote::conf_path(&c.home);
     let urls = crate::store_remote::urls(&conf);
@@ -275,7 +282,7 @@ fn store_reach(remote: &str, url: &str, key: &str) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    fleet_base::status(&mut g).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut g)
 }
 
 /// The kubeconfig a worker's lanes read: the scoped one when it exists, else the default.
@@ -547,7 +554,7 @@ pub(crate) fn oom_kills() -> Result<Option<(u64, i64)>, ()> {
             r.out
         }
     };
-    let cg = format!("oom_memcg=/user.slice/user-{}.slice,", uid());
+    let cg = format!("oom_memcg=/user.slice/user-{}.slice,", crate::uid());
     let (mut n, mut t) = (0u64, 0i64);
     for l in log
         .lines()
@@ -581,7 +588,7 @@ fn slice_needs() -> Vec<String> {
         Ok(None) => {}
     }
     let cgroup = set("FLEET_NODE_CGROUP", "/sys/fs/cgroup");
-    let slice = format!("{cgroup}/user.slice/user-{}.slice", uid());
+    let slice = format!("{cgroup}/user.slice/user-{}.slice", crate::uid());
     let Some(max) = std::fs::read_to_string(format!("{slice}/memory.max"))
         .ok()
         .and_then(|t| digits(t.lines().next().unwrap_or("")))

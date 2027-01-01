@@ -1,7 +1,7 @@
 ---
 name: board-cleanup
 description: >-
-  A full agent-board cleanup pass: baseline, fixes, review, rank, shipped rows, improvement lists, re-measure, report. Use for "audit the board", "clean up the board", "the board is full", "remove the fluff", "rows left". A pile of wants: process-requests; picks: fleet-dispatch.
+  A full agent-board cleanup pass, measured before and after. Use for "audit the board", "clean up the board", "the board is full", "remove the fluff", "rows left". A pile of wants: process-requests; picks: fleet-dispatch.
 metadata:
   category: ops
   tags: [board, triage, dedup, notes, fleet]

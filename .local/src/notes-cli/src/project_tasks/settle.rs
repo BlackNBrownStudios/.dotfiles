@@ -1,6 +1,7 @@
 //! epic proof, settling children, rewriting and re-briefing rows
 
 use super::*;
+use agent_core::day::Day;
 use std::ops::ControlFlow;
 
 /// Move the `#after/<id>` gate of every open row on the project's live sheets off `id`, a row that
@@ -11,9 +12,8 @@ use std::ops::ControlFlow;
 /// command that drops it should its work have gone with `id`. It runs once `id` is closed, so a
 /// failure is printed with the command that frees each waiter by hand, never returned: the close
 /// stands and the caller's own follow-up (a parent's close) still runs. A dup needs none:
-/// `agent-queue gate` follows a dup-closed row to the row it was folded into. Why: naming the
-/// waiters alone (ar-5747) left db-1019, db-1033 and mkt-51 starved on 2026-12-18 (ar-10531). A row
-/// of `onto` itself only loses the gate ([`split_part`]).
+/// `agent-queue gate` follows a dup-closed row to the row it was folded into. A row of `onto`
+/// itself only loses the gate ([`split_part`]).
 pub(super) fn free_waiters(p: &Profile, log: &Logger, name: &str, id: &str, onto: &[String]) {
     match regate_waiters(p, log, name, id, onto) {
         Ok(lines) => lines.iter().for_each(|l| eprintln!("{l}")),
@@ -71,8 +71,8 @@ fn regate_waiters(
 
 /// Whether `line` is one of `onto`, the rows a split put in its parent's place: its gate on the parent
 /// comes off and none is added, since moving it onto `onto` would gate the row on itself, and split
-/// siblings never wait on each other (fleet movedgates.rs `Copies::of`). Why: ar-12333 was split off
-/// ar-11652 with `#after/ar-11652` in its text, got `#after/ar-12333`, and never started (ar-12444).
+/// siblings never wait on each other (fleet movedgates.rs `Copies::of`). Why: a row gated on itself
+/// never starts.
 fn split_part(line: &str, onto: &[String]) -> bool {
     md::row_id(line).is_some_and(|w| onto.iter().any(|c| c.eq_ignore_ascii_case(&w)))
 }
@@ -327,17 +327,16 @@ fn started_refusal(row: &str, parent: &str) -> Option<String> {
 /// unneeded row stays open. Done (`children: <ids>`) when any child was done, dropped when every
 /// one was. A parent may sit in another project than `name` ([`crate::epics::holder`]), and its
 /// children in any project ([`rows_elsewhere`]): each is judged in the tree of the project holding
-/// it, with the other projects' rows under it added, so the climb crosses projects (ar-10233). An
+/// it, with the other projects' rows under it added, so the climb crosses projects. An
 /// epic never closes this way ([`crate::epics::Index::spent`]), nor does a row a live queue item
 /// holds, queued or running (its session closes it), nor one with an open child anywhere, nor
-/// `dup` when the climb reaches it, the row a drop folded its work into. Why: `drop ar-9487 --dup
-/// ar-9066` closed its parent ar-9066 while an item was queued on it (ar-9515).
+/// `dup` when the climb reaches it, the row a drop folded its work into.
 pub(super) fn close_spent_parents(
     p: &Profile,
     log: &Logger,
     name: &str,
     mut parent: Option<String>,
-    day: chrono::NaiveDate,
+    day: Day,
     dup: Option<&str>,
 ) -> Result<()> {
     let mut name = name.to_string();
@@ -566,8 +565,7 @@ pub(super) fn live_rows(p: &Profile, name: &str) -> Result<Vec<String>> {
 
 /// How a row of the project at `dir` under `#of/<parent>` moves when `parent` is closed, in
 /// this project or another ([`crate::epics::Parents`]): add, filing, tag and reopen each apply it
-/// before they write, so none leaves an open row under a closed one (ar-6522: ar-7162 was added
-/// under ar-7103 three hours after it closed).
+/// before they write, so none leaves an open row under a closed one.
 pub(super) fn relink(p: &Profile, dir: &Path, parent: &str) -> Option<crate::epics::Relink> {
     crate::epics::Parents::of(p, dir, &[parent.to_string()]).relink(parent)
 }

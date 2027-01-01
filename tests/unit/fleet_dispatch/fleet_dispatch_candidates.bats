@@ -168,7 +168,8 @@ load 'main'
   at=$(date -d "@$(( $(date -d "$fin" +%s) + 2 * 86400 ))" +%Y-%m-%d/%H%M)
   started_item ga-1 x:y "" "" human done/2026-12-01
   sed -i "/^---\$/i status: ok\nfinished: $fin" "$(qitem done/2026-12-01 ga-1)"
-  run cmd_pull_after ga-1
+  # --queue-only: what is queued is the point here; a high row would start, its gate met by the ok close.
+  run cmd_pull_after --queue-only ga-1
   assert_success
   assert_output --partial "skip game: ga-2 waits until #at/$at: its needs: line asks that long after ga-1 merged"
   # The #at/ takes the cleared #after/'s place on the row; the row is not queued. A row with no such line is.
@@ -196,7 +197,7 @@ load 'main'
   board_row game agent ga-4 '["high", "after/ga-1"]' '["needs: 2 days after the fix merged"]'
   sed -i "s/^finished: .*/finished: $(date -u -d '-3 days' +%Y-%m-%dT%H:%M:%SZ)/" "$(qitem done/2026-12-01 ga-1)"
   GATES_LOADED=""
-  run cmd_pull_after ga-1
+  run cmd_pull_after --queue-only ga-1
   assert_success
   refute_output --partial 'ga-4 waits until'
   [ -n "$(qitem queued ga-4)" ] || fail "ga-4 was not queued"
@@ -207,9 +208,9 @@ load 'main'
   row game agent ga-6 "- [ ] check(game): no close to count from $T #high #after/ga-9 <!-- id:ga-6 -->"
   board_row game agent ga-6 '["high", "after/ga-9"]' '["needs: start 2 days after its merge"]'
   GATES_LOADED=""
-  run cmd_pull_after ga-1
+  run cmd_pull_after --queue-only ga-1
   assert_output --regexp 'skip game: ga-5 waits until #at/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}: '
-  run cmd_pull_after ga-9
+  run cmd_pull_after --queue-only ga-9
   [ -n "$(qitem queued ga-6)" ] || fail "ga-6 was not queued: $output"
 }
 
@@ -350,7 +351,7 @@ load 'main'
   # 2026-12-03: triage reopened the closed unit row while ar-5746 held its cause, and the fill queued it untagged
   for i in 1 2 3 4 5 6 8 9; do verdict game agent "gf-$i" dispatch; done
   verdict game agent gf-7 dispatch S 3
-  # the route table (lib/triage-routes.sh): an agent route for every keyed row but the runner red and the lesson guard
+  # the route table (fleet/src/triage_files.rs): an agent route for every keyed row but the runner red and the lesson guard
   export TRIAGE_ROUTES="$SANDBOX/triage-routes"
   printf '%s\tagent\t-\tfix it\t-\n' '^fix\((unit|runner|hold|logs)\): ' '^check\(red\): watch ' > "$TRIAGE_ROUTES"
   export KPI_BOARD=game

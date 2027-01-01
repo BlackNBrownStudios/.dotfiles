@@ -96,7 +96,7 @@ pub fn state(path: &Path, r: &dyn Runner) -> Value {
         path,
         r,
         &crate::signals::Paths::from_env(),
-        chrono::Utc::now().timestamp(),
+        agent_core::now(),
         agent_core::agent::collect_read(),
     )
 }
@@ -159,8 +159,8 @@ pub(crate) fn at_dialog(s: &Value) -> bool {
 /// Who waits on the human now, over the document's answer from a pass ago: a live agent that has
 /// left what made its row NEEDS ([`answered`]) stops being NEEDS the moment it is answered, and one
 /// at a dialog is NEEDS the moment it opens. Only an open dialog makes a row NEEDS here: an ask held
-/// by a queue item is handed over and stays the pass's call, and so does a row whose every ask the
-/// human parked (agent-core skips a parked ask). A row with no live agent keeps what the pass said,
+/// by a queue item is handed over and stays the pass's call, and so does a row whose every ask is
+/// parked or another session's (the live agent shows neither). A row with no live agent keeps what the pass said,
 /// which is every other machine's: each machine sees only its own agents live, so a correction is
 /// only ever the pass's own read moved forward, never a rule of its own, or the machines count one
 /// state.json differently. A partial read applies to the agents it saw.
@@ -182,7 +182,9 @@ fn live_waits(state: &mut Value, (agents, gaps): (Vec<Agent>, Gaps)) {
                 s["activity"] = a.status.as_str().into();
             }
             Some(s)
-                if s["bucket"] == "NEEDS" && answered(s, a) && !crate::home::waits_on_parked(s) =>
+                if s["bucket"] == "NEEDS"
+                    && answered(s, a)
+                    && !crate::home::no_ask_of_its_own(s) =>
             {
                 s["bucket"] = "WORKING".into();
                 s["reason"] = "answered, the next pass reads where it stands".into();
@@ -238,6 +240,11 @@ fn dialogs(state: &mut Value) {
 /// Where `fleet-sessions` keeps watch.log (`FLEET_SHEPHERD_DIR`).
 pub fn shepherd_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")
+}
+
+/// watch.log there, as the log of segments it is kept as.
+pub fn watch_log() -> agent_core::seglog::Log {
+    agent_core::seglog::watch_log(&shepherd_dir())
 }
 
 /// `fleet-dispatch`'s derived state, out of the autocommitted ~/.agent: `candidates.jsonl`, the

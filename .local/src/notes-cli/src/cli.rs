@@ -6,6 +6,7 @@ use crate::outbox_cmd::OutboxCmd;
 use crate::{
     agent_sheet, improve, knowledge_read, md, phone, project_tasks, report, steps, triage,
 };
+use agent_core::day::{self, Day};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -181,6 +182,10 @@ pub(crate) enum Cmd {
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["version", "done_days"])]
         ids: Vec<String>,
+        /// With --json: print only the rows closed undelivered (dropped or dup-closed) as
+        /// `{today, rows}`, every project's, rolled ones included. READ-ONLY
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "done_days", "later", "waiting", "ids", "epics"])]
+        dropped: bool,
         /// With --json: print only the epic rows as `{today, rows, done}` in the feed's shape,
         /// order and ranking: `rows` the open ones, `done` each sheet's `### Done` ones. For a
         /// reader of epics alone: the whole feed costs seconds on a slow host. READ-ONLY
@@ -1134,8 +1139,8 @@ pub(crate) enum KnowledgeCmd {
         #[arg(long)]
         backfill: bool,
         /// The day the run counts from (default: today); the runner passes its own
-        #[arg(long)]
-        today: Option<chrono::NaiveDate>,
+        #[arg(long, value_parser = day_arg)]
+        today: Option<Day>,
     },
     /// List the exported repo docs routed to a core or subject domain that the engine has not read
     /// at their current content, never-read docs first then oldest export first, as absolute paths (the gate's source lines)
@@ -1217,6 +1222,11 @@ pub(crate) enum MeetingCmd {
         #[arg(required = true, num_args = 1..)]
         title: Vec<String>,
     },
+}
+
+/// A day on the command line, in the one text form [`day::parse`] reads.
+fn day_arg(s: &str) -> Result<Day, String> {
+    day::parse(s).ok_or_else(|| format!("'{s}' is not a day (want YYYY-MM-DD)"))
 }
 
 /// `notes tags --kind`: one of [`md::TagKind::WORDS`], read by its `FromStr`.

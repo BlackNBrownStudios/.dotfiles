@@ -26,7 +26,7 @@ pub const LAB: &[Backend] = &[
     // board: a project's sheet through `notes ptask <project> <verb>`, the whole board through
     // `notes board`. `--owner agent` picks the agent lane on any of them.
     b("board", "list", "notes", &["ptask", T, "list"], "<project> [--owner agent] [--version v | --all]", "A project's open rows, one TSV line each.", Json::Gap),
-    b("board", "show", "notes", &["board", "--json"], "[--id ID]... [--epics] [--later] [--waiting] [--done-days N]", "Every open row of every project, or the rows --id names, as JSON: the feed the board views read.", Json::Always),
+    b("board", "show", "notes", &["board", "--json"], "[--id ID]... [--dropped] [--epics] [--later] [--waiting] [--done-days N]", "Every open row of every project, or the rows --id names, as JSON: the feed the board views read.", Json::Always),
     b("board", "epics", "notes", &["ptask", T, "epics"], "<project>", "A project's open epics, one TSV line each.", Json::Gap),
     b("board", "open", "notes", &["board"], "", "Write the board page from every sheet and print its path.", Json::No),
     b("board", "add", "notes", &["ptask", T, "add"], "<project> [--owner agent] [--to vX.Y.Z] \"<row>\"", "Add a row to a project's open version; a near twin exits 3 and writes nothing.", Json::No),

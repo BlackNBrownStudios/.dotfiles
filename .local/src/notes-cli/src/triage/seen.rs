@@ -1,24 +1,24 @@
 //! What a later sweep skips, and the lines that name work already on a board or in agent-queue.
 //!
 //! The seen map: a line the model left before the binary or route.md last changed is asked once
-//! more, so a better router reaches what an older one passed over, and so is a refused one (ar-10096).
+//! more, so a better router reaches what an older one passed over, and so is a refused one.
 //! A line a paused board refused (`paused: <board>:`) waits while that board is paused; an unfiled
 //! line left while its project's dispatch is off (`unfiled: <project>:`) waits while the switch
 //! reads off; one the board refused in other words waits out the day; one left for the planner
 //! (`plan: `) is the planner's until a `planned` record; one put to the human in a vague ask waits
 //! until it is dropped or left.
 //!
-//! A line that ends in `(row <id>)` is a row a session returned to the Inbox for the human (plan
-//! optimized-finding-falcon): it is left with the reopen that takes it back; one that only mentions
-//! a row in its words goes on like any other. `(was <id>)` is a row
-//! `notes ptask unfile` sent back for the planner: never typed-and-filed, it goes to the model, and
-//! one of a project whose dispatch is off is left instead (plan show-me-all-347-keen-karp).
-//! A `check(validate): ...` line whose validate item is already live or done in agent-queue
-//! (decided from its `review_pr`, never the model) is dropped (ar-11176), and so is an epic's
+//! A line that ends in `(row <id>)` is a row a session returned to the Inbox for the human: it is
+//! left with the reopen that takes it back; one that only mentions a row in its words goes on like
+//! any other. `(was <id>)` is a row `notes ptask unfile` sent back for the planner: never
+//! typed-and-filed, it goes to the model, and one of a project whose dispatch is off is left
+//! instead. A `check(validate): ...` line whose validate item is already live or done in
+//! agent-queue (decided from its `review_pr`, never the model) is dropped, and so is an epic's
 //! verify line from a session or runner: its agent-queue item is the verify's only record.
 
 use super::{Line, Out, Pass};
 use crate::ingest::Event;
+use agent_core::day;
 use fleet_base::ere::Ere;
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
@@ -83,7 +83,7 @@ impl Pass {
     pub(super) fn record_seen(&self, since: i64) -> Seen {
         let mut s = Seen::default();
         let events = self.events();
-        let today = chrono::Local::now().format("%F").to_string();
+        let today = day::text(day::today());
         let mut last: HashMap<String, bool> = HashMap::new();
         for e in events {
             let key = format!("{}\t{}", e.from, e.text);
@@ -141,7 +141,7 @@ impl Pass {
         if why.starts_with("the board refused it: ") {
             return e.ts.get(..10) == Some(today);
         }
-        chrono::DateTime::parse_from_rfc3339(&e.ts).map_or(0, |t| t.timestamp()) >= since
+        crate::moment::instant(&e.ts).map_or(0, |t| t.as_second()) >= since
     }
 
     /// Leave each line that ends in `(row <id>)`, and each `(was <id>)` line of a held project, with the reopen
@@ -391,10 +391,8 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
-    /// epic-verify-never-improvement, 2026-12-31: agent-queue sent reapepics' verify story row to
-    /// the outbox, the gate refused it and triage kept it in improvements.md; 5 of 34 came back
-    /// within hours of a cleanup, their verify items done. Dropped before the model, it reaches
-    /// no improvements.md and no board. Dry, so the drop writes nothing.
+    /// An epic's verify story row has its agent-queue item as its record. Dropped before the
+    /// model, it reaches no improvements.md and no board. Dry, so the drop writes nothing.
     #[test]
     fn a_verify_story_row_is_dropped_before_the_model_and_other_lines_go_on() {
         let l = |from: &str, text: &str| Line {

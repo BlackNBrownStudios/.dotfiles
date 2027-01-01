@@ -6,6 +6,7 @@
 //!   dispatch reap grace or longer, kept in `chain.orphans.tsv` of the bench store under its lock,
 //!   and `?` while a store sync is behind: board_orphan_started's one reading (orphans.rs `started`).
 //! - [`orphan_note`]: the same reading's line naming those rows, for the lines under the chain table.
+//! - [`merged_open_note`]: the line naming each row merged_open_rows counts.
 //! - [`row_owners`]: the board rows an item or a gated row owns, or that nothing does (links_rules.rs).
 //! - [`landed_named`]: the open epics whose every leaf has landed.
 
@@ -31,13 +32,35 @@ struct Reads {
 /// The link KPIs at the run's clock, the started orphans counted as held; None when a source read
 /// cannot be answered.
 pub(super) fn links(r: &Run) -> Option<String> {
+    let lines = chain::lines(&read(r, r.fix)?)
+        .map_err(|e| store_said(&e))
+        .ok()?;
+    if lines.is_empty() {
+        return None;
+    }
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    Some(held(r, &text))
+}
+
+/// merged_open_rows' line under the chain table, from the count's own reads and rule; "" for none,
+/// none when a source cannot be read.
+pub(super) fn merged_open_note(t: i64, cache: &Cache) -> Option<String> {
+    let shared = shared(t, cache);
+    chain::merged_open_note(&read(&Run::new(t, &shared), 0)?)
+        .map_err(|e| store_said(&e))
+        .ok()?
+}
+
+/// The link KPIs' sources at the run's clock, counted from the watermark `fix` (0: none); None when a
+/// rule over them failed.
+fn read(r: &Run, fix: i64) -> Option<chain::Links> {
     let src = sources(r);
     let (orphans, epics) = rules(r, &src)?;
     let reopens = orphans::row_last(&reads::ingest_path(r.cache), &["reopened"]);
-    let l = chain::Links {
+    Some(chain::Links {
         t: r.t,
         days: r.days(),
-        fix: r.fix,
+        fix,
         grace: crate::dispatch_constants::DISPATCH_REAP_GRACE,
         items: src.items.map(Value::Arr),
         done: src.done,
@@ -48,13 +71,7 @@ pub(super) fn links(r: &Run) -> Option<String> {
         reopens: json::parse(&reopens).unwrap_or(Value::Obj(vec![])),
         orphans,
         epics,
-    };
-    let lines = chain::lines(&l).map_err(|e| store_said(&e)).ok()?;
-    if lines.is_empty() {
-        return None;
-    }
-    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    Some(held(r, &text))
+    })
 }
 
 /// What a store op said of its failure, now that the op runs in process.
@@ -81,7 +98,7 @@ fn sources(r: &Run) -> Reads {
     }
 }
 
-/// The claimed merges of the CI record (core.sh ci_claimed) in one array.
+/// The claimed merges of the CI record in one array.
 fn ci_claimed(ci: &Path) -> Option<Value> {
     let text = fs::read_to_string(ci).ok()?;
     let rows = json::slurp(&text, "the CI record").ok()?;

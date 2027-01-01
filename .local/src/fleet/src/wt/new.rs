@@ -1,7 +1,6 @@
-//! `wt new`: cut a worktree off the repo a directory is in and open its tmux session. Ported from
-//! worktree-new.sh (P7d, ar-12272): [`new`] (cmd_new, with the slot claim and the cut on a fleet
-//! worker), [`prepare`] (wt_prepare, the slow half: fetch, then recycle or cut), [`pane`] (cmd_prepare,
-//! the first pane of a session opened inside tmux), [`hold`] (wt_hold) and [`ensure_session`].
+//! `wt new`: cut a worktree off the repo a directory is in and open its tmux session: [`new`] (with the
+//! slot claim and the cut on a fleet worker), [`prepare`] (the slow half: fetch, then recycle or cut),
+//! [`pane`] (the first pane of a session opened inside tmux), [`hold`] and [`ensure_session`].
 //!
 //! The `wt` binary ([`super::cli`]) runs it, so the locks it takes are held as that run's pid, and the
 //! server and the session's command are the run's too ([`Run`]), which the words set over the environment.
@@ -96,10 +95,6 @@ pub(super) fn to_stderr(c: &mut Command) -> &mut Command {
         c.stdout(Stdio::from(fd));
     }
     c
-}
-
-pub(super) fn ok(c: &mut Command) -> bool {
-    fleet_base::status(c).is_ok_and(|s| s.success())
 }
 
 /// Where a new pane's command waits for the pane to read it ([`super::pane::pane_cmd`]).
@@ -272,7 +267,7 @@ fn open_in_tmux(run: &Run, main: &str, path: &str, slot: &Slot, o: &Opts) -> Res
         fleet_base::checkout::own_exe().map_or_else(|_| "wt".into(), |p| p.display().to_string());
     let words: [&str; 8] = [&me, "_prepare", main, path, &slot.n, kind, &cmd, &o.pin];
     let line: String = words.iter().map(|w| shell_quote(w) + " ").collect();
-    if !ok(state::tmux(run, None).args([
+    if !fleet_base::succeeds(state::tmux(run, None).args([
         "new-session",
         "-ds",
         name.as_str(),
@@ -402,8 +397,9 @@ pub fn hold(run: &Run, path: &str) {
 /// with the reason warned, when it fails.
 pub fn prepare(run: &Run, main: &str, path: &str, n: &str, kind: &str, pin: &str) -> bool {
     fetch(run, main);
-    // A recycle's checkout runs the tree's hooks, and dotfiles' post-checkout is a link to the tree's
-    // own fleet-shepherd build, so its builds are brought current before it (ar-11282).
+    // A recycle's checkout runs the tree's hooks, and a `pin` cut before ar-13148 has dotfiles'
+    // post-checkout as a link to the tree's own fleet-shepherd build, so its builds are brought
+    // current before it (ar-11282).
     if kind == "recycle" {
         borrow(run, main, path);
     }
@@ -477,7 +473,7 @@ fn cut(run: &Run, main: &str, path: &str, n: &str, kind: &str, base: &str) -> Re
     if kind == "recycle" {
         // Under the host's credentials, as `wt _recycle`: `agent-core wt prepare` reaches here too.
         let wt = local_tool("bin/wt");
-        if !ok(run.hand_to(&mut creds(&[&wt, "_recycle", path, n, base]))) {
+        if !fleet_base::succeeds(run.hand_to(&mut creds(&[&wt, "_recycle", path, n, base]))) {
             return Err(format!("could not reset idle worktree {path} onto {base}"));
         }
         warn(
@@ -495,7 +491,7 @@ fn cut(run: &Run, main: &str, path: &str, n: &str, kind: &str, base: &str) -> Re
     let add: [&str; 9] = [
         "git", "-C", main, "worktree", "add", path, "-b", &branch, base,
     ];
-    if !ok(to_stderr(run.hand_to(&mut creds(&add)))) {
+    if !fleet_base::succeeds(to_stderr(run.hand_to(&mut creds(&add)))) {
         return Err(format!("git worktree add failed: {path}"));
     }
     // A fresh tree leaves its submodules to the repo's own setup, which needs a working URL.

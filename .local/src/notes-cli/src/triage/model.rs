@@ -13,7 +13,7 @@ const END: &str = "INBOX-TRIAGE-END";
 /// Model text as one printable ASCII line of at most `width` characters, punctuation folded
 /// rather than dropped (then every other byte outside space..~ removed), cut at a
 /// word's end, never inside one: a row cut mid-tag kept the stub (`#o` of `#of/<id>`) beside the
-/// whole tag the filer carries back (ar-12175). One word wider than `width` is cut at it.
+/// whole tag the filer carries back. One word wider than `width` is cut at it.
 pub(super) fn clean(s: &str, width: usize) -> String {
     let s = s.replace('\u{2014}', " - ").replace('\u{2026}', "...");
     let s = s.replace('\u{2192}', "->").replace('\u{2190}', "<-");

@@ -11,14 +11,14 @@
 //! Two traps. `daily::remove_section` and `daily::insert_before_footer` are `pub(crate)` and
 //! look applicable; both are wrong, because a page has a bare `---` as frontmatter AND above
 //! its footer, so [`render`] rebuilds the whole file. And the bytes must be a function of the
-//! SOURCE, never `Local::now()`: the page is compared before writing, so a wall-clock stamp
+//! SOURCE, never the clock: the page is compared before writing, so a wall-clock stamp
 //! would defeat that. Today's date is the one exception, costing one write per page per day.
 
 use crate::config;
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::day;
 use anyhow::{Context, Result};
-use chrono::Local;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -217,7 +217,7 @@ pub fn render(root: &Path, daily_dir: &Path, page: &Page) -> String {
         }
     }
 
-    let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    let today = day::text(day::today());
     let daily = daily_dir.join(format!("{today}.md"));
     let mut links: Vec<String> = Vec::new();
     let back = link(root, &daily, "today");

@@ -11,7 +11,6 @@ struct Fake {
     prs: HashMap<String, String>,
     nudged: bool,
     escalated: bool,
-    closed: bool,
     projects: Vec<(&'static str, &'static str)>,
     named: Vec<(&'static str, &'static str)>,
     calls: RefCell<Vec<String>>,
@@ -48,9 +47,6 @@ impl Reads for Fake {
     fn escalated(&self, _: &str, _: &str) -> bool {
         self.escalated
     }
-    fn closed(&self, _: &str) -> bool {
-        self.closed
-    }
     fn labels(&self, _: &str) -> String {
         "-".into()
     }
@@ -84,7 +80,7 @@ fn rule() -> Rule {
 /// A local idle session in a clean checkout, its one plan phase done; a cell it does not name is "-".
 const BASE: &str = "host=- idle=60 sid=sid-1 transcript=- started=- now=0 phases=1/1 pdone=1 ptotal=1
     pq=- status=idle plan=1 asks=0 hv=0 bidle=60 g=1 dirty=0 ahead=0 pr=- state=- ci=- inpr=0 red=-
-    conflicts=0 ojob= names= landed=- bitem=- wait_on= carried=- dlive= landers=- parkn=0 wend= askids= askfor=
+    conflicts=0 ojob= names= landed=- bitem=- wait_on= carried=- dlive= landers=- parkn=0 outn=0 wend= askids= askfor=
     prs=[] cwd=/w/dot-wt edited= xr=- branch=main fork=- oid=- irow=- gd=/w/dot-wt islugs=-
     target=main/dot:1 pane=%1 dsp=-";
 
@@ -437,7 +433,7 @@ fn an_ask_beside_a_conflict_keys_its_fact_on_the_merge_base() {
         ("fork", "fedcba9876543210"),
     ]);
     let v = Verdict {
-        bucket: "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch".into(),
+        bucket: "NEEDS 1 pending ask(s), PR #9 conflicts with its base branch".into(),
         fin: false,
         blk: String::new(),
         stopat: String::new(),
@@ -447,7 +443,7 @@ fn an_ask_beside_a_conflict_keys_its_fact_on_the_merge_base() {
     let c = Cells::parse(&w).unwrap();
     assert_eq!(
         fact_step(&c, &v, &Fake::default()).fact,
-        "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch @b base fedcba987654"
+        "NEEDS 1 pending ask(s), PR #9 conflicts with its base branch @b base fedcba987654"
     );
 }
 
@@ -476,13 +472,8 @@ fn the_fact_carries_the_branch_the_head_or_the_merge_base_and_names_a_sibling_re
         "STALLED PR #9 red @b@0123456789ab"
     );
     assert_eq!(
-        fact_step(
-            &c,
-            &v("STALLED PR #9 conflicts with the default branch"),
-            &f
-        )
-        .fact,
-        "STALLED PR #9 conflicts with the default branch @b base fedcba987654"
+        fact_step(&c, &v("STALLED PR #9 conflicts with its base branch"), &f).fact,
+        "STALLED PR #9 conflicts with its base branch @b base fedcba987654"
     );
     // A sibling repo's PR is named as GitHub cross-references it, in the bucket and the blockers.
     let w = words(&[
@@ -508,7 +499,7 @@ fn the_fact_carries_the_branch_the_head_or_the_merge_base_and_names_a_sibling_re
 }
 
 #[test]
-fn a_close_mark_reads_as_nudged() {
+fn a_fact_carries_its_ledger_marks() {
     let w = words(&[]);
     let c = Cells::parse(&w).unwrap();
     let v = Verdict {
@@ -524,13 +515,6 @@ fn a_close_mark_reads_as_nudged() {
         (x.nudged, x.escalated)
     };
     assert_eq!(fact(&Fake::default()), (false, false));
-    assert_eq!(
-        fact(&Fake {
-            closed: true,
-            ..Fake::default()
-        }),
-        (true, false)
-    );
     assert_eq!(
         fact(&Fake {
             nudged: true,
@@ -607,16 +591,22 @@ fn the_record_has_every_field_in_its_place() {
         projects: vec![("/dot-wt", "dotfiles")],
         ..Fake::default()
     };
-    let w = words(&[("islugs", "own-1,own-2"), ("iat", "t"), ("dialog", "plan")]);
+    let w = words(&[
+        ("islugs", "own-1,own-2"),
+        ("iat", "t"),
+        ("dialog", "plan"),
+        ("outn", "2"),
+    ]);
     let line = row_tail(&Cells::parse(&w).unwrap(), "", &tail(&r), &f);
     let cols: Vec<&str> = line.split('\t').collect();
-    // 71 cells and the literal - of field 14.
-    assert_eq!(cols.len(), 72, "{line}");
+    // 72 cells and the literal - of field 14.
+    assert_eq!(cols.len(), 73, "{line}");
     assert_eq!(cols[0], "DONE");
     assert_eq!((cols[1], cols[2], cols[13]), ("main/dot:1", "sid-1", "-"));
     assert_eq!(cols[18], "1", "fin");
     assert_eq!(cols[50], "dotfiles", "project");
-    // wait_project, then the item's start
+    // wait_project, the item's start, its dialog, then the asks filed outside the item
     assert_eq!((cols[69], cols[70]), ("-", "t"));
     assert_eq!(cols[71], "plan", "dialog");
+    assert_eq!(cols[72], "2", "outside asks");
 }
