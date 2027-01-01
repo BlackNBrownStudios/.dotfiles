@@ -337,8 +337,8 @@ impl Plan {
             self.refused(who, "the model returned no plan", text, &sig);
             return 1;
         };
-        if let Some(twin) = self.twin_named(row, &ans) {
-            return self.join_twin(row, &twin);
+        if let Some(rc) = self.twin_answer(row, &ans) {
+            return rc;
         }
         let day = chrono::Local::now().format("%m%d").to_string();
         match brief::plan_brief(row, &ans, self.backfill, &day) {
@@ -358,29 +358,37 @@ impl Plan {
         }
     }
 
-    /// The open row the model's `twin` names as this very line's task: one of the open rows its
-    /// prompt listed that the board's own twin check ([`crate::project_tasks::twins`], what
-    /// `ptask file` joins by) also finds for the line, so a wrong id never takes a line off the
-    /// Inbox. Never a held line (its person reviews the plan) or a backfill's row.
-    fn twin_named(&self, row: &Value, ans: &Value) -> Option<String> {
+    /// The pass's exit for an answer whose `twin` settles the line; None goes on to its plan. The
+    /// prompt has the model leave the rest empty, so a twin that is not joined has no plan to fall
+    /// back on and is never read as one with no goal (ar-12303). Never a backfill's row.
+    fn twin_answer(&mut self, row: &Value, ans: &Value) -> Option<i32> {
         let twin = clean(&jstr(ans.get("twin")), 40);
-        if self.backfill || twin.is_empty() || row["hold"] == true {
+        if self.backfill || twin.is_empty() {
             return None;
         }
-        let r = self.board["rows"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|r| open_beside(r, row))
-            .find(|r| field(r, "id") == twin)?;
-        let rows = format!(
-            "## {}\n- [ ] {} <!-- id:{twin} -->\n",
-            crate::sheet::TASKS,
-            field(r, "text")
-        );
-        let confirmed = crate::project_tasks::twins(&rows, field(row, "text"), None)
-            .any(|l| crate::md::row_id(l).as_deref() == Some(twin.as_str()));
-        confirmed.then_some(twin)
+        let blank = |k: &str| clean(&jstr(ans.get(k)), 40).is_empty();
+        let bare = blank("goal") && blank("refuse");
+        let listed = self.open_twin(row, &twin);
+        if listed.is_some_and(|r| joins(row, r, &twin, bare)) {
+            return Some(self.join_twin(row, &twin));
+        }
+        if !bare {
+            return None;
+        }
+        if listed.is_some() {
+            let why = format!("needs info: open row {twin} may already be this task");
+            return Some(self.line_refused(row, &why, ""));
+        }
+        let why = format!("the plan named twin {twin}, which is no open row here");
+        self.refused(field(row, "from"), &why, field(row, "text"), "");
+        Some(1)
+    }
+
+    /// Board row `twin`, when it is one of the open rows `row`'s prompt listed.
+    fn open_twin(&self, row: &Value, twin: &str) -> Option<&Value> {
+        let rows = self.board["rows"].as_array().into_iter().flatten();
+        rows.filter(|r| open_beside(r, row))
+            .find(|r| field(r, "id") == twin)
     }
 
     /// The model's output for `row`, its prompt rendered and the project's checkout added; Err is
@@ -540,6 +548,27 @@ impl Plan {
             self.whys.push(msg.to_string());
         }
     }
+}
+
+/// Whether `row`'s line joins open row `r`, the `twin` the model named. A session's line does on
+/// the model's word when that is its whole answer (`bare`): its words are kept under the row, where
+/// a refusal would drop them. Any other needs the board's own twin check
+/// ([`crate::project_tasks::twins`], what `ptask file` joins by) to agree, so a wrong id never takes
+/// a person's line off the Inbox. Never a held line: its person reviews the plan.
+fn joins(row: &Value, r: &Value, twin: &str, bare: bool) -> bool {
+    if row["hold"] == true {
+        return false;
+    }
+    if bare && row["requested"] != true {
+        return true;
+    }
+    let rows = format!(
+        "## {}\n- [ ] {} <!-- id:{twin} -->\n",
+        crate::sheet::TASKS,
+        field(r, "text")
+    );
+    let mut found = crate::project_tasks::twins(&rows, field(row, "text"), None);
+    found.any(|l| crate::md::row_id(l).as_deref() == Some(twin))
 }
 
 /// Whether board row `r` is an open row beside `row` in its prompt: the same project and owner
