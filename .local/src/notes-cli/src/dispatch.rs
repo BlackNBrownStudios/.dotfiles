@@ -7,7 +7,7 @@ use crate::cli::{
 };
 use crate::inbox_cmd::InboxCmd;
 use crate::outbox_cmd::OutboxCmd;
-use crate::project_tasks::Pick;
+use crate::project_tasks::{Pick, RowEdit};
 use crate::{
     archive, backfill, backlog, board, comms, config, daily, doctor, find, focus, focus_move,
     focus_sweep, improve, inbox, index, ingest, lab_refresh, meeting, outbox, phone, project_space,
@@ -31,6 +31,13 @@ struct PtaskCtx<'a> {
     exact: bool,
     pick: &'a dyn Fn(&[String]) -> Result<Pick>,
     writer: &'a project_tasks::Writer,
+}
+
+impl PtaskCtx<'_> {
+    /// The edit of the row `pick` names on this sheet.
+    fn row<'b>(&'b self, pick: &'b Pick) -> RowEdit<'b> {
+        RowEdit::new(self.prof, self.log, self.name, pick, self.lane)
+    }
 }
 
 /// Run one parsed command against the resolved profile and return its exit code.
@@ -239,7 +246,7 @@ fn cmd_ptask(
     name: &str,
     owner: Option<Lane>,
     exact: bool,
-    sub: Option<PtaskCmd>,
+    mut sub: Option<PtaskCmd>,
 ) -> Result<i32> {
     let name = project_map::canonical(name);
     let lane = owner.unwrap_or(Lane::Human);
@@ -252,7 +259,7 @@ fn cmd_ptask(
         }
     };
     // A choice is an ask: posted before the lock, which the ask's own `notes ptask add` may take.
-    if let Some(rc) = crate::ptask_decision(log, &name, lane, owner, &sub)? {
+    if let Some(rc) = crate::ptask_decision(prof, log, &name, lane, owner, exact, &mut sub)? {
         return Ok(rc);
     }
     let _lock = write_lock(prof, &sub)?;
@@ -312,13 +319,9 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             children,
             query,
         } => ptask_move(
-            prof,
-            log,
-            name,
-            &pick(&query)?,
+            ctx.row(&pick(&query)?),
             to,
             project,
-            lane,
             writer,
             children.as_ref(),
         ),
@@ -326,14 +329,10 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             ptask_close(prof, log, name, pick, cmd, lane)
         }
         cmd @ PtaskCmd::Reopen { .. } => ptask_reopen(prof, log, name, cmd, lane),
-        PtaskCmd::Unfile { why, query } => {
-            project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
-        }
-        PtaskCmd::Start { query } => project_tasks::start(prof, log, name, &pick(&query)?, lane),
-        PtaskCmd::Run { query } => project_tasks::run(prof, log, name, &pick(&query)?, lane),
-        PtaskCmd::Unstart { query } => {
-            project_tasks::unstart(prof, log, name, &pick(&query)?, lane)
-        }
+        PtaskCmd::Unfile { why, query } => project_tasks::unfile(ctx.row(&pick(&query)?), &why),
+        PtaskCmd::Start { query } => project_tasks::start(ctx.row(&pick(&query)?)),
+        PtaskCmd::Run { query } => project_tasks::run(ctx.row(&pick(&query)?)),
+        PtaskCmd::Unstart { query } => project_tasks::unstart(ctx.row(&pick(&query)?)),
         PtaskCmd::Inbox { json, sub } => cmd_ptask_inbox(ctx, json, sub),
         PtaskCmd::Split(a) => project_tasks::split(prof, log, name, &a, lane),
         PtaskCmd::Propose { text } => {
@@ -341,13 +340,9 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             Ok(0)
         }
         PtaskCmd::Similar(a) => project_tasks::similar_rows(prof, name, &a),
-        PtaskCmd::Tag(t) => ptask_tag(prof, log, name, &pick(&t.query)?, t, lane, writer),
-        PtaskCmd::Promote { query } => {
-            project_tasks::step(prof, log, name, &pick(&query)?, -1, lane, writer)
-        }
-        PtaskCmd::Demote { query } => {
-            project_tasks::step(prof, log, name, &pick(&query)?, 1, lane, writer)
-        }
+        PtaskCmd::Tag(t) => ptask_tag(ctx.row(&pick(&t.query)?), t, writer),
+        PtaskCmd::Promote { query } => project_tasks::step(ctx.row(&pick(&query)?), -1, writer),
+        PtaskCmd::Demote { query } => project_tasks::step(ctx.row(&pick(&query)?), 1, writer),
         PtaskCmd::Sweep { dry_run } => project_tasks::sweep(prof, log, name, dry_run, lane),
         // File, Edit, Owner, Retire, Release, Wait, Show and Dropped: their own route in `cmd_ptask`.
         _ => unreachable!("routed by cmd_ptask"),
@@ -384,6 +379,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
                 details: detail,
             },
         },
+        gated: ctx.writer.is_automated(),
     };
     project_tasks::file(ctx.prof, ctx.log, ctx.name, &inbox_pick(ctx, &query)?, &how)
 }
@@ -438,31 +434,17 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     if let (Some(id), Some(origin)) = (cause, origin) {
         let by = project_tasks::Writer::from_env(Some(&origin));
         let pick = (ctx.pick)(&query)?;
-        return project_tasks::stamp_cause(
-            ctx.prof, ctx.log, ctx.name, &pick, ctx.lane, &id, &origin, by,
-        );
+        return project_tasks::stamp_cause(ctx.row(&pick), &id, &origin, by);
     }
     match brief {
-        Some(b) => project_tasks::rebrief(
-            ctx.prof,
-            ctx.log,
-            ctx.name,
-            &(ctx.pick)(&query)?,
-            &b,
-            allow_unbriefed,
-            ctx.lane,
-        ),
+        Some(b) => project_tasks::rebrief(ctx.row(&(ctx.pick)(&query)?), &b, allow_unbriefed),
         None => project_tasks::retext(
-            ctx.prof,
-            ctx.log,
-            ctx.name,
-            &(ctx.pick)(&query)?,
+            ctx.row(&(ctx.pick)(&query)?),
             text.as_deref(),
             append.as_deref(),
             &detail,
             was,
             link.then_some(standing::SYSTEMS_BIN),
-            ctx.lane,
             ctx.writer,
         ),
     }
@@ -510,6 +492,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         ids,
         later,
         waiting,
+        dropped,
         epics,
         weigh: _,
     } = cmd
@@ -520,6 +503,8 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         board::print_version(&v, &projects, json)
     } else if !ids.is_empty() {
         board::print_ids(&ids)
+    } else if dropped {
+        board::print_dropped()
     } else if epics {
         board::print_epics()
     } else if json {
@@ -613,6 +598,10 @@ fn cmd_config(prof: &Prof, profiles: bool, machine_profile: bool) -> Result<i32>
 fn cmd_projects(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<i32> {
     if let Some(code) = cmd_projects_flag(prof, log, &a)? {
         return Ok(code);
+    }
+    if a.dirs {
+        projects::dirs(a.name.as_deref(), a.json)?;
+        return Ok(0);
     }
     if a.json && !a.stats && a.roadmap.is_none() && a.sprints.is_none() {
         project_space::print_or_bail(prof, a.name.as_deref())?;
@@ -722,9 +711,9 @@ fn cmd_projects_read(prof: &Prof, a: &ProjectsArgs) -> Result<bool> {
     Ok(true)
 }
 
-/// The `projects` lifecycle and read flags: they take precedence over the plain list.
-fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()> {
-    let level = if a.major {
+/// The bump `--major`, `--minor` or `--patch` names, None with none of them.
+fn release_level(a: &ProjectsArgs) -> Option<projects::Bump> {
+    if a.major {
         Some(projects::Bump::Major)
     } else if a.minor {
         Some(projects::Bump::Minor)
@@ -732,7 +721,12 @@ fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()>
         Some(projects::Bump::Patch)
     } else {
         None
-    };
+    }
+}
+
+/// The `projects` lifecycle and read flags: they take precedence over the plain list.
+fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()> {
+    let level = release_level(&a);
     match (
         a.new,
         a.archive,
@@ -766,13 +760,15 @@ fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()>
                 prof,
                 log,
                 &n,
-                level,
-                a.force,
-                a.carry,
-                a.next.as_deref(),
-                a.renumber,
-                a.tag.as_deref(),
-                family.as_ref(),
+                &projects::ReleaseOpts {
+                    level,
+                    force: a.force,
+                    carry: a.carry,
+                    next_at: a.next.as_deref(),
+                    renumber: a.renumber,
+                    tag: a.tag.as_deref(),
+                    family: family.as_ref(),
+                },
             )?;
             lab_refresh::kick();
         }

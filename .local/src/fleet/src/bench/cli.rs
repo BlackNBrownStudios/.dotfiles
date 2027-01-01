@@ -1,14 +1,12 @@
-//! `fleet-bench store <op> ...`: the readers core.sh calls (its `bench_store`) until the verbs that
-//! call them are ported. Not a user verb. A call the op does not know exits EX_USAGE; a store the
+//! `fleet-bench store <op> ...`: the reads of this crate's stores that sentinel-watch.sh,
+//! sentinel-manifest and the bats ask for. Not a user verb. A call the op does not know exits EX_USAGE; a store the
 //! op cannot read exits 1 with nothing printed, as the jq it replaced failed.
 //!
 //! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
 //!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions FILE names.
 //! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
-//! - The red routes (routes.rs), each taking the settings lib/core.sh routes_store passes (`--routes --watches
-//!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
-//!   `watch-fault W`, `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage
-//!   --agents DIR --skill-cmd CMD [--count]`.
+//! - `watch-fault W` (routes.rs), with its settings (`--routes --watches --state --skills --system-skills
+//!   --alert-watch --notes --key-ere --reserved-ere`).
 //! - `findings-run --now EPOCH --dir DIR --kpi FILE --prom FILE --merges FILE
 //!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
@@ -26,8 +24,6 @@
 //!   `<reader>: <keys>` line a source, and `--past` says the live and counted KPIs were not read.
 //! - `kpi-trend <rows> <churn> --at EPOCH --days N`: one compact row a day, each ending in the
 //!   churn KPIs as of that day's end.
-//! - `kpi-effect <rows> --at EPOCH --compare EPOCH --days N --now EPOCH --flat X --ref TEXT
-//!   [--text]`: effect's JSON, compact, or with `--text` its table.
 //!
 //! The finding ops print one compact JSON value a line, as `jq -c`.
 //!
@@ -40,13 +36,12 @@
 //!   comms, judge, owners and unrecorded are what those readers printed, asks `agent-ask list --all`'s
 //!   lines, calls calls.jsonl, pool the 7d then the 28d VictoriaMetrics answer (nothing with no pool knob),
 //!   room the dispatch room log close_to_start_p90_s counts with the queue (native/close.rs).
-//! - The models report's ops (`models-json`, `unrecorded-kpi`, `mode-annotate`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
 //!   or its JSON, over the chain event log and the board feed's rows (the first value in FILE with
 //!   a `rows` array).
-//! - `sources-brief`, `sizes`: in `cli/sources_cmd.rs`.
+//! - `sizes`: in `cli/sources_cmd.rs`.
 //!
 //! The queue ops read `agent-queue stats` on stdin.
 //!
@@ -58,32 +53,21 @@
 //!   requests, as text or, with `--json`, compact. `--items` holds the live then the done items,
 //!   `--state` the fleet state document (none: no sessions), `--etas` the cell of each target.
 //!
-//! The flow ops read the session samples (`--rows`, a file of progress rows, as progress_cat
+//! The flow op reads the session samples (`--rows`, a file of progress rows, as progress_cat
 //! prints them):
 //!
 //! - `flow --rows FILE --from EPOCH --to EPOCH [--hourly] [--text]`: phases in against phases out
 //!   over the window, compact JSON (`hourly` only with `--hourly`), or with `--text` flow's lines.
-//! - `pipeline-json --now EPOCH --factory-dir DIR --profile P --intake-dir DIR
-//!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
-//!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
-//!   [--holder HOST]`: the pipeline snapshot, compact, over the reads its caller
-//!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
-//!   when the stage registry cannot be read.
 
-mod band2;
-mod bash_fns;
-use super::{board, churn, flow, kpi, live, native, pipeline, progress, queue, routes, sample};
+use super::{board, churn, flow, kpi, live, native, progress, queue, routes, sample};
 use crate::queue::requests;
+use crate::stream::{self, Errs};
 use fleet_base::call::Call;
 use fleet_base::json;
-use std::io::{Read, Write};
 use std::path::Path;
 
-mod chain;
 mod events_cmd;
 mod findings_cmd;
-mod leadops;
-mod models_cmd;
 mod report;
 mod sources_cmd;
 
@@ -92,8 +76,6 @@ pub use fleet_base::call::EX_USAGE;
 pub(super) enum Fail {
     Usage(String),
     Read(String),
-    /// A test op's false: exit 1, saying nothing (sentinel-watch.sh's predicates).
-    No,
 }
 
 impl From<String> for Fail {
@@ -135,12 +117,6 @@ pub(super) fn stdin_values() -> Result<Vec<json::Value>, Fail> {
     board::values_in(&text_of(None)?, "stdin").map_err(Fail::Read)
 }
 
-fn real(c: &Call, flag: &str) -> Result<f64, String> {
-    need(c, flag)?
-        .parse()
-        .map_err(|_| format!("{}: {flag} is a number", c.op))
-}
-
 pub(super) fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
     board::first(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
@@ -167,7 +143,7 @@ fn newest_rows(
     crate::outcomes::newest(&files, only).map_err(Fail::Read)
 }
 
-/// The settings every routes op reads.
+/// The settings watch-fault reads.
 const ROUTE_FLAGS: [&str; 9] = [
     "--routes",
     "--watches",
@@ -180,17 +156,12 @@ const ROUTE_FLAGS: [&str; 9] = [
     "--reserved-ere",
 ];
 
-/// A routes op's settings and its words, exactly `n` of them (any number for `None`); `extra` are
-/// the op's own flags.
-pub(super) fn routes_ctx<'a>(
-    c: &'a Call,
-    n: Option<usize>,
-    extra: &[&str],
-) -> Result<(routes::Ctx, &'a [String]), String> {
-    known_flags(c, &[ROUTE_FLAGS.as_slice(), extra].concat())?;
-    if let Some(n) = n.filter(|&n| n != c.words.len()) {
-        return Err(format!("{} takes {n} words", c.op));
-    }
+/// watch-fault: the fault a watch's manifest names, over the routes settings its caller passes.
+fn watch_fault(c: &Call) -> Result<(), Fail> {
+    known_flags(c, &ROUTE_FLAGS)?;
+    let [watch] = c.words.as_slice() else {
+        return Err(Fail::Usage("watch-fault takes 1 word".into()));
+    };
     let ctx = routes::Ctx::new(
         need(c, "--routes")?,
         need(c, "--watches")?,
@@ -202,22 +173,16 @@ pub(super) fn routes_ctx<'a>(
         need(c, "--key-ere")?,
         need(c, "--reserved-ere")?,
     );
-    Ok((ctx, &c.words))
+    print(&ctx.watch_fault(watch))
 }
 
 pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
-    let mut out = std::io::stdout().lock();
-    out.write_all(text.as_ref())
-        .and_then(|()| out.flush())
-        .map_err(|e| Fail::Read(format!("stdout: {e}")))
+    stream::out(text.as_ref()).map_err(|e| Fail::Read(format!("stdout: {e}")))
 }
 
 /// stdin's bytes, as awk and sed read a log that need not be UTF-8.
-pub(super) fn stdin_bytes() -> Result<Vec<u8>, Fail> {
-    let (mut b, mut stdin) = (Vec::new(), std::io::stdin());
-    let read = stdin.read_to_end(&mut b);
-    read.map(|_| b)
-        .map_err(|e| Fail::Read(format!("stdin: {e}")))
+fn stdin_bytes() -> Result<Vec<u8>, Fail> {
+    stream::input().map_err(|e| Fail::Read(format!("stdin: {e}")))
 }
 
 fn dispatch(c: &Call) -> Result<i32, Fail> {
@@ -229,49 +194,21 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
                 None => None,
             };
             let rows = newest_rows(c, only.as_ref())?;
-            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-            for text in rows.values() {
-                let _ = out.write_all(text.as_bytes());
-                let _ = out.write_all(b"\n");
-            }
+            let lines: String = rows.values().flat_map(|t| [t.as_str(), "\n"]).collect();
+            stream::out_text(&lines);
         }
         _ if findings_cmd::op(c)? => {}
-        _ if sample_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
+        _ if sample_op(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "churn" | "inflow" => return events_cmd::op(c),
-        "sources-brief" | "sizes" => return sources_cmd::op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? => {}
-        _ => return routes_op(c).map(|()| 0),
-    }
-    Ok(0)
-}
-
-/// The red routes ops (routes.rs). stdin is read as text_of reads it, a bad byte as U+FFFD (as
-/// the route table and jq read one), so one bad row does not fail the batch.
-fn routes_op(c: &Call) -> Result<(), Fail> {
-    match c.op.as_str() {
-        "watch-fault" => {
-            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
-            print(&ctx.watch_fault(&w[0]))?;
-        }
-        "triage-route" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
-            let rows = text_of(None)?;
-            print(&ctx.triage_route(&rows))?;
-        }
-        "triage-lookup" => {
-            let (mut ctx, keys) = routes_ctx(c, None, &[])?;
-            print(&ctx.triage_lookup(keys))?;
-        }
-        "triage-coverage" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents", "--skill-cmd"])?;
-            let lines = ctx.coverage(need(c, "--agents")?, need(c, "--skill-cmd")?);
-            print(&lines)?;
-        }
+        "sizes" => return sources_cmd::sizes(c),
+        _ if queue_requests_op(c)? => {}
+        "flow" => flow_cmd(c)?,
+        "watch-fault" => watch_fault(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
-    Ok(())
+    Ok(0)
 }
 
 /// The whole text of stdin, or of the file a flag names.
@@ -346,34 +283,6 @@ fn kpi_json(c: &Call) -> Result<(), Fail> {
     print(&(kpi::report(&rows, t, &g).to_pretty() + "\n"))
 }
 
-/// kpi-effect: one KPI before and after a reference time, as JSON or, with `--text`, a line.
-fn kpi_effect(c: &Call) -> Result<(), Fail> {
-    let known = [
-        "--at",
-        "--compare",
-        "--days",
-        "--now",
-        "--flat",
-        "--ref",
-        "--text",
-    ];
-    let rows = kpi_rows(c, &known)?;
-    let e = kpi::Effect {
-        reference: need(c, "--ref")?.into(),
-        at: whole(c, "--at")?,
-        compare: whole(c, "--compare")?,
-        days: whole(c, "--days")?,
-        now: whole(c, "--now")?,
-        flat: real(c, "--flat")?,
-    };
-    let r = e.report(&rows);
-    let text = match c.flag("--text") {
-        Some(_) => kpi::effect_text(&r),
-        None => r.to_json() + "\n",
-    };
-    print(&text)
-}
-
 /// A file's text, or `None` when its `--no-` switch says its reader failed.
 pub(super) fn text_flag(c: &Call, flag: &str) -> Result<Option<String>, Fail> {
     if c.flag(&format!("--no-{}", &flag[2..])).is_some() {
@@ -442,7 +351,6 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
             print(&out)
         }
         "kpi-live" => kpi_live(c),
-        "kpi-effect" => kpi_effect(c),
         op => Err(Fail::Usage(format!("no op {op}"))),
     }
 }
@@ -523,16 +431,6 @@ fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result
     })
 }
 
-/// The flow ops (flow.rs), pipeline-json (pipeline/) and the lead-time and wants ops (cli/leadops.rs); false for an op that is none of them.
-fn flow_op(c: &Call) -> Result<bool, Fail> {
-    match c.op.as_str() {
-        "flow" => flow_cmd(c)?,
-        "pipeline-json" => pipeline_cmd(c)?,
-        _ => return leadops::op(c),
-    }
-    Ok(true)
-}
-
 /// flow: what came in and went out between --from and --to over the samples in --rows.
 fn flow_cmd(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--rows", "--from", "--to", "--hourly", "--text"])?;
@@ -545,52 +443,8 @@ fn flow_cmd(c: &Call) -> Result<(), Fail> {
     render(c, &json::Value::Obj(f), flow::flow_text)
 }
 
-/// pipeline-json: the pipeline snapshot over the sources its caller gathered.
-fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
-    const OPTIONAL: [&str; 12] = [
-        "--ingest",
-        "--conf-dir",
-        "--stopped",
-        "--items",
-        "--done",
-        "--feed",
-        "--record",
-        "--verdicts",
-        "--headroom",
-        "--passes",
-        "--holder",
-        "--intake-dir",
-    ];
-    let required = ["--now", "--factory-dir", "--profile", "--intake-tail"];
-    flags_only(c, &[&OPTIONAL[..], &required].concat())?;
-    let path = |f: &str| c.flag(f).map(Path::new);
-    let src = pipeline::Sources {
-        t: whole(c, "--now")?,
-        factory: Path::new(need(c, "--factory-dir")?),
-        profile: need(c, "--profile")?,
-        ingest: path("--ingest"),
-        conf_dir: path("--conf-dir"),
-        intake_dir: c.flag("--intake-dir"),
-        intake_tail: whole(c, "--intake-tail")?,
-        stopped: path("--stopped"),
-        items: path("--items"),
-        done: path("--done"),
-        feed: path("--feed"),
-        record: path("--record"),
-        verdicts: path("--verdicts"),
-        headroom: path("--headroom"),
-        passes: path("--passes"),
-        holder: c.flag("--holder").unwrap_or(""),
-    };
-    print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
-}
-
-const SWITCHES: [&str; 16] = [
+const SWITCHES: [&str; 12] = [
     "--past",
-    "--no-items",
-    "--cells",
-    "--report",
-    "--phases",
     "--hourly",
     "--text",
     "--json",
@@ -604,24 +458,32 @@ const SWITCHES: [&str; 16] = [
     "--firing",
 ];
 
+/// The store op `args` names: its status.
 pub fn run(args: &[String]) -> i32 {
     match Call::parse(args, &SWITCHES).map_err(Fail::Usage).and_then(
         |c| match super::native::answer(&c) {
             Some(code) => Ok(code),
-            None => models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)),
+            None => dispatch(&c),
         },
     ) {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {
-            eprintln!("fleet-bench: store: {e}");
+            stream::err_line(&format!("fleet-bench: store: {e}"));
             EX_USAGE
         }
         Err(Fail::Read(e)) => {
-            eprintln!("fleet-bench: store: {e}");
+            stream::err_line(&format!("fleet-bench: store: {e}"));
             1
         }
-        Err(Fail::No) => 1,
     }
+}
+
+/// The op `args` names answered in this process, `input` as its stdin: its status and what it
+/// printed. What it says on stderr is the caller's, dropped when `quiet`.
+pub fn answer(args: &[String], input: &[u8], quiet: bool) -> (i32, String) {
+    let errs = if quiet { Errs::Dropped } else { Errs::Shown };
+    let ran = stream::run(input, errs, || run(args));
+    (ran.rc, String::from_utf8_lossy(&ran.out).into_owned())
 }
 
 #[cfg(test)]
@@ -631,6 +493,23 @@ mod tests {
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn answer_reads_its_input_and_returns_what_the_op_printed_without_a_process() {
+        let args = ["queue-stats".to_string()];
+        let stats = br#"{"done":{"n":1},"by_project":{"a":1}}"#;
+        let (rc, out) = answer(&args, stats, true);
+        assert_eq!(rc, 0);
+        assert_eq!(out, "{\"done\":{\"n\":1},\"by_project\":{\"a\":1}}\n");
+        let (rc, out) = answer(&args, b"{}", true);
+        assert_eq!(
+            (rc, out.as_str()),
+            (1, ""),
+            "no stats: a refusal prints nothing"
+        );
+        let (rc, _) = answer(&args, stats, true);
+        assert_eq!(rc, 0, "a refusal leaves no input or output held");
     }
 
     #[test]
@@ -702,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn kpi_trend_and_effect_read_their_rows_and_refuse_a_flag_they_do_not_know() {
+    fn kpi_trend_reads_its_rows_and_refuses_a_flag_it_does_not_know() {
         let (_s, e, b) = kpi_scratch("bench-cli-kpi-trend");
         let call = |op: &str, o: &str, more: &[&str]| kpi_call(op, o, &e, more);
         let window = [
@@ -718,16 +597,6 @@ mod tests {
         assert_eq!(call("kpi-trend", &b, &window), 1, "not JSON");
         let extra = ["--at", "1", "--days", "2", "--live", "{}"];
         assert_eq!(call("kpi-trend", &e, &extra), EX_USAGE);
-        let mut more = vec!["--at", "1765000000", "--compare", "1763790400"];
-        more.extend(["--days", "14", "--now", "1765000000", "--flat", "0.1"]);
-        more.extend(["--ref", "x", "--text"]);
-        assert_eq!(call("kpi-effect", &e, &more), 0);
-        more[9] = "lots";
-        assert_eq!(
-            call("kpi-effect", &e, &more),
-            EX_USAGE,
-            "--flat is a number"
-        );
     }
 
     #[test]

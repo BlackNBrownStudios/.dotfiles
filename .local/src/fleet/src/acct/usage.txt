@@ -9,7 +9,7 @@ the report verbs in cli.rs):
                             # human start (`cl`, `sessions` resume, the fzf picker, the hub)
   claude-acct scope <command...>
                             # exec the command in its own systemd user scope, agent-<project>-<item>-<pid>.scope;
-                            # run and every pane launch line (claude-telemetry.sh) start claude through it
+                            # run and every pane launch line (agent-core telemetry) start claude through it
   claude-acct setup-token [--renew] [name]
                        # walk each account (or the one named): say which email to sign in as, run
                        # `claude setup-token`, verify the printed token with one tiny call, and store

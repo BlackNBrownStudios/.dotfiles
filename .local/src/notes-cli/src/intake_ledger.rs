@@ -1,16 +1,17 @@
 //! The per-host intake ledger: every agent row a host added or filed on a board, one
-//! `<host>/<local day>.jsonl` a day under `p.intake_ledger` (`~/.agent/intake`, in the agent store,
-//! which store-sync carries to every host). The chain event log is per machine, so `notes log` and
-//! the daily note's Intake add the rows other hosts filed from here ([`elsewhere`]); without it the
-//! workstation's record missed every row razer's inbox-triage filed (2026-12-07). It also keeps the
-//! improvements `notes improve` wrote (no host's record held another's: 90 lines reached
-//! `improvements.md` from 2026-12-08 on and `notes log` showed none, ar-8792) and the verdicts that
-//! turned a proposal away, which the keyed outbox dedupe reads on every host. And it keeps the
-//! dispatch steps ([`is_dispatch_step`]), which store-sync's pull feed hands to coord-watch
-//! on every other host.
+//! `<host>/<local day>.jsonl` log a day under `p.intake_ledger` (`~/.agent/intake`, in the agent store,
+//! which store-sync carries to every host). A day is kept as segments in `<host>/<local day>.d/`
+//! ([`agent_core::seglog`]), so a sync commits a file of at most the cap, not the day's whole ledger
+//! again; a one-file day from before that is still read. The chain event log is per machine, so
+//! `notes log` and the daily note's Intake add the rows other hosts filed from here ([`elsewhere`]);
+//! without it one host's record misses every row another host's inbox-triage filed. It also keeps the
+//! improvements `notes improve` wrote and the verdicts that turned a proposal away, which the keyed
+//! outbox dedupe reads on every host. And it keeps the dispatch steps ([`is_dispatch_step`]), which
+//! store-sync's pull feed hands to coord-watch on every other host.
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
+use agent_core::seglog;
 
 /// The board an agent-lane intake event is about: where a row was added, or where triage filed or
 /// joined it. Empty for any other event.
@@ -36,8 +37,8 @@ fn is_improvement(e: &Event) -> bool {
 const DISPATCH_STAGES: [&str; 3] = ["dispatch", "promote", "land"];
 
 /// Whether `e` is a dispatch step ([`DISPATCH_STAGES`]). Only the writing host's record
-/// holds one: the lease holder imports its workers' lines and no host imports the holder's, so a
-/// coordinator on any other machine never saw a requeue, a reap, a hold or a failed land (ar-10587).
+/// holds one: the lease holder imports its workers' lines and no host imports the holder's, so
+/// without this a coordinator on any other machine sees no requeue, reap, hold or failed land.
 fn is_dispatch_step(e: &Event) -> bool {
     e.stage
         .as_deref()
@@ -51,20 +52,30 @@ pub(crate) const KEEP_DAYS: i64 = 8; // mechanism: covers a week's log read plus
 /// so the agent store's sync merges each host's files with no conflict; a host with no name gets
 /// none, since two of them sharing one dir would conflict in the sync.
 fn dir(p: &Profile) -> Option<std::path::PathBuf> {
-    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let host = HOST.get_or_init(|| {
-        let h = crate::config::detect_hostname();
-        h.split('.').next().unwrap_or_default().to_string()
-    });
-    (!host.is_empty()).then(|| p.intake_ledger.join(host))
+    host().map(|h| p.intake_ledger.join(h))
 }
 
-/// Append `e` to this host's ledger, `<host>/<local day>.jsonl`, when it is an agent row added or
+/// This host's short hostname; none for a host with no name.
+fn host() -> Option<&'static str> {
+    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let host = HOST.get_or_init(|| {
+        let h = crate::config::system_hostname();
+        h.split('.').next().unwrap_or_default().to_string()
+    });
+    (!host.is_empty()).then_some(host.as_str())
+}
+
+/// The ledger of `day` in a host's ledger dir: the log `<day>.jsonl`, whose segments are in `<day>.d/`.
+fn day_log(dir: &std::path::Path, day: impl std::fmt::Display) -> std::path::PathBuf {
+    dir.join(format!("{day}.jsonl"))
+}
+
+/// Append `e` to this host's ledger, the log `<host>/<local day>.jsonl`, when it is an agent row added or
 /// filed on a board, an improvement kept in a project's `improvements.md`, or a verdict that turned
 /// away a proposal an automated writer made
 /// ([`crate::outbox::turns_away`], a line with its `#from/` tag: the person's own capture stays
 /// off the synced store), or a dispatch step ([`is_dispatch_step`]). The keyed dedupe reads it ([`verdicts_elsewhere`]), so a row one host's
-/// triage dropped is not proposed again from another (ar-8529). The first write of a day deletes this host's files past [`KEEP_DAYS`]. Best
+/// triage dropped is not proposed again from another. The first write of a day deletes this host's files past [`KEEP_DAYS`]. Best
 /// effort, like [`ingest::record`], which calls it.
 pub(crate) fn note(p: &Profile, e: &Event) {
     let row =
@@ -77,33 +88,45 @@ pub(crate) fn note(p: &Profile, e: &Event) {
         return;
     };
     let today = chrono::Local::now().date_naive();
-    let path = dir.join(format!("{today}.jsonl"));
-    let new_day = !path.exists();
-    if let Err(err) = ingest::append(&path, e) {
+    let path = day_log(&dir, today);
+    let new_day = !path.exists() && !path.with_extension("d").exists();
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        eprintln!("intake ledger not written ({}): {err}", dir.display());
+        return;
+    }
+    let written = ingest::encode(e).and_then(|line| {
+        seglog::Log::at(&path)?.append(host().unwrap_or_default(), line, seglog::cap_bytes())
+    });
+    if let Err(err) = written {
         eprintln!("intake ledger not written ({}): {err}", path.display());
     }
     if new_day {
         for (old, day) in files(&dir) {
             if day < today - chrono::Duration::days(KEEP_DAYS) {
-                let _ = std::fs::remove_file(old);
+                let _ = std::fs::remove_file(&old);
+                let _ = std::fs::remove_dir_all(old.with_extension("d"));
             }
         }
     }
 }
 
-/// The `<day>.jsonl` files of one host's ledger dir, with their day.
+/// The days of one host's ledger dir, each once with its log's one-file path (`<day>.jsonl`), whether
+/// the day is that file, its `<day>.d/` segments, or both.
 fn files(dir: &std::path::Path) -> Vec<(std::path::PathBuf, chrono::NaiveDate)> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return vec![];
     };
-    rd.flatten()
-        .map(|f| f.path())
-        .filter_map(|path| {
-            let stem = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
-            let day = chrono::NaiveDate::parse_from_str(stem, "%Y-%m-%d").ok()?;
-            Some((path, day))
+    let days: std::collections::BTreeSet<_> = rd
+        .flatten()
+        .filter_map(|f| {
+            let name = f.file_name().into_string().ok()?;
+            let stem = name
+                .strip_suffix(".jsonl")
+                .or_else(|| name.strip_suffix(".d"))?;
+            chrono::NaiveDate::parse_from_str(stem, "%Y-%m-%d").ok()
         })
-        .collect()
+        .collect();
+    days.into_iter().map(|d| (day_log(dir, d), d)).collect()
 }
 
 /// The local day `e` happened on, whatever zone its host stamped it in.
@@ -134,7 +157,9 @@ fn others(
             if day < from - one || day > to + one {
                 continue;
             }
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let text = seglog::Log::at(&path)
+                .and_then(|log| log.read())
+                .unwrap_or_default();
             out.extend(
                 text.lines()
                     .filter(|l| keep(l))
@@ -168,7 +193,7 @@ pub(crate) fn elsewhere(
 
 /// Every event the other hosts' ledgers keep whose local day is in `from..=to`, rows and verdicts
 /// alike, for `notes log --trace`: a plan's `epic: new` proposal waits on triage's verdict, which
-/// only the triager's record holds, so the trace reads it here on every machine (ar-8474).
+/// only the triager's record holds, so the trace reads it here on every machine.
 pub(crate) fn for_trace(
     p: &Profile,
     from: chrono::NaiveDate,
@@ -204,6 +229,11 @@ mod tests {
         e.origin = Some("project-stage-check".into());
         e.ts = ts.into();
         e
+    }
+
+    /// Every line the host dir `dir` holds for `day`, from its segments and its one-file log alike.
+    fn ledger_of(dir: &std::path::Path, day: impl std::fmt::Display) -> std::io::Result<String> {
+        seglog::Log::at(&day_log(dir, day))?.read()
     }
 
     /// `events` as ledger JSONL.
@@ -263,7 +293,7 @@ mod tests {
 
     #[test]
     fn an_improvement_kept_on_another_host_reaches_this_hosts_log_once() {
-        // ar-8792: 90 lines reached a project's improvements.md from another host and `notes log
+        // 90 lines reached a project's improvements.md from another host and `notes log
         // --action improvement` here showed none, since only that host's record held the event.
         let base = std::env::temp_dir().join(format!("ledger-improve-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -278,8 +308,7 @@ mod tests {
             &Event::new("improvement", "", "", "chore(x): no project"),
         );
         let today = chrono::Local::now().date_naive();
-        let ledger =
-            std::fs::read_to_string(super::dir(&writer).unwrap().join(format!("{today}.jsonl")));
+        let ledger = ledger_of(&super::dir(&writer).unwrap(), today);
         assert_eq!(ledger.unwrap().lines().count(), 1);
         // The agent store's sync: the writer's ledger dir lands beside this host's.
         std::fs::create_dir_all(&here.intake_ledger).unwrap();
@@ -347,7 +376,7 @@ mod tests {
         note(&p, &Event::new("dropped", "outbox", "", line));
         note(&p, &inboxed);
         let day = chrono::Local::now().date_naive();
-        let kept = std::fs::read_to_string(super::dir(&p).unwrap().join(format!("{day}.jsonl")));
+        let kept = ledger_of(&super::dir(&p).unwrap(), day);
         assert_eq!(kept.unwrap().lines().count(), 2);
         // Another host's ledger: the log's reader takes rows, never these verdicts.
         let theirs = p.intake_ledger.join("other-host");
@@ -369,7 +398,7 @@ mod tests {
 
     #[test]
     fn an_epic_proposal_dropped_on_one_host_reads_dropped_in_anothers_trace_not_pending() {
-        // ar-8474: a plan approved here proposed its epic (the outbox line, in this record); the
+        // A plan approved here proposed its epic (the outbox line, in this record); the
         // triage host dropped it, and only its own record held the drop, so here it read pending.
         let base = std::env::temp_dir().join(format!("ledger-trace-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -419,7 +448,7 @@ mod tests {
 
     #[test]
     fn a_dispatch_step_is_ledgered_and_stays_out_of_the_logs_rows() {
-        // ar-10587: a reap's requeue on the lease holder reached only its own record, so a
+        // A reap's requeue on the lease holder reached only its own record, so a
         // coordinator on another machine never woke on it.
         let dir = std::env::temp_dir().join(format!("gate-ledger-chain-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -443,8 +472,7 @@ mod tests {
             note(&p, &step(stage, action));
         }
         let day = chrono::Local::now().date_naive();
-        let kept =
-            std::fs::read_to_string(super::dir(&p).unwrap().join(format!("{day}.jsonl"))).unwrap();
+        let kept = ledger_of(&super::dir(&p).unwrap(), day).unwrap();
         assert_eq!(kept.lines().count(), 4, "{kept}");
         // On another host it is no row that host's log counts as admitted.
         let theirs = p.intake_ledger.join("holder-host");
@@ -467,6 +495,12 @@ mod tests {
         for name in [day(KEEP_DAYS), day(KEEP_DAYS + 1), "notes.txt".into()] {
             std::fs::write(mine.join(name), "").unwrap();
         }
+        // A day kept as segments is pruned as a whole, its directory too.
+        let segs = |back: i64| mine.join(format!("{}.d", today - chrono::Duration::days(back)));
+        for back in [KEEP_DAYS, KEEP_DAYS + 1] {
+            std::fs::create_dir_all(segs(back)).unwrap();
+            std::fs::write(segs(back).join("live-h.jsonl"), "{}\n").unwrap();
+        }
         note(
             &p,
             &added(
@@ -475,9 +509,12 @@ mod tests {
                 &chrono::Local::now().to_rfc3339(),
             ),
         );
-        assert!(mine.join(day(0)).exists());
+        assert!(segs(0).exists());
+        assert!(!mine.join(day(0)).exists());
         assert!(mine.join(day(KEEP_DAYS)).exists());
         assert!(!mine.join(day(KEEP_DAYS + 1)).exists());
+        assert!(segs(KEEP_DAYS).exists());
+        assert!(!segs(KEEP_DAYS + 1).exists());
         assert!(mine.join("notes.txt").exists());
         // NEGATIVE CONTROL: a human-lane row and an event on no board are not ledgered.
         let mut human = added(
@@ -494,8 +531,63 @@ mod tests {
         );
         left.action = "left".into();
         note(&p, &left);
-        let kept = std::fs::read_to_string(mine.join(day(0))).unwrap();
+        let kept = ledger_of(&mine, today).unwrap();
         assert_eq!(kept.lines().count(), 1, "{kept}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_day_read_across_segments_and_a_one_file_day_gives_every_line_and_the_writer_seals_at_the_cap(
+    ) {
+        let dir = std::env::temp_dir().join(format!("gate-ledger-seg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        let mine = super::dir(&p).unwrap();
+        let today = chrono::Local::now().date_naive();
+        let now = chrono::Local::now().to_rfc3339();
+        // The writer appends to its live segment, and the segments it sealed keep reading.
+        std::fs::create_dir_all(&mine).unwrap();
+        let log = seglog::Log::at(&day_log(&mine, today)).unwrap();
+        let line = ingest::encode(&added("gungan", "chore(ci): one", &now)).unwrap();
+        log.append("h", &line, 1).unwrap();
+        log.append("h", &line, 1).unwrap();
+        note(&p, &added("gungan", "chore(ci): two", &now));
+        let names: Vec<_> = std::fs::read_dir(day_log(&mine, today).with_extension("d"))
+            .unwrap()
+            .flatten()
+            .map(|f| f.file_name().into_string().unwrap())
+            .collect();
+        assert!(names.len() >= 2, "{names:?}");
+        assert!(
+            !day_log(&mine, today).exists(),
+            "no one-file log is written"
+        );
+        assert_eq!(ledger_of(&mine, today).unwrap().lines().count(), 3);
+        // Another host's day as segments and a day still one file both reach this host's reader.
+        let other = p.intake_ledger.join("seg-other-host");
+        std::fs::create_dir_all(&other).unwrap();
+        let seg = seglog::Log::at(&day_log(&other, today)).unwrap();
+        seg.append(
+            "seg-other-host",
+            ledger_lines(&[added("gungan", "chore(ci): theirs", &now)]),
+            1 << 20,
+        )
+        .unwrap();
+        let old = p.intake_ledger.join("old-other-host");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(
+            day_log(&old, today),
+            ledger_lines(&[added("gungan", "chore(ci): older", &now)]),
+        )
+        .unwrap();
+        let got: Vec<String> = elsewhere(&p, today, today)
+            .iter()
+            .map(|(_, e)| e.text.clone())
+            .collect();
+        assert!(got.contains(&"chore(ci): theirs".to_string()), "{got:?}");
+        assert!(got.contains(&"chore(ci): older".to_string()), "{got:?}");
+        // NEGATIVE CONTROL: this host's own segments are not read as another host's.
+        assert!(!got.iter().any(|t| t == "chore(ci): two"), "{got:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

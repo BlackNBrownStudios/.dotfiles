@@ -23,10 +23,26 @@ setup() {
   mkdir -p "$RUN_TMP"
 }
 
-@test "a listing that runs to the end leaves its TMPDIR empty" {
-  TMPDIR="$RUN_TMP" run agent-queue list
+# One board read serves the gates of the rows queued items take, the order's priorities and the sizes (ar-13222): the
+# first two were two reads over overlapping ids.
+@test "a listing that runs to the end reads the board once and leaves its TMPDIR empty" {
+  printf 'slug: two\nproject: game\nmode: oneshot\npriority: normal\nfrom: human\nagent: claude\nqueued: 2026-12-05T11:00:00Z\nrow: game:gm-3\ntakes: game:gm-2\n---\nfix the map\n' \
+    > "$AGENT_QUEUE_DIR/queued/20261205-110000-two.md"
+  cat > "$SANDBOX/bin/notes" <<'STUB'
+#!/usr/bin/env bash
+echo "notes $*" >> "$NOTES_FIXTURE/calls.log"
+echo '{"rows":[{"id":"gm-1","project":"game","state":"open","priority":"low","size":"m","tags":[]},
+  {"id":"gm-2","project":"game","state":"open","priority":"normal","size":"s","tags":["at/2099-01-02/0900"]},
+  {"id":"gm-3","project":"game","state":"open","priority":"urgent","size":"l","tags":[]}]}'
+STUB
+  chmod +x "$SANDBOX/bin/notes"
+  : > "$NOTES_FIXTURE/calls.log"
+  TMPDIR="$RUN_TMP" run agent-queue list --json --sizes
   assert_success
-  assert_output --partial one
+  # The order and the sizes come from the rows, and the gate of the row it takes holds the second item.
+  assert_equal "$(jq -r '"\(.slug) \(.priority) \(.size) \((.hold // "") | contains("takes gm-2, whose gate"))"' <<<"$output")" \
+    $'two urgent l true\none low m false'
+  assert_equal "$(grep '^notes board' "$NOTES_FIXTURE/calls.log")" "notes board --json --id gm-1 --id gm-2 --id gm-3"
   run find "$RUN_TMP" -mindepth 1
   assert_output ''
 }

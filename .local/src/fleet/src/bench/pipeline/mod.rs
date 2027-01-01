@@ -1,12 +1,12 @@
-//! fleet-bench's pipeline snapshot (`fleet-bench store pipeline-json`): the stage registry check,
+//! fleet-bench's pipeline snapshot: the stage registry check,
 //! the 24h flow over the ingest record, the intake runner's passes, and each step and stage with
-//! its gates and promote counts, computed over what `store pipeline-read` gathers
+//! its gates and promote counts, computed over what native/chain_run.rs `pipeline` reads
 //! (native/chain_run.rs). This module keeps jq's order of values, `//`, `group_by`'s stable sort
 //! and `max_by`'s last maximum. The field rules:
 //!
 //! The snapshot says where every item sits and how each step scores: {since, drift, doors_24h,
 //! out_24h, bottleneck, headline, steps, stages}. The steps are the stage registry's states and the stages its stages
-//! (the pipeline, stage-hold.sh's stage_source), each in the registry's order: a state object is {step: <id>, ...}, a stage object
+//! (the pipeline), each in the registry's order: a state object is {step: <id>, ...}, a stage object
 //! {stage: <id>, from, to, ...} with the same fields, so a stage's verdict sits on the arrow, never on a step of its
 //! own (plan lib-caller-sh-69-caller-hand-breezy-prism P5). A registry that cannot be read is a failed rollup,
 //! never a list of our own. WIP and the age of what sits in a
@@ -51,8 +51,8 @@
 //! runs promote; null when unread)}; null when the chain event log cannot be read. Why: the promote box on the Flow rail had only a move count (plan why-doesnt-promotehave-any-gentle-graham).
 //!
 //! The reads are gathered by `store pipeline-read` (src/bench/native/chain_run.rs, the step record as the lease holder
-//! replays it, ar-7910) and computed by `store pipeline-json` (src/bench/pipeline/, which also holds the stage registry
-//! check, the 24h counts over the ingest record and the intake runner's passes). Each source goes in as a file only when
+//! replays it, ar-7910) and computed here, in process (src/bench/pipeline/, which also holds the stage registry
+//! check, the 24h counts over the ingest record and the intake runner's passes). Each source goes in only when
 //! its command answered, so one that did not leaves its numbers null.
 
 mod gates;

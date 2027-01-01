@@ -1,11 +1,12 @@
 use super::*;
+use agent_core::day::{self, Day};
 
 fn sprint(dir: &Path, cur: V) -> Option<Sprint> {
     tasks(dir, cur).map(|ts| sprint_of(&ts))
 }
 
-fn day(d: &str) -> NaiveDate {
-    NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap()
+fn day(d: &str) -> Day {
+    day::parse(d).unwrap()
 }
 
 fn project(tag: &str, prio: &str, human: &str, board: &str) -> std::path::PathBuf {
@@ -83,7 +84,7 @@ fn a_window_commits_its_open_rows_once() {
 /// A row still waiting at the window's end is no part of its promise, so the cut never holds
 /// on it: a time gate past the due day, one it cannot read, and a row behind an open one stay
 /// out, whoever owns it; a gate that opens inside the window and a row behind a closed one go
-/// in. With no due day, a gate from the first day on waits (ar-3833).
+/// in. With no due day, a gate from the first day on waits.
 #[test]
 fn a_window_leaves_out_rows_that_wait_past_its_end() {
     let human = "- [ ] fix(h): human waits #urgent #at/2026-11-30/0900 <!-- id:db-66 -->\n\
@@ -146,7 +147,7 @@ fn a_window_commits_only_what_fits() {
 
 /// The board pins every `#requested` row, but a window commits only the asks and faults its
 /// capacity (here the board floor) holds, ahead of the rest, in sheet order, so a pile of asks
-/// never inflates a sprint. A fault (`fix(area):`) takes a slot as an ask does (hc-1703).
+/// never inflates a sprint. A fault (`fix(area):`) takes a slot as an ask does.
 #[test]
 fn a_window_commits_only_the_requested_and_fault_rows_that_fit() {
     let board = "- [ ] feat(a): plain <!-- id:db-45 -->\n\
@@ -172,7 +173,7 @@ fn a_window_commits_only_the_requested_and_fault_rows_that_fit() {
 /// for what is left; the human lane commits only its pinned rows.
 #[test]
 fn a_window_spends_the_agent_capacity_and_takes_only_pinned_human_rows() {
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let human = "- [ ] feat(h): unpinned <!-- id:db-31 -->\n\
                      - [ ] feat(h): pinned #urgent <!-- id:db-32 -->\n";
     let board = format!(
@@ -186,7 +187,7 @@ fn a_window_spends_the_agent_capacity_and_takes_only_pinned_human_rows() {
              - [x] fix(z): shipped #size/xl <!-- id:db-29 pr:9 done:{today} -->\n"
     );
     let dir = project("capacity", "", human, &board);
-    let due = today + chrono::Duration::days(7);
+    let due = day::add(today, 7);
     // 21 shipped over the last week is 21 for a week: 8 + 8 + 3 + 1, past 24 and 26 that do not fit.
     assert_eq!(capacity(&dir, today, Some(due)), 21);
     let ix = Index::of(&dir, Some((0, 2, 0)));
@@ -205,8 +206,8 @@ fn a_window_spends_the_agent_capacity_and_takes_only_pinned_human_rows() {
 /// still waiting left out, and the cut in the head. A lock that fits nothing is refused.
 #[test]
 fn a_sprint_lock_replaces_the_snapshot_with_what_fits_its_hours() {
-    let today = chrono::Local::now().date_naive();
-    let tomorrow = today + chrono::Duration::days(1);
+    let today = day::today();
+    let tomorrow = day::add(today, 1);
     let board = format!(
         "- [ ] fix(a): behind #urgent #size/s #after/db-41 <!-- id:db-46 -->\n\
              - [ ] release(a): the cut #urgent #size/s #at/{tomorrow}/2100 <!-- id:db-47 -->\n\
@@ -280,7 +281,7 @@ fn a_sprint_lock_replaces_the_snapshot_with_what_fits_its_hours() {
 /// carrying a retired `slots=N` token reads as before.
 #[test]
 fn a_lock_runs_any_project_as_a_sprint() {
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let board = format!(
         "- [ ] fix(a): small #size/s <!-- id:db-70 -->\n\
              ### Done\n\
@@ -312,7 +313,7 @@ fn a_lock_runs_any_project_as_a_sprint() {
 /// depth, ahead of `#requested`; rows under an untagged epic or one aimed later rank as the rest.
 #[test]
 fn a_sprint_lock_ranks_the_cut_epics_rows_before_requested() {
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let human = "- [ ] epic(a): the release's promise #v0.2.0 <!-- id:db-80 -->\n\
                  - [ ] epic(a): spans releases <!-- id:db-81 -->\n\
                  - [ ] epic(a): a later promise #v0.3.0 <!-- id:db-82 -->\n\
@@ -358,7 +359,7 @@ fn a_sprint_lock_ranks_the_cut_epics_rows_before_requested() {
 /// refused with no open window, and a roll opens it as it was locked.
 #[test]
 fn a_queued_sprint_starts_at_the_open_cut_and_opens_on_the_roll() {
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let board = format!(
             "- [ ] fix(a): open one #size/s <!-- id:db-70 -->\n\
              - [ ] fix(a): next one #size/s #v0.2.1 <!-- id:db-71 -->\n\
@@ -455,7 +456,7 @@ fn a_queued_sprint_starts_at_the_open_cut_and_opens_on_the_roll() {
 /// a row waiting on one an earlier window committed is not waiting.
 #[test]
 fn queued_sprints_chain_one_behind_another() {
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let board = format!(
         "- [ ] fix(a): open one #size/s <!-- id:dc-80 -->\n\
              - [ ] fix(a): second #size/s #v0.2.1 <!-- id:dc-81 -->\n\
@@ -943,13 +944,13 @@ fn a_frozen_window_sends_adds_to_the_next_one() {
 
 /// In a frozen window an urgent add that still waits at the window's end goes to the next
 /// window, even from a person, since a wait would only carry it at the cut; one whose gate opens
-/// inside the window, or aimed at the open version by hand, still goes in (ar-3833).
+/// inside the window, or aimed at the open version by hand, still goes in.
 #[test]
 fn an_urgent_add_that_waits_past_the_window_goes_to_the_next_one() {
     let dir = project("gated", "#prio/focus", HUMAN, BOARD);
     let cur = Some((0, 2, 0));
-    let today = chrono::Local::now().date_naive();
-    let due = today + chrono::Duration::days(7);
+    let today = day::today();
+    let due = day::add(today, 7);
     record(
         &dir,
         "demo",
@@ -962,7 +963,7 @@ fn an_urgent_add_that_waits_past_the_window_goes_to_the_next_one() {
     let gate = |days| {
         format!(
             "- [ ] chore(a): re-count #urgent #at/{}/0900",
-            today + chrono::Duration::days(days)
+            day::add(today, days)
         )
     };
     let rows = vec![
@@ -1194,8 +1195,8 @@ fn migration_moves_committed_and_window_and_is_idempotent() {
 
 /// The version's closed rows the window does not hold are counted for the cut: a row that closed
 /// before the lock, on the sheet's Done or swept into the version's agent note, though the
-/// snapshot never scores it. Why: black-dev v1.0.3's snapshot was recorded after its 69 rows had
-/// closed and swept, so it committed none and release-cut never cut the version (ar-8891).
+/// snapshot never scores it. Why: a snapshot recorded after they closed commits none of them,
+/// and release-cut would never cut the version.
 #[test]
 fn the_versions_closed_rows_the_window_does_not_hold_are_counted() {
     let board = "- [ ] fix(a): committed <!-- id:db-94 -->\n\
@@ -1241,7 +1242,7 @@ fn the_versions_closed_rows_the_window_does_not_hold_are_counted() {
 }
 
 /// A committed row closed and swept into another version's done archive still counts as
-/// delivered (ar-3826).
+/// delivered.
 #[test]
 fn a_committed_row_swept_to_the_done_archive_is_still_delivered() {
     let dir = project("arch", "", HUMAN, "- [ ] fix(ci): flaky <!-- id:db-5 -->\n");

@@ -13,11 +13,11 @@
 //! its turns from the mix's cleanup share.
 //!
 //! An item that works an open board row ranks by that row's priority (row_prio, from
-//! storyprio::row_prios), so a retag re-ranks it and the item's own line is only the fallback when
+//! storyprio::RowsRead), so a retag re-ranks it and the item's own line is only the fallback when
 //! notes cannot answer (ar-3011). Two keep their own: a red, whose priority its filer set, and a
 //! cleanup item on a #low row, which dispatch promotes at high (dispatch/promote.rs) and so
-//! still ranks high. The board read runs while the mix counts: each took about 0.15 s of a queued
-//! listing on hp-victus, one after the other (ar-9524). `--feed <file>` gets that board read for the
+//! still ranks high. A listing with a queued item read the board before its holds, and the order takes that
+//! read (ar-13222); any other reads it here, while the mix counts. `--feed <file>` gets that board read for the
 //! listing's sizes (sizing_join) to reuse; a failed write costs only that reuse.
 //!
 //! The human's own place (`pos:`, a number on a queued item, set by a drag in agent-web's table)
@@ -57,7 +57,8 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use super::{hold, items, storyprio};
+use super::storyprio::RowsRead;
+use super::{hold, items};
 use agent_core::priority;
 use fleet_base::call::Call;
 use fleet_base::clock;
@@ -67,12 +68,13 @@ use fleet_base::json::{self, Value};
 pub(super) const CLASS_HEADS: [&str; 5] = ["tags", "from", "project", "type", "started"];
 
 /// Sort `items`, the listing of `words` (the listed states, with any `--since D` and `--date D`),
-/// into the queue order.
+/// into the queue order. `read` is the board read the listing's gates made, none when it made none.
 pub(super) fn apply(
     c: &Call,
     dir: &str,
     words: &str,
     items: Vec<Value>,
+    read: Option<RowsRead>,
 ) -> Result<Vec<Value>, String> {
     let age = age_of(c)?;
     let tokens: Vec<&str> = words.split_whitespace().collect();
@@ -80,8 +82,12 @@ pub(super) fn apply(
         .flag("--classes")
         .filter(|s| !s.is_empty() && tokens.contains(&"queued"));
     let cache = c.flag("--mix-cache").unwrap_or("");
-    let (rows, base) = std::thread::scope(|s| {
-        let board = s.spawn(|| storyprio::row_prios(&super::story::Real, Path::new(dir), &tokens));
+    let (rows, base) = crate::stream::scope(|s| {
+        let board = s.spawn(|| {
+            read.unwrap_or_else(|| {
+                RowsRead::read(&super::story::Real, Path::new(dir), &tokens, &[])
+            })
+        });
         let base = match cfg {
             Some(cfg) => mix_base(dir, cfg, cache, &tokens, &items),
             None => Ok(None),
@@ -91,7 +97,7 @@ pub(super) fn apply(
     let rows = rows.map_err(|_| "item-list: the board read failed".to_string())?;
     let base = base?;
     let mut items = items;
-    if let Some((prios, feed)) = rows {
+    if let (Some(prios), Some(feed)) = (rows.prios(), rows.text()) {
         if let Some(f) = c.flag("--feed").filter(|f| !f.is_empty()) {
             if let Err(e) = fs::write(f, feed) {
                 eprintln!("item-list: {f}: {e}");

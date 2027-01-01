@@ -98,10 +98,9 @@ pub fn routed(table: &[Line], texts: &str, unrouted: Option<&str>) -> String {
     out
 }
 
-/// The triage settings and their defaults, the one home of both: fleet-bench evals them from
-/// `store triage-settings` and hub-core reads them through Ctx::from_env. A default holds no shell
-/// character but a leading `$HOME/`.
-pub const SETTINGS: [(&str, &str); 11] = [
+/// The triage settings and their defaults, the one home of both, read through Ctx::from_env. A
+/// default may lead with `$HOME/` ([`setting`]).
+const SETTINGS: [(&str, &str); 11] = [
     ("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes"), // where each red goes; the format is in the file
     ("TRIAGE_WATCH_STATE", "$HOME/.local/state/watch-companion"), // Sentinel's <watch>.state, .since and .out
     ("BENCH_SKILLS_DIR", "$HOME/.claude/skills"), // a slash command is a skill when <dir>/<name>/SKILL.md exists
@@ -125,14 +124,6 @@ pub const SETTINGS: [(&str, &str); 11] = [
     ),
     ("BENCH_NOTES_CMD", "notes"), // the notes CLI the owned-row feed reads (routes/coverage.rs)
 ];
-
-/// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.
-pub fn settings_sh() -> String {
-    SETTINGS
-        .iter()
-        .map(|(k, v)| format!(": \"${{{k}:={v}}}\"\n"))
-        .collect()
-}
 
 /// This process's environment, as the `var` that setting and Ctx::from_env read.
 pub fn process_env(name: &str) -> Option<String> {
@@ -174,4 +165,23 @@ pub fn fresh(file: &Path, stale_min: u64, now: SystemTime) -> Option<Vec<u8>> {
         .and_then(|m| m.modified())
         .is_ok_and(|t| now.duration_since(t).map_or(0, |d| d.as_secs()) < stale_min * 60);
     fresh.then(|| std::fs::read(file).ok()).flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_triage_file_is_evidence_until_it_is_stale() {
+        let f = std::env::temp_dir().join(format!("triage-fresh-{}", std::process::id()));
+        std::fs::write(&f, "x").unwrap();
+        let wrote = std::fs::metadata(&f).unwrap().modified().unwrap();
+        let at = |secs: u64| fresh(&f, 60, wrote + Duration::from_secs(secs));
+        assert_eq!(at(3599).as_deref(), Some(&b"x"[..]));
+        assert_eq!(at(3600), None);
+        std::fs::remove_file(&f).unwrap();
+        // no file is no evidence, not an error
+        assert_eq!(at(0), None);
+    }
 }

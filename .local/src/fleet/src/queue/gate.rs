@@ -7,7 +7,7 @@
 use super::board::{self, Board, DUP_HOPS, NOTES};
 use super::hold::redgreen::Red;
 use super::hold::{self, Eval, World};
-use super::{asks, cli, owners, store, tags};
+use super::{asks, cli, owners, store, tags, writers};
 use fleet_base::json::quote;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -181,8 +181,8 @@ pub fn check_tags(
 }
 
 /// after_fix: "; <the gate it should be>" for an `after/` id no board row has, when the id says what
-/// was meant: a date or a time is an `at/` gate, an agent-ask's id (bare or as `ask-<id>`) an `ask/` gate,
-/// and a queue item's slug is `after/` its row. Nothing otherwise (ar-4471, ar-5747).
+/// was meant: a date or a time is an `at/` gate, and an agent-ask's id (bare or as `ask-<id>`) an `ask/`
+/// gate. Nothing otherwise (ar-4471, ar-5747).
 pub fn after_fix(w: &World, id: &str) -> String {
     let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
     let b = id.as_bytes();
@@ -208,26 +208,19 @@ pub fn after_fix(w: &World, id: &str) -> String {
             return format!("; {a} is an agent-ask, its gate is #ask/{a}");
         }
     }
-    let row = find_any(&w.dir, id)
-        .ok()
-        .flatten()
-        .map(|f| hold::item_row(&f.display().to_string()))
-        .unwrap_or_default();
-    if row.is_empty() {
-        return String::new();
-    }
-    format!(
-        "; {id} is a queue item, its row is #after/{}",
-        row.split_once(':').map_or(row.as_str(), |(_, r)| r)
-    )
+    String::new()
 }
+
+/// What a dead gate on a cancelled queue item says after its slug. A dispatch route reads it to take the gate off
+/// (rowstate_contract.rs `lifts`); a failed item can be queued again, so its gate says that and stays.
+pub(crate) const ITEM_CANCELLED: &str = ": that item closed cancelled, ";
 
 /// `<tag>` without a leading `#`.
 fn bare(t: &str) -> &str {
     crate::text::unprefix(t, '#')
 }
 
-/// The row id of an `after/<id>` gate.
+/// The id of an `after/<id>` gate: a board row's, or the slug of a queue item.
 fn after_id(t: &str) -> Option<&str> {
     t.strip_prefix("after/").filter(|i| !i.is_empty())
 }
@@ -344,12 +337,14 @@ impl<'a> Engine<'a> {
             let h = self.e.hold("", &self.qtags[&t], "", "", false);
             self.holds.insert(t, (h.why, h.dead));
         }
-        let ids: Vec<String> = tags
+        let mut ids: Vec<String> = tags
             .iter()
             .filter_map(|t| after_id(bare(t)))
             .filter(|i| !self.rows.contains_key(*i))
             .map(String::from)
             .collect();
+        let of_items: Vec<String> = ids.iter().filter_map(|i| self.item_row(i)).collect();
+        ids.extend(of_items);
         if !ids.is_empty() {
             let r = board::rows_state(NOTES, &ids);
             self.rows.extend(r.states);
@@ -358,12 +353,58 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// An `after/<row>` gate: clear once that row closed done, dead once it was dropped or when no row
-    /// has that id, pending while it is open or the board cannot be read; a dup-closed row reads as the
-    /// row it was folded into. An open row that fixes a red main is clear, with why, once main passes the
-    /// test it names (hold/redgreen.rs).
+    /// The id of the row the queue item `slug` has, for a slug that is no row's id.
+    fn item_row(&mut self, slug: &str) -> Option<String> {
+        if writers::row_shaped(slug) {
+            return None;
+        }
+        let row = hold::item_row(&self.e.item_of(slug)?.display().to_string());
+        Some(writers::row_id(&row).to_string()).filter(|r| !r.is_empty())
+    }
+
+    /// An `after/<slug>` gate on a queue item with no row, which a return writes for what it waits on
+    /// (writers.rs after_gates): the queue is that item's only record, so it reads as an `after:` on it
+    /// does (Eval::after_status). None for no such item, and for one with a row, whose row answers.
+    fn item_line(&mut self, slug: &str) -> Option<(State, String)> {
+        let f = self.e.item_of(slug)?;
+        let file = f.display().to_string();
+        if !hold::item_row(&file).is_empty() {
+            return None;
+        }
+        if store::state_of(&self.w.dir, &file) != "done" {
+            let green = Red::of_item(&f).and_then(|r| self.e.green(&r));
+            return Some(match green {
+                Some(why) => (State::Clear, format!("after {slug} (open), but {why}")),
+                None => (State::Pending, format!("after {slug} (open)")),
+            });
+        }
+        let st = store::header(&f, "status").unwrap_or_default();
+        Some(match st.as_str() {
+            "ok" => (State::Clear, String::new()),
+            "cancelled" => (
+                State::Dead,
+                format!("after {slug}{ITEM_CANCELLED}so it never closes ok; take the tag off the row"),
+            ),
+            _ => (
+                State::Dead,
+                format!("after {slug}: that item closed {st}; queue it again (agent-queue reopen {slug} --queue), or take the tag off the row"),
+            ),
+        })
+    }
+
+    /// An `after/<id>` gate: clear once that row closed done, dead once it was dropped or when no row
+    /// or item has that id, pending while it is open or the board cannot be read; a dup-closed row reads
+    /// as the row it was folded into, a queue item's slug as its row, or as the item when it has none
+    /// (item_line). An open row that fixes a red main is clear, with why, once main passes the test it
+    /// names (hold/redgreen.rs).
     fn after_line(&mut self, row: &str) -> (State, String) {
         let (mut id, mut via) = (row.to_string(), String::new());
+        if !self.rows.contains_key(&id) {
+            if let Some(own) = self.item_row(&id) {
+                via = format!(" (its row {own})");
+                id = own;
+            }
+        }
         let mut r = self.rows.get(&id).cloned().unwrap_or_default();
         for _ in 0..DUP_HOPS {
             let Some(to) = r.strip_prefix("dup:").filter(|d| !d.is_empty()) else {
@@ -397,17 +438,15 @@ impl<'a> Engine<'a> {
                 State::Pending,
                 format!("after {what} (notes board --json failed)"),
             ),
-            _ => (
-                State::Dead,
-                format!(
-                    "after {what}{via}: no board row has that id{}",
-                    after_fix(self.w, &id)
-                ),
-            ),
+            _ => self.item_line(&id).unwrap_or_else(|| {
+                let fix = after_fix(self.w, &id);
+                let why = format!("after {what}{via}: no board row has that id{fix}");
+                (State::Dead, why)
+            }),
         }
     }
 
-    /// The gate `after/<id>` on one board row: its state and why.
+    /// The gate `after/<id>`: its state and why.
     pub(crate) fn row_state(w: &'a World, id: &str) -> (State, String) {
         let mut g = Engine::new(w);
         g.prepare(&[format!("after/{id}")]);
@@ -557,6 +596,14 @@ pub fn taken_keys(f: &str) -> Vec<String> {
         .collect()
 }
 
+/// taken_keys of every queued item in the queue `dir`.
+pub(super) fn queued_keys(dir: &Path) -> Vec<String> {
+    store::items_in(&dir.join("queued"))
+        .iter()
+        .flat_map(|f| taken_keys(&f.display().to_string()))
+        .collect()
+}
+
 /// The gates of the board rows queued items take, their own rows among them (ar-10219, ar-11125).
 /// Starting an item starts each row it takes, so it waits while one of those rows carries a gate that is not clear, as promote holds the row
 /// itself; a plan phase item that takes a row never went through promote. One `notes board --json
@@ -567,7 +614,12 @@ pub struct Taken<'a> {
     /// Each row asked for: its tags and grant names when open, empty when it is closed or no board
     /// row has that id, None when the board could not be read.
     rows: HashMap<String, Option<TakenRow>>,
+    /// A board read made before any row was asked for (of_read), taken in on the first ask.
+    ahead: Option<BoardRead>,
 }
+
+/// The row keys a board read asked for and its board, none when it failed.
+pub(super) type BoardRead = (Vec<String>, Option<Board>);
 
 #[derive(Default)]
 struct TakenRow {
@@ -580,22 +632,43 @@ impl<'a> Taken<'a> {
         Taken {
             g: Engine::new(w),
             rows: HashMap::new(),
+            ahead: None,
         }
     }
 
     /// Reads the rows every queued item takes (taken_keys), in one board read.
     pub fn new(w: &'a World) -> Self {
         let mut t = Taken::empty(w);
-        let keys: Vec<String> = store::items_in(&w.dir.join("queued"))
-            .iter()
-            .flat_map(|f| taken_keys(&f.display().to_string()))
-            .collect();
-        t.read(&keys);
+        t.read(&queued_keys(&w.dir));
         t
+    }
+
+    /// The rows of a read already made. Their gates are prepared only once an item asks.
+    pub(super) fn of_read(w: &'a World, read: BoardRead) -> Self {
+        Taken {
+            ahead: Some(read),
+            ..Taken::empty(w)
+        }
+    }
+
+    /// The PRs the gates of a read made ahead wait on: those of its asked rows that are open.
+    pub(super) fn ahead_prs(&self) -> Vec<String> {
+        let Some((asked, Some(b))) = &self.ahead else {
+            return Vec::new();
+        };
+        b.rows
+            .iter()
+            .filter(|r| r.open() && r.id.as_ref().is_some_and(|id| asked.contains(id)))
+            .flat_map(|r| &r.tags)
+            .filter_map(|t| hold::gate_pr(bare(t)))
+            .collect()
     }
 
     /// Reads each row of `keys` not asked for yet; a row whose read failed is not asked again.
     fn read(&mut self, keys: &[String]) {
+        if let Some((asked, b)) = self.ahead.take() {
+            self.fill(&asked, b.as_ref());
+        }
         let miss: Vec<String> = keys
             .iter()
             .filter(|k| !self.rows.contains_key(*k))
@@ -604,10 +677,13 @@ impl<'a> Taken<'a> {
         if miss.is_empty() {
             return;
         }
-        let b = board::read_ids(NOTES, "", &miss);
-        for k in &miss {
-            self.rows
-                .insert(k.clone(), b.as_ref().map(|_| TakenRow::default()));
+        self.fill(&miss, board::read_ids(NOTES, "", &miss).as_ref());
+    }
+
+    /// Records what the read `b` says of each row of `keys`, and prepares their gates.
+    fn fill(&mut self, keys: &[String], b: Option<&Board>) {
+        for k in keys {
+            self.rows.insert(k.clone(), b.map(|_| TakenRow::default()));
         }
         let Some(b) = b else { return };
         let mut tags = Vec::new();
@@ -657,7 +733,7 @@ impl<'a> Taken<'a> {
     /// The gates of the row `k` that are not clear, in its tag order, past the tags `skip` names: a
     /// held `hold/<res>` the hold grants the row is clear. None when its tags could not be read.
     pub fn held(&mut self, k: &str, skip: &dyn Fn(&str) -> bool) -> Option<Vec<Line>> {
-        let Taken { g, rows } = self;
+        let Taken { g, rows, .. } = self;
         let row = rows.get(k)?.as_ref()?;
         let mut out = Vec::new();
         for t in row.tags.iter().filter(|t| !skip(bare(t))) {
@@ -856,6 +932,54 @@ mod tests {
         assert_eq!(line(&mut g, "after/ar-4"), open);
     }
 
+    /// ar-12084: a row whose work waits on an item with no row had no gate to wait by, so the item sat queued.
+    #[test]
+    fn an_after_on_an_items_slug_reads_its_row_or_the_item_when_it_has_none() {
+        use crate::queue::writers::fixture::{done, item, world};
+        let s = fleet_base::test_util::Scratch::new("gate-after-item");
+        let w = world(&s);
+        item(&w, "running", "live", "");
+        item(&w, "running", "rowed", "row: ar:ar-4\n");
+        // returned to a row the return filed it (file_row writes row: on the closed item)
+        done(&w, "moved", "cancelled", "row: ar:ar-5\n");
+        done(&w, "landed", "ok", "");
+        done(&w, "stopped", "cancelled", "");
+        done(&w, "broke", "failed", "");
+        // closed once, then queued again: the live copy answers
+        done(&w, "again", "failed", "");
+        item(&w, "queued", "again", "");
+        // a row's id wins over an item of that slug
+        item(&w, "running", "ar-6", "");
+        let mut g = Engine::new(&w);
+        for (k, v) in [("ar-4", "open"), ("ar-5", "done"), ("ar-6", "done")] {
+            g.rows.insert(k.into(), v.into());
+        }
+        let mut line = |id: &str| {
+            let l = g.line(&format!("after/{id}")).unwrap();
+            (l.state.word(), l.why)
+        };
+        let open = |why: &str| ("pending", why.to_string());
+        assert_eq!(line("live"), open("after live (open)"));
+        assert_eq!(line("again"), open("after again (open)"));
+        assert_eq!(line("rowed"), open("after rowed (its row ar-4) (open)"));
+        for met in ["moved", "landed", "ar-6"] {
+            assert_eq!(line(met), ("clear", String::new()), "{met}");
+        }
+        // only the cancelled one's words take the gate off: the failed one can run again
+        for (slug, lifts) in [("stopped", true), ("broke", false)] {
+            let (state, why) = line(slug);
+            assert_eq!(
+                (state, why.contains(ITEM_CANCELLED)),
+                ("dead", lifts),
+                "{why}"
+            );
+        }
+        assert_eq!(
+            line("none-such").1,
+            "after none-such: no board row has that id"
+        );
+    }
+
     // ar-11365: a landing waited 20 hours on an open row whose red test another PR had fixed.
     #[test]
     fn an_open_row_whose_red_test_passes_on_main_again_is_clear_and_says_why() {
@@ -946,6 +1070,31 @@ mod tests {
     }
 
     // A held hold/ gate waits, unless the hold grants it to the row's epic, as promote reads it.
+    #[test]
+    fn a_read_made_ahead_answers_for_its_rows() {
+        use crate::queue::writers::fixture::world;
+        let s = fleet_base::test_util::Scratch::new("gate-ahead");
+        let w = world(&s);
+        let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let b = board::parse(
+            r#"{"rows":[{"id":"ar-1","state":"open","tags":["at/2099-01-02/0900"]},
+                {"id":"ar-2","state":"open","tags":[]}]}"#,
+        );
+        let mut t = Taken::of_read(&w, (keys(&["ar-1", "ar-2", "ar-3"]), b));
+        let (why, dead) = t.wait(&keys(&["ar-1"]), &[]).unwrap();
+        assert!(!dead, "{why}");
+        assert!(
+            why.starts_with("takes ar-1, whose gate #at/2099-01-02/0900 waits"),
+            "{why}"
+        );
+        // No gate, and a row the board does not have: neither is asked for again.
+        assert_eq!(t.wait(&keys(&["ar-2", "ar-3"]), &[]), None);
+        // A failed read keeps its rows waiting.
+        let mut t = Taken::of_read(&w, (keys(&["ar-1"]), None));
+        let (why, _) = t.wait(&keys(&["ar-1"]), &[]).unwrap();
+        assert!(why.contains("cannot be read"), "{why}");
+    }
+
     #[test]
     fn a_taken_rows_hold_gate_clears_when_the_hold_grants_it_to_the_row() {
         use crate::queue::writers::fixture::script;

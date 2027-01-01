@@ -1,10 +1,10 @@
-//! fleet-bench's native verbs, run by the front (`front::main_with`) instead of the bash entry. The
-//! bash entry stays the home of every verb not listed in `VERBS`.
+//! fleet-bench's verbs, run by `bench::main`.
 
 mod asks;
 mod board_links;
 mod board_run;
 mod bottleneck;
+mod chain_links;
 mod chain_run;
 mod chain_verbs;
 mod close;
@@ -18,6 +18,7 @@ mod kpi_run;
 mod landing_run;
 mod launches;
 mod ledger_run;
+mod models_in;
 mod models_run;
 mod models_text;
 mod ops;
@@ -44,7 +45,5 @@ pub use io::{command_ok, json_lines, now, words};
 pub use kpi_run::kpi_now;
 pub(crate) use models_run::outcomes_newest;
 pub use ops::answer;
-pub use plan_links::plan_notes;
-pub use release::release_notes;
 pub(crate) use review::outcome;
 pub use verbs::VERBS;
