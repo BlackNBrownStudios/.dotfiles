@@ -211,7 +211,8 @@ pub(super) fn ship_earlier(
 /// tag, so one a later tag or none holds moves to the note of `next`, and one an earlier tag
 /// shipped to that tag's. A dropped row shipped nothing and stays. The rows' new notes are
 /// written first: a failure leaves a row in both, and a re-run writes a row with an id once
-/// (`archive_blocks`). Why: v0.5.7 of the playground froze 66 rows merged after its tag (ar-5591).
+/// (`archive_blocks`). Why: a row merged after the tag would freeze under a version that does
+/// not hold it.
 pub(super) fn sort_agent_note(
     dir: &Path,
     name: &str,
@@ -457,6 +458,26 @@ pub(super) fn take_section(content: &str, heading: &str) -> (Vec<String>, String
     (rows, format!("{}\n", rest.join("\n")))
 }
 
+/// How [`release`] cuts, from the flags of `notes projects --release`; the default is the bare
+/// command.
+#[derive(Clone, Copy, Default)]
+pub struct ReleaseOpts<'a> {
+    /// `--patch`, `--minor` or `--major`: the bump the next version opens at.
+    pub level: Option<Bump>,
+    /// Close the version over its open rows.
+    pub force: bool,
+    /// Aim the open rows at the next version first.
+    pub carry: bool,
+    /// The next version `--next` names, as typed.
+    pub next_at: Option<&'a str>,
+    /// Let `next_at` be below the open version.
+    pub renumber: bool,
+    /// The release tag closing the version, as typed.
+    pub tag: Option<&'a str>,
+    /// The project's tags and merges, which sort each closed row to the tag that shipped it.
+    pub family: Option<&'a crate::shipped::Family>,
+}
+
 /// `notes projects --release <name> [--patch|--minor|--major] [--force]` - close the current
 /// version and open the next on the working sheet. With no level the version is numbered by
 /// what it holds ([`cut_version`]: the minor above the last frozen one when a feature closed in
@@ -478,19 +499,16 @@ pub(super) fn take_section(content: &str, heading: &str) -> (Vec<String>, String
 /// note per tag. A tag at or above the open version freezes the open version's rows as that
 /// tag; a tag below it (a hotfix the sheet never planned) gets a note marked
 /// [`NO_PLANNED_ROWS`] and the sheet stays open where it is.
-#[allow(clippy::too_many_arguments)]
-pub fn release(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    level: Option<Bump>,
-    force: bool,
-    carry: bool,
-    next_at: Option<&str>,
-    renumber: bool,
-    tag: Option<&str>,
-    family: Option<&crate::shipped::Family>,
-) -> Result<()> {
+pub fn release(p: &Profile, log: &Logger, name: &str, opts: &ReleaseOpts) -> Result<()> {
+    let ReleaseOpts {
+        level,
+        force,
+        carry,
+        next_at,
+        renumber,
+        tag,
+        family,
+    } = *opts;
     let dir = project_dir(p, name)?;
     let Some(sheet) = sheet_to_release(&dir, log)? else {
         bail!(

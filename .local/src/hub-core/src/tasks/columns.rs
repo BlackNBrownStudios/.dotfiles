@@ -1,12 +1,13 @@
 //! How a board row draws as a table row: its columns, chips, sort keys and tones.
 
 use agent_core::board_count::{
-    GROUPS, NEXT, OFF_BOARD, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK, UNSORTED,
+    GROUPS, NEXT, OFF_BOARD, PLANNED, SCHEDULED, STARTED, STUCK, UNSORTED,
 };
 
 use crate::display::Shown;
 use crate::table::Val;
 
+use super::needs::ON_YOU;
 use super::{Row, OPEN_ROWS, OWNERS, TREE};
 
 /// The rows table on both surfaces: agent-web's Projects rows and the hub's. `profile` and `tag`
@@ -31,9 +32,9 @@ impl crate::table::Row for Row {
         "lands",
     ];
     // The human's open tasks (the view Board opens on); every open agent task, then the groups
-    // that add up to it; the epics and each project's tree; what closed.
+    // that add up to it; Home's Needs you list; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
-        "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, UNSORTED, STARTED, "epics",
+        "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, STUCK, UNSORTED, STARTED, ON_YOU, "epics",
         TREE, "done", OFF_BOARD,
     ];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
@@ -48,16 +49,13 @@ impl crate::table::Row for Row {
         ),
         (
             PLANNED,
-            "it is behind other agent work and starts when that clears",
+            "it is behind other agent work or something you give, and starts when that clears",
         ),
         (SCHEDULED, "it starts by itself on that day"),
-        (
-            ON_HUMAN,
-            "only you move it: your answer, a secret, a start, or a project not set up for agents",
-        ),
         (STUCK, "nothing will move it until an agent repairs it"),
         (UNSORTED, "filed since dispatch last looked"),
         (STARTED, "a session is on it, or its PR is open"),
+        (ON_YOU, "what waits on you: Home's Needs you, row for row"),
         ("epics", "the open epics, each with its open and done tasks"),
         (
             TREE,
@@ -89,6 +87,8 @@ impl crate::table::Row for Row {
             "project" => some(self.wire.project.as_deref()),
             "owner" => text(self.who()),
             "state" => text(self.state_word()),
+            // An `id:=` link names a task, so a need that stands for one never answers it twice.
+            "id" if self.need.is_some() => Val::None,
             "id" => some(self.wire.id.as_deref()),
             "version" => some(self.wire.version.as_deref()),
             "size" => some(self.wire.size.as_deref()),
@@ -136,6 +136,9 @@ impl crate::table::Row for Row {
     /// it. A held row is not work that can start, so it lists on `tree`. An `id:=` term still finds
     /// any row, epic, held or agent's, on this chip (`PIN`).
     fn in_default(&self) -> bool {
+        if self.need.is_some() {
+            return false;
+        }
         // A row `join::all` built is on the Tasks tab, whose default is every task at every stage: only
         // an epic, a deliverable with its own chip, stays off it.
         if !self.stage.is_empty() {
@@ -146,6 +149,9 @@ impl crate::table::Row for Row {
 
     fn in_state(&self, s: &str) -> bool {
         match s {
+            // A need's row is on this chip alone, so no count of tasks can take it in.
+            ON_YOU => self.need.is_some(),
+            _ if self.need.is_some() => false,
             OPEN_ROWS => self.unstarted(),
             "epics" => self.is_epic(),
             // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
@@ -157,8 +163,12 @@ impl crate::table::Row for Row {
     }
 
     /// The groups are dispatch's: with its record unread only a row its sheet marks `doing` has one,
-    /// and a 0 on the others would say the board is clear.
+    /// and a 0 on the others would say the board is clear. Rows alone cannot say Home was
+    /// read, so its `human` chip at 0 is `needs::Listed::chips`'s to add.
     fn counted(rows: &[&Self], chip: &str) -> bool {
+        if chip == ON_YOU {
+            return rows.iter().any(|r| r.need.is_some());
+        }
         // A queue item with no row, or an inbox line, is on no sheet and in no group.
         !GROUPS.contains(&chip)
             || !(rows.iter())
@@ -184,11 +194,13 @@ impl crate::table::Row for Row {
         .to_lowercase()
     }
 
-    /// The id cell opens the task's page, the epic cell the epic's; an epic's rows cell opens the
-    /// rows under it.
+    /// The id cell opens the task's page (a need's, where it is answered), the epic cell the epic's; an
+    /// epic's rows cell opens the rows under it, and WHEN the ask the row waits on.
     fn link(&self, col: &str) -> Option<crate::links::Link> {
         use crate::links::{Kind, Link};
         match col {
+            "id" if self.need.is_some() => self.need.as_ref().map(|n| n.link.clone()),
+            "when" => self.asks().next().map(|id| Link::to(Kind::Ask, id)),
             "id" => self.task_key().map(|k| Link::to(Kind::Row, k)),
             "epic" => self.wire.parent.as_deref().map(|e| Link::to(Kind::Row, e)),
             "rows" => self
@@ -248,7 +260,7 @@ impl crate::table::Row for Row {
     }
 
     fn tone(&self, chip: &str) -> Option<crate::vocab::Level> {
-        matches!(chip, ON_HUMAN | STUCK).then_some(crate::vocab::Level::Warn)
+        matches!(chip, ON_YOU | STUCK).then_some(crate::vocab::Level::Warn)
     }
 }
 

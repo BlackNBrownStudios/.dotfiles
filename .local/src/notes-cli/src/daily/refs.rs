@@ -314,7 +314,7 @@ pub(super) fn ensure_footer(p: &Profile, note: &Path) -> Result<()> {
     let mut links: Vec<(String, String)> = Vec::new();
     // Config-driven (`footer_links`), so the list is edited in config.toml, not here.
     // Each link carries its own LABEL: a Backlog (no time trigger) and a Schedule (has one)
-    // are different kinds of thing, and the old single "Backlogs:" heading said otherwise.
+    // are different kinds of thing.
     for (label, b) in &p.footer_links {
         links.push((label.clone(), config::wikilink(&p.root, b)));
     }
@@ -348,13 +348,13 @@ pub(super) fn ensure_footer(p: &Profile, note: &Path) -> Result<()> {
     ));
     // The generated feeds, as links to their own pages.
     //
-    // Unconditional and count-free, and both halves are load-bearing. This fragment used to
-    // read `Inbox ({pending})`, which rewrote the note every time the count moved AND flipped
-    // in and out of existence as it crossed zero - in the one line the status pages depend on
-    // holding still. Rendering all three regardless of whether the page exists yet also keeps
-    // the footer identical on every machine, so the note never becomes machine-dependent; an
-    // unfollowed wikilink is normal in a vault. The inbox page is linked at the top of
-    // `## Morning`, beside the outbox, instead.
+    // Unconditional and count-free, and both halves are load-bearing. A count here would
+    // rewrite the note every time it moved, and flip the link in and out of existence as it
+    // crossed zero, in the one line the status pages depend on holding still. Rendering all
+    // three regardless of whether the page exists yet also keeps the footer identical on
+    // every machine, so the note never becomes machine-dependent; an unfollowed wikilink is
+    // normal in a vault. The inbox page is linked at the top of `## Morning`, beside the
+    // outbox, instead.
     for f in status::Feed::ALL
         .into_iter()
         .filter(|f| *f != status::Feed::Inbox)
@@ -382,14 +382,13 @@ pub(super) fn ensure_footer(p: &Profile, note: &Path) -> Result<()> {
 /// Byte offset of the note's link footer — the LAST `\n---\n` whose next line carries a
 /// wikilink.
 ///
-/// It used to be a literal search for `\n---\nBacklogs:`, which stopped working the moment
-/// the footer's labels became config-driven (`Backlog: … · Schedule: …`). Matching on any
-/// one label is no better, since a custom `footer_links` entry is labelled by its filename.
+/// No label is matched: the labels are config-driven, and a custom `footer_links` entry is
+/// labelled by its filename.
 ///
 /// The `[[` test is what distinguishes the footer from the OTHER horizontal rule in a note:
 /// `focus_sweep` writes `---` immediately above `### Done`, and that line has no wikilink.
 /// Taking the LAST match keeps the footer's own identity even if a body line ever matched.
-/// Old `Backlogs:` footers still resolve, so a pre-migration note migrates in place.
+/// A legacy `Backlogs:` footer resolves too, so an old note migrates in place.
 pub(super) fn footer_idx(content: &str) -> Option<usize> {
     const RULE: &str = "\n---\n";
     let mut found = None;

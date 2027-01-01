@@ -1,10 +1,11 @@
-//! The notes rows of the admission table (`admission.json`, plan fleet-code P3, QUEUE.md "Admission"):
-//! the ids the code names at the place it would skip a check (the constants below), and the table every
-//! check reads, loaded once. The table type and its one reader are agent-core's
-//! [`admission`](agent_core::admission), which the fleet crate's `src/queue/admission.rs` reads too: a row
-//! that is absent or not `active: true` is no exemption, so the check runs, and with no readable table
-//! nothing is exempt and one stderr line says so. A unit test with no `$AGENT_ADMISSION_FILE` reads the
-//! fixture `tests/fixtures/admission/admission.json`; a test that spawns the binary sets the variable to it.
+//! The notes rows of the admission table (`admission.json`, QUEUE.md "Admission"): the ids the code
+//! names at the place it would skip a check (the constants below), and the table every check reads,
+//! loaded once. The table type and its one reader are agent-core's
+//! [`admission`](agent_core::admission), which the fleet crate's `src/queue/admission.rs` reads
+//! too: a row that is absent or not `active: true` is no exemption, so the check runs, and with no
+//! readable table nothing is exempt and one stderr line says so. A unit test with no
+//! `$AGENT_ADMISSION_FILE` reads the fixture `tests/fixtures/admission/admission.json`; a test that
+//! spawns the binary sets the variable to it.
 
 pub use agent_core::admission::Table;
 use std::sync::OnceLock;
@@ -55,10 +56,10 @@ pub const ADMIT_WALK: &str = "notes-admit-walk";
 /// once so the plan's chain is not held behind inbox-triage.
 pub const PLAN_APPROVED_EPIC: &str = "notes-plan-approved-epic";
 /// The outbox: a plan's phase row `agent-queue add --plan` files, filed at once so the next phase's
-/// row can wait on its id (`#after/<id>`) and only the first phase is queued (ar-10518).
+/// row can wait on its id (`#after/<id>`) and only the first phase is queued.
 pub const ADMIT_PLAN_PHASE: &str = "notes-admit-plan-phase";
 /// The outbox, evidence gate, pause and cause door: the record row agent-land files and closes for a
-/// PR it merged for an item with no board row, so the PR is named by a closed row (ar-10649).
+/// PR it merged for an item with no board row, so the PR is named by a closed row.
 pub const ADMIT_LANDED: &str = "notes-admit-landed";
 
 /// The fixture's table: every row active.

@@ -27,7 +27,7 @@ if ! grep -qsF "\"plan\":\"$plan\"" "$ledger"; then
   jq -nc --arg plan "$plan" --arg project "$project" --argjson epoch "$(date +%s)" \
     '{epoch: $epoch, plan: $plan, project: $project, session: "", cwd: ""}' >> "$ledger"
 fi
-# Held (exit 5) is the proposal waiting in triage: the plan is queued by the next add --plan once it has a verdict.
+# Held (exit 5) is the proposal waiting in triage: fleet-dispatch reap runs the held add again until it has a verdict.
 rc=0
 agent-queue add --plan "$plan" --project "$project" || rc=$?
 [ "$rc" -eq 5 ] && exit 0

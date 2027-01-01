@@ -33,6 +33,8 @@ struct Pass {
     lane_events: String,
     now: String,
     since: String,
+    /// The stamps file, `$DIR/rollup.tsv`.
+    stamps: std::path::PathBuf,
 }
 
 impl Pass {
@@ -53,6 +55,7 @@ pub fn rollup_verb(args: &[String]) -> i32 {
         lane_events: sys::lane_log("DISPATCH_LANE_EVENTS", "demotions.jsonl"),
         now: json::head(&clock::utc_iso(t), 19).to_string(),
         since: json::head(&clock::utc_iso(t - DISPATCH_ROLLUP_DAYS * 86400), 19).to_string(),
+        stamps: sys::dir().join("rollup.tsv"),
     };
     pass(&p)
 }
@@ -75,9 +78,9 @@ fn stamps_of(text: &str) -> Value {
 /// One input's cause lines; Err when it cannot be read, said on stderr.
 fn part(p: &Pass, which: &str, since: &str, stamps: &Value) -> Result<Vec<String>, ()> {
     let got = match which {
-        "causes" => std::fs::read(&p.lane_runs)
+        "causes" => crate::lane_runs::read(&p.lane_runs)
             .map_err(|e| format!("lane runs: {e}"))
-            .and_then(|b| rollup::trainee(&String::from_utf8_lossy(&b), since, stamps)),
+            .and_then(|log| rollup::trainee(&log, since, stamps)),
         "ends" => {
             let day = json::head(since, 10);
             let r = sys::queue_read(&["list", "--json", "--state", "done", "--since", day]);
@@ -138,13 +141,6 @@ fn before_last_blank(s: &str) -> &str {
     s.rfind(' ').map_or(s, |i| &s[..i])
 }
 
-/// The board row id an open row's text carries (its last `<!-- id:...` marker), else none.
-fn row_id(hit: &str) -> Option<&str> {
-    let i = hit.rfind("<!-- id:")?;
-    let id = hit[i + 8..].split(' ').next().unwrap_or("");
-    (!id.is_empty()).then_some(id)
-}
-
 /// What a filed row says of its kind: the events, the command that lists them, and where to fix it.
 fn kind_text(p: &Pass, kind: &str, title: &str, pairs: &str, hs: &str) -> (String, String, String) {
     let many = format!("the harness or source ({hs}): more than one model hits it");
@@ -152,7 +148,7 @@ fn kind_text(p: &Pass, kind: &str, title: &str, pairs: &str, hs: &str) -> (Strin
     match kind {
         "trainee" => (
             "trainee rejects".into(),
-            format!("jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))' {}", p.lane_runs),
+            format!("agent-core seglog read {} | jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))'", p.lane_runs),
             if title.starts_with("fix(trainee): trainee runs ") { many } else { format!("how {pair} runs, or drop the pair (model-lane): no other model hits it") },
         ),
         "runs" => (
@@ -170,15 +166,12 @@ fn kind_text(p: &Pass, kind: &str, title: &str, pairs: &str, hs: &str) -> (Strin
 
 /// The reason the conf's priority tag names (priority-reasons.tsv); a priority with no fit files untagged.
 fn reason(tags: &str) -> Option<&'static str> {
-    let t = format!(" {tags} ");
-    [
-        (" #low ", "minor-fault"),
-        (" #normal ", "fault"),
-        (" #high ", "runtime-fault"),
-    ]
-    .iter()
-    .find(|(tag, _)| t.contains(tag))
-    .map(|(_, r)| *r)
+    match agent_core::md::task_priority(tags)? {
+        "#low" => Some("minor-fault"),
+        "#normal" => Some("fault"),
+        "#high" => Some("runtime-fault"),
+        _ => None,
+    }
 }
 
 /// Every input's causes, in order; false when one could not be read (the others still count).
@@ -235,10 +228,21 @@ fn retire(p: &Pass) -> bool {
 }
 
 fn pass(p: &Pass) -> i32 {
-    let f = sys::dir().join("rollup.tsv");
-    let mut stamps = stamps_of(&String::from_utf8_lossy(
-        &std::fs::read(&f).unwrap_or_default(),
-    ));
+    let f = &p.stamps;
+    // Written back below, so an unread file ends the pass; a dry run moves no file aside.
+    let read = if p.dry {
+        crate::store::read_back(f)
+    } else {
+        crate::store::read_or_set_aside(f)
+    };
+    let Some(text) = read else {
+        return done(
+            p.dry,
+            "FAILED",
+            &format!("{} could not be read", f.display()),
+        );
+    };
+    let mut stamps = stamps_of(&text);
     let (lines, read_all) = all_lines(p, &stamps);
     // the rows retire only once every input read
     let failed = !read_all || !retire(p);
@@ -259,7 +263,7 @@ fn pass(p: &Pass) -> i32 {
     if p.dry {
         return i32::from(failed);
     }
-    if write_stamps(&f, &stamps, &p.since).is_err() {
+    if write_stamps(f, &stamps, &p.since).is_err() {
         say(TOOL, &format!("rollup: could not write {}", f.display()));
         failed = true;
     }
@@ -355,7 +359,7 @@ fn act(p: &Pass, lines: &[String], open: &[(String, String)], stamps: &mut Value
             .map(|(_, v)| v.as_str())
             .filter(|v| !v.is_empty());
         if let Some(hit) = hit {
-            let id = row_id(hit).unwrap_or("its open row");
+            let id = agent_core::sheet_rows::row_id(hit).unwrap_or_else(|| "its open row".into());
             emit(format!("joined {id}: {title} ({tally})"));
         } else if p.dry {
             emit(format!("would file: {title} ({tally})"));
@@ -503,18 +507,284 @@ mod tests {
     #[test]
     fn a_rows_id_reason_and_pair_read_as_the_bash_did() {
         assert_eq!(
-            row_id("- [ ] fix x <!-- id:ar-12 origin:fleet-dispatch -->"),
-            Some("ar-12")
+            agent_core::sheet_rows::row_id("- [ ] fix x <!-- id:ar-12 origin:fleet-dispatch -->"),
+            Some("ar-12".into())
         );
         assert_eq!(before_last_blank("claude sonnet"), "claude");
         assert_eq!(before_last_blank("solo"), "solo");
         assert_eq!(reason("#size/s #low"), Some("minor-fault"));
         assert_eq!(reason("#high"), Some("runtime-fault"));
         // NEGATIVE CONTROL
-        assert_eq!(row_id("- [ ] fix x <!-- origin:fleet-dispatch -->"), None);
+        assert_eq!(
+            agent_core::sheet_rows::row_id("- [ ] fix x <!-- origin:fleet-dispatch -->"),
+            None
+        );
+        // a tag is a whole word in any case, and the most urgent one names the reason
+        assert_eq!(reason("#High"), Some("runtime-fault"));
+        assert_eq!(reason("#low #high"), Some("runtime-fault"));
+        assert_eq!(reason("#urgent"), None);
         assert_eq!(reason("#size/s #lowish"), None);
         // a dry pass reports nothing, and only FAILED is a failed pass
         assert_eq!(done(true, "NOOP", "x"), 0);
         assert_eq!(done(true, "FAILED", "x"), 1);
+    }
+
+    const NO_DIFF: &str = "keep stopping with no diff or marker";
+
+    /// A pass on 2026-12-08 over a scratch store: the log folds a run's copies by id, so each
+    /// reject is given its own.
+    struct Night {
+        /// Held for its drop, which removes the store.
+        _d: fleet_base::test_util::Scratch,
+        s: fleet_base::test_util::calls::Script,
+        runs: std::cell::Cell<usize>,
+        p: Pass,
+    }
+
+    impl Night {
+        fn new(name: &str) -> Night {
+            let d = fleet_base::test_util::Scratch::new(name);
+            let at = |f: &str| d.0.join(f).to_string_lossy().into_owned();
+            let p = Pass {
+                dry: false,
+                days: 7,
+                min: 3,
+                board: "b".into(),
+                tags: "#size/s #low".into(),
+                lane_runs: at("runs.jsonl"),
+                lane_events: at("demotions.jsonl"),
+                now: "2026-12-08T00:00:00".into(),
+                since: "2026-12-01T00:00:00".into(),
+                stamps: d.0.join("rollup.tsv"),
+            };
+            std::fs::write(&p.lane_runs, "").unwrap();
+            let s = fleet_base::test_util::calls::Script::new();
+            s.ok("logger", "");
+            s.ok("agent retire", "");
+            Night {
+                _d: d,
+                s,
+                runs: std::cell::Cell::new(0),
+                p,
+            }
+        }
+
+        fn reject(&self, pair: &str, day: u32, why: &str) {
+            use std::io::Write;
+            let n = self.runs.replace(self.runs.get() + 1);
+            let (harness, ran) = pair.split_once(':').unwrap();
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.p.lane_runs)
+                .unwrap();
+            writeln!(f, r#"{{"id":"r{n}","ts":"2026-12-{day:02}T00:00:00+00:00","lane":"trainee","ran":"{ran}","harness":"{harness}","outcome":"redo","why":"{pair} {why}"}}"#).unwrap();
+        }
+
+        fn event(&self, pair: &str) {
+            std::fs::write(&self.p.lane_events, format!(r#"{{"lane":"trainee","event":"retired","candidate":"{pair}","ts":"2026-12-07T00:00:00+00:00","why":"w"}}"#)).unwrap();
+        }
+
+        /// An open row of the board carrying the cause, as `notes ptask list` prints it.
+        fn open_row(kind: &str, cause: &str) -> String {
+            format!(
+                "b\tagent\topen\t- [ ] a row #low <!-- id:ar-7 cause:{} origin:fleet-dispatch -->\n",
+                rollup::cause_id(kind, cause)
+            )
+        }
+
+        fn stamped(&self) -> String {
+            std::fs::read_to_string(&self.p.stamps).unwrap_or_default()
+        }
+
+        fn line(&self, needle: &str) -> String {
+            let log = self.s.log();
+            log.iter()
+                .find(|l| l.contains(needle))
+                .unwrap_or_else(|| panic!("no {needle} in {log:?}"))
+                .clone()
+        }
+    }
+
+    #[test]
+    fn a_cause_at_the_bar_files_once_and_its_stamp_keeps_the_next_night_quiet() {
+        let mut n = Night::new("rollup-bar");
+        n.s.ok("agent-queue", "")
+            .ok("agent list", "")
+            .ok("agent add", "");
+        for _ in 0..2 {
+            n.reject("nim:glm", 7, "left no diff");
+        }
+        // NEGATIVE CONTROL: two of three is under the bar, so nothing is filed or stamped
+        assert_eq!(pass(&n.p), 0);
+        assert_eq!((n.s.count("agent add"), n.stamped()), (0, String::new()));
+        n.reject("nim:glm", 7, "left no diff");
+        // a dry pass over the bar files and stamps nothing either
+        n.p.dry = true;
+        assert_eq!(pass(&n.p), 0);
+        assert_eq!((n.s.count("agent add"), n.stamped()), (0, String::new()));
+        n.p.dry = false;
+        assert_eq!(pass(&n.p), 0);
+        let add = n.line("agent add");
+        for part in [
+            "--why minor-fault",
+            "fix(trainee): nim:glm runs keep stopping with no diff or marker #size/s #low",
+            &format!("--cause {}", rollup::cause_id("trainee", NO_DIFF)),
+            "3 trainee rejects since 2026-12-01: nim:glm 3. Fix it in how nim:glm runs, or drop the pair",
+        ] {
+            assert!(add.contains(part), "no {part} in {add}");
+        }
+        assert_eq!(n.stamped(), format!("{NO_DIFF}\t2026-12-08T00:00:00\n"));
+        assert_eq!(pass(&n.p), 0);
+        assert_eq!(n.s.count("agent add"), 1);
+    }
+
+    #[test]
+    fn a_cause_whose_rejects_span_the_logs_segments_is_counted_over_all_of_them() {
+        let n = Night::new("rollup-segments");
+        n.s.ok("agent-queue", "")
+            .ok("agent list", "")
+            .ok("agent add", "");
+        for _ in 0..2 {
+            n.reject("nim:glm", 7, "left no diff");
+        }
+        let log = agent_core::seglog::Log::at(std::path::Path::new(&n.p.lane_runs)).unwrap();
+        assert!(log.adopt("one").unwrap());
+        // NEGATIVE CONTROL: the sealed segment alone is under the bar
+        assert_eq!(pass(&n.p), 0);
+        assert_eq!(n.s.count("agent add"), 0);
+        n.reject("nim:glm", 7, "left no diff");
+        assert_eq!(pass(&n.p), 0);
+        assert!(n.line("agent add").contains("3 trainee rejects since"));
+    }
+
+    #[test]
+    fn a_cause_with_an_open_row_joins_it_whichever_pair_the_row_names() {
+        let n = Night::new("rollup-join");
+        n.s.ok("agent-queue", "").ok("agent add", "");
+        n.s.ok("agent list", &Night::open_row("trainee", NO_DIFF));
+        for pair in ["nim:glm", "nim:glm", "ocfree:beam"] {
+            n.reject(pair, 7, "left no diff");
+        }
+        assert_eq!(pass(&n.p), 0);
+        assert_eq!(n.s.count("agent add"), 0);
+        assert!(n.stamped().starts_with(NO_DIFF));
+    }
+
+    #[test]
+    fn a_cause_two_harnesses_hit_is_fixed_in_the_harness_not_the_pair() {
+        let n = Night::new("rollup-spread");
+        n.s.ok("agent-queue", "").ok("agent add", "");
+        // NEGATIVE CONTROL: the open row of another cause is not joined
+        n.s.ok("agent list", &Night::open_row("trainee", "keep stopping"));
+        for pair in ["nim:glm", "nim:glm", "ocfree:beam"] {
+            n.reject(pair, 7, "left no diff");
+        }
+        assert_eq!(pass(&n.p), 0);
+        let add = n.line("agent add");
+        assert!(add.contains("fix(trainee): trainee runs keep"), "{add}");
+        assert!(
+            add.contains(
+                "Fix it in the harness or source (nim, ocfree): more than one model hits it."
+            ),
+            "{add}"
+        );
+    }
+
+    #[test]
+    fn a_row_the_daily_cap_holds_is_not_stamped_and_files_the_next_night() {
+        let n = Night::new("rollup-cap");
+        n.s.ok("agent-queue", "").ok("agent list", "");
+        n.s.on("agent add", NOTES_ADD_GATED, "", "")
+            .on("agent add", 1, "", "")
+            .on("agent add", NOTES_ADD_TWIN, "", "");
+        for _ in 0..3 {
+            n.reject("nim:glm", 7, "left no diff");
+        }
+        assert_eq!(pass(&n.p), 0);
+        assert_eq!(n.stamped(), "");
+        // NEGATIVE CONTROL: any other refusal fails the pass, and is not stamped either
+        assert_eq!(pass(&n.p), 1);
+        assert_eq!(n.stamped(), "");
+        // a twin notes refused it as counts as filed
+        assert_eq!(pass(&n.p), 0);
+        assert!(n.stamped().starts_with(NO_DIFF));
+        assert_eq!(n.s.count("agent add"), 3);
+    }
+
+    #[test]
+    fn a_pass_that_cannot_read_the_board_files_nothing_and_fails() {
+        let n = Night::new("rollup-board");
+        n.s.ok("agent-queue", "").on("agent list", 1, "", "");
+        for _ in 0..3 {
+            n.reject("nim:glm", 7, "left no diff");
+        }
+        assert_eq!(pass(&n.p), 1);
+        assert_eq!((n.s.count("agent add"), n.stamped()), (0, String::new()));
+    }
+
+    #[test]
+    fn a_lane_retire_files_on_its_first_night_under_the_bar_of_three() {
+        let n = Night::new("rollup-lane");
+        n.s.ok("agent-queue", "")
+            .ok("agent list", "")
+            .ok("agent add", "");
+        n.event("nim:glm");
+        assert_eq!(pass(&n.p), 0);
+        let add = n.line("agent add");
+        assert!(
+            add.contains("fix(model-lane): nim:glm left the trainee roster"),
+            "{add}"
+        );
+        assert!(
+            add.contains("Undo: model-lane promote trainee --class - --candidate nim:glm"),
+            "{add}"
+        );
+    }
+
+    #[test]
+    fn rows_retire_but_for_the_causes_still_in_the_window_once_every_input_reads() {
+        let n = Night::new("rollup-retire");
+        n.s.ok("agent-queue", "");
+        n.reject("nim:glm", 7, "left no diff");
+        n.event("nim:old");
+        // both causes are stamped as counted, and still keep their rows
+        let lane = "nim:old left the trainee roster";
+        std::fs::write(
+            &n.p.stamps,
+            format!("{NO_DIFF}\t2026-12-08T00:00:00\n{lane}\t2026-12-08T00:00:00\n"),
+        )
+        .unwrap();
+        assert_eq!(pass(&n.p), 0);
+        let retire = n.line("agent retire");
+        assert!(retire.contains("--within rollup:"), "{retire}");
+        for (kind, cause) in [("trainee", NO_DIFF), ("lane", lane)] {
+            assert!(
+                retire.contains(&rollup::cause_id(kind, cause)),
+                "no {cause} in {retire}"
+            );
+        }
+        // NEGATIVE CONTROL: a cause with no event in the window is not kept
+        assert!(!retire.contains(&rollup::cause_id("trainee", "keep stopping")));
+    }
+
+    #[test]
+    fn a_pass_with_an_input_it_cannot_read_retires_nothing_and_fails() {
+        let n = Night::new("rollup-unread");
+        n.s.on("agent-queue", 1, "", "");
+        assert_eq!(pass(&n.p), 1);
+        assert_eq!(n.s.count("agent retire"), 0);
+    }
+
+    #[test]
+    fn a_runs_cause_on_one_pair_is_fixed_in_why_that_pair_ends_so() {
+        let p = Night::new("rollup-kind").p;
+        let at = |title| kind_text(&p, "runs", title, "claude:opus 3", "claude").2;
+        assert_eq!(
+            at("fix(runs): claude:opus runs end on stopped"),
+            "why claude:opus ends this way, in its brief, its harness or its source"
+        );
+        // NEGATIVE CONTROL: a fleet-wide one names the harness
+        assert!(at("fix(runs): fleet runs end on stopped").starts_with("the harness or source"));
     }
 }

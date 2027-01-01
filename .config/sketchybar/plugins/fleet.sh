@@ -18,24 +18,26 @@
 # NOTE macOS uses BSD `date` (no `date -d`): timestamps are parsed with `date -j`.
 # NOTE /bin/bash on macOS is 3.2 - no associative arrays; roster lookup uses awk.
 
-# The roster comes from $GATUS_BASE/roster, rendered from the home-config inventory;
-# the fetch and its cache are shared with waybar (fleet-pulse-roster.sh). Found through
-# the checkout, not ~/.local/lib, which stow links file by file until the next restow.
-# macOS has no readlink -f before 12.3, so the file's own symlink is followed by hand.
+# The endpoint, the stale window and the roster (from $GATUS_BASE/roster, rendered from
+# the home-config inventory) are one read of `hub-figure fleet_pulse`, which keeps the
+# defaults and the roster cache for this bar and waybar alike (the fleet crate's
+# src/figure/pulse.rs). It exits 1, roster empty, when no roster was ever fetched.
+# Found through the checkout, not ~/.local/bin, which stow links file by file until the
+# next restow. macOS has no readlink -f before 12.3, so the file's own symlink is
+# followed by hand.
 src="${BASH_SOURCE[0]}"
 while [ -L "$src" ]; do
     link="$(readlink "$src")"
     case "$link" in /*) src="$link" ;; *) src="$(dirname "$src")/$link" ;; esac
 done
 here="$(cd -P "$(dirname "$src")" && pwd)"
-# shellcheck source=../../../.local/lib/fleet-pulse-roster.sh
-if ! . "$here/../../../.local/lib/fleet-pulse-roster.sh"; then
-    sketchybar --set "$NAME" icon.color=0xfff38ba8 label="lib?"
+# A Mac that never built the fleet crate has a dangling link: say so, not "API down".
+fig="$here/../../../.local/bin/hub-figure"
+if [ ! -x "$fig" ]; then
+    sketchybar --set "$NAME" icon.color=0xfff38ba8 label="hub?"
     exit 0
 fi
-# Same machine-local config the pusher and waybar read, so the fleet endpoint is
-# defined once per machine instead of hardcoded in each module.
-fleet_pulse_env
+{ IFS= read -r GATUS_BASE; IFS= read -r STALE_AFTER; IFS= read -r PULSE_ROSTER; } < <("$fig" fleet_pulse 2>/dev/null)
 
 # Theme-INDEPENDENT semantic colors (0xAARRGGBB), same intent as meeting_watch.sh:
 # fleet health is an alert, not decoration, so it must not follow the pastel theme.
@@ -68,8 +70,8 @@ rows="$(echo "$json" | jq -r '
 
 # No roster ever fetched: fall back to whoever the API knows about. That cannot see
 # a never-enrolled host, so it is a fallback only.
-if fleet_pulse_roster_load "$GATUS_BASE"; then
-    ROSTER="$FLEET_PULSE_ROSTER"
+if [ -n "$PULSE_ROSTER" ]; then
+    ROSTER="$PULSE_ROSTER"
 else
     ROSTER="$(printf '%s\n' "$rows" | cut -f1 | tr '\n' ' ')"
 fi

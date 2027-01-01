@@ -25,6 +25,10 @@ pub struct Arrive {
     pub client: String,
     /// tmux commands the attach runs once the client is on (a worker's hop request).
     pub chain: Vec<String>,
+    /// `<server>/<session>:<window>`, the local place a hop to a worker came from, empty for none:
+    /// where its end goes back to. [`enter`] has the client run `tmx land` with it as an argument: in
+    /// that client's environment it would reach each later hop too.
+    pub back: String,
 }
 
 /// Where this client is now: (server, session, window, client tty). None outside tmux.
@@ -225,10 +229,8 @@ fn command_of(argv: &[String]) -> Command {
 
 /// A worker's server, attached over ssh. The token marks this client as a hop client: a world key
 /// pressed over there records its request under it and detaches with [`HOP_RC`], and the request is
-/// read back here and run, or, when the hop came from a local place (TMX_BACK), run there once back.
+/// read back here and run, or, when the hop came from a local place (`a.back`), run there once back.
 fn land_remote(target: &str, host: &str, srv: &str, mode: &str, a: &Arrive) -> i32 {
-    let back = var("TMX_BACK");
-    std::env::remove_var("TMX_BACK"); // read once: a later land in this process is not a hop back
     let nanos = fleet_base::clock::since_epoch().subsec_nanos();
     let tok = format!("{}.{nanos}", std::process::id());
     let mut cmd: Vec<String> = [
@@ -257,18 +259,22 @@ fn land_remote(target: &str, host: &str, srv: &str, mode: &str, a: &Arrive) -> i
     if !req.is_empty() {
         rc = 0;
     }
-    if back.is_empty() {
+    if a.back.is_empty() {
         if req.is_empty() {
             return rc;
         }
         return tm::exec(Command::new(tm::own()).args(&req));
     }
     if rc != 0 {
-        eprintln!("tmx: attach to {target} {mode} ended with rc {rc}; Enter goes back to {back}");
+        eprintln!(
+            "tmx: attach to {target} {mode} ended with rc {rc}; Enter goes back to {}",
+            a.back
+        );
         let mut s = String::new();
         let _ = std::io::stdin().read_line(&mut s);
     }
     let mut a = a.clone();
+    let back = std::mem::take(&mut a.back);
     if !req.is_empty() {
         let mut words = vec![tm::own()];
         words.extend(req);
@@ -341,18 +347,15 @@ pub fn enter(target: &str, mode: &str) -> i32 {
         // comes back. -E must run `land`, never hop: $TMUX still names the server being left.
         let back = match &loc {
             Some((s, sess, win, _)) if target.contains('@') && !sess.is_empty() => {
-                format!(
-                    "TMX_BACK={} ",
-                    agent_core::conf::shell_quote(&format!("{s}/{sess}:{win}"))
-                )
+                format!("{s}/{sess}:{win}")
             }
             _ => String::new(),
         };
-        tm::here(&[
-            "detach-client",
-            "-E",
-            &format!("{back}{}", tm::line(&[&own, "land", target, mode])),
-        ]);
+        let mut hop = vec![own.as_str(), "land", target, mode];
+        if !back.is_empty() {
+            hop.push(&back);
+        }
+        tm::here(&["detach-client", "-E", &tm::line(&hop)]);
         return 0;
     }
     // A desktop key, a waybar click: the hop belongs in the terminal typed in last.
@@ -788,7 +791,7 @@ mod tests {
         assert_eq!(enter("hub", "a b"), 0);
         let log = s.log().join("\n");
         assert!(log.contains(r"land hub a\ b"), "{log}");
-        assert!(!log.contains("TMX_BACK"), "{log}");
+        assert!(log.ends_with(r"land hub a\ b"), "no place back: {log}");
     }
 
     #[test]
@@ -803,10 +806,31 @@ mod tests {
             .ok("detach-client -E", "");
         assert_eq!(enter("razer@lab", "w"), 0);
         assert!(
-            s.log().join("\n").contains("TMX_BACK=hub/notes:2 "),
+            s.log().join("\n").ends_with("land razer@lab w hub/notes:2"),
             "{:?}",
             s.log()
         );
+    }
+
+    #[test]
+    fn a_hop_goes_back_to_its_place_and_a_later_land_does_not() {
+        let s = Script::new();
+        let worker = format!("{}@lab", crate::hosts::this_host());
+        s.env("TMUX_SERVERS_DIR", "/nonexistent")
+            .ok("attach -t =w", "")
+            .ok("tmux -L hub new-session -A -d -s hub", "")
+            .ok("tmux -L hub list-sessions", "notes\n")
+            .ok("has-session -t =notes", "")
+            .ok("select-window -t notes:2", "")
+            .ok("tmux -L hub attach -t =notes", "");
+        let hopped = Arrive {
+            back: "hub/notes:2".into(),
+            ..Default::default()
+        };
+        assert_eq!(land(&worker, "w", &hopped), 0);
+        assert_eq!(s.count("tmux -L hub attach -t =notes"), 1, "{:?}", s.log());
+        assert_eq!(land(&worker, "w", &Arrive::default()), 0);
+        assert_eq!(s.count("tmux -L hub attach -t =notes"), 1, "{:?}", s.log());
     }
 
     #[test]

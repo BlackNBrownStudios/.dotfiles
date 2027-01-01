@@ -7,6 +7,8 @@
 //! - `dir <ref> [<project>]`: the checkout the PR's repo has here, nothing for none.
 //! - `view <ref> <checkout> <fields> <jq>`: `<jq>` over the PR's `<fields>`, as `gh pr view -q`
 //!   prints it; 1 when its forge cannot be read, 3 when the forge says the PR does not exist.
+//! - `open <owner/repo> <checkout> <fields>`: every open PR of a GitHub repo in one read, a JSON object a
+//!   line with its `number` and the `<fields>`; 1 for a Forgejo repo or a forge it could not read.
 //! - `ref-forge <ref> <checkout>`: HOST/OWNER/REPO on Forgejo; 1 for GitHub, 2 or 3 a forge it
 //!   could not read.
 //! - `files [--lines] <owner/repo> <N> [checkout] [remote]`: every path PR N changes, one a line, a
@@ -22,11 +24,13 @@
 //! A ref is `owner/repo#N` (as a recorded `pr:` names it) or a bare number read in the checkout.
 
 mod branch;
+mod commit;
 mod failover;
 mod fetch;
 mod files;
 mod view;
 
+pub use commit::commit_files;
 pub use fetch::creds_env;
 
 use crate::ask::sys::{run, Opt, Ran};
@@ -37,7 +41,7 @@ use std::path::{Path, PathBuf};
 /// The usage error's exit code.
 pub const EX_USAGE: i32 = 2; // mechanism: the exit code forge-pr.sh callers test for a bad call
 
-const USAGE: &str = "usage: agent-core forge dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files [--lines] <owner/repo> <N> [checkout] [remote] | gh-files [--lines] <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> [sha] [since] | repo-remote <checkout> <owner/repo> | fetch <dir> <secs> [args...] | creds <command> [args...] | failover on|off|status [<checkout or project>]";
+const USAGE: &str = "usage: agent-core forge dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | open <owner/repo> <checkout> <fields> | ref-forge <ref> <checkout> | files [--lines] <owner/repo> <N> [checkout] [remote] | gh-files [--lines] <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> [sha] [since] | repo-remote <checkout> <owner/repo> | fetch <dir> <secs> [args...] | creds <command> [args...] | failover on|off|status [<checkout or project>]";
 
 /// Where a call runs: the project map it reads, and the directory and variables of every child it
 /// starts (agent-land runs a reaped worktree's reads from `/` with `GH_REPO` set, land::pr::reaped).
@@ -180,6 +184,7 @@ fn verb(words: &[&str], sys: &Sys) -> Ran {
         ("dir", [r]) => said(0, line(pr_dir(sys, r, ""))),
         ("dir", [r, project]) => said(0, line(pr_dir(sys, r, project))),
         ("view", [r, dir, fields, jq]) => view::view(sys, r, dir, fields, jq),
+        ("open", [repo, dir, fields]) => view::open(sys, repo, dir, fields),
         ("ref-forge", [r, dir]) => match ref_forgejo(sys, r, dir) {
             Ok(repo) => said(0, format!("{repo}\n")),
             Err(rc) => Ran::none(rc),

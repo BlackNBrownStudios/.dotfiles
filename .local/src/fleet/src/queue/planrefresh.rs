@@ -38,6 +38,23 @@ fn goal_of(lines: &[String]) -> Option<&str> {
         .find(|l| l.starts_with("goal: ") && plan::goal_check_line(l))
 }
 
+/// The goal an add wrote among a row's `details`, and the one its phases' item `it` gives now.
+fn goals(details: &Value, it: &Row) -> Option<(String, String)> {
+    let task = it.task();
+    let want = task.lines().find(|l| l.starts_with("goal: "));
+    let lines = planscan::detail_lines(details);
+    Some((
+        goal_of(&lines)?.to_string(),
+        want.unwrap_or_default().to_string(),
+    ))
+}
+
+/// The two [`goals`] when they differ, which `where` reports. `refresh` compares the whole brief, so it also
+/// repairs a row whose goal has the right words in the wrong place.
+pub(super) fn stale_goal(details: &Value, it: &Row) -> Option<(String, String)> {
+    goals(details, it).filter(|(was, want)| was != want)
+}
+
 /// Each open row of `board` whose generated brief differs in words or ordering, briefed again. A row
 /// in `skip` was briefed by this same add. A row filed under other phase numbers is left to `add --plan`,
 /// which moves its P label with its brief.
@@ -61,18 +78,16 @@ pub(super) fn refresh(
         ) else {
             continue;
         };
-        let task = it.task();
-        let want = task.lines().find(|l| l.starts_with("goal: "));
-        let lines = planscan::detail_lines(row.at("details"));
-        let Some(was) = goal_of(&lines) else {
+        let details = row.at("details");
+        let Some((was, want)) = goals(details, it) else {
             continue;
         };
-        let Some(brief) = planhold::narrowed(row.at("details"), &base(planf), &task)
-            .filter(|b| *b != lines.join("\n"))
+        let Some(brief) = planhold::narrowed(details, &base(planf), &it.task())
+            .filter(|b| *b != planscan::detail_lines(details).join("\n"))
         else {
             continue;
         };
-        let (id, want) = (&pr.id, want.unwrap_or_default());
+        let id = &pr.id;
         if dry {
             println!(
                 "would rewrite row {id} (phase {}) of {planf}\n  was: {was}\n  now: {want}",

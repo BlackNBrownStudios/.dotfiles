@@ -2,7 +2,7 @@
 //! the Stop hook `sessions stop` writes (register.rs, called from stop_hook),
 //! plus the running sessions every account's CLI reports.
 //!
-//! Registry: `{project}/sessions.jsonl` in the sessions store, one JSON line a session.
+//! Registry: `{project}/sessions.d/` in the sessions store, a JSON row a Stop (file.rs).
 //! Live state: every account's `~/.claude*/sessions/<pid>.json`, read by `agent_core::live`.
 //! Index: `index.tsv` in the sessions store, built by `claude-recall cards`, for `search`.
 //! Plans: `$XDG_CACHE_HOME/sessions/plans.tsv`, the titles of the plans store, for `plans`.
@@ -12,6 +12,7 @@ mod anchor;
 pub mod file;
 mod index;
 mod list;
+pub(crate) mod manual_mode;
 mod plans;
 mod preflight;
 mod prompts;
@@ -63,7 +64,7 @@ are read from the transcript, so closed sessions have them too.
 
 `show` is read straight from the transcript - no model call.
 
-Registry:    {project}/sessions.jsonl in the sessions store (agent-store-check list)
+Registry:    {project}/sessions.d/ in the sessions store (agent-store-check list)
 Live state:  ~/.claude*/sessions/<pid>.json (every account, running pids only)
 Index:       index.tsv in the sessions store  (built by `claude-recall cards`)
 Plans:       $XDG_CACHE_HOME/sessions/plans.tsv, else ~/.cache  (titles of */*.md in the plans store, for `plans`)";
@@ -102,10 +103,9 @@ pub(crate) fn regen_anchor(project: &str) -> Result<String, String> {
     anchor::regen(project_map::Registry::load().as_ref(), project, false)
 }
 
-/// The Stop hook's register step: this session's line in the registry, or why it was not written.
+/// The Stop hook's register step: this session's row in the registry, or why it was not written.
 pub(crate) fn register(payload: &str) -> Result<(), String> {
-    register::register(&Env::new()?, payload);
-    Ok(())
+    register::register(&Env::new()?, payload)
 }
 
 pub fn main(args: &[String]) -> i32 {
@@ -114,6 +114,7 @@ pub fn main(args: &[String]) -> i32 {
     // does not end them.
     match args.first().map(String::as_str) {
         Some("preflight") => return preflight::main(&args[1..]),
+        Some("manual-mode") => return manual_mode::main(),
         Some("anchor") => return anchor::main(&args[1..]),
         Some("stop") => return crate::stop_hook::main(&args[1..]),
         Some("sync-plans") => return crate::stop_hook::plans::main(),

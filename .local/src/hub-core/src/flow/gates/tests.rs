@@ -77,7 +77,7 @@ fn negative_control_a_quiet_window_does_not_warn_and_read_errors_lead() {
         &[Shown::note("intake log unreadable")],
     );
     assert_eq!(s.head.as_ref().unwrap().tone, Tone::Plain);
-    assert!(matches!(&s.parts[0], Part::Line { runs } if runs[0].tone == Tone::Bad));
+    assert!(matches!(&s.parts[0], Part::Tiles { tiles } if tiles[0].tone == Tone::Bad));
 }
 
 #[test]

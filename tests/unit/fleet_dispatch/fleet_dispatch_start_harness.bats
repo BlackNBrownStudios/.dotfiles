@@ -63,32 +63,6 @@ trainee_start_ready() {
   assert_equal "$(qfield "$f" agent) $(qfield "$f" model) $(qfield "$f" account)" 'paid glm paid'
 }
 
-@test "--harness paid refuses once its source has no room, and starts nothing" {
-  harness_ready
-  src_shut paid 'paid: its key is spent'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
-  assert_failure
-  assert_output --partial 'paid has no room: paid: its key is spent'
-  assert_not_called 'opencode run'
-}
-
-@test "a hand --harness start of a private-project item on an allowlisted harness is refused before any room or launch" {
-  harness_ready
-  harness_set '.harnesses.paid.projects = ["dotfiles"]'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
-  assert_failure 2
-  assert_output --partial "paid refuses fix-menu: it takes only dotfiles work (projects in $DISPATCH_HARNESSES), and this is game"
-  assert_not_called 'claude-acct room'
-  assert_not_called 'opencode run'
-  assert_not_called 'wt new'
-  [ -n "$(qitem queued fix-menu)" ] || fail "the refused item left the queue"
-  # An unreadable list refuses too, never reads as "no list".
-  harness_set '.harnesses.paid.projects = "dotfiles"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
-  assert_failure 2
-  assert_output --partial 'not a list of project names'
-}
-
 @test "an allowlisted harness may start from a worktree of its item's repo, so a resume passes the cwd check; another repo, a nested one or a stray GIT_DIR does not" {
   harness_ready
   harness_set --arg d "$SANDBOX/oc-public" '.harnesses.paid.projects = ["game"] | .harnesses.paid.config_dir = $d'

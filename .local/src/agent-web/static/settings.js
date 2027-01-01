@@ -38,8 +38,6 @@ const sset = {
   row: {},
   // Every key's newest changes, read on demand: null, "loading" or "read" (its rows and error are recentT's).
   recent: null,
-  // Per key, what its Promote printed (the PR).
-  said: {},
 };
 
 // A control of a key's writes, or of a project's switches: the clicked one spins, the rest of its
@@ -53,21 +51,8 @@ const settingsItemOf = (key) => settingsItems().find((i) => i.key === key);
 // What the editor shows: the draft while one is being typed, else the value now in force. Drawing never stores one, so a refresh shows the fresh value.
 const settingsDraft = (it) => sset.draft[it.key] || { value: it.kind === "bool" ? it.value_text : it.value_text === "-" ? "" : it.value_text, lasts: "", from: "", until: "" };
 
-// Promote: the action table's `promote` (`settings promote KEY`), which opens a PR; its words (the PR) show on the key.
-async function settingsPromote(key) {
-  const it = settingsItemOf(key);
-  if (!it || mutating(`set:${key}`)) return;
-  sset.msg[key] = "";
-  settingsRender();
-  try {
-    const r = await mutate({ action: "promote", params: { target: key }, ask: `Open the PR that makes ${key} ${it.value_text} its conf default?`, pending: `set:${key}:promote`, invalidates: ["/api/settings"], throws: true });
-    if (r) sset.said[key] = r.output || "Promote ran.";
-  } catch (e) { sset.msg[key] = e.message; }
-  settingsRender();
-}
-
 // What every setting row on a surface draws from (setrow.js `setRow`).
-const settingsRowOpts = () => ({ open: sset.row, draft: settingsDraft, msg: sset.msg, said: sset.said, maxDays: sset.data?.tally.window_max_days });
+const settingsRowOpts = () => ({ open: sset.row, draft: settingsDraft, msg: sset.msg, maxDays: sset.data?.tally.window_max_days });
 
 // Recent changes: every key's newest changes on the shared table (hub_core::settings_rows, the
 // view keys under RECENT_PRE as /api/settings/history takes them), read when asked; a write that
@@ -191,7 +176,7 @@ async function settingsAct(key, action, body, done, pending = `set:${key}:set`) 
   let wrote = false;
   try {
     // The answer's item is the key as the store now holds it: the row shows that at once, and the page is read again behind it.
-    const a = await mutate({ action, params: body, ask: true, pending, invalidates: ["/api/settings"], throws: true });
+    const a = await actSend({ action, params: body, pending, invalidates: ["/api/settings"], throws: true });
     settingsPatch(a?.item);
     if (done) done();
     wrote = true;
@@ -215,7 +200,7 @@ async function settingsProjectSet(key, field, value, pending) {
   settingsRender();
   try {
     if (field === "prio") await mutate({ action: "project-focus", params: { profile, target: name, ...settingsPrioBody(value) }, pending, invalidates: ["/api/settings/projects", "/api/projects"], throws: true });
-    else await mutate({ action: "project-switch", params: { profile, target: name, field, value }, ask: true, pending, invalidates: ["/api/settings/projects"], throws: true });
+    else await actSend({ action: "project-switch", params: { profile, target: name, field, value }, pending, invalidates: ["/api/settings/projects"], throws: true });
   } catch (e) { sset.msg[sec] = `${key} ${field}: ${e.message}`; }
   settingsRender();
 }
@@ -266,7 +251,6 @@ function settingsOnClick(e) {
   else if (b.dataset.set) settingsSend(b.dataset.set);
   else if (b.dataset.end) settingsAct(b.dataset.end, "setting-end", { target: b.dataset.end, from: b.dataset.from || "" }, null, b.dataset.pending);
   else if (b.dataset.recent != null) settingsRecentLoad();
-  else if (b.dataset.promote) settingsPromote(b.dataset.promote);
 }
 $("settings").addEventListener("click", settingsOnClick);
 // Flow's panels call this when they show. One binding for both: a second would post every write twice.

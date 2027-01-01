@@ -1,7 +1,7 @@
 //! A role: what an agent may do, from `<roles>/<name>.role` (contract keys: docs/contract.md).
 //! Every capability key must be written down: a forgotten one is refused, never read as a no.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{die, env::CallEnv, env_dir, listing, sourced, Exit};
 
@@ -38,25 +38,30 @@ pub(crate) fn dir() -> PathBuf {
     env_dir("AGENTCTL_ROLES", ".config/agentctl/roles")
 }
 
-fn available() -> String {
-    listing(&dir(), ".role")
+fn available(dir: &Path) -> String {
+    listing(dir, ".role")
 }
 
 /// The role `name`, every contract key checked. The keys a role file may leave out and a runner's
 /// environment may give (its route, opencode agent, sandbox and token file) are read from there.
 pub(crate) fn load(name: &str, env: &CallEnv) -> Result<Role, Exit> {
+    load_in(&dir(), name, env)
+}
+
+/// [`load`], from the roles in `dir`.
+pub(crate) fn load_in(dir: &Path, name: &str, env: &CallEnv) -> Result<Role, Exit> {
     if name.is_empty() {
         return Err(die(format!(
             "no role set. Pass --role <name> or set ROLE in the agent's .conf.\nAvailable: {}",
-            available()
+            available(dir)
         )));
     }
-    let f = dir().join(format!("{name}.role"));
+    let f = dir.join(format!("{name}.role"));
     let Some(set) = sourced(&f, env)? else {
         return Err(die(format!(
             "unknown role '{name}' (no {}).\nAvailable: {}",
             f.display(),
-            available()
+            available(dir)
         )));
     };
     for k in REQUIRED {

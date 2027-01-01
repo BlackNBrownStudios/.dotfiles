@@ -62,11 +62,14 @@ pub fn lead(r: &Review) -> Vec<Part> {
     if !r.inboxes.is_empty() {
         parts.push(Part::Ctl(Ctl::new("inbox-switches", "")));
     }
-    parts.extend(r.errors.iter().map(|e| {
-        Part::line(
-            &format!("{}: {}", crate::reading::NOT_READ, e.full()),
-            Tone::Bad,
-        )
+    parts.extend(r.errors.iter().map(|e| Part::Tiles {
+        tiles: vec![
+            crate::view::Tile::figure("Read", crate::reading::NOT_READ, Tone::Bad).noted(&format!(
+                "{}: {}",
+                crate::reading::NOT_READ,
+                e.full()
+            )),
+        ],
     }));
     parts
 }
