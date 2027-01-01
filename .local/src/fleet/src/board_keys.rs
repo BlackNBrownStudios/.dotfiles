@@ -2,6 +2,18 @@
 //! sample.
 
 use fleet_base::ere::Ere;
+use fleet_base::var;
+
+/// board-keys.sh's default KPI_BOARD, the board fleet-triage files its keyed rows on, read at build time as the EREs are.
+pub const KPI_BOARD: &str = env!("FLEET_KPI_BOARD");
+
+/// KPI_BOARD as the environment sets it, else its default: a timer sets none, and read bare it was no board, so the
+/// fill took triage's reds with no cause tag (ar-13060).
+pub fn kpi_board() -> String {
+    Some(var("KPI_BOARD"))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| KPI_BOARD.to_string())
+}
 
 /// board-keys.sh's WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE, read from it at build time (build.rs).
 pub const WATCH_KEY_ERE: &str = env!("FLEET_WATCH_KEY_ERE");
@@ -98,6 +110,18 @@ pub fn key_cause(key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls;
+
+    /// A timer sets no KPI_BOARD, and dispatch read that as no board at all (ar-13060).
+    #[test]
+    fn the_board_is_its_default_when_the_environment_has_none() {
+        let s = calls::Script::new();
+        s.env("KPI_BOARD", "");
+        assert_eq!(kpi_board(), "agent-runtime");
+        // NEGATIVE CONTROL: a board the environment names is the board
+        s.env("KPI_BOARD", "game");
+        assert_eq!(kpi_board(), "game");
+    }
 
     #[test]
     fn key_cause_escapes_as_board_keys_sh_does() {

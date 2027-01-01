@@ -13,7 +13,7 @@ pub(crate) const CAUSE: &str = "cause:";
 pub(crate) const ORIGIN: &str = "origin:";
 
 /// The origin fleet-triage files a red's row under (`TRIAGE_WRITER` in its `lib/core.sh`).
-/// Its triage_retire closes the row once the red clears.
+/// fleet-triage's retire (fleet src/triage/retire.rs) closes the row once the red clears.
 const ORIGIN_RED: &str = "fleet-bench";
 
 /// The causes the retro files under the same origin: work to do once, no red, and its

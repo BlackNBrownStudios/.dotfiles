@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{print_lines, usage};
+use agent_core::forge::remote::{git, git_cmd};
 use agent_core::session::{home, subagent_transcript_in};
 use fleet_base::ere::{re_quote, Ere};
 use fleet_base::json;
@@ -73,17 +74,10 @@ fn session_root(home: Option<&Path>, sid: &str) -> Result<PathBuf, String> {
 /// sha alone, as a worktree's basename can name the very plan the blind agent must not see. A copy
 /// made before is reused; a failed one leaves nothing behind. A rev is never an option (`--output=x`).
 fn snapshot(root: &Path, repo: &Path, rev: &str) -> Out {
-    let git = || {
-        let mut c = Command::new("git");
-        c.arg("-C").arg(repo);
-        c
-    };
     let spec = format!("{rev}^{{commit}}");
     let sha = Some(rev)
         .filter(|r| !r.starts_with('-'))
-        .and_then(|_| {
-            fleet_base::stdout_of(git().args(["rev-parse", "--verify", "--quiet", spec.as_str()]))
-        })
+        .and_then(|_| git(repo, &["rev-parse", "--verify", "--quiet", &spec]))
         .filter(|s| s.len() >= 9)
         .ok_or_else(|| format!("no such commit: {rev}"))?;
     let dir = root.join(format!("src-{}", &sha[..9]));
@@ -92,7 +86,7 @@ fn snapshot(root: &Path, repo: &Path, rev: &str) -> Out {
         let tar = tmp.with_extension("tar");
         let _ = fs::remove_dir_all(&tmp);
         let extracted = fs::create_dir_all(&tmp).is_ok()
-            && fleet_base::succeeds(git().args(["archive", "-o"]).arg(&tar).arg(&sha))
+            && fleet_base::succeeds(git_cmd(repo, &["archive", "-o"]).arg(&tar).arg(&sha))
             && fleet_base::succeeds(Command::new("tar").arg("-xf").arg(&tar).arg("-C").arg(&tmp));
         // A parallel call that made the same copy first wins the rename; its copy is as good.
         #[allow(

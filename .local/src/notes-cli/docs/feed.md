@@ -50,7 +50,7 @@ No row carries a ticket id: a ticket is linked from the tracker, never copied in
 ## Totals and the inbox count
 
 - `totals` is `{open, doing, human, agent}`, the count every Board number shows; `open == agent + human`. A row whose project is off or a draft, and an epic, are in no count.
-- `totals.board` is the open agent row count every surface prints (`agent_core::board_count`): `open`, and from dispatch's `row-state.json`, `sorted` into `next`, `planned`, `scheduled`, `human`, `stuck` and `started`, which add up to it. `reasons` say why `planned`, `human` and `stuck` rows wait (`board_count::group_of`), `ends_on_you` how many wait on the human, and `dates` which dated rows start first. `sorted` is null with a `why` when that record is unread or old.
+- `totals.board` is the open agent row count every surface prints (`agent_core::board_count`): `open`, and from dispatch's `row-state.json`, `sorted` into `next`, `planned`, `scheduled`, `human`, `stuck`, `unsorted` (filed since that record, never counted as `next`) and `started`; all but `started` add up to it. `reasons` say why `planned`, `human` and `stuck` rows wait (`board_count::group_of`), `ends_on_you` how many wait on the human, and `dates` which dated rows start first. `sorted` is null with a `why` when that record is unread or old.
 - `inbox` is the one count of what waits on the human, `{total, outbox, sheets, projects, lines}`: the outbox's lines (deduped by text) plus every sheet's `## Inbox`. Captures and reports are not in it. `notes outbox show --json`, the daily page and fleet-bench's inbox WIP read this count (`src/waiting.rs`).
 
 ## Flags

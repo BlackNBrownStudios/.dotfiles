@@ -1,4 +1,4 @@
-//! unrecorded_model_share, a KPI read off the models report (`store unrecorded-kpi`): how much of the window ran on a model nothing recorded.
+//! unrecorded_model_share, a KPI read off the models report (native/models_run.rs `unrecorded`): how much of the window ran on a model nothing recorded.
 
 use super::kpi::ratio;
 use super::kpi_why::{read, windows_of, Read};

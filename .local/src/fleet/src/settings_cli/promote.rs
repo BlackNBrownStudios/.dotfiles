@@ -4,7 +4,7 @@
 //! memory, and cuts, pushes and opens each repo's branch.
 
 use super::{die, Cx, Done, Stop};
-use crate::checkout_work::git;
+use agent_core::forge::remote::git_cmd;
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
 use agent_core::settings::{promote::edited, Settings};
 use fleet_base::json::{self, Value};
@@ -173,7 +173,7 @@ impl<'a> Promote<'a> {
             }
             let dir = f.parent().unwrap_or(Path::new("/"));
             let (rc, top) =
-                fleet_base::code_and_out(git(dir).args(["rev-parse", "--show-toplevel"]));
+                fleet_base::code_and_out(&mut git_cmd(dir, &["rev-parse", "--show-toplevel"]));
             let top = top.trim().to_string();
             if rc != 0 || top.is_empty() {
                 return die(format!("{file} is not in a git checkout, so there is no PR to cut: change its default there by hand, then settings end {key}"));
@@ -280,8 +280,8 @@ impl<'a> Promote<'a> {
 
     /// TOP's promote branch and worktree removed, so a retry starts clean; then the failure.
     fn undo<T>(&self, top: &Path, wt: &Path, msg: String) -> Result<T, Stop> {
-        let _ = fleet_base::output(git(top).args(["worktree", "remove", "--force"]).arg(wt));
-        let _ = fleet_base::output(git(top).args(["branch", "-D", &self.branch]));
+        let _ = fleet_base::output(git_cmd(top, &["worktree", "remove", "--force"]).arg(wt));
+        let _ = fleet_base::output(&mut git_cmd(top, &["branch", "-D", &self.branch]));
         self.fail(msg)
     }
 
@@ -309,13 +309,11 @@ impl<'a> Promote<'a> {
         let top = Path::new(&r.top);
         let wt = self.wt(&r.top);
         let trunk = base.split_once('/').map_or(base.as_str(), |(_, b)| b);
-        if !succeeds(git(top).args(["fetch", "-q", &r.remote, trunk])) {
+        if !succeeds(&mut git_cmd(top, &["fetch", "-q", &r.remote, trunk])) {
             return self.fail(format!("cannot fetch {base}"));
         }
-        let mut cut = git(top);
-        cut.args(["worktree", "add", "-q", "-b", branch])
-            .arg(&wt)
-            .arg(base);
+        let mut cut = git_cmd(top, &["worktree", "add", "-q", "-b", branch]);
+        cut.arg(&wt).arg(base);
         if !succeeds(&mut cut) {
             return self.fail(format!("cannot cut {branch} from {base} in {} (a branch of that name is left from an earlier promote: delete it)", r.top));
         }
@@ -331,9 +329,9 @@ impl<'a> Promote<'a> {
                     format!("cannot promote {key} in {} at {base}: {why}", e.rel),
                 );
             }
-            succeeds(git(&wt).args(["add", "--", &e.rel]));
+            succeeds(&mut git_cmd(&wt, &["add", "--", &e.rel]));
         }
-        if !succeeds(git(&wt).args(["commit", "-q", "-m", &self.title])) {
+        if !succeeds(&mut git_cmd(&wt, &["commit", "-q", "-m", &self.title])) {
             return self.undo(
                 top,
                 &wt,
@@ -343,7 +341,7 @@ impl<'a> Promote<'a> {
                 ),
             );
         }
-        if !succeeds(git(&wt).args(["push", "-q", "-u", &r.remote, branch])) {
+        if !succeeds(&mut git_cmd(&wt, &["push", "-q", "-u", &r.remote, branch])) {
             return self.undo(
                 top,
                 &wt,

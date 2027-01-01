@@ -7,3 +7,4 @@ sketchybar --add item clock right \
                  label.color="$CLOCK_COLOR" \
                  background.color="$ACCENT_BG_COLOR" \
                  script="$CONFIG_DIR/plugins/clock.sh"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

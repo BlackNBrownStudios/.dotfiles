@@ -28,3 +28,4 @@ sketchybar --set "$NAME" icon="$ICON" \
                          icon.color="$COLOR" \
                          label="${PERCENT}%" \
                          label.color="$COLOR"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
