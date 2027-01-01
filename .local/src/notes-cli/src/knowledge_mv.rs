@@ -478,7 +478,7 @@ fn commit(
 
 /// The move record: one `date<TAB>from<TAB>to<TAB>moved|merged` row per page a run moved or
 /// retired, appended and never rewritten. A compile log names a page where it was that night and
-/// is never rewritten either, so `trace` follows a page that is gone through this (ar-3783).
+/// is never rewritten either, so `trace` follows a page that is gone through this.
 const MOVES: &str = "knowledge/_log/moves.tsv";
 
 fn record(p: &Profile, moves: &[Move]) -> Result<()> {

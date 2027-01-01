@@ -121,6 +121,7 @@ impl Ctx {
             .append(true)
             .open(self.sync_dir.join("sync.log"))
         {
+            // lossy: one log line; a loud one is on stderr too.
             let _ = writeln!(f, "[{at}] [{}] {msg}", self.host);
         }
         rotate(&self.sync_dir.join("sync.log"));

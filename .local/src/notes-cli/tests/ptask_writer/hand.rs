@@ -1,5 +1,5 @@
 //! A claude session the human opened, filing an agent row: its row takes the one intake path as any
-//! session's does (ar-7422), waiting in the outbox while inbox-triage reads it and filed under
+//! session's does, waiting in the outbox while inbox-triage reads it and filed under
 //! triage's checks while it is off; and a game on its parent's version and a focus that ends.
 
 use super::caller::as_writer;
@@ -27,7 +27,7 @@ fn a_hand_sessions_row_waits_for_triage_and_files_itself_while_triage_is_off() {
     assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
     assert!(outbox(&h).contains("drops input"), "{}", outbox(&h));
     assert_eq!(ids(&h.sheet()), ["dm-1"], "nothing filed yet");
-    // No flag names a review that lets a session past intake: `--checked` is gone.
+    // No flag names a review that lets a session past intake: `--checked` is unknown.
     let o = add_as(&h, &[HAND], &["--checked", "dm-1"], text);
     assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
     // With triage off the session files its own row at once: no shortlist, no exit 5.
@@ -124,8 +124,8 @@ fn a_hand_sessions_want_and_plan_phase_take_the_one_path() {
         h.sheet()
     );
     // The hand session's `agent-queue add --plan` phase takes the same path as a queue item's:
-    // filed at once, whether triage reads the outbox or not, while notes-admit-plan-phase is on
-    // (ar-10518). Never exit 4, 5 or 6.
+    // filed at once, whether triage reads the outbox or not, while notes-admit-plan-phase is on.
+    // Never exit 4, 5 or 6.
     let phase = |env: &[(&str, &str)], text: &str| {
         let mut env = env.to_vec();
         env.push(("AQ_ITEM_PLAN", "/tmp/plan.md"));
@@ -392,7 +392,7 @@ fn agent_lands_record_row_of_a_merged_pr_files_at_once_or_not_at_all() {
         )
     };
     // While notes-admit-landed is on, agent-land's row of a PR it merged for a rowless item is
-    // filed at once, whether triage reads the outbox or not (ar-10649): no outbox, no cause.
+    // filed at once, whether triage reads the outbox or not: no outbox, no cause.
     for (env, text) in [
         (&[HAND][..], "test(ui): session fix #high #size/s"),
         (
