@@ -131,11 +131,8 @@ pub struct Host {
 
 impl Host {
     pub fn from_env() -> Host {
-        let home = crate::var_or("HOME", "");
-        let cache = crate::env_set("XDG_CACHE_HOME").unwrap_or_else(|| format!("{home}/.cache"));
-        let dir = crate::env_set("DOTFILES_AUTOPULL_BUILD_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(&cache).join("dotfiles-autopull/build"));
+        let dir = agent_core::paths::env_path("DOTFILES_AUTOPULL_BUILD_DIR")
+            .unwrap_or_else(|| agent_core::paths::cache_home().join("dotfiles-autopull/build"));
         Host {
             cgroup: crate::var_or("BUILD_CGROUP", "/sys/fs/cgroup").into(),
             meminfo: "/proc/meminfo".into(),
@@ -215,35 +212,30 @@ impl Host {
     /// pinned agent unit, so an autopull --now build on ctl-hel1 ran rustc on CPUs 0-3, on the 2 kept for sshd and the
     /// OS, and the fleet read over 90% (12-17, 12-19, ar-10762).
     pub fn cpus(&self) -> String {
-        let c = if self.cpus_override.is_empty() {
-            let mut seen = BTreeSet::new();
-            for e in fs::read_dir(&self.dropins).into_iter().flatten().flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') || !name.ends_with(".d") {
-                    continue;
+        let mut seen = BTreeSet::new();
+        if self.cpus_override.is_empty() {
+            for d in agent_core::paths::subdirs(&self.dropins) {
+                let name = agent_core::paths::base_name(&d);
+                if !name.starts_with('.') && name.ends_with(".d") {
+                    let text = fs::read_to_string(d.join("50-agent-cpus.conf")).unwrap_or_default();
+                    seen.extend(
+                        text.lines()
+                            .filter_map(|l| l.strip_prefix("AllowedCPUs="))
+                            .map(str::to_string),
+                    );
                 }
-                let text =
-                    fs::read_to_string(e.path().join("50-agent-cpus.conf")).unwrap_or_default();
-                seen.extend(
-                    text.lines()
-                        .filter_map(|l| l.strip_prefix("AllowedCPUs="))
-                        .map(str::to_string),
-                );
-            }
-            if seen.len() == 1 {
-                seen.into_iter().next().unwrap_or_default()
-            } else {
-                String::new()
             }
         } else {
-            self.cpus_override.clone()
-        };
-        // bounded: one cpu list such as 2-3 or 2-11,18-27; anything else is none
-        if crate::node::cpuset_len(&c).is_some() {
-            c
-        } else {
-            String::new()
+            seen.insert(self.cpus_override.clone());
         }
+        // bounded: one cpu list such as 2-3 or 2-11,18-27; anything else is none
+        let one = if seen.len() == 1 {
+            seen.pop_first()
+        } else {
+            None
+        };
+        one.filter(|c| crate::node::cpuset_len(c).is_some())
+            .unwrap_or_default()
     }
 
     /// The CPUs builds here may use: nproc (which counts only the CPUs of this process's cpuset), or
@@ -287,24 +279,22 @@ impl Host {
         };
         let mut argv: Vec<OsString> = cmd.to_vec();
         if crate::which("choom").is_some() {
-            argv = words(&["choom", "-n", "1000", "--"])
-                .into_iter()
-                .chain(argv)
-                .collect();
+            argv.splice(0..0, words(&["choom", "-n", "1000", "--"]));
         }
         if let Some(mem) = turn
             .mem
             .filter(|_| self.bus_ok() && crate::which("systemd-run").is_some())
         {
             if scope_takes(&["-p", "MemorySwapMax=0"]) {
-                let mut scope = words(&["systemd-run"]);
-                scope.extend(words(&USER_SCOPE));
-                scope.extend(words(&[
-                    "-p",
-                    &format!("MemoryMax={mem}M"),
-                    "-p",
-                    "MemorySwapMax=0",
-                ]));
+                let max = format!("MemoryMax={mem}M");
+                let mut scope = words(
+                    &[
+                        &["systemd-run"],
+                        &USER_SCOPE[..],
+                        &["-p", &max, "-p", "MemorySwapMax=0"],
+                    ]
+                    .concat(),
+                );
                 let cpus = self.cpus();
                 if !cpus.is_empty() && scope_takes(&["-p", &format!("AllowedCPUs={cpus}")]) {
                     scope.extend(words(&["-p", &format!("AllowedCPUs={cpus}")]));
@@ -312,7 +302,7 @@ impl Host {
                 if let Some(u) = turn.unit.as_deref() {
                     scope.push(format!("--unit={u}").into());
                 }
-                argv = scope.into_iter().chain(argv).collect();
+                argv.splice(0..0, scope);
             }
         }
         let mut out = words(&["env", &format!("CARGO_BUILD_JOBS={jobs}")]);
@@ -358,14 +348,10 @@ pub fn session_jobs(host: &Host) -> u64 {
 
 /// [`Host::jobs`] on `n` CPUs.
 fn jobs_of(n: u64, mem: Option<u64>, slot: Option<u64>) -> u64 {
-    let mut jobs = (n / 2).max(1);
-    if let Some(s) = slot {
-        jobs = jobs.min(s);
-    }
-    if let Some(m) = mem {
-        jobs = jobs.min((m / JOB_MB).max(1));
-    }
-    jobs
+    let by_mem = mem.map(|m| (m / JOB_MB).max(1));
+    slot.into_iter()
+        .chain(by_mem)
+        .fold((n / 2).max(1), u64::min)
 }
 
 /// A scope with these properties can start here, probed under a guard on a hung user bus (coreutils timeout, where
@@ -410,33 +396,24 @@ fn stat_sum(p: &Path, keys: &[&str]) -> u64 {
 /// The live units under a slice: each `*.scope` or `*.service` dir, not descended into, but user@<uid>.service,
 /// which holds the other units, so counting it too would count them twice.
 fn live_units(d: &Path, out: &mut Vec<PathBuf>) {
-    for e in fs::read_dir(d).into_iter().flatten().flatten() {
-        if !e.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
-        }
-        let name = e.file_name().to_string_lossy().into_owned();
+    for p in agent_core::paths::subdirs(d) {
+        let name = agent_core::paths::base_name(&p);
         if (name.ends_with(".scope") || name.ends_with(".service")) && !name.starts_with("user@") {
-            out.push(e.path());
+            out.push(p);
         } else {
-            live_units(&e.path(), out);
+            live_units(&p, out);
         }
     }
 }
 
 /// The first dir named `name` under `d`, at any depth.
 fn find_dir(d: &Path, name: &str) -> Option<PathBuf> {
-    for e in fs::read_dir(d).into_iter().flatten().flatten() {
-        if !e.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
-        }
-        if e.file_name() == name {
-            return Some(e.path());
-        }
-        if let Some(found) = find_dir(&e.path(), name) {
-            return Some(found);
-        }
-    }
-    None
+    let subs = agent_core::paths::subdirs(d);
+    let hit = subs
+        .iter()
+        .find(|p| p.file_name().is_some_and(|n| n == name))
+        .cloned();
+    hit.or_else(|| subs.iter().find_map(|p| find_dir(p, name)))
 }
 
 /// A /proc/meminfo field in kB.

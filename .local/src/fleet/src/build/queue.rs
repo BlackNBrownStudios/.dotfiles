@@ -140,13 +140,11 @@ pub fn take(
             }
             Err(e) => e,
         };
-        match w.refused(rc, why, host.poll, say) {
-            Some(pause) => std::thread::sleep(pause),
-            None => {
-                let _ = fs::remove_file(&path);
-                return Err(rc);
-            }
-        }
+        let Some(pause) = w.refused(rc, why, host.poll, say) else {
+            let _ = fs::remove_file(&path);
+            return Err(rc);
+        };
+        std::thread::sleep(pause);
     }
 }
 
@@ -162,12 +160,7 @@ fn open_ticket(
             // unique in this process too, whose threads (close-diff's, a test's) may each take a turn
             let n = SEQ.fetch_add(1, Ordering::Relaxed);
             let dot = runs.join(format!(".build-{}-{n}", std::process::id()));
-            let mut f = OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&dot)
-                .map_err(|_| 1)?;
+            let mut f = File::create(&dot).map_err(|_| 1)?;
             f.try_lock().map_err(|_| 1)?;
             Ok((enter(&mut f, &dot, ask, since).map_err(|_| 1)?, Some(f)))
         }
