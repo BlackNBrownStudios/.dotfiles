@@ -135,7 +135,7 @@ fn join_row(mut r: Row, by: &HashMap<(String, String), &Item>) -> Row {
     };
     if let Some(i) = by.get(&key) {
         let live = i.state != State::Done;
-        if live || r.wire.state == "done" {
+        if live || done {
             put_item(&mut r, i);
         }
         if live {
