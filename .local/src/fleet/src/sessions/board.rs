@@ -850,7 +850,7 @@ mod tests {
             Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
             _ => panic!("not an object"),
         };
-        assert_eq!(keys.len(), 67);
+        assert_eq!(keys.len(), 68);
         assert_eq!(
             keys[..6],
             [
@@ -863,6 +863,7 @@ mod tests {
             ]
         );
         assert_eq!(keys[66], "wait_until");
+        assert_eq!(keys[67], "dialog");
         assert_eq!(v.at("idle_min"), &Value::Num(5.0));
         assert_eq!(v.at("by"), &Value::Str("hand".into()));
         assert_eq!(v.at("labels"), &Value::Arr(vec![]));
