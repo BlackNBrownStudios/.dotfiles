@@ -503,8 +503,7 @@ impl Settle<'_> {
                 opts += &format!(" (it failed again after the retry ask {again} answered)");
             }
             let first = store::field(sf, "status") == "failed" && again.is_empty();
-            let retry = first && (row.is_empty() || self.tries(sf)? > 0);
-            rec = if retry { "retry" } else { "drop" };
+            rec = retry_or_drop(first, !row.is_empty(), || self.tries(sf))?;
         }
         opts += &format!("|drop=drop {list} from the queue and close their board rows undelivered");
         Some((opts, rec))
@@ -1088,6 +1087,17 @@ fn stamp_epoch_or_zero(s: &str) -> i64 {
         .unwrap_or(0)
 }
 
+/// What a rowless chain's ask recommends: retry while it is the `first` one and the failed item's row, if it
+/// has one, has tries left, else drop. None when `tries`, read only when a retry turns on them, do not read.
+fn retry_or_drop(
+    first: bool,
+    has_row: bool,
+    tries: impl FnOnce() -> Option<i64>,
+) -> Option<&'static str> {
+    let retry = first && (!has_row || tries()? > 0);
+    Some(if retry { "retry" } else { "drop" })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1120,6 +1130,16 @@ mod tests {
         assert!(!dead_close("ok", ""));
         assert!(!dead_close(ROW_DROPPED, ""));
         assert!(!dead_close("", ""));
+    }
+
+    #[test]
+    fn tries_that_do_not_read_recommend_neither_retry_nor_drop() {
+        assert_eq!(retry_or_drop(true, true, || None), None);
+        assert_eq!(retry_or_drop(true, true, || Some(1)), Some("retry"));
+        assert_eq!(retry_or_drop(true, true, || Some(0)), Some("drop"));
+        // NEGATIVE CONTROL: no row, or a retry already spent, turns on no tries
+        assert_eq!(retry_or_drop(true, false, || None), Some("retry"));
+        assert_eq!(retry_or_drop(false, true, || None), Some("drop"));
     }
 
     #[test]
