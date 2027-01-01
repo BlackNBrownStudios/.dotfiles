@@ -812,11 +812,8 @@ mod tests {
         let (mut p, dir) = stubbed(0, "");
         twin_board(&mut p);
         let line = row("fix(deploy): a compiling host waits for CI build #owner/agent #agent");
-        assert_eq!(
-            p.twin_named(&line, &json!({"twin": "sc-7"})).as_deref(),
-            Some("sc-7")
-        );
-        assert_eq!(p.join_twin(&line, "sc-7"), 0);
+        let planned = json!({"twin": "sc-7", "goal": "g"});
+        assert_eq!(p.twin_answer(&line, &planned), Some(0));
         let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
         let file = "ptask scratch --exact file --dup sc-7 --why inbox-plan: twin of open row sc-7 --owner agent -- - [ ] red";
         let rec = "ingest record --action planned --from scratch --id sc-7 --why twin of open row sc-7 -- fix(deploy): a compiling host waits for CI build #owner/agent #agent";
@@ -827,32 +824,66 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The model's whole answer when it names a twin: every other key empty (ar-12303).
+    fn bare(twin: &str) -> Value {
+        json!({"row": "", "goal": "", "checks": [], "size": "", "split": [], "twin": twin, "refuse": ""})
+    }
+
     #[test]
-    fn a_twin_the_board_does_not_confirm_or_a_held_line_is_never_joined() {
+    fn a_sessions_line_joins_the_open_row_a_bare_answer_names_whatever_its_words() {
         let (mut p, dir) = stubbed(0, "");
         twin_board(&mut p);
-        let line = row("fix the deploy flake #owner/agent");
-        assert_eq!(
-            p.twin_named(&line, &json!({"twin": "sc-8"})),
-            None,
-            "other words"
-        );
-        assert_eq!(
-            p.twin_named(&line, &json!({"twin": "sc-2"})),
-            None,
-            "a done row"
-        );
-        assert_eq!(
-            p.twin_named(&line, &json!({"twin": "sc-404"})),
-            None,
-            "no such row"
-        );
+        let line = row("#agent #from/sc-1 fix(web): the version label is stale #owner/agent");
+        assert_eq!(p.twin_answer(&line, &bare("sc-8")), Some(0));
+        assert_eq!(p.n, Counts::default(), "no refusal, no failure");
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        assert!(calls.contains("file --dup sc-8"), "{calls}");
+        assert!(!calls.contains("--action refused"), "{calls}");
+        let planned = json!({"twin": "sc-8", "goal": "g"});
+        assert_eq!(p.twin_answer(&line, &planned), None, "its plan is filed");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_persons_or_a_held_line_stays_in_the_inbox_declined_not_failed() {
+        let (mut p, dir) = stubbed(0, "");
+        twin_board(&mut p);
+        let mut mine = row("the version label is stale");
+        mine["requested"] = json!(true);
+        assert_eq!(p.twin_answer(&mine, &bare("sc-8")), Some(3), "other words");
         let mut held = row("fix(deploy): a compiling host waits for CI build #owner/agent");
+        held["requested"] = json!(true);
         held["hold"] = json!(true);
-        assert_eq!(
-            p.twin_named(&held, &json!({"twin": "sc-7"})),
-            None,
-            "a held line"
+        assert_eq!(p.twin_answer(&held, &bare("sc-7")), Some(3), "a held line");
+        assert_eq!(p.n.declined, 2);
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        assert!(
+            calls.contains("needs info: open row sc-8 may already be this task"),
+            "{calls}"
+        );
+        assert!(
+            !calls.contains("file --dup") && !calls.contains("inbox drop"),
+            "{calls}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_twin_that_is_no_open_row_fails_the_plan_and_keeps_the_line() {
+        let (mut p, dir) = stubbed(0, "");
+        twin_board(&mut p);
+        let line = row("#agent #from/sc-1 fix the deploy flake #owner/agent");
+        for id in ["sc-2", "sc-404"] {
+            assert_eq!(p.twin_answer(&line, &bare(id)), Some(1), "{id}");
+        }
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        assert!(
+            calls.contains("the plan named twin sc-2, which is no open row here"),
+            "{calls}"
+        );
+        assert!(
+            !calls.contains("file --dup") && !calls.contains("inbox drop"),
+            "{calls}"
         );
         std::fs::remove_dir_all(dir).unwrap();
     }

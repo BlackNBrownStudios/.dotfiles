@@ -159,6 +159,20 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   assert_output --regexp '"action":"planned".*"id":"sc-2".*twin of open row sc-2'
 }
 
+@test "a session's line joins the open row a bare twin answer names, and the pass does not fail (ar-12303)" {
+  # 2027-01-01: the model left the rest empty, as the prompt asks; the words did not match and the unit failed on "no goal".
+  sheet '- [ ] chore(ci): keep PR 7 mergeable <!-- id:sc-2 -->\n' '- #from/sc-9 fix(queue): the branch does not compile on main\n'
+  leave 'does not compile'
+  answer '{"row": "", "goal": "", "checks": [], "ctx": [], "out": [], "approach": [], "size": "", "split": [], "epic": "", "twin": "sc-2", "refuse": ""}'
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'joined open row sc-2'
+  run inbox
+  refute_output --partial 'does not compile'
+  run cat "$SHEET"
+  assert_output --partial 'the branch does not compile on main'
+}
+
 @test "a line that leaves the Inbox while the model plans it is skipped, not refused, and the pass does not fail (ar-12303)" {
   # 2026-12-30: an 18-minute pass met lines another writer had taken; `file` exited 1 and the unit failed.
   sheet '' '- a brand kit for the studio\n'
