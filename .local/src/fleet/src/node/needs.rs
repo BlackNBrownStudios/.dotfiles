@@ -249,7 +249,7 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
 }
 
 /// One line per agent store remote this peer cannot reach the way store-sync and fleet-lease do
-/// (store-remote.sh): a holder renews the lease and syncs through both.
+/// (store_remote.rs): a holder renews the lease and syncs through both.
 fn store_unreachable(c: &Ctx) -> Vec<String> {
     let conf = crate::store_remote::conf_path(&c.home);
     let urls = crate::store_remote::urls(&conf);

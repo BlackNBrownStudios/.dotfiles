@@ -12,6 +12,7 @@
 //! If none exist, a built-in `personal` default is used so the tool works out of the box.
 //! Either way, `profiles.toml` beside it adds the profiles every machine shares (`merge_shared`).
 
+use agent_core::day::{self, Day};
 use agent_core::paths::expand_home;
 use agent_core::session::home;
 use anyhow::{anyhow, Context, Result};
@@ -201,16 +202,16 @@ impl ReleaseShape {
 
     /// The days between cuts for `project` on `today`: its own `[release.windows]` length while
     /// that is set (at least a day, and not past its `until`), else its stage's [`cadence`].
-    pub fn cadence_for(&self, project: &str, stage: &str, today: chrono::NaiveDate) -> i64 {
+    pub fn cadence_for(&self, project: &str, stage: &str, today: Day) -> i64 {
         self.windows
             .get(&project.to_lowercase())
             .filter(|w| w.days >= 1)
             .filter(|w| {
                 // An `until` that is not YYYY-MM-DD counts as expired: a typo must not leave a
                 // short window running for good.
-                w.until.as_deref().is_none_or(|u| {
-                    chrono::NaiveDate::parse_from_str(u, "%Y-%m-%d").is_ok_and(|u| today <= u)
-                })
+                w.until
+                    .as_deref()
+                    .is_none_or(|u| day::parse(u).is_some_and(|u| today <= u))
             })
             .map_or_else(|| self.cadence(stage), |w| w.days)
     }
@@ -621,32 +622,6 @@ pub struct Comms {
     pub accounts: Vec<Account>,
 }
 
-/// The kernel's hostname, cut at the first dot like `hostname -s`. Read by gethostname(2), not
-/// the `hostname` binary: razer-laptop has none and no $HOSTNAME outside zsh, so it wrote no
-/// intake ledger.
-#[cfg(unix)]
-pub(crate) fn system_hostname() -> String {
-    let mut buf = [0u8; 256];
-    // SAFETY: gethostname writes at most `buf.len()` bytes into a buffer this function owns.
-    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
-        return String::new();
-    }
-    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    short_hostname(&String::from_utf8_lossy(&buf[..end]))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn system_hostname() -> String {
-    // set-by: Windows, in every process
-    std::env::var("COMPUTERNAME")
-        .map(|h| short_hostname(&h.to_lowercase()))
-        .unwrap_or_default()
-}
-
-fn short_hostname(h: &str) -> String {
-    h.trim().split('.').next().unwrap_or_default().to_string()
-}
-
 /// `$NOTES_CONFIG`, expanded, when set and not empty.
 fn env_config() -> Option<PathBuf> {
     std::env::var("NOTES_CONFIG")
@@ -810,7 +785,7 @@ fn pick_profile(raw: &RawConfig, override_name: Option<&str>) -> (String, String
         return (o.to_string(), "--profile flag".into());
     }
     let named = std::env::var("NOTES_PROFILE").unwrap_or_default();
-    profile_for(raw, named, &system_hostname())
+    profile_for(raw, named, &agent_core::host::short_name())
 }
 
 /// The profile with no flag: `named` (`$NOTES_PROFILE`, empty for unset), else `host`'s in the map, else the default.

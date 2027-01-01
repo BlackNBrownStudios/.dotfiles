@@ -7,7 +7,7 @@
 use crate::md;
 use crate::project_tasks::Pick;
 use crate::sheet::{self, InboxLine};
-use chrono::NaiveDate;
+use agent_core::day::{self, Day};
 
 /// The section a dropped line moves to, at the foot of its own file.
 pub(crate) const DROPPED: &str = "Dropped";
@@ -34,7 +34,7 @@ const STAMP: &str = "dropped:";
 /// Who dropped a line, when, and why.
 pub(crate) struct Stamp<'a> {
     pub why: &'a str,
-    pub on: NaiveDate,
+    pub on: Day,
     /// One word: `human`, a runner's name, or `agent`.
     pub by: &'a str,
 }
@@ -44,7 +44,7 @@ impl Stamp<'_> {
     /// line store's marker and in a report's frontmatter.
     pub(crate) fn words(&self) -> String {
         let by: String = self.by.split_whitespace().collect::<Vec<_>>().join("-");
-        format!("{} {} by {by}", self.why.trim(), self.on.format("%Y-%m-%d"))
+        format!("{} {} by {by}", self.why.trim(), day::text(self.on))
     }
 }
 
@@ -57,7 +57,7 @@ pub(crate) struct Dropped {
     pub text: String,
     pub why: String,
     /// None for an entry with no dated stamp (moved there by hand).
-    pub on: Option<NaiveDate>,
+    pub on: Option<Day>,
     pub by: String,
     /// Its place among the lines of its section when it was dropped.
     pub at: usize,
@@ -87,7 +87,7 @@ pub(crate) fn reason(why: &str) -> anyhow::Result<String> {
 pub(crate) fn stamp_today<'a>(why: &'a str, by: &'a str) -> Stamp<'a> {
     Stamp {
         why,
-        on: chrono::Local::now().date_naive(),
+        on: day::today(),
         by,
     }
 }
@@ -142,7 +142,7 @@ pub(crate) fn print_dropped(gone: &[Dropped], json: bool) {
 }
 
 fn dropped_day(d: &Dropped) -> Option<String> {
-    d.on.map(|on| on.format("%Y-%m-%d").to_string())
+    d.on.map(day::text)
 }
 
 /// Whether `pick` names this dropped entry: its words hold the query, or with `--exact` its
@@ -254,14 +254,10 @@ where
 /// The line ranges (0-based, each an entry and its detail lines) of the `## Dropped` entries
 /// the Done window no longer keeps: dropped `days` or more before `today`, or undated, as a
 /// closed row with no `done:` leaves `## Tasks`. The sweep rolls them into the version note.
-pub(crate) fn old_dropped(
-    content: &str,
-    today: NaiveDate,
-    days: i64,
-) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn old_dropped(content: &str, today: Day, days: i64) -> Vec<std::ops::Range<usize>> {
     dropped(content)
         .into_iter()
-        .filter(|d| d.on.is_none_or(|on| (today - on).num_days() >= days))
+        .filter(|d| d.on.is_none_or(|on| day::between(on, today) >= days))
         .map(|d| d.entry.line - 1..d.entry.last)
         .collect()
 }
@@ -337,7 +333,7 @@ fn marker_tokens(line: &str) -> (Vec<String>, Option<usize>) {
 
 /// The why, day and who of an entry's stamp. An entry with no `<day> by <who>` tail reads as
 /// all why, undated.
-fn stamp_of(line: &str) -> (String, Option<NaiveDate>, String) {
+fn stamp_of(line: &str) -> (String, Option<Day>, String) {
     let (toks, Some(k)) = marker_tokens(line) else {
         return (String::new(), None, String::new());
     };
@@ -346,10 +342,10 @@ fn stamp_of(line: &str) -> (String, Option<NaiveDate>, String) {
 
 /// The why, day and who of a stamp's words ([`Stamp::words`]); words with no `<day> by <who>`
 /// tail read as all why, undated.
-pub(crate) fn stamp_parts(rest: &[String]) -> (String, Option<NaiveDate>, String) {
+pub(crate) fn stamp_parts(rest: &[String]) -> (String, Option<Day>, String) {
     let n = rest.len();
     if n >= 3 && rest[n - 2] == "by" {
-        if let Ok(on) = NaiveDate::parse_from_str(&rest[n - 3], "%Y-%m-%d") {
+        if let Some(on) = day::parse(&rest[n - 3]) {
             return (rest[..n - 3].join(" "), Some(on), rest[n - 1].clone());
         }
     }
@@ -434,8 +430,8 @@ mod tests {
 
     const SHEET: &str = "# game\n\n## Inbox\n\n- first ask\n- second ask\n  why it matters\n  - a sub point\n- third ask\n\n## Tasks\n\n- [ ] feat(x): a row <!-- id:g-1 -->\n\n---\n\n### Done\n\n- [x] fix(y): closed <!-- id:g-2 done:2026-12-01 -->\n";
 
-    fn day(s: &str) -> NaiveDate {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    fn day(s: &str) -> Day {
+        day::parse(s).unwrap()
     }
 
     fn stamp() -> Stamp<'static> {
