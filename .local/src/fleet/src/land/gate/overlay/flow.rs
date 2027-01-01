@@ -1061,7 +1061,7 @@ fn a_download_the_guard_cuts_is_refused_saying_it_timed_out_never_with_an_empty_
     s.ok("actions/workflows/tests.yml", "");
     let (got, _) = f.land();
     let why = "run 11: downloading its fleet-core: it timed out (exit 124) and printed nothing";
-    assert_eq!(got, Err(Stop::Die(no_build(&head, &why))));
+    assert_eq!(got, Err(Stop::Die(no_build(&head, why))));
 }
 
 #[test]
