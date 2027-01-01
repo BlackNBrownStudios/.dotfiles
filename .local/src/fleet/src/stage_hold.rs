@@ -111,10 +111,11 @@ fn unit_property(unit: &str, name: &str) -> String {
 /// sessions: like a hold, nothing else matters until it ends. It is read from systemd, so a walk that
 /// dies holds nothing. session-snapshot up releases its dispatch hold once it hands the walk over, so
 /// the two keep this order. For a `review` (a validate item) the stage's hold alone is none: its verdict is
-/// what lets a built PR land. A runners hold beside it, as session-snapshot down sets, still keeps the review.
+/// what lets a built PR land. A runners hold beside it, as session-snapshot down sets, still keeps the review,
+/// and so does a switch that cannot be read.
 pub(crate) fn dispatch_hold(bin: &str, flags: &[&str], review: bool) -> String {
-    let past = || review && !runners_held(bin);
-    if let Some(held) = stage_line(bin, "dispatch", flags).filter(|_| !past()) {
+    let past = |held: &str| review && was_read(held) && !runners_held(bin);
+    if let Some(held) = stage_line(bin, "dispatch", flags).filter(|h| !past(h)) {
         let who = hold_who(&held);
         let sp = if who.is_empty() { "" } else { " " };
         return format!("held (agent-hold dispatch){sp}{who}");
@@ -124,6 +125,11 @@ pub(crate) fn dispatch_hold(bin: &str, flags: &[&str], review: bool) -> String {
         return "a restore walk is reopening sessions (fleet-restore.service; systemctl --user stop fleet-restore.service ends it)".to_string();
     }
     String::new()
+}
+
+/// Whether a hold line is a hold someone set, not [`stage_held`]'s `since -` line for a switch it could not read.
+fn was_read(held: &str) -> bool {
+    !held.contains(" since - by ")
 }
 
 /// Whether a runners hold is set for this machine; an agent-hold that cannot answer reads as held.
@@ -189,6 +195,27 @@ mod tests {
         assert!(runners_held(&s.0.join("none").display().to_string()));
         // NEGATIVE CONTROL: the dispatch hold alone is no runners hold.
         assert!(!held_by("dispatch", "dispatch) exit 1 ;;"));
+    }
+
+    #[test]
+    fn a_dispatch_switch_that_cannot_be_read_keeps_a_review() {
+        let script = fleet_base::test_util::calls::Script::new();
+        let none = std::env::temp_dir().join("dflow-none");
+        script.env("AGENT_FACTORY_DIR", &none.display().to_string());
+        let why = dispatch_hold(HOLD_BIN, &[], true);
+        assert!(
+            why.starts_with("held (agent-hold dispatch) by stage-registry: "),
+            "{why}"
+        );
+        drop(script);
+        let s = fleet_base::test_util::Scratch::new("stagehold");
+        let gone = s.0.join("none").display().to_string();
+        let unread = stage_held(&gone, "s", Some("dispatch"), &[]).unwrap();
+        assert!(!was_read(&unread), "{unread}");
+        // NEGATIVE CONTROL: a hold someone set was read.
+        assert!(was_read(
+            "held: dispatch since 2026-12-28T08:00:00-0800 by agent-1: why"
+        ));
     }
 
     #[test]
