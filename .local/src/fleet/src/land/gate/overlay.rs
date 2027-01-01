@@ -212,8 +212,7 @@ struct Trees<'a> {
     suites: BTreeSet<String>,
     /// The command paths the landing adds or deletes (`calls::changed`), read for private callers at every pair.
     changed: Vec<String>,
-    /// The files and functions the landing deletes (`docs::gone`), read for docs that still name them at every pair, and
-    /// the files for home-config callers (`infra`).
+    /// The files and functions the landing deletes (`docs::gone`), read for docs (every pair) and home-config (`infra`).
     gone: docs::Gone,
     seen: HashMap<(String, String), BTreeSet<String>>,
     /// Set once a CI build of the base tip's own inputs fit it (`ci_core`), the proof `behind` asks for.
