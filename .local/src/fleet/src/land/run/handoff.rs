@@ -111,7 +111,7 @@ impl Land {
             }
         }
         if self.c.partial {
-            eprintln!("agent-land: #{pr} is in {base}'s merge queue: this session keeps {item}. Run `pr-land {pr} --repo {}` in the background, whose notice says it merged, then this command again, which records it, then land the rest", self.c.pr_ref.rsplit_once('#').map_or("", |(r, _)| r));
+            eprintln!("agent-land: #{pr} is in {base}'s merge queue: this session keeps {item}. Run `gh event listen --resource https://github.com/{}/pull/{pr} --event com.github.pull_request.state.changed.v1` in the background, whose notice says its state changed, then this command again, which records it, then land the rest", self.c.pr_ref.rsplit_once('#').map_or("", |(r, _)| r));
         } else {
             self.leave_to_dispatch();
             eprintln!("agent-land: #{pr} is in {base}'s merge queue and nothing here waits on it: dispatch records its merge on {item}; if the queue drops it, a fix session starts once this window closes");
