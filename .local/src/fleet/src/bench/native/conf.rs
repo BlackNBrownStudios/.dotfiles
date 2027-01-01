@@ -339,6 +339,9 @@ pub use crate::planlinks::BOARD_GATED_RE;
 /// The nightly copy scan reads `?` once it is this old: one missed night still reads.
 // limit(fact): the scan is nightly, so a second missed night means the figure is not current
 pub const BENCH_STOCK_MAX_AGE_H: i64 = 48;
+/// The nightly doctor run reads `?` once it is this old: one missed night still reads.
+// limit(fact): project-index runs the doctors nightly, so a second missed night means the FAILs are not current
+pub const BENCH_DOCTOR_MAX_AGE_H: i64 = 48;
 /// The dispatch record's lines the pipeline reads: more than a day of passes (about 1000, 2026-11-23).
 // mechanism: the read bound of the dispatch record, past a day of passes
 pub const BENCH_RECORD_TAIL: usize = 5000;
