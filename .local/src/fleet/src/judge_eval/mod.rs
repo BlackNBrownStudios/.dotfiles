@@ -285,7 +285,7 @@ pub(crate) fn calls_of(text: &str, lanes: &[String]) -> (Value, usize) {
 /// not read: fewer calls would score as if they were all.
 pub(crate) fn calls_json(lanes: &[String]) -> Result<String, String> {
     let log = crate::calls::path();
-    let (text, unread) = crate::calls::text(&log);
+    let (text, unread) = crate::rotated::text(&log);
     if let Some(why) = unread {
         return Err(format!("the call log does not read whole: {why}"));
     }

@@ -90,7 +90,7 @@ fn row(r: &Pipeline, now: i64) -> Row {
 /// The list under its view, with errors and an empty state that distinguishes a filtered list.
 pub fn list(p: &Pipelines, view: &View) -> Section {
     let (rows, mut summary) = view.summary(&p.rows);
-    summary.links = crate::table::links(&rows);
+    summary.beside(&rows);
     let mut parts: Vec<Part> = p
         .errors
         .iter()

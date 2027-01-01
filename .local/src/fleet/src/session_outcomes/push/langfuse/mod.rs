@@ -12,7 +12,7 @@ mod tests;
 use crate::outcome_rows::DAY;
 use crate::session_outcomes::env::{put, Env};
 use crate::session_outcomes::{all_flag, curl, warn};
-use crate::{calls, judge};
+use crate::{calls, judge, rotated};
 use agent_core::paths::expand_home;
 use fleet_base::env_set;
 use fleet_base::json::Value;
@@ -184,22 +184,28 @@ fn push_scores(
     said
 }
 
-/// Each verdict judged after its own mark, as `; judge: ...`, and nothing when there was none to send.
+/// Each verdict judged after its own mark, as `; judge: ...`, and nothing when there was none to send. The
+/// mark stays when the call log does not read whole, since a verdict whose call was not read is not sent.
 fn push_verdicts(client: &Client, all: bool, since: i64, marks: &Path) -> String {
     let mark = read_mark(marks, "judge-mark", all).parse().unwrap_or(0);
     let file = agent_core::paths::env_path("SO_VERDICTS");
     let file = file.unwrap_or_else(dispatch_conf::verdicts_file);
     let verdicts = judge::verdicts(&agent_core::asks::root(), &file);
-    let calls = std::fs::read_to_string(calls::path()).unwrap_or_default();
+    let (calls, unread) = rotated::calls(&calls::path(), since);
     let events = judge::langfuse_events(&calls, since, mark, &verdicts);
+    let short = unread.map_or_else(String::new, |why| {
+        format!("; judge: the call log does not read whole, its mark kept: {why}")
+    });
     let Some(last) = events.iter().map(|(at, _)| *at).max() else {
-        return String::new();
+        return short;
     };
     let send: Vec<Value> = events.into_iter().map(|(_, e)| e).collect();
     match client.ingest(&send, BATCH) {
         Ok(sent) => {
-            move_mark(marks, "judge-mark", &last.to_string());
-            format!("; judge: {sent} score(s)")
+            if short.is_empty() {
+                move_mark(marks, "judge-mark", &last.to_string());
+            }
+            format!("; judge: {sent} score(s){short}")
         }
         Err(f) => format!(
             "; judge: FAILED (HTTP {}) after {} score(s), retried next run",

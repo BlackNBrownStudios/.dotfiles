@@ -255,12 +255,13 @@ fn tree(dir: &Path) -> Tree {
 
 /// Write `body` to `path`, or to the file a link there points at: the AGENTS.md and opencode.json
 /// opencode reads are stow links into the private checkout, and the write is meant for that file.
+/// Owner-only, as every file the sync writes that can hold an MCP token is.
 fn write_through(path: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> {
     let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    agent_core::files::replace(&target, body)
+    agent_core::files::replace_private(&target, body.as_ref())
 }
 
 pub fn run(args: &[String]) -> i32 {

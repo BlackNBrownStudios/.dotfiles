@@ -2,6 +2,7 @@
 //! item: its session ids, the PRs it names, and what the outcome rows of its sessions say of
 //! those PRs. The one home of those rules.
 
+pub use crate::lost_closes::landed;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use fleet_store::queue;
@@ -37,11 +38,6 @@ pub fn sids(item: &Value) -> Vec<&str> {
         .split(' ')
         .filter(|s| !s.is_empty())
         .collect()
-}
-
-/// `.outcome == "landed"`, the outcome agent-queue stamps on a done item.
-pub fn landed(item: &Value) -> bool {
-    item.at("outcome").as_str() == Some("landed")
 }
 
 /// What a landed rate is over: `.outcome | IN("landed", "no-pr", "failed")`.

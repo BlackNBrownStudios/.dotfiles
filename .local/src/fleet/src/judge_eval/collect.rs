@@ -283,7 +283,7 @@ fn ok_run(var: &str, default: &str) -> (bool, String) {
 /// This machine's calls of the lanes `here`.
 fn my_calls(here: &[String]) -> Result<Vec<Value>, String> {
     let log = crate::calls::path();
-    let (text, bad_read) = crate::calls::text(&log);
+    let (text, bad_read) = crate::rotated::text(&log);
     if let Some(why) = bad_read {
         return Err(format!("the call log does not read whole: {why}"));
     }
