@@ -1,4 +1,5 @@
-usage: mem0 search [-n N] [--json] <words>   the closest memories, best first: id<TAB>score<TAB>text (5 unless -n)
+usage:
+       mem0 search [-n N] [--json] <words>   the closest memories, best first: id<TAB>score<TAB>text (5 unless -n)
        mem0 show [--json] <id>               one memory
        mem0 add <fact>                       store a fact as written, print its id
        mem0 set <id> <fact>                  replace a memory's text
