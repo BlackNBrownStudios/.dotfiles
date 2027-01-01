@@ -197,8 +197,8 @@ impl State {
             );
             return self.fail();
         }
-        let ignored = self.sort_ignored(repo, lp, &links);
-        plan.keeps = ignored.keeps;
+        let mut ignored = self.sort_ignored(repo, lp, &links);
+        plan.keeps = std::mem::take(&mut ignored.keeps);
         let Some(mode) = unfold_preflight(lp, repo, &new, &old, &at) else {
             return self.fail();
         };
