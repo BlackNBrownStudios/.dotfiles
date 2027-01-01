@@ -51,7 +51,12 @@ Two Termux:Widget shortcuts reach the fleet lease when no desk is at hand. `leas
 
 ## Rust binaries on the phone
 
-The phone builds no Rust. `phone-bins [<bin>...]` runs on a fleet host: for each binary in `.config/phone-bins/bins` (`<crate dir under .local/src> <bin>` a line; all of them by default) it builds a static `aarch64-unknown-linux-musl` binary in the host's `~/.dotfiles` (whatever that clone has checked out), linked by `rust-lld`, so the host needs only rustup, which adds the target on first use. It writes the binaries as a tar on stdout and cargo's output on stderr, so `ssh <host> '~/.local/bin/phone-bins notes' | tar -x -C ~/.local/bin` fetches one. The host is any fleet machine the phone's key opens (try the workstation, then razer-laptop). Nothing is published and the work machine gets none (ask YkJmXd, 2026-12-29). A cold build took 1m27s on the workstation (2026-12-29); an unchanged tree rebuilds nothing. To put another binary on the phone, add its `<crate dir> <bin>` line to `.config/phone-bins/bins`. Notes sync needs `store-sync` (in the list) and `agent-core`: the notes store's merge drivers run in it, so add `fleet agent-core` to the list if a phone lacks it. <!-- skill-drift: ignore (paths on the phone only) -->
+The phone builds no Rust. `phone-bins [<bin>...]` runs on a fleet host and writes the phone's binaries as a tar on stdout, with cargo's output on stderr.
+
+- It builds each binary in `.config/phone-bins/bins` (`<crate dir under .local/src> <bin>` a line; all of them by default) as a static `aarch64-unknown-linux-musl` binary in the host's `~/.dotfiles`, whatever that clone has checked out. `rust-lld` links it, so the host needs only rustup, which adds the target on first use.
+- `ssh <host> '~/.local/bin/phone-bins notes' | tar -x -C ~/.local/bin` fetches one. The host is any fleet machine the phone's key opens (try the workstation, then razer-laptop).
+- Nothing is published and the work machine gets none (ask YkJmXd, 2026-12-29). A cold build took 1m27s on the workstation (2026-12-29); an unchanged tree rebuilds nothing.
+- To put another binary on the phone, add its line to the bins file. Notes sync needs `store-sync` (listed) and `agent-core`, whose merge drivers the notes store runs: add `fleet agent-core` to the list if a phone lacks it. <!-- skill-drift: ignore (paths on the phone only) -->
 
 ## Reach the phone from the workstation
 

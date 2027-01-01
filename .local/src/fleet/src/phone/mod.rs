@@ -22,7 +22,7 @@ use std::process::{Command, Stdio};
 
 pub use setup::run_setup;
 
-const USAGE: &str = include_str!("usage.txt");
+const PHONE_BINS_USAGE: &str = include_str!("usage.txt");
 /// A static musl binary, which Android runs.
 const TARGET: &str = "aarch64-unknown-linux-musl";
 /// The names reach a cargo command line and a tar member list, so only these characters pass.
@@ -132,7 +132,7 @@ fn build(src: &Path, b: &Bin) -> Result<(), String> {
 /// `phone-bins [<bin>...]`: build each bin for the phone and write them as a tar on stdout.
 pub fn run_bins(args: &[String]) -> i32 {
     if args.iter().any(|a| a.starts_with('-')) {
-        eprint!("{USAGE}");
+        eprint!("{PHONE_BINS_USAGE}");
         return 2;
     }
     let clone = clone_dir();

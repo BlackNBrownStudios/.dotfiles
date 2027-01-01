@@ -23,6 +23,8 @@ use std::process::Command;
 const RAW_BASE: &str = "https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main";
 const PACKAGES: [&str; 5] = ["git", "curl", "openssh", "cronie", "termux-services"];
 /// Termux:Boot runs this at boot. sshd needs no network to start, so it starts at once.
+/// What an earlier phone-setup called its Termux:Boot script.
+const OLD_BOOT: &str = "start-sshd.sh";
 const BOOT_SSHD: &str = "#!/data/data/com.termux/files/usr/bin/bash\nsshd\n";
 
 /// `y` or `n` typed at a prompt; DEFAULT for an empty line or end of input.
@@ -36,7 +38,7 @@ pub(super) fn yes(answer: Option<&str>, default: bool) -> bool {
 
 /// Appends KEY to FILE unless a line is already exactly it; true when it was added. The file is 0600.
 pub(super) fn authorize(file: &Path, key: &str) -> std::io::Result<bool> {
-    let have = std::fs::read_to_string(file).unwrap_or_default();
+    let have = agent_core::files::read_or_empty(file)?;
     if have.lines().any(|l| l == key) {
         return Ok(false);
     }
@@ -146,7 +148,10 @@ fn sshd(input: &mut dyn BufRead, out: &mut dyn Write) {
             Err(e) => say(out, &format!("cannot write authorized_keys: {e}")),
         }
     }
-    let boot = home.join(".termux/boot/start-sshd.sh");
+    let boot_dir = home.join(".termux/boot");
+    let boot = boot_dir.join("sshd");
+    // lossy: the file of an older phone-setup, which slept before sshd; a leftover one only makes a second sshd fail.
+    let _ = std::fs::remove_file(boot_dir.join(OLD_BOOT));
     let wrote = std::fs::create_dir_all(boot.parent().unwrap_or(Path::new(".")))
         .and_then(|()| std::fs::write(&boot, BOOT_SSHD))
         .and_then(|()| std::fs::set_permissions(&boot, std::fs::Permissions::from_mode(0o755)));
