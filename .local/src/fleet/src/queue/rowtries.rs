@@ -3,7 +3,7 @@
 //! settle-after returns the items after a failed one only while its row has a try left
 //! (settleafter.rs), and dispatch's own hold reads the same rule (dispatch/records.rs in_force).
 
-use crate::dispatch_conf::{verdicts_file, Conf};
+use crate::dispatch_conf::{verdicts_file, verdicts_read, Conf};
 use fleet_base::json::{self, Value};
 
 /// A row: its project, lane and key, and the item whose own end a try leaves out ("" for none).
@@ -65,8 +65,8 @@ pub fn left(project: &str, owner: &str, key: &str, item: &str) -> Result<i64, St
         key,
         item,
     };
-    Ok(match std::fs::read(verdicts_file()) {
-        Ok(t) => count(&String::from_utf8_lossy(&t), &row, tries),
+    Ok(match verdicts_read(&verdicts_file()) {
+        Ok(t) => count(&t, &row, tries),
         Err(_) => tries,
     })
 }
