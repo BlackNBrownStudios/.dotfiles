@@ -16,9 +16,11 @@ pub const JSONL: &str = "jsonl";
 
 /// A path from the environment variable `k`, None when it is unset or empty.
 pub fn env_path(k: &str) -> Option<PathBuf> {
-    std::env::var_os(k)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+    path_of(std::env::var_os(k))
+}
+
+fn path_of(v: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    v.filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 /// The state home under a given `home`: `<home>/.local/state`, for a caller that holds an injected
@@ -224,8 +226,8 @@ mod tests {
     #[test]
     fn an_empty_xdg_is_unset() {
         // env_path drops an empty value, which is what makes `XDG_STATE_HOME=` mean unset.
-        std::env::set_var("PATHS_TEST_EMPTY", "");
-        assert_eq!(env_path("PATHS_TEST_EMPTY"), None);
+        assert_eq!(path_of(Some("".into())), None);
+        assert_eq!(path_of(Some("/x".into())), Some(PathBuf::from("/x")));
         assert_eq!(env_path("PATHS_TEST_NEVER_SET"), None);
     }
 
@@ -251,15 +253,10 @@ mod tests {
 
     #[test]
     fn an_env_override_wins_over_the_state_home() {
-        std::env::set_var("PATHS_TEST_STATE", "/elsewhere");
-        assert_eq!(
-            state_dir("PATHS_TEST_STATE", "a/b"),
-            PathBuf::from("/elsewhere")
-        );
-        assert_eq!(
-            home_state_dir("PATHS_TEST_STATE", "a/b"),
-            PathBuf::from("/elsewhere")
-        );
+        // PATH stands in for the override: the one variable every test run has set.
+        let set = PathBuf::from(std::env::var_os("PATH").unwrap());
+        assert_eq!(state_dir("PATH", "a/b"), set);
+        assert_eq!(home_state_dir("PATH", "a/b"), set);
         assert_eq!(
             state_dir("PATHS_TEST_NO_OVERRIDE", "a/b"),
             state_home().join("a/b")

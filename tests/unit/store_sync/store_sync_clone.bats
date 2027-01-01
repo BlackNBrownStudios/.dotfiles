@@ -842,7 +842,7 @@ EOF
   assert_success
   run cat "$det"
   assert_equal "${#lines[@]}" 1
-  assert_line --index 0 --regexp "^systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f .*store-sync --store [a-z]+ --now$"
+  assert_line --index 0 --regexp "^systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f .*store-sync --store [a-z]+ --now --paced$"
 
   # A session a unit's tmux spawned carries INVOCATION_ID but lives in its own scope.
   : > "$det"
@@ -850,7 +850,7 @@ EOF
   INVOCATION_ID=abc run fork_sync
   run cat "$det"
   assert_equal "${#lines[@]}" 1
-  assert_line --index 0 --regexp "^setsid -f .*store-sync --store [a-z]+ --now$"
+  assert_line --index 0 --regexp "^setsid -f .*store-sync --store [a-z]+ --now --paced$"
 
   # No user bus: the sync still forks, and the log says it runs in the service's cgroup.
   : > "$det"
@@ -859,7 +859,7 @@ EOF
   run cat "$det"
   assert_equal "${#lines[@]}" 2
   assert_line --index 0 --regexp "^systemd-run "
-  assert_line --index 1 --regexp "^setsid -f .*store-sync --store [a-z]+ --now$"
+  assert_line --index 1 --regexp "^setsid -f .*store-sync --store [a-z]+ --now --paced$"
   run grep -c "WARN: systemd-run gave the background sync no scope; it runs in /system.slice/some.service" "$SANDBOX/a/.sync/sync.log"
   assert_output 1
 }
