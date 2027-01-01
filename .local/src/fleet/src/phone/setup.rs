@@ -8,9 +8,7 @@
 //! 4. Notes on the phone, the terminal profile, and the lease shortcuts, each delegated to its own tool.
 //!
 //! - TERMUX_LEASE_HOSTS_FILE  the host list termux-lease reads (default ~/.config/termux-lease/hosts)
-//! - TERMUX_LEASE_HOSTS       the hosts to write, space separated, instead of asking
 //! - FLEET_GROUP              the check-in group (default android)
-//! - DOTFILES_RAW_BASE        where the notes bootstrap scripts are fetched from when none is on PATH
 
 use crate::termux_lease::ask;
 use crate::{rc_of, var_or};
@@ -23,8 +21,6 @@ use std::process::Command;
 const RAW_BASE: &str = "https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main";
 const PACKAGES: [&str; 5] = ["git", "curl", "openssh", "cronie", "termux-services"];
 /// Termux:Boot runs this at boot. sshd needs no network to start, so it starts at once.
-/// What an earlier phone-setup called its Termux:Boot script.
-const OLD_BOOT: &str = "start-sshd.sh";
 const BOOT_SSHD: &str = "#!/data/data/com.termux/files/usr/bin/bash\nsshd\n";
 
 /// `y` or `n` typed at a prompt; DEFAULT for an empty line or end of input.
@@ -150,8 +146,6 @@ fn sshd(input: &mut dyn BufRead, out: &mut dyn Write) {
     }
     let boot_dir = home.join(".termux/boot");
     let boot = boot_dir.join("sshd");
-    // lossy: the file of an older phone-setup, which slept before sshd; a leftover one only makes a second sshd fail.
-    let _ = std::fs::remove_file(boot_dir.join(OLD_BOOT));
     let wrote = std::fs::create_dir_all(boot.parent().unwrap_or(Path::new(".")))
         .and_then(|()| std::fs::write(&boot, BOOT_SSHD))
         .and_then(|()| std::fs::set_permissions(&boot, std::fs::Permissions::from_mode(0o755)));
@@ -177,7 +171,7 @@ fn notes(out: &mut dyn Write) {
         Some(p) => p,
         None => {
             say(out, "fetching notes-bootstrap + notes-termux-bootstrap");
-            let base = var_or("DOTFILES_RAW_BASE", RAW_BASE);
+            let base = RAW_BASE;
             for name in ["notes-bootstrap", "notes-termux-bootstrap"] {
                 let to = bin.join(name);
                 let url = format!("{base}/.local/bin/{name}");
@@ -224,15 +218,12 @@ fn lease(input: &mut dyn BufRead, out: &mut dyn Write) {
         return;
     }
     if !file.is_file() {
-        let typed = match var_or("TERMUX_LEASE_HOSTS", "") {
-            t if !t.is_empty() => t,
-            _ => ask(
-                input,
-                out,
-                "ssh destinations to ask, first that answers wins (workstation, then razer): ",
-            )
-            .unwrap_or_default(),
-        };
+        let typed = ask(
+            input,
+            out,
+            "ssh destinations to ask, first that answers wins (workstation, then razer): ",
+        )
+        .unwrap_or_default();
         let words: Vec<&str> = typed.split_whitespace().collect();
         if words.is_empty() {
             say(
