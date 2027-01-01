@@ -24,7 +24,7 @@ use std::time::Instant;
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use super::pr::{gh, pause, reaped, Pr};
+use super::pr::{gh, gh_aged, pause, reaped, Pr};
 use crate::kept::Ran;
 use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
@@ -187,8 +187,9 @@ fn pending_rows(list: &Value, n: &str) -> Vec<String> {
         .collect()
 }
 
-/// The `NUMBER HEAD-OID` rows of the open PRs on BASE whose run is in flight (see [`pending_rows`]), one a line.
-pub(super) fn open_pending(pr: &Pr, base: &str) -> Ran {
+/// The `NUMBER HEAD-OID` rows of the open PRs on BASE whose run is in flight (see [`pending_rows`]), one a line, as
+/// another landing read them up to SECS seconds ago.
+pub(super) fn open_pending(pr: &Pr, base: &str, secs: u64) -> Ran {
     let said = |rc: i32, out: String| Ran {
         rc,
         out,
@@ -209,7 +210,7 @@ pub(super) fn open_pending(pr: &Pr, base: &str) -> Ran {
         "--json",
         "number,isDraft,headRefOid,statusCheckRollup",
     ]));
-    let Ok(out) = gh(&a, None, pr) else {
+    let Ok(out) = gh_aged(&a, pr, secs) else {
         return said(NO_ANSWER, String::new());
     };
     let Some(list) = json::parse(&String::from_utf8_lossy(&out)) else {

@@ -40,7 +40,7 @@ own memory: a session resumed within a day of its teardown is told "wind-down is
 
 ## Steps
 
-On a work machine (`machine-role` prints `work`), steps 0 to 1c run as `references/job-mode.md` says: the note goes to the job's notes inbox; read it first.
+On a work machine (`~/.config/dotfiles/machine.env` sets `DOTFILES_ROLE=work`), steps 0 to 1c run as `references/job-mode.md` says: the note goes to the job's notes inbox; read it first.
 
 ### 0. Who asked decides the mode
 

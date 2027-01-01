@@ -73,7 +73,7 @@ pub fn ep(v: &Value) -> Option<i64> {
 
 /// A PR key (`owner/repo#N`) under one canonical slug: its repo lowercased, then mapped by
 /// `moved` (ci_moved: lowercase old slug -> the slug GitHub answers) and lowercased, so a PR
-/// recorded under two slugs of a moved repo is one key (kpi.sh's `canon`, ar-9451).
+/// recorded under two slugs of a moved repo is one key (ar-9451).
 pub fn canon(key: &str, moved: &Value) -> String {
     let (repo, rest) = key.split_at(key.find('#').unwrap_or(key.len()));
     let repo = repo.to_lowercase();

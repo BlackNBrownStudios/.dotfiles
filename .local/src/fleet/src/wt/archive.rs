@@ -1,6 +1,5 @@
 //! `wt archive`, `wt bundle-state` and `wt revive <file.bundle>`: a held tree's work saved to a
-//! verified bundle, uncommitted work included, then the tree removed; and put back from it. Ported
-//! from worktree-archive.sh (P8, ar-11692).
+//! verified bundle, uncommitted work included, then the tree removed; and put back from it.
 //!
 //! The snapshot commit rides under `refs/wt-archive/` of the main checkout only while a bundle is
 //! written or read, under the repo's archive lock, and is cleared after.

@@ -19,7 +19,7 @@ review: a tier-3 item's body has a "Review:" line (gate_op review).
 loose: a plan phase's item files no open agent row its plan does not take (gate_op loose).
 pin: each submodule pin the PR moves contains its base's pin (gate_op pin).
 quarantine: a full landing's head names no row it closes (its own and the rows it takes) as owner in config/ci/quarantine.txt, read by the repo's own scripts/test/quarantine.py (gate_op quarantine).
-shape: no function or file over its cap grows and no copy is added and no fleet tool's bash grows (shape-grow, run by CI where a workflow names it, else here); each "Dup:" or "Bash:" escape line names an open or started row covering it (gate_op shape).
+shape: no function or file over its cap grows and no copy is added (shape-grow, run by CI where a workflow names it, else here); each "Dup:" escape line names an open or started row covering it (gate_op shape).
 subtract: the body has one "Removed:" line, naming in backticks what the diff deletes, or "Removed: none, <why>"; with none, a diff that adds a code file needs a "Cleanup:" line (gate_op subtract).
 deploy-cmd: each "After deploy:" line is one shell command, so it runs as a deploy-step job and never takes a session; a prose line is refused, naming the word that made it prose; so is a dated at: hold already past, which would hold nothing (body::past_holds).
 dups: a .dotfiles or .dotfiles-private PR adds no line restating another home's instruction (skill-drift --dups over its changed docs, gate_op dups); a line the item's open PR in the other dotfiles repo deletes does not count, so a doc move lands as two PRs, this one --partial first.
