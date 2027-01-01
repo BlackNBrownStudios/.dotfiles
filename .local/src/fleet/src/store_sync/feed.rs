@@ -138,7 +138,7 @@ fn ledger(ctx: &Ctx, base: &str, head: &str, record: &Path, ts: &str) -> Vec<Str
     let diff = "diff --no-color --no-ext-diff --no-renames --no-prefix -U0";
     let diff = ctx.run(&args(diff, &[base, head, "--", "intake/"]), None);
     let diff = String::from_utf8_lossy(&diff.unwrap_or_default()).into_owned();
-    let (mut host, mut pairs, mut gone) = ("", Vec::new(), HashSet::new());
+    let (mut host, mut pairs, mut gone) = ("", Vec::new(), HashMap::<&str, usize>::new());
     for l in diff.split('\n') {
         if let Some(p) = l.strip_prefix("+++ ") {
             // awk's `split($2, p, "/")`: the second field's second part.
@@ -147,12 +147,18 @@ fn ledger(ctx: &Ctx, base: &str, head: &str, record: &Path, ts: &str) -> Vec<Str
         } else if !host.is_empty() && l.starts_with("+{") {
             pairs.push((host, &l[1..]));
         } else if l.starts_with("-{") {
-            gone.insert(&l[1..]);
+            *gone.entry(&l[1..]).or_default() += 1;
         }
     }
     // A segment the peer sealed holds lines its live file held before, so they left one file as they
-    // came into the other: a moved line is not a new one.
-    pairs.retain(|(_, l)| !gone.contains(l));
+    // came into the other: a moved line is not a new one, and each removal cancels one addition.
+    pairs.retain(|(_, l)| match gone.get_mut(l) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            false
+        }
+        _ => true,
+    });
     let fed = not_held(pairs, record).into_iter();
     fed.filter_map(|(h, l)| stamped(h, l, ts)).collect()
 }

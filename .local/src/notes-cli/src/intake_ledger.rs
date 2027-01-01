@@ -1,8 +1,8 @@
 //! The per-host intake ledger: every agent row a host added or filed on a board, one
-//! `<host>/<local day>.jsonl` log a day under `p.intake_ledger`, kept as segments
-//! (`<host>/<local day>.d/`, [`agent_core::seglog`]) so a sync commits a file of at most the cap, not
-//! the day's whole ledger again (a one-file day from before that is still read) (`~/.agent/intake`, in the agent store,
-//! which store-sync carries to every host). The chain event log is per machine, so `notes log` and
+//! `<host>/<local day>.jsonl` log a day under `p.intake_ledger` (`~/.agent/intake`, in the agent store,
+//! which store-sync carries to every host). A day is kept as segments in `<host>/<local day>.d/`
+//! ([`agent_core::seglog`]), so a sync commits a file of at most the cap, not the day's whole ledger
+//! again; a one-file day from before that is still read. The chain event log is per machine, so `notes log` and
 //! the daily note's Intake add the rows other hosts filed from here ([`elsewhere`]); without it the
 //! workstation's record missed every row razer's inbox-triage filed (2026-12-07). It also keeps the
 //! improvements `notes improve` wrote (no host's record held another's: 90 lines reached
@@ -72,7 +72,7 @@ fn day_log(dir: &std::path::Path, day: impl std::fmt::Display) -> std::path::Pat
     dir.join(format!("{day}.jsonl"))
 }
 
-/// Append `e` to this host's ledger, the log `<host>/<local day>.jsonl` (in its segments), when it is an agent row added or
+/// Append `e` to this host's ledger, the log `<host>/<local day>.jsonl`, when it is an agent row added or
 /// filed on a board, an improvement kept in a project's `improvements.md`, or a verdict that turned
 /// away a proposal an automated writer made
 /// ([`crate::outbox::turns_away`], a line with its `#from/` tag: the person's own capture stays
@@ -92,6 +92,10 @@ pub(crate) fn note(p: &Profile, e: &Event) {
     let today = chrono::Local::now().date_naive();
     let path = day_log(&dir, today);
     let new_day = !path.exists() && !path.with_extension("d").exists();
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        eprintln!("intake ledger not written ({}): {err}", dir.display());
+        return;
+    }
     let written = ingest::encode(e).and_then(|line| {
         seglog::Log::at(&path)?.append(host().unwrap_or_default(), line, seglog::cap_bytes())
     });
@@ -543,6 +547,7 @@ mod tests {
         let today = chrono::Local::now().date_naive();
         let now = chrono::Local::now().to_rfc3339();
         // The writer appends to its live segment, and the segments it sealed keep reading.
+        std::fs::create_dir_all(&mine).unwrap();
         let log = seglog::Log::at(&day_log(&mine, today)).unwrap();
         let line = ingest::encode(&added("gungan", "chore(ci): one", &now)).unwrap();
         log.append("h", &line, 1).unwrap();
@@ -561,6 +566,7 @@ mod tests {
         assert_eq!(ledger_of(&mine, today).unwrap().lines().count(), 3);
         // Another host's day as segments and a day still one file both reach this host's reader.
         let other = p.intake_ledger.join("seg-other-host");
+        std::fs::create_dir_all(&other).unwrap();
         let seg = seglog::Log::at(&day_log(&other, today)).unwrap();
         seg.append(
             "seg-other-host",
