@@ -176,7 +176,7 @@ trainee_start_ready() {
   pane="$SANDBOX/pane" && mkdir -p "$pane"
   printf '#!/usr/bin/env bash\necho "srt key=${LITELLM_MASTER_KEY:-none}" >> %q\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' "$pane/log" > "$pane/srt"
   printf '#!/usr/bin/env bash\nshift; exec "$@"\n' > "$pane/timeout"
-  printf '#!/usr/bin/env bash\nif [ "$1" = --output-format ]; then cat %q; else echo "agy tui $*" >> %q; fi\n' \
+  printf '#!/usr/bin/env bash\nif [ "$1" = login ]; then exit 0; elif [ "$1" = --output-format ]; then cat %q; else echo "agy tui $*" >> %q; fi\n' \
     "$REPO_ROOT/tests/fixtures/harness-contract/agy-success.jsonl" "$pane/log" > "$pane/agy"
   printf '#!/usr/bin/env bash\necho "%s $*" >> %q\n' agent-queue "$pane/log" > "$pane/agent-queue"
   printf '#!/usr/bin/env bash\n[ "$1" != run-oomed ] || exit 1\n[ "$1" != run-result ] || { echo "no queue item"; exit; }\necho "fleet-dispatch $*" >> %q\n' "$pane/log" > "$pane/fleet-dispatch"

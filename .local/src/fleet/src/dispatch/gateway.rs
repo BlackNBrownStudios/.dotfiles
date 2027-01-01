@@ -385,6 +385,13 @@ impl Start<'_> {
             let f = &self.router.sources.file;
             return Err(refuse(2, &format!("{h} runs agy, which runs only in a lane sandbox (sandbox: in {f}); nothing started")));
         }
+        let types =
+            crate::runtypes::RunTypes::load(&sys::run_types()).map_err(|why| refuse(2, &why))?;
+        let seconds = types
+            .harness_type("agy")
+            .map(|t| t.at("ready_probe").at("timeout").text())
+            .filter(|s| s.parse::<u64>().is_ok_and(|n| n > 0))
+            .ok_or_else(|| refuse(2, "agy viewer: ready_probe has no positive timeout"))?;
         let sid = format!("agy_{}", fleet_base::clock::nanos());
         let run = self.prep(&sid)?;
         let jail = Jail::new(&run, &sid);
@@ -401,9 +408,8 @@ impl Start<'_> {
             q(&self.id),
             q(self.brief)
         );
-        // The pane's own directory is the worktree, on whichever host it opened (wt new names it there).
-        let trust = "\"$(jq -nc --arg d \"$PWD\" '{trustedWorkspaces: [$d]}')\"";
-        let viewer = format!("agy --settings {trust} $(jq -rR 'fromjson? | select(.event == \"init\") | \"--conversation \" + .conversation_id' {log} 2>/dev/null | head -n 1)");
+        let script = q(include_str!("agy-viewer.sh"));
+        let viewer = format!("sh -c {script} -- {seconds} {log}");
         let cmd = self.replay(&cmd, &tail, &env, &viewer, &jail);
         Ok(Launch {
             cmd,
