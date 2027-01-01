@@ -51,10 +51,7 @@ pub(super) fn router(state: Shared) -> Router {
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
         .route("/api/watch", get(watch_board))
         .route("/api/log", get(log_day))
-        .route("/api/home", get(home_board))
-        .route("/api/home/waiting", get(home_waiting))
-        .route("/api/home/picks", get(home_picks))
-        .route("/api/home/proposals", get(proposals::list))
+        .merge(home_routes())
         .merge(head_routes())
         .route("/api/briefing", get(briefing_night))
         .route("/api/infra", get(infra_board))
@@ -140,6 +137,15 @@ pub(super) fn outer_layers(app: Router<Shared>, state: Shared) -> Router {
 pub(super) fn compression() -> CompressionLayer<impl Predicate> {
     CompressionLayer::new()
         .compress_when(DefaultPredicate::new().and(NotForContentType::const_new("font/")))
+}
+
+/// The reads Home draws: its board, the waiting count, what Take all picks answers, the proposals.
+fn home_routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/home", get(home_board))
+        .route("/api/home/waiting", get(home_waiting))
+        .route("/api/home/picks", get(home_picks))
+        .route("/api/home/proposals", get(proposals::list))
 }
 
 /// The reads that head the front pages: the Overview's vitals, sections and Directory.
