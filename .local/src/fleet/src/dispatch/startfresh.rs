@@ -212,8 +212,8 @@ impl St {
         Ok(())
     }
 
-    /// What follows a recorded start: the claim, the replay record, the lane log, the started event,
-    /// the item's skip stamp, and a hand start's worker pull.
+    /// What follows a recorded start: the claim, the replay record, the started event, the item's
+    /// skip stamp, the lane log, and a hand start's worker pull.
     fn launched(&mut self) {
         let a = &self.a;
         let (item, host, h, model) = (
@@ -243,7 +243,6 @@ impl St {
             paired,
             host: &host,
         };
-        super::lanepick::log(&item, &self.it, &run, &self.verdict);
         let headline = crate::queue::store::headline(&self.it);
         self.started(
             &headline,
@@ -252,6 +251,9 @@ impl St {
         super::skips::clear(&item);
         self.marks.mark("events");
         (self.item_lock, self.host_lock) = (None, None);
+        // Past the locks: it asks the worker over ssh, and another hand start there waits on the host's lock.
+        super::lanepick::log(&item, &self.it, &run, &self.verdict);
+        self.marks.mark("lane");
         // A pass's round pulls once a worker after its launches (START_PULL, start_round_run); a hand start
         // pulls here.
         if !host.is_empty() && env("START_PULL").is_empty() {
