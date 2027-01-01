@@ -1026,12 +1026,15 @@ fn a_queue_read_that_fails_runs_the_gate() {
 fn a_github_read_that_fails_is_said_as_the_failed_read_never_as_a_run_ci_did_not_make() {
     // ar-12458 review: a 502 read as "no tests.yml run" blamed CI for an outage.
     // The artifact list itself, then the head's own runs when the list does not name it (ar-13150).
-    for failed in ["actions/artifacts?name=fleet-bin", "runs?head_sha="] {
+    let list = "actions/artifacts?name=fleet-bin";
+    for failed in [list, "runs?head_sha="] {
         let mut f = Fx::new("ov-ci-502");
         core_head(&f);
         let s = script();
         s.on(failed, 1, "", "HTTP 502");
-        no_ci(&s);
+        if failed != list {
+            s.ok(list, "");
+        }
         let head = g(&f.public, &["rev-parse", "HEAD"]);
         let why = f.refused();
         assert!(
