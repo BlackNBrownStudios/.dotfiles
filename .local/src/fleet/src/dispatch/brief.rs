@@ -230,10 +230,15 @@ fn host_repo(fj: &str) -> (&str, &str) {
     fj.split_once('/').unwrap_or((fj, fj))
 }
 
-/// How to check out Forgejo PR `n`'s head branch to push to.
+/// Each step stops the next: a local branch that holds other commits than the PR's head fails the merge.
+const FJ_CHECKOUT: &str = "git fetch <remote> <head> && { git show-ref -q --verify refs/heads/<head> || git branch --track <head> <remote>/<head>; } && git worktree add ~/.worktrees/<repo>-<dir> <head> && git -C ~/.worktrees/<repo>-<dir> merge --ff-only <remote>/<head>";
+
+/// How to check out Forgejo PR `n`'s head branch to push to, whether or not this clone has the branch: an
+/// earlier run's is reused and brought up to the PR's head, never cut again. Worktrees are flat, so a slash
+/// in the branch is a dash in the directory.
 fn fj_checkout(fj: &str, n: &str) -> String {
     format!(
-        "git fetch <remote> <head> && git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>, where <remote> is this checkout's remote on {} (git remote -v) and <head> is .head.ref from {}",
+        "{FJ_CHECKOUT}, where <remote> is this checkout's remote on {} (git remote -v), <dir> is <head> with each / made a - and <head> is .head.ref from {} (when git says <head> is already used by a worktree, work in that one, after git -C <that worktree> merge --ff-only <remote>/<head>)",
         host_repo(fj).0,
         fj_pr_read(fj, n)
     )
@@ -1015,6 +1020,42 @@ mod tests {
     }
 
     const MAP: &str = r#"{"harnesses":{"claude":{},"codex":{"headless":true,"resume":true}}}"#;
+
+    #[test]
+    fn the_forgejo_checkout_takes_a_new_or_an_existing_branch_with_a_slash() {
+        let tmp = fleet_base::test_util::Scratch::new("brief-fj-checkout");
+        let root = &tmp.0;
+        let sh = |script: &str| {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-ec", script]).current_dir(root).env("HOME", root);
+            for k in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+                c.env_remove(k);
+            }
+            let o = fleet_base::output(&mut c).unwrap();
+            let said = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            assert!(o.status.success(), "{script}: {o:?}");
+            said
+        };
+        let commit = "git -C up -c user.name=t -c user.email=t@t commit -q --allow-empty -m";
+        sh(&format!(
+            "git init -q -b main up; {commit} one; git -C up branch fix/new; git -C up branch fix/old
+             git clone -q -o forge up clone; git -C clone branch fix/old forge/fix/old
+             git -C up checkout -q fix/old; {commit} two"
+        ));
+        // fix/old is here already, a commit behind the PR's head; fix/new is only on the remote
+        for (head, dir) in [("fix/new", "fix-new"), ("fix/old", "fix-old")] {
+            let words = FJ_CHECKOUT
+                .replace("<remote>", "forge")
+                .replace("<repo>", "game")
+                .replace("<head>", head)
+                .replace("<dir>", dir);
+            sh(&format!("cd clone && {words}"));
+            let at = format!("git -C .worktrees/game-{dir}");
+            assert_eq!(sh(&format!("{at} branch --show-current")), head);
+            let tip = sh(&format!("git -C up rev-parse {head}"));
+            assert_eq!(sh(&format!("{at} rev-parse HEAD")), tip, "{head}");
+        }
+    }
 
     /// The brief `f` builds of `it` on `harness`, its lines joined.
     fn said(it: &str, harness: &str, f: impl Fn(&Start) -> Vec<String>) -> String {
