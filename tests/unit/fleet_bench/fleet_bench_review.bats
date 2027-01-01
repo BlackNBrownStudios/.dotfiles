@@ -425,6 +425,8 @@ gate_runs_of() {
   mkdir -p "$co/docs"
   git -C "$co" init -q
   git -C "$co" remote add origin https://github.com/o/r.git
+  git -C "$co" config user.email t@t
+  git -C "$co" config user.name t
   git -C "$co" commit -q --allow-empty -m base
   echo x > "$co/docs/a.md"
   git -C "$co" add docs/a.md
