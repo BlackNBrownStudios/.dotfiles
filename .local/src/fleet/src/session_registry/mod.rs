@@ -12,6 +12,7 @@ mod anchor;
 pub mod file;
 mod index;
 mod list;
+pub(crate) mod manual_mode;
 mod plans;
 mod preflight;
 mod prompts;
@@ -113,6 +114,7 @@ pub fn main(args: &[String]) -> i32 {
     // does not end them.
     match args.first().map(String::as_str) {
         Some("preflight") => return preflight::main(&args[1..]),
+        Some("manual-mode") => return manual_mode::main(),
         Some("anchor") => return anchor::main(&args[1..]),
         Some("stop") => return crate::stop_hook::main(&args[1..]),
         Some("sync-plans") => return crate::stop_hook::plans::main(),

@@ -72,7 +72,7 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 # The command line a restored session starts with (#7302, #7464).
 .local/src/fleet/src/dispatch/claude_start.rs  unit/fleet_dispatch/fleet_dispatch_restore.bats
 # Which held items go back to their rows (#7325, #7485, #7887).
-.local/src/fleet/src/dispatch/heldrows.rs  unit/fleet_dispatch/fleet_dispatch_reap_settle_part5.bats
+.local/src/fleet/src/dispatch/heldrows.rs  unit/fleet_dispatch/fleet_dispatch_reap_settle_part4.bats
 # The row route (#7357, #7552).
 .local/src/fleet/src/dispatch/rowstate_contract.rs  unit/fleet_dispatch/fleet_dispatch_capability.bats
 # agent-queue's owner checks on another machine (#7575, #8012), its moves and returns (#7190, #7669), and what may enter the queue (#7523, #7575).

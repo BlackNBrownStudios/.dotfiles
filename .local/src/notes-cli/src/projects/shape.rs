@@ -928,7 +928,7 @@ fn is_brief_exempt(line: &str) -> bool {
 }
 
 /// A row an ask filed: its marker carries `ask:<id>`.
-fn is_ask_row(line: &str) -> bool {
+pub(crate) fn is_ask_row(line: &str) -> bool {
     let marker = line.find("<!--").map_or("", |i| &line[i..]);
     marker.split_whitespace().any(|t| t.starts_with("ask:"))
 }

@@ -19,7 +19,7 @@
 //!   taken, with an `unreadable:` line (Sentinel reads it UNKNOWN, not a trip).
 //!
 //! Env: AGENT_WEB_DEPLOY_CHECK_CONF (the conf), AGENT_WEB_SHOT (the agent-web-shot to run, default
-//! this checkout's), AGENT_AUDIT_LOG (the audit log, default actions.jsonl in the audit store).
+//! this checkout's), AGENT_AUDIT_LOG (the audit log's one-file path, default actions.jsonl in the audit store).
 
 use agent_core::scratch::RunDir;
 use std::path::{Path, PathBuf};
@@ -314,14 +314,6 @@ pub mod seat {
         Ok(out)
     }
 
-    fn audit_log() -> Option<PathBuf> {
-        env_set("AGENT_AUDIT_LOG").map(PathBuf::from).or_else(|| {
-            agent_core::store::dir("audit")
-                .ok()
-                .map(|d| d.join("actions.jsonl"))
-        })
-    }
-
     fn tabs(local: Option<&Path>, unread: &mut Vec<String>, reasons: &mut Vec<String>) {
         let conf = conf_path(local);
         let Some(warm) = std::fs::read_to_string(&conf)
@@ -350,10 +342,11 @@ pub mod seat {
     }
 
     fn commands(now: i64, unread: &mut Vec<String>, reasons: &mut Vec<String>) {
-        let log = audit_log();
-        let Some(text) = log.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) else {
-            let shown = log.map_or_else(|| "actions.jsonl".into(), |p| p.display().to_string());
-            unread.push(format!("no audit log at {shown}"));
+        let Ok(text) = agent_core::audit::read() else {
+            unread.push(format!(
+                "no audit log at {}",
+                agent_core::audit::path().display()
+            ));
             return;
         };
         let mut since = now - SEAT_HOURS * 3600;
@@ -370,7 +363,7 @@ pub mod seat {
         let Ok(failed) = failed(&text, since) else {
             unread.push(format!(
                 "{} is not one JSON entry a line",
-                log.unwrap().display()
+                agent_core::audit::path().display()
             ));
             return;
         };

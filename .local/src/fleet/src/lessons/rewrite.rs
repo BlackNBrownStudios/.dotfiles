@@ -4,6 +4,7 @@
 
 use super::{c_space, chains, find, first_date, key_of, nonblank, parse, Doc, SHOWN};
 use agent_core::files;
+use agent_core::seglog::Log;
 use fleet_base::clock;
 use fleet_base::text::say;
 use std::collections::{BTreeMap, HashSet};
@@ -141,11 +142,32 @@ fn listing(proj: &str, doc: &Doc, gone: &[bool]) -> Vec<u8> {
     out
 }
 
+/// Each month of the delivery log, as the one-file path `<YYYY-MM>.tsv` that names its segments
+/// (`agent_core::seglog`), oldest first.
+fn delivery_months(deliv: &Path) -> Vec<PathBuf> {
+    let mut months = month_files(deliv, "tsv");
+    months.extend(
+        month_files(deliv, "d")
+            .iter()
+            .map(|d| d.with_extension("tsv")),
+    );
+    months.sort();
+    months.dedup();
+    months
+}
+
+fn delivery_log(month: &Path) -> Vec<u8> {
+    Log::at(month)
+        .and_then(|l| l.read())
+        .unwrap_or_default()
+        .into_bytes()
+}
+
 /// The keys the delivery log picked on or after `cutoff`.
 fn delivered(deliv: &Path, cutoff: &str) -> HashSet<Vec<u8>> {
     let mut out = HashSet::new();
-    for f in month_files(deliv, "tsv") {
-        for line in super::lines(&fs::read(f).unwrap_or_default()) {
+    for m in delivery_months(deliv) {
+        for line in super::lines(&delivery_log(&m)) {
             let cells: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
             if cells[0] >= cutoff.as_bytes() {
                 for k in cells.get(2).map_or(&b""[..], |c| c).split(|&b| b == b',') {
@@ -203,11 +225,14 @@ pub(crate) struct Archive<'a> {
 /// Before the delivery log covers the window, the line a real run says instead of moving anything:
 /// a lesson "nobody picked in N days" means something only once the log is N days old.
 fn uncovered(a: &Archive, cutoff: &str) -> Option<String> {
-    let since = month_files(a.deliv, "tsv").first().map(|f| {
-        let src = fs::read(f).unwrap_or_default();
-        let first = super::lines(&src).into_iter().next().unwrap_or_default();
-        String::from_utf8_lossy(first.split(|&b| b == b'\t').next().unwrap_or_default())
-            .into_owned()
+    // The oldest line's day: each machine's lines start at its own first one.
+    let since = delivery_months(a.deliv).first().and_then(|m| {
+        let src = delivery_log(m);
+        let days = super::lines(&src).into_iter().map(|l| {
+            let day = l.split(|&b| b == b'\t').next().unwrap_or_default();
+            String::from_utf8_lossy(day).into_owned()
+        });
+        days.min()
     });
     let since = since.unwrap_or_default();
     if a.dry || !(since.is_empty() || since.as_str() > cutoff) {
@@ -284,10 +309,10 @@ fn archive_file(
     Ok(moved)
 }
 
-/// Months wholly before the window are no longer read, but the newest of them stays: its first line
+/// Months wholly before the window are no longer read, but the newest of them stays: its oldest line
 /// is what shows the log covers the window, and with it gone the next run would move nothing.
 fn prune(deliv: &Path, cutoff: &str) {
-    let before: Vec<PathBuf> = month_files(deliv, "tsv")
+    let before: Vec<PathBuf> = delivery_months(deliv)
         .into_iter()
         .filter(|m| {
             m.file_stem()
@@ -296,6 +321,9 @@ fn prune(deliv: &Path, cutoff: &str) {
         .collect();
     for m in before.iter().rev().skip(1) {
         let _ = fs::remove_file(m);
+        if let Ok(log) = Log::at(m) {
+            let _ = fs::remove_dir_all(log.dir());
+        }
     }
 }
 
