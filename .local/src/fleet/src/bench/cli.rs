@@ -7,7 +7,7 @@
 //! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
 //! - The red routes (routes.rs), each taking the settings lib/core.sh routes_store passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
-//!   `watch-fault W`, `triage-route` (rows on stdin).
+//!   `watch-fault W`.
 //! - `findings-run --now EPOCH --dir DIR --kpi FILE --prom FILE --merges FILE
 //!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
@@ -160,12 +160,12 @@ const ROUTE_FLAGS: [&str; 9] = [
     "--reserved-ere",
 ];
 
-/// A routes op's settings and its words, exactly `n` of them.
-pub(super) fn routes_ctx<'a>(c: &'a Call, n: usize) -> Result<(routes::Ctx, &'a [String]), String> {
+/// A routes op's settings and its one word.
+fn routes_ctx(c: &Call) -> Result<(routes::Ctx, &str), String> {
     known_flags(c, &ROUTE_FLAGS)?;
-    if n != c.words.len() {
-        return Err(format!("{} takes {n} words", c.op));
-    }
+    let [word] = c.words.as_slice() else {
+        return Err(format!("{} takes 1 word", c.op));
+    };
     let ctx = routes::Ctx::new(
         need(c, "--routes")?,
         need(c, "--watches")?,
@@ -177,7 +177,7 @@ pub(super) fn routes_ctx<'a>(c: &'a Call, n: usize) -> Result<(routes::Ctx, &'a 
         need(c, "--key-ere")?,
         need(c, "--reserved-ere")?,
     );
-    Ok((ctx, &c.words))
+    Ok((ctx, word))
 }
 
 pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
@@ -226,18 +226,12 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
     Ok(0)
 }
 
-/// The red routes ops (routes.rs). stdin is read as text_of reads it, a bad byte as U+FFFD (as
-/// the route table and jq read one), so one bad row does not fail the batch.
+/// The red routes op (routes.rs).
 fn routes_op(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
         "watch-fault" => {
-            let (ctx, w) = routes_ctx(c, 1)?;
-            print(&ctx.watch_fault(&w[0]))?;
-        }
-        "triage-route" => {
-            let (mut ctx, _) = routes_ctx(c, 0)?;
-            let rows = text_of(None)?;
-            print(&ctx.triage_route(&rows))?;
+            let (ctx, w) = routes_ctx(c)?;
+            print(&ctx.watch_fault(w))?;
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }

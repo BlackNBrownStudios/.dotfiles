@@ -14,8 +14,7 @@
 //!
 //! The watch reader ops (sentinel-watch.sh's rules, watch.rs); a test exits 0 or 1:
 //!
-//! - `watch-level MANIFEST STATE_DIR`: the trip's level, no newline; `watch-stale MANIFEST
-//!   [LASTRUN [NOW]]`: stale past three intervals.
+//! - `watch-stale MANIFEST [LASTRUN [NOW]]`: stale past three intervals.
 //! - `watch-uncovered STATE_DIR W --quarantine DIR`: each red line no quarantine cover has;
 //!   `watch-quarantined STATE_DIR W [NOW] --quarantine DIR`: an open quarantine covers every red.
 
@@ -27,9 +26,9 @@ use std::path::Path;
 /// Runs one of triage.rs's or watch.rs's ops; false for any other op.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        // by name: the other triage-* and watch-* ops (triage-route, watch-row, ...) are routes.rs's
+        // by name: the other triage-* and watch-* ops are routes.rs's
         "triage-routed" | "triage-settings" => triage_op(c)?,
-        "watch-level" | "watch-stale" | "watch-uncovered" | "watch-quarantined" => watch_op(c)?,
+        "watch-stale" | "watch-uncovered" | "watch-quarantined" => watch_op(c)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -64,10 +63,6 @@ fn status(yes: bool) -> Result<(), Fail> {
 /// The watch reader ops (watch.rs): sentinel-watch.sh's rules, each a function there.
 fn watch_op(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
-        "watch-level" => {
-            let w = words(c, 2, 2, &[])?;
-            print(&watch::trip_level(&w[0], &w[1]))
-        }
         "watch-stale" => {
             let w = words(c, 1, 3, &[])?;
             let lastrun = w.get(1).map_or("", String::as_str);
@@ -157,10 +152,8 @@ mod tests {
 
     #[test]
     fn a_routes_triage_op_is_left_to_routes() {
-        for op in ["triage-route", "watch-fault"] {
-            let c = Call::parse(&[op.to_string()], &[]).unwrap();
-            assert!(matches!(super::op(&c), Ok(false)), "{op} is routes.rs's");
-        }
+        let c = Call::parse(&["watch-fault".to_string()], &[]).unwrap();
+        assert!(matches!(super::op(&c), Ok(false)));
     }
 
     #[test]
@@ -186,11 +179,6 @@ mod tests {
         assert_eq!(
             run_args(&["watch-quarantined", "/st", "a", "--quarantine", "/none"]),
             1
-        );
-        assert_eq!(
-            run_args(&["watch-level", &m]),
-            EX_USAGE,
-            "needs the state dir"
         );
     }
 }

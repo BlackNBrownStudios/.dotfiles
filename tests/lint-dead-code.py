@@ -269,6 +269,8 @@ FORWARD = re.compile(r'(?:^|[\s"(])([A-Za-z_][A-Za-z0-9_-]*) "\$[@1]"')
 # What may stand between a group and its verb: quotes, commas and brackets of an argv list, a line continuation.
 GAP = r'[\s"\'`,\[\]()&\\]+'
 
+TOOL = re.compile(r'(?:agent-core|fleet-bench|fleet-triage|kblab bench)[`"\s]+$')
+
 
 def arms(code, start):
     """(start, end) of each arm's pattern in the match block that opens before start; code has no strings."""
@@ -347,11 +349,14 @@ def verb_scan(sources):
     for (_, rel, home), text in texts.items():
         if home and rel == CORE + "mod.rs":
             continue
+        prose = rel.endswith(".md")
         if rel.endswith(".rs"):
             text = rust_code(text)[1]
-        elif not rel.endswith(".md"):
+        elif not prose:
             text = "\n".join("" if COMMENT.match(line) else line for line in text.splitlines())
         for m in call.finditer(text):
+            if prose and not TOOL.search(text, max(0, m.start() - 40), m.start()):
+                continue  # "the project board" is English, `agent-core project board` a command
             g = names[m.group(1)]
             if g == "store" or not (home and in_module(rel, groups[g][0])):
                 called.add((g, m.group(2)))

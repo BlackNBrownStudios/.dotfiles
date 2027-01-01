@@ -212,6 +212,9 @@ fleet_cli() {
   lint
   assert_success
   rm "$R/tests/t.bats"
+  printf '%s\n' 'The grp two words, with no command before them, are prose.' >"$R/doc.md"
+  lint
+  assert_failure
   printf '%s\n' 'Run `agent-core grp two`.' >"$R/doc.md"
   lint
   assert_success

@@ -1,6 +1,6 @@
-//! `wt new`: cut a worktree off the repo a directory is in and open its tmux session: [`new`] (cmd_new, with the slot claim and the cut on a fleet
-//! worker), [`prepare`] (wt_prepare, the slow half: fetch, then recycle or cut), [`pane`] (cmd_prepare,
-//! the first pane of a session opened inside tmux), [`hold`] (wt_hold) and [`ensure_session`].
+//! `wt new`: cut a worktree off the repo a directory is in and open its tmux session: [`new`] (with the
+//! slot claim and the cut on a fleet worker), [`prepare`] (the slow half: fetch, then recycle or cut),
+//! [`pane`] (the first pane of a session opened inside tmux), [`hold`] and [`ensure_session`].
 //!
 //! The `wt` binary ([`super::cli`]) runs it, so the locks it takes are held as that run's pid, and the
 //! server and the session's command are the run's too ([`Run`]), which the words set over the environment.
