@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-web-exit: agent-web.service's ExecStartPre and ExecStopPost append one JSON line per start and
 # stop to the unit's record in the unit-exits store, a stop with the reason a planner left in the unit's
-# stop-reason file (the machine's runtime dir, .local/lib/unit-stop-reason.sh).
+# stop-reason file (the machine's runtime dir, fleet/src/stop_reason.rs).
 
 setup() {
   bats_require_minimum_version 1.5.0
@@ -12,7 +12,7 @@ setup() {
   BIN="$REPO_ROOT/.local/bin/agent-web-exit"
   LOG="$HOME/.agent/unit-exits/agent-web.service.jsonl"
   REASON="$XDG_RUNTIME_DIR/unit-stop-reason/agent-web.service"
-  unset SERVICE_RESULT EXIT_CODE EXIT_STATUS UNIT_STOP_REASON_DIR
+  unset SERVICE_RESULT EXIT_CODE EXIT_STATUS
 }
 
 # last <jq filter> -> the filter applied to the record's last line

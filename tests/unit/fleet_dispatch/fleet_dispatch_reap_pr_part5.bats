@@ -162,7 +162,7 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
-@test "reap: a Forgejo checkout's branch PR is read from the forge's API through so_branch_prs, not gh (ar-6862)" {
+@test "reap: a Forgejo checkout's branch PR is read from the forge's API through agent-core forge branch-prs, not gh (ar-6862)" {
   fj_branch_item
   fj_list "$(fj_pr_json 3 false closed work "$WORK")" "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 8 false open other "$WORK")"
   run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
@@ -352,11 +352,10 @@ base_red() {
 
 @test "reap: a Forgejo PR list longer than a page is read across its pages, and an unreadable page fails the read, never reads as no PR (ar-9642)" {
   fj_branch_item
-  export SO_FORGEJO_PAGE=2   # read by forge-pr, a child of the branch-pr op
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
 p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/fj.page$p"; [ "$p" -gt 3 ] || exit 22; echo "[]"'
-  printf '[%s,%s]' "$(fj_pr_json 9 false open a "$WORK")" "$(fj_pr_json 8 false open b "$WORK")" > "$NOTES_FIXTURE/fj.page1"
-  printf '[%s,%s]' "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 6 false open c "$WORK")" > "$NOTES_FIXTURE/fj.page2"
+  fj_page "$(fj_pr_json 9 false open a "$WORK")" "$(fj_pr_json 8 false open b "$WORK")" > "$NOTES_FIXTURE/fj.page1"
+  fj_page "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 6 false open c "$WORK")" > "$NOTES_FIXTURE/fj.page2"
   printf '[]' > "$NOTES_FIXTURE/fj.page3"   # past it, Forgejo answers [] (the stub, from page 4)
   run dispatch_store branch-pr <<<"$(agent-queue show tk --json)"
   assert_success

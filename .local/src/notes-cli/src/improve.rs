@@ -442,8 +442,16 @@ fn alarm_row(text: &str) -> bool {
 /// while `notes-gate-health` is on, a critical `#why/` reason while `notes-gate-why` is
 /// (`gate::evidenced`; ar-9020), or a verify gap while `notes-gate-verify-gap` is
 /// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`).
-/// A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
+/// A verify gap shelved leaves its epic landed with its verify spent (ar-6520). A line carrying the
+/// person's want (`gate::carried_want`, while `notes-gate-want` is on) is their ask, which the gate
+/// never refuses: shelved here it sat unread though the human had asked for it (ar-12979).
 fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'static str>> {
+    if std::iter::once(text)
+        .chain(line)
+        .any(|t| crate::gate::carried_want(t).is_some())
+    {
+        return Ok(Some("it carries the person's #want/, their ask"));
+    }
     if let Some(why) = admission::exempt(admission::GATE_HEALTH)
         .then(|| health_of(text))
         .flatten()
@@ -668,15 +676,21 @@ fn remove_line(
 /// human's answer to ask EEjIa8: a cap, no age limit).
 // limit(size): bounds one file a person reads; no work waits on it
 const CAP: usize = 100;
-/// The tag of a line the human wants kept: the cap never closes one.
+/// The tag of a line the human wants kept: the cap never closes one. [`board_work`] refuses a new
+/// one, so only lines kept before it did carry it.
 const KEEP_TAG: &str = "#want/human";
 /// The proof an eviction is logged with.
 const EVICTED: &str = "note:evicted at cap";
 
-/// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`]
-/// through [`remove_line`]. Lines are appended in order, so the first is the oldest and the last
-/// is the one just written, which is never evicted: when every older line is kept, the file stays
-/// over the cap. The caller holds the improvements lock.
+/// While `path` holds more than [`CAP`] lines, close its oldest line without [`KEEP_TAG`] that is
+/// not board work ([`board_work`] on its stored words, what `--check` answers for them; a verify
+/// gap needs the `#from/` that [`one_line`] dropped, so that leg cannot fire here) through
+/// [`remove_line`]. A board-work
+/// line got here before the gate refused its kind: evicted, it is lost unfiled (2026-12-30: the cap
+/// closed 117 such lines across three projects, ar-12978), so it stays until it is filed and
+/// closed. Lines are appended in order, so the first is the oldest and the last is the one just
+/// written, which is never evicted: when every older line is kept, the file stays over the cap.
+/// The caller holds the improvements lock.
 fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
     loop {
         let have =
@@ -690,10 +704,18 @@ fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
             return Ok(());
         }
         // The last line is the one just written: it is never its own eviction.
-        let Some(&(i, _)) = lines[..lines.len() - 1].iter().find(|(_, l)| {
-            !l.split_whitespace()
+        let mut oldest = None;
+        for &(i, l) in &lines[..lines.len() - 1] {
+            if !l
+                .split_whitespace()
                 .any(|w| w.eq_ignore_ascii_case(KEEP_TAG))
-        }) else {
+                && board_work(p, &l[2..], None)?.is_none()
+            {
+                oldest = Some(i);
+                break;
+            }
+        }
+        let Some(i) = oldest else {
             return Ok(());
         };
         let words = remove_line(p, log, project, path, &have, i, EVICTED)?;
@@ -980,6 +1002,43 @@ mod tests {
         // NEGATIVE CONTROL: another row that names an alarm is judged by its words.
         let fix = "fix(triage): check(watch): intake-stuck is broken";
         assert_eq!(health_of(fix), Some("fixes broken behaviour"));
+    }
+
+    #[test]
+    fn a_line_carrying_the_persons_want_is_refused_and_a_machine_want_is_kept() {
+        let (root, p, log) = project("want");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        // The gate never refuses the person's ask (admission row notes-gate-want), so a shelved one
+        // is their words lost (ar-12979): on the text, or on the session line it came from.
+        let text = "fix(notes): rename the sync flag #normal #why/fault";
+        for (t, line) in [
+            (format!("#want/human {text}"), None),
+            (format!("{text} #want/voice"), None),
+            (
+                text.to_string(),
+                Some(format!("#from/abc12345 #want/human {text}")),
+            ),
+        ] {
+            assert!(
+                board_work(&p, &t, line.as_deref()).unwrap().is_some(),
+                "{t}"
+            );
+        }
+        let want = format!("#from/abc12345 #want/human {text}");
+        assert_eq!(
+            save(&p, &log, "demo", None, &want, None).unwrap(),
+            HEALTH_EXIT
+        );
+        assert!(!f.exists(), "a refused want writes nothing");
+        // NEGATIVE CONTROLS: a machine channel (`outbox`, `ask`) is no ask, and no want is no ask.
+        for t in [
+            format!("#want/outbox {text}"),
+            format!("#want/ask {text}"),
+            text.to_string(),
+        ] {
+            assert_eq!(board_work(&p, &t, None).unwrap(), None, "{t}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1279,8 +1338,13 @@ mod tests {
     fn the_101st_line_closes_the_oldest_line_but_a_human_want() {
         let (root, p, log) = project("cap");
         let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        // `notes improve` refuses a want (board_work), so the kept line is one written before it did.
         let want = "keep this one #want/human";
-        assert_eq!(save(&p, &log, "demo", None, want, None).unwrap(), 0);
+        assert_eq!(save(&p, &log, "demo", None, "seed", None).unwrap(), 0);
+        let seeded = fs::read_to_string(&f)
+            .unwrap()
+            .replace("- seed (", &format!("- {want} ("));
+        fs::write(&f, seeded).unwrap();
         for n in 1..=CAP {
             assert_eq!(
                 save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
@@ -1311,13 +1375,59 @@ mod tests {
     }
 
     #[test]
+    fn the_cap_never_closes_a_line_the_gate_calls_board_work() {
+        let (root, p, log) = project("cap-board");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
+        // Written before the gate refused its kind: `save` would refuse it now.
+        let board = "add a bats case for the parser";
+        let have = fs::read_to_string(&f).unwrap();
+        fs::write(
+            &f,
+            have.replace(
+                "- a nicety (",
+                &format!("- {board} (2026-11-25)\n- a nicety ("),
+            ),
+        )
+        .unwrap();
+        for n in 1..=CAP {
+            assert_eq!(
+                save(&p, &log, "demo", None, &format!("nicety {n}"), None).unwrap(),
+                0
+            );
+        }
+        let got = fs::read_to_string(&f).unwrap();
+        assert!(got.contains(&format!("- {board} (")), "{got}");
+        assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP);
+        // NEGATIVE CONTROL: the niceties around it are the ones the cap closed.
+        assert!(
+            !got.contains("- a nicety (")
+                && !got.contains("- nicety 1 (")
+                && got.contains("- nicety 2 ("),
+            "{got}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_new_line_past_a_full_file_of_human_wants_is_kept() {
         let (root, p, log) = project("cap-wants");
         let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
         for n in 1..=CAP {
-            let want = format!("want {n} #want/human");
-            assert_eq!(save(&p, &log, "demo", None, &want, None).unwrap(), 0);
+            assert_eq!(
+                save(&p, &log, "demo", None, &format!("want {n}"), None).unwrap(),
+                0
+            );
         }
+        // Lines kept before `notes improve` refused a want (board_work): it writes none today.
+        let mut have = fs::read_to_string(&f).unwrap();
+        for n in 1..=CAP {
+            have = have.replace(
+                &format!("- want {n} ("),
+                &format!("- want {n} #want/human ("),
+            );
+        }
+        fs::write(&f, have).unwrap();
         assert_eq!(save(&p, &log, "demo", None, "a nicety", None).unwrap(), 0);
         let got = fs::read_to_string(&f).unwrap();
         assert_eq!(got.lines().filter(|l| l.starts_with("- ")).count(), CAP + 1);

@@ -72,7 +72,7 @@ impl Caller {
         let (item, session) = if self.claude {
             (self.item.clone(), self.session.clone())
         } else {
-            (self.works(env_item), self.who(env_session, ""))
+            (self.works(env_item), self.who(env_session))
         };
         if !item.is_empty() {
             format!("item:{item}")

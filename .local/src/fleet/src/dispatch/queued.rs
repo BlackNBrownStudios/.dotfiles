@@ -22,8 +22,7 @@ fn refs(it: &Value) -> Vec<String> {
     named.map(String::from).collect()
 }
 
-/// Whether the PR is on GitHub: as pr_fj (lib/core.sh), 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot
-/// read.
+/// Whether the PR is on GitHub. ref-forge: 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot read.
 fn on_github(pr: &str, project: &str) -> bool {
     let read = forge_pr(&["ref-forge", pr, &pr_dir(pr, project)], false);
     matches!(read.code, 1 | 2)
