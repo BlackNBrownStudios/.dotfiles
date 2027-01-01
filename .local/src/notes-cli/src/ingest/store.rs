@@ -42,6 +42,20 @@ pub fn record_splits(p: &Profile, from: &str, lists: &[(String, usize)]) {
 /// after. One write, so two sessions appending at once cannot interleave within a line. An intake or
 /// row-write event with no [`Event::key`] has it stamped here, so every writer's events carry it.
 pub(crate) fn append(path: &std::path::Path, ev: &Event) -> std::io::Result<u64> {
+    let line = encode(ev)?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    f.write_all(format!("{line}\n").as_bytes())?;
+    Ok(f.metadata()?.len())
+}
+
+/// `ev` as its JSONL line with no newline, its [`Event::key`] stamped as [`append`] says.
+pub(crate) fn encode(ev: &Event) -> std::io::Result<String> {
     let keyed;
     let ev = if ev.key.is_none() && ev.is_intake() {
         keyed = Event {
@@ -52,16 +66,7 @@ pub(crate) fn append(path: &std::path::Path, ev: &Event) -> std::io::Result<u64>
     } else {
         ev
     };
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    let line = serde_json::to_string(ev).map_err(std::io::Error::other)?;
-    f.write_all(format!("{line}\n").as_bytes())?;
-    Ok(f.metadata()?.len())
+    serde_json::to_string(ev).map_err(std::io::Error::other)
 }
 
 pub fn record(p: &Profile, ev: &Event) {

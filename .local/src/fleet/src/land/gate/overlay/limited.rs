@@ -21,8 +21,7 @@ fn an_agent_core_download_cut_by_the_guard_while_github_is_rate_limited_holds_wi
     let s = script();
     s.env("GH_CALLS_DIR", &calls);
     let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
+    s.ok("actions/artifacts?name=agent-core", &format!("{head} 11"));
     s.on("run download 11 ", 124, "", "");
     s.ok("actions/workflows/tests.yml", "");
     let why = f.refused();
@@ -46,7 +45,10 @@ fn an_artifact_read_that_fails_is_said_as_the_failed_read_never_as_a_build_ci_di
     s.on("runs/11/artifacts", 75, "", spent);
     no_ci(&s);
     let why = f.refused();
-    let want = format!("reading the tests.yml runs on {}: {spent}", cut(&head));
+    let want = format!(
+        "reading the agent-core artifacts for {}: {spent}",
+        cut(&head)
+    );
     assert!(why.contains(&want), "{why}");
     assert!(!why.contains("no tests.yml run on"), "{why}");
     assert_eq!(s.count("run download"), 0);

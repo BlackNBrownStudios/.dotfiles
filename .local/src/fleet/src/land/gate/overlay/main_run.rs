@@ -16,6 +16,7 @@ fn a_head_with_no_run_of_its_own_takes_an_earlier_green_main_build_of_the_same_i
     s.effect("run download 33 ", move |args| {
         artifact(args.last().unwrap(), &fleet);
     });
+    s.ok("actions/artifacts?name=agent-core", "");
     s.ok("actions/workflows/tests.yml", "");
     let said = f.passed();
     assert!(
@@ -23,6 +24,8 @@ fn a_head_with_no_run_of_its_own_takes_an_earlier_green_main_build_of_the_same_i
         "{said}"
     );
     assert_eq!(s.count("dispatches"), 0);
+    // ar-13150: read once for both trees the gate builds
+    assert_eq!(s.count("runs?status=success"), 1);
 }
 
 #[test]
@@ -38,6 +41,7 @@ fn an_earlier_main_build_of_other_inputs_fits_nothing_and_the_head_is_still_refu
             "0000000000000000000000000000000000000000",
         );
     });
+    s.ok("actions/artifacts?name=agent-core", "");
     s.ok("actions/workflows/tests.yml", "");
     let why = f.refused();
     assert!(why.contains("run 33:"), "{why}");

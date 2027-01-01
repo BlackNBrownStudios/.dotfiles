@@ -11,10 +11,11 @@ use std::process::Command;
 
 use super::ctx::{cut, git, run, Ctx};
 use super::{die, fail, hold, split, Gate};
+use crate::gh_wrap::POLL_SHARE_S;
 use crate::land::outage;
 use crate::land::plumb::{lastline, origin_owner, Forge};
 use fleet_base::json::{self, Value};
-use gh::{gh, gh_in};
+use gh::{gh, gh_aged};
 
 /// The workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
 pub const WORKFLOW: &str = ".github/workflows/queue-doc.yml";
@@ -54,7 +55,7 @@ pub struct Conf {
     pub private: String,
     /// The PR's checkout, where agent-land runs.
     pub dir: String,
-    /// The directory the gate's `overlay.<pid>` goes in.
+    /// The directory the gate's `overlay.<pid>` goes in, and the CI builds kept for every gate (`fleet_bin`).
     pub root: PathBuf,
     /// A bats vendor directory tried before the checkout's own.
     pub vendor: String,
@@ -211,6 +212,10 @@ struct Trees<'a> {
     seen: HashMap<(String, String), BTreeSet<String>>,
     /// Set once a CI build of the base tip's own inputs fit it (`ci_core`), the proof `behind` asks for.
     base_fit: std::cell::Cell<bool>,
+    /// The runs `ci_runs` found for the base tip and the head, read once for both trees the gate builds (`ci_core`).
+    runs: std::cell::OnceCell<HashMap<String, Result<String, String>>>,
+    /// The base branch's green runs (`branch_runs`), read once and only when no run of the base tip or the head fits.
+    branch: std::cell::OnceCell<Result<BranchRuns, String>>,
 }
 
 impl Drop for Trees<'_> {
@@ -257,6 +262,7 @@ impl<'a> Trees<'a> {
         let gone = docs::gone(&conf.dir, base, landed)?;
         let dir = conf.root.join(format!("overlay.{}", std::process::id()));
         sweep(&conf.root);
+        fleet_bin::sweep(&conf.root);
         if dir.exists() && std::fs::remove_dir_all(&dir).is_err()
             || std::fs::create_dir_all(&dir).is_err()
         {
@@ -274,6 +280,8 @@ impl<'a> Trees<'a> {
             gone,
             seen: HashMap::new(),
             base_fit: std::cell::Cell::new(false),
+            runs: std::cell::OnceCell::new(),
+            branch: std::cell::OnceCell::new(),
         };
         let clone = |from: &str, to: &str| {
             git(&[
@@ -507,15 +515,47 @@ impl<'a> Trees<'a> {
     /// ar-12467). Err says why none fits. CI's is a release build: the suites read only what its verbs print, which the
     /// profile does not change.
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
+        let (mut ids, mut whys, head_run) = self.own_runs(rev);
+        let (mut stand_in, mut tried) = (None, 0);
+        // The branch's runs are read only once no nearer run fits: up to 6 App reads (ar-13150).
+        for wider in [false, true] {
+            if wider {
+                self.main_runs(&mut ids, &mut whys);
+            }
+            for id in &ids[tried..] {
+                match self.fit(rev, id) {
+                    Ok(core) => return Ok(core),
+                    Err((e, core)) => {
+                        whys.push(format!("run {id}: {e}"));
+                        if head_run.as_ref() == Some(id) {
+                            stand_in = core.map(|core| (id.clone(), core));
+                        }
+                    }
+                }
+            }
+            tried = ids.len();
+        }
+        match stand_in.filter(|_| self.behind(rev)) {
+            Some((id, core)) => self.stand_in(rev, &id, core),
+            None => Err(whys.join("; ")),
+        }
+    }
+
+    /// The runs of REV, the base tip and the head to try for REV, why any is missing, and which run is the head's.
+    fn own_runs(&self, rev: &str) -> (Vec<String>, Vec<String>, Option<String>) {
         let (mut shas, mut ids, mut whys) = (Vec::new(), Vec::new(), Vec::new());
         let mut head_run = None;
-        for sha in [rev, self.base.as_str(), self.c.head.as_str()] {
+        // REV is the base tip, the head, or the tree `merged` wrote, which has no run, so it is never asked for.
+        let (base, head) = (self.base.as_str(), self.c.head.as_str());
+        let runs = self.runs.get_or_init(|| ci_runs(self.conf, &[base, head]));
+        for sha in [rev, base, head] {
             if shas.contains(&sha) {
                 continue;
             }
             shas.push(sha);
-            match ci_run(self.conf, sha) {
-                Ok(Some(id)) => {
+            match runs.get(sha) {
+                Some(Ok(id)) => {
+                    let id = id.clone();
                     if sha == self.c.head {
                         head_run = Some(id.clone());
                     }
@@ -523,9 +563,12 @@ impl<'a> Trees<'a> {
                         ids.push(id);
                     }
                 }
-                Ok(None) => {}
+                None => {}
                 // A failed read is said as such, never as a run CI did not make.
-                Err(e) => whys.push(format!("reading the tests.yml runs on {}: {e}", cut(sha))),
+                Some(Err(e)) => whys.push(format!(
+                    "reading the {CORE_BIN} artifacts for {}: {e}",
+                    cut(sha)
+                )),
             }
         }
         // Said only when every read answered: a failed one may have missed a run that kept it.
@@ -535,39 +578,22 @@ impl<'a> Trees<'a> {
                 cut(rev)
             ));
         }
-        self.main_runs(&mut ids, &mut whys);
-        let mut stand_in = None;
-        for id in &ids {
-            match self.fit(rev, id) {
-                Ok(core) => return Ok(core),
-                Err((e, core)) => {
-                    whys.push(format!("run {id}: {e}"));
-                    if head_run.as_ref() == Some(id) {
-                        stand_in = core.map(|core| (id, core));
-                    }
-                }
-            }
-        }
-        match stand_in.filter(|_| self.behind(rev)) {
-            Some((id, core)) => self.stand_in(rev, id, core),
-            None => Err(whys.join("; ")),
-        }
+        (ids, whys, head_run)
     }
 
     /// Adds the green base-branch runs to IDS after the tip's and head's own: the tip's run is often cancelled by the next
     /// push, and an earlier one fits whenever the tree has the same inputs (ar-13170). A run whose artifacts could not be
     /// read is said in WHYS and the others still count.
     fn main_runs(&self, ids: &mut Vec<String>, whys: &mut Vec<String>) {
-        match branch_runs(self.conf, &self.c.base) {
-            Ok(runs) => {
+        let runs = self
+            .branch
+            .get_or_init(|| branch_runs(self.conf, &self.c.base));
+        match runs {
+            Ok((runs, unread)) => {
+                whys.extend(unread.iter().cloned());
                 for id in runs {
-                    if ids.contains(&id) {
-                        continue;
-                    }
-                    match kept_bin(&self.conf.repo, &id) {
-                        Ok(true) => ids.push(id),
-                        Ok(false) => {}
-                        Err(e) => whys.push(format!("reading run {id}'s artifacts: {e}")),
+                    if !ids.contains(id) {
+                        ids.push(id.clone());
                     }
                 }
             }
@@ -665,7 +691,9 @@ impl<'a> Trees<'a> {
         let building = || {
             self.conf.building.replace(Some(self.base.clone()));
         };
-        let newest = match newest_run(repo, branch, &self.base) {
+        let read = |secs| newest_run(repo, branch, &self.base, secs);
+        // Another landing may have started the run since a "none" it left was read, so that is asked again.
+        let newest = match read(POLL_SHARE_S).and_then(|run| run.map_or_else(|| read(0), |r| Ok(Some(r)))) {
             Ok(run) => run,
             Err(e) => return (format!("reading the tests.yml runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"), false),
         };
@@ -674,7 +702,7 @@ impl<'a> Trees<'a> {
             Some((id, status, _)) if status != "completed" => {
                 // One that kept its build already fits nothing here, and its end brings no other.
                 // A failed read waits too: the wait reads it again.
-                if !kept_bin(repo, &id).unwrap_or(false) {
+                if !kept_bin(self.conf, &id).unwrap_or(false) {
                     building();
                 }
                 format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green")
@@ -692,33 +720,9 @@ impl<'a> Trees<'a> {
         (run, green)
     }
 
-    /// Run ID's agent-core, downloaded once a gate, and its fleet-bin.ids, when it was built for this machine and runs.
+    /// Run ID's agent-core, downloaded once a host (`fleet_bin`), and its fleet-bin.ids, when it was built for this machine and runs.
     fn fetched(&self, id: &str) -> Result<(PathBuf, String), String> {
-        let got = self.dir.join(format!("ci.{id}"));
-        if !got.join("fleet-bin.ids").is_file() {
-            let _ = std::fs::remove_dir_all(&got);
-            // gh stages the artifact as gh-artifact.*.zip in $TMPDIR and leaves it there (41 zips, 6.6G in the tmpfs
-            // /tmp, which failed agent-land on #8020 with ENOSPC, ar-13054), so its TMPDIR is this gate's own dir,
-            // removed after the download and, at any other end, with the gate's dir (`Drop`, `sweep`).
-            let tmp = self.dir.join(format!("tmp.{id}"));
-            std::fs::create_dir_all(&tmp)
-                .map_err(|e| format!("making {} for its download: {e}", tmp.display()))?;
-            let got_dir = got.display().to_string();
-            let args = [
-                "run",
-                "download",
-                id,
-                "-R",
-                &self.conf.repo,
-                "-n",
-                CORE_BIN,
-                "-D",
-                &got_dir,
-            ];
-            let done = gh_in(Some(&tmp), &args);
-            let _ = std::fs::remove_dir_all(&tmp);
-            done.map_err(|e| format!("downloading its {CORE_BIN} artifact: {e}"))?;
-        }
+        let got = fleet_bin::fetch(self.conf, &self.dir, id)?;
         let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
             .map_err(|_| format!("its {CORE_BIN} artifact has no fleet-bin.ids"))?;
         let arch = ids
@@ -730,33 +734,32 @@ impl<'a> Trees<'a> {
             return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
         }
         let core = got.join("agent-core");
-        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("its agent-core: {e}"))?;
         super::ctx::out_or_why(Command::new(&core).arg("--version"))
             .map_err(|e| format!("its agent-core --version failed: {e}"))?;
         Ok((core, ids))
     }
 }
 
-/// The newest tests.yml run on BRANCH at its tip SHA (`tip_run`).
+/// The newest tests.yml run on BRANCH at its tip SHA (`tip_run`), as read up to SECS seconds ago: 0 before a run is
+/// started, so an old "none" never starts a second.
 fn newest_run(
     repo: &str,
     branch: &str,
     sha: &str,
+    secs: u64,
 ) -> Result<Option<(String, String, String)>, String> {
     let runs = format!(
         "repos/{repo}/actions/workflows/tests.yml/runs?branch={branch}&head_sha={sha}&per_page=10"
     );
-    gh(&["api", &runs]).and_then(|out| tip_run(&out))
+    gh_aged(secs, &["api", &runs]).and_then(|out| tip_run(&out))
 }
 
 /// Whether the tests.yml run on the base branch's tip SHA kept its agent-core, which its first job uploads long before the
 /// run ends, or ended, whatever its conclusion: the gate's next run reads which.
 pub fn tip_built(c: &Ctx, sha: &str) -> Result<bool, String> {
-    let repo = Conf::from_env(c).repo;
-    let run = newest_run(&repo, &c.base, sha)?;
-    match run {
-        Some((id, status, _)) if status != "completed" => kept_bin(&repo, &id),
+    let conf = Conf::from_env(c);
+    match newest_run(&conf.repo, &c.base, sha, POLL_SHARE_S)? {
+        Some((id, status, _)) if status != "completed" => kept_bin(&conf, &id),
         ended => Ok(ended.is_some()),
     }
 }
@@ -831,6 +834,44 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The newest run that kept an unexpired `CORE_BIN` artifact, for each of SHAS that has one, or why its read failed; a
+/// sha with no such run is left out. ONE read of the repo's newest 100 artifacts answers a recent sha, and only a sha
+/// not among them is asked for by itself (`ci_run`). Why: that lookup costs 1+N App reads a sha, 2285 a day (ar-13150),
+/// but the list alone is no proof of a missing run: 100 artifacts span under two hours (measured 2027-01-01) and each
+/// is kept 14 days. Only tests.yml uploads that name.
+fn ci_runs(conf: &Conf, shas: &[&str]) -> HashMap<String, Result<String, String>> {
+    let rows = gh_aged(
+        POLL_SHARE_S,
+        &[
+            "api",
+            &format!(
+                "repos/{}/actions/artifacts?name={CORE_BIN}&per_page=100",
+                conf.repo
+            ),
+            "--jq",
+            r#".artifacts[] | select(.expired | not) | "\(.workflow_run.head_sha) \(.workflow_run.id)""#,
+        ],
+    );
+    let run = |sha: &str| match &rows {
+        Ok(rows) => {
+            let listed = rows
+                .lines()
+                .filter_map(|row| row.split_once(' '))
+                .filter(|(of, _)| *of == sha)
+                .filter_map(|(_, id)| id.parse::<u64>().ok())
+                .max();
+            match listed {
+                Some(id) => Ok(Some(id.to_string())),
+                None => ci_run(conf, sha),
+            }
+        }
+        Err(e) => Err(e.clone()),
+    };
+    shas.iter()
+        .filter_map(|sha| Some((sha.to_string(), run(sha).transpose()?)))
+        .collect()
+}
+
 /// The ids in OUT, gh's one-id-a-line answer.
 fn run_ids(out: &str) -> impl Iterator<Item = &str> {
     out.lines()
@@ -841,26 +882,32 @@ fn run_ids(out: &str) -> impl Iterator<Item = &str> {
 /// or a run's artifacts could not be read.
 fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
     let repo = &conf.repo;
-    let runs = gh(&[
-        "api",
-        &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
-        "--jq",
-        ".workflow_runs[].id",
-    ])?;
+    let runs = gh_aged(
+        POLL_SHARE_S,
+        &[
+            "api",
+            &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
+            "--jq",
+            ".workflow_runs[].id",
+        ],
+    )?;
     for id in run_ids(&runs) {
-        if kept_bin(repo, id)? {
+        if kept_bin(conf, id)? {
             return Ok(Some(id.to_string()));
         }
     }
     Ok(None)
 }
 
-/// The newest green tests.yml runs that built a commit of BRANCH, up to `BRANCH_RUNS`, whether or not
-/// each kept its `CORE_BIN`: the queue's merge_group runs (head_branch `gh-readonly-queue/BRANCH/...`, tests.yml has no push trigger)
+/// The run ids [`branch_runs`] found, and why each run whose artifacts could not be read is not among them.
+type BranchRuns = (Vec<String>, Vec<String>);
+
+/// The newest green tests.yml runs that built a commit of BRANCH, up to `BRANCH_RUNS`, each with an unexpired
+/// `CORE_BIN`: the queue's merge_group runs (head_branch `gh-readonly-queue/BRANCH/...`, tests.yml has no push trigger)
 /// and a schedule or dispatch run on BRANCH itself, never a pull request's. Why: a tip's own build is cancelled by the
 /// next push while main moves faster than tests.yml finishes (3 tips in a row on 2026-12-31, ar-13170), yet the build of
 /// an earlier main commit fits the tip whenever they share every input, which `fit` reads, so it is not guessed here.
-fn branch_runs(conf: &Conf, branch: &str) -> Result<Vec<String>, String> {
+fn branch_runs(conf: &Conf, branch: &str) -> Result<BranchRuns, String> {
     if !branch
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
@@ -871,25 +918,42 @@ fn branch_runs(conf: &Conf, branch: &str) -> Result<Vec<String>, String> {
     let keep = format!(
         r#"[.workflow_runs[] | select(.head_branch == "{branch}" or (.head_branch | startswith("gh-readonly-queue/{branch}/"))) | .id][:{BRANCH_RUNS}][]"#
     );
-    let runs = gh(&[
-        "api",
-        &format!("repos/{repo}/actions/workflows/tests.yml/runs?status=success&per_page=40"),
-        "--jq",
-        &keep,
-    ])?;
-    let found = run_ids(&runs).map(str::to_string).collect();
-    Ok(found)
+    let runs = gh_aged(
+        POLL_SHARE_S,
+        &[
+            "api",
+            &format!("repos/{repo}/actions/workflows/tests.yml/runs?status=success&per_page=40"),
+            "--jq",
+            &keep,
+        ],
+    )?;
+    let (mut found, mut whys) = (Vec::new(), Vec::new());
+    for id in run_ids(&runs) {
+        match kept_bin(conf, id) {
+            Ok(true) => found.push(id.to_string()),
+            Ok(false) => {}
+            Err(e) => whys.push(format!("reading run {id}'s artifacts: {e}")),
+        }
+    }
+    Ok((found, whys))
 }
 
-/// Whether tests.yml run ID kept an unexpired `CORE_BIN` artifact. Err on a failed read: read as no, an App budget that
-/// was spent said that CI had built nothing (ar-13238).
-fn kept_bin(repo: &str, id: &str) -> Result<bool, String> {
-    gh(&[
-        "api",
-        &format!("repos/{repo}/actions/runs/{id}/artifacts?name={CORE_BIN}"),
-        "--jq",
-        ".artifacts[] | select(.expired | not) | .id",
-    ])
+/// Whether tests.yml run ID kept an unexpired `CORE_BIN` artifact, or this host its build. Err on a failed read: read as
+/// no, an App budget that was spent said that CI had built nothing (ar-13238).
+fn kept_bin(conf: &Conf, id: &str) -> Result<bool, String> {
+    if fleet_bin::kept(&conf.root, id).is_some() {
+        return Ok(true);
+    }
+    let repo = &conf.repo;
+    gh_aged(
+        POLL_SHARE_S,
+        &[
+            "api",
+            &format!("repos/{repo}/actions/runs/{id}/artifacts?name={CORE_BIN}"),
+            "--jq",
+            ".artifacts[] | select(.expired | not) | .id",
+        ],
+    )
     .map(|a| !a.trim().is_empty())
 }
 
@@ -1105,6 +1169,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 
 mod calls;
 mod docs;
+mod fleet_bin;
 mod gh;
 mod ready;
 

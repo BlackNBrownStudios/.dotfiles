@@ -1,6 +1,5 @@
-//! What the native verbs gather before a store op shapes it: the reads fleet-bench's bash did with
-//! `bench_read`, `par_go` and a few helper functions, each now one function here. The bash that
-//! still wants one of them calls the store op in `ops.rs`, never a copy.
+//! What the native verbs gather before a store op shapes it: one function a read.
+//! A caller outside this crate asks for one by its store op in `ops.rs`.
 
 use super::conf;
 use super::io::{self, Cache, Temp};
@@ -23,9 +22,9 @@ pub(super) fn projects(cache: &Cache) -> Option<Vec<Value>> {
     (!kept.is_empty()).then_some(kept)
 }
 
-/// kpi.sh `queue_stats`: agent-queue's own stats over the last BENCH_QUEUE_DAYS days as one compact
+/// agent-queue's own stats over the last BENCH_QUEUE_DAYS days as one compact
 /// JSON line, or none when they cannot be read. The command's own status is not looked at: what it
-/// printed is what `store queue-stats` accepts or refuses, as the bash pipe left it.
+/// printed is what `store queue-stats` accepts or refuses.
 pub fn queue_stats(now: i64) -> Option<String> {
     let days = conf::whole("BENCH_QUEUE_DAYS").ok()?;
     let mut argv = io::words(&conf::get("BENCH_QUEUE_STATS_CMD"));
@@ -37,7 +36,7 @@ pub fn queue_stats(now: i64) -> Option<String> {
     }
 }
 
-/// kpi.sh `source_attr`: every claude-acct source over the last BENCH_QUEUE_DAYS days and what each
+/// Every claude-acct source over the last BENCH_QUEUE_DAYS days and what each
 /// session and landed item spent from, as compact JSON. A BENCH_PROM_TSV run replays: no point is read.
 pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
     // the scorecard's one read of it, kept in the run's read cache for the sections that follow (counts,
@@ -75,12 +74,12 @@ pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
     Ok(text)
 }
 
-/// kpi.sh `sources_json`: `source_attr` without the per-session map; none when the sources are unreadable.
+/// `source_attr` without the per-session map; none when the sources are unreadable.
 pub fn sources_brief(attr: &str) -> Option<json::Value> {
     sources::brief(&json::parse(attr)?)
 }
 
-/// kpi.sh `sizes_run`: the size calibration over BENCH_SIZES_DAYS, printed as `store sizes` prints
+/// The size calibration over BENCH_SIZES_DAYS, printed as `store sizes` prints
 /// it for `flags` (`--json`); 70 when the done queue items cannot be read.
 pub fn sizes_run(now: i64, flags: &[String], cache: &Cache) -> i32 {
     let (Ok(days), Ok(min)) = (
@@ -221,11 +220,10 @@ const HOLDER_SH: &str = r#"case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$
 fn holder_ingest(holder: &str, record: &str) -> Option<Vec<u8>> {
     let home = format!("{}/", agent_core::session::home().display());
     let rel = record.strip_prefix(&home).unwrap_or(record);
-    let out = fleet_base::output(
+    let out = crate::stream::output(
         Command::new("fleet-host-run")
             .args([holder, "sh", "-c", HOLDER_SH, "ingest-record", rel, ""])
-            .stdin(Stdio::null())
-            .stderr(Stdio::inherit()),
+            .stdin(Stdio::null()),
     )
     .ok()?;
     out.status.success().then_some(out.stdout)
@@ -267,7 +265,7 @@ pub fn ingest_path(cache: &Cache) -> PathBuf {
     f
 }
 
-/// core.sh `kpi_limits`: the kpi-thresholds as one JSON object, `{}` with no readable file.
+/// The kpi-thresholds as one JSON object, `{}` with no readable file.
 pub fn kpi_limits() -> String {
     let file = conf::get("KPI_THRESHOLDS");
     if !agent_core::paths::readable(Path::new(&file)) {

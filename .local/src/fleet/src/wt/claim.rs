@@ -1,5 +1,5 @@
 //! The queue's claim on a tree: a running item of this host names its session, or has its open PR
-//! checked out in it. Ported from worktree-state.sh's wt_queue_claim and wt_pr_claim (P7b, ar-12270).
+//! checked out in it.
 //! A queue or PR store that cannot answer claims the tree: a reaper that fails open is the bug this
 //! check exists for.
 

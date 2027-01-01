@@ -34,6 +34,37 @@ setup() {
   assert_not_called 'ptask'
 }
 
+@test "a message sent while the turn that posted an ask still runs leaves it pending" {
+  local a t="$HOME/.claude/projects/p/sid-1.jsonl"
+  mkdir -p "${t%/*}"
+  settle() { printf '{"session_id":"sid-1","transcript_path":"%s","prompt":"%s"}' "$t" "$1" | settle_hook answered; }
+  ask() { CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post "$@"; }
+  # The turn under way: its prompt a minute ago, then the call that posts the ask.
+  printf '%s\n' "{\"type\":\"user\",\"timestamp\":\"$(date -u -d '1 minute ago' +%FT%TZ)\",\"message\":{\"content\":\"go\"}}" \
+    '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}' >"$t"
+  # 2026-12-31 E2Sm4c: a message about a widget cancelled the ask 2 seconds after it was posted.
+  a="$(ask --options 'yes=ship it|no=wait' --recommend yes 'let the lane ship?')"
+  run settle 'the widgets look better'
+  assert_success
+  assert_output --partial "ask $a (\"let the lane ship?\") stays pending"
+  run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
+  # A picked option answers it, turn or no turn.
+  settle 'no'
+  run "$AGENT_ASK" show "$a"; assert_line 'status: answered'; assert_line 'answer: no'
+  # An ask an earlier turn posted was on the human's list, so the message still takes it off.
+  a="$(ask --options 'a=do it|b=skip it' 'bar chip?')"
+  sed -i 's/^created: .*/created: 2026-10-01T10:00:00+0000/' "$HOME"/.agent/asks/*/"$a.md"
+  run settle 'the widgets look better'
+  assert_output --partial "ask $a (\"bar chip?\") was cancelled"
+  # An ask with no options takes no answer mid-turn; once the turn ends, the next message is one.
+  a="$(ask 'which name?')"
+  run settle 'the widgets look better'
+  assert_output --partial "ask $a (\"which name?\") stays pending"
+  printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Which name?"}]}}' >>"$t"
+  settle 'binks'
+  run "$AGENT_ASK" show "$a"; assert_line 'status: answered'; assert_line 'answer: in session: binks'
+}
+
 @test "a reply that cancels an ask tells the session; an answer and a pending ask say nothing" {
   local a b
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=do it|b=skip it' "bar chip?")"

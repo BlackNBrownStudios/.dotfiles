@@ -1,8 +1,10 @@
 //! The overlay gate's GitHub calls, each under one guard, and why a failed one failed (ar-13238).
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::gh_wrap::SHARE_ENV;
 use crate::land::gate::ctx::{exit_why, run};
 use crate::land::plumb::lastline;
 use fleet_base::clock;
@@ -14,19 +16,29 @@ const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung call
 
 /// `gh ARGS` under the guard, its stdout or why it failed.
 pub(super) fn gh(args: &[&str]) -> Result<String, String> {
-    gh_in(None, args)
+    gh_with(None, args)
 }
 
-/// [`gh`] with its temp files in TMP when given, a dir the caller removes.
-pub(super) fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
+/// [`gh`] for a read every landing makes: an answer another process got up to SECS seconds ago will do.
+pub(super) fn gh_aged(secs: u64, args: &[&str]) -> Result<String, String> {
+    gh_with(Some((SHARE_ENV, secs.to_string().as_ref())), args)
+}
+
+/// [`gh`] with its temp files in TMP, a dir the caller removes.
+pub(super) fn gh_in(tmp: &Path, args: &[&str]) -> Result<String, String> {
+    gh_with(Some(("TMPDIR", tmp.as_os_str())), args)
+}
+
+/// [`gh`] with ENV set for it when given.
+fn gh_with(env: Option<(&str, &OsStr)>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     let (rc, out, err) =
         match fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
             Some(r) => (r.rc, r.out, r.err),
-            None => run(gh_cmd(tmp, args).stdin(Stdio::null())),
+            None => run(gh_cmd(env, args).stdin(Stdio::null())),
         };
     #[cfg(not(test))]
-    let (rc, out, err) = run(gh_cmd(tmp, args).stdin(Stdio::null()));
+    let (rc, out, err) = run(gh_cmd(env, args).stdin(Stdio::null()));
     if rc == 0 {
         return Ok(out);
     }
@@ -55,13 +67,11 @@ fn gh_why(rc: i32, out: &str, err: &str, limited: impl FnOnce() -> Option<i64>) 
     }
 }
 
-/// The guarded `gh ARGS` command, its TMPDIR set to TMP when given.
-fn gh_cmd(tmp: Option<&Path>, args: &[&str]) -> Command {
+/// The guarded `gh ARGS` command, with ENV set for it when given.
+fn gh_cmd(env: Option<(&str, &OsStr)>, args: &[&str]) -> Command {
     let mut cmd = Command::new("timeout");
     cmd.arg(CI_TIMEOUT).arg("gh").args(args);
-    if let Some(tmp) = tmp {
-        cmd.env("TMPDIR", tmp);
-    }
+    cmd.envs(env);
     cmd
 }
 
@@ -72,15 +82,15 @@ mod tests {
     #[test]
     fn the_download_command_sets_gh_s_tmpdir_to_the_dir_given() {
         let cmd = gh_cmd(
-            Some(Path::new("/c/agent-land/overlay.9/tmp.11")),
+            Some(("TMPDIR", "/c/agent-land/overlay.9/tmp.11".as_ref())),
             &["run", "download", "11"],
         );
         let env: Vec<_> = cmd.get_envs().collect();
         assert_eq!(
             env,
             [(
-                std::ffi::OsStr::new("TMPDIR"),
-                Some(std::ffi::OsStr::new("/c/agent-land/overlay.9/tmp.11"))
+                OsStr::new("TMPDIR"),
+                Some(OsStr::new("/c/agent-land/overlay.9/tmp.11"))
             )]
         );
         assert_eq!(gh_cmd(None, &["api", "x"]).get_envs().count(), 0);
