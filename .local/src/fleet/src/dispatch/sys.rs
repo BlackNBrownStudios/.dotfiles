@@ -430,7 +430,7 @@ pub(crate) fn project_map() -> fleet_base::json::Value {
 
 /// The project's checkout (`agent-core project repo-path`), None when the map names none.
 pub(super) fn checkout(project: &str) -> Option<String> {
-    Some(super::trainee_gate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
+    Some(crate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
 }
 
 /// `agent-core forge <words>` in process, over dispatch's map. `loud` passes its stderr on, which
