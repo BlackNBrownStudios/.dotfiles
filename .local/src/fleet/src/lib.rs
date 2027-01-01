@@ -266,7 +266,8 @@ thread_local! {
 }
 
 /// Runs `f` with `input` as the stdin [`held_input`] gives and what [`out`] writes held: the result
-/// and the held bytes. Held per thread, so calls on different threads do not mix.
+/// and the held bytes. Held per thread, so calls on different threads do not mix:
+/// fleet-bench's kpi reads run side by side, where `kept`, which swaps the whole process's descriptors, cannot be used.
 pub(crate) fn captured<R>(input: &[u8], f: impl FnOnce() -> R) -> (R, Vec<u8>) {
     let before = SCOPE.with(|s| s.replace(Some((input.to_vec(), Vec::new()))));
     let r = f();

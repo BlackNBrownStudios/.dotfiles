@@ -17,7 +17,8 @@ bash call edges to. A tool's Rust is the module its `module <tool> <dir>...` lin
   above by another road. A `spawn <from> <to> <max> <row>` line holds the known ones.
 - self: a call of `own_exe(` in a tool's module: the tool running its own binary, which an op or a function of the
   same crate answers without one. A `self <tool> <max> <row>` line holds the known ones, so a detached refresh or a
-  child that must outlive its caller is a counted line, not a free call.
+  child that must outlive its caller is a counted line, not a free call. A statement that turns the path into a
+  sibling's (`with_file_name(`) names another binary and is no self run.
 - sourced: a string literal that sources a file (`. "$1"`, `source ~/x.sh`, `. {lib};` in a `format!`) where a shell
   command starts (its start, a new line, after `;`, `&`, `|`, `{`, `(`, `then`, `do` or `else`): the Rust running a
   bash lib's function. A `sourced <tool> <max> <row>` line holds the known ones.
@@ -139,7 +140,8 @@ def edges(text, bins, me=None):
     code = rust_code(text)[0]
     spans, _ = test_spans(code)
     for m in OWN_EXE.finditer(code) if me else ():
-        if not any(a <= m.start() < b for a, b in spans):
+        sibling = '.with_file_name(' in code[m.end():].split(';', 1)[0]
+        if not sibling and not any(a <= m.start() < b for a, b in spans):
             yield 'self', code.count('\n', 0, m.start()) + 1, me, ''
     for at, body in rust_strings(text):
         if any(a <= at < b for a, b in spans):
@@ -218,7 +220,6 @@ def stricter(head, old):
     module = {t: sorted({*head['module'].get(t, []), *old['module'].get(t, [])}) for t in {**head['module'], **old['module']}}
     def tight(kind):
         return {key: (min(cap, head[kind].get(key, (0, row))[0]), row) for key, (cap, row) in old[kind].items()}
-    
     held = {kind: tight(kind) if kind in old['ratchet'] else head[kind] for kind in ('spawn', 'sourced', 'self')}
     return {**head, 'layer': layer, 'module': module, 'upward': tight('upward'), **held,
             'ratchet': head['ratchet'] | old['ratchet']}
@@ -298,6 +299,7 @@ def planted_controls():
     clean = {'queue/a.rs': 'use crate::ask::set;\n// use crate::bench::x;\nconst S: &str = "crate::acct";\n'
              'const R: &str = r#"crate::bench"#;\nconst C: char = \'"\';\n/* crate::bench /* nested */ crate::acct */\n',
              'queue/self.rs': 'fn s() { // own_exe()\n}\n#[cfg(test)]\nmod tests {\n    fn t() { let e = own_exe(); }\n}\n',
+             'queue/sib.rs': 'fn s() { let f = own_exe()\n        .map_or_else(|_| x(), |e| e.with_file_name("fleet-forge")); }\n',
              'queue/own.rs': 'fn s() { Command::new("agent-queue"); if t == "agent-ask" {} let w = ["--by", "fleet-bench"];\n'
              '    // Command::new("claude-acct")\n    let j = "jq -r . \\"$1\\""; let d = cmd_or("Q_CMD", "notes board");\n'
              '    let n = ("Q_NAME", "agent-ask list"); s += &format!(". {age} ago"); }\n',
@@ -340,7 +342,8 @@ def planted_controls():
                 'layer-down': ('up', conf.replace('layer 3 fleet-bench', 'layer 1 fleet-bench')),
                 'max-up': ('cap', conf.replace('agent-ask 1 ar-0', 'agent-ask 9 ar-0')),
                 'spawn-max-up': ('spawn-cap', conf.replace('agent-queue 1 ar-0', 'agent-queue 9 ar-0')),
-                'no-ratchet': ('spawn-cap', conf.replace('agent-queue 1 ar-0', 'agent-queue 9 ar-0').replace('ratchet spawn sourced\n', ''))}
+                'no-ratchet': ('spawn-cap', conf.replace('agent-queue 1 ar-0', 'agent-queue 9 ar-0').replace('ratchet spawn sourced self\n', '')),
+                'self-added': ('self', conf + 'self agent-queue 9 ar-0\n')}
     before = conf.replace('spawn claude-acct agent-queue 1 ar-0\nsourced fleet-bench 1 ar-0\nself fleet-bench 1 ar-0\nratchet spawn sourced self\n', '')
     cases = [('clean', {}, None, None, None), ('clean-base', {}, conf, conf, None),
              ('bootstrap', planted['spawn-cap'][0], before, conf.replace('agent-queue 1 ar-0', 'agent-queue 2 ar-0'), None)]
