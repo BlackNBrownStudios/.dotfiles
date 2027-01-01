@@ -1,3 +1,4 @@
+use super::cut::prepare_row;
 use super::forge::{budget_secs, changed_files, run_id};
 use super::window::{board_lacks, cut_time, landed_rows, unverified};
 use super::{json, read_words, Value};
@@ -129,4 +130,18 @@ fn changed_files_match_the_cut_inputs() {
     );
     assert_eq!(changed_files(&v("{}"), &pre).as_deref(), Some(""));
     assert_eq!(changed_files(&c, &[Value::Null]), None);
+}
+
+#[test]
+fn the_prepare_row_is_one_the_agent_board_takes() {
+    let [text, goal, check] = prepare_row(
+        "game v1.2.0",
+        "develop",
+        "main lacks g-2",
+        "main has the commits of g-2",
+    );
+    let typed = agent_core::md::row_type_area(&format!("- [ ] {text}"));
+    assert_eq!(typed, Some(("run".into(), "release".into())), "{text}");
+    assert!(goal.starts_with("goal: main holds game v1.2.0"), "{goal}");
+    assert_eq!(check, "check: main has the commits of g-2");
 }
