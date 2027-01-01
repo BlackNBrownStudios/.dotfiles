@@ -167,7 +167,7 @@ const page = async (d = data(PAGE), name = "binks", log = changelog()) => {
 test("the head is the page's with the Queue build action, then its question and the lines over the apps; Coverage and the runs count under them", () => {
   show();
   const h = box.innerHTML;
-  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Apps <span class="n">1<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline muted">What is deployed where, and which builds made it\?<\/div><div class="kb-tiles roomy"><div class="kb-tile" style="--c:[^"]*"><span class="tl">apps<\/span><span class="tv">2<\/span><\/div><div class="kb-tile" data-tone="bad"><span class="tl">drift<\/span><span class="tv">1<\/span><\/div><div class="kb-tile" data-tone="ok"><span class="tl">ok<\/span><span class="tv">1<\/span><\/div><\/div><div class="cline"><span class="muted">refreshed 10:58 \(2m ago\)<\/span><\/div><div class="cline cbody"><span class="warn">1 channel not read: steam GetAppBetas failed \(1\)<\/span><\/div>/);
+  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Apps <span class="n">1<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline cbody">What is deployed where, and which builds made it\?<\/div><div class="kb-tiles roomy"><div class="kb-tile" style="--c:[^"]*"><span class="tl">apps<\/span><span class="tv">2<\/span><\/div><div class="kb-tile" data-tone="bad"><span class="tl">drift<\/span><span class="tv">1<\/span><\/div><div class="kb-tile" data-tone="ok"><span class="tl">ok<\/span><span class="tv">1<\/span><\/div><\/div><div class="cline"><span class="muted">refreshed 10:58 \(2m ago\)<\/span><\/div><div class="cline cbody"><span class="warn">1 channel not read: steam GetAppBetas failed \(1\)<\/span><\/div>/);
   assert.match(h, /<details class="cfold" data-k="rel-coverage"><summary>Coverage<\/summary><div class="cline cbody">prev 2\/2, deployed 1\/2<\/div><\/details>/);
   const app = h.indexOf('data-vv="binks"');
   assert.ok(app > 0 && h.indexOf("rel-coverage") > app, "Coverage after the apps");
@@ -226,7 +226,7 @@ test("an app's page reads its app, heads it with the way back and its Projects c
   assert.deepEqual([...asked].sort(), ["/api/releases/app?app=binks", "/api/releases/changelog?project=binks", "/api/releases?s=attention&app=binks", "/api/settings/apps?app=binks"].sort());
   const b = box.innerHTML;
   assert.match(b, /^<div class="seg fseg istrip kb-scroll" role="tablist">/, "the strip stays on top");
-  assert.match(b, /<div class="bhead"><span>Releases \/ binks<\/span><span><a class="btn sm" href="#releases\/apps\?s=attention">All apps<\/a> <a class="btn sm" href="#projects\/binks">Project page<\/a><\/span><\/div><h2 class="sec bad" id="sec-app">binks<\/h2><div class="cline muted">v1 prod, drift<\/div>/, "the way back, then the head hub-core describes");
+  assert.match(b, /<div class="bhead"><span>Releases \/ binks<\/span><span><a class="btn sm" href="#releases\/apps\?s=attention">All apps<\/a> <a class="btn sm" href="#projects\/binks">Project page<\/a><\/span><\/div><h2 class="sec bad" id="sec-app">binks<\/h2><div class="cline cbody">v1 prod, drift<\/div>/, "the way back, then the head hub-core describes");
   assert.doesNotMatch(b, /rel-q|data-vk="app"|Release runs:/, "no search bar, list or Release runs line under a page");
   assert.match(b, /<div class="cline"><b>Stage<\/b> <span class="warn">alpha: no alpha target deployed<\/span><\/div><div class="cline"><b>Coverage<\/b> <span class="muted">prev 1\/1, deployed 1\/2<\/span><\/div>/);
   run("st.views.releases = ''");
@@ -613,7 +613,7 @@ test("a release's page draws the sections hub-core describes, its cuts a table w
   await page(data(PAGE), "binks/2");
   assert.deepEqual(asked.filter((u) => u.startsWith("/api/releases/")), ["/api/releases/release?app=binks&version=2"], "the show reads the release, never the app's status");
   const b = box.innerHTML;
-  assert.match(b, /<h2 class="sec bad" id="sec-release">Release binks 2<\/h2><div class="cline muted">red, binks-v2 tagged 11-05<\/div>/);
+  assert.match(b, /<h2 class="sec bad" id="sec-release">Release binks 2<\/h2><div class="cline cbody">red, binks-v2 tagged 11-05<\/div>/);
   assert.match(b, /<a href="#releases\/versions\/binks%2F2">every app&#39;s cut of 2, and its rows<\/a>/, "a release page links up to its version page");
   assert.match(b, /<a href="#infra\/runs\/binks%2F8">Cut<\/a>/, "a pipeline run opens its run's page");
   assert.match(b, /<div data-tbl="rk">/, "the cuts are a table with their own view keys");
