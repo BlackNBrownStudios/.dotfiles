@@ -9,6 +9,7 @@ sh-fn lab_head_tag  # private: .claude/skills/memory/lab-status/regen-project-in
 sh-fn watch_uncovered  # private: .local/src/watch-companion-loop/quarantine.sh
 sh-fn mem0_key  # private: .local/bin/agentctl-dream and agentctl-nightly-sync, until they run `mem0 run` (ar-12993)
 sh-fn proof_changed  # private: .local/bin/agentctl-project-index and agentctl-lab-sync
+sh-fn proof_outcome  # private: .local/bin/agentctl-briefing, agentctl-cache-scratch-scan, agentctl-docker-gc, agentctl-dream and agentctl-game-build, until ar-13413
 sh-fn proof_report  # private: .local/bin/agentctl-briefing, agentctl-docker-gc, agentctl-cache-scratch-scan and comms-run.sh
 sh-fn proof_watch  # private: .local/bin/agentctl-nightly-sync, agentctl-project-index and agentctl-lab-sync
 bin mercury-auth-probe  # run by hand: why an app's api pod cannot authenticate to Mercury
