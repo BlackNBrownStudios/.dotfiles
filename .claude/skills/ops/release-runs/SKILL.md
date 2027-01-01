@@ -1,7 +1,7 @@
 ---
 name: release-runs
 description: >-
-  Release runs by the numbers: cut-to-live time, runner waits, failures and re-sends against the release before. Use for "how long did the release take", "why are releases slow", "release runs pass N". Fix a failed one: release; planning: release-coordinator.
+  Release timing: cut to live, runner waits and failures, against the last release. Use for "how long did the release take", "why are releases slow", "release runs pass N". Fixing one: release.
 metadata:
   category: ops
   tags: [release, deploy, timing, failures, runners, steam, testflight]
