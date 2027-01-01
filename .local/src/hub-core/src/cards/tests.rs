@@ -937,7 +937,6 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
             ("Your turn", "3"),
             ("Only you", "3"),
             ("Sessions", "0"),
-            ("Decide", "0"),
             ("Parked", "0")
         ]
     );

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# cpu-temp.sh - the CPU temperature knobs and read_tctl, sourced by fleet-assess; the fleet build embeds FLEET_HOT_TCTL from here.
+# cpu-temp.sh - CPU temperature knobs and dispatch's remote read_tctl; the fleet build embeds FLEET_HOT_TCTL from here.
 #
 # read_tctl -> `boot-cause tctl`, the one reader (fleet checks::boot_cause read_tctl): Tctl from the k10temp
 # hwmon (AMD), else the hottest thermal zone, else "-", in C to one decimal. An AMD desktop has no thermal
@@ -13,6 +13,6 @@
 : "${FLEET_HOT_TCTL:=95}"
 : "${FLEET_CRIT_TCTL:=100}"
 read_tctl() {
-  "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../bin/boot-cause" tctl || echo -
+  "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../bin/boot-cause" tctl
 }
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: telemetry

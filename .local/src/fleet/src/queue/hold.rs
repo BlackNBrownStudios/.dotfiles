@@ -1,7 +1,7 @@
 //! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed
 //! other than ok, an `after:` board row not closed done, another item at work on a board row it works, a
 //! validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
-//! turn, an rbw entry. One evaluator answers the listing, dispatch, a hand start and the gate verb;
+//! turn, an rbw entry, a green build. One evaluator answers the listing, dispatch, a hand start and the gate verb;
 //! every answer an external program gives is asked once per call, so
 //! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
 //!
@@ -17,6 +17,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod ci;
 mod prcache;
 pub(super) mod redgreen;
 mod resource;
@@ -381,7 +382,7 @@ pub fn rbw_pending(spec: &str, listing: &str) -> String {
 /// `at/`): it never releases, so it holds as dead.
 fn board_form(tag: &str) -> bool {
     [
-        "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/", "rbw:",
+        "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "ci/", "after/", "rbw:",
     ]
     .iter()
     .any(|p| tag.starts_with(p))
@@ -408,6 +409,12 @@ impl<'a> Eval<'a> {
             cleared: HashMap::new(),
             on_rows: None,
         }
+    }
+
+    /// taken_wait asks `t`, whose rows the listing read with those its order needs (ar-13222).
+    pub(super) fn with_taken(mut self, t: gate::Taken<'a>) -> Self {
+        self.taken = Some(Box::new(t));
+        self
     }
 
     /// The rbw listing is read once per pr_ttl seconds a host, not once per evaluation: a listing
@@ -918,7 +925,7 @@ impl<'a> Eval<'a> {
     ) -> Option<(String, bool)> {
         let held = |why: String| Some((why, false));
         let Some(gate) = Gate::parse(tag) else {
-            return board_form(tag).then(|| (format!("{tag} (in no gate form an item's hold reads, never releases: at/HHMM, at/YYYY-MM-DD/HHMM, ask/<id>[/<option>], pr/<owner>/<repo>/<N>, rbw/<folder>/<name>, hold/<resource>, nightly/<repo>; see agent-queue gate)"), true));
+            return board_form(tag).then(|| (format!("{tag} (in no gate form an item's hold reads, never releases: at/HHMM, at/YYYY-MM-DD/HHMM, ask/<id>[/<option>], pr/<owner>/<repo>/<N>, rbw/<folder>/<name>, hold/<resource>, nightly/<repo>, ci/<owner>/<repo>/<workflow file>/<sha>; see agent-queue gate)"), true));
         };
         match gate {
             Gate::Clock(hm) => {
@@ -942,6 +949,7 @@ impl<'a> Eval<'a> {
                 let v = self.memo(&key, |e| e.nightly_pending(&repo, &at.stamp, &at.nday));
                 (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
             }
+            Gate::Ci(spec) => self.ci_hold(tag, &spec),
             Gate::Ask(spec) => self.ask_hold(tag, &spec),
             Gate::Hold(res) => {
                 let item = if file.is_empty() { dep } else { file };

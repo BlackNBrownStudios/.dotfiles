@@ -13,7 +13,7 @@ use agent_core::fmt;
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
 use super::pr::{gh, gh_required, gh_text, pause, Pr};
-use super::queue::{entry, mutate};
+use super::queue::{entry, mutate, MERGE_WAIT_S};
 use crate::pr_ci::{Checks, Settings};
 use crate::store::caller::Caller;
 use fleet_base::call::strs;
@@ -37,9 +37,8 @@ const LISTED_FILES: usize = 3000; // mechanism: GitHub's cap on pulls/<n>/files
 const LISTED_COMMITS: usize = 250; // mechanism: GitHub's cap on pulls/<n>/commits
 
 /// GitHub answers 405 while it works a PR's mergeable state out again after another merge, and sends no event when it
-/// is done, so a merge is tried again after a wait.
+/// is done, so a merge is tried again, MERGE_WAIT_S apart.
 const MERGE_TRIES: u32 = 6; // mechanism: covers the half minute GitHub takes to work the state out
-const MERGE_WAIT_S: u64 = 5; // mechanism: the pace of that retry
 /// A second Ctrl-C kills the gh that closes the bypass, so the close is tried again.
 const CLOSE_TRIES: u32 = 5; // mechanism: outlasts a few key presses, then says the bypass is on
 const CLOSE_WAIT_S: u64 = 2; // mechanism: the pace of that retry
@@ -716,7 +715,8 @@ fn changes_ci(files: &str) -> Option<String> {
 
 /// Why a squash would lose history, as the landing's merge-method step reads it (gate/tree.rs foreign): on the head's
 /// first-parent line a merge whose first parent is on BASE and another is not. COMMITS are the PR's own commits, one
-/// JSON object a line, so a parent that is not among them is on the base.
+/// JSON object a line, so a parent that is not among them is on the base. A PR stacked on a landed one reads as such too
+/// (the landing asks GitHub, `in_landed_pr`), so it stays out here and lands by the queue.
 fn unsquashable(head: &str, commits: &str, base: &str) -> Option<String> {
     let rows = json::values(commits);
     let parents = |sha: &str| {

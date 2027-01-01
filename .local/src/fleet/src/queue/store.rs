@@ -174,6 +174,14 @@ pub fn state_of(dir: &Path, file: &str) -> String {
     d.rsplit_once('/').map_or(d, |(_, n)| n).to_string()
 }
 
+/// Writes `text` whole to the store's record `file`, making its directory.
+pub(super) fn write_record(file: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(d) = file.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    agent_core::files::replace(file, text)
+}
+
 /// Move `file` to `state` (`done` files under `done/<day>`) and return its new path. A name
 /// already there (the same slug finished twice in a day) gets `-2`, `-3`...; the done index
 /// reads the slug back from that name. The caller holds the queue lock.
