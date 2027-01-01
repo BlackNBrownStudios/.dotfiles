@@ -593,7 +593,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".reap");
         let _mine = std::fs::File::create(&path).unwrap();
-        assert_eq!(file_holders(&path), "", "this process is never named");
+        // Another test thread's fork holds this process's fds until it execs, so a holder list may name that child
+        // too (ar-12346 CI): the assertions read this process's line and the sh child's, never the whole list.
+        let me = std::process::id();
+        let names = |out: &str, head: &str| out.split("; ").any(|l| l.starts_with(head));
+        let out = file_holders(&path);
+        assert!(
+            !names(&out, &format!("{me} ")),
+            "this process is never named: {out}"
+        );
         // The child says it holds the file before the read, and holds it until its stdin closes.
         let mut child = fleet_base::spawn(
             std::process::Command::new("sh")
@@ -612,11 +620,7 @@ mod tests {
         .unwrap();
         assert_eq!(said, "held\n");
         let out = file_holders(&path);
-        let named = out.starts_with(&format!(
-            "{} sh (parent {} ",
-            child.id(),
-            std::process::id()
-        ));
+        let named = names(&out, &format!("{} sh (parent {me} ", child.id()));
         drop(child.stdin.take());
         child.wait().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();

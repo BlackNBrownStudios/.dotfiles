@@ -14,9 +14,9 @@
       "fact": "Whether a plan is superseded: a `Superseded by` line first under its title, in any case (plan_open, which also asks whether a phase or the `## Results` is still to come, uses it)",
       "writer": "`.local/src/fleet/src/plans.rs:superseded` (the plan-superseded store op, pinned by its crate tests; plan_phases and plan_phase_list read it, so fleet-sessions, agent-land, fleet-dispatch take_epic and plans_orphaned inherit it, and fleet-dispatch's human-urgent store op calls it directly)",
       "home": "the line under the plan's title",
-      "copy": "`Superseded by` (a second test for a superseded plan), a reader that tests `plans::superseded` ahead of `plan_phases` to skip a plan with a checklist (only a plan with none needs it)",
+      "copy": "`Superseded by` (a second superseded-plan test), a reader that tests `plans::superseded` ahead of `plan_phases` to skip a plan with a checklist (only a plan with none needs it)",
       "lock": "-",
-      "pinned": "`regen-anchor: Active plans skips a ticked, landed, superseded or stub-of-done plan`, `plans_orphaned skips a superseded plan: its open phases are another plan's now`",
+      "pinned": "`sessions anchor: Active plans skips a ticked, landed, superseded or stub-of-done plan`, `plans_orphaned skips a superseded plan: its open phases are another plan's now`",
       "debt": "-"
     },
     {
