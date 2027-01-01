@@ -1068,6 +1068,18 @@ fn deliver(env: &Env, file: &Path, wait: bool) -> Out {
     }
 }
 
+/// The ask's kind once the human floor has read its text `all`, a session's approval checked, and
+/// the options a gate or approval has when the post names none.
+fn settle_kind(env: &Env, p: &mut Post, all: &str) -> Res<()> {
+    let asked = p.kind.clone();
+    p.kind = kind_floor(env, &p.kind, all)?;
+    session_approval(env, p, asked != p.kind)?;
+    if p.kind != "question" && p.options.is_empty() {
+        p.options = "approve|hold".into();
+    }
+    Ok(())
+}
+
 /// Every check before the file: the form, the options, the project, the session, the kind.
 fn ready(env: &Env, words: &[String]) -> Res<Post> {
     let mut p = parse(words)?;
@@ -1110,12 +1122,7 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     p.owner = var("CLAUDE_CODE_SESSION_ID");
     p.session = session_name(&p.session);
     one_per_session(env, &p.owner, &p.blocker)?;
-    let asked = p.kind.clone();
-    p.kind = kind_floor(env, &p.kind, &all)?;
-    session_approval(env, &p, asked != p.kind)?;
-    if p.kind != "question" && p.options.is_empty() {
-        p.options = "approve|hold".into();
-    }
+    settle_kind(env, &mut p, &all)?;
     check_recommend(&p.options, &p.recommend, &p.why)?;
     machine_wait(&p)?;
     session_recommend(&p)?;
