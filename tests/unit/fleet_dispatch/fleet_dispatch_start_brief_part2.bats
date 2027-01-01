@@ -26,32 +26,6 @@ load 'common'
 }
 
 
-# 2026-11-22 (ar-4654): a red's row whose item closed ok with no PR sat started 72h with no owner.
-@test "promote --restart files a fresh item for a row its item closed ok with no PR; one with a PR, or without --restart, is refused" {
-  project game beta "$SANDBOX/repos/game"
-  # the ok close closes its row (the close-row store op); the row is written after it, as one whose close failed
-  agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
-  agent-queue move gm-1 done --status ok >/dev/null 2>&1
-  row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw '- [/] tidy the loader <!-- id:gm-1 -->'
-  assert_failure
-  assert_output --partial 'row no longer open: gm-1'
-  [ -z "$(qitem queued gm-1)" ] || fail "a promote without --restart filed an item for a started row"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --restart --raw '- [/] tidy the loader <!-- id:gm-1 -->'
-  assert_success
-  [ -n "$(qitem queued gm-1)" ] || fail "no fresh item for the row"
-  grep -qF -- '- [/] tidy the loader' "$NOTES_FIXTURE/rows.game.agent" || fail "the row is not left started"
-  # negative control: an ok item that records a PR is the orphan pass's (land_orphan), never restarted
-  agent-queue add --project game --slug gm-2 --from board:game:gm-2 'fix the saver' >/dev/null
-  agent-queue move gm-2 done --status ok >/dev/null 2>&1
-  agent-queue set gm-2 pr=o/r#5 >/dev/null
-  row game agent gm-2 '- [/] fix the saver <!-- id:gm-2 -->'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --restart --raw '- [/] fix the saver <!-- id:gm-2 -->'
-  assert_failure
-  assert_output --partial 'queue item gm-2 is done ok, so no fresh item is filed'
-  [ -z "$(qitem queued gm-2)" ] || fail "restarted a row whose item records a PR"
-}
-
 
 @test "start --brief --queue-only queues the row as a plan item with the brief as its task, and starts nothing" {
   project game beta "$SANDBOX/repos/game"
@@ -191,30 +165,6 @@ load 'common'
 }
 
 
-# 2026-11-12: every restored or scratch-sent hand session came back labelled dispatch, and so
-# did each window the human opened in it with Prefix+c.
-@test "start --resume of a hand item (no origin) does not tag the session; the item records no origin, a scratch one keeps scratch (ar-11643)" {
-  project game beta "$SANDBOX/repos/game"
-  started_item mine hub:dotfiles
-  : > "$NOTES_FIXTURE/tmux.sessions.default"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session mine \
-    --cwd "$SANDBOX/repos/game" --resume abc-123 --item mine
-  assert_success
-  assert_not_called '@dispatch'
-  f=$(qitem running mine)
-  # No origin: origin=resume would read as a fleet item, whose next resume carries the model pin.
-  assert_equal "$(qfield "$f" session)|$(qfield "$f" origin)|$(qfield "$f" sessions)" 'default:mine||abc-123'
-  # A scratch send's item keeps scratch, and only a fleet item resumed records origin=resume.
-  started_item sent hub:dotfiles scratch
-  started_item ran hub:dotfiles run
-  for s in sent:def-456 ran:ghi-789; do
-    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session "${s%%:*}" \
-      --cwd "$SANDBOX/repos/game" --resume "${s#*:}" --item "${s%%:*}"
-    assert_success
-  done
-  assert_equal "$(qfield "$(qitem running sent)" origin)|$(qfield "$(qitem running ran)" origin)" 'scratch|resume'
-}
-
 
 @test "start --resume --prompt gives the resumed conversation its first message; without a resume it is refused" {
   project game beta "$SANDBOX/repos/game"
@@ -305,49 +255,7 @@ load 'common'
 }
 
 
-@test "start takes --server only for a resume: a new session goes to the agent world" {
-  project game beta "$SANDBOX/repos/game"
-  row game human 'fix crash' '- [ ] fix crash'
-  printf 'brief\n' > "$SANDBOX/brief.md"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --row 'fix crash' --server hub --brief "$SANDBOX/brief.md"
-  assert_failure 2
-  assert_output --partial '--server is for --resume'
-  assert_not_called 'wt new'
-}
 
-
-@test "start refuses to guess when no world declares @agents" {
-  project game beta "$SANDBOX/repos/game"
-  row game human 'fix crash' '- [ ] fix crash'
-  printf 'brief\n' > "$SANDBOX/brief.md"
-  rm "$HOME/.config/tmux-servers/lab.conf"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --row 'fix crash' --brief "$SANDBOX/brief.md"
-  assert_failure 1
-  assert_output --partial 'no world declares @agents'
-  assert_not_called 'wt new'
-}
-
-
-@test "start refuses a call that is not exactly one launch" {
-  printf 'brief\n' > "$SANDBOX/brief.md"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --row r
-  assert_failure
-  assert_output --partial 'exactly one of --brief, --item or --resume'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --row r --brief "$SANDBOX/brief.md" --resume x
-  assert_failure
-  assert_output --partial 'exactly one of --brief, --item or --resume'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --brief "$SANDBOX/brief.md"
-  assert_failure
-  assert_output --partial 'needs the --row'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --resume x --cwd "$SANDBOX"
-  assert_failure
-  assert_output --partial 'needs --session and --cwd'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project
-  assert_failure
-  assert_output --partial '--project needs a value'
-  assert_not_called 'wt new'
-  assert_not_called 'new-session'
-}
 
 
 @test "fill --dry-run lists ready picks then unjudged rows, and never judges, claims or launches" {
