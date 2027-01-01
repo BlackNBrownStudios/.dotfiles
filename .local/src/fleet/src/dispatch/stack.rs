@@ -9,9 +9,9 @@ use super::op::{item, json_of, text_out, Ops};
 use super::routing::last_thread;
 use super::sys::{self, TOOL};
 use super::{key_text, ladder};
-use crate::call::{need, say};
-use crate::json::Value;
 use agent_core::forge::remote::{git, url_repo};
+use fleet_base::call::{need, say};
+use fleet_base::json::Value;
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[
@@ -76,13 +76,44 @@ pub(super) struct Base {
     pub why: String,
 }
 
+/// The PR of the item's `stacked_on` (`<item>=<pr>`), empty when it is not stacked.
+pub(super) fn stacked_pr(it: &Value) -> String {
+    let on = key_text(it, "stacked_on");
+    on.split_once('=')
+        .map_or(on.as_str(), |(_, pr)| pr)
+        .to_string()
+}
+
+/// The checkout an item's worktree is cut in, by the project map alone (its paths are the same on
+/// every machine): the PR's repo's for an item stacked on an open PR, else `own`, its project's. None
+/// when the map gives the PR's repo no checkout. The repo is named by a tracker's slug, else by the
+/// checkout's own directory name.
+pub(super) fn cut_dir(map: &Value, it: &Value, own: &str) -> Option<String> {
+    let Some(repo) = repo_of(&stacked_pr(it)) else {
+        return Some(own.to_string());
+    };
+    let named = |s: &str| s.rsplit('/').next().unwrap_or(s).to_lowercase() == repo;
+    let trackers = map.at("trackers").entries();
+    let tracked = trackers.iter().filter(|(_, t)| {
+        let slugs = [t.str_at("github"), t.str_at("forgejo")];
+        slugs.iter().any(|s| !s.is_empty() && named(s))
+    });
+    let mut dirs = tracked
+        .map(|(project, _)| super::trainee_gate::repo_path(map, project))
+        .filter(|d| !d.is_empty());
+    let paths = map.at("paths").entries();
+    dirs.next()
+        .or_else(|| paths.iter().map(|(d, _)| d.clone()).find(|d| named(d)))
+}
+
 /// The head commit of the open PR a validate item reviews (`stacked_on`, agent-queue's review_stack in
 /// src/queue/hold.rs), the base its worktree is cut from, and that PR's checkout when it is another
 /// repo than `cwd`: the head is a commit of the PR's repo, and a validate item lands the PR from its
-/// worktree. None for an item that is not stacked. Exit 1, and the item stays queued, when the head
-/// cannot be read, and 2 when no checkout here holds that PR's repo, which a run pass holds before a
-/// start (own_checkout_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on home-config#1666, was
-/// cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
+/// worktree. On a worker (`host`) `cwd` is already that checkout (startfresh.rs, cut_dir). None for an
+/// item that is not stacked. Exit 1, and the item stays queued, when the head cannot be read, and 2 when
+/// no checkout here holds that PR's repo, which a run pass holds before a start (own_checkout_why). A
+/// worker's `wt new --base` cuts from the head read here. Why: validate-ask-du3ev0 (agent-runtime), stacked on home-config#1666, was cut in its
+/// project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 pub(super) fn stack_base(
     slug: &str,
     project: &str,
@@ -94,16 +125,23 @@ pub(super) fn stack_base(
     if on.is_empty() {
         return Ok(None);
     }
-    if !host.is_empty() {
-        return Err((2, format!("{slug} is stacked on an open PR, which only a worktree here builds on; start it without --host")));
-    }
     let (author, pr) = on.split_once('=').unwrap_or((&on, &on));
     let stacked = format!("{slug} is stacked on {author}'s open PR {pr}");
-    let Some(dir) = stack_dir(pr, project, cwd) else {
+    let dir = match host {
+        "" => stack_dir(pr, project, cwd),
+        _ => Some(cwd.to_string()),
+    };
+    let Some(dir) = dir else {
         let repo = pr.rsplit_once('#').map_or(pr, |(r, _)| r);
         return Err((2, format!("{stacked}, and this machine has no checkout of {repo} to cut its worktree in; it stays queued")));
     };
-    let head = sys::forge_pr(&["view", pr, &dir, "headRefOid", ".headRefOid"], true);
+    // With no checkout of it here, the project map names its forge (agent-core forge ref-forge with no dir).
+    let at = if Path::new(&dir).is_dir() {
+        dir.as_str()
+    } else {
+        ""
+    };
+    let head = sys::forge_pr(&["view", pr, at, "headRefOid", ".headRefOid"], true);
     let sha = head.out.trim_end_matches('\n').to_string();
     if !head.ok() || sha.is_empty() {
         return Err((
@@ -121,9 +159,9 @@ pub(super) fn stack_base(
     Ok(Some(Base { why, sha, cwd }))
 }
 
-/// so_pr_dir's checkout of the PR's repo, or empty when `cwd` is to hold it. None when the ref names
-/// its repo (`<owner>/<repo>#<N>`) and neither holds it: so_pr_dir found none and no remote of `cwd`
-/// has that repo's name. By name alone, as so_pr_dir trusts a checkout (ar-6805): a remote under
+/// forge_pr::pr_dir's checkout of the PR's repo, or empty when `cwd` is to hold it. None when the ref names
+/// its repo (`<owner>/<repo>#<N>`) and neither holds it: forge_pr::pr_dir found none and no remote of `cwd`
+/// has that repo's name. By name alone, as forge_pr::pr_dir trusts a checkout (ar-6805): a remote under
 /// another name (a renamed repo) holds the item until the map names its checkout. A `cwd` with no
 /// remote URL to read counts as holding it, so it moves nothing it cannot tell apart.
 /// Why: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine
@@ -212,7 +250,7 @@ pub(super) fn host_why(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     #[test]
     fn a_full_ref_names_its_repo_and_a_short_one_none() {
@@ -241,12 +279,29 @@ mod tests {
     }
 
     #[test]
-    fn a_stacked_item_never_starts_on_a_worker_and_an_unstacked_one_has_no_base() {
-        let it = json::parse(r#"{"stacked_on":"auth-1=o/r#7"}"#).unwrap();
-        let (rc, why) = stack_base("v", "p", &it, "/x", "razer").err().unwrap();
-        assert_eq!(rc, 2);
-        assert!(why.contains("start it without --host"), "{why}");
+    fn a_stacked_item_is_cut_in_its_pr_s_checkout_by_the_map() {
+        let map = json::parse(
+            r#"{"paths":{"/r/dot":"dot","/r/games":"games","/r/Tools":"t"},"trackers":{"games":{"forgejo":"me/Game"},"bare":{"github":"o/lost"},"note":"x"}}"#,
+        )
+        .unwrap();
+        let cut = |on: &str| {
+            let it = json::parse(&format!(r#"{{"stacked_on":"{on}"}}"#)).unwrap();
+            cut_dir(&map, &it, "/r/dot")
+        };
+        // By a tracker's slug, by the directory's name, and the project's own for a bare number.
+        assert_eq!(cut("a-1=o/game#7").as_deref(), Some("/r/games"));
+        assert_eq!(cut("a-1=o/tools#7").as_deref(), Some("/r/Tools"));
+        assert_eq!(cut("a-1=#7").as_deref(), Some("/r/dot"));
+        assert_eq!(cut("").as_deref(), Some("/r/dot"));
+        // NEGATIVE CONTROL: a repo with no path, tracked or not, has none.
+        assert_eq!(cut("a-1=o/lost#7"), None);
+        assert_eq!(cut("a-1=o/harness#7"), None);
+    }
+
+    #[test]
+    fn an_unstacked_item_has_no_base_on_a_worker_either() {
         let it = json::parse("{}").unwrap();
+        assert!(matches!(stack_base("v", "p", &it, "/x", ""), Ok(None)));
         assert!(matches!(stack_base("v", "p", &it, "/x", "razer"), Ok(None)));
     }
 

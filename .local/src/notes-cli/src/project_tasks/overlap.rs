@@ -59,7 +59,7 @@ fn bare_names(line: &str) -> Words {
 /// like `platform` is no [`names`] unit, so the repo is read here: the last word before `PR` in the last such
 /// group, so `(the platform PR)` reads as `platform`. A row naming no repo is never told apart by this.
 fn target_repo(line: &str) -> Option<String> {
-    let title = projects::row_title(line).to_lowercase();
+    let title = crate::md::row_title(line).to_lowercase();
     title.rsplit('(').find_map(|part| {
         let group = part.split(')').next()?;
         let repo = group.strip_suffix(" pr")?.split_whitespace().next_back()?;
@@ -103,7 +103,7 @@ pub(super) fn candidates(content: &str, text: &str) -> Vec<(usize, String)> {
 /// `<bin> <args>` run once: its exit code and stdout when the code is one of `ok`, else why not
 /// (the last line of its stderr, or why it could not start). Every question notes asks agent-queue.
 pub(super) fn ask_queue(bin: &str, args: &[String], ok: &[i32]) -> Result<(i32, String)> {
-    let out = std::process::Command::new(bin).args(args).output()?;
+    let out = fleet_base::output(std::process::Command::new(bin).args(args))?;
     match out.status.code().filter(|c| ok.contains(c)) {
         Some(c) => Ok((c, String::from_utf8_lossy(&out.stdout).into_owned())),
         None => {

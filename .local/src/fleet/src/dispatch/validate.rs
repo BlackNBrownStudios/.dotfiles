@@ -13,9 +13,9 @@
 //! `validate_slug` is the one name of a validate item, which a landing (`land::gate::review`) names it by too.
 
 use super::sys::{call_ran, last_line, logline, queue, show, split_ref, TOOL};
-use crate::call::say;
 use crate::dispatch::{key_text, shell_text};
-use crate::json::Value;
+use fleet_base::call::say;
+use fleet_base::json::Value;
 
 /// The bash verb's refusal of a call it cannot read: a shell's usage exit.
 const EX_ARGS: i32 = 2; // mechanism: cmd_validate's `return 2`, which agent-land's validate gate reads
@@ -82,6 +82,15 @@ fn is_head(h: &str) -> bool {
     (8..=40).contains(&h.len()) && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// The review's tags: it lands the author's PR, so it needs the workflow scope when the author's item did.
+fn tags(author: &Value) -> &'static str {
+    if super::pace::has_tag(author, "needs:workflow-scope") {
+        "validate needs:workflow-scope"
+    } else {
+        "validate"
+    }
+}
+
 /// File the review item: 0 once filed or live already, 1 with the line saying why not.
 fn file(a: &Ask) -> i32 {
     let Some(it) = show(&a.slug) else {
@@ -115,7 +124,7 @@ fn file(a: &Ask) -> i32 {
         "--priority",
         "high",
         "--tags",
-        "validate",
+        tags(&it),
         "--from",
         "auto:validate",
         "--title",
@@ -163,7 +172,7 @@ pub fn validate_slug(item: &str, head: &str) -> String {
 
 /// The first 6 hex of `sha1sum <<<"$1"`: the text's SHA-1 with the newline a here-string adds.
 pub fn hash6(s: &str) -> String {
-    crate::sha1::hex(format!("{s}\n").as_bytes())[..6].to_string()
+    fleet_base::sha1::hex(format!("{s}\n").as_bytes())[..6].to_string()
 }
 
 /// ` --plan <file> --phase '<line>'` when the item holds one open phase of a plan, else nothing.
@@ -227,7 +236,7 @@ pub fn brief(a: &Ask, vslug: &str, land: &str) -> String {
         "This is agent-queue item {vslug}: a review by a second agent of PR {pr}, the work of queue item {slug}, before it lands. It needs one ({why}), so agent-land merges it only on your pass, posted as the `review` commit status on its head. You did not write it: review it as a stranger, and do not fix it yourself; the author makes any fix.\n\n\
          {}\n\
          3. Judge the design too: does the diff fix the cause in the module that owns it, or special-case where it surfaced? A shortcut the PR body does not name, with the board row that replaces it, is a finding. Pass only when the diff does what its item asks, correctly, with no finding left unanswered; else fail.\n\
-         4. From this worktree, run `agent-land {n} --repo {repo} --item {slug}{land}{part} --verdict <pass|fail> --note \"<what you checked, or the findings, on one line>\"`. It posts your verdict as the `review` status on the head (the only way to post it); on a pass it then merges the PR and closes {slug}, on a fail it leaves the PR open and sends {slug} back to the queue with your note. Add `--body-only` to a fail when every finding is in the PR body's text and none is in the diff: the author then clears it by editing the body, with no new head.\n\
+         4. From this worktree, run `agent-land {n} --repo {repo} --item {slug}{land}{part} --verdict <pass|fail> --note \"<what you checked, or the findings, on one line>\"`. It posts your verdict as the `review` status on the head (the only way to post it); on a pass it then merges the PR and closes {slug}, or puts the PR in its base's merge queue and exits 6 (dispatch closes {slug} once it merged; wait for nothing), on a fail it leaves the PR open and sends {slug} back to the queue with your note. Add `--body-only` to a fail when every finding is in the PR body's text and none is in the diff: the author then clears it by editing the body, with no new head.\n\
          5. Run `agent-queue move {vslug} done --status ok --why \"review verdict posted on PR {pr}, no PR of its own\"`, then wind down.\n",
         read_steps(a)
     )
@@ -236,7 +245,7 @@ pub fn brief(a: &Ask, vslug: &str, land: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const HEAD: &str = "0123456789abcdef";
 
@@ -264,6 +273,16 @@ mod tests {
             format!("{pre}01234567")
         );
         assert_eq!(validate_slug("crit", ""), "validate-crit-");
+    }
+
+    #[test]
+    fn a_review_needs_the_workflow_scope_when_its_author_did() {
+        let of = |t: &str| tags(&fleet_base::json::parse(&format!(r#"{{"tags":"{t}"}}"#)).unwrap());
+        assert_eq!(
+            of("tier3 needs:workflow-scope"),
+            "validate needs:workflow-scope"
+        );
+        assert_eq!(of("tier3 needs:cluster"), "validate");
     }
 
     #[test]
@@ -324,7 +343,7 @@ mod tests {
             "# P\n\n## Phases\n- [x] one done\n- [ ] it's two\n- [ ] three\n",
         );
         let it = |ph: &str| {
-            crate::json::parse(&format!(r#"{{"plan":"{}","phases":{ph}}}"#, plan.display()))
+            fleet_base::json::parse(&format!(r#"{{"plan":"{}","phases":{ph}}}"#, plan.display()))
                 .unwrap()
         };
         assert_eq!(

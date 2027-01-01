@@ -1,6 +1,6 @@
 //! A dotfiles item is split across the two repos, and the other half may be pushed with no PR yet, which no open-PR
 //! search sees. So before a full landing, a branch named for the item (<item> or <item>-*) on the pair checkout's origin
-//! with no PR in any state (forge-pr branch-prs reads the forge live) refuses it: the landing would close the item and its
+//! with no PR in any state (agent-core forge branch-prs reads the forge live) refuses it: the landing would close the item and its
 //! private queue doc turns red until that half lands. Why: ar-8413 closed on public #5420 while its private half sat on
 //! ar-8413-compact-bound with no PR, so queue doc stayed red on every private PR until #385 merged it (2026-12-10,
 //! ar-8778). A pair checkout that is absent is said and skipped; one whose origin or PRs cannot be read refuses, as every
@@ -14,8 +14,8 @@ use std::process::{Command, Stdio};
 
 use super::ctx::{git, opt, out_or_why, run, Ctx};
 use super::{die, hold, Gate};
-use crate::json::{self, Value};
 use crate::land::plumb::lastline;
+use fleet_base::json::{self, Value};
 
 // gate: al-split-gate
 pub fn gate(c: &Ctx) -> Gate {
@@ -66,7 +66,7 @@ fn is_repo_root(dir: &str) -> bool {
 /// The branch an `ls-remote` line names, when it is named for ITEM. ls-remote matches a pattern against the tail of a
 /// ref, so wip/<item> and the like come back too.
 fn branch<'a>(line: &'a str, item: &str) -> Option<&'a str> {
-    let b = crate::field(line, 1).strip_prefix("refs/heads/")?;
+    let b = fleet_base::field(line, 1).strip_prefix("refs/heads/")?;
     let rest = b.strip_prefix(item)?;
     (rest.is_empty() || rest.starts_with('-')).then_some(b)
 }
@@ -74,16 +74,10 @@ fn branch<'a>(line: &'a str, item: &str) -> Option<&'a str> {
 /// PAIR's heads named for the item, and the PR store that stands in for its forge when they are the cached ones.
 fn heads(c: &Ctx, pair: &str) -> Gate<(String, Option<String>)> {
     let item = &c.item;
-    let mut ls = Command::new("git");
-    ls.args([
-        "-C",
+    let mut ls = agent_core::forge::remote::git_cmd(
         pair,
-        "ls-remote",
-        "--heads",
-        "origin",
-        item,
-        &format!("{item}-*"),
-    ]);
+        &["ls-remote", "--heads", "origin", item, &format!("{item}-*")],
+    );
     let why = match out_or_why(&mut ls) {
         Ok(out) => return Ok((out, None)),
         Err(e) => e,
@@ -173,7 +167,7 @@ mod tests {
 
     #[test]
     fn a_directory_inside_a_checkout_is_not_its_root() {
-        let s = crate::test_util::Scratch::new("gate-pair");
+        let s = fleet_base::test_util::Scratch::new("gate-pair");
         let top = s.0.to_string_lossy().to_string();
         assert!(!is_repo_root(&top));
         git(&["init", "-q", &top]).unwrap();

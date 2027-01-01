@@ -37,7 +37,7 @@ const WOFF2: &str = "font/woff2";
 /// (`../../web-kit`, shared with every kblab site), served flat beside agent-web's own.
 /// ui.js is the shared helpers, query.js the one read layer, md.js the markdown renderer,
 /// app.js the open session and the event stream, sessions.js the Sessions table, waiting.js the answer cards, cards.js the status card the
-/// Overview draws, home.js the Home tab; each other script is one board tab.
+/// opening.js draws on Overview, Agents and Ops; home.js draws Work's Home.
 const FILES: &[(&str, &str, &[u8])] = &[
     (
         "tokens.css",
@@ -68,7 +68,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("waiting.js", JS, include_bytes!("../static/waiting.js")),
     ("cards.js", JS, include_bytes!("../static/cards.js")),
     ("home.js", JS, include_bytes!("../static/home.js")),
-    ("overview.js", JS, include_bytes!("../static/overview.js")),
+    ("opening.js", JS, include_bytes!("../static/opening.js")),
     ("outbox.js", JS, include_bytes!("../static/outbox.js")),
     ("triage.js", JS, include_bytes!("../static/triage.js")),
     ("watch.js", JS, include_bytes!("../static/watch.js")),
@@ -98,6 +98,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("queue.js", JS, include_bytes!("../static/queue.js")),
     ("board.js", JS, include_bytes!("../static/board.js")),
     ("tasks.js", JS, include_bytes!("../static/tasks.js")),
+    ("task.js", JS, include_bytes!("../static/task.js")),
     ("ladder.js", JS, include_bytes!("../static/ladder.js")),
     (
         "departments.js",
@@ -184,15 +185,13 @@ fn page(nav: &str, brand: &str, meta: &str, title: &str) -> String {
 /// With `only` a site id (a host of the site list), the switcher above names the site, so its tabs
 /// sit under their category headings (`Tab.group`), and the
 /// tabs of the other sites stay in the page (app.js wires every tab) but hidden, with no heading.
-/// A tab whose id is the site's (kblab, the Overview) is hidden too, to avoid repeating the site
-/// name. The switcher opens the site's first tab.
+/// Home leads each site's tabs; the switcher opens it.
 /// With no site (a bare router, no switcher) every tab shows under its site's heading.
 fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
     let (mut site, mut group) = ("", "");
-    for t in &hub_core::layout::TABS {
-        // Keep the site name from appearing twice in its navigation.
-        let shown = only.is_none_or(|o| o == t.site && t.id != t.site);
+    for t in hub_core::layout::web_tabs() {
+        let shown = only.is_none_or(|o| o == t.site);
         let head = match only {
             None if t.site != site => site_heading(t.site),
             Some(_) if shown && (t.site != site || t.group != group) => {
@@ -294,7 +293,7 @@ pub fn site_name(site: Option<&crate::sites::Site>) -> String {
 }
 
 /// The nav's first group: a `.kb-site` link to each site of `list`, the one `id` names marked
-/// `aria-current` (web-kit README, Site switcher). Its name is the `layout::SITES` title, so the
+/// `aria-current` (web-kit CONTRACT.md, Site switcher). Its name is the `layout::SITES` title, so the
 /// front reads Overview, not the brand.
 fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String {
     let mut html = String::from("<div class=\"kb-group\">Sites</div>\n");
@@ -448,45 +447,6 @@ mod tests {
     }
 
     #[test]
-    fn the_fleet_headers_are_hub_cores_columns() {
-        // Rule 8: the Runners table draws the columns hub_core::fleet::who sorts and filters.
-        use hub_core::table::Row;
-        let at = FLEET_JS
-            .find("const FLEET_COLS = {")
-            .expect("no FLEET_COLS");
-        let body = &FLEET_JS[at..at + FLEET_JS[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        assert_eq!(keys, hub_core::fleet::who::Who::COLUMNS);
-    }
-
-    #[test]
-    fn the_runner_page_headers_are_hub_cores_columns() {
-        // Rule 8: each list on a runner's page draws the columns hub_core sorts and filters, in
-        // its order; the runs leave out what every row of one runner shares (its name, source, host).
-        use hub_core::fleet::{Call, Cell, Outcome, Score};
-        use hub_core::table::Row;
-        let keys = |name: &str| col_keys(FLEET_JS, &format!("const {name} = {{"));
-        assert_eq!(keys("ACT_COLS"), Outcome::COLUMNS);
-        assert_eq!(keys("CALL_COLS"), Call::COLUMNS);
-        assert_eq!(keys("EVAL_COLS"), Score::COLUMNS);
-        assert_eq!(keys("CELL_COLS"), Cell::COLUMNS);
-        let runs = keys("RUNS_COLS");
-        let job: Vec<&str> = hub_core::jobs::Job::COLUMNS
-            .iter()
-            .copied()
-            .filter(|c| runs.contains(c))
-            .collect();
-        assert_eq!(
-            runs, job,
-            "every run column is the Job table's, in its order"
-        );
-    }
-
-    #[test]
     fn the_project_headers_are_hub_cores_columns() {
         // Rule 8, as above; `"7d"` is a quoted key, so quotes come off each key here.
         use hub_core::table::Row;
@@ -619,8 +579,7 @@ mod tests {
     fn the_flow_page_is_one_table_under_the_rail() {
         // The rail picks a state and one table lists it: Work keeps the rail, that table, the
         // inbox's waiting lines, the candidates, the intake and dispatch link panels and the
-        // intake trace under the intake panel; Stats the figures (P2 of
-        // we-ned-stats-on-composed-thunder.md).
+        // intake trace under the intake panel; Stats the figures.
         let tab = hub_core::layout::resolve("flow").expect("flow");
         let work = [
             "flow",
@@ -654,7 +613,7 @@ mod tests {
         assert!(!page.contains(NAV_MARK), "the nav mark was not filled");
         let mut at = 0;
         let mut site = "";
-        for t in &hub_core::layout::TABS {
+        for t in hub_core::layout::web_tabs() {
             if t.site != site {
                 site = t.site;
                 if let Some(h) = site_heading(site) {
@@ -675,8 +634,7 @@ mod tests {
     fn a_site_page_lists_its_tabs_under_their_category_headings() {
         // docs/dashboards.md Sidebar: on a site's host the switcher names the site, then its tabs
         // follow under their `Tab.group` headings in layout order, with no heading repeating the
-        // site's name and no heading for another site's hidden tabs. Agents has no root tab (P4 of
-        // after-teh-kblab-refafotdc-cached-teacup.md): the switcher opens Flow.
+        // site's name and no heading for another site's hidden tabs. Home leads the site's tabs.
         let list = crate::sites::SiteList::parse(crate::sites::TEST_LIST, "https").unwrap();
         let page = index_for(&list, "agents", None);
         let nav = &page[page
@@ -690,8 +648,8 @@ mod tests {
         let mut at = 0;
         let mut group = "";
         assert!(
-            !page.contains("id=\"tab-agents\"") && !page.contains("id=\"tab-ops\""),
-            "the retired roots have no button"
+            page.contains("id=\"tab-agents\"") && page.contains("id=\"tab-ops\""),
+            "each site has a Home button"
         );
         assert_eq!(
             hub_core::layout::site_tabs("agents").next().map(|t| t.id),
@@ -794,22 +752,6 @@ mod tests {
     /// link shapes, the health words and the tile labels are written once, in hub_core, and these
     /// are what it writes. Infra's view-key prefixes are written once in infra.rs.
     fn generated() -> Vec<(&'static str, &'static str, String)> {
-        let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
-            hub_core::layout::TABS
-                .iter()
-                .map(f)
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let tab_names = tabs(|t| format!("\"{}\"", t.id));
-        let tab_site = tabs(|t| format!("\"{}\": \"{}\"", t.id, t.site));
-        // forecast was only ever a TUI tab; the web never had it.
-        let retired = hub_core::layout::RETIRED
-            .iter()
-            .filter(|(old, _)| *old != "forecast")
-            .map(|(old, new)| format!("\"{old}\": \"{new}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
         let moved = moved_lines();
         let kinds = hub_core::links::web_templates()
             .iter()
@@ -822,21 +764,56 @@ mod tests {
             .map(|k| format!("\"{k}\""))
             .join(", ");
         [
-            ("app.js", "TAB_NAMES", format!("[{tab_names}]")),
-            ("app.js", "TAB_SITE", format!("{{ {tab_site} }}")),
-            ("app.js", "RETIRED_TABS", format!("{{ {retired} }}")),
             ("app.js", "MOVED", format!("{{\n{moved}}}")),
             ("ui.js", "LINK_KINDS", format!("{{ {kinds} }}")),
             ("ui.js", "TONE_WORD", format!("{{ {tone_word} }}")),
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
+            (
+                "triage.js",
+                "TRI_TRACE_DAYS",
+                hub_core::intake_trace::DAYS_MAX.to_string(),
+            ),
         ]
         .into_iter()
+        .chain(layout_consts())
         .chain(pre_consts())
         .chain(view_keys())
         .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
         .collect()
+    }
+
+    fn layout_consts() -> impl Iterator<Item = (&'static str, &'static str, String)> {
+        let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
+            hub_core::layout::web_tabs()
+                .map(|t| f(&t))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let tab_names = tabs(|t| format!("\"{}\"", t.id));
+        let tab_site = tabs(|t| format!("\"{}\": \"{}\"", t.id, t.site));
+        // forecast was only ever a TUI tab; the web never had it.
+        let retired = hub_core::layout::RETIRED
+            .iter()
+            .filter(|(old, _)| {
+                *old != "forecast" && !hub_core::layout::web_tabs().any(|t| t.id == *old)
+            })
+            .map(|(old, new)| format!("\"{old}\": \"{new}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let homes = hub_core::layout::SITES
+            .iter()
+            .map(|s| format!("\"{}\": \"{}\"", s.id, s.opening))
+            .collect::<Vec<_>>()
+            .join(", ");
+        [
+            ("app.js", "SITE_HOME", format!("{{ {homes} }}")),
+            ("app.js", "TAB_NAMES", format!("[{tab_names}]")),
+            ("app.js", "TAB_SITE", format!("{{ {tab_site} }}")),
+            ("app.js", "RETIRED_TABS", format!("{{ {retired} }}")),
+        ]
+        .into_iter()
     }
 
     /// One table's view-key prefix a script names as a string constant.
@@ -875,7 +852,7 @@ mod tests {
             (
                 "fleet.js",
                 "RUNNER_TABLES",
-                prefixes(&crate::fleet::RUNNER_TABLES),
+                prefixes(&hub_core::fleet::page::RUNNER_TABLES),
             ),
         ]
     }
@@ -898,7 +875,7 @@ mod tests {
 
     #[test]
     fn the_mirrored_declarations_are_what_hub_core_writes() {
-        // docs/dashboards.md rule 8: hub_core::layout's tabs, retired names and moved sections,
+        // docs/dashboards.md rule 8: hub_core::layout's tabs, old names and moved sections,
         // and hub_core::links' address shapes, are written into app.js and ui.js by this test.
         // `AGENT_WEB_REGEN=1 cargo test the_mirrored_declarations` rewrites them; without it a
         // declaration that differs fails, so a change in hub-core is one command in the PR.
@@ -1050,16 +1027,6 @@ mod tests {
                 assert!(drawn, "no script draws {s}");
             }
         }
-    }
-
-    #[test]
-    fn the_coverage_headers_are_hub_cores_columns() {
-        // Rule 8: Coverage draws every column hub_core::departments::Product sorts and filters.
-        use hub_core::table::Row;
-        assert_eq!(
-            col_keys(include_str!("../static/departments.js"), "const C_COLS = {"),
-            hub_core::departments::Product::COLUMNS
-        );
     }
 
     /// Each section of a tab with inner tabs is put in its inner tab's group by the tab's page.
@@ -1250,7 +1217,13 @@ mod tests {
                 .position(|x| x.ends_with(s))
                 .unwrap_or_else(|| panic!("{s} not loaded"))
         };
-        for script in ["/alerts.js", "/triage.js", "/intake.js", "/dispatch.js"] {
+        for script in [
+            "/alerts.js",
+            "/triage.js",
+            "/intake.js",
+            "/dispatch.js",
+            "/fleet.js",
+        ] {
             assert!(at("/page.js") < at(script), "page.js must precede {script}");
         }
     }

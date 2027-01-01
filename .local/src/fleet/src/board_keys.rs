@@ -1,7 +1,19 @@
 //! board-keys.sh's watch-key facts, shared by the red routes (bench) and the shepherd's infra
 //! sample.
 
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
+use fleet_base::var;
+
+/// board-keys.sh's default KPI_BOARD, the board fleet-triage files its keyed rows on, read at build time as the EREs are.
+pub const KPI_BOARD: &str = env!("FLEET_KPI_BOARD");
+
+/// KPI_BOARD as the environment sets it, else its default: a timer sets none, and read bare it was no board, so the
+/// fill took triage's reds with no cause tag (ar-13060).
+pub fn kpi_board() -> String {
+    Some(var("KPI_BOARD"))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| KPI_BOARD.to_string())
+}
 
 /// board-keys.sh's WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE, read from it at build time (build.rs).
 pub const WATCH_KEY_ERE: &str = env!("FLEET_WATCH_KEY_ERE");
@@ -17,6 +29,17 @@ pub const SHAPE_TAG_ERE: &str = env!("FLEET_SHAPE_TAG_ERE");
 pub const NOTES_ADD_TWIN: i32 = 3; // mechanism: notes ptask add
 pub const NOTES_ADD_OUTBOX: i32 = 4; // mechanism: notes ptask add
 pub const NOTES_ADD_GATED: i32 = 6; // mechanism: notes ptask add
+
+/// The words between a watch's name and the day in its ERROR row's title (bench routes watch_error_title).
+pub const WATCH_ERROR: &str = "errored since";
+
+/// Whether a row key or title is a watch's ERROR row (bench routes watch_error_title); here so triage and the queue's
+/// red close read one spelling.
+pub fn is_error_key(key: &str) -> bool {
+    key.strip_prefix("check(watch): ")
+        .and_then(|r| r.split_once(' '))
+        .is_some_and(|(_, rest)| rest.starts_with(WATCH_ERROR))
+}
 
 /// key_watch by `ere` (WATCH_KEY_ERE), for a caller with no Routes: group 2, else 3.
 pub fn key_watch(ere: &Ere, key: &str) -> Option<String> {
@@ -87,6 +110,18 @@ pub fn key_cause(key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls;
+
+    /// A timer sets no KPI_BOARD, and dispatch read that as no board at all (ar-13060).
+    #[test]
+    fn the_board_is_its_default_when_the_environment_has_none() {
+        let s = calls::Script::new();
+        s.env("KPI_BOARD", "");
+        assert_eq!(kpi_board(), "agent-runtime");
+        // NEGATIVE CONTROL: a board the environment names is the board
+        s.env("KPI_BOARD", "game");
+        assert_eq!(kpi_board(), "game");
+    }
 
     #[test]
     fn key_cause_escapes_as_board_keys_sh_does() {

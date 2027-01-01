@@ -15,11 +15,10 @@
 //! carries its `#why/` and priority only there: its filed event holds the line as the outbox wrote
 //! it, ar-8777). Tags only ever add from such a line.
 
-use super::churn::set;
 use super::events::{id_num, row_source};
 use super::items::{self, Outcomes};
 use super::kpi::{ratio, round_to};
-use crate::json::{self, Value};
+use fleet_base::json::{self, set, Value};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -764,7 +763,7 @@ pub fn table(j: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn vals(lines: &[&str]) -> Vec<Value> {
         lines.iter().map(|l| json::parse(l).unwrap()).collect()

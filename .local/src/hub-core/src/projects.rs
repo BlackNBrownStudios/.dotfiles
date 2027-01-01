@@ -53,15 +53,7 @@ pub struct Progress {
     pub filed_weight_28d: u32,
 }
 
-/// The work standing before a targeted version ships, as notes-cli sums it (`TargetWork`
-/// there): the open version and every later one up to the target.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TargetWork {
-    pub open_weight: u32,
-    pub closed_weight_28d: u32,
-    pub filed_weight_28d: u32,
-}
+pub use agent_core::board_feed::{LastWindow, TargetWork};
 
 /// The open version's release window as notes-cli counts it against its `## Committed` snapshot
 /// (`window::OpenWindow` there): the sprint the card scores. `open` is the committed rows still
@@ -99,15 +91,6 @@ impl Window {
     pub fn open_weight(&self) -> u32 {
         self.open_weight.max(self.open)
     }
-}
-
-/// The last cut's window score, the `## Score` line of its `sprints/` file (`window::LastWindow`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LastWindow {
-    pub version: String,
-    #[serde(deserialize_with = "crate::display::read::note")]
-    pub line: Shown,
 }
 
 /// One row of `notes projects --stats --json`: the fields a card shows. agent-web keeps a read of
@@ -361,7 +344,7 @@ pub fn stats(runner: &dyn Runner) -> Result<Vec<Stats>, String> {
 /// This machine's own notes profile (`notes config --machine-profile`), which decides whether a
 /// work project is listed here; `personal` when notes cannot say, so a box without notes hides
 /// work rather than listing it, and says so on stderr (the same fallback as
-/// `project_machine_profile` in project-name.sh).
+/// `agent-core project machine-profile`).
 pub fn machine_profile(runner: &dyn Runner) -> String {
     let out = runner.run(&["notes".into(), "config".into(), "--machine-profile".into()]);
     out.ok()
@@ -594,7 +577,6 @@ impl crate::table::Row for Card {
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["state", "stage", "open"];
     const STATUS: &'static str = "state";
-    const TONES: &'static [(&'static str, Level)] = STATE_TONES;
 
     fn val(&self, col: &str) -> Val {
         let num = |n: Option<u32>| n.map_or(Val::None, |n| Val::Num(f64::from(n)));
@@ -1054,60 +1036,11 @@ pub fn build(
     let labs: Vec<&str> = stats.iter().map(|s| s.project.as_str()).collect();
     let today = now.with_timezone(&chrono::Local).date_naive();
     let mut cards: Vec<Card> = stats.iter().map(|s| Card::from_stats(s, today)).collect();
-    let at = |cards: &mut Vec<Card>, name: &str| cards.iter().position(|c| c.project == name);
     if let Some(f) = feed {
-        for p in &f.projects {
-            if let Some(c) = cards
-                .iter_mut()
-                .find(|c| c.project == p.project && c.profile == p.profile)
-            {
-                c.inbox = p.inbox;
-                c.agent_tiers = Some(crate::tasks::Tiers::of(p));
-            }
-        }
-        for r in &f.rows {
-            let Some(p) = r.project.as_deref() else {
-                continue;
-            };
-            let Some(c) = cards
-                .iter_mut()
-                .find(|c| c.project == p && c.profile == r.profile)
-            else {
-                continue;
-            };
-            c.requested += usize::from(r.requested);
-            if in_open(r, c) {
-                c.doing += usize::from(r.doing());
-                c.hot += usize::from(r.hot());
-            }
-        }
+        add_feed(&mut cards, f);
     }
     if let Some(q) = queue {
-        out.errors.extend(q.errors.iter().cloned());
-        let by_slug: HashMap<&str, &Item> = q.items.iter().map(|i| (i.slug.as_str(), i)).collect();
-        for r in home::running(state, q, feed) {
-            let item = by_slug[r.slug.as_str()];
-            match owner(item, &labs).and_then(|o| at(&mut cards, &o)) {
-                Some(k) => cards[k].running.push(r),
-                None => out.unlinked.push(unlinked(&r.project, r.title.full())),
-            }
-        }
-        let midnight = crate::text::local_day_start(now.timestamp());
-        let mut closed: HashMap<usize, Vec<&Item>> = HashMap::new();
-        for i in q.items.iter().filter(|i| i.state == State::Done) {
-            if let Some(k) = owner(i, &labs).and_then(|o| at(&mut cards, &o)) {
-                closed.entry(k).or_default().push(i);
-            }
-        }
-        for (k, items) in closed {
-            cards[k].today = crate::queue::done_today(items, midnight);
-        }
-        for i in q.items.iter().filter(|i| i.state == State::Queued) {
-            match owner(i, &labs).and_then(|o| at(&mut cards, &o)) {
-                Some(k) => cards[k].count_queued(i, now),
-                None => out.unlinked.push(unlinked(&i.project, &i.title())),
-            }
-        }
+        add_queue(&mut out, &mut cards, &labs, (state, q, feed), now);
     }
     // The rule counts what is in flight, so an unread queue states no card (each surface draws
     // `-`) rather than calling an active project idle.
@@ -1129,6 +1062,77 @@ pub fn build(
     out
 }
 
+fn card_at(cards: &[Card], name: &str) -> Option<usize> {
+    cards.iter().position(|c| c.project == name)
+}
+
+/// The feed's inbox and tiers per project, and its rows' requested, DOING and HOT counts.
+fn add_feed(cards: &mut [Card], f: &Feed) {
+    for p in &f.projects {
+        if let Some(c) = cards
+            .iter_mut()
+            .find(|c| c.project == p.project && c.profile == p.profile)
+        {
+            c.inbox = p.inbox;
+            c.agent_tiers = Some(crate::tasks::Tiers::of(p));
+        }
+    }
+    for r in &f.rows {
+        let Some(p) = r.project.as_deref() else {
+            continue;
+        };
+        let Some(c) = cards
+            .iter_mut()
+            .find(|c| c.project == p && c.profile == r.profile)
+        else {
+            continue;
+        };
+        c.requested += usize::from(r.requested);
+        if in_open(r, c) {
+            c.doing += usize::from(r.doing());
+            c.hot += usize::from(r.hot());
+        }
+    }
+}
+
+/// The queue's running, done today and queued items on the card of the lab that owns each; one
+/// no card owns goes to the unlinked list. `read` is the state, queue and feed `home::running`
+/// joins.
+fn add_queue(
+    out: &mut Projects,
+    cards: &mut [Card],
+    labs: &[&str],
+    read: (&Value, &Queue, Option<&Feed>),
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    let (state, q, feed) = read;
+    out.errors.extend(q.errors.iter().cloned());
+    let by_slug: HashMap<&str, &Item> = q.items.iter().map(|i| (i.slug.as_str(), i)).collect();
+    for r in home::running(state, q, feed) {
+        let item = by_slug[r.slug.as_str()];
+        match owner(item, labs).and_then(|o| card_at(cards, &o)) {
+            Some(k) => cards[k].running.push(r),
+            None => out.unlinked.push(unlinked(&r.project, r.title.full())),
+        }
+    }
+    let midnight = crate::text::local_day_start(now.timestamp());
+    let mut closed: HashMap<usize, Vec<&Item>> = HashMap::new();
+    for i in q.items.iter().filter(|i| i.state == State::Done) {
+        if let Some(k) = owner(i, labs).and_then(|o| card_at(cards, &o)) {
+            closed.entry(k).or_default().push(i);
+        }
+    }
+    for (k, items) in closed {
+        cards[k].today = crate::queue::done_today(items, midnight);
+    }
+    for i in q.items.iter().filter(|i| i.state == State::Queued) {
+        match owner(i, labs).and_then(|o| card_at(cards, &o)) {
+            Some(k) => cards[k].count_queued(i, now),
+            None => out.unlinked.push(unlinked(&i.project, &i.title())),
+        }
+    }
+}
+
 /// The most characters of a last cut's line `summary` keeps, so its first line fits a phone's row.
 const LAST_CUT_CHARS: usize = 24; // mechanism: the width of a phone's row, no operator choice
 
@@ -1141,7 +1145,7 @@ pub fn summary(c: &Card) -> Vec<String> {
     let window = match (&c.window, &c.last_window) {
         (Some(_), _) => format!("window {}", window_words(c)),
         (None, Some(l)) => {
-            let line = crate::text::cap(l.line.full(), LAST_CUT_CHARS);
+            let line = crate::text::cap(&l.line, LAST_CUT_CHARS);
             format!("{NO_WINDOW} (last {}: {line})", l.version)
         }
         (None, None) => NO_WINDOW.to_string(),
@@ -1196,8 +1200,9 @@ pub fn flight_line(c: &Card) -> crate::count_line::CountLine {
     use crate::links::{Kind, Link};
     let n = c.running.len();
     crate::count_line::CountLine::new(
-        format!("In flight: {n} running -> Flow (project:{})", c.project),
+        "In flight",
         n,
+        format!("running -> Flow (project:{})", c.project),
         crate::vocab::Level::Neutral,
         Link::to(Kind::ProjectQueue, &c.project),
     )
@@ -1237,7 +1242,7 @@ pub fn fleet_state() -> Value {
 pub fn gather() -> Projects {
     let runner = crate::session_actions::System;
     // The cards join only the queue's items, so its stats (about 0.9 s) are not read, and the
-    // three reads run at once: the anchor's Stop hook waits on this (regen-anchor.sh).
+    // three reads run at once: the anchor's Stop hook waits on this (`sessions anchor`).
     let (gathered, feed) = std::thread::scope(|s| {
         let feed = s.spawn(|| crate::tasks::feed(&runner).ok());
         let gathered = gather_read(&runner);
@@ -1389,7 +1394,6 @@ pub fn to_json(p: &Projects) -> Value {
             j["window_share"] = window_share(c).into();
             j["due_cell"] = due_cell(c).into();
             j["counts"] = counts(c).into();
-            j["version_lines"] = c.versions.iter().map(version_words).collect();
             j["in_flight"] = c.in_flight().into();
             j["net7d_cell"] = net_cell(c).into();
             j["growing"] = c.growing().into();

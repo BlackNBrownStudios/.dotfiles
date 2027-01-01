@@ -1,6 +1,7 @@
 //! release roadmap, sprint pages and project stats
 
 use super::*;
+use agent_core::board_feed::{LastWindow, TargetWork};
 
 /// `notes projects --version-of <name>` - print the version currently OPEN: what the
 /// project is working towards. NOT the last version shipped. With `--cut`, the number a
@@ -320,7 +321,7 @@ pub(super) struct ProjectStats {
     /// recorded. JSON only.
     pub(super) window: Option<crate::window::OpenWindow>,
     /// The last cut's `## Score` line; null when that cut had no snapshot. JSON only.
-    pub(super) last_window: Option<crate::window::LastWindow>,
+    pub(super) last_window: Option<LastWindow>,
     /// `[projects] idle_days`: days with no close before the hub reads the project as idle.
     /// JSON only.
     pub(super) idle_days: i64,
@@ -496,66 +497,55 @@ pub(crate) struct Progress {
     /// The weight of this version's rows filed in the last 28 days (`filed:` or `#cMMDD`):
     /// scope growth, read beside `closed_weight_28d` before trusting an ETA.
     pub filed_weight_28d: u32,
-    /// The same rows split by row type ([`ROW_TYPES`], or [`UNTYPED`]). Bugs are `fix`.
+    /// The same rows split by row type ([`md::ROW_TYPES`], or [`md::UNTYPED`]). Bugs are `fix`.
     pub by_kind: std::collections::BTreeMap<String, KindCount>,
     /// The rows counted above, one each; only `--roadmap --json` prints them, per release.
     #[serde(skip)]
     pub rows: Vec<LeafRow>,
 }
 
-/// The work standing before a targeted version ships: the open version and every later one up
-/// to and including the target, both lanes, as weights. What hub-core's net-rate ETA divides
-/// (`projects::on_time`): open weight over closes minus filings per 28 days.
-#[derive(Debug, Default, PartialEq, serde::Serialize)]
-pub(crate) struct TargetWork {
-    pub open_weight: u32,
-    pub closed_weight_28d: u32,
-    pub filed_weight_28d: u32,
+/// `w` plus `p`'s open, closed and filed weight.
+fn add_progress(w: &mut TargetWork, p: &Progress) {
+    w.open_weight += p.open_weight;
+    w.closed_weight_28d += p.closed_weight_28d;
+    w.filed_weight_28d += p.filed_weight_28d;
 }
 
-impl TargetWork {
-    pub(super) fn add(&mut self, p: &Progress) {
-        self.open_weight += p.open_weight;
-        self.closed_weight_28d += p.closed_weight_28d;
-        self.filed_weight_28d += p.filed_weight_28d;
-    }
-
-    /// `progress` (the project's, [`project_progress`]: the open version's and every shipped
-    /// version's closes) plus every later version of `dir` at or below `to` that a row on either lane
-    /// is aimed at. When the open version has a release window, its share of the open and filed
-    /// weight is the window's ([`crate::window::promise`]): the committed scope and the interrupts
-    /// filed into it in 28 days, not every untagged row (ar-3540: 4338 points on a version whose
-    /// window held a fraction of that). Rows the window did not commit are outside the promise.
-    pub(super) fn of(
-        dir: &Path,
-        human: &str,
-        cur: Option<V>,
-        to: V,
-        progress: &Progress,
-        ix: &crate::epics::Index,
-        today: chrono::NaiveDate,
-    ) -> TargetWork {
-        let mut w = TargetWork::default();
-        w.add(progress);
-        if let Some((open, interrupts)) = cur.and_then(|c| crate::window::promise(dir, c, ix)) {
-            // Swap only the open version's share: the shipped versions' filings stay.
-            let mut grown = Progress::default();
-            for l in &interrupts {
-                grown.filed(l, size_weight(l), today);
-            }
-            let own = progress_of(dir, cur, cur, ix, today);
-            w.open_weight = open;
-            w.filed_weight_28d =
-                w.filed_weight_28d.saturating_sub(own.filed_weight_28d) + grown.filed_weight_28d;
+/// `progress` (the project's, [`project_progress`]: the open version's and every shipped
+/// version's closes) plus every later version of `dir` at or below `to` that a row on either lane
+/// is aimed at. When the open version has a release window, its share of the open and filed
+/// weight is the window's ([`crate::window::promise`]): the committed scope and the interrupts
+/// filed into it in 28 days, not every untagged row (ar-3540: 4338 points on a version whose
+/// window held a fraction of that). Rows the window did not commit are outside the promise.
+pub(super) fn target_work_of(
+    dir: &Path,
+    human: &str,
+    cur: Option<V>,
+    to: V,
+    progress: &Progress,
+    ix: &crate::epics::Index,
+    today: chrono::NaiveDate,
+) -> TargetWork {
+    let mut w = TargetWork::default();
+    add_progress(&mut w, progress);
+    if let Some((open, interrupts)) = cur.and_then(|c| crate::window::promise(dir, c, ix)) {
+        // Swap only the open version's share: the shipped versions' filings stay.
+        let mut grown = Progress::default();
+        for l in &interrupts {
+            grown.filed(l, size_weight(l), today);
         }
-        for (v, _) in later_versions(human, cur)
-            .into_iter()
-            .filter(|&(v, _)| v <= to)
-        {
-            w.add(&progress_of(dir, cur, Some(v), ix, today));
-        }
-        w
+        let own = progress_of(dir, cur, cur, ix, today);
+        w.open_weight = open;
+        w.filed_weight_28d =
+            w.filed_weight_28d.saturating_sub(own.filed_weight_28d) + grown.filed_weight_28d;
     }
+    for (v, _) in later_versions(human, cur)
+        .into_iter()
+        .filter(|&(v, _)| v <= to)
+    {
+        add_progress(&mut w, &progress_of(dir, cur, Some(v), ix, today));
+    }
+    w
 }
 
 /// One leaf row of a release, as `--roadmap --json` prints it.
@@ -580,7 +570,7 @@ pub(crate) struct LeafRow {
 
 impl LeafRow {
     pub(super) fn of(line: &str) -> LeafRow {
-        let RowParts { kind, area, title } = RowParts::of(line);
+        let md::RowParts { kind, area, title } = md::RowParts::of(line);
         LeafRow {
             id: md::row_id(line).unwrap_or_default(),
             kind,
@@ -616,9 +606,9 @@ pub(crate) struct KindCount {
     pub filed_28d: usize,
 }
 
-/// A row's `by_kind` key: its type, or [`UNTYPED`].
+/// A row's `by_kind` key: its type, or [`md::UNTYPED`].
 pub(super) fn row_kind(line: &str) -> String {
-    row_type_area(line).map_or_else(|| UNTYPED.to_string(), |(ty, _)| ty)
+    md::row_type_area(line).map_or_else(|| md::UNTYPED.to_string(), |(ty, _)| ty)
 }
 
 /// A row's weight: its `#size/<s>` tag ([`crate::epics::WEIGHTS`]); `None` when it has none,
@@ -992,7 +982,7 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
         target_version: target.map(|(v, _)| fmt_version(v)),
         target_on: target.map(|(_, on)| on.to_string()),
         target_work: target
-            .map(|(to, _)| TargetWork::of(dir, &content, cur, to, &progress, &ix, today)),
+            .map(|(to, _)| target_work_of(dir, &content, cur, to, &progress, &ix, today)),
         // A target behind the open version (the cut passed it) takes no move (`refuse_behind`).
         target_backlog: target.map(|(to, _)| {
             if cur.is_some_and(|c| to < c) {

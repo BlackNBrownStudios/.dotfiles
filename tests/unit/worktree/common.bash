@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# worktree.sh -- the functions, sourced. `wt` cuts a worktree per piece of work and reaps it
+# wt (fleet/src/wt), run as a program. `wt` cuts a worktree per piece of work and reaps it
 # when the work has landed, so the two questions worth pinning here are:
 #
 #   1. what does a worktree get CALLED (the basename is the identity three other surfaces
@@ -11,8 +11,8 @@
 # cannot refuse is worse than none at all, because it deletes work. So every eligibility
 # test here is written as a REFUSAL first -- the passing case is the easy half.
 #
-# git is a subprocess but it is not the subject: these are sourced functions driven against
-# a real throwaway repo under $BATS_TEST_TMPDIR. No daemon, no server, host-safe.
+# git is a subprocess but it is not the subject: these drive the wt binary against a real
+# throwaway repo under $BATS_TEST_TMPDIR. No daemon, no server, host-safe.
 # One file of the setup and fixtures every tests/unit/worktree/*.bats file loads; the old tests/unit/worktree.bats is split by concern so CI shards can spread it.
 
 bats_require_minimum_version 1.5.0
@@ -41,13 +41,18 @@ setup() {
   : > "$NOTES_FIXTURE/tmux.no-session"
   unset CLAUDE_CODE_SESSION_ID TMUX_PANE # a test run from inside a Claude session must not arm its own
 
-  # Read at source time; lets a test match a gc line's shape.
+  # Lets a test match a gc line's shape.
   export PANEL_NO_COLOR=1
   export WT_SYSTEMCTL=true # no pane scopes unless a test lists some; never this machine's
   export WT_SRT_MASKS='' # no srt placeholder is exempt unless a test lists masks; never this machine's srt
   ss_stub # the PR store answers nothing (no merged PR) unless a test writes one with merged_in_store
+  sandbox_split_tool wt shared # the binary under test, run as `wt <verb>`
+  # The bash helpers some tests pin beside it: PANEL_TAB and panel_session_name, main_checkout and host_creds.
+  SELF="$REPO_ROOT/.local/src/tmux/panel-lib.sh" # panel-lib reads its caller's path; no tmux script is the caller now
   # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/src/tmux/worktree.sh"
+  source "$REPO_ROOT/.local/src/tmux/panel-lib.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
 }
 
 # merged_in_store <head oid> [store key] [state] -- the PR store holds PR 7 from feat/x with that head, MERGED

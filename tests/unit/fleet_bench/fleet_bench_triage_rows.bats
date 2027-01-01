@@ -582,6 +582,35 @@ EOF
 }
 
 # ar-9808: a row is its cause, not its title. A row someone retitled is still its cause's row.
+# 2026-12-31 (ar-12800): queue-held recovered, but sheet row ar-12617 was filed #of/ its row ar-12084, so notes
+# refused the bare close every pass and its Error tripped fleet-dispatch's log watch.
+@test "triage: a recovered red with open child rows hands them to its own parent, or stays open with no parent" {
+  triage_setup
+  watch drift OK -90000 normal
+  printf 'board.md\t9\tcheck(watch): drift tripped since 2026-11-01\t- [ ] check(watch): drift tripped since 2026-11-01 #of/ar-1330 <!-- %s -->\n' "$(caused 'check(watch): drift tripped since' ar-91)" > "$BOARD"
+  echo 'ar-91 ar-95 (sheet line 4)' > "$BOARD.kids"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  refute_output --partial 'Error:'
+  run grep -c -- '--owner agent done ar-91 --proof run:fleet-bench-triage-[0-9-]* --children ar-1330$' "$NLOG"
+  assert_output 1
+  run grep -c 'drift tripped since' "$BOARD"
+  assert_output 0
+  # with no parent row the children have nowhere to go: the red stays open, said in one line, not notes' Error
+  printf 'board.md\t9\tcheck(watch): drift tripped since 2026-11-01\t- [ ] check(watch): drift tripped since 2026-11-01 <!-- %s -->\n' "$(caused 'check(watch): drift tripped since' ar-91)" > "$BOARD"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_line --partial 'retire: check(watch): drift tripped since stays open until its child rows (ar-95 (sheet line 4)) close'
+  refute_output --partial 'Error:'
+  run grep -c 'drift tripped since' "$BOARD"
+  assert_output 1
+  # NEGATIVE CONTROL: any other refusal is passed on and said as a failed close
+  rm "$BOARD.kids"; : > "$BOARD.done-fails"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_line --partial 'retire: could not close check(watch): drift tripped since'
+}
+
 @test "triage: a row retitled by hand is still its cause's row: a red again files and retitles nothing, a recovery retires it by id" {
   triage_setup
   watch spend TRIP -25200 urgent
@@ -642,7 +671,7 @@ EOF
   assert_output 1
 }
 
-# key_of <row text>: group 1 of BOARD_KEY_ERE, the key board_upsert and triage_retire find the row by
+# key_of <row text>: group 1 of BOARD_KEY_ERE, the key board_upsert and the retire pass find the row by
 key_of() {
   # shellcheck source=../../../.local/lib/board-keys.sh
   . "$REPO_ROOT/.local/lib/board-keys.sh"
@@ -802,16 +831,6 @@ key_of() {
   assert_output 0
   run grep -c 'check(watch): drift' "$BOARD"
   assert_output 1
-}
-
-@test "triage: a watch read that fails retires no watch row: unread is not recovered" {
-  triage_setup
-  watch spend TRIP -25200 high
-  board_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
-  # every watch-keys call fails, as with a stale or missing build
-  run bash -c '. "$1"; scratch_open fleet-triage; watch_keys() { return 1; }; triage_main triage --dry-run' _ "$TRIAGE_SRC"
-  assert_output --partial 'retire: cannot read the watch keys'
-  refute_output --partial 'retire: check(watch): spend'
 }
 
 @test "triage: a watch at ERROR keeps its row: a probe that could not run is not a recovery" {

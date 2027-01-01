@@ -240,7 +240,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_output ''
 }
 
-@test "a waiting after build (next) goes after the deploy and ahead of every other build, and keeps them only a job, never memory (ar-12119, ar-12259)" {
+@test "a waiting after build (next) goes after the deploy and ahead of every other build, older ones too, and keeps them its need and a job (ar-12119, ar-12259, ar-12390)" {
   command -v flock >/dev/null || skip 'no flock'
   source "$REPO_ROOT/.local/lib/build-scope.sh"
   T="$BATS_TEST_TMPDIR"
@@ -261,16 +261,37 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   # The deploy never waits on it.
   BUILD_FIRST_HELD=1 run build_slot 0
   assert_success
-  # It keeps a job and no memory: with 2 jobs left a build of the slice's whole room still starts.
+  # It keeps its need too: with 2 jobs left, a build of the slice's whole room waits, and one that leaves it its 1024 MiB starts.
   printf 'run 0 %s 0 6 - 0\n' "$(date +%s)" >"$T/build/runs/held"
-  BUILD_FIRST_HELD='' run build_slot 0 "$(($(build_free_mb) - 1))"
+  local free
+  free=$(build_free_mb)
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))"
+  assert_failure 76
+  assert_output "waiting for memory: a build needs $((free - 1)) MiB and the user slice has $((free - 1024)) MiB of room, the hub's build goes first"
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1024))"
   assert_success
-  # Negative control: once the hub's build has its turn, its ticket is gone and nothing is kept for it.
-  printf 'run 0 %s 0 7 - 0\n' "$(date +%s)" >"$T/build/runs/held"
+  # Once the hub's build has its turn, its ticket is gone and nothing is kept for it.
   exec {HUB}>&-
-  BUILD_FIRST_HELD='' run build_slot 0
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))"
   assert_success
-  exec {HELD}>&-
+  # A test build waiting past BUILD_TURN_SECS is kept its need by a younger build, but not by a next one.
+  printf 'wait 5002 %s 0\n' $(($(date +%s) - BUILD_TURN_SECS - 60)) >"$T/build/runs/old"
+  exec {OLD}>>"$T/build/runs/old"
+  flock "$OLD"
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))" next
+  assert_success
+  # Negative control: the same build without its next mark waits for the old one.
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1))"
+  assert_failure 76
+  assert_output --partial "s goes first"
+  # A next build waiting past BUILD_TURN_SECS is kept its need once, as the hub's, not again as the oldest waiter.
+  exec {OLD}>&-
+  printf 'wait 1024 %s 1\n' $(($(date +%s) - BUILD_TURN_SECS - 60)) >"$T/build/runs/hub"
+  exec {HUB}>>"$T/build/runs/hub"
+  flock "$HUB"
+  BUILD_FIRST_HELD='' run build_slot 0 "$((free - 1024))"
+  assert_success
+  exec {HUB}>&- {HELD}>&-
 }
 
 @test "two builds that fit run side by side and a third that does not waits, then starts when one ends (ar-12259)" {
@@ -439,12 +460,14 @@ STUB
 @test "an installer build of a workspace member's bin runs in that member's dir, so cargo selects that package alone (ar-10965, timebox a member since ar-12375)" {
   # From .local/src cargo selects every member: fleet's default `front` then lands in hub-core's build and fails it.
   stub cargo 'printf "cargo %s in %s\n" "$*" "$PWD" >>"'"$LOG"'"'
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools hub timebox agent-queue
+  # agent-web-exit is a verb link into fleet-checks: it builds the binary it names, never a bin of its own name.
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools hub timebox agent-queue agent-web-exit
   assert_success
   run grep '^cargo ' "$LOG"
   assert_output "$(printf '%s\n' "cargo build --release --bin hub in $HOME/.dotfiles/.local/src/hub-tui" \
     "cargo build --release --bin timebox in $HOME/.dotfiles/.local/src/timebox" \
-    "cargo build --release --bin agent-queue in $HOME/.dotfiles/.local/src/fleet")"
+    "cargo build --release --bin agent-queue in $HOME/.dotfiles/.local/src/fleet" \
+    "cargo build --release --bin fleet-checks in $HOME/.dotfiles/.local/src/fleet")"
 }
 
 @test "local_rust_tools names each tool's own crate dir, never the workspace root the fleet-worker install key would hash whole (ar-10965)" {

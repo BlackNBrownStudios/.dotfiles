@@ -1,9 +1,9 @@
 //! A pick of a pass's start round (queue.sh pick_item): the first queued item that has a place and
 //! nothing holds, or why every one is held. The place is a row of the machine table (route.rs
-//! place): a machine that runs the item's harness and holds its checkout, one whose `first` names its
-//! class first (a trainee floor start), then the roomiest, a `local` row last. This machine's row is a start here
+//! place): a machine that runs the item's harness and holds its checkout, the roomiest first, a `local`
+//! row last. This machine's row is a start here
 //! (an empty host): the item must fit its run units (`var units_free`) and its memory's room, and,
-//! with fleet workers to go to or on the trainee floor, its own pace (`var self_pace`, empty while
+//! with fleet workers to go to, its own pace (`var self_pace`, empty while
 //! open). An item whose run was OOM-killed here is never placed here (`oom:`, ar-9741). With no row
 //! taking it, the wait is this machine's: its units or memory, its pace, then what it lacks (holds).
 //! The first urgent item or fresh ask waiting only on run units keeps the free ones (the reserve):
@@ -12,13 +12,13 @@
 //!
 //! Its `fleet-dispatch store` op, with the machine table on stdin (place_store in hosts.sh) and the
 //! items, one JSON line each, in `var items`:
-//! pick-item --now EPOCH --fresh-h H --floor TB
+//! pick-item --now EPOCH --fresh-h H
 //!     a record for each held item and each OOM ask, then the pick, each field NUL-ended:
 //!     `skip <item> <gate id> <cause> <why>`: item_skip's record of a held item, in queue order
 //!     `oom <item>`: the item waits only on its OOM kill here, so oom_ask may ask the human
 //!     `pick <rc> <picked> <host> <why> <full> <reserved>`: rc 0 with the picked item and its host
 //!     (empty: here), rc 1 with every hold in why; full is 1 when run units alone held them all;
-//!     reserved is the item the free units wait for, or empty. TB is TRAINEE_PASS then BATCH_PASS; `var cluster` is
+//!     reserved is the item the free units wait for, or empty. `var cluster` is
 //!     the pass's cluster read (cluster_words), empty while green.
 
 use super::held::{self, Held};
@@ -28,9 +28,9 @@ use super::pace::cluster_item;
 use super::route::Placer;
 use super::runnow::{runs_now, runs_now_label};
 use super::startrows::item_units;
-use crate::call::{need, Call};
 use crate::dispatch_constants::setting;
-use crate::json::{self, Value};
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, Value};
 use std::io::Write;
 
 /// What holds one item, as item_skip and the held line name it.
@@ -66,11 +66,9 @@ struct Picked {
 }
 
 /// What a pick reads past the table.
-struct Reads<'a> {
+struct Reads {
     now: i64,
     fresh_h: f64,
-    /// TRAINEE_PASS then BATCH_PASS, `00` on a pass with neither.
-    floor: &'a str,
     /// DISPATCH_CLUSTER_PROJECTS: the projects whose work waits on the cluster.
     cluster_projects: String,
     /// `var cluster`, the pass's `fleet-shepherd infra` (cluster_words): why the cluster is red or
@@ -78,14 +76,14 @@ struct Reads<'a> {
     cluster: String,
 }
 
-impl Reads<'_> {
+impl Reads {
     fn runs_now(&self, it: &Value) -> bool {
         runs_now(it, self.now, self.fresh_h).unwrap_or(false)
     }
 }
 
 /// An earlier run of the item was OOM-killed on this machine: `oom:` lists it.
-fn oom_here(it: &Value, me: &str) -> bool {
+pub(super) fn oom_here(it: &Value, me: &str) -> bool {
     let oom = it.at("oom").as_str().unwrap_or("");
     !me.is_empty() && oom.split(' ').any(|h| h == me)
 }
@@ -129,8 +127,8 @@ fn holds(p: &Placer, host: &str, r: &Reads, chit: &mut i64) -> Option<Hold> {
         return None;
     }
     if let Some(mut why) = p.own_checkout_why() {
-        // A stacked item is never placed (host_agent), so no worker could take it.
-        if key_text(&p.it, "stacked_on").is_empty() {
+        // An item stacked on a PR of an unmapped repo is no worker's to take.
+        if !p.stray {
             why += ", and no fleet worker with one takes it now";
         }
         return Some(Hold::new(why, "no checkout here", "checkout"));
@@ -160,13 +158,11 @@ fn pick(p: &mut Placer, items: Vec<Value>, r: &Reads) -> Picked {
         full: true,
         ..Picked::default()
     };
-    for it in items {
+    for mut it in items {
         p.take(it.clone());
         let need = i64::from(item_units(&it));
         let agent = p.host_agent();
-        let placed = p
-            .place(agent.as_deref(), true)
-            .or_else(|| p.place(agent.as_deref(), false));
+        let placed = p.place(agent.as_deref());
         let host = placed.clone().filter(|h| *h != me).unwrap_or_default();
         let (mut hold, uwait) = match placed {
             Some(_) => (None, 0),
@@ -193,6 +189,8 @@ fn pick(p: &mut Placer, items: Vec<Value>, r: &Reads) -> Picked {
             _ => {}
         }
         let Some(hold) = hold else {
+            // The checkout its worktree is cut in, which queue.sh marks when its pool is full.
+            it.put("cut_dir", Value::Str(p.dir.clone()));
             out.item = Some((it, host));
             return out;
         };
@@ -205,7 +203,7 @@ fn pick(p: &mut Placer, items: Vec<Value>, r: &Reads) -> Picked {
         out.said
             .push(Said::Skip(it, hold.kind, skip_cause, hold.why));
     }
-    out.why = held_why(&held, &causes, out.full, (chit, mhit), r.floor);
+    out.why = held_why(&held, &causes, out.full, (chit, mhit));
     out
 }
 
@@ -245,29 +243,18 @@ fn unplaced_hold(p: &Placer, need: i64, free: i64, self_pace: &str) -> (Option<H
 }
 
 /// The held line of a pick that picked nothing (held.rs): the first three held items, how many
-/// more, and the wait of every queue item, or of the trainee floor's (`floor` not `00`).
-fn held_why(
-    held: &[String],
-    causes: &str,
-    full: bool,
-    (chit, mhit): (i64, i64),
-    floor: &str,
-) -> String {
+/// more, and the wait of every queue item.
+fn held_why(held: &[String], causes: &str, full: bool, (chit, mhit): (i64, i64)) -> String {
     let mut head: String = held.iter().take(3).map(|h| format!("{h}, ")).collect();
     if held.len() > 3 {
         head += &format!("{} more, ", held.len() - 3);
     }
-    let waits = if floor == "00" {
-        "every queue item waits"
-    } else {
-        "the trainee floor's item waits"
-    };
     let h = Held {
         full,
         chit,
         mhit,
         head: &head,
-        waits,
+        waits: "every queue item waits",
     };
     held::why(&h, causes)
 }
@@ -304,7 +291,7 @@ fn records(p: &Picked) -> String {
     out
 }
 
-pub(crate) const OPS: &Ops = &[("pick-item", &["--now", "--fresh-h", "--floor"], 0, pick_op)];
+pub(crate) const OPS: &Ops = &[("pick-item", &["--now", "--fresh-h"], 0, pick_op)];
 
 /// The store op pick-item: reads the pass from its flags, env and the piped `var` map.
 fn pick_op(c: &Call) -> Result<i32, String> {
@@ -315,7 +302,6 @@ fn pick_op(c: &Call) -> Result<i32, String> {
     let mut r = Reads {
         now: int(c, "--now")?,
         fresh_h,
-        floor: need(c, "--floor")?,
         cluster_projects: setting("DISPATCH_CLUSTER_PROJECTS"),
         cluster: String::new(),
     };
@@ -332,18 +318,17 @@ fn pick_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::super::lease::Lease;
-    use super::super::route::tests::{placer, repo_at};
+    use super::super::route::tests::{map_at, placer, repo_at};
     use super::*;
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
     }
 
-    fn reads(cluster: &'static str) -> Reads<'static> {
+    fn reads(cluster: &str) -> Reads {
         Reads {
             now: 1_000_000,
             fresh_h: 6.0,
-            floor: "00",
             cluster_projects: "home-config".into(),
             cluster: cluster.into(),
         }
@@ -360,6 +345,18 @@ mod tests {
         p.t.maps.remove("probe");
         p.t.set("var", "units_free", units_free);
         p
+    }
+
+    #[test]
+    fn a_picked_stacked_item_carries_its_pr_s_checkout_for_the_full_pool_mark() {
+        let mut p = here_only("3");
+        // A path every machine has stands for the PR's repo; the project's own is not cloned here.
+        let map =
+            r#"{"paths":{"/nowhere":"dot","/":"app"},"trackers":{"app":{"github":"o/other"}}}"#;
+        map_at(&mut p, map);
+        let it = r#"{"slug":"a","project":"dot","stacked_on":"b=o/other#1"}"#;
+        let got = pick(&mut p, items(&[it]), &reads(""));
+        assert_eq!(key_text(&got.item.unwrap().0, "cut_dir"), "/");
     }
 
     #[test]
@@ -532,25 +529,19 @@ mod tests {
     }
 
     #[test]
-    fn held_items_head_the_why_and_the_trainee_floor_says_its_own_wait() {
+    fn held_items_head_the_why_and_every_queue_item_waits() {
         let mut p = here_only("0");
         let list: Vec<Value> = (1..=5)
             .map(|n| v(&format!(r#"{{"slug":"i{n}"}}"#)))
             .collect();
-        let mut r = reads("");
-        r.floor = "10";
-        let got = pick(&mut p, list, &r);
+        let got = pick(&mut p, list, &reads(""));
         assert!(
             got.why
                 .contains("i3 (light needs 1 run units, 0 free), 2 more, "),
             "{}",
             got.why
         );
-        assert!(
-            got.why.contains("the trainee floor's item waits"),
-            "{}",
-            got.why
-        );
+        assert!(got.why.contains("every queue item waits"), "{}", got.why);
         assert!(!got.why.contains("i4"), "{}", got.why);
     }
 

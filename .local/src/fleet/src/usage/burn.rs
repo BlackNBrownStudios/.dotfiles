@@ -1,6 +1,6 @@
 //! The burn command: where the window's tokens went, priced by fleet-cost from this scan.
 
-use crate::{clock, json::Value};
+use fleet_base::{clock, json::Value};
 
 struct Options {
     start: f64,

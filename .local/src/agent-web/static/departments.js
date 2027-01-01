@@ -1,32 +1,14 @@
 "use strict";
-// Coverage, under Projects > Ladder's tables (/api/coverage: every typed project's department cells, worst first) and an
-// opened product's department tabs (/api/projects/{name}/departments), both from
-// hub_core::departments, the cells and words the hub TUI draws. Coverage keeps c-prefixed view
-// keys because the list keeps the plain ones; a row opens its product, a cell that department.
+// Coverage, under Projects > Ladder's tables (/api/coverage: every typed project's department
+// cells, worst first, the page hub_core::departments::page describes and the hub TUI draws), and
+// an opened product's department tabs (/api/projects/{name}/departments). Coverage keeps
+// c-prefixed view keys because the list keeps the plain ones; a row opens its product, a cell
+// that department.
 
-const C_COLS = { project: ["project"], type: ["type"], stage: ["stage", "", true], product: ["product"], engineering: ["engineering"], ops: ["ops"], design: ["design"], analytics: ["analytics"], marketing: ["marketing"], legal: ["legal", "", true], support: ["support"], money: ["money", "", true] };
-const cShown = () => st.tab === "projects" && !pst.open && pTab() === "ladder";
-
-const covst = tblTab({
-  tab: "projects", id: "p-cv", el: "p-cov", pre: "c", api: "/api/coverage", hint: "search, or type:game stage:beta",
-  shown: cShown, wait: "Reading every product's departments (it probes their URLs)...",
-  head: (t) => secHead("coverage", "Coverage", t.data.head, t.data.red ? "bad" : "") +
-    errPanels((t.data.says || []).map(shownFull)),
-  body: (t) => cBody(t.data),
+const covst = lTab({
+  id: "p-cv", el: "p-cov", pre: "c", api: "/api/coverage", hint: "search, or type:game stage:beta",
+  wait: "Reading every product's departments (it probes their URLs)...",
 });
-
-function cRow(r, i, t, depts) {
-  const l = tblLinks(t, i);
-  return `<tr class="jr" tabindex="0" data-open="${esc(r.key)}"><td>${tblLink(l.project, r.name)}</td>` +
-    `<td>${pDash(r.type)}</td><td>${pDash(r.stage)}</td>` +
-    depts.map(([d]) => { const p = statePill(r.cells[d] || "off", r.tones?.[d] || "neutral"); return `<td>${l[d] ? `<a class="tl" href="${esc(l[d])}">${p}</a>` : p}</td>`; }).join("") + `</tr>`;
-}
-
-function cBody(d) {
-  const t = d.table;
-  if (d.rows.length) return tblPanel(tblHead(t, C_COLS), d.rows.map((r, i) => cRow(r, i, t, d.departments)));
-  return `<div class="kb-card muted">${esc(t.total ? "No product matches." : "No typed project: project-map.json gives none a type.")}</div>`;
-}
 
 // Coverage reads when it shows; what this browser kept draws while it does.
 const covQ = tblReads(covst, { tab: "projects-coverage" });
@@ -103,7 +85,7 @@ const D_PART = {
     ? `<div data-plist="checks"></div>`
     : `<div class="kb-card muted">No store file yet: game.json or mobile/metadata.yaml.</div>`),
   "-numbers": (d, sec) => secHead(sec, "Numbers", d.numbers.length || null) + `<div class="kb-card">` + (d.numbers.length
-    ? d.numbers.map((n) => `<div class="cline"><b>${esc(n.metric)}</b> ${esc(shownFull(n.says))}</div>`).join("")
+    ? `<div class="kb-tiles roomy">${d.numbers.map((n) => tile(esc(n.metric), esc(shownFull(n.says)), "var(--c-other)")).join("")}</div>`
     : `<div class="muted">${esc(shownFull(d.numbers_says))}</div>`) +
     (d.grafana ? `<div class="cline">${tblLink(d.grafana, "trends in Grafana")}</div>` : "") + `</div>`,
   "-pipes": (d, sec) => secHead(sec, "Pipelines", d.pipes.length) + (d.pipes.length

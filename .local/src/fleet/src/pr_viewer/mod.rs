@@ -2,9 +2,9 @@
 //! per repo, live by design (the pr-state row: the store holds no review decision or checks), each
 //! PR's CI read by `pr_ci`, the one reading fleet-sessions and agent-land share.
 
-use crate::json::{self, Value};
 use crate::panel::{self, G_ATTN, G_BUSY, G_IDLE, G_OK};
 use crate::pr_ci;
+use fleet_base::json::{self, Value};
 use std::process::{Command, Stdio};
 
 const PANEL: &str = "pr-viewer";
@@ -42,13 +42,8 @@ pub fn cli(args: &[String]) -> i32 {
             crate::out(USAGE);
             0
         }
-        v => fail(&format!("unknown verb: {v} (try --help)")),
+        v => panel::fail(PANEL, &format!("unknown verb: {v} (try --help)")),
     }
-}
-
-fn fail(msg: &str) -> i32 {
-    panel::warn(PANEL, msg);
-    1
 }
 
 fn hint(msg: &str) {
@@ -61,8 +56,8 @@ fn conf_path() -> std::path::PathBuf {
     if let Some(c) = crate::env_set("PR_REPOS_CONF") {
         return c.into();
     }
-    let local = crate::front::local()
-        .unwrap_or_else(|_| std::path::Path::new(&crate::var("HOME")).join(".local"));
+    let local = fleet_base::checkout::local()
+        .unwrap_or_else(|_| std::path::Path::new(&fleet_base::var("HOME")).join(".local"));
     local.join("src/tmux/pr-repos.conf")
 }
 
@@ -97,7 +92,7 @@ fn list() -> i32 {
             crate::out(&r);
             0
         }
-        Err(e) => fail(&e),
+        Err(e) => panel::fail(PANEL, &e),
     }
 }
 
@@ -110,7 +105,7 @@ fn rows() -> Result<String, String> {
     auth.args(["auth", "status"])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if !crate::status(&mut auth).is_ok_and(|s| s.success()) {
+    if !fleet_base::status(&mut auth).is_ok_and(|s| s.success()) {
         return Err("not authenticated with gh (run: gh auth login)".into());
     }
     let conf = conf_path();
@@ -137,7 +132,7 @@ fn rows() -> Result<String, String> {
             .arg("number,title,createdAt,isDraft,reviewDecision,statusCheckRollup,url")
             .args(["--limit", &limit, "--state", "open"])
             .stderr(Stdio::null());
-        let (rc, json) = crate::code_and_out(&mut gh);
+        let (rc, json) = fleet_base::code_and_out(&mut gh);
         let prs = match json::parse(&json) {
             Some(v) if rc == 0 && !v.items().is_empty() => v,
             _ => continue,
@@ -153,7 +148,7 @@ fn rows() -> Result<String, String> {
 
 /// How old an ISO time is, as `agent_core::fmt::age`; `?` unread.
 fn age_of(iso: &str, now: i64) -> String {
-    crate::clock::iso_epoch(iso).map_or_else(|| "?".into(), |t| agent_core::fmt::age(now - t))
+    fleet_base::clock::iso_epoch(iso).map_or_else(|| "?".into(), |t| agent_core::fmt::age(now - t))
 }
 
 fn ci_glyph(ci: &str) -> &'static str {
@@ -240,7 +235,7 @@ fn show(repo: &str, number: &str) -> i32 {
     let mut gh = Command::new("gh");
     gh.args(["pr", "view", number, "-R", repo])
         .stderr(Stdio::null());
-    if !crate::status(&mut gh).is_ok_and(|s| s.success()) {
+    if !fleet_base::status(&mut gh).is_ok_and(|s| s.success()) {
         hint(&format!("could not read {repo}#{number}"));
     }
     0
@@ -248,12 +243,12 @@ fn show(repo: &str, number: &str) -> i32 {
 
 fn pick() -> i32 {
     if crate::which("fzf").is_none() {
-        return fail("fzf is not on PATH");
+        return panel::fail(PANEL, "fzf is not on PATH");
     }
     let me = panel::me(PANEL);
     let layout = match panel::layout_args(PANEL, "stacked", &format!("{me} layout")) {
         Ok(l) => l,
-        Err(e) => return fail(&e),
+        Err(e) => return panel::fail(PANEL, &e),
     };
     let mut args: Vec<String> = panel::FZF_BASE.iter().map(|s| s.to_string()).collect();
     args.extend([
@@ -270,12 +265,12 @@ fn pick() -> i32 {
     args.push(format!("--preview={me} --show {{1}} {{2}}"));
     let rows = match rows() {
         Ok(r) => r,
-        Err(e) => return fail(&e),
+        Err(e) => return panel::fail(PANEL, &e),
     };
     let mut fzf = Command::new("fzf");
     fzf.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped());
-    let Ok(mut child) = crate::spawn(&mut fzf) else {
-        return fail("fzf would not start");
+    let Ok(mut child) = fleet_base::spawn(&mut fzf) else {
+        return panel::fail(PANEL, "fzf would not start");
     };
     if let Some(mut w) = child.stdin.take() {
         let _ = std::io::Write::write_all(&mut w, rows.as_bytes());
@@ -297,7 +292,7 @@ fn pick() -> i32 {
     gh.args(["pr", "view", number, "-R", repo, "--web"])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::status(&mut gh);
+    let _ = fleet_base::status(&mut gh);
     0
 }
 
@@ -320,7 +315,7 @@ mod tests {
 
     #[test]
     fn an_unread_created_time_ages_as_a_question_mark() {
-        assert_eq!(age_of(&crate::clock::utc_z(NOW - 3600), NOW), "1h");
+        assert_eq!(age_of(&fleet_base::clock::utc_z(NOW - 3600), NOW), "1h");
         assert_eq!(age_of("never", NOW), "?");
     }
 
@@ -336,7 +331,8 @@ mod tests {
 
     #[test]
     fn rows_carry_machine_columns_first_and_a_rolled_up_header() {
-        std::env::set_var("PANEL_NO_COLOR", "1");
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("PANEL_NO_COLOR", "1");
         let v = prs(r#"[
           {"number":11,"title":"failing one","createdAt":"2020-01-01T00:00:00Z","isDraft":false,"reviewDecision":"","url":"https://x/11","ci":"FAIL"},
           {"number":22,"title":"pending one","createdAt":"2020-01-01T00:00:00Z","isDraft":true,"reviewDecision":"REVIEW_REQUIRED","url":"https://x/22","ci":"PENDING"},
@@ -353,7 +349,8 @@ mod tests {
 
     #[test]
     fn a_pr_with_no_ci_reading_reads_question_mark_never_green() {
-        std::env::set_var("PANEL_NO_COLOR", "1");
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("PANEL_NO_COLOR", "1");
         let v = prs(r#"[{"number":1,"title":"t","reviewDecision":"APPROVED","url":"u"}]"#);
         let out = repo_rows("a/b", &v, 10, NOW);
         assert!(out.contains("[? CI][\u{2713} Rev]"));

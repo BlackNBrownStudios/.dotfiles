@@ -3,11 +3,11 @@
 //! `skip`, `log`, `sweep-cancel`, `ghost-runs` and `say` act only for the pass that holds the
 //! lease (`holds`), and exit with its code otherwise.
 
-use super::{check, due, ghost, infra, ledger, pass, routes, say, stats, Ctx};
+use super::{check, checkout, due, ghost, infra, ledger, pass, routes, say, stats, Ctx};
 
 /// The help `fleet-shepherd --help` prints.
 const HELP: &str = include_str!("usage.txt");
-const VERBS: &str = "run|check|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs";
+const VERBS: &str = "run|check|close|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs";
 
 pub fn main(args: &[String]) -> i32 {
     let verb = args.first().map_or("", String::as_str);
@@ -22,6 +22,7 @@ pub fn main(args: &[String]) -> i32 {
         "passes" => return stats::passes_verb(words),
         "budget" => return stats::budget_verb(words),
         "infra" => return infra::infra_op(),
+        "post-checkout" => return checkout::post_checkout(words),
         _ => {}
     }
     let ctx = match Ctx::load() {
@@ -31,6 +32,7 @@ pub fn main(args: &[String]) -> i32 {
     match verb {
         "run" => pass::run_locked(&ctx, true),
         "check" => pass::run_locked(&ctx, false),
+        "close" => pass::close_locked(&ctx),
         "route" => routes::route_op(&ctx, words.first().map_or("", String::as_str)),
         "due" => due::due(&ctx),
         "holds" => ledger::holds(&ctx),
@@ -66,7 +68,7 @@ fn held(ctx: &Ctx, verb: &str, words: &[String]) -> i32 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::path::Path;
 
     /// A Ctx whose ledger and state live under `dir`.

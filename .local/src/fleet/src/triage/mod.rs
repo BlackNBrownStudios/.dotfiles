@@ -1,26 +1,36 @@
-//! fleet-triage's native verbs and the store ops its bash calls. `improve` names one KPI past its
+//! fleet-triage's native verbs and its store ops. `improve` names one KPI past its
 //! threshold at a time, with a check written first: improve [--json] | file <kpi> <text> | claim
-//! <kpi> <ar-N|item:slug> | list [--json]. The bash entry keeps retro and triage until their phases
-//! port them; both read the ledger and file their rows through the ops here:
+//! <kpi> <ar-N|item:slug> | list [--json]. `retro` gives each claim whose PR landed its verdict and
+//! keeps the lesson guard rows (retro_run.rs); `triage` is one pass over what is red (pass.rs, retire.rs).
+//! fleet-triage has no bash entry: `cli` is its main. fleet-bench's store and the bats call the ops here:
 //!
-//! - `improve-live`: the live claims, one JSON array.
-//! - `improve-closes`: given the claims on stdin, how each subject closed, one JSON line each; exit 1
-//!   when the notes log cannot be read.
-//! - `improve-claim <subject>`: given {kpi, value, threshold, bound} on stdin, appends its claim.
-//! - `improve-add [--why <reason>] [--cause <cause>] -- <text> <detail>`: files the row and prints its
-//!   id; notes' exit 3 (a twin is open, or the owner refused) and 4 (sent to the outbox) pass through.
-//! - `board-upsert`: files the rows on stdin (upsert_run::run; TRIAGE_MEMBERS, board_members' lines,
-//!   in the environment) and prints what it did, one JSON object; exit 1 when the board cannot be read,
-//!   2 when the upsert lock stays held (its why the one failed key).
-//! - `upsert-report --rows <rows> [--more <did>] [--part <note>]`: given that object on stdin, says
-//!   the pass's line (its count of rows due) and records its outcome; exit 1 when a write failed.
+//! - `board-upsert`: files the rows on stdin (upsert_run::run, with no group members) and prints
+//!   what it did, one JSON object; exit 1 when the board cannot be read, 2 when the upsert lock stays
+//!   held (its why the one failed key).
+//! - `upsert-report --rows <rows> [--more <did>] [--part <note>] [--failed <ops>]`: given that object on
+//!   stdin, says the pass's line (its count of rows due) and records its one outcome; exit 1 when a write
+//!   or a `--failed` op failed, which it says last.
 //! - `upsert-why -- <key> <priority>`: the priority reason a triage row takes.
-//! - `key-rows -- <key>`: of the board_key_rows lines on stdin, the key's open rows.
-//! - `board-members`: of the board_key_rows lines on stdin, "id TAB key" for each member detail line.
-//! - `upsert-rowless -- <kind> <raw> <key>`: says a tripped alarm with no row, given the object.
+//! - `triage-spent-write --spent <lines>`: records the pass's spent causes and its held asks.
+//! - `triage-spent-ask --cause <c> --key <k> [--slugs --capability --final --found --closes
+//!   --route]`: given the items on stdin, the spent cause's ask, or none.
+//! - `triage-red-family -- <key> <cause>`, `triage-human-key -- <keys>` (exit 1 for none),
+//!   `triage-kind -- <key>`.
+//!
+//! A pass's causes, rows and red fixes run in process (pass.rs calls promote_run.rs), over the one
+//! log read the pass made.
 
+mod asks;
+mod family;
 mod improve;
 mod ledger;
+mod pass;
+mod promote_run;
+mod retire;
+mod retro;
+mod retro_run;
+#[cfg(test)]
+mod retro_tests;
 #[cfg(test)]
 mod tests;
 mod upsert;
@@ -28,9 +38,12 @@ mod upsert_run;
 #[cfg(test)]
 mod upsert_tests;
 
+pub use pass::cli;
+pub use retro_run::verb as retro;
+
 use crate::bench::native::{self, conf};
-use crate::call::Call;
-use crate::json::{self, Value};
+use fleet_base::call::Call;
+use fleet_base::json::{self, Value};
 use std::process::{Command, Stdio};
 
 /// The writer fleet-bench's caused rows name (their origin), and the runner name notes must see to
@@ -55,7 +68,7 @@ fn run(argv: &[String], name: Option<&str>, quiet: bool) -> (i32, String) {
     if let Some(n) = name {
         cmd.env("AGENTCTL_NAME", n);
     }
-    match crate::output(&mut cmd) {
+    match fleet_base::output(&mut cmd) {
         Ok(o) => (
             o.status.code().unwrap_or(1),
             String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -129,7 +142,7 @@ fn add(text: &str, detail: &str, reason: &str, cause: &str) -> Result<String, i3
     };
     match run(&notes(&args), Some(name), false) {
         (0, out) => improve::added_id(&out).ok_or_else(|| {
-            crate::call::say(
+            fleet_base::call::say(
                 WRITER,
                 "improve: the row was added but notes printed no id, so nothing claims it",
             );
@@ -147,7 +160,7 @@ fn claim_write(subject: &str, t: &Value) -> Result<(), String> {
 /// saying so when it cannot be read.
 fn kpis() -> Result<Value, i32> {
     let Some(k) = native::kpi_now(native::now()) else {
-        crate::call::say(WRITER, "improve: kpi unreadable");
+        fleet_base::call::say(WRITER, "improve: kpi unreadable");
         return Err(2);
     };
     adopt(&k)?;
@@ -173,14 +186,14 @@ fn adopt(k: &Value) -> Result<(), i32> {
 
 fn effect() -> Result<Vec<Value>, i32> {
     ledger::read().map_err(|e| {
-        crate::call::say(WRITER, &format!("improve: {e}"));
+        fleet_base::call::say(WRITER, &format!("improve: {e}"));
         2
     })
 }
 
 fn write_claim(subject: &str, t: &Value) -> Result<(), i32> {
     claim_write(subject, t).map_err(|e| {
-        crate::call::say(WRITER, &format!("improve: {e}"));
+        fleet_base::call::say(WRITER, &format!("improve: {e}"));
         1
     })
 }
@@ -188,7 +201,7 @@ fn write_claim(subject: &str, t: &Value) -> Result<(), i32> {
 /// The KPI `kpi` as improve::target reads it, after saying why not (exit 1).
 fn target(k: &Value, kpi: &str) -> Result<Value, i32> {
     improve::target(k, kpi, &effect()?, &waiting()).map_err(|why| {
-        crate::call::say(WRITER, &format!("improve: {why}"));
+        fleet_base::call::say(WRITER, &format!("improve: {why}"));
         1
     })
 }
@@ -199,7 +212,7 @@ fn show(as_json: bool) -> Result<i32, i32> {
     let Some(p) = improve::pick(&k, &effect()?, &waiting()) else {
         return Ok(1);
     };
-    crate::call::emit(if as_json {
+    fleet_base::call::emit(if as_json {
         p.to_json()
     } else {
         improve::pick_line(&p)
@@ -222,15 +235,15 @@ fn file(kpi: &str, text: &str) -> Result<i32, i32> {
     let id = match add(&text, &detail, "runtime-fault", "") {
         Ok(id) => id,
         Err(3) => {
-            crate::call::say(WRITER, &format!("improve: a row with that text is already open; claim it: fleet-triage improve claim {kpi} <its id>"));
+            fleet_base::call::say(WRITER, &format!("improve: a row with that text is already open; claim it: fleet-triage improve claim {kpi} <its id>"));
             return Err(3);
         }
         Err(4) => {
-            crate::call::say(WRITER, &format!("improve: the row went to the outbox for inbox-triage; fleet-triage improve claims it by its #kpi/{kpi} tag once it has an id"));
+            fleet_base::call::say(WRITER, &format!("improve: the row went to the outbox for inbox-triage; fleet-triage improve claims it by its #kpi/{kpi} tag once it has an id"));
             return Ok(0);
         }
         Err(rc) => {
-            crate::call::say(WRITER, &format!("improve: the add failed ({rc})"));
+            fleet_base::call::say(WRITER, &format!("improve: the add failed ({rc})"));
             return Err(1);
         }
     };
@@ -239,7 +252,7 @@ fn file(kpi: &str, text: &str) -> Result<i32, i32> {
 
 fn claimed(subject: &str, kpi: &str, t: &Value) -> Result<i32, i32> {
     write_claim(subject, t)?;
-    crate::call::emit(format!(
+    fleet_base::call::emit(format!(
         "{subject} claims {kpi} from {}",
         t.at("value").text()
     ));
@@ -250,7 +263,7 @@ fn claimed(subject: &str, kpi: &str, t: &Value) -> Result<i32, i32> {
 /// board is not written.
 fn claim(kpi: &str, subject: &str) -> Result<i32, i32> {
     if !improve::subject_ok(subject) {
-        crate::call::say(
+        fleet_base::call::say(
             WRITER,
             &format!("improve: claim takes a row id (ar-N) or item:<slug>, not {subject}"),
         );
@@ -272,9 +285,9 @@ fn list(as_json: bool) -> Result<i32, i32> {
     };
     let rows = improve::list_rows(&e, &c, native::now());
     if as_json {
-        crate::call::emit(rows.to_json());
+        fleet_base::call::emit(rows.to_json());
     } else {
-        crate::call::put(&improve::list_text(&rows));
+        fleet_base::call::put(&improve::list_text(&rows));
     }
     Ok(0)
 }
@@ -288,64 +301,23 @@ pub fn verb(args: &[String]) -> i32 {
         ["claim", kpi, subject] => claim(kpi, subject),
         ["list", rest @ ..] => list(rest.first() == Some(&"--json")),
         _ => {
-            crate::call::say(WRITER, USAGE);
+            fleet_base::call::say(WRITER, USAGE);
             Err(2)
         }
     };
     r.unwrap_or_else(|rc| rc)
 }
 
-const OPS: [&str; 4] = [
-    "improve-live",
-    "improve-closes",
-    "improve-claim",
-    "improve-add",
-];
-
 /// The op's exit code, or None for an op that is not one of these.
 pub fn op(c: &Call) -> Option<i32> {
-    if upsert_run::OPS.contains(&c.op.as_str()) {
-        return Some(upsert_run::op(c).unwrap_or_else(|e| {
-            eprintln!("fleet-bench: store: {e}");
-            1
-        }));
-    }
-    if !OPS.contains(&c.op.as_str()) {
+    let run = if upsert_run::OPS.contains(&c.op.as_str()) {
+        upsert_run::op
+    } else if promote_run::OPS.contains(&c.op.as_str()) {
+        promote_run::op
+    } else {
         return None;
-    }
-    let r = (|| -> Result<i32, String> {
-        match c.op.as_str() {
-            "improve-live" => {
-                crate::call::emit(Value::Arr(ledger::live(&ledger::read()?)).to_json());
-                Ok(0)
-            }
-            "improve-closes" => {
-                let claims = json::parse(&c.stdin_text()?)
-                    .ok_or("improve-closes: the claims are not JSON")?;
-                let out = closes(claims.items())?;
-                crate::call::put(&native::json_lines(&out));
-                Ok(0)
-            }
-            "improve-claim" => {
-                let t =
-                    json::parse(&c.stdin_text()?).ok_or("improve-claim: the KPI is not JSON")?;
-                claim_write(c.word(0, "a subject")?, &t)?;
-                Ok(0)
-            }
-            _ => {
-                let (text, detail) = (c.word(0, "a text")?, c.word(1, "a detail")?);
-                let why = c.flag("--why").unwrap_or("");
-                match add(text, detail, why, c.flag("--cause").unwrap_or("")) {
-                    Ok(id) => {
-                        crate::call::emit(id);
-                        Ok(0)
-                    }
-                    Err(rc) => Ok(rc),
-                }
-            }
-        }
-    })();
-    Some(r.unwrap_or_else(|e| {
+    };
+    Some(run(c).unwrap_or_else(|e| {
         eprintln!("fleet-bench: store: {e}");
         1
     }))

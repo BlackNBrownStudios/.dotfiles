@@ -34,10 +34,10 @@ use super::items::header_last;
 use super::outcome::{outcome, Rule};
 use super::plan::{self, Phase};
 use super::{board, gate, hold, setverbs, store};
-use crate::call::Call;
-use crate::clock;
-use crate::ere::Ere;
 use crate::store::set::write_header;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
 use std::path::Path;
 
 pub(crate) const OPS: [(&str, &[&str]); 2] = [
@@ -67,8 +67,8 @@ const NO_REASON: &str = "closed failed with no reason given";
 /// only" (the phase brief, plan_item_rows), so a phase whose prose only mentions "no PR" ("items with no
 /// PR open") is not one.
 const NO_PR: &str = r"\(no PR\b|[-,;] no PR\b|\bno PR[:)]|\bboard only\b";
-/// The title a verify item and its story row lead with (fleet-dispatch epics.sh reconcile_epics).
-const VERIFY_TITLE: &str = "check(epics): verify ";
+/// The title a verify item and its story row lead with (dispatch reapepics.rs reconcile_epics).
+pub(crate) const VERIFY_TITLE: &str = "check(epics): verify ";
 
 pub(crate) fn run(c: &Call) -> Result<i32, String> {
     op(c, &setverbs::who())
@@ -549,11 +549,10 @@ pub(super) fn cancel_why(why: &str, ask: &str, quote: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cli::QueueCall;
     use super::super::cli::SWITCHES;
     use super::*;
-    use crate::test_util::{write, Scratch};
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
+    use fleet_base::test_util::{write, Scratch};
     use std::path::PathBuf;
 
     /// The queue at `<scratch>/q`, a plan at `<scratch>/mp.md` whose list is `mp.md.json`, a glue entry
@@ -569,8 +568,7 @@ mod tests {
         let plan = s.0.join("mp.md");
         write(&plan, "# mp\n");
         let glue = s.0.join("bin/agent-queue");
-        write(&glue, "#!/bin/sh\ncat \"$3.json\"\n");
-        fs::set_permissions(&glue, fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(&glue, "#!/bin/sh\ncat \"$3.json\"\n");
         write(&s.0.join("kinds.json"), r#"{"report":{"exit":"report"}}"#);
         World {
             plan: plan.display().to_string(),
@@ -861,11 +859,10 @@ mod tests {
     fn verify_open_refuses_only_an_open_epic_with_no_gap_filed() {
         let w = world("close-verify-open");
         let notes = w.s.0.join("bin/notes");
-        write(
+        agent_core::exec_stub::write_exec(
             &notes,
             "#!/bin/sh\ncase \"$*\" in *--id*) cat \"$0.id\" ;; *) cat \"$0.feed\" ;; esac\n",
         );
-        fs::set_permissions(&notes, fs::Permissions::from_mode(0o755)).unwrap();
         let (n, ns) = (notes.display().to_string(), |e: &str| {
             format!("{}.{e}", notes.display())
         });

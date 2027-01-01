@@ -276,6 +276,8 @@ impl Draw<'_> {
             }
             Part::Table(t) => self.table(t, out),
             Part::Chart(c) => self.chart(c, out),
+            // Kept as written: each line on its own, wrapped to the pane, never clipped.
+            Part::Pre { text } => self.pre(text, out),
             Part::Fold { fold, name, parts } => {
                 let (mark, keys) = self.fold_keys(Some(fold));
                 out.push(self.line(vec![
@@ -291,6 +293,18 @@ impl Draw<'_> {
 
     /// The state chips (the one in force in the head style) and the typed or standing query of
     /// the tab's own table, on a line over it.
+    fn pre(&self, text: &str, out: &mut Vec<Line<'static>>) {
+        for l in text.lines() {
+            out.extend(crate::projtab::wrapped(
+                "  ",
+                l,
+                Style::default(),
+                self.p,
+                self.w,
+            ));
+        }
+    }
+
     fn query(&self, t: &Table) -> Option<Line<'static>> {
         if !t.pre.is_empty() {
             return None;
@@ -337,7 +351,9 @@ impl Draw<'_> {
             return;
         };
         let keyed = self.keyed.filter(|k| k.id == t.id);
-        let mut s = self.chips(v, keyed.and_then(|k| k.typing));
+        let typing = keyed.and_then(|k| k.typing);
+        let queried = typing.is_some() || !v.q.is_empty();
+        let mut s = self.chips(v, typing);
         if !v.sort.is_empty() {
             let mark = crate::datatable::dir_mark(v.dir);
             s.push(Span::raw(format!(" | sort {}{mark}", v.sort)));
@@ -345,9 +361,7 @@ impl Draw<'_> {
         if let Some(k) = keyed {
             s.push(Span::styled(format!("   {}", k.keys), self.p.dim()));
         }
-        if !s.is_empty() {
-            out.push(self.line(s));
-        }
+        out.extend(self.split_chips(s, v, queried));
         if let Some(l) = &v.legend {
             let words: Vec<&str> = l.full().split(' ').collect();
             out.extend(
@@ -356,6 +370,34 @@ impl Draw<'_> {
                     .map(|l| Line::styled(l, self.p.dim())),
             );
         }
+    }
+
+    /// A head's chips line, or, when it holds a query and is wider than the page, the state chips
+    /// on one line and the query, sort and keys on the next, so a typed query never clips off the
+    /// end. With no query the one line stays, clipped at the page's width.
+    fn split_chips(
+        &self,
+        mut s: Vec<Span<'static>>,
+        v: &hub_core::table::Summary,
+        queried: bool,
+    ) -> Vec<Line<'static>> {
+        let states = if v.states.len() > 1 && v.total > 0 {
+            v.states.len()
+        } else {
+            0
+        };
+        let wide = s.iter().map(|x| x.width()).sum::<usize>() > self.w;
+        if !queried || !wide || states == 0 || states >= s.len() {
+            return (!s.is_empty()).then(|| self.line(s)).into_iter().collect();
+        }
+        let mut rest = s.split_off(states);
+        let first = rest[0]
+            .content
+            .trim_start_matches(" | ")
+            .trim_start()
+            .to_string();
+        rest[0] = Span::styled(first, rest[0].style);
+        vec![self.line(s), self.line(rest)]
     }
 
     /// What a table with no row says: that none matches when a view narrowed a headed one, else

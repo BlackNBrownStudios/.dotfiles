@@ -21,11 +21,11 @@
 use super::io::{self, Cache};
 use super::reads;
 use crate::bench::chain::release_lines;
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::release_state::version::{self, Owner};
 use crate::release_state::{scope, tags};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use project_map::Registry;
 
 /// `{overdue: [{project, version, due_on, by}], drift: [{project, sheet, tag}]}` at `now`; None when
@@ -131,7 +131,7 @@ fn due(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sessions::git::tests::sh;
+    use agent_core::git_fixture::git;
 
     const TODAY: &str = "2026-12-22";
     const PAST: &str = "2026-12-21";
@@ -139,13 +139,13 @@ mod tests {
     /// The two lists over `rows`, each entry its fields joined: `shop` is a tagged app at v1.2.3,
     /// `duel` a tagged game at v1.2.3, `far` a project release-cut cuts with no checkout here.
     fn run(rows: &str) -> (Vec<String>, Vec<String>) {
-        let s = crate::test_util::Scratch::new("release-link");
+        let s = fleet_base::test_util::Scratch::new("release-link");
         for d in ["shop", "duel"] {
             let r = s.0.join(d);
             std::fs::create_dir_all(&r).unwrap();
-            sh(&r, &["init", "-q"]);
-            sh(&r, &["commit", "-q", "--allow-empty", "-m", "a"]);
-            sh(&r, &["tag", "v1.2.3"]);
+            git(&r, &["init", "-q"]);
+            git(&r, &["commit", "-q", "--allow-empty", "-m", "a"]);
+            git(&r, &["tag", "v1.2.3"]);
         }
         let p = s.0.display();
         let reg = Registry::parse(&format!(

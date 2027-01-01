@@ -4,7 +4,7 @@
 //! fallback takes null and false alike, and a number prints as `json::num` writes it (a -0 as 0).
 
 use super::vals::{each, ep, round1};
-use crate::json::{cmp, index, Value};
+use fleet_base::json::{cmp, index, Value};
 use std::collections::HashMap;
 
 /// `.[]?`: `each`, and nothing for a value that is neither.
@@ -246,8 +246,8 @@ pub fn lead_time(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clock;
-    use crate::json::parse;
+    use fleet_base::clock;
+    use fleet_base::json::parse;
 
     fn vals(texts: &[&str]) -> Vec<Value> {
         texts.iter().map(|t| parse(t).expect(t)).collect()

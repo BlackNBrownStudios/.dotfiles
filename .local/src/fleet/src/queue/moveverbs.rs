@@ -14,6 +14,7 @@
 
 use super::add::{self, Setting};
 use super::addops::die;
+use super::backs::{deferred_cause, requeue_pairs};
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
 use super::events::{self, Ask};
 use super::gatetag;
@@ -24,10 +25,11 @@ use super::{
     cli, closerows, gate, handplan, hold, outcome, owners, phaseresolve, plantick, redclose, store,
     story, takes, writers,
 };
-use crate::call::{Call, EX_TEMPFAIL};
-use crate::clock;
-use crate::ere::Ere;
+use crate::requeue::REQUEUE_DROPS;
 use crate::store::set::{pair, write_header, Pair};
+use fleet_base::call::{Call, EX_TEMPFAIL};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -36,23 +38,6 @@ const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [-
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
 const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
-/// The headers a move back to queued drops. Back in the queue, the item runs nowhere: the next start
-/// launches a fresh session and records it, and until then a stale `session:` points shepherd and
-/// fleet-sessions at a window that no longer works it. `sessions:` stays: it is the history of who worked
-/// the item. lane_run goes too, as the next start logs a run of its own, and host:, since the next start may
-/// run it here (queued_stamps keeps it as `ran_on:`, and origin as `last_origin:`), and pos, a place in the queue (ar-8246).
-pub(super) const REQUEUE_DROPS: [&str; 9] = [
-    "session",
-    "window",
-    "started",
-    "review",
-    "origin",
-    "lane_run",
-    "host",
-    "desk_start",
-    "pos",
-];
-
 /// A store op's exit as the wrapper's store_rc ended the verb: a busy lock keeps its 75, any other is 1.
 pub(super) fn fatal(rc: i32) -> i32 {
     if rc == EX_TEMPFAIL {
@@ -87,6 +72,10 @@ pub(crate) struct Ends {
     unrated: Vec<String>,
     causes: Vec<String>,
     unrated_causes: Vec<String>,
+    /// RETURN_CLASSES: why a return sent its item back (backs.rs).
+    pub(super) returns: Vec<String>,
+    /// LAND_STOPS: why a session-free landing stopped (backs.rs).
+    pub(super) land_stops: Vec<String>,
     /// END_SAID_<end>, by end.
     said: HashMap<String, String>,
 }
@@ -101,6 +90,8 @@ impl Ends {
                 "UNRATED_ENDS",
                 "MOVE_CAUSES",
                 "UNRATED_CAUSES",
+                "RETURN_CLASSES",
+                "LAND_STOPS",
             ],
             &home,
         );
@@ -122,6 +113,8 @@ impl Ends {
             unrated: list("UNRATED_ENDS"),
             causes: list("MOVE_CAUSES"),
             unrated_causes: list("UNRATED_CAUSES"),
+            returns: list("RETURN_CLASSES"),
+            land_stops: list("LAND_STOPS"),
         }
     }
 
@@ -542,17 +535,30 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
     }))
 }
 
-/// unowned_review: a queued item that no session ever worked goes to review with no session: or sessions:,
-/// so nothing watches its PR and the ownerless_running KPI counts it until someone closes it. A job item
-/// is owned by its runner. Why: a session split #7247 off as item release-guard-branch-name with item add,
-/// set pr= and move review, and the KPI read 1 for an hour (2026-12-29, ar-11963).
-fn unowned_review(slug: &str, f: &Path, from: &str) -> Option<String> {
+/// unowned: a queued item that no session ever worked leaves the queue with no session: or sessions:, so
+/// nothing watches its PR and the ownerless_running KPI counts it until someone closes it. To review it is
+/// refused for any caller; to running only for a Claude session's own move (`sid`, its
+/// CLAUDE_CODE_SESSION_ID), which `agent-queue claim` records as the owner. A job item is owned by its runner,
+/// and fleet-dispatch start sets session: before its move. Why: a session split #7247 off as item
+/// release-guard-branch-name with item add, set pr= and move review, and the KPI read 1 for an hour
+/// (2026-12-29); session 3801cf29 started its own plan phases p3 and p4 with move running, and reap left p4 in
+/// review with PR #7835 and no owner (2026-12-31, ar-11963).
+fn unowned(slug: &str, f: &Path, from: &str, to: &str, sid: &str) -> Option<String> {
     let field = |k: &str| store::field(f, k);
-    (from == "queued"
+    let gated = match to {
+        "review" => true,
+        "running" => !sid.is_empty(),
+        _ => false,
+    };
+    (gated
+        && from == "queued"
         && field("mode") != "job"
         && field("session").is_empty()
         && field("sessions").is_empty())
-    .then(|| format!("{slug} was never started, so in review no session would own its PR: run agent-queue claim {slug} from the session that opened it, then move it to review (or add it with kblab item add --running)"))
+    .then(|| match to {
+        "running" => format!("{slug} would run with no session recorded, so nothing would own it or its PR: start it with agent-queue claim {slug}, which records this session as its owner"),
+        _ => format!("{slug} was never started, so in review no session would own its PR: run agent-queue claim {slug} from the session that opened it, then move it to review (or add it with kblab item add --running)"),
+    })
 }
 
 /// The move's checks before any write, under the lock: a start's holds, a cancel's guard and row refusal,
@@ -564,10 +570,8 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
             return Err(die(e));
         }
     }
-    if m.to == "review" {
-        if let Some(e) = unowned_review(slug, f, from) {
-            return Err(die(e));
-        }
+    if let Some(e) = unowned(slug, f, from, &m.to, &env("CLAUDE_CODE_SESSION_ID")) {
+        return Err(die(e));
     }
     let mut why = m.why.clone();
     if m.status == "cancelled" {
@@ -629,7 +633,13 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
     let now = clock::utc_z(clock::now());
     let mut end = m.end.clone();
     match m.to.as_str() {
-        "queued" => write(f, &queued_stamps(f, &now), &REQUEUE_DROPS)?,
+        "queued" => {
+            let mut pairs = queued_stamps(f, &now);
+            pairs.extend(requeue_pairs(m, f, &now, after_open(s), || {
+                super::setverbs::caller().human()
+            }));
+            write(f, &pairs, &REQUEUE_DROPS)?
+        }
         "running" => start_write(s, f, &now)?,
         "review" => {
             let (mut pairs, mut drop) = (vec![pair("review", &now)], Vec::new());
@@ -677,7 +687,7 @@ fn start_write(s: &Setting, f: &Path, now: &str) -> Result<(), i32> {
     if store::field(f, "started").is_empty() {
         write(f, &[pair("started", now)], &[])?;
     }
-    phases_resolve(s, &f.to_string_lossy(), !env("AQ_RESOLVE_QUIET").is_empty())?;
+    phases_resolve(s, &f.to_string_lossy(), false)?;
     match start_holds(&store::field(f, "tags")) {
         Some((desk, tags)) if tags.is_empty() => write(
             f,
@@ -799,21 +809,10 @@ fn trainee_outcome(
     lane_outcome(ends, trainee_run, "review", to, status, end, "", "").filter(|(o, _, _)| o == "ok")
 }
 
-/// The cause a move files: the one its mover passed, else `deferred` for an item put back in the queue behind an
-/// `at:` hold still ahead of `now` (UTC `Z` stamp): a timed wait the run chose, e.g. a proof chain
-/// (UNRATED_CAUSES), so no redo counts against the pair. A stale or unreadable `at:` tag holds nothing, so a run
-/// that died on an item whose time has passed is still a redo.
-fn deferred_cause<'a>(to: &str, cause: &'a str, tags: &str, queued: &str, now: &str) -> &'a str {
-    let ahead = to == "queued"
-        && cause.is_empty()
-        && super::items::at_ready(tags, Some(queued))
-            .iter()
-            .any(|t| t.as_str() > now);
-    if ahead {
-        "deferred"
-    } else {
-        cause
-    }
+/// after_open for deferred_cause: whether an `after:` value has a word still open, read from the hold world;
+/// a world that cannot be read is said on stderr and holds nothing.
+fn after_open(s: &Setting) -> impl FnOnce(&str) -> bool + '_ {
+    move |after| world(s).is_ok_and(|w| hold::Eval::new(&w).first_open(after).is_some())
 }
 
 /// File an outcome on a model-lane run; a failure is said on stderr and never fails the move.
@@ -827,7 +826,7 @@ fn file_lane(run: &str, o: &str, c: &str, why: &str) {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if !crate::status(&mut cmd).is_ok_and(|st| st.success()) {
+    if !fleet_base::status(&mut cmd).is_ok_and(|st| st.success()) {
         eprintln!("agent-queue: model-lane outcome {run} {o} --cause {c} failed");
     }
 }
@@ -848,6 +847,8 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
         &store::field(&dest, "tags"),
         &store::field(&dest, "queued"),
         &clock::utc_z(clock::now_f64() as i64),
+        &store::field(&dest, "after"),
+        after_open(s),
     );
     let filed = lane_outcome(
         ends,
@@ -1049,7 +1050,7 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<String, i32> {
 
 /// settle-after <slug> in a process of its own, the lock gone: a failed close settles the items after it.
 fn settle_after(s: &Setting, slug: &str) {
-    let ok = crate::status(Command::new(s.entry()).args(["settle-after", slug]))
+    let ok = fleet_base::status(Command::new(s.entry()).args(["settle-after", slug]))
         .is_ok_and(|st| st.success());
     if !ok {
         eprintln!("agent-queue: the items after {slug} were not settled; fleet-dispatch reap runs agent-queue settle-after --all again");
@@ -1328,7 +1329,7 @@ mod tests {
         let e = ends();
         let now = "2026-12-30T08:00:00Z";
         let dc = |to: &str, cause: &'static str, tags: &str| {
-            deferred_cause(to, cause, tags, "2026-12-30T07:59:00Z", now)
+            deferred_cause(to, cause, tags, "2026-12-30T07:59:00Z", now, "", |_| false)
         };
         let cause = dc("queued", "", "urgent at:2099-12-31T09:00");
         assert_eq!(cause, "deferred");
@@ -1390,32 +1391,43 @@ mod tests {
         }
     }
 
-    // ar-11963: a queued item goes to review only once a session owns it; a job item, a started one or
-    // one a session worked before it was requeued goes as it did.
+    // ar-11963: a queued item goes to review, or to running by a session's own move, only once a session owns
+    // it; a job item, a started one or one a session worked before it was requeued goes as it did.
     #[test]
-    fn review_refuses_a_never_started_item_with_no_session() {
-        let s = crate::test_util::Scratch::new("unowned-review");
+    fn a_queued_item_no_session_owns_does_not_leave_the_queue_unowned() {
+        let s = fleet_base::test_util::Scratch::new("unowned-review");
         let item = |head: &str| {
             let f = s.0.join("queued/1-a.md");
-            crate::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
+            fleet_base::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
             f
         };
         let bare = item("pr: o/r#1\n");
-        let e = unowned_review("a", &bare, "queued").unwrap();
-        assert!(e.contains("agent-queue claim a"), "{e}");
-        assert_eq!(unowned_review("a", &bare, "running"), None);
+        for (to, sid) in [("review", ""), ("review", "sid9"), ("running", "sid9")] {
+            let e = unowned("a", &bare, "queued", to, sid).unwrap();
+            assert!(e.contains("agent-queue claim a"), "{to}: {e}");
+        }
+        assert_eq!(unowned("a", &bare, "queued", "running", ""), None);
+        assert_eq!(unowned("a", &bare, "queued", "done", "sid9"), None);
+        assert_eq!(unowned("a", &bare, "running", "review", "sid9"), None);
+        assert_eq!(unowned("a", &bare, "review", "running", "sid9"), None);
         for head in ["mode: job\n", "session: lab:x-1\n", "sessions: sid1\n"] {
-            assert_eq!(unowned_review("a", &item(head), "queued"), None, "{head}");
+            for to in ["review", "running"] {
+                assert_eq!(
+                    unowned("a", &item(head), "queued", to, "sid9"),
+                    None,
+                    "{head} {to}"
+                );
+            }
         }
     }
 
     // ar-11125: the gates are read before the lock, so the lock holds a start to the headers they were read for.
     #[test]
     fn a_start_is_held_by_its_verdict_and_by_headers_changed_since_it() {
-        let s = crate::test_util::Scratch::new("start-held");
+        let s = fleet_base::test_util::Scratch::new("start-held");
         let item = |head: &str| {
             let f = s.0.join("queued/1-a.md");
-            crate::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
+            fleet_base::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
             f
         };
         let judged = |refused: Option<&str>| Judged {
@@ -1444,7 +1456,7 @@ mod tests {
         assert_eq!(held(&on_row, "queued", Some(&j)).as_deref(), changed);
         j.rows = vec!["ar-1".into()];
         assert_eq!(held(&on_row, "queued", Some(&j)), None);
-        crate::test_util::write(
+        fleet_base::test_util::write(
             &s.0.join("running/2-o.md"),
             "slug: o\nrow: ar:ar-1\n---\nb\n",
         );

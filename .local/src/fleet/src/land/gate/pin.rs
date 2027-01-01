@@ -133,11 +133,8 @@ fn compare(c: &Ctx, top: &str, path: &str, head: &str, base: &str) -> Option<Pin
             .all(|r| git_ok(&["-C", &sub, "cat-file", "-e", &format!("{r}^{{commit}}")]))
     };
     if !holds() {
-        // Whether it brought them is the read below. No prompt: a Forgejo landing exports no GIT_TERMINAL_PROMPT, and
-        // git would ask on the terminal for as long as nobody answers.
-        run(c
-            .forge_cmd(&["fetch", &sub, "0"])
-            .env("GIT_TERMINAL_PROMPT", "0"));
+        // Whether it brought them is the read below.
+        let _ = c.fetch(&sub, &[]);
     }
     let in_order = |a, b| git_ok(&["-C", &sub, "merge-base", "--is-ancestor", a, b]);
     if !holds() {
@@ -154,8 +151,7 @@ fn compare(c: &Ctx, top: &str, path: &str, head: &str, base: &str) -> Option<Pin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
-    use std::os::unix::fs::PermissionsExt;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn only_a_gitlink_the_head_sets_is_a_pin() {
@@ -192,18 +188,9 @@ mod tests {
         assert_eq!(how(&a, &b), Some(Pin::Back));
         assert_eq!(how(&side, &b), Some(Pin::Apart));
         assert_eq!(compare(&c, &top, "none", &a, &b), Some(Pin::Unread));
-        // The fetch for a commit the checkout lacks asks nobody for a credential.
-        let c = Ctx {
-            land_bin: top.clone(),
-            ..Ctx::default()
-        };
-        let (tool, said_env) = (format!("{top}/forge-pr"), format!("{top}/env"));
-        let script = format!("#!/bin/sh\necho \"$1 $GIT_TERMINAL_PROMPT\" >'{said_env}'\n");
-        std::fs::write(&tool, script).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A commit the checkout lacks, which its remote does not have either, stays unread.
         let lacks = "1".repeat(40);
         assert_eq!(compare(&c, &top, "sub", &lacks, &a), Some(Pin::Unread));
-        assert_eq!(std::fs::read_to_string(&said_env).unwrap(), "fetch 0\n");
         let m = |how| {
             said(
                 &Moved {
@@ -220,18 +207,14 @@ mod tests {
     }
 
     /// The pin gate on PR 42 against base main, run in the superproject's AT with origin/main at main; CLONE says the
-    /// checkout is agent-land's own. A commit the checkout lacks is fetched from the submodule's remote, as forge-pr does.
-    fn pins_back(x: &crate::test_util::sub::Sub, at: &str, clone: bool) -> Gate {
+    /// checkout is agent-land's own. A commit the checkout lacks is fetched from the submodule's remote.
+    fn pins_back(x: &fleet_base::test_util::sub::Sub, at: &str, clone: bool) -> Gate {
         x.at("", &["update-ref", "refs/remotes/origin/main", "main"]);
-        let tool = x.s.0.join("forge-pr");
-        std::fs::write(&tool, "#!/bin/sh\ngit -C \"$2\" fetch -q origin\n").unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         let _c = x.script(at);
         gate(&Ctx {
             base: "main".into(),
             pr: "42".into(),
             remote: "origin".into(),
-            land_bin: x.s.0.display().to_string(),
             clone,
             ..Ctx::default()
         })
@@ -247,7 +230,7 @@ mod tests {
     }
 
     /// The PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.
-    fn stale_pin(x: &crate::test_util::sub::Sub) {
+    fn stale_pin(x: &fleet_base::test_util::sub::Sub) {
         x.at("", &["merge", "-q", "--no-edit", "main"]);
         x.at("", &["add", "sub"]);
         x.at("", &["commit", "-q", "-m", "stale pin"]);
@@ -255,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_pr_that_moves_a_pin_back_or_aside_is_refused_naming_both_pins_8166() {
-        use crate::test_util::sub::Sub;
+        use fleet_base::test_util::sub::Sub;
         let x = Sub::new("pin-back");
         stale_pin(&x);
         let back = format!("sub pins {}, an ancestor of origin/main's {}; merged, the PR would undo submodule work main landed", cut(&x.c1), cut(&x.c2));
@@ -280,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_branch_behind_mains_pin_or_one_moving_it_forward_passes_8166() {
-        use crate::test_util::sub::{git, Sub};
+        use fleet_base::test_util::sub::{git, Sub};
         let x = Sub::new("pin-behind");
         assert_eq!(failed(pins_back(&x, "", false)), "");
         // forward past main's pin, to a commit the checkout has not fetched yet
@@ -301,7 +284,7 @@ mod tests {
     #[test]
     fn a_moved_pin_with_no_checkout_to_compare_in_is_inited_only_in_agent_lands_own_clone_8499_11102(
     ) {
-        use crate::test_util::sub::Sub;
+        use fleet_base::test_util::sub::Sub;
         let unread = "its checkout cannot compare them (git submodule update --init -- sub)";
         // someone's checkout is left as it was
         let x = Sub::new("pin-deinit");
@@ -337,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_base_the_head_shares_no_history_with_stops_the_landing() {
-        use crate::test_util::sub::Sub;
+        use fleet_base::test_util::sub::Sub;
         let x = Sub::new("pin-lone");
         x.at("", &["checkout", "-q", "--orphan", "lone"]);
         x.at("", &["commit", "-q", "--allow-empty", "-m", "lone"]);

@@ -128,14 +128,9 @@
     "disableAutoMode": "disable"
   },
   "model": "opus",
-  "modelSettings": {
-    "claude-opus-5-6": {
-      "effortLevel": "high"
-    }
-  },
   "fallbackModel": [
-    "claude-sonnet-4-6",
-    "claude-haiku-4-5-20251001"
+    "sonnet",
+    "haiku"
   ],
   "enableAllProjectMcpServers": true,
   "skillOverrides": {
@@ -212,7 +207,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/stop-post.d/85-sync-plans.sh"
+            "command": "~/.local/bin/sessions sync-plans"
           }
         ]
       },
@@ -348,7 +343,7 @@
           },
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/ask-settle.sh answered"
+            "command": "~/.local/bin/agent-ask settle-hook answered"
           },
           {
             "type": "command",
@@ -378,7 +373,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/pre-stop-checks.sh",
+            "command": "~/.local/bin/sessions stop",
             "timeout": 1200
           }
         ]
@@ -408,7 +403,6 @@
   "enabledPlugins": {
     "clangd-lsp@claude-plugins-official": true
   },
-  "subagentPromptCacheTtl": "1h",
   "autoCompactWindow": 200000,
   "tui": "default",
   "skipDangerousModePermissionPrompt": true,

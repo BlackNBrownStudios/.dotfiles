@@ -1,4 +1,7 @@
 use super::*;
+use agent_core::board_count::{
+    GROUPS, NEXT, OFF_BOARD, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK,
+};
 
 /// A line of the shared fixture as the feed carries it.
 fn fixture_row(owner: &str, state: &str, ty: &str, gate: &str) -> Row {
@@ -121,7 +124,10 @@ fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
             section_id: Some("epics".into()),
             ..grouped(NEXT, "", "")
         },
+        // Its project is off: on its own chip, and in no open count.
+        grouped(OFF_BOARD, "off", ""),
     ];
+    assert!(!rows[9].on_board() && rows[1].on_board());
     let chips = View::new::<Row>("", "", "", "").states(&rows);
     for (chip, n) in [
         (NEXT, 1),
@@ -130,6 +136,7 @@ fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
         (STUCK, 1),
         (SCHEDULED, 1),
         (STARTED, 1),
+        (OFF_BOARD, 1),
         (OPEN_ROWS, 5),
     ] {
         let counted = chips.iter().find(|c| c.state == chip).map(|c| c.n);
@@ -193,7 +200,7 @@ fn a_group_dispatch_could_not_give_has_no_chip_and_says_why_but_a_true_0_shows()
         )),
         [stats, why]
     );
-    let sorted = serde_json::json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0});
+    let sorted = serde_json::json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0, "off": 0});
     assert_eq!(says(feed(serde_json::json!({ "sorted": sorted }))), [stats]);
 }
 
@@ -213,4 +220,52 @@ fn a_row_in_waiting_is_in_open_when_an_agent_does_it_and_is_the_human_s_later_wh
     let n = |chip: &str| View::new::<Row>("", chip, "", "").apply(&rows).len();
     assert_eq!((n(OPEN_ROWS), n("mine")), (2, 1));
     assert!(rows[1].held() && !rows[0].held());
+}
+
+// A split request says where its work went, as `ar-3014` under `bk-315` does.
+#[test]
+fn a_split_row_names_each_open_row_under_it_and_what_that_waits_on() {
+    let row = |id: &str, tags: &[&str], g: Row| Row {
+        id: Some(id.into()),
+        project: Some("binks".into()),
+        profile: "bnb".into(),
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..g
+    };
+    let mut f = Feed {
+        rows: vec![
+            row("ar-3014", &[], grouped(PLANNED, "child", "")),
+            row(
+                "bk-315",
+                &["of/ar-3014"],
+                grouped(ON_HUMAN, "ask", "wf0AXZ"),
+            ),
+            row("bk-316", &["of/AR-3014"], grouped(STARTED, "", "")),
+            // a closed row under it is not where its work is
+            Row {
+                state: "done".into(),
+                ..row("bk-317", &["of/ar-3014"], grouped(NEXT, "", ""))
+            },
+            // another profile's row with the same parent id is not under it
+            Row {
+                profile: "home".into(),
+                ..row("hm-1", &["of/ar-3014"], grouped(NEXT, "", ""))
+            },
+            // a row waiting on another row is no split, whatever hangs under it
+            row("ar-9", &[], grouped(PLANNED, "row", "ar-12")),
+            row("ar-10", &["of/ar-9"], grouped(NEXT, "", "")),
+        ],
+        ..Feed::default()
+    };
+    f.split_waits();
+    assert_eq!(
+        f.rows[0].when(),
+        "closing with child rows: bk-315 waiting on your answer: wf0AXZ; bk-316 started"
+    );
+    assert_eq!(f.rows[5].when(), "waiting on another row: ar-12");
+    assert!(f.rows[5].under.is_empty());
+    // negative control: with nothing open under it, the row says only its reason
+    f.rows.truncate(1);
+    f.split_waits();
+    assert_eq!(f.rows[0].when(), "closing with child rows");
 }

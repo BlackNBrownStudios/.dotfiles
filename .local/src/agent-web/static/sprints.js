@@ -54,7 +54,12 @@ function spgAreas(d) {
   return d.areas.length ? tblPanel(tblHead(t, labels), d.areas.map(row)) : tblEmpty(t, "No row in this window.");
 }
 
-// The version page's top: the way back and to the neighbours, its dates and score, then the By area
+// The window's counts as tiles (ui.md rule 8); its committed rows still open are carried once it is cut.
+const spgCounts = (g) => `<div class="kb-tiles roomy">` + [[TILE_WORD.committed, g.committed], [TILE_WORD.delivered, g.delivered],
+  [g.state === "closed" ? TILE_WORD.carried : TILE_WORD.open, g.open], [TILE_WORD.dropped, g.dropped], [TILE_WORD.interrupts, g.interrupted]]
+  .map(([l, n]) => tile(l, n == null ? "-" : String(n), "var(--c-other)")).join("") + `</div>`;
+
+// The version page's top: the way back and to the neighbours, its counts, dates and score, then the By area
 // table in its own block.
 function spgHead(d) {
   const g = d.page, at = d.area_table;
@@ -63,7 +68,7 @@ function spgHead(d) {
     ` ${near(g.prev, "previous")} ${near(g.next, "next")}</nav>` +
     secHead("p-sprint-page", `Sprint ${g.version}`, null) +
     (g.state === "open" ? `<div class="opts"><a class="btn" href="${esc(withQuery(hrefTo("project", pst.open + "/rows"), "q=" + encodeURIComponent("version:=" + g.version)))}">Compose wave</a></div>` : "") +
-    `<div class="kb-card">${g.head.map((l) => `<div class="cline">${esc(shownFull(l))}</div>`).join("")}</div>` +
+    `<div class="kb-card">${spgCounts(g)}${g.head.map((l) => `<div class="cline">${esc(shownFull(l))}</div>`).join("")}</div>` +
     errPanels(g.errors) +
     secHead("p-sprint-areas", "By area", at.total) +
     tblBlock("sb", "spg-area", at, "search, or group:Engine", () => spgAreas(d)) +
@@ -75,7 +80,7 @@ function spgRows(d) {
   const cell = (r, i, k) => {
     if (k === "pts") return `<td class="n">${r.pts}</td>`;
     if (k === "interrupt") return `<td>${r.interrupt ? `<span class="qtag">interrupt</span>` : "-"}</td>`;
-    if (k === "title") return `<td class="wrap">${esc(shownFull(r.title))}</td>`;
+    if (k === "title") return `<td class="wrap">${tblLink(tblLinks(t, i).title, shownFull(r.title))}</td>`;
     if (k === "outcome") return `<td${r.outcome === "dropped" ? ` class="warn"` : ""}>${pDash(r.outcome)}</td>`;
     const v = r[SPG_CELL[k] || k];
     return `<td>${k === "id" ? tblLink(tblLinks(t, i).id, v) : pDash(v)}</td>`;

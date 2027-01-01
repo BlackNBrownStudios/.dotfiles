@@ -16,9 +16,9 @@ use super::verbs::cache;
 use super::{chain_links, chain_run, conf, reads};
 use crate::bench::pipeline::{holds, inbox, view};
 use crate::bench::{board, chain_local, chain_view, kpi, notes, oldest_request, sources_read};
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::Path;
 
@@ -117,7 +117,7 @@ fn counted(keys: &str, counts: &str, limits: Value, t: i64) -> Value {
     };
     let mut out = kpi::Obj::new();
     for k in kpi::split(keys) {
-        crate::json::put_key(&mut out, k, g.graded(k, g.counted_row(k), t));
+        fleet_base::json::put_key(&mut out, k, g.graded(k, g.counted_row(k), t));
     }
     Value::Obj(out)
 }
@@ -211,22 +211,16 @@ fn notes(t: i64, cache: &Cache) -> i32 {
     if let Some(note) = chain_run::owned(cache).and_then(|i| chain_view::ownerless_note(&i)) {
         io::out(&(note + "\n"));
     }
-    let orphans = chain_links::orphan_started_rows(t, cache);
-    // the probe runs only when rows are named, as it reaches every worker
-    let behind = match orphans.as_deref() {
-        Some(o) if !o.trim().is_empty() => chain_links::stores_behind(cache),
-        _ => String::new(),
-    };
+    let orphans = chain_links::orphan_note(t, cache);
     let value = |text: &str| json::parse(text.trim());
     let landed = landed_note(cache);
-    let (plans_old, loose) = super::plan_links::plan_notes(cache);
+    let (unqueued, loose) = super::plan_links::plan_notes(cache);
     let (days, lead_days) = (conf::get("CHAIN_DAYS"), conf::get("BENCH_LEAD_DAYS"));
     let n = notes::Notes {
         orphans: orphans.as_deref(),
-        behind: &behind,
         oldest: value(&oldest_requested(t, cache)),
         links: super::board_links::links_value(t, cache),
-        plans_old: &plans_old,
+        plans_unqueued: &unqueued,
         landed: &landed,
         loose,
         prio: value(&chain_run::prio_defaults(cache, "json").1),
@@ -314,7 +308,7 @@ fn cached(t: i64, cache: &Cache, fix: i64, keys: &[&str]) -> Option<String> {
         return Some(counts);
     }
     let counts = format!("{}\n", count().trim_end_matches('\n'));
-    // a snapshot that cannot be written is only counted again
+    // lossy: a snapshot that cannot be written is only counted again
     let _ = agent_core::files::replace(&file, format!("{t}\n{counts}"));
     prune(&dir);
     Some(counts)

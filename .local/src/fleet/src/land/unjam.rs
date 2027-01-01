@@ -5,7 +5,7 @@
 //! of the queue, squash merges it at the head it showed, and closes the bypass however the run ends. An agent session
 //! gets the reads and the command to hand over. The procedure around it: docs/operations/merge-queue.md.
 
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 use agent_core::fmt;
@@ -14,12 +14,12 @@ use super::cli::NO_ANSWER;
 use super::plumb::lastline;
 use super::pr::{gh, gh_required, gh_text, pause, Pr};
 use super::queue::{entry, mutate};
-use crate::call::strs;
-use crate::json::{self, Value};
 use crate::pr_ci::{Checks, Settings};
-use crate::signals::{self, SIGHUP, SIGINT, SIGTERM};
 use crate::store::caller::Caller;
-use crate::{clock, EX_USAGE};
+use fleet_base::call::strs;
+use fleet_base::json::{self, Value};
+use fleet_base::signals::{self, SIGHUP, SIGINT, SIGTERM};
+use fleet_base::{clock, EX_USAGE};
 
 const USAGE: &str = "agent-land unjam [<pr>...] [--anyway <pr>]... [--repo <owner>/<repo>]\nagent-land unjam --close [--repo <owner>/<repo>]";
 
@@ -31,6 +31,8 @@ const ADMIN_ROLE: f64 = 5.0; // mechanism: GitHub's id of the repository admin r
 /// The most commits GitHub lists for a PR; a longer list is cut, so it does not say what the head merged in.
 /// What tests every PR: a red change here is never merged past its check.
 const CI_PATHS: [&str; 3] = [".github/workflows/", ".github/actions/", "tests/"]; // mechanism: the repo layout
+/// The workflow whose run by hand is the full suite: a PR's own run of it tests a small fixed set.
+const SUITE: &str = "tests.yml"; // mechanism: the repo layout
 const LISTED_FILES: usize = 3000; // mechanism: GitHub's cap on pulls/<n>/files
 const LISTED_COMMITS: usize = 250; // mechanism: GitHub's cap on pulls/<n>/commits
 
@@ -45,9 +47,11 @@ const CLOSE_WAIT_S: u64 = 2; // mechanism: the pace of that retry
 const BY_SIGNAL: i32 = 128; // mechanism: the shell's exit contract
 /// The job names one line shows.
 const NAMES: usize = 4; // mechanism: the width of one line
+/// A queue that merged a PR, or took its front one, this recently is not stuck. ci.md "Budgets" calls a gate past about an hour a CI bug.
+const MOVING_SECS: i64 = 3600; // mechanism: the words of one line, nothing is refused by it
 
 const PLACE_QUERY: &str = "query($o: String!, $r: String!) { repository(owner: $o, name: $r) {
-  defaultBranchRef { name target { ... on Commit { history(first: 1) { nodes { associatedPullRequests(first: 1) { nodes { number mergedAt } } } } } } }
+  defaultBranchRef { name target { ... on Commit { history(first: 20) { nodes { associatedPullRequests(first: 1) { nodes { number mergedAt timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason } } } } } } } } } }
   mergeQueue { url entries(first: 1) { totalCount nodes { enqueuedAt headCommit { oid } pullRequest { number title } } } }
   rulesets(first: 50) { nodes { databaseId enforcement rules(first: 1, type: MERGE_QUEUE) { totalCount } bypassActors(first: 20) { totalCount nodes { repositoryRoleDatabaseId repositoryRoleName actor { __typename } } } } } } }";
 
@@ -57,7 +61,7 @@ const PR_FIELDS: &str =
 /// One line on stdout. A terminal that is gone is no error: the bypass still has to close.
 fn out(line: impl AsRef<str>) {
     #[cfg(test)]
-    if crate::test_util::calls::said(line.as_ref()) {
+    if fleet_base::test_util::calls::said(line.as_ref()) {
         return;
     }
     let _ = writeln!(std::io::stdout(), "{}", line.as_ref());
@@ -65,7 +69,7 @@ fn out(line: impl AsRef<str>) {
 
 fn err(line: impl AsRef<str>) {
     #[cfg(test)]
-    if crate::test_util::calls::said(&format!("agent-land: {}", line.as_ref())) {
+    if fleet_base::test_util::calls::said(&format!("agent-land: {}", line.as_ref())) {
         return;
     }
     let _ = writeln!(std::io::stderr(), "agent-land: {}", line.as_ref());
@@ -134,6 +138,8 @@ struct Place {
     queued: u64,
     front: Value,
     last: Value,
+    /// The newest of the last merges the queue itself made, Null for none: a forced one says nothing about the queue.
+    through: Value,
 }
 
 impl Place {
@@ -203,8 +209,14 @@ impl Place {
         let entries = queue.at("entries");
         self.queued = total(entries).ok_or("the queue's length was not in GitHub's answer")?;
         self.front = first(entries).clone();
-        let commit = first(base.at("target").at("history"));
-        self.last = first(commit.at("associatedPullRequests")).clone();
+        let commits = base.at("target").at("history").at("nodes").items();
+        let mut merges = commits
+            .iter()
+            .map(|c| first(c.at("associatedPullRequests")));
+        self.last = merges.clone().next().unwrap_or(&Value::Null).clone();
+        let through =
+            merges.find(|m| first(m.at("timelineItems")).at("reason").as_str() == Some("merged"));
+        self.through = through.unwrap_or(&Value::Null).clone();
         Ok(())
     }
 
@@ -368,10 +380,26 @@ impl Jobs {
         said.push(format!("{} passed", self.passed));
         format!("{}; {}", said.join(", "), self.url)
     }
+
+    /// The same jobs as bare counts, those that passed first.
+    fn counts(&self) -> String {
+        let mut said = vec![format!("{} passed", self.passed)];
+        for (jobs, what) in [
+            (&self.running, "running"),
+            (&self.waiting, "waiting"),
+            (&self.failed, "failed"),
+        ] {
+            if !jobs.is_empty() {
+                said.push(format!("{} {what}", jobs.len()));
+            }
+        }
+        said.join(", ")
+    }
 }
 
-/// The read-only report.
-fn report(at: &Place) {
+/// The read-only report. It gives back the front build's jobs, or why there are none to show.
+fn report(at: &Place) -> Result<Jobs, String> {
+    let mut front = Err("no PR is in the queue".to_string());
     let last = match at.last.at("number").text() {
         n if n.is_empty() || n == "null" => "the newest commit came from no PR".to_string(),
         n => format!("last merge #{n} {}", when(at.last.at("mergedAt"))),
@@ -388,7 +416,11 @@ fn report(at: &Place) {
             pr.at("title").text(),
             when(at.front.at("enqueuedAt"))
         ));
-        out(format!("build: {}", build(at)));
+        front = build(at);
+        out(format!(
+            "build: {}",
+            front.as_ref().map_or_else(String::clone, Jobs::line)
+        ));
         out(format!("page: {}", at.url));
     }
     out(match at.bypass {
@@ -399,12 +431,52 @@ fn report(at: &Place) {
         ),
         None => "bypass: not read, GitHub did not say who may bypass the ruleset".to_string(),
     });
+    front
+}
+
+/// What a forced merge costs: whether the queue is moving without it, the running work it throws away, and the test it
+/// skips. A queue whose front PR came in lately is not stuck, however long ago it merged: it had nothing to merge.
+fn price(at: &Place, front: &Result<Jobs, String>) -> String {
+    let n = at.through.at("number").text();
+    let merged = at.through.at("mergedAt");
+    let queued = at.front.at("enqueuedAt");
+    let epoch = |iso: &Value| iso.as_str().and_then(clock::jq_epoch);
+    let lately =
+        |iso: &Value| epoch(iso).is_some_and(|t| clock::now_f64() as i64 - t < MOVING_SECS);
+    let moving = if at.queued == 0 {
+        "The queue is empty.".to_string()
+    } else if lately(merged) {
+        format!("The queue is moving: it merged #{n} {}.", when(merged))
+    } else if lately(queued) {
+        format!(
+            "The queue is not stuck: its front PR was queued {}.",
+            when(queued)
+        )
+    } else if !at.through.truthy() {
+        "None of the newest merges came through the queue.".to_string()
+    } else if epoch(merged).is_none() {
+        "When the queue last merged a PR was not read.".to_string()
+    } else {
+        format!("The queue has merged nothing since #{n} {}.", when(merged))
+    };
+    let lost = match front {
+        _ if at.queued == 0 => "No build is in flight.".to_string(),
+        Ok(j) => format!(
+            "A forced merge restarts every build in flight; the front one has {}.",
+            j.counts()
+        ),
+        Err(why) => format!("A forced merge restarts every build in flight; the front one: {why}."),
+    };
+    format!(
+        "{moving} {lost} A forced merge skips the test against the latest {}: a bad one breaks {} for every PR behind it.",
+        at.base, at.base
+    )
 }
 
 /// What the front build waits on.
-fn build(at: &Place) -> String {
+fn build(at: &Place) -> Result<Jobs, String> {
     let Some(oid) = at.front.at("headCommit").at("oid").as_str() else {
-        return "GitHub has not made its test commit yet".into();
+        return Err("GitHub has not made its test commit yet".into());
     };
     let path = format!("repos/{}/commits/{oid}/check-runs?per_page=100", at.repo);
     let a = strs(&[
@@ -415,9 +487,9 @@ fn build(at: &Place) -> String {
         ".check_runs[] | {name, status, conclusion, details_url}",
     ]);
     match gh_text(&a, &at.pr("0")) {
-        Err(e) => format!("not read: {e}"),
-        Ok(s) if s.is_empty() => "no job has been created yet".into(),
-        Ok(s) => jobs(&s).line(),
+        Err(e) => Err(format!("not read: {e}")),
+        Ok(s) if s.is_empty() => Err("no job has been created yet".into()),
+        Ok(s) => Ok(jobs(&s)),
     }
 }
 
@@ -434,8 +506,8 @@ struct Facts {
     lacks: Vec<String>,
     /// Its head has no review status at all.
     unruled: bool,
-    /// A check the base requires has not passed on its head.
-    ungated: bool,
+    /// The checks the base requires that have not passed on its head.
+    unpassed: Vec<String>,
     /// The first file its head changes that tests every PR, read at the first look.
     ci: Option<String>,
 }
@@ -463,17 +535,40 @@ impl Facts {
         let path = format!("repos/{}/pulls/{n}/files?per_page=100", at.repo);
         let each = ".[] | .filename, (.previous_filename // empty)";
         let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
-        f.hold_ci(changes_ci(&ans));
+        f.read_ci(at, &pr, changes_ci(&ans))?;
         Ok(f)
     }
 
-    /// Keep what the head changes in CI, and stop the PR for it while its required check has not passed. A check can be
-    /// re-run on the same head, so the re-read before the merge asks this again.
-    fn hold_ci(&mut self, ci: Option<String>) {
-        if let (true, Some(what)) = (self.ungated, &ci) {
-            self.never.push(format!("it changes CI ({what}) and its required check has not passed, so land it green or revert what broke CI"));
-        }
+    /// Keep what the head changes in CI and what its runs of the suite say. A check can be re-run on the same head, so
+    /// the re-read before the merge asks this again.
+    fn read_ci(&mut self, at: &Place, pr: &Pr, ci: Option<String>) -> Result<(), String> {
+        let suite = suite_runs(at, pr, &self.head)?;
+        self.hold_ci(&at.repo, ci, suite);
+        Ok(())
+    }
+
+    /// Hold every PR whose head has no green full run until --anyway, since the merge skips the queue's full test
+    /// (#7656), and stop one that changes CI while its required check has not passed. A run by hand reports under the
+    /// same check names, skips the secret scan and can fail where the PR's own passed, so the PR's own run answers for
+    /// the checks it reports, and one by hand only for the full suite.
+    fn hold_ci(&mut self, repo: &str, ci: Option<String>, suite: Option<Suite>) {
         self.ci = ci;
+        let (mut own, mut full) = (true, true);
+        if let Some(s) = suite {
+            self.unpassed.retain(|r| !s.gates.contains(r));
+            own = s.own.unwrap_or(!s.full);
+            full = s.full;
+        }
+        if let Some(what) = &self.ci {
+            if !own {
+                self.never.push(format!("it changes CI ({what}) and its own run of {SUITE} has not passed, whatever a run by hand says, so land it green or revert what broke CI"));
+            } else if !self.unpassed.is_empty() {
+                self.never.push(format!("it changes CI ({what}) and its required check has not passed, so land it green or revert what broke CI"));
+            }
+        }
+        if !full {
+            self.lacks.push(format!("no full run passed on its head, only the smaller set a PR runs: gh workflow run {SUITE} -R {repo} --ref <its branch>, and again once that is green"));
+        }
     }
 
     fn read(n: &str, at: &Place, ans: &str, set: &Settings) -> Result<Facts, String> {
@@ -503,11 +598,11 @@ impl Facts {
             f.never
                 .push(format!("it merges into {}", text("baseRefName")));
         }
-        f.ungated = !at.required.iter().all(|r| passed(&v, r));
+        let unpassed = at.required.iter().filter(|r| !passed(&v, r));
+        f.unpassed = unpassed.cloned().collect();
         match Checks::read(&v, set)?.ci() {
             "PASS" => {
-                let mut need = at.required.iter();
-                if let Some(r) = need.find(|r| !passed(&v, r)) {
+                if let Some(r) = f.unpassed.first() {
                     f.lacks.push(format!("required check {r} has not passed"));
                 }
             }
@@ -551,6 +646,60 @@ fn passed(pr: &Value, name: &str) -> bool {
         c.or("name", c.at("context")).as_str() == Some(name)
             && c.or("conclusion", c.at("state")).as_str() == Some("SUCCESS")
     })
+}
+
+/// HEAD's runs of the suite.
+struct Suite {
+    /// Whether the newest run the PR itself started passed. With none, the PR's checks speak, unless the only run is one
+    /// by hand: then they are that run's, and the head has not passed its own.
+    own: Option<bool>,
+    /// The required checks that run reports.
+    gates: Vec<String>,
+    /// Whether a run by hand, which is a full one, passed.
+    full: bool,
+}
+
+/// None in a repo with no such workflow. The PR's own run is judged by the required checks among its jobs: the run also
+/// goes red for a job no required check needs. While it has reported none of them, by its own conclusion.
+fn suite_runs(at: &Place, pr: &Pr, head: &str) -> Result<Option<Suite>, String> {
+    let runs = format!("repos/{}/actions", at.repo);
+    let path = format!("{runs}/workflows/{SUITE}/runs?head_sha={head}&per_page=100");
+    let each = "[.workflow_runs[] | {id: (.id | tostring), event, conclusion}]";
+    let ans = match gh_text(&strs(&["api", &path, "--jq", each]), pr) {
+        Err(e) if e.contains("HTTP 404") => return Ok(None),
+        r => r?,
+    };
+    let v = json::parse(&ans).ok_or("its runs of the suite could not be read")?;
+    let ok = |r: &Value| r.at("conclusion").as_str() == Some("success");
+    let is = |r: &Value, event: &str| r.at("event").as_str() == Some(event);
+    let mut suite = Suite {
+        own: None,
+        gates: vec![],
+        full: v
+            .items()
+            .iter()
+            .any(|r| is(r, "workflow_dispatch") && ok(r)),
+    };
+    let Some(own) = v.items().iter().find(|r| is(r, "pull_request")) else {
+        return Ok(Some(suite));
+    };
+    let id = own
+        .at("id")
+        .as_str()
+        .ok_or("a run of the suite has no id")?;
+    let path = format!("{runs}/runs/{id}/jobs?per_page=100");
+    let each = ".jobs[] | {name, conclusion}";
+    let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), pr)?;
+    let mut passed = None;
+    for job in json::values(&ans) {
+        let name = job.at("name").as_str().unwrap_or_default();
+        if at.required.iter().any(|r| r == name) {
+            suite.gates.push(name.into());
+            passed = Some(passed.unwrap_or(true) && ok(&job));
+        }
+    }
+    suite.own = Some(passed.unwrap_or_else(|| ok(own)));
+    Ok(Some(suite))
 }
 
 /// The first of FILES, one path a line, that tests every other PR. Merging one red stops the queue for all of them
@@ -646,7 +795,7 @@ impl Force<'_> {
             if now.head != shown.head {
                 return Err("its head changed after it was shown".into());
             }
-            now.hold_ci(shown.ci.clone());
+            now.read_ci(self.at, &self.at.pr(&shown.n), shown.ci.clone())?;
             if let Some(stop) = now.stop(self.anyway.contains(&shown.n)) {
                 return Err(stop);
             }
@@ -711,17 +860,13 @@ impl Force<'_> {
     }
 }
 
-/// One y/N at the terminal; no answer is no.
+/// One y/N at the terminal; no answer is no, and keys typed while this loaded are no answer.
 fn yes(question: &str) -> bool {
     #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer("tty", &strs(&[question])) {
+    if let Some(r) = fleet_base::test_util::calls::answer("tty", &strs(&[question])) {
         return r.rc == 0 && matches!(r.out.trim(), "y" | "Y" | "yes");
     }
-    let _ = write!(std::io::stdout(), "{question} [y/N] ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    let _ = std::io::stdin().lock().read_line(&mut line);
-    matches!(line.trim(), "y" | "Y" | "yes")
+    fleet_base::tty::yes(question)
 }
 
 /// Turn the bypass off and say so; whether it is off.
@@ -742,7 +887,7 @@ fn shut(at: &Place) -> bool {
 /// too, so a handler set there would swallow the TERM that ends a hung run and `ending` would outlive the test.
 fn owns_signals() -> bool {
     #[cfg(test)]
-    if crate::test_util::calls::held() {
+    if fleet_base::test_util::calls::held() {
         return false;
     }
     true
@@ -827,7 +972,7 @@ fn at_terminal(c: &Caller) -> bool {
 
 fn act(a: &Args) -> Result<i32, String> {
     let mut at = Place::load(&a.repo)?;
-    report(&at);
+    let front = report(&at);
     if !a.prs.is_empty() {
         at.read_required()?;
     }
@@ -837,6 +982,9 @@ fn act(a: &Args) -> Result<i32, String> {
     }
     if go.is_empty() && !a.close {
         return Err("none of these can be merged".into());
+    }
+    if !a.close {
+        out(price(&at, &front));
     }
     if !at_terminal(&Caller::load()) {
         return Err(format!(
@@ -857,7 +1005,6 @@ fn act(a: &Args) -> Result<i32, String> {
     }
     at.unopened()?;
     let list = go.iter().map(|f| format!("#{}", f.n)).collect::<Vec<_>>();
-    out(format!("A forced merge skips the test against the latest {}: a bad one breaks {} for every PR behind it.", at.base, at.base));
     if !yes(&format!("Merge {} now?", list.join(", "))) {
         out("nothing was changed");
         return Ok(NO_ANSWER);
@@ -962,8 +1109,8 @@ mod tests {
 
     #[test]
     fn a_ci_change_without_its_required_check_is_never_merged() {
-        assert!(facts("OPEN", "FAILURE", "").ungated);
-        assert!(!facts("OPEN", "SUCCESS", "").ungated);
+        assert_eq!(facts("OPEN", "FAILURE", "").unpassed, ["gate"]);
+        assert!(facts("OPEN", "SUCCESS", "").unpassed.is_empty());
         assert_eq!(changes_ci("docs/a.md\n.local/src/tests/a.rs\n"), None);
         for f in [
             ".github/workflows/tests.yml",
@@ -978,12 +1125,12 @@ mod tests {
             "a cut list"
         );
         let mut red = facts("OPEN", "FAILURE", "");
-        red.hold_ci(None);
+        red.hold_ci("o/r", None, None);
         assert_eq!(red.stop(true), None);
-        red.hold_ci(Some("tests/a".into()));
+        red.hold_ci("o/r", Some("tests/a".into()), None);
         assert!(red.stop(true).unwrap().contains("tests/a"));
         let mut green = facts("OPEN", "SUCCESS", "");
-        green.hold_ci(Some("tests/a".into()));
+        green.hold_ci("o/r", Some("tests/a".into()), None);
         assert_eq!(green.stop(false), None);
     }
 
@@ -1046,6 +1193,83 @@ mod tests {
         );
     }
 
+    /// A place whose newest merges were made AGO seconds back, each by the queue ("merged") or not, two PRs queued.
+    fn merged(merges: &[(&str, i64)]) -> Place {
+        let now = clock::now_f64() as i64;
+        let rows = merges.iter().zip(5..).map(|((how, ago), n)| {
+            let at = clock::utc_z(now - ago);
+            format!(r#"{{"associatedPullRequests":{{"nodes":[{{"number":{n},"mergedAt":"{at}","timelineItems":{{"nodes":[{{"reason":"{how}"}}]}}}}]}}}}"#)
+        });
+        let rows = rows.collect::<Vec<_>>().join(",");
+        let ans = format!(
+            r#"{{"data":{{"repository":{{"defaultBranchRef":{{"name":"main","target":{{"history":{{"nodes":[{rows}]}}}}}},"mergeQueue":{{"url":"https://q","entries":{{"totalCount":2,"nodes":[]}}}},"rulesets":{{"nodes":[{{"databaseId":9,"enforcement":"ACTIVE","rules":{{"totalCount":1}}}}]}}}}}}}}"#
+        );
+        let mut at = Place::default();
+        at.read(&ans).unwrap();
+        at
+    }
+
+    #[test]
+    fn the_price_says_whether_the_queue_moves_by_its_own_merges_and_what_a_forced_one_throws_away()
+    {
+        let front = Ok(Jobs {
+            running: strs(&["unit 22"]),
+            passed: 44,
+            ..Jobs::default()
+        });
+        let moving = price(&merged(&[("merged", 120)]), &front);
+        assert!(
+            moving.starts_with("The queue is moving: it merged #5 ")
+                && moving.contains("(2m ago). "),
+            "{moving}"
+        );
+        assert!(
+            moving.ends_with("A forced merge restarts every build in flight; the front one has 44 passed, 1 running. A forced merge skips the test against the latest main: a bad one breaks main for every PR behind it."),
+            "{moving}"
+        );
+        // the newest merge was forced, so the queue's own older one speaks
+        let forced = merged(&[("manual", 60), ("merged", 7200)]);
+        assert_eq!(forced.last.at("number").text(), "5");
+        let held = price(&forced, &front);
+        assert!(
+            held.starts_with("The queue has merged nothing since #6 ")
+                && held.contains("(2h ago). "),
+            "{held}"
+        );
+        // a quiet night is no jam: the front PR has only just come in
+        let mut idle = merged(&[("merged", 32_400)]);
+        let came = clock::utc_z(clock::now_f64() as i64 - 120);
+        idle.front = json::parse(&format!(r#"{{"enqueuedAt":"{came}"}}"#)).unwrap();
+        let idle = price(&idle, &front);
+        assert!(
+            idle.starts_with("The queue is not stuck: its front PR was queued ")
+                && idle.contains("(2m ago). "),
+            "{idle}"
+        );
+        let none = price(&merged(&[("manual", 60)]), &front);
+        assert!(
+            none.starts_with("None of the newest merges came through the queue. "),
+            "{none}"
+        );
+    }
+
+    #[test]
+    fn the_price_says_what_was_not_read_and_never_calls_that_queue_moving() {
+        let mut at = merged(&[]);
+        at.through = json::parse(r#"{"number":5,"mergedAt":null}"#).unwrap();
+        let said = price(&at, &Err("no job has been created yet".into()));
+        assert!(
+            said.starts_with("When the queue last merged a PR was not read. A forced merge restarts every build in flight; the front one: no job has been created yet. A forced merge skips"),
+            "{said}"
+        );
+        at.queued = 0;
+        let said = price(&at, &Err("no PR is in the queue".into()));
+        assert!(
+            said.contains("The queue is empty. No build is in flight. A forced merge skips"),
+            "{said}"
+        );
+    }
+
     #[test]
     fn the_jobs_group_by_what_they_wait_on_and_link_the_failed_run() {
         let row = |n: &str, s: &str, c: &str, run: &str| {
@@ -1062,6 +1286,10 @@ mod tests {
         assert_eq!(
             jobs(&lines.join("\n")).line(),
             "1 failed (lint), 1 waiting for a machine (unit 1), 1 running (integ), 1 passed; https://x/runs/2"
+        );
+        assert_eq!(
+            jobs(&lines.join("\n")).counts(),
+            "1 passed, 1 running, 1 waiting, 1 failed"
         );
         let many = strs(&["a", "b", "c", "d", "e", "f"]);
         assert_eq!(named(&many), "a, b, c, d and 2 more");

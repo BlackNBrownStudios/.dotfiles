@@ -4,8 +4,8 @@
 //! Exit 2 is a usage error or a path that is not the root of a git repo. The rules it checks are
 //! numbered in layout.md; `usage.txt` lists the gaps.
 
-use crate::ere::{self, Ere};
 use agent_core::forge::remote::git;
+use fleet_base::ere::{self, Ere};
 use std::collections::BTreeSet;
 
 const USAGE: &str = include_str!("layout_check_usage.txt");
@@ -213,7 +213,6 @@ fn check_repo(repo: &str, rev: Option<&str>) -> Result<Vec<String>, i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     fn rows(table: &str) -> Vec<String> {
         layout_rows(&format!("# A\n\n## Layout\n\n| Path | What |\n|---|---|\n{table}\n## Next\n| `ignored/` | x |\n"))
@@ -295,9 +294,8 @@ mod tests {
         std::fs::write(dir.join("unlisted/x"), "").unwrap();
         let d = dir.to_str().unwrap();
         for args in [vec!["init", "-q"], vec!["add", "-A"]] {
-            let mut cmd = Command::new("git");
-            cmd.arg("-C").arg(d).args(args);
-            assert!(crate::output(&mut cmd).unwrap().status.success());
+            let mut cmd = agent_core::forge::remote::git_cmd(d, &args);
+            assert!(fleet_base::output(&mut cmd).unwrap().status.success());
         }
         let found = check_repo(d, None);
         let _ = std::fs::remove_dir_all(&dir);

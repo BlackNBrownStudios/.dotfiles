@@ -10,9 +10,9 @@
 //! turned green.
 
 use super::op::Ops;
-use super::sys::dir;
+use super::sys::{dir, unit_words};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need};
+use fleet_base::call::{emit, need};
 
 /// The transient unit the reap runs in; one at a time, since systemd refuses a second start.
 const UNIT: &str = "fleet-dispatch-reap";
@@ -33,27 +33,12 @@ fn green_reap(
     bin: &str,
 ) -> Option<String> {
     std::fs::remove_file(marker).ok()?;
-    let path = format!(
-        "--setenv=PATH={}",
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let unit = format!("--unit={UNIT}");
-    let words = [
-        "systemd-run",
-        "--user",
-        &unit,
-        "--collect",
-        "--quiet",
-        "--property=WorkingDirectory=/",
-        &path,
-        "--",
-        bin,
-        "reap",
-    ];
+    let words = unit_words(UNIT, &[], &[bin, "reap"]);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     Some(if start(&words) {
         format!("kick: a PR turned green, reap started in unit {UNIT} to land it")
     } else {
-        let _ = std::fs::write(marker, "");
+        agent_core::files::report_write(marker, std::fs::write(marker, ""));
         format!("kick: a PR turned green, but no reap started (unit {UNIT} runs already, or no user manager): the next kick tries again")
     })
 }

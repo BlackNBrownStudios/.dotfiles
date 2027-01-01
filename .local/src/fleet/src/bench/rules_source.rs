@@ -10,16 +10,16 @@
 //! (stages.md).
 
 use super::rules::{home_sub, text_or_empty};
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 /// A git command in `dir` that ran, its stderr dropped.
 fn run(dir: &Path, args: &[&str]) -> Option<Output> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir).args(args).stderr(Stdio::null());
-    crate::output(&mut cmd).ok()
+    let mut cmd = agent_core::forge::remote::git_cmd(dir, args);
+    cmd.stderr(Stdio::null());
+    fleet_base::output(&mut cmd).ok()
 }
 
 /// The stdout of a git command in `dir` that succeeded.

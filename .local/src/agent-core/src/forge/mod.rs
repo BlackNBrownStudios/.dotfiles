@@ -1,9 +1,9 @@
 //! The Forgejo client: which hosts a token may go to, which remote a checkout lands on, and the API
 //! reads and writes, through curl with the token on its stdin. The one copy of these rules: the
-//! fleet crate's `fleet-forge` bin is the CLI over it, and `.local/lib/origin-repo.sh` and
-//! `.local/lib/forge-pr.sh` call that bin (`fleet_forge`) for every function this replaced
+//! fleet crate's `fleet-forge` bin is the CLI over it, and `.local/lib/origin-repo.sh` calls that
+//! bin (`fleet_forge`) for every function this replaced
 //! (so_forgejo_hosts, so_forge_remote, forge_canonical, so_forgejo_auth, so_forgejo_get, the PR,
-//! statuses and checks reads). The seams are the env names the bash read: SO_FORGEJO_HOSTS,
+//! statuses and checks reads). The seams are the env names the bash tools set: SO_FORGEJO_HOSTS,
 //! AGENTCTL_CONF_DIR, FORGE_STATE_DIR, SO_CURL, SO_RBW, SO_FORGEJO_ENTRY, SO_FORGEJO_GATE_WAIT and SO_FORGEJO_GATE_TRIES.
 //! A token the caller already read (SO_FORGEJO_TOKEN in bash) comes on fleet-forge's stdin.
 
@@ -22,7 +22,7 @@ pub const PAGE: usize = 50; // mechanism: the server's page cap, not a choice
 /// listing it, and the hubs' Day says how many there are.
 pub const OPEN_DAYS: i64 = 7; // mechanism: display only
 
-/// `owner/repo#N`, the form every PR record, tag and flag carries: owner and repo each a forge name
+/// `[host/]owner/repo#N`, with a qualified DNS host when present: owner and repo each a forge name
 /// (ASCII letters, digits, `_`, `.`, `-`), N digits. The one test of it; five drifted copies in the
 /// fleet crate (each let a different set of stray characters through) call this one.
 pub fn pr_ref(v: &str) -> bool {
@@ -33,6 +33,10 @@ pub fn pr_ref(v: &str) -> bool {
     };
     let Some((repo, n)) = v.split_once('#') else {
         return false;
+    };
+    let repo = match repo.split_once('/') {
+        Some((host, bare)) if bare.contains('/') && host.contains('.') && name(host) => bare,
+        _ => repo,
     };
     let Some((owner, name_part)) = repo.split_once('/') else {
         return false;
@@ -59,6 +63,7 @@ mod tests {
     fn a_pr_ref_is_owner_slash_repo_hash_digits() {
         assert!(pr_ref("kb/dotfiles#12") && pr_ref("kblack0610/.dotfiles-private#358"));
         assert!(pr_ref("Some_Org/re.po-x#1"));
+        assert!(pr_ref("git.example.test/kblack0610/.dotfiles-private#793"));
         // NEGATIVE CONTROLS: a missing part, a stray separator, whitespace, a non-digit number
         for bad in [
             "dotfiles#12",

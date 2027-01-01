@@ -1,7 +1,7 @@
 //! Window spend needs a cost-series baseline, not merely a nonempty Prometheus history.
 
 use super::check;
-use crate::json::Value;
+use fleet_base::json::Value;
 
 const COST: &str = "claude_code_cost_usage_USD_total";
 
@@ -41,14 +41,14 @@ fn window_ok(window: &str) -> bool {
     b"smhdw".contains(unit) && !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
 }
 
-fn spent(window: &str) -> Result<f64, String> {
+fn spent(prom: &check::Prom, window: &str) -> Result<f64, String> {
     let base = baseline(window);
     let guard = format!("count(max_over_time({COST}[{window}])) unless count({base})");
-    if !check::vector(&guard, "cost baseline")?.is_empty() {
+    if !prom.vector(&guard, "cost baseline")?.is_empty() {
         return Err(format!("{COST} ran in the last {window} but no series has a sample in the day before it, so no baseline for a {window} window (a Prometheus gap or a fresh TSDB)"));
     }
     let query = format!("sum(max_over_time({COST}[{window}])) - (sum({base}) or vector(0))");
-    check::vector(&query, "spend")
+    prom.vector(&query, "spend")
         .ok()
         .and_then(|rows| amount(&rows))
         .ok_or_else(|| "Prometheus spend (no answer, or not a number)".into())
@@ -62,7 +62,7 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("usage: agent-usage spend check <window e.g. 1h> <max-usd>");
         return 64;
     }
-    match check::setup().and_then(|()| spent(window)) {
+    match check::setup().and_then(|prom| spent(&prom, window)) {
         Ok(value) => {
             let rc = super::put(&format!("last {window}: ${value:.1} (alert at ${max})\n"));
             if rc != 0 {
@@ -78,7 +78,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     #[test]
     fn window_and_ceiling_are_prometheus_literals() {

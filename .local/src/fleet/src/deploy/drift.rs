@@ -4,7 +4,7 @@
 use agent_core::forge::remote::git as git_text;
 
 use super::{git, home, is_link, is_repo_root, priv_repo, pub_repo};
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 use std::path::Path;
 
 const HELP: &str = include_str!("help/dotfiles-drift.txt");
@@ -50,7 +50,7 @@ pub fn cli(args: &[String]) -> i32 {
     match mode {
         "--quiet" => return i32::from(n > 0),
         "--json" => {
-            use crate::json::quote;
+            use fleet_base::json::quote;
             let rows: Vec<String> = f
                 .iter()
                 .map(|x| {
@@ -83,14 +83,14 @@ pub fn cli(args: &[String]) -> i32 {
 /// How far back origin/main may be and still not count as BEHIND: dotfiles-autopull's flight
 /// window (`--flight-secs`), so a merge autopull has not had a pass to pull is not reported.
 fn behind_grace() -> u64 {
-    let Ok(local) = crate::front::local() else {
+    let Ok(local) = fleet_base::checkout::local() else {
         return 0;
     };
     let mut cmd = std::process::Command::new(local.join("bin/dotfiles-autopull"));
     cmd.arg("--flight-secs")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let (_, out) = crate::code_and_out(&mut cmd);
+    let (_, out) = fleet_base::code_and_out(&mut cmd);
     let t = out.trim_end_matches('\n');
     if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) {
         t.parse().unwrap_or(0)
@@ -172,15 +172,6 @@ fn check_mirror(f: &mut Vec<Finding>, pubr: &str, privr: &str) {
     }
 }
 
-/// `[ a -ef b ]`: the same file, by device and inode.
-fn same_file(a: &str, b: &str) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (std::fs::metadata(a), std::fs::metadata(b)) {
-        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
-        _ => false,
-    }
-}
-
 fn check_links(f: &mut Vec<Finding>, repo: &str, name: &str) {
     if !is_repo_root(repo) {
         return;
@@ -202,7 +193,7 @@ fn check_links(f: &mut Vec<Finding>, repo: &str, name: &str) {
             } else {
                 "not linked into $HOME (stow has not run)"
             }
-        } else if !same_file(&target, &format!("{repo}/{src}")) {
+        } else if !fleet_base::same_file(&target, format!("{repo}/{src}")) {
             "served by a copy, so merges to it do not deploy"
         } else {
             continue;

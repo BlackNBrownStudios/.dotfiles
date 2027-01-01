@@ -135,7 +135,7 @@ function bRow(r, i) {
   const meta = [
     `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`,
     "owner " + esc(r.owner), r.state === "doing" ? "<b>started</b>" : "",
-    r.since ? "since " + esc(r.since) : "", r.id ? `<code>${esc(r.id)}</code>` : "",
+    r.since ? "since " + esc(r.since) : "", r.id ? `<code>${tblLink(tblLinks(bst.feed.table, i).id, r.id)}</code>` : "",
     r.epic || r.parent ? "epic " + bEpic(r, i) : "",
   ].filter(Boolean).join(", ");
   let acts = "";
@@ -182,21 +182,22 @@ const bDash = (v) => esc(v == null || v === "" ? "-" : v);
 const bEpic = (r, i) => r.epic || r.parent ? tblLink(tblLinks(bst.feed.table, i).epic, r.epic || r.parent) : "";
 
 // One line of the table, and the opened record under it. The title cell holds the row's title
-// and what the title leaves out (hub_core::text::title); the epic cell opens the epic. The
-// opened row has the whole line.
+// and what the title leaves out (hub_core::text::title); the id opens the task's page, the epic
+// cell the epic's. The opened row has the whole line.
 function bLine(r, i) {
   const open = bSel(r) === bst.sel;
   const s = shownFull(r.summary);
   const sum = s ? `<div class="bsum muted">${esc(s)}</div>` : "";
   // A task under no epic says so, for triage.
   const epic = bEpic(r, i) || `<span class="muted">no epic</span>`;
+  const L = tblLinks(bst.feed.table, i);
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
     `<td><b>${esc(r.label || "")}</b></td><td>${bDash(r.type)}</td><td>${bDash(r.area)}</td>` +
     `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${bWavePick(r, i)}${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state_word)}</td><td class="bwhen">${bDash(r.when)}</td>` +
-    `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${bDash(r.id)}</code></td></tr>`;
+    `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${tblLink(L.id, r.id || r.item)}</code></td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${B_SPAN}">${bRow(r, i)}</td></tr>` : line;
 }
 
@@ -207,11 +208,12 @@ function bEpicLine(r, i) {
   const s = shownFull(r.summary);
   const sum = s ? `<div class="bsum muted">${esc(s)}</div>` : "";
   const c = r.children;
-  const rows = c ? tblLink(tblLinks(bst.feed.table, i).rows, `${c.open} open / ${c.done} done`) : "-";
+  const L = tblLinks(bst.feed.table, i);
+  const rows = c ? tblLink(L.rows, `${c.open} open / ${c.done} done`) : "-";
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
     `<td class="btitle"><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td><td class="n">${rows}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
-    `<td>${bDash(r.project)}</td><td><code>${bDash(r.id)}</code></td></tr>`;
+    `<td>${bDash(r.project)}</td><td><code>${tblLink(L.id, r.id || r.item)}</code></td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${E_ORDER.length}">${bRow(r, i)}</td></tr>` : line;
 }
 
@@ -257,7 +259,7 @@ const B_PATCH = {
 };
 // The keys a board write moves: the rows, the project cards' counts, the task list, Flow's backlog
 // and the up next a start feeds.
-const B_WRITES = ["/api/board", "/api/projects", "/api/tasks", "/api/tasks/backlog", "/api/tasks/queued"];
+const B_WRITES = ["/api/board", "/api/projects", "/api/tasks", "/api/tasks/backlog", "/api/tasks/queued", "/api/task/page"];
 // One board write through mutate: the row shows its new state at once, and a failure (a stale row
 // most often) puts it back and is said as notes said it, by `say` (bSay for a row action, the
 // dialog's line for an add). The answer, or null.
@@ -318,9 +320,9 @@ $("b-root").addEventListener("click", (e) => {
 });
 
 // A row button's write (Start, Sooner, Later, To AI lane): pending on the button in the click, said under the head.
-async function bRowWrite(button, body, r, okMsg) {
-  const a = await bMutate(Object.assign(body, rowTarget(r)), bSay, button.dataset.pending);
-  if (a) bSay(okMsg || a.output || "");
+async function bRowWrite(button, body, r, okMsg, say = bSay) {
+  const a = await bMutate(Object.assign(body, rowTarget(r)), say, button.dataset.pending);
+  if (a) say(okMsg || a.output || "");
 }
 
 // A row action that asks for words opens its own dialog (ui.md rule 7), mounted once at the end of
@@ -365,7 +367,7 @@ function bFormFields(kind, r) {
     input("in", "Words", "", r.text, true) + input("detail", "Detail line", "optional");
 }
 
-function bFormOpen(kind, r) {
+function bFormOpen(kind, r, say = bSay) {
   const f = B_FORMS[kind], dlg = dialogMount(f.id, f.title, "", { submit: f.submit });
   if (!dlg.dataset.wired) {
     dlg.dataset.wired = "1";
@@ -373,7 +375,7 @@ function bFormOpen(kind, r) {
     dlg.addEventListener("close", () => { if (bst.form && bst.form.kind === kind) bst.form = null; });
     if (kind === "edit") dlg.addEventListener("change", bEditHow);
   }
-  bst.form = { kind, r };
+  bst.form = { kind, r, say };
   $(f.id + "-body").innerHTML = bFormFields(kind, r);
   dialogOpen(f.id);
 }
@@ -393,7 +395,7 @@ function bEditHow(e) {
 async function bFormGo() {
   const form = bst.form;
   if (!form) return;
-  const { kind, r } = form, id = B_FORMS[kind].id;
+  const { kind, r, say } = form, id = B_FORMS[kind].id;
   if (mutating(id)) return;
   const val = (n) => String($(`${id}-${n}`)?.value ?? "").trim();
   const v = val("in");
@@ -428,8 +430,8 @@ async function bFormGo() {
   dialogSay(id, "");
   // Closing the dialog leaves the write running; a refusal that comes back after it closed is said
   // under the head, since the dialog is gone.
-  const done = await bMutate(Object.assign(body, rowTarget(r)), (msg) => (bst.form === form ? dialogSay(id, msg) : bSay(msg, true)), id);
-  if (done) bSay(ok);
+  const done = await bMutate(Object.assign(body, rowTarget(r)), (msg) => (bst.form === form ? dialogSay(id, msg) : say(msg, true)), id);
+  if (done) say(ok);
   if (done && bst.form === form) { bst.form = null; dialogClose(id); }
 }
 

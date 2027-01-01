@@ -10,9 +10,9 @@
 
 use super::sys::{self, TOOL};
 use crate::ask::sys::{run, Opt};
-use crate::call::say;
-use crate::ere::Ere;
-use crate::json::Value;
+use fleet_base::call::say;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 /// Paths a direct run's diff may not touch, as an ERE on the repo-relative path. Its commit runs
@@ -23,6 +23,7 @@ const GUARDED: &str = r"^(\.github|\.forgejo|\.githooks|\.husky)/";
 const PROTECTED: &str = "../.config/agent-ask/protected-files.md";
 const SHOWN_BAD: usize = 3; // mechanism: the paths a refusal names, enough to find the rest
 const LAND_WAITS: i32 = 5; // mechanism: agent-land's exit when the PR waits on a second agent's review
+const LAND_LEFT: i32 = 6; // mechanism: agent-land's exit when it left the item to dispatch, its PR in a merge queue
 
 /// git, what it prints shown in the pane as the bash's was.
 pub(super) fn git(words: &[&str]) -> i32 {
@@ -134,8 +135,8 @@ const NO_HOOKS: &[&str] = &["-c", "core.hooksPath=/dev/null"];
 fn staged_refusal() -> Option<String> {
     let names = git_out(&[&crate::ask::consent::NAMES[..], &["--cached"]].concat());
     let hooks = git_out(&["config", "--local", "core.hooksPath"]);
-    let list =
-        crate::front::local().map_or(String::new(), |l| l.join(PROTECTED).display().to_string());
+    let list = fleet_base::checkout::local()
+        .map_or(String::new(), |l| l.join(PROTECTED).display().to_string());
     if let Some(why) = refused(&names.unwrap_or_default(), hooks.as_deref(), &list) {
         return Some(why);
     }
@@ -223,7 +224,9 @@ impl Run<'_> {
             "trainee_run=",
             &note,
         ])) == 0
-            && sys::queue_quiet(sys::queue(&["move", self.slug, "queued"])) == 0;
+            && sys::queue_quiet(sys::queue(&[
+                "move", self.slug, "queued", "--cause", "reject",
+            ])) == 0;
         if !sent {
             say(
                 TOOL,
@@ -321,7 +324,20 @@ impl Run<'_> {
     /// run's outcome by what its .no-diff declared or what ended its session (a provider end holds
     /// the source), and sends the row back on claude; then the worktree back at its base.
     fn reject_empty(&self, it: &Value, nodiff: &str) -> i32 {
-        let rc = super::trainee_verbs::reject_empty(self.slug, it, nodiff);
+        self.rejected(super::trainee_verbs::reject_empty(self.slug, it, nodiff))
+    }
+
+    /// An unproven run whose diff touches a file its sandbox could not build (no cargo or npm
+    /// build; the brief says so before the run): the trainee reject, then the worktree back at
+    /// its base. None for a diff it could build.
+    fn reject_unbuildable(&self) -> Option<i32> {
+        let top = git_out(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
+        let file = super::trainee_verbs::unbuildable(top.trim_end(), &self.base)?;
+        Some(self.rejected(super::trainee_verbs::reject_unbuildable(self.slug, &file)))
+    }
+
+    /// A trainee reject's exit; once the row is back in the queue the worktree goes back to its base.
+    fn rejected(&self, rc: i32) -> i32 {
         if rc == 0 {
             restore("direct-land", &self.base);
         }
@@ -349,6 +365,11 @@ impl Run<'_> {
         }
         if let Some(why) = staged_refusal() {
             return Err(self.back(&why));
+        }
+        if self.unproven {
+            if let Some(rc) = self.reject_unbuildable() {
+                return Err(rc);
+            }
         }
         let title = title_of(&crate::queue::store::headline(it));
         let trailer = format!("Direct: {}", self.drc);
@@ -408,6 +429,11 @@ impl Run<'_> {
             );
             return 0;
         }
+        // The item is where agent-land put it, and the PR is good: closing it would throw the run's work away.
+        if lrc == LAND_LEFT {
+            say(TOOL, &format!("direct-land: #{pr} is in its merge queue or behind a hold; agent-land left {slug} to dispatch"));
+            return 0;
+        }
         // agent-land can fail after its merge (the record, the row); the work is in, so nothing is redone.
         if merged(pr, here) {
             say(TOOL, &format!("direct-land: #{pr} merged, but agent-land failed after it; {slug} stays running: agent-land {pr} --item {slug} records it"));
@@ -433,13 +459,12 @@ impl Run<'_> {
     }
 }
 
-/// so_pr_view's state of the PR, read by the shared forge program (forge-pr), MERGED or not.
+/// The PR's state as `agent-core forge view` reads it, MERGED or not.
 fn merged(pr: &str, here: &str) -> bool {
-    let Ok(local) = crate::front::local() else {
-        return false;
-    };
-    let tool = local.join("bin/forge-pr").display().to_string();
-    sys::read(&[&tool, "view", pr, here, "state", ".state"], None).out == "MERGED"
+    sys::forge_pr(&["view", pr, here, "state", ".state"], false)
+        .out
+        .trim()
+        == "MERGED"
 }
 
 #[cfg(test)]
@@ -496,9 +521,9 @@ mod tests {
 
     #[test]
     fn the_row_key_is_the_part_after_the_project() {
-        let it = crate::json::parse(r#"{"row":"agent-runtime:ar-1:x"}"#).unwrap();
+        let it = fleet_base::json::parse(r#"{"row":"agent-runtime:ar-1:x"}"#).unwrap();
         assert_eq!(row_key(&it), "ar-1:x");
         // NEGATIVE CONTROL: no row, no key
-        assert_eq!(row_key(&crate::json::parse("{}").unwrap()), "");
+        assert_eq!(row_key(&fleet_base::json::parse("{}").unwrap()), "");
     }
 }

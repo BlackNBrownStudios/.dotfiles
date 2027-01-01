@@ -10,11 +10,11 @@ use super::addops::die;
 use super::itemevent::{self, Event};
 use super::reads::setting;
 use super::{cli, gate, hold, setops, story, storyprio, writers};
-use crate::clock;
 use crate::stdin;
 use crate::store::caller::Caller;
 use crate::store::set::{pair, rewrite, write_header};
 use crate::store::text::oneline;
+use fleet_base::clock;
 use project_map::Registry;
 use std::fs::File;
 use std::io::IsTerminal;
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub(super) fn env(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
+    fleet_base::var(k)
 }
 
 /// The exclusive queue lock, as lock took it; `Err` is the exit when it cannot be had.
@@ -107,8 +107,9 @@ pub(super) fn caller() -> &'static Caller {
 
 /// who: the calling session's id, else the item it works; nothing at a terminal or in a timer
 /// (`Caller::who`). Derived, since a hub's row runner clears both ids from what it runs (ar-11243).
+/// With no claude above, every agent CLI's variable counts (`agent_core::caller::who`, ar-11224).
 pub(crate) fn who() -> String {
-    caller().who(&env("CLAUDE_CODE_SESSION_ID"), &env("AGENT_QUEUE_ITEM"))
+    caller().who(&agent_core::caller::who())
 }
 
 /// Whether a cancel guard holds this caller: a session or script, or a caller nothing could derive,
@@ -148,12 +149,23 @@ fn comment_author(by: &str, tty: bool) -> Result<String, String> {
     }
 }
 
+/// A verb whose first argument is `-h` or `--help`: its usage printed to stdout, so it never reads stdin
+/// for a slug that is a flag. True when it printed.
+pub(super) fn help_asked(args: &[String], usage: &str) -> bool {
+    let asked = matches!(args.first().map(String::as_str), Some("-h" | "--help"));
+    if asked {
+        println!("{usage}");
+    }
+    asked
+}
+
+const COMMENT_USAGE: &str = "usage: agent-queue comment <slug> [--by <author>] [text...]";
+
 /// comment's call: its slug, --by and the words of its text.
 fn comment_args(args: &[String]) -> Result<(String, String, Vec<String>), String> {
-    const USAGE: &str = "usage: agent-queue comment <slug> [--by <author>] [text...]";
     let (slug, mut rest) = match args.split_first() {
         Some((s, r)) if !s.is_empty() => (s.clone(), r),
-        _ => return Err(USAGE.into()),
+        _ => return Err(COMMENT_USAGE.into()),
     };
     let mut by = String::new();
     while let Some(a) = rest.first() {
@@ -170,7 +182,7 @@ fn comment_args(args: &[String]) -> Result<(String, String, Vec<String>), String
                 rest = &rest[1..];
                 break;
             }
-            x if x.starts_with('-') => return Err(USAGE.into()),
+            x if x.starts_with('-') => return Err(COMMENT_USAGE.into()),
             _ => break,
         }
     }
@@ -202,6 +214,9 @@ fn with_comment(text: &str, line: &str) -> String {
 /// done item is refused: its run is over. A session's --by is refused; with no session or item, --by
 /// names the author, and only at a terminal (stderr a tty) is it `human` by default.
 pub fn comment(args: &[String]) -> i32 {
+    if help_asked(args, COMMENT_USAGE) {
+        return 0;
+    }
     let (slug, by, words) = match comment_args(args) {
         Ok(a) => a,
         Err(e) => return die(e),
@@ -315,8 +330,12 @@ fn registry(s: &Setting) -> Result<Registry, i32> {
 /// path, or a tie for the most, leaves `project:` as it is. agent-land runs it on a merge. Prints what it
 /// recorded, or nothing.
 pub fn attribute(args: &[String]) -> i32 {
+    const USAGE: &str = "usage: agent-queue attribute <slug> < changed-paths";
+    if help_asked(args, USAGE) {
+        return 0;
+    }
     let [slug] = args else {
-        return die("usage: agent-queue attribute <slug> < changed-paths");
+        return die(USAGE);
     };
     synced(|s| {
         if !s.map.is_file() {
@@ -420,6 +439,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn who_reads_a_hand_started_codex_gemini_or_opencode_as_an_agent() {
+        // No claude above the caller: the process walk found none, or there is no tree to walk.
+        for kind in ["human", "unknown"] {
+            let c = Caller::parse(&format!(r#"{{"kind":"{kind}"}}"#));
+            assert_eq!(
+                c.who(&agent_core::caller::who_in(|_| None)),
+                "",
+                "a terminal is the human"
+            );
+            for var in ["CODEX_THREAD_ID", "GEMINI_CLI", "OPENCODE"] {
+                let env = agent_core::caller::who_in(|k| (k == var).then(|| "1".into()));
+                assert!(
+                    !c.who(&env).is_empty(),
+                    "{var} under a {kind} caller reads as the human"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_comment_goes_under_the_block_or_opens_one() {
         let line = "2026-12-19T10:00:00Z human: two";
         let none = "slug: c\n---\nfix the lobby\n\n";
@@ -468,6 +507,14 @@ mod tests {
         assert!(a(&["c", "--nope"]).is_err());
         assert_eq!(a(&["c", "--by"]).unwrap_err(), "--by needs an author");
         assert!(a(&[]).is_err());
+    }
+
+    #[test]
+    fn comment_help_prints_usage_without_reading_stdin() {
+        for flag in ["--help", "-h"] {
+            assert_eq!(comment(&[flag.to_string()]), 0);
+            assert_eq!(attribute(&[flag.to_string()]), 0);
+        }
     }
 
     #[test]

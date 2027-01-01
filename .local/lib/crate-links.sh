@@ -3,10 +3,12 @@
 # (.local/bin/agent-queue -> ../src/target/release/agent-queue, the fleet crate's front). Stow
 # serves each like any tracked file, and each dangles until its crate is built, so dotfiles-autopull
 # and the installer build them, dotfiles-deploy keeps the home link into an unbuilt one, fleet-node
-# ready checks them. `wt new` (from the main checkout) and tests/fail-before.sh (from the base's own
-# build) borrow them (crate_borrow).
+# ready checks them. tests/fail-before.sh borrows them from the base's own build (crate_borrow; `wt new`
+# borrows from the main checkout with its Rust twin, deploy::stow::crate_borrow).
 # crate_target is the one bash home of the link's shape (shape-grow reads it at a ref, in Python: RUST_FRONT).
 # Sourcing it has no side effects; the installer, which runs before the stow, sources it from the checkout.
+# crate_target, is_crate_link, crate_link_builds and bin_crate are the bootstrap twin of fleet's deploy/stow.rs, the
+# one copy every built tool uses; deploy/tests.rs (the_bootstrap_crate_links_answer_as_stow_rs_does) holds them equal.
 
 # crate_target <link text> -> succeeds when a .local/bin link's text points into a crate's release build, in
 # whichever dir under .local its target/ sits. A pull runs the script from before the merge, so it must know a
@@ -45,17 +47,25 @@ crate_links() {
 
 # crate_borrow <from checkout> <to checkout> -> gives <to> a working build of each of its crate links.
 # A build whose `--version` exits 0 fits its checkout's bash (the front's contract, which fleet-node
-# ready reads too) and is kept; any other, or none, is replaced by a copy of <from>'s. A copy, never a
+# ready reads too) and is kept, unless it checks no bash (`bash none`) and <from>'s build runs with another line; any
+# other, or none, is replaced by a copy of <from>'s. A copy, never a
 # link: the front finds its bash entry from its own canonical path, so the copy runs <to>'s bash. Its
 # `store` verb is <from>'s port, which is <to>'s while <to> leaves the crate as <from> has it; a
 # `cargo build` in <to> replaces the copy. Names each tool it could not give a working build on
 # stderr (no build in <from>, a failed copy, or a copy whose --version refuses, as when <from>'s build
 # predates <to>'s bash) and returns 1.
 crate_borrow() {
-  local name t out rc=0
+  local name t out own theirs rc=0
   while IFS=$'\t' read -r name t; do
     t=${t#"$2/"}
-    "$2/$t" --version >/dev/null 2>&1 </dev/null && continue
+    if own=$("$2/$t" --version 2>/dev/null </dev/null); then
+      # Exit 0 proves a fit only for a front that checks a bash; one that checks none (`bash none`) is
+      # replaced only by a <from> build that runs with another line (ar-11282).
+      case $own in
+        *" bash none") theirs=$("$1/$t" --version 2>/dev/null </dev/null) && [ "$theirs" != "$own" ] || continue ;;
+        *) continue ;;
+      esac
+    fi
     if [ ! -f "$1/$t" ]; then
       echo "crate_borrow: $name: $1 has no build to copy" >&2
       rc=1

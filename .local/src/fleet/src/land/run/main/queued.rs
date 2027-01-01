@@ -1,13 +1,13 @@
-//! A landing on a base with a merge queue, its store ops and programs scripted: the pr-merge flags, a queue verdict's
+//! A landing on a base with a merge queue, its forge calls and programs scripted: the merge's flags, a refused enqueue's
 //! exit and re-land, the disarm and dequeue a stopped run leaves, and the base moving under a queued head. These were
-//! agent_land_merge_queue.bats cases; the ops themselves are tested in `land::queue`.
+//! agent_land_merge_queue.bats cases; the calls themselves are tested in `land::queue`.
 
 use super::super::base::catchup::{BEHIND, FETCH};
 use super::super::tests::{scripted, PR_MERGE};
 use super::super::Land;
 use crate::land::gate::Stop;
-use crate::land::queue::waits::HEAD;
-use crate::test_util::calls::Script;
+use crate::land::queue::enqueue::HEAD;
+use fleet_base::test_util::calls::Script;
 
 const DEQUEUE: &str = "agent-land-store pr-dequeue";
 const DISARM: &str = "agent-land-store pr-disarm";
@@ -29,7 +29,7 @@ fn merge_line(policy: &str, admin: bool) -> String {
     s.ok(PR_MERGE, "");
     let mut l = landing(&s, policy);
     l.admin = admin;
-    assert_eq!(l.merge_op("1797292920", None).rc, 0);
+    assert_eq!(l.merge_op().rc, 0);
     let log = s.log();
     assert_eq!(log.len(), 1);
     log[0].clone()
@@ -42,7 +42,7 @@ fn a_queue_base_enqueues_through_the_queue_and_admin_or_no_rule_merges_directly(
         line.contains(" --queue ") && line.ends_with(&format!("-- {HEAD}")),
         "{line}"
     );
-    assert!(line.contains("--since 1797292920") && !line.contains("--admin"));
+    assert!(!line.contains("--admin"), "{line}");
     let line = merge_line(QUEUE, true);
     assert!(
         line.contains(" --admin ") && !line.contains("--queue"),

@@ -416,14 +416,10 @@ fn runner_with(
     if !valid(name) {
         return Err(format!("{name:?} is not a runner name"));
     }
-    let home = std::env::var("HOME").unwrap_or_default();
-    let path = paths.agents.join(format!("{name}.conf"));
-    let text = std::fs::read_to_string(&path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => format!("no runner named {name}"),
-        _ => format!("{}: {e}", path.display()),
-    })?;
+    let home = agent_core::paths::home_or_empty_string();
+    let text = conf_text(paths, name)?;
     let state = &paths.jobs.agentctl;
-    let c = parse_conf(name, &text, &home, state);
+    let c = parse_conf(name, &text, &home, state, is_on(paths, name));
     let keys = kv(&text, &["SENTINEL_WATCHES", "SENTINEL_STATE"], &home);
     let key = |k: &str| keys.get(k).cloned().unwrap_or_default();
     let detail = c.extras_block.clone();
@@ -443,34 +439,19 @@ fn runner_with(
 
     let (prompt_md, e) = instructions(paths, &c);
     errors.extend(e);
-    let next = timers
-        .get(&format!("{AGENTCTL_PREFIX}{name}.service"))
-        .copied()
-        .filter(|&n| n > 0)
-        .or_else(|| own_next(&status));
+    let next = next_run(timers, name, &status);
     Ok(Runner {
         at,
         runner: name.to_string(),
         errors: Shown::notes(errors),
-        state: match (running_since, c.enabled) {
-            (Some(_), _) => "running",
-            (None, true) => "idle",
-            (None, false) => "off",
-        }
-        .into(),
+        state: state_word(running_since, c.enabled).into(),
         lane: c.lane,
         description: c.description,
         enabled: c.enabled,
         running_since,
         next,
         registry,
-        conf: assignments(&text, &home)
-            .into_iter()
-            .map(|(key, value)| ConfLine {
-                setting: if secret(&key) { "(set)".into() } else { value },
-                key,
-            })
-            .collect(),
+        conf: conf_lines(&text, &home),
         status,
         activity,
         runs,
@@ -482,6 +463,48 @@ fn runner_with(
         extras,
         prompt_md,
     })
+}
+
+/// The runner's conf file as text; a missing one says no runner has that name.
+fn conf_text(paths: &Paths, name: &str) -> Result<String, String> {
+    let path = conf_path(paths, name);
+    std::fs::read_to_string(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("no runner named {name}"),
+        _ => format!("{}: {e}", path.display()),
+    })
+}
+
+/// The next run: the runner's systemd timer when it has one, else what its own status says.
+fn next_run(
+    timers: &HashMap<String, i64>,
+    name: &str,
+    status: &BTreeMap<String, String>,
+) -> Option<i64> {
+    timers
+        .get(&format!("{AGENTCTL_PREFIX}{name}.service"))
+        .copied()
+        .filter(|&n| n > 0)
+        .or_else(|| own_next(status))
+}
+
+/// The runner's state word: a run in flight wins, then whether its conf enables it.
+fn state_word(running_since: Option<i64>, enabled: bool) -> &'static str {
+    match (running_since, enabled) {
+        (Some(_), _) => "running",
+        (None, true) => "idle",
+        (None, false) => "off",
+    }
+}
+
+/// Every assignment in the conf, with a secret's value shown only as set.
+fn conf_lines(text: &str, home: &str) -> Vec<ConfLine> {
+    assignments(text, home)
+        .into_iter()
+        .map(|(key, value)| ConfLine {
+            setting: if secret(&key) { "(set)".into() } else { value },
+            key,
+        })
+        .collect()
 }
 
 /// A lane's `judge-eval prompts` text (`Conf::instructed`) and each problem as an `instructions:`
@@ -710,7 +733,7 @@ pub fn watch_dirs(home: &str, var: impl Fn(&str) -> String) -> (PathBuf, PathBuf
 
 /// Where `watch-companion-loop quarantine` keeps each watch's quarantine: what `SENTINEL_QUARANTINE`
 /// says, else the store every machine clones, so whichever machine holds the fleet lease reads the one
-/// record (sentinel-watch.sh `watch_quarantine_dir`; ar-7628).
+/// record (sentinel-watch.sh `watch_quarantine_dir`).
 pub fn quarantine_dir(home: &str, var: impl Fn(&str) -> String) -> PathBuf {
     Some(var("SENTINEL_QUARANTINE"))
         .filter(|v| !v.is_empty())
@@ -868,21 +891,12 @@ mod tests {
         r.errors.iter().map(Shown::full).collect()
     }
 
-    /// A throwaway state tree under the system temp dir, removed on drop.
-    struct Fixture(PathBuf);
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use agent_core::scratch::Scratch;
 
-    fn fixture(tag: &str) -> (Fixture, Paths) {
-        let root = std::env::temp_dir().join(format!(
-            "hub-core-runner-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
+    /// A throwaway state tree under the system temp dir, removed on drop.
+    fn fixture(tag: &str) -> (Scratch, Paths) {
+        let fx = Scratch::new(&format!("hub-core-runner-{tag}"));
+        let root = fx.0.clone();
         let state = root.join("state");
         for d in [
             "agents", "roles", "state", "dispatch", "notes", "watches", "wc",
@@ -891,6 +905,12 @@ mod tests {
         }
         let paths = Paths {
             agents: root.join("agents"),
+            settings: agent_core::settings::Paths {
+                registry: root.join("settings.json"),
+                overrides: root.join("overrides"),
+                repo: root.clone(),
+                now: 1,
+            },
             roles: root.join("roles"),
             calls: state.join("calls.jsonl"),
             jobs: jobs::Paths {
@@ -908,7 +928,7 @@ mod tests {
             lanes: root.join("lanes.tsv"),
             fleet_cost: root.join("fleet-cost.json"),
         };
-        (Fixture(root), paths)
+        (fx, paths)
     }
 
     fn write(p: &Path, text: &str) {

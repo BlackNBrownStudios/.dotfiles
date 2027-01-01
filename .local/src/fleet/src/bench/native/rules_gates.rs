@@ -11,9 +11,9 @@
 
 use super::{conf, io};
 use crate::bench::board;
-use crate::ere::Ere;
-use crate::json::Value;
 use agent_core::forge::remote::git;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -45,7 +45,7 @@ fn files_in(root: &Path, dir: &str, ends: &[&str]) -> Vec<String> {
             }
         }
     }
-    found.sort_by(|a, b| crate::ere::collate(a, b));
+    found.sort_by(|a, b| fleet_base::ere::collate(a, b));
     found
 }
 
@@ -140,8 +140,7 @@ fn added(diff: &str, refuse: &Ere) -> Vec<(String, usize, String)> {
 
 /// The refusals `files` gained since the merge base with no marker near above.
 fn unmarked(root: &Path, base: &str, files: &[String], m: &Marks) -> Vec<String> {
-    let root_dir = root.to_string_lossy();
-    let Some(mb) = git(&root_dir, &["merge-base", "HEAD", base]) else {
+    let Some(mb) = git(root, &["merge-base", "HEAD", base]) else {
         return Vec::new();
     };
     // a split tool's old single file, .local/bin/<tool>, is where its libs' refusals came from
@@ -153,7 +152,7 @@ fn unmarked(root: &Path, base: &str, files: &[String], m: &Marks) -> Vec<String>
     let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--src-prefix=a/"];
     args.extend(["--dst-prefix=b/", "-U0", &mb, "--"]);
     args.extend(paths.iter().map(String::as_str));
-    let diff = git(&root_dir, &args).unwrap_or_default();
+    let diff = git(root, &args).unwrap_or_default();
     let mut bodies: BTreeMap<String, String> = BTreeMap::new();
     added(&diff, &m.refuse)
         .into_iter()
@@ -206,7 +205,7 @@ fn scan(root: &Path, base: &str) -> Result<Vec<String>, String> {
 fn root() -> Result<PathBuf, String> {
     match std::env::var_os("GATE_ROOT").filter(|v| !v.is_empty()) {
         Some(r) => Ok(PathBuf::from(r)),
-        None => Ok(crate::front::local()?
+        None => Ok(fleet_base::checkout::local()?
             .parent()
             .map(PathBuf::from)
             .unwrap_or_default()),

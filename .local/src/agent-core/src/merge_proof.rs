@@ -5,9 +5,8 @@
 //! `tests/fixtures/merge-proof-refs.tsv` holds the two to one default branch (this module's test).
 
 use crate::files::{flock_within, Mode};
-use crate::forge::remote::git;
+use crate::forge::remote::{git, git_result};
 use std::fs::File;
-use std::process::{Command, Stdio};
 
 /// How long a fetch waits for its turn (origin-repo.sh repo_fetch, `REPO_FETCH_LOCK_WAIT`).
 const FETCH_LOCK_WAIT_S: u64 = 120; // mechanism: past it the fetch runs anyway, so it rejects nothing
@@ -183,21 +182,19 @@ fn fetch_branch(repo: &str, remote: &str, branch: &str) {
     let _turn = fetch_turn(repo);
     let spec = format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}");
     for _ in 0..2 {
-        let out = Command::new("git")
-            .args(["-C", repo, "fetch", "-q", remote, &spec])
-            .stdin(Stdio::null())
-            .output();
-        let raced = out.is_ok_and(|o| {
-            let err = String::from_utf8_lossy(&o.stderr);
-            !o.status.success()
-                && err
-                    .split_once("cannot lock ref")
-                    .is_some_and(|(_, rest)| rest.contains("but expected"))
-        });
+        let raced =
+            git_result(repo, &["fetch", "-q", remote, &spec]).is_err_and(|err| lost_ref_race(&err));
         if !raced {
             return;
         }
     }
+}
+
+/// Whether a failed fetch's stderr says it lost a ref update to a concurrent fetch ("cannot lock ref
+/// ... but expected"), the one failure worth a second try.
+pub fn lost_ref_race(err: &str) -> bool {
+    err.split_once("cannot lock ref")
+        .is_some_and(|(_, rest)| rest.contains("but expected"))
 }
 
 /// The repo's fetch lock, held until dropped; None when it cannot be had, and the fetch then runs
@@ -205,14 +202,26 @@ fn fetch_branch(repo: &str, remote: &str, branch: &str) {
 fn fetch_turn(repo: &str) -> Option<File> {
     let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     let dir = git(repo, &common).unwrap_or_else(|| repo.to_string());
-    let locks = crate::paths::state_dir("WT_LOCK_DIR", "wt");
-    let _ = std::fs::create_dir_all(&locks);
-    let f = File::create(locks.join(format!("fetch-{}.lock", lock_name(dir.trim())))).ok()?;
-    let wait = std::env::var("REPO_FETCH_LOCK_WAIT")
+    fetch_lock(dir.trim())
+}
+
+/// How long a fetch waits for its turn: `REPO_FETCH_LOCK_WAIT`, else [`FETCH_LOCK_WAIT_S`].
+pub fn fetch_lock_wait() -> u64 {
+    std::env::var("REPO_FETCH_LOCK_WAIT")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(FETCH_LOCK_WAIT_S);
-    flock_within(f, Mode::Exclusive, wait).ok().flatten()
+        .unwrap_or(FETCH_LOCK_WAIT_S)
+}
+
+/// The fetch lock of the repo whose git common dir is `common_dir`, held until dropped; None when it
+/// is not had within [`fetch_lock_wait`] seconds. fleet's forge fetch takes its turn here too.
+pub fn fetch_lock(common_dir: &str) -> Option<File> {
+    let locks = crate::paths::state_dir("WT_LOCK_DIR", "wt");
+    let _ = std::fs::create_dir_all(&locks);
+    let f = File::create(locks.join(format!("fetch-{}.lock", lock_name(common_dir)))).ok()?;
+    flock_within(f, Mode::Exclusive, fetch_lock_wait())
+        .ok()
+        .flatten()
 }
 
 /// wt's repo name rule (panel_session_name): the repo directory's name, no leading dot, its other dots as `_`.
@@ -239,16 +248,7 @@ mod tests {
     use std::path::Path;
 
     fn run(dir: &Path, args: &[&str]) {
-        let ok = Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .status()
-            .unwrap()
-            .success();
-        assert!(ok, "git {args:?}");
+        crate::git_fixture::git(dir, args);
     }
 
     /// A throwaway repo with one commit, each of `refs` (`remote/branch`, comma-separated) at it
@@ -257,11 +257,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
         std::fs::create_dir_all(dir).unwrap();
         run(dir, &["init", "-q"]);
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        run(
-            dir,
-            &[&id[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat(),
-        );
+        run(dir, &["commit", "-q", "--allow-empty", "-m", "x"]);
         for r in refs.split(',').filter(|r| !r.is_empty()) {
             run(dir, &["update-ref", &format!("refs/remotes/{r}"), "HEAD"]);
         }

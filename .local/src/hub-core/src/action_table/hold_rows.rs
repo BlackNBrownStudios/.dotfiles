@@ -1,5 +1,5 @@
 //! The briefing's batch take, holds on any resource and a runner's budget raise: the rows whose
-//! hints the web's own controls replace (P2).
+//! hints the web's own controls replace.
 
 use super::*;
 use crate::settings_live::{HoldReq, ReleaseReq};
@@ -14,7 +14,7 @@ pub(super) const REASON: Param = opt("reason", Kind::Text);
 const USD: Param = req("usd", Kind::Number);
 
 /// The `agent-ask batch --take` the briefing offers: each pending ask of the day's batch answered
-/// with its recommendation, as the one reply the human gives.
+/// with its recommendation, as the one reply the human gives; an approval or a cut is answered by name.
 fn batch_take() -> Def {
     Def {
         name: "batch-take",
@@ -32,7 +32,7 @@ fn batch_take() -> Def {
 }
 
 /// `agent-hold set <resource> --by human --until` for any resource: it ends on its own within a day,
-/// or with hours `released` stands until the human releases it (the Flow switch's offer, ar-7723).
+/// or with hours `released` stands until the human releases it (the Flow switch's offer).
 fn hold_set() -> Def {
     Def {
         name: "hold-set",

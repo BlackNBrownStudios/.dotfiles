@@ -5,18 +5,18 @@
 //! and a state with none is a part of the state the first loop into it leaves (else the main state
 //! before it), said under it as `N <label>`. The Flow tab draws it on agent-web (`flow.js`) and the
 //! hub TUI (`flowline.rs`), and the bar's chain (`chain.rs`) counts each state from it, so no two
-//! surfaces word or count a state differently (plan we-ned-to-sclen-lexical-rossum P1).
+//! surfaces word or count a state differently.
 //!
-//! Where each number comes from: up next, running and on a PR are the live queue; done is
-//! the items shipped since local midnight (`Queue::done_today`); inbox and the agent board are
-//! the board feed's `inbox.total` and `totals.board` ([`Board`], notes-cli's one count each),
-//! read by the caller at draw time, never fleet-bench's 10-minute snapshot of them, so the bar
-//! and the inbox page cannot disagree; a link's count is the snapshot's 24h moves of its stage.
-//! A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its own
-//! counts instead (`Rail::build_counted`): a queue state's is its table's total, the stage's
-//! preset over the task list (`tasks::stage_counts`); done, the inbox and the agent board stay
-//! the one figure every surface reads (the shipped count, the feed's two), their tables listing
-//! every close, every live line and every open agent row.
+//! Where each number comes from: up next, running and on a PR are the live queue's items as the
+//! task list draws them, the stage's preset over it (`tasks::queue_counts`), so the count is what
+//! agent-web's Flow table for that state lists, on every surface; done is the items
+//! shipped since local midnight (`Queue::done_today`); inbox and the agent board are the board
+//! feed's `inbox.total` and `totals.board` ([`Board`], notes-cli's one count each), read by the
+//! caller at draw time, never fleet-bench's 10-minute snapshot of them, so the bar and the inbox
+//! page cannot disagree; a link's count is the snapshot's 24h moves of its stage. A number its
+//! source did not give reads `-`, never 0. Done, the inbox and the agent board stay the one figure
+//! every surface reads (the shipped count, the feed's two), their tables listing every close,
+//! every live line and every open agent row.
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
 //! `N stuck`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
@@ -270,6 +270,10 @@ pub struct Node {
     pub moves: Vec<Move>,
     /// The flow verdict's lines about this state (`queue_verdict`), each with its Do.
     pub said: Vec<Said>,
+    /// The merge queue as read and the time it is aged at (`Rail::with_merge_queue`): "on a PR"'s
+    /// only. A hub draws it from `figures::under`, so it is never sent raw.
+    #[serde(skip)]
+    pub merge_queue: Option<(merge_queue::Queues, i64)>,
 }
 
 /// One stage between two main states, drawn before the state it feeds.
@@ -615,18 +619,14 @@ fn stages_error(stages: &Stages, unseated: Option<String>) -> Option<Shown> {
     (stages.error.clone()).or_else(|| no_chip.or(unseated).map(|e| Shown::note(&e)))
 }
 
-/// A state's count and the views it opens, by its registry id: (count, click, table).
+/// A state's views by its registry id, with the count of a [`SOURCED`] one: (count, click,
+/// table). A queue state's count is its task list's (`Ctx::stage_counts`).
 fn sourced(
     id: &str,
     queue: Option<&Queue>,
     board: &Board,
     now: i64,
 ) -> (Option<String>, Option<Target>, Option<Target>) {
-    let n = |s: State| {
-        queue
-            .filter(|q| q.list_read())
-            .map(|q| q.count(s).to_string())
-    };
     match id {
         // Every waiting line across projects, with the triage actions: the Flow tab's inbox section.
         "inbox" => (
@@ -642,15 +642,9 @@ fn sourced(
             target(QUEUE, "", "candidates"),
         ),
         // The items that can start now, the rows its click lists; a held one is the subline's.
-        "queued" => (
-            queue
-                .and_then(|q| q.queued_counts())
-                .map(|c| c.ready.to_string()),
-            queue_to("ready"),
-            queue_to("ready"),
-        ),
-        "running" => (n(State::Running), queue_to("running"), queue_to("running")),
-        "review" => (n(State::Review), queue_to("on a PR"), queue_to("on a PR")),
+        "queued" => (None, queue_to("ready"), queue_to("ready")),
+        "running" => (None, queue_to("running"), queue_to("running")),
+        "review" => (None, queue_to("on a PR"), queue_to("on a PR")),
         // Today's finished items are the queue table's `done` chip, where Reopen is; Log keeps the
         // days before. The count is the items shipped since local midnight (`Queue::done_today`),
         // never the runs agent-queue's rolling `done_24h` counts.
@@ -964,8 +958,7 @@ fn node_head(n: &Node) -> Option<Head> {
 
 /// The head: a held link or a stopped state (red), then a deliberately held link, a paused link, then where work piles up
 /// ([`Ctx::pile_rank`]); within a level the first in flow order. A verdict line is said under its
-/// entry and a bound on its node, never as the head (ar-10157: a fixed exception wording headed
-/// the rail while 9 items sat held on hold and 20 PRs failed to land).
+/// entry and a bound on its node, never as the head, so a fixed exception wording never hides held items and failed lands.
 fn worst(nodes: &[Node], links: &[Link], pile: Option<Head>) -> Option<Head> {
     let link_in = |state| links.iter().find_map(|l| link_head(l, state));
     (links
@@ -1005,23 +998,25 @@ struct Ctx<'a> {
     stages: &'a Stages,
     mains: Vec<&'a StateDef>,
     now: i64,
-    /// Each queue stage's count off the task list (`tasks::stage_counts`), which wins over the
-    /// queue's for every state but done, the inbox and the backlog: the rail then says what the
-    /// list it opens holds.
-    counts: Option<&'a BTreeMap<String, u64>>,
+    /// Each queue stage's count off the task list over the queue's items
+    /// (`tasks::queue_counts`), what agent-web's Flow table for it lists, so every surface's rail
+    /// says what the list it opens holds; None while the queue list is unread. Done, the inbox
+    /// and the backlog keep their sourced figure.
+    stage_counts: Option<BTreeMap<String, u64>>,
 }
 
 impl Ctx<'_> {
-    /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them,
-    /// but done's, the inbox's and the backlog's: done is the items shipped today, the inbox and
-    /// the backlog are the board feed's two counts ([`Board`]), each the bar's, Home's, the hub's
-    /// and tmux's one figure, while a table lists every close (failed, checks, closed rows) or
-    /// every live line and row (ar-8396, ar-8423).
+    /// A state's count and links ([`sourced`]): a queue state's count is its task list's
+    /// (`stage_counts`); done's, the inbox's and the backlog's are sourced: done is the items
+    /// shipped today, the inbox and the backlog are the board feed's two counts ([`Board`]), each
+    /// the bar's, Home's, the hub's and tmux's one figure, while a table lists every close
+    /// (failed, checks, closed rows) or every live line and row.
     fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
         let (count, to, table) = sourced(id, self.queue, &self.board, self.now);
-        let count = match self.counts {
-            Some(c) if !SOURCED.contains(&id) => c.get(id).map(u64::to_string),
-            _ => count,
+        let count = match &self.stage_counts {
+            _ if SOURCED.contains(&id) => count,
+            Some(c) => c.get(id).map(u64::to_string),
+            None => None,
         };
         (count, to, table)
     }
@@ -1089,6 +1084,7 @@ impl Ctx<'_> {
             problems,
             moves: vec![],
             said: vec![],
+            merge_queue: None,
         }
     }
 
@@ -1121,7 +1117,10 @@ impl Ctx<'_> {
             n.subs.extend(oldest_pr(q, at_time));
         }
         let part = match n.key.as_str() {
-            "queued" => q.queued_counts().map(|c| (c.held as u64, "held", false)),
+            // The held part off the same task list as the node's count, one per board row.
+            "queued" => (self.stage_counts.as_ref())
+                .and_then(|c| c.get("held"))
+                .map(|&h| (h, "held", false)),
             "running" => Some((q.stuck_running(at_time) as u64, "stuck", true)),
             _ => None,
         };
@@ -1164,7 +1163,7 @@ impl Ctx<'_> {
         }
     }
 
-    /// Where work piles up (ar-10157): the most items the newest pass held on one cause, on up
+    /// Where work piles up: the most items the newest pass held on one cause, on up
     /// next, or the in-flight step past its bound whose 24h out fell furthest below its in, so a
     /// day's ordinary growth is no pile; whichever is more items, a tie to the held cause, which
     /// names its gate. Its owner is the `owner` of the arrow that drains the state (the pipeline).
@@ -1361,7 +1360,8 @@ impl Rail {
 
     /// The rail from the live queue, the snapshot's read (None until it answers), the board
     /// feed's two counts ([`Board::of`] over the caller's feed read), the stage registry with its
-    /// holds.
+    /// holds. Each queue state counts its task list over the queue's items
+    /// (`tasks::queue_counts`), so the bar's chain, the hub and agent-web say one number.
     pub fn build(
         queue: Option<&Queue>,
         read: Option<&Result<Option<Pipeline>, String>>,
@@ -1369,22 +1369,9 @@ impl Rail {
         stages: &Stages,
         now: i64,
     ) -> Rail {
-        Rail::build_counted(queue, read, board, stages, now, None)
-    }
-
-    /// [`Rail::build`] with each queue state's count taken from `counts` (agent-web passes
-    /// `tasks::stage_counts` over the list its Flow tables read); a queue state `counts` lacks
-    /// has none. Done, the inbox and the backlog ignore `counts` and keep their sourced figure
-    /// (`tasks::SOURCED`).
-    pub fn build_counted(
-        queue: Option<&Queue>,
-        read: Option<&Result<Option<Pipeline>, String>>,
-        board: Board,
-        stages: &Stages,
-        now: i64,
-        counts: Option<&BTreeMap<String, u64>>,
-    ) -> Rail {
         let p = read.and_then(|r| r.as_ref().ok()).and_then(|o| o.as_ref());
+        let stage_counts =
+            (queue.filter(|q| q.list_read())).map(|q| crate::tasks::queue_counts(&q.items));
         let cx = Ctx {
             queue,
             p,
@@ -1392,7 +1379,7 @@ impl Rail {
             stages,
             mains: mains(stages),
             now,
-            counts,
+            stage_counts,
         };
         let mut nodes: Vec<Node> = (cx.mains.iter().enumerate())
             .map(|(i, st)| cx.node(st, i == 0))
@@ -1446,6 +1433,7 @@ pub mod inbox;
 pub mod items;
 pub mod lanes;
 mod mark;
+pub mod merge_queue;
 pub mod stats;
 mod strip;
 pub use strip::{stats, StageRow};

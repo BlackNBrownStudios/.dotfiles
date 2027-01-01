@@ -14,11 +14,11 @@ use super::route::here_checkout_why;
 use super::runnow::{runs_now, slurp, starved_items};
 use super::starve::{queue_twins, starve_record};
 use super::status::{kept, row_state_failing, stalled_most};
-use crate::call::{emit, need, Call};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::stopped_line::stopped;
-use crate::var;
+use fleet_base::call::{emit, need, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
+use fleet_base::var;
 use std::path::Path;
 
 /// A board read the probe makes only when a branch asks for it: its rows, or Err when it failed.
@@ -43,7 +43,6 @@ pub struct Facts<'a> {
     pub last_pass: String,
     pub promote_held: bool,
     pub stopped: String,
-    pub dry: String,
     pub row_state: Option<String>,
     pub row_state_prev: Option<String>,
     pub unowned_log: String,
@@ -462,9 +461,6 @@ fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
         return 1;
     }
     let stopped = f.stopped.as_str();
-    if !f.dry.is_empty() {
-        r.say(f.dry.clone());
-    }
     let (e, mut unread) = side_facts(f, cut);
     let ask = queued.iter().any(|i| {
         runs_now(i, f.now, f.fresh_h).unwrap_or(false)
@@ -628,19 +624,6 @@ fn int_of(c: &Call, flag: &str) -> Option<i64> {
     c.flag(flag).and_then(|v| v.trim().parse().ok())
 }
 
-/// A line a trainee pool dry since before `cut` (TRAINEE_DRY, written by the pass).
-fn dry_lines(cut: i64) -> String {
-    read(&var("TRAINEE_DRY"))
-        .lines()
-        .filter_map(|l| {
-            let (h, since) = l.split_once('\t')?;
-            let since: i64 = since.trim().parse().ok().filter(|s| *s <= cut)?;
-            Some(format!("trainee pool dry since {}: {h} had a slot and no queued or board row a trainee takes (fleet-dispatch trainee-pool names each refusal)", stamp(since)))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// The `checkout` stamps of ITEM_SKIPS (`slug TAB gate TAB epoch`, item_skip) set at or before
 /// `cut` whose item is still queued, each with what `why` says it lacks now: a stamp of an item no
 /// longer queued, or one whose checkout is there now, is dropped.
@@ -725,7 +708,7 @@ fn picks_json(frame: &str) -> Result<Vec<String>, ()> {
 
 /// The board rows no verdict covers, as JSON lines.
 fn unjudged_json(frame: &str) -> Result<Vec<String>, ()> {
-    match unjudged_rows(frame) {
+    match unjudged_rows(frame, false) {
         Ok((0, rows)) => Ok(rows.iter().map(Value::to_json).collect()),
         _ => Err(()),
     }
@@ -733,7 +716,7 @@ fn unjudged_json(frame: &str) -> Result<Vec<String>, ()> {
 
 fn starved_op(c: &Call) -> Result<i32, String> {
     let now = clock::now();
-    let min: i64 = crate::call::whole(c, "--min")?;
+    let min: i64 = fleet_base::call::whole(c, "--min")?;
     let frame = c.stdin_text()?;
     let env = crate::proof::Env::from_env();
     let proof = env.dir("fleet-dispatch");
@@ -742,13 +725,12 @@ fn starved_op(c: &Call) -> Result<i32, String> {
     let kept_of = |name: &str, m: i64| kept(Path::new(&var(name)), m);
     let cut = now - min * 60;
     let held = crate::proof::held(&env, "fleet-dispatch");
-    let dry = dry_lines(cut);
     let queue = read(need(c, "--queue-file")?);
     let checkout = checkout_here(&queue, cut);
     let f = Facts {
         now,
         min,
-        fresh_h: crate::call::whole(c, "--fresh-h")?,
+        fresh_h: fleet_base::call::whole(c, "--fresh-h")?,
         queue,
         queue_rc: int_of(c, "--queue-rc").unwrap_or(1) as i32,
         dispatch_held: c.flag("--held") == Some("1"),
@@ -764,7 +746,6 @@ fn starved_op(c: &Call) -> Result<i32, String> {
             .to_string(),
         promote_held: c.flag("--promote-held") == Some("1"),
         stopped: stopped(held.as_deref(), now, min, false).unwrap_or_default(),
-        dry,
         row_state: kept_of("ROW_STATE", min),
         row_state_prev: kept_of("ROW_STATE_PREV", min * 2),
         unowned_log: last_two(&read(&var("UNOWNED_LOG"))),
@@ -834,7 +815,6 @@ mod tests {
             last_pass: "pass".into(),
             promote_held: false,
             stopped: String::new(),
-            dry: String::new(),
             row_state: None,
             row_state_prev: None,
             unowned_log: String::new(),

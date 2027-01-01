@@ -2,15 +2,16 @@
 //! environment's `DISPATCH_*` value, else the entry's default), and the programs it runs.
 //! A path keeps its bash home until the entry goes (P239): the entry and
 //! these defaults name the same files. adopt-prs and validate reach the dispatch journal
-//! (logline) and the forge reads of the shared forge-pr.sh through the `forge-pr` program over
+//! (logline) and the forge reads of `forge_pr`, run in process over
 //! dispatch's project map, each the way their bash reached it. Every queue call runs in this process
 //! (`queue`), as every landing does (land/landing.rs).
 
 use crate::ask::sys::{run, Opt, Ran};
-use crate::json::{self, Value};
 use crate::kept::Call;
 use crate::planlinks::{Commands, Feeds};
 use crate::queue::moveverbs::Ends;
+use fleet_base::json::{self, Value};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,7 +24,8 @@ pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is mis
 /// TMPDIR inside the unit's RuntimeDirectory, which systemd removes with the unit (ar-8416), and
 /// nothing a start was told (START_*): a new server hands its env to every later pane. The pass's
 /// ssh bound reaches only a `--host` call, whose ssh is the one a wedged worker hangs. Rust opens
-/// every file close-on-exec, so no lock descriptor of this process goes with it.
+/// every file close-on-exec, and every descriptor above stderr this process was handed (a caller's
+/// `exec 7>lock`) is marked close-on-exec in the child before it execs, so no lock goes with it.
 pub(crate) fn no_inherit(argv: &[&str]) -> Command {
     let mut cmd = match crate::env_set("INVOCATION_ID") {
         Some(_) => {
@@ -59,7 +61,40 @@ pub(crate) fn no_inherit(argv: &[&str]) -> Command {
         }
         cmd.env_remove("RUNTIME_DIRECTORY");
     }
+    // SAFETY: the hook makes only async-signal-safe calls and allocates nothing, as a pre_exec hook
+    // between fork and exec must.
+    unsafe {
+        cmd.pre_exec(|| {
+            cloexec_from(3);
+            Ok(())
+        });
+    }
     cmd
+}
+
+/// Marks every descriptor from `first` up close-on-exec: one close_range call on Linux.
+#[cfg(target_os = "linux")]
+unsafe fn cloexec_from(first: u32) {
+    extern "C" {
+        fn close_range(first: u32, last: u32, flags: i32) -> i32;
+    }
+    const CLOSE_RANGE_CLOEXEC: i32 = 4; // mechanism: the kernel's flag bit, linux/close_range.h
+    close_range(first, u32::MAX, CLOSE_RANGE_CLOEXEC);
+}
+
+/// Marks every descriptor from `first` up close-on-exec: macOS has no close_range, so fcntl on each
+/// descriptor under the table size.
+#[cfg(not(target_os = "linux"))]
+unsafe fn cloexec_from(first: u32) {
+    extern "C" {
+        fn getdtablesize() -> i32;
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    const F_SETFD: i32 = 2; // mechanism: POSIX fcntl.h
+    const FD_CLOEXEC: i32 = 1; // mechanism: POSIX fcntl.h
+    for fd in first as i32..getdtablesize() {
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+    }
 }
 
 fn under_home(rel: &str) -> String {
@@ -96,7 +131,7 @@ impl EndPaths {
             run_types: run_types(),
             claude_projects: or_home("DISPATCH_CLAUDE_PROJECTS", ".claude*/projects"),
             codex_sessions: or_home("DISPATCH_CODEX_SESSIONS", ".codex/sessions"),
-            codex_jq: or_home("DISPATCH_CODEX_ROLLOUT_JQ", ".local/lib/codex-rollout.jq"),
+            codex_jq: under_home(".local/lib/codex-rollout.jq"),
             oc_db: or_home("DISPATCH_OPENCODE_DB", ".local/share/opencode/opencode.db"),
             oc_jq: or_home(
                 "DISPATCH_OPENCODE_SESSION_JQ",
@@ -126,7 +161,7 @@ pub fn agy_runs() -> String {
 /// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (fleet-dispatch sets the same).
 pub fn run_types() -> String {
     crate::env_set("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
-        crate::front::local()
+        fleet_base::checkout::local()
             .map(|l| l.join("../.config/fleet-dispatch/run-types.json"))
             .unwrap_or_default()
             .display()
@@ -136,18 +171,13 @@ pub fn run_types() -> String {
 
 /// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
 pub(crate) fn end_lists() -> Result<Ends, String> {
-    let p = crate::front::local()?.join("lib/end-reasons.conf");
+    let p = fleet_base::checkout::local()?.join("lib/end-reasons.conf");
     std::fs::read_to_string(&p)
         .map(|t| Ends::parse(&t))
         .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
 pub use agent_core::store::dispatch_dir as dir;
-
-/// TRAINEE_DIR: each trainee run's patch and base.
-pub fn trainee_dir() -> String {
-    format!("{}/trainee", state())
-}
 
 /// LANE_CACHE: the lane verdict of each item no source could take, `$DIR/lane-cache` (held.rs).
 pub fn lane_cache() -> String {
@@ -212,6 +242,34 @@ pub fn quiet(words: &[&str]) -> i32 {
     .code
 }
 
+/// `notes ptask <board> --owner agent retire --origin fleet-dispatch --within <within> --keep <keep...>`, with
+/// `--dry-run` when `dry`: closes each open row of ours whose cause is under `within` and not kept.
+pub fn retire_words<'a>(
+    board: &'a str,
+    within: &'a str,
+    keep: &'a [String],
+    dry: bool,
+) -> Vec<&'a str> {
+    let mut w = vec![
+        "notes",
+        "ptask",
+        board,
+        "--owner",
+        "agent",
+        "retire",
+        "--origin",
+        "fleet-dispatch",
+        "--within",
+        within,
+        "--keep",
+    ];
+    w.extend(keep.iter().map(String::as_str));
+    if dry {
+        w.push("--dry-run");
+    }
+    w
+}
+
 /// `words`: the child's exit, what it prints shown.
 pub fn shown(words: &[&str]) -> i32 {
     let r = run(words, &Opt::default());
@@ -222,8 +280,40 @@ pub fn shown(words: &[&str]) -> i32 {
     r.code
 }
 
+/// This fleet-dispatch's own file, to run one of its store ops in a child, as the bash ran
+/// `$SPLIT_BIN/fleet-dispatch`: a sandbox (CI's, a test's) has none on PATH, and a stowed one may be
+/// another build. The PATH copy only once a deploy removed this one.
+pub fn own_tool() -> String {
+    fleet_base::checkout::own_exe()
+        .map_or_else(|_| TOOL.to_string(), |p| p.to_string_lossy().into_owned())
+}
+
 /// logline: one journal line under fleet-dispatch's tag; a logger that fails drops it, as the
 /// bash's `|| :` did.
+/// The systemd-run words that start CMD in the transient user unit UNIT, collected when it ends, from `/`, with this
+/// PATH and each `NAME=value` of ENV: it returns once started and outlives the pass's oneshot cgroup, and a second
+/// start while UNIT runs fails.
+pub fn unit_words(unit: &str, env: &[String], cmd: &[&str]) -> Vec<String> {
+    let mut w: Vec<String> = [
+        "systemd-run",
+        "--user",
+        &format!("--unit={unit}"),
+        "--collect",
+        "--quiet",
+    ]
+    .map(String::from)
+    .into();
+    w.push("--property=WorkingDirectory=/".into());
+    w.push(format!(
+        "--setenv=PATH={}",
+        std::env::var("PATH").unwrap_or_default()
+    ));
+    w.extend(env.iter().map(|e| format!("--setenv={e}")));
+    w.push("--".into());
+    w.extend(cmd.iter().map(|c| c.to_string()));
+    w
+}
+
 pub fn logline(msg: &str) {
     run(&["logger", "-t", TOOL, "--", msg], &Opt::silent());
 }
@@ -265,7 +355,7 @@ pub fn queue_items(args: &[&str]) -> Option<Vec<Value>> {
 
 /// `notes board --json`, or its rows `ids` whatever version or state they are in; None when it was not read.
 pub fn board(ids: &[String]) -> Option<Value> {
-    json::parse(&Commands.board(ids)?)
+    json::parse(&Commands.board(&crate::planlinks::by_id(ids))?)
 }
 
 /// `agent-queue <args> >/dev/null`: its exit, its stderr shown.
@@ -322,7 +412,7 @@ pub fn last_line(r: &Ran) -> String {
 }
 
 /// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
-/// else project_map_file's `$PROJECT_MAP_FILE`, else the stowed one.
+/// else `$PROJECT_MAP_FILE` (`agent-core project map-file`), else the stowed one.
 pub fn map_path() -> PathBuf {
     let set = |k: &str| crate::env_set(k).map(PathBuf::from);
     set("DISPATCH_PROJECT_MAP")
@@ -333,42 +423,33 @@ pub fn map_path() -> PathBuf {
 }
 
 /// The project map (project-map.json), null when unreadable.
-pub(crate) fn project_map() -> crate::json::Value {
+pub(crate) fn project_map() -> fleet_base::json::Value {
     let text = std::fs::read_to_string(map_path()).unwrap_or_default();
-    crate::json::parse(&text).unwrap_or(crate::json::Value::Null)
+    fleet_base::json::parse(&text).unwrap_or(fleet_base::json::Value::Null)
 }
 
-/// The project's checkout (project_repo_path), None when the map names none.
+/// The project's checkout (`agent-core project repo-path`), None when the map names none.
 pub(super) fn checkout(project: &str) -> Option<String> {
     Some(super::trainee_gate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
 }
 
-/// `forge-pr <words>`: one function of the shared forge-pr.sh, read over dispatch's map, as the
-/// entry's `PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP` made every registry lookup read it.
-/// `loud` keeps its stderr, which only the files read passed through in the bash.
+/// `agent-core forge <words>` in process, over dispatch's map. `loud` passes its stderr on, which
+/// only the files read does.
 pub fn forge_pr(words: &[&str], loud: bool) -> Ran {
-    let map = map_path();
-    let map = map.to_string_lossy();
-    let mut w = vec!["forge-pr"];
-    w.extend_from_slice(words);
-    let env = [("PROJECT_MAP_FILE", map.as_ref())];
-    run(
-        &w,
-        &Opt {
-            quiet: !loud,
-            env: &env,
-            ..Opt::default()
-        },
-    )
+    let r = crate::forge_pr::call(words, &crate::forge_pr::Sys::over(map_path()));
+    if loud {
+        eprint!("{}", r.err);
+    }
+    r
 }
 
-/// so_pr_dir: the checkout a PR's repo has here, nothing for none.
+/// forge_pr::pr_dir: the checkout a PR's repo has here, nothing for none.
 pub fn pr_dir(pr: &str, project: &str) -> String {
     let r = forge_pr(&["dir", pr, project], false);
     r.out.trim_end_matches('\n').to_string()
 }
 
-/// so_ref_forgejo's answer: HOST/OWNER/REPO when it exits 0, else None (GitHub, or a forge it
+/// forge_pr::ref_forgejo's answer: HOST/OWNER/REPO when it exits 0, else None (GitHub, or a forge it
 /// could not read), and what it printed either way.
 pub fn ref_forge(pr: &str, dir: &str) -> (Option<String>, String) {
     let r = forge_pr(&["ref-forge", pr, dir], false);
@@ -376,16 +457,7 @@ pub fn ref_forge(pr: &str, dir: &str) -> (Option<String>, String) {
     (r.ok().then(|| out.clone()), out)
 }
 
-/// A PR ref's repo and number, `${pr%#*}` and `${pr##*#}`: each all of it with no `#`.
-pub fn split_ref(pr: &str) -> (&str, &str) {
-    pr.rsplit_once('#').unwrap_or((pr, pr))
-}
-
-/// Whether `s` has the shape `*/*#*`: a `/`, then a `#` after it.
-pub fn is_repo_ref(s: &str) -> bool {
-    s.split_once('/')
-        .is_some_and(|(_, rest)| rest.contains('#'))
-}
+pub use crate::forge_pr::{is_repo_ref, split_ref};
 
 /// The bash's `[[ $w =~ ^[a-z0-9-]+$ ]]` (a harness) and `^[A-Za-z0-9_-]+$` (a session id).
 pub fn harness_word(w: &str) -> bool {
@@ -400,7 +472,7 @@ mod tests {
 
     #[test]
     fn a_start_path_is_the_environment_else_its_default() {
-        let s = crate::test_util::calls::Script::new();
+        let s = fleet_base::test_util::calls::Script::new();
         s.env("LANE_CACHE", "/c/lanes")
             .env("ITEM_SKIPS", "")
             .env("FLEET_DISPATCH_STATE", "/st")

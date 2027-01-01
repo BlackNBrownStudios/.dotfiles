@@ -6,21 +6,24 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); an item op reads the item on stdin:
 //! start-opens [--harness H --origin O]   `<harness>\x1f<origin>` a start of the item records, each the caller's word, else its default (startfresh.rs)
 //! item-units                             the run units the item's start holds: 2 for heavy, else 1 (queue.sh, hosts.sh)
-//! pick-stop --why W --started N [--unrouted 1 --no-room T --quiet 1 --full 1 --falls 1]   `<act>\x1f<why>` of a round no pick could add to; stdin the NO_ROUTE entries (queue.sh pick_stop)
+//! pick-stop --why W --started N [--unrouted 1 --no-room T --full 1 --falls 1]   `<act>\x1f<why>` of a round no pick could add to; stdin the NO_ROUTE entries (queue.sh pick_stop)
 //! no-route-list                          the NO_ROUTE entries on stdin as one clause, the first three and a count of the rest (queue.sh)
 
 use super::op::{text_out, Ops};
 use super::start::handoff_line;
 use super::{key_text, shell_text};
-use crate::call::{emit, need, Call};
-use crate::json::{self, Value};
 use crate::store::caller::Caller;
+use fleet_base::call::{emit, need, Call};
+use fleet_base::json::{self, Value};
 
 /// The handoff line of a start on a parked PR, only when the handoff was agent-land's (`awaiting:`,
 /// agent-queue handoff --await): a fix or land brief reads it after the comments. A plain handoff's
 /// note is not a lander's or a fix-ci session's plan, and `handoff:` outlives the run it was written for.
 pub(crate) fn awaiting_line(it: &Value) -> Option<String> {
-    if key_text(it, "awaiting").is_empty() {
+    // A PR its merge queue dropped reads green, so "re-run the landing" is the one thing its fix session must not do.
+    let dropped =
+        key_text(it, "pr_owner") == "fix" && key_text(it, "fix_tries").ends_with(" queue");
+    if key_text(it, "awaiting").is_empty() || dropped {
         None
     } else {
         handoff_line(it)
@@ -335,8 +338,6 @@ pub struct PickStop<'a> {
     pub no_room: &'a str,
     pub no_route: &'a [&'a str],
     pub started: i64,
-    /// A trainee, batch or other fill (FLOOR_QUIET): it only says why, so a room hold of its own never settles here.
-    pub quiet: bool,
     /// Every item is too heavy for the units left (PICK_FULL): a full fleet, not a block.
     pub full: bool,
     /// cmd_run goes on to the board (HELD_FALLS_THROUGH) and settles the pass there.
@@ -365,7 +366,7 @@ pub fn pick_stop(p: &PickStop) -> (Stop, String) {
     } else {
         p.why.to_string()
     };
-    let act = if p.started > 0 || p.quiet {
+    let act = if p.started > 0 {
         Stop::Say
     } else if p.full {
         Stop::Noop
@@ -402,7 +403,6 @@ fn pick_stop_op(c: &Call) -> Result<i32, String> {
         started: started
             .parse()
             .map_err(|_| format!("pick-stop: --started {started} is not a whole number"))?,
-        quiet: on(c, "--quiet"),
         full: on(c, "--full"),
         falls: on(c, "--falls"),
     };
@@ -440,7 +440,6 @@ pub(crate) const OPS: &Ops = &[
             "--started",
             "--unrouted",
             "--no-room",
-            "--quiet",
             "--full",
             "--falls",
         ],
@@ -456,7 +455,7 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()
@@ -465,9 +464,12 @@ mod tests {
     #[test]
     fn awaiting_line_is_the_handoff_line_only_of_an_item_that_awaits() {
         let aw = awaiting_line(&v(r#"{"handoff":"/n.md","awaiting":"o/r#5"}"#)).unwrap();
-        assert!(aw.starts_with("An earlier run of this item ended its wait on the checks of o/r#5"));
+        assert!(aw.starts_with("An earlier run of this item left o/r#5 to its checks"));
         // NEGATIVE CONTROL: a plain handoff, or an await with no handoff note, gives none
         assert_eq!(awaiting_line(&v(r#"{"handoff":"/n.md"}"#)), None);
+        let dropped =
+            r#"{"handoff":"/n.md","awaiting":"o/r#5","pr_owner":"fix","fix_tries":"1 abc queue"}"#;
+        assert_eq!(awaiting_line(&v(dropped)), None);
         assert_eq!(awaiting_line(&v(r#"{"awaiting":"o/r#5"}"#)), None);
     }
 
@@ -723,13 +725,12 @@ mod tests {
             no_room: "",
             no_route: &[],
             started: 0,
-            quiet: false,
             full: false,
             falls: false,
         }
     }
 
-    // ar-4554: NO_ROUTE is the pass's, so an item a trainee-floor start earlier in the pass left unrouted must not
+    // ar-4554: NO_ROUTE is the pass's, so an item an earlier start in the pass left unrouted must not
     // turn the main fill's checkout hold BLOCKED; only an item this start_items call left unrouted does.
     // (Moved from fleet_dispatch_run_part9.bats, which sourced queue.sh.)
     #[test]
@@ -763,14 +764,6 @@ mod tests {
         assert_eq!(
             pick_stop(&PickStop {
                 started: 1,
-                ..stop("x")
-            })
-            .0,
-            Stop::Say
-        );
-        assert_eq!(
-            pick_stop(&PickStop {
-                quiet: true,
                 ..stop("x")
             })
             .0,

@@ -7,9 +7,10 @@
 use super::vals::{self, s};
 use super::R;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
-use crate::ere::Ere;
-use crate::json::put_key as put;
-use crate::json::{self, head, Value};
+use agent_core::md;
+use fleet_base::ere::Ere;
+use fleet_base::json::put_key as put;
+use fleet_base::json::{self, head, Value};
 use std::cmp::Ordering;
 
 /// What reds_json gathered beside the queue items, and its settings.
@@ -20,7 +21,7 @@ pub struct Facts {
     pub watches: Value,
     /// The cleanup holds, each with the merges it holds.
     pub holds: Value,
-    /// Each red title's area and name (`notes row parse`).
+    /// Each red title's area and name (the row grammar, `agent_core::md`).
     pub parsed: Value,
     /// Each red title routed elsewhere, with the outcome that names.
     pub alerted: Value,
@@ -88,7 +89,7 @@ fn lookup<'a>(obj: &'a Value, k: &Value) -> R<&'a Value> {
 }
 
 /// `.[]` of an array; anything else fails.
-pub(super) fn each(v: &Value) -> R<&[Value]> {
+pub(crate) fn each(v: &Value) -> R<&[Value]> {
     match v {
         Value::Arr(a) => Ok(a),
         other => Err(format!("cannot iterate over {}", other.to_json())),
@@ -105,7 +106,7 @@ fn text_or_empty<'a>(item: &'a Value, k: &str) -> R<&'a str> {
 }
 
 /// JQ_LIB's `tagged($t)`: the item's space-separated tags hold `t`.
-pub(super) fn tagged(item: &Value, t: &str) -> R<bool> {
+pub(crate) fn tagged(item: &Value, t: &str) -> R<bool> {
     Ok(format!(" {} ", text_or_empty(item, "tags")?).contains(&format!(" {t} ")))
 }
 
@@ -673,9 +674,8 @@ pub fn table(rows: &[Value], days: &str, backs: f64) -> R<String> {
 }
 
 /// The text of each red item's title, a newline read as a space, unique and in jq's order: the
-/// lines `notes row parse` and triage_line read (red_titles, routed_titles). An empty title is
-/// left out: it parses as no row and no route reads it, and as the one line a shell `$(...)`
-/// would drop it, so its parse would answer short.
+/// lines the row grammar and triage_line read (red_titles, routed_titles). An empty title is
+/// left out: it parses as no row and no route reads it.
 pub fn titles(items: &Value) -> R<Vec<String>> {
     let mut out = Vec::new();
     for it in each(items)? {
@@ -691,43 +691,25 @@ pub fn titles(items: &Value) -> R<Vec<String>> {
     Ok(out)
 }
 
-/// `{<title>: {area, name}}` for each of `titles` whose `notes row parse` line (`parse`, one a
-/// title, in step) reads as `type(area): <name> ...` with a name word. A parse that answers short
-/// fails, as does a line with no text field.
-pub fn parsed(titles: &[String], parse: &str) -> R<Value> {
-    let body = parse.strip_suffix('\n').unwrap_or(parse);
-    let lines: Vec<&str> = if body.is_empty() {
-        Vec::new()
-    } else {
-        body.split('\n').collect()
-    };
-    if lines.len() != titles.len() {
-        return Err(format!(
-            "notes row parse answered {} lines for {} titles",
-            lines.len(),
-            titles.len()
-        ));
-    }
+/// `{<title>: {area, name}}` for each of `titles` the row grammar (`agent_core::md`) reads as
+/// `type(area): <name> ...` with a name word.
+pub fn parsed(titles: &[String]) -> Value {
     let mut kv = Vec::new();
-    for (t, l) in titles.iter().zip(lines) {
-        let f: Vec<&str> = l.split('\t').collect();
-        if f.get(3) != Some(&"1") {
+    for t in titles {
+        let Some((_, area)) = md::row_type_area(t) else {
             continue;
-        }
-        let rest = f
-            .get(2)
-            .ok_or_else(|| format!("notes row parse line {l:?} has no text"))?;
-        let name = rest.split([' ', ',', ';']).next().unwrap_or("");
+        };
+        let title = md::row_title(t);
+        let name = title.split([' ', ',', ';']).next().unwrap_or("");
         if name.is_empty() {
             continue;
         }
-        let area = f.get(1).map_or(Value::Null, |a| s(a));
         kv.push((
             t.clone(),
-            Value::Obj(vec![("area".into(), area), ("name".into(), s(name))]),
+            Value::Obj(vec![("area".into(), s(&area)), ("name".into(), s(name))]),
         ));
     }
-    Ok(Value::Obj(kv))
+    Value::Obj(kv)
 }
 
 /// `{<title>: <outcome>}` from routed_titles' `<route> TAB <title>` lines: a row routed to alert
@@ -1288,27 +1270,17 @@ not json
         let ts = titles(&items).unwrap();
         assert_eq!(ts, ["check(red): b is red", "fix(watch): w1 down again"]);
         assert!(titles(&v(r#"[{"tags":"red","title":5}]"#)).is_err());
-        let p = parsed(
-            &ts,
-            "check\tred\tb is red\t1\nfix\twatch\tw1, down again\t1\n",
-        )
-        .unwrap();
         assert_eq!(
-            p.to_json(),
+            parsed(&ts).to_json(),
             r#"{"check(red): b is red":{"area":"red","name":"b"},"fix(watch): w1 down again":{"area":"watch","name":"w1"}}"#
         );
-        let none = parsed(&ts, "x\t\t\t0\nfix\twatch\t ,lead\t1").unwrap();
+        let none = parsed(&["not a row".into(), "fix(watch):  ,lead".into()]);
         assert_eq!(
             none.to_json(),
             "{}",
             "not a row, and a text with no name word"
         );
-        assert!(parsed(&ts, "a\tb\tc\t1\n").is_err(), "short");
-        assert!(
-            parsed(&ts, "a\tb\tc\t1\nx\ty\n").is_ok(),
-            "a line not parsed needs no text"
-        );
-        assert!(parsed(&[], "\n").unwrap().to_json() == "{}");
+        assert!(parsed(&[]).to_json() == "{}");
     }
 
     #[test]
@@ -1333,7 +1305,7 @@ not json
 
     #[test]
     fn watch_trips_read_each_since_file_as_jq_tonumber_did() {
-        let d = crate::test_util::Scratch::new("reds-watch-trips");
+        let d = fleet_base::test_util::Scratch::new("reds-watch-trips");
         for (n, body) in [
             ("a.since", "1796741527\n"),
             ("b.since", "soon"),
@@ -1342,7 +1314,7 @@ not json
             ("d.state", "TRIP"),
             ("e.since", "12 "),
         ] {
-            crate::test_util::write(&d.0.join(n), body);
+            fleet_base::test_util::write(&d.0.join(n), body);
         }
         std::fs::create_dir(d.0.join("f.since")).unwrap();
         assert_eq!(

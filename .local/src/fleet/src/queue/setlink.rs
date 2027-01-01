@@ -30,8 +30,8 @@ use std::path::{Path, PathBuf};
 const SET_USAGE: &str = "usage: agent-queue set <slug> [--file <done item file>] <key=value>...";
 const LINK_USAGE: &str =
     "usage: agent-queue link <slug> <board>:<id> [profile=<p>] [owner=<o>] [--free]";
-/// The exit of a forge read that found no such PR or repo (so_pr_view's 3, gh's answer).
-const EX_NO_PR: i32 = 3; // mechanism: lib/forge-pr.sh so_pr_view's exit contract
+/// The exit of a forge read that found no such PR or repo (forge_pr view's 3, gh's answer).
+const EX_NO_PR: i32 = 3; // mechanism: forge_pr::view's exit contract
 
 /// The fields a set may write. Identity fields (slug, queued) are not settable: they are what the item is.
 /// `from` is, so a project rename can move a board origin, and `title` is, so an item whose plan changed
@@ -78,17 +78,20 @@ const SETTABLE: &[&str] = &[
     "fix_tries",
     "land_tries",
     "headless_land",
+    "land_flags",
+    "dequeued",
+    "land_stop",
     "partial_parked",
     "own_pr",
     "takeover_tries",
+    "red_retry",
     "provider_tries",
     "ladder_provider_end",
     "rerun_tries",
-    "queue_stall",
-    "queue_stall_given",
     "steps_read",
     "pr_owner",
     "held_prs",
+    "keeps",
     "fix_human",
     "merge_ask",
     "cost_usd",
@@ -319,12 +322,12 @@ fn pr_known(
 struct Forge<'a>(&'a Path);
 
 impl Forge<'_> {
-    /// so_pr_dir: the checkout a ref's repo has here, empty for none.
+    /// forge_pr::pr_dir: the checkout a ref's repo has here, empty for none.
     fn dir(&self, r: &str, project: &str) -> String {
         add::probe(self.0, &["glue", "pr-dir", r, project]).1
     }
 
-    /// so_pr_view of one field: its exit and its value.
+    /// forge_pr view of one field: its exit and its value.
     fn view(&self, r: &str, dir: &str, field: &str) -> (i32, String) {
         add::probe(self.0, &["glue", "pr-view", r, dir, field])
     }
@@ -511,8 +514,7 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
             "tags" if !v.trim().is_empty() => {
                 let w = world(s)?;
                 let own = gate::own_prs(&s.dir, &c.slug, &own_set).map_err(die)?;
-                let board = !env("AQ_BOARD_GATE").is_empty();
-                gate::check_tags(&w, v, Some(&c.slug), &own, board).map_err(die)?;
+                gate::check_tags(&w, v, Some(&c.slug), &own, false).map_err(die)?;
             }
             "takes" if !v.is_empty() => {
                 let r = takes::takes_resolve(&story::Real, v, false);
@@ -533,12 +535,10 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
         if let Some(why) = setops::check_field(k, v) {
             return Err(die(why));
         }
+        if let Some(why) = ends.field_refusal(k, v) {
+            return Err(die(why));
+        }
         match k {
-            "end_reason" if !v.is_empty() => {
-                if let Some(why) = ends.end_refusal(v) {
-                    return Err(die(why));
-                }
-            }
             "pr" => pr_checks(s, &c.slug, &me, &admit::pr_list(v))?,
             "open_pr" => pr_checks(s, &c.slug, &me, &open_pr_named(v).map_err(die)?)?,
             "project" => project_check(s, v)?,
@@ -1090,7 +1090,7 @@ mod tests {
     use super::super::hold::tests::{item as item_file, pr_glue, world as hold_world};
     use super::super::moveverbs::owned;
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn words(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
@@ -1428,6 +1428,34 @@ mod tests {
         assert!(!plain.iter().any(|(k, _)| k == "after_by_hand"));
         assert!(pairs.contains(&pair("takes", "ar:ar-1")));
         assert!(pairs.contains(&pair("phases", "3 4")));
+    }
+
+    // ar-12698: ar-12683's after: hold was empty once its session set pr=. A set writes the keys it names and drops
+    // only merged:, so the header it rewrites keeps every other line, after: and its hand mark included.
+    #[test]
+    fn a_set_pr_keeps_the_items_after_hold() {
+        let s = Scratch::new("set-pr-after");
+        let f = s.0.join("ar-2.md");
+        let head = "slug: ar-2\nafter: ar-1 base-p1\nafter_by_hand: yes\nplan: /p.md\nopen_pr: o/r#7\n---\nthe task\n";
+        for set in [
+            "pr=o/r#7",
+            "pr=o/r#7 open_pr=o/r#7",
+            "pr=https://github.com/o/r/pull/7 session=x",
+        ] {
+            std::fs::write(&f, head).unwrap();
+            let pairs = writes(&words(set), "", &["x".to_string()], "o/r#7", true);
+            write_header(&f, &pairs, &[]).unwrap();
+            let text = std::fs::read_to_string(&f).unwrap();
+            assert!(text.contains("\nafter: ar-1 base-p1\n"), "{set}: {text}");
+            assert!(text.contains("\nafter_by_hand: yes\n"), "{set}: {text}");
+            assert!(text.contains("\npr: o/r#7\n"), "{set}: {text}");
+        }
+        // NEGATIVE CONTROL: a set that names after= changes the hold, so the asserts above read the field.
+        std::fs::write(&f, head).unwrap();
+        let pairs = writes(&words("after=ar-9"), "", &[], "", false);
+        write_header(&f, &pairs, &[]).unwrap();
+        let text = std::fs::read_to_string(&f).unwrap();
+        assert!(text.contains("\nafter: ar-9\n") && !text.contains("ar-1 base-p1"));
     }
 
     #[test]

@@ -10,16 +10,14 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
-  load '../helpers/settings_seed'
   sandbox_init basic
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_NOW=1800000000 TZ=UTC
   ST="$REPO_ROOT/.local/bin/settings"
   CONF="$REPO_ROOT/.config/claude-acct/pace.conf"
   DEFAULT=$(sed -n 's/^RESERVE_PCT=//p' "$CONF")
-  # a suite run from an agent session would be one to `agent-core settings refusal`: each case sets the env it tests
+  # a suite run from an agent session would be one `Settings::refusal` refuses: each case sets the env it tests
   eval "$(agent-core settings shell)"
   unset $SETTINGS_AGENT_ENV
-  seed_runner_confs
 }
 
 H=3600
@@ -513,7 +511,8 @@ promote_split() {
   mkdir -p "$SANDBOX/pub/tests/fixtures/settings" "$SANDBOX/priv/.config/agentctl/agents"
   cp "$SETTINGS_REGISTRY" "$SANDBOX/pub/tests/fixtures/settings/settings.json"
   cp "$SETTINGS_REGISTRY" "$SANDBOX/priv/.config/agentctl/settings.json"
-  cp "$AGENTCTL_CONF_DIR"/*.conf "$SANDBOX/priv/.config/agentctl/agents/"
+  # the case's own runner confs, if any: the real registry has no runner row, so a case may stub none
+  cp -R "$AGENTCTL_CONF_DIR"/. "$SANDBOX/priv/.config/agentctl/agents/"
   git_repo "$SANDBOX/pub" pub
   git_repo "$SANDBOX/priv" priv
   export SETTINGS_REPO="$SANDBOX/pub" SETTINGS_REGISTRY="$SANDBOX/priv/.config/agentctl/settings.json" AGENTCTL_CONF_DIR="$SANDBOX/priv/.config/agentctl/agents"
@@ -526,7 +525,7 @@ promote_split() {
   run --separate-stderr "$ST" promote $K --dry-run
   assert_success
   assert_output --partial "RESERVE_PCT=$DEFAULT -> RESERVE_PCT=27"
-  # the scratch copy is gone with no exit trap left behind (one fired under set -u: "tmp: unbound variable")
+  # the check is made in memory and prints nothing
   assert_equal "$stderr" ""
   [ ! -e "$SANDBOX/wts" ]
   run "$ST" promote $K
@@ -726,6 +725,25 @@ ROWS
   assert_output no
 }
 
+# 2026-12-31: the unit's EnvironmentFile put DISPATCH_MAX_LOAD=0.9 in every full dispatch pass, which reads its
+# environment first, so the human's 1.2 reached only the passes that load the conf themselves.
+@test "settings env GROUP.ID unsets another group's keys that runner's conf holds, so their reader takes the live setting" {
+  runner_registry
+  cp "$DISPATCH_CONF" "$AGENTCTL_CONF_DIR/fleet-dispatch.conf"
+  export DISPATCH_CONF="$AGENTCTL_CONF_DIR/fleet-dispatch.conf"
+  "$ST" set dispatch.MAX_LOAD 1.2
+  run "$ST" env runner.fleet-dispatch
+  assert_success
+  assert_line 'unset DISPATCH_MAX_LOAD'
+  # The live value is never exported: a session the runner starts would keep it past its window.
+  refute_output --partial '1.2'
+  assert_equal "$(export DISPATCH_MAX_LOAD=0.9; eval "$output"; echo "${DISPATCH_MAX_LOAD-unset}")" unset
+  # NEGATIVE CONTROL: a runner whose conf does not hold the key gets nothing.
+  run "$ST" env runner.beta
+  assert_success
+  assert_output ''
+}
+
 @test "a runner with a conf and no row: settings env exports its switch, and promote adds the conf line and touches no registry" {
   runner_registry
   printf 'NAME=gamma\n' > "$AGENTCTL_CONF_DIR/gamma.conf"
@@ -822,7 +840,8 @@ ROWS
   ! grep -q "|nope|" "$SETTINGS_OVERRIDES" || fail "the malformed row stayed"
   grep -q "^$K|30|$SETTINGS_NOW|$((SETTINGS_NOW + 3600))|" "$SETTINGS_OVERRIDES" || fail "the window was dropped"
   : > "$SETTINGS_OVERRIDES"
-  # negative control: a who: any key sets from the agent session
+  # negative control: a who: any key sets from the agent session (a runner's switch, which needs its conf and no row)
+  printf 'NAME=ask-judge\n' > "$AGENTCTL_CONF_DIR/ask-judge.conf"
   CLAUDECODE=1 run "$ST" set runner.ask-judge.ENABLED no
   assert_success
   assert_equal "$(agent-core settings get runner.ask-judge.ENABLED)" no

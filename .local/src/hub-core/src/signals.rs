@@ -15,7 +15,7 @@ use crate::session_actions::Runner;
 
 /// Where the sources live, by the variables `agentctl-briefing` resolves.
 pub struct Paths {
-    /// comms' state dir: `stats-summary.txt` (`BRIEFING_COMMS_DIR`).
+    /// comms' state dir: `stats-summary.txt`.
     pub comms: PathBuf,
     /// agentctl's runner confs (`AGENTCTL_CONF_DIR`).
     pub confs: PathBuf,
@@ -30,14 +30,14 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Paths {
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let home = agent_core::paths::home_or_empty();
         let env = |k: &str| {
             std::env::var_os(k)
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         };
         Paths {
-            comms: agent_core::paths::home_state_dir("BRIEFING_COMMS_DIR", "notes-comms"),
+            comms: agent_core::paths::home_state("notes-comms"),
             confs: env("AGENTCTL_CONF_DIR").unwrap_or_else(|| home.join(".config/agentctl/agents")),
             agentctl: crate::jobs::Paths::from_env().agentctl,
             holds: crate::holds::dir(),
@@ -183,7 +183,7 @@ const NTFY_TIMEOUT_SECS: &str = "2";
 
 /// Adds `janitor`, `budget` and `holds` to the state document; a source that cannot be
 /// read is named in `unreadable` (`ntfy`, `agentctl`, `holds`). `holds` is the standing
-/// holds `by: human`, oldest first: only the human ends one, so it waits on them (ar-4645). A
+/// holds `by: human`, oldest first: only the human ends one, so it waits on them. A
 /// standing hold an agent set is red on Alerts, where its fix is routed.
 pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
     // ntfy keeps 48h; the window asks only what can still be live.
@@ -203,7 +203,7 @@ pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
     }
 
     let day_start = crate::text::local_day_start(now);
-    let (confs, errors) = crate::fleet::read_confs(&p.confs, &p.agentctl);
+    let (confs, errors) = crate::fleet::read_confs(&p.confs, &p.agentctl, &crate::fleet::layer());
     let mut stops = vec![];
     for c in &confs {
         let Ok((log, _)) =

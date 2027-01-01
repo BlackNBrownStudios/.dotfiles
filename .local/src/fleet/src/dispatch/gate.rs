@@ -7,12 +7,13 @@
 use super::ladder::harness_map;
 use super::op::{text_out, Ops};
 use super::pace::other_room;
-use crate::call::{need, Call};
-use crate::json;
+use fleet_base::call::{need, Call};
+use fleet_base::json;
 
-/// [`dispatch_hold`](crate::stage_hold::dispatch_hold) read by the dispatcher's own hold tool.
-pub(super) fn hold_why() -> String {
-    crate::stage_hold::dispatch_hold(&crate::stage_hold::hold_bin(), &[])
+/// [`dispatch_hold`](crate::stage_hold::dispatch_hold) read by the dispatcher's own hold tool, for a
+/// `review` or for any other item.
+pub(super) fn hold_why(review: bool) -> String {
+    crate::stage_hold::dispatch_hold(crate::stage_hold::HOLD_BIN, &[], review)
 }
 
 /// Every closed gate, each named: naming the first only hid a load hold behind an account hold for a
@@ -35,7 +36,7 @@ pub(super) fn gate_why(room: &str, acct: &str, other: impl Fn() -> bool, machine
 
 /// Whether a source a harness of the map at `map` spends has room in `rows`; a map that cannot be
 /// read, or an empty answer, is no room.
-fn another_has_room(map: &str, rows: &str) -> bool {
+pub(super) fn another_has_room(map: &str, rows: &str) -> bool {
     let map = harness_map(map);
     json::parse(rows.trim()).is_some_and(|rows| other_room(&rows, &map))
 }
@@ -53,7 +54,7 @@ fn gate_why_op(c: &Call) -> Result<i32, String> {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("hold-why", &[], 0, |_| Ok(text_out(&hold_why()))),
+    ("hold-why", &[], 0, |_| Ok(text_out(&hold_why(false)))),
     (
         "gate-why",
         &["--room", "--acct-why", "--harnesses", "--machine"],

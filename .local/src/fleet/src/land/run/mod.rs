@@ -23,15 +23,13 @@ mod submodules;
 pub use main::main;
 
 use std::collections::HashMap;
-use std::process::Command;
 use std::time::Instant;
 
 use super::gate::ctx::{cut, git, run, Ctx};
 use super::gate::{self, fail, Gate, Stop};
 use super::plumb::{lastline, push_why};
 use super::pr;
-use crate::json::Value;
-use crate::kept::Ran;
+use fleet_base::json::Value;
 
 /// The base conflicts with the head, or moved under it in the head's own files.
 const EX_CONFLICT: i32 = 3; // mechanism: the exit the landing's callers read
@@ -50,11 +48,9 @@ struct Knobs {
     poll: u64,
     /// Between two reads for a run that has not started, paced to the REST budget.
     queued_poll: u64,
-    /// Between two reads of a check that runs: it takes minutes.
-    pending_poll: u64,
     /// One pr-checks-watch: a check left IN_PROGRESS with conclusion SUCCESS never ends it.
     watch_timeout: u64,
-    /// One whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22), and a queue's.
+    /// One whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22).
     wait_timeout: u64,
     /// Between two reads of a merge queue entry or of a red base: neither has an event a CLI can wait on.
     queue_poll: u64,
@@ -87,7 +83,7 @@ struct Knobs {
 
 /// `AGENT_LAND_<name>` as a number, else `default`: a value that is no number is not one.
 fn knob<T: std::str::FromStr>(name: &str, default: T) -> T {
-    crate::var(&format!("AGENT_LAND_{name}"))
+    fleet_base::var(&format!("AGENT_LAND_{name}"))
         .parse()
         .unwrap_or(default)
 }
@@ -98,7 +94,6 @@ impl Knobs {
         Knobs {
             poll: knob("CHECKS_POLL", 10),
             queued_poll: knob("CHECKS_QUEUED_POLL", 60),
-            pending_poll: 60, // mechanism: the one cadence while a check runs, paced to the App's budget
             watch_timeout: knob("CHECKS_WATCH_TIMEOUT", 600),
             wait_timeout,
             queue_poll: knob("QUEUE_POLL", 30),
@@ -160,8 +155,9 @@ struct Land {
     handoff_off: bool,
     /// The PR is proven the item's, so an unmerged end takes its auto-merge off.
     armed: bool,
-    /// The checkout agent-land cut a worktree from, and its own clone: the landing sits in one it made.
-    cut_from: String,
+    /// The folder this run started in, where a fresh run starts too (ar-12589).
+    start_dir: String,
+    /// Its own clone: the landing sits in one it made.
     clone_dir: String,
     /// The clone the project map named, and the worktree cut from it at the PR's head.
     home_dir: String,
@@ -214,7 +210,7 @@ fn names(checks: &[Value]) -> String {
 impl Land {
     /// The seconds this landing has run. AGENT_LAND_CLOCK's file stands in for the clock in a test.
     fn waited(&self) -> Gate<u64> {
-        let clock = crate::var("AGENT_LAND_CLOCK");
+        let clock = fleet_base::var("AGENT_LAND_CLOCK");
         if clock.is_empty() {
             return Ok(self.secs());
         }
@@ -266,7 +262,7 @@ impl Land {
     }
 
     fn gh(&self, args: &[&str]) -> Got {
-        match pr::gh(&crate::call::strs(args), None, &self.c.as_pr()) {
+        match pr::gh(&fleet_base::call::strs(args), None, &self.c.as_pr()) {
             Ok(out) => Got {
                 ok: true,
                 out: String::from_utf8_lossy(&out).trim_end_matches('\n').into(),
@@ -310,14 +306,6 @@ impl Land {
         )
     }
 
-    /// The store op OP with the PR's base, for the merge queue and the outage, its stderr shown as it goes: a worker
-    /// run's progress and the end of a failing test are there.
-    fn queue_op(&self, op: &str, args: &[&str]) -> Ran {
-        let mut flags = vec!["--base", self.c.base.as_str()];
-        flags.extend(args);
-        self.c.op_shown(op, &flags, &[])
-    }
-
     /// Whether HEAD holds one of PATHS.
     fn has_workflows(&self, paths: &[&str]) -> bool {
         let args: Vec<&str> = ["ls-tree", "-d", "--name-only", "HEAD"]
@@ -331,7 +319,10 @@ impl Land {
     /// Push HEAD to the PR's head branch; a refusal shows the end of git's output and stops the landing.
     fn push_head(&self) -> Gate {
         let to = format!("HEAD:refs/heads/{}", self.c.head_ref);
-        let (rc, out, err) = run(Command::new("git").args(["push", "-q", &self.c.remote, &to]));
+        let (rc, out, err) = run(&mut agent_core::forge::remote::git_cmd(
+            "",
+            &["push", "-q", &self.c.remote, &to],
+        ));
         if rc == 0 {
             return Ok(());
         }
@@ -411,7 +402,7 @@ mod tests {
         }
     }
 
-    /// The pr-merge store op: the enqueue (or the direct merge) and the queue's wait.
+    /// The pr-merge store op: the enqueue, or the direct merge.
     pub const PR_MERGE: &str = "agent-land-store pr-merge";
     /// The queue's hand-off verb.
     pub const HANDOFF: &str = "agent-queue handoff";
@@ -448,7 +439,7 @@ mod tests {
     /// (`ci-lost-runner` prints nothing), the base's policy is
     /// POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it off, and a land with no check
     /// reported waits for no first run, as the bats setup had it.
-    pub fn scripted(s: &crate::test_util::calls::Script, policy: &str) -> Land {
+    pub fn scripted(s: &fleet_base::test_util::calls::Script, policy: &str) -> Land {
         s.ok("git rev-parse HEAD", HEAD).ok("ci-lost-runner", "");
         let mut l = landing();
         l.k.handoff_after = 0;
@@ -461,14 +452,14 @@ mod tests {
     pub const CHECKOUT: &str = "0123456789abcdef0123456789abcdef01234567";
 
     /// A held script for a scripted landing whose checkout's HEAD reads CHECKOUT; the test scripts every other call.
-    pub fn checkout() -> crate::test_util::calls::Script {
-        let s = crate::test_util::calls::Script::new();
+    pub fn checkout() -> fleet_base::test_util::calls::Script {
+        let s = fleet_base::test_util::calls::Script::new();
         s.ok("git rev-parse HEAD", CHECKOUT);
         s
     }
 
     /// A watch that ends green on a head with no check listed and no open run.
-    pub fn green(s: &crate::test_util::calls::Script) {
+    pub fn green(s: &fleet_base::test_util::calls::Script) {
         s.ok(checks::flow::WATCH, "")
             .ok(checks::flow::LISTED, "[]")
             .ok(checks::flow::HEAD_RUNS, "[]");

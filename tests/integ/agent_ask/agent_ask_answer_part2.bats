@@ -313,7 +313,7 @@ load 'common'
   assert_line 'claude_session: sid-1'
 }
 
-@test "answer: a dead-end answer on a repo with no sheet of its own files its row on the project_board board" {
+@test "answer: a dead-end answer on a repo with no sheet of its own files its row on its project's board" {
   sandbox_runner_on ask-resume
   registry
   printf '%s\n' '{"trackers":{"dotfiles":{"owner":"agent-runtime"},"agent-runtime":{"repo":"dotfiles","lab":"x"}}}' > "$PROJECT_MAP_FILE"
@@ -387,7 +387,7 @@ reopen_codes() {
   "$AGENT_ASK" answer "$id" reopen 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "notes ptask agent-runtime --owner agent reopen --why ask $id answered \"reopen\" ar-1"
   assert_called 'notes ptask agent-runtime --owner agent tag --add after/ar-1 ar-2'
-  assert_called "agent-queue return ar-2-run --why ask $id answered \"reopen\", which reopened another row --gate after/ar-1"
+  assert_called "agent-queue return ar-2-run --class wait --why ask $id answered \"reopen\", which reopened another row --gate after/ar-1"
   assert_not_called 'reopen --why ask '"$id"' answered "reopen" ar-2'
   assert_not_called 'chore(ask)'
   [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "the answer woke dispatch to start the asker's held item"
@@ -419,7 +419,7 @@ reopen_codes() {
   assert_called 'reopen --why'
   assert_called 'could not reopen ar-1: no closed task with id ar-1 on agent-runtime'
   assert_called 'notes ptask agent-runtime --owner agent tag --add after/ar-1 ar-2'
-  assert_called "agent-queue return ar-2-run --why ask $id answered"
+  assert_called "agent-queue return ar-2-run --class wait --why ask $id answered"
   assert_not_called '--gate after/ar-1'
   [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "the answer woke dispatch to start the asker's held item"
 }

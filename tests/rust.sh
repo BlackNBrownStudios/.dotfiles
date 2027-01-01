@@ -17,8 +17,10 @@
 # ---------
 # cargo test and cargo fmt (a member of the .local/src workspace checks only itself) block on every run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut, and the
 # tests part of tests.yml's rust job, whose lint part runs clippy beside it, so a lint reds the pull request, not main). Clippy is a full second compile. The members of a workspace share
-# one cargo test (cargo_runs); clippy and fmt take each member alone.
+# one cargo test and one cargo clippy (cargo_runs); fmt takes each member alone.
 CLIPPY="${CLIPPY:-1}"
+# CLIPPY_PER_CRATE=1 runs clippy on each member alone, with only the features it declares. tests.yml sets it on every run but a pull request's.
+CLIPPY_PER_CRATE="${CLIPPY_PER_CRATE:-0}"
 # RUST_TESTS=0 skips cargo test: .githooks/pre-push and the rust job's lint part run only the lint steps.
 RUST_TESTS="${RUST_TESTS:-1}"
 
@@ -88,12 +90,12 @@ default_on() {
   [ -f "$1/Cargo.toml" ] && awk '/^\[/ { s = $0 } s == "[features]" && /^default *=/ && !/\[ *\]/ { f = 1 } END { exit !f }' "$1/Cargo.toml"
 }
 
-# cargo_runs <crate dir>... -> the crates of one build unit, one line per cargo test. Members share a test run:
-# cargo unifies their features, so a crate they all use builds once, and it builds what it can at once. One
+# cargo_runs <crate dir>... -> the crates of one build unit, one line per cargo test and clippy. Members share a
+# run: cargo unifies their features, so a crate they all use builds once, and it builds what it can at once. One
 # test run per member built fleet's lib 6 times and hub-core's 4, up to 17 min of a 20 min job (ar-11425). A member
 # with default features runs alone: a shared run would turn them on for the members that turn them off
 # (hub-core refuses to compile with fleet's `front`). So does a crate that is its own unit.
-# In a shared run a member can use a feature only another one turns on; clippy of each member alone catches that.
+# In a shared run a member can use a feature only another one turns on; CLIPPY_PER_CRATE=1 catches that.
 cargo_runs() {
   local c shared=() alone=()
   for c in "$@"; do
@@ -208,8 +210,8 @@ cargo_step() {
 # labels <crate dir>... -> their names joined by +
 labels() { local c; for c in "$@"; do basename "$c"; done | paste -sd+ -; }
 
-# gate_run <crate dir>...: test the crates of one cargo run together, then clippy and fmt each alone. Exit 1
-# when any step failed; the other steps still run and report.
+# gate_run <crate dir>...: test and clippy the crates of one cargo run together (or clippy each alone when
+# CLIPPY_PER_CRATE=1), then fmt each alone. Exit 1 when any step failed; the other steps still run and report.
 gate_run() {
   local label rc=0 args=(--manifest-path "$1/Cargo.toml") p c all
   label=$(labels "$@")
@@ -227,13 +229,21 @@ gate_run() {
     cargo_step test "$label" PASSED "${args[@]}" --locked --quiet --no-fail-fast || rc=1
   fi
 
-  for c in "$@"; do
-    # One crate per clippy, never the shared run's selection: this is where each member compiles, tests
-    # included, with only the features it declares, as in a pull request that picks it alone.
-    # --all-targets so tests and benches are linted too, not just the bin/lib.
-    if [ "$CLIPPY" = 1 ]; then
-      cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --quiet -- -D warnings || rc=1
+  if [ "$CLIPPY" = 1 ]; then
+    if [ "$CLIPPY_PER_CRATE" = 1 ]; then
+      # One crate per clippy: checks each member, tests included, on its own. --all-features so code behind an
+      # opt-in feature (agent-core's md and cli) is linted too; a dependent's clippy lints only its own code.
+      for c in "$@"; do
+        cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --all-features --quiet -- -D warnings || rc=1
+      done
+    else
+      # Shared clippy across the group's packages: avoids re-checking shared workspace crates per member.
+      # --all-targets so tests and benches are linted too, not just the bin/lib; --all-features as above.
+      cargo_step clippy "$label" clean "${args[@]}" --locked --all-targets --all-features --quiet -- -D warnings || rc=1
     fi
+  fi
+
+  for c in "$@"; do
     # --all on a member of the .local/src workspace would format every member, so only a root takes it.
     all=()
     [ "$(build_unit_of "$c")" != "$c" ] || all=(--all)

@@ -12,9 +12,9 @@ use super::closers::pr_line;
 use super::locks::partial_rest;
 use super::op::{item, text_out, verdict, Ops};
 use super::sys;
-use crate::call::need;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::call::need;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::sync::Mutex;
 
 pub(crate) const OPS: &Ops = &[
@@ -46,7 +46,7 @@ pub(crate) const OPS: &Ops = &[
 
 /// partial_owned: own_parked_pr owns this partial's open PR once `partial_parked` names the PRs it
 /// waits on (an older stamp of the raw `pr:` also counts).
-fn owned(it: &Value) -> bool {
+pub(super) fn owned(it: &Value) -> bool {
     let rest = partial_rest(it);
     let parked = it.str_at("partial_parked");
     !rest.is_empty()
@@ -55,7 +55,7 @@ fn owned(it: &Value) -> bool {
 }
 
 /// partial_said: what reap's notes, rows and asks say a partial landed, with the part still to land.
-fn said(it: &Value, rest: bool) -> String {
+pub(super) fn said(it: &Value, rest: bool) -> String {
     let landed = partial_landed(it).join(" ");
     let left = if rest {
         partial_left(it).join(" ")
@@ -73,7 +73,7 @@ fn said(it: &Value, rest: bool) -> String {
 
 /// partial_rest_merged: the refs the final landing waits on, space-joined, once each has merged and
 /// the last merged after `since` (the stamp of the park, so a merge acted on never sends it back twice).
-fn rest_merged(it: &Value, since: &str) -> Option<String> {
+pub(super) fn rest_merged(it: &Value, since: &str) -> Option<String> {
     let since = clock::epoch(since)?;
     let project = it.str_at("project");
     let refs = partial_rest(it);
@@ -103,7 +103,7 @@ fn rest_merged(it: &Value, since: &str) -> Option<String> {
 /// partial_rest_void: the refs the final landing waits on, space-joined, once every one closed unmerged
 /// with nothing left to land: no changed file, no added or deleted line. A changed file with no line
 /// change (a binary asset) is still a change (ar-10147).
-fn rest_void(it: &Value) -> Option<String> {
+pub(super) fn rest_void(it: &Value) -> Option<String> {
     let project = it.str_at("project");
     let refs = partial_rest(it);
     if refs.is_empty() {
@@ -148,7 +148,7 @@ fn snap_refs(list: &str) -> Vec<(String, String)> {
 /// reap_prs: each PR a review item lists (owner/repo#N, no `merged:`), read once, `jobs` at once.
 /// An open PR whose mergeable reads UNKNOWN (the forge recomputing after a push to its base) is left out,
 /// so its item reads live (ar-9893).
-fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
+pub(super) fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
     let refs = snap_refs(list);
     let todo = Mutex::new(refs.iter().enumerate());
     let done = Mutex::new(vec![]);

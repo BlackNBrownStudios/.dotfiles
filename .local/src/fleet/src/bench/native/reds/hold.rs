@@ -8,8 +8,8 @@
 use super::super::{conf, io};
 use super::live;
 use crate::bench::{holds, triage};
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -149,13 +149,24 @@ fn memo(key: &str, read: impl FnOnce() -> Option<String>) -> Option<String> {
     let _ = std::fs::create_dir_all(&dir);
     purge(&dir);
     // a temp file beside it, renamed over: concurrent readers share the dir
+    // lossy: a memo; one not kept is read again by the next caller
     let _ = agent_core::files::replace_private(&file, format!("{out}\n").as_bytes());
     Some(out)
 }
 
-/// `find -mtime +REDS_DAYS -delete` over the kept reads: a file whole days older than that goes.
+/// The widest window this run reads (`--days`), so a purge never deletes what the run still needs.
+static KEEP_DAYS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// A run reading `days` back keeps its kept reads that long at least.
+pub(super) fn keep_days(days: i64) {
+    KEEP_DAYS.fetch_max(days, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `find -mtime +REDS_DAYS -delete` over the kept reads: a file whole days older than that (or than
+/// the run's own window, when wider) goes.
 fn purge(dir: &Path) {
-    let days = conf::whole("REDS_DAYS").unwrap_or(7).max(0) as u64;
+    let keep = KEEP_DAYS.load(std::sync::atomic::Ordering::Relaxed);
+    let days = conf::whole("REDS_DAYS").unwrap_or(7).max(keep).max(0) as u64;
     let Ok(d) = std::fs::read_dir(dir) else {
         return;
     };
@@ -366,7 +377,7 @@ fn liveness_reach() -> Option<Vec<(String, String)>> {
         .filter(|l| name.is_match(l))
         .filter_map(|l| l.split_once(':').map(|(n, _)| n.to_string()))
         .collect();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = agent_core::paths::home_or_empty_string();
     let confs: Vec<(PathBuf, String)> = live::confs()
         .into_iter()
         .map(|c| {

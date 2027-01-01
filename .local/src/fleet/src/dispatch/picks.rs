@@ -9,9 +9,9 @@ use super::candidates::{self, Input, Mode};
 use super::op::{int, lines, Ops};
 use super::rank::{rank_fields, Regs, Today};
 use super::suggest::{by_row, rank, row_id, Facts};
-use crate::call::emit;
-use crate::json::{self, field, Value};
-use crate::var;
+use fleet_base::call::emit;
+use fleet_base::json::{self, field, Value};
+use fleet_base::var;
 
 pub(super) const OPS: &Ops = &[
     ("picks", &["--room"], 0, |c| {
@@ -56,11 +56,12 @@ pub(super) fn day_rows(text: &str) -> Result<(i32, Vec<Value>), String> {
 /// The open rows no verdict covers over a walk's stdin, and the exit of a read that failed. A gated
 /// row is never judged: its gates cleared, so it is committed work. The tier-3 copy lets the judge
 /// dispatch a row at any tier the gate allows.
-pub(super) fn unjudged_rows(text: &str) -> Result<(i32, Vec<Value>), String> {
+pub(super) fn unjudged_rows(text: &str, say_off: bool) -> Result<(i32, Vec<Value>), String> {
     let Ok(judged) = candidates::judged_keys() else {
         return Ok((1, Vec::new()));
     };
     let input = Input::parse(text).holding(judged);
+    let input = if say_off { input.saying_off() } else { input };
     let (rc, rows) = input.walk(&[Mode::T3, Mode::Open], false)?;
     Ok((rc, once_each(rows)))
 }

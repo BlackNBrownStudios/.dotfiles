@@ -9,12 +9,12 @@
 use super::op::Ops;
 use super::place::Table;
 use crate::ask::sys::{run, Opt};
-use crate::call::emit;
-use crate::clock;
 use crate::dispatch_constants::DISPATCH_REAP_GRACE;
 use crate::hosts::{self, lease_held, SSH_LOST};
-use crate::json::{self, Value};
 use crate::triage_files;
+use fleet_base::call::emit;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 
 /// Where main's transcripts are, under HOME. `claude-acct link` shares it into every account, so a
@@ -80,7 +80,7 @@ fn stuck(items: &[Vec<String>], find: impl Fn(&[String]) -> Option<String>) -> O
 /// The transcripts of those names on the worker: one find over main's projects dir and every
 /// account's own, for one not linked yet. -H follows a start point that is that shared link.
 fn transcripts(host: &str, names: &[String]) -> Option<String> {
-    let home = std::env::var("HOME").unwrap_or_default() + "/";
+    let home = agent_core::paths::home_or_empty_string() + "/";
     let own = agent_core::account::load().into_iter().map(|a| a.dir);
     let own = own.filter(|d| !d.is_empty());
     let dirs: BTreeSet<String> = own
@@ -103,12 +103,15 @@ fn transcripts(host: &str, names: &[String]) -> Option<String> {
 
 /// The alerts firing with that machine as their label: the evidence of the alertmanager watch lists
 /// one `<alert> <label>` line for each while the watch reads TRIP. Nothing while it reads OK, whose
-/// file may still hold the last trip's lines, or when it is unread.
+/// file may still hold the last trip's lines, or when it is unread. The watch is triage's
+/// (TRIAGE_ALERT_WATCH): the bash entry's ALERTS_WATCH went with it (P239c), and an unset copy read
+/// no watch at all (P239d).
 pub(crate) fn alerts(name: &str) -> Vec<String> {
-    let Ok(dir) = triage_files::setting("TRIAGE_WATCH_STATE", &crate::env_set) else {
+    let setting = |k: &str| triage_files::setting(k, &crate::env_set);
+    let (Ok(dir), Ok(watch)) = (setting("TRIAGE_WATCH_STATE"), setting("TRIAGE_ALERT_WATCH"))
+    else {
         return vec![];
     };
-    let watch = crate::env_set("ALERTS_WATCH").unwrap_or_default();
     let read = |ext: &str| std::fs::read_to_string(format!("{dir}/{watch}.{ext}"));
     match read("state") {
         Ok(s) if s.trim_end() == "TRIP" => firing(&read("out").unwrap_or_default(), name),
@@ -323,5 +326,25 @@ mod tests {
         let out = "HostDown w1\nHostDown w1 now\nDiskFull w2\n3 w1\nA-b w1\nCpuHot w1\n";
         assert_eq!(firing(out, "w1"), ["CpuHot", "HostDown"]);
         assert!(firing(out, "w3").is_empty());
+    }
+
+    #[test]
+    fn the_alerts_are_read_from_triages_alert_watch_while_it_trips() {
+        let d = std::env::temp_dir().join(format!("hostrows-alerts-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("alertmanager-fleet.state"), "TRIP\n").unwrap();
+        std::fs::write(
+            d.join("alertmanager-fleet.out"),
+            "HostDown w1\nDiskFull w2\n",
+        )
+        .unwrap();
+        let s = fleet_base::test_util::calls::Script::new();
+        s.env("TRIAGE_WATCH_STATE", &d.display().to_string());
+        assert_eq!(alerts("w1"), ["HostDown"]);
+        // NEGATIVE CONTROL: a watch that reads OK fires nothing, whatever its last evidence holds.
+        std::fs::write(d.join("alertmanager-fleet.state"), "OK\n").unwrap();
+        assert!(alerts("w1").is_empty());
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

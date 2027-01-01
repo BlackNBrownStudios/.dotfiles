@@ -14,17 +14,6 @@ load 'main'
     fail "the schema does not ask for an area"
 }
 
-@test "picks: a verdict that judged the row a higher tier than its tag, or gave no tier, does not launch" {
-  c() { jq -cn --arg p "$1" --arg k "$2" '{profile: "bnb", project: $p, stage: "beta", owner: "human", key: $k, prio: 1, tier: 1, line: ""}'; }
-  cands=$(c ok a; c higher b; c notier n)
-  verdict ok human a dispatch S 1
-  verdict higher human b dispatch S 3
-  verdict notier human n dispatch S null
-  run picks "$cands" 3
-  assert_success
-  assert_equal "$(jq -r .project <<<"$output" | paste -sd' ')" 'ok'
-}
-
 @test "picks: a dispatch verdict from an older policy still launches while its rule stands, not once the rule is gone" {
   verdict game human k dispatch
   echo 'policy v2' >> "$DISPATCH_POLICY"
@@ -39,16 +28,6 @@ load 'main'
   verdict game human k dispatch
   run picks '{"project":"game","stage":"beta","owner":"human","key":"k","prio":1}' 0
   assert_output ''
-}
-
-@test "judge keeps well-formed verdicts from the reply object and drops the rest" {
-  cat > "$NOTES_FIXTURE/judge.out" <<'EOF'
-{"verdicts":[{"project":"game","owner":"human","key":"fix crash","tier":1,"size":"S","clear":true,"agent_only":true,"verdict":"dispatch","rule":"fits","reason":"small bug"},{"project":"game","owner":"human","key":"other","verdict":"maybe"}]}
-EOF
-  run judge '{"project":"game","stage":"beta","owner":"human","key":"fix crash","text":"- [ ] fix crash","tier":1,"line":"abc"}'
-  assert_success
-  assert_equal "$(wc -l < "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 1
-  assert_equal "$(jq -r '"\(.verdict) \(.tier) \(.line) \(.policy == "'"$(policy_sig)"'")"' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'dispatch 1 abc true'
 }
 
 @test "judge: the old marker-wrapped reply yields no verdicts" {
@@ -147,7 +126,7 @@ EOF
 @test "judge: the prompt lists each capabilities.md key with its act, so a key means that act (ar-7495)" {
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; echo "{\"verdicts\":[]}"'
   printf '%s\n' '## The human'"'"'s' '| Key | Action | Why |' '|---|---|---|' '| `store-credential` | make a store upload key | store-console |' '## Other' '| `not-a-key` | x | y |' > "$SANDBOX/caps.md"
-  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  export DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
   c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", owner: "agent", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
   run judge "$(c a)"
   grep -qxF '## Human-only acts (capabilities.md)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
@@ -158,7 +137,7 @@ EOF
   run grep -B1 -xF '## Answer' "$NOTES_FIXTURE/prompt"
   assert_output $'\n## Answer'
   # NEGATIVE CONTROL: with no readable doc the prompt carries no acts block, and the rows still go
-  DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
+  export DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
   run judge "$(c a)"
   run grep -c 'Human-only acts' "$NOTES_FIXTURE/prompt"
   assert_output 0
@@ -180,15 +159,6 @@ EOF
   agent-queue add --project game --slug other-work "feat(game): leaderboard sounds" >/dev/null
   agent-queue add --project game --slug gm-7 "fix(game): the menu crashes on resume" >/dev/null
   r() { jq -cn --arg k "$1" --arg t "$2" '{project: "game", stage: "beta", owner: "agent", key: $k, text: "- [ ] \($t) #size/s <!-- id:\($k) -->", tier: 1, line: $k}'; }
-  # what the real `notes row parse` answers for each text the judge sends it: the title, with no type, area or tag
-  p() { printf '%s\t%s\t%s\t%s\t1\n' "$1" "$2" "$3" "$4" >> "$NOTES_FIXTURE/row.parse"; }
-  p '- [ ] fix(game): the menu crashes on resume #size/s <!-- id:gm-7 -->' fix game 'the menu crashes on resume'
-  p '- [ ] chore(docs): tidy the glossary #size/s <!-- id:gm-8 -->' chore docs 'tidy the glossary'
-  p 'fix(game): the menu crashes on resume' fix game 'the menu crashes on resume'
-  p 'fix(game): menu crashes on resume from sleep' fix game 'menu crashes on resume from sleep'
-  p 'fix(game): the menu crashes on resume early' fix game 'the menu crashes on resume early'
-  p 'fix(game): the menu crashes on resume again' fix game 'the menu crashes on resume again'
-  p 'feat(game): leaderboard sounds' feat game 'leaderboard sounds'
   run judge "$(r gm-7 'fix(game): the menu crashes on resume'; r gm-8 'chore(docs): tidy the glossary')"
   grep -qxF '## Queue items near each row (queued, running, in review, or landed in the last 14 days)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   run sed -n '/^## Queue items near each row/,/^## Answer/p' "$NOTES_FIXTURE/prompt"
@@ -265,22 +235,6 @@ EOF
   [ ! -e "$cwd" ]
 }
 
-@test "judge sends rows in rank order: prod before alpha at one feed rank, a sooner alpha first" {
-  # the first call's prompt: the rows it leaves out are asked for again in a second one
-  stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
-    printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  asked() { grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -; }
-  run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":21000000}
-{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","frank":21000000}'
-  assert_success
-  assert_equal "$(asked)" 'p1,a1'
-  # The picks order, not a second one: the feed rank comes before stage.
-  rm "$NOTES_FIXTURE/prompt"
-  run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":19000000}
-{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","frank":21000000}'
-  assert_equal "$(asked)" 'a1,p1'
-}
-
 judge_n() {
   judge "$(seq "$1" | jq -c '{project: "p", stage: "beta", owner: "human", key: "k\(.)", text: "- [ ] k\(.)", prio: 2, line: "k\(.)"}')"
 }
@@ -332,7 +286,7 @@ judge_n() {
   # latest_verdicts agrees: a held row reads failed, an expired one reads nothing, a re-judged one its new verdict
   assert_equal "$(latest_verdicts | jq -r '"\(.key)=\(.verdict)"' | paste -sd' ')" 'b=dispatch c=failed e=failed f=failed'
   # DISPATCH_FIX_TRIES=1 is the old rule: one failure holds
-  DISPATCH_FIX_TRIES=1
+  export DISPATCH_FIX_TRIES=1
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }' | paste -sd' ')" 'a b c e f'
 }
 
@@ -499,18 +453,6 @@ judge_n() {
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "a finished row was queued again"
 }
 
-@test "promote: a row whose item finished ok under another slug is not queued again" {
-  project game beta "$SANDBOX/repos/game"
-  agent-queue add --project game --from "board:game:gm-9" --slug game-gm-9 "x" >/dev/null
-  agent-queue move game-gm-9 done --status ok >/dev/null
-  # Written after the close, which now closes its row: a row left open before it did.
-  row game agent 'landed three' '- [ ] landed three <!-- id:gm-9 -->'
-  run promote "$(jq -cn '{profile: "bnb", project: "game", owner: "agent", key: "gm-9"}')" "" task
-  assert_failure
-  assert_output --partial 'gm-9 already finished ok on its own item game-gm-9'
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "a finished row was queued again"
-}
-
 @test "promote: a failed item, or an ok one on a row with a longer key, leaves the row to be queued" {
   project game beta "$SANDBOX/repos/game"
   row game agent 'retry' '- [ ] retry <!-- id:gm-9 -->'
@@ -667,7 +609,7 @@ judge_n() {
   printf '# ep\n\nepic: gm-20\n\n## Phases\n\n- [ ] P1 one\n' > "$PLAN_DIRS/wait.md"
   run epic_take repeat
   assert_failure
-  assert_output --partial 'waits on the human: its plan wait.md has no approval in the last 30 days'
+  assert_output --partial 'waits on the human: its plan wait.md has no approval on record'
   rm "$PLAN_DIRS/wait.md"
   approved_plan ep gone-session "- [x] one\n- [ ] two"
   sed -i 's/^# Plan$/# Plan\n\nepic: gm-20/' "$SANDBOX/ep.md"

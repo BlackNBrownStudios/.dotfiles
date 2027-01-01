@@ -1,20 +1,14 @@
 use super::*;
+use agent_core::scratch::Scratch;
 
 struct Sandbox {
-    root: PathBuf,
+    root: Scratch,
     p: Profile,
     log: Logger,
 }
 
-impl Drop for Sandbox {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
 fn sandbox(tag: &str) -> Sandbox {
-    let root = std::env::temp_dir().join(format!("notes-shape-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let root = Scratch::new(&format!("notes-shape-{tag}"));
     let mut p = config::test_profile(&root.to_string_lossy());
     let projects = root.join("lab/projects/current");
     fs::create_dir_all(&projects).unwrap();
@@ -83,7 +77,6 @@ fn a_sprints_dir_is_in_the_shape_and_a_cut_moves_an_old_window_there_first() {
         (1, 1, 1),
         "{w:?}"
     );
-    let _ = fs::remove_dir_all(&s.root);
 }
 
 #[test]
@@ -484,7 +477,6 @@ fn an_alpha_project_releases_at_the_bump_its_closed_rows_derive() {
         read("README.md")
     );
     assert!(dir.join("versions/v0.3.0.md").exists());
-    let _ = fs::remove_dir_all(&s.root);
 }
 
 /// A cut scores the window against its snapshot in the frozen note and opens the next
@@ -581,7 +573,6 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
         "{frozen}"
     );
     assert!(!dir.join("sprints/v0.3.1.md").exists());
-    let _ = fs::remove_dir_all(&s.root);
 }
 
 /// A version is due its stage's cadence after the last cut, and only with closed rows; a
@@ -683,7 +674,6 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
         r.due && !r.backlog,
         "a week past a target is not a window behind the cadence"
     );
-    let _ = fs::remove_dir_all(&s.root);
 }
 
 #[test]
@@ -996,7 +986,7 @@ fn gated(tag: &str, code: i32) -> (Sandbox, PathBuf, String) {
     fs::write(&sheet, "# demo\nVersion: v0.1.0 #dev\n\n## Tasks\n").unwrap();
     let gate = s.root.join("gate");
     let calls = s.root.join("calls");
-    crate::exec_stub::write_exec(
+    agent_core::exec_stub::write_exec(
         &gate,
         &format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\necho 'FAIL  draft  A brief'\nexit {code}\n",
@@ -1070,7 +1060,6 @@ fn a_target_gives_a_never_cut_project_no_due_day() {
     // NEGATIVE CONTROL: never cut with nothing closed has nothing to backfill
     let empty = release_due(&dir, 7, 0, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
     assert_eq!((empty.due, empty.backlog), (false, false));
-    let _ = fs::remove_dir_all(&s.root);
 }
 
 // `no brief` counts an open agent row with no goal+check; a briefed row, an item: story, an
@@ -1203,16 +1192,16 @@ fn row_parts_reads_as_row_kind_row_type_area_and_row_title() {
         "- [ ] ",
     ];
     for row in rows {
-        let parts = RowParts::of(row);
+        let parts = md::RowParts::of(row);
         assert_eq!(parts.kind, row_kind(row), "{row}");
         assert_eq!(
             parts.area,
-            row_type_area(row).map(|(_, a)| a).unwrap_or_default(),
+            md::row_type_area(row).map(|(_, a)| a).unwrap_or_default(),
             "{row}"
         );
-        assert_eq!(parts.title, row_title(row), "{row}");
+        assert_eq!(parts.title, md::row_title(row), "{row}");
     }
-    let typed = RowParts::of(rows[0]);
+    let typed = md::RowParts::of(rows[0]);
     assert_eq!(
         (
             typed.kind.as_str(),
@@ -1221,13 +1210,37 @@ fn row_parts_reads_as_row_kind_row_type_area_and_row_title() {
         ),
         ("feat", "ui", "menus open")
     );
-    let plain = RowParts::of(rows[6]);
+    let plain = md::RowParts::of(rows[6]);
     assert_eq!(
         (
             plain.kind.as_str(),
             plain.area.as_str(),
             plain.title.as_str()
         ),
-        (UNTYPED, "", "a plain untyped row")
+        (md::UNTYPED, "", "a plain untyped row")
     );
+}
+
+// An index that does not read is an error naming it, never rewritten as one with only the new
+// project in it.
+#[test]
+fn new_stops_on_an_unreadable_index_and_leaves_it_as_it_was() {
+    let s = sandbox("bad-index");
+    let index = s.p.project_index.clone().unwrap();
+    let bad = b"# Projects\n\n## Current\n- [[old|old]] \xff\n";
+    fs::write(&index, bad).unwrap();
+    let err = new_project(&s.p, &s.log, "demo", &Overlays::default()).unwrap_err();
+    assert!(
+        format!("{err:#}").contains(&index.display().to_string()),
+        "{err:#}"
+    );
+    assert_eq!(fs::read(&index).unwrap(), bad);
+    assert!(
+        !s.p.projects.as_ref().unwrap().join("demo").exists(),
+        "no half-made project"
+    );
+    // NEGATIVE CONTROL: a missing index still reads as empty and gets the new line.
+    fs::remove_file(&index).unwrap();
+    new_project(&s.p, &s.log, "other", &Overlays::default()).unwrap();
+    assert!(fs::read_to_string(&index).unwrap().contains("|other]]"));
 }

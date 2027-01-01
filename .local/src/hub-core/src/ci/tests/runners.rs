@@ -158,7 +158,7 @@ fn a_job_no_online_runner_can_take_is_a_problem_naming_the_missing_label() {
     assert_eq!(soak.missing, ["unity-full", "lan"]);
 }
 
-/// ar-5477: an ephemeral pool holds its labels with no pod running, and GitHub lists a busy
+/// An ephemeral pool holds its labels with no pod running, and GitHub lists a busy
 /// scale-set runner with none, so its jobs are never stuck. A pool serves its own forge, and a
 /// repo-scoped one only its repo.
 #[test]
@@ -241,7 +241,7 @@ fn a_pool_with_no_pod_holds_its_labels_for_its_forge_and_scope() {
         m[0].labels,
         "light/arc-repo-dotfiles,self-hosted | docker | heavy"
     );
-    // ar-6935: a pool is no machine, so a job only a pool fits is no machine's next and makes no
+    // A pool is no machine, so a job only a pool fits is no machine's next and makes no
     // machine row (one with no reading read `no data` on the Health card).
     i.ci = ci;
     let next = next_by_host(&i);
@@ -462,7 +462,7 @@ fn slots_and_queued_jobs_link_their_machine_and_pool() {
     );
 }
 
-/// ar-5304: a CI node's row is what its job pods book of its allocatable, every CI node has
+/// A CI node's row is what its job pods book of its allocatable, every CI node has
 /// one, an ARC runner is its pod on its node (no `arc-org` row, no slot, counted once), the
 /// old Unity slot's job stays a job in its machine's row, and the pods with no room wait.
 #[test]
@@ -509,9 +509,10 @@ fn each_ci_node_reads_what_its_job_pods_book_and_the_slots_jobs_share_the_rows()
     let u = g.units.as_ref().unwrap();
     assert_eq!((format!("{:.2}", u.taken), u.total), ("4.38".into(), 64.0));
     // Real use sums each CI node's busy cores beside what its pods take.
+    let [_, taken, free, real] = u.figures();
     assert_eq!(
-        u.line,
-        "taken 4.4 of 64 (7%), free 59.6, real use 9.6 (15%)"
+        [taken, free, real].map(|(_, v, s)| format!("{v} {s}")),
+        ["4.4 7%", "59.6 93%", "9.6 15%"]
     );
     assert_eq!(
         g.pending_line().as_deref(),
@@ -523,8 +524,8 @@ fn each_ci_node_reads_what_its_job_pods_book_and_the_slots_jobs_share_the_rows()
         );
 }
 
-/// ar-6008: the `ci-build-slot` pause pod requests the Unity build slot's CPU. Its units are a
-/// TAKEN BY row of their own (ar-6359), never a running job, and a node that is down or
+/// The `ci-build-slot` pause pod requests the Unity build slot's CPU. Its units are a
+/// TAKEN BY row of their own, never a running job, and a node that is down or
 /// quarantined says so.
 #[test]
 fn a_reservation_pod_is_reserved_cpu_on_its_row_and_a_down_node_says_so() {
@@ -635,7 +636,7 @@ fn the_ci_alert_is_red_only_while_a_runner_is_down() {
     assert_eq!(i.ci.glance.alert, Level::Nodata);
 }
 
-/// ar-6260: the 1h and 5h finished counts sum over the kinds that report them and sit
+/// The 1h and 5h finished counts sum over the kinds that report them and sit
 /// beside the 24h figure; a window no kind reports (the local gates never do) prints nothing.
 #[test]
 fn the_head_shows_the_short_windows_beside_the_day_only_once_a_kind_reports_them() {
@@ -665,7 +666,7 @@ fn the_head_shows_the_short_windows_beside_the_day_only_once_a_kind_reports_them
     assert_eq!((unity.done_1h, unity.done_5h), (Some(2.0), Some(9.0)));
 }
 
-/// The head line is served worded, so agent-web draws the TUI's own line (ar-3372).
+/// The head line is served worded, so agent-web draws the TUI's own line.
 #[test]
 fn the_glance_serves_its_head_and_waiting_lines_as_strings() {
     let mut i = crate::machines::tests::fleet();

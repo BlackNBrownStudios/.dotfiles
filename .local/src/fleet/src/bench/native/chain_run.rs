@@ -11,10 +11,10 @@ use super::conf;
 use super::io::{self, Cache};
 use super::reads;
 use crate::bench::{board, chain_local, lead, pipeline, prio, ready, routes, sources_read};
-use crate::call::strs;
-use crate::call::Call;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::call::strs;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -28,7 +28,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
     }
     let result = (|| -> Result<i32, String> {
         let cache = super::ops::cache(c)?;
-        let t = crate::call::whole(c, "--now")?;
+        let t = fleet_base::call::whole(c, "--now")?;
         let (rc, out) = match c.op.as_str() {
             "chain-counts" => (0, counts_now(t, &cache)),
             "pipeline-read" => pipeline_read(t, &cache),
@@ -55,14 +55,20 @@ pub(super) fn counts_now(t: i64, cache: &Cache) -> String {
 /// (CHAIN_DAYS + 1). A reader that asks further back lists on its own, so a longer window costs a
 /// listing, never a count.
 pub(super) fn counts_at(t: i64, cache: &Cache, fix: i64, fix_only: bool) -> String {
+    let shared = shared(t, cache);
+    let mut r = Run::new(t, &shared);
+    r.fix = fix;
+    counts(&r, fix_only)
+}
+
+/// The read cache a count at `t` reads through: `cache`'s, with every queue view cut from the one
+/// listing (counts_at).
+pub(super) fn shared(t: i64, cache: &Cache) -> Cache {
     let days = conf::whole("REDS_DAYS")
         .unwrap_or(7)
         .max(conf::whole("CHAIN_DAYS").unwrap_or(7) + 1);
     let share = clock::local_day(t - days * 86400);
-    let shared = Cache::at(&cache.dir.display().to_string(), &share);
-    let mut r = Run::new(t, &shared);
-    r.fix = fix;
-    counts(&r, fix_only)
+    Cache::at(&cache.dir.display().to_string(), &share)
 }
 
 /// `pipeline-read`: the pipeline snapshot's status and compact JSON over its sources.
@@ -263,7 +269,13 @@ fn epics(r: &Run) -> String {
 
 /// reds_unfixed.
 fn reds(r: &Run) -> String {
-    super::reds::gather::counts(r.cache, r.t, r.fix)
+    match conf::whole("REDS_DAYS") {
+        Ok(days) => super::reds::gather::counts(r.cache, r.t, r.fix, days),
+        Err(e) => {
+            io::say(&format!("reds: {e}"));
+            "reds_unfixed=?\nred_fix_min_p50=?\n".into()
+        }
+    }
 }
 
 /// doctor_fail, copy_stock_over, fn_over_cap and dup_pairs: the doctor's last run and the last stock
@@ -306,18 +318,13 @@ fn failed(e: &str) -> (i32, String) {
 pub(super) fn prio_defaults(cache: &Cache, form: &str) -> (i32, String) {
     let (_, board) = cache.read(&io::words(&conf::get("BENCH_BOARD_CMD")));
     let read = || -> Result<Option<Value>, String> {
-        let gap = std::env::var("PRIO_PASS_GAP")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "3600".into());
         let num = |k: &str, v: &str| {
             v.parse::<f64>()
                 .map_err(|_| format!("{k} {v}: not a number"))
         };
-        let gap = num("PRIO_PASS_GAP", &gap)?;
         let sample = num("PRIO_SAMPLE", &conf::get("PRIO_SAMPLE"))? as usize;
         let log = crate::outcomes::read(&reads::ingest_path(cache))?;
-        let o = prio::origins(&log, gap)?;
+        let o = prio::origins(&log, 3600.0)?;
         let tz = tz_now();
         Ok(board::values_in(&board, "the board feed")?
             .iter()

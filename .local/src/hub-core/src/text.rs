@@ -30,6 +30,12 @@ pub(crate) fn kinds() -> &'static serde_json::Map<String, serde_json::Value> {
     KINDS.get_or_init(|| serde_json::from_str(KINDS_JSON).expect("kinds.json is a JSON object"))
 }
 
+/// The kinds kinds.json marks `human_only`, by fleet's rule (`fleet::kinds::human_only_kinds`).
+pub(crate) fn human_only_kinds() -> &'static [String] {
+    static HUMAN: OnceLock<Vec<String>> = OnceLock::new();
+    HUMAN.get_or_init(|| fleet_tools::kinds::human_only_kinds(KINDS_JSON))
+}
+
 /// A word a bare `type: ` prefix names: a row kind (a `kinds.json` key) or a commit type.
 fn is_kind(word: &str) -> bool {
     COMMIT_TYPES.contains(&word) || kinds().contains_key(word)
@@ -455,7 +461,7 @@ mod tests {
 
     #[test]
     fn a_title_holds_no_id_type_tag_or_marker_and_the_ids_come_out_in_order() {
-        // Real shapes from the queue and the boards (2026-11-12).
+        // Real shapes from the queue and the boards.
         for (text, want, ids, kind) in [
             (
                 "apo-120: base UI screens lay lists out as rows",
@@ -582,7 +588,7 @@ mod tests {
             assert!(!dirty(&title(text).head), "{text}");
             assert!(!dirty(&headline(text).0), "{text}");
         }
-        // The negative control: the check catches what the old cleaners let through.
+        // The negative control: the check catches each of these.
         for old in [
             "apo-120: base UI",
             "apo-104 P2: town gate",

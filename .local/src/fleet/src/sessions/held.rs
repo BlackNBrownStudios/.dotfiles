@@ -8,9 +8,9 @@ use super::driver::{self, Scratch};
 use super::tail::RUNS;
 use super::views::{self, str_val, Shown};
 use super::{close, git, gitfacts, probes, prs, wakes};
-use crate::clock::now;
 use crate::hosts;
-use crate::json::{self, Value};
+use fleet_base::clock::now;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// Another machine holds the fleet lease and this one is a fleet worker:
@@ -51,8 +51,9 @@ fn self_row(conf: &Conf, me: &str, live: &[Value]) -> Result<Value, Shown> {
     let cwd = row.at("cwd").text();
     let (mut dirty, mut ahead) = (0, 0);
     if Path::new(&cwd).is_dir() && git::git_ok(&cwd, &["rev-parse", "--git-dir"]) {
-        let base = origin_base(&cwd);
-        (dirty, ahead) = gitfacts::unlanded_here(&cwd, &base, origin_base);
+        let base_of = |d: &str| git::remote_base(d, "");
+        let base = base_of(&cwd);
+        (dirty, ahead) = gitfacts::unlanded_here(&cwd, &base, base_of);
         row = pr_now(conf, row, &cwd, &base).map_err(Shown::said)?;
     }
     let mut row = items_now(row, me);
@@ -80,15 +81,6 @@ pub fn ticked(conf: &Conf, me: &str, live: &[Value]) -> Option<Shown> {
         return None;
     }
     Some(close_self(conf, me, live)).filter(|s| s.code == 0)
-}
-
-/// `dir`'s default branch by its origin refs alone, `origin/<branch>`, empty when they name none.
-fn origin_base(dir: &str) -> String {
-    let b = git::merge_proof_branch("origin", dir);
-    match b.trim() {
-        "" => String::new(),
-        b => format!("origin/{b}"),
-    }
 }
 
 /// What will wake session `me` by itself, in words, from the transcript and start its `live` row names.
@@ -178,11 +170,11 @@ fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, Strin
         };
     }
     let cell = usize::from(by_number); // a store row's branch, then its number
-    let Some(found) = rows.iter().find(|r| crate::field(r, cell) == key) else {
+    let Some(found) = rows.iter().find(|r| fleet_base::field(r, cell) == key) else {
         return Ok(row);
     };
     // A branch name can be reused: the PR found by it is this work's only when its head is in HEAD.
-    if !by_number && !prs::is_ancestor(cwd, crate::field(found, 4), "HEAD") {
+    if !by_number && !prs::is_ancestor(cwd, fleet_base::field(found, 4), "HEAD") {
         return Ok(row);
     }
     settled(row, found, by_number, &conf.rule()?)
@@ -197,7 +189,7 @@ fn settled(
     by_number: bool,
     rule: &bucket::Rule,
 ) -> Result<Value, String> {
-    let cell = |i| Some(crate::field(found, i)).filter(|c| !c.is_empty());
+    let cell = |i| Some(fleet_base::field(found, i)).filter(|c| !c.is_empty());
     let (pr, state) = (cell(1).unwrap_or("-"), cell(2).unwrap_or("-"));
     let ci = cell(3).unwrap_or("-");
     if !matches!(state, "MERGED" | "CLOSED") {
@@ -296,7 +288,7 @@ mod tests {
 
     fn row(blockers: &[&str]) -> Value {
         let mut r = json::parse(r#"{"pr":"7","pr_state":"OPEN","ci":"PENDING"}"#).unwrap();
-        set_blockers(&mut r, &crate::call::strs(blockers));
+        set_blockers(&mut r, &fleet_base::call::strs(blockers));
         r
     }
 
@@ -387,8 +379,8 @@ mod tests {
             "its item s waits on ask A1",
             "its item t waits on ask B2",
         ];
-        let mut b = crate::call::strs(&had);
-        asks_now(&mut b, &crate::call::strs(&["B2"]));
+        let mut b = fleet_base::call::strs(&had);
+        asks_now(&mut b, &fleet_base::call::strs(&["B2"]));
         assert_eq!(b, [had[0], "its item s is running here", had[2]]);
     }
 

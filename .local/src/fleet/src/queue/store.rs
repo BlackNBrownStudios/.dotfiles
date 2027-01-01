@@ -15,7 +15,7 @@ pub fn field(file: &Path, key: &str) -> String {
     header(file, key).unwrap_or_default()
 }
 
-/// The first `key:` line of `file`'s header, its value with the leading spaces cut (fm_get); `None`
+/// The first `key:` line of `file`'s header, its value with the leading spaces cut; `None`
 /// for no such line or no readable file.
 pub fn header(file: &Path, key: &str) -> Option<String> {
     let f = fs::File::open(file).ok()?;
@@ -137,11 +137,15 @@ pub fn latest_done_of(dir: &Path, slug: &str, sid: &str) -> Option<PathBuf> {
     )
 }
 
+/// Whether the item in file `f` is a review of a PR: its tags name `validate`.
+pub fn is_review(f: &Path) -> bool {
+    field(f, "tags").split_whitespace().any(|t| t == "validate")
+}
+
 /// The PR the validate item in file `f` reviews (its `review_pr:`); empty for any other item, and for a
 /// review filed with no PR recorded. Its close says the review ended, never that the PR merged.
 pub fn reviewed_pr(f: &Path) -> String {
-    let validate = field(f, "tags").split_whitespace().any(|t| t == "validate");
-    if validate {
+    if is_review(f) {
         field(f, "review_pr")
     } else {
         String::new()
@@ -201,7 +205,7 @@ pub fn move_to(dir: &Path, file: &Path, state: &str, day: &str) -> std::io::Resu
 
 /// An item's headline as fleet-dispatch item_headline reads it: its title, else the first
 /// non-blank line of its task (`agent-queue add "<task>"` stores no title).
-pub fn headline(i: &crate::json::Value) -> String {
+pub fn headline(i: &fleet_base::json::Value) -> String {
     let title = i.at("title").as_str().unwrap_or("");
     if !title.trim().is_empty() {
         return title.to_owned();
@@ -219,7 +223,7 @@ pub fn headline(i: &crate::json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn item(dir: &Path, rel: &str, slug: &str, extra: &str) -> PathBuf {
         let p = dir.join(rel);

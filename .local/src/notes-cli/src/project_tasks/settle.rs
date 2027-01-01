@@ -651,7 +651,7 @@ pub(super) fn fit_title(text: &str) -> (String, Option<String>) {
         .filter(|w| !w.starts_with('#'))
         .collect::<Vec<_>>()
         .join(" ");
-    let Some((ty, area, title)) = projects::row_prefix(&bare) else {
+    let Some((ty, area, title)) = crate::md::row_prefix(&bare) else {
         return (text.to_string(), None);
     };
     if title.chars().count() <= projects::TITLE_MAX {
@@ -808,7 +808,7 @@ fn was_rewrite(
         bail!("--was rewrites a row, so it needs --text \"<type(area): title>\"");
     };
     if !projects::is_typed(t) {
-        bail!("'{t}' is not `type(area): title` (README \"The task row\"), so nothing was edited");
+        bail!("'{t}' is not `type(area): title` (notes-cli docs/board.md, \"The task row\"), so nothing was edited");
     }
     let (t, full) = fit_title(t);
     let t = t.as_str();

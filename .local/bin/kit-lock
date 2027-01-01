@@ -6,11 +6,11 @@
 #       gets its sha256 from `git show <commit>:<path>/<file>` in the kit repo; to add a kit file
 #       to a site, add its name with any hash and bump. The site's Dockerfile line
 #       `ADD --checksum=sha256:<h> <url>/<commit>/<path>/fetch-kit.py` gets the same commit and
-#       fetch-kit.py's hash there. The Dockerfile is the one at the lock's repo root, else
-#       --dockerfile; a site with no such line is told so and only its lock moves.
+#       fetch-kit.py's hash there. The Dockerfile is --dockerfile, else whichever of the one beside the lock and
+#       the one at the lock's repo root has that line (both is refused); a site with no such line is told so and only its lock moves.
 #   kit-lock status
 #       One line per site in the sites file: its pinned commit, the kit commits since, and
-#       whether README.md (the markup contract) changed in between. A site's lock is read from
+#       whether CONTRACT.md (the markup contract) changed in between. A site's lock is read from
 #       its fetched default branch (origin/HEAD), the branch its CI builds, so a clone checked out behind it or on
 #       another branch reads the pin that ships; a repo with no origin/HEAD reads its working tree.
 #       Exit 1 when a contract changed, with a `reason:` line naming those sites, or when a site
@@ -64,12 +64,20 @@ lock_bump() {
   done < <(jq -r '.files | keys_unsorted[]' "$lock")
   # Every check runs before anything is written, so a refused bump leaves the lock and the
   # Dockerfile on the same commit.
+  local re='--checksum=sha256:[0-9a-f]{64}( +[^ ]*/)[0-9a-f]{40}(/[^ ]*fetch-kit\.py)' df_h=""
   if [ "$df_given" = 0 ]; then
-    local top
+    # The one of these two that carries the ADD line; a beside-lock Dockerfile without one
+    # (a frontend build) must not hide the root's. Both carrying it is refused: rewriting one
+    # would leave the other fetching the old commit.
+    local top cand hit=""
     top=$(git -C "$(dirname "$lock")" rev-parse --show-toplevel 2>/dev/null) || top=$(dirname "$lock")
     df=$top/Dockerfile
+    for cand in "$(dirname "$lock")/Dockerfile" "$top/Dockerfile"; do
+      [ -f "$cand" ] && grep -Eq -- "$re" "$cand" || continue
+      [ -n "$hit" ] && ! [ "$cand" -ef "$hit" ] && die "$hit and $cand both carry the fetch-kit.py ADD line; name one with --dockerfile"
+      hit=$cand df=$cand
+    done
   fi
-  local re='--checksum=sha256:[0-9a-f]{64}( +[^ ]*/)[0-9a-f]{40}(/[^ ]*fetch-kit\.py)' df_h=""
   if [ -f "$df" ] && grep -Eq -- "$re" "$df"; then
     has_blob "$sha" "$path/fetch-kit.py" || die "$path/fetch-kit.py is not in the kit at ${sha:0:9}"
     df_h=$(blob_sha "$sha" "$path/fetch-kit.py")
@@ -96,6 +104,18 @@ site_ref() {
   ref=$("$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-core" merge-proof ref "$1" 2>/dev/null) || return 0
   GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$1" fetch -q "${ref%%/*}" "${ref#*/}" 2>/dev/null || return 1
   echo "$ref"
+}
+
+# contract_same <pin> <tip> <kit path>: CONTRACT.md reads the same at both. A pin from before the
+# commit that added CONTRACT.md had its contract in README.md, so it compares that README with the one
+# just before the split, and CONTRACT.md from the split on.
+contract_same() {
+  local split
+  if has_blob "$1" "$3/CONTRACT.md" || ! split=$(kit log -1 --diff-filter=A --format=%H "$2" -- "$3/CONTRACT.md") || [ -z "$split" ]; then
+    kit diff --quiet "$1" "$2" -- "$3/CONTRACT.md"
+  else
+    kit diff --quiet "$1" "$split^" -- "$3/README.md" && kit diff --quiet "$split" "$2" -- "$3/CONTRACT.md"
+  fi
 }
 
 sites_status() {
@@ -125,14 +145,14 @@ sites_status() {
       printf '%-24s %-10s %s\n' "$site" "${pin:0:9}" "pin not in $KIT_REPO"; unread+=("$site (pin not in the kit repo)"); continue
     fi
     behind=$(kit rev-list --count "$pin..$tip" -- "$path")
-    if kit diff --quiet "$pin" "$tip" -- "$path/README.md"; then contract=same; else contract="README changed"; lagged+=("$site"); fi
+    if contract_same "$pin" "$tip" "$path"; then contract=same; else contract="contract changed"; lagged+=("$site"); fi
     printf '%-24s %-10s %-7s %s\n' "$site" "${pin:0:9}" "$behind" "$contract"
   done < "$KIT_SITES"
   # A lagging pin is the finding even when another site could not be read, so `reason:` wins.
   local list
   if [ ${#lagged[@]} -gt 0 ]; then
     printf -v list '%s, ' "${lagged[@]}"
-    echo "reason: ${list%, } pinned before a kit README change; run kit-lock bump on each"
+    echo "reason: ${list%, } pinned before a kit contract change; run kit-lock bump on each"
   elif [ ${#unread[@]} -gt 0 ]; then
     printf -v list '%s, ' "${unread[@]}"
     echo "unreadable: the kit pin of ${list%, }"

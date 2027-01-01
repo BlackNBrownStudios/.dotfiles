@@ -1,4 +1,4 @@
-//! The checks wait on a Forgejo head: one `pr-head-checks` read a pending poll while a status runs, each context by its
+//! The checks wait on a Forgejo head: one `head_checks` read a pending poll while a status runs, each context by its
 //! newest run, a lost connection or the proxy's refusal read again, and the base's required statuses. The op prints
 //! agent-core `forge::api::checks` rows, whose newest post per context and run, paging and proxy retries are tested
 //! there. These were agent_land_forgejo.bats and agent_land_checks.bats cases.
@@ -6,7 +6,7 @@
 use super::super::tests::{scripted, FJ_CHECKS as READ, HEAD, TREE};
 use super::super::Land;
 use super::flow::checks_failed;
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const GREEN: &str = r#"[{"state":"SUCCESS","name":"checks / test","context":"checks / test","detailsUrl":"/o/r/actions/runs/2/jobs/0"}]"#;
 const RESET: &str = "curl: (56) Recv failure: Connection reset by peer\n";
@@ -139,7 +139,6 @@ fn a_red_its_own_contexts_newer_run_replaces_waits_a_pending_poll_and_lands_on_t
     )
     .ok(READ, GREEN);
     let mut l = forgejo(&s, "");
-    l.k.pending_poll = 60;
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(READ), 2);
     assert_eq!(s.sleeps(), ["sleep 60"]);

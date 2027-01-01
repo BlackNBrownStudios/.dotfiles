@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 
 use super::{Gate, Land};
-use crate::json::Value;
 use crate::land::gate::ctx::{git, git_ok, run, word};
 use crate::land::gate::{fail, Stop};
 use crate::land::plumb::lastline;
+use fleet_base::json::Value;
 
 /// The commit message trailer of a merge-up pushed for a base that changed lines near the head's own: this head's
 /// landing is in flight, so another waits its turn (landing_blocker).
@@ -41,7 +41,7 @@ pub(super) fn policy_of(lines: &str) -> Policy {
         let line = lines.lines().rfind(|l| l.split(' ').next() == Some(key));
         line.map(|l| l[key.len()..].trim())
     };
-    let names = of("required_names").and_then(crate::json::parse);
+    let names = of("required_names").and_then(fleet_base::json::parse);
     let names = names.as_ref().map_or(&[][..], Value::items);
     Policy {
         strict: of("strict").is_none_or(|v| v == "yes"),
@@ -92,11 +92,7 @@ impl Land {
         if self.policy.is_none() {
             let lines = match self.c.nwo() {
                 None => String::new(),
-                Some(repo) => {
-                    self.c
-                        .op_shown("branch-policy", &[], &[repo, &self.c.base])
-                        .out
-                }
+                Some(repo) => self.c.branch_policy(repo, &self.c.base).out,
             };
             self.policy = Some(policy_of(&lines));
         }
@@ -219,9 +215,16 @@ impl Land {
     }
 
     /// Take the PR out of the base's merge queue, whether it is in it or not (GH006 refuses a push to a queued head).
+    /// GitHub records that as it does a person's removal, so `dequeued: <head>` says it was ours and holds nothing.
     pub(super) fn dequeue(&self) -> bool {
-        let got = self.queue_op("pr-dequeue", &[]);
+        let got = self.c.dequeue(&self.c.base);
         print!("{}", got.out);
+        if got.out.starts_with(crate::land::queue::TOOK) && !self.c.item.is_empty() {
+            let ours = format!("dequeued={}", self.c.head);
+            if let Err(why) = self.c.aq_do(&["set", &self.c.item, &ours]) {
+                eprintln!("agent-land: {} does not say this dequeue was ours ({why}), so dispatch reads it as a person's hold", self.c.item);
+            }
+        }
         got.rc == 0
     }
 
@@ -261,7 +264,7 @@ impl Land {
             }
             own = own_files("HEAD", &onto).filter(|f| !f.is_empty())?;
         }
-        let list = self.c.op("pr-open-pending", &[], &[&self.c.base]).ok()?;
+        let list = self.c.open_pending(&self.c.base).ok()?;
         for line in list.lines() {
             let (n, oid) = (word(line, 0), word(line, 1));
             let here = git_ok(&["cat-file", "-e", &format!("{oid}^{{commit}}")]);
@@ -333,11 +336,9 @@ impl Land {
     fn await_mergeable(&self) {
         let head = self.here();
         for _ in 0..self.k.tries {
-            let view = self.c.op(
-                "pr-view",
-                &[],
-                &["headRefOid,mergeable", r#".headRefOid + " " + .mergeable"#],
-            );
+            let view = self
+                .c
+                .view("headRefOid,mergeable", r#".headRefOid + " " + .mergeable"#);
             let view = view.unwrap_or_default();
             if view
                 .strip_prefix(&head)
@@ -390,7 +391,7 @@ impl Land {
             if self.strict_checks() {
                 return false;
             }
-            let Ok(all) = self.c.op("pr-head-checks", &[], &[&self.here()]) else {
+            let Ok(all) = self.c.head_checks(&self.here()) else {
                 return true;
             };
             return super::checks::Ci::of_statuses(&all).live;
@@ -576,14 +577,10 @@ fn conflicted_paths(out: &str) -> Vec<String> {
 /// `git merge-tree --write-tree HEAD ONTO` in DIR (HEAD the head given), as [`run`] answers it: 0 clean, 1 a conflict (or a ref git cannot read), else a failure.
 /// Never `--quiet`: git 2.56.1 exits 0 with it on a real content conflict (ar-11547).
 fn trial_merge(dir: &str, head: &str, onto: &str) -> (i32, String, String) {
-    run(std::process::Command::new("git").args([
-        "-C",
+    run(&mut agent_core::forge::remote::git_cmd(
         dir,
-        "merge-tree",
-        "--write-tree",
-        head,
-        onto,
-    ]))
+        &["merge-tree", "--write-tree", head, onto],
+    ))
 }
 
 #[cfg(test)]
@@ -596,7 +593,7 @@ mod moves;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_trial_merge_is_1_on_a_content_conflict_and_0_when_clean() {

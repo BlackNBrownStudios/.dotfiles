@@ -1,6 +1,6 @@
 //! Which forge a checkout lands on: the Forgejo hosts a token may go to (so_forgejo_hosts), the
 //! remote on one of them (forgejo_remote, so_forge_remote) and whether Forgejo is the repo's
-//! canonical forge (forge_canonical: the mirror marker, and forge-failover's state). The URL rules
+//! canonical forge (forge_canonical: the mirror marker, and agent-core forge failover's state). The URL rules
 //! (url_host, url_repo, host_is_github, main_checkout) stay in origin-repo.sh too, since bash reads
 //! them in loops and on a worker from text; the cases here are origin_repo.bats's, so the two agree.
 
@@ -93,10 +93,13 @@ pub fn conf_value(conf: &str, key: &str) -> Option<String> {
 }
 
 /// `git -C dir args`; an empty `dir` is the current directory, so no `-C` (a scripted test's call
-/// log reads `git <args>`).
-fn git_cmd(dir: &str, args: &[&str]) -> Command {
+/// log reads `git <args>`). A caller that pipes or streams the call builds on this one. This is the
+/// one place a tool's git command is built: tests/lint.sh rule 22 refuses a `Command::new("git")`
+/// anywhere else but `git_fixture`.
+pub fn git_cmd(dir: &(impl AsRef<Path> + ?Sized), args: &[&str]) -> Command {
+    let dir = dir.as_ref();
     let mut c = Command::new("git");
-    if !dir.is_empty() {
+    if !dir.as_os_str().is_empty() {
         c.arg("-C").arg(dir);
     }
     c.args(args);
@@ -104,7 +107,7 @@ fn git_cmd(dir: &str, args: &[&str]) -> Command {
 }
 
 /// One git call in `dir`: its stdout without the trailing newline, or None when it fails.
-pub fn git(dir: &str, args: &[&str]) -> Option<String> {
+pub fn git(dir: &(impl AsRef<Path> + ?Sized), args: &[&str]) -> Option<String> {
     stdout_of(&mut git_cmd(dir, args))
 }
 
@@ -113,7 +116,7 @@ pub fn git(dir: &str, args: &[&str]) -> Option<String> {
 /// else stdout, else why git did not start. The caller shapes it (its last line, a prefix).
 pub fn git_via(
     run: impl FnOnce(&mut Command) -> std::io::Result<Output>,
-    dir: &str,
+    dir: &(impl AsRef<Path> + ?Sized),
     args: &[&str],
 ) -> Result<String, String> {
     let out = run(git_cmd(dir, args).stdin(Stdio::null())).map_err(|e| format!("git: {e}"))?;
@@ -134,13 +137,13 @@ pub fn git_via(
 }
 
 /// [`git_via`] run directly.
-pub fn git_result(dir: &str, args: &[&str]) -> Result<String, String> {
+pub fn git_result(dir: &(impl AsRef<Path> + ?Sized), args: &[&str]) -> Result<String, String> {
     git_via(|c| c.output(), dir, args)
 }
 
 /// The remote that names `dir`'s repo: its only remote, else `origin` (origin-repo.sh's
 /// name_remote). A home-config clone has only `forgejo`, so asking for `origin` there named no repo,
-/// and a session waiting on its open PR read as LANDED (ar-11283).
+/// and a session waiting on its open PR read as LANDED.
 pub fn name_remote(dir: &str) -> String {
     match remotes(dir).as_slice() {
         [only] => only.clone(),
@@ -199,6 +202,66 @@ pub enum NotForgejo {
     GitHub = 1,
     /// Forgejo-canonical, but no remote is on a listed host: rc 2.
     Unlisted = 2,
+}
+
+/// The forge a recorded PR names. Qualified refs keep their listed host; bare refs use an exact
+/// remote match, or the checkout's canonical forge when both or neither forge matches.
+pub fn ref_forge(
+    pr: &str,
+    dir: &str,
+    hosts: &Hosts,
+    state: &Path,
+    map: &Path,
+) -> Result<String, NotForgejo> {
+    let repo = pr.rsplit_once('#').map_or(pr, |(r, _)| r);
+    let parts: Vec<&str> = repo.split('/').collect();
+    if parts.len() == 3 {
+        return hosts
+            .listed(parts[0])
+            .then(|| repo.to_string())
+            .ok_or(NotForgejo::Unlisted);
+    }
+    if dir.is_empty() {
+        return map_forge(repo, map, hosts).ok_or(NotForgejo::GitHub);
+    }
+    if pr.contains('#') && parts.len() == 2 {
+        let urls = git(dir, &["config", "--get-regexp", "^remote\\..*\\.url$"]).unwrap_or_default();
+        let (mut fj, mut gh) = (None, false);
+        for line in urls.lines() {
+            let Some((_, url)) = line.split_once(char::is_whitespace) else {
+                continue;
+            };
+            if url_repo(url) != repo {
+                continue;
+            }
+            let host = url_host(url);
+            if !host.is_empty() && hosts.listed(&host) {
+                fj = Some(format!("{host}/{repo}"));
+            } else if !host.is_empty() && host_is_github(&host) {
+                gh = true;
+            }
+        }
+        match (fj, gh) {
+            (Some(fj), false) => return Ok(fj),
+            (None, true) => {
+                forge_remote(dir, hosts, state)?;
+                return Err(NotForgejo::GitHub);
+            }
+            _ => {}
+        }
+    }
+    forge_remote(dir, hosts, state).map(|(_, repo)| repo)
+}
+
+/// The listed forge of an exact tracker slug when this machine has no checkout.
+fn map_forge(repo: &str, map: &Path, hosts: &Hosts) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(map).ok()?).ok()?;
+    let host = v["forges"]["forgejo"].as_str()?;
+    let named = v["trackers"]
+        .as_object()?
+        .values()
+        .any(|t| t["forgejo"].as_str() == Some(repo));
+    (named && hosts.listed(host)).then(|| format!("{host}/{repo}"))
 }
 
 /// The forge `dir` lands on, the one rule agent-land and `project-map forges` share:
@@ -292,7 +355,7 @@ pub fn main_checkout(dir: &str) -> Option<PathBuf> {
 /// Whether `dir` is inside a LINKED worktree. In a main checkout (a submodule's too) `--git-dir`
 /// and `--git-common-dir` are the same path; in a linked one `--git-dir` is `<common>/worktrees/<name>`.
 /// The guard that stops `reap` ever pointing at a main checkout. False for a directory outside any
-/// repo. origin-repo.sh's `is_linked_checkout` stays for its bash users (tmux/worktree.sh), and
+/// repo. origin-repo.sh's `is_linked_checkout` stays for its bash users (sessionizer.sh, fleet-dispatch restore.sh), and
 /// the cases below are origin_repo.bats's, so the two agree.
 pub fn is_linked_checkout(dir: &str) -> bool {
     let Some(out) = git(
@@ -310,20 +373,20 @@ pub fn is_linked_checkout(dir: &str) -> bool {
     matches!((lines.next(), lines.next()), (Some(g), Some(c)) if !g.is_empty() && !c.is_empty() && g != c)
 }
 
-/// forge-failover's state directory: `$FORGE_STATE_DIR`, else `~/.local/state/forge`.
+/// agent-core forge failover's state directory: `$FORGE_STATE_DIR`, else `~/.local/state/forge`.
 pub fn state_dir() -> PathBuf {
     crate::paths::env_path("FORGE_STATE_DIR").unwrap_or_else(|| {
         crate::paths::state_under(&crate::paths::env_path("HOME").unwrap_or_default()).join("forge")
     })
 }
 
-/// The repo's failover state file; its one writer is forge-failover, and it exists exactly while the
+/// The repo's failover state file; its one writer is agent-core forge failover, and it exists exactly while the
 /// repo lands on GitHub. With no repo name, the state directory itself (never a file).
 pub fn failover_file(dir: &str, state: &Path) -> PathBuf {
     state.join(repo_name(dir).unwrap_or_default())
 }
 
-/// forge-failover has the repo landing on GitHub. An empty or missing state directory answers with
+/// agent-core forge failover has the repo landing on GitHub. An empty or missing state directory answers with
 /// no git call: every reader asks per checkout.
 pub fn failover_on(dir: &str, state: &Path) -> bool {
     let any = std::fs::read_dir(state).is_ok_and(|mut it| {
@@ -356,7 +419,7 @@ pub fn store_host(map: &Path) -> String {
 
 /// [`store_host`], but None for a map that exists and cannot be read or is no JSON object: a
 /// reader that must not take a broken map for one naming no store host (fleet-sessions'
-/// session_prs marks its row blind, ar-2786). A missing map is no store host.
+/// session_prs marks its row blind). A missing map is no store host.
 pub fn store_host_read(map: &Path) -> Option<String> {
     if !map.exists() {
         return Some(String::new());
@@ -388,8 +451,7 @@ pub fn store_key(key: &str, store: &str, hosts: &Hosts) -> String {
     format!("{store}/{}/{}", parts[1], parts[2])
 }
 
-/// The PR-store key of the repo `dir` lands on (origin-repo.sh so_checkout_store_key, a
-/// wrapper over `fleet-forge checkout-key`): its Forgejo repo ([`forge_remote`]) under the store's
+/// The PR-store key of the repo `dir` lands on: its Forgejo repo ([`forge_remote`]) under the store's
 /// host ([`store_key`] over `map`'s [`store_host`]), else [`name_remote`]'s ([`store_name`]). None for
 /// no `dir`, no such remote, or a Forgejo-canonical clone with no remote on a listed host (a mirror-only
 /// clone, whose PRs the store does not hold).
@@ -410,6 +472,40 @@ pub fn checkout_store_key(dir: &str, hosts: &Hosts, state: &Path, map: &Path) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_qualified_pr_keeps_its_host_without_a_checkout_and_an_unknown_host_is_unread() {
+        let hosts = Hosts("git.example.test".into());
+        let none = Path::new("/no-checkout-or-map");
+        assert_eq!(
+            ref_forge("git.example.test/o/r#793", "", &hosts, none, none),
+            Ok("git.example.test/o/r".into())
+        );
+        assert_eq!(
+            ref_forge("other.example/o/r#793", "", &hosts, none, none),
+            Err(NotForgejo::Unlisted)
+        );
+    }
+
+    #[test]
+    fn a_bare_pr_without_a_checkout_uses_the_maps_exact_forge_slug() {
+        let s = crate::scratch::Scratch::new("pr-forge-map");
+        let map = s.0.join("map.json");
+        std::fs::write(
+            &map,
+            r#"{"forges":{"forgejo":"git.example.test"},"trackers":{"r":{"forgejo":"o/r"}}}"#,
+        )
+        .unwrap();
+        let hosts = Hosts("git.example.test".into());
+        assert_eq!(
+            ref_forge("o/r#793", "", &hosts, &s.0, &map),
+            Ok("git.example.test/o/r".into())
+        );
+        assert_eq!(
+            ref_forge("O/r#793", "", &hosts, &s.0, &map),
+            Err(NotForgejo::GitHub)
+        );
+    }
 
     fn answer(code: i32, out: &str, err: &str) -> std::io::Result<Output> {
         use std::os::unix::process::ExitStatusExt;
@@ -619,15 +715,8 @@ mod tests {
 
     #[test]
     fn a_store_host_read_tells_a_broken_map_from_one_naming_none() {
-        struct Dir(std::path::PathBuf);
-        impl Drop for Dir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let dir = Dir(std::env::temp_dir().join(format!("store-host-{}", std::process::id())));
+        let dir = crate::scratch::Scratch::new("store-host");
         let root = &dir.0;
-        std::fs::create_dir_all(root).unwrap();
         let map = root.join("map.json");
         std::fs::write(&map, r#"{"forges":{"forgejo":"store.example"}}"#).unwrap();
         assert_eq!(store_host_read(&map).as_deref(), Some("store.example"));
@@ -681,7 +770,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // fleet_sessions_prs.bats "so_checkout_store_key" cases, which now run through this function.
     #[test]
     fn a_checkout_store_key_is_the_stores_host_for_an_alias_and_owner_repo_for_github() {
         let root = std::env::temp_dir().join(format!("store-key-{}", std::process::id()));
@@ -728,7 +816,7 @@ mod tests {
         git_ok(&["remote", "remove", "origin"]);
         assert_eq!(key(), None);
         assert_eq!(checkout_store_key("", &hosts, &state, &map), None);
-        // a clone whose only remote is `forgejo` (home-config) is named by it (ar-11283)
+        // a clone whose only remote is `forgejo` (home-config) is named by it
         git_ok(&["remote", "add", "forgejo", "https://store.example/o/r.git"]);
         assert_eq!(key().as_deref(), Some("store.example/o/r"));
         assert_eq!(origin_repo(dir), "o/r");

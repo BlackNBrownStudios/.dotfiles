@@ -44,7 +44,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => a ?? [] };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "changelog.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "changelog.js", "charts.js", "app.js", "table.js", "page.js", "actions.js", "board.js", "convo.js", "task.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // hub_core::projects::Status as sent: the headline, then a Fact (chip label, note value) per labelled line.
 const shown = (role, text, full) => ({ role, text, ...(full ? { full } : {}) });
@@ -189,7 +189,7 @@ test("with a project open every card is read, and an answer for a list no longer
 });
 
 const page = {
-  project: "demo", flow_line: shown("note", "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0"),
+  project: "demo", flow: { ideas: 3, briefs: 1, plans: 1, epics: 2, rows: 5, landed: 1, verified: 0 },
   need_count: 5,
   need_groups: [
     { kind: "verify", says: shown("note", "1 epic landed with no live proof"), items: [shown("note", "verify: Saves (4 of 4 rows landed, no live proof)")] },
@@ -222,19 +222,28 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   ctx.answers = { "/api/projects/demo/page": page, "/api/projects/demo/lists/systems": plist(P_SYS_COLS, page.systems) };
   const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: shown("next", "web") } }];
   const flight = { says: { role: "note", text: "In flight: 1 running -> Flow (project:demo)" }, n: 1, level: "neutral", href: "#flow?q=project:demo" };
-  const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", version_lines: ["v0.2.0: 2 open epics, 5 of 20 points done <b>"] });
+  const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", versions: [{ version: "v0.2.0 <b>", epics: 2, done_weight: 5, total_weight: 20 }] });
   let { head, pane } = draw(list([c]), "bnb/demo");
   assert.match(head, /<span class="ctitle">demo<\/span><span class="cchip state ok">On track<\/span><span class="cchip ">alpha<\/span>/, "the state pill leads the chips");
-  assert.match(head, /<div class="pgoal">ship the menu<\/div><div class="cline">epics: v0\.2\.0: 2 open epics, 5 of 20 points done &lt;b&gt;<\/div><\/div>/, "one line per version, escaped");
+  assert.match(head, /<div class="pgoal">ship the menu<\/div><div class="kb-tiles roomy"><div class="kb-tile" style="--c:var\(--c-other\)"><span class="tl">v0\.2\.0 &lt;b&gt;<\/span><span class="tv">5 of 20<\/span><span class="ts1">points done, 2 open epics<\/span><\/div><\/div><\/div>/, "a tile per version, its name escaped");
   assert.match(pinOf(pane, "overview"), /Reading the page\.\.\./);
   await settle();
   ({ head, pane } = read());
   assert.match(head, /<div class="psum"><div>v0\.1\.0 window 1\/4 rows, due 11-22 \(4 days left\)<\/div><div>closed 1 in 7d, 1 in 28d<\/div><div>no target<\/div><\/div>/, "a line per fact, every number named");
-  assert.match(head, /flow: ideas 3 \| briefs 1/);
-  assert.match(head, /<div class="cline">alerts: <a class="bad" href="#alerts\?q=project:demo">2 watches, 1 firing<\/a><\/div>/);
-  // The checks line opens the app's status page, and sits between releases and alerts.
-  assert.match(head, /<div class="cline">checks: <a class="bad" href="#releases\/apps\/demo">Partial outage: api<\/a><\/div><div class="cline">alerts:/);
-  assert.match(head, /<div class="cline warn">next stage: <a href="#" data-pgo="stage">beta 4 of 12 met, 1 failing/);
+  // ui.md rule 8: every figure and state of the head is a tile. The chain's counts, in its order:
+  assert.match(head, /<span class="tl">ideas<\/span><span class="tv">3<\/span><\/div><div class="kb-tile"[^>]*><span class="tl">briefs<\/span><span class="tv">1<\/span>.*<span class="tl">verified<\/span><span class="tv">0<\/span>/s);
+  // A badge is a state tile in its level's hue, opening the page that holds it in full.
+  assert.match(head, /<a class="kb-tile" href="#alerts\?q=project:demo" title="2 watches, 1 firing" data-tone="bad"><span class="tl">alerts<\/span><span class="tv">red<\/span><span class="ts1">2 watches, 1 firing<\/span><\/a>/);
+  // The checks tile opens the app's status page, and sits between releases and alerts.
+  assert.match(head, /<a class="kb-tile" href="#releases\/apps\/demo"[^>]*><span class="tl">checks<\/span><span class="tv">red<\/span><span class="ts1">Partial outage: api<\/span><\/a><a class="kb-tile" href="#alerts/);
+  // The next stage's gate: checks met of the total, amber while one fails, opening Stage.
+  assert.match(head, /<a class="kb-tile" href="#projects\/[^"]*stage" title="beta 4 of 12 met, 1 failing, 1 human, 6 not checkable yet" data-tone="warn"><span class="tl">next stage<\/span><span class="tv">4 of 12<\/span>/);
+  const gate = (g) => vm.runInContext(`nextTile(${JSON.stringify({ gate: g, next_says: "beta" })})`, ctx);
+  assert.doesNotMatch(gate({ stage: "beta", met: 4, total: 12, fail: 0, human: 1 }), /data-tone/, "unmet checks with none failing are grey, never green");
+  assert.match(gate({ stage: "beta", met: 12, total: 12, fail: 0, human: 0 }), /data-tone="ok"/, "green once every check is met");
+  // NEGATIVE CONTROL: no figure is left in a line of small text (the page's read time is a sentence).
+  const clines = (head.match(/<div class="cline[^>]*>.*?<\/div>/g) || []).filter((l) => /\d/.test(l) && !/page read/.test(l));
+  assert.deepEqual(clines, [], "a figure in the head is a tile, never a .cline");
   // The strip: Overview open, its count what needs the human (1 verify, 2 plans, 2 checks), Stage's the failing checks.
   assert.match(head, /role="tablist"><button role="tab" data-ptab="overview" class="on" aria-selected="true" tabindex="0"[^>]*>Overview <span class="pill warn">5<\/span><\/button><button role="tab" data-ptab="sprint"[^>]*>Sprint<\/button><button role="tab" data-ptab="rows" class="" aria-selected="false" tabindex="-1">Board<\/button><button role="tab" data-ptab="deliverables"[^>]*>Deliverables<\/button><button role="tab" data-ptab="releases"[^>]*>Releases<\/button><button role="tab" data-ptab="changelog"[^>]*>Changelog<\/button><button role="tab" data-ptab="stage"[^>]*>Stage <span class="pill warn">1<\/span><\/button><button role="tab" data-ptab="activity"[^>]*>Activity<\/button><button role="tab" data-ptab="knowledge"[^>]*>Knowledge<\/button><\/div>$/);
   const over = pinOf(pane, "overview");
@@ -279,7 +288,11 @@ test("Knowledge draws the project's docs, notes, asks and queue, says so for a p
     asks: [{ id: "ask-1", title: shown("title", "pick one") }], queue: [{ slug: "ar-1", state: "running" }], errors: ["agent-queue list: down"] };
   const k = ctx.pKnowledge({ space: base });
   assert.match(k, /id="sec-p-space-head">Status <span class="n">2026-11-20<\/span>/);
-  assert.match(k, /<b>cadence<\/b> every 14 days promised, 16 measured over 8 cuts, due 2026-12-02 <span class="warn">\(due now\)<\/span>/);
+  assert.match(k, /<span class="tl">cadence<\/span><span class="tv">14<\/span><span class="ts1">days promised<\/span>.*<span class="tl">measured<\/span><span class="tv">16<\/span><span class="ts1">days over 8 cuts<\/span><\/div><div class="kb-tile" data-tone="warn"><span class="tl">due<\/span><span class="tv">2026-12-02<\/span><span class="ts1">due now<\/span>/s, "the cadence is tiles, the due date amber once due");
+  assert.doesNotMatch(k, /<div class="cline[^>]*>[^<]*cadence/, "no cadence figure in a line");
+  const fresh = ctx.pKnowledge({ space: { ...base, cadence: { target_days: 14, measured_days: null, cuts: 0, due_on: null, due: false } } });
+  assert.match(fresh, /<span class="tl">measured<\/span><span class="tv">-<\/span><span class="ts1">none measured yet<\/span>/);
+  assert.doesNotMatch(fresh, /<span class="tl">due<\/span>/, "no date, no due tile");
   assert.match(k, /id="sec-p-space-docs">Lab docs <span class="n">1<\/span><\/h2><div data-plist="lab"><\/div>/, "a doc list is the shared table's, in its placeholder");
   const lab = ctx.pListBody("lab", plist(["file", "title", "modified"], [{ path: "docs/briefs/a.md", title: shown("title", "A <brief>"), modified: "2026-11-01" }]));
   assert.match(lab, /<td class="wrap">docs\/briefs\/a\.md<\/td><td class="wrap">A &lt;brief&gt;<\/td><td class="muted">2026-11-01<\/td>/, "a title is escaped");
@@ -292,7 +305,7 @@ test("Knowledge draws the project's docs, notes, asks and queue, says so for a p
   // Home's Needs you is the one list of asks: the space counts the project's and links there.
   assert.match(k, /<a href="#home\?nq=kind%3Aask\+project%3Ademo">1 open ask on Home's Needs you<\/a>/);
   assert.doesNotMatch(k, /pick one/, "no copy of the ask");
-  assert.match(k, /<b>ar-1<\/b> <span class="muted">running<\/span> <\/div>/, "an untitled item is not 'undefined'");
+  assert.match(k, /<b><a class="tl" href="#projects\/rows\/ar-1">ar-1<\/a><\/b> <span class="muted">running<\/span> <\/div>/, "an untitled item is not 'undefined', and its slug opens its task page");
   assert.match(k, /<div class="kb-card err">agent-queue list: down<\/div>/);
   assert.doesNotMatch(k, /undefined/);
   assert.match(ctx.pKnowledge({ space: null }), /could not be read/);
@@ -585,12 +598,16 @@ test("a sprint page's deep link splits off its version, and its By area rows nar
   const sp = JSON.parse(vm.runInContext(`JSON.stringify(pSplit("bnb/demo/sprint/v0.3.0"))`, ctx));
   assert.deepEqual(sp, { key: "bnb/demo", inner: "sprint", dept: "", sprint: "v0.3.0" });
   const area_heads = { group: "AREA", rows: "ROWS", delivered: "DELIVERED", pending: "OPEN", dropped: "DROPPED", pts: "PTS" };
-  const d = { page: { version: "v0.3.0", prev: "#projects/bnb%2Fdemo/sprint/v0.2.0", next: null, head: [{ role: "note", text: "11-19 to 11-20" }, { role: "note", text: "delivered 2 of 3", full: "delivered  2 of 3" }], errors: [] },
+  const d = { page: { version: "v0.3.0", state: "closed", committed: 3, delivered: 2, open: 1, dropped: 0, interrupted: 1, prev: "#projects/bnb%2Fdemo/sprint/v0.2.0", next: null, head: [{ role: "note", text: "opened 11-19 due 11-20" }, { role: "note", text: "score at the cut: 2/3", full: "score at the cut:  2/3" }], errors: [] },
     areas: [{ group: "Engine", rows: 2, pts: { role: "chip", text: "5/8" } }, { group: "Look and UI", rows: 1, pts: { role: "chip", text: "0/2" } }], area_table: sprSum(Object.keys(area_heads), 2, "group"), area_heads, table: { total: 3 }, rows: [] };
   const html = vm.runInContext(`spgHead(${JSON.stringify(d)})`, ctx);
   assert.match(html, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">previous<\/a> <span class="muted">next<\/span>/, "prev and next are links where there is a neighbour");
   assert.match(html, /<tr class="jr" data-spgroup="group:Engine"/);
-  assert.match(html, /<div class="cline">delivered  2 of 3<\/div>/, "a head line draws in full, its columns kept");
+  assert.match(html, /<div class="cline">score at the cut:  2\/3<\/div>/, "a head line draws in full, its columns kept");
+  // ui.md rule 8: the counts are tiles, the open rows carried once the window is cut.
+  assert.match(html, /<div class="kb-card"><div class="kb-tiles roomy"><div class="kb-tile"[^>]*><span class="tl">committed<\/span><span class="tv">3<\/span><\/div>.*<span class="tl">delivered<\/span><span class="tv">2<\/span>.*<span class="tl">carried<\/span><span class="tv">1<\/span>.*<span class="tl">dropped<\/span><span class="tv">0<\/span>.*<span class="tl">interrupts<\/span><span class="tv">1<\/span>/s);
+  assert.doesNotMatch(html, /<div class="cline">[^<]*delivered/, "no count in a line");
+  assert.match(vm.runInContext(`spgCounts({ state: "open", open: 4 })`, ctx), /<span class="tl">open<\/span><span class="tv">4<\/span>.*<span class="tl">dropped<\/span><span class="tv">-<\/span>/s, "an open window's rows are open; a count not sent is -");
   assert.match(html, /<td class="n">5\/8<\/td>/, "an area's points draw as their chip");
   assert.match(html, /data-spgroup="group:&quot;Look and UI&quot;"/, "a group with spaces is quoted into the query");
   assert.match(html, /<div data-tbl="sb">.*id="spg-area-q"/s, "the rollup is its own shared table, under its own prefix");
@@ -883,53 +900,52 @@ test("a page read that gets no answer says agent-web did not answer, never a bar
   delete ctx.answers["/api/projects/game/page?x=1"];
 });
 
-// Ladder: hub_core::stages' two tables (/api/stages, /api/stages/requirements), as the server sends them.
-const ladTable = (cols, total, states) => ({
-  q: "", state: "", sort: "", dir: "desc", total, shown: total, states,
-  columns: cols.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })), facets: [],
-});
-const ladder = (o = {}) => ({
-  rows: [
-    { name: "busy", profile: "bnb", type: "game", stage: "dev", next: shown("next", "alpha"), met: 3, total: 5, fail: 2, todo: 4, human: 1, filed_open: 2, filed_closed: 1, error: null, state: "failing", met_says: shown("chip", "3/5"), filed_says: shown("chip", "2/1") },
-    { name: "odd", profile: "personal", type: null, stage: "beta", next: shown("next", ""), met: 0, total: 0, fail: 0, todo: 0, human: 0, filed_open: 0, filed_closed: 0, error: shown("note", "no such stage"), state: "not read", met_says: shown("chip", ""), filed_says: shown("chip", "") },
-  ],
-  says: shown("note", ""), gate_says: shown("note", "report only until 2026-11-19 (in 6 days)"), gate_level: "warn",
-  filer_says: shown("note", "last 04:30 today: 2 filed"), filer_level: "bad", kinds_says: shown("note", "on fix feat; off legal"), kinds_level: "",
-  failing: 2, doc: "stages.md", filer_href: "#schedules?q=name:=project-index",
-  table: ladTable(["project", "type", "stage", "next", "met", "failing", "filed"], 2, [{ name: "all", n: 2 }, { name: "failing", n: 1 }]),
-  ...o,
-});
-const reqs = () => ({
-  rows: [{ stage: "dev", applies: ["base"], requirement: shown("note", "CI runs on <every> PR"), check: shown("note", "`ci-green`"), kind: "predicate", skills: ["fix-ci"], check_kind: "test" },
-    { stage: "prod", applies: ["game", "store"], requirement: shown("note", "Store page signed off"), check: shown("note", "human"), kind: "human", skills: [], check_kind: "human" }],
-  says: shown("note", ""), table: ladTable(["stage", "applies", "requirement", "check", "by"], 2, [{ name: "all", n: 2 }]),
-});
+// Ladder: hub_core::stages::page's two pages (/api/stages, /api/stages/requirements), as the server
+// sends them (hub_core::view's JSON). What each row and tile says is tested in Rust; this checks the
+// wiring: the page head, where a row opens, the reads.
+const vrun = (text, tone = "plain") => ({ text: shown("note", text), tone });
+const vsum = (keys, n, states = [{ name: "all", n }]) => ({ q: "", state: "", sort: "", dir: "desc", total: n, shown: n, states, facets: [],
+  columns: keys.map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc" })) });
+const vtable = (pre, id, name, keys, rows, o = {}) => ({ kind: "table", pre, id, hint: "search", head: { name: shown("title", name), count: String(rows.length), tone: o.tone || "plain" },
+  cols: keys.map((key) => ({ key, name: key })), rows, view: vsum(keys, rows.length, o.states), ...(o.empty ? { empty: shown("note", o.empty) } : {}) });
+const LAD_KEYS = ["project", "type", "stage", "next", "met", "failing", "filed"];
+const ladRow = (key, fail) => ({ key, cells: [{ v: key.split("/")[1], href: `#projects/${encodeURIComponent(key + "/stage")}` }, { v: "game" }, { v: "dev" }, { v: "alpha" }, { v: "3/5" },
+  { v: String(fail), tone: fail ? "bad" : "plain", more: fail ? [vrun("4 todo", "dim")] : [] }, { v: "2/1" }] });
+const ladder = (o = {}) => ({ failing: o.failing ?? 1, page: [{ id: "stages", parts: [
+  { kind: "tiles", tiles: [{ label: shown("name", "GATE"), value: shown("name", "warn"), hue: "c-other", tone: "warn", sub: [vrun("report only until 2026-11-19 (in 6 days)", "dim")] }] },
+  { kind: "line", runs: [vrun("Read from", "dim"), vrun("stages.md")] },
+  vtable("l", "p-lad", "Projects by stage", LAD_KEYS, o.rows || [ladRow("bnb/busy", 2), ladRow("personal/odd", 0)], { tone: (o.failing ?? 1) ? "bad" : "plain", states: [{ name: "all", n: 2 }, { name: "failing", n: 1 }] }),
+] }] });
+const reqs = () => ({ page: [{ id: "requirements", parts: [
+  vtable("r", "p-req", "Requirements", ["stage", "applies", "requirement", "check", "by"],
+    [{ cells: [{ v: "dev" }, { v: "base" }, { v: "CI runs on <every> PR" }, { v: "test", tip: "`ci-green`" }, { v: "fix-ci" }] }]),
+] }] });
 const drawLadder = async (l) => {
   ctx.answers = { "/api/stages": l, "/api/stages/requirements": reqs(), "/api/projects": list() };
   vm.runInContext(`pCount.ladder = null; st.tab = "projects"; st.arg = "ladder"; st.views.projects = ""; pst.open = null; ladst.data = null; reqst.data = null; queryStale("/api/stages"); queryStale("/api/stages/requirements"); renderProjects(); pRead();`, ctx);
   await settle(); await settle();
   return { stages: box("p-lstages").innerHTML, reqs: box("p-lreqs").innerHTML };
 };
+// A click on the row `key` inside the box `id` (projects.js's click handler).
+const clickRow = (id, key) => {
+  const tr = { id: "", dataset: { key }, closest: (sel) => (sel.includes(" tr[data-key]") ? tr : sel === `#${id}` ? {} : null) };
+  for (const f of box("projects").on.click) f({ type: "click", target: tr, preventDefault() {} });
+};
 
-test("Ladder: the gate, filer and kinds lines, projects failing in red, a check that could not run, the requirements", async () => {
+test("Ladder: the page head over hub-core's tiles, Projects by stage and the Requirements, the strip counting what fails", async () => {
   const { stages, reqs: r } = await drawLadder(ladder());
-  assert.match(stages, /^<div id="p-lad-head"><div class="kb-phead"><h2 class="sec">Ladder<\/h2><\/div><h2 class="sec bad" id="sec-stages">/, "the page head, then the stages section's");
-  assert.match(stages, /<h2 class="sec bad" id="sec-stages">Projects by stage <span class="n">2<\/span><\/h2>/, "a failing project reddens the head");
-  assert.match(stages, /<div class="cline vital warn"><b>Gate<\/b> report only until 2026-11-19 \(in 6 days\)<\/div>/);
-  assert.match(stages, /<div class="cline vital bad"><b>Filer<\/b> <a href="#schedules\?q=name:=project-index">last 04:30 today: 2 filed<\/a>/);
-  assert.match(stages, /<b>Kinds<\/b> on fix feat; off legal/);
-  assert.match(stages, /<code>stages.md<\/code>/, "the doc by its name, no local path");
-  assert.match(stages, /data-open="bnb\/busy" data-inner="stage">.*<td class="n bad"[^>]*>2 <span class="muted">4 todo<\/span><\/td>/s, "failing is red, not-yet rows are a TODO");
-  assert.match(stages, /<td class="n bad" title="no such stage">not read<\/td>/, "a check that could not run says so, never zero");
-  assert.match(box("p-strip").innerHTML, /data-itab="ladder" class="on"[^>]*>Ladder <span class="muted">2<\/span>/);
-  assert.match(r, /<h2 class="sec" id="sec-requirements">Requirements <span class="n">2<\/span><\/h2>/);
-  assert.match(r, /<td title="`ci-green`">test<\/td><td>fix-ci<\/td>/);
-  assert.match(r, /<td>game store<\/td>.*<td class="warn" title="human">human<\/td><td>-<\/td>/s);
+  assert.match(stages, /^<div id="p-lad-head"><div class="kb-phead"><h2 class="sec">Ladder<\/h2><\/div>/, "the page head, then hub-core's parts");
+  assert.match(stages, /<span class="tl">GATE<\/span><span class="tv">warn<\/span>/, "the gate is a state tile");
+  assert.match(stages, /Read from.*stages\.md/s);
+  assert.match(stages, /<h3 class="sec bad">Projects by stage <span class="n">2<\/span>/, "a failing project reddens the head");
+  assert.match(stages, /<tr class="click" data-key="bnb\/busy"><td><a href="#projects\/bnb%2Fbusy%2Fstage">busy<\/a><\/td>/, "a project opens its Stage page");
+  assert.match(box("p-strip").innerHTML, /data-itab="ladder" class="on"[^>]*>Ladder <span class="muted">1<\/span>/);
+  assert.match(r, /Requirements <span class="n">1<\/span>/);
   assert.match(r, /CI runs on &lt;every&gt; PR/);
-  // NEGATIVE CONTROL: nothing failing, a plain head and no red cell.
-  const calm = await drawLadder(ladder({ failing: 0, rows: [{ ...ladder().rows[0], fail: 0, todo: 0, state: "met" }] }));
-  assert.match(calm.stages, /<h2 class="sec" id="sec-stages">/);
-  assert.doesNotMatch(calm.stages, /class="n bad"/);
+  // NEGATIVE CONTROL: nothing failing, a plain head and a zero on the strip.
+  const calm = await drawLadder(ladder({ failing: 0, rows: [ladRow("bnb/busy", 0)] }));
+  assert.match(calm.stages, /<h3 class="sec">Projects by stage/);
+  assert.match(box("p-strip").innerHTML, /data-itab="ladder" class="on"[^>]*>Ladder <span class="muted">0<\/span>/);
 });
 
 test("Ladder: a project row opens its Stage page; a new stages.json re-reads both tables only while they show", async () => {
@@ -939,7 +955,7 @@ test("Ladder: a project row opens its Stage page; a new stages.json re-reads bot
   await settle(); await settle();
   assert.deepEqual(ctx.sent.map((s) => s.u).sort(), ["/api/stages", "/api/stages/requirements"]);
   ctx.answers["/api/projects/busy/page"] = "not read here";
-  vm.runInContext(`pOpenAt({ dataset: { open: "bnb/busy", inner: "stage" } });`, ctx);
+  clickRow("p-lstages", "bnb/busy");
   assert.equal(vm.runInContext(`st.arg`, ctx), "bnb/busy/stage");
   ctx.sent = [];
   vm.runInContext(`TABS.projects.onEvent({ kind: "stages" });`, ctx);
@@ -1002,7 +1018,7 @@ test("a project's page has the work tabs, then one Departments tab with a chip p
   assert.match(legal, /^<div data-pdp="legal" hidden><div class="muted qstats">Is Legal in hand\?<\/div>/);
   assert.match(legal, /<h2 class="sec bad" id="sec-p-legal-needs">Needs you <span class="n">1<\/span><\/h2><div class="kb-card"><div class="bad">privacy policy: no privacyUrl in game.json<\/div>/);
   assert.match(legal, /id="sec-p-legal-checks">Checklist <span class="n">1 of 2<\/span><\/h2><div data-plist="checks"><\/div>/, "the checklist is the shared table's");
-  assert.match(legal, /id="sec-p-legal-numbers">Numbers <span class="n">1<\/span>.*<b>reviews<\/b> 3 store reviews.*trends in Grafana/s);
+  assert.match(legal, /id="sec-p-legal-numbers">Numbers <span class="n">1<\/span><\/h2><div class="kb-card"><div class="kb-tiles roomy"><div class="kb-tile"[^>]*><span class="tl">reviews<\/span><span class="tv">3 store reviews<\/span><\/div><\/div><div class="cline">.*trends in Grafana/s, "each number a tile, its metric the label");
   assert.match(legal, /id="sec-p-legal-pipes">Pipelines <span class="n">1<\/span><\/h2><div data-plist="pipes"><\/div>/, "the pipelines are the shared table's");
   assert.match(chip("analytics"), /^<div data-pdp="analytics"><div class="muted qstats">.*<div class="kb-card muted">Nothing\.<\/div>.*no kb_project_number series for it.*No pipeline in departments.tsv feeds Analytics\./s, "an empty department says so, section by section");
   const mk = chip("marketing");
@@ -1100,20 +1116,16 @@ test("the list's project names are links to their pages, and a click on one is l
   assert.equal(vm.runInContext(`pst.open`, ctx), null, "the href navigates; the row's own open does not run too");
 });
 
-// hub_core::departments' grid, as /api/coverage sends it.
-const coverage = () => ({
-  rows: [
-    { key: "bnb/demo", profile: "bnb", name: "demo", type: "game", stage: "beta", cells: { product: "off", engineering: "off", ops: "off", design: "off", analytics: "off", marketing: "off", legal: "red", support: "amber", money: "ok" },
-      tones: { product: "neutral", engineering: "neutral", ops: "neutral", design: "neutral", analytics: "neutral", marketing: "neutral", legal: "bad", support: "warn", money: "ok" } },
-    { key: "personal/home-config", profile: "personal", name: "home-config", type: "infra", stage: "beta", cells: { engineering: "ok", ops: "amber" }, tones: { engineering: "ok", ops: "warn" } },
-  ],
-  head: "1 red cell  |  2 amber cells  |  8 off cells", says: [], red: 1, amber: 2, off: 8, failing: 1,
-  departments: [["product", "Product"], ["engineering", "Engineering"], ["ops", "Ops"], ["design", "Design"], ["analytics", "Analytics"], ["marketing", "Marketing"], ["legal", "Legal"], ["support", "Support"], ["money", "Money"]],
-  table: { ...listTable([]), total: 2, shown: 2, legend: shown("note", "red: a required department has a gap"), links: [{ project: "#projects/bnb%2Fdemo", legal: "#projects/bnb%2Fdemo%2Fdepartments%2Flegal" }, { project: "#projects/personal%2Fhome-config" }],
-    columns: ["project", "type", "stage", "product", "engineering", "ops", "design", "analytics", "marketing", "legal", "support", "money"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })) },
-});
+// hub_core::departments::page's Coverage, as /api/coverage sends it.
+const COV_KEYS = ["project", "type", "stage", "product", "engineering", "ops", "design", "analytics", "marketing", "legal", "support", "money"];
+const coverage = () => ({ page: [{ id: "coverage", parts: [
+  { ...vtable("c", "p-cv", "Coverage", COV_KEYS, [
+    { key: "bnb/demo", cells: [{ v: "demo", href: "#projects/bnb%2Fdemo" }, { v: "game" }, { v: "beta" }, ...Array(6).fill({ v: "off", tone: "dim" }),
+      { v: "red", tone: "bad", href: "#projects/bnb%2Fdemo%2Fdepartments%2Flegal" }, { v: "amber", tone: "warn" }, { v: "ok", tone: "ok" }] },
+  ], { tone: "bad" }), cols: COV_KEYS.map((key, i) => ({ key, name: key, ...(i > 2 ? { pill: true } : {}) })), head: { name: shown("title", "Coverage"), count: "1", tone: "bad", says: shown("note", "1 red cell | 1 amber cell | 6 off cells") } },
+] }] });
 
-test("Coverage, under the Ladder's tables, is one row per typed project, a cell its department's word linked to that tab, infra with only its own cells, the head red when one is", async () => {
+test("Coverage, under the Ladder's tables, is hub-core's grid: a cell its department's word linked to that tab, a row opening the product", async () => {
   ctx.answers = { "/api/coverage": coverage(), "/api/stages": ladder(), "/api/stages/requirements": reqs(), "/api/projects": list() };
   ctx.sent = [];
   // The Ladder tests above read Coverage too: mark that kept read stale so this show reads again.
@@ -1121,11 +1133,15 @@ test("Coverage, under the Ladder's tables, is one row per typed project, a cell 
   await settle(); await settle();
   const cov = box("p-cov").innerHTML;
   assert.ok(ctx.sent.some((s) => s.u === "/api/coverage"), "Coverage reads only while the Ladder shows");
-  assert.match(cov, /<h2 class="sec bad" id="sec-coverage">Coverage <span class="n">1 red cell  \|  2 amber cells  \|  8 off cells<\/span><\/h2>/, "a section head under the Ladder's page head, not a page head of its own");
-  assert.match(cov, /data-open="bnb\/demo"><td><a class="tl" href="#projects\/bnb%2Fdemo">demo<\/a><\/td><td>game<\/td><td>beta<\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<td><a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal"><span class="cchip state bad">Red<\/span><\/a><\/td><td><span class="cchip state warn">Amber<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><\/tr>/);
-  assert.match(cov, /data-open="personal\/home-config"><td><a class="tl" href="#projects\/personal%2Fhome-config">home-config<\/a><\/td><td>infra<\/td><td>beta<\/td><td><span class="cchip state neutral">Off<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><td><span class="cchip state warn">Amber<\/span><\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<\/tr>/, "infra has engineering and ops cells and the rest off");
-  assert.match(cov, /red: a required department has a gap/);
+  assert.match(cov, /Coverage <span class="n">1<\/span>/, "a section head under the Ladder's page head, not a page head of its own");
+  assert.match(cov, /1 red cell \| 1 amber cell \| 6 off cells/);
+  assert.match(cov, /<tr class="click" data-key="bnb\/demo"><td><a href="#projects\/bnb%2Fdemo">demo<\/a><\/td>/);
+  assert.match(cov, /<a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal"><span class="cchip state bad">Red<\/span><\/a>/, "a department cell is its state pill, linked to its tab");
   assert.doesNotMatch(box("p-strip").innerHTML, /data-itab="coverage"/, "no inner tab of its own: one home, the Ladder");
+  ctx.answers["/api/projects/demo/page"] = "not read here";
+  clickRow("p-cov", "bnb/demo");
+  assert.equal(vm.runInContext(`st.arg`, ctx), "bnb/demo", "a Coverage row opens the product's page");
+  vm.runInContext(`pGo(null);`, ctx);
   // NEGATIVE CONTROL: on another inner tab Coverage is not read.
   ctx.sent = [];
   vm.runInContext(`st.arg = ""; renderProjects(); pRead();`, ctx);
@@ -1345,19 +1361,19 @@ test("an opened project's head shows its state pill and its merged PRs by hour, 
   // hub_core::boards::project_hours as sent: the grid's hours, this project's counts in them.
   let head = await open({ hours: [16, 17, 18], counts: [2, 0, 1], total: 3 });
   assert.match(head, /<span class="cchip state warn">At risk<\/span>/, "the state pill");
-  assert.match(head, /<div class="cline">merged today: 3<\/div>/);
+  assert.match(head, /<span class="tl">merged today<\/span><span class="tv">3<\/span>/, "the day's merges are a tile");
   assert.match(head, /data-key="h16" data-tip="16:00 2 merged"/);
   assert.match(head, /data-key="h17" data-tip="17:00 0 merged"/);
   assert.match(head, /data-key="h18" data-tip="18:00 1 merged"/);
   assert.match(head, /data-key="h9" data-tip="09:00 0 merged"/, "an hour outside the span is a zero column");
-  // A project that merged nothing today says so, and draws no strip.
+  // A project that merged nothing today says 0, and draws no strip.
   head = await open({ hours: [], counts: [], total: 0 });
-  assert.match(head, /merged today: nothing yet/);
+  assert.match(head, /<span class="tl">merged today<\/span><span class="tv">0<\/span>/);
   assert.doesNotMatch(head, /data-key="h16"/);
   // NEGATIVE CONTROL: no day record for today reads as not read, never as nothing merged.
   head = await open(null);
-  assert.match(head, /merged today: not read/);
-  assert.doesNotMatch(head, /nothing yet/);
+  assert.match(head, /<span class="tl">merged today<\/span><span class="tv">not read<\/span>/);
+  assert.doesNotMatch(head, /data-key="h16"/);
 });
 
 // The project's Changelog tab (changelog.js, the drawing the app page shares): any version of any
@@ -1436,4 +1452,202 @@ test("the server's fresh changelog is read once it is ready", async () => {
   vm.runInContext(`queryReady("changelog")`, ctx);
   await vm.runInContext(`projQ.settle()`, ctx);
   assert.deepEqual(clAsked(), [CL]);
+});
+
+// hub_core::task_page::TaskPage as sent: a row with a session and a PR.
+const taskPage = () => ({
+  id: "ar-1", link: "#projects/rows/ar-1", title: shown("title", "fix the <menu>"), state: "on a PR", since: "2h", needs: shown("note", "CI green"),
+  eta: shown("note", "~1h"), errors: [],
+  sections: [
+    { title: "Row", parts: [{ label: "Priority", text: shown("note", "high"), link: null, warn: false }, { label: "Size", text: shown("note", "m"), link: null, warn: false }] },
+    { title: "Work", parts: [{ label: "Session", text: shown("note", "s-1"), link: "#sessions/sessions/s-1", warn: false }] },
+    { title: "PRs, CI", parts: [{ label: "PR", text: shown("note", "o/r#7"), link: "https://github.com/o/r/pull/7", warn: false }, { label: "CI", text: shown("note", "red"), link: "#infra/runs?bq=pr:=o/r%237", warn: true }] },
+  ],
+});
+
+test("a row's address shows its task page in place of the list, and leaving it shows the list again", async () => {
+  ctx.answers["/api/task/page?k=ar-1"] = taskPage();
+  ctx.sent.length = 0;
+  vm.runInContext(`pst.open = null; st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; renderProjects(); pRead()`, ctx);
+  await vm.runInContext(`taskQ.settle()`, ctx);
+  vm.runInContext(`renderProjects()`, ctx);
+  const h = box("p-task").innerHTML;
+  assert.equal(box("p-task").hidden, false);
+  assert.equal(box("p-cards").hidden, true);
+  assert.ok(!ctx.sent.some((r) => r.u.startsWith("/api/projects")), "the list is not read under a task's page");
+  assert.match(h, /<h2 class="sec">fix the &lt;menu&gt;<\/h2>/, "the shared header escapes the title");
+  assert.match(h, /<b>ar-1<\/b>/, "line one names the row");
+  assert.match(h, /on a PR/);
+  assert.match(h, /lands<\/span> ~1h/);
+  assert.match(h, /href="https:\/\/github.com\/o\/r\/pull\/7"/, "line one links the PR");
+  assert.match(h, /needs: CI green \| priority high \| size m/, "line two");
+  assert.match(h, /Transcript/);
+  assert.match(h, /Screen/);
+  assert.match(h, /Newest run's log/);
+  assert.ok(!ctx.sent.some((r) => /\/api\/(transcript|screen|builds)/.test(r.u)), "the heavy parts read only when opened");
+  vm.runInContext(`st.page = ""; renderProjects()`, ctx);
+  assert.equal(box("p-task").hidden, true);
+});
+
+test("an opened transcript fold reads the session's newest events once", async () => {
+  ctx.answers["/api/transcript?t=s-1&limit=60"] = { start: 0, events: [] };
+  ctx.sent.length = 0;
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskRender()`, ctx);
+  await vm.runInContext(`taskOpen("tx:s-1")`, ctx);
+  await vm.runInContext(`taskOpen("tx:s-1")`, ctx);
+  assert.deepEqual(ctx.sent.map((r) => r.u).filter((u) => u.startsWith("/api/transcript")), ["/api/transcript?t=s-1&limit=60"]);
+  assert.match(vm.runInContext(`tkst.heavy["tx:s-1"].html`, ctx), /tkconvo/);
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("a failed heavy read is not read again by the redraw's toggle, only after the fold is shut", async () => {
+  ctx.answers["/api/transcript?t=s-2&limit=60"] = "gone";
+  ctx.sent.length = 0;
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"`, ctx);
+  const toggle = (open) => box("p-task").on.toggle[0]({ target: { open, dataset: { k: "tx:s-2" }, matches: () => true } });
+  const asked = () => ctx.sent.filter((r) => r.u.startsWith("/api/transcript?t=s-2")).length;
+  await vm.runInContext(`taskOpen("tx:s-2")`, ctx);
+  toggle(true); await settle();
+  assert.equal(asked(), 1, "the redrawn open fold does not read again");
+  toggle(false); toggle(true); await settle();
+  assert.equal(asked(), 2, "shut and opened again, it retries");
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("a read heavy fold is read fresh once it is shut and opened again", async () => {
+  ctx.answers["/api/transcript?t=s-3&limit=60"] = { start: 0, events: [] };
+  ctx.sent.length = 0;
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"`, ctx);
+  const toggle = (open) => box("p-task").on.toggle[0]({ target: { open, dataset: { k: "tx:s-3" }, matches: () => true } });
+  const asked = () => ctx.sent.filter((r) => r.u.startsWith("/api/transcript?t=s-3")).length;
+  await vm.runInContext(`taskOpen("tx:s-3")`, ctx);
+  toggle(true); await settle();
+  assert.equal(asked(), 1, "the redrawn open fold keeps its answer");
+  toggle(false); toggle(true); await settle();
+  assert.equal(asked(), 2, "shut and opened again, it reads fresh");
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("a heavy read that fails after the page moved to another task does not land on that task", async () => {
+  ctx.answers["/api/task/page?k=ar-2"] = { ...taskPage(), id: "ar-2" };
+  ctx.answers["/api/transcript?t=s-4&limit=60"] = "gone";
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskRender()`, ctx);
+  const read = vm.runInContext(`taskOpen("tx:s-4")`, ctx);
+  vm.runInContext(`st.page = "rows/ar-2"; taskRender()`, ctx);
+  await read;
+  assert.equal(vm.runInContext(`tkst.heavy["tx:s-4"]`, ctx), undefined, "ar-2's folds hold nothing of ar-1's read");
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("a fold shut while its read runs keeps nothing of it, so the next open reads fresh", async () => {
+  ctx.answers["/api/transcript?t=s-5&limit=60"] = { start: 0, events: [] };
+  ctx.sent.length = 0;
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskRender()`, ctx);
+  const toggle = (open) => box("p-task").on.toggle[0]({ target: { open, dataset: { k: "tx:s-5" }, matches: () => true } });
+  const read = vm.runInContext(`taskOpen("tx:s-5")`, ctx);
+  toggle(false);
+  await read;
+  assert.equal(vm.runInContext(`tkst.heavy["tx:s-5"]`, ctx), undefined, "the late read did not land in the shut fold");
+  toggle(true); await settle();
+  assert.equal(ctx.sent.filter((r) => r.u.startsWith("/api/transcript?t=s-5")).length, 2, "the reopen read again");
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("leaving a task's page and opening the same task again reads its folds fresh", async () => {
+  ctx.answers["/api/transcript?t=s-6&limit=60"] = { start: 0, events: [] };
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskRender()`, ctx);
+  await vm.runInContext(`tkst.open["tx:s-6"] = true; taskOpen("tx:s-6")`, ctx);
+  vm.runInContext(`st.page = ""; renderProjects(); st.page = "rows/ar-1"; taskRender()`, ctx);
+  assert.equal(vm.runInContext(`tkst.heavy["tx:s-6"]`, ctx), undefined, "no old read");
+  assert.equal(vm.runInContext(`tkst.open["tx:s-6"]`, ctx), undefined, "no old open fold");
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("a task transcript's step opens with its result after a session page cleared the step maps", async () => {
+  ctx.answers["/api/transcript?t=s-7&limit=60"] = { start: 0, events: [
+    { kind: "tool_use", id: "tu-1", name: "Bash", text: shown("note", "ls") },
+    { kind: "tool_result", id: "tu-1", text: shown("note", "file-a") },
+  ] };
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskRender()`, ctx);
+  await vm.runInContext(`taskOpen("tx:s-7")`, ctx);
+  vm.runInContext(`convoReset()`, ctx);
+  let added = "";
+  const row = { dataset: { sid: "tu-1" }, querySelector: () => null, insertAdjacentHTML: (_, h) => { added = h; } };
+  const btn = { closest: (sel) => (sel === "[data-step]" ? btn : sel === ".st" ? row : sel === "details" ? { dataset: { k: "tx:s-7" } } : null) };
+  box("p-task").on.click[0]({ target: btn });
+  assert.match(added, /file-a/);
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+const actionRow = () => ({ profile: "bnb", project: "demo", owner: "agent", id: "ar-1", sheet: "agent/sheet.md", raw: "- [ ] fix(ui): the menu #owner/agent", text: "the menu", priority: "high" });
+async function taskWithActions(actions, row = actionRow()) {
+  ctx.answers = { "/api/task/page?k=ar-1": { ...taskPage(), row, actions }, "/api/action/board-write": { output: "written" } };
+  ctx.sent = [];
+  vm.runInContext(`QUERY.delete("/api/task/page"); st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskLeave(); taskRender(); taskQ.read()`, ctx);
+  await vm.runInContext(`taskQ.settle()`, ctx);
+  vm.runInContext(`taskRender()`, ctx);
+}
+function taskClick(verb) {
+  const button = { dataset: { taskAction: verb, pending: "task-test:" + verb } };
+  box("p-task").on.click[0]({ target: { closest: (sel) => sel === "[data-task-action]" ? button : null } });
+}
+
+test("task header actions follow the row policy, including held, closed and missing rows", async () => {
+  for (const actions of [["start", "done", "drop", "prio", "edit"], ["done", "drop", "prio"], ["reopen"], []]) {
+    await taskWithActions(actions);
+    const html = box("p-task").innerHTML;
+    for (const verb of ["start", "done", "drop", "reopen", "prio"]) {
+      assert.equal(html.includes(`data-task-action="${verb}"`), actions.includes(verb), verb);
+    }
+    assert.doesNotMatch(html, /data-task-action="edit"/);
+  }
+  await taskWithActions(["start"], null);
+  assert.doesNotMatch(box("p-task").innerHTML, /data-task-action/);
+  taskClick("start");
+  assert.equal(ctx.sent.filter((s) => s.body).length, 0);
+});
+
+test("task Start writes the exact page row and refreshes it without a Board feed", async () => {
+  await taskWithActions(["start", "done", "drop", "prio"]);
+  vm.runInContext(`bst.feed = null`, ctx);
+  ctx.answers["/api/task/page?k=ar-1"] = { ...ctx.answers["/api/task/page?k=ar-1"], actions: ["done", "drop", "prio"] };
+  taskClick("start");
+  await settle();
+  await vm.runInContext(`taskQ.settle()`, ctx);
+  assert.deepEqual(lastWrite(), { verb: "start", profile: "bnb", project: "demo", owner: "agent", raw: actionRow().raw });
+  assert.match(box("p-task").innerHTML, /Queued: it starts when you are away/);
+  assert.doesNotMatch(box("p-task").innerHTML, /data-task-action="start"/);
+  assert.ok(ctx.sent.filter((s) => s.u === "/api/task/page?k=ar-1").length >= 2);
+});
+
+test("task dialogs reuse Board validation, exact targeting and outcome messages", async () => {
+  for (const [verb, kind, fields, extra] of [
+    ["done", "done", { how: "proof", in: "pr:7" }, { proof: "pr:7" }],
+    ["drop", "drop", { how: "why", in: "superseded" }, { why: "superseded" }],
+    ["reopen", "reopen", { in: "PR reverted" }, { id: "ar-1", why: "PR reverted" }],
+    ["prio", "priority", { prio: "low" }, { priority: "low" }],
+  ]) {
+    await taskWithActions([verb]);
+    taskClick(verb);
+    assert.equal(vm.runInContext(`bst.form.kind`, ctx), kind);
+    assert.match(box(`b-${kind}-body`).innerHTML, /the menu/);
+    submit(`b-${kind}`, fields);
+    await settle();
+    await vm.runInContext(`taskQ.settle()`, ctx);
+    assert.deepEqual(lastWrite(), { verb: kind, ...extra, profile: "bnb", project: "demo", owner: "agent", raw: actionRow().raw });
+    assert.equal(vm.runInContext(`tkst.bad`, ctx), false);
+  }
+});
+
+test("a refused task dialog keeps its input and refreshes the stale page", async () => {
+  await taskWithActions(["done"]);
+  ctx.answers["/api/action/board-write"] = "no exact row matches";
+  taskClick("done");
+  submit("b-done", { how: "proof", in: "pr:7" });
+  await settle();
+  await vm.runInContext(`taskQ.settle()`, ctx);
+  assert.match(box("b-done-msg").textContent, /no exact row matches/);
+  assert.equal(box("b-done-in").value, "pr:7");
+  assert.equal(vm.runInContext(`bst.form.kind`, ctx), "done");
+  assert.ok(ctx.sent.filter((s) => s.u === "/api/task/page?k=ar-1").length >= 2);
 });

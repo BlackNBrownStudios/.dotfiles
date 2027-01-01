@@ -4,8 +4,8 @@
 use super::rank::{dup, pick, Pick};
 use super::rewrite::{archive, compact, dump, md_files, supersede, Archive, Compact};
 use super::{chains, cut, parse, Doc, SHOWN};
-use crate::clock::today;
 use crate::text::say;
+use fleet_base::clock::today;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -433,7 +433,7 @@ fn cmd_fat(args: &[String]) -> i32 {
             let ob: usize = over.iter().map(|l| l.bytes).sum();
             let line = format!(
                 "{{\"file\":{},\"max\":{max},\"lessons\":{},\"over\":{},\"over_bytes\":{ob},\"bytes\":{total}}}\n",
-                crate::json::quote(&name),
+                fleet_base::json::quote(&name),
                 doc.ls.len(),
                 over.len()
             );

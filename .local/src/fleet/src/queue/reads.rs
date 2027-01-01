@@ -191,7 +191,7 @@ fn mine_items(s: &Setting) -> Result<Vec<Mine>, i32> {
 /// The caller's own session as an item records it, `<tmux server>:<session>` (core.sh own_session).
 pub(super) fn own_session() -> Option<String> {
     let tmux = std::env::var("TMUX").ok().filter(|t| !t.is_empty())?;
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("tmux")
             .args(["display-message", "-p", "#{session_name}"])
             .stdin(Stdio::null())
@@ -279,7 +279,7 @@ pub fn mine(args: &[String]) -> i32 {
     let sid = if o.only {
         o.sid.clone()
     } else {
-        std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default()
+        fleet_base::var("CLAUDE_CODE_SESSION_ID")
     };
     match mine_pick(&s, &o, &sid) {
         Ok(slug) => {

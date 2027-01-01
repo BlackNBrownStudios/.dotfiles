@@ -8,11 +8,6 @@
 //!
 //! - `triage-log-recent --recur N`: of log_lines' lines on stdin, log_recent's keys (`runner <name>`
 //!   and each signature its newest N runs logged).
-//! - `triage-verdict-at --state-dir DIR --key KEY`: runner_verdict_at, the epoch of the newest reading
-//!   runner or fix(logs) row KEY rests on: its runner's last-outcome in DIR, or the finish of the newest
-//!   run of log_lines' lines on stdin that logged its signature; nothing for any other row or unread.
-//! - `triage-unit-gone`: of failed_units' lines on stdin, `<unit> TAB <Result> TAB <why>` for each
-//!   unit with nothing left to fix but its failed state.
 //! - `triage-watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first
 //!   line is all digits, else nothing (a missing file too); exits 1 when the file cannot be read.
 //! - `triage-routed [--routes FILE] [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one
@@ -30,15 +25,16 @@
 
 use super::cli::{flags_only, known_flags, print, stdin_bytes, text_of, whole, Fail};
 use super::{routes, triage, watch};
-use crate::call::{need, Call};
+use fleet_base::call::{need, Call};
 use std::path::Path;
 
 /// Runs one of triage.rs's or watch.rs's ops; false for any other op.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         // by name: the other triage-* and watch-* ops (triage-route, watch-row, ...) are routes.rs's
-        "triage-log-recent" | "triage-verdict-at" | "triage-unit-gone" | "triage-watch-since"
-        | "triage-routed" | "triage-settings" => triage_op(c)?,
+        "triage-log-recent" | "triage-watch-since" | "triage-routed" | "triage-settings" => {
+            triage_op(c)?
+        }
         "watch-level" | "watch-stale" | "watch-uncovered" | "watch-quarantined" => watch_op(c)?,
         _ => return Ok(false),
     }
@@ -57,7 +53,7 @@ fn words<'a>(c: &'a Call, min: usize, max: usize, known: &[&str]) -> Result<&'a 
 /// An epoch word, now for an empty or missing one (`${3:-$(date +%s)}`).
 fn now_word(c: &Call, i: usize) -> Result<i64, String> {
     match c.words.get(i).map(String::as_str) {
-        None | Some("") => Ok(crate::clock::now()),
+        None | Some("") => Ok(fleet_base::clock::now()),
         Some(w) => w.parse().map_err(|_| format!("{}: {w} is no epoch", c.op)),
     }
 }
@@ -146,19 +142,6 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
             let recur = whole::<usize>(c, "--recur")?;
             return print(&triage::logs(&stdin_bytes()?, recur).recent(recur));
         }
-        "triage-verdict-at" => {
-            flags_only(c, &["--state-dir", "--key"])?;
-            let (sd, key) = (need(c, "--state-dir")?, need(c, "--key")?);
-            return print(&triage::verdict_at(
-                Path::new(sd),
-                key.as_bytes(),
-                &stdin_bytes()?,
-            ));
-        }
-        "triage-unit-gone" => {
-            flags_only(c, &[])?;
-            triage::units_gone(&text_of(None)?)
-        }
         "triage-watch-since" => {
             flags_only(c, &["--watch-state", "--watch"])?;
             let (state, w) = (need(c, "--watch-state")?, need(c, "--watch")?);
@@ -182,8 +165,8 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::super::cli::{run, EX_USAGE};
-    use crate::call::Call;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::call::Call;
+    use fleet_base::test_util::{write, Scratch};
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())

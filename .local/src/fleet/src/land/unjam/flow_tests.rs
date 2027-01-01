@@ -3,9 +3,9 @@
 //! agent-land binary over a gh stub on PATH for the same verdicts. Its Ctrl-C case stays there: it needs a real signal.
 
 use super::main;
-use crate::call::strs;
 use crate::pr_ci::Settings;
-use crate::test_util::calls::Script;
+use fleet_base::call::strs;
+use fleet_base::test_util::calls::Script;
 
 /// The human at their own terminal, an agent's session, and the human's own Claude session.
 const HUMAN: &str = r#"{"kind":"human"}"#;
@@ -23,7 +23,27 @@ const E502: &str = "gh: Server Error (HTTP 502)\n";
 /// the bypass opened, and the read after it closed.
 const FORCED: [(u32, &str); 5] = [(0, "[]"), (0, "[]"), (0, "[]"), (1, OURS), (0, "[]")];
 
-/// PR N as gh pr view answers it: open, green on the required gate and reviewed, unless EDIT changes it.
+/// The suite's runs on a head, newest first. Its own: green, red, red with its gate green, and one still going. By hand:
+/// green and red.
+const OWN: &str = r#"{"id":"1","event":"pull_request","conclusion":"success"}"#;
+const OWN_RED: &str = r#"{"id":"2","event":"pull_request","conclusion":"failure"}"#;
+const OWN_GATE_OK: &str = r#"{"id":"4","event":"pull_request","conclusion":"failure"}"#;
+const OWN_GOING: &str = r#"{"id":"5","event":"pull_request","conclusion":null}"#;
+const FULL: &str = r#"{"id":"6","event":"workflow_dispatch","conclusion":"success"}"#;
+const FULL_RED: &str = r#"{"id":"7","event":"workflow_dispatch","conclusion":"failure"}"#;
+/// One read of the suite's runs on a head.
+type Runs = &'static [&'static str];
+/// The jobs of each own run, by its id.
+const JOBS: [(&str, &str); 4] = [
+    ("1", r#"{"name":"gate","conclusion":"success"}"#),
+    ("2", r#"{"name":"gate","conclusion":"failure"}"#),
+    (
+        "4",
+        "{\"name\":\"base\",\"conclusion\":\"cancelled\"}\n{\"name\":\"gate\",\"conclusion\":\"success\"}",
+    ),
+    ("5", r#"{"name":"image","conclusion":"success"}"#),
+];
+
 #[derive(Clone)]
 struct Pr {
     state: &'static str,
@@ -75,6 +95,9 @@ struct Repo {
     /// Each PR's own commits (one JSON object a line) and the files it changes, when not the plain default.
     commits: Vec<(&'static str, &'static str)>,
     files: Vec<(&'static str, &'static str)>,
+    /// Each read in order of the suite's runs on a PR's head, newest run first, or "404" in a repo without it; else a
+    /// full run and its own, both green.
+    runs: Vec<(&'static str, Vec<Runs>)>,
     /// Each PR's queue entry reads in order: whether it is in the queue.
     queued: Vec<(&'static str, Vec<bool>)>,
     /// The place reads in order: who may bypass the ruleset, and the list of them.
@@ -96,6 +119,7 @@ impl Repo {
             prs: vec![("7", vec![Pr::of("7")]), ("8", vec![Pr::of("8")])],
             commits: vec![],
             files: vec![],
+            runs: vec![],
             queued: vec![],
             place: FORCED.to_vec(),
             jobs: "",
@@ -112,6 +136,27 @@ impl Repo {
         self
     }
 
+    /// The files PR N changes, and the suite's runs on its head.
+    fn changes(&self, s: &Script, n: &str) {
+        let files = self.files.iter().find(|(m, _)| *m == n);
+        s.ok(
+            &format!("pulls/{n}/files"),
+            files.map_or("docs/a.md", |(_, f)| *f),
+        );
+        let needle = format!("workflows/tests.yml/runs?head_sha=head{n}&");
+        let reads = self.runs.iter().find(|(m, _)| *m == n);
+        for list in reads.map_or(&vec![&[FULL, OWN] as Runs], |(_, l)| l) {
+            match *list {
+                ["404"] => s.on(&needle, 1, "", "gh: Not Found (HTTP 404)\n"),
+                ["unread"] => s.ok(&needle, ""),
+                runs => s.ok(&needle, &format!("[{}]", runs.join(","))),
+            };
+        }
+        for (id, jobs) in JOBS {
+            s.ok(&format!("actions/runs/{id}/jobs?"), jobs);
+        }
+    }
+
     fn script(&self) -> Script {
         let s = Script::new();
         for (n, reads) in &self.prs {
@@ -124,11 +169,7 @@ impl Repo {
                 &format!("pulls/{n}/commits"),
                 commits.map_or(&own, |(_, c)| *c),
             );
-            let files = self.files.iter().find(|(m, _)| m == n);
-            s.ok(
-                &format!("pulls/{n}/files"),
-                files.map_or("docs/a.md", |(_, f)| *f),
-            );
+            self.changes(&s, n);
             let queued = self.queued.iter().find(|(m, _)| m == n);
             for q in queued.map_or(&vec![false], |(_, q)| q) {
                 let e = format!(
@@ -275,6 +316,9 @@ fn no_yes_no_change_an_n_and_a_closed_stdin() {
         assert_eq!(unjam(&["7"]), 1, "{answer:?}");
         assert!(said(&s, "nothing was changed"));
         assert_eq!(s.count("tty Merge #7 now?"), 1);
+        // the price comes before the question, and reads the front build no second time
+        assert!(says(&s, "A forced merge restarts every build in flight"));
+        assert_eq!(s.count("check-runs"), 1);
         assert!(steps(&s).is_empty());
     }
 }
@@ -294,6 +338,8 @@ fn an_agent_and_the_humans_own_claude_session_are_refused_and_given_the_humans_c
             "{:?}",
             s.said()
         );
+        // an agent hands the price over with the command
+        assert!(says(&s, "A forced merge restarts every build in flight"));
         assert_eq!(unjam(&["--close"]), 1);
         assert!(says(
             &s,
@@ -422,6 +468,7 @@ fn a_pr_that_merges_outside_history_and_a_red_one_that_changes_ci_stay_out_even_
         "{\"sha\":\"x\",\"parents\":[\"base1\"]}\n{\"sha\":\"head7\",\"parents\":[\"base2\",\"x\"]}",
     )];
     r.files = vec![("8", "docs/a.md\n.github/workflows/tests.yml")];
+    r.runs = vec![("8", vec![&[OWN_RED] as Runs])];
     let s = r.script();
     assert_eq!(unjam(&["--anyway", "7", "--anyway", "8"]), 1);
     assert!(says(
@@ -430,8 +477,137 @@ fn a_pr_that_merges_outside_history_and_a_red_one_that_changes_ci_stay_out_even_
     ));
     assert!(says(
         &s,
-        "#8 pr 8: skipped, it changes CI (.github/workflows/tests.yml) and its required check has not passed"
+        "#8 pr 8: skipped, it changes CI (.github/workflows/tests.yml) and its own run of tests.yml has not passed"
     ));
+    assert!(steps(&s).is_empty());
+}
+
+/// #8 changes CI, its required check reads CHECK, and each read of the suite's runs on its head is the next of READS.
+fn ci_change_at(check: &'static str, reads: &[Runs]) -> Script {
+    let mut r = Repo::new().pr(
+        "8",
+        vec![Pr {
+            conclusion: check,
+            ..Pr::of("8")
+        }],
+    );
+    r.files = vec![("8", ".github/workflows/main-bins.yml")];
+    r.runs = vec![("8", reads.to_vec())];
+    r.script()
+}
+
+fn ci_change(reads: &[Runs]) -> Script {
+    ci_change_at("SUCCESS", reads)
+}
+
+const MERGED: [&str; 3] = ["bypass on", "merge 8 sha=head8", "bypass off"];
+
+#[test]
+fn a_green_pr_that_changes_ci_needs_a_full_run_on_its_head_or_anyway() {
+    {
+        let s = ci_change(&[&[OWN]]);
+        assert_eq!(unjam(&["8"]), 1);
+        assert!(says(&s, "#8 pr 8: skipped, no full run passed on its head"));
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = ci_change(&[&[OWN]]);
+        assert_eq!(unjam(&["--anyway", "8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+    let s = ci_change(&[&[FULL, OWN]]);
+    assert_eq!(unjam(&["8"]), 0);
+    assert_eq!(steps(&s), MERGED);
+}
+
+/// The merge skips the queue's full test for every PR, not only one that changes CI: a docs-only PR green on the set a
+/// PR runs waits for a full run on its exact head, or --anyway.
+#[test]
+fn a_green_pr_that_changes_no_ci_needs_a_full_run_on_its_head_or_anyway() {
+    let plain = |reads: Runs| {
+        let mut r = Repo::new();
+        r.runs = vec![("8", vec![reads])];
+        r.script()
+    };
+    {
+        let s = plain(&[OWN]);
+        assert_eq!(unjam(&["8"]), 1);
+        assert!(says(&s, "#8 pr 8: skipped, no full run passed on its head"));
+        assert!(says(&s, "(to merge it all the same: --anyway 8)"));
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = plain(&[FULL_RED, OWN]);
+        assert_eq!(unjam(&["8"]), 1);
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let s = plain(&[OWN]);
+        assert_eq!(unjam(&["--anyway", "8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+    let s = plain(&[FULL, OWN]);
+    assert_eq!(unjam(&["8"]), 0);
+    assert_eq!(steps(&s), MERGED);
+}
+
+/// The run by hand skips the secret scan, and its green `gate` is the one the PR's checks show: beside a red own run,
+/// on a head GitHub made no pull request run for, and beside an own run still going.
+#[test]
+fn a_green_run_by_hand_never_stands_in_for_the_prs_own_run() {
+    let cases: [Runs; 3] = [&[FULL, OWN_RED], &[FULL], &[FULL, OWN_GOING]];
+    for runs in cases {
+        let s = ci_change(&[runs]);
+        assert_eq!(unjam(&["--anyway", "8"]), 1);
+        assert!(says(
+            &s,
+            "#8 pr 8: skipped, it changes CI (.github/workflows/main-bins.yml) and its own run of tests.yml has not passed"
+        ));
+        assert!(steps(&s).is_empty());
+    }
+}
+
+/// GitHub shows one check per name, so a red run by hand hides the PR's own green `gate`; and the PR's own run is red
+/// when a job its `gate` does not need fails. Neither shuts the PR out: --anyway still merges it.
+#[test]
+fn a_green_own_gate_is_never_shut_out_by_a_red_run_by_hand_or_a_job_it_does_not_need() {
+    {
+        let s = ci_change_at("FAILURE", &[&[FULL_RED, OWN]]);
+        assert_eq!(unjam(&["8"]), 1);
+        assert!(says(&s, "(to merge it all the same: --anyway 8)"));
+        assert!(steps(&s).is_empty());
+    }
+    for (check, runs) in [
+        ("FAILURE", &[FULL_RED, OWN] as Runs),
+        ("SUCCESS", &[OWN_GATE_OK] as Runs),
+    ] {
+        let s = ci_change_at(check, &[runs]);
+        assert_eq!(unjam(&["--anyway", "8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+}
+
+#[test]
+fn an_own_run_that_turns_red_after_the_yes_stops_the_merge() {
+    let s = ci_change(&[&[FULL, OWN], &[FULL, OWN_RED]]);
+    assert_eq!(unjam(&["--anyway", "8"]), 1);
+    assert!(said(&s, "#8 pr 8: ready"));
+    assert!(says(
+        &s,
+        "#8: NOT merged, it changes CI (.github/workflows/main-bins.yml) and its own run of tests.yml has not passed"
+    ));
+    assert_eq!(steps(&s), ["bypass on", "bypass off"]);
+}
+
+#[test]
+fn a_repo_without_the_suite_asks_for_no_full_run_and_an_unread_list_merges_nothing() {
+    {
+        let s = ci_change(&[&["404"]]);
+        assert_eq!(unjam(&["8"]), 0);
+        assert_eq!(steps(&s), MERGED);
+    }
+    let s = ci_change(&[&["unread"]]);
+    assert_eq!(unjam(&["--anyway", "8"]), 1);
     assert!(steps(&s).is_empty());
 }
 
@@ -509,7 +685,7 @@ fn a_head_that_moves_or_a_ci_change_whose_check_runs_again_after_it_was_shown_is
         ));
         assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
     }
-    // the same head, green when shown, and its gate runs again during #7's merge
+    // the same head, its checks and a full run green when shown, and its gate runs again during #7's merge
     let again = Pr {
         status: "IN_PROGRESS",
         conclusion: "",
@@ -517,12 +693,13 @@ fn a_head_that_moves_or_a_ci_change_whose_check_runs_again_after_it_was_shown_is
     };
     let mut r = Repo::new().pr("8", vec![Pr::of("8"), again]);
     r.files = vec![("8", "tests/run.sh")];
+    r.runs = vec![("8", vec![&[FULL, OWN] as Runs, &[FULL, OWN_GOING]])];
     let s = r.script();
     assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
     assert!(said(&s, "#8 pr 8: ready"));
     assert!(says(
         &s,
-        "#8: NOT merged, it changes CI (tests/run.sh) and its required check has not passed"
+        "#8: NOT merged, it changes CI (tests/run.sh) and its own run of tests.yml has not passed"
     ));
     assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
 }

@@ -29,7 +29,7 @@
 #
 # The OTEL_LOG_* lines below put real prompt and response text into ClickHouse. That is
 # fine for a self-hosted Langfuse on the home LAN and NOT fine anywhere else: work
-# sessions on the corporate VDI must never export. `getent hosts hp-victus` is the only
+# sessions on the corporate VDI must never export. hp-victus resolving to its home address (`_ct_home_answers`) is the only
 # thing enforcing that. Extracting this block does not relax it — every consumer gets the
 # same guard precisely because there is now one copy of it.
 #
@@ -39,8 +39,9 @@
 # telemetry stays off, which is the intent. That timeout matters even more on the headless
 # path: a runner fires every 12 minutes, and an 8s stall on each would be permanent.
 # A cut lookup (rc 124) is asked once more: one stalled lookup kept a queue session dark for its whole
-# 98 minutes (2026-12-22, ar-11353). The second answer counts only when it is the home address, since a
-# resolver on another network may by then have cached what it was too slow to say the first time.
+# 98 minutes (2026-12-22, ar-11353). Either answer counts only when it holds the home address: a resolver
+# on another network can answer the name too (a search domain, a wildcard record, or a cached answer it
+# was too slow to give the first time), and any answer turned the export on before ar-12654.
 
 # The labels are computed in Rust (`agent-core telemetry`, the fleet crate's core_cli/telemetry.rs). Its agent-core is the one beside this lib (its
 # checkout's .local/bin link to the release build), never PATH's, found once at source time.
@@ -82,16 +83,19 @@ case "$CLAUDE_AUTO_DROP_TOOLS" in *[!A-Za-z0-9_,]* | ,* | *, | *,,*)
     echo "claude-telemetry: CLAUDE_AUTO_DROP_TOOLS is not a comma list of tool names: $CLAUDE_AUTO_DROP_TOOLS; dropping none" >&2
     CLAUDE_AUTO_DROP_TOOLS= ;; esac
 
-# _ct_home_answers: hp-victus resolves within 0.3s to CC_OTLP_ADDR, its address in the private
-# command-center env. No address there: rc 1, and telemetry stays off.
+# _ct_home_answers: hp-victus resolves within 0.3s, asked once more when that lookup is cut, to CC_OTLP_ADDR,
+# its address in the private command-center env. Any IPv4 address of the answer counts, since on hp-victus
+# itself the name lists every local address (nss-myhostname), link-local IPv6 first under `getent hosts`.
+# No address configured: rc 1 with no lookup, and telemetry stays off.
 _ct_home_answers() {
-    local home got
+    local home got ask=(timeout 0.3 getent ahostsv4 hp-victus)
     # shellcheck source=/dev/null
     home="$(. "$HOME/.config/command-center/env" 2>/dev/null && printf '%s' "${CC_OTLP_ADDR:-}")"
-    [ -n "$home" ] && got="$(timeout 0.3 getent hosts hp-victus 2>/dev/null)" && [ "${got%%[[:space:]]*}" = "$home" ]
+    [ -n "$home" ] && got="$("${ask[@]}" 2>/dev/null)" || { [ $? = 124 ] && got="$("${ask[@]}" 2>/dev/null)"; } || return 1
+    case $'\n'$got in *$'\n'"$home"[[:space:]]*) ;; *) return 1 ;; esac
 }
 
-if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1 || { [ $? = 124 ] && _ct_home_answers; }; then
+if _ct_home_answers; then
     export CLAUDE_CODE_ENABLE_TELEMETRY=1
     export OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318
     export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
@@ -133,7 +137,7 @@ if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1 || { [ $? = 124 ] && _ct_h
     # actually costing me" — stays unanswerable even with the metrics flowing.
     # `agentctl.runner` names which runner spent it (agentctl@.service sets AGENTCTL_NAME), so
     # Costs can show $ per runner. Dropped when unset, so nothing else carries one.
-    # `project` (the canonical name project-name.sh gives the directory Claude starts in, as
+    # `project` (the canonical name `agent-core project for-path` gives the directory Claude starts in, as
     # every hook names it) is added per launch by claude_telemetry_launch, which the .ai-rc
     # claude and cl wrappers call, and never exported here. This env is inherited by everything
     # the shell starts, a tmux server included, so a project resolved now would label a session

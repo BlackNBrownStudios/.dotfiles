@@ -2,7 +2,7 @@
 //! (tests/lint.sh rule 18): the triage settings, the route table (`TRIAGE_ROUTES`) and the files a
 //! triage pass rewrites. bench/routes.rs re-exports the table and the settings for its callers.
 
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -116,14 +116,14 @@ pub const SETTINGS: [(&str, &str); 11] = [
     // needs its rule's `for:` to fire again. measured: 330 of home-config's 338 rules wait 70m or less (2026-12-22)
     ("TRIAGE_ALERT_BLIND_HOLD", "5400"),
     // seconds a cleared cause stays clear before triage closes its check(alert) or check(watch) row (settle.rs,
-    // triage_retire). measured: 69 of 169 machine-row reopens 12-16..12-23 came under 60m after the close (ar-11671)
+    // fleet-triage's retire (src/triage/retire.rs)). measured: 69 of 169 machine-row reopens 12-16..12-23 came under 60m after the close (ar-11671)
     ("TRIAGE_CLEAR_HOLD", "3600"),
     // the last readings of the alert watch (settle.rs)
     (
         "TRIAGE_ALERT_SEEN_FILE",
         "$HOME/.local/state/agentctl/triage-alert-seen",
     ),
-    ("BENCH_NOTES_CMD", "notes"), // the notes CLI watch_row_ok asks
+    ("BENCH_NOTES_CMD", "notes"), // the notes CLI the owned-row feed reads (routes/coverage.rs)
 ];
 
 /// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.

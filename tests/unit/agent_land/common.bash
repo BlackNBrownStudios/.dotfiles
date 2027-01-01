@@ -42,7 +42,7 @@ case "$1 $2" in
     # mergeable.seq: one answer per call, popped as read; then this head, mergeable
     q="$NOTES_FIXTURE/mergeable.seq"
     if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else echo '0123456789abcdef MERGEABLE'; fi ;;
-  # the base...head pair so_gh_pr_files diffs when GitHub cannot render the diff
+  # the base...head pair agent-core forge files diffs when GitHub cannot render the diff
   *baseRefOid,headRefOid*) printf '{"baseRefOid":"5eedbase5eedbase","headRefOid":"0123456789abcdef"}' | jq -r "${@: -1}" || exit 1 ;;
   # merged.at: when the PR merged
   *'--json mergedAt '*) cat "$NOTES_FIXTURE/merged.at" 2>/dev/null || echo 2026-11-11T08:39:08Z ;;
@@ -109,7 +109,7 @@ case "$1 $2" in
   case "$*" in
   # checks.live: head_checks_live's answer before the gate, live, stale or none (none when absent)
   *'"live"'*) cat "$NOTES_FIXTURE/checks.live" 2>/dev/null || echo none ;;
-  # checks.failed: the failed or cancelled names after a failed watch
+  # checks.failed: the failed or cancelled names after a failed watch, a JSON list
   *'"fail" or'*) cat "$NOTES_FIXTURE/checks.failed" ;;
   # checks.stale: the failed checks as JSON after a failed watch, and head_run_replaces' cancelled and failed ones ([] when absent)
   *'"fail"))'*) cat "$NOTES_FIXTURE/checks.stale" 2>/dev/null || echo '[]' ;;
@@ -134,7 +134,6 @@ EOF
   # review gate's item-tier read: a silent stub is no tier, where a missing one reads as tier 3.
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/fleet-dispatch"; chmod +x "$SANDBOX/bin/fleet-dispatch"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_START=0
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   # validate gate reads the repo's ask policy and a sandbox ask store (judge.rs work_level).
   export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md" AGENT_ASK_ROOT="$SANDBOX/asks"
   unset CLAUDE_CODE_SESSION_ID
@@ -170,7 +169,7 @@ rev-list)
   if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else cat "$NOTES_FIXTURE/behind"; fi ;;
 # no.checkout: run outside a checkout, where rev-parse --show-toplevel fails
 # toplevel: this checkout's root (/nowhere when absent); a -C <dir> other than . names a checkout root
-# (so_pr_dir's project checkout), which is its own toplevel, as real git answers
+# (forge_pr::pr_dir's project checkout), which is its own toplevel, as real git answers
 # (agent-land's own clone, under a clones/ dir, is a checkout)
 rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || [[ $PWD == */clones/* ]] || [ -f "$NOTES_FIXTURE/toplevel.of.$key" ] || { echo 'fatal: not a git repository' >&2; exit 128; }
   if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel.of.$key" 2>/dev/null || cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
@@ -231,6 +230,8 @@ archive) mkdir -p "$NOTES_FIXTURE/tree"; out=-; [ "$3" != -o ] || out=$4; tar -C
 # <merge base> HEAD is catch-up's own_files, which head.files below answers.
 diff) case "$*" in *' 5eedbase5eedbase HEAD') ;; *' --name-only '*)
   case "${*: -1}" in origin/main) cat "$NOTES_FIXTURE/base.diff" 2>/dev/null ;; *) echo .local/lib/judge.sh ;; esac; exit 0 ;; esac
+  # --no-renames -U0 --no-color is the overlay gate's read of the definitions a landing deletes (docs::gone); overlay.patch answers it
+  case "$*" in *' --no-renames -U0 --no-color '*) cat "$NOTES_FIXTURE/overlay.patch" 2>/dev/null; exit 0 ;; esac
   case "$*" in *' -U0 '*)
   case "$*" in *' 5eedbase5eedbase '*) ;; *) exit 1 ;; esac
   k=base; case "$*" in *' HEAD -- '*) k=head ;; esac
@@ -480,8 +481,8 @@ vitem() {
   [ $# -eq 0 ] || fm "$s" "$@"
 }
 merges() { grep -c 'pr merge' "$LOG" || true; }
-# review_json <state> <description> -> the head's one commit status, in pr-ci.sh's REVIEW_CONTEXT
+# review_json <state> <description> -> the head's one commit status, in agent-core pr_ci/defaults.conf REVIEW_CONTEXT
 review_json() {
-  jq -nc --arg s "$1" --arg d "$2" --arg c "$(sed -n 's/^export REVIEW_CONTEXT=//p' "$REPO_ROOT/.local/lib/pr-ci.sh")" \
+  jq -nc --arg s "$1" --arg d "$2" --arg c "$(sed -n 's/^REVIEW_CONTEXT=//p' "$REPO_ROOT/.local/src/fleet/src/pr_ci/defaults.conf")" \
     '[{state: $s, context: $c, description: $d}]' >"$NOTES_FIXTURE/review.json"
 }

@@ -24,7 +24,6 @@ load 'fleet_dispatch_run_harness_part2'
   assert_equal "$(qfield "$f" trainee)" ''
   assert_called 'srt --settings'
   assert_called 'fleet-dispatch direct-land d-two'
-  assert_not_called 'fleet-dispatch trainee-review d-two'
   assert_called '--lane trainee --by rule'
   # A one-point row is a trainee row, and the offer leaves the promoted pair out: kimi trains on it.
   agent-queue add --project game --slug d-one --priority urgent --tags tier1 "Fix the menu footer #size/s" >/dev/null
@@ -213,7 +212,7 @@ load 'fleet_dispatch_run_harness_part2'
   # NEGATIVE CONTROL: the probe answers and nothing marks the worker, so it takes the start.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   refute_output --partial 'earlier in this run'
-  # The probe answers, then the run's marker for the worker's dest appears (_fh_ssh, a call past the deadline).
+  # The probe answers, then the run's marker for the worker's dest appears (host_ssh.rs, a call past the deadline).
   echo 'kb@192.0.2.26' > "$NOTES_FIXTURE/ssh.wedge"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   assert_output --partial 'razer-laptop did not answer over ssh earlier in this run'
@@ -252,7 +251,7 @@ load 'fleet_dispatch_run_harness_part2'
 
 
 # ar-8162 review: two parallel hand starts both read the worker's count before either recorded its session.
-@test "a hand start --host waits on the worker's start lock and refuses when another hand start holds it (ar-8162)" {
+@test "a hand start --host takes the worker's start lock and refuses when another hand start holds it (ar-8162)" {
   game_ready
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
@@ -260,35 +259,14 @@ load 'fleet_dispatch_run_harness_part2'
   mkdir -p "$FLEET_DISPATCH_DIR/.start"
   exec 9>"$FLEET_DISPATCH_DIR/.start/host-razer-laptop.lock"
   flock -n 9
-  start_locks_now
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
+  DISPATCH_START_LOCK_WAIT=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
   exec 9>&-
   assert_failure
-  assert_output --partial 'start: another hand start on razer-laptop held its lock for 120s; fix-menu stays queued'
+  assert_output --partial 'start: another hand start on razer-laptop held its lock for 1s; fix-menu stays queued'
   assert_not_called 'wt new'
   [ -n "$(qitem queued fix-menu)" ] || fail "the refused hand start moved the item: $output"
 }
 
-
-# ar-2891: on 2026-11-24 razer-laptop sat at 1 live item while 92 heavy or plan items could only run here.
-@test "a heavy item goes to a worker that clones its repo and holds 2 of its units; with 1 free the worker refuses it" {
-  project game beta "$SANDBOX/repos/game"
-  WORKER_MEM=$(mem_slots 1) worker '2.0 16 1 50'
-  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  agent-queue add --project game --slug bake --priority high --weight heavy "Bake the lights" >/dev/null
-  # Negative control: the worker's memory holds one session, so the heavy item has no place.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'machine pace: bake'
-  assert_output --partial 'no fleet worker takes it'
-  assert_not_called 'wt new'
-  # With room for two it goes there, and takes both: the light item behind it finds the worker full.
-  WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50'
-  agent-queue add --project game --slug fix-menu --priority low "Fix the menu sides" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item bake on razer-laptop'
-  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: "
-  [ -n "$(qitem queued fix-menu)" ] || fail "a light item started on a worker the heavy start filled: $output"
-}
 
 
 @test "a plan item goes to a worker, which reads the plan from its store peer clone" {

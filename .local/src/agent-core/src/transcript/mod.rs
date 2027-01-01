@@ -19,8 +19,9 @@ mod test_util;
 mod time_use;
 mod usage;
 
-pub use ask::{asks_human_at, open_plan_at, open_question_at, Question};
+pub use ask::{asks_human_at, dialog_this_turn_at, open_plan_at, open_question_at, Question};
 pub use human::{human_said_at, HumanSaid};
+pub use prompt::queued_prompt;
 pub use read::{clip, iso_epoch, str_of, tool_input};
 pub use said::{said_around_at, Said};
 pub use time_use::{time_use_at, Commands, TimeUse};
@@ -392,9 +393,11 @@ mod tests {
         assert_eq!((a.summary.as_str(), a.mode), ("tool: Read", Mode::Manual));
         fs::write(&p, lines.join("\n")).unwrap();
         row(&p);
-        // A line that is not UTF-8 empties the whole read, as it does `read`.
-        fs::write(&p, b"{\"type\":\"user\"}\n\xff\n").unwrap();
+        // A line that is not UTF-8 is no event, and the same row comes either way.
+        fs::write(&p, b"\xff\n").unwrap();
         assert_eq!(row(&p).summary, "(no events)");
+        fs::write(&p, b"\xff\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{}}]}}\n").unwrap();
+        assert_eq!(row(&p).summary, "tool: Read");
         fs::remove_file(&p).ok();
         row(Path::new("/no/such/file.jsonl"));
     }

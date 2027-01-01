@@ -1,6 +1,6 @@
 //! The one ssh path to a worker (plan P287): `agent-core hosts run WORKER CMD...` and
-//! `agent-core hosts ssh DEST [OPTS...] -- CMD...`, which fleet-hosts.sh's `fleet_host_run` and `_fh_ssh`
-//! call. Each argument reaches the worker single-quoted, with ~/.local/bin first on PATH and a UTF-8 LANG
+//! `agent-core hosts ssh DEST [OPTS...] -- CMD...` (fleet-hosts.sh's `fleet_host_run` calls the first).
+//! Each argument reaches the worker single-quoted, with ~/.local/bin first on PATH and a UTF-8 LANG
 //! when it set none; the command's own exit comes back, 255 being ssh's (a host that did not answer).
 //!
 //! - this machine's name runs the command here, never over ssh (a machine may refuse its own login)
@@ -10,8 +10,9 @@
 //!   skipped by every later call of the run (hp-victus, out of memory, kept the link up while its
 //!   command never returned, and held calls 2 to 50 min, 2026-12-10, ar-646)
 
-use crate::json::Value;
-use crate::{hosts, rc_of, status, var};
+use crate::{hosts, rc_of};
+use fleet_base::json::Value;
+use fleet_base::{status, var};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -221,7 +222,7 @@ fn spawn(argv: &[String], e: &Env) -> i32 {
 /// `cmd` with `text` on its stdin, closed once written: a command that exits before reading all of it
 /// still reports its own exit.
 fn fed(cmd: &mut Command, text: &str) -> std::io::Result<i32> {
-    let mut child = crate::spawn(cmd.stdin(Stdio::piped()))?;
+    let mut child = fleet_base::spawn(cmd.stdin(Stdio::piped()))?;
     if let Some(mut w) = child.stdin.take() {
         let _ = std::io::Write::write_all(&mut w, text.as_bytes());
     }
@@ -231,6 +232,28 @@ fn fed(cmd: &mut Command, text: &str) -> std::io::Result<i32> {
 /// `agent-core hosts ssh`: the one ssh call to `dest`. A call past the deadline reads as a host that did not
 /// answer; with a wedged dir its dest is marked, and every later call of the run to it is skipped.
 pub fn ssh(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> i32 {
+    guarded(dest, e, || spawn(&ssh_argv(dest, opts, cmd, e), e))
+}
+
+/// `ssh` with the call's stdout captured: None for a skipped, wedged or failed call.
+pub fn ssh_out(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> Option<String> {
+    let mut out = None;
+    let rc = guarded(dest, e, || {
+        let argv = ssh_argv(dest, opts, cmd, e);
+        let mut c = Command::new(&argv[0]);
+        c.args(&argv[1..])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        fleet_base::output(&mut c).map_or(127, |o| {
+            out = Some(String::from_utf8_lossy(&o.stdout).into_owned());
+            rc_of(o.status)
+        })
+    });
+    out.filter(|_| rc == 0)
+}
+
+/// Runs `call` unless `dest` is marked wedged this run, and marks it when the call ran past the deadline.
+fn guarded(dest: &str, e: &Env, call: impl FnOnce() -> i32) -> i32 {
     let mark = e.wedged_dir.as_ref().map(|d| d.join(dest));
     if e.deadline > 0 && mark.as_ref().is_some_and(|m| m.exists()) {
         eprintln!(
@@ -240,7 +263,7 @@ pub fn ssh(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> i32 {
         return hosts::SSH_LOST;
     }
     let start = Instant::now();
-    let rc = spawn(&ssh_argv(dest, opts, cmd, e), e);
+    let rc = call();
     // timeout's 124 (137 after -k) is also what a worker's own `timeout`, or its OOM killer, exits with. No
     // call outlives the deadline without ours firing, so one that ran at least that long is ours.
     if e.deadline > 0
@@ -249,7 +272,8 @@ pub fn ssh(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> i32 {
     {
         eprintln!("fleet-hosts: {dest} did not finish in {}s", e.deadline);
         if let (Some(m), Some(d)) = (mark, e.wedged_dir.as_ref()) {
-            let _ = std::fs::create_dir_all(d).and_then(|()| std::fs::write(m, ""));
+            let wrote = std::fs::create_dir_all(d).and_then(|()| std::fs::write(&m, ""));
+            agent_core::files::report_write(&m, wrote);
         }
         return hosts::SSH_LOST;
     }
@@ -335,7 +359,7 @@ pub fn put(worker: &str, path: &str, stale: &[&str], text: &str, roster: &str) -
         feed: Some(text.into()),
         ..Env::from_env()
     };
-    run_in(worker, cmd, &e, Some(&crate::json::values(roster))) == 0
+    run_in(worker, cmd, &e, Some(&fleet_base::json::values(roster))) == 0
 }
 
 #[cfg(test)]

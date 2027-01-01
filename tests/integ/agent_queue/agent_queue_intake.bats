@@ -61,15 +61,11 @@ load 'common'
   cat > "$SANDBOX/bin/notes" <<'STUB'
 #!/usr/bin/env bash
 case " $* " in
-' row parse ') exec notes-shared "$@" ;;
 *' add '*) [[ " $* " == *' --origin '* ]] || { printf 'notes %s\n' "$*" >> "$NOTES_FIXTURE/calls.log"; echo "level is paused for intake (#intake/paused on its project page)" >&2; exit 6; } ;;
 esac
 exec notes-story "$@"
 STUB
   chmod +x "$SANDBOX/bin/notes"
-  # What notes-cli reads back from the typed lines, so land_step judges the title past `type(area): `.
-  printf '%s\t%s\t%s\t%s\t1\n' 'chore(menu): land o/level#6' chore menu 'land o/level#6' \
-    'feat(menu): landing page for o/level#5' feat menu 'landing page for o/level#5' 'fix(menu): a new idea' fix menu 'a new idea' >> "$NOTES_FIXTURE/row.parse"
   export AGENT_CALLER_FAKE='{"kind":"session","item":"ship"}'
   : > "$NOTES_FIXTURE/calls.log"
   # A PR the line names, typed or not, and one --pr names.
@@ -223,6 +219,18 @@ STUB
   refute_output --partial 'now points at'
   [ ! -e "$HOME/.claude/plans/sess-4.md.queued" ]
   grep -qxF -- '- [ ] fix the menu' "$HOME/.claude/plans/sess-4.md"
+  # NEGATIVE CONTROL: a plan phase's session keeps its own plan byte for byte, though its task names the plan
+  # it queues: wind-down reads its later phases there (ar-12133: phase 236c queued P40 of another plan).
+  printf '# A\n\n## Phases\n\n- [x] one\n- [ ] two\n' > "$SANDBOX/phase-plan.md"
+  printf 'slug: sess-6\nproject: level\nplan: %s\nphases: 2\n---\nPhase 2 of the plan %s: two, then queue other-plan.md\n' "$SANDBOX/phase-plan.md" "$SANDBOX/phase-plan.md" > "$AGENT_QUEUE_DIR/running/20260101-000000-sess-6.md"
+  printf '# my part\n\n## Phases\n- [ ] build two\n- [ ] check two live\n' > "$HOME/.claude/plans/sess-6.md"
+  cp "$HOME/.claude/plans/sess-6.md" "$SANDBOX/sess-6-before"
+  for s in other-plan-p1 other-plan-p2; do "$AQ" drop "$s" >/dev/null 2>&1 || true; done
+  AGENT_QUEUE_ITEM=sess-6 run "$AQ" add --plan "$SANDBOX/other-plan.md" --project level --from auto:plans
+  refute_output --partial 'now points at'
+  cmp "$HOME/.claude/plans/sess-6.md" "$SANDBOX/sess-6-before"
+  [ "$("$AQ" store plan-phase-list -- "$HOME/.claude/plans/sess-6.md" | jq -c '[.[] | select(.state == "open") | .name]')" = '["build two","check two live"]' ]
+  [ ! -e "$HOME/.claude/plans/sess-6.md.queued" ]
   # A plan the session wrote after its item started is its task, named in the task or not.
   printf 'slug: sess-5\nproject: level\nstarted: 2001-01-01T00:00:00Z\n---\nwrite and queue a plan for the menu rework\n' > "$AGENT_QUEUE_DIR/running/20260101-000000-sess-5.md"
   printf '# mine\n\n## Phases\n- [ ] write the plan\n' > "$HOME/.claude/plans/sess-5.md"

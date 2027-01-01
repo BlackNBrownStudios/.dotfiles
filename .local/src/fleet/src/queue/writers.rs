@@ -462,9 +462,10 @@ pub fn waits_turn(slug: &str, priority: &str) -> Option<String> {
 
 /// The dispatch hold a pass reads (fleet-dispatch's dispatch_hold: the dispatch stage's hold, or a
 /// restore walk reopening sessions) keeps agent-queue from starting these items itself, at add or when
-/// a start it asked for is taken (events.rs); a failing agent-hold holds. The one place both check it.
-pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
-    let why = crate::stage_hold::dispatch_hold(&w.hold_bin, &["--no-caller"]);
+/// a start it asked for is taken (events.rs); a failing agent-hold holds. The stage's hold alone keeps no
+/// `review`. The one place both check it.
+pub fn dispatch_held(w: &World, slugs: &str, review: bool) -> Option<String> {
+    let why = crate::stage_hold::dispatch_hold(&w.hold_bin, &["--no-caller"], review);
     (!why.is_empty()).then(|| {
         format!("agent-queue: no start while dispatch is held or a restore runs ({why}), so {slugs} stays queued for the next dispatch pass")
     })
@@ -485,7 +486,7 @@ pub(super) fn start_at_add(s: &Setting, w: &World, file: &str, slug: &str, prior
         println!("agent-queue: {slug} waits its turn ({h}), so a dispatch pass starts it");
         return;
     }
-    if let Some(m) = dispatch_held(w, slug) {
+    if let Some(m) = dispatch_held(w, slug, store::is_review(Path::new(file))) {
         eprintln!("{m}");
         return;
     }
@@ -506,7 +507,7 @@ pub(super) fn ptask(prof: &str, project: &str, agent: bool, args: &[String]) -> 
         c.args(["--owner", "agent"]);
     }
     c.args(args);
-    crate::status(
+    fleet_base::status(
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -619,14 +620,11 @@ pub fn outbox_filed(
 #[cfg(test)]
 pub(crate) mod fixture {
     use super::*;
-    use crate::test_util::{write, Scratch};
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
+    use fleet_base::test_util::{write, Scratch};
 
     /// A program at `p` that runs `body` under sh.
     pub fn script(p: &Path, body: &str) -> String {
-        write(p, &format!("#!/bin/sh\n{body}\n"));
-        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(p, &format!("#!/bin/sh\n{body}\n"));
         p.display().to_string()
     }
 
@@ -672,7 +670,7 @@ pub(crate) mod fixture {
 mod tests {
     use super::fixture::*;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn pending<'a>(
         slug: &'a str,

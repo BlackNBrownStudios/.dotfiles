@@ -64,7 +64,7 @@ writer() {
   printf '. "%s"\nstore_dir holds --write\n' "$LIB" >"$BATS_TEST_TMPDIR/sneaky.sh"
   run bash "$BATS_TEST_TMPDIR/sneaky.sh"
   assert_failure 3
-  assert_output --partial "its writer is .local/bin/agent-hold"
+  assert_output --partial "its writer is .local/src/fleet/src/hold/mod.rs"
 }
 
 @test "agent-store-check passes the fixture: one file spells the home, pinned 1" {
@@ -116,6 +116,7 @@ writer() {
   run "$CHECK" check --paths --root "$R"
   assert_failure
   assert_output --partial "2 files spell a ~/.agent path, pinned 1: resolve the store with store_dir"
+  assert_output --partial "store_dir (.local/lib/agent_store.py)"
   git -C "$R" rm -q --cached .local/bin/new-reader .local/bin/agent-hold
   run "$CHECK" check --paths --root "$R"
   assert_failure
@@ -353,6 +354,28 @@ sync_commit() {
   assert_output --partial "no store 'no-such-store'"
 }
 
+@test "agent_store.py: a registry entry that is not an object raises StoreError from store_dir and store_under (ar-13038)" {
+  export AGENT_STORES_REGISTRY="$R/.config/agent-stores/stores.json"
+  probe() {
+    python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+from agent_store import store_dir, store_under, StoreError
+for f in (lambda: store_dir("holds"), lambda: store_under("/h", "holds")):
+    try:
+        f()
+        print("resolved")
+    except StoreError as e:
+        print("StoreError:", e)' "$REPO_ROOT/.local/lib"
+  }
+  for v in '"x"' '["a"]'; do
+    reg ".stores.holds = $v"
+    run probe
+    assert_success
+    assert_line --index 0 "StoreError: store 'holds' in $AGENT_STORES_REGISTRY is not an object: give it a writer and a holds line"
+    assert_line --index 1 --partial "StoreError: store 'holds' in"
+  done
+}
+
 @test "store_dir reads a registry named after the file loaded, and one the primed table lacks (ar-8600)" {
   run bash -c ". '$LIB' && AGENT_STORES_REGISTRY='$R/.config/agent-stores/stores.json' store_dir holds && AGENT_STORES_REGISTRY='$R/.config/agent-stores/stores.json' store_dir plans"
   assert_success
@@ -363,7 +386,7 @@ sync_commit() {
 }
 
 @test "agent-store.sh loads even when _AGENT_STORE_LIB is inherited with no functions behind it (ar-8600)" {
-  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$REPO_ROOT/.local/lib/ask-store.sh' && declare -F store_dir _as_real"
+  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$REPO_ROOT/.local/lib/runners-hold.sh' && declare -F store_dir _as_real"
   assert_success
 }
 

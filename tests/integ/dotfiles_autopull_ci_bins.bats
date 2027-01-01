@@ -32,9 +32,16 @@ case "$*" in
   'api repos/'*'/actions/artifacts?name=deploy-bin-'*)
     name=${2#*name=} name=${name%%&*}
     [ ! -d "$SANDBOX/artifact/$name" ] || jq -r "$4" "$SANDBOX/artifacts.json" ;;
+  'api repos/'*'/actions/workflows/main-bins.yml/runs'*)
+    [ ! -f "$SANDBOX/runs.json" ] || jq -r "$4" "$SANDBOX/runs.json" ;;
+  'run view 8 '*)
+    # CI's run 8 is open until the test writes to its fifo
+    read -r _ <"$SANDBOX/run8" && echo 'completed https://github.test/runs/8 success' ;;
   'run download 7 '*)
     while [ $# -gt 0 ]; do case $1 in -n) name=$2 ;; -D) dir=$2 ;; esac; shift; done
     mkdir -p "$dir" && cp "$SANDBOX/artifact/$name"/* "$dir/" ;;
+  'api repos/'*'/actions/workflows/main-bins.yml/runs?'*)
+    [ ! -f "$SANDBOX/runs.json" ] || jq -r "$4" "$SANDBOX/runs.json" ;;
 esac
 STUB
   chmod +x "$SANDBOX/bin/gh"
@@ -87,6 +94,31 @@ compile_no() {
   assert_output 'CI agent-queue'
 }
 
+@test "with DOTFILES_COMPILE=no a held checkout moves once CI's open run publishes its build, with no landing or shell between" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  compile_no
+  merge pub v2
+  # CI's run 8 of main-bins.yml is still building origin's main
+  jq -n --arg c "$(git -C "$SANDBOX/pub-up" rev-parse HEAD)" '{workflow_runs: [{id: 8, status: "in_progress", head_sha: $c,
+    head_branch: "gh-readonly-queue/main/pr-2-abc", repository: {id: 1}, head_repository: {id: 1}}]}' >"$SANDBOX/runs.json"
+  mkfifo "$SANDBOX/run8"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp "main stays at [0-9a-f]{8} until CI's build of [0-9a-f]{8} can be installed \\(CI has no build of it yet\\); a pass runs when CI's run 8 ends\$"
+  assert_equal "$(cat "$PUB/f")" v1
+  # the run publishes its build and ends; nothing else runs a pass
+  ci_built agent-queue
+  timeout 60 bash -c 'echo done >"$1"' _ "$SANDBOX/run8"
+  # The waiter and the pass it requests hold bg.lock shared until they end, so taking it exclusive awaits them with no timer.
+  timeout 60 flock -x "$XDG_CACHE_HOME/dotfiles-autopull/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v2
+  run "$PUB/.local/src/target/release/agent-queue"
+  assert_output 'CI agent-queue'
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
+}
+
 # NEGATIVE CONTROL of the hold: a machine that compiles builds it and moves
 @test "a machine that compiles builds with cargo what CI has not built, and moves" {
   rust_tool fleet agent-queue 500 front
@@ -101,6 +133,91 @@ compile_no() {
   # the log says why it was not CI's
   run grep -rhF 'cargo builds agent-queue at' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   assert_output --partial 'CI has no build of it yet'
+}
+
+# ci_open <commit> [head branch] [head repository id]: main-bins.yml's run of <commit> on main is still in progress
+ci_open() {
+  jq -n --arg c "$1" --arg b "${2:-main}" --argjson r "${3:-1}" '{workflow_runs: [{id: 9, status: "in_progress", head_sha: $c, head_branch: $b, repository: {id: 1}, head_repository: {id: $r}}]}' >"$SANDBOX/runs.json"
+}
+
+@test "a machine that compiles runs no cargo while CI's run of the commit is building it, holds the checkout, and moves once the build is there" {
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
+  merge pub v2
+  ci_open "$(head_of "$SANDBOX/pub-up")"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial "not updated to $(head_of "$SANDBOX/pub-up" | cut -c1-8) yet, the binary on disk stays: CI's run 9 is still building it"
+  assert_line --regexp "main stays at [0-9a-f]{8} until CI's build of [0-9a-f]{8} can be installed \\(CI's run 9 is still building it\\); a pass runs when CI's run 9 ends\$"
+  assert_equal "$(cat "$PUB/f")" v1
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
+  ci_built agent-queue
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line "~: installed agent-queue (CI's build)"
+  assert_equal "$(cat "$PUB/f")" v2
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
+}
+
+# NEGATIVE CONTROL of the wait: an open run of another commit, or a fork's, holds nothing
+@test "a machine that compiles builds with cargo when the open run is of another commit or a fork's main" {
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
+  merge pub v2
+  ci_open "$(head_of "$SANDBOX/pub-up")" main 2
+  run "$PULL" --now "$PUB"
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_equal "$(cat "$PUB/f")" v2
+  merge pub v3
+  ci_open "$(git -C "$SANDBOX/pub-up" rev-parse HEAD^)"
+  run "$PULL" --now "$PUB"
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_equal "$(cat "$PUB/f")" v3
+}
+
+# ci_done <commit> <conclusion>: main-bins.yml's run 9 of <commit> on main ended with <conclusion>
+ci_done() {
+  jq -n --arg c "$1" --arg e "$2" '{workflow_runs: [{id: 9, status: "completed", conclusion: $e, head_sha: $c, head_branch: "main", repository: {id: 1}, head_repository: {id: 1}}]}' >"$SANDBOX/runs.json"
+}
+
+@test "a staged build that fails where CI's run of the head failed too holds the checkout, so its bash never runs against the old binaries, and a head that builds moves it (ar-13044)" {
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.fail"
+  inputs
+  setup_gh
+  merge pub v2
+  ci_done "$(head_of "$SANDBOX/pub-up")" failure
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: cargo build of agent-queue failed (exit 101), the binary on disk stays'
+  assert_line --regexp "^~/\\.dotfiles: [0-9a-f]{8} does not build \\(agent-queue\\), here or on CI \\(CI's run 9 failed to build it\\), so main stays at [0-9a-f]{8} until a head that builds\$"
+  assert_equal "$(cat "$PUB/f")" v1
+  # the fix lands: its head builds, so the checkout moves with its binary
+  rm "$SANDBOX/cargo.fail"
+  touch "$SANDBOX/cargo.builds"
+  merge pub v3
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_equal "$(cat "$PUB/f")" v3
+}
+
+# NEGATIVE CONTROL of that hold: CI built the head, so the failure is this host's and the checkout still moves
+@test "a staged build that fails where CI's run of the head succeeded still moves, so a breakage on one host cannot pin it" {
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.fail"
+  inputs
+  setup_gh
+  merge pub v2
+  ci_done "$(head_of "$SANDBOX/pub-up")" success
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: cargo build of agent-queue failed (exit 101), the binary on disk stays'
+  assert_equal "$(cat "$PUB/f")" v2
 }
 
 @test "an artifact by the right name from a pull request's run, or a fork's branch named main, or a queue run thrown out, is not installed" {
@@ -138,6 +255,40 @@ compile_no() {
   merge pub v2
   run "$PULL" --now "$PUB"
   assert_line '~: rebuilt agent-queue (cargo build --release)'
+}
+
+@test "CI's build of an after tool leaves the stamp of its key, so a served crate CI installed reads current (ar-12390)" {
+  rust_tool hub hub 500
+  inputs
+  setup_gh
+  merge pub v2
+  ci_built hub
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line "~: installed hub (CI's build)"
+  run cat "$(build_dir)/after/target/.local/src/built-key.hub"
+  assert_output --regexp '^[^ ]+ hub$'
+}
+
+@test "CI's build of one member drops only that member's stamp, so a later pass at the same Rust compiles no other" {
+  rust_tool fleet agent-queue 500 front
+  rust_tool zed zq 500 front
+  touch "$SANDBOX/cargo.builds"
+  inputs
+  setup_gh
+  merge pub v2
+  ci_built zq
+  run "$PULL" --now "$PUB"
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_line "~: installed zq (CI's build)"
+  assert [ -s "$(build_dir)/target/.local/src/built-key.fleet" ]
+  run cat "$(build_dir)/target/.local/src/built-key.zed"
+  assert_output --regexp '^[^ ]+ zq$'
+  : >"$NOTES_FIXTURE/calls.log"
+  add_upstream pub other x
+  run "$PULL" --now "$PUB"
+  assert_success
+  run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
 }
 
 # no_load <ldd line>: ldd here answers it for CI's build
@@ -248,6 +399,21 @@ ci_build_alone() {
   CI_BINS_MISS=''
   ci_build HEAD
   assert_equal "$(ls "$BUILD_DIR/ci" | sort)" "$(printf '%s\n' "${CI_BINS_DIR##*/}" used | sort)"
+}
+
+@test "an after crate asks CI again when an earlier crate of its round found no build, a staged one does not (ar-12463)" {
+  inputs
+  setup_gh
+  ! ci_build_alone
+  assert_equal "$CI_BINS_WHY" 'CI has no build of it yet'
+  ci_built agent-queue
+  compiles_here() { :; }
+  log() { :; }
+  after_installed() { :; }
+  local rev=HEAD rel=q crate=q bins=agent-queue BUILD_TREE="$SANDBOX/tree"
+  ! ci_or_kept staged
+  ci_or_kept after
+  assert_equal "$("$BUILD_TREE/target/q/release/agent-queue")" 'CI agent-queue'
 }
 
 @test "the key covers each file a change to which runs the deploy build in a pull request" {

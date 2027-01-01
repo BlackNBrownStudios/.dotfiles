@@ -13,12 +13,12 @@ use super::load::{cpu_set, CPU_SPAN_MAX};
 use super::op::Ops;
 use super::sys::{logline, TOOL};
 use crate::ask::sys::{run, Opt, Ran};
-use crate::call::{say, Call};
-use crate::clock;
 use crate::hosts;
-use crate::json::{self, Value};
-use agent_core::files::replace;
+use agent_core::files::{replace, report_write};
 use agent_core::paths;
+use fleet_base::call::{say, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -51,18 +51,23 @@ fn record_here_op(_: &Call) -> Result<i32, String> {
     Ok(i32::from(!record_here()))
 }
 
-fn on_workers_op(c: &Call) -> Result<i32, String> {
-    let verb = c.word(0, "a verb")?;
+/// `fleet-dispatch <verb> --here <rest>` on every fleet worker (restore.sh `on_workers`): one roster read.
+pub(super) fn on_each_worker(verb: &str, rest: &[String]) -> i32 {
     let fleet = Fleet::read(verb);
     let env = [("FLEET_HOSTS_JSON", fleet.json.as_str())];
-    Ok(on_workers(false, &fleet.names, verb, &c.words[1..], &env))
+    on_workers(false, &fleet.names, verb, rest, &env)
+}
+
+fn on_workers_op(c: &Call) -> Result<i32, String> {
+    let verb = c.word(0, "a verb")?;
+    Ok(on_each_worker(verb, &c.words[1..]))
 }
 
 pub fn verb(args: &[String]) -> i32 {
     let here = args.first().is_some_and(|a| a == "--here");
-    if !here {
-        cpu_sample(); // the lease holder's tick; a worker's pace reads load average
-    }
+    // On a worker too: its cpu-read (load.rs), which the dispatching machine's probe asks for, has
+    // nothing to read against without it, and the pace falls back to the 1-min load average.
+    cpu_sample();
     if !record_here() {
         return 1;
     }
@@ -72,7 +77,7 @@ pub fn verb(args: &[String]) -> i32 {
     if here || run(&["fleet-lease", "held"], &Opt::silent()).code != 0 {
         return 0;
     }
-    // One deadline and one wedged-host dir for every call (fleet-hosts.sh _fh_ssh), so a worker that
+    // One deadline and one wedged-host dir for every call (host_ssh.rs), so a worker that
     // ran past it on the first read is skipped on the second.
     let call = number("WORKER_CALL_SECS", WORKER_CALL_SECS);
     let deadline = number("FLEET_SSH_DEADLINE", call).min(call).to_string();
@@ -96,7 +101,7 @@ pub fn verb(args: &[String]) -> i32 {
 
 /// A new private directory of this run's, as fleet_ssh_bound's `mktemp -d` makes one: a name another
 /// user cannot guess, and never one already there. A run killed by a signal leaves it in TMPDIR.
-fn wedged_dir() -> Option<String> {
+pub(super) fn wedged_dir() -> Option<String> {
     let random = RandomState::new().build_hasher().finish();
     let dir = std::env::temp_dir().join(format!("fleet-ssh-wedged.{random:016x}"));
     fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
@@ -152,7 +157,7 @@ impl Fleet {
 /// The pane record of every world a manifest declares, under record's lock. false: no lock.
 /// agent-panel lists every harness, and the record's `claude` field is a Claude conversation restore
 /// reopens, so only harness claude rows are joined.
-fn record_here() -> bool {
+pub(super) fn record_here() -> bool {
     let panes = agent_core::store::dispatch_dir().join("panes");
     let lock = fs::create_dir_all(&panes).and_then(|()| File::create(panes.join(".lock")));
     let Ok(lock) = lock.and_then(|f| f.lock().map(|()| f)) else {
@@ -402,7 +407,7 @@ fn on_workers(quiet: bool, names: &[String], verb: &str, rest: &[String], env: &
     let mut rc = 0;
     for (name, ran) in names.iter().zip(outs) {
         for line in ran.out.lines() {
-            crate::call::emit(format!("{name}: {line}"));
+            fleet_base::call::emit(format!("{name}: {line}"));
         }
         match ran.code {
             0 => {}
@@ -491,7 +496,7 @@ fn worker_record_one(name: &str, dir: &Path, env: &Env) {
     }
     let at = at.out.trim_end_matches('\n');
     if !at.is_empty() {
-        let _ = fs::write(&cursor, format!("{at}\n"));
+        report_write(&cursor, fs::write(&cursor, format!("{at}\n")));
     }
     worker_wake(name, &lines);
 }
@@ -505,7 +510,7 @@ fn worker_wake(name: &str, lines: &str) {
     let Some((ns, ts)) = newest_event(lines) else {
         return;
     };
-    let Ok(local) = crate::front::local() else {
+    let Ok(local) = fleet_base::checkout::local() else {
         return;
     };
     let lib = local.join("lib").join(crate::queue::itemevent::WAKE_LIB);
@@ -718,7 +723,7 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
     }
     let pairs = pending(&queue, &hosts);
     // Written before the launches, so a record killed mid-launch leaves them pending, not lost.
-    let _ = fs::write(&pfile, pairs.iter().map(Pair::line).collect::<String>());
+    keep_pending(&pfile, &pairs);
     if fs::write(&ofile, format!("{next}\n")).is_ok() {
         let _ = fs::remove_file(&rewound);
     }
@@ -732,13 +737,20 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
             .collect();
         starts.into_iter().map(|c| c.join().unwrap_or(1)).collect()
     });
-    let kept: String = pairs
+    let kept: Vec<Pair> = pairs
         .into_iter()
         .zip(codes)
         .filter_map(|(pair, rc)| retry(pair, rc))
-        .map(|p| p.line())
         .collect();
-    let _ = fs::write(&pfile, kept);
+    keep_pending(&pfile, &kept);
+}
+
+/// The pairs still to start, one line each, in the pending file; a failed write is said.
+fn keep_pending(pfile: &Path, pairs: &[Pair]) {
+    report_write(
+        pfile,
+        fs::write(pfile, pairs.iter().map(Pair::line).collect::<String>()),
+    );
 }
 
 /// The pair a start's exit leaves pending, said when it failed on a host that answered.
@@ -795,7 +807,7 @@ fn pull_one(pair: &Pair, here: bool, env: &Env) -> i32 {
 /// manager attaches it fails that scope, and the next read pulls again (ar-6516).
 fn pull_here(dir: &str) -> i32 {
     let autopull = crate::env_set("DOTFILES_AUTOPULL").unwrap_or_else(|| {
-        crate::front::local()
+        fleet_base::checkout::local()
             .map(|l| l.join("bin/dotfiles-autopull").display().to_string())
             .unwrap_or_else(|_| "dotfiles-autopull".to_string())
     });
@@ -803,7 +815,7 @@ fn pull_here(dir: &str) -> i32 {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::spawn(&mut cmd)
+    fleet_base::spawn(&mut cmd)
         .and_then(|mut c| c.wait())
         .map(|s| s.code().unwrap_or(1))
         .unwrap_or(127)
@@ -812,7 +824,7 @@ fn pull_here(dir: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_world_joins_its_claude_panes_and_lists_the_rest_empty() {

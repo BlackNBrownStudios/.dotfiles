@@ -14,11 +14,12 @@
 //! `notes ptask unfile` sent back for the planner: never typed-and-filed, it goes to the model, and
 //! one of a project whose dispatch is off is left instead (plan show-me-all-347-keen-karp).
 //! A `check(validate): ...` line whose validate item is already live or done in agent-queue
-//! (decided from its `review_pr`, never the model) is dropped (ar-11176).
+//! (decided from its `review_pr`, never the model) is dropped (ar-11176), and so is an epic's
+//! verify line from a session or runner: its agent-queue item is the verify's only record.
 
 use super::{Line, Out, Pass};
 use crate::ingest::Event;
-use fleet::ere::Ere;
+use fleet_base::ere::Ere;
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
 
@@ -168,13 +169,21 @@ impl Pass {
         rest
     }
 
-    /// Drop each `check(validate): ...` line whose validate item is live or done in agent-queue.
-    /// A line agent-queue could not answer for, or whose drop failed, is held out of this pass
-    /// and fails it (false). Returns the flag and the rest.
-    pub(super) fn drop_validate_lines(&mut self, lines: Vec<Line>) -> (bool, Vec<Line>) {
+    /// Drop each line that copies a queue item's story: an epic's verify from a session or runner,
+    /// and a `check(validate): ...` line whose validate item is live or done in agent-queue. A
+    /// line agent-queue could not answer for, or whose drop failed, is held out of this pass and
+    /// fails it (false). Returns the flag and the rest.
+    pub(super) fn drop_item_lines(&mut self, lines: Vec<Line>) -> (bool, Vec<Line>) {
         let mut ok = true;
         let mut rest = Vec::new();
         for l in lines {
+            if verify_line(&l) {
+                if !self.drop_session(&l.from, &l.raw, &l.text, VERIFY_WHY) {
+                    self.kept += 1;
+                    ok = false;
+                }
+                continue;
+            }
             if !validate_line(&l) {
                 rest.push(l);
                 continue;
@@ -199,6 +208,20 @@ impl Pass {
         }
         (ok, rest)
     }
+}
+
+/// Why an epic's verify line is dropped: fleet-dispatch's reconcile_epics queues the verify item
+/// and queues it again on its next pass when none is live or spent, so the item is the verify's
+/// one record. Its story row, sent to the outbox, is a copy the intake gate would keep in
+/// improvements.md, where it outlives the item (epic-verify-never-improvement).
+const VERIFY_WHY: &str =
+    "an epic's verify is its agent-queue item, which fleet-dispatch's reap queues";
+
+/// The story row of an epic's verify item (`check(epics): verify <epic> ... #of/<epic>`,
+/// [`crate::gate::verify_check`]) from a session or runner. Another `check(epics)` line, such as a
+/// gap a verify files, goes on to the model, and a line a person typed is theirs and stays.
+fn verify_line(l: &Line) -> bool {
+    Ere::new(super::line::SESSION_RE).is_match(&l.text) && crate::gate::verify_check(&l.text)
 }
 
 /// A validate item's story row: `check(validate):` (leading tags aside), from a session or with a
@@ -366,6 +389,36 @@ mod tests {
 
     fn d(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// epic-verify-never-improvement, 2026-12-31: agent-queue sent reapepics' verify story row to
+    /// the outbox, the gate refused it and triage kept it in improvements.md; 5 of 34 came back
+    /// within hours of a cleanup, their verify items done. Dropped before the model, it reaches
+    /// no improvements.md and no board. Dry, so the drop writes nothing.
+    #[test]
+    fn a_verify_story_row_is_dropped_before_the_model_and_other_lines_go_on() {
+        let l = |from: &str, text: &str| Line {
+            from: from.into(),
+            raw: format!("- [ ] {text}"),
+            text: text.into(),
+            ..Default::default()
+        };
+        let lines = vec![
+            l("outbox", "#agent #from/fleet-dispatch #p:scratch check(epics): verify sc-7 the menu opens #high #of/sc-7 #needs/lease #owner/agent"),
+            l("scratch", "#agent #from/fleet-dispatch check(epics): verify sc-8 the lobby loads #high #of/sc-8 #owner/agent"),
+            // another session's check(epics) line, not a verify: the model judges it
+            l("scratch", "#agent #from/ab12cd34 check(epics): a nicer summary line for each epic #owner/agent"),
+            // a person's own words are theirs
+            l("scratch", "check(epics): verify sc-9 the pause menu #of/sc-9"),
+        ];
+        let mut p = Pass {
+            dry: true,
+            ..Default::default()
+        };
+        let (ok, rest) = p.drop_item_lines(lines.clone());
+        assert!(ok);
+        assert_eq!(p.dropped, 2);
+        assert_eq!(rest, lines[2..].to_vec());
     }
 
     #[test]

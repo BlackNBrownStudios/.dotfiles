@@ -7,7 +7,7 @@
 //! - `verdict LOG RC T0 PRE`: print the verdict word; exit 1 on FAILED and STALLED
 //! - `reasons [WHY...]`: the reasons as one line, no newline
 //! - `report NAME VERDICT DETAIL [WHY...]`, `outcome NAME VERDICT WORDS [WHY...]`
-//! - `hold-end NAME`, `start-args NAME`
+//! - `start-args NAME`
 
 use super::usage;
 use crate::proof::{self, Env, Watch};
@@ -61,10 +61,6 @@ pub fn run(args: &[String]) -> i32 {
             proof::outcome(&env(), name, verdict, words, &whys(3));
             0
         }
-        ("hold-end", [name]) => {
-            proof::hold_end(&env(), name);
-            0
-        }
         ("start-args", [name]) => {
             let _ = std::io::stdout().write_all(&proof::start_args(&env(), name));
             0
@@ -83,10 +79,10 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["bogus"]), crate::EX_USAGE);
-        assert_eq!(code(&["changed", "0"]), crate::EX_USAGE);
-        assert_eq!(code(&["report", "n", "WORKED"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["bogus"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["changed", "0"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["report", "n", "WORKED"]), fleet_base::EX_USAGE);
     }
 
     #[test]

@@ -10,8 +10,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 use super::{explain, named, prompt, record, run_group, Held};
-use crate::json::{self, Value};
 use crate::run::Call;
+use fleet_base::json::{self, Value};
 
 /// One argv string is capped at 128 KiB, and agy takes its prompt only as -p's value.
 const PROMPT_MAX: usize = 120_000; // limit(fact): the kernel's 128 KiB cap on one argv string
@@ -103,7 +103,7 @@ fn settings_sweep(runs: &Path) {
             .and_then(|n| n.strip_prefix("srt-run."))
             .and_then(|r| r.split_once('.'))
             .and_then(|(pid, _)| pid.parse::<i32>().ok());
-        if pid.is_some_and(|p| !crate::signals::running(p)) {
+        if pid.is_some_and(|p| !fleet_base::signals::running(p)) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -112,6 +112,7 @@ fn settings_sweep(runs: &Path) {
 /// Build the srt settings once, before the run: the profile's, plus agy's binary, its state dir
 /// (the login) and the jail's tmp. A missing srt tool or agy refuses.
 pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
+    // set-by: a test or a hand run names another agy runs file
     let runs = crate::env_set("AGY_RUNS")
         .map(PathBuf::from)
         .or_else(|| {
@@ -134,7 +135,7 @@ pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
             )
         })?;
     settings_sweep(&runs);
-    let nonce = crate::clock::nanos();
+    let nonce = fleet_base::clock::nanos();
     let file = runs.join(format!("srt-run.{}.{nonce}", std::process::id()));
     // 0600 as mktemp made it: the profile names the jail's paths and allow-lists.
     std::fs::OpenOptions::new()
@@ -204,11 +205,11 @@ fn fold(lines: &str, schema: bool) -> String {
 
 pub(super) fn exec(call: &Call, held: &Held) -> i32 {
     let mut flags = vec!["--dangerously-skip-permissions".to_string()];
-    let model = crate::var("ANTHROPIC_MODEL");
+    let model = fleet_base::var("ANTHROPIC_MODEL");
     if !model.is_empty() {
         flags.extend(["--model".into(), model]);
     }
-    let schema = crate::var("AGENT_SCHEMA");
+    let schema = fleet_base::var("AGENT_SCHEMA");
     if !schema.is_empty() {
         flags.extend(["--json-schema".into(), schema.clone()]);
     }
@@ -232,7 +233,7 @@ pub(super) fn exec(call: &Call, held: &Held) -> i32 {
     let mut cmd = Command::new("srt");
     cmd.env_clear();
     for k in crate::sandbox::ENV_KEEP.split_whitespace() {
-        cmd.env(k, crate::var(k));
+        cmd.env(k, fleet_base::var(k));
     }
     cmd.env("TMPDIR", &tmp)
         .env("CLAUDE_CODE_TMPDIR", &tmp)

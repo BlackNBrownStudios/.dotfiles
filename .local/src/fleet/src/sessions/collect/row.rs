@@ -15,8 +15,8 @@ use super::super::tail::{self, first_of, Cells, Tail, CELLS};
 use super::super::{fills, git, items, own_prs, probes, runs, waits};
 use super::reads::Real;
 use super::{append, Cfg, Cpu, Prof, QueueIndex};
-use crate::json::{self, truthy_text, Value};
 use crate::text::dash;
+use fleet_base::json::{self, truthy_text, Value};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::Path;
@@ -375,15 +375,33 @@ impl<'a> Row<'a> {
         let p = self.p;
         if self.local() && self.is("g", "1") && self.is("pr", "-") {
             let row = own_prs::sibling_pr(p, self.v("cwd"), self.v("prs")).unwrap_or_default();
-            let mut f = read_ws(&row, 4, &['\t']).into_iter();
+            let mut f = read_ws(&row, 5, &['\t']).into_iter();
             let mut next = || f.next().unwrap_or_default();
-            let (xr, xpr, xci, xoid) = (next(), next(), next(), next());
+            let (xr, xpr, xci, xoid, xdraft) = (next(), next(), next(), next(), next());
             if xpr.is_empty() {
                 self.set("xr", "-");
             } else {
                 self.set_all(
-                    &["xr", "pr", "state", "ci", "oid", "conflicts"],
-                    vec![xr, xpr, "OPEN".into(), xci, xoid, "-".into()],
+                    &[
+                        "xr",
+                        "pr",
+                        "state",
+                        "ci",
+                        "oid",
+                        "conflicts",
+                        "draft",
+                        "held",
+                    ],
+                    vec![
+                        xr,
+                        xpr,
+                        "OPEN".into(),
+                        xci,
+                        xoid,
+                        "-".into(),
+                        xdraft,
+                        "-".into(),
+                    ],
                 );
             }
         }
@@ -398,8 +416,10 @@ impl<'a> Row<'a> {
         // one STALLED.
         if self.local() && g && in_checkout(self.v("cwd"), ctx.off) {
             self.set_all(
-                &["ahead", "pr", "state", "ci", "oid", "inpr"],
-                ["0", "-", "-", "-", "-", "1"].map(String::from).to_vec(),
+                &["ahead", "pr", "state", "ci", "oid", "inpr", "draft", "held"],
+                ["0", "-", "-", "-", "-", "1", "0", "-"]
+                    .map(String::from)
+                    .to_vec(),
             );
         }
         // A run that handed its item off, or another run that landed it, left nothing here to
@@ -438,8 +458,8 @@ impl<'a> Row<'a> {
                     self.set("ahead", "0");
                 }
                 self.set_all(
-                    &["pr", "state", "ci", "oid"],
-                    ["-", "-", "-", "-"].map(String::from).to_vec(),
+                    &["pr", "state", "ci", "oid", "draft", "held"],
+                    ["-", "-", "-", "-", "0", "-"].map(String::from).to_vec(),
                 );
             }
             Some("conflict") => self.set("conflicts", "-"),
@@ -641,7 +661,7 @@ impl<'a> Row<'a> {
                 islugs: dash(self.v("islugs")),
                 health: dash(self.v("mh")),
             };
-            let wait = landing::pr_wait(&self.qrow, &o, &k, &p.base());
+            let wait = landing::pr_wait(&self.qrow, &o, &k, &p.base(), Path::new(cfg.asks));
             self.set("wait_on", wait);
         }
         let wwait = self.v("wwait");
@@ -792,7 +812,7 @@ fn tab_cells(v: &Value) -> Vec<String> {
 }
 
 /// The git facts' cells, in git_facts' order.
-const GIT_CELLS: [&str; 13] = [
+const GIT_CELLS: [&str; 15] = [
     "g",
     "dirty",
     "ahead",
@@ -805,6 +825,8 @@ const GIT_CELLS: [&str; 13] = [
     "conflicts",
     "fork",
     "oid",
+    "draft",
+    "held",
     "names",
 ];
 

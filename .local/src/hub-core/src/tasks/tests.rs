@@ -1,4 +1,6 @@
 use super::*;
+use crate::session_actions::Runner;
+use crate::table::Val;
 
 #[test]
 fn a_row_offers_the_actions_its_owner_and_state_take() {
@@ -371,7 +373,7 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
         .iter()
         .map(|r| r.row_text.as_str())
         .collect();
-    // Now before Next up before Backlog, then the feed's rank; the old priority sort put the
+    // Now before Next up before Backlog, then the feed's rank; a priority sort would put the
     // urgent "water" first.
     assert_eq!(all, ["wire the bar #size/m", "water", "ship", "tidy"]);
     assert_eq!(f.open_rows(Some(("bnb", "garden"))).len(), 1);
@@ -979,7 +981,7 @@ fn writes_name_the_owner_and_pass_the_row_after_the_separator() {
         owned(&["add", "--", "ship it #high"]),
         "high is a tag now that an untagged row is normal"
     );
-    // the playtest lane is gone (2026-12-01): no surface writes it
+    // there is no playtest lane: no surface writes it
     assert!(argv(&w("playtest", add("ball clips", "low", None)))
         .unwrap_err()
         .contains("human or agent"));
@@ -1346,7 +1348,7 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
     };
     let chips = Row::STATES.join(" | ");
     let want =
-        "mine | open | next | planned | scheduled | human | stuck | started | epics | tree | done";
+        "mine | open | next | planned | scheduled | human | stuck | unsorted | started | epics | tree | done | off";
     assert_eq!(chips, want);
     assert_eq!(on("", ""), ["ar-2", "ar-3"], "your open tasks, no epic");
     assert_eq!(
@@ -1376,7 +1378,7 @@ fn a_feed_rows_parked_field_is_read_and_defaults_off() {
     assert!(on.parked && !off.parked);
 }
 
-// Who does a row is its `owner` (its `#owner/` tag, else the human's; ar-7683 P7): the `mine` and
+// Who does a row is its `owner` (its `#owner/` tag, else the human's): the `mine` and
 // `open` chips, the OWNER column and the `owner:` query key read that one field.
 #[test]
 fn the_owner_decides_mine_and_open() {

@@ -76,10 +76,13 @@ pub(crate) fn check_release_proof(row: &str, stamp: &str, checkout: Option<PathB
     };
     let repo = dir.to_string_lossy();
     let commit = merge_commit(&repo, stamp)?;
-    let short = git(&repo, &["rev-parse", "--short", &commit]).unwrap_or_else(|| commit.clone());
+    let short = git(&*repo, &["rev-parse", "--short", &commit]).unwrap_or_else(|| commit.clone());
     let Some(tag) = proof_value(stamp, "tag") else {
-        let holding =
-            git(&repo, &["tag", "--contains", &commit, "--sort=creatordate"]).unwrap_or_default();
+        let holding = git(
+            &*repo,
+            &["tag", "--contains", &commit, "--sort=creatordate"],
+        )
+        .unwrap_or_default();
         if let Some(first) = holding.lines().next() {
             bail!(
                 "a #security or #prod-data row closes on the release tag that ships it, and --proof \
@@ -93,10 +96,10 @@ pub(crate) fn check_release_proof(row: &str, stamp: &str, checkout: Option<PathB
         );
     };
     let tag_ref = format!("refs/tags/{tag}");
-    if git(&repo, &["rev-parse", "--verify", "--quiet", &tag_ref]).is_none() {
+    if git(&*repo, &["rev-parse", "--verify", "--quiet", &tag_ref]).is_none() {
         bail!("--proof names tag:{tag}, and {repo} has no such tag (git fetch --tags, then close again)");
     }
-    if git(&repo, &["merge-base", "--is-ancestor", &commit, &tag_ref]).is_none() {
+    if git(&*repo, &["merge-base", "--is-ancestor", &commit, &tag_ref]).is_none() {
         bail!("--proof names tag:{tag}, and {tag} does not contain {short}: that release does not ship this row");
     }
     Ok(())
@@ -177,7 +180,6 @@ fn names_repo(repo: &str, slug: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     /// A repo under the temp dir with one commit per subject, the first tagged v1.0.0.
     fn repo(tag: &str, subjects: &[&str]) -> PathBuf {
@@ -189,25 +191,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let run = |args: &[&str]| {
-            let ok = Command::new("git")
-                .arg("-C")
-                .arg(&dir)
-                .args([
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "commit.gpgsign=false",
-                    "-c",
-                    "tag.gpgsign=false",
-                ])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            agent_core::git_fixture::git(&dir, args);
         };
         run(&["init", "-q", "-b", "main"]);
         for (i, s) in subjects.iter().enumerate() {
@@ -222,7 +206,7 @@ mod tests {
     }
 
     fn sha(dir: &Path, rev: &str) -> String {
-        git(&dir.to_string_lossy(), &["rev-parse", rev]).unwrap()
+        git(dir, &["rev-parse", rev]).unwrap()
     }
 
     const ROW: &str = "- [ ] fix(auth): block admin role on signup #security <!-- id:pmp-1 -->";

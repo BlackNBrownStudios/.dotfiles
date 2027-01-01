@@ -20,7 +20,7 @@ load 'fleet_dispatch_run_harness'
   # Size s at tier 1: the trainee takes it ahead of the verdict, on the Claude hold, and is stamped.
   agent-queue add --project game --slug t-one --priority urgent --tags tier1 "Fix the menu title #size/s" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --regexp 'started queue item t-one on gotrain \((glm|kimi)\), a trainee run \(lanes.yaml trainee:\) a batch review lands or sends back while'
+  assert_output --regexp 'started queue item t-one on gotrain \((glm|kimi)\), a trainee run \(lanes.yaml trainee:\) whose PR is reviewed before it lands while'
   f=$(qitem running t-one)
   [[ "$(qfield "$f" trainee)" =~ ^gotrain:(glm|kimi)$ ]] || fail "no trainee stamp: $(cat "$f")"
   assert_equal "$(qfield "$f" agent)" gotrain
@@ -104,7 +104,7 @@ load 'fleet_dispatch_run_harness'
   assert_equal "$(jq -r .ci.trainee "$DISPATCH_KINDS")" false
   # Negative control: with no trainee field, perf is taken again, and check stays refused as human_only.
   jq 'del(.perf.trainee)' "$DISPATCH_KINDS" > "$SANDBOX/kinds.json"
-  DISPATCH_KINDS="$SANDBOX/kinds.json"
+  export DISPATCH_KINDS="$SANDBOX/kinds.json"
   run trainee_why "$(agent-queue show t-perf --json)" gotrain
   assert_success
   run trainee_why "$(agent-queue show t-check --json)" gotrain
@@ -118,11 +118,11 @@ load 'fleet_dispatch_run_harness'
   agent-queue add --project game --slug t-band --priority low --tags tier1 "Fix the save title #size/s" >/dev/null
   agent-queue add --project game --slug t-band-m --priority low --tags tier1 "Fix the save footer #size/M" >/dev/null
   # Negative control first: a lane that names no sizes is no trainee lane.
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"reviewer":"opus","reviewer_model":"opus"}'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}]}'
   TRAINEE_CONF=''
   run trainee_why "$(agent-queue show t-band --json)" gotrain
   assert_failure; assert_output 'lanes.yaml has no trainee: lane (model-lane trainee)'
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"sizes":["s"]}'
   TRAINEE_CONF=''
   run trainee_why "$(agent-queue show t-band --json)" gotrain
   assert_success
@@ -134,7 +134,4 @@ load 'fleet_dispatch_run_harness'
   echo '{"project":"game","id":"gm-8","size":"s"}' > "$NOTES_FIXTURE/board.rows"
   run trainee_why "$(next_items --sizes | jq -c 'select(.slug == "t-band-m")')" gotrain
   assert_success
-  # The queued pick reads a band-only item too.
-  run trainee_queued_pick gotrain "$(agent-queue show t-band --json)"
-  assert_success; assert_equal "$(jq -r .slug <<<"$output")" t-band
 }

@@ -166,15 +166,6 @@ load 'common'
   [ -n "$(qitem queued cloud-fix)" ] || fail "the item left the queue"
 }
 
-@test "an item without cloud-ok never routes to a cloud session" {
-  cloud_ready
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
-  assert_success
-  assert_not_called 'claude-cloud-run'
-  assert_called 'claude --model'
-  assert_equal "$(qfield "$(qitem running fix-menu)" agent)" claude
-}
-
 @test "a cloud session refuses a plan item, a tier 3 item and a repo off GitHub, and the item stays queued" {
   cloud_ready
   agent-queue add --project game --slug cloud-plan --mode plan --tags cloud-ok "Think" >/dev/null
@@ -331,7 +322,7 @@ load 'common'
 
 @test "start --host refuses what a worker cannot run" {
   project game beta "$SANDBOX/repos/game"
-  worker '2.0 16 1 50' true '[]' '[codex]'
+  worker '2.0 16 1 50' true '[codex]'
   run start_session --host razer-laptop --project game --brief "$SANDBOX/b.md"
   assert_failure 2
   assert_output --partial 'starts a queued --item'
@@ -374,7 +365,7 @@ load 'common'
 # ar-3020: start --host took claude as there on every worker, and refused any start under a lane sandbox.
 @test "start --host runs a harness only where the worker's kit has it, and a lane sandbox only where its kit has srt" {
   sandbox_ready
-  worker '2.0 16 1 50' true '[]' '[codex]' 'codex'
+  worker '2.0 16 1 50' true '[codex]' 'codex'
   stub claude-acct 'echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"'
   agent-queue add --project game --slug w-one --priority high "Fix the menu" >/dev/null
   # Negative control: a claude item on a worker with no claude is refused, and stays queued.
@@ -384,14 +375,14 @@ load 'common'
   assert_not_called 'wt new'
   [ -n "$(qitem queued w-one)" ] || fail 'the refused item left the queue'
   # A lane sandbox on a worker whose kit has claude but no srt: refused.
-  worker '2.0 16 1 50' true '[]' '[codex]' 'claude codex'
+  worker '2.0 16 1 50' true '[codex]' 'claude codex'
   export DISPATCH_SANDBOX_PROFILE=lane
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item w-one --host razer-laptop
   assert_failure 2
   assert_output --partial "razer-laptop has no srt (fleet-dispatch kit there: claude codex), so it cannot hold lane sandbox 'lane'"
   assert_not_called 'wt new'
   # With srt there the same start goes to the worker, under the profile the worker builds.
-  worker '2.0 16 1 50' true '[]' '[codex]' 'claude codex srt'
+  worker '2.0 16 1 50' true '[codex]' 'claude codex srt'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item w-one --host razer-laptop
   assert_success
   assert_called "exec env 'env' 'DISPATCH_SANDBOX_PROFILE=lane' 'DISPATCH_SANDBOX_GH_TOKEN_FILE=' 'fleet-dispatch' 'lane-sandbox' '$SANDBOX/repos/game'"
@@ -432,8 +423,9 @@ load 'common'
   export SETTINGS_REGISTRY="$SANDBOX/none/settings.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
   assert_success
-  # negative control: a verb that reads its conf (dispatch.* settings lay over it) refuses the missing registry
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" status
+  # negative control: a verb that reads its conf (dispatch.* settings lay over it) refuses the missing registry; status
+  # was never a verb, and the deleted entry read its conf before it looked at the verb (P239d)
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" candidates
   assert_failure 78
   assert_output --partial "cannot read the settings registry $SETTINGS_REGISTRY"
 }

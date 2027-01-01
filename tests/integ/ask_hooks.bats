@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# The hooks that keep the ask file the one record of a session waiting on the human:
-#   stop-post.d/88-ask-filed.sh   blocks a turn that ends asking the human with nothing filed
-#   shared-hooks/ask-settle.sh    closes a session's asks when the human answers or it ends
+# agent-ask settle-hook (ask/settlehook.rs) closes a session's asks when the human answers or it ends. The Stop
+# step that blocks a turn asking the human with nothing filed is the fleet crate's stop_hook/waits.rs.
 # 2026-10-28: agent-27 waited on a `! ssh` step asked only in the chat, and agent-2's ask stayed
 # pending after its session was gone.
 
@@ -11,100 +10,16 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  CHECK="$REPO_ROOT/.claude/hooks/stop-post.d/88-ask-filed.sh"
-  SETTLE="$REPO_ROOT/.config/shared-hooks/ask-settle.sh"
+  # The UserPromptSubmit hook, payload on stdin (ask/settlehook.rs).
+  settle_hook() { "$AGENT_ASK" settle-hook "$@"; }
   : > "$SANDBOX/t.jsonl"
-}
-
-stop_payload() { printf '{"session_id":"sid-1","transcript_path":"%s","stop_hook_active":%s}' "$SANDBOX/t.jsonl" "${1:-false}"; }
-
-@test "a turn that asks the human with no ask filed is blocked with the instruction" {
-  : > "$NOTES_FIXTURE/agent-panel.asks"
-  run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(stop_payload)"
-  assert_success
-  [ "$(jq -r .decision <<<"$output")" = block ]
-  [[ "$(jq -r .reason <<<"$output")" == *"agent-ask post"* ]]
-  [[ "$(jq -r .reason <<<"$output")" == "ask-filed: "* ]]
-}
-
-@test "the check passes once the session owns a pending ask, and never loops" {
-  : > "$NOTES_FIXTURE/agent-panel.asks"
-  CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo 'merge it?' >/dev/null
-  run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(stop_payload)"
-  assert_success
-  assert_output ''
-}
-
-@test "one AGENT_ASK_ROOT moves the check with agent-ask: an ask filed under the override counts" {
-  : > "$NOTES_FIXTURE/agent-panel.asks"
-  export AGENT_ASK_ROOT="$SANDBOX/elsewhere/asks"
-  CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo 'merge it?' >/dev/null
-  assert [ -z "$(find "$HOME/.agent/asks" -name '*.md' 2>/dev/null)" ]
-  run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(stop_payload)"
-  assert_success
-  assert_output ''
-}
-
-@test "the check stays quiet when nothing asks, headless, or on re-entry" {
-  run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(stop_payload)"
-  assert_output ''
-  : > "$NOTES_FIXTURE/agent-panel.asks"
-  run bash "$CHECK" <<<"$(stop_payload)"
-  assert_output ''
-  run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(stop_payload true)"
-  assert_output ''
-}
-
-mode_payload() { printf '{"session_id":"sid-1","transcript_path":"%s","stop_hook_active":false,"permission_mode":"%s"}' "$SANDBOX/t.jsonl" "$1"; }
-prompt_entry() { echo '{"type":"user","message":{"role":"user","content":"what now"}}'; }
-dialog_entry() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"%s","input":{}}]}}\n' "$1"; }
-answer_entry() { echo '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"a"}]}}'; }
-text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Merge it?"}]}}'; }
-
-@test "plan and manual mode never block; the other modes still do" {
-  : > "$NOTES_FIXTURE/agent-panel.asks"
-  for m in plan default; do
-    run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(mode_payload "$m")"
-    assert_success
-    assert_output ''
-  done
-  # Negative control: an edit mode that waits with no ask is still blocked.
-  for m in acceptEdits bypassPermissions; do
-    run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(mode_payload "$m")"
-    [ "$(jq -r .decision <<<"$output")" = block ]
-  done
-}
-
-@test "a turn that asked through AskUserQuestion or ExitPlanMode is not blocked" {
-  : > "$NOTES_FIXTURE/agent-panel.asks"
-  for tool in AskUserQuestion ExitPlanMode; do
-    # The answer arrives as a tool result, which is not a new prompt, so the dialog still counts.
-    { prompt_entry; dialog_entry "$tool"; answer_entry; text_entry; } > "$SANDBOX/t.jsonl"
-    run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(stop_payload)"
-    assert_success
-    assert_output ''
-  done
-}
-
-@test "a dialog in an earlier turn does not excuse this turn's unfiled wait" {
-  : > "$NOTES_FIXTURE/agent-panel.asks"
-  { prompt_entry; dialog_entry AskUserQuestion; answer_entry; text_entry; prompt_entry; text_entry; } > "$SANDBOX/t.jsonl"
-  run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(stop_payload)"
-  [ "$(jq -r .decision <<<"$output")" = block ]
-}
-
-@test "another session's pending ask does not satisfy the check" {
-  : > "$NOTES_FIXTURE/agent-panel.asks"
-  CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" post --project demo 'merge it?' >/dev/null
-  run env CLAUDE_CODE_SESSION_ATTENDED=1 bash "$CHECK" <<<"$(stop_payload)"
-  [ "$(jq -r .decision <<<"$output")" = block ]
 }
 
 @test "a prompt typed into the session answers its asks; ending the session leaves the rest pending" {
   local a b
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo 'merge it?')"
   b="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'ship it?')"
-  run bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"merge it"}'
+  run settle_hook answered <<<'{"session_id":"sid-1","prompt":"merge it"}'
   assert_success
   run "$AGENT_ASK" show "$a"
   assert_line 'status: answered'
@@ -112,7 +27,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   run "$AGENT_ASK" show "$b"
   assert_line 'status: pending'
   # The old SessionEnd call: it no longer closes anything or copies the question to a board.
-  run bash "$SETTLE" stale <<<'{"session_id":"sid-2","reason":"prompt_input_exit"}'
+  run settle_hook stale <<<'{"session_id":"sid-2","reason":"prompt_input_exit"}'
   assert_success
   run "$AGENT_ASK" show "$b"
   assert_line 'status: pending'
@@ -123,7 +38,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   local a b
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=do it|b=skip it' "bar chip?")"
   # 2026-11-17 qAlEej: cancelled in silence, the session kept saying "still ask qAlEej".
-  run bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"i already clicked that"}'
+  run settle_hook answered <<<'{"session_id":"sid-1","prompt":"i already clicked that"}'
   assert_success
   assert_output --partial "ask $a"
   assert_output --partial "was cancelled"
@@ -135,33 +50,33 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   assert_line 'status: cancelled'
   # Negative control: an answer naming an option cancels nothing, so the hook prints nothing.
   b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=do it|b=skip it' "bar chip?")"
-  run bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"b"}'
+  run settle_hook answered <<<'{"session_id":"sid-1","prompt":"b"}'
   assert_success
   assert_output ''
   run "$AGENT_ASK" show "$b"
   assert_line 'status: answered'
   # No ask, no output.
-  run bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"thanks"}'
+  run settle_hook answered <<<'{"session_id":"sid-1","prompt":"thanks"}'
   assert_output ''
 }
 
 @test "a task notification or a peer message is not the human answering" {
   local a
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post "ship it?")"
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"<task-notification> <task-id>x</task-id>"}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"<cross-session-message from=\"uds:/run/x.sock\"> do not arm"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"<task-notification> <task-id>x</task-id>"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"<cross-session-message from=\"uds:/run/x.sock\"> do not arm"}'
   # 2026-11-18 this harness notice cancelled TjCYY9
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"[Cross-session delivery notice] Your message to another session was held by that session"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"[Cross-session delivery notice] Your message to another session was held by that session"}'
   # 2026-11-18 idle notices cancelled JC28Rf and PaIYoy as naming none of their options (ar-3487)
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"[Cross-session idle notice] \"dotfiles-0b\", which you asked to be notified about, is idle now"}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"<agent-message from=\"acc2396b552cd67b1\"> Heads-up from the fixer"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"[Cross-session idle notice] \"dotfiles-0b\", which you asked to be notified about, is idle now"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"<agent-message from=\"acc2396b552cd67b1\"> Heads-up from the fixer"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: pending'
   # With no harness table to tell, nothing settles: losing an ask is the worse side.
-  HARNESS_PREFIXES="$SANDBOX/none.conf" bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"yes, arm it"}'
+  HARNESS_PREFIXES="$SANDBOX/none.conf" settle_hook answered <<<'{"session_id":"sid-1","prompt":"yes, arm it"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: pending'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"yes, arm it"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"yes, arm it"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: answered'
 }
@@ -170,13 +85,13 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   local a
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=set it up|b=retire it' "phone widget?")"
   # 2026-11-16 fleet-shepherd typed this into a finished window and it cancelled the ask unseen.
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"/wind-down auto"}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"/wind-down"}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":" /wind-down\nauto"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"/wind-down auto"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"/wind-down"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":" /wind-down\nauto"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: pending'
   # Negative control: another slash command still takes the ask off the list.
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"/wind-downs"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"/wind-downs"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: cancelled'
 }
@@ -185,16 +100,16 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   local a
   a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --options 'a=merge it|b=close it' "merge #12?")"
   # Taken as the human, each names none of the options and would cancel the ask.
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"fleet-dispatch restore reopened this session after its tmux server was lost (a crash or reboot). Carry on with queue item x: merge it once CI is green."}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"/one-shot close it\n\nThis is agent-queue item x, and that item is its only record."}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"This session was parked to save Claude usage, and it is now resumed on the alt account."}'
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"You were signed out and are signed in again. Carry on with what you were doing."}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"fleet-dispatch restore reopened this session after its tmux server was lost (a crash or reboot). Carry on with queue item x: merge it once CI is green."}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"/one-shot close it\n\nThis is agent-queue item x, and that item is its only record."}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"This session was parked to save Claude usage, and it is now resumed on the alt account."}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"You were signed out and are signed in again. Carry on with what you were doing."}'
   # With no table to tell, nothing settles: losing an ask is the worse side.
-  TYPED_PREFIXES="$SANDBOX/none.conf" bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"b"}'
+  TYPED_PREFIXES="$SANDBOX/none.conf" settle_hook answered <<<'{"session_id":"sid-1","prompt":"b"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: pending'
   # Negative control: the human naming an option answers it.
-  bash "$SETTLE" answered <<<'{"session_id":"sid-1","prompt":"a"}'
+  settle_hook answered <<<'{"session_id":"sid-1","prompt":"a"}'
   run "$AGENT_ASK" show "$a"
   assert_line 'status: answered'
 }
@@ -208,7 +123,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
     echo '{"type":"user","turnOrigin":"scheduled","message":{"role":"user","content":"<command-message>fleet-lead</command-message>\n<command-name>/fleet-lead</command-name>\n<command-args>pass</command-args>"}}'
     echo '{"type":"user","turnOrigin":"scheduled","message":{"role":"user","content":[{"type":"text","text":"check the deploy"}]}}'
   } > "$SANDBOX/t.jsonl"
-  settle() { printf '{"session_id":"sid-1","transcript_path":"%s","prompt":"%s"}' "$SANDBOX/t.jsonl" "$1" | bash "$SETTLE" answered; }
+  settle() { printf '{"session_id":"sid-1","transcript_path":"%s","prompt":"%s"}' "$SANDBOX/t.jsonl" "$1" | settle_hook answered; }
   settle '/fleet-lead pass'
   settle 'check the deploy '
   run "$AGENT_ASK" show "$a"
@@ -513,7 +428,7 @@ delivery() { sed -n 's/^delivery: //p' "$HOME/.agent/asks/demo/$1.md"; }
 
 @test "an answer typed in its own session queues no delivery" {
   local a; a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' 'arm it?')"
-  printf '{"session_id":"sid-1","transcript_path":"%s","prompt":"yes"}' "$SANDBOX/t.jsonl" | bash "$SETTLE" answered
+  printf '{"session_id":"sid-1","transcript_path":"%s","prompt":"yes"}' "$SANDBOX/t.jsonl" | settle_hook answered
   run "$AGENT_ASK" show "$a"; assert_line 'status: answered'; refute_line --partial 'delivery'
 }
 
@@ -528,8 +443,8 @@ delivery() { sed -n 's/^delivery: //p' "$HOME/.agent/asks/demo/$1.md"; }
 }
 
 @test "the settle hook never fails its caller" {
-  run bash "$SETTLE" answered <<<'not json'
+  run settle_hook answered <<<'not json'
   assert_success
-  run bash "$SETTLE" bogus </dev/null
+  run settle_hook bogus </dev/null
   assert_success
 }

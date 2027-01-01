@@ -38,14 +38,39 @@ pub(super) fn turn(l: &str) -> Option<Value> {
     })
 }
 
-/// Whole transcript text. Empty on any read error.
+/// Whole transcript text. Empty on any read error. A byte that is not UTF-8 becomes U+FFFD, so it
+/// changes its own line only: the line parses as no event, or keeps the replacement in its text.
 pub(super) fn read(path: &Path) -> String {
-    fs::read_to_string(path).unwrap_or_default()
+    fs::read(path).map_or_else(|_| String::new(), |b| lossy(path, b))
+}
+
+/// Says on stderr that `path` holds a byte that is not UTF-8, the first time only.
+fn warn_once(path: &Path) {
+    static SEEN: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if !seen.iter().any(|p| p == path) {
+        seen.push(path.to_path_buf());
+        eprintln!(
+            "transcript: {}: a byte is not UTF-8, replaced with U+FFFD",
+            path.display()
+        );
+    }
+}
+
+/// `bytes` as text, a bad byte replaced and reported on stderr once per file for the process.
+fn lossy(path: &Path, bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(t) => t,
+        Err(e) => {
+            warn_once(path);
+            String::from_utf8_lossy(e.as_bytes()).into_owned()
+        }
+    }
 }
 
 /// Each line of the transcript as `read(path).lines()` gives it, one at a time,
-/// so no more than the longest line is held. False when the file cannot be read or a line is not
-/// UTF-8, where `read` gives the empty text.
+/// so no more than the longest line is held. False when the file cannot be read; a line that is
+/// not UTF-8 is read with its bad byte replaced and reported, as `read` gives it.
 pub(super) fn each_line(path: &Path, mut f: impl FnMut(&str)) -> bool {
     let Ok(file) = File::open(path) else {
         return false;
@@ -61,10 +86,13 @@ pub(super) fn each_line(path: &Path, mut f: impl FnMut(&str)) -> bool {
         }
         let line = buf.strip_suffix(b"\n").unwrap_or(&buf);
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let Ok(l) = std::str::from_utf8(line) else {
-            return false;
-        };
-        f(l);
+        match std::str::from_utf8(line) {
+            Ok(l) => f(l),
+            Err(_) => {
+                warn_once(path);
+                f(&String::from_utf8_lossy(line));
+            }
+        }
     }
 }
 
@@ -85,7 +113,7 @@ pub(super) fn read_tail(path: &Path, bytes: u64) -> String {
             .map_or(buf.len(), |i| i + 1);
         buf.drain(..cut);
     }
-    String::from_utf8(buf).unwrap_or_default()
+    lossy(path, buf)
 }
 
 /// An entry the session wrote itself: a main-thread assistant turn, not a subagent's.
@@ -100,7 +128,7 @@ pub(super) fn content_blocks(v: &Value) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-/// A tool result's text: a string, or its parts' string `text` joined by newlines.
+/// The text of a tool result or a queued prompt: a string, or its parts' string `text` joined by newlines.
 pub(super) fn text_of(v: Option<&Value>) -> String {
     match v {
         Some(Value::String(s)) => s.clone(),
@@ -170,4 +198,29 @@ pub fn iso_epoch(s: &str) -> Option<u64> {
     }
     let days = crate::days_from_civil(y, m, d);
     u64::try_from(days * 86_400 + hh * 3600 + mm * 60 + ss).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bad_byte_spoils_its_own_line_only() {
+        let dir = std::env::temp_dir().join(format!("transcript-read-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.jsonl");
+        let good = br#"{"type":"user","message":{"content":"hi"}}"#;
+        let mut b = good.to_vec();
+        b.extend_from_slice(b"\n{\"type\":\"assi\xffstant\"}\n");
+        b.extend_from_slice(good);
+        b.push(b'\n');
+        fs::write(&p, &b).unwrap();
+        assert_eq!(turns(&read(&p)).len(), 2);
+        let mut seen = Vec::new();
+        assert!(each_line(&p, |l| seen.push(l.to_string())));
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen.iter().filter_map(|l| turn(l)).count(), 2);
+        assert_eq!(turns(&read_tail(&p, 1 << 20)).len(), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
 }

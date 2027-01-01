@@ -2,8 +2,8 @@
 //! fetched with --prune this run, or in the head of a MERGED PR the PR store holds. A scan over many
 //! trees reads the store once into a scan file ([`warm`]) that every later verb of that scan reads.
 
-use super::{git, git_fed, git_ok};
-use agent_core::forge::remote::{self, Hosts};
+use super::{git_fed, git_ok};
+use agent_core::forge::remote::{self, git, Hosts};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -74,21 +74,21 @@ fn is_oid(s: &str) -> bool {
 fn store_heads(
     args: &[&str],
     partial: bool,
-    keep: impl Fn(&crate::json::Value) -> bool,
+    keep: impl Fn(&fleet_base::json::Value) -> bool,
 ) -> (Vec<String>, bool) {
     let mut c = Command::new(crate::schedules::program());
     c.arg("prs")
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let Ok(out) = crate::output(&mut c) else {
+    let Ok(out) = fleet_base::output(&mut c) else {
         return (Vec::new(), false);
     };
     let ok = out.status.success();
     if !ok && !(partial && out.status.code() == Some(1)) {
         return (Vec::new(), false);
     }
-    let heads = crate::json::parse(&String::from_utf8_lossy(&out.stdout))
+    let heads = fleet_base::json::parse(&String::from_utf8_lossy(&out.stdout))
         .map(|v| {
             v.items()
                 .iter()
@@ -162,18 +162,20 @@ fn walk_heads(dir: &str, revs: &[String], args: &[&str]) -> Option<String> {
             .map(|r| r.strip_prefix('^').unwrap_or(r))
             .filter(|k| !k.is_empty())
             .collect();
-        let mut c = Command::new("git");
-        c.arg("-C").arg(dir).args([
-            "cat-file",
-            "--batch-all-objects",
-            "--unordered",
-            "--batch-check=%(objectname)",
-        ]);
+        let mut c = remote::git_cmd(
+            dir,
+            &[
+                "cat-file",
+                "--batch-all-objects",
+                "--unordered",
+                "--batch-check=%(objectname)",
+            ],
+        );
         c.envs(lazy.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut child = crate::spawn(&mut c).ok()?;
+        let mut child = fleet_base::spawn(&mut c).ok()?;
         let mut found = HashSet::new();
         for line in BufReader::new(child.stdout.take()?).lines() {
             let line = line.ok()?;
@@ -279,7 +281,7 @@ pub fn landed(path: &str, base: &str, scan: &Scan) -> bool {
     {
         return true;
     }
-    let pruned = crate::var("WT_PRUNED_REPOS");
+    let pruned = fleet_base::var("WT_PRUNED_REPOS");
     let main = remote::main_checkout(path).map(|m| m.display().to_string());
     if main
         .as_deref()

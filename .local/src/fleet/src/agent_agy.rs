@@ -1,8 +1,9 @@
 //! agent-agy: run the Antigravity CLI (agy) headless for fleet-dispatch, and keep what it said.
 //! The usage text below is what a bad call prints, to stderr.
 
-use crate::json::{self, Value};
-use crate::{rc_of, signals};
+use crate::rc_of;
+use fleet_base::json::{self, Value};
+use fleet_base::signals;
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -20,7 +21,7 @@ shows a readable trace. Exit status is CMD's.";
 
 /// One epoch second, for the start and exit lines.
 fn now() -> i64 {
-    crate::clock::now_f64() as i64
+    fleet_base::clock::now_f64() as i64
 }
 
 /// The readable line agy's stream line says, None for a step that says nothing.
@@ -126,7 +127,7 @@ fn finish(out: &mut impl Write, stderr: &str, rc: i32, mut cut: bool) -> std::io
 /// failed (its line maybe cut). A log write error still waits for CMD, so the caller writes what it
 /// can: the exit line is the record.
 fn wait_logged(c: &mut Command, log: &str, out: &mut std::fs::File) -> (i32, bool) {
-    match crate::spawn(c) {
+    match fleet_base::spawn(c) {
         Ok(mut child) => {
             let pumped = pump(
                 child.stdout.take().expect("piped"),

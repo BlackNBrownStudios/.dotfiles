@@ -7,8 +7,8 @@ use super::io::{self, Cache};
 use super::{conf, reads};
 use crate::bench::{board, live, models, outcomes};
 use crate::calls;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -99,7 +99,7 @@ fn items_cut(
     let since = if qday < eday { qday } else { eday };
     let qs = day_start(qday)?;
     let mut argv = io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
-    argv.extend(crate::call::strs(&[
+    argv.extend(fleet_base::call::strs(&[
         "--keys",
         conf::DONE_KEYS_MODELS,
         "--since",

@@ -12,13 +12,13 @@ use super::op::{int, Ops};
 use super::rowstate::append;
 use super::{pass_log, sys};
 use crate::ask::sys::{run, Opt};
-use crate::call::{need, say, Call};
 use crate::calls::append_locked;
-use crate::clock;
 use crate::hosts::lease_tool;
-use crate::json::{self, text, Value};
 use crate::stopped_line::held_short;
 use agent_core::files;
+use fleet_base::call::{need, say, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, text, Value};
 use std::path::{Path, PathBuf};
 
 /// The lines `room.jsonl` keeps: 28 days of kick rounds and passes at up to 2000 a day.
@@ -58,9 +58,9 @@ fn state_file(name: &str) -> PathBuf {
 }
 
 /// The exit of a write: a log line that did not land is said and never stops the pass.
-fn said(c: &Call, file: &Path, wrote: std::io::Result<()>) -> i32 {
+fn said(op: &str, file: &Path, wrote: std::io::Result<()>) -> i32 {
     let Err(e) = wrote else { return 0 };
-    say(sys::TOOL, &format!("{}: {}: {e}", c.op, file.display()));
+    say(sys::TOOL, &format!("{op}: {}: {e}", file.display()));
     1
 }
 
@@ -99,23 +99,44 @@ pub fn gate(why: &str) -> String {
 }
 
 fn pass_record(c: &Call) -> Result<i32, String> {
-    let (outcome, named) = (need(c, "--outcome")?, need(c, "--gate")?);
-    let gate = match (outcome, named) {
+    let rec = Settled {
+        outcome: need(c, "--outcome")?,
+        gate: need(c, "--gate")?,
+        started: int(c, "--started")?,
+        floor: need(c, "--floor")? == "1",
+        paced: need(c, "--paced")? == "1",
+    };
+    Ok(record_pass(&rec, c.word(0, "a reason")?))
+}
+
+/// An outcome a pass published, as `passes.jsonl` keeps it (pass.rs `settle`).
+pub(super) struct Settled<'a> {
+    pub outcome: &'a str,
+    /// The gate the pass named (PASS_GATE), else the one its reason names.
+    pub gate: &'a str,
+    pub started: i64,
+    pub floor: bool,
+    pub paced: bool,
+}
+
+/// Append `rec` with its reason `why` to `passes.jsonl`; 1 when the line did not land, said.
+pub(super) fn record_pass(rec: &Settled, why: &str) -> i32 {
+    let gate = match (rec.outcome, rec.gate) {
         ("WORKED", _) => String::new(),
-        (_, "") => gate(c.word(0, "a reason")?),
-        _ => named.to_string(),
+        (_, "") => gate(why),
+        (_, named) => named.to_string(),
     };
     let line = Value::obj(vec![
         ("ts", text(&clock::local_is(clock::now()))),
-        ("outcome", text(outcome)),
+        ("outcome", text(rec.outcome)),
         ("gate", text(&gate)),
-        ("started", Value::Num(int(c, "--started")? as f64)),
-        ("floor", Value::Bool(need(c, "--floor")? == "1")),
-        ("paced", Value::Bool(need(c, "--paced")? == "1")),
+        ("started", Value::Num(rec.started as f64)),
+        ("floor", Value::Bool(rec.floor)),
+        ("paced", Value::Bool(rec.paced)),
     ]);
     let file = state_file("passes.jsonl");
     let wrote = append_locked(&file, &line.to_json());
-    Ok(said(c, &file, wrote))
+    said("pass-record", &file, wrote)
 }
 
 /// The kinds of hold a read's picks name (pass.sh room_held: pick_stop's why, held.rs `why`'s lead, or
@@ -159,8 +180,9 @@ fn hold_word(why: &str) -> Option<&'static str> {
 /// readied. "null" caps nothing: a read a fault or a yield stopped owes what fit. "none" is a kick
 /// serve's read that readied nothing beside its round's launches: room above 0 is null there, as a 0
 /// would end the closes the round's own read still owes (close_start). `held` names what held the
-/// picks (`hold_word`) on a line whose room fit a start the cap took to 0, and is null on any other,
-/// so close_start counts a close such a line ends as held, not unserved (ar-10368).
+/// read (`hold_word`) on a line whose room is 0 while an item is runnable, whether the cap took a room
+/// that fit a start to 0 (ar-10368) or none fit (`units` with free 0, else `route`, ar-12441), and is
+/// null on any other, so close_start counts a close such a line ends as held, not unserved.
 fn room_line(read: &str, picks: &str, why: &str) -> Option<Value> {
     let f: Vec<&str> = read.split_whitespace().collect();
     let num = |i: usize| f.get(i)?.parse::<u32>().ok().map(f64::from);
@@ -171,25 +193,31 @@ fn room_line(read: &str, picks: &str, why: &str) -> Option<Value> {
     } else {
         Value::Num(free)
     };
-    let mut held = None;
+    let runnable = num(1)?;
     let room = match *f.get(2)? {
         "null" => Value::Null,
         _ => match (num(2)?, picks) {
             (fits, "null") => Value::Num(fits),
             (fits, "none") if fits > 0.0 => Value::Null,
             (_, "none") => Value::Num(0.0),
-            (fits, n) => {
-                let capped = fits.min(f64::from(n.parse::<u32>().ok()?));
-                if fits > 0.0 && capped == 0.0 {
-                    held = hold_word(why);
-                }
-                Value::Num(capped)
-            }
+            (fits, n) => Value::Num(fits.min(f64::from(n.parse::<u32>().ok()?))),
         },
+    };
+    // none fit: no run units free (free 0, as room_record writes no account room too), else no source takes them
+    let none_fit = || {
+        (*f.get(2)? == "0").then_some(if matches!(free, Value::Num(u) if u == 0.0) {
+            "units"
+        } else {
+            "route"
+        })
+    };
+    let held = match room {
+        Value::Num(r) if r == 0.0 && runnable > 0.0 => hold_word(why).or_else(none_fit),
+        _ => None,
     };
     Some(Value::obj(vec![
         ("ts", text(&clock::local_iso(f.first()?.parse().ok()?))),
-        ("runnable", Value::Num(num(1)?)),
+        ("runnable", Value::Num(runnable)),
         ("room", room),
         ("live", Value::Num(num(3)?)),
         ("free", free),
@@ -199,57 +227,96 @@ fn room_line(read: &str, picks: &str, why: &str) -> Option<Value> {
 }
 
 fn room_log(c: &Call) -> Result<i32, String> {
-    let picks = need(c, "--picks")?;
-    let read = c.word(0, "a room read")?;
-    let held = c.flag("--held").unwrap_or("");
+    let kick = need(c, "--kick")? == "1";
+    let (read, picks) = (c.word(0, "a room read")?, need(c, "--picks")?);
+    log_room(read, picks, kick, c.flag("--held").unwrap_or(""))
+}
+
+/// Append a room read to `room.jsonl` once its picks are known (pass.rs `room_flush`); Err for a read
+/// that does not parse, 1 when the line did not land.
+pub(super) fn log_room(read: &str, picks: &str, kick: bool, held: &str) -> Result<i32, String> {
     let line = room_line(read, picks, held)
-        .ok_or_else(|| format!("{}: no room read {read} --picks {picks}", c.op))?;
+        .ok_or_else(|| format!("room-log: no room read {read} --picks {picks}"))?;
     let file = state_file("room.jsonl");
-    let wrote = match need(c, "--kick")? {
+    let wrote = match kick {
         // the trim runs on timed passes, off the kick path
-        "1" => append_locked(&file, &line.to_json()),
-        _ => append(&file, &line.to_json(), ROOM_KEEP),
+        true => append_locked(&file, &line.to_json()),
+        false => append(&file, &line.to_json(), ROOM_KEEP),
     };
-    Ok(said(c, &file, wrote))
+    Ok(said("room-log", &file, wrote))
 }
 
 fn pass_steps(c: &Call) -> Result<i32, String> {
-    let (stopped, host) = (need(c, "--stopped")? == "1", need(c, "--host")?);
-    let (steps, open, secs) = (need(c, "--steps")?, int(c, "--open")?, int(c, "--secs")?);
+    let steps = Steps {
+        file: Path::new(need(c, "--file")?),
+        host: need(c, "--host")?,
+        stopped: need(c, "--stopped")? == "1",
+        settled: need(c, "--settled")?,
+        started: int(c, "--started")?,
+        secs: int(c, "--secs")?,
+        open: int(c, "--open")?,
+        steps: need(c, "--steps")?,
+    };
+    Ok(record_steps(
+        &steps,
+        c.words.first().map_or("", String::as_str),
+    ))
+}
+
+/// A pass's step times, as `pass-steps.jsonl` keeps them (pass.rs `pass_steps_record`).
+pub(super) struct Steps<'a> {
+    pub file: &'a Path,
+    pub host: &'a str,
+    pub stopped: bool,
+    /// The outcome the pass settled, empty for none.
+    pub settled: &'a str,
+    pub started: i64,
+    pub secs: i64,
+    /// The seconds since the last mark: the step still running when the pass stopped.
+    pub open: i64,
+    pub steps: &'a str,
+}
+
+/// Write `s` as the newest line of its log, with `held` the headroom's held_by (a JSON array, else
+/// none); the second stopped pass in a row pages. 1 when the log was not written, said.
+pub(super) fn record_steps(s: &Steps, held: &str) -> i32 {
     // a run is one pass a process, so an outcome settled says this pass wrote the newest line
-    let last = match stopped || need(c, "--settled")?.is_empty() {
+    let last = match s.stopped || s.settled.is_empty() {
         true => Value::Null,
         false => std::fs::read_to_string(state_file("passes.jsonl"))
             .ok()
             .and_then(|t| json::parse(t.lines().last()?))
             .unwrap_or(Value::Null),
     };
-    let held = c.words.first().and_then(|h| json::parse(h));
     let line = Value::obj(vec![
         ("ts", text(&clock::local_is(clock::now()))),
-        ("host", text(host)),
-        ("secs", Value::Num(secs as f64)),
-        ("stopped", Value::Bool(stopped)),
-        ("steps", text(steps)),
-        ("open", Value::Num(open as f64)),
+        ("host", text(s.host)),
+        ("secs", Value::Num(s.secs as f64)),
+        ("stopped", Value::Bool(s.stopped)),
+        ("steps", text(s.steps)),
+        ("open", Value::Num(s.open as f64)),
         ("outcome", last.at("outcome").clone()),
         ("gate", last.at("gate").clone()),
-        ("started", Value::Num(int(c, "--started")? as f64)),
+        ("started", Value::Num(s.started as f64)),
         (
             "held",
-            held.filter(|h| matches!(h, Value::Arr(_)))
+            json::parse(held)
+                .filter(|h| matches!(h, Value::Arr(_)))
                 .unwrap_or(Value::Null),
         ),
     ]);
-    let file = Path::new(need(c, "--file")?);
-    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let Some(old) = crate::store::read_or_set_aside(s.file) else {
+        return 1;
+    };
     let log = newest(&old, &line.to_json(), STEPS_KEEP);
-    let rc = said(c, file, files::replace(file, &log));
+    let rc = said("pass-steps", s.file, files::replace(s.file, &log));
     // the second in a row only, once a streak: the third and later page nothing
-    if rc == 0 && stopped && pass_log::steps_cut(&log) == 2 {
-        cut_page(host, &log, &pass_log::slowest(steps, open), secs);
+    if rc == 0 && s.stopped && pass_log::steps_cut(&log) == 2 {
+        let slow = pass_log::slowest(s.steps, Some(s.open.max(0) as u64));
+        let slow = slow.map_or(String::new(), |w| format!("{} {}s", w.name, w.secs));
+        cut_page(s.host, &log, &slow, s.secs);
     }
-    Ok(rc)
+    rc
 }
 
 /// `log` and `line` after it, its newest `keep` lines.
@@ -356,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_its_picks_capped_to_0_names_the_hold_and_no_other_read_does() {
+    fn a_read_with_room_0_and_work_names_the_hold_and_no_other_read_does() {
         let held =
             |read: &str, picks, why| room_line(read, picks, why).unwrap().at("held").to_json();
         let route = "claude: no account has room, so no source with room takes a-1 (claude: no account); and machine pace: x";
@@ -388,10 +455,16 @@ mod tests {
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""hold""#);
         let gate = "gate: account usage unreadable (x)";
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""usage""#);
-        // NEGATIVE CONTROL: no reason, real room, no room to cap, a fault's or a serve's read: none
+        // a read none fit names units with none free, else route, a fault's or a serve's too; a pick's
+        // own why wins (ar-12441)
+        assert_eq!(held("1000 4 0 7 0", "0", ""), r#""units""#);
+        assert_eq!(held("1000 4 0 7 0", "null", ""), r#""units""#);
+        assert_eq!(held("1000 4 0 7 9", "none", ""), r#""route""#);
+        assert_eq!(held("1000 4 0 7 0", "0", route), r#""route""#);
+        // NEGATIVE CONTROL: no reason, real room, no runnable item, a fault's or a serve's read with room: none
         assert_eq!(held("1000 4 3 7 9", "0", ""), "null");
         assert_eq!(held("1000 4 3 7 9", "1", route), "null");
-        assert_eq!(held("1000 4 0 7 9", "0", route), "null");
+        assert_eq!(held("1000 0 0 7 0", "0", ""), "null");
         assert_eq!(held("1000 4 3 7 9", "null", route), "null");
         assert_eq!(held("1000 4 3 7 9", "none", route), "null");
         assert_eq!(held("1000 4 null 7 9", "0", route), "null");

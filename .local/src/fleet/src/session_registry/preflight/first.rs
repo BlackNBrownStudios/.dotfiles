@@ -51,6 +51,7 @@ fn pick(c: &Ctx, shown: &Path, sid: &str, prompt: &str) -> Option<Option<String>
                 if retry.exists() {
                     return Some(None);
                 }
+                // lossy: a missing marker only spends the retry again on the next prompt
                 let _ = std::fs::write(retry, "");
                 let _ = std::fs::remove_file(shown.join(format!("{sid}.done")));
                 return None;
@@ -166,7 +167,7 @@ impl Hint {
 
     /// `kblab knowledge <args>` under the timeout; its stdout, or the exit when it failed.
     fn kblab(&self, args: &[&str]) -> Result<String, i32> {
-        match crate::code_and_out(
+        match fleet_base::code_and_out(
             Command::new("timeout")
                 .arg(&self.secs)
                 .arg("kblab")
@@ -203,7 +204,7 @@ fn hub_pages(c: &Ctx, query: &str) -> String {
     }
     let own = format!("projects/{}/", c.project);
     let found = h.kblab(&["search", "--json", "-n", "20", "--", &q.join(" ")]);
-    let rows = match found.as_deref().map(crate::json::parse) {
+    let rows = match found.as_deref().map(fleet_base::json::parse) {
         Ok(Some(v)) => v,
         Ok(None) | Err(127) => return String::new(),
         Err(rc) => {
@@ -235,7 +236,7 @@ fn page_line(h: &Hint, name: &str) -> String {
     let summary = h
         .kblab(&["list", dir, "--json"])
         .ok()
-        .and_then(|o| crate::json::parse(&o))
+        .and_then(|o| fleet_base::json::parse(&o))
         .map(|l| {
             l.items()
                 .iter()

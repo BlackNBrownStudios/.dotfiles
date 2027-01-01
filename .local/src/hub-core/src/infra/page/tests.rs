@@ -65,7 +65,43 @@ fn each_section_described_is_one_the_layout_names() {
     let s = page_of(&infra(), &Opts::default(), 0, layout.sections);
     let ids: Vec<&str> = s.iter().map(|x| x.id).collect();
     assert_eq!(ids, SECTIONS, "{:?}", layout.sections);
-    assert!(page_of(&infra(), &Opts::default(), 0, &["local", "runs"]).is_empty());
+    assert!(page_of(&infra(), &Opts::default(), 0, &["runs", "jobs"]).is_empty());
+}
+
+/// Local Unity is one tile, its failed gates' count linking to the Jobs view of them, and a ledger
+/// not read yet is a dash in the colour of a failed read, never 0.
+#[test]
+fn local_unity_is_one_tile_linking_its_failures_and_an_unread_ledger_never_zero() {
+    let local = |i: &Infra| {
+        let s = page_of(i, &Opts::default(), 0, &["local"]);
+        assert!(s[0].head.is_none(), "the tile names it, no head repeats it");
+        let [p] = &s[0].parts[..] else {
+            panic!("one part: {:?}", s[0].parts)
+        };
+        tiles_of(p).expect("a tile row")
+    };
+    let href = Link::to(Kind::JobsView, crate::jobs::UNITY_FAILED).href();
+    let mut i = infra();
+    i.ci.local = Some(crate::count_line::CountLine::new(
+        "Local Unity",
+        3,
+        "failed in 24h",
+        crate::vocab::Level::Bad,
+        Link::to(Kind::JobsView, crate::jobs::UNITY_FAILED),
+    ));
+    assert_eq!(
+        local(&i),
+        [(
+            "Local Unity".into(),
+            "3".into(),
+            Tone::Bad,
+            Some(href.clone())
+        )]
+    );
+    assert_eq!(
+        local(&infra()),
+        [("Local Unity".into(), "-".into(), Tone::Warn, Some(href))]
+    );
 }
 
 /// A machine row: its name links to its page, what is booked has its meter and its pods off, a
@@ -117,6 +153,10 @@ fn a_job_kind_waiting_is_amber_and_names_its_machines() {
     );
     assert_eq!(r[at("machines")].value, "razer 2");
     assert!(r[at("pool")].href.is_some());
+    assert_eq!(
+        (r[at("state")].value.as_str(), r[at("state")].tone),
+        ("waiting", Tone::Warn)
+    );
 }
 
 fn queued(job: &str, n: u32) -> Queued {
@@ -234,6 +274,25 @@ fn line_text(p: &Part) -> Option<(String, Tone, Option<String>)> {
     }
 }
 
+/// A tile as label, value, tone and link.
+type Drawn = (String, String, Tone, Option<String>);
+
+/// A tile row's tiles, each as `Drawn`.
+fn tiles_of(p: &Part) -> Option<Vec<Drawn>> {
+    match p {
+        Part::Tiles { tiles } => Some(
+            tiles
+                .iter()
+                .map(|t| {
+                    let (l, v) = (t.label.full().to_string(), t.value.full().to_string());
+                    (l, v, t.tone, t.href.clone())
+                })
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 fn slot(host: &str, late: bool) -> Slot {
     Slot {
         host: host.into(),
@@ -251,7 +310,7 @@ fn slot(host: &str, late: bool) -> Slot {
 }
 
 /// The CI head says the glance, amber after a red run in a day, red over a job no runner can
-/// take; the failed runs are a line that opens Runs on its red chip.
+/// take; the failed runs are a tile that opens Runs on its red chip.
 #[test]
 fn the_ci_head_says_the_glance_and_the_red_runs_link_to_runs() {
     let mut i = infra();
@@ -269,12 +328,13 @@ fn the_ci_head_says_the_glance_and_the_red_runs_link_to_runs() {
     );
     assert_eq!(h.tone, Tone::Warn);
     assert_eq!(
-        line_text(&s.parts[0]),
-        Some((
-            "2 failed in 24h".into(),
+        tiles_of(&s.parts[0]).unwrap()[0],
+        (
+            "failed 24h".into(),
+            "2".into(),
             Tone::Warn,
             Some("#infra/runs?bs=red".into())
-        ))
+        )
     );
     i.ci.red = vec![Shown::note_kept("no runner takes macos")];
     let s = ci_section(&i, &o);
@@ -285,13 +345,14 @@ fn the_ci_head_says_the_glance_and_the_red_runs_link_to_runs() {
     );
 }
 
-/// A quiet CI with the runs read in is one green line; before that read lands it says neither.
+/// A quiet CI with the runs read in is a green tile; before that read lands there is none.
 #[test]
-fn a_quiet_ci_is_one_green_line_once_the_runs_read_lands() {
+fn a_quiet_ci_is_a_green_tile_once_the_runs_read_lands() {
     let mut i = infra();
     i.ci.local = Some(crate::count_line::CountLine::new(
-        "Local Unity 0 failed",
+        "Local Unity",
         0,
+        "failed",
         Level::Ok,
         Link::to(Kind::Tab, "infra"),
     ));
@@ -300,16 +361,14 @@ fn a_quiet_ci_is_one_green_line_once_the_runs_read_lands() {
             failed,
             ..Opts::default()
         };
-        line_text(&ci_section(&i, &o).parts[0]).map(|l| (l.0, l.1))
+        tiles_of(&ci_section(&i, &o).parts[0]).map(|t| (t[0].1.clone(), t[0].2))
     };
-    assert_eq!(
-        green(Some(0)),
-        Some(("green: nothing waiting or failed in 24h".into(), Tone::Ok))
-    );
+    assert_eq!(green(Some(0)), Some(("0".into(), Tone::Ok)));
     assert_eq!(green(None), None);
 }
 
-/// The pool: its head and line, then TAKEN BY with each kind's share metered, the free row muted.
+/// The pool: its figures as tiles, then TAKEN BY with each kind's share metered, the free row
+/// muted.
 #[test]
 fn the_pool_block_meters_each_kinds_share_and_mutes_free() {
     let mut i = infra();
@@ -322,8 +381,7 @@ fn the_pool_block_meters_each_kinds_share_and_mutes_free() {
             each: Some(4.0),
             units: 8.0,
         }],
-        head: Shown::note_kept("CI POOL 16 units (1 unit = 1 CI core)"),
-        line: Shown::note_kept("taken 8.0 of 16 (50%), free 8.0"),
+        free: 8.0,
         rows: vec![
             ["ci-build-slot", "2", "4.00", "8.0", "50%"]
                 .map(String::from)
@@ -333,15 +391,25 @@ fn the_pool_block_meters_each_kinds_share_and_mutes_free() {
         ..Default::default()
     });
     let s = ci_section(&i, &Opts::default());
+    let tiles = tiles_of(&s.parts[0]).expect("the pool's tiles");
+    let figures: Vec<(&str, &str)> = tiles.iter().map(|t| (t.0.as_str(), t.1.as_str())).collect();
     assert_eq!(
-        line_text(&s.parts[0]).map(|l| (l.0, l.1)),
-        Some(("CI POOL 16 units (1 unit = 1 CI core)".into(), Tone::Head))
+        figures,
+        [
+            ("CI pool", "16"),
+            ("taken", "8.0"),
+            ("free", "8.0"),
+            ("real use", "-")
+        ]
     );
-    let Part::Table(t) = &s.parts[2] else {
+    let Part::Table(t) = &s.parts[1] else {
         panic!("no TAKEN BY table")
     };
     let keys: Vec<&str> = t.cols.iter().map(|c| c.name).collect();
     assert_eq!(keys, crate::jobpods::TAKEN_BY);
+    // A phone card per kind: the kind leads, its pods, units and share are its facts.
+    let roles: Vec<&str> = t.cols.iter().map(|c| c.role).collect();
+    assert_eq!(roles, ["lead", "glance", "", "glance", "glance"]);
     assert_eq!(t.rows[0].cells[4].meter.as_ref().map(|m| m.frac), Some(0.5));
     assert_eq!(t.rows[1].cells[0].tone, Tone::Dim);
     assert!(t.rows[1].cells[4].meter.is_none());

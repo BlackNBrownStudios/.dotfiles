@@ -4,15 +4,15 @@
 use super::ctx::{cut, last, opt, text, Ctx};
 use super::{fail, Gate, Stop};
 
-/// The merge failed (`agent-land store pr-merge`, or the PR does not read MERGED after it).
+/// The merge failed (`land::queue::merge`, or the PR does not read MERGED after it).
 pub fn failed(c: &Ctx, why: &str) -> Gate {
     reland(c, why);
     // gate: none
     fail("merge", why)
 }
 
-/// The merge queue read the PR conflicting with the base (pr-merge status 3: mergeable CONFLICTING with auto-merge set,
-/// which GitHub never enqueues, or a merge_conflict removal). It exits 3 as queue_conflict does, so the session merges the
+/// The enqueued PR reads conflicting with the base (pr-merge status 3: mergeable CONFLICTING with auto-merge set, which
+/// GitHub never enqueues). It exits 3 as queue_conflict does, so the session merges the
 /// base in and re-runs, never a re-run of an exit 1 (#6095, ar-10224).
 pub fn conflicted(c: &Ctx, why: &str) -> Gate {
     reland(c, why);
@@ -94,7 +94,7 @@ fn brief(c: &Ctx, slug: &str, why: &str) -> String {
         let of = c.repo_named();
         format!("from a checkout of {of}: git fetch {} pull/{pr}/head && git checkout --detach FETCH_HEAD", c.remote)
     };
-    let me = crate::var("AGENT_QUEUE_ITEM");
+    let me = fleet_base::var("AGENT_QUEUE_ITEM");
     let me = if me.is_empty() {
         "validate"
     } else {

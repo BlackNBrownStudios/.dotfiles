@@ -7,7 +7,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::prompt::{human_typed, queued_prompt, typed_prompt};
+use super::prompt::{human_queued, human_typed, typed_prompt};
 use super::read::{content_blocks, iso_epoch, own_turn, read};
 
 /// The most of `shown` kept: its tail, which is what the human saw last.
@@ -23,7 +23,7 @@ pub struct HumanSaid {
     /// Their words: a typed prompt with its pasted and reminder blocks cut out, or one answer.
     pub text: String,
     /// What they were answering: the dialog's question, or the session's own text since their
-    /// last entry (and any dialog it asked).
+    /// last entry (and any dialog it asked); right after another entry, what that one answered.
     pub shown: String,
 }
 
@@ -38,17 +38,17 @@ pub fn human_said_at(path: &Path, since: &str) -> Option<Vec<HumanSaid>> {
 /// `toolUseResult.answers`, which no tool output can write.
 fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
     let mut out = Vec::new();
-    let mut shown: Vec<String> = Vec::new();
+    let mut shown = Shown::default();
     for line in text.lines() {
         let assistant = line.contains("\"type\":\"assistant\"");
-        let queued = if assistant { None } else { queued_prompt(line) };
+        let queued = if assistant { None } else { human_queued(line) };
         if !assistant && queued.is_none() && !line.contains("\"type\":\"user\"") {
             continue;
         }
         if assistant {
             if let Ok(v) = serde_json::from_str::<Value>(line) {
                 if own_turn(&v) {
-                    shown.extend(shown_blocks(&v));
+                    shown.session(shown_blocks(&v));
                 }
             }
             continue;
@@ -73,7 +73,7 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
             .and_then(|v| v.get("timestamp").and_then(Value::as_str).map(String::from))
             .unwrap_or_default();
         let after = iso_epoch(&at).is_some_and(|t| t > since);
-        let seen = std::mem::take(&mut shown).join("\n");
+        let seen = shown.seen();
         if !after {
             continue;
         }
@@ -85,7 +85,7 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
                     at,
                     kind: "typed",
                     text: words.to_string(),
-                    shown: tail(&seen),
+                    shown: tail(seen),
                 });
             }
         } else {
@@ -98,6 +98,33 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
         }
     }
     out
+}
+
+/// What a human entry answered. Each entry sees the session's text since the last one; one sent
+/// right after another, with no session entry between (a paste, then "yes"), sees what that one
+/// saw, not nothing. A session entry ends that, so an old ask is never carried forward.
+#[derive(Default)]
+struct Shown {
+    /// The session's text since the last human entry.
+    pending: Vec<String>,
+    /// What the last human entry saw, until the session's next entry.
+    last: String,
+}
+
+impl Shown {
+    /// The session wrote an entry, `blocks` its text (none for a turn of tool calls only).
+    fn session(&mut self, blocks: Vec<String>) {
+        self.last.clear();
+        self.pending.extend(blocks);
+    }
+
+    /// A human entry: what it saw.
+    fn seen(&mut self) -> &str {
+        if !self.pending.is_empty() {
+            self.last = std::mem::take(&mut self.pending).join("\n");
+        }
+        &self.last
+    }
 }
 
 /// The text blocks of an assistant entry and the questions of a dialog it asked.
@@ -257,7 +284,7 @@ mod tests {
                 11,
                 r#""type":"attachment","attachment":{"type":"queued_command","prompt":"park AbC123","commandMode":"prompt","origin":{"kind":"peer","name":"dotfiles-9"}}"#,
             ),
-            // What the human sent while the session worked is theirs (ar-5269).
+            // What the human sent while the session worked is theirs.
             at(
                 12,
                 r#""type":"attachment","attachment":{"type":"queued_command","prompt":"ok yes","commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true}"#,
@@ -283,6 +310,53 @@ mod tests {
             iso_epoch("2026-10-30T13:00:00Z").unwrap()
         )
         .is_empty());
+    }
+
+    #[test]
+    fn prompts_in_a_row_each_answer_the_text_shown_before_the_first() {
+        let lines = [
+            at(
+                1,
+                r#""type":"assistant","message":{"content":[{"type":"text","text":"Ask AbC123: merge it?"}]}"#,
+            ),
+            // As seen on gOtGs2: a paste with no words of its own, then the yes.
+            at(
+                2,
+                r#""type":"user","message":{"content":"<pasted_content id=\"p\">the table</pasted_content>"}"#,
+            ),
+            at(3, r#""type":"user","message":{"content":"yes AbC123"}"#),
+            at(
+                4,
+                r#""type":"assistant","message":{"content":[{"type":"text","text":"Ask XyZ789: wait?"}]}"#,
+            ),
+            at(5, r#""type":"user","message":{"content":"no"}"#),
+            // A turn of tool calls only shows nothing new, and the old ask is not carried past it.
+            at(
+                6,
+                r#""type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}"#,
+            ),
+            at(7, r#""type":"user","message":{"content":"yes go ahead"}"#),
+        ];
+        let got = human_said(
+            &lines.join("\n"),
+            iso_epoch("2026-10-30T11:00:00Z").unwrap(),
+        );
+        assert_eq!(
+            got.iter()
+                .map(|h| (h.text.as_str(), h.shown.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("yes AbC123", "Ask AbC123: merge it?"),
+                ("no", "Ask XyZ789: wait?"),
+                ("yes go ahead", "")
+            ]
+        );
+        // The text shown before `since` still counts for the prompt after it.
+        let got = human_said(
+            &lines.join("\n"),
+            iso_epoch("2026-10-30T12:02:30Z").unwrap(),
+        );
+        assert_eq!(got[0].shown, "Ask AbC123: merge it?");
     }
 
     #[test]

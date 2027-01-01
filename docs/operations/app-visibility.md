@@ -20,7 +20,7 @@ The short answer: no, the apps do not share one view set. Every app with a proje
 | hub TUI | App page: `detail` in `hub-tui/src/releases.rs`, drawing `releases::page::app` and `releases::page::status` (hub-core) with `app_flags_line` | S, R, B and A by project watch; F is a line pointing at agent-web, no flag data |
 | hub TUI | Releases > Flags (layout id `flags`, `flags_lines`) | a pointer to agent-web only, no flag directory |
 | hub TUI | Project page, Releases section `p-apps` (`open_lines` in `hub-tui/src/projtab.rs`) and the head badges in `hub-core/src/page.rs` | R and S in the `p-apps` table (no flags column); R, S and A as head lines |
-| agent-web | App page: `appDetail`, `appStatus`, `appFlags` in `agent-web/static/releases.js`, drawing the same hub-core sections (routes `releases_app` and `/api/releases/app` in `agent-web/src/main.rs`) | S, R, B, F, A by project watch |
+| agent-web | App page: `appDetail`, `appStatus`, `appFlags` in `agent-web/static/releases.js`, drawing the same hub-core sections (handler `releases_app` in `agent-web/src/views.rs`, route `/api/releases/app` in `agent-web/src/routes.rs`) | S, R, B, F, A by project watch |
 | agent-web | Project page, Releases section `p-apps` (`pReleases`, `pFlagCell` in `agent-web/static/projects.js`) | R, F, S and A badges |
 | agent-web | Alerts tab (`agent-web/static/alerts.js`, layout id `alerts`) | A by watch |
 | phone | `cards::releases` and `cards::alerts` in `hub-core/src/cards.rs`, `projects` in `hub-core/src/phone.rs` | one Releases card row per app that is not calm, a Projects row per project in flight, an alert count |
@@ -59,7 +59,7 @@ Watch counts are one measurement on 2026-12-09: `project:` lines under `~/.agent
 
 ## Why two apps differ
 
-- A missing Gatus group. Status comes from a group named exactly the tracker key. `project-map-doctor` checks that a prod-web app has a group and skips games. The gaps are hosts it does not tie to an app: trader's host is generated into `ingress` because its Ingress (home-config `apps/freqtrade/ingress.yaml`) has no annotation naming its Gatus group, and the three <pmp> preview hosts sit in `ingress` for the same reason (home-config `scripts/ingress/gen-gatus-ingress-checks.py` defaults the group to `ingress`). The app page of each reads fewer checks than the app has. A game with no HTTP host has nothing to probe.
+- A missing Gatus group. Status comes from a group named exactly the tracker key. `project-map doctor` checks that a prod-web app has a group and skips games. The gaps are hosts it does not tie to an app: trader's host is generated into `ingress` because its Ingress (home-config `apps/freqtrade/ingress.yaml`) has no annotation naming its Gatus group, and the three <pmp> preview hosts sit in `ingress` for the same reason (home-config `scripts/ingress/gen-gatus-ingress-checks.py` defaults the group to `ingress`). The app page of each reads fewer checks than the app has. A game with no HTTP host has nothing to probe.
 - A missing channel pin. A flag directory shows on an app only when one of that app's channels pins `apps/<dir>/...`. `mem0` has no tracker key, so it has no app.
 - A missing project-map key. An app with tags but no targets gets one implicit release row: no channel, so no `<key>-<channel>` group, no flag pin and no telemetry. Seven apps are in that state (the six above and trader).
 - Surface kind. The phone and the waybar have no per-app view by design; the two lack S, B and F for every app.

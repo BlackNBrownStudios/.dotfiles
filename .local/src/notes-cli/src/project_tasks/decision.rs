@@ -22,7 +22,7 @@ const DEFAULT_OPTIONS: &str = "yes=go ahead|no=leave it as it is";
 
 /// Whether `text` is a `decide(area): title` row.
 fn is_decision(text: &str) -> bool {
-    projects::row_type_area(text).is_some_and(|(t, _)| t == "decide")
+    crate::md::row_type_area(text).is_some_and(|(t, _)| t == "decide")
 }
 
 /// Whether this add is posted as an ask: a `decide(` row, on the human lane, from an automated
@@ -51,7 +51,7 @@ fn post_args(name: &str, text: &str, details: &[String]) -> Result<Vec<String>> 
         words.pop();
     }
     let bare = words.join(" ");
-    let (_, _, title) = projects::row_prefix(&bare)
+    let (_, _, title) = crate::md::row_prefix(&bare)
         .with_context(|| format!("'{text}' is not `decide(area): title`"))?;
     let title = title.trim().trim_end_matches(['.', ':', '?']);
     let question = format!("{title}?");
@@ -90,10 +90,7 @@ pub(super) fn post_decision(
 ) -> Result<i32> {
     let args = post_args(name, text, details)?;
     let (bin, lead) = runner.split_first().context("no ask command")?;
-    let out = Command::new(bin)
-        .args(lead)
-        .args(&args)
-        .output()
+    let out = fleet_base::output(Command::new(bin).args(lead).args(&args))
         .with_context(|| format!("cannot run `{bin} post` (is ~/.local/bin/agent-ask on PATH?)"))?;
     if !out.status.success() {
         bail!(

@@ -35,13 +35,13 @@ Layout tab `infra` (`layout.rs:444`): sections machines, pools, ci, waiting, loc
 | Pool page parts | `hub-core/src/pool_page.rs:57`, `:96`, `:143` | `infra/pools` | `tui/pooltab.rs` | `web/infra.js:545` | both |
 | CI machines table: units, taken, real, mem, jobs, running | `hub-core/src/jobpods.rs:164-171`, `:252`; `hub-core/src/infra/page/ci.rs` `machines_table` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
 | Machine slots and busy slots | `hub-core/src/machines.rs:69`, `:71` | `infra/ci` | `tui/pagedraw.rs` (CI machines only) | `web/page.js` (CI machines only) | both |
-| Runners head (`Glance.head`) | `hub-core/src/ci.rs:629-694`; `hub-core/src/infra/page/ci.rs` `ci_head` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
+| Runners head (`Glance.head`) | `hub-core/src/ci/glance.rs:83-149`; `hub-core/src/infra/page/ci.rs` `ci_head` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
 | Failed in 24h | `hub-core/src/builds.rs:340`; `hub-core/src/infra/page/ci.rs` `parts` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
 | Runners table: host, slot, state, pool, ran, usual, job, ref | `hub-core/src/ci.rs:71`; `hub-core/src/infra/page/ci.rs` `runners_table` | `infra/ci` | `tui/pagedraw.rs` (the `e` fold) | `web/page.js` (a fold, shut) | both |
-| CI day tiles (runs, pass, failed, cancelled, local) | `hub-core/src/ci.rs:201` | `infra/ci` | - | `web/infra.js:239`, `:257` | web only |
-| Waiting jobs: job, pool, ref, n, wait, needs, can | `hub-core/src/ci.rs:115-152`; `hub-core/src/ci/rows.rs:89` | `infra/waiting` | `tui/infratables.rs:672`, `:685` | `web/infra.js:185-197`, `:279` | both |
-| Waiting STARTS column | `hub-core/src/ci.rs:115-152` | `infra/waiting` | `tui/infratables.rs:680` | - (`QUEUED_CELLS.starts`, `web/infra.js:195`, is never drawn) | TUI only |
-| Local Unity gate failures | `hub-core/src/ci.rs:173-194` | `infra/local` | `tui/board.rs:306` | `web/infra.js:283` | both |
+| CI day tiles (runs, pass, failed, cancelled, local) | `hub-core/src/ci/day.rs:9` | `infra/ci` | - | `web/infra.js:239`, `:257` | web only |
+| Waiting jobs: job, pool, ref, n, wait, needs, can | `hub-core/src/ci.rs:115-154`; `hub-core/src/ci/rows.rs:89` | `infra/waiting` | `tui/infratables.rs:672`, `:685` | `web/infra.js:185-197`, `:279` | both |
+| Waiting STARTS column | `hub-core/src/ci.rs:115-154` | `infra/waiting` | `tui/infratables.rs:680` | - (`QUEUED_CELLS.starts`, `web/infra.js:195`, is never drawn) | TUI only |
+| Local Unity gate failures | `hub-core/src/infra/page.rs` | `infra/local` | `tui/pagedraw.rs` | `web/page.js` | both |
 | Run row: started, state, repo, workflow, class, branch, took, owner, usual, p90, ETA, tag | `hub-core/src/builds.rs:100`, `:154`, `:159` | `infra/runs` | `tui/builds.rs:607` | `web/ci.js:48` | both |
 | 30-day run counts line | `hub-core/src/builds.rs:334`, `:362` | `infra/runs` | `tui/builds.rs:70` | - | TUI only |
 | Class totals (minutes and cost by class) | `hub-core/src/builds/totals.rs:21`, `:71` | `infra/runs` | `tui/builds.rs:101` | `web/ci.js:39` | both |
@@ -52,10 +52,10 @@ Layout tab `infra` (`layout.rs:444`): sections machines, pools, ci, waiting, loc
 | Pipeline running count | `hub-core/src/pipelines.rs:65` | `infra/pipelines` | - | `web/ci.js:387` | web only |
 | Pipelines summary line | `hub-core/src/pipelines.rs:189` | `infra/pipelines` | `tui/pipetab.rs:73` | - | TUI only |
 | Pipeline detail: why, file, purpose, crons, jobs | `hub-core/src/pipelines.rs:198` | `infra/pipelines` | `tui/pipetab.rs` | `web/ci.js:459`, `:433` | both |
-| Tests: suites, lanes, picker, totals | `hub-core/src/junit.rs:220`, `:299`, `:464` | `infra/tests` | - (`tui/builds.rs:509` is a note) | `web/ci.js:569-628` | web only |
+| Tests: suites, lanes, picker, totals | `hub-core/src/junit/pick.rs:178`, `hub-core/src/junit.rs:91`, `:270` | `infra/tests` | - (`tui/builds.rs:509` is a note) | `web/ci.js:569-628` | web only |
 | Flake table | `hub-core/src/flake_read.rs:34`, `:153`, `:309` | `infra/tests` | - | `web/ci.js:688-710` | web only |
 | Quarantine lane and table | `hub-core/src/quarantine.rs:31`, `:43`, `:233` | `infra/quarantine` | `tui/builds.rs:526` | `web/ci.js:648-667` | both |
-| Failed-suites flag on the section strip | `hub-core/src/junit.rs:464` | `infra` | - (`tui/app/draw.rs:415` has no tests flag) | `web/infra.js:626` | web only |
+| Failed-suites flag on the section strip | `hub-core/src/junit.rs:270` | `infra` | - (`tui/app/draw.rs:415` has no tests flag) | `web/infra.js:626` | web only |
 | Jobs ledger table | `hub-core/src/jobs/mod.rs:119`, `:259` | `infra/jobs` | `tui/app/draw.rs:389`, `:1277` (8-row preview) | `web/jobs.js`; `webrs/jobs.rs:82` | both |
 | Jobs CI count line | `hub-core/src/jobs/mod.rs:259` | `infra/jobs` | - | `web/jobs.js:56` | web only |
 | Providers: name, state, incidents | `hub-core/src/providers.rs:37`, `:135` | `infra/providers` | `tui/board.rs:244`, `:273` | `web/infra.js:401`; `webrs/infra.rs:66` | both |
@@ -169,7 +169,7 @@ The Shown column marks them. By section:
 - Releases, TUI only: the release summary, question line and others fold. Web only: all flag data, the last deploy line, deploy and side build detail, Gatus latency bars, check group and monitor link.
 - Schedules, TUI only: the summary line. Web only: the repo facet.
 
-Two web reads that never draw: `QUEUED_CELLS.starts` (`web/infra.js:195`) has no column to draw, and `web/ci.js:544-558` reads `r.history` and `r.flake` on a suite row, which `hub-core/src/junit.rs:299` `Suite` has no field for.
+Two web reads that never draw: `QUEUED_CELLS.starts` (`web/infra.js:195`) has no column to draw, and `web/ci.js:544-558` reads `r.history` and `r.flake` on a suite row, which `hub-core/src/junit.rs:91` `Suite` has no field for.
 
 ## Corrections to app-visibility.md
 

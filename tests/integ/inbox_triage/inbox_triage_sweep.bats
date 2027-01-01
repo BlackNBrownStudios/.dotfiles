@@ -36,7 +36,7 @@ load 'common'
   grep -q "red on main" "$NOTES_FIXTURE/prompt.txt" || fail "the route call lost the priority rubric"
   # An agent-lane row is #requested, so the rubric makes it high; filed without one, the --priority pass re-tags it (ar-1633).
   grep -q 'lane agent is filed #requested, so the person asked for it: it is #high' "$NOTES_FIXTURE/prompt.txt" || fail "the route call lost the agent-lane priority"
-  # A row names the file it changes, so the trainee floor can take it (fleet-dispatch trainee-pool).
+  # A row names the file it changes, so a trainee can take it (trainee_gate.rs).
   grep -q 'Never add or guess one the words do not name' "$NOTES_FIXTURE/prompt.txt" || fail "the route call lost the file rule"
   [ -f "$HOME/.local/state/agentctl/inbox-triage/last-outcome" ] || fail "no proof published"
   grep -q WORKED "$HOME/.local/state/agentctl/inbox-triage/last-outcome"
@@ -372,26 +372,29 @@ load 'common'
 
 # The gate judged the model's row and notes improve the line, so a health line whose row lost its
 # number was refused by both and waited in the inbox: 56 did on 2026-12-08.
-@test "a health-work line whose filed row drops its number passes the gate as improve judges it (negative control: a polish line is kept)" {
-  sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502 #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal"], "lane": "agent"}' \
-    '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
+@test "a health-work line whose filed row drops its number passes the gate as improve judges it (negative controls: a polish line, and a CI health line, are kept)" {
+  sheet '- [ ] fix(sync): the phone sync fails 3 of 23 runs on a transient 502 #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502 #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(sync): the phone sync survives a transient 5xx #size/s #normal"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
+    '{"n": 3, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal"], "lane": "agent"}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
-  assert_output --partial 'improvements 1'
+  assert_output --partial 'improvements 2'
   run cat "$(agent_rows)"
   assert_output --partial 'survives a transient 5xx'
   refute_output --partial 'empty state'
+  refute_output --partial 'smoke job'
   grep -q 'a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the polish line was not kept as an improvement"
-  ! grep -q 'transient 502' "$PROJ/scratch/improvements.md" || fail "the health line was also kept as an improvement"
+  grep -q 'smoke job fails 3 of 23' "$PROJ/scratch/improvements.md" || fail "the agent's CI line was not kept as an improvement"
+  ! grep -q 'phone sync' "$PROJ/scratch/improvements.md" || fail "the health line was also kept as an improvement"
   run inbox
   refute_output --partial 'transient 502'
   refute_output --partial 'empty state'
 }
 
 @test "a health-work line the model splits files every row, judged on the line as improve judges it (negative control: a polish line split the same way is kept as an improvement)" {
-  sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502, and a nicer empty state #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state and a lobby filter #agent #from/ab12cd34\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
+  sheet '- [ ] fix(sync): the phone sync fails 3 of 23 runs on a transient 502, and a nicer empty state #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state and a lobby filter #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(sync): the phone sync survives a transient 5xx #size/s #normal", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
     '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal", "feat(ui): a lobby filter #size/s #normal"], "lane": "agent"}'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success

@@ -122,13 +122,8 @@ pub(super) fn rows_by_id(
 /// an id the open board may not list: a row aimed at a later release, or one closed into
 /// another (`dup`), which the caller follows to the row that owns the work now.
 pub fn print_ids(ids: &[String]) -> Result<i32> {
-    #[derive(serde::Serialize)]
-    struct IdFeed {
-        today: String,
-        rows: Vec<FeedRow>,
-    }
     let today = Local::now().date_naive();
-    let feed = IdFeed {
+    let feed = agent_core::board_feed::IdFeed {
         today: today.format("%Y-%m-%d").to_string(),
         rows: id_rows::rows_with_ids(ids, today)?,
     };
@@ -175,7 +170,7 @@ pub fn print_epics() -> Result<i32> {
         }
     }
     feed.done
-        .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
+        .sort_by_key(|r| std::cmp::Reverse(r.wire.closed.clone()));
     println!("{}", serde_json::to_string(&feed)?);
     Ok(0)
 }
@@ -247,8 +242,8 @@ fn project_part(
         );
         let closed = if done_days.is_none() { &done } else { &sheet };
         let closed_of = (closed.iter().chain(&rolled))
-            .filter(|r| !agent_core::rows::is_epic(r.r#type.as_deref()))
-            .flat_map(|r| r.tags.iter().filter_map(|t| t.strip_prefix("of/")))
+            .filter(|r| !agent_core::rows::is_epic(r.wire.r#type.as_deref()))
+            .flat_map(|r| r.wire.tags.iter().filter_map(|t| t.strip_prefix("of/")))
             .map(str::to_lowercase)
             .collect();
         Part {
@@ -303,7 +298,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
     }
     // Newest close first across every project; equal days keep feed order.
     feed.done
-        .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
+        .sort_by_key(|r| std::cmp::Reverse(r.wire.closed.clone()));
     feed.totals = agent_board::totals(&mut feed.rows, &mut feed.projects);
     if with_waiting {
         feed.waiting = (feed.projects.iter_mut())

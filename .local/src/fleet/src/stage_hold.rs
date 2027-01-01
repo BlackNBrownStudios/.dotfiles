@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 /// The factory definition's directory ([`agent_core::factory::dir`]), or a held script's `AGENT_FACTORY_DIR`.
 pub(crate) fn definition_dir() -> std::path::PathBuf {
     #[cfg(test)]
-    if let Some(held) = crate::test_util::calls::var("AGENT_FACTORY_DIR") {
+    if let Some(held) = fleet_base::test_util::calls::var("AGENT_FACTORY_DIR") {
         return held.into();
     }
     agent_core::factory::dir()
@@ -27,12 +27,8 @@ pub(crate) fn stages() -> Option<Vec<(String, String)>> {
     )
 }
 
-pub(crate) fn hold_bin() -> String {
-    std::env::var("STAGE_HOLD_BIN")
-        .ok()
-        .filter(|b| !b.is_empty())
-        .unwrap_or_else(|| "agent-hold".into())
-}
+/// The agent-hold a stage's switch is asked of: the one on PATH.
+pub(crate) const HOLD_BIN: &str = "agent-hold";
 
 /// STAGE's hold line while it is held, read by BIN with FLAGS (`--for <name>...`, the names a grant knows the caller by).
 pub(crate) fn stage_line(bin: &str, stage: &str, flags: &[&str]) -> Option<String> {
@@ -55,7 +51,7 @@ pub(crate) fn stage_held(
             definition_dir().display()
         ));
     };
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(bin)
             .args(["check", res])
             .args(flags)
@@ -91,7 +87,7 @@ fn hold_who(out: &str) -> &str {
 
 /// One property of a user unit, empty when systemd does not answer.
 fn unit_property(unit: &str, name: &str) -> String {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("systemctl")
             .args(["--user", "show", unit, "-p", name, "--value"])
             .stdin(Stdio::null())
@@ -114,9 +110,12 @@ fn unit_property(unit: &str, name: &str) -> String {
 /// (fleet-restore.service, a oneshot: activating until it exits, or a start of it queued) is reopening
 /// sessions: like a hold, nothing else matters until it ends. It is read from systemd, so a walk that
 /// dies holds nothing. session-snapshot up releases its dispatch hold once it hands the walk over, so
-/// the two keep this order.
-pub(crate) fn dispatch_hold(bin: &str, flags: &[&str]) -> String {
-    if let Some(held) = stage_line(bin, "dispatch", flags) {
+/// the two keep this order. For a `review` (a validate item) the stage's hold alone is none: its verdict is
+/// what lets a built PR land. A runners hold beside it, as session-snapshot down sets, still keeps the review,
+/// and so does a switch that cannot be read.
+pub(crate) fn dispatch_hold(bin: &str, flags: &[&str], review: bool) -> String {
+    let past = |held: &str| review && was_read(held) && !runners_held(bin);
+    if let Some(held) = stage_line(bin, "dispatch", flags).filter(|h| !past(h)) {
         let who = hold_who(&held);
         let sp = if who.is_empty() { "" } else { " " };
         return format!("held (agent-hold dispatch){sp}{who}");
@@ -126,6 +125,18 @@ pub(crate) fn dispatch_hold(bin: &str, flags: &[&str]) -> String {
         return "a restore walk is reopening sessions (fleet-restore.service; systemctl --user stop fleet-restore.service ends it)".to_string();
     }
     String::new()
+}
+
+/// Whether a hold line is a hold someone set, not [`stage_held`]'s `since -` line for a switch it could not read.
+fn was_read(held: &str) -> bool {
+    !held.contains(" since - by ")
+}
+
+/// Whether a runners hold is set for this machine; an agent-hold that cannot answer reads as held.
+fn runners_held(bin: &str) -> bool {
+    crate::agentctl::unit::holds()
+        .iter()
+        .any(|r| stage_held(bin, r, Some(r), &["--no-caller"]).is_some())
 }
 
 #[cfg(test)]
@@ -143,7 +154,7 @@ mod tests {
 
     #[test]
     fn a_stage_with_no_hold_in_the_registry_reads_as_held_with_why() {
-        let l = stage_held(&hold_bin(), "registry", None, &[]).unwrap();
+        let l = stage_held(HOLD_BIN, "registry", None, &[]).unwrap();
         assert!(
             l.starts_with("held: registry since - by stage-registry: "),
             "{l}"
@@ -153,27 +164,58 @@ mod tests {
 
     #[test]
     fn a_hold_check_that_fails_reads_as_held_and_one_that_says_nothing_is_named() {
-        let dir = std::env::temp_dir().join(format!("stagehold-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let bin = dir.join("hold");
-        std::fs::write(
+        let s = fleet_base::test_util::Scratch::new("stagehold");
+        let bin = s.0.join("hold");
+        agent_core::exec_stub::write_exec(
             &bin,
             "#!/bin/sh\n[ \"$2\" = loud ] && echo 'held: loud since 1 by me: why'\nexit 1\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
-        std::env::set_var("STAGE_HOLD_BIN", &bin);
+        );
+        let bin = bin.display().to_string();
         assert_eq!(
-            stage_held(&hold_bin(), "s", Some("loud"), &[]).as_deref(),
+            stage_held(&bin, "s", Some("loud"), &[]).as_deref(),
             Some("held: loud since 1 by me: why")
         );
         assert_eq!(
-            stage_held(&hold_bin(), "s", Some("quiet"), &[]).as_deref(),
+            stage_held(&bin, "s", Some("quiet"), &[]).as_deref(),
             Some("held: quiet since - by agent-hold: agent-hold check quiet failed, so the switch cannot be read")
         );
-        std::env::remove_var("STAGE_HOLD_BIN");
-        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_runners_hold_or_an_agent_hold_that_cannot_answer_keeps_a_review() {
+        let s = fleet_base::test_util::Scratch::new("stagehold");
+        let held_by = |name: &str, cases: &str| {
+            let bin = s.0.join(name);
+            let body = format!("#!/bin/sh\ncase \"$2\" in {cases} esac\nexit 0\n");
+            agent_core::exec_stub::write_exec(&bin, &body);
+            runners_held(&bin.display().to_string())
+        };
+        assert!(held_by("every", "runners) exit 1 ;;"));
+        assert!(held_by("host", "runners.*) exit 1 ;;"));
+        assert!(runners_held(&s.0.join("none").display().to_string()));
+        // NEGATIVE CONTROL: the dispatch hold alone is no runners hold.
+        assert!(!held_by("dispatch", "dispatch) exit 1 ;;"));
+    }
+
+    #[test]
+    fn a_dispatch_switch_that_cannot_be_read_keeps_a_review() {
+        let script = fleet_base::test_util::calls::Script::new();
+        let none = std::env::temp_dir().join("dflow-none");
+        script.env("AGENT_FACTORY_DIR", &none.display().to_string());
+        let why = dispatch_hold(HOLD_BIN, &[], true);
+        assert!(
+            why.starts_with("held (agent-hold dispatch) by stage-registry: "),
+            "{why}"
+        );
+        drop(script);
+        let s = fleet_base::test_util::Scratch::new("stagehold");
+        let gone = s.0.join("none").display().to_string();
+        let unread = stage_held(&gone, "s", Some("dispatch"), &[]).unwrap();
+        assert!(!was_read(&unread), "{unread}");
+        // NEGATIVE CONTROL: a hold someone set was read.
+        assert!(was_read(
+            "held: dispatch since 2026-12-28T08:00:00-0800 by agent-1: why"
+        ));
     }
 
     #[test]
@@ -182,13 +224,14 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../../tests/fixtures/factory/factory"
         );
-        std::env::set_var("AGENT_FACTORY_DIR", fixture);
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("AGENT_FACTORY_DIR", fixture);
         assert_eq!(
             stages().unwrap(),
             ["promote", "dispatch", "land"].map(|s| (s.to_string(), s.to_string()))
         );
-        std::env::set_var("AGENT_FACTORY_DIR", std::env::temp_dir().join("dflow-none"));
+        let none = std::env::temp_dir().join("dflow-none");
+        script.env("AGENT_FACTORY_DIR", &none.display().to_string());
         assert_eq!(stages(), None);
-        std::env::remove_var("AGENT_FACTORY_DIR");
     }
 }

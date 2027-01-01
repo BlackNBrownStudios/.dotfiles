@@ -6,27 +6,14 @@
 use super::super::{conf, io};
 use super::{set, state};
 use crate::bench::{routes, triage, watch};
-use crate::ere::Ere;
-use crate::json;
+use fleet_base::ere::Ere;
+use fleet_base::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-/// The agentctl state dir, in agentctl's precedence (agent-proof.sh proof_state_dir).
+/// The agentctl state dir, in agentctl's precedence (proof.rs Env::state_dir).
 pub fn state_dir() -> PathBuf {
     crate::proof::Env::from_env().state_dir
-}
-
-/// The quarantine store: `SENTINEL_QUARANTINE`, else the store's; None when neither can be read.
-pub fn quarantine_dir() -> Option<String> {
-    match std::env::var("SENTINEL_QUARANTINE")
-        .ok()
-        .filter(|v| !v.is_empty())
-    {
-        Some(d) => Some(d),
-        None => agent_core::store::dir("quarantine")
-            .ok()
-            .map(|p| p.display().to_string()),
-    }
 }
 
 /// The watch half of the reds (triage.rs WatchReds) as this run's settings give it: the routes
@@ -42,7 +29,7 @@ pub fn watch_reds() -> Result<triage::WatchReds, String> {
         .unwrap_or_default();
     Ok(triage::WatchReds {
         ctx: routes::Ctx::from_env(&routes::process_env, &watches)?,
-        quarantine: quarantine_dir().unwrap_or_default(),
+        quarantine: crate::bench::watch::quarantine_dir().unwrap_or_default(),
         off: crate::switches::off_list().ok(),
         prio: agent_core::priority::words()
             .iter()
@@ -240,7 +227,7 @@ pub fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
 /// run here writes a fresh one (ar-4272: nightly-measure reopened from a 12-02 FAILED after the
 /// workstation took `fleet` back on 2026-12-05).
 pub fn runner_verdicts(sd: &Path) -> String {
-    let settings = crate::front::settings().ok();
+    let settings = fleet_base::checkout::settings().ok();
     let mut out = String::new();
     for c in confs() {
         let Ok(text) = std::fs::read_to_string(&c) else {
@@ -278,7 +265,7 @@ pub fn runner_verdicts(sd: &Path) -> String {
 /// `fleet-lease tenure` of the fleet lease, or with `--lane <lane>` of the lease that lane's conf names: its exit (127 with no fleet-lease) and the epoch this
 /// machine's tenure began, when it printed one.
 pub fn lease_tenure(of: &[&str]) -> (i32, Option<i64>) {
-    let ten = crate::output(
+    let ten = fleet_base::output(
         std::process::Command::new(crate::hosts::lease_tool())
             .arg("tenure")
             .args(of)
@@ -363,7 +350,7 @@ fn reaping_units(running: &Path, sd: &Path, owns: impl Fn(&str) -> bool) -> BTre
         .filter_map(|f| {
             let run = store::field(f, "run");
             let r = run.split_whitespace().next()?.to_string();
-            let started = crate::clock::epoch_of(&store::field(f, "started"))?;
+            let started = fleet_base::clock::epoch_of(&store::field(f, "started"))?;
             let (_, at) = last_outcome(&sd.join(&r).join("last-outcome"));
             (owns(&r) && at? >= started).then(|| format!("agentctl@{r}.service"))
         })
@@ -392,7 +379,7 @@ pub fn triage_rows(now: i64, gone: &str, reds: Option<&triage::WatchReds>) -> St
     out
 }
 
-/// A triage pass's one read (`--read`, TRIAGE_LOG_READ, and its kept lines on stdin): Some(lines)
+/// A triage pass's one log read (triage/pass.rs makes it once and hands it on): Some(lines)
 /// to answer from, Some(None) when that read failed, None outside a pass.
 pub type Snap = Option<Option<String>>;
 
@@ -511,7 +498,7 @@ mod tests {
 
     #[test]
     fn a_running_job_item_holds_its_runners_failed_unit_until_the_reap() {
-        use crate::test_util::{write, Scratch};
+        use fleet_base::test_util::{write, Scratch};
         let (q, sd) = (Scratch::new("reaping-q"), Scratch::new("reaping-sd"));
         let item = |n: &str, head: &str| write(&q.0.join(n), &format!("{head}---\nbody\n"));
         let at = "started: 2000-01-01T00:00:00Z\n";

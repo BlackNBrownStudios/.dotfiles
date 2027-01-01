@@ -9,10 +9,10 @@ use super::line::{ask_project_of, is_session, ID_LINE_RE, SESSION_RE};
 use super::model::jstr;
 use super::seen::Seen;
 use super::vague::first_word;
-use super::{capped, field, run_cmd, stop_word, Args, Line, Pass, EX_NO_PROJECT, NAME};
+use super::{capped, field, run_cmd, stop_word, Args, Line, Pass, EX_NO_PROJECT, NAME, NOTES};
 use anyhow::Result;
 use fleet::board_keys::BOARD_KEY_ERE;
-use fleet::ere::Ere;
+use fleet_base::ere::Ere;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::process::{Command, Stdio};
@@ -52,7 +52,7 @@ fn untagged_or_missed(o: &Value, missed: &[String]) -> bool {
 }
 
 /// Marks each line a session's or a `#plan` line. A key fleet-bench files a red row by is filed
-/// as written, never retitled by the model, so triage_retire closes the row by that title once its
+/// as written, never retitled by the model, so fleet-triage's retire (src/triage/retire.rs) closes the row by that title once its
 /// red clears (ar-8344).
 fn mark_lines(all: &mut [Line]) {
     let session = Ere::new(SESSION_RE);
@@ -154,7 +154,7 @@ impl Pass {
         // A `#ask` or `#investigate` line is a question, not work: it is answered and leaves the outbox.
         let ok = !self.only.is_empty() || self.answer_looks(ob, seen);
         ob.retain(|o| jstr(o.get("look")).is_empty());
-        let ok = self.drop_validated(ob, seen) && ok;
+        let ok = self.drop_item_copies(ob, seen) && ok;
         self.move_tagged(ob, seen, missed) && ok
     }
 
@@ -177,7 +177,7 @@ impl Pass {
                 field(o, "text"),
                 &details.join("\n"),
             );
-            ok &= rc == 0 || rc == fleet::EX_TEMPFAIL;
+            ok &= rc == 0 || rc == fleet_base::EX_TEMPFAIL;
             if self.budget_stop {
                 break;
             }
@@ -185,9 +185,10 @@ impl Pass {
         ok
     }
 
-    /// A `check(validate): ...` line whose validate item is already live or done is dropped
-    /// before a `#p:` tag moves it onto a sheet. False when one could not be checked or dropped.
-    fn drop_validated(&mut self, ob: &mut Vec<Value>, seen: &Seen) -> bool {
+    /// A line copying a queue item's story (an epic's verify, a `check(validate): ...` line whose
+    /// validate item is already live or done) is dropped before a `#p:` tag moves it onto a sheet.
+    /// False when one could not be checked or dropped.
+    fn drop_item_copies(&mut self, ob: &mut Vec<Value>, seen: &Seen) -> bool {
         let only = self.only.clone();
         let cands: Vec<Line> = ob
             .iter()
@@ -195,7 +196,7 @@ impl Pass {
             .filter(|o| !seen.has("outbox", field(o, "text")))
             .map(|o| line_of("outbox", o))
             .collect();
-        let (ok, kept) = self.drop_validate_lines(cands.clone());
+        let (ok, kept) = self.drop_item_lines(cands.clone());
         let kept: HashSet<String> = kept.into_iter().map(|l| l.raw).collect();
         let gone: HashSet<String> = cands
             .into_iter()
@@ -329,9 +330,9 @@ impl Pass {
         ok &= self.inbox_lines(&mut all);
         all.retain(|l| !seen.has(&l.from, &l.text));
         mark_lines(&mut all);
-        // A line naming a row on a board or a validate item, then the lines a dry run kept an answer for.
+        // A line naming a row on a board, an epic's verify or a validate item, then the lines a dry run kept an answer for.
         let all = self.leave_row_refs(all);
-        let (k, all) = self.drop_validate_lines(all);
+        let (k, all) = self.drop_item_lines(all);
         ok &= k;
         let (k, all) = self.intake_replayed(all);
         ok &= k;
@@ -432,7 +433,7 @@ impl Pass {
             self.failed += 1;
             let why = "too big for one call at the per-call cap";
             self.note("refused", &take[0].from, why, &take[0].text, "");
-        } else if r == fleet::EX_TEMPFAIL {
+        } else if r == fleet_base::EX_TEMPFAIL {
             self.kept += take.len() as u32;
         } else if r != 0 {
             return false;
@@ -485,7 +486,7 @@ impl Pass {
         ok &= !self.capped;
         let rc = match (ok, self.budget_stop) {
             (false, _) => 1,
-            (true, stop) => i32::from(stop) * fleet::EX_TEMPFAIL,
+            (true, stop) => i32::from(stop) * fleet_base::EX_TEMPFAIL,
         };
         let batch = fleet::budget::batch(&self.env, NAME, self.max);
         self.summary = format!(
@@ -565,18 +566,19 @@ impl Pass {
             self.say("notes ingest page failed");
         }
         // A row waits for its plan: the planner runs as its own unit, so intake never waits on it.
-        let _ = Command::new("agentctl-inbox-plan")
-            .arg("--kick")
-            .stdout(Stdio::null())
-            .status();
+        let _ = fleet_base::status(
+            Command::new(NOTES)
+                .args(["inbox-plan", "--kick"])
+                .stdout(Stdio::null()),
+        );
         let handled =
             self.filed + self.routed + self.answered + self.asked + self.dropped + self.improved;
-        if rc == fleet::EX_TEMPFAIL {
+        if rc == fleet_base::EX_TEMPFAIL {
             self.summary = format!("{}: {}", stop_word(), self.summary);
         }
         let verdict = match rc {
             1 => "FAILED",
-            fleet::EX_TEMPFAIL => "BLOCKED",
+            fleet_base::EX_TEMPFAIL => "BLOCKED",
             _ if handled > 0 => "WORKED",
             _ => "NOOP",
         };
@@ -609,12 +611,13 @@ impl Pass {
 
     /// `agentctl report --name inbox-triage <fields>`, a best effort.
     pub(super) fn agentctl_report(&self, fields: &[&str]) {
-        let _ = Command::new("agentctl")
-            .args(["report", "--name", NAME])
-            .args(fields)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = fleet_base::status(
+            Command::new("agentctl")
+                .args(["report", "--name", NAME])
+                .args(fields)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
     }
 
     /// `--answer <id>`: the human's answer to a which-project ask (ask-resume runs this, no model).

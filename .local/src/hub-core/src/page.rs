@@ -116,8 +116,9 @@ impl Requirement {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Page {
     pub project: String,
-    /// `ideas 19 | briefs 2 | ...`; None when the chain could not be read.
-    pub flow_line: Option<Shown>,
+    /// How many of each artifact the chain holds (ideas to verified), each a tile on agent-web and
+    /// `epics::flow_line` in the terminal; None when the chain could not be read.
+    pub flow: Option<epics::Flow>,
     /// What needs the human, grouped by kind, each with its count and every item: the chain's
     /// (`need_groups`), then the next stage's failing and human checks (kind `stage`).
     pub need_groups: Vec<NeedGroup>,
@@ -607,7 +608,42 @@ pub fn read_with(
         vec![]
     });
     let roadmap = own.roadmap.map_err(|e| p.errors.note(e)).ok();
-    p.ladder = own.ladder.unwrap_or_else(|e| {
+    next_stage(&mut p, own.ladder, own.next, stage);
+    if let Some(v) = &roadmap {
+        p.shipped = shipped(v);
+    }
+    let (timeline, timeline_errors) = release_reads(&mut p, name, own.releases, roadmap.as_ref());
+    p.sprint_past = own
+        .sprints
+        .map_err(|e| p.errors.note(e))
+        .unwrap_or_default();
+    p.alerts = crate::alerts::project_badge_here(name);
+    p.timeline = timeline;
+    timeline_errors.into_iter().for_each(|e| p.errors.note(e));
+    p.space = own.space.map_err(|e| p.errors.note(e)).ok();
+    let chain = chain().map_err(|e| p.errors.note(e)).ok();
+    if let Some(c) = &chain {
+        p.flow = Some(c.flow);
+        p.need_groups = need_groups(c);
+        p.build = crate::deliverables::build(std::slice::from_ref(c));
+        let in_open = roadmap.as_ref().map(closed_in_open).unwrap_or_default();
+        p.systems = systems(c, &criteria, &in_open);
+    }
+    close_needs(&mut p);
+    let unlinked = chain.as_ref().map_or(0, |c| c.unlinked.row_ids.len());
+    p.systems_says = systems_says(&p.systems, unlinked);
+    p.shipped_says = Shown::sub(&shipped_says(p.shipped.len()));
+    p
+}
+
+/// The ladder, the NEXT line, the next stage's gate and its failing rows.
+fn next_stage(
+    p: &mut Page,
+    ladder: Result<Vec<String>, String>,
+    next: Option<(String, Result<StageOut, String>)>,
+    stage: &str,
+) {
+    p.ladder = ladder.unwrap_or_else(|e| {
         p.errors.note(format!("notes projects --stages: {e}"));
         vec![]
     });
@@ -621,72 +657,59 @@ pub fn read_with(
         }
         "next stage  not read"
     });
-    if let Some((next, read)) = own.next {
-        p.next_says = Shown::sub(&format!("{next}  not read"));
-        match read {
-            Ok(o) => {
-                p.next_says = Shown::sub(&stage_line(&o));
-                p.gate = Some(Gate {
-                    stage: o.stage.clone(),
-                    met: o.met,
-                    total: o.total,
-                    fail: o.fail,
-                    human: o.human,
-                });
-                p.next_rows = o
-                    .requirements
-                    .into_iter()
-                    .filter(|r| r.result != "PASS")
-                    .collect();
-                p.next_rows.sort_by_key(Requirement::rank);
-            }
-            Err(e) => p
-                .errors
-                .note(format!("project-stage-check --stage {next}: {e}")),
+    let Some((next, read)) = next else {
+        return;
+    };
+    p.next_says = Shown::sub(&format!("{next}  not read"));
+    match read {
+        Ok(o) => {
+            p.next_says = Shown::sub(&stage_line(&o));
+            p.gate = Some(Gate {
+                stage: o.stage.clone(),
+                met: o.met,
+                total: o.total,
+                fail: o.fail,
+                human: o.human,
+            });
+            p.next_rows = o
+                .requirements
+                .into_iter()
+                .filter(|r| r.result != "PASS")
+                .collect();
+            p.next_rows.sort_by_key(Requirement::rank);
         }
+        Err(e) => p
+            .errors
+            .note(format!("project-stage-check --stage {next}: {e}")),
     }
-    if let Some(v) = &roadmap {
-        p.shipped = shipped(v);
-    }
-    // One release-state read serves the badge, the checks, the timeline and the Releases tab;
-    // a failed read is said on the page and on the tab, a host with no snapshot on neither.
+}
+
+/// One release-state read serves the badge, the checks, the timeline and the Releases tab; a
+/// failed read is said on the page and on the tab, a host with no snapshot on neither. The
+/// timeline and its errors go back to the caller, which places them after the sprints read.
+fn release_reads(
+    p: &mut Page,
+    name: &str,
+    releases: OwnReleases,
+    roadmap: Option<&Value>,
+) -> (Option<crate::timeline::Timeline>, Vec<String>) {
     let OwnReleases {
         rel,
         channels,
         timeline: (timeline, timeline_errors),
-    } = own.releases;
+    } = releases;
     p.errors.extend(rel.errors.iter().cloned());
     p.releases = crate::releases::project_badge(&channels, name);
     p.release_tab = crate::project_releases::build(
         name,
         &rel,
         &crate::version_page::labs(project_map::cached().as_deref(), name, &[]),
-        roadmap.as_ref(),
+        roadmap,
     );
-    p.sprint_past = own
-        .sprints
-        .map_err(|e| p.errors.note(e))
-        .unwrap_or_default();
-    p.alerts = crate::alerts::project_badge_here(name);
     if !channels.is_empty() {
         p.check_groups = crate::app_status::groups(name, &channels);
     }
-    p.timeline = timeline;
-    timeline_errors.into_iter().for_each(|e| p.errors.note(e));
-    p.space = own.space.map_err(|e| p.errors.note(e)).ok();
-    let chain = chain().map_err(|e| p.errors.note(e)).ok();
-    if let Some(c) = &chain {
-        p.flow_line = Some(Shown::note(&epics::flow_line(&c.flow)));
-        p.need_groups = need_groups(c);
-        p.build = crate::deliverables::build(std::slice::from_ref(c));
-        let in_open = roadmap.as_ref().map(closed_in_open).unwrap_or_default();
-        p.systems = systems(c, &criteria, &in_open);
-    }
-    close_needs(&mut p);
-    let unlinked = chain.as_ref().map_or(0, |c| c.unlinked.row_ids.len());
-    p.systems_says = systems_says(&p.systems, unlinked);
-    p.shipped_says = Shown::sub(&shipped_says(p.shipped.len()));
-    p
+    (timeline, timeline_errors)
 }
 
 /// The SYSTEMS head: how many systems and open epics, and the rows that sit in no epic.
@@ -778,7 +801,7 @@ fn status_in(
 ) -> Result<String, String> {
     let (s, p) = staged(runner, name, now)?;
     let next_unread = p.gate.is_none() && p.next_says != NO_NEXT;
-    if p.flow_line.is_none() || next_unread {
+    if p.flow.is_none() || next_unread {
         return Err(crate::display::Shown::joined(&p.errors, "; "));
     }
     let feed = crate::tasks::feed(runner)?;
@@ -1017,10 +1040,10 @@ mod tests {
             .unwrap()
             .iter()
             .any(|l| l.starts_with("fleet-bench")));
-        assert_eq!(given.flow_line, whole.flow_line);
+        assert_eq!(given.flow, whole.flow);
         assert_eq!(given.systems_says, whole.systems_says);
         let none = read_with(&f, "game", "alpha", NOW, || epics::pick(&chains, "other"));
-        assert!(none.flow_line.is_none());
+        assert!(none.flow.is_none());
         assert!(none
             .errors
             .iter()
@@ -1038,7 +1061,7 @@ mod tests {
         assert!(p.errors.is_empty(), "{:?}", p.errors);
         assert_eq!(p.sprint_past.len(), 1, "the scored windows join the page");
         assert_eq!(
-            p.flow_line.as_ref().map(Shown::text),
+            p.flow.as_ref().map(epics::flow_line).as_deref(),
             Some("ideas 3 | briefs 1 | plans 1 | epics 3 | rows 5 | landed 1 | verified 1")
         );
         // Grouped by kind with every item, the next stage's failing and human checks last.
@@ -1160,7 +1183,7 @@ mod tests {
         assert_eq!(p.errors.len(), 2, "{:?}", p.errors);
         assert!(p.errors.iter().all(|e| e.full().contains("exited 2")));
         assert!(
-            p.flow_line.is_some(),
+            p.flow.is_some(),
             "one failed source leaves the rest of the page"
         );
     }
@@ -1181,7 +1204,7 @@ mod tests {
             seen: Mutex::new(vec![]),
         };
         let p = read(&f, "game", "draft", NOW);
-        assert!(p.flow_line.is_none());
+        assert!(p.flow.is_none());
         assert!(
             p.errors.iter().any(|e| e.full().contains("fleet-bench")),
             "{:?}",

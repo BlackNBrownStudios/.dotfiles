@@ -2,6 +2,7 @@
 # A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
+load 'fleet_dispatch_refused'
 
 
 # 2026-11-26: ar-5957's trainee run ended on a provider refusal; requeued with agent: and routed: its trainee,
@@ -35,11 +36,13 @@ load 'fleet_dispatch_run_harness'
   [ -n "$(qitem queued t-pin)" ] || fail "the pinned row left the queue with no trainee lane"
   assert_not_called 'opencode run'
   # A harness the lane does not name is no trainee either.
-  TRAINEE_LANE='{"candidates":[{"harness":"other","model":"glm"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}' \
+  retry_open_asks
+  TRAINEE_LANE='{"candidates":[{"harness":"other","model":"glm"}],"sizes":["s"]}' \
     run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'or a trainee row, and gotrain is no trainee in lanes.yaml'
   assert_not_called 'opencode run'
   # Positive control: the same row with the lane on starts on the trainee, so each refusal came from the lane alone.
+  retry_open_asks
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item t-pin on gotrain (glm), the harness it is pinned to'
   assert_equal "$(qfield "$(qitem running t-pin)" trainee)" gotrain:glm
@@ -49,7 +52,7 @@ load 'fleet_dispatch_run_harness'
 
 @test "trainee tiers: a lane of tiers 1 and 2 of size s starts a tier-2 row whose size is its board row's alone, past max_tier; a size-m row, and a tier-3 row the cleanup filter or the share refuses, do not; a direct run stays tier 1" {
   trainee_ready
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"sizes":["s"],"tiers":[1,2],"tier3_share":2,"reviewer":"opus","reviewer_model":"opus"}'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"sizes":["s"],"tiers":[1,2],"tier3_share":2}'
   HARNESSES=$DISPATCH_HARNESSES
   # Negative control: a lane with no tiers keeps a trainee on tier 1, so the start below comes from tiers.
   agent-queue add --project game --slug t2-row --priority urgent --tags tier2 "Fix the save title" >/dev/null
@@ -86,12 +89,8 @@ load 'fleet_dispatch_run_harness'
   agent-queue add --project game --slug t3-fix --priority low "fix(menu): drop the dead load label #size/s" >/dev/null
   run trainee_why "$(agent-queue show t3-fix --json)" gotrain
   assert_success
-  # Past the unattended ceiling too: the review lands it, behind review gate, as its brief says.
+  # Past the unattended ceiling too: its PR waits on a second agent's review before it lands.
   agent-queue bump t3-fix urgent >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item t3-fix on gotrain (glm), a trainee run'
-  run trainee_review_task "$(agent-queue show t3-fix --json)" gotrain:glm base p.patch ''
-  assert_output --partial 'This row is tier 3: before landing, run /code-review high'
-  run trainee_review_task "$(agent-queue show t2-row --json)" gotrain:glm base p.patch ''
-  refute_output --partial 'This row is tier 3'
 }

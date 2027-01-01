@@ -6,18 +6,18 @@
 //! machine without the tick (ar-10505).
 //!
 //! `agent-queue plan-tick --phase` is the same write for a session's own plan, which no queue item
-//! names: the one agent-land is given by `--plan --phase`. The store op `plan-tick-taken` is the write
-//! for a box whose taken rows other work closed ([`tick_taken`]).
+//! names: the one agent-land is given by `--plan --phase`. The reap (dispatch reapplans.rs) is the write
+//! for a box whose taken rows other work closed ([`tick_synced`]).
 
 use super::addops::die;
 use super::plan;
 use super::planfile;
 use super::planscan::{self, Landed};
 use super::setverbs;
-use crate::json::{self, Value};
 use crate::planlinks::Feeds;
 use crate::plans::{self, Pick};
 use agent_core::names::basename;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -72,26 +72,38 @@ fn rewrite<T>(
     })
 }
 
-/// plan-tick-taken: each open phase of `plans` whose board rows other work closed, settled so ([`settled`]),
+/// The reap's tick (reapplans.rs): each open phase of `plans` whose board rows other work closed, settled so ([`settled`]),
 /// a line said for each. One board read takes every row: None when it failed, and then nothing is written.
-/// Why: plans approved before the cutover sat in plans_unqueued for the human to file or drop, with
+/// Why: plans sat in plans_unqueued for the human to file or drop, with
 /// phases whose rows other work had already landed (ar-11546); a line whose own row another plan's takes
 /// closed, or the human dropped, stayed open and add --plan filed it again (ar-11961).
-pub(crate) fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>> {
+fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>> {
     let lists: Vec<(&String, Vec<String>)> = plans
         .iter()
         .map(|p| (p, row_ids(&plans::phase_list(p))))
         .filter(|l| !l.1.is_empty())
         .collect();
-    let closed = closes_of(lists.iter().flat_map(|l| l.1.clone()), &|ids| f.board(ids))?;
+    let closed = closes_of(lists.iter().flat_map(|l| l.1.clone()), &|ids| {
+        f.board(&crate::planlinks::by_id(ids))
+    })?;
     let mut said = Vec::new();
     for (plan, _) in lists {
         match planfile::rewrite_bytes(plan, false, |text| Ok(settled(text, plan, &closed, false))) {
             Ok(s) => said.extend(s),
-            Err(e) => eprintln!("agent-queue: plan-tick-taken: {plan}: {e}"),
+            Err(e) => eprintln!("fleet-dispatch: plan tick: {plan}: {e}"),
         }
     }
     Some(said)
+}
+
+/// [`tick_taken`] as a verb runs it: the plan store synced after its writes; no lines when the board is unread.
+pub(crate) fn tick_synced(plans: &[String], f: &dyn Feeds) -> Vec<String> {
+    let mut said = Vec::new();
+    setverbs::synced(|_| {
+        said = tick_taken(plans, f).unwrap_or_default();
+        0
+    });
+    said
 }
 
 /// The board rows the open phases of `list` stand on: the rows each takes and the one its line marks.
@@ -418,9 +430,9 @@ mod tests {
     // ar-11546: a phase is ticked only when every row it takes closed done.
     #[test]
     fn a_phase_whose_taken_rows_all_closed_done_is_ticked_with_their_proof() {
-        let s = crate::test_util::Scratch::new("plantick-taken");
+        let s = fleet_base::test_util::Scratch::new("plantick-taken");
         let plan = s.0.join("p.md");
-        crate::test_util::write(
+        fleet_base::test_util::write(
             &plan,
             "## Phases\n- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five\n- [ ] P6 six, takes gm-10\n",
         );

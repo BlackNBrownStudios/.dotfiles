@@ -1,7 +1,7 @@
 //! The agent board's one count: every open row, those held in a sheet's `## Waiting` included, split
 //! into the [`GROUPS`]. fleet-dispatch decides the group of a row and its reason (its
-//! `rowstate_group.rs`) and writes both to `row-state.json` on every pass; [`Record::read`] reads that,
-//! notes-cli joins it to the board feed's rows and counts them with [`count`], and every surface draws
+//! `rowstate_group.rs`) and writes both to `row-state.json` on every pass, on the fleet lease holder
+//! alone; notes-cli reads the holder's copy ([`Record::read`] there, [`Record::parse`] elsewhere), joins it to the board feed's rows and counts them with [`count`], and every surface draws
 //! the result. The words a reason is shown in are [`says`], here once.
 
 use serde::{Deserialize, Serialize};
@@ -24,42 +24,50 @@ pub const NEXT: &str = "next";
 pub const PLANNED: &str = "planned";
 /// It starts by itself on a day.
 pub const SCHEDULED: &str = "scheduled";
-/// Only the human moves it: an answer, a secret, a start, a project they switched off.
+/// Only the human moves it: an answer, a secret, a start, a project that is not set up for agents.
 pub const ON_HUMAN: &str = "human";
 /// Nothing will move it until an agent repairs it, so a healthy board has none.
 pub const STUCK: &str = "stuck";
 /// A session is on it, or its PR is open. It is not open work, so no open total holds it.
 pub const STARTED: &str = "started";
+/// A row dispatch has not sorted yet.
+pub const UNSORTED: &str = "unsorted";
 
-/// Every group, in the order a surface lists them: the open ones, then the rows worked on now.
-pub const GROUPS: [&str; 6] = [NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, STARTED];
+/// Its project is switched off or still a draft, so no agent may start it. It is not open work, so no open
+/// total holds it, and it is back by itself on the pass after its project is on (the human, 2026-12-30).
+pub const OFF_BOARD: &str = "off";
+
+/// Every group, in the order a surface lists them: the open ones, the rows worked on now, the rows off the board.
+pub const GROUPS: [&str; 8] = [
+    NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, UNSORTED, STARTED, OFF_BOARD,
+];
 
 /// The group a row waiting for `reason` is in, the one map from reason to group. A reason it does not
 /// name is [`STUCK`], so a new one shows up as a fault and never hides in a healthy group.
 pub fn group_of(reason: &str) -> &'static str {
     match reason {
-        "" | QUEUED | UNSORTED => NEXT,
+        "" | QUEUED => NEXT,
+        UNSORTED => UNSORTED,
         "row" | "pr" | "file" | "area" | "child" | "plan" | "hold" | "nightly" | "outbox" => {
             PLANNED
         }
         "date" => SCHEDULED,
         "ask" | "secret" | "held" | "signoff" | "yours" | "project" => ON_HUMAN,
+        "off" => OFF_BOARD,
         _ => STUCK,
     }
 }
 
-/// Whether an agent row still waits to be started, what every open total counts: not [`STARTED`], and before
-/// dispatch has placed it, not `doing` on its sheet.
+/// Whether an agent row still waits to be started, what every open total counts: not [`STARTED`] nor [`OFF_BOARD`],
+/// and before dispatch has placed it, not `doing` on its sheet.
 pub fn unstarted(state: &str, group: Option<&RowGroup>) -> bool {
-    group.map_or(state != "doing", |g| g.group != STARTED)
+    group.map_or(state != "doing", |g| g.group != STARTED && !g.is_off())
 }
 
 /// The reason of a [`STUCK`] row whose gate can never clear.
 pub const DEAD_GATE: &str = "gate";
 /// The reason of a row the queue holds and no session has started.
 pub const QUEUED: &str = "queued";
-/// The reason of a row filed since the last pass, which the record does not hold yet.
-const UNSORTED: &str = "unsorted";
 
 /// One row's group as dispatch wrote it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -73,6 +81,11 @@ pub struct RowGroup {
 }
 
 impl RowGroup {
+    /// Whether the row is [`OFF_BOARD`] the board.
+    pub fn is_off(&self) -> bool {
+        self.group == OFF_BOARD
+    }
+
     /// `waiting on another row: ar-12, ar-14`, or nothing on a row that waits on nothing.
     pub fn words(&self) -> String {
         match (self.reason.as_str(), self.on.as_str()) {
@@ -102,7 +115,8 @@ pub fn says(reason: &str) -> &str {
         "plan" => "without a plan",
         "unplanned" => "without a plan, and nothing will write one",
         "child" => "closing with child rows",
-        "project" => "in a project that is off",
+        "project" => "in a project not set up for agents",
+        "off" => "in a project that is off or a draft",
         "yours" => "for you to start",
         "failed" => "stopped after failed runs",
         "judge" => "skipped by the judge",
@@ -124,6 +138,10 @@ fn when(at: &str) -> String {
 /// `row-state.json` of the dispatch state folder (`FLEET_DISPATCH_STATE`).
 pub fn record_file() -> PathBuf {
     crate::paths::home_state_dir("FLEET_DISPATCH_STATE", "agentctl/dispatch").join("row-state.json")
+}
+
+fn unread(e: String) -> String {
+    format!("dispatch's row record was not read: {e}")
 }
 
 /// One row of the record: the board row it is, and its group.
@@ -149,20 +167,25 @@ impl Record {
     /// The record at `path`, or why it cannot be shown: missing, unreadable, from a dispatch of
     /// another build, or past [`STALE_SECS`].
     pub fn read(path: &Path, now: i64) -> Result<Record, String> {
+        let meta = std::fs::metadata(path).map_err(|e| unread(e.to_string()))?;
+        let written = meta.modified().map_err(|e| unread(e.to_string()))?;
+        let text = std::fs::read_to_string(path).map_err(|e| unread(e.to_string()))?;
+        let written =
+            (written.duration_since(std::time::UNIX_EPOCH)).map_or(0, |d| d.as_secs() as i64);
+        Record::parse(&text, written, now)
+    }
+
+    /// The record in `text`, a `row-state.json` written at `written` (unix seconds), wherever it was
+    /// read: this machine's file, or the fleet lease holder's.
+    pub fn parse(text: &str, written: i64, now: i64) -> Result<Record, String> {
         #[derive(Deserialize)]
         struct File {
             rows: Vec<Entry>,
             waiting: Vec<Entry>,
         }
-        let unread = |e: String| format!("dispatch's row record was not read: {e}");
-        let meta = std::fs::metadata(path).map_err(|e| unread(e.to_string()))?;
-        let written = meta.modified().map_err(|e| unread(e.to_string()))?;
-        let text = std::fs::read_to_string(path).map_err(|e| unread(e.to_string()))?;
-        let file: File = serde_json::from_str(&text).map_err(|e| unread(e.to_string()))?;
+        let file: File = serde_json::from_str(text).map_err(|e| unread(e.to_string()))?;
         Record {
-            as_of: written
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64),
+            as_of: written,
             rows: [file.rows, file.waiting].concat(),
         }
         .fresh(now)
@@ -201,7 +224,7 @@ pub fn row_key(project: &str, id: &str) -> (String, String) {
 
 /// The one group an open agent row is in: the record's, save that a row its sheet marks `doing` is
 /// [`STARTED`], which a pass may not have seen yet, unless its item is only [`QUEUED`]. A row the
-/// record does not hold is [`NEXT`]. None with no record to ask, save for a `doing` row.
+/// record does not hold is [`UNSORTED`]. None with no record to ask, save for a `doing` row.
 pub fn place(doing: bool, project: &str, id: &str, record: Option<&ByRow>) -> Option<RowGroup> {
     let of = |group: &str, reason: &str| RowGroup {
         group: group.into(),
@@ -212,7 +235,7 @@ pub fn place(doing: bool, project: &str, id: &str, record: Option<&ByRow>) -> Op
     match said {
         Some(Some(g)) if !doing || g.reason == QUEUED => Some(g.clone()),
         _ if doing => Some(of(STARTED, "")),
-        Some(_) => Some(of(NEXT, UNSORTED)),
+        Some(_) => Some(of(UNSORTED, UNSORTED)),
         None => None,
     }
 }
@@ -245,7 +268,7 @@ fn known_groups<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Sorted>
     Ok(v.and_then(|v| serde_json::from_value(v).ok()))
 }
 
-/// The rows of each group; all but `started` add up to [`BoardCount::open`]. The counts are
+/// The rows of each group; all but `started` and `off` add up to [`BoardCount::open`]. The counts are
 /// required, so a reader never takes another build's groups for zeros.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sorted {
@@ -258,7 +281,10 @@ pub struct Sorted {
     pub human: usize,
     pub stuck: usize,
     pub started: usize,
-    /// The `human` rows and the `planned` ones behind them, row behind row.
+    #[serde(default)]
+    pub unsorted: usize,
+    pub off: usize,
+    /// The `human` rows and the `planned` ones that end at one or at a row that is `off`, row behind row.
     #[serde(default)]
     pub ends_on_you: usize,
     /// Why the `planned`, `human` and `stuck` rows wait, most common first; each group's add up to it.
@@ -297,19 +323,23 @@ impl Sorted {
             self.scheduled,
             self.human,
             self.stuck,
+            self.unsorted,
             self.started,
+            self.off,
         ];
         std::array::from_fn(|i| (GROUPS[i], n[i]))
     }
 }
 
 impl BoardCount {
-    /// `16 next, 40 planned, 14 scheduled, 20 human, 72 started`, [`STUCK`] named only when a row is;
-    /// None when the rows are not sorted.
+    /// `16 next, 40 planned, 14 scheduled, 20 human, 72 started`, [`STUCK`] named only when a row is
+    /// and [`OFF_BOARD`] never, since its rows are not on the board; None when the rows are not sorted.
     pub fn words(&self) -> Option<String> {
         let groups = self.sorted.as_ref()?.groups();
         let each: Vec<String> = (groups.iter())
-            .filter(|(group, n)| *group != STUCK || *n > 0)
+            .filter(|(group, n)| {
+                *group != OFF_BOARD && (!matches!(*group, STUCK | UNSORTED) || *n > 0)
+            })
             .map(|(group, n)| format!("{n} {group}"))
             .collect();
         Some(each.join(", "))
@@ -325,12 +355,13 @@ impl BoardCount {
     }
 }
 
-/// Whether the row `g` places waits, through the rows it names, on the human.
+/// Whether the row `g` places waits, through the rows it names, on the human: an answer, or a project only
+/// they turn on.
 fn ends_on_you<'a>(g: &'a RowGroup, by_id: &HashMap<String, &'a RowGroup>) -> bool {
     let mut seen = HashSet::new();
     let mut left = vec![g];
     while let Some(g) = left.pop() {
-        if g.group == ON_HUMAN {
+        if g.group == ON_HUMAN || g.is_off() {
             return true;
         }
         if matches!(g.reason.as_str(), "row" | "area") {
@@ -374,6 +405,7 @@ fn sort<'a>(rows: &[Counted<'a>], as_of: i64) -> Sorted {
         let g = r.group.unwrap_or(&unplaced);
         match g.group.as_str() {
             STARTED => s.started += 1,
+            OFF_BOARD => s.off += 1,
             PLANNED => s.planned += 1,
             ON_HUMAN => s.human += 1,
             STUCK => s.stuck += 1,
@@ -390,7 +422,8 @@ fn sort<'a>(rows: &[Counted<'a>], as_of: i64) -> Sorted {
                     },
                 ));
             }
-            _ => s.next += 1,
+            NEXT => s.next += 1,
+            _ => s.unsorted += 1,
         }
         if let (PLANNED | ON_HUMAN | STUCK, Some(g)) = (g.group.as_str(), r.group) {
             *why.entry(&g.reason).or_default() += 1;
@@ -459,16 +492,19 @@ mod tests {
                 sorted("dm-13", PLANNED, "row", "dm-12"),
                 sorted("dm-14", PLANNED, "pr", "o/r/4"),
                 sorted("dm-15", STUCK, "gate", "ask/kX9"),
+                // its project is off, and a live row waits on it
+                sorted("dm-16", OFF_BOARD, "off", ""),
+                sorted("dm-17", PLANNED, "row", "dm-16"),
             ],
         }
     }
 
-    /// Rows `dm-1` to `dm-15` by [`a_record`], counted.
+    /// Rows `dm-1` to `dm-17` by [`a_record`], counted.
     fn a_count() -> BoardCount {
         let record = a_record();
         let by = record.by_row();
         // dm-2 started since the pass, dm-3's item is only queued, and dm-9 was filed since the pass
-        let ids: Vec<String> = (1..=15).map(|n| format!("dm-{n}")).collect();
+        let ids: Vec<String> = (1..=17).map(|n| format!("dm-{n}")).collect();
         let rows: Vec<_> = (ids.iter())
             .map(|id| {
                 let doing = id == "dm-2" || id == "dm-3";
@@ -483,13 +519,32 @@ mod tests {
         let c = a_count();
         assert_eq!(
             c.words().unwrap(),
-            "3 next, 5 planned, 2 scheduled, 3 human, 1 stuck, 1 started"
+            "2 next, 6 planned, 2 scheduled, 3 human, 1 stuck, 1 unsorted, 1 started"
         );
-        assert_eq!(c.open, 14, "dm-2 is started, so it is not open");
+        assert_eq!(c.open, 15, "dm-2 is started and dm-16 off the board");
         let groups = c.sorted.unwrap().groups();
-        let open: usize = groups.iter().filter(|g| g.0 != STARTED).map(|g| g.1).sum();
+        let open: usize = (groups
+            .iter()
+            .filter(|g| ![STARTED, OFF_BOARD].contains(&g.0)))
+        .map(|g| g.1)
+        .sum();
         assert_eq!(open, c.open);
-        assert_eq!(groups.iter().map(|g| g.1).sum::<usize>(), 15);
+        assert_eq!(groups.iter().map(|g| g.1).sum::<usize>(), 17);
+    }
+
+    #[test]
+    fn a_row_missing_from_dispatch_is_unsorted_and_cannot_inflate_next() {
+        let record = a_record();
+        let by = record.by_row();
+        let rows = [
+            ("dm-1", place(false, "demo", "dm-1", Some(&by))),
+            ("dm-new", place(false, "demo", "dm-new", Some(&by))),
+        ];
+        assert_eq!(rows[1].1, Some(group(UNSORTED, UNSORTED, "")));
+        let c = counted(&rows, Ok(record.as_of));
+        let s = c.sorted.as_ref().unwrap();
+        assert_eq!((c.open, s.next, s.unsorted), (2, 1, 1));
+        assert!(c.words().unwrap().contains("1 unsorted"));
     }
 
     #[test]
@@ -497,7 +552,7 @@ mod tests {
         let c = a_count();
         assert_eq!(
             c.reasons().unwrap(),
-            "3 waiting on another row, 2 waiting on your answer, 1 behind another row in the same area, 1 on a gate that never clears, 1 waiting on a PR, 1 waiting on a secret from you",
+            "4 waiting on another row, 2 waiting on your answer, 1 behind another row in the same area, 1 on a gate that never clears, 1 waiting on a PR, 1 waiting on a secret from you",
             "an ask already answered is no new question"
         );
         let s = c.sorted.unwrap();
@@ -506,8 +561,8 @@ mod tests {
             assert_eq!(of.sum::<usize>(), n, "{group}");
         }
         assert_eq!(
-            s.ends_on_you, 5,
-            "dm-4 to dm-6, and dm-10 and dm-11 behind them"
+            s.ends_on_you, 6,
+            "dm-4 to dm-6, dm-10 and dm-11 behind them, and dm-17 behind a project that is off"
         );
         let dates: Vec<_> = (s.dates.iter())
             .map(|d| (d.id.as_str(), d.at.as_str()))
@@ -518,7 +573,8 @@ mod tests {
     #[test]
     fn every_reason_with_words_has_a_group_and_an_unknown_one_is_stuck() {
         let of = [
-            (NEXT, &[QUEUED, UNSORTED][..]),
+            (NEXT, &[QUEUED][..]),
+            (UNSORTED, &[UNSORTED]),
             (
                 PLANNED,
                 &[
@@ -530,6 +586,7 @@ mod tests {
                 ON_HUMAN,
                 &["ask", "secret", "held", "signoff", "yours", "project"],
             ),
+            (OFF_BOARD, &["off"]),
             (
                 STUCK,
                 &[
@@ -570,13 +627,14 @@ mod tests {
         for old in [
             r#"{"as_of": 1, "working": 83, "next": 2, "on_you": 53}"#,
             r#"{"as_of": 1, "ready": 2, "blocked": 79, "scheduled": 18, "started": 83}"#,
+            r#"{"next": 2, "planned": 50, "scheduled": 18, "human": 29, "stuck": 0, "started": 83}"#,
         ] {
             let old = read(old);
             assert_eq!((old.open, old.sorted), (182, None));
         }
         assert_eq!(read("null").sorted, None);
         let ours = read(
-            r#"{"next": 2, "planned": 50, "scheduled": 18, "human": 29, "stuck": 0, "started": 83}"#,
+            r#"{"next": 2, "planned": 50, "scheduled": 18, "human": 29, "stuck": 0, "started": 83, "off": 9}"#,
         );
         assert_eq!(ours.sorted.unwrap().planned, 50);
         let without: BoardCount = serde_json::from_str(r#"{"open": 1}"#).unwrap();
@@ -588,10 +646,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("board-count-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("row-state.json");
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
+        let now = crate::now();
         assert!(Record::read(&file, now).is_err(), "missing");
         let with = |group: &str| {
             let row = format!(

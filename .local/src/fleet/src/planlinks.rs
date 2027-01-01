@@ -5,12 +5,12 @@
 //! numbers (days, quiet minutes) are fleet-dispatch's: it passes them to the store ops, and the native
 //! callers take the mirrors here.
 
-use crate::ere::Ere;
-use crate::json::{self, text_at, Value};
 use crate::links_rules::LEAD;
 use crate::plans;
 use crate::queue::owners::Item;
 use agent_core::names::basename;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, text_at, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -37,12 +37,19 @@ pub fn plan_dirs() -> String {
 pub trait Feeds {
     /// `agent-queue list --json --state <state>`.
     fn queue(&self, state: &str) -> Option<String>;
-    /// `notes board --json`, narrowed to `ids` when there are some.
-    fn board(&self, ids: &[String]) -> Option<String>;
+    /// `notes board --json` and `args` (`--id <id>` narrows it, [`CARRY_FLAGS`] widen it).
+    fn board(&self, args: &[String]) -> Option<String>;
     /// `notes log --days 7 --json`.
     fn log(&self) -> Option<String>;
     /// `agent-ask live-sessions`, a session id a line.
     fn live_sessions(&self) -> Option<String>;
+}
+
+/// The [`Feeds::board`] words that narrow it to `ids`.
+pub fn by_id(ids: &[String]) -> Vec<String> {
+    ids.iter()
+        .flat_map(|i| ["--id".to_string(), i.clone()])
+        .collect()
 }
 
 /// The week of the chain event log, where a filed row names its item.
@@ -53,13 +60,13 @@ pub const BOARD_ARGV: [&str; 3] = ["notes", "board", "--json"];
 /// The reads as commands off PATH.
 pub struct Commands;
 
-/// ARGV's stdout, None when it failed. A test's held script answers it through `crate::output` (test_util::calls).
-fn stdout_of(argv: &[&str]) -> Option<String> {
+/// ARGV's stdout, None when it failed. A test's held script answers it through `fleet_base::output` (test_util::calls).
+fn stdout_untrimmed(argv: &[&str]) -> Option<String> {
     let mut cmd = Command::new(argv[0]);
     cmd.args(&argv[1..])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let out = crate::output(&mut cmd).ok()?;
+    let out = fleet_base::output(&mut cmd).ok()?;
     out.status.success().then(|| {
         String::from_utf8(out.stdout)
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
@@ -68,85 +75,98 @@ fn stdout_of(argv: &[&str]) -> Option<String> {
 
 impl Feeds for Commands {
     fn queue(&self, state: &str) -> Option<String> {
-        stdout_of(&["agent-queue", "list", "--json", "--state", state])
+        stdout_untrimmed(&["agent-queue", "list", "--json", "--state", state])
     }
 
-    fn board(&self, ids: &[String]) -> Option<String> {
+    fn board(&self, args: &[String]) -> Option<String> {
         let mut argv = BOARD_ARGV.to_vec();
-        argv.extend(ids.iter().flat_map(|i| ["--id", i.as_str()]));
-        stdout_of(&argv)
+        argv.extend(args.iter().map(String::as_str));
+        stdout_untrimmed(&argv)
     }
 
     fn log(&self) -> Option<String> {
-        stdout_of(&LOG_ARGV)
+        stdout_untrimmed(&LOG_ARGV)
     }
 
     fn live_sessions(&self) -> Option<String> {
-        stdout_of(&["agent-ask", "live-sessions"])
+        stdout_untrimmed(&["agent-ask", "live-sessions"])
     }
 }
 
-/// fleet-dispatch's `PLAN_LEDGER_DAYS` and `PLAN_QUIET_MIN` (plain assignments, so no env override), and
-/// its default `PLAN_CUTOVER_EPOCH`. bench/native/conf.rs's tests pin each to its line there.
-pub const LEDGER_DAYS: i64 = 30; // mechanism: fleet-dispatch's number
+/// fleet-dispatch's `PLAN_QUIET_MIN` (a plain assignment, so no env override); bench/native/conf.rs's
+/// tests pin it to its line there.
 pub const QUIET_MIN: i64 = 60; // mechanism: fleet-dispatch's number
-pub const CUTOVER_EPOCH: &str = "1796781600";
 
-/// `$PLAN_STORE`, as fleet-dispatch's caller sets it: else the registry's `plans` store.
+/// The registry's `plans` store.
 pub fn store() -> String {
-    crate::env_set("PLAN_STORE")
-        .unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
+    agent_core::store::path("plans").display().to_string()
 }
 
-/// The approved-plan ledger, read over its last `days`.
-pub(crate) fn approvals(days: i64) -> Ledger {
+/// The approved-plan ledger, every approval on it: a plan counts until its phases close or drop, at
+/// any age (a 30-day window hid 99 unfinished plans, ar-12392).
+pub(crate) fn approvals() -> Ledger {
     Ledger {
         file: crate::env_set("PLAN_LEDGER")
             .unwrap_or_else(|| format!("{}/approved.jsonl", store())),
-        now: crate::clock::now(),
-        days,
+        since: None,
     }
 }
 
-/// The ledger over fleet-dispatch's window, and its cutover; None when the cutover is no number.
-pub fn window() -> Option<(Ledger, i64)> {
-    let cutover = crate::env_set("PLAN_CUTOVER_EPOCH").unwrap_or_else(|| CUTOVER_EPOCH.to_string());
-    Some((approvals(LEDGER_DAYS), cutover.trim().parse().ok()?))
-}
-
-/// reconcile_plans' filing record.
-fn filed() -> String {
-    crate::env_set("PLANS_FILED").unwrap_or_else(|| {
+/// A record in the dispatch dir, `$<env>` when set.
+fn dispatch_record(env: &str, name: &str) -> String {
+    crate::env_set(env).unwrap_or_else(|| {
         agent_core::store::dispatch_dir()
-            .join("plans-filed")
+            .join(name)
             .display()
             .to_string()
     })
 }
 
-/// The approved-plan ledger and the window it is read over.
+/// reconcile_plans' filing record.
+pub(crate) fn filed() -> String {
+    // set-by: a test or a hand run names another filing record
+    dispatch_record("PLANS_FILED", "plans-filed")
+}
+
+/// reconcile_plans' failure notes: a file per plan, named for it, holding `<epoch>\t<why>` of its last
+/// filing that failed or was held; a filing removes it.
+pub(crate) fn unfiled_dir() -> String {
+    agent_core::store::dispatch_dir()
+        .join("plans-unfiled")
+        .display()
+        .to_string()
+}
+
+/// The approved-plan ledger, whole or from a moment on.
 pub struct Ledger {
     /// approved.jsonl, one line per approval.
     pub file: String,
-    pub now: i64,
-    /// An approval older than this is not looked at again.
-    pub days: i64,
+    /// The unix second an approval must be at or after to be read; None reads every one.
+    pub since: Option<i64>,
 }
 
 impl Ledger {
+    /// The same ledger read over its last `days` only.
+    pub(crate) fn within(self, days: i64) -> Ledger {
+        Ledger {
+            since: Some(fleet_base::clock::now() - days * 86400),
+            ..self
+        }
+    }
+
     fn is_empty(&self) -> bool {
         std::fs::metadata(&self.file).map_or(true, |m| m.len() == 0)
     }
 
-    /// Its entries approved within the window: none for a missing or empty ledger, None for one that
-    /// does not parse.
-    fn recent(&self) -> Option<Vec<Value>> {
+    /// Its entries (from `since` when set): none for a missing or empty ledger, None for one that does
+    /// not parse.
+    fn entries(&self) -> Option<Vec<Value>> {
         if self.is_empty() {
             return Some(Vec::new());
         }
         let text = std::fs::read(&self.file).ok()?;
-        let since = (self.now - self.days * 86400) as f64;
         let all = slurp(&String::from_utf8_lossy(&text), "the plan ledger")?;
+        let since = self.since.map_or(f64::MIN, |s| s as f64);
         Some(
             all.into_iter()
                 .filter(|v| v.at("epoch").as_f64().is_some_and(|e| e >= since))
@@ -154,10 +174,10 @@ impl Ledger {
         )
     }
 
-    /// The project on the newest approval of `plan` in the window, by its file name; None with no approval
+    /// The project on the newest approval of `plan` it reads, by its file name; None with no approval
     /// there or a ledger that does not parse.
     pub(crate) fn approved_for(&self, plan: &str) -> Option<String> {
-        let mut es = self.recent()?;
+        let mut es = self.entries()?;
         es.retain(|e| basename(&text_at(e, "plan")) == basename(plan));
         newest(es).map(|e| text_at(&e, "project"))
     }
@@ -170,7 +190,7 @@ pub(crate) fn slurp(text: &str, what: &str) -> Option<Vec<Value>> {
         .ok()
 }
 
-fn epoch(v: &Value) -> f64 {
+pub(crate) fn epoch_field(v: &Value) -> f64 {
     v.at("epoch").as_f64().unwrap_or(0.0)
 }
 
@@ -188,7 +208,7 @@ fn by_plan(entries: Vec<Value>) -> Vec<Vec<Value>> {
 fn newest(group: Vec<Value>) -> Option<Value> {
     group
         .into_iter()
-        .max_by(|a, b| epoch(a).total_cmp(&epoch(b)))
+        .max_by(|a, b| epoch_field(a).total_cmp(&epoch_field(b)))
 }
 
 /// The file names of the transcripts written to inside `quiet_min`, under every `~/.claude*/projects`,
@@ -229,27 +249,38 @@ pub fn recent_transcripts(home: &str, quiet_min: i64) -> HashSet<String> {
     out
 }
 
-/// plans_unheld: the newest approval of each plan file name in the window whose sessions are neither
+/// plans_unheld: the newest approval of each plan file name on the ledger whose sessions are neither
 /// running nor recently written to (`recent`, transcript file names). A plan its session holds is that
 /// session's, and an add --plan on it would queue its phases a second time. None when the ledger or
 /// the sessions cannot be read: a blind pass acts on nothing.
 pub fn unheld(l: &Ledger, f: &dyn Feeds, recent: &HashSet<String>) -> Option<Vec<Value>> {
+    Some(
+        newest_held(l, f, recent)?
+            .into_iter()
+            .filter_map(|(e, held)| (!held).then_some(e))
+            .collect(),
+    )
+}
+
+/// The newest approval of each plan file name that names a plan, and whether a session holds it: one
+/// of its approving sessions runs, or the newest one wrote its transcript inside `recent`. None when the
+/// ledger or the sessions cannot be read.
+fn newest_held(l: &Ledger, f: &dyn Feeds, recent: &HashSet<String>) -> Option<Vec<(Value, bool)>> {
     if l.is_empty() {
         return Some(Vec::new());
     }
     let live = f.live_sessions()?;
     let live: HashSet<&str> = live.lines().collect();
     Some(
-        by_plan(l.recent()?)
+        by_plan(l.entries()?)
             .into_iter()
-            .filter(|g| {
-                !g.iter()
-                    .any(|e| e.at("session").as_str().is_some_and(|s| live.contains(s)))
-            })
-            .filter_map(newest)
-            .filter(|e| {
-                !text_at(e, "plan").is_empty()
-                    && !recent.contains(&format!("{}.jsonl", text_at(e, "session")))
+            .filter_map(|g| {
+                let running = g
+                    .iter()
+                    .any(|e| e.at("session").as_str().is_some_and(|s| live.contains(s)));
+                let e = newest(g)?;
+                let quiet = !recent.contains(&format!("{}.jsonl", text_at(&e, "session")));
+                (!text_at(&e, "plan").is_empty()).then_some((e, running || !quiet))
             })
             .collect(),
     )
@@ -262,6 +293,16 @@ fn has_open_phase(plan: &str) -> bool {
 fn items_of(listing: &str) -> Option<Vec<Item>> {
     let values = slurp(listing, "the queue")?;
     Some(values.iter().map(Item::from_json).collect())
+}
+
+/// An active item carries the plan of `approval`: it names the plan, or it is `running` and its
+/// `sessions:` lists the session that approved it (see [`orphaned`]).
+fn item_carries(items: &[Item], approval: &Value) -> bool {
+    let plan = text_at(approval, "plan");
+    let sid = text_at(approval, "session");
+    items
+        .iter()
+        .any(|i| i.names_plan(&plan) || (i.state == "running" && i.builds_for(&sid)))
 }
 
 /// plans_orphaned: each unheld plan with an open phase that no active queue item carries: an approved
@@ -279,14 +320,7 @@ pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
     Some(
         unheld
             .into_iter()
-            .filter(|l| {
-                let plan = text_at(l, "plan");
-                let sid = text_at(l, "session");
-                !items
-                    .iter()
-                    .any(|i| i.names_plan(&plan) || (i.state == "running" && i.builds_for(&sid)))
-                    && has_open_phase(&plan)
-            })
+            .filter(|l| !item_carries(&items, l) && has_open_phase(&text_at(l, "plan")))
             .collect(),
     )
 }
@@ -295,10 +329,7 @@ pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
 pub fn orphans() -> Option<Vec<Value>> {
     let home = agent_core::session::home().display().to_string();
     let recent = recent_transcripts(&home, QUIET_MIN);
-    orphaned(
-        unheld(&approvals(LEDGER_DAYS), &Commands, &recent)?,
-        &Commands,
-    )
+    orphaned(unheld(&approvals(), &Commands, &recent)?, &Commands)
 }
 
 fn details(row: &Value) -> Vec<String> {
@@ -319,12 +350,23 @@ fn feed_rows(board: &str) -> Option<Vec<Value>> {
     }
 }
 
+/// The flags a feed read for [`board_rows`] adds, so a row in a sheet's `## Waiting` or aimed at a later
+/// release carries its plan too (P1 of ar-12389 found 10 plans carried only there).
+pub const CARRY_FLAGS: [&str; 2] = ["--later", "--waiting"];
+
 /// plan_board_rows: one line per row that is not an epic and not done, its raw line and detail lines
-/// joined, for [`carried`].
+/// joined, for [`carried`]: the feed's `rows`, and its `later` and `waiting` ([`CARRY_FLAGS`]).
 pub fn board_rows(board: &str) -> Option<Vec<String>> {
+    let feed = json::parse(board.trim())?;
+    let extra = |key: &str| match feed.at(key) {
+        Value::Arr(rows) => rows.clone(),
+        _ => Vec::new(),
+    };
+    let mut rows = feed_rows(board)?;
+    rows.extend(extra("later"));
+    rows.extend(extra("waiting"));
     Some(
-        feed_rows(board)?
-            .iter()
+        rows.iter()
             .filter(|r| !agent_core::rows::is_epic(r.at("type").as_str()))
             .filter(|r| r.at("state").as_str() != Some("done"))
             .map(|r| {
@@ -376,15 +418,25 @@ fn filed_covers(filed: &str, plan: &str) -> bool {
     })
 }
 
-/// plan_carried: the board carries an orphaned plan's open phases: a row ([`board_rows`]) names its
-/// file, or a filing record in `filed` covers every phase open now.
+/// plan_carried, reconcile_plans' test: the board carries an orphaned plan's open phases: a row
+/// ([`board_rows`]) names its file, or a filing record in `filed` covers every phase open now, so a
+/// phase the human dropped from the board is not filed again.
 pub fn carried(plan: &str, rows: &[String], filed: &str) -> bool {
+    row_names(plan, rows) || was_filed(plan, filed)
+}
+
+/// A row ([`board_rows`]) names the plan's file.
+fn row_names(plan: &str, rows: &[String]) -> bool {
     let name = basename(plan);
     let slug = name.strip_suffix(".md").unwrap_or(name);
     rows.iter()
         .flat_map(|r| r.lines())
         .any(|l| line_names(l, slug))
-        || std::fs::read(filed).is_ok_and(|b| filed_covers(&String::from_utf8_lossy(&b), plan))
+}
+
+/// A filing record in `filed` covers every phase of `plan` open now.
+fn was_filed(plan: &str, filed: &str) -> bool {
+    std::fs::read(filed).is_ok_and(|b| filed_covers(&String::from_utf8_lossy(&b), plan))
 }
 
 /// A plan [`unfiled`] counts, by its newest approval.
@@ -393,64 +445,145 @@ pub struct Unfiled {
     pub project: String,
     /// When it was approved, in unix seconds.
     pub approved: i64,
-    /// Approved before the cutover: reconcile_plans never files it, only a hand `add --plan` does.
-    pub old: bool,
+    /// Why it counts: a blind spot ([`FILED_ONCE`], [`BARE`], an open window), else its last filing
+    /// failure on record, or [`NOT_TRIED`].
+    pub why: String,
 }
 
-/// plans_unqueued's plans: each orphan the board and the filing record do not carry. None when the plans or, with an orphan, the board cannot be read.
+/// The reason of a plan with no failure on record: reconcile_plans files every orphan each pass, so
+/// none means no pass reached it.
+pub const NOT_TRIED: &str =
+    "no filing tried: no fleet-dispatch pass has reached it (dispatch held, or its board read failed)";
+
+/// The reason a failure note (`<epoch>\t<why>`, [`unfiled_dir`]) gives, with the day it was written.
+fn failure(note: &str) -> Option<String> {
+    let (at, why) = note.trim_end().split_once('\t')?;
+    (!why.is_empty()).then(|| {
+        let day = at
+            .parse()
+            .map_or_else(|_| "?".to_string(), fleet_base::clock::local_day);
+        format!("{why} ({day})")
+    })
+}
+
+/// The reason of a plan whose only owner is a filing record: reconcile_plans filed it once and will
+/// not again, and no task or row of it is left.
+/// reconcile_plans leaves it, so the reason names the two ways out.
+pub const FILED_ONCE: &str =
+    "filed once, but no live task, row or session holds it now: queue its open phases (agent-queue add --plan) or mark them dropped (- [-])";
+
+/// The reason of a plan with no checklist whose session left nothing on record.
+pub const BARE: &str = "no Phases list, and its session ended with no task and no Results: \
+     add the Results it reached, or a Phases list to queue";
+
+/// The reason of a plan whose open window has queued none of its `n` open phases.
+fn window_why(n: usize) -> String {
+    format!("its window is open but queued none of its {n} open phases (no phase has a row id)")
+}
+
+/// What work a plan holds for the count to lose.
+enum Work {
+    /// Its open phases, and whether one of them carries a row id.
+    Phases { open: usize, marked: bool },
+    /// No checklist, no Results, and Changes that name a change.
+    Bare,
+}
+
+/// The work of `plan`, None when it has none to lose: no file, a pointer stub (the plan it names has
+/// its own approval, and one whose plan is gone holds no work of its own), superseded, every phase closed or dropped, or no checklist with a Results
+/// section or Changes that say nothing changes.
+fn work(plan: &str) -> Option<Work> {
+    let text = plans::read(plan)?;
+    if plans::stub_line(&text).is_some() || plans::superseded(plan) {
+        return None;
+    }
+    let phases = plans::phases(plan, true);
+    if phases.is_empty() {
+        return (!plans::has_results(&text) && !plans::changes_none(&text)).then_some(Work::Bare);
+    }
+    let open: Vec<_> = phases.iter().filter(|p| p.state == "open").collect();
+    (!open.is_empty()).then(|| Work::Phases {
+        open: open.len(),
+        marked: open.iter().any(|p| p.row.is_some()),
+    })
+}
+
+/// plans_unqueued's plans, oldest approval first: each approved plan with work ([`work`]) that no live
+/// task, open row (later and waiting ones too) or live session owns, named with why. A filing record
+/// owns nothing here, as [`carried`] lets it for reconcile_plans: its task may be long gone
+/// ([`FILED_ONCE`]). A session holds a plan unless it has two or more open phases and none carries a
+/// row id ([`window_why`]), and a plan with no checklist counts once its session ended ([`BARE`]). The
+/// rest give why their filing failed (`unfiled`, the failure notes' dir), else [`NOT_TRIED`]. None
+/// when the plans, the queue or, with a plan to name, the board cannot be read.
 pub fn unfiled(
     l: &Ledger,
     f: &dyn Feeds,
     recent: &HashSet<String>,
     filed: &str,
-    cutover: i64,
+    unfiled: &str,
 ) -> Option<Vec<Unfiled>> {
-    let orphans = orphaned(unheld(l, f, recent)?, f)?;
-    if orphans.is_empty() {
+    let lost: Vec<(Value, Option<String>)> = newest_held(l, f, recent)?
+        .into_iter()
+        .filter_map(|(e, held)| {
+            let why = match (work(&text_at(&e, "plan"))?, held) {
+                (Work::Phases { open, marked }, true) => {
+                    (open >= 2 && !marked).then(|| window_why(open))?
+                }
+                (Work::Bare, true) => return None,
+                (Work::Bare, false) => BARE.to_string(),
+                (Work::Phases { .. }, false) => return Some((e, None)),
+            };
+            Some((e, Some(why)))
+        })
+        .collect();
+    if lost.is_empty() {
         return Some(Vec::new());
     }
-    let rows = board_rows(&f.board(&[])?)?;
-    Some(
-        orphans
-            .iter()
-            .map(|o| {
-                let approved = epoch(o).floor() as i64;
-                Unfiled {
-                    plan: text_at(o, "plan"),
-                    project: text_at(o, "project"),
-                    approved,
-                    old: approved < cutover,
+    let items = items_of(&f.queue("active")?)?;
+    let lost: Vec<_> = lost
+        .into_iter()
+        .filter(|(e, _)| !item_carries(&items, e))
+        .collect();
+    if lost.is_empty() {
+        return Some(Vec::new());
+    }
+    let rows = board_rows(&f.board(&CARRY_FLAGS.map(String::from))?)?;
+    let mut out: Vec<Unfiled> = lost
+        .into_iter()
+        .filter(|(e, _)| !row_names(&text_at(e, "plan"), &rows))
+        .map(|(e, why)| {
+            let plan = text_at(&e, "plan");
+            let why = why.unwrap_or_else(|| {
+                if was_filed(&plan, filed) {
+                    return FILED_ONCE.to_string();
                 }
-            })
-            .filter(|u| !carried(&u.plan, &rows, filed))
-            .collect(),
-    )
+                std::fs::read(Path::new(unfiled).join(basename(&plan)))
+                    .ok()
+                    .and_then(|b| failure(&String::from_utf8_lossy(&b)))
+                    .unwrap_or_else(|| NOT_TRIED.to_string())
+            });
+            Unfiled {
+                project: text_at(&e, "project"),
+                approved: epoch_field(&e).floor() as i64,
+                plan,
+                why,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| (a.approved, &a.plan).cmp(&(b.approved, &b.plan)));
+    Some(out)
 }
 
-/// [`unfiled`] over the live ledger, transcripts and filing record.
+/// [`unfiled`] over the live ledger, transcripts, filing record and failure notes.
 pub fn backlog(f: &dyn Feeds) -> Option<Vec<Unfiled>> {
-    let (ledger, cutover) = window()?;
     let home = agent_core::session::home().display().to_string();
     unfiled(
-        &ledger,
+        &approvals(),
         f,
         &recent_transcripts(&home, QUIET_MIN),
         &filed(),
-        cutover,
+        &unfiled_dir(),
     )
-}
-
-/// The `n` plans of the [`backlog`] that only the human files, oldest approval first, read live:
-/// what the daily Decisions batch lists (ask/due.rs). None when a read failed.
-pub fn oldest_old(n: usize) -> Option<Vec<Unfiled>> {
-    backlog(&Commands).map(|plans| oldest(plans, n))
-}
-
-fn oldest(mut plans: Vec<Unfiled>, n: usize) -> Vec<Unfiled> {
-    plans.retain(|p| p.old);
-    plans.sort_by(|a, b| (a.approved, &a.plan).cmp(&(b.approved, &b.plan)));
-    plans.truncate(n);
-    plans
 }
 
 /// Each board row the plan owns, sorted: what every phase line takes, ticked or not,
@@ -468,7 +601,7 @@ fn taken_rows(plan: &str) -> BTreeSet<String> {
 }
 
 /// The sentence add --plan's brief for a phase names it by.
-pub(crate) const PHASE_SENTENCE: &str = "Phases? [0-9]+( and [0-9]+)* of the plan ";
+pub(crate) const PHASE_SENTENCE: &str = "Phases? [0-9]+[a-z]?( and [0-9]+[a-z]?)* of the plan ";
 
 /// A row agent-queue add --plan filed for a plan's phase, or for a whole plan: its brief has one of
 /// these sentences. Such a row is the plan's own chain, never a loose row.
@@ -533,7 +666,7 @@ pub fn loose_rows(plan: &str, item: &str, own: &str, f: &dyn Feeds) -> Option<Ve
     if filed.is_empty() {
         return Some(filed);
     }
-    let rows = feed_rows(&f.board(&filed)?)?;
+    let rows = feed_rows(&f.board(&by_id(&filed))?)?;
     let (taken, phase) = (taken_rows(plan), PhaseRow::new());
     Some(
         rows.iter()
@@ -584,10 +717,8 @@ fn standing_epics(rows: &[Value]) -> HashSet<String> {
 pub enum Plans<'a> {
     /// One plan file, ledger or not.
     One(&'a str),
-    /// The newest approval of each file name in the ledger's window and since the cutover, newest
-    /// first. A plan approved before it is never filed by reconcile_plans, so no agent link can give
-    /// its rows a phase (ar-9112); its rows stay open agent rows that dispatch runs as they are.
-    Approved(&'a Ledger, i64),
+    /// The newest approval of each file name on the ledger, newest first.
+    Approved(&'a Ledger),
 }
 
 struct Candidate {
@@ -651,13 +782,12 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
 fn plan_files(which: Plans) -> Option<Vec<String>> {
     Some(match which {
         Plans::One(p) => vec![p.to_string()],
-        Plans::Approved(l, cutover) => {
-            let mut kept: Vec<Value> = by_plan(l.recent()?)
+        Plans::Approved(l) => {
+            let mut kept: Vec<Value> = by_plan(l.entries()?)
                 .into_iter()
                 .filter_map(newest)
-                .filter(|e| epoch(e) >= cutover as f64)
                 .collect();
-            kept.sort_by(|a, b| epoch(b).total_cmp(&epoch(a)));
+            kept.sort_by(|a, b| epoch_field(b).total_cmp(&epoch_field(a)));
             kept.iter().map(|e| text_at(e, "plan")).collect()
         }
     })
@@ -768,7 +898,7 @@ fn worked_rows(listing: &str) -> Option<HashSet<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     struct Fake {
         queue: &'static str,
@@ -815,8 +945,7 @@ mod tests {
         write(&file, &lines.join("\n"));
         Ledger {
             file: file.to_string_lossy().into_owned(),
-            now: 10_000_000,
-            days: 30,
+            since: None,
         }
     }
 
@@ -825,23 +954,17 @@ mod tests {
     }
 
     #[test]
-    fn the_batch_takes_the_oldest_plans_before_the_cutover() {
-        let plan = |name: i64, approved: i64, old: bool| Unfiled {
-            plan: format!("/p/{name}.md"),
-            project: "demo".into(),
-            approved,
-            old,
-        };
-        // 1 is the oldest of all but no pick of the human's: approved since the cutover
-        let plans = vec![
-            plan(4, 40, true),
-            plan(1, 10, false),
-            plan(3, 30, true),
-            plan(2, 20, true),
-        ];
-        let got: Vec<String> = oldest(plans, 2).into_iter().map(|p| p.plan).collect();
-        assert_eq!(got, ["/p/2.md", "/p/3.md"]);
-        assert_eq!(oldest(vec![plan(2, 20, true)], 5).len(), 1);
+    fn a_failure_note_gives_its_reason_and_day() {
+        assert_eq!(
+            failure("bad\theld: its epic waits\n").unwrap(),
+            "held: its epic waits (?)"
+        );
+        assert!(failure("1796781600\tadd failed: no\ttab")
+            .unwrap()
+            .starts_with("add failed: no\ttab ("));
+        // NEGATIVE CONTROL: a note with no reason gives none
+        assert_eq!(failure("1796781600\t\n"), None);
+        assert_eq!(failure("1796781600"), None);
     }
 
     #[test]
@@ -861,7 +984,8 @@ mod tests {
         let recent = HashSet::from(["wrote.jsonl".to_string()]);
         let got = unheld(&l, &fake(""), &recent).unwrap();
         let plans: Vec<String> = got.iter().map(|v| text_at(v, "plan")).collect();
-        assert_eq!(plans, ["/c/b.md"]);
+        // an approval of any age counts: old.md's is from 1970 (ar-12392 took the 30-day window off)
+        assert_eq!(plans, ["/c/b.md", "/a/old.md"]);
         // NEGATIVE CONTROL: sessions that cannot be read give no answer, never "nothing is held"
         let blind = Fake {
             live: None,
@@ -949,7 +1073,7 @@ mod tests {
         let (bare, taker) = (bare.to_string_lossy(), taker.to_string_lossy());
         let f = fake(&format!(r#"{{"rows":[{}]}}"#, row("ar-91", "")));
         let claimed_by = |lines: &[String]| -> Vec<String> {
-            let got = loose(Plans::Approved(&ledger(&s, lines), 0), &f, "/h").unwrap();
+            let got = loose(Plans::Approved(&ledger(&s, lines)), &f, "/h").unwrap();
             got.iter().map(|v| text_at(v, "plan")).collect()
         };
         let newer = entry(9_900_000, &bare, "a");
@@ -1014,5 +1138,122 @@ mod tests {
             ..fake("")
         };
         assert_eq!(orphaned(vec![line("s1")], &parked).unwrap().len(), 1);
+    }
+
+    /// The count over `plans` (name, text, approving session), each approved at its place in the
+    /// list, with `filed` as the filing record: the file names it counts and their reasons.
+    fn count(
+        s: &Scratch,
+        plans: &[(&str, &str, &str)],
+        f: &Fake,
+        filed: &str,
+    ) -> Vec<(String, String)> {
+        let lines: Vec<String> = plans
+            .iter()
+            .enumerate()
+            .map(|(i, (name, text, sid))| {
+                let p = s.0.join(name);
+                write(&p, text);
+                entry(1_000 + i as i64, &p.to_string_lossy(), sid)
+            })
+            .collect();
+        let record = s.0.join("plans-filed");
+        write(&record, filed);
+        let notes = s.0.join("unfiled-notes");
+        let got = unfiled(
+            &ledger(s, &lines),
+            f,
+            &HashSet::from(["wrote.jsonl".to_string()]),
+            &record.to_string_lossy(),
+            &notes.to_string_lossy(),
+        )
+        .unwrap();
+        got.into_iter()
+            .map(|u| (basename(&u.plan).to_string(), u.why))
+            .collect()
+    }
+
+    const NO_ROWS: &str = r#"{"rows":[]}"#;
+
+    #[test]
+    fn a_plan_whose_only_owner_is_an_old_filing_record_is_counted() {
+        let s = Scratch::new("planlinks-filed-once");
+        let plan = s.0.join("once.md").to_string_lossy().into_owned();
+        let got = count(
+            &s,
+            &[("once.md", PLAN, "gone")],
+            &fake(NO_ROWS),
+            &format!("{plan}\t2\n"),
+        );
+        assert_eq!(got, [("once.md".to_string(), FILED_ONCE.to_string())]);
+        // reconcile_plans still reads the record, so it does not file the plan a second time
+        assert!(carried(
+            &plan,
+            &[],
+            &s.0.join("plans-filed").to_string_lossy()
+        ));
+        // NEGATIVE CONTROL: with no record it is a plain unfiled plan
+        let got = count(&s, &[("once.md", PLAN, "gone")], &fake(NO_ROWS), "");
+        assert_eq!(got, [("once.md".to_string(), NOT_TRIED.to_string())]);
+    }
+
+    #[test]
+    fn a_plan_its_open_window_never_queued_is_counted() {
+        let s = Scratch::new("planlinks-window");
+        let two = "# W\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n";
+        let got = count(&s, &[("w.md", two, "running")], &fake(NO_ROWS), "");
+        assert_eq!(got, [("w.md".to_string(), window_why(2))]);
+        // a window written to inside the quiet minutes holds it the same way
+        assert_eq!(
+            count(&s, &[("w.md", two, "wrote")], &fake(NO_ROWS), "").len(),
+            1
+        );
+        // NEGATIVE CONTROL: a phase with a row id was queued, and one open phase is the window's own work
+        let marked = "# W\n\n## Phases\n\n- [ ] P1 one <!-- row:ar-5 -->\n- [ ] P2 two\n";
+        assert!(count(&s, &[("w.md", marked, "running")], &fake(NO_ROWS), "").is_empty());
+        let one = "# W\n\n## Phases\n\n- [x] P1 one\n- [ ] P2 two\n";
+        assert!(count(&s, &[("w.md", one, "running")], &fake(NO_ROWS), "").is_empty());
+    }
+
+    #[test]
+    fn a_plan_with_no_phases_whose_session_left_nothing_is_counted() {
+        let s = Scratch::new("planlinks-bare");
+        let bare = "# B\n\n## Changes\n\n- Adds: a count\n";
+        let got = count(&s, &[("b.md", bare, "gone")], &fake(NO_ROWS), "");
+        assert_eq!(got, [("b.md".to_string(), BARE.to_string())]);
+        // NEGATIVE CONTROL: its window still open, a Results section, Changes that say none
+        assert!(count(&s, &[("b.md", bare, "running")], &fake(NO_ROWS), "").is_empty());
+        let results = format!("{bare}\n## Results\n\nlanded #1\n");
+        assert!(count(&s, &[("b.md", &results, "gone")], &fake(NO_ROWS), "").is_empty());
+        let question = "# Q\n\n## Changes\n\nNone: it answers a question.\n";
+        assert!(count(&s, &[("b.md", question, "gone")], &fake(NO_ROWS), "").is_empty());
+        // a pointer stub holds no work of its own, even when the plan it names is gone
+        let stub = "# S\n\nPhase 2 of ~/.agent/plans/_live/gone-for-good.md: the rest\n";
+        assert!(count(&s, &[("b.md", stub, "gone")], &fake(NO_ROWS), "").is_empty());
+    }
+
+    #[test]
+    fn a_plan_on_a_waiting_row_or_with_its_open_phase_dropped_is_not_counted() {
+        let s = Scratch::new("planlinks-controls");
+        let waiting = format!(
+            r#"{{"rows":[],"waiting":[{}]}}"#,
+            row(
+                "ar-93",
+                r#","details":["Phase 2 of the plan /p/wait.md: two"]"#
+            )
+        );
+        assert!(count(&s, &[("wait.md", PLAN, "gone")], &fake(&waiting), "").is_empty());
+        // the same plan with no row is counted, so the waiting row is what owns it
+        assert_eq!(
+            count(&s, &[("wait.md", PLAN, "gone")], &fake(NO_ROWS), "").len(),
+            1
+        );
+        let dropped = "# D\n\n## Phases\n\n- [x] P1 one\n- [-] P2 two\n";
+        let plan = s.0.join("drop.md").to_string_lossy().into_owned();
+        let filed = format!("{plan}\t2\n");
+        assert!(count(&s, &[("drop.md", dropped, "gone")], &fake(NO_ROWS), &filed).is_empty());
+        // and reconcile_plans does not file the dropped phase again: the plan is no orphan
+        let line = json::parse(&entry(1, &plan, "gone")).unwrap();
+        assert!(orphaned(vec![line], &fake(NO_ROWS)).unwrap().is_empty());
     }
 }

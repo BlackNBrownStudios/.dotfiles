@@ -2,7 +2,7 @@
 //! the human's: headline, Needs you, the daily Decisions, what landed yesterday (products before
 //! fleet tooling), one line per project that moved, builds and releases, overnight, money, and one
 //! line to the second document. The agent briefing
-//! (`agents_markdown`, `--agents-md`) is what the briefing was before the split: Needs you, one
+//! (`agents_markdown`, `--agents-md`) is the long form: Needs you, one
 //! line per area (Infra, Sessions, Workers overnight, Nightly, Delivery, Costs), then the detail.
 //! `agentctl-briefing` writes both; `--json` is the same document for a surface.
 //!
@@ -13,7 +13,7 @@
 //! said in the headline's next line, never left to read as an all-clear (comms-standard).
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::{Local, TimeZone};
 use serde::Serialize;
@@ -41,7 +41,7 @@ use shipped::*;
 /// (`channels.toml [channel.briefing]`).
 pub const NEEDS_SHOWN: usize = 5;
 /// Decisions names at most this many, then a "more" line, then the one-reply line
-/// (`channels.toml [channel.briefing]` caps the section at 13, with the day's 5 plans).
+/// (`channels.toml [channel.briefing]` caps the section at 8).
 pub const DECISIONS_SHOWN: usize = 6;
 /// How long one line of Landed, Builds, Overnight and Money may be (the same channel's cap). A
 /// Needs you item takes the `next` role's cap instead.
@@ -120,7 +120,7 @@ pub struct Briefing {
     /// One `next` per line of Needs you.
     pub needs: Vec<Shown>,
     /// The daily batch: each ask below critical (an approval too) and each plan approval, with its pick, then the
-    /// one-reply line, then the day's unqueued plans. Empty when none waits. The overview only (`markdown`).
+    /// one-reply line. Empty when none waits. The overview only (`markdown`).
     pub decisions: Vec<Shown>,
     /// Overview sections, one note per markdown bullet body.
     pub landed: Vec<Shown>,
@@ -171,9 +171,6 @@ pub struct Inputs {
     pub sources: Option<Vec<Account>>,
     /// comms' one-line inbox summary.
     pub mail_stats: Option<Shown>,
-    /// The unqueued plans today's Decisions batch lists, one line each with its verbs; empty for a
-    /// caller that renders no Decisions section.
-    pub plans: Vec<String>,
     /// What the app stores and Steam made yesterday (`store-sales`); None when it could not run, or for
     /// a caller that renders no Money section.
     pub sales: Option<Vec<crate::money::Source>>,
@@ -333,7 +330,8 @@ fn pick(n: &Need) -> Option<String> {
         .map(|r| cap(r.full(), 40))
 }
 
-/// One Decisions line: the pick first, then the question and where it is answered.
+/// One Decisions line: the pick first, then the question and where it is answered. One Take all
+/// picks skips (`Ask::bulk_takes`) says to answer it by name.
 fn decision_line(n: &Need, now: i64) -> String {
     let text = n.text.full().trim_end_matches('.');
     if n.kind == Kind::Session {
@@ -345,7 +343,9 @@ fn decision_line(n: &Need, now: i64) -> String {
     meta.extend(n.since.map(|s| age(now - s)));
     meta.push(format!("ask {}", n.id));
     let tail = format!(" ({})", meta.join(", "));
+    let by_name = n.ask.as_ref().is_some_and(|a| !a.bulk_takes());
     match pick(n) {
+        Some(r) if by_name => next_line(&format!("Answer by name ({r} picked): {text}"), &tail),
         Some(r) => next_line(&format!("Take {r} on: {text}"), &tail),
         None => next_line(&format!("No pick; choose on: {text}"), &tail),
     }
@@ -353,7 +353,7 @@ fn decision_line(n: &Need, now: i64) -> String {
 
 /// Decisions: what waits on the human and can wait a day (`Need::is_decision`: an ask the judge
 /// levelled below critical, an approval included, or a plan approval), in Home's rank order, one line each with its pick,
-/// then the line that answers them all. `agent-ask batch` (agentctl-briefing, before this reader)
+/// then the line that answers them all. `agent-ask batch` (agentctl-briefing)
 /// parks, once per ask, what the last batch listed and nobody answered; back from that park, an
 /// ask is listed here each day until it is answered or closed.
 pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
@@ -399,75 +399,9 @@ fn notes(lines: impl IntoIterator<Item = String>) -> Vec<Shown> {
 }
 
 fn infra(i: &Inputs) -> Area {
-    let mut level = Level::Ok;
-    let mut parts: Vec<String> = vec![];
-    let mut details: Vec<String> = vec![];
-    match &i.watches {
-        None => {
-            level = Level::Warn;
-            parts.push("the watches could not be read".into());
-        }
-        Some(ws) => {
-            let green = ws.iter().filter(|w| w.state == "OK").count();
-            parts.push(format!("{green} of {} watches green", ws.len()));
-            let (new, stale): (Vec<&Watch>, Vec<&Watch>) = ws
-                .iter()
-                .filter(|w| matches!(w.state.as_str(), "TRIP" | "ERROR"))
-                .partition(|w| w.since.is_some_and(|s| s >= i.since));
-            if !new.is_empty() {
-                let loud = new
-                    .iter()
-                    .any(|w| crate::alerts::sev_hue(&w.severity) == home::Level::Red);
-                level = level.max(if loud { Level::Bad } else { Level::Warn });
-                parts.push(format!(
-                    "{} since {}",
-                    plural(new.len(), "new trip", "new trips"),
-                    clock(i.since)
-                ));
-                details.extend(new.iter().map(|w| {
-                    let what = if w.state == "ERROR" {
-                        "cannot check"
-                    } else {
-                        "tripped"
-                    };
-                    let at = w
-                        .since
-                        .map_or_else(String::new, |s| format!(" at {}", clock(s)));
-                    format!("{} {what}{at}", w.watch)
-                }));
-            }
-            if !stale.is_empty() {
-                let named: Vec<String> = stale
-                    .iter()
-                    .map(|w| match w.since {
-                        Some(s) => format!("{} {}", w.watch, age(i.now - s)),
-                        None => w.watch.clone(),
-                    })
-                    .collect();
-                parts.push(format!(
-                    "{} ({})",
-                    plural(stale.len(), "stale red", "stale reds"),
-                    names(&named, 3)
-                ));
-            }
-        }
-    }
-    let chips: Vec<String> = i
-        .home
-        .exceptions()
-        .map(|c| {
-            level = level.max(match c.level {
-                home::Level::Red => Level::Bad,
-                _ => Level::Warn,
-            });
-            let word = match c.level {
-                home::Level::Red => "red",
-                home::Level::Warn => "warn",
-                _ => crate::reading::NO_DATA,
-            };
-            format!("{} {word}", c.domain)
-        })
-        .collect();
+    let (mut level, mut parts, mut details) = watch_lines(i);
+    let (chips_level, chips) = domain_chips(&i.home);
+    level = level.max(chips_level);
     if !chips.is_empty() {
         parts.push(format!("domains {}", chips.join(", ")));
     }
@@ -488,8 +422,86 @@ fn infra(i: &Inputs) -> Area {
     }
 }
 
+/// The watches' level, line parts and detail lines: how many are green, each new trip since
+/// `i.since` (loud when its severity is red), and the stale reds by name.
+fn watch_lines(i: &Inputs) -> (Level, Vec<String>, Vec<String>) {
+    let Some(ws) = &i.watches else {
+        return (
+            Level::Warn,
+            vec!["the watches could not be read".into()],
+            vec![],
+        );
+    };
+    let mut level = Level::Ok;
+    let mut details: Vec<String> = vec![];
+    let green = ws.iter().filter(|w| w.state == "OK").count();
+    let mut parts = vec![format!("{green} of {} watches green", ws.len())];
+    let (new, stale): (Vec<&Watch>, Vec<&Watch>) = ws
+        .iter()
+        .filter(|w| matches!(w.state.as_str(), "TRIP" | "ERROR"))
+        .partition(|w| w.since.is_some_and(|s| s >= i.since));
+    if !new.is_empty() {
+        let loud = new
+            .iter()
+            .any(|w| crate::alerts::sev_hue(&w.severity) == home::Level::Red);
+        level = if loud { Level::Bad } else { Level::Warn };
+        parts.push(format!(
+            "{} since {}",
+            plural(new.len(), "new trip", "new trips"),
+            clock(i.since)
+        ));
+        details.extend(new.iter().map(|w| {
+            let what = if w.state == "ERROR" {
+                "cannot check"
+            } else {
+                "tripped"
+            };
+            let at = w
+                .since
+                .map_or_else(String::new, |s| format!(" at {}", clock(s)));
+            format!("{} {what}{at}", w.watch)
+        }));
+    }
+    if !stale.is_empty() {
+        let named: Vec<String> = stale
+            .iter()
+            .map(|w| match w.since {
+                Some(s) => format!("{} {}", w.watch, age(i.now - s)),
+                None => w.watch.clone(),
+            })
+            .collect();
+        parts.push(format!(
+            "{} ({})",
+            plural(stale.len(), "stale red", "stale reds"),
+            names(&named, 3)
+        ));
+    }
+    (level, parts, details)
+}
+
+/// Each domain Home flags, "<domain> red|warn", and the worst level among them.
+fn domain_chips(home: &Home) -> (Level, Vec<String>) {
+    let mut level = Level::Ok;
+    let chips = home
+        .exceptions()
+        .map(|c| {
+            level = level.max(match c.level {
+                home::Level::Red => Level::Bad,
+                _ => Level::Warn,
+            });
+            let word = match c.level {
+                home::Level::Red => "red",
+                home::Level::Warn => "warn",
+                _ => crate::reading::NO_DATA,
+            };
+            format!("{} {word}", c.domain)
+        })
+        .collect();
+    (level, chips)
+}
+
 /// "N working, N need you, N stalled" as the Sessions card splits the live sessions: Need you is
-/// Home's (`Home::waiting_sessions`), so a session Home lists is in neither other count (ar-8059).
+/// Home's (`Home::waiting_sessions`), so a session Home lists is in neither other count.
 fn session_split(i: &Inputs) -> String {
     let docs = i.state["sessions"]
         .as_array()
@@ -932,9 +944,7 @@ pub fn build(i: &Inputs) -> Briefing {
     let waits: Vec<Need> = rows.iter().filter(|r| !r.is_decision()).cloned().collect();
     let n = waits.len();
     let needs = needs(&waits, i.now);
-    let mut decisions = decisions(&rows, i.now);
-    // After the one-reply line: taking every pick files no plan.
-    decisions.extend(i.plans.iter().cloned());
+    let decisions = decisions(&rows, i.now);
     let areas = vec![
         infra(i),
         sessions(i),
@@ -1026,8 +1036,8 @@ impl Briefing {
         s
     }
 
-    /// The file `agentctl-briefing` writes as `agents.md`: what the briefing was before the
-    /// split. Headline, Needs you, Areas, then Details.
+    /// The file `agentctl-briefing` writes as `agents.md`: the long form of the
+    /// briefing. Headline, Needs you, Areas, then Details.
     pub fn agents_markdown(&self) -> String {
         let mut s = self.top("Agent briefing", self.headline.full(), "Details");
         s += &self.needs_md();
@@ -1136,18 +1146,19 @@ impl crate::table::Row for NightRow {
     }
 }
 
-/// What `/api/briefing` sends: the night, and the head of its areas' table.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// What `/api/briefing` sends: the night (Queue a fix reads its task there), and the section
+/// both hubs draw (`home_view::night`).
+#[derive(Debug, Serialize)]
 pub struct NightPage {
     #[serde(flatten)]
     pub night: Night,
-    pub table: crate::table::Summary,
+    pub page: Vec<crate::view::Section>,
 }
 
 impl From<Night> for NightPage {
     fn from(night: Night) -> Self {
-        let (_, table) = crate::table::View::default().summary(&night.rows);
-        Self { night, table }
+        let page = vec![crate::home_view::night(Some(&night), &Default::default())];
+        Self { night, page }
     }
 }
 
@@ -1252,31 +1263,16 @@ pub fn issues(md: &str) -> Vec<String> {
         .collect()
 }
 
-fn env_dir(k: &str, home: &Path, d: &str) -> PathBuf {
-    std::env::var_os(k)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(d))
-}
-
 /// Each project's drill-down as the Projects line ends it: a wiki link to its lab summary
 /// (`lab-status`). A project with none ends its line with no link: its anchor is the agents'
 /// front door, and its path means nothing on the Daily page. A summary in both lab roots is the
 /// personal one: the roots are tried in that order and the first link kept. Read from the
 /// directories' listings.
 fn drill_links(home: &Path) -> BTreeMap<String, String> {
-    let list = |dir: PathBuf| -> Vec<String> {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect()
-    };
     let notes = home.join(".notes");
     let mut out = BTreeMap::new();
     for root in ["lab/projects/current", "lab/bnb/projects/current"] {
-        for p in list(notes.join(root)) {
+        for p in agent_core::files::names(&notes.join(root)) {
             if !out.contains_key(&p) && notes.join(root).join(&p).join("summary.md").is_file() {
                 out.insert(p.clone(), format!("[[{root}/{p}/summary]]"));
             }
@@ -1304,10 +1300,6 @@ pub fn gather(since: i64, now: i64) -> Inputs {
         );
         (state, queue, home)
     });
-    match fleet_tools::ask::hub::batch_plans() {
-        Ok(p) => i.plans = p,
-        Err(e) => i.errors.note(&e),
-    }
     match money.join() {
         Ok(m) => {
             i.errors.extend(Shown::notes(m.unread()));
@@ -1336,33 +1328,11 @@ fn mail_stats(comms: &std::path::Path) -> Option<Shown> {
 /// The inputs, with Home's from `home`, which runs beside the done list and the Prometheus read.
 fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)) -> Inputs {
     use crate::session_actions::System;
-    let home_dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let home_dir = agent_core::paths::home_or_empty();
     let mut errors = vec![];
     let (state, queue, home, done, sources) = std::thread::scope(|s| {
-        let sources = s.spawn(|| {
-            crate::prom::base()
-                .and_then(|b| crate::prom::instant(&b, crate::burn::ACCOUNTS))
-                .and_then(|series| {
-                    let b = crate::burn::build(&series, crate::burn::Drip::default(), now);
-                    match b.stale {
-                        Some(note) => Err(note.to_string()),
-                        None => Ok(b.accounts),
-                    }
-                })
-        });
-        let done = s.spawn(move || {
-            queue::list_since(&System, "done", &date_before(since, 0)).map(|items| {
-                items
-                    .into_iter()
-                    .filter(|it| {
-                        it.finished
-                            .as_deref()
-                            .and_then(crate::fleet::ts)
-                            .is_some_and(|f| f >= since)
-                    })
-                    .collect::<Vec<_>>()
-            })
-        });
+        let sources = s.spawn(|| burn_sources(now));
+        let done = s.spawn(move || done_since(since));
         let (state, queue, home) = home();
         (
             state,
@@ -1385,63 +1355,101 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
     let sources = sources
         .map_err(|e| errors.push(format!("claude-acct sources: {e}")))
         .ok();
-
-    let (wdir, wstate) = crate::fleet::runner::watch_dirs(&home_dir.to_string_lossy(), |k| {
-        std::env::var(k).unwrap_or_default()
-    });
-    let watches = crate::fleet::runner::watches(&wdir, &wstate)
-        .map_err(|e| errors.push(format!("watches: {e}")))
-        .ok();
-
-    let (runs, run_errors) = jobs::agentctl_runs(&jobs::Paths::from_env(), since);
-    let runs = runs
-        .into_iter()
-        .filter(|j| j.state == jobs::State::Done)
-        .collect();
-    errors.extend(run_errors);
-
-    let calls_path = crate::fleet::Paths::from_env().calls;
-    let calls = std::fs::read_to_string(&calls_path)
-        .map(|t| crate::costs::calls(&t, since))
-        .map_err(|e| errors.push(format!("{}: {e}", calls_path.display())))
-        .ok();
-
-    let today = date_before(now, 0);
-    let dir = crate::boards::daylog_dir();
-    let all: Vec<String> = crate::boards::days(&dir)
-        .into_iter()
-        .filter(|d| *d < today)
-        .collect();
-    let days = all[all.len().saturating_sub(AVG_DAYS + 1)..]
-        .iter()
-        .filter_map(|d| crate::boards::record(&dir, Some(d)).map(|r| (d.clone(), r)))
-        .collect();
-
+    let watches = read_watches(&home_dir, &mut errors);
+    let runs = finished_runs(since, &mut errors);
+    let calls = read_calls(since, &mut errors);
     Inputs {
         now,
         since,
         state,
         queue: Some(queue),
         watches,
-        host: host_issues(
-            &env_dir("BRIEFING_HEALTH_DIR", &home_dir, ".cache/system-health"),
-            since,
-        ),
+        host: host_issues(&home_dir.join(".cache/system-health"), since),
         runs: Some(runs),
         calls,
-        days,
+        days: past_days(now),
         done,
         landed_items,
         releases,
         drill: drill_links(&home_dir),
         sources,
         mail_stats: mail_stats(&crate::signals::Paths::from_env().comms),
-        plans: vec![],
         sales: None,
         trader: None,
         errors: Shown::notes(errors),
         home,
     }
+}
+
+/// The Claude accounts' burn, read from Prometheus; a stale read is an error.
+fn burn_sources(now: i64) -> Result<Vec<Account>, String> {
+    crate::prom::base()
+        .and_then(|b| crate::prom::instant(&b, crate::burn::ACCOUNTS))
+        .and_then(|series| {
+            let b = crate::burn::build(&series, crate::burn::Drip::default(), now);
+            match b.stale {
+                Some(note) => Err(note.to_string()),
+                None => Ok(b.accounts),
+            }
+        })
+}
+
+/// The queue items that finished at or after `since`.
+fn done_since(since: i64) -> Result<Vec<Item>, String> {
+    use crate::session_actions::System;
+    queue::list_since(&System, "done", &date_before(since, 0)).map(|items| {
+        items
+            .into_iter()
+            .filter(|it| {
+                it.finished
+                    .as_deref()
+                    .and_then(crate::fleet::ts)
+                    .is_some_and(|f| f >= since)
+            })
+            .collect::<Vec<_>>()
+    })
+}
+
+/// sentinel's watches, None and an error line when unread.
+fn read_watches(home_dir: &Path, errors: &mut Vec<String>) -> Option<Vec<Watch>> {
+    let (wdir, wstate) = crate::fleet::runner::watch_dirs(&home_dir.to_string_lossy(), |k| {
+        std::env::var(k).unwrap_or_default()
+    });
+    crate::fleet::runner::watches(&wdir, &wstate)
+        .map_err(|e| errors.push(format!("watches: {e}")))
+        .ok()
+}
+
+/// The agentctl runs that finished since `since`; each unread run dir is an error line.
+fn finished_runs(since: i64, errors: &mut Vec<String>) -> Vec<Job> {
+    let (runs, run_errors) = jobs::agentctl_runs(&jobs::Paths::from_env(), since);
+    errors.extend(run_errors);
+    runs.into_iter()
+        .filter(|j| j.state == jobs::State::Done)
+        .collect()
+}
+
+/// The agentctl calls made since `since`, None and an error line when the log is unread.
+fn read_calls(since: i64, errors: &mut Vec<String>) -> Option<Vec<Call>> {
+    let calls_path = crate::fleet::Paths::from_env().calls;
+    std::fs::read_to_string(&calls_path)
+        .map(|t| crate::costs::calls(&t, since))
+        .map_err(|e| errors.push(format!("{}: {e}", calls_path.display())))
+        .ok()
+}
+
+/// The day-log records of the `AVG_DAYS + 1` days before today, oldest first.
+fn past_days(now: i64) -> Vec<(String, Value)> {
+    let today = date_before(now, 0);
+    let dir = crate::boards::daylog_dir();
+    let all: Vec<String> = crate::boards::days(&dir)
+        .into_iter()
+        .filter(|d| *d < today)
+        .collect();
+    all[all.len().saturating_sub(AVG_DAYS + 1)..]
+        .iter()
+        .filter_map(|d| crate::boards::record(&dir, Some(d)).map(|r| (d.clone(), r)))
+        .collect()
 }
 
 #[cfg(test)]

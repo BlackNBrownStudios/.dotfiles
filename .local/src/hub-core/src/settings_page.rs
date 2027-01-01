@@ -19,8 +19,7 @@ use crate::settings::{at, source_text, text, Row, Setting, Settings};
 
 /// The page's sections, in the order they are drawn: `(id, heading, registry groups)`. A section is
 /// the system its settings belong to, not the first word of a key, so Settings' Fleet reads as a
-/// handful of systems rather than one heading per key prefix (2026-12-08, the human: "seems like
-/// giant list"). A group listed nowhere is its own section, its id with a capital, after these;
+/// handful of systems rather than one heading per key prefix. A group listed nowhere is its own section, its id with a capital, after these;
 /// the locked rows are one section whatever their group's.
 pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("capacity", "Capacity", &["pace", "gh"]),
@@ -35,8 +34,8 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("locked", "Locked", &["locked"]),
 ];
 
-/// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
-/// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
+/// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row.
+/// Every other group is
 /// Settings' Fleet. agent-web and hub-tui both read it from `Group::inner`.
 pub const DISPATCH_GROUPS: &[&str] = &["dispatch"];
 
@@ -186,7 +185,7 @@ impl ProjectRow {
     }
 }
 
-/// Flow's dispatch panel's project table (was Settings' Projects inner tab): a per-project switch table. Its own `error`, so a failed stats read leaves
+/// Flow's dispatch panel's project table: a per-project switch table. Its own `error`, so a failed stats read leaves
 /// the registry settings drawn.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProjectsGroup {

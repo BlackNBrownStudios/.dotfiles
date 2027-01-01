@@ -104,8 +104,8 @@ pub const BUILTINS: &[(&str, &str)] = &[
 ];
 
 /// agentctl's runner verbs a person runs. Its start, stop, restart, reload and budget raise are
-/// action rows (confirmed and audited), so they are not here; `report`, `enabled` and
-/// `stage-free` are a runner's and its unit's own calls, so they stay agentctl-only. Each entry
+/// action rows (confirmed and audited), so they are not here; `report` and `enabled`
+/// are a runner's and its unit's own calls, so they stay agentctl-only. Each entry
 /// is transitional: it goes when its verb becomes an action row.
 pub const BACKENDS: &[Backend] = &[
     Backend {
@@ -571,32 +571,36 @@ mod tests {
             ],
         ),
         ("agent-ask", &["../fleet/src/ask/usage.txt"]),
-        ("agent-propose", &["../../bin/agent-propose"]),
+        ("agent-propose", &["../fleet/src/propose.rs"]),
         ("agent-request", &["../fleet/src/request/usage.txt"]),
-        ("agent-hold", &["../../bin/agent-hold"]),
+        ("agent-hold", &["../fleet/src/hold/usage.txt"]),
         ("fleet-sessions", &["../fleet/src/sessions/usage.txt"]),
         ("sessions", &["../fleet/src/session_registry/mod.rs"]),
-        ("fleet-dispatch", &["../fleet-dispatch/fleet-dispatch"]),
+        ("fleet-dispatch", &["../fleet/src/dispatch/usage.txt"]),
         ("fleet-shepherd", &["../fleet/src/shepherd/usage.txt"]),
-        ("fleet-triage", &["../fleet-triage/fleet-triage"]),
+        ("fleet-triage", &["../fleet/src/triage/usage.txt"]),
         ("fleet-bench", &["../fleet-bench/fleet-bench"]),
         ("agent-usage", &["../fleet/src/usage/usage.txt"]),
         ("claude-acct", &["../fleet/src/acct/usage.txt"]),
         ("agent-land", &["../fleet/src/land/usage.txt"]),
-        ("fleet-lease", &["../../bin/fleet-lease"]),
+        ("fleet-lease", &["../fleet/src/lease/usage.txt"]),
         ("watch-companion-loop", &[]),
         ("agent-notify", &[]),
         ("release-state", &["../fleet/src/release_state/usage.txt"]),
-        ("settings", &["../../bin/settings"]),
+        ("settings", &["../fleet/src/settings_cli/usage.txt"]),
         ("agent-core", &["../fleet/src/core_cli/mod.rs"]),
-        ("machine-mode", &["../../bin/machine-mode"]),
+        ("machine-mode", &["../fleet/src/machine_mode_cli/usage.txt"]),
         ("lessons", &["../fleet/src/lessons/usage.txt"]),
         ("mem0", &["../../lib/mem0.sh"]),
         ("claude-recall", &["../claude-recall/claude-recall"]),
         ("day-log", &["../fleet/src/day_log/verbs.rs"]),
         (
             "notes",
-            &["../notes-cli/src/main.rs", "../notes-cli/src/outbox_cmd.rs"],
+            &[
+                "../notes-cli/src/cli.rs",
+                "../notes-cli/src/ingest_cmd.rs",
+                "../notes-cli/src/outbox_cmd.rs",
+            ],
         ),
         ("ticket", &[]),
         ("work-update", &["../../bin/work-update"]),

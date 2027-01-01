@@ -46,7 +46,7 @@ pub fn read(runner: &dyn hub_core::session_actions::Runner) -> Read {
     )
 }
 
-/// Fleet's view, its own query, chip and sort, as agent-web keeps it under the view keys `f`. The page scrolls as before: the tables keep no selection, since nothing
+/// Fleet's view, its own query, chip and sort, as agent-web keeps it under the view keys `f`. The page scrolls: the tables keep no selection, since nothing
 /// is set from the hub.
 #[derive(Debug, Default)]
 pub struct Tables {
@@ -290,7 +290,7 @@ mod tests {
             "no word opens Fleet: {s}"
         );
         assert!(
-            s.contains("2 settings, 1 off default, 0 windows. 1 stale"),
+            s.contains("Settings 2") && s.contains("Off default 1") && s.contains("Stale 1"),
             "{s}"
         );
         // one table, its section a column: no heading per section

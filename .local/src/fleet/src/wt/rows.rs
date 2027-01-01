@@ -9,9 +9,9 @@ use super::state;
 use agent_core::forge::remote::main_checkout;
 use std::path::Path;
 
-/// The worktree root: `WT_ROOT`, which worktree.sh sets from project-name.sh's `wt_root`.
+/// The worktree root: `WT_ROOT`, else `$HOME/.worktrees` (the rule `agent-core project wt-root` answers).
 pub(crate) fn root() -> String {
-    crate::var("WT_ROOT")
+    crate::env_set("WT_ROOT").unwrap_or_else(|| format!("{}/.worktrees", fleet_base::var("HOME")))
 }
 
 /// Every main repo worth listing, one path each, sorted and unique: the main checkout of each
@@ -48,7 +48,8 @@ pub fn scan_repos_env() -> Vec<String> {
 /// `(path, branch)` of every LINKED worktree of `main`. The main is the first record, skipped by
 /// position: in a submodule git names it by its .git/modules dir, which matches no checkout path.
 pub fn worktrees_of(main: &str) -> Vec<(String, String)> {
-    let Some(out) = super::git(main, &["worktree", "list", "--porcelain"]) else {
+    let Some(out) = agent_core::forge::remote::git(main, &["worktree", "list", "--porcelain"])
+    else {
         return Vec::new();
     };
     let mut rows = Vec::new();
@@ -78,18 +79,18 @@ fn colour() -> bool {
 }
 
 /// The panel palette (panel-palette.sh): SGR codes in ANSI 0-7 and 90 only, so a theme swap recolours them.
-struct Palette {
-    off: &'static str,
-    dim: &'static str,
+pub(super) struct Palette {
+    pub(super) off: &'static str,
+    pub(super) dim: &'static str,
     cyan: &'static str,
-    green: &'static str,
+    pub(super) green: &'static str,
     yellow: &'static str,
-    red: &'static str,
+    pub(super) red: &'static str,
     head: &'static str,
 }
 
 impl Palette {
-    fn get() -> Palette {
+    pub(super) fn get() -> Palette {
         if colour() {
             Palette {
                 off: "\x1b[0m",
@@ -174,7 +175,8 @@ pub fn preview(path: &str) -> Vec<String> {
         out.push(format!("{}  directory is gone{}", p.dim, p.off));
         return out;
     }
-    let branch = super::git(path, &["branch", "--show-current"]).unwrap_or_default();
+    let branch =
+        agent_core::forge::remote::git(path, &["branch", "--show-current"]).unwrap_or_default();
     out.push(format!("{}branch{}  {branch}", p.dim, p.off));
     out.push(match state::reap_reason(path) {
         None => format!("{}reap{}    {}eligible{}", p.dim, p.off, p.green, p.off),
@@ -182,7 +184,7 @@ pub fn preview(path: &str) -> Vec<String> {
     });
     out.extend([String::new(), head("status")]);
     out.extend(
-        super::git(path, &["status", "--short"])
+        agent_core::forge::remote::git(path, &["status", "--short"])
             .unwrap_or_default()
             .lines()
             .take(20)
@@ -190,7 +192,7 @@ pub fn preview(path: &str) -> Vec<String> {
     );
     out.extend([String::new(), head("commits")]);
     out.extend(
-        super::git(path, &["log", "--oneline", "-8"])
+        agent_core::forge::remote::git(path, &["log", "--oneline", "-8"])
             .unwrap_or_default()
             .lines()
             .map(str::to_string),

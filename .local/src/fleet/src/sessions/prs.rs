@@ -53,8 +53,8 @@ pub fn merge_queued(key: &str, pr: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
-    use std::process::Command;
+    use agent_core::git_fixture::git;
+    use fleet_base::test_util::{write, Scratch};
 
     fn key(s: &Scratch) -> String {
         s.0.join("repo_origin").display().to_string()
@@ -73,17 +73,7 @@ mod tests {
     /// A clone with a shared commit and two stacked heads on it: (dir, shared, one, two).
     fn stacked(s: &Scratch) -> (String, String, String, String) {
         let d = s.0.display().to_string();
-        let g = |a: &[&str]| {
-            let o = crate::output(
-                Command::new("git")
-                    .arg("-C")
-                    .arg(&d)
-                    .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                    .args(a),
-            )
-            .unwrap();
-            String::from_utf8(o.stdout).unwrap().trim().to_string()
-        };
+        let g = |a: &[&str]| git(&d, a);
         g(&["init", "-q"]);
         g(&["commit", "-q", "--allow-empty", "-m", "shared"]);
         let shared = g(&["rev-parse", "HEAD"]);

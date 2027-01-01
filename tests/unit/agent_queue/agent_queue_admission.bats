@@ -19,7 +19,7 @@ setup() {
   AQ="$REPO_ROOT/.local/src/fleet/src/queue/add.rs"
   AQ_RUN="$REPO_ROOT/.local/src/fleet/src/queue/addrun.rs"
   CLIB="$REPO_ROOT/.local/lib/caller.sh"
-  DRIFT="$REPO_ROOT/.local/src/skill-drift/lib/static.sh"  # check_admit lives in this lib
+  DRIFT="$REPO_ROOT/.local/src/fleet/src/skill_drift/statics.rs"  # check_admit lives in this module
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
   QDOC="$PRIVATE/.config/agentctl/QUEUE.md"
 }
@@ -35,19 +35,21 @@ HELD_RE='-eq "?5"?|-eq "?\$AQ_EX_HELD"?|^[[:space:]]*5\)|\^held '
 # The callers the code cannot classify by itself. <file>|<fixed string on the call line>|<class>|<proof>|<why>
 #   human  <proof> is a string the call line must not hold: with no --from the add is the human's
 KNOWN=(
-  'agent-propose|"agent-queue", "add"|human|--from|run by the human accepting a proposal (hub, agent-propose accept)'
+  'propose.rs|"agent-queue", "add"|human|--from|run by the human accepting a proposal (hub, agent-propose accept)'
 )
 
 # calls <root> -> "<file>\t<line>\t<text>" for each line under <root>/.local/bin, or in a split tool's folder
-# (<root>/.local/src/<tool>/<tool> and its lib/; grep -r skips the bin symlink), that runs an add: the
+# (<root>/.local/src/<tool>/<tool> and its lib/; grep -r skips the bin symlink) or in the Rust fleet crate
+# (<root>/.local/src/fleet/src, whose argv arrays the JSON-argv form matches), that runs an add: the
 # command at the start of a line, after $( or |, after env assignments, or as a JSON argv. Prose
 # naming it (a die message, a brief) and agent-queue itself are not callers.
 calls() {
   local d="$1/.local/bin" ds=("$1/.local/bin") l
   [ -d "$d" ] || return 0
   for l in "$1"/.local/src/*/lib; do [ -d "$l" ] && ds+=("$l" "${l%/lib}/$(basename "${l%/lib}")"); done
+  [ -d "$1/.local/src/fleet/src" ] && ds+=("$1/.local/src/fleet/src")
   grep -rnE '(^[[:space:]]*|\$\(|\|[[:space:]]*|[A-Z_]+=[^[:space:]]+[[:space:]]+)agent-queue add|"agent-queue", *"add"|\$[A-Z_]*QUEUE_CMD add' "${ds[@]}" 2>/dev/null \
-    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|//)' \
     | sed -E 's/^([^:]+):([0-9]+):/\1\t\2\t/' \
     | awk -F'\t' '$1 !~ /\/agent-queue$/'
 }
@@ -57,7 +59,7 @@ classify() {
   local root="$1" f="$2" n="$3" text="$4" e kf ks kc kp base
   base="$(basename "$f")"
   case "$text" in *--running*) echo running; return ;; esac
-  case "$f" in */.local/src/fleet-dispatch/*) echo pull; return ;; esac
+  case "$f" in */.local/src/fleet-dispatch/* | */.local/src/fleet/src/dispatch/*) echo pull; return ;; esac
   grep -qE -- "$HELD_RE" <<<"$(sed -n "$n,$((n + HELD_SPAN))p" "$f")" && { echo held; return; }
   for e in "${KNOWN[@]}"; do
     IFS='|' read -r kf ks kc kp _ <<<"$e"
@@ -144,6 +146,11 @@ fn_body() {
   awk -v f="$2" 'index($0, f "() {") == 1 {on = 1} on {print} on && (/^}/ || /; }$/) {exit}' "$1"
 }
 
+# rs_fn_body <file.rs> <function> -> its lines, from `pub(super) fn name(` to the first unindented `}`
+rs_fn_body() {
+  awk -v f="$2" 'index($0, "pub(super) fn " f "(") == 1 {on = 1} on {print} on && /^}/ {exit}' "$1"
+}
+
 # conds <add.rs> -> "<function>;<condition>" for each test: the `(<test>, "<signal>")` rows of `pulls` in add.rs, the
 # signal list addrun.rs asks for the land step ($AQ_RUN), each `&&` or `||` term of add.rs's Caller::hand, and each
 # `[ ... ]` or call of another caller predicate in caller_pull, caller_start and caller_land (lib/caller.sh, $CLIB)
@@ -158,7 +165,7 @@ conds() {
     awk '{o = gsub(/\(/, "("); c = gsub(/\)/, ")"); while (o > c && sub(/^\(/, "")) o--; while (c > o && sub(/\)$/, "")) c--; print "hand;" $0}'
   for fn in caller_pull caller_start caller_land; do
     fn_body "$CLIB" "$fn" | grep -vE '^[[:space:]]*#' | sed -E 's/^[a-z_]+\(\) \{//' |
-      grep -oE '\[ [^]]+ \]|caller_is [a-z]+|caller_(pull|start|land)' | sed -E "s/^/$fn;/"
+      grep -oE '\[ [^]]+ \]|caller_(pull|start|land)' | sed -E "s/^/$fn;/"
   done
   } | sort -u
 }
@@ -182,9 +189,9 @@ check_doc() { # <QUEUE.md>
   return "$bad"
 }
 
-check_admit_names() { # <skill-drift>
+check_admit_names() { # <statics.rs>
   local e fn c t body bad=0
-  body="$(fn_body "$1" check_admit)"
+  body="$(rs_fn_body "$1" check_admit)"
   [ -n "$body" ] || { echo "$1 has no check_admit"; return 1; }
   for e in "${COND[@]}"; do
     IFS=';' read -r fn c _ t <<<"$e"
@@ -227,7 +234,7 @@ check_admit_names() { # <skill-drift>
 }
 
 @test "negative control: an ADMIT that stops reading --running fails" {
-  sed '/^check_admit() {/,/^}/ s/--running/--RUN/g' "$DRIFT" > "$BATS_TEST_TMPDIR/drift"
+  sed '/^pub(super) fn check_admit(/,/^}/ s/--running/--RUN/g' "$DRIFT" > "$BATS_TEST_TMPDIR/drift"
   run check_admit_names "$BATS_TEST_TMPDIR/drift"
   assert_failure
   assert_output --partial 'check_admit does not decide by --running'

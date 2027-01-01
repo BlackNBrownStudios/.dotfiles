@@ -11,6 +11,7 @@
 
 use super::add::Setting;
 use super::addops::die;
+use super::backs::backs_with;
 use super::board::NOTES;
 use super::cancel::{cancel_answer, cancel_not, cancel_word, names, offers_cancel};
 use super::cli::options_of;
@@ -22,11 +23,11 @@ use super::owners::{self, Ask};
 use super::ownstamps::stamp_own_run;
 use super::setverbs::{caller, env, exclusive, find, guarded, set_header, transition, who};
 use super::{reads, store};
-use crate::clock;
-use crate::ere::{self, Ere};
 use crate::hosts::this_host;
-use crate::json::{self, Value};
 use crate::store::text::oneline;
+use fleet_base::clock;
+use fleet_base::ere::{self, Ere};
+use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -352,12 +353,13 @@ fn pr_refs(text: &str) -> Vec<String> {
 }
 
 /// A cancel's close: its why (checked), who cancelled it, the cause it was already dead of, the end of a
-/// return, its cancel_as:, and the entry's AGENT_QUEUE_BY.
+/// return and its class (RETURN_CLASSES), its cancel_as:, and the entry's AGENT_QUEUE_BY.
 pub(super) struct Close<'a> {
     pub(super) why: &'a str,
     pub(super) by: &'a str,
     pub(super) cause: &'a str,
     pub(super) end: &'a str,
+    pub(super) class: &'a str,
     pub(super) as_: &'a str,
     pub(super) aq_by: &'a str,
 }
@@ -370,6 +372,7 @@ fn close_as(s: &Setting, w: &World, f: &Path, why: &str, by: &str, as_: &str) ->
         by,
         cause: &dead_cause(w, f),
         end: "",
+        class: "",
         as_,
         aq_by: &env("AGENT_QUEUE_BY"),
     };
@@ -377,8 +380,10 @@ fn close_as(s: &Setting, w: &World, f: &Path, why: &str, by: &str, as_: &str) ->
 }
 
 /// Close an active item as cancelled: its window or session when it owns one, then status, cancelled_by:,
-/// cancel_why:, cancel_as:, cancel_cause: and, for a return, end_reason:. The caller holds the lock and has
-/// checked the why.
+/// cancel_why:, cancel_as:, cancel_cause: and, for a return, end_reason:, return_class: and, for an item that
+/// ran, its back on `backs:` (backs.rs backs_with). The caller holds the lock and has checked the why. A
+/// shaped return says `shaped`: a preparation run that worked, whose status stays cancelled so its row still
+/// starts (addcheck finished).
 pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
     let fs = f.to_string_lossy().into_owned();
     let slug = store::field(f, "slug");
@@ -389,10 +394,20 @@ pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
         Ok(rc) => return Err(fatal(rc)),
         Err(e) => return Err(die(e)),
     }
-    let kv: Vec<(&str, &str)> = [("cancel_cause", c.cause), ("end_reason", c.end)]
-        .into_iter()
-        .filter(|(_, v)| !v.is_empty())
-        .collect();
+    let backs = if c.class.is_empty() {
+        String::new()
+    } else {
+        backs_with(f, "return", c.class, &clock::utc_z(clock::now())).unwrap_or_default()
+    };
+    let kv: Vec<(&str, &str)> = [
+        ("cancel_cause", c.cause),
+        ("end_reason", c.end),
+        ("return_class", c.class),
+        ("backs", backs.as_str()),
+    ]
+    .into_iter()
+    .filter(|(_, v)| !v.is_empty())
+    .collect();
     if !kv.is_empty() {
         set_header(f, &kv)?;
     }
@@ -419,7 +434,11 @@ pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
     // Close what the item owns, after its event is written, so a close that ends the caller cannot lose the
     // record (ar-4902: four cancels that killed their caller left no item-cancelled line).
     owned.close(s, &dest);
-    let said = if c.end.is_empty() { "cancelled" } else { c.end };
+    let said = match (c.class, c.end) {
+        ("shaped", _) => "shaped",
+        (_, "") => "cancelled",
+        (_, end) => end,
+    };
     println!("{said} {slug} -> {}", dest.display());
     Ok(())
 }
@@ -439,14 +458,15 @@ fn owned_args(fs: &str, c: &Close) -> Vec<String> {
 }
 
 /// What an item owns, read before it moves: `session:` (<server>:<tmux session>; a value with no server names
-/// nothing to kill), `window:`, `host:` (a session on a fleet worker is closed there: here the same name is some
-/// other session), `origin:` and the state it was in.
+/// nothing to kill), `window:`, `host:` (the machine the session is closed on: on any other the same name is
+/// some other session, and with none nothing is closed), `origin:`, `started:` and the state it was in.
 struct Owned {
     server: String,
     session: String,
     window: String,
     host: String,
     origin: String,
+    started: String,
     was: String,
 }
 
@@ -463,6 +483,7 @@ impl Owned {
             window: field("window"),
             host: field("host"),
             origin: field("origin"),
+            started: field("started"),
             was: store::state_of(&s.dir, &f.to_string_lossy()),
         }
     }
@@ -472,7 +493,8 @@ impl Owned {
     /// left its diff, so the session: it recorded is a past run's name, and the batch review that lands or rejects
     /// the row may be running in it (2026-12-15: dropping ar-9372 killed dotfiles-agent-69, the review, ar-9820).
     /// trainee: outlives a reject, which sets agent=claude (dispatch/trainee_verbs.rs `requeue`), so a claude run on such a row still owns
-    /// its session.
+    /// its session. Nothing another item started in since: dispatch reuses session names, so a later start that
+    /// records the same host and server:session runs there now (`later_owner`).
     fn close(&self, s: &Setting, dest: &Path) {
         let Owned {
             server,
@@ -481,6 +503,7 @@ impl Owned {
             host,
             origin,
             was,
+            ..
         } = self;
         let trainee_review = was == "review"
             && !store::field(dest, "trainee").is_empty()
@@ -488,12 +511,22 @@ impl Owned {
         if session.is_empty() || was == "queued" || trainee_review {
             return;
         }
+        // Nothing on an unknown machine: an item with no host: ran wherever its starter did, and here the same
+        // name is some other run (2026-12-31: returning two razer-laptop items from cachyos killed ar-12092's and
+        // ar-12902's sessions there, ar-13004). Every start records its host (hosts::start_host).
         // Never the caller's own: a session returning or cancelling its own item died mid-command, before what it
         // chained after (2026-11-24 22:45Z: dotfiles-agent-22 died in `return`, its `add --after` never ran, and
         // ar-5199 sat with no item for 2h, ar-5293). It winds itself down.
-        let here = host.is_empty() || *host == this_host();
-        if here && reads::own_session().as_deref() == Some(&format!("{server}:{session}")) {
+        if host.is_empty() {
+            eprintln!("agent-queue: left {server}:{session} open: the item records no host:, so where it ran is unknown");
+        } else if *host == this_host()
+            && reads::own_session().as_deref() == Some(&format!("{server}:{session}"))
+        {
             eprintln!("agent-queue: left {server}:{session} open: it is the caller's own session, which winds itself down");
+        } else if let Some(other) = self.later_owner(&s.dir, dest) {
+            // 2026-12-31: returning an item in review whose run had long ended killed lab:dotfiles-agent-13, by then
+            // another item's run (ar-12873).
+            eprintln!("agent-queue: left {server}:{session} open: {other}, started after this item, records it");
         } else if !window.is_empty() {
             if close_on(s, host, &["-L", server, "window", window], true) {
                 println!("closed window {window} of {session}");
@@ -510,12 +543,35 @@ impl Owned {
             eprintln!("agent-queue: left {server}:{session} open: a hand-started item that recorded no window owns no session");
         }
     }
+
+    /// The slug of an active item other than this one that started in the same place at or after this item's
+    /// start: the same host (an item with none may have run anywhere, so it claims) and server:session, and,
+    /// when both name a window, the same window. An item with no `started:` claims nothing; this item with none
+    /// started before every other. A tie spares the session: leaving one open costs less than killing another
+    /// item's run.
+    fn later_owner(&self, dir: &Path, dest: &Path) -> Option<String> {
+        let place = format!("{}:{}", self.server, self.session);
+        let ours_at = clock::iso_epoch(&self.started).unwrap_or(i64::MIN);
+        store::ACTIVE
+            .iter()
+            .flat_map(|st| store::items_in(&dir.join(st)))
+            .filter(|f| f != dest)
+            .find(|f| {
+                let field = |k: &str| store::field(f, k);
+                let (window, host) = (field("window"), field("host"));
+                field("session") == place
+                    && (host.is_empty() || host == self.host)
+                    && clock::iso_epoch(&field("started")).is_some_and(|at| at >= ours_at)
+                    && (self.window.is_empty() || window.is_empty() || window == self.window)
+            })
+            .map(|f| store::field(&f, "slug"))
+    }
 }
 
-/// tmux-close here, or on that fleet worker over ssh (fleet-host-run). The lock file is close-on-exec, so
-/// neither tmux nor an ssh ControlPersist master inherits it. `quiet` drops its stderr.
+/// tmux-close here when `host` is this machine, else on that fleet worker over ssh (fleet-host-run). The lock
+/// file is close-on-exec, so neither tmux nor an ssh ControlPersist master inherits it. `quiet` drops its stderr.
 fn close_on(s: &Setting, host: &str, args: &[&str], quiet: bool) -> bool {
-    let mut cmd = if host.is_empty() {
+    let mut cmd = if host == this_host() {
         let tc = env("TMUX_CLOSE");
         Command::new(if tc.is_empty() {
             s.tool("tmux-close")
@@ -531,7 +587,7 @@ fn close_on(s: &Setting, host: &str, args: &[&str], quiet: bool) -> bool {
     if quiet {
         cmd.stderr(Stdio::null());
     }
-    crate::status(&mut cmd).is_ok_and(|st| st.success())
+    fleet_base::status(&mut cmd).is_ok_and(|st| st.success())
 }
 
 /// `<slug> <status>`: the first slug in the item's after: that closed other than ok, else the first board row in
@@ -835,7 +891,7 @@ fn quote_claim(dir: &Path, slug: &str, quote: &str) -> Result<(), i32> {
 
 /// `notes <args>`'s stdout, None when it did not run or failed.
 fn notes(args: &[&str]) -> Option<String> {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new(NOTES)
             .args(args)
             .stdin(Stdio::null())
@@ -924,7 +980,7 @@ fn record_only(slug: &str, why: &str, by: &str) -> Result<(), i32> {
 mod tests {
     use super::super::hold::tests::{item, pr_glue, world};
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn an_open_pr_holds_its_item_whatever_merged_says_and_a_landed_or_handed_off_one_does_not() {
@@ -944,6 +1000,95 @@ mod tests {
         // Another live item lists it: it was handed over.
         item(&w, "queued", "taker", "open_pr: O/r#5\n");
         assert!(!held("pr: o/r#5\nmerged: deadbeef\n"));
+    }
+
+    /// ar-12873: dispatch reuses session names, and returning an item in review whose run had long ended killed
+    /// lab:dotfiles-agent-13, by then another item's run (2026-12-31).
+    #[test]
+    fn a_session_a_later_started_item_records_is_not_this_items_to_close() {
+        let s = Scratch::new("cancel-later-owner");
+        let w = world(&s);
+        let at = |started: &str, window: &str| Owned {
+            server: "lab".into(),
+            session: "game-agent-13".into(),
+            window: window.into(),
+            host: "ws".into(),
+            origin: "run".into(),
+            started: started.into(),
+            was: "review".into(),
+        };
+        let older = at("2026-12-31T13:31:12Z", "");
+        let newer = at("2026-12-31T14:07:07Z", "");
+        let head = |started: &str| {
+            format!("session: lab:game-agent-13\norigin: run\nhost: ws\nstarted: {started}\n")
+        };
+        let older_f = item(&w, "review", "older", &head("2026-12-31T13:31:12Z"));
+        let newer_f = item(&w, "running", "newer", &head("2026-12-31T14:07:07Z"));
+        // Returning the older leaves the session to the newer; returning the newer closes it.
+        assert_eq!(
+            older.later_owner(&w.dir, Path::new(&older_f)).as_deref(),
+            Some("newer")
+        );
+        assert_eq!(newer.later_owner(&w.dir, Path::new(&newer_f)), None);
+        // A window of its own in a shared session stays this item's to close; one item file, rewritten.
+        let windowed = at("2026-12-31T13:31:12Z", "@3");
+        item(
+            &w,
+            "running",
+            "newer",
+            &format!("{}window: @4\n", head("2026-12-31T14:07:07Z")),
+        );
+        assert_eq!(windowed.later_owner(&w.dir, Path::new(&older_f)), None);
+        // Negative controls: another host, another server, or no start claims nothing.
+        for h in [
+            "session: lab:game-agent-13\nhost: razer\nstarted: 2026-12-31T14:07:07Z\n",
+            "session: hub:game-agent-13\nhost: ws\nstarted: 2026-12-31T14:07:07Z\n",
+            "session: lab:game-agent-13\nhost: ws\n",
+        ] {
+            item(&w, "running", "newer", h);
+            assert_eq!(older.later_owner(&w.dir, Path::new(&older_f)), None, "{h}");
+        }
+    }
+
+    /// ar-13004: returning P13 and P14 of plan harmonic-moth, which ran on razer-laptop and recorded no host:,
+    /// from cachyos killed that machine's lab:dotfiles-agent-20 and -22, by then other items' runs (2026-12-31).
+    #[test]
+    fn an_item_with_no_host_closes_nothing_here_and_one_on_this_machine_closes_its_session() {
+        let s = Scratch::new("cancel-no-host");
+        let (bin, log) = (s.0.join("bin"), s.0.join("calls.log"));
+        for tool in ["tmux-close", "fleet-host-run"] {
+            agent_core::exec_stub::write_exec(
+                &bin.join(tool),
+                &format!("#!/bin/sh\necho \"${{0##*/}} $*\" >> '{}'\n", log.display()),
+            );
+        }
+        let set = Setting::with_tools(s.0.join("q"), bin);
+        let w = world(&s);
+        let on = |host: &str| Owned {
+            server: "lab".into(),
+            session: "dotfiles-agent-20".into(),
+            window: String::new(),
+            host: host.into(),
+            origin: "run".into(),
+            started: "2026-12-31T20:29:56Z".into(),
+            was: "running".into(),
+        };
+        let dest = item(
+            &w,
+            "done",
+            "p13",
+            "session: lab:dotfiles-agent-20\norigin: run\n",
+        );
+        let calls = || std::fs::read_to_string(&log).unwrap_or_default();
+        on("").close(&set, Path::new(&dest));
+        assert_eq!(calls(), "", "an item with no host: closed a session here");
+        // Negative controls: this machine closes it with tmux-close here, a worker over fleet-host-run.
+        on(&this_host()).close(&set, Path::new(&dest));
+        assert_eq!(calls(), "tmux-close -L lab session dotfiles-agent-20\n");
+        on("razer-laptop").close(&set, Path::new(&dest));
+        assert!(calls().ends_with(
+            "fleet-host-run razer-laptop tmux-close -L lab session dotfiles-agent-20\n"
+        ));
     }
 
     #[test]

@@ -5,14 +5,13 @@
 use super::driver::{self, Mode};
 use super::views::{self, Shown};
 use super::{cli, close as chain, conf::Conf, held};
-use crate::clock::now;
 use crate::shepherd::marks::{Live, Refused};
+use fleet_base::clock::now;
 use std::process::Command;
 
 /// What `fleet-sessions --help` prints.
 const SYNOPSIS: &str = include_str!("usage.txt");
-const VERBS: &str =
-    "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages|empty-wakes";
+const VERBS: &str = "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages|gate-run";
 /// A call no verb takes.
 const EX_USAGE: i32 = 2; // mechanism: the usage exit the ledger verbs refuse with too
 
@@ -22,16 +21,16 @@ pub fn main(args: &[String]) -> i32 {
     if verb == "store" {
         return cli::run(words);
     }
-    // The Stop hook exits 0 whatever fails, a conf that does not load too, so it loads its own.
-    if verb == "empty-wakes" {
-        return super::empty_wakes::main();
-    }
     // A verb's --help is the usage, before the verb reads its arguments: `escalate --help` died on an
     // unset word in escalate (ar-9604). stages passes it on to fleet-stages.py, which has its own.
     let help = |w: &str| matches!(w, "-h" | "--help");
     if help(verb) || (verb != "stages" && words.first().is_some_and(|w| help(w))) {
         print!("{SYNOPSIS}");
         return 0;
+    }
+    // gate-run reads no conf: it only marks a run (waits.rs marked_run).
+    if verb == "gate-run" {
+        return gate_run(words);
     }
     // --fresh runs the pass whatever it is before: the table, --json or --write.
     let (verb, words) = match (verb, words.first()) {
@@ -70,7 +69,7 @@ fn shown(s: &Shown) -> i32 {
         eprintln!("{l}");
     }
     if !s.out.is_empty() {
-        crate::call::emit(s.out.join("\n"));
+        fleet_base::call::emit(s.out.join("\n"));
     }
     s.code
 }
@@ -145,7 +144,7 @@ fn close(conf: &Conf, words: &[String]) -> i32 {
 fn judge(conf: &Conf, sid: &str) -> Result<i32, String> {
     let text = std::io::read_to_string(std::io::stdin()).map_err(|e| format!("stdin: {e}"))?;
     let (rows, failed) = chain::add_all(&text, &conf.verdict(sid)?);
-    rows.iter().for_each(crate::call::emit);
+    rows.iter().for_each(fleet_base::call::emit);
     Ok(failed.map_or(0, |why| {
         eprintln!("fleet-sessions: close --judge: {why}");
         1
@@ -161,7 +160,7 @@ fn stages(conf: &Conf, words: &[String]) -> i32 {
         .arg("--state")
         .arg(&conf.state)
         .args(words);
-    match crate::status(&mut cmd) {
+    match fleet_base::status(&mut cmd) {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("fleet-sessions: stages: {e}");
@@ -182,7 +181,7 @@ fn mark(conf: &Conf, words: &[String]) -> i32 {
 
 /// A ledger write is the shepherd acting: only the pass holding its lease may (fleet-shepherd holds).
 fn as_holder(conf: &Conf, op: &str, words: &[String]) -> i32 {
-    match crate::status(Command::new(conf.local.join("bin/fleet-shepherd")).arg("holds")) {
+    match fleet_base::status(Command::new(conf.local.join("bin/fleet-shepherd")).arg("holds")) {
         Ok(s) if s.success() => ledger(conf, op, words),
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
@@ -201,7 +200,7 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
         let live = Live::read(&conf.panel);
         return match l.label(word(0), words.get(1..).unwrap_or(&[]), &live) {
             Ok(labels) => {
-                crate::call::emit(labels);
+                fleet_base::call::emit(labels);
                 0
             }
             Err(why) => refused(why),
@@ -240,6 +239,46 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
     done.map_or_else(refused, |()| 0)
 }
 
+/// True when `cap` is a non-zero timeout(1) duration (30m, 6h, 1d, 1.5h): timeout reads a zero one as no
+/// limit, which would leave the mark trusted for ever.
+fn cap_ok(cap: &str) -> bool {
+    let num = cap.strip_suffix(&['s', 'm', 'h', 'd'][..]).unwrap_or(cap);
+    let (whole, frac) = num.split_once('.').unwrap_or((num, "0"));
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    digits(whole) && digits(frac) && num.bytes().any(|b| (b'1'..=b'9').contains(&b))
+}
+
+/// `gate-run <cap> <command...>`: mark a background shell as the long test run a PR's gate asks for (a
+/// restore drill over ssh, a soak, a 6h fsck; home-config #2710) that no time-use.conf line names, so the
+/// row reads it as the open job `marked` (waits.rs marked_run) and WORKING past FLEET_SHELL_STALE_MIN, never as
+/// a queue gate. The command runs under `timeout <cap>` as a child, never by exec, so this argv stays in
+/// /proc for the whole run and a marked shell cannot outlive its cap. Exit: the command's status, 124 at the
+/// cap (timeout's), 2 usage.
+fn gate_run(words: &[String]) -> i32 {
+    let Some((cap, cmd)) = words.split_first().filter(|(_, c)| !c.is_empty()) else {
+        eprintln!("usage: fleet-sessions gate-run <cap> <command> [args...]");
+        return EX_USAGE;
+    };
+    if !cap_ok(cap) {
+        eprintln!(
+            "fleet-sessions gate-run: cap '{cap}' is not a non-zero timeout duration (30m, 6h, 1d)"
+        );
+        return EX_USAGE;
+    }
+    match fleet_base::status(Command::new("timeout").arg(cap).args(cmd)) {
+        Ok(s) => {
+            use std::os::unix::process::ExitStatusExt;
+            s.code()
+                .or_else(|| s.signal().map(|n| 128 + n))
+                .unwrap_or(1)
+        }
+        Err(e) => {
+            eprintln!("fleet-sessions: gate-run: timeout: {e}");
+            127
+        }
+    }
+}
+
 fn refused(Refused(code, why): Refused) -> i32 {
     if !why.is_empty() {
         eprintln!("{why}");
@@ -253,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_verbs_help_is_the_usage_and_an_unknown_verb_is_refused() {
-        let run = |a: &[&str]| main(&crate::call::strs(a));
+        let run = |a: &[&str]| main(&fleet_base::call::strs(a));
         for a in [
             &["--help"][..],
             &["-h"],
@@ -266,6 +305,17 @@ mod tests {
         assert_eq!(run(&["--fresh", "nope"]), EX_USAGE);
         // the shepherd's ledger checks are in process (marks.rs): no verb for them, and no flag as a sid
         assert_eq!(run(&["nudged", "s", "f"]), EX_USAGE);
+        assert!(["30m", "6h", "1d", "1.5h", "90", "0.5s", "10"]
+            .iter()
+            .all(|c| cap_ok(c)));
+        assert!(
+            !["0m", "0.0", "0", "soon", "", "m", "1.", ".5", "1x", "-1m", "1.5.2"]
+                .iter()
+                .any(|c| cap_ok(c))
+        );
+        assert_eq!(run(&["gate-run", "soon", "true"]), EX_USAGE);
+        assert_eq!(run(&["gate-run", "1m"]), EX_USAGE);
+        assert_eq!(run(&["gate-run"]), EX_USAGE);
         for v in VERBS.split('|') {
             assert!(SYNOPSIS.contains(&format!("fleet-sessions {v}")), "{v}");
         }

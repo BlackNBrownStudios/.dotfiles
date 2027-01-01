@@ -6,11 +6,11 @@
 //! probes::session_procs (the pass's /proc snapshot, or a worker's wait).
 
 use super::tasks::{bash_command, open_tasks};
-use crate::ere::re_quote;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::text::records;
 use agent_core::cmd::stdout_of;
+use fleet_base::ere::re_quote;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::process::Command;
@@ -64,10 +64,18 @@ fn queue_match(cmd: &str, gate: &str) -> bool {
     })
 }
 
-/// The mark a session puts on a long test run its PR's gate asks for (`gate-test-run <cap> <command>`, a
-/// script in .local/bin that kills its command at the cap): read as its own wait, `marked`, so it outlasts
-/// FLEET_SHELL_STALE_MIN like a queue gate without reading as a PR waiting its landing turn (ar-11860).
-const MARKED_RUN: &str = "gate-test-run";
+/// The mark a session puts on a long test run its PR's gate asks for (`fleet-sessions gate-run <cap>
+/// <command>`, verbs.rs gate_run, which kills its command at the cap): read as its own wait, `marked`, so it
+/// outlasts FLEET_SHELL_STALE_MIN like a queue gate without reading as a PR waiting its landing turn (ar-11860).
+const MARKED_RUN: [&str; 2] = ["fleet-sessions", "gate-run"];
+
+/// True when `cmd` is a marked run: its argv[0] is fleet-sessions by any path and its argv[1] gate-run, so a
+/// shell, editor or grep that only names the verb is not one.
+fn marked_run(cmd: &str) -> bool {
+    let mut argv = cmd.split_whitespace();
+    let tool = argv.next().map(|a| a.rsplit('/').next().unwrap_or(a));
+    tool == Some(MARKED_RUN[0]) && argv.next() == Some(MARKED_RUN[1])
+}
 
 /// The texts of FLEET_QUEUE_GATES (`|`-separated); a blank one names no gate.
 fn gate_texts(gates: &str) -> impl Iterator<Item = &str> {
@@ -161,7 +169,7 @@ fn argv_lines(conf: &str) -> Vec<(String, Ere)> {
 }
 
 /// `queue` when one of `procs` is a FLEET_QUEUE_GATES process (a gate waiting its landing turn,
-/// which ends itself), else `marked` for a `gate-test-run` (MARKED_RUN), else `gate`, `test` or `build` when one runs such a line of the time-use
+/// which ends itself), else `marked` for a `fleet-sessions gate-run` (marked_run), else `gate`, `test` or `build` when one runs such a line of the time-use
 /// conf (`conf`, gate before test before build whatever the line order), else `checkout` for a
 /// live Git checkout, else nothing. A background subagent's commands run in its own worktree and a
 /// gate script may cd elsewhere (2026-11-03 agent-49 read STALLED mid-gate on #1669), but both stay
@@ -179,7 +187,7 @@ pub fn live_wait(procs: &[(String, String)], gates: &str, conf: &str) -> Option<
     if cmds.iter().any(|c| queue_gate(c, gates)) {
         return Some("queue");
     }
-    if cmds.iter().any(|c| queue_match(c, MARKED_RUN)) {
+    if cmds.iter().any(|c| marked_run(c)) {
         return Some("marked");
     }
     let checkout = cmds.iter().any(|c| git_checkout(c));
@@ -285,7 +293,7 @@ pub(super) fn toplevel(cwd: &str) -> String {
 
 /// The top of the git checkout `cwd` is in, None outside one.
 pub(super) fn top_of(cwd: &str) -> Option<String> {
-    stdout_of(Command::new("git").args(["-C", cwd, "rev-parse", "--show-toplevel"]))
+    agent_core::forge::remote::git(cwd, &["rev-parse", "--show-toplevel"])
 }
 
 /// True when process `pid` (`line` its args) runs gate text `g` and matches the loop's pattern,
@@ -405,7 +413,7 @@ fn tail_wait(up: &HashMap<String, String>, p: &str, a: &[String], root: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch, TIME_USE_CONF};
+    use fleet_base::test_util::{write, Scratch, TIME_USE_CONF};
 
     const GATES: &str = "land-gate.sh|gate-run.sh|line-wait.py --recheck|agent-land";
 
@@ -522,19 +530,31 @@ mod tests {
         assert_eq!(live_wait(&[], GATES, c), None);
         let q = p(&["bats", "agent-land 5"]);
         assert_eq!(queue_gates(&q, GATES), vec![&q[1]]);
-        // A gate-test-run is marked, after a queue gate and before the conf; never a queue gate
-        // itself, so the landing ages (qwait) and the pace count's queued() leave it out (ar-11860).
+        // A fleet-sessions gate-run is marked, after a queue gate and before the conf; never a queue
+        // gate itself, so the landing ages (qwait) and the pace count's queued() leave it out (ar-11860).
         let m = p(&[
-            "bash /h/.local/bin/gate-test-run 6h ssh asus drill",
+            "/h/.local/bin/fleet-sessions gate-run 6h ssh asus drill",
             "bats t",
         ]);
         assert_eq!(live_wait(&m, GATES, c), Some("marked"));
         assert!(queue_gates(&m, GATES).is_empty());
-        assert_eq!(
-            live_wait(&p(&["gate-test-run 6h x", "agent-land 5"]), GATES, c),
-            Some("queue")
-        );
-        assert_eq!(live_wait(&p(&["cat gate-test-run"]), GATES, c), None);
+        let both = p(&["fleet-sessions gate-run 6h x", "agent-land 5"]);
+        assert_eq!(live_wait(&both, GATES, c), Some("queue"));
+    }
+
+    #[test]
+    fn only_argv_fleet_sessions_gate_run_is_marked() {
+        // Not a grep, a pager or another verb.
+        for cmd in [
+            "cat fleet-sessions gate-run",
+            "rg gate-run fleet-sessions",
+            "fleet-sessions explain gate-run",
+            "fleet-sessions-x gate-run 6h x",
+            "fleet-sessions gate-runner 6h x",
+        ] {
+            assert!(!marked_run(cmd), "{cmd}");
+        }
+        assert!(marked_run("/h/bin/fleet-sessions gate-run 6h x "));
     }
 
     /// `(pid, argv)` pairs from argv texts, each ending in the space a /proc cmdline read leaves.

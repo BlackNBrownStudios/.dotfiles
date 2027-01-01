@@ -28,9 +28,9 @@ pub enum Kind {
     /// An agent-queue item, by its slug.
     Queue,
     /// A board row, task or epic, by its id (`ar-1494`): the address of its page,
-    /// `#projects/rows/<id>` on Projects' list inner tab, read by `task_page`. Until a surface
-    /// draws that page, agent-web and the hub TUI open the Tasks table filtered to exactly that
-    /// id (`id:=<id>`), which also stays the web's search for it.
+    /// `#projects/rows/<id>` on Projects' list inner tab, read by `task_page` and drawn by
+    /// agent-web's task.js. The hub TUI, which draws no task page yet, opens the Tasks table
+    /// filtered to exactly that id (`id:=<id>`), which also stays the web's search for it.
     Row,
     /// The rows under an epic, by the epic's id: the Tasks table filtered to its `of/<id>` tag.
     Children,
@@ -155,7 +155,7 @@ pub const PAGES: &[Page] = &[
 ];
 
 /// A page's old word, still read so a saved link or a `hub tab` habit lands on the page; nothing
-/// draws it. A run page was `#infra/ci/<repo>/<id>` until Runs got its own inner tab (2026-11-12).
+/// draws it. A run page was `#infra/ci/<repo>/<id>` before Runs got its own inner tab.
 pub const RETIRED_PAGES: &[Page] = &[Page {
     kind: Kind::CiRun,
     tab: "infra",
@@ -165,7 +165,7 @@ pub const RETIRED_PAGES: &[Page] = &[Page {
 
 /// A retired tab whose `#<tab>/<id>` was a record's page, and that record's kind, so a saved
 /// link or a `hub tab '<tab> <id>'` habit still lands on the page. `#fleet/<runner>` was a
-/// runner's page until Fleet became Sessions' Runners (2026-11-12). app.js `RETIRED_TAB_PAGES`
+/// runner's page before Fleet became Sessions' Runners. app.js `RETIRED_TAB_PAGES`
 /// mirrors it (agent-web's `retired_tab_pages_are_the_links` test).
 pub const RETIRED_TAB_PAGES: &[(&str, Kind)] = &[("fleet", Kind::Runner)];
 
@@ -356,6 +356,7 @@ pub const WEB_KINDS: &[(&str, Kind)] = &[
     ("section", Kind::Section),
     ("project", Kind::Project),
     ("queue", Kind::Queue),
+    ("row", Kind::Row),
     ("session", Kind::Session),
     ("runner", Kind::Runner),
     ("pool", Kind::Pool),

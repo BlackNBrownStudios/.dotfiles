@@ -1,8 +1,8 @@
 //! A repo's trunk and base refs, the branch a cut starts on, the dirty and husk checks, the srt
 //! placeholders, submodules, and the editor and pid checks. Each answers one `agent-core wt` verb.
 
-use super::{git, git_ok};
-use agent_core::forge::remote::{self, Hosts, NotForgejo};
+use super::git_ok;
+use agent_core::forge::remote::{self, git, Hosts, NotForgejo};
 use agent_core::merge_proof;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -68,7 +68,7 @@ pub fn base_ref(repo: &str, branch: &str) -> Option<String> {
 
 /// The UTC stamp a cut's branch carries: `date -u +%y%m%d-%H%M%S`.
 pub fn stamp_now() -> String {
-    let z = crate::clock::utc_z(agent_core::now()); // 2026-12-30T08:16:45Z
+    let z = fleet_base::clock::utc_z(agent_core::now()); // 2026-12-30T08:16:45Z
     format!(
         "{}{}{}-{}{}{}",
         &z[2..4],
@@ -196,12 +196,9 @@ fn read_fields(line: &str, n: usize) -> Vec<&str> {
 /// A status that FAILS is not a clean tree: reading it as 0 let a razer-laptop slot whose submodule
 /// .git a canary run had overwritten read clean and land, and dispatch picked it on every pass (ar-6220).
 pub fn dirty_count(path: &str, masks: &Masks) -> Result<usize, String> {
-    let mut c = Command::new("git");
-    c.arg("-C")
-        .arg(path)
-        .args(["status", "--porcelain=v2"])
-        .stdin(Stdio::null());
-    let out = crate::output(&mut c).map_err(|e| format!("git: {e}"))?;
+    let mut c = remote::git_cmd(path, &["status", "--porcelain=v2"]);
+    c.stdin(Stdio::null());
+    let out = fleet_base::output(&mut c).map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {
         let (err, so) = (
             String::from_utf8_lossy(&out.stderr),
@@ -300,7 +297,7 @@ fn srt_masks_read() -> Vec<String> {
     c.args(["--input-type=module", "-e", IMPORT, &src])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let masks: Vec<String> = crate::output(&mut c)
+    let masks: Vec<String> = fleet_base::output(&mut c)
         .ok()
         .filter(|o| o.status.success())
         .map(|o| {
@@ -317,6 +314,7 @@ fn srt_masks_read() -> Vec<String> {
     }
     if let Some(dir) = cache.parent() {
         let body = format!("{key}\n{}\n", masks.join("\n"));
+        // lossy: a cache not written is read from srt again next time.
         let _ = fs::create_dir_all(dir).and_then(|()| agent_core::files::replace(&cache, body));
     }
     masks
@@ -465,13 +463,10 @@ pub fn heal_submodule_urls(path: &str) {
             continue;
         }
         crate::panel::warn("wt", &format!("{sub} had the URL {url} in the shared git config; restoring the one in .gitmodules"));
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(path)
-            .args(["submodule", "sync", "--quiet", "--", &sub]);
+        let mut c = remote::git_cmd(path, &["submodule", "sync", "--quiet", "--", &sub]);
         // its output is a message to the reader, never this verb's answer
         c.stdin(Stdio::null()).stdout(std::io::stderr());
-        if !crate::status(&mut c).is_ok_and(|s| s.success()) {
+        if !fleet_base::status(&mut c).is_ok_and(|s| s.success()) {
             crate::panel::warn("wt", &format!("could not restore the URL of {sub}"));
         }
     }
@@ -596,7 +591,7 @@ pub fn editor_open(path: &str) -> bool {
     c.args(["-eo", "comm=,args="])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let Ok(out) = crate::output(&mut c) else {
+    let Ok(out) = fleet_base::output(&mut c) else {
         return false;
     };
     let with_space = format!("{path} ");

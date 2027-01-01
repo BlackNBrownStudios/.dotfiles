@@ -1,6 +1,6 @@
 //! `list` exits 3 and names the gap when a live claude's session file will not read, so a caller
 //! that reads a missing session as gone (fleet-dispatch reap) can tell a partial list from a whole
-//! one (ar-916). HOME is a temp dir and TMUX_TMPDIR an empty one, so no live tmux server is read.
+//! one. HOME is a temp dir and TMUX_TMPDIR an empty one, so no live tmux server is read.
 
 use std::fs;
 use std::process::Command;

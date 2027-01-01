@@ -94,6 +94,37 @@ pub const TILES: &[(&str, &str)] = &[
     // Queue's running and on-a-PR picks.
     ("all", "ALL"),
     ("stuck", "STUCK"),
+    // Reports' unread past the stream's week.
+    ("moved", "MOVED TO ARCHIVE"),
+    // Projects' Ladder: the stage gate, the filer and the kinds it files.
+    ("gate", "GATE"),
+    ("filer", "FILER"),
+    ("kinds", "KINDS"),
+    // Runners' sentinel watches that tripped.
+    ("tripped", "TRIPPED"),
+    // An opened project: its releases, checks and alerts states, merges today, the chain's
+    // counts, the next stage's gate and the release cadence.
+    ("releases", "RELEASES"),
+    ("checks", "CHECKS"),
+    ("alerts", "ALERTS"),
+    ("merged_today", "MERGED TODAY"),
+    ("ideas", "IDEAS"),
+    ("briefs", "BRIEFS"),
+    ("plans", "PLANS"),
+    ("epics", "EPICS"),
+    ("rows", "ROWS"),
+    ("landed", "LANDED"),
+    ("verified", "VERIFIED"),
+    ("next_stage", "NEXT STAGE"),
+    ("cadence", "CADENCE"),
+    ("measured", "MEASURED"),
+    ("due", "DUE"),
+    // A sprint's page: its counts (`open` above, or carried once it is cut).
+    ("committed", "COMMITTED"),
+    ("delivered", "DELIVERED"),
+    ("carried", "CARRIED"),
+    ("dropped", "DROPPED"),
+    ("interrupts", "INTERRUPTS"),
 ];
 
 /// The label of the [`TILES`] entry `key`. A key that is not there is a typo in the caller, so
@@ -164,8 +195,8 @@ const TONES: &[(&str, Level)] = &[
     ("overdue", Level::Bad),
 ];
 
-/// The hue of one state word: a table's own `overrides` first (`table::Row::TONES`), then
-/// [`TONES`]; `None` is plain.
+/// The hue of one state word: the caller's own `overrides` first (a project's states, a held
+/// runner), then [`TONES`]; `None` is plain.
 pub fn tone(overrides: &[(&str, Level)], word: &str) -> Option<Level> {
     let find = |t: &[(&str, Level)]| {
         t.iter()
@@ -211,7 +242,7 @@ mod tests {
 
     use crate::ci::{Queued, Slot};
     use crate::jobs::{Job, Source, State as JobState};
-    use crate::queue::{Item, Queue, QueueRow, State};
+    use crate::queue::{Item, Queue, State};
     use crate::table::{Row, View};
 
     /// Each word a legend defines is one its table's rows show, so the legend cannot drift from
@@ -265,11 +296,14 @@ mod tests {
             sessions: Some([("s".to_string(), stalled)].into()),
             ..Queue::default()
         };
-        let rows: Vec<QueueRow> = q.rows(chrono::Utc::now());
-        defines(&rows, "state");
-        assert!(View::new::<QueueRow>("state:queued", "", "", "")
-            .apply(&rows)
-            .is_empty());
+        let rows = q.rows(chrono::Utc::now());
+        // Each word the Flow tab's legend defines is the state cell of its one row.
+        for (word, _) in crate::flow::items::LEGEND {
+            let n = rows.iter().filter(|r| r.state_word() == *word).count();
+            assert_eq!(n, 1, "`{word}` is one row's state cell");
+        }
+        // NEGATIVE CONTROL: a queued item's cell says ready or held, never the store's word.
+        assert!(rows.iter().all(|r| r.state_word() != "queued"));
     }
 
     #[test]

@@ -38,7 +38,7 @@ Whether to ask at all, and what the human's reply in chat does to the ask: `~/.c
 ## Read an answer
 
 - `agent-ask list [project|--all] [--pending|--answered] [--since 3d]`, then `kblab ask file <id>`. The `answered_by` field says human, judge, shepherd, agent or hold; `agent` is an answer typed by a session, never the human.
-- An answer is typed into the live session when there is one, and a judge answer at post is read there on stderr; that session carries on, so a prompt `resume` is only marked consumed (a `run:` one still runs). Otherwise `ask-resume <id>` starts a headless run of the ask's `resume` command (`agentctl-run --agent ask-resume`, max turns 60, log `ask-resume/<project>.log` under `~/.local/state/agentctl/`, made on its first run).
+- An answer is typed into the live session when there is one, and a judge answer at post is read there on stderr; that session carries on, so a prompt `resume` is only marked consumed (a `run:` one still runs). Otherwise `ask-resume <id>` starts a headless run of the ask's `resume` command (`agentctl-run --agent ask-resume`, max turns 60, the ask's answer appended to a prompt resume and its item brief so an answer other than the one the resume assumed wins, log `ask-resume/<project>.log` under `~/.local/state/agentctl/`, made on its first run).
 - The human answered pause, hold or stop: the pause is theirs, so it lasts until they lift it. Set its hold in the human's name on that ask, `--kind resource --by human --pause-ask <id> --until released` (`agent-hold` usage; the ask is the proof, used once, by its asker or the session that relayed its answer, within a day of it), then `agent-queue requeue <item> --hold <resource>` for each paused item. A hold set in your own name ends within 24h, and its items start again. Why: ask jNNGA6's pause stood only on 24h agent holds (ar-12182).
 
 ## Relay the human's answer
@@ -79,7 +79,7 @@ A fact a command can prove settles a pending ask (ssh to the host works again, t
 
 ## The Stop check
 
-`.claude/hooks/stop-post.d/88-ask-filed.sh` fires only in an attended session (`CLAUDE_CODE_SESSION_ATTENDED=1`). It blocks a turn that ends waiting on the human when the session owns no pending ask, once per turn. The fix is to file the ask, not to skip the check. It has no off switch: a change to it is a PR.
+The Stop hook's ask-filed step (`.local/src/fleet/src/stop_hook/waits.rs`) fires only in an attended session (`CLAUDE_CODE_SESSION_ATTENDED=1`). It blocks a turn that ends waiting on the human when the session owns no pending ask, once per turn. The fix is to file the ask, not to skip the check. It has no off switch: a change to it is a PR.
 
 ## Do NOT
 

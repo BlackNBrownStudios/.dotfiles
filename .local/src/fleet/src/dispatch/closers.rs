@@ -19,13 +19,13 @@ use super::stuck::reap_stuck;
 use super::sys::{self, TOOL};
 use super::{candidates, key_text, verbs};
 use crate::ask::sys::{run, Opt, Ran};
-use crate::call::{need, say, Call};
-use crate::clock::{self, day_of, today_num};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use crate::runtypes::RunTypes;
 use agent_core::merge_proof;
+use fleet_base::call::{need, say, Call};
+use fleet_base::clock::{self, day_of, today_num};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -380,7 +380,7 @@ fn close_proven(
             Some(Did::Nothing)
         }
         // The queue lock was busy: the next pass closes it.
-        crate::EX_TEMPFAIL => Some(Did::Nothing),
+        fleet_base::EX_TEMPFAIL => Some(Did::Nothing),
         rc => {
             let why = refusal(rc, said);
             Some(Did::Stuck {
@@ -578,7 +578,7 @@ fn holds_after(other: &Value, it: &Value, fin: &str) -> bool {
 /// queued, say). Each board is read once: one settle_row per done item, each a queue read and a
 /// whole-board read, took reap rows from 5 s to 101 s on 2026-12-08 (ar-8430). A board that reads empty
 /// is logged, and its items wait for the next reap.
-fn done_rows() -> Vec<String> {
+pub(super) fn done_rows() -> Vec<String> {
     let mut boards: HashMap<(String, String, String), Vec<String>> = HashMap::new();
     let mut out = vec![];
     for d in [today_num(), today_num() - 1].map(day_of) {
@@ -637,7 +637,7 @@ pub(super) fn item_pr_state(slug: &str, it: &Value, fields: &str) -> Result<Stri
     pr_line(&pr, &project, &format!("{fields},body"), &mine)
 }
 
-/// One live read of a PR (forge-pr view) as `agent-core pr-ci line` prints it, nothing when `pick`
+/// One live read of a PR (agent-core forge view) as `agent-core pr-ci line` prints it, nothing when `pick`
 /// passes over the PR; a refusal of either shows on stderr. The rule is a program here and no import:
 /// it is in fleet-sessions, a layer above this one.
 pub(super) fn pr_line(pr: &str, project: &str, fields: &str, pick: &str) -> Result<String, i32> {
@@ -709,7 +709,7 @@ fn holds(slug: &str, p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn v(text: &str) -> Value {
         json::parse(text).unwrap()

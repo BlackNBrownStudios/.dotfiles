@@ -7,12 +7,12 @@
 //! the session that just got its plan approved; each notice goes out as one JSON document at the end.
 
 use super::planfile;
-use super::planstandard::{hook_out, plan_project};
+use super::planstandard::{hook_out, plan_project, run};
 use super::story::{Notes, Real};
-use crate::json::{self, Value};
 use crate::plans;
-use crate::signals;
 use crate::store::caller::Caller;
+use fleet_base::json::{self, Value};
+use fleet_base::signals;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -52,10 +52,10 @@ pub fn main(_args: &[String]) -> i32 {
     let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
     let cwd = s("cwd");
     let text = plans::read(plan).unwrap_or_default();
-    let reg = Registry::load();
+    let reg = Registry::from_path(&crate::map_path());
     let project = reg
         .as_ref()
-        .and_then(|r| plan_project(&text, r))
+        .and_then(|r| plan_project(&text, r, &run))
         .unwrap_or_else(|| {
             let at = Some(cwd.clone())
                 .filter(|c| !c.is_empty())
@@ -113,9 +113,10 @@ fn plan_path(v: &Value) -> Option<String> {
 fn run_add(words: &[&str]) -> Added {
     use std::os::unix::process::ExitStatusExt;
     signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
-    let exe = crate::front::own_exe().map_or("agent-queue".into(), |p| p.display().to_string());
+    let exe =
+        fleet_base::checkout::own_exe().map_or("agent-queue".into(), |p| p.display().to_string());
     let t0 = Instant::now();
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("timeout")
             .args(["-k", "5", CHAIN_ADD_TIMEOUT, &exe, "add"])
             .args(words)
@@ -166,7 +167,10 @@ impl Approval<'_> {
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = agent_core::files::append(&path, format!("{}\n", Value::obj(o).to_json()));
+        agent_core::files::report_write(
+            &path,
+            agent_core::files::append(&path, format!("{}\n", Value::obj(o).to_json())),
+        );
     }
 
     /// The chain log's line: outcome, open phases at approval, and the add's exit and seconds when it ran.
@@ -284,8 +288,9 @@ impl Approval<'_> {
 }
 
 /// The approval's notices. An `epic: new` line is proposed once through notes' one intake path
-/// (ar-7422), its tag how the verdict finds it later, and the chain waits behind that proposal (add
-/// --plan holds it); a plan with no `epic: new` line files its chain at once.
+/// (ar-7422), its tag how the verdict finds it later, and the chain is added right after it: queued when
+/// the epic was filed, held by add --plan while it waits in the outbox, so the chain log has a line
+/// either way (ar-12400). A refused proposal adds nothing. A plan with no `epic: new` line files at once.
 pub fn approve(a: &Approval) -> Vec<String> {
     let mut said = Vec::new();
     let Some(title) = plans::read(&a.plan).and_then(|t| plans::epic_new(&t)) else {
@@ -300,10 +305,14 @@ pub fn approve(a: &Approval) -> Vec<String> {
     match verdict {
         "none" => {
             if crate::env_set("CLAUDE_CODE_SESSION_ID").is_none() {
-                std::env::set_var("CLAUDE_CODE_SESSION_ID", &a.session);
+                fleet_base::exported::set("CLAUDE_CODE_SESSION_ID", &a.session);
             }
-            // a failed proposal is told too
-            said.push(planfile::propose(a.notes, &a.plan, &a.board, &title).1);
+            // a failed proposal is told too, and queues nothing: its epic is not there
+            let (rc, told) = planfile::propose(a.notes, &a.plan, &a.board, &title);
+            said.push(told);
+            if rc == 0 {
+                a.chain(&mut said);
+            }
         }
         "unknown" => {
             let (count, _) = a.open();

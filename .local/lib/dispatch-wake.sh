@@ -4,9 +4,9 @@
 #   . dispatch-wake.sh; dispatch_wake <why>
 #   dispatch-wake.sh wake|holder <why> run as a program (bash <path> ...): dispatch_wake or dispatch_wake_holder, for
 #                                      a caller that is no shell (agent-queue, fleet src/queue/itemevent.rs; agent-ask, fleet-sessions)
+#   dispatch-wake.sh release-holder    dispatch_release_holder, for agent-hold's release (fleet src/hold/release.rs)
 #   dispatch-wake.sh worker <worker> <ns> <why>   dispatch_wake_worker, for the minute record (fleet src/dispatch/record.rs)
 #   dispatch_wake_green <why>         dispatch_wake plus the .green marker a kick's reap clears (store green-reap, greenreap.rs)
-#   dispatch_wake_note <dir> <mtime>   a kick round's note of the .wake it reads (cmd_kick)
 #   dispatch_rewake                    the kick unit's ExecStopPost: start it again for a wake it did not read
 #   dispatch_wake_unread <dir> [id]    rc 0 when .wake moved after the last noted read ([id]'s)
 #   dispatch_events_mark, dispatch_events_rewake   the events unit's start mark and ExecStopPost: start it again for an event it did not read
@@ -34,10 +34,11 @@
 # Never fails and never waits: a wake that is not written is read by the next timed pass.
 # shellcheck source=agent-store.sh
 declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+# _dispatch_dir -> the dispatch store dir, made if missing; rc 1 when it cannot be.
+_dispatch_dir() { local d; d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" && { [ -d "$d" ] || mkdir -p "$d" 2>/dev/null; } && printf '%s' "$d"; }
 dispatch_wake() {
   local d
-  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
-  [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 0
+  d=$(_dispatch_dir) || return 0
   printf '%(%s)T %s\n' -1 "$*" > "$d/.wake" 2>/dev/null || true
 }
 
@@ -46,8 +47,7 @@ dispatch_wake() {
 # the newest wake, cut to 160 characters, so a later write or a long event list loses the green one.
 dispatch_wake_green() {
   local d
-  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
-  [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 0
+  d=$(_dispatch_dir) || return 0
   : > "$d/.green" 2>/dev/null || true
   dispatch_wake "$1"
 }
@@ -59,11 +59,6 @@ dispatch_release_wake() {
   dispatch_wake "$1"
   { mkdir -p "${f%/*}" && touch "$f"; } 2>/dev/null || true
 }
-
-# dispatch_wake_note <dir> <mtime> -- each kick round (cmd_kick), and a pass shutting its window for its starts
-# (beside_shut), notes in <dir>/.wake-read the .wake mtime (stat %y) its queue read serves, with its unit run's
-# INVOCATION_ID.
-dispatch_wake_note() { printf '%s %s\n' "${INVOCATION_ID:--}" "$2" > "$1/.wake-read" 2>/dev/null || true; }
 
 # dispatch_wake_unread <dir> [id] -- rc 0 when <dir>/.wake moved after the read .wake-read notes, and with [id],
 # only when that note is the run [id]'s. No note is no unread wake.
@@ -214,8 +209,9 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
   case "${1:-}" in
     wake) dispatch_wake "${*:2}" ;;
     holder) dispatch_wake_holder "${*:2}" ;;
+    release-holder) dispatch_release_holder ;;
     worker) dispatch_wake_worker "${2:-}" "${3:-}" "${*:4}" ;;
-    *) echo "usage: dispatch-wake.sh wake|holder <why> | worker <worker> <ns> <why>" >&2; exit 2 ;;
+    *) echo "usage: dispatch-wake.sh wake|holder <why> | release-holder | worker <worker> <ns> <why>" >&2; exit 2 ;;
   esac
 fi
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

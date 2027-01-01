@@ -20,10 +20,13 @@
 //! `filed` line's outbox writer, joined by the same key, since triage writes the `filed` event and
 //! a hand session that triages the outbox files other sessions' lines (ar-10530). The writer is
 //! the record's `by`, the name the line's `#from/` tag carries (notes-cli ingest.rs `writer`).
+//!
+//! [`dispatch_starts`] reads the other events fleet-bench counts here: each session fleet-dispatch
+//! started (dispatch startrun.rs `started`), which close_to_start_p90_s counts as starts (ar-12677).
 
-use super::churn::{session_id, set};
-use crate::json::{self, Value};
+use super::churn::session_id;
 use agent_core::lines::fold_line;
+use fleet_base::json::{self, set, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -43,6 +46,17 @@ pub(super) const LINE_ID: &str = "line:";
 pub fn read(f: &Path, project: &str) -> Result<Vec<Value>, String> {
     let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
     Ok(parse(&String::from_utf8_lossy(&bytes), project))
+}
+
+/// The lines of the log at `f` that read as a dispatch `started` event, parsed, in file order (kpi_logs
+/// `starts` keeps those that are one with an item). `Err` when the log cannot be read.
+pub fn dispatch_starts(f: &Path) -> Result<Vec<Value>, String> {
+    let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
+    Ok(String::from_utf8_lossy(&bytes)
+        .split('\n')
+        .filter(|l| l.contains("\"action\":\"started\"") && l.contains("\"stage\":\"dispatch\""))
+        .filter_map(json::parse)
+        .collect())
 }
 
 /// grep's `"action":"(added|...)"` on each line, then `fromjson? | objects` and the select: a line

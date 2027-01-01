@@ -30,8 +30,7 @@ pub struct Table(Vec<Row>);
 pub fn file() -> PathBuf {
     match std::env::var_os("AGENT_ADMISSION_FILE") {
         Some(f) if !f.is_empty() => f.into(),
-        _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-            .join(".config/agentctl/admission.json"),
+        _ => crate::paths::home_or_empty().join(".config/agentctl/admission.json"),
     }
 }
 

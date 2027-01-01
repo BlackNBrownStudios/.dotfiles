@@ -5,6 +5,7 @@
 load 'common'
 
 @test "cancel moves a queued item to done, and kills the session dispatch made for a running item" {
+  export FLEET_HOST=ws
   "$AQ" add --project game --slug q "q"
   run "$AQ" drop q
   assert_success
@@ -12,7 +13,7 @@ load 'common'
   run grep -c kill-session "$NOTES_FIXTURE/calls.log"
   assert_output 0
   "$AQ" add --project game --running --session game-agent-2 --slug r "r"
-  "$AQ" set r origin=run
+  "$AQ" set r origin=run host=ws
   run "$AQ" drop r
   assert_success
   run grep -- "-L lab kill-session -t =game-agent-2" "$NOTES_FIXTURE/calls.log"
@@ -21,18 +22,29 @@ load 'common'
   assert_failure; assert_output --partial "nothing active"
   # fleet-dispatch writes <server>:<tmux session>: the kill goes to that server.
   "$AQ" add --project game --running --session default:game-agent-3 --slug s "s"
-  "$AQ" set s origin=hand
+  "$AQ" set s origin=hand host=ws
   run "$AQ" drop s
   assert_success
   run grep -- "-L default kill-session -t =game-agent-3" "$NOTES_FIXTURE/calls.log"
   assert_success
+  # An item with no host: ran wherever its starter did, so nothing is closed: returning two razer-laptop
+  # items from cachyos killed the same-named sessions there (2026-12-31, ar-13004).
+  "$AQ" add --project game --running --session lab:game-agent-6 --slug nohost "no host"
+  "$AQ" set nohost origin=run
+  run "$AQ" drop nohost --why "done another way"
+  assert_success
+  assert_output --partial "the item records no host:"
+  run grep -- "kill-session -t =game-agent-6" "$NOTES_FIXTURE/calls.log"
+  assert_failure
 }
+
 
 # 2026-11-24 22:45Z: dotfiles-agent-22 returned its own item, the return killed its session, and the
 # `add --after` it chained next never ran (ar-5293).
 @test "return or cancel from the item's own session leaves that session up; another caller's still closes it" {
+  export FLEET_HOST=ws
   "$AQ" add --project game --running --from shepherd --session lab:game-agent-4 --slug mine "mine"
-  "$AQ" set mine origin=run
+  "$AQ" set mine origin=run host=ws
   echo game-agent-4 > "$NOTES_FIXTURE/tmux.session"
   TMUX="/tmp/tmux-1000/lab,1,0" AGENT_QUEUE_ITEM=mine run "$AQ" drop mine --why "done another way"
   assert_success
@@ -41,7 +53,7 @@ load 'common'
   assert_output 0
   # negative control: the same item closed from another session kills its session
   "$AQ" add --project game --running --from shepherd --session lab:game-agent-5 --slug theirs "theirs"
-  "$AQ" set theirs origin=run
+  "$AQ" set theirs origin=run host=ws
   TMUX="/tmp/tmux-1000/lab,1,0" AGENT_QUEUE_ITEM=mine run "$AQ" drop theirs --why "done another way"
   assert_success
   run grep -- "-L lab kill-session -t =game-agent-5" "$NOTES_FIXTURE/calls.log"
@@ -157,7 +169,7 @@ load 'common'
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ra
   assert_failure; assert_output --partial "says why"
   [ -n "$(item queued ra)" ]
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ra --why "out of focus"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ra --class hand --why "out of focus"
   assert_success
   for s in ra rb rc; do
     f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-$s.md)"
@@ -182,7 +194,7 @@ load 'common'
   "$AQ" set ua row=game:gm-5
   printf '#!/usr/bin/env bash\necho "notes $*" >> "$NOTES_FIXTURE/calls.log"\ncase "$*" in *unstart*) exit 1 ;; esac\n' > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
-  run "$AQ" return ua --why "back"
+  run "$AQ" return ua --class hand --why "back"
   assert_failure
   assert_output --partial "ua is returned, but its board row gm-5 on game was not un-started: notes ptask game --owner agent unstart gm-5"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-ua.md)" end_reason)" = returned ]
@@ -192,7 +204,7 @@ load 'common'
   "$AQ" add --project game --from shepherd --slug va "a"
   legacy vb "after: va" --project game --from shepherd "b"
   CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop va --why "set aside"
-  "$AQ" return vb --why "back"
+  "$AQ" return vb --class hand --why "back"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-vb.md)" cancel_cause)" = "after va closed cancelled by sess-1: set aside" ]
 }
 
@@ -219,11 +231,11 @@ load 'common'
   "$AQ" add --project game --from shepherd --slug ga "a"
   legacy gb "after: ga" --project game "b"
   # gb has no board row: returning it would leave the human's work nowhere, so the guard holds the chain
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ga --why "drain the queue under its cap"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ga --class hand --why "drain the queue under its cap"
   assert_failure; assert_output --partial "gb is work the human asked for"
   [ -n "$(item queued ga)" ] && [ -n "$(item queued gb)" ]
   "$AQ" set gb row=game:gm-7
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ga --why "drain the queue under its cap"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ga --class hand --why "drain the queue under its cap"
   assert_success
   [ -z "$(item queued ga)" ] && [ -z "$(item queued gb)" ]
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gb.md)" end_reason)" = returned ]
@@ -255,10 +267,10 @@ load 'common'
   "$AQ" add --project game --slug qa "a"
   "$AQ" add --project game --slug qx "x"
   legacy qb "after: qa qx" --project game "b"
-  "$AQ" return qa --why "back to the board"
+  "$AQ" return qa --class hand --why "back to the board"
   [ -n "$(item queued qx)" ]
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-qb.md)" end_reason)" = returned ]
-  run "$AQ" return nope --why "x"
+  run "$AQ" return nope --class hand --why "x"
   assert_failure; assert_output --partial "nothing active with slug nope"
 }
 
@@ -586,7 +598,7 @@ tags: validate" --project game --from shepherd "validate a"
   # their after: set by hand while it was open and they were not queued, so the return took neither along.
   "$AQ" add --project game --from shepherd --slug ca "a"
   "$AQ" set ca row=game:gm-11
-  "$AQ" return ca --why "back to its row" >/dev/null
+  "$AQ" return ca --class hand --why "back to its row" >/dev/null
   legacy cb "after: ca" --project game --from shepherd "b"
   "$AQ" set cb row=game:gm-12; "$AQ" set cb open_pr=o/game#9
   run bash -c "'$AQ' show cb --json | jq -r .hold"
@@ -623,7 +635,7 @@ tags: validate" --project game --from shepherd "validate a"
   # One with no row to go back to is asked about once, drop recommended: a returned item runs again from its row.
   "$AQ" add --project game --from shepherd --slug xa "a"
   "$AQ" set xa row=game:gm-13
-  "$AQ" return xa --why "back to its row" >/dev/null
+  "$AQ" return xa --class hand --why "back to its row" >/dev/null
   legacy xn "after: xa" --project game --from shepherd "has no row"
   run "$AQ" settle-after --all
   assert_success
@@ -947,7 +959,7 @@ tags: validate" --project game --from shepherd "validate a"
   ask r4 'a|b' 'run: agent-queue move mine done --status cancelled --why moot'
   hw r4 mine
   # A plain return puts an item with a board row back on it, so only the one with no row counts.
-  ask r5 'a|b' 'run: agent-queue return asked --why later; agent-queue return mine --why later'
+  ask r5 'a|b' 'run: agent-queue return asked --class hand --why later; agent-queue return mine --class hand --why later'
   hw r5 mine
   # A later command's --drop is not this one's.
   ask r6 'a|b' 'run: agent-queue return asked --why later && agent-queue return chore --why x --drop'
@@ -1026,8 +1038,9 @@ EOF
 # 2026-11-04: cancelling an item hand-started in a hub:dotfiles window killed hub:dotfiles and
 # every window in it. A hand start now records no hub session, but items that name one exist.
 @test "cancel of an item recorded on a hub:dotfiles window closes its window, never the session" {
+  export FLEET_HOST=ws
   "$AQ" add --project game --running --session hub:dotfiles --slug by-hand "by hand"
-  "$AQ" set by-hand window=@9
+  "$AQ" set by-hand window=@9 host=ws
   run "$AQ" drop by-hand
   assert_success
   assert_output --partial "closed window @9 of dotfiles"
@@ -1037,13 +1050,15 @@ EOF
   assert_output 0
 }
 
-@test "a hand start on the agent world records its window, and cancel closes only that" {
+@test "a hand start on the agent world records its window and host, and cancel closes only that" {
+  export FLEET_HOST=ws FLEET_HOSTS_JSON='{"name":"ws","dest":"u@ws","port":22}'
   echo game-agent-1 > "$NOTES_FIXTURE/tmux.session"
   TMUX="/tmp/tmux-1000/lab,1,0" TMUX_PANE=%31 STUB_WINDOW_ID=@9 \
     "$AQ" add --project game --running --slug by-hand "by hand"
   f="$(item running by-hand)"
   [ "$(field "$f" session)" = lab:game-agent-1 ]
   [ "$(field "$f" window)" = @9 ]
+  [ "$(field "$f" host)" = ws ]
   run "$AQ" drop by-hand
   assert_success
   run grep -- "tmux -L lab kill-window -t @9" "$NOTES_FIXTURE/calls.log"
@@ -1076,7 +1091,8 @@ EOF
   assert_output 0
   # a rejected trainee row went back to claude (trainee: stays): its claude run in review owns its session
   "$AQ" add --project game --running --session lab:game-agent-8 --slug tr3 "redo"
-  "$AQ" set tr3 origin=run trainee=agy:hydrogen agent=claude
+  export FLEET_HOST=ws
+  "$AQ" set tr3 origin=run trainee=agy:hydrogen agent=claude host=ws
   "$AQ" move tr3 review
   run "$AQ" drop tr3 --done-by Org/game#8 --why "landed another way"
   assert_success
@@ -1084,7 +1100,7 @@ EOF
   assert_success
   # negative control: the same row still running owns its session
   "$AQ" add --project game --running --session lab:game-agent-7 --slug tr2 "trainee row"
-  "$AQ" set tr2 origin=run trainee=agy:hydrogen agent=agy
+  "$AQ" set tr2 origin=run trainee=agy:hydrogen agent=agy host=ws
   run "$AQ" drop tr2 --done-by Org/game#8 --why "landed another way"
   assert_success
   run grep -- "-L lab kill-session -t =game-agent-7" "$NOTES_FIXTURE/calls.log"
@@ -1093,8 +1109,9 @@ EOF
 
 @test "cancel never kills a world session, even one an item says dispatch made" {
   export TMUX_SERVERS_DIR="$REPO_ROOT/.config/tmux-servers"
+  export FLEET_HOST=ws
   "$AQ" add --project game --running --session hub:dotfiles --slug wrong "a bad record"
-  "$AQ" set wrong origin=run
+  "$AQ" set wrong origin=run host=ws
   run "$AQ" drop wrong
   assert_success
   assert_output --partial "dotfiles is a world session"
@@ -1117,7 +1134,7 @@ generated line"
 already"
   "$AQ" set hd row=game:gm-4
   : > "$NOTES_FIXTURE/calls.log"
-  for s in ha hb gm-3 hd; do "$AQ" return "$s" --why "back" >/dev/null; done
+  for s in ha hb gm-3 hd; do "$AQ" return "$s" --class hand --why "back" >/dev/null; done
   run grep -cE ' ptask game --owner agent (edit|tag) ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --owner agent unstart $r"; done

@@ -1,4 +1,4 @@
-//! dispatch-conf.sh's dispatch_off_list, native for the verbs that run without the bash (adopt-prs, fleet-bench prs):
+//! The off list, for agentctl-release-cut and the verbs that run without the bash (adopt-prs, fleet-bench prs):
 //! the DISPATCH_OFF_PROJECTS value, the environment's when it is set (a test, a hand override, empty
 //! included), else the projects whose pages carry `#dispatch/off`, as `notes projects --switches`
 //! prints them (`<project>\t<field>\t<value>`; DISPATCH_SWITCHES_CMD, one command, for a test). A
@@ -13,7 +13,7 @@ pub fn off_why(project: &str) -> String {
 
 /// The off projects, space-separated, or the line saying why they could not be read.
 pub fn off_list() -> Result<String, String> {
-    if let Some(v) = std::env::var_os("DISPATCH_OFF_PROJECTS") {
+    if let Some(v) = fleet_base::exported::var_os("DISPATCH_OFF_PROJECTS") {
         return Ok(v.to_string_lossy().into_owned());
     }
     Ok(off_of(&lines()?, "dispatch"))

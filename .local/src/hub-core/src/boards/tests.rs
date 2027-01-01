@@ -1,3 +1,4 @@
+use super::asks::trace_of;
 use super::*;
 
 #[test]
@@ -380,7 +381,7 @@ fn state_reads_asks_live_and_drops_the_snapshots_unreadable_flag() {
         janitor_topic: Some("http://ntfy.test/janitor/json".into()),
     };
     let state = |f: &Path, r: &Fixed| state_with(f, r, &signals, 0, (vec![], vec![]));
-    let store = TestAsks::new("state", tsv);
+    let store = test_asks("state", tsv);
     let s = state(&f, &Fixed(Some(store.0.clone())));
     assert_eq!(s["asks"].as_array().unwrap().len(), 1);
     assert_eq!(s["asks"][0]["id"], "new");
@@ -427,7 +428,7 @@ fn state_splits_one_open_read_into_pending_and_parked() {
         "{ruled}\n{}\t2099-01-01T00:00:00Z\n",
         ruled.replacen("R1", "R2", 1)
     );
-    let store = TestAsks::new("split", &tsv);
+    let store = test_asks("split", &tsv);
     let s = state_with(
         &f,
         &Fixed(Some(store.0.clone())),
@@ -501,7 +502,7 @@ fn a_row_with_a_pending_ask_or_no_live_agent_keeps_what_the_pass_said() {
 
 #[test]
 fn a_row_whose_every_ask_is_parked_stays_needs_though_the_live_agent_has_no_ask() {
-    // agent-core skips a parked ask, so the live agent shows none; the pass's NEEDS stands (ar-7872).
+    // agent-core skips a parked ask, so the live agent shows none; the pass's NEEDS stands.
     let rows = json!([{"target": "hub/a:1", "bucket": "NEEDS", "asks": 1, "parked_asks": 1}]);
     let st = waits(rows.clone(), vec![live("hub/a:1", '~', None)], vec![]);
     assert_eq!(st["sessions"], rows);
@@ -639,7 +640,7 @@ fn due_reads_the_shepherd_ledger_and_an_empty_dir_reads_as_nothing() {
 }
 
 /// An approval is batched like any ask the judge levelled below critical; critical and unlevelled
-/// ones still page (ar-8001).
+/// ones still page.
 #[test]
 fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
     let ask = |lv: &str, audit_of: &str| Ask {
@@ -654,13 +655,18 @@ fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
     }
     assert!(!ask("critical", "").batchable());
     assert!(!ask("", "").batchable());
-    // One that takes something away pages at any level; another human rule still waits a day.
-    let ruled = |rule: &str| Ask {
+    // One that takes something away waits a day like another human rule, but Take
+    // all picks never answers it, nor an approval.
+    let ruled = |rule: &str, kind: &str| Ask {
         judge_rule: rule.into(),
+        kind: kind.into(),
         ..ask("fleet", "")
     };
-    assert!(!ruled("takes-away").batchable());
-    assert!(ruled("fleet-scope").batchable());
+    assert!(ruled("takes-away", "question").batchable());
+    assert!(ruled("fleet-scope", "question").batchable());
+    assert!(!ruled("takes-away", "question").bulk_takes());
+    assert!(!ruled("fleet-scope", "approval").bulk_takes());
+    assert!(ruled("fleet-scope", "question").bulk_takes());
 }
 
 #[test]
@@ -746,7 +752,7 @@ fn parses_ask_rows() {
     assert!(!levelled("", "question").batchable());
     assert!(levelled("fleet", "approval").batchable());
     // state() writes the asks to JSON and home::ask_need reads them back: the round trip keeps
-    // the title and the level, so a levelled question stays a decision (2026-11-30).
+    // the title and the level, so a levelled question stays a decision.
     let a = levelled("fleet", "question");
     let back: Ask = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
     assert_eq!(back.title, a.title);
@@ -793,7 +799,7 @@ fn an_ask_says_what_the_judge_did_or_would_do() {
         armed.judge_words(),
         "Judge: assumes \"a\" at 14:30 unless you reply (taste) - cheap"
     );
-    // A deferral armed by a grace row (GRACE_RULES, ar-8710) says when its recommendation goes out.
+    // A deferral armed by a grace row (GRACE_RULES) says when its recommendation goes out.
     let mut grace = ask("human", "");
     grace.assume_at = "2026-11-06T14:30:00-0800".into();
     grace.judge_rule = "knowledge".into();
@@ -839,7 +845,7 @@ fn a_read_takes_the_set_it_wants_from_the_store_and_none_without_one() {
         row("E", "cancelled", "", ""),
     ]
     .join("\n");
-    let store = TestAsks::new("sets", &tsv);
+    let store = test_asks("sets", &tsv);
     let r = Fixed(Some(store.0.clone()));
     let ids = |set| {
         let mut v: Vec<String> = ask_list(&r, set).into_iter().map(|a| a.id).collect();
@@ -906,10 +912,67 @@ fn a_trace_is_worded_in_rows_and_a_missing_call_says_none() {
 #[test]
 fn the_budget_is_read_from_the_synced_store_not_this_machines_state() {
     // The tools lease holder writes it and the fleet holder's Costs tab reads it: a per-machine
-    // file beside fleet-state left one of them stale (fleet-budget-pace, 2026-12-05).
+    // file beside fleet-state left one of them stale.
     assert_eq!(
         budget(),
         agent_core::store::root().join("budget").join("budget.json")
     );
     assert_ne!(budget().parent(), fleet_state().parent());
+}
+
+/// Needs you's headline over `doc` as a machine whose live agents are `agents` counts it: the
+/// Needs you card's big number, `Home::waiting`'s count (`cards::needs`).
+fn headline(mut doc: Value, agents: Vec<Agent>) -> usize {
+    live_waits(&mut doc, (agents, vec![]));
+    crate::home::build(Some(&doc), None, None, None, 0)
+        .waiting()
+        .count
+}
+
+#[test]
+fn one_fleet_reads_one_needs_count_from_the_holder_and_from_a_worker() {
+    // Each machine has a session at a dialog, one holding a pending ask and one at work; the holder
+    // also has one whose last turn asked the human (idle, no dialog, no ask), as lab/home-config-agent-5
+    // did when the bar read 14 and the hub 11. The holder's state.json names its own rows bare and
+    // the worker's `w1@`, the copy it pushes to w1 the other way round (the fleet crate's
+    // worker_view). Each machine sees only its own agents live, each as the pass read it.
+    let row = |t: String, bucket: &str, activity: &str, asks: u64| json!({"target": t, "bucket": bucket, "activity": activity, "asks": asks});
+    let own = |m: &str, pre: &str| {
+        let mut v = vec![
+            row(format!("{pre}hub/{m}-dialog:1"), "NEEDS", "waiting", 0),
+            row(format!("{pre}hub/{m}-ask:1"), "NEEDS", "idle", 1),
+            row(format!("{pre}hub/{m}-busy:1"), "WORKING", "busy", 0),
+        ];
+        if m == "h" {
+            v.push(row(format!("{pre}hub/h-asked:1"), "NEEDS", "idle", 0));
+        }
+        v
+    };
+    let doc = |a: Vec<Value>, b: Vec<Value>| {
+        let sessions = [a, b].concat();
+        json!({ "sessions": sessions })
+    };
+    let agent = |t: String, status: &str, ask: Option<&str>| Agent {
+        status: status.into(),
+        glyph: if status == "waiting" { '!' } else { '-' },
+        ..live(&t, '-', ask)
+    };
+    let agents = |m: &str| {
+        let mut v = vec![
+            agent(format!("hub/{m}-dialog:1"), "waiting", None),
+            agent(format!("hub/{m}-ask:1"), "idle", Some("id")),
+            agent(format!("hub/{m}-busy:1"), "busy", None),
+        ];
+        if m == "h" {
+            v.push(agent("hub/h-asked:1".into(), "idle", None));
+        }
+        v
+    };
+    let holder = headline(doc(own("h", ""), own("w", "w1@")), agents("h"));
+    let worker = headline(doc(own("w", ""), own("h", "h@")), agents("w"));
+    assert_eq!((holder, worker), (5, 5));
+    // negative control: the human replied to the asked turn, so the holder reads it moved on
+    let mut replied = agents("h");
+    replied[3].status = "busy".into();
+    assert_eq!(headline(doc(own("h", ""), own("w", "w1@")), replied), 4);
 }

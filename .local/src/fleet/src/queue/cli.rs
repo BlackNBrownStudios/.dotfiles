@@ -4,29 +4,25 @@
 //! Exit: 0 done; 1 the op's own no (no such item); EX_TEMPFAIL the lock stayed busy (the miss is
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
-//!
-//! `accounts` is the Claude accounts file (agent-core's account.rs) for
-//! agent-queue's and fleet-dispatch's bash, which may call no tool but this one (shape-grow
-//! coupling): `name US dir` a line.
 
 use super::{
     addops, asks, briefops, close, closerows, gateops, hold, items, lock, miss, outcome, owners,
-    ownstamps, phaseresolve, planfile, planlinkops, redclose, rowparent, setrows, store, story,
+    phaseresolve, planfile, planlinkops, redclose, rowparent, setrows, store, story,
 };
-use crate::call::Call;
-use crate::clock;
 use agent_core::admission::Table;
 use agent_core::files::Mode;
+use fleet_base::call::Call;
+use fleet_base::clock;
 use std::fs::File;
 use std::io::{BufRead, Write};
 use std::os::fd::FromRawFd;
 use std::path::{Path, PathBuf};
 
 pub const EX_NO: i32 = 1; // mechanism: the exit contract the bash wrappers read
-pub use crate::call::EX_USAGE;
+pub use fleet_base::call::EX_USAGE;
 pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
-pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
+pub use fleet_base::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
 pub(crate) const SWITCHES: [&str; 9] = [
     "--shared",
@@ -58,20 +54,35 @@ pub(crate) fn only_world(c: &Call, own: &[&str]) -> Result<(), String> {
     c.only(&all)
 }
 
-impl Call {
+/// What the queue's ops read of a call: the flags its wrappers pass, the hold world, the lock taker.
+pub(super) trait QueueCall {
     /// Refuse a flag that is neither common nor one of `own`.
-    pub(crate) fn only(&self, own: &[&str]) -> Result<(), String> {
+    fn only(&self, own: &[&str]) -> Result<(), String>;
+    /// None when `ops` does not list this call's op, else the `only` check of the flags it takes.
+    fn owned(&self, ops: &[(&str, &[&str])]) -> Option<Result<(), String>>;
+    /// `owned`, then `run` once the flags pass: the whole entry of a module whose ops share one runner.
+    fn route(
+        &self,
+        ops: &[(&str, &[&str])],
+        run: fn(&Call) -> Result<i32, String>,
+    ) -> Option<Result<i32, String>>;
+    /// `owned` for ops that each say whether they read the hold world: its flags allowed too.
+    fn owned_world(&self, ops: &[(&str, bool, &[&str])]) -> Option<Result<(), String>>;
+    /// The taker a lock wait needs: the bash's dir, wait, logs and pids.
+    fn taker(&self) -> Result<lock::Taker, String>;
+}
+
+impl QueueCall for Call {
+    fn only(&self, own: &[&str]) -> Result<(), String> {
         self.refuse_unless(|k| COMMON.contains(&k) || own.contains(&k))
     }
 
-    /// None when `ops` does not list this call's op, else the `only` check of the flags it takes.
-    pub(crate) fn owned(&self, ops: &[(&str, &[&str])]) -> Option<Result<(), String>> {
+    fn owned(&self, ops: &[(&str, &[&str])]) -> Option<Result<(), String>> {
         let (_, own) = ops.iter().find(|(o, _)| *o == self.op)?;
         Some(self.only(own))
     }
 
-    /// `owned`, then `run` once the flags pass: the whole entry of a module whose ops share one runner.
-    pub(crate) fn route(
+    fn route(
         &self,
         ops: &[(&str, &[&str])],
         run: fn(&Call) -> Result<i32, String>,
@@ -79,8 +90,7 @@ impl Call {
         Some(self.owned(ops)?.and_then(|()| run(self)))
     }
 
-    /// `owned` for ops that each say whether they read the hold world: its flags allowed too.
-    pub(crate) fn owned_world(&self, ops: &[(&str, bool, &[&str])]) -> Option<Result<(), String>> {
+    fn owned_world(&self, ops: &[(&str, bool, &[&str])]) -> Option<Result<(), String>> {
         let (_, world, own) = ops.iter().find(|(o, _, _)| *o == self.op)?;
         Some(if *world {
             only_world(self, own)
@@ -89,29 +99,23 @@ impl Call {
         })
     }
 
-    pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
-        self.flag(name).ok_or(format!("{} needs {name}", self.op))
-    }
-
-    fn pid(&self, name: &str) -> Result<u32, String> {
-        self.need(name)?
-            .parse()
-            .map_err(|_| format!("{name} is a pid"))
-    }
-
-    /// The taker a lock wait needs: the bash's dir, wait, logs and pids.
-    pub(super) fn taker(&self) -> Result<lock::Taker, String> {
+    fn taker(&self) -> Result<lock::Taker, String> {
         let raw = self.need("--wait")?;
         let wait = whole(raw).filter(|_| !raw.starts_with('0')).ok_or(format!(
             "AGENT_QUEUE_LOCK_WAIT is whole seconds, not '{raw}'"
         ))?;
+        let pid = |name: &str| {
+            self.need(name)?
+                .parse()
+                .map_err(|_| format!("{name} is a pid"))
+        };
         Ok(lock::Taker {
             dir: self.need("--dir")?.into(),
             wait,
             miss_log: self.need("--miss-log")?.into(),
             proc_locks: self.need("--proc-locks")?.into(),
-            cmd_pid: self.pid("--cmd-pid")?,
-            caller_pid: self.pid("--caller-pid")?,
+            cmd_pid: pid("--cmd-pid")?,
+            caller_pid: pid("--caller-pid")?,
         })
     }
 }
@@ -431,25 +435,6 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
     })
 }
 
-/// `hold-for`: one record a line on stdin, `<after>\x1f<tags>\x1f<file>\x1f<item file>`, each
-/// answered `<hold>\x1f<1 when dead>\x1f<stacks>\x1e` in order (a hold may span lines). One
-/// evaluation answers them all, so a listing reads each probe once.
-fn op_hold_for(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let mut e = hold::Eval::new(&w).cache_rbw();
-    let mut out = std::io::stdout().lock();
-    for line in std::io::stdin().lock().lines() {
-        let line = line.map_err(|e| format!("hold-for: stdin: {e}"))?;
-        let mut f = line.split('\x1f');
-        let mut next = || f.next().unwrap_or("");
-        let (after, tags, file, dep) = (next(), next(), next(), next());
-        let h = e.hold(after, tags, file, dep, false);
-        let dead = if h.dead { "1" } else { "" };
-        let _ = write!(out, "{}\x1f{dead}\x1f{}\x1e", h.why, h.stack);
-    }
-    Ok(0)
-}
-
 /// `grant-names <item file>`: the names an agent-hold grant can give that item. With no file, one
 /// board row a line on stdin, `<id>\x1f<its text>`, each answered `<id>\x1f<names>` (gate_grants).
 fn op_grant_names(c: &Call) -> Result<i32, String> {
@@ -472,7 +457,6 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "lock" => &["--fd", "--shared"],
         "find" => &["--held", "--sid"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
-        "hold-for" => &HOLD_WORLD,
         _ => &[],
     }
 }
@@ -485,13 +469,6 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         "move" => op_move(c),
         "lock-miss" => op_lock_miss(c),
         "owners" => op_owners(c),
-        "accounts" if c.words.is_empty() => {
-            print!(
-                "{}",
-                crate::store::accounts::accounts_lines(&agent_core::account::load())
-            );
-            Ok(0)
-        }
         op => Err(format!("store: no op {op}")),
     }
 }
@@ -499,7 +476,6 @@ fn queue_op(c: &Call) -> Result<i32, String> {
 /// The ops that decide a gate: ask state, hold tags, intake admission.
 fn gate_op(c: &Call) -> Option<Result<i32, String>> {
     Some(match c.op.as_str() {
-        "hold-for" => op_hold_for(c),
         "grant-names" => op_grant_names(c),
         "admission-exempt" => op_admission_exempt(c),
         _ => return None,
@@ -536,7 +512,6 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
             .or_else(|| c.route(&outcome::OPS, outcome::run))
             .or_else(|| c.route(&close::OPS, close::run))
-            .or_else(|| c.route(&ownstamps::OPS, ownstamps::run))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
             .or_else(|| noted(&c, &closerows::OPS, closerows::run))
             .or_else(|| c.route(&redclose::OPS, redclose::run))
@@ -576,9 +551,9 @@ mod tests {
 
     #[test]
     fn the_owner_ops_keep_the_exit_contract_store_rc_reads() {
-        let s = crate::test_util::Scratch::new("cli-owners");
+        let s = fleet_base::test_util::Scratch::new("cli-owners");
         let d = &s.0;
-        crate::test_util::write(&d.join("queued/1-a.md"), "slug: a\nrow: ar:ar-1\n---\nt\n");
+        fleet_base::test_util::write(&d.join("queued/1-a.md"), "slug: a\nrow: ar:ar-1\n---\nt\n");
         let empty = ["--self", "", "--own-plan", "", "--held"];
         let owners = |kind: &str, value: &str| {
             let mut a = vec!["owners", "--kind", kind, "--value", value];

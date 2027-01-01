@@ -6,8 +6,8 @@ use super::io::{self, Cache};
 use super::{conf, reads, review};
 use crate::bench::epic_idle::Ask;
 use crate::bench::{board, epic_idle, epic_projects, epics, epics_view};
-use crate::json::Value;
 use crate::queue::{epicplans, story::Real};
+use fleet_base::json::Value;
 use std::collections::HashMap;
 
 const USAGE_EPICS: &str = "usage: fleet-bench epics [--json] [--project P]";

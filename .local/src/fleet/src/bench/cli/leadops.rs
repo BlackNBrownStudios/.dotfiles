@@ -5,7 +5,7 @@
 
 use super::{flags_only, print, stdin_values, whole, Fail};
 use crate::bench::oldest_request;
-use crate::call::Call;
+use fleet_base::call::Call;
 
 /// Runs oldest-requested; false for any other op.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {

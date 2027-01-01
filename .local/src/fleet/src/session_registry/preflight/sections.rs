@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{anchor, holds, out_of, valid_sid, Ctx};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// The anchor (the project's front door) less its decisions log and the sections placed elsewhere.
 pub(super) fn facts(c: &Ctx, anchor: &Path) -> String {
@@ -25,7 +25,7 @@ pub(super) fn item(slug: &str) -> Result<Option<Value>, ()> {
     let mut cmd = Command::new("agent-queue");
     cmd.env("AGENT_QUEUE_LOCK_WAIT", "1")
         .args(["show", slug, "--json"]);
-    match crate::code_and_out(&mut cmd) {
+    match fleet_base::code_and_out(&mut cmd) {
         (127, out) if out.is_empty() => Err(()),
         (0, out) => Ok(json::parse(&out)),
         _ => Ok(None),
@@ -108,7 +108,7 @@ fn work_text(c: &Ctx) -> (String, String) {
         }
     }
     let git = |args: &[&str]| {
-        out_of(Command::new("git").arg("-C").arg(&c.dir).args(args))
+        out_of(&mut agent_core::forge::remote::git_cmd(&c.dir, args))
             .trim()
             .to_string()
     };
@@ -181,6 +181,7 @@ impl Work {
                 if !shown.join(format!("{}.done", c.sid)).exists()
                     && std::fs::create_dir_all(&shown).is_ok()
                 {
+                    // lossy: lessons not kept here are only shown again on the first prompt
                     let _ = std::fs::write(shown.join(&c.sid), format!("{}\n", self.pick));
                 }
             }
@@ -233,12 +234,10 @@ pub(super) fn open(c: &Ctx) -> String {
 /// The last commits of one app of a monorepo, scoped to its subtree; Claude Code's gitStatus
 /// already lists the repo's own.
 pub(super) fn commits(c: &Ctx) -> String {
-    let git = || {
-        let mut g = Command::new("git");
-        g.arg("-C").arg(&c.dir);
-        g
-    };
-    if c.filter.is_empty() || crate::code_and_out(git().args(["rev-parse", "--git-dir"])).0 != 0 {
+    let git = || agent_core::forge::remote::git_cmd(&c.dir, &[]);
+    if c.filter.is_empty()
+        || fleet_base::code_and_out(git().args(["rev-parse", "--git-dir"])).0 != 0
+    {
         return String::new();
     }
     // `:(top)` anchors the pathspec at the repo root, whatever the cwd.
@@ -266,7 +265,7 @@ pub(super) fn yesterday(c: &Ctx) -> (String, Option<PathBuf>) {
     if c.source != "startup" || !c.item.is_empty() || entry != "cli" {
         return (String::new(), None);
     }
-    let today = crate::clock::local_day(c.now);
+    let today = fleet_base::clock::local_day(c.now);
     let name: String = c
         .project
         .chars()
@@ -295,7 +294,7 @@ pub(super) fn yesterday(c: &Ctx) -> (String, Option<PathBuf>) {
                 .strip_suffix(".json")
                 .map(str::to_string)
         })
-        .filter(|d| crate::clock::day_shape(d) && d.as_str() < today.as_str())
+        .filter(|d| fleet_base::clock::day_shape(d) && d.as_str() < today.as_str())
         .collect();
     days.sort();
     let record = days.iter().rev().take(7).find_map(|d| {
@@ -391,7 +390,7 @@ pub(super) fn gh_signed_out(c: &Ctx) -> String {
         .unwrap_or_else(|| {
             crate::env_set("XDG_CONFIG_HOME")
                 .map_or_else(
-                    || PathBuf::from(crate::var("HOME")).join(".config"),
+                    || PathBuf::from(fleet_base::var("HOME")).join(".config"),
                     PathBuf::from,
                 )
                 .join("gh")

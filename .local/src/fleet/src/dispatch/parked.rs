@@ -2,7 +2,9 @@
 //! nothing else restarts a parked PR. Red (ci FAIL): a fix-ci session (16 of 20 parked PRs were red on
 //! 2026-11-09). Green (ci PASS): a GitHub PR first gets a headless agent-land with no session
 //! (headless.rs), then, once that ends without landing it, a lander that lands or closes it (brief.rs
-//! land): 26 sat in review on 2026-11-12, 11 of them green. In conflict with its base (CONFLICTING),
+//! land): 26 sat in review on 2026-11-12, 11 of them green. Green but in its base's merge queue: nothing, GitHub merges
+//! it; green but dropped by that queue on failed checks at this head: a fix-ci session, since its own checks never go
+//! red; green but taken out of the queue by hand: nothing until a person lands it. In conflict with its base (CONFLICTING),
 //! whatever its checks read: the lander too, told to merge the base in first, since GitHub runs no
 //! pull_request checks on a PR it cannot merge (ar-3741). It goes back to queued/ (--if review) as a
 //! oneshot stamped `<fix|land>_tries: <n> <head>[ conflict]` and `pr_owner`, which item_brief reads, and
@@ -16,6 +18,9 @@
 //! it). A session reap cannot witness (`unrecorded`, a cloud run) is never read as gone here.
 //! An item a hold:<resource> tag holds (an agent-hold in force that grants it nothing) stays parked
 //! whole until that frees: no rerun, lander, headless land or ask (ar-12197).
+//! A keeper adopt-prs filed for an item returned to its row (`keeps:`, adopt.rs) lands nothing while that
+//! item is still returned: its conflict is fix-ci's, and once green it stays parked for that item's row
+//! (ar-12812).
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
 //! own-parked-pr --fields F [--snap LINE] [--validating V] [--held WHY [--remote 1]] -- SLUG SESSION HEAD CI [MERGEABLE] [RUNS] [JOBS] < item
@@ -31,8 +36,9 @@ use super::op::{item, line, Ops};
 use super::prreds::{infra_rerun, pr_event, stack_held, unstarted_cut};
 use super::stuck::{ask_stuck, park_on_ask, Stuck};
 use super::sys::{self, logline};
-use crate::call::{need, Call};
-use crate::json::Value;
+use crate::land::queue::headred::Standing;
+use fleet_base::call::{need, Call};
+use fleet_base::json::Value;
 use std::cell::RefCell;
 
 const FLAGS: &[&str] = &["--fields", "--snap", "--validating", "--held", "--remote"];
@@ -71,7 +77,7 @@ fn own_parked_pr_op(c: &Call) -> Result<i32, String> {
 pub(super) struct Read<'a> {
     pub(super) session: &'a str,
     pub(super) fields: &'a str,
-    snap: RefCell<String>,
+    pub(super) snap: RefCell<String>,
     pub(super) validating: &'a str,
     pub(super) held: Held<'a>,
 }
@@ -126,7 +132,7 @@ struct Owner {
     cause: &'static str,
 }
 
-fn owner_of(mergeable: &str, ci: &str, it: &Value) -> Option<Owner> {
+fn owner_of(mergeable: &str, ci: &str, it: &Value, keeper: bool) -> Option<Owner> {
     let o = |owner, verb, color, why, cause| Owner {
         owner,
         verb,
@@ -136,7 +142,8 @@ fn owner_of(mergeable: &str, ci: &str, it: &Value) -> Option<Owner> {
     };
     Some(match (mergeable, ci) {
         // a legal-pr or auth-pr item's conflict is fix-ci's: it lands nothing, and the human cannot merge a conflict either (ar-9893)
-        ("CONFLICTING", _) if human_merges_pr(it, "land", "", || false) => o(
+        // and so is a keeper's, which lands nothing (ar-12812)
+        ("CONFLICTING", _) if keeper || human_merges_pr(it, "land", "", || false) => o(
             "fix",
             "fix-ci",
             "in conflict with its base",
@@ -156,6 +163,16 @@ fn owner_of(mergeable: &str, ci: &str, it: &Value) -> Option<Owner> {
     })
 }
 
+/// The owner of a green PR its base's merge queue dropped on failed checks at this head: its own checks stay green, so a
+/// lander would only be refused the enqueue (headred::refusal).
+const DROPPED: Owner = Owner {
+    owner: "fix",
+    verb: "fix-ci",
+    color: "red in its merge queue",
+    why: " queue",
+    cause: "fix-ci",
+};
+
 /// own_parked_pr: what it did to the item, None when it left it parked (module doc).
 pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     let (slug, head, unrecorded) = (p.slug, p.head, r.session == "unrecorded");
@@ -167,7 +184,12 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
         Ok(ci) => ci,
         Err(out) => return out,
     };
-    let o = owner_of(p.mergeable, ci, it)?;
+    let kept = kept_returned(it);
+    let mut o = owner_of(p.mergeable, ci, it, kept.is_some())?;
+    if let (Some(k), "land") = (&kept, o.owner) {
+        logline(&format!("queue item {slug}: keeps PR {} {} for {k}, returned to its row: it stays parked, and {k} lands it once that row's gate clears", key_text(it, "pr"), o.color));
+        return None;
+    }
     // A green PR the human merges gets a merge ask (ar-10621); a red one still gets fix-ci.
     if human_merges_pr(it, o.owner, o.color, || approved_at(it, head)) {
         return merge_ask(slug, it, head, o.color, r);
@@ -177,25 +199,20 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     if (green && !r.validating.is_empty()) || head.is_empty() || unrecorded {
         return None;
     }
+    if green {
+        o = queue_owner(slug, it, head, o)?;
+    }
     if o.cause == "fix-ci" && stack_held(slug, it) {
         return None;
     }
     let fix = fix_tries("own-parked-pr")?;
     let mut tries = tried(it, o.owner);
     let human = key_text(it, "fix_human");
-    let (howners, kind, mut clear) = escalation(slug, it, &o, head, &human, (&mut tries, fix))?;
+    let (howners, kind, clear) = escalation(slug, it, &o, head, &human, (&mut tries, fix))?;
     let (pr, note) = (key_text(it, "pr"), key_text(it, "note"));
-    // One owner per PR, and none while its merge queue holds it.
+    // One owner per PR.
     if parked_twin(slug, it, &pr, &note, o.color, head) {
         return None;
-    }
-    if green {
-        if let Some(out) = merge_queue_parked(slug, it, &pr, head, r) {
-            return out;
-        }
-    }
-    if o.owner == "land" {
-        stall_try_back(it, head, &mut tries, &mut clear);
     }
     if !r.snap_live(slug, it) {
         return None;
@@ -212,6 +229,21 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     ask_human(p, it, &o, r, &asked)
 }
 
+/// The item a keeper's `keeps:` names, while that item is still returned to its board row (queue::owners
+/// returned); None for an item that keeps none, or once that item runs again (parked_twin then drops the
+/// keeper as its duplicate), closed for good, or once its board row closed and can never reopen it (the
+/// keeper is then a plain adopted PR, landed as any). An item the queue
+/// cannot show reads None: a keeper whose kept item vanished owns its PR as any adopted one.
+fn kept_returned(it: &Value) -> Option<String> {
+    let k = key_text(it, "keeps");
+    if k.is_empty() {
+        return None;
+    }
+    sys::show(&k)
+        .filter(crate::queue::returned::waits)
+        .map(|_| k)
+}
+
 /// The hold/<resource> tag holding the item now (queue::hold::resource_held), None for none. Judged
 /// before any rerun, lander, headless land or ask: a land try on a paused item spent its tries and moved
 /// it to queued/, and a green PR landed past the pause (ar-12197: #7178, hold ar-8003-rewrites).
@@ -223,7 +255,7 @@ fn tag_held(it: &Value) -> Option<String> {
     {
         return None;
     }
-    crate::queue::hold::resource_held(&crate::stage_hold::hold_bin(), &tags, &key_text(it, "file"))
+    crate::queue::hold::resource_held(crate::stage_hold::HOLD_BIN, &tags, &key_text(it, "file"))
 }
 
 /// INFRA (a pr-ci line, or a FAIL of jobs that ran no step or stopped at the image pull): the runners'
@@ -293,16 +325,7 @@ fn escalation(
         clear.push(format!("fix_human={head} {howners}"));
     } else if !human.is_empty() {
         *tries = 0;
-        clear.extend(
-            [
-                "fix_human=",
-                "fix_tries=",
-                "land_tries=",
-                "queue_stall=",
-                "queue_stall_given=",
-            ]
-            .map(String::from),
-        );
+        clear.extend(["fix_human=", "fix_tries=", "land_tries="].map(String::from));
     }
     Some((howners, kind, clear))
 }
@@ -480,45 +503,50 @@ pub(super) fn fix_human_escalated(stamp: &str, owner: &str, head: &str) -> (Stri
     (o.to_string(), o.split_whitespace().any(|w| w == owner))
 }
 
-/// stall_try_back: gives back, once per head (`queue_stall_given: <head>`), the land try that only waited
-/// out the merge queue (`queue_stall: <head>`, agent-land's queue-stall-stamp), now that the PR is out of
-/// it: a stall is the queue's red (ar-9179). The stamp clears with or without a try to give, so it never
-/// pays for a later try that failed for a reason of its own.
-fn stall_try_back(it: &Value, head: &str, tries: &mut i64, clear: &mut Vec<String>) {
-    let stall = key_text(it, "queue_stall");
-    if stall.split_whitespace().next() != Some(head) {
-        return;
+/// The owner of a green PR once its merge queue is read: LANDER when it is free to land, DROPPED for one the queue
+/// dropped, None for one parked (queued, taken out by hand, or not read).
+fn queue_owner(slug: &str, it: &Value, head: &str, lander: Owner) -> Option<Owner> {
+    match super::queued::standing(it, head)? {
+        Standing::Free => return Some(lander),
+        Standing::Red(why) => {
+            logline(&format!("queue item {slug}: {why}"));
+            return Some(DROPPED);
+        }
+        Standing::Queued => merge_queue_parked(slug, it, head),
+        Standing::ByHand(who) => taken_out(slug, it, head, &who),
     }
-    clear.push("queue_stall=".into());
-    if *tries > 0 && key_text(it, "queue_stall_given") != head {
-        *tries -= 1;
-        clear.push(format!("queue_stall_given={head}"));
-    }
+    None
 }
 
-/// merge_queue_parked: Some (what it did) while GitHub lists the green PR in its merge queue (pr-queued):
-/// no lander, no land try and no ask, however far the base moves (ar-11441: #6735, 96 deep at 7 merges an
-/// hour, spent both tries and was asked about). Its one headless agent-land per head still starts, for the
-/// After deploy: steps it files. A GitHub read that fails parks it for this pass; None once it is out.
-fn merge_queue_parked(
-    slug: &str,
-    it: &Value,
-    pr: &str,
-    head: &str,
-    r: &Read,
-) -> Option<Option<String>> {
-    if !super::queued::pr_queued(it) {
-        return None;
+/// A green PR in its merge queue: no lander, no land try and no ask, however far the base moves (ar-11441: #6735, 96 deep
+/// at 7 merges an hour, spent both tries and was asked about). `headless_land:` names the head, so its merge goes to a
+/// headless agent-land, which files its After deploy: steps (merged_handoff, settle_tree.rs), whoever enqueued it. A split
+/// item's merge is its next run's to record.
+fn merge_queue_parked(slug: &str, it: &Value, head: &str) {
+    let stamped = key_text(it, "headless_land").split_whitespace().next() == Some(head);
+    let split = key_text(it, "partial") + &key_text(it, "later_prs");
+    if !stamped && split.is_empty() {
+        let host = crate::hosts::short_name();
+        set(slug, &[&format!("headless_land={head} {host} queue")]);
     }
-    let landed_here = key_text(it, "headless_land").split_whitespace().next() == Some(head);
-    if landed_here || !r.snap_live(slug, it) {
-        return Some(None);
+    let (pr, h) = (key_text(it, "pr"), short(head));
+    logline(&format!("queue item {slug}: PR {pr} at {h} waits in its merge queue: it stays parked, no lander and no land try"));
+}
+
+/// A green PR a person took out of its merge queue at this head: a hold, so dispatch enqueues it no more (ar-12804), said
+/// once in its note.
+fn taken_out(slug: &str, it: &Value, head: &str, who: &str) {
+    let by = if who.is_empty() {
+        String::new()
+    } else {
+        format!(" by {who}")
+    };
+    let pr = key_text(it, "pr");
+    let (repo, n) = sys::split_ref(&pr);
+    let said = format!("PR {pr} was taken out of its merge queue by hand{by} at {}: it stays parked until a person runs kblab land merge {n} --repo {repo} --item {slug}", short(head));
+    if key_text(it, "note") != said && set(slug, &[&format!("note={said}")]) {
+        logline(&format!("queue item {slug}: {said}"));
     }
-    if let Land::Taken(l) = headless_land(slug, it, pr, head, &r.held) {
-        return Some(l);
-    }
-    logline(&format!("queue item {slug}: PR {pr} at {} waits in its merge queue, or that read failed: it stays parked, no lander and no land try", short(head)));
-    Some(None)
 }
 
 /// parked_twin: another live item outranks this one on its PR (pr_twin_owner), which then stays in review,

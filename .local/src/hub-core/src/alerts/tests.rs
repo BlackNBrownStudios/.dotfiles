@@ -110,7 +110,7 @@ fn a_standing_hold_is_an_amber_row_in_place_of_the_hold_age_watch_and_a_load_hol
     // One row a hold: neither the watch's row nor its Prometheus twin stands beside it.
     assert_eq!(rows, [("hold critical", HOLD)]);
     let r = &a.firing[0];
-    // A hold is not a critical system: amber, never red (the human, 2026-12-15).
+    // A hold is not a critical system: amber, never red (the human's rule).
     assert_eq!(r.hue(), Level::Warn);
     assert!(r.unfixed());
     assert_eq!(r.since, Some(NOW - 8 * 86400));
@@ -265,7 +265,7 @@ fn a_tripped_watch_takes_its_severitys_hue() {
     );
     let hue = |w: &str| a.firing.iter().find(|r| r.what == w).unwrap().hue();
     assert_eq!(hue("urgent-one"), Level::Red);
-    // Only urgent is red (the human, 2026-12-15: red means critical only); high is amber.
+    // Only urgent is red (the human's rule: red means critical only); high is amber.
     assert_eq!(hue("high-one"), Level::Warn);
     assert_eq!(hue("normal-one"), Level::Warn);
     // A firing watch is never green: low and unlabelled read amber.
@@ -1184,6 +1184,12 @@ fn health_opens_on_ntfy_agents_and_ci_and_the_last_two_carry_their_chips_level()
     let stuck = says(&pulse_alerts(true), Ok(&[]));
     let red = ("ci", Level::Red, "stuck run: app main, 2h, no jobs".into());
     assert_eq!(stuck[2], red);
+    // With more than one the count comes first, so a tile that cuts the words keeps it.
+    let mut two = pulse_alerts(true);
+    let i = two.firing.iter().position(|r| r.source == "infra").unwrap();
+    two.firing.push(two.firing[i].clone());
+    let why = "1 of 2: stuck run: app main, 2h, no jobs";
+    assert_eq!(says(&two, Ok(&[]))[2].2, why);
 
     // Prometheus down: no chip, so both say no data and why; agents keeps its own read.
     let ok = || Ok(String::new());
@@ -1258,7 +1264,7 @@ fn the_alerts_tab_sends_its_tone_a_nodata_tab_neutral() {
     }
 }
 
-/// A watch as Alerts' table holds one, paused or quarantined (Settings' Watches until 2026-12-18).
+/// A watch as Alerts' table holds one, paused or quarantined.
 fn held_watch(name: &str, state: &str, system: &str, paused: bool, quarantined: bool) -> Watch {
     Watch {
         watch: name.into(),

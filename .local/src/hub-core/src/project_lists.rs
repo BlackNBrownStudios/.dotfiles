@@ -128,8 +128,8 @@ impl Row for Version {
         self.status == s
     }
 
-    fn tone(&self) -> Option<(&str, Level)> {
-        Some((&self.status, self.level))
+    fn tone(&self, chip: &str) -> Option<Level> {
+        self.status.eq_ignore_ascii_case(chip).then_some(self.level)
     }
 }
 
@@ -161,8 +161,8 @@ impl Row for AppLine {
         s == "attention" && matches!(self.level, Level::Bad | Level::Warn)
     }
 
-    fn tone(&self) -> Option<(&str, Level)> {
-        matches!(self.level, Level::Bad | Level::Warn).then_some(("attention", self.level))
+    fn tone(&self, chip: &str) -> Option<Level> {
+        self.in_state(chip).then_some(self.level)
     }
 }
 
@@ -240,7 +240,6 @@ impl Row for Item {
     const LEAD: &'static str = "item";
     const GLANCE: &'static [&'static str] = &["state", "when"];
     const STATUS: &'static str = "state";
-    const TONES: &'static [(&'static str, Level)] = &[("review", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -265,6 +264,10 @@ impl Row for Item {
 
     fn in_state(&self, s: &str) -> bool {
         self.state == s
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        (chip == "review").then_some(Level::Warn)
     }
 }
 
@@ -292,8 +295,8 @@ impl Row for Check {
         self.state == s
     }
 
-    fn tone(&self) -> Option<(&str, Level)> {
-        Some((self.state.as_ref(), self.level))
+    fn tone(&self, chip: &str) -> Option<Level> {
+        self.state.eq_ignore_ascii_case(chip).then_some(self.level)
     }
 }
 
@@ -307,7 +310,6 @@ impl Row for Pipe {
     const LEAD: &'static str = "source";
     const GLANCE: &'static [&'static str] = &["last", "verdict"];
     const STATUS: &'static str = "verdict";
-    const TONES: &'static [(&'static str, Level)] = &[("missing", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -327,6 +329,10 @@ impl Row for Pipe {
 
     fn in_state(&self, s: &str) -> bool {
         self.found == s
+    }
+
+    fn tone(&self, chip: &str) -> Option<Level> {
+        (chip == "missing").then_some(Level::Warn)
     }
 }
 

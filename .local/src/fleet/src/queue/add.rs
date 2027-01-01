@@ -15,11 +15,11 @@ use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
 use super::{gatetag, takes, writers};
-use crate::call::{Call, EX_TEMPFAIL};
-use crate::front;
 use crate::store::caller::Caller;
 use agent_core::admission::Table;
 use agent_core::forge::pr_ref;
+use fleet_base::call::{Call, EX_TEMPFAIL};
+use fleet_base::checkout;
 use project_map::Registry;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -72,7 +72,7 @@ impl Caller {
         let (item, session) = if self.claude {
             (self.item.clone(), self.session.clone())
         } else {
-            (self.works(env_item), self.who(env_session, ""))
+            (self.works(env_item), self.who(env_session))
         };
         if !item.is_empty() {
             format!("item:{item}")
@@ -137,6 +137,18 @@ impl Setting {
         &self.entry
     }
 
+    /// A setting over the store `dir` whose tools are the stubs in `bin`, for a test that runs them.
+    #[cfg(test)]
+    pub(super) fn with_tools(dir: PathBuf, bin: PathBuf) -> Setting {
+        Setting {
+            dir,
+            entry: bin.join("agent-queue"),
+            bin,
+            map: PathBuf::new(),
+            stale_pr: false,
+        }
+    }
+
     /// This setting for a page read: the PR holds it evaluates take the open-PR list as it is (ar-9980).
     pub(super) fn with_stale_pr(self) -> Setting {
         Setting {
@@ -176,7 +188,7 @@ fn flag(b: bool) -> String {
 /// A bash probe's stdout, its trailing newlines cut as `$(...)` cuts them; its stderr is the
 /// caller's, so a refusal it prints reaches the human.
 pub(super) fn probe(prog: &Path, args: &[&str]) -> (i32, String) {
-    match crate::output(
+    match fleet_base::output(
         Command::new(prog)
             .args(args)
             .stdin(Stdio::null())
@@ -343,13 +355,13 @@ pub(super) const PHASE_ENV: [&str; 4] = [
 /// set one is a spoof or a stale export; it is said, never silent, and removed so no notes call this
 /// add makes sees a claimed one.
 fn drop_phase_env() {
-    if std::env::var_os("AQ_ITEM_PLAN").is_some_and(|v| !v.is_empty()) {
+    if !fleet_base::var("AQ_ITEM_PLAN").is_empty() {
         eprintln!(
             "agent-queue: AQ_ITEM_PLAN ignored: only add --plan sets a plan context; this add files as a plain add"
         );
     }
     for k in PHASE_ENV {
-        std::env::remove_var(k);
+        fleet_base::exported::unset(k);
     }
 }
 
@@ -357,13 +369,13 @@ fn drop_phase_env() {
 /// when it is agent-queue and its file is still there, else the one in that bin, for a verb run inside
 /// another tool (crate::kept, hub.rs) or after a deploy removed this file. Both are found from the binary, never from a path baked in at build time.
 pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
-    entry_of(&front::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
+    entry_of(&checkout::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
 }
 
 /// [`own_entry`] of the binary that is or was at EXE (ar-11429: a deploy removed the target folder under an hour-long
-/// merge queue wait, and its stamp's in-process agent-queue could not find its checkout).
+/// landing, and its in-process agent-queue could not find its checkout).
 fn entry_of(exe: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let bin = front::local_of(exe)?.join("bin");
+    let bin = checkout::local_of(exe)?.join("bin");
     let name = super::TOOL.name;
     if exe.file_name().is_some_and(|f| f == name) && exe.is_file() {
         return Ok((exe.to_path_buf(), bin));
@@ -423,10 +435,7 @@ pub(super) fn common_args(s: &Setting) -> Vec<String> {
             crate::env_set("AGENT_QUEUE_LOCK_WAIT").unwrap_or_else(|| LOCK_WAIT_S.into()),
         ),
         ("--miss-log", path(s.dir.join("lock-miss.jsonl"))),
-        (
-            "--proc-locks",
-            crate::env_set("AQ_PROC_LOCKS").unwrap_or_else(|| "/proc/locks".into()),
-        ),
+        ("--proc-locks", "/proc/locks".into()),
         ("--cmd-pid", std::process::id().to_string()),
         (
             "--caller-pid",
@@ -452,10 +461,7 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
     let mut v: Vec<(&str, String)> = vec![
         ("--asks", path(agent_core::asks::root())),
         ("--hold-bin", path(s.bin.join("agent-hold"))),
-        (
-            "--presence",
-            crate::env_set("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
-        ),
+        ("--presence", "fleet-presence".into()),
         ("--schedules", path(s.bin.join("schedules-sync"))),
         // Built from hub-core and linked in ~/.local/bin alone, so it is on the PATH, never in the checkout's bin.
         ("--cases", "hub-cases".into()),
@@ -519,10 +525,10 @@ pub(super) fn guard(args: &[String], s: &Setting) -> Result<(), i32> {
     .map_err(die)
 }
 
-/// AGENT_QUEUE_BY, taken out of the environment: the add records it, no child needs it.
+/// AGENT_QUEUE_BY, taken out of the children's environment: the add records it, no child needs it.
 pub(super) fn take_by() -> String {
     let by = crate::env_set("AGENT_QUEUE_BY").unwrap_or_default();
-    std::env::remove_var("AGENT_QUEUE_BY");
+    fleet_base::exported::unset("AGENT_QUEUE_BY");
     by
 }
 
@@ -942,7 +948,7 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         if store::header(&f, "overlaps").is_some_and(|v| !v.is_empty()) {
             return;
         }
-        let set = crate::status(
+        let set = fleet_base::status(
             Command::new(&s.entry)
                 .args(["set", o, &format!("overlaps={slug}")])
                 .stdin(Stdio::null())
@@ -963,7 +969,7 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         return;
     };
     let msg = format!("agent-queue: {slug} (a session started by hand) works a row like this item's ({o}): agent-queue show {slug}. Check its work before you build the same thing.");
-    let sent = crate::status(
+    let sent = fleet_base::status(
         Command::new("agent-panel")
             .args(["send", "--wait", "0", "--pane", &pane, &msg])
             .stdin(Stdio::null())
@@ -978,7 +984,7 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
 
 /// The pane of session `sid` on this machine, when it is not waiting on a dialog.
 fn pane_of(sid: &str) -> Option<String> {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new("agent-panel")
             .args(["list", "--json"])
             .stdin(Stdio::null())
@@ -986,7 +992,7 @@ fn pane_of(sid: &str) -> Option<String> {
     )
     .ok()?;
     String::from_utf8_lossy(&o.stdout).lines().find_map(|l| {
-        let v = crate::json::parse(l)?;
+        let v = fleet_base::json::parse(l)?;
         let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
         (s("session_id") == sid && s("status") != "waiting" && s("host").is_empty())
             .then(|| s("pane"))
@@ -998,19 +1004,18 @@ fn pane_of(sid: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// ar-11429: a deploy removed the target folder under an hour-long merge queue wait, and the stall stamp's
-    /// in-process agent-queue could not find its checkout, so the item was left without one. `/proc/self/exe`'s text for
-    /// a removed file is `front::exe_path`'s test; the timed-out wait's stamp is `land::queue::waits`'.
+    /// ar-11429: a deploy removed the target folder under an hour-long landing, and its in-process agent-queue could not
+    /// find its checkout. `/proc/self/exe`'s text for a removed file is `front::exe_path`'s test.
     #[test]
     fn a_binary_deleted_under_its_run_still_finds_its_checkouts_agent_queue_ar_11429() {
-        let s = crate::test_util::Scratch::new("own-entry");
+        let s = fleet_base::test_util::Scratch::new("own-entry");
         let (release, bin) = (
             s.0.join(".local/src/target/release"),
             s.0.join(".local/bin"),
         );
         std::fs::create_dir_all(s.0.join(".local/lib")).unwrap();
         let (land, queue) = (release.join("agent-land"), release.join("agent-queue"));
-        crate::test_util::write(&queue, "");
+        fleet_base::test_util::write(&queue, "");
         let want = Ok((bin.join("agent-queue"), bin.clone()));
         // a live agent-queue is its own entry; any other tool runs its checkout's
         assert_eq!(entry_of(&queue), Ok((queue.clone(), bin.clone())));

@@ -6,11 +6,11 @@
 //!   checklist, or leaves open a phase already ticked there (a new plan on a used path gets a fresh name).
 //! The rules themselves are crate::planrules. Fails open: a tool or file it cannot read allows.
 
-use super::planrun;
-use crate::json::{self, Value};
+use super::{planrun, planseq};
 use crate::planrules as rules;
 use crate::plans;
 use crate::store::text::cut;
+use fleet_base::json::{self, Value};
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -37,12 +37,6 @@ const SIMILAR_TIMEOUT: &str = "5"; // seconds: a stuck notes must not hold the p
 /// `agent-queue plan-standard`: the hook JSON on stdin, its answer on stdout.
 pub fn main(_args: &[String]) -> i32 {
     let input = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
-    let run = |a: &[&str]| {
-        let o = crate::output(Command::new(a[0]).args(&a[1..])).ok()?;
-        o.status
-            .success()
-            .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
-    };
     let w = World {
         home: crate::env_set("HOME").unwrap_or_default(),
         reg: Registry::load(),
@@ -70,6 +64,14 @@ pub fn main(_args: &[String]) -> i32 {
     0
 }
 
+/// A tool's stdout when it exits 0: the [`World::run`] of a real hook.
+pub fn run(a: &[&str]) -> Option<String> {
+    let o = fleet_base::output(Command::new(a[0]).args(&a[1..])).ok()?;
+    o.status
+        .success()
+        .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
 /// The hookSpecificOutput document a Claude hook prints.
 pub fn hook_out(event: &str, kv: &[(&str, &str)]) -> String {
     let mut o = vec![("hookEventName", Value::Str(event.into()))];
@@ -81,7 +83,7 @@ pub fn hook_out(event: &str, kv: &[(&str, &str)]) -> String {
 fn record(home: &str, reason: &str, input: &str) {
     use std::io::Write;
     let hooklib = format!("{home}/.claude/hooks/hooklib.py");
-    let child = crate::spawn(
+    let child = fleet_base::spawn(
         Command::new("python3")
             .args([hooklib.as_str(), "record", reason])
             .stdin(std::process::Stdio::piped())
@@ -125,7 +127,7 @@ pub fn decide(input: &Value, w: &World) -> Option<Said> {
         .at("plan")
         .as_str()
         .filter(|p| !p.is_empty())?;
-    let target = plan_project(plan, reg);
+    let target = plan_project(plan, reg, w.run);
     let mine = target.is_none();
     let project = target.unwrap_or(project);
     let gaps = gaps(plan, w, reg, &project, mine);
@@ -218,25 +220,68 @@ fn prompt(
 }
 
 /// The project whose rows the plan names: the id on its `epic:` line, else, for an `epic: new`
-/// proposal, the ids on its Overlap: line, each read by its code. None when it names no known id,
-/// or ids of more than one project: the session's cwd then stands. Why: a dotfiles session planning
-/// another project's work was checked on the wrong board.
-pub fn plan_project(text: &str, reg: &Registry) -> Option<String> {
+/// proposal, the ids on its Overlap: line, each read by the board `notes board --json --id` finds
+/// it on, else by its code. None when it names no known id, or ids of more than one project: the
+/// session's cwd then stands. Why: a dotfiles session planning another project's work was checked
+/// on the wrong board; and an id keeps the code of the board it was filed on, so ar-5278 on the
+/// home-config sheet sent a home-config plan to agent-runtime (ar-12952).
+pub fn plan_project(
+    text: &str,
+    reg: &Registry,
+    run: &dyn Fn(&[&str]) -> Option<String>,
+) -> Option<String> {
     let ids: Vec<String> = match plans::epic_id(text) {
         Some(id) => vec![id],
         None if plans::epic_new(text).is_some() => rules::overlap_ids(text).into_iter().collect(),
         None => Vec::new(),
     };
-    let ps: std::collections::BTreeSet<&str> = ids
+    if ids.is_empty() {
+        return None;
+    }
+    let mut argv = vec!["timeout", SIMILAR_TIMEOUT, "notes", "board", "--json"];
+    argv.extend(ids.iter().flat_map(|i| ["--id", i.as_str()]));
+    let feed = run(&argv)
+        .and_then(|o| json::parse(&o))
+        .unwrap_or(Value::Null);
+    // The feed lists every copy of an id (a dropped `moved:` row beside the live one): a live copy
+    // decides, else every copy, and only when they agree on one project.
+    let on_board = |id: &str| {
+        let copies: Vec<&Value> = feed
+            .at("rows")
+            .items()
+            .iter()
+            .filter(|r| r.at("id").as_str() == Some(id))
+            .collect();
+        let live: Vec<&Value> = copies
+            .iter()
+            .copied()
+            .filter(|r| matches!(r.at("state").as_str(), Some("open" | "doing")))
+            .collect();
+        let pick = if live.is_empty() { copies } else { live };
+        let ps: std::collections::BTreeSet<String> = pick
+            .iter()
+            .filter_map(|r| r.at("project").as_str().filter(|p| !p.is_empty()))
+            .map(|p| reg.canonical(p))
+            .collect();
+        (ps.len() == 1).then(|| ps.into_iter().next().unwrap_or_default())
+    };
+    let by_code = |id: &str| {
+        id.rsplit_once('-')
+            .and_then(|(c, _)| reg.of_code(c))
+            .map(str::to_string)
+    };
+    let ps: std::collections::BTreeSet<String> = ids
         .iter()
-        .filter_map(|i| i.rsplit_once('-').and_then(|(c, _)| reg.of_code(c)))
+        .filter_map(|i| on_board(i).or_else(|| by_code(i)))
         .collect();
-    (ps.len() == 1).then(|| ps.into_iter().next().unwrap_or_default().to_string())
+    (ps.len() == 1).then(|| ps.into_iter().next().unwrap_or_default())
 }
 
 /// The Phases checklist error add --plan would refuse the plan text with, if any.
 fn marker_error(text: &str) -> Option<String> {
-    planrun::checklist(&plans::phase_list_text(text)).err()
+    planseq::declares_sequence(text)
+        .and_then(|seq| planrun::checklist(&plans::phase_list_text(text), seq))
+        .err()
 }
 
 /// Each gap of the plan in ExitPlanMode against planning.md's rules, in the doc's order.
@@ -326,7 +371,7 @@ fn epic_gaps(plan: &str, w: &World, board: &str, multi: bool, mine: bool) -> Vec
             "epic: {epic} is not an epic( row on any sheet under ~/.notes/lab"
         )];
     };
-    let standing = crate::ere::Ere::new(
+    let standing = fleet_base::ere::Ere::new(
         "epic\\([^)]*\\):[[:space:]]*[^[:space:]]+ to standard([[:space:]]|$)",
     );
     (multi && standing.is_match(&row)).then(|| format!("epic: {epic} is a standing \"to standard\" epic, and a plan with more than one phase is a feature: propose its own as epic: new epic(<system>): <outcome>")).into_iter().collect()
@@ -341,9 +386,9 @@ fn lab_row(home: &str, id: &str) -> Option<String> {
         &mut files,
     )
     .ok()?;
-    let re = crate::ere::Ere::new(&format!(
+    let re = fleet_base::ere::Ere::new(&format!(
         "[[:space:]]id:{}([[:space:]]|-->)",
-        crate::ere::re_quote(id)
+        fleet_base::ere::re_quote(id)
     ));
     files.sort();
     files
@@ -400,7 +445,8 @@ fn new_epic_gaps(plan: &str, w: &World, board: &str, t: &str, mine: bool) -> Vec
 fn edit(input: &Value, tool: &str, w: &World) -> Option<Said> {
     let ti = input.at("tool_input");
     let p = ti.at("file_path").as_str().unwrap_or("");
-    if !(crate::ere::glob("*/.agent/plans/*.md", p) || crate::ere::glob("*/.claude*/plans/*.md", p))
+    if !(fleet_base::ere::glob("*/.agent/plans/*.md", p)
+        || fleet_base::ere::glob("*/.claude*/plans/*.md", p))
     {
         return None;
     }

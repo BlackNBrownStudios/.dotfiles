@@ -154,7 +154,7 @@ without() { sed -i "/^$1:/d" "$M"; }
 @test "--strict checks row: is a <type>(<area>) prefix; plain validate leaves it to fleet-triage's fallback" {
   # ar-6249: a row: names the board row a trip files; a value of another shape files the
   # check(watch) row instead, so only the write-time check names the typo.
-  # what `notes row parse` answers (the stub's lookup table; the grammar lives in notes-cli)
+  # what `notes row parse` answers (the stub's lookup table; the grammar lives in agent-core)
   printf '%s\n' 'fix(tests): x	fix	tests	x	1' 'fix(logs): x	fix	logs	x	1' | sed 's/\\t/\t/g' >> "$NOTES_FIXTURE/row.parse"
   legible; echo 'row: fix(tests)' >> "$M"
   run "$SM" validate --strict "$M"
@@ -165,7 +165,7 @@ without() { sed -i "/^$1:/d" "$M"; }
   run "$SM" validate --strict "$M"
   assert_failure
   assert_output --partial "row 'Fix tests' is not a <type>(<area>) prefix \`notes row parse\` reads"
-  # a prefix another row kind owns would be closed on that kind's signal (triage_retire)
+  # a prefix another row kind owns would be closed on that kind's signal (fleet-triage's retire, src/triage/retire.rs)
   sed -i 's/^row: .*/row: fix(logs)/' "$M"
   run "$SM" validate --strict "$M"
   assert_failure
@@ -569,18 +569,42 @@ projmap() {
   assert_success
 }
 
-@test "project refuses an unknown name, another spelling of a project, a comment key and an empty value" {
+@test "strict project validation refuses an unknown name, another spelling and a comment key" {
   projmap
   for p in dotfils waybar _comment_lab; do
     base; echo "project: $p" >> "$M"
-    run "$SM" validate "$M"
+    run "$SM" validate --strict "$M"
     assert_failure
     assert_output --partial "project '$p' is not a canonical project"
   done
+}
+
+@test "an empty project is a manifest fault at runtime" {
   base; echo 'project:' >> "$M"
   run "$SM" validate "$M"
   assert_failure
   assert_output --partial 'project is empty'
+}
+
+@test "a project missing from a replaced map is unreadable at runtime (ar-12884)" {
+  projmap; base; echo 'project: dotfiles' >> "$M"
+  run "$SM" validate "$M"
+  assert_success
+  printf '%s' '{"paths":{"/playground":"unity-core-playground"},"trackers":{}}' > "$AGENT_QUEUE_PROJECT_MAP"
+  run "$SM" validate "$M"
+  assert_failure 3
+  assert_output --partial 'unreadable:'
+  assert_output --partial "project 'dotfiles'"
+  refute_output --partial 'invalid:'
+}
+
+@test "a manifest fault still wins over an unreadable project registry" {
+  projmap; base
+  printf 'project: missing\nseverity: medium\n' >> "$M"
+  sed -i '/^severity: high$/d' "$M"
+  run "$SM" validate "$M"
+  assert_failure 1
+  assert_output --partial 'invalid: severity'
 }
 
 @test "project is not checked on a host with no project map, and an unreadable map fails" {

@@ -197,6 +197,13 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   (( on < exit && exit < respawn && respawn < off ))
 }
 
+# on_lan: getent answers hp-victus with the home address the command-center env holds, so the launch env exports telemetry.
+on_lan() {
+  mkdir -p "$HOME/.config/command-center"
+  echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
+  printf '#!/usr/bin/env bash\necho "10.0.0.9        STREAM hp-victus.lan"\n' > "$SANDBOX/bin/getent"; chmod +x "$SANDBOX/bin/getent"
+}
+
 @test "a respawned pane claude keeps its queue item and the launch env, and drops a parent Claude session's identity" {
   # The pane ran no rc file: fleet-dispatch's launch line carried these, and a respawn without them
   # exports no cost and loses the item.
@@ -204,8 +211,7 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
   mkdir -p "$HOME/.config/shared-hooks"
   ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/getent"; chmod +x "$SANDBOX/bin/getent"
+  on_lan
   run "$ACCT" move agent-2 --server lab
   assert_success
   run tmux_calls
@@ -220,8 +226,7 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
   mkdir -p "$HOME/.config/shared-hooks"
   ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/getent"; chmod +x "$SANDBOX/bin/getent"
+  on_lan
   run "$ACCT" park agent-2 --server lab
   assert_success
   run cat "$(PARKED_LEDGER agent-2)"

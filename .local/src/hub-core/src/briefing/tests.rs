@@ -238,7 +238,7 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
 }
 
 /// Home's Since last night sends each area's line and details as cut notes, and a pile of
-/// failed items as `DETAILS_MAX` of them and a count, never one run-on (ar-8330).
+/// failed items as `DETAILS_MAX` of them and a count, never one run-on.
 #[test]
 fn a_night_row_cuts_its_line_and_details_and_counts_the_rest() {
     let mut i = green();
@@ -455,7 +455,7 @@ fn the_briefing_fixture_passes_its_lint() {
         let f = grader::grade(&["--channel", "ui", "--role", "next"], l.text());
         assert!(f.is_empty(), "{l}: {f:?}");
     }
-    // Negative control: the line this replaced, a bare id up front, fails the same lint.
+    // Negative control: a line with a bare id up front fails the same lint.
     let old = "- dNreTJ: Answer ask: Send the post (p, 9h).\n";
     assert!(grader::grade(
         &["--channel", "briefing"],
@@ -465,8 +465,8 @@ fn the_briefing_fixture_passes_its_lint() {
     .any(|c| c == "item-id"));
 }
 
-/// A stalled session's detail leads with how long it idled, its name after: the old
-/// "dotfiles-agent-14 idle 6d" opened with an id and failed briefing-agents (ar-3865).
+/// A stalled session's detail leads with how long it idled, its name after: a detail
+/// like "dotfiles-agent-14 idle 6d" opens with an id and fails briefing-agents.
 #[test]
 fn a_stalled_session_detail_leads_with_the_idle_time() {
     let mut i = green();
@@ -490,7 +490,7 @@ fn a_stalled_session_detail_leads_with_the_idle_time() {
     let md = b.agents_markdown();
     let found = grader::grade(&["--channel", "briefing-agents"], &md);
     assert!(!found.iter().any(|c| c == "item-id"), "{found:?}\n{md}");
-    // Negative control: the old order fails the same lint.
+    // Negative control: the name-first order fails the same lint.
     let old = md.replace(s.details[0].text(), "dotfiles-agent-14 idle 3d");
     assert_ne!(old, md);
     let found = grader::grade(&["--channel", "briefing-agents"], &old);
@@ -570,6 +570,33 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
     assert!(b.markdown().contains("## Decisions\n\n- nothing\n"));
 }
 
+/// A cut is a decision, but Take all picks skips it, so its line says to answer it
+/// by name; an approval says so too, and a plain pick still reads Take.
+#[test]
+fn a_decision_take_all_skips_says_to_answer_it_by_name() {
+    let line = |rule: &str, kind: &str| {
+        let mut n = need(Kind::Ask, "cut001", "Cut the CI slots?");
+        n.ask = Some(crate::boards::Ask {
+            judge_rule: rule.into(),
+            kind: kind.into(),
+            ..levelled("fleet")
+        });
+        n.recommend = Some(Shown::note("yes"));
+        let d = decisions(&[n], NOW);
+        assert_eq!(d.len(), 2, "{d:?}");
+        let f = grader::grade(&["--channel", "ui", "--role", "next"], &d[0]);
+        assert!(f.is_empty(), "{}: {f:?}", d[0]);
+        d[0].clone()
+    };
+    let cut = line("takes-away", "question");
+    assert!(
+        cut.starts_with("Answer by name (yes picked): Cut the CI slots?"),
+        "{cut}"
+    );
+    assert!(line("gate", "approval").starts_with("Answer by name (yes picked):"));
+    assert!(line("fleet-scope", "question").starts_with("Take yes on:"));
+}
+
 #[test]
 fn a_long_batch_names_six_then_counts_the_rest_inside_the_section_cap() {
     let rows: Vec<Need> = (0..9)
@@ -592,21 +619,10 @@ fn a_long_batch_names_six_then_counts_the_rest_inside_the_section_cap() {
     );
 }
 
-/// The day's unqueued plans follow the asks and the reply line, whole, and a full section passes the
-/// channel's caps.
+/// A full Decisions section, the asks then the more and reply lines, passes the channel's caps.
 #[test]
-fn the_decisions_end_with_the_days_plans_inside_the_channel_caps() {
-    let plan = |k: usize| {
-        format!(
-            "File this plan: kblab item plan ~/.claude/plans/{}-{k}.md --project unity-core-playground (or drop it: mark its phases - [-]; 29d).",
-            "a".repeat(55)
-        )
-    };
+fn a_full_decisions_section_fits_the_channel_caps() {
     let mut i = green();
-    i.plans = (0..5).map(plan).collect();
-    let b = build(&i);
-    // no ask waits: the plans are the whole section
-    assert_eq!(fulls(&b.decisions), i.plans);
     i.home.decisions = (0..9)
         .map(|k| {
             let mut n = need(Kind::Ask, &format!("bat{k:03}"), &format!("Question {k}?"));
@@ -616,9 +632,8 @@ fn the_decisions_end_with_the_days_plans_inside_the_channel_caps() {
         .collect();
     let b = build(&i);
     let d = fulls(&b.decisions);
-    assert_eq!(d.len(), DECISIONS_SHOWN + 2 + 5, "{d:?}");
+    assert_eq!(d.len(), DECISIONS_SHOWN + 2, "{d:?}");
     assert!(d[DECISIONS_SHOWN + 1].starts_with("Reply once"), "{d:?}");
-    assert_eq!(d[DECISIONS_SHOWN + 2..], i.plans);
     for (channel, md) in [
         ("briefing", b.markdown()),
         ("briefing-agents", b.agents_markdown()),
@@ -1403,28 +1418,9 @@ fn briefing_detail_facts_are_ui_notes_and_the_document_keeps_its_layout() {
 }
 
 #[test]
-fn the_api_sends_the_areas_table_head_so_a_phone_draws_row_cards() {
-    let page = NightPage::from(Night::default());
-    let v = serde_json::to_value(&page).unwrap();
-    let roles: Vec<(String, String)> = v["table"]["columns"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| {
-            (
-                c["key"].as_str().unwrap().into(),
-                c["role"].as_str().unwrap().into(),
-            )
-        })
-        .collect();
-    let want = [
-        ("area", "lead"),
-        ("state", "status"),
-        ("what", "glance"),
-        ("fix", "glance"),
-        ("details", ""),
-    ];
-    assert_eq!(roles, want.map(|(k, r)| (k.to_string(), r.to_string())));
+fn the_api_sends_the_night_section_beside_the_nights_own_fields() {
+    let v = serde_json::to_value(NightPage::from(Night::default())).unwrap();
+    assert_eq!(v["page"][0]["id"], "night");
     assert!(
         v["rows"].is_array() && v["since_label"].is_object(),
         "the night's own fields stay at the top level"

@@ -3,19 +3,19 @@
 //! adopt-prs reads it in process; reap reaches it as `fleet-dispatch store workflow-scope --pr <pr>`
 //! with the item on stdin (stamp_workflow_scope, lib/adopt.sh).
 //!
-//! `<pr>` is `<owner>/<repo>#<n>` or a number of the item's own project repo. The list is forge-pr's
-//! `files` (so_gh_pr_files on GitHub: the files API, a too-big diff read from the project's checkout), one gh
+//! `<pr>` is `<owner>/<repo>#<n>` or a number of the item's own project repo. The list is agent-core forge's
+//! `files` (gh-files on GitHub: the files API, a too-big diff read from the project's checkout), one gh
 //! call a requeue, never a pass; a list it cannot read, or an item it could not read, stamps nothing
-//! and says why in the log (so_gh_pr_files names its reason).
+//! and says why in the log (forge_pr gh-files names its reason).
 
 use super::sys::{forge_pr, is_repo_ref, last_line, logline, pr_dir, ref_forge, split_ref};
 use crate::ask::scope::{with_tag, TAG};
-use crate::call::need;
 use crate::dispatch::key_text;
 use crate::dispatch::op::{item, line, Ops};
 use crate::dispatch::pace::has_tag;
-use crate::json::Value;
 use agent_core::forge::remote::origin_repo;
+use fleet_base::call::need;
+use fleet_base::json::Value;
 
 /// The item's tags with `needs:workflow-scope` added when its PR changes a workflow and the tag is
 /// not there yet; None otherwise, a Forgejo PR included (the scope is a gh token's).

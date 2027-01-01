@@ -7,7 +7,7 @@ use super::super::super::tests::{scripted, HEAD, TREE};
 use super::super::super::Land;
 use super::super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
 use super::{NONE, OUTAGE, WORKFLOWS};
-use crate::test_util::calls::Script;
+use fleet_base::test_util::calls::Script;
 
 const INCIDENT: &str = "Actions delayed (major)\n";
 const REOPEN: &str = "pr-reopen";
@@ -183,6 +183,7 @@ fn a_landing_waiting_out_an_outage_holds_the_incident_open_until_ci_is_re_trigge
     assert!(l.handoff_armed(), "no outage yet");
     let mut w = super::super::Wait {
         tries: 3,
+        start: 0,
         deadline: 0,
     };
     for _ in 0..2 {

@@ -16,12 +16,12 @@ use super::rollup::or_text;
 use super::rowfacts::{self, cleanup_of, scope_off, t3_skips, Holds};
 use super::walkload::{row_kinds, Kinds};
 use super::{board, covered, sys, verbs, walk};
-use crate::call::{need, say, Call};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::switches::off_why;
-use crate::var;
 use agent_core::sheet_rows::row_id;
+use fleet_base::call::{need, say, Call};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
+use fleet_base::var;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -63,14 +63,6 @@ pub(super) fn listing(input: Input) -> Result<(i32, Vec<Value>), String> {
     Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
 }
 
-/// The trainee floor's walk (trainee_pool.rs): a project's tier-3 rows, then its open ones.
-pub(super) fn t3_open(input: &str) -> Result<(i32, Vec<Value>), String> {
-    let suggest = var("SUGGEST") == "1";
-    let modes = [Mode::T3, Mode::Open];
-    let (rc, rows) = Input::parse(input).walk(&modes, suggest)?;
-    Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
-}
-
 /// What a pass hands a walk on stdin, `gates GS judged GS idle`, and what a caller adds after a
 /// third GS. `board` is a `notes board --json` the caller already read, which the walk reads in
 /// place of its own (ar-11545).
@@ -80,6 +72,8 @@ pub(super) struct Input<'a> {
     idle: &'a str,
     pub(super) rest: &'a str,
     board: Option<&'a str>,
+    /// The walk says the rows it leaves out (OFF_SAY), as the `candidates` command and a pass's judge read do.
+    say_off: bool,
 }
 
 impl<'a> Input<'a> {
@@ -93,6 +87,15 @@ impl<'a> Input<'a> {
             idle: next(),
             rest: next(),
             board: None,
+            say_off: false,
+        }
+    }
+
+    /// This input with the walk saying the open rows it leaves out.
+    pub(super) fn saying_off(self) -> Input<'a> {
+        Input {
+            say_off: true,
+            ..self
         }
     }
 
@@ -393,7 +396,7 @@ pub(super) fn keyed_rows(list: &str) -> String {
     out.join("\n")
 }
 
-/// project_repo_path, only when it is a checkout here.
+/// `agent-core project repo-path`, only when it is a checkout here.
 fn repo_of(map: Option<&project_map::Registry>, project: &str) -> Option<String> {
     let p = map?.repo_path(project)?;
     Path::new(p).is_dir().then(|| p.to_string())
@@ -411,12 +414,17 @@ fn pushed_as(dir: &str) -> String {
 
 /// The `notes` call of a profile; the CLI's own default when it is empty.
 pub(super) fn notes(profile: &str, words: &[&str]) -> String {
+    notes_ran(profile, words).out
+}
+
+/// [`notes`] with its exit kept, for a reader that must tell a failed read from an empty one.
+pub(super) fn notes_ran(profile: &str, words: &[&str]) -> crate::ask::sys::Ran {
     let mut w = vec!["notes"];
     if !profile.is_empty() {
         w.extend(["--profile", profile]);
     }
     w.extend_from_slice(words);
-    sys::read(&w, None).out
+    sys::read(&w, None)
 }
 
 /// What every row of a pass is read against.
@@ -534,7 +542,7 @@ impl<'a> Pass<'a> {
     ) -> Result<Pass<'a>, String> {
         // Unset is no empty list: a walk without the human-merge list would hold nothing.
         for hold in ["DISPATCH_T3_SKIP", "DISPATCH_CLEANUP_NOT"] {
-            if std::env::var_os(hold).is_none() {
+            if fleet_base::exported::var_os(hold).is_none() {
                 return Err(format!("walk: {hold} is unset"));
             }
         }
@@ -546,7 +554,7 @@ impl<'a> Pass<'a> {
         }
         Ok(Pass {
             suggest,
-            off_say: var("OFF_SAY") == "1",
+            off_say: input.say_off || var("OFF_SAY") == "1",
             gates_failed: !var("GATES_FAILED").is_empty(),
             gates: Gates::parse(input.gates),
             board: input.board,
@@ -709,12 +717,7 @@ impl<'a> Pass<'a> {
         let text = lane_rows(p, lane);
         let rows = open_rows(&text, p.draft);
         let texts: Vec<&str> = rows.iter().map(|r| r.2).collect();
-        // A board whose kinds did not read starts nothing: a switched-off kind would start otherwise.
-        let Some(kinds) = row_kinds(&texts) else {
-            let why = format!("no {lane} row of {} starts this pass", p.b.project);
-            say(sys::TOOL, &why);
-            return;
-        };
+        let kinds = row_kinds(&texts);
         let cleanup = var("DISPATCH_CLEANUP_PROJECTS")
             .split_whitespace()
             .any(|c| c == p.b.project);
@@ -852,7 +855,7 @@ impl<'a> Pass<'a> {
             return String::new();
         }
         let task = with_brief(&row_task(row.text), &x.brief);
-        let tags = row_item_tags("", row.text, &task);
+        let tags = row_item_tags(project, "", row.text, &task);
         let wait = self.locks.wait(&Work {
             project,
             id: row.key,
@@ -1037,10 +1040,7 @@ fn committed_today(repo: &str) -> bool {
 
 /// The kind registry; the Err is the exit for one that does not parse.
 pub(super) fn load_kinds() -> Result<Kinds, i32> {
-    let file = PathBuf::from(sys::or_home(
-        "DISPATCH_KINDS",
-        ".config/fleet-dispatch/kinds.json",
-    ));
+    let file = crate::kinds::path();
     if std::fs::File::open(&file).is_err() {
         say(
             sys::TOOL,
@@ -1253,11 +1253,11 @@ mod tests {
 
     #[test]
     fn only_a_named_option_or_a_human_sheet_answer_signs() {
-        let scratch = crate::test_util::Scratch::new("signed");
+        let scratch = fleet_base::test_util::Scratch::new("signed");
         let root = scratch.0.as_path();
         for (id, question) in [("bare", "q?"), ("sheet", "Decision sheet: rows")] {
             let body = format!("id: {id}\nstatus: answered\nanswered_by: human\nkind: question\nanswer: a\nquestion: {question}\noptions: a|b\n");
-            crate::test_util::write(&root.join(format!("game/{id}.md")), &body);
+            fleet_base::test_util::write(&root.join(format!("game/{id}.md")), &body);
         }
         assert!(signed("ask/a1/yes", root));
         assert!(signed("at/2026 ask/sheet", root));
