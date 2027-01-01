@@ -532,21 +532,7 @@ impl<'a> Trees<'a> {
                 ),
             );
         }
-        // The tip's own run is often cancelled by the next push: an earlier green run on the base branch fits whenever the
-        // tree has the same inputs (ar-13170).
-        match branch_runs(self.conf, &self.c.base) {
-            Ok(runs) => {
-                for id in runs {
-                    if !ids.contains(&id) {
-                        ids.push(id);
-                    }
-                }
-            }
-            Err(e) => whys.push(format!(
-                "reading the tests.yml runs on {}: {e}",
-                self.c.base
-            )),
-        }
+        self.main_runs(&mut ids, &mut whys);
         let mut stand_in = None;
         for id in &ids {
             match self.fit(rev, id) {
@@ -562,6 +548,24 @@ impl<'a> Trees<'a> {
         match stand_in.filter(|_| self.behind(rev)) {
             Some((id, core)) => self.stand_in(rev, id, core),
             None => Err(whys.join("; ")),
+        }
+    }
+
+    /// Adds the green base-branch runs to IDS after the tip's and head's own: the tip's run is often cancelled by the next
+    /// push, and an earlier one fits whenever the tree has the same inputs (ar-13170).
+    fn main_runs(&self, ids: &mut Vec<String>, whys: &mut Vec<String>) {
+        match branch_runs(self.conf, &self.c.base) {
+            Ok(runs) => {
+                for id in runs {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            Err(e) => whys.push(format!(
+                "reading the tests.yml runs on {}: {e}",
+                self.c.base
+            )),
         }
     }
 
