@@ -803,19 +803,8 @@ impl App {
             let costs =
                 s.spawn(|| hub_core::costs::read_card(&hub_core::costs::Paths::from_env(), now));
             let read_reds = move || reds.get_or_init(|| hub_core::reds::read(runner)).clone();
-            let schedules = s.spawn(move || {
-                let paths = hub_core::fleet::Paths::from_env();
-                hub_core::schedules::read_with(
-                    &paths,
-                    runner,
-                    || read_reds().map(|r| r.open),
-                    || {
-                        board
-                            .cloned()
-                            .unwrap_or_else(|| hub_core::tasks::feed(runner))
-                    },
-                )
-            });
+            let schedules =
+                s.spawn(move || schedules_now(runner, || read_reds().map(|r| r.open), board));
             let releases = s.spawn(|| hub_core::releases::read(runner, &items));
             let trader = s.spawn(move || hub_core::money::trader_today_from_prom(now));
             let daylog = &self.files.daylog;
@@ -1388,4 +1377,16 @@ impl App {
             self.read_log(r);
         }
     }
+}
+
+/// Schedules for a printed page, with the page's open reds and the board Home read, when it read one.
+fn schedules_now(
+    runner: &(dyn Runner + Sync),
+    reds: impl FnOnce() -> Result<Vec<hub_core::reds::Red>, String> + Send,
+    board: Option<&Result<Feed, String>>,
+) -> hub_core::schedules::Schedules {
+    let read = || hub_core::tasks::feed(runner);
+    hub_core::schedules::read_with(&hub_core::fleet::Paths::from_env(), runner, reds, || {
+        board.cloned().unwrap_or_else(read)
+    })
 }
