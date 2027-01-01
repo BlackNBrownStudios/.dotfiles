@@ -32,7 +32,7 @@ pub const SNAPSHOT_STALE_SECS: i64 = 3600;
 
 /// How old a machine's probe (its row's `probed`) may be before the bar names its reason's age: one
 /// dispatch pass interval (fleet-dispatch.conf SCHEDULE `*:12/15`). A pass or a kick probes each
-/// worker, so a reason older than this is one no probe has re-read since (ar-7915).
+/// worker, so a reason older than this is one no probe has re-read since.
 // mechanism: the pass cadence the snapshot is written on, which SCHEDULE sets, not a choice here
 pub const PROBE_STALE_SECS: i64 = 900;
 
@@ -191,8 +191,8 @@ pub struct BarHost {
     pub max_live: Option<i64>,
     pub free: Option<i64>,
     /// Why it takes no session, when it last booted, the alerts firing with its name, its 7-day
-    /// failure rate: in `--json` only, since the Running chip's Machines line is one line per machine
-    /// (`chain::machine_line`). None when the snapshot has nothing to say of it, or is stale or unread.
+    /// failure rate: drawn below its machine line in the Running chip's Machines summary.
+    /// None when the snapshot has nothing to say of it, or is stale or unread.
     pub note: Option<crate::display::Shown>,
 }
 

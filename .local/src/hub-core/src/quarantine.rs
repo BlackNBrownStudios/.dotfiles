@@ -406,7 +406,7 @@ impl Soon {
 /// soonest first, with each `ends` that is not an ISO date as undated. Days count from `ends`,
 /// not the report's `days_left`, so a file synced days ago still warns on the right day. A lane
 /// with `error` set keeps the numbers of an older read, so its rows are not listed as current:
-/// it is unreadable instead (ar-9349).
+/// it is unreadable instead.
 pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> Soon {
     let (mut out, mut errors, mut unreadable) = (vec![], vec![], vec![]);
     for l in lanes {

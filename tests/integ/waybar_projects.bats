@@ -320,6 +320,16 @@ Not running: done, base</tt>"
   refute_output --partial "7d:"
 }
 
+@test "rows filed since dispatch are shown as unsorted beside the unchanged N P S H counts" {
+  feed '[]'
+  jq '.board = {open: 11, sorted: {as_of: 100000, next: 9, unsorted: 2, planned: 0, scheduled: 0, human: 0, stuck: 0, started: 0}}' "$FX/projects.json" > "$FX/new.json"
+  mv "$FX/new.json" "$FX/projects.json"
+  run "$MODULE"
+  assert_success
+  assert_equal "$(text)" "$ICON $(counts 9 0 0 0)"
+  assert_equal "$(jq -r .tooltip <<< "$output" | sed -n 's/^  unsorted *//p')" 2
+}
+
 @test "H is the Needs you card in its level's colour, its split in the hover and no copy of the list; the newest host wins past a broken payload" {
   feed '[]' "$(card web alpha - 5 1 0)"
   echo '{"topic":"agents/hp/summary/overview","doc":not json}' >> "$FX/needs"

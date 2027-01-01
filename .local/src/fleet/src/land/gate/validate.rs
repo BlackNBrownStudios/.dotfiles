@@ -5,14 +5,14 @@
 use agent_core::factory::{Factory, Facts, Route, WorkLevel, DONE, LAND, LAND_READY, REVIEW};
 
 use super::ctx::{cut, git, last, text, Ctx};
-use super::review::{self, covers, head_of, live, own_validate, reread, worked_item};
+use super::review::{self, covers, head_of, live, own_validate, reread, reviews, worked_item};
 use super::{fail, Gate, Stop};
 use crate::ancestry::{is_ancestor, merges_clean};
 use crate::dispatch::stage::{validate_slug, verb, worker_slug};
 use crate::judge;
 use crate::kept::Tool;
 use crate::land::protected::Ask;
-use crate::land::verdict::{hold, marked, Hold};
+use crate::land::verdict::{hold_by, marked, By, Hold};
 use fleet_base::json::Value;
 
 /// `fleet-dispatch validate`, which files the validate item and starts its session.
@@ -414,9 +414,17 @@ fn say_merged_by_hand(c: &Ctx, vslug: &str) {
     }
 }
 
-/// Whether the fail VSLUG posted on SHA holds on HEAD, which `covers` already read as SHA plus git's own merges of the
-/// base alone. A fail on the body alone holds while the body reads as it did.
+/// Whether the fail on SHA, VSLUG's head, holds on HEAD, which `covers` already read as SHA plus git's own merges of the
+/// base alone. A fail on the body alone holds while the body reads as it did; one a review of another PR posted holds
+/// only while HEAD is SHA itself.
 fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Gate<Posted> {
+    let by = by(
+        &desc,
+        vslug,
+        &text(vit, "review_pr"),
+        &c.pr_ref.to_lowercase(),
+        c.head.starts_with(head_of(vslug)),
+    );
     let body = if marked(&desc) {
         review::body_now(c).or_else(|e| {
             // gate: al-validate-gate
@@ -431,9 +439,15 @@ fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Ga
     } else {
         String::new()
     };
-    let fix = match hold(&desc, &body) {
+    let fix = match hold_by(&desc, &body, by) {
         Hold::Holds => "a new head",
         Hold::HoldsBody => "an edit of the PR body (or a new head)",
+        Hold::Moved => {
+            println!("validate: the fail on {} came from a review of another PR, and #{} moved on (head {}), so it no longer holds", cut(&sha), c.pr, cut(&c.head));
+            // Its item ruled on that other PR and gives way to a new one; ours with no verdict yet still reviews this PR.
+            let gone = text(vit, "verdict") == "fail";
+            return Ok(if gone { Posted::Stale } else { Posted::None });
+        }
         Hold::Edited => {
             println!("validate: #{}'s body changed since {vslug} failed it, so a new validate item reviews it", c.pr);
             // A reviewer that has ruled will not look again: its item, when not closed yet, is dropped like an older
@@ -451,9 +465,48 @@ fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Ga
     }))
 }
 
+/// Whose review posted the fail DESC on VSLUG's head: another PR's when the status names another validate item (a commit
+/// two PRs share) or VSLUG records a REVIEW_PR other than OURS. EXACT: the head that would merge is that commit.
+fn by(desc: &str, vslug: &str, review_pr: &str, ours: &str, exact: bool) -> By {
+    // One that names no item at all is not read as another PR's: it stays as `hold` reads it.
+    let other = desc.split_once(": ").is_some_and(|(slug, _)| slug != vslug);
+    if other || !review_pr.is_empty() && !reviews(review_pr, ours) {
+        return By::OtherPr { exact };
+    }
+    By::Ours
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fail_is_another_prs_when_it_names_another_item_or_pr() {
+        let (ours, vslug) = ("o/r#5", "validate-a-01234567");
+        let mine = format!("{vslug}: missing test");
+        assert_eq!(by(&mine, vslug, "o/r#5", ours, false), By::Ours);
+        assert_eq!(by(&mine, vslug, "", ours, false), By::Ours);
+        let theirs = "validate-b-89abcdef: missing test";
+        assert_eq!(
+            by(theirs, vslug, "o/r#5", ours, false),
+            By::OtherPr { exact: false }
+        );
+        assert_eq!(
+            by(&mine, vslug, "o/mirror#5", ours, true),
+            By::OtherPr { exact: true }
+        );
+        // NEGATIVE CONTROL: a fail that names no item keeps holding as before
+        assert_eq!(by("missing test", vslug, "o/r#5", ours, false), By::Ours);
+        // a merge-only head no longer carries another PR's fail, where it still carries this PR's own
+        assert_eq!(
+            hold_by(theirs, "", by(theirs, vslug, "o/r#5", ours, false)),
+            Hold::Moved
+        );
+        assert_eq!(
+            hold_by(&mine, "", by(&mine, vslug, "o/r#5", ours, false)),
+            Hold::Holds
+        );
+    }
 
     fn to(stage: &str) -> Route {
         Route {

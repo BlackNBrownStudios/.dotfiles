@@ -1,6 +1,6 @@
 //! The work chain as one document: a node per stage of the flow (inbox, board, queue, session, CI,
-//! done), each with its count, sub-count, tone, the rows its dropdown holds and the view a click opens
-//! (plan jsut-vectorized-crown P2, ar-7303). It is built on `flow::Rail`, so the Flow tab and the bar
+//! done), each with its count, sub-count, tone, the rows its dropdown holds and the view a click opens.
+//! It is built on `flow::Rail`, so the Flow tab and the bar
 //! cannot count a state differently, and it rides in `hub bar --json` as `.chain` (MQTT `summary/bar`).
 //! A chip script draws one node and counts nothing (dashboards.md rule 8).
 //!
@@ -47,7 +47,8 @@ pub struct ChainNode {
     #[serde(serialize_with = "crate::display::as_text_opt")]
     pub why: Option<Shown>,
     /// The lines above the rows that sum the whole stage up, outside the `ROWS_MAX` cap (a surface
-    /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 running, 14 free (opus 1)`). Empty on every other node.
+    /// still fits them to its own line cap): the Running node's machine lines, each followed by
+    /// its indented host note when present. Empty on every other node.
     #[serde(serialize_with = "crate::display::as_texts")]
     pub summary: Vec<Shown>,
     /// The dropdown rows, worst first, at most `ROWS_MAX`.
@@ -127,7 +128,7 @@ pub struct Feeds<'a> {
 }
 
 /// The running items no live session holds, which the Running count leaves out: a task whose
-/// session ended is not running, and dispatch's reap returns it to the queue (ar-11644).
+/// session ended is not running, and dispatch's reap returns it to the queue.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Unheld {
     /// The surface reads no sessions (the strip): the queue's running count stands.
@@ -196,7 +197,7 @@ fn project_counts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, usiz
 #[derive(Default)]
 struct Rows {
     /// The lines above the rows, outside the cap (`ChainNode::summary`).
-    summary: Vec<String>,
+    summary: Vec<Shown>,
     lead: Vec<String>,
     /// Each list row as its one-line form and its cells under `head`.
     list: Vec<(String, Vec<String>)>,
@@ -278,11 +279,18 @@ fn running_rows(f: &Feeds) -> Rows {
         )
     };
     let closing = f.sessions.iter().filter(|s| s.done).count();
-    // Stuck first, as the old Agents dropdown led with them, then a red PR's session.
+    // Stuck first, then a red PR's session.
     let mut live_rows: Vec<&BarSession> = f.sessions.iter().filter(live).collect();
     live_rows.sort_by_key(|s| (s.bucket != "STALLED", !pr_cell(s).ends_with(" fail")));
     Rows {
-        summary: f.hosts.iter().map(machine_line).collect(),
+        summary: f
+            .hosts
+            .iter()
+            .flat_map(|h| {
+                std::iter::once(Shown::sub(&machine_line(h)))
+                    .chain(h.note.as_ref().map(Shown::indented))
+            })
+            .collect(),
         lead: (closing > 0)
             .then(|| format!("ready to close {closing}"))
             .into_iter()
@@ -519,7 +527,7 @@ impl Chain {
                 sub: sub_of(&st.id, f).map(|s| Shown::sub(&s)),
                 tone,
                 why: why.map(|w| Shown::note_kept(&w)),
-                summary: l.summary.iter().map(|s| Shown::sub(s)).collect(),
+                summary: l.summary,
                 rows: l.rows.iter().map(|r| Shown::note_kept(r)).collect(),
                 more: l.more,
                 head: l.head.iter().map(|h| Shown::chip(h)).collect(),
@@ -581,7 +589,7 @@ pub(crate) fn tone_of(r: &Node, held: Option<String>, calm: bool) -> (Level, Opt
 /// A node's dropdown as drawn: the capped lines with what the cap and the feed left out, and the
 /// table cells of the list's lines kept, from `table_at`, under `head` (empty with no table).
 struct Laid {
-    summary: Vec<String>,
+    summary: Vec<Shown>,
     rows: Vec<String>,
     more: usize,
     head: Vec<String>,
