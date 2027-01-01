@@ -12,3 +12,4 @@
 
 printf '{"text":"PASS","tooltip":"%s","class":"active"}\n' \
   "Keys are passing through to the focused window.\\nSuper+Esc or Ctrl+Alt+Shift+G to exit."
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

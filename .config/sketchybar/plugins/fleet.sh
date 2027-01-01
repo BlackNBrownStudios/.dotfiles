@@ -109,3 +109,4 @@ if [ "$healthy" -eq "$total" ]; then
 else
     sketchybar --set "$NAME" icon.color="$AMBER" label="$((total - healthy))"
 fi
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views
