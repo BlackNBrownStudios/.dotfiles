@@ -1,22 +1,19 @@
 //! Whether a tree's work has landed: on the trunk, on its upstream, on a remote branch of a repo
 //! fetched with --prune this run, or in the head of a MERGED PR the PR store holds. A scan over many
-//! trees reads the store once into a scan file ([`warm`]) that every later verb of that scan reads.
+//! trees reads the store once ([`Scan::read`]) and carries it in its [`Run`].
 
+use super::run::Run;
 use super::{git, git_fed, git_ok};
 use agent_core::forge::remote::{self, Hosts};
 use std::collections::HashSet;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
-/// The first line of a scan file, so a file from another format is read as no scan at all.
-const SCAN_HEADER: &str = "wt-scan 1";
-
 /// One scan's read of the store: every MERGED PR head, and per repo walked, the commits those heads
-/// hold that no remote ref does. Why a file, named by `WT_SCAN_FILE`: the store is 11 MB of JSON on a
-/// worker, and the slot scan read it once per held tree, 13.6s of a 28s `wt new` on hp-victus, which
-/// under load ran past fleet-dispatch's 90s ssh deadline (ar-9172); the heads (over 600 KB) are past
-/// what an environment variable may carry to a child.
-#[derive(Default)]
+/// hold that no remote ref does. Why once: the store is 11 MB of JSON on a worker, and the slot scan
+/// read it once per held tree, 13.6s of a 28s `wt new` on hp-victus, which under load ran past
+/// fleet-dispatch's 90s ssh deadline (ar-9172).
+#[derive(Clone, Default)]
 pub struct Scan {
     /// The store was read for this scan; false means each tree reads it for itself.
     pub read: bool,
@@ -26,37 +23,45 @@ pub struct Scan {
 }
 
 impl Scan {
-    /// The scan `WT_SCAN_FILE` names, or none: no variable, no file, an empty one (a warm whose read
-    /// failed with no rows), or another format.
-    pub fn from_env() -> Scan {
-        crate::env_set("WT_SCAN_FILE").map_or_else(Scan::default, |f| {
-            Scan::parse(&std::fs::read_to_string(f).unwrap_or_default())
-        })
-    }
-
-    fn parse(text: &str) -> Scan {
-        let mut lines = text.lines();
-        if lines.next() != Some(SCAN_HEADER) {
+    /// Read the store once for a scan over many trees, and for each of `mains` walk those heads once
+    /// past its remote refs (the commits [`head_pass_fails`] reads). A read that failed with no rows is
+    /// no scan, so each tree then reads for itself and a store busy for a moment pins no merged tree for
+    /// the whole scan; a partial read (a stale repo, exit 1 with rows) is kept, since every later read
+    /// would answer the same. A main whose walk fails is left out, and its trees walk for themselves.
+    pub fn read(mains: &[String]) -> Scan {
+        let (heads, ok) = store_heads_all();
+        if !ok && heads.is_empty() {
             return Scan::default();
         }
-        let mut s = Scan {
+        let mut scan = Scan {
             read: true,
+            heads,
             ..Scan::default()
         };
-        for l in lines {
-            let mut f = l.split('\t');
-            match (f.next(), f.next(), f.next()) {
-                (Some("H"), Some(oid), None) => s.heads.push(oid.to_string()),
-                (Some("M"), Some(main), None) => {
-                    s.mains.insert(main.to_string());
-                }
-                (Some("O"), Some(main), Some(oid)) => {
-                    s.only.insert((main.to_string(), oid.to_string()));
-                }
-                _ => {}
-            }
+        if scan.heads.is_empty() {
+            return scan;
         }
-        s
+        for main in mains.iter().filter(|m| !m.is_empty()) {
+            let Some(only) = walk_heads(main, &scan.heads, &["--not", "--remotes"]) else {
+                continue;
+            };
+            let only = only.lines().filter(|l| !l.is_empty());
+            scan.only
+                .extend(only.map(|oid| (main.clone(), oid.to_string())));
+            scan.mains.insert(main.clone());
+        }
+        scan
+    }
+
+    /// The scan a line each, for `agent-core wt scan-warm`: `H<TAB><head>`, `M<TAB><main>` for a repo
+    /// walked, `O<TAB><main><TAB><oid>` for a commit only those heads hold.
+    pub fn lines(&self) -> Vec<String> {
+        let heads = self.heads.iter().map(|h| format!("H\t{h}"));
+        let mains = self.mains.iter().map(|m| format!("M\t{m}"));
+        let only = self.only.iter().map(|(m, oid)| format!("O\t{m}\t{oid}"));
+        let mut out: Vec<String> = heads.chain(mains).chain(only).collect();
+        out.sort();
+        out
     }
 }
 
@@ -264,13 +269,13 @@ fn head_pass_fails(dir: &str, main: Option<&str>, scan: &Scan) -> bool {
 /// The tree at `path` holds no work `base` (the trunk ref) lacks. Any of four is enough. HEAD is an
 /// ancestor of `base` (merged). Every commit is on its upstream (pushed, PR open): waiting for the merge
 /// to land locally kept trees for days after they were done. HEAD is on any remote branch, in a repo
-/// `WT_PRUNED_REPOS` lists (fetched with --prune this run, so a branch deleted on the server is never
+/// fetched with --prune this run ([`Run::pruned`], so a branch deleted on the server is never
 /// taken for pushed work): a tree cut with `worktree add -b <b> origin/main` tracks origin/main, and a
 /// plain push never moves that, so 86 of 132 held trees read "unpushed" (2026-11-18). Or a MERGED PR
 /// holds HEAD, or HEAD moved on from it by clean merges only ([`merged_pr_heads`], [`nothing_only_here`]):
 /// a squash merge leaves HEAD no ancestor of the trunk and the forge deletes the branch, so every
 /// squash-merged tree was held forever (2026-10-23, 15-20 GB each in unity-core-playground).
-pub fn landed(path: &str, base: &str, scan: &Scan) -> bool {
+pub fn landed(run: &Run, path: &str, base: &str) -> bool {
     if git_ok(path, &["merge-base", "--is-ancestor", "HEAD", base]) {
         return true;
     }
@@ -279,20 +284,16 @@ pub fn landed(path: &str, base: &str, scan: &Scan) -> bool {
     {
         return true;
     }
-    let pruned = fleet_base::var("WT_PRUNED_REPOS");
     let main = remote::main_checkout(path).map(|m| m.display().to_string());
-    if main
-        .as_deref()
-        .is_some_and(|m| pruned.lines().any(|l| l == m))
-        && super::repo::submodule_pushed(path, "HEAD")
+    if main.as_deref().is_some_and(|m| run.pruned(m)) && super::repo::submodule_pushed(path, "HEAD")
     {
         return true;
     }
-    if head_pass_fails(path, main.as_deref(), scan) {
+    if head_pass_fails(path, main.as_deref(), &run.scan) {
         return false;
     }
     let branch = git(path, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
-    let heads = merged_pr_heads(path, &branch, scan);
+    let heads = merged_pr_heads(path, &branch, &run.scan);
     !heads.is_empty() && nothing_only_here(path, &heads)
 }
 
@@ -321,49 +322,71 @@ pub fn in_merged_pr(dir: &str, branch: &str, rev: &str, scan: &Scan) -> bool {
         .is_some_and(|o| o.is_empty())
 }
 
-/// Read the store once into `file` for a scan over many trees, and for each of `mains` walk those
-/// heads once past its remote refs (the commits [`head_pass_fails`] reads). A read that failed with no
-/// rows writes nothing, so each tree then reads for itself and a store busy for a moment pins no merged
-/// tree for the whole scan; a partial read (a stale repo, exit 1 with rows) is kept, since every later
-/// read would answer the same. A main whose walk fails is left out, and its trees walk for themselves.
-pub fn warm(file: &str, mains: &[String]) -> std::io::Result<()> {
-    let (heads, ok) = store_heads_all();
-    if !ok && heads.is_empty() {
-        return Ok(());
-    }
-    let mut out = std::io::BufWriter::new(std::fs::File::create(file)?);
-    writeln!(out, "{SCAN_HEADER}")?;
-    for h in &heads {
-        writeln!(out, "H\t{h}")?;
-    }
-    if !heads.is_empty() {
-        for main in mains.iter().filter(|m| !m.is_empty()) {
-            let Some(only) = walk_heads(main, &heads, &["--not", "--remotes"]) else {
-                continue;
-            };
-            writeln!(out, "M\t{main}")?;
-            for oid in only.lines().filter(|l| !l.is_empty()) {
-                writeln!(out, "O\t{main}\t{oid}")?;
-            }
-        }
-    }
-    out.flush()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::wt::fixture::{repo, run, Scratch};
+    use fleet_base::test_util::calls::Script;
+
+    /// The store's answer with one MERGED PR, at `head`.
+    fn merged_row(head: &str) -> String {
+        format!(r#"[{{"state":"MERGED","head_sha":"{head}"}}]"#)
+    }
 
     #[test]
-    fn a_scan_file_of_another_format_is_no_scan() {
-        assert!(!Scan::parse("").read);
-        assert!(!Scan::parse("H\tabc\n").read);
-        let s = Scan::parse("wt-scan 1\nH\taaa\nM\t/r/a b\nO\t/r/a b\tccc\n");
-        assert!(s.read);
-        assert_eq!(s.heads, ["aaa"]);
-        assert!(s.mains.contains("/r/a b"));
-        assert!(s.only.contains(&("/r/a b".into(), "ccc".into())));
+    fn one_store_read_and_one_walk_make_a_scan_and_a_failed_read_makes_none() {
+        let t = Scratch::new("wt-scan");
+        let main = repo(&t.0);
+        let m = main.to_str().unwrap().to_string();
+        run(&main, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
+        let head = run(&main, &["rev-parse", "HEAD"]);
+        let s = Script::new();
+        s.real("git ").ok("prs all", &merged_row(&head));
+        let gone = t.0.join("gone").display().to_string();
+        let scan = Scan::read(&[m.clone(), gone.clone()]);
+        assert!(scan.read);
+        assert_eq!(s.count("prs all"), 1);
+        assert_eq!(
+            scan.lines(),
+            [
+                format!("H\t{head}"),
+                format!("M\t{m}"),
+                format!("O\t{m}\t{head}")
+            ],
+            "the repo whose walk fails is left out"
+        );
+        drop(s);
+        let s = Script::new();
+        s.on("prs all", 3, "", "");
+        assert!(!Scan::read(&[m]).read);
+    }
+
+    /// Pushed work HEAD does not track reads as landed only after this run's own pruned fetch. Detached,
+    /// so no branch has the store asked for its PRs.
+    #[test]
+    fn a_pushed_branch_has_landed_only_when_this_run_fetched_its_repo() {
+        let t = Scratch::new("wt-pruned");
+        let main = repo(&t.0);
+        let m = main.to_str().unwrap();
+        run(&main, &["checkout", "--quiet", "--detach"]);
+        run(&main, &["commit", "--quiet", "--allow-empty", "-m", "side"]);
+        run(
+            &main,
+            &["push", "--quiet", "origin", "HEAD:refs/heads/side"],
+        );
+        let key = remote::main_checkout(m).unwrap().display().to_string();
+        let mut wt = Run {
+            scan: Scan {
+                read: true,
+                ..Scan::default()
+            },
+            ..Run::default()
+        };
+        assert!(!landed(&wt, m, "origin/main"));
+        wt.fetched.insert(key.clone(), false);
+        assert!(!landed(&wt, m, "origin/main"), "its fetch failed");
+        wt.fetched.insert(key, true);
+        assert!(landed(&wt, m, "origin/main"));
     }
 
     #[test]
@@ -436,16 +459,19 @@ mod tests {
         let t = Scratch::new("wt-landed");
         let main = repo(&t.0);
         let m = main.to_str().unwrap();
-        let none = Scan {
-            read: true,
-            ..Scan::default()
+        let none = Run {
+            scan: Scan {
+                read: true,
+                ..Scan::default()
+            },
+            ..Run::default()
         };
-        assert!(landed(m, "origin/main", &none));
+        assert!(landed(&none, m, "origin/main"));
         run(
             &main,
             &["commit", "--quiet", "--allow-empty", "-m", "local"],
         );
         run(&main, &["push", "--quiet", "origin", "main"]);
-        assert!(landed(m, "HEAD~1", &none), "pushed to its upstream");
+        assert!(landed(&none, m, "HEAD~1"), "pushed to its upstream");
     }
 }

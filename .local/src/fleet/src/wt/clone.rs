@@ -3,8 +3,9 @@
 //! (2026-12-31). A main checkout anywhere else is never one. Removing a clone removes the whole repo
 //! and not one checkout, so [`work`] asks about everything only that repo holds.
 
-use super::merged::{self, Scan};
+use super::merged;
 use super::repo::{self, Masks};
+use super::run::Run;
 use super::state::Work;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -62,9 +63,9 @@ pub fn bundle_refusal(path: &str) -> Option<String> {
 
 /// Whether a clone ([`is_root_clone`]) still holds work: in its files, then in its refs, then in what
 /// git ignores (the slowest, so last).
-pub fn work(path: &str) -> Work {
+pub fn work(run: &Run, path: &str) -> Work {
     let held = files_held(path)
-        .or_else(|| refs_held(path))
+        .or_else(|| refs_held(run, path))
         .or_else(|| ignored_held(path));
     match held {
         Some(why) => Work::Held(format!("a clone: {why}")),
@@ -147,8 +148,8 @@ fn kept_inside(dir: &Path) -> Option<Result<PathBuf, PathBuf>> {
 
 /// What the clone's refs hold that no remote does: a stash, a worktree cut from it, or a commit that
 /// HEAD, a branch, a tag or any other local ref reaches and neither a remote ref nor a merged PR has.
-/// Remote refs count only after this run's pruned fetch (`WT_PRUNED_REPOS`), so a failed fetch holds it.
-fn refs_held(path: &str) -> Option<String> {
+/// Remote refs count only after this run's pruned fetch ([`Run::pruned`]), so a failed fetch holds it.
+fn refs_held(run: &Run, path: &str) -> Option<String> {
     let git = |args: &[&str]| super::git(path, args);
     match git(&["stash", "list"]) {
         None => return Some("git stash list fails".into()),
@@ -163,8 +164,7 @@ fn refs_held(path: &str) -> Option<String> {
         return Some(format!("a worktree lives off it: {w}"));
     }
     let main = agent_core::forge::remote::main_checkout(path).map(|m| m.display().to_string());
-    let pruned = fleet_base::var("WT_PRUNED_REPOS");
-    if !main.is_some_and(|m| pruned.lines().any(|l| l == m)) {
+    if !main.is_some_and(|m| run.pruned(&m)) {
         return Some("its fetch failed or did not run this run".into());
     }
     // One walk clears most clones; only one that finds a commit asks ref by ref.
@@ -186,7 +186,6 @@ fn refs_held(path: &str) -> Option<String> {
     let Some(refs) = git(&["for-each-ref", format]) else {
         return Some("git for-each-ref fails".into());
     };
-    let scan = Scan::from_env();
     // Only a ref that reaches a commit can hold one, so a tag on a tree or blob is passed by. HEAD
     // too: a detached one is on no branch.
     let mut local = refs
@@ -199,7 +198,7 @@ fn refs_held(path: &str) -> Option<String> {
         .chain(["HEAD"]);
     let loose = local.find(|r| {
         let branch = r.strip_prefix("refs/heads/").unwrap_or("");
-        !repo::submodule_pushed(path, r) && !merged::in_merged_pr(path, branch, r, &scan)
+        !repo::submodule_pushed(path, r) && !merged::in_merged_pr(path, branch, r, &run.scan)
     });
     loose.map(|r| format!("{r} is on no remote and in no merged PR"))
 }

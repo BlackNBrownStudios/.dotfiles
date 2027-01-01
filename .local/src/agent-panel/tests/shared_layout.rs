@@ -3,10 +3,11 @@
 //! dir whose `.local/src/tmux` links to this repo's, and a stub `fzf` on PATH logs its argv one
 //! per line and exits 130 (aborted), so the chooser runs for real and selects nothing.
 //!
-//! One test in this file on purpose: it sets HOME, PATH and XDG_STATE_HOME for the whole process.
+//! HOME, PATH and XDG_STATE_HOME are the chooser's whole process's, so the test starts this binary
+//! again with them on its command, and the chooser runs there (`alone`).
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn fzf_argv(log: &Path) -> Vec<String> {
@@ -16,6 +17,9 @@ fn fzf_argv(log: &Path) -> Vec<String> {
         .map(String::from)
         .collect()
 }
+
+/// The temp dir `alone` works in, set by the test that starts it.
+const DIR: &str = "SHARED_LAYOUT_DIR";
 
 #[test]
 fn fzf_gets_the_layout_the_helper_prints_and_the_one_saved_last() {
@@ -39,13 +43,32 @@ fn fzf_gets_the_layout_the_helper_prints_and_the_one_saved_last() {
             log.display()
         ),
     );
-    std::env::set_var("HOME", &home);
-    std::env::set_var("XDG_STATE_HOME", &state);
-    std::env::remove_var("PANEL_LAYOUT");
-    std::env::set_var(
-        "PATH",
-        format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "alone", "--ignored"])
+        .env(DIR, &dir)
+        .env("HOME", &home)
+        .env("XDG_STATE_HOME", &state)
+        .env_remove("PANEL_LAYOUT")
+        .env(
+            "PATH",
+            format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+        )
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && said.contains("1 passed"),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+#[ignore = "run alone by fzf_gets_the_layout_the_helper_prints_and_the_one_saved_last"]
+fn alone() {
+    let dir = PathBuf::from(std::env::var_os(DIR).expect("run by the test above"));
+    let (home, state, log) = (dir.join("home"), dir.join("state"), dir.join("argv"));
     let map = dir.join("map");
     let helper = home.join(".local/src/tmux/panel-layout.sh");
     let helper_says = || -> Vec<String> {
@@ -103,6 +126,4 @@ fn fzf_gets_the_layout_the_helper_prints_and_the_one_saved_last() {
     fs::remove_file(&log).unwrap();
     assert!(agent_panel::fzf::run("hub/a:1\trow", &map, None, None, "").is_err());
     assert!(!log.exists(), "fzf ran on an unknown layout");
-
-    let _ = fs::remove_dir_all(&dir);
 }

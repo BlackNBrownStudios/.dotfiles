@@ -144,7 +144,7 @@ pub fn run(args: &[String]) -> i32 {
         "goto" => land::goto(arg(1), arg(2)),
         "ssh" => land::ssh(arg(1)),
         "open" => ensure::open(arg(1), arg(2), arg(3)),
-        "land" => land::land(arg(1), arg(2), &land::Arrive::default()),
+        "land" => land::land(arg(1), arg(2), &land::Arrive::hopped()),
         "back" => land::back(),
         "recent" => places::recent(arg(1)),
         "board" => land::board(),

@@ -187,7 +187,17 @@ pub fn conf(name: &str) -> [String; 3] {
 
 /// Why `name` is over its day or hour cap ([`caps`]), None when it may call.
 pub fn over(env: &Env, name: &str) -> Option<String> {
-    let (day, cap) = caps(env, name);
+    over_caps(name, caps(env, name))
+}
+
+/// [`over`] held to the caps of `name`'s own conf, for a caller that is not its runner and so has
+/// none of its lines in the environment.
+pub fn over_conf(env: &Env, name: &str) -> Option<String> {
+    let [_, day, hour] = conf(name);
+    over_caps(name, caps_of(env, name, &day, &hour))
+}
+
+fn over_caps(name: &str, (day, cap): (String, String)) -> Option<String> {
     let (usd, hour) = spent(name);
     if awk_num(&usd) >= awk_num(&day) {
         Some(format!(

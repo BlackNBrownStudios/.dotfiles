@@ -25,6 +25,20 @@ pub struct Arrive {
     pub client: String,
     /// tmux commands the attach runs once the client is on (a worker's hop request).
     pub chain: Vec<String>,
+    /// `<server>/<session>:<window>`, the local place a hop to a worker came from, empty for none:
+    /// where its end goes back to. The hop's far side reads it (`TMX_BACK`, [`Arrive::hopped`]), so
+    /// no other land of the process is a hop back.
+    pub back: String,
+}
+
+impl Arrive {
+    /// The far side of a hop: `tmx land`, as [`enter`] has the client run it.
+    pub fn hopped() -> Self {
+        Self {
+            back: var("TMX_BACK"),
+            ..Default::default()
+        }
+    }
 }
 
 /// Where this client is now: (server, session, window, client tty). None outside tmux.
@@ -225,10 +239,8 @@ fn command_of(argv: &[String]) -> Command {
 
 /// A worker's server, attached over ssh. The token marks this client as a hop client: a world key
 /// pressed over there records its request under it and detaches with [`HOP_RC`], and the request is
-/// read back here and run, or, when the hop came from a local place (TMX_BACK), run there once back.
+/// read back here and run, or, when the hop came from a local place (`a.back`), run there once back.
 fn land_remote(target: &str, host: &str, srv: &str, mode: &str, a: &Arrive) -> i32 {
-    let back = var("TMX_BACK");
-    std::env::remove_var("TMX_BACK"); // read once: a later land in this process is not a hop back
     let nanos = fleet_base::clock::since_epoch().subsec_nanos();
     let tok = format!("{}.{nanos}", std::process::id());
     let mut cmd: Vec<String> = [
@@ -257,18 +269,22 @@ fn land_remote(target: &str, host: &str, srv: &str, mode: &str, a: &Arrive) -> i
     if !req.is_empty() {
         rc = 0;
     }
-    if back.is_empty() {
+    if a.back.is_empty() {
         if req.is_empty() {
             return rc;
         }
         return tm::exec(Command::new(tm::own()).args(&req));
     }
     if rc != 0 {
-        eprintln!("tmx: attach to {target} {mode} ended with rc {rc}; Enter goes back to {back}");
+        eprintln!(
+            "tmx: attach to {target} {mode} ended with rc {rc}; Enter goes back to {}",
+            a.back
+        );
         let mut s = String::new();
         let _ = std::io::stdin().read_line(&mut s);
     }
     let mut a = a.clone();
+    let back = std::mem::take(&mut a.back);
     if !req.is_empty() {
         let mut words = vec![tm::own()];
         words.extend(req);
@@ -807,6 +823,24 @@ mod tests {
             "{:?}",
             s.log()
         );
+    }
+
+    #[test]
+    fn a_hop_goes_back_to_its_place_and_a_later_land_does_not() {
+        let s = Script::new();
+        let worker = format!("{}@lab", crate::hosts::this_host());
+        s.env("TMUX_SERVERS_DIR", "/nonexistent")
+            .env("TMX_BACK", "hub/notes:2")
+            .ok("attach -t =w", "")
+            .ok("tmux -L hub list-sessions", "notes\n")
+            .ok("has-session -t =notes", "")
+            .ok("select-window -t notes:2", "")
+            .ok("tmux -L hub attach -t =notes", "");
+        assert_eq!(land(&worker, "w", &Arrive::hopped()), 0);
+        assert_eq!(s.count("tmux -L hub attach -t =notes"), 1, "{:?}", s.log());
+        // The variable is still set: only the verb's own arrival reads it.
+        assert_eq!(land(&worker, "w", &Arrive::default()), 0);
+        assert_eq!(s.count("tmux -L hub attach -t =notes"), 1, "{:?}", s.log());
     }
 
     #[test]

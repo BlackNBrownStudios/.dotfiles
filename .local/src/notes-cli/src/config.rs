@@ -625,12 +625,10 @@ pub struct Comms {
 }
 
 pub(crate) fn detect_hostname() -> String {
-    if let Ok(h) = std::env::var("NOTES_HOSTNAME") {
-        if !h.is_empty() {
-            return h;
-        }
-    }
-    system_hostname()
+    std::env::var("NOTES_HOSTNAME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(system_hostname)
 }
 
 /// The kernel's hostname, cut at the first dot like `hostname -s`. Read by gethostname(2), not
@@ -821,14 +819,17 @@ fn pick_profile(raw: &RawConfig, override_name: Option<&str>) -> (String, String
     if let Some(o) = override_name {
         return (o.to_string(), "--profile flag".into());
     }
-    if let Ok(e) = std::env::var("NOTES_PROFILE") {
-        if !e.is_empty() {
-            return (e, "$NOTES_PROFILE".into());
-        }
+    let named = std::env::var("NOTES_PROFILE").unwrap_or_default();
+    profile_for(raw, named, &detect_hostname())
+}
+
+/// The profile with no flag: `named` (`$NOTES_PROFILE`, empty for unset), else `host`'s in the map, else the default.
+fn profile_for(raw: &RawConfig, named: String, host: &str) -> (String, String) {
+    if !named.is_empty() {
+        return (named, "$NOTES_PROFILE".into());
     }
-    let host = detect_hostname();
     if !host.is_empty() {
-        if let Some(p) = raw.hostname_map.get(&host) {
+        if let Some(p) = raw.hostname_map.get(host) {
             return (p.clone(), format!("hostname_map[{host}]"));
         }
     }
