@@ -37,8 +37,9 @@ mod feeds;
 mod forgejo;
 
 use crate::ask::sys::{run, Opt};
+use agent_core::scratch::RunDir;
 use fleet_base::json::{self, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// `-h`: the doc above, as the bash printed its header.
 fn help() -> String {
@@ -53,25 +54,8 @@ fn help() -> String {
 }
 
 /// A private directory for the feeds' bodies (curl -o), gone when the run ends.
-struct Tmp(PathBuf);
-
-impl Tmp {
-    fn new() -> std::io::Result<Tmp> {
-        use std::hash::{BuildHasher, Hasher};
-        use std::os::unix::fs::DirBuilderExt;
-        let random = std::collections::hash_map::RandomState::new()
-            .build_hasher()
-            .finish();
-        let dir = std::env::temp_dir().join(format!("provider-status.{random:016x}"));
-        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
-        Ok(Tmp(dir))
-    }
-}
-
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn tmp() -> std::io::Result<RunDir> {
+    RunDir::new("provider-status")
 }
 
 /// One roster row's verdict.
@@ -263,14 +247,14 @@ pub fn cli(args: &[String]) -> i32 {
         }
     }
     let roster = roster_path();
-    let tmp = match Tmp::new() {
+    let tmp = match tmp() {
         Ok(t) => t,
         Err(e) => {
             eprintln!("provider-status: no temp dir: {e}");
             return 2;
         }
     };
-    let v = judge(&roster, &only, &tmp.0);
+    let v = judge(&roster, &only, &tmp);
     if as_json {
         let rows = Value::Arr(v.rows.iter().map(Row::doc).collect());
         println!("{}", rows.to_pretty());

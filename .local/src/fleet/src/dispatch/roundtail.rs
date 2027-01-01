@@ -5,9 +5,10 @@
 //! (razer round-steps.jsonl 2026-12-31, 323 rounds, ar-13229).
 
 use super::{startfresh, sys};
-use fleet_base::call::say;
 use fleet_base::json::Value;
+use fleet_base::said::{carried, kept, say};
 use std::collections::BTreeMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -75,7 +76,7 @@ impl Pushes {
 #[derive(Default)]
 pub struct Tails {
     pub(super) sync: Arc<Pushes>,
-    running: Vec<JoinHandle<()>>,
+    running: Vec<JoinHandle<Vec<String>>>,
 }
 
 impl Tails {
@@ -89,17 +90,31 @@ impl Tails {
         }
     }
 
+    /// `f` prints nothing itself: what it says is handed to `wait`, which says it. Why: the pass beside it runs
+    /// verbs with the process's stderr pointed at a file (kept.rs), and a line printed then is lost into it.
     fn beside(&mut self, f: impl FnOnce() + Send + 'static) {
-        self.running.push(std::thread::spawn(f));
+        self.running.push(std::thread::spawn(move || {
+            // A tail that panics is named by the panic hook; what it said before is handed over all the same.
+            kept(|| catch_unwind(AssertUnwindSafe(f))).1
+        }));
     }
 
-    /// Wait for every tail; whether there was one.
+    /// Wait for every tail and say what each said; whether there was one.
     pub(super) fn wait(&mut self) -> bool {
         let any = !self.running.is_empty();
-        for t in self.running.drain(..) {
-            let _ = t.join(); // a tail that panicked said so; its starts are made either way
+        for line in self.ended() {
+            let (tool, msg) = line.split_once(": ").unwrap_or((sys::TOOL, &line));
+            say(tool, msg);
         }
         any
+    }
+
+    /// What every tail said, in the order they began, once each has ended.
+    fn ended(&mut self) -> Vec<String> {
+        self.running
+            .drain(..)
+            .flat_map(|t| t.join().unwrap_or_default())
+            .collect()
     }
 }
 
@@ -187,7 +202,7 @@ fn round_pull(pull: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, u64> {
         let pulls: Vec<_> = pull
             .iter()
             .map(|(host, slugs)| {
-                s.spawn(move || {
+                s.spawn(carried(move || {
                     let t = Instant::now();
                     let items: Vec<&str> = slugs.iter().map(String::as_str).collect();
                     startfresh::worker_pull(host, &items);
@@ -198,7 +213,7 @@ fn round_pull(pull: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, u64> {
                     );
                     say(sys::TOOL, &line);
                     (host.clone(), secs)
-                })
+                }))
             })
             .collect();
         pulls.into_iter().filter_map(|h| h.join().ok()).collect()
@@ -365,6 +380,23 @@ mod tests {
         go.send(()).unwrap();
         assert!(tails.wait());
         assert!(ended.try_recv().is_ok());
+    }
+
+    #[test]
+    fn a_tail_prints_nothing_itself_and_hands_its_lines_to_the_wait_in_order() {
+        let mut tails = Tails::default();
+        tails.beside(|| {
+            say("t", "one");
+            std::thread::scope(|s| {
+                s.spawn(carried(|| say("t", "its pull")));
+            });
+        });
+        tails.beside(|| {
+            say("t", "two");
+            panic!("a tail's own panic keeps what it said");
+        });
+        assert_eq!(tails.ended(), ["t: one", "t: its pull", "t: two"]);
+        assert!(tails.ended().is_empty()); // NEGATIVE CONTROL: each line is handed over once
     }
 
     #[test]

@@ -42,6 +42,7 @@ pub mod fleet_view;
 pub mod forge;
 pub mod forge_pr;
 pub mod gh_app;
+mod gh_budget;
 pub mod gh_run_wait;
 pub mod gh_wrap;
 pub mod git_creds;

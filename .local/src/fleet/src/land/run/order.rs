@@ -33,7 +33,7 @@ fn step(name: &str) -> Option<Step> {
                 die("the factory definition was not read, so whether a review is due is unknown")
             }
         },
-        "redmain" => Land::red_main_wait,
+        "redmain" => Land::red_main,
         _ => return None,
     };
     Some(f)

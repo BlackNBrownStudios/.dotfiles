@@ -10,12 +10,12 @@ mod free;
 #[cfg(test)]
 mod tests;
 
+use agent_core::scratch::RunDir;
 use fleet_base::json::{self, Value};
 use fleet_base::text::say;
 use fleet_base::{spawn, var};
 use std::io::{BufRead, IsTerminal, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
-use std::path::PathBuf;
+use std::os::unix::fs::FileTypeExt;
 use std::process::{Command, Stdio};
 
 const LOCAL_USAGE_TEXT: &str = include_str!("usage.txt");
@@ -180,30 +180,15 @@ fn tags(item: &str) -> String {
 }
 
 /// The scratch directory one run keeps the history and the status in, removed at the end.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Scratch, Stop> {
-        let dir = std::env::temp_dir().join(format!("ask-local-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Ok(()) => Ok(Scratch(dir)),
-            Err(e) => die(format!("cannot make {}: {e}", dir.display())),
-        }
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn scratch() -> Result<RunDir, Stop> {
+    RunDir::new("ask-local").or_else(|e| die(format!("cannot make a scratch dir: {e}")))
 }
 
 struct Session<'a> {
     o: &'a Opts,
     tags: String,
     format: String,
-    scratch: Scratch,
+    scratch: RunDir,
 }
 
 fn agentctl_run() -> String {
@@ -235,12 +220,12 @@ impl Session<'_> {
         class: Option<&str>,
         raw: bool,
     ) -> Result<String, Stop> {
-        let (hist, status_file) = (self.scratch.0.join("hist"), self.scratch.0.join("status"));
+        let (hist, status_file) = (self.scratch.join("hist"), self.scratch.join("status"));
         let (last, before) = msgs.split_last().expect("a call carries a message");
         let wrote = std::fs::write(&hist, messages_json(before))
             .and_then(|()| std::fs::write(&status_file, ""));
         if let Err(e) = wrote {
-            return die(format!("cannot write {}: {e}", self.scratch.0.display()));
+            return die(format!("cannot write {}: {e}", self.scratch.display()));
         }
         let mut cmd = self.command(route, class, raw, &hist, &status_file);
         let mut child = match spawn(&mut cmd) {
@@ -468,7 +453,7 @@ fn run_with(args: &[String]) -> Result<(), Stop> {
     let session = Session {
         format: response_format(&o)?,
         tags: tags(&var("AGENT_QUEUE_ITEM")),
-        scratch: Scratch::new()?,
+        scratch: scratch()?,
         o: &o,
     };
     let mut msgs: Vec<Msg> = Vec::new();

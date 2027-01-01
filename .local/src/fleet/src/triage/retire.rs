@@ -107,7 +107,7 @@ pub(super) fn backfill(board: &str, dry: bool, rows: &mut [(String, Row)]) {
         // matches board_upsert's pass key (fix.runner:gc+is, never fix.runner:gc+is+)
         let key = &r.text[span.0..span.1];
         let key = key.strip_suffix(' ').unwrap_or(key).to_string();
-        let Some(id) = r.id().map(str::to_string) else {
+        let Some(id) = r.id() else {
             say(WRITER, &format!("backfill: no id on {key}"));
             continue;
         };
@@ -381,7 +381,7 @@ pub(super) fn retire(c: &Ctx, s: &Snap) -> u32 {
         let Some(id) = r.id() else { continue };
         let watch = c.routes.key_watch(&key);
         let scope = if scope == "-" { "" } else { scope.as_str() };
-        if rd.live.contains(&key) || group_live(s, id, &rd.live) {
+        if rd.live.contains(&key) || group_live(s, &id, &rd.live) {
             continue;
         }
         // a watch row stays while red with no since, or until its watch reads OK past TRIAGE_CLEAR_HOLD
@@ -401,7 +401,7 @@ pub(super) fn retire(c: &Ctx, s: &Snap) -> u32 {
         if c.dry {
             println!("retire: {key}");
             retired += 1;
-        } else if close(c.board, scope, id, raw, &key, t) {
+        } else if close(c.board, scope, &id, raw, &key, t) {
             retired += 1;
         }
     }

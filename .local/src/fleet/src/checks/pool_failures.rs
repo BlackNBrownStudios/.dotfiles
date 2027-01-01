@@ -31,6 +31,7 @@ use std::time::Instant;
 
 use crate::release_state::scope;
 use agent_core::files::{append, report_write, with_suffix};
+use agent_core::scratch::RunDir;
 
 const TOOL: &str = "pool-test-failures";
 const WORKFLOW: &str = "test.yml"; // the pool repo's test workflow, the runs this reads
@@ -511,56 +512,31 @@ fn drop_ledger() -> i32 {
     0
 }
 
-/// This run's scratch dir, `${TMPDIR:-/tmp}/<tool>.XXXXXX` with a pid file, as scratch.sh's
-/// scratch_open makes it: removed when the sync returns, and the dirs a kill left this tool are
-/// removed by the next open (scratch_sweep).
+/// This run's scratch dir, `${TMPDIR:-/tmp}/<tool>.<pid>.<n>` with a pid file: removed when the sync
+/// returns, and the dirs a kill left this tool are removed by the next open (scratch_sweep).
 struct Scratch {
-    root: PathBuf,
+    root: RunDir,
     n: std::cell::Cell<u32>,
 }
 
 impl Scratch {
     fn open(tool: &str) -> Option<Scratch> {
-        use std::hash::{BuildHasher, RandomState};
-        use std::os::unix::fs::DirBuilderExt;
         let tmp = PathBuf::from(fleet_base::var_or("TMPDIR", "/tmp"));
-        const ALNUM: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-        // mechanism: a few names, as mktemp tries, before a clash is a failure
-        for _ in 0..8 {
-            let mut h = RandomState::new().hash_one(std::process::id());
-            let suffix: String = (0..6) // mechanism: mktemp's XXXXXX, which scratch_sweep matches
-                .map(|_| {
-                    let c = ALNUM[(h % ALNUM.len() as u64) as usize] as char;
-                    h /= ALNUM.len() as u64;
-                    c
-                })
-                .collect();
-            let root = tmp.join(format!("{tool}.{suffix}"));
-            match fs::DirBuilder::new().mode(0o700).create(&root) {
-                Ok(()) => {
-                    if fs::write(root.join("pid"), format!("{}\n", std::process::id())).is_err() {
-                        let _ = fs::remove_dir_all(&root);
-                        return None;
-                    }
-                    let s = Scratch {
-                        root,
-                        n: std::cell::Cell::new(0),
-                    };
-                    s.sweep(&tmp, tool);
-                    return Some(s);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(_) => return None,
-            }
-        }
-        None
+        let root = RunDir::under(&tmp, tool).ok()?;
+        fs::write(root.join("pid"), format!("{}\n", std::process::id())).ok()?;
+        let s = Scratch {
+            root,
+            n: std::cell::Cell::new(0),
+        };
+        s.sweep(&tmp, tool);
+        Some(s)
     }
 
     /// The scratch dirs of `tool` a kill left: this user's, whose pid file names a process that is
     /// gone. A dir with no pid file is kept (a run inside its open).
     fn sweep(&self, tmp: &Path, tool: &str) {
         use std::os::unix::fs::MetadataExt;
-        let Ok(me) = fs::metadata(&self.root).map(|m| m.uid()) else {
+        let Ok(me) = fs::metadata(&*self.root).map(|m| m.uid()) else {
             return;
         };
         let Ok(rd) = fs::read_dir(tmp) else { return };
@@ -568,11 +544,14 @@ impl Scratch {
         for e in rd.flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
-            let ours = name
-                .strip_prefix(&prefix)
-                .is_some_and(|s| s.chars().count() == 6);
+            // `<pid>.<n>` is a RunDir's name; six characters is the mktemp name an older run made
+            let ours = name.strip_prefix(&prefix).is_some_and(|s| {
+                s.chars().count() == 6
+                    || s.split_once('.')
+                        .is_some_and(|(a, b)| a.parse::<u32>().is_ok() && b.parse::<u32>().is_ok())
+            });
             let mine = fs::metadata(&p).is_ok_and(|m| m.is_dir() && m.uid() == me);
-            if !ours || !mine || p == self.root {
+            if !ours || !mine || p == *self.root {
                 continue;
             }
             let pid = fs::read_to_string(p.join("pid")).unwrap_or_default();
@@ -590,12 +569,6 @@ impl Scratch {
         self.n.set(n);
         let d = self.root.join(format!("tmp.{n}"));
         fs::create_dir(&d).ok().map(|()| d)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 

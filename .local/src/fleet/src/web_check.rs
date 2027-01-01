@@ -21,6 +21,7 @@
 //! Env: AGENT_WEB_DEPLOY_CHECK_CONF (the conf), AGENT_WEB_SHOT (the agent-web-shot to run, default
 //! this checkout's), AGENT_AUDIT_LOG (the audit log, default actions.jsonl in the audit store).
 
+use agent_core::scratch::RunDir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -168,19 +169,8 @@ fn shot(local: Option<&Path>, budget: u64, secs: Option<u64>, tmp: &Path) -> Sho
 }
 
 /// A temp dir of the check's own under /tmp, removed when dropped.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(prefix: &str) -> Option<TempDir> {
-        let p = PathBuf::from(format!("/tmp/{prefix}.{}", std::process::id()));
-        std::fs::create_dir(&p).ok().map(|()| TempDir(p))
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn temp_dir(prefix: &str) -> Option<RunDir> {
+    RunDir::under(Path::new("/tmp"), prefix).ok()
 }
 
 pub mod deploy {
@@ -259,7 +249,7 @@ pub mod deploy {
 
     pub fn run(_args: &[String]) -> i32 {
         let local = fleet_base::checkout::local().ok();
-        let Some(tmp) = TempDir::new("agent-web-deploy-check") else {
+        let Some(tmp) = temp_dir("agent-web-deploy-check") else {
             return die("cannot make a temp dir in /tmp");
         };
         let conf = conf_path(local.as_deref());
@@ -280,7 +270,7 @@ pub mod deploy {
         }
         let (mut rc, mut summary) = (0, Vec::new());
         for (name, budget) in [("cold", cold), ("warm", warm)] {
-            let s = shot(local.as_deref(), budget, None, &tmp.0);
+            let s = shot(local.as_deref(), budget, None, &tmp);
             if !s.out.is_empty() {
                 println!("{}", s.out);
             }
@@ -341,11 +331,11 @@ pub mod seat {
             unread.push(format!("no numeric WARM_MS in {}", conf.display()));
             return;
         };
-        let Some(tmp) = TempDir::new("agent-web-seat") else {
+        let Some(tmp) = temp_dir("agent-web-seat") else {
             unread.push("cannot make a temp dir in /tmp".into());
             return;
         };
-        let s = shot(local, warm, Some(SHOT_SECS), &tmp.0);
+        let s = shot(local, warm, Some(SHOT_SECS), &tmp);
         let n = s.timed_count();
         if s.rc == 0 && n > 0 {
             println!("tabs: {n} under {warm} ms, slowest {}", s.slowest);

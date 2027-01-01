@@ -10,7 +10,8 @@
 //!
 //! Both belong to the whole process, so a call is made while no other thread prints, reads the
 //! environment or makes one: the command-line tools, never hub-core's threads, whose reads are kept
-//! by queue/hub.rs.
+//! by queue/hub.rs. A thread that runs beside one says through `said::kept`, and its starter prints
+//! the lines (dispatch/roundtail.rs `Tails`).
 
 use std::ffi::OsString;
 use std::fs::File;

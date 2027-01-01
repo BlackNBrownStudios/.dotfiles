@@ -522,7 +522,7 @@ pub(super) fn members_of(rows: &[Row]) -> Result<String, String> {
     let ids: Vec<String> = rows
         .iter()
         .filter(|r| r.origin == WRITER)
-        .filter_map(|r| r.id().map(str::to_string))
+        .filter_map(Row::id)
         .collect();
     if ids.is_empty() {
         return Ok(String::new());

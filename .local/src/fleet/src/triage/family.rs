@@ -6,6 +6,7 @@
 use super::upsert::Row;
 use super::WRITER;
 use crate::bench::findings_text::field as col;
+use agent_core::sheet_rows::row_id;
 use fleet_base::clock::jq_epoch;
 use fleet_base::json::{self, Value};
 use std::collections::HashSet;
@@ -319,26 +320,7 @@ pub(super) fn key_row_id(rows: &[Row], key: &str) -> Option<String> {
     let c = fleet_store::board_keys::key_cause(key)?;
     rows.iter()
         .filter(|r| r.cause == c && r.origin == WRITER)
-        .find_map(|r| r.id().map(str::to_string))
-}
-
-/// The first `id:([a-z]+-[0-9]+)` of a raw row.
-pub(super) fn row_id(raw: &str) -> Option<&str> {
-    let mut from = 0;
-    while let Some(at) = raw[from..].find("id:").map(|a| a + from + 3) {
-        from = at;
-        let rest = &raw[at..];
-        let lower = rest
-            .find(|c: char| !c.is_ascii_lowercase())
-            .unwrap_or(rest.len());
-        let digits = rest[lower..].strip_prefix('-').map_or(0, |d| {
-            d.find(|c: char| !c.is_ascii_digit()).unwrap_or(d.len())
-        });
-        if lower > 0 && digits > 0 {
-            return Some(&rest[..lower + 1 + digits]);
-        }
-    }
-    None
+        .find_map(Row::id)
 }
 
 /// row_in_hand: a live item (not done) holds the row its id names (`.row` that id or ending `:<id>`), or the
@@ -593,7 +575,9 @@ mod tests {
         assert!(in_hand(&items, "- [/] x <!-- id:ar-12 -->"));
         assert!(!in_hand(&items, "- [/] x <!-- id:ar-13 -->"));
         assert!(in_hand(&items, "- [/] x"));
-        assert_eq!(row_id("id:AR-1 id:ar-x id:ar-77z"), Some("ar-77"));
+        // only the marker's whole id counts: a near id, or one in the row's words, names no row
+        assert!(in_hand(&items, "- [/] x <!-- id:ar-13z -->"));
+        assert!(in_hand(&items, "- [/] x id:ar-13 <!-- id:ar-12 -->"));
     }
 
     #[test]

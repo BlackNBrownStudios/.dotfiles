@@ -516,6 +516,8 @@ mod outage_tests;
 mod queue_end;
 #[cfg(test)]
 mod queued;
+#[cfg(test)]
+mod red_end;
 
 #[cfg(test)]
 mod tests {
