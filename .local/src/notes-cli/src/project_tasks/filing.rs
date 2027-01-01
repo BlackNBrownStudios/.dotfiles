@@ -321,11 +321,6 @@ impl Writer {
         self.person
     }
 
-    /// Whether a session, queue item or runner writes: what the human sheet's door holds.
-    pub(crate) fn is_automated(&self) -> bool {
-        self.automated
-    }
-
     /// Whether `row` is fleet-dispatch's verify of a landed epic ([`crate::gate::verify_check`]),
     /// which the evidence gate admits: only from that runner's own shell ([`EPIC_VERIFIER`]), so
     /// neither a session, another runner nor the row's title can claim it.
