@@ -457,6 +457,14 @@ fn was_filed(plan: &str, filed: &str) -> bool {
     std::fs::read(filed).is_ok_and(|b| filed_covers(&String::from_utf8_lossy(&b), plan))
 }
 
+/// The [`carrying`] rows hold `plan`: one names it, or, once it was filed, each open phase has one
+/// ([`phases_rowed`]).
+fn rows_hold(plan: &str, filed: &str, rows: &[Value]) -> bool {
+    let lines: Vec<String> = rows.iter().map(row_line).collect();
+    let ids: HashSet<String> = rows.iter().map(|r| text_at(r, "id")).collect();
+    row_names(plan, &lines) || (was_filed(plan, filed) && phases_rowed(plan, &ids))
+}
+
 /// A plan [`unfiled`] counts, by its newest approval.
 pub struct Unfiled {
     pub plan: String,
@@ -567,15 +575,9 @@ pub fn unfiled(
         return Some(Vec::new());
     }
     let rows = carrying(&f.board(&CARRY_FLAGS.map(String::from))?)?;
-    let ids: HashSet<String> = rows.iter().map(|r| text_at(r, "id")).collect();
-    let rows: Vec<String> = rows.iter().map(row_line).collect();
     let mut out: Vec<Unfiled> = lost
         .into_iter()
-        .filter(|(e, _)| {
-            let plan = text_at(e, "plan");
-            let held = was_filed(&plan, filed) && phases_rowed(&plan, &ids);
-            !row_names(&plan, &rows) && !held
-        })
+        .filter(|(e, _)| !rows_hold(&text_at(e, "plan"), filed, &rows))
         .map(|(e, why)| {
             let plan = text_at(&e, "plan");
             let why = why.unwrap_or_else(|| {
