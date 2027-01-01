@@ -1,15 +1,16 @@
-//! A public PR that deletes a command home-config still runs waits for the home-config change (ar-13224).
+//! A public PR that deletes a file home-config still runs waits for the home-config change (ar-13224).
 //! Why: #8108 deleted `.local/bin/git-credential-forgejo` while the fleet-worker role wrote that path into every Forgejo
 //! clone's git config, so each fetch on a worker failed from the pull on and fleet-roster-fetch.service with it
 //! (2027-01-01). #7570 had deleted `.config/shared-hooks/project-name.sh` under the same role a day before. `calls` read
 //! the private repo only. home-config is no stowed half of this repo: its roles and units run on the fleet's hosts from
 //! its own Forgejo default branch, so that branch is read here, by `git grep` in the checkout the project map names, and
-//! only when the landing deletes a command.
+//! only when the landing deletes a file. Any file counts, not only a command: the same role runs
+//! `.dotfiles/tests/bootstrap.sh`, which no command dir holds (ar-13441).
 
 use agent_core::forge::remote::git_cmd;
 use agent_core::names::basename;
 
-use super::calls::{calls, is_doc, shell};
+use super::calls::{calls, command, is_doc, shell};
 use super::{cut, die, fail, git, Conf, Ctx, Gate};
 
 /// The home-config checkout and the ref its roles ship from (`<remote>/<branch>`); None when the map names no checkout.
@@ -22,22 +23,34 @@ pub(super) fn checkout() -> Option<(String, String)> {
     Some((hc, rf))
 }
 
-/// Refuses while home-config calls a CHANGED command path that neither the tree that lands, LANDED, nor private main,
-/// PRIVATE, has. Its branch is fetched live, else read as last fetched with a line saying so, as private main is. No
-/// checkout, or one that cannot be read, refuses: it never passes unchecked.
-pub(super) fn held(
-    c: &Ctx,
-    conf: &Conf,
-    changed: &[String],
-    (landed, private): (&str, &str),
-) -> Gate {
-    let has = |dir: &str, rev: &str, p: &str| {
-        git(&["-C", dir, "cat-file", "-e", &format!("{rev}:{p}")]).is_ok()
+/// A file the landing deletes.
+struct Lost<'a> {
+    path: &'a str,
+    /// Whether `$HOME` loses it too: a command (`calls::command`) the private repo does not have either. Any other file
+    /// is gone from the public checkout alone, so only its `.dotfiles/` path names it.
+    home: bool,
+}
+
+/// Refuses while home-config calls a file of GONE, the paths the landing deletes, with PRIVATE the private main whose
+/// command of the same path still serves `$HOME`. Its branch is fetched live, else read as last fetched with a line
+/// saying so, as private main is. No checkout, or one that cannot be read, refuses: it never passes unchecked.
+pub(super) fn held(c: &Ctx, conf: &Conf, gone: &[String], private: &str) -> Gate {
+    let kept = |p: &str| {
+        git(&[
+            "-C",
+            &conf.private,
+            "cat-file",
+            "-e",
+            &format!("{private}:{p}"),
+        ])
+        .is_ok()
     };
-    let lost: Vec<&str> = changed
+    let lost: Vec<Lost> = gone
         .iter()
-        .map(String::as_str)
-        .filter(|p| !has(&conf.dir, landed, p) && !has(&conf.private, private, p))
+        .map(|path| Lost {
+            path,
+            home: command(path) && !kept(path),
+        })
         .collect();
     if lost.is_empty() {
         return Ok(());
@@ -45,7 +58,7 @@ pub(super) fn held(
     let pr = &c.pr;
     let Some((hc, rf)) = (conf.home_config)() else {
         // gate: al-overlay-gate
-        return die(format!("overlay: #{pr} deletes {} and the project map names no home-config checkout here to read for callers; land it from a machine that has one", lost.join(", ")));
+        return die(format!("overlay: #{pr} deletes {} and the project map names no home-config checkout here to read for callers; land it from a machine that has one", gone.join(", ")));
     };
     let fetched = crate::hosts::fetch_into(&hc, &rf, conf.fetch_timeout);
     // gate: none
@@ -66,7 +79,7 @@ pub(super) fn held(
     let found = callers(&hc, &rev, &lost)?;
     if found.is_empty() {
         conf.say(format!(
-            "overlay: home-config {} calls none of the {} command(s) #{pr} deletes",
+            "overlay: home-config {} calls none of the {} file(s) #{pr} deletes",
             cut(&rev),
             lost.len()
         ));
@@ -81,7 +94,7 @@ pub(super) fn held(
 }
 
 /// One line for each file of REV in the checkout HC that calls a LOST path.
-fn callers(hc: &str, rev: &str, lost: &[&str]) -> Gate<Vec<String>> {
+fn callers(hc: &str, rev: &str, lost: &[Lost]) -> Gate<Vec<String>> {
     let mut out = Vec::new();
     for rel in naming(hc, rev, lost)? {
         if is_doc(&rel) {
@@ -94,17 +107,24 @@ fn callers(hc: &str, rev: &str, lost: &[&str]) -> Gate<Vec<String>> {
         out.extend(
             lost.iter()
                 .filter(|p| text.lines().any(|l| runs(l, p, by_name)))
-                .map(|p| format!("  home-config {rel} runs {p}")),
+                .map(|p| format!("  home-config {rel} runs {}", p.path)),
         );
     }
     Ok(out)
 }
 
-/// The files of REV that hold the file name of a LOST path anywhere, which [`runs`] then reads line by line.
-fn naming(hc: &str, rev: &str, lost: &[&str]) -> Gate<Vec<String>> {
+/// The files of REV that hold a LOST path as [`runs`] can find it (a command by its file name) anywhere, each then read line by line.
+fn naming(hc: &str, rev: &str, lost: &[Lost]) -> Gate<Vec<String>> {
+    let names: Vec<String> = lost
+        .iter()
+        .map(|p| match p.home {
+            true => basename(p.path).to_string(),
+            false => checkout_path(p.path),
+        })
+        .collect();
     let mut args = vec!["grep", "-z", "-l", "-I", "-F"];
-    for p in lost {
-        args.extend(["-e", basename(p)]);
+    for n in &names {
+        args.extend(["-e", n.as_str()]);
     }
     args.extend([rev, "--"]);
     let why = match fleet_base::output(&mut git_cmd(hc, &args)) {
@@ -127,12 +147,22 @@ fn naming(hc: &str, rev: &str, lost: &[&str]) -> Gate<Vec<String>> {
     )
 }
 
-/// Whether LINE runs PATH: by its whole path in any file, and by its bare name in a shell script (BY_NAME), which finds a
-/// `.local/bin` command on PATH; a lib, a hook or a tool's own script is only ever named by path. A `//` line is a
-/// comment in the configs that have them, and a `raw/commit/<sha>` URL reads a pinned tree, which a deletion never moves.
-fn runs(line: &str, path: &str, by_name: bool) -> bool {
+/// PATH as home-config names it in the public checkout (`$HOME/.dotfiles/<path>`).
+fn checkout_path(path: &str) -> String {
+    format!(".dotfiles/{path}")
+}
+
+/// Whether LINE runs LOST: by its `.dotfiles/` path in any file, and one `$HOME` loses too by its whole path in any file
+/// or its bare name in a shell script (BY_NAME), which finds a `.local/bin` command on PATH; a lib, a hook or a tool's
+/// own script is only ever named by path. A `//` line is a comment in the configs that have them, and a
+/// `raw/commit/<sha>` URL reads a pinned tree, which a deletion never moves.
+fn runs(line: &str, lost: &Lost, by_name: bool) -> bool {
     if line.trim_start().starts_with("//") || line.contains("/raw/commit/") {
         return false;
+    }
+    let path = lost.path;
+    if !lost.home {
+        return calls(line, &checkout_path(path), false);
     }
     calls(line, path, false)
         || by_name && path.starts_with(".local/bin/") && calls(line, basename(path), false)
@@ -142,18 +172,26 @@ fn runs(line: &str, path: &str, by_name: bool) -> bool {
 mod tests {
     use super::*;
 
-    const TOOL: &str = ".local/bin/git-credential-forgejo";
+    const TOOL: Lost = home(".local/bin/git-credential-forgejo");
+
+    const fn home(path: &str) -> Lost<'_> {
+        Lost { path, home: true }
+    }
 
     #[test]
     fn a_whole_path_is_a_call_in_any_file_and_a_bare_name_only_in_a_shell_script() {
         // The line ar-13224 was: a role's yaml naming the helper by path.
         let role = "      '{{ ansible_env.HOME }}/.dotfiles/.local/bin/git-credential-forgejo'";
-        assert!(runs(role, TOOL, false));
-        assert!(runs("git-credential-forgejo get", TOOL, true));
-        assert!(!runs("name: git-credential-forgejo", TOOL, false));
+        assert!(runs(role, &TOOL, false));
+        assert!(runs("git-credential-forgejo get", &TOOL, true));
+        assert!(!runs("name: git-credential-forgejo", &TOOL, false));
         // A lib is sourced by path, so its bare name in a script is another file.
-        assert!(!runs(". ./prom.sh", ".local/lib/prom.sh", true));
-        assert!(runs(". ~/.local/lib/prom.sh", ".local/lib/prom.sh", true));
+        assert!(!runs(". ./prom.sh", &home(".local/lib/prom.sh"), true));
+        assert!(runs(
+            ". ~/.local/lib/prom.sh",
+            &home(".local/lib/prom.sh"),
+            true
+        ));
     }
 
     #[test]
@@ -164,7 +202,26 @@ mod tests {
             "  - .local/bin/git-credential-forgejo-old",
             "curl https://git/o/.dotfiles/raw/commit/$SHA/.local/bin/git-credential-forgejo",
         ] {
-            assert!(!runs(line, TOOL, true), "{line}");
+            assert!(!runs(line, &TOOL, true), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_file_only_the_checkout_loses_is_named_by_its_dotfiles_path_alone() {
+        // ar-13441: the fleet-worker role runs the harness script from the checkout.
+        let harness = Lost {
+            path: "tests/bootstrap.sh",
+            home: false,
+        };
+        let role = "  command: \"{{ ansible_env.HOME }}/.dotfiles/tests/bootstrap.sh\"";
+        assert!(runs(role, &harness, false));
+        for other in [
+            "run: tests/bootstrap.sh",
+            "~/.dotfiles-private/tests/bootstrap.sh",
+            "bootstrap.sh --all",
+            "~/.dotfiles/tests/bootstrap.sh.bak",
+        ] {
+            assert!(!runs(other, &harness, true), "{other}");
         }
     }
 }

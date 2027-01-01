@@ -620,9 +620,49 @@ fn a_head_that_deletes_a_command_home_config_still_runs_is_refused_until_its_bra
     f.home_config_has("scripts/sweep", "#!/bin/sh\ntrue\n");
     let said = f.passed();
     assert!(
-        said.contains("calls none of the 1 command(s) #42 deletes"),
+        said.contains("calls none of the 1 file(s) #42 deletes"),
         "{said}"
     );
+}
+
+#[test]
+fn a_head_that_deletes_a_file_home_config_runs_from_the_checkout_is_refused_naming_the_task() {
+    // ar-13441: the fleet-worker role runs tests/bootstrap.sh, which is in no command dir, so its deletion passed.
+    let mut f = Fx::new("ov-infra-checkout");
+    f.private_main("a\nb\n");
+    f.head_deletes("tests/bootstrap.sh", TOOL);
+    let task = "ansible/roles/fleet-worker/tasks/main.yml";
+    f.home_config_has(
+        task,
+        "  command: \"{{ ansible_env.HOME }}/.dotfiles/tests/bootstrap.sh\"\n",
+    );
+    // Its own tests/bootstrap.sh is another file.
+    f.home_config_has("scripts/ci", "#!/bin/sh\ntests/bootstrap.sh\n");
+    let why = f.refused();
+    assert!(
+        why.contains(&format!("home-config {task} runs tests/bootstrap.sh")),
+        "{why}"
+    );
+    assert!(!why.contains("scripts/ci"), "{why}");
+    f.home_config_has(task, "  command: \"true\"\n");
+    f.passed();
+}
+
+#[test]
+fn a_command_moved_to_the_private_repo_is_refused_while_home_config_runs_it_from_the_checkout() {
+    let mut f = Fx::new("ov-infra-moved");
+    f.private_main("a\nb\n");
+    f.private_main_has(".local/bin/tool", TOOL);
+    f.head_deletes(".local/bin/tool", TOOL);
+    f.home_config_has(ROLE, HELPER);
+    // $HOME still has it, from the private repo.
+    f.home_config_has("scripts/sweep", "#!/bin/sh\ntool --all\n");
+    let why = f.refused();
+    assert!(
+        why.contains(&format!("home-config {ROLE} runs .local/bin/tool")),
+        "{why}"
+    );
+    assert!(!why.contains("scripts/sweep"), "{why}");
 }
 
 #[test]
@@ -655,7 +695,7 @@ fn an_unreachable_home_config_forge_reads_the_branch_as_last_fetched_and_says_so
 }
 
 #[test]
-fn a_head_that_deletes_no_command_never_reads_home_config() {
+fn a_head_that_deletes_no_file_never_reads_home_config() {
     let mut f = Fx::new("ov-infra-unread");
     f.private_main("a\nb\n");
     f.tweak = |conf| {

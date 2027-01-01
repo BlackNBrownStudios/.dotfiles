@@ -67,7 +67,7 @@ pub(super) fn changed(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
 
 /// Whether the repo path REL is a command a private file can run: a file right in one of COMMANDS, or at any depth
 /// under SRC, not a doc.
-fn command(rel: &str) -> bool {
+pub(super) fn command(rel: &str) -> bool {
     COMMANDS.iter().any(|d| {
         rel.strip_prefix(d)
             .is_some_and(|n| !n.is_empty() && (*d == SRC || !n.contains('/')) && !is_doc(n))
