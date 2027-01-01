@@ -39,6 +39,7 @@ Sessions are split across tmux servers, one per socket (`hub`, `lab`, ... see `t
 - `names.rs`: worktree basename, row label, pane title without its glyph (the project is `project_map::project_for_path`)
 - `paths.rs`: the one accessor for the state home (`state_home` and `state_dir` for XDG-following writers, `home_state` and `home_state_dir` for writers that join `$HOME/.local/state`, each with its env override as an argument), the store file suffixes (`MD`, `JSON`, `JSONL`, `stem(name, ext)`, `strip_suffix`, `has_suffix`) and the project registry path (`map_path`, from `project-map`). hub-core, agent-web and the panel read these here and join no `.local/state` or match no store suffix by hand
 - `seglog.rs`: an append-only `~/.agent` log kept as segments, one live file per machine sealed at a cap, so a store commit holds one small file; the shell calls it as `agent-core seglog append|read|adopt PATH`
+- `host.rs`: this machine's name (`host_name`, `short_name`) and its fleet name (`this_host`), which a log segment carries
 - `send.rs`: type a message into a Claude pane (`agent-panel send`)
 - `vocab.rs`: the bucket vocabulary state.json carries (`vocab`): the bucket order and which are in progress
 - `fmt.rs`: how a number reads on every surface (money, tokens, durations, ages, plurals), the `number-formatters` Owners row; here because the panel, notes, hub-core, the hub TUI and agent-web all build from this crate, so none takes a new dependency to reach it
