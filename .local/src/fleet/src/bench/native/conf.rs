@@ -77,7 +77,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ),
     ("BENCH_LESSONS_CMD", "outcome_lessons"),
     ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
-    ("BENCH_PROJECT_DIRS_CMD", "notes projects --dirs --json"),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
     ("BENCH_BOARD_IDS_CMD", "notes board --json"),
     ("BENCH_UPSERT_LOCK_WAIT", "120"),
@@ -197,6 +196,8 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
 
 /// The settings the entry has no line for, as nothing in bash reads them.
 pub const OWN_DEFAULTS: &[(&str, &str)] = &[
+    // + a project: each project's name, profile and dir, all the epics page needs of it
+    ("BENCH_PROJECT_DIRS_CMD", "notes projects --dirs --json"),
     // the sample verb (sample_run.rs). Given <state file> <now>: the live session rows, or status 1
     // and why the document is stale or missing; not a --write pass of its own (ar-6797)
     ("BENCH_SESSIONS_CMD", "agent-core state rows"),
