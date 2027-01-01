@@ -55,6 +55,47 @@ fn a_queue_base_enqueues_through_the_queue_and_admin_or_no_rule_merges_directly(
     );
 }
 
+/// Item ship's landing at PRIORITY on POLICY.
+fn prioritized(s: &Script, policy: &str, priority: &str) -> Land {
+    let mut l = landing(s, policy);
+    l.c.item = "ship".into();
+    l.c.it = fleet_base::json::parse(&format!(r#"{{"priority":"{priority}"}}"#)).unwrap();
+    l
+}
+
+#[test]
+fn only_an_urgent_item_on_a_queue_base_that_is_not_red_goes_first() {
+    for (policy, priority, red, first) in [
+        (QUEUE, "urgent", false, true),
+        (QUEUE, "urgent", true, false),
+        (QUEUE, "high", false, false),
+        ("", "urgent", false, false),
+    ] {
+        let s = Script::new();
+        s.ok(PR_MERGE, "");
+        let mut l = prioritized(&s, policy, priority);
+        l.keep_place = red;
+        l.merge_op();
+        let got = s.log()[0].contains(" --first ");
+        assert_eq!(got, first, "{policy} {priority} red={red}");
+    }
+}
+
+/// A move takes the PR out by the human's login: left out, it must not read as a person's hold, and put back, a later
+/// removal by a person must.
+#[test]
+fn a_move_to_the_front_marks_the_item_first_or_its_dequeue_ours_when_it_was_not_put_back() {
+    let took = "fetch: took #42 out of main's merge queue, to put it back first\n";
+    let put = format!("{took}merge: queued first (urgent): #42 into main\n");
+    for (rc, out, set) in [(6, put.as_str(), "queued_first"), (1, took, "dequeued")] {
+        let s = Script::new();
+        s.on(PR_MERGE, rc, out, "").ok("agent-queue set", "");
+        prioritized(&s, QUEUE, "urgent").merge_op();
+        assert_eq!(s.count("agent-queue set"), 1);
+        assert_eq!(s.count(&format!("agent-queue set ship {set}={HEAD}")), 1);
+    }
+}
+
 /// ar-10351, ar-10224: the queue's conflict verdict (pr-merge exit 3) exits 3 as queue_conflict does, never an exit 1.
 #[test]
 fn a_queue_conflict_verdict_exits_3_and_records_the_conflict() {

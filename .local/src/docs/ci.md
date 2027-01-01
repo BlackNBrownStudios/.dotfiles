@@ -49,7 +49,7 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 - Gates never poll with `gh run watch`; share one cached run list per machine. Why: per-gate polling spent the fleet's API limit.
 - On a GitHub base with a merge queue the queue tests the combined tree and merges it, and nothing merges `main` into a branch except to resolve a conflict. Only the human changes dotfiles' `merge_queue` rule (the table below). Stuck queue: [docs/operations/merge-queue.md](../../../docs/operations/merge-queue.md).
 - `queue-guard` fails a dotfiles queue run on a fork head, and `fast`, `ui`, `rust`, `notes` and `lint` fail at their first step once the group's ref is gone. A cut shard reads red. In a queue run the first red `fast` shard cancels the others. Why: the entries behind it wait for the gate.
-- agent-land on a queue base merges nothing up, enqueues with `gh pr merge --auto`, waits until merged or removed, and while main reads red on one test holds PRs that do not touch it (`red_main_gate`). Behaviour: `.local/src/fleet/src/land/usage.txt`.
+- agent-land on a queue base merges nothing up, enqueues with `gh pr merge --auto` (an urgent item's by a jump), ends once the PR is queued, and while main reads red on one test holds PRs that do not touch it (`red_main_gate`). Behaviour: `.local/src/fleet/src/land/usage.txt`.
 
   | Ruleset key | Value | Why | Change it when |
   | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
   | `max_entries_to_merge`, `min_entries_to_merge`, `min_entries_to_merge_wait_minutes` | 5, 1, 0 | a green PR waits for no other | a merge starts a slow deploy |
   | `check_response_timeout_minutes` | 60 | only a stuck run reaches it | - |
 
-  A jump to the front or a forced merge rebuilds every group in flight, so it is only for the fix or revert that gets `main` green, batched in one `kblab land unjam`.
+  An `urgent` item's PR enters the queue first, still tested; its item's priority is the only way in, and who may set that is [priority.md](priority.md). Why: the wait is the line (115 min median queued to merged, 15 min a green build, 2026-12-31). A forced merge skips the tests, so it is only for the fix or revert that gets `main` green, batched in one `kblab land unjam`. Each rebuilds every group in flight.
 - A base with no queue (Forgejo; private GitHub repos) keeps agent-land's catch-up: a green head lands behind a moved base unless the move touches its lines within `HUNK_NEAR` (`base_touches_head`), which is merged up and re-run (`.local/src/fleet/src/land/run/base/catchup.rs`, `moves.rs`). A guard cut is a red, never a pass.
 - A Forgejo PR run checks out the head alone, so a check against another repo's main merges its base in first (`tests/pr-merge-base.sh`).
 - JSON that grows with a store, log or board reaches jq on stdin (`--slurpfile`, `--rawfile`), never `--argjson` or `--arg`; `--argjson` takes only a value that cannot pass one argv entry (128 KB), marked `# bounded: <why>` (rule 7 of `tests/lint.sh`, `tests/unit/lint_argjson.bats`). Why: past 128 KB the call fails, once as a silent no-op.
