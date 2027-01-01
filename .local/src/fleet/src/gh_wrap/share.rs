@@ -74,8 +74,9 @@ pub(super) fn look(dir: &Path, args: &[String], max_age: Option<i64>) -> Look {
 }
 
 impl Slot {
-    /// Keeps OUT, the answer. One that cannot be written is only not shared.
+    /// Keeps OUT, the answer.
     pub(super) fn keep(&self, out: &[u8]) {
+        // lossy: an answer that cannot be written is only not shared; stderr here is gh's.
         let _ = agent_core::files::replace_stamped(&self.file, out, self.asked);
     }
 }
