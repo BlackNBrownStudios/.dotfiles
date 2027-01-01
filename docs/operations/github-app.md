@@ -88,6 +88,7 @@ awk -F'\t' -v s=$(( $(date +%s) - 3600 )) '$1 >= s && $2 ~ /^user/ { n[$4]++ } E
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| `schedules-fresh` trips, and the sync's journal says the App's budget "is rate limited, backing off" | The App's secondary limit, above, from total load. On 2026-12-31 the reap's PR snap made 2,224 of the host's `pr view` calls in 2 hours (ar-13061) | Count callers in the day's log; read a repo's open PRs in one call with `agent-core forge open`, as the snap does |
 | `gh-app status` prints `off` | No `~/.config/gh-app/fleet.env` | Setup step 6 |
 | Log rows read `user:app-error` | Minting failed: wrong App ID, unreadable key, or no network to api.github.com | `gh-app token <owner>` prints the error |
 | Log rows read `user:app-denied` | GitHub refused the App's token (a missing read permission or an uninstalled App) and the read reran on your token; or the App's budget was spent and a terminal or `GH_RESERVE_CALLERS` read used yours | Add the permission as Read-only in the App's settings and accept it on each installation, or reinstall |
