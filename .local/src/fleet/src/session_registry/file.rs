@@ -265,7 +265,7 @@ mod tests {
     fn a_registry_reads_across_its_segments_and_the_newest_row_wins_not_the_last() {
         let s = Scratch::new("registry-segments");
         let f = segmented(&s);
-        assert_eq!(files(&s.0, "").all().unwrap(), [f.clone()]);
+        assert_eq!(files(&s.0, "").all().unwrap(), std::slice::from_ref(&f));
         let n: Vec<f64> = rows(&f).unwrap().iter().map(|r| r.at("n").f()).collect();
         assert_eq!(n, [2.0, 3.0, 5.0]);
         let all = newest(&s.0, |_| true, |r| r.at("n").as_f64());
