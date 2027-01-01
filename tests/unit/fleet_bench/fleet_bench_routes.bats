@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, fleet-triage routes (the routes ops, src/fleet/src/bench/routes.rs, through lib/core.sh routes_store): the lane a route names, unrouted watches, and the --coverage and --route readers.
+# fleet-bench, fleet-triage routes (the routes ops, src/fleet/src/bench/routes.rs, through the fleet-bench store): the lane a route names, unrouted watches, and the --coverage and --route readers.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 
 load 'common'

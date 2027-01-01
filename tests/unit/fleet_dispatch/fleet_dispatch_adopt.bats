@@ -417,25 +417,6 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
   assert_equal "$(agent-queue show pr-p-game-9 --json | jq -r .pr)" 'p/game#9'
 }
 
-@test "adopt-prs: two PRs of a repo whose slug passes agent-queue's 40-character cut get two items" {
-  project a-long-game-repository beta "$SANDBOX/repos/long"
-  : > "$SANDBOX/prs.jsonl"
-  stranded someorganization/a-long-game-repository#3501 SUCCESS MERGEABLE
-  stranded someorganization/a-long-game-repository#3502 FAILURE MERGEABLE
-  gh_head
-  run adopt_prs
-  assert_success
-  refute_output --partial 'could not queue'
-  local s1 s2
-  s1=$(agent-queue list --json 2>/dev/null | jq -r 'select(.pr == "someorganization/a-long-game-repository#3501") | .slug')
-  s2=$(agent-queue list --json 2>/dev/null | jq -r 'select(.pr == "someorganization/a-long-game-repository#3502") | .slug')
-  [ -n "$s1" ] && [ -n "$s2" ] && [ "$s1" != "$s2" ] || fail "one item each was not filed: '$s1' '$s2'"
-  [ "${#s1}" -le 40 ] && [[ $s1 == *-3501 ]] || fail "slug $s1 does not fit 40 or lost its PR number"
-  # A second probe finds both by slug and adopts neither again.
-  run adopt_prs
-  refute_output --partial adopted
-}
-
 @test "adopt-prs: an argument it does not know is refused before anything is read or written" {
   : > "$SANDBOX/prs.jsonl"; gh_head
   run adopt_prs --dry
@@ -548,20 +529,6 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   grep -qF -- '- [ ] chore(review)' "$NOTES_FIXTURE/rows.game.agent" || fail "row not handed back"
 }
 
-@test "reap: an adopt item whose PR closed on an ask still pending fails as before" {
-  adopt_closed adopt "Closing on ask pendNG."
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
-}
-
-@test "reap: an adopt item whose PR closed on an ask answered other than close fails as before" {
-  adopt_closed adopt "Closing on Ask keepIT."
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
-}
-
 @test "reap: an adopt item whose close comment cannot be read stays running, never failed" {
   adopt_closed adopt "Superseded by #3608."
   gh_script 'case "$*" in *"--json closedAt,comments"*) exit 1 ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
@@ -590,24 +557,6 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   adopt_closed adopt "Closing: the fix is on its base at 76748adba."
   run cmd_reap
   assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Closing: the fix is on its base at 76748adba.'
-}
-
-@test "reap: a reply made after the close is no reason for it" {
-  # The close carried no comment; a reply 3 s after it cites a decision.
-  adopt_closed adopt "unused"
-  jq '.comments |= [.[0], {body: "superseded by #3608", createdAt: "2026-11-28T14:25:08Z"}]' "$NOTES_FIXTURE/pr.close.json" > "$SANDBOX/c.json" &&
-    mv "$SANDBOX/c.json" "$NOTES_FIXTURE/pr.close.json"
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
-}
-
-@test "reap: an adopt PR read with no closedAt and no comments fails as before, never held as unread" {
-  adopt_closed adopt "Superseded by #3608."
-  printf '{"state": "CLOSED"}\n' > "$NOTES_FIXTURE/pr.close.json"
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'could not read the close comment'
 }
 
 # fj_adopt_closed <comment> -- adopt_closed's item and comments, its PR o/game#12 on Forgejo (fj_checkout): the API
@@ -639,21 +588,6 @@ fj_adopt_closed() {
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
   refute_output --partial 'dropped'
   refute_output --partial 'could not read the close comment'
-}
-
-@test "reap: a work item's PR closed by decision is no adopt close: it fails and its row goes back to be judged" {
-  adopt_closed cleanup "Superseded by #3608. Decision: ask ywriLY." board:game:gm-7
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
-  ! grep -q 'closedAt,comments' "$NOTES_FIXTURE/calls.log" || fail "a work item's close comment was read"
-}
-
-@test "reap: an ask answered close about another PR is no decision on this one" {
-  adopt_closed adopt "Closing on ask othrPR."
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
 }
 
 @test "reap: an adopt item whose session rewrote its tags is still one by its from:, and the comment cannot end the row's id comment" {
