@@ -1033,7 +1033,8 @@ notes --profile bnb ptask game --owner agent run gm-9"
   "$AQ" move w1 review
   [ ! -e "$wake" ] || fail "a set or a move to running or review wrote a wake"
   "$AQ" move w1 done --status ok
-  grep -q 'item-moved w1' "$wake" || fail "a close wrote no wake"
+  # the ok close asks for a pull of the rows gated #after/w1, and that ask is the wake's last word (ar-12084)
+  grep -q 'asked: pull w1$' "$wake" || fail "a close wrote no wake: $(cat "$wake" 2>/dev/null)"
   # What the queue asks for wakes a kick too, after its event is written, so that kick finds it.
   "$AQ" add --project game --mode plan --slug p1 "p1"
   grep -q 'asked: start p1$' "$wake" || fail "a start asked for wrote no wake: $(cat "$wake")"

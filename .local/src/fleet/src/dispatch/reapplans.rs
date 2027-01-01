@@ -467,7 +467,7 @@ mod tests {
             "x\nagent-queue: --plan /p/o.md: could not read its Phases checklist: no  Phases #3\n";
         assert_eq!(refusal(out).as_deref(), Some("no  Phases 3"));
         assert_eq!(
-            refusal("agent-queue: cannot hold orphan-p3 on the board"),
+            refusal("agent-queue: game has no board row to file this on"),
             None
         );
     }
