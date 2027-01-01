@@ -9,7 +9,7 @@
 # the policy file (the agent conf's PROMPT) is the one list, so a rule added there is valid
 # here with no code change. A dispatch verdict names one, and naming none of them is an `error`;
 # an ask verdict's rule is derived from its score (agent-ask, judge.rs `derive`). A verdict stays in its subject's store (an ask file's judge_* fields, fleet-dispatch's
-# verdicts.jsonl) and carries judge_call, the id of its line in calls.jsonl; the caller passes it
+# verdicts.d/) and carries judge_call, the id of its line in calls.jsonl; the caller passes it
 # to agentctl-run as AGENTCTL_CALL_ID.
 
 # The policy's criteria by what they do to an ask: a human one that holds sends it to the human,

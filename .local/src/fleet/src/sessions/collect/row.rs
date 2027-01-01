@@ -666,6 +666,11 @@ impl<'a> Row<'a> {
             if !k.is_empty() {
                 fills::prs_fill(p, &gd, &k);
             }
+            let base_reds = if self.is("ci", "FAIL") && self.is("mh", "RED") {
+                health::red_workflows(p, &gd, &cfg.rules)
+            } else {
+                Vec::new()
+            };
             let o = OpenPr {
                 g: self.v("g"),
                 state: self.v("state"),
@@ -676,8 +681,8 @@ impl<'a> Row<'a> {
                 oid: self.v("oid"),
                 chain: self.v("chain"),
                 islugs: dash(self.v("islugs")),
-                health: dash(self.v("mh")),
                 consent: &self.consent_ask(&gd),
+                base_reds: &base_reds,
             };
             let wait = landing::pr_wait(&self.qrow, &o, &k, &p.base(), Path::new(cfg.asks));
             self.set("wait_on", wait);
