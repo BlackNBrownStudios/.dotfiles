@@ -5,6 +5,7 @@
 mod after;
 mod args;
 mod base;
+mod build_wait;
 mod checks;
 mod dry;
 mod finish;
@@ -153,6 +154,8 @@ struct Land {
     turn_spent: bool,
     outage: outage::Outage,
     handoff_off: bool,
+    /// The PR was in the queue when the base read red, so this run leaves it where it is.
+    keep_place: bool,
     /// The PR is proven the item's, so an unmerged end takes its auto-merge off.
     armed: bool,
     /// The folder this run started in, where a fresh run starts too (ar-12589).
@@ -367,6 +370,10 @@ impl Land {
         loop {
             match gate::redmain::gate(&self.c, again, left, self.k.queue_poll, &files) {
                 Err(Stop::Exit(gate::redmain::WAIT)) => {}
+                Err(Stop::Exit(gate::redmain::KEEP)) => {
+                    self.keep_place = true;
+                    return Ok(());
+                }
                 done => return done,
             }
             again = true;

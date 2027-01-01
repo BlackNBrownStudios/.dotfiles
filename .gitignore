@@ -316,6 +316,8 @@ test_notifications.sh
 tests/vendor
 tests/vendor/
 tests/artifacts/
+# The pinned Tilecast archive tests/agent-web/tilecast-schema.sh keeps and CI caches.
+/tests/.tilecast/
 
 # Python bytecode. `python3 -m py_compile` on any tracked script (claude-recall,
 # for one) drops these next to the source, where a `git add -A` will sweep them up.

@@ -4,7 +4,7 @@
 //! stderr; a verdict, a refusal and a failed write go to stderr, where the caller reads its last line.
 //! - `merge HEAD`: merge pinned to HEAD, the full sha (Forgejo answers 409 to a short one), as `Merge` asks. With
 //!   `queue` (a GitHub base with a merge queue, which the landing's branch policy says) it enqueues the PR (`gh pr
-//!   merge --auto`, pinned the same way) and returns once a read finds it in the queue (`entered`): no session waits for
+//!   merge --auto`, pinned the same way; with `first`, an urgent item's, `jump`) and returns once a read finds it in the queue (`entered`): no session waits for
 //!   the queue, and dispatch records the merge or owns a PR the queue drops (`headred::standing`, dispatch/parked.rs). A
 //!   human's `admin` landing bypasses the queue, as GitHub lets it, so a landing never asks `queue` with it. A fork head
 //!   is never enqueued, nor a `--merge` (gate_op merge-method's): the queue squashes by its rule and would flatten the
@@ -22,6 +22,12 @@ use fleet_base::json::{self, Value};
 
 /// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (gate_op merge-conflicted).
 const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the base
+/// GitHub's refusal of a merge whose base moved while it ran. gh merges over GraphQL, so its error has these words and
+/// no HTTP status.
+const BASE_MOVED: &str = "Base branch was modified"; // mechanism: GitHub's wording
+/// GitHub sends no event when it has worked a PR's mergeable state out again after another merge, so a merge it refused
+/// meanwhile is tried again after this wait.
+pub(super) const MERGE_WAIT_S: u64 = 5; // mechanism: the pace of that retry
 
 /// The PR is in its base's merge queue, which merges it with no session.
 pub(super) const QUEUED: i32 = 6; // mechanism: agent-land's exit for a landing that ends with its PR still to merge
@@ -76,7 +82,7 @@ fn pull(ans: &Value) -> &Value {
     ans.at("data").at("repository").at("pullRequest")
 }
 
-const ENTRY_QUERY: &str = "query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { id state mergeable isInMergeQueue autoMergeRequest { enabledAt } } } }";
+const ENTRY_QUERY: &str = "query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { id state mergeable isInMergeQueue mergeQueueEntry { jump position } autoMergeRequest { enabledAt } } } }";
 
 /// What GitHub may merge of the PR with no agent-land run: a queue entry, or an armed auto-merge,
 /// which queues it once its checks pass. Neither for a PR not OPEN.
@@ -85,6 +91,8 @@ pub(super) struct Entry {
     pub(super) id: String,
     pub(super) queued: bool,
     armed: bool,
+    /// Queued by a jump, or with nothing ahead of it: a move to the front gains it nothing.
+    front: bool,
 }
 
 /// The entry verdict on a read, None for an answer that does not say, or names no node id for a PR
@@ -103,7 +111,14 @@ fn entry_verdict(out: &str) -> Option<Entry> {
     };
     let armed = p.at("autoMergeRequest").truthy();
     let id = p.at("id").as_str().unwrap_or_default().to_string();
-    (!id.is_empty() || !(queued || armed)).then_some(Entry { id, queued, armed })
+    let place = p.at("mergeQueueEntry");
+    let front = queued && (place.at("jump").truthy() || place.at("position").as_f64() == Some(1.0));
+    (!id.is_empty() || !(queued || armed)).then_some(Entry {
+        id,
+        queued,
+        armed,
+        front,
+    })
 }
 
 /// The PR's entry now; a failed read is Err with gh's error or the answer.
@@ -241,8 +256,9 @@ pub(super) fn drop_failed(pr: &Pr, base: &str, by: &str, poll: u64) -> Option<St
         if read.as_ref().is_ok_and(|out| merged(out)) {
             return Some(format!("#{n} MERGED into {base} before it could leave the merge queue, its review failed: revert it or land the fix"));
         }
-        let Some(Entry { id, queued, armed }) =
-            read.as_ref().ok().and_then(|out| entry_verdict(out))
+        let Some(Entry {
+            id, queued, armed, ..
+        }) = read.as_ref().ok().and_then(|out| entry_verdict(out))
         else {
             let out = read.unwrap_or_else(|e| e);
             (err, seen) = (lastline(&out).to_string(), false);
@@ -314,6 +330,68 @@ fn entered(pr: &Pr, base: &str, poll: u64) -> (i32, String) {
     (NO_ANSWER, format!("#{n} did not enter {base}'s merge queue in {ENTRY_READS} reads: GitHub reads it out of the queue, so a requirement is unmet; see gh pr checks {n}, then re-run agent-land"))
 }
 
+/// How `jump`'s line starts once it put the PR first, which the landing reads to mark the item (run/main.rs).
+pub(super) const FIRST: &str = "merge: queued first (urgent): #";
+
+/// A step of `jump` the landing marks the item by: LINE on stdout, which shows live and is not kept, and on stderr, which
+/// the landing reads.
+fn mark(line: String) {
+    eprintln!("{line}");
+    emit(line);
+}
+
+/// The PR put at the front of BASE's queue, pinned to HEAD: an urgent item's enqueue. Its queue run tests it like any
+/// other. One queued behind others is taken out first, since GitHub moves no entry; one at the front already stays, so
+/// a re-run restarts no build. One GitHub will not let go keeps its place, and `entered` reads where it stands. False
+/// when GitHub refuses the jump, as it does while a required check is pending: the caller then queues the PR as any
+/// other, so a failed move never leaves it out of the queue.
+fn jump(pr: &Pr, base: &str, head: &str) -> bool {
+    let n = &pr.n;
+    let refused = |out: String| {
+        emit(format!("merge: #{n} could not be put first in {base}'s merge queue ({}), so it is queued as any other PR", lastline(&out)));
+        false
+    };
+    let e = match entry(pr) {
+        Ok(e) => e,
+        Err(out) => return refused(out),
+    };
+    if e.front {
+        emit(format!(
+            "merge: #{n} is at the front of {base}'s merge queue already"
+        ));
+        return true;
+    }
+    if e.id.is_empty() {
+        return true; // merged or closed since the checks
+    }
+    if e.queued {
+        if let Err(out) = mutate(pr, &e.id, DEQUEUE) {
+            emit(format!("merge: #{n} could not be moved to the front of {base}'s merge queue ({}), so it keeps its place", lastline(&out)));
+            return true;
+        }
+        mark(format!(
+            "{TOOK}{n} out of {base}'s merge queue, to put it back first"
+        ));
+    }
+    // An auto-merge left armed would queue it again behind the others.
+    if e.armed {
+        if let Err(out) = mutate(pr, &e.id, DISARM) {
+            emit(format!(
+                "merge: #{n}'s auto-merge was not taken off ({})",
+                lastline(&out)
+            ));
+        }
+    }
+    let first = format!(
+        "enqueuePullRequest(input: {{pullRequestId: $id, jump: true, expectedHeadOid: \"{head}\"}})"
+    );
+    match mutate(pr, &e.id, &first) {
+        Ok(_) => mark(format!("{FIRST}{n} into {base}")),
+        Err(out) => return refused(out),
+    }
+    true
+}
+
 /// A merge as the landing asks it.
 pub(super) struct Merge<'a> {
     /// gh's `--squash`, `--merge` or `--rebase`.
@@ -321,6 +399,8 @@ pub(super) struct Merge<'a> {
     pub(super) base: &'a str,
     /// Through the base's merge queue.
     pub(super) queue: bool,
+    /// At the front of that queue.
+    pub(super) first: bool,
     /// The head is on a fork.
     pub(super) cross: bool,
     /// The human's landing, past the queue.
@@ -365,8 +445,11 @@ pub(super) fn merge(pr: &Pr, head: &str, m: &Merge) -> (i32, String) {
             return (NO_ANSWER, line);
         }
         a.extend(strs(&["--auto", "--match-head-commit", head]));
-        if let Err(out) = gh_text(&a, pr) {
-            return (failed(out), String::new());
+        let jumped = m.first && jump(pr, base, head);
+        if !jumped {
+            if let Err(out) = gh_text(&a, pr) {
+                return (failed(out), String::new());
+            }
         }
         return entered(pr, base, m.poll);
     }
@@ -383,7 +466,13 @@ pub(super) fn merge(pr: &Pr, head: &str, m: &Merge) -> (i32, String) {
         a.push("--admin".into());
     }
     a.extend(strs(&["--match-head-commit", head]));
-    match gh_text(&a, pr) {
+    let mut done = gh_text(&a, pr);
+    if matches!(&done, Err(out) if out.contains(BASE_MOVED)) {
+        emit(format!("merge: {base} moved while #{n} merged, so GitHub refused it: trying once more in {MERGE_WAIT_S}s"));
+        pause(MERGE_WAIT_S);
+        done = gh_text(&a, pr);
+    }
+    match done {
         Ok(_) => (0, String::new()),
         Err(out) => (failed(out), String::new()),
     }
@@ -427,6 +516,7 @@ mod tests {
                 id: id.into(),
                 queued,
                 armed,
+                front: false,
             })
         };
         assert_eq!(

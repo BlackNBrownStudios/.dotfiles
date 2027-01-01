@@ -52,8 +52,7 @@ pub const SHEET_PRIORITIES: [&str; 2] = ["urgent", "high"];
 pub(crate) const ALWAYS: [&str; 3] = ["k3s", "ci", "projects"];
 /// How much of a question or reason a row keeps.
 pub const TEXT_MAX: usize = 160;
-/// How many rows of a list Home shows: a glance, not the list. The TUI folds the rest under "+N
-/// more"; agent-web sends this many rows a Needs you or Proposals page, and ends Running in a link
+/// How many rows of a list Home shows: a glance, not the list. agent-web sends this many rows a Needs you or Proposals page, and ends Running in a link
 /// to all of it on Queue.
 pub const SHOWN: usize = 6;
 /// fleet-state.timer rewrites `state.json` every minute; past this many seconds without a
@@ -347,11 +346,11 @@ impl Need {
         }
     }
 
-    /// Whether the daily Decisions batch lists it, and Needs you and the needs pager leave it
-    /// out: a levelled ask (`levelled`) that holds no board row (`Score::rows`) and no security
-    /// fix (`Score::security`), or a session waiting on a plan approval. What is not a decision
-    /// waits on the human today.
-    pub fn is_decision(&self) -> bool {
+    /// Whether it can wait a day: a levelled ask (`levelled`) that holds no board row
+    /// (`Score::rows`) and no security fix (`Score::security`), or a session waiting on a plan
+    /// approval. Needs you lists and counts it like any row, ranked after the rows that cannot
+    /// wait (`rank_needs`), and it never pages.
+    pub fn can_wait(&self) -> bool {
         match self.kind {
             Kind::Ask => self.levelled() && self.rows() == 0 && !self.security(),
             Kind::Session => self.need == NeedKind::Plan,
@@ -374,14 +373,21 @@ impl Need {
     }
 
     /// Whether the needs pager may page it: an ask that is not levelled and holds a session, a
-    /// queue item, an idle epic or later work, or any other row that is not a decision (a session at a
-    /// dialog, a queue item). A decision waits for the briefing's daily batch. The board rows an
+    /// queue item, an idle epic or later work, or any other row that cannot wait (a session at a
+    /// dialog, a queue item). The board rows an
     /// ask holds count in Needs you but page nothing, so neither test here reads them.
     pub fn pages(&self) -> bool {
         match self.kind {
             Kind::Ask => !self.levelled() && !self.held().is_empty(),
-            _ => !self.is_decision(),
+            _ => !self.can_wait(),
         }
+    }
+
+    /// Whether Take all picks (`agent-ask batch --take`) answers it: an ask levelled below critical
+    /// that carries a recommendation and is no approval or cut (`Ask::bulk_takes`).
+    pub fn takeable(&self) -> bool {
+        self.recommend.as_ref().is_some_and(|r| !r.is_empty())
+            && (self.ask.as_ref()).is_some_and(|a| a.batchable() && a.bulk_takes())
     }
 
     /// Its key, `<kind>:<id>`, as the pages key the rows they have open.
@@ -631,12 +637,8 @@ pub struct Home {
     /// Main red card and the Queue and Alerts tabs can name what they own.
     #[serde(skip)]
     pub routed: Vec<Need>,
-    /// The human's rows that can wait a day (`Need::is_decision`): the briefing's daily Decisions
-    /// batch lists them, and Needs you, its count and the pager never do.
-    #[serde(serialize_with = "need_rows")]
-    pub decisions: Vec<Need>,
     /// The asks the human parked until a date (agent-web's Park button), soonest back first: Needs you's
-    /// Parked part counts them, and none is a row of `needs` or `decisions`. One that came back
+    /// Parked part counts them, and none is a row of `needs`. One that came back
     /// is a pending ask again and is counted there, never here.
     pub parked: Vec<Parked>,
     /// What analysis streams propose, newest first, and their count worded once.
@@ -681,6 +683,18 @@ impl Home {
         }
     }
 
+    /// What Take all picks would answer, one `<pick>: <question> (<project>, ask <id>)` a row, so
+    /// its confirm names every ask before the human answers them all at once.
+    pub fn picks(&self) -> Vec<Shown> {
+        (self.needs.iter().filter(|n| n.takeable()))
+            .map(|n| {
+                let pick = n.recommend.as_ref().map_or("", Shown::full);
+                let (text, project) = (n.text.full(), &n.project);
+                Shown::note(&format!("{pick}: {text} ({project}, ask {})", n.id))
+            })
+            .collect()
+    }
+
     /// The sessions the rows stand for, by tmux target: one at a dialog, or one whose pending ask
     /// is a row, of those the Sessions card counts (`live_sessions`). That card's Need you counts
     /// its rows in this set (`cards::sessions`), so it and the Sessions part are one number.
@@ -708,10 +722,9 @@ impl Home {
 
     /// The Needs you rows that stand for queue item `slug` (each of its pending asks, its session's
     /// dialog), in the list's order and as the pages receive a row, for a surface that lists the
-    /// item and answers it in place (the Flow tab's waiting part); empty when none does. A
-    /// day's decision stands for its item too, listed after the rows to act on now.
+    /// item and answers it in place (the Flow tab's waiting part); empty when none does.
     pub fn needs_for(&self, slug: &str) -> Vec<Value> {
-        (self.needs.iter().chain(&self.decisions))
+        (self.needs.iter())
             .filter(|n| n.queue_item.as_deref() == Some(slug))
             .filter_map(|n| serde_json::to_value(NeedRow::of(n)).ok())
             .collect()
@@ -741,10 +754,8 @@ impl Home {
         let w = self.waiting();
         parts.push((ONLY_YOU, w.human));
         parts.push((SESSIONS, w.sessions));
-        // Every pending ask is in exactly one of Question (the kind split), Decide or Parked
-        // (a test fails when one is in none or two), so the parts add up to the open asks plus
-        // the plans waiting on approval, which Decide also counts (`Need::is_decision`).
-        parts.push((DECIDE, self.decisions.len()));
+        // Every pending ask is in exactly one of Question (the kind split) or Parked (a test
+        // fails when one is in neither or both).
         parts.push((PARKED, self.parked.len()));
         parts
     }
@@ -759,11 +770,6 @@ pub const ONLY_YOU: &str = "Only you";
 /// The Needs you part that counts the sessions its rows stand for (`Waiting::sessions`), the
 /// number the Sessions card's Need you reads; always there, 0 included, like `ONLY_YOU`.
 pub const SESSIONS: &str = "Sessions";
-
-/// The Needs you part that counts the day's decisions (`Home::decisions`): pending asks the judge
-/// levelled below critical and plans waiting on approval. Listed on Home's Decide fold, never in
-/// the headline.
-pub const DECIDE: &str = "Decide";
 
 /// The Needs you part that counts the asks parked until a date (`Home::parked`), kept out of the
 /// headline so a parked ask never pages.
@@ -877,10 +883,10 @@ fn pr_item_failed(i: &Item) -> bool {
 /// [`human_only`] type.
 fn needs_the_human(r: &Row) -> bool {
     r.who() == "human"
-        && r.state == "open"
+        && r.wire.state == "open"
         && !r.held()
-        && SHEET_PRIORITIES.contains(&r.priority.as_str())
-        && r.r#type.as_deref().is_some_and(human_only)
+        && SHEET_PRIORITIES.contains(&r.wire.priority.as_str())
+        && r.wire.r#type.as_deref().is_some_and(human_only)
 }
 
 pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -964,11 +970,11 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
             let board_row = i.board_row();
             let epic = board_row
                 .zip(board)
-                .and_then(|((p, id), f)| f.row(p, id)?.parent.clone());
+                .and_then(|((p, id), f)| f.row(p, id)?.wire.parent.clone());
             let area = board_row
                 .zip(board)
                 .zip(epic.as_deref())
-                .and_then(|(((p, _), f), e)| f.row(p, e)?.area.clone());
+                .and_then(|(((p, _), f), e)| f.row(p, e)?.wire.area.clone());
             let (pr, pr_url) = pr_of(live, i).map_or((None, None), |(l, u)| (Some(l), u));
             let ci = said_lower(live, "ci").filter(|_| pr.is_some());
             Running {
@@ -1034,8 +1040,9 @@ fn ask_need(
 
 /// Whether ask `a` waits on a decision. An audit (`audit_of`, posted before ar-4765) reviews an
 /// answer and the fleet reads it: it stands for its item in `needs` and lists nothing.
+/// A machine wait likewise claims its session and item without asking the human.
 fn has_decision(a: &Value) -> bool {
-    str_of(a, "audit_of").is_empty()
+    str_of(a, "audit_of").is_empty() && a["machine_wait"] != true
 }
 
 /// The queued item ask `a` holds once its session is gone: the one tagged `ask:<id>`, or the one
@@ -1078,11 +1085,13 @@ pub fn needs(
 }
 
 /// `needs`' rows in their final order, each ranked from 1. Stable: equal waits keep their read
-/// order (asks, sessions, sheet rows); conditions last, but a Stopped row first.
+/// order (asks, sessions, sheet rows); conditions after them, but a Stopped row first; then the
+/// rows that can wait (`Need::can_wait`), so none of them pushes down a row that cannot.
 fn rank_needs(mut out: Vec<Need>) -> Vec<Need> {
     out.sort_by_key(|n| {
         (
             n.kind != Kind::Stopped,
+            n.can_wait(),
             n.score.is_none(),
             n.score
                 .as_ref()
@@ -1107,19 +1116,6 @@ fn by_owner(all: Vec<Need>) -> (Vec<Need>, Vec<Need>) {
         }
     }
     (human, agent)
-}
-
-/// The human's rows split into what needs them now and the day's decisions
-/// (`Need::is_decision`), each ranked from 1 like `by_owner`'s lists.
-fn by_decision(human: Vec<Need>) -> (Vec<Need>, Vec<Need>) {
-    let (mut now, mut day): (Vec<Need>, Vec<Need>) =
-        human.into_iter().partition(|n| !n.is_decision());
-    for list in [&mut now, &mut day] {
-        for (i, n) in list.iter_mut().enumerate() {
-            n.rank = i + 1;
-        }
-    }
-    (now, day)
 }
 
 impl Home {
@@ -1259,14 +1255,12 @@ pub fn build(
         h.errors
             .note(format!("{e}, so no human-sheet rows are shown"));
     }
-    let (human, routed) = by_owner(needs(
+    (h.needs, h.routed) = by_owner(needs(
         state,
         queue,
         board.and_then(|b| b.as_ref().ok()),
         infra,
     ));
-    (h.needs, h.decisions) = by_decision(human);
-    h.routed = routed;
     if let Some(q) = queue {
         h.errors.extend(q.errors.iter().cloned());
     }

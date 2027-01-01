@@ -163,6 +163,20 @@ lrow() {
   assert_failure 1  # a deferred read moved no synced_at: 12:00 is past 30 minutes now
 }
 
+@test "a read the gh wrapper holds for the GitHub App's back-off names the App, not the user's reserve (ar-13061)" {
+  game_files
+  runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
+  run "$SUBJECT"
+  assert_success
+  echo "gh: the GitHub App's budget for o is rate limited, backing off until 14:31:27; schedules-sync waits, since only GH_RESERVE_CALLERS and a terminal without a pipe use your token" > "$GHD/defer"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run jq -c '[.repos[].error] | unique' "$STATE"
+  assert_output '["GitHub App budget for o is rate limited, backing off until 14:31:27: waits for it"]'
+  run jq -c '.repos | map_values([.error_shared, .error_reset])' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '{"github:o/game":["app",null],"github:o/empty":["app",null]}'
+}
+
 @test "a pass starts no repo past SCHEDULES_PASS_BUDGET_S: the repos left keep their state, and fail the pass once past 30 minutes (ar-3605)" {
   game_files
   runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
@@ -533,7 +547,10 @@ lrow() {
   run grep -c 'actions/tasks?limit=50&page=1 |' "$FJD/calls"
   assert_output 4
   run grep -c 'pulls?state=all&sort=recentupdate&limit=50&page=1 |' "$FJD/calls"
-  assert_output 1  # the bouncer is known down for the rest of the pass: one try, not four
+  assert_output 0  # the bouncer refuses this machine for the rest of the pass: not asked again
+  SCHEDULES_NOW=1762432800 run "$SUBJECT" runs forgejo:o/fj
+  assert_failure 5
+  assert_output 'ledger down: the proxy in front of Forgejo at fj.test refuses this machine'
   rm "$FJD"/*pulls*.forbid
   : > "$FJD/calls"; rm "$tasks.forbid"; touch "$tasks.403"
   SCHEDULES_NOW=1762432800 SCHEDULES_FJ_GATE_WAIT=0 run "$SUBJECT"
@@ -542,6 +559,43 @@ lrow() {
   refute_output --partial 'proxy'
   run grep -c 'actions/tasks?limit=50&page=1 |' "$FJD/calls"
   assert_output 1
+}
+
+@test "forgejo: a host that is down is one shared cause, asked once a pass; a failed read of a host that is up is the repo's own (ar-13233)" {
+  fj_list o/fj o/last
+  for r in fj last; do
+    fj_page > "$FJD/$(echo "repos/o/$r/actions/tasks?limit=50&page=1" | tr '/?&=' '____')"
+    echo '[]' > "$FJD/$(echo "repos/o/$r/pulls?state=all&sort=recentupdate&limit=50&page=1" | tr '/?&=' '____')"
+  done
+  run "$SUBJECT"
+  assert_success
+  # down: no answer at all. The first read and the health page are the only calls of the pass
+  : > "$FJD/calls"; touch "$FJD/down"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT"  # past 30 minutes, so the pass fails
+  assert_failure 1
+  assert_output --partial 'Connection timed out'
+  run grep -c '^argv:' "$FJD/calls"
+  assert_output 2
+  run grep -c 'https://fj.test/api/healthz' "$FJD/calls"
+  assert_output 1
+  for r in fj last; do
+    SCHEDULES_NOW=1762432800 run "$SUBJECT" runs "forgejo:o/$r"
+    assert_failure 5
+    assert_output 'ledger down: Forgejo at fj.test does not answer'
+  done
+  # down: a proxy answers 502 for it, the health page included
+  rm "$FJD/down" "$FJD"/repos_o_fj_actions_tasks*; echo 502 > "$FJD/fj.test_api_healthz.code"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT" runs forgejo:o/last
+  assert_failure 5
+  # negative control: the host is up, so o/fj's failed read is its own and o/last still syncs
+  echo 200 > "$FJD/fj.test_api_healthz.code"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT" runs forgejo:o/fj
+  assert_failure 1
+  assert_output --partial 'error: 404'
+  SCHEDULES_NOW=1762432800 run "$SUBJECT" runs forgejo:o/last
+  assert_success
 }
 
 @test "forgejo: paging stops at the last sync, leaving out the run the page edge may cut" {

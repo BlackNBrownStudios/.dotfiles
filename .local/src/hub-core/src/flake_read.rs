@@ -151,6 +151,16 @@ pub struct Window {
     pub false_red: u64,
     pub rate: f64,
     pub over: bool,
+    /// The false-red runs, oldest first; empty in a file from before the score named them.
+    pub false_red_runs: Vec<FalseRedRun>,
+}
+
+/// One false-red gate run: its id and the classes that went red in it.
+#[derive(Deserialize, Debug, Default, Clone, PartialEq)]
+#[serde(default)]
+pub struct FalseRedRun {
+    pub run: u64,
+    pub classes: Vec<String>,
 }
 
 /// One repo's score: its table and its gate line.

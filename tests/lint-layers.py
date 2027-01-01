@@ -15,6 +15,10 @@ bash call edges to. A tool's Rust is the module its `module <tool> <dir>...` lin
   `cmd_or("BENCH_X_CMD", "agent-queue")`); only a
   tool with a `module` line counts, as only those are built from the crate. Any direction fails: a tool in the crate calls the code, and up a layer it is the import
   above by another road. A `spawn <from> <to> <max> <row>` line holds the known ones.
+- self: a call of `own_exe(` in a tool's module: the tool running its own binary, which an op or a function of the
+  same crate answers without one. A `self <tool> <max> <row>` line holds the known ones, so a detached refresh or a
+  child that must outlive its caller is a counted line, not a free call. A statement that turns the path into a
+  sibling's (`with_file_name(`) names another binary and is no self run.
 - sourced: a string literal that sources a file (`. "$1"`, `source ~/x.sh`, `. {lib};` in a `format!`) where a shell
   command starts (its start, a new line, after `;`, `&`, `|`, `{`, `(`, `then`, `do` or `else`): the Rust running a
   bash lib's function. A `sourced <tool> <max> <row>` line holds the known ones.
@@ -99,6 +103,7 @@ JQ_DATA = {'runtypes/mod.rs': "a run type's item_match, from the profile",
            'forge_pr/view.rs': "the caller's filter on a Forgejo PR, as gh pr view -q reads it",
            'checks/provider_status/mod.rs': "a provider's relevance test, the roster's jq column"}
 KEYS_AT = re.compile(r'\.(?:join\s*\(|(?:fields|dig)\s*\(\s*&\s*\[)$')  # a file's name, or the first key of a record
+OWN_EXE = re.compile(r'\bown_exe\s*\(')  # the path of this tool's own binary: a spawn of itself
 SPAWN_AT = re.compile(r'(?:Command\s*::\s*new\s*\(|\[|\.join\s*\()$')
 # A `{}` operand counts only when a shell separator follows it: `". {age} ago"` is prose.
 SOURCES = re.compile(r'(?:^|\\n|[\n;&|{(]|\b(?:then|do|else)\b)\s*(?:\.|source)\s+\\?["\']?'
@@ -128,11 +133,16 @@ def test_spans(code):
     return spans, files
 
 
-def edges(text, bins):
+def edges(text, bins, me=None):
     """(kind, line number, target, code before it) per spawn of a binary in bins ({name: tool}) and per sourced lib in a tool file's
-    non-test code; kind is 'spawn' or 'sourced', target the spawned tool or ''."""
+    non-test code; kind is 'spawn', 'sourced' or 'self', target the spawned tool or ''. With `me` (the file's own tool), a call of
+    `own_exe(` is a 'self' edge of `me`: a tool that runs its own binary for what a function call answers."""
     code = rust_code(text)[0]
     spans, _ = test_spans(code)
+    for m in OWN_EXE.finditer(code) if me else ():
+        sibling = '.with_file_name(' in code[m.end():].split(';', 1)[0]
+        if not sibling and not any(a <= m.start() < b for a, b in spans):
+            yield 'self', code.count('\n', 0, m.start()) + 1, me, ''
     for at, body in rust_strings(text):
         if any(a <= at < b for a, b in spans):
             continue
@@ -199,18 +209,18 @@ def base_conf(root, base):
 def stricter(head, old):
     """The conf a change is checked against: the base's, which the head may only tighten, so a PR cannot loosen its
     own check. A tool keeps its base layer and modules (the head adds tools and modules the base lacks); an upward pair
-    counts only when the base has it, at the smaller max, and at 0 when the head deleted its line. Spawn and sourced
+    counts only when the base has it, at the smaller max, and at 0 when the head deleted its line. Spawn, sourced and self
     lines do the same once the base's `ratchet` line names their kind; before that (the PR that adds the kind) the
     head's lines hold."""
     if old is not None:
-        old = {'spawn': {}, 'sourced': {}, 'ratchet': set(), **old}
+        old = {'spawn': {}, 'sourced': {}, 'self': {}, 'ratchet': set(), **old}
     if old is None:
         return head
     layer = {**head['layer'], **old['layer']}
     module = {t: sorted({*head['module'].get(t, []), *old['module'].get(t, [])}) for t in {**head['module'], **old['module']}}
     def tight(kind):
         return {key: (min(cap, head[kind].get(key, (0, row))[0]), row) for key, (cap, row) in old[kind].items()}
-    held = {kind: tight(kind) if kind in old['ratchet'] else head[kind] for kind in ('spawn', 'sourced')}
+    held = {kind: tight(kind) if kind in old['ratchet'] else head[kind] for kind in ('spawn', 'sourced', 'self')}
     return {**head, 'layer': layer, 'module': module, 'upward': tight('upward'), **held,
             'ratchet': head['ratchet'] | old['ratchet']}
 
@@ -245,13 +255,14 @@ def upward_imports(root, base=None):
                     sites.setdefault(('upward', src, dst), []).append(where(n))
             if path in skip:
                 continue
-            for kind, n, dst, _ in edges(text, bins):
+            for kind, n, dst, _ in edges(text, bins, src):
                 sites.setdefault((kind, src, dst), []).append(where(n))
     for (kind, src, dst), found in sorted(sites.items()):
-        cap, row = conf[kind].get(src if kind == 'sourced' else (src, dst), (0, None))
+        cap, row = conf[kind].get(src if kind in ('sourced', 'self') else (src, dst), (0, None))
         if len(found) <= cap:
             continue
         what = (f'{src} (layer {layer[src]}) imports {dst} (layer {layer[dst]})' if kind == 'upward' else
+                f'{src} runs itself as a program (own_exe)' if kind == 'self' else
                 f'{src} runs {dst}, a tool in the crate, as a program' if kind == 'spawn' else
                 f'{src} sources a bash lib from its Rust')
         why = (f'{len(found)} sites against the {cap} its {kind} line allows (row {row})' if row
@@ -283,10 +294,12 @@ def planted_controls():
     still fails its planted edge, and a head adding the spawn kind with its debt passes over a base without it."""
     conf = ('layer 1 agent-queue fleet-store\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
             'module agent-queue queue\nmodule fleet-store store\nmodule agent-ask ask\nmodule claude-acct acct\nmodule fleet-bench bench report\n'
-            'upward agent-queue agent-ask 1 ar-0\nspawn claude-acct agent-queue 1 ar-0\nsourced fleet-bench 1 ar-0\n'
-            'ratchet spawn sourced\n')
+            'upward agent-queue agent-ask 1 ar-0\nspawn claude-acct agent-queue 1 ar-0\nsourced fleet-bench 1 ar-0\nself fleet-bench 1 ar-0\n'
+            'ratchet spawn sourced self\n')
     clean = {'queue/a.rs': 'use crate::ask::set;\n// use crate::bench::x;\nconst S: &str = "crate::acct";\n'
              'const R: &str = r#"crate::bench"#;\nconst C: char = \'"\';\n/* crate::bench /* nested */ crate::acct */\n',
+             'queue/self.rs': 'fn s() { // own_exe()\n}\n#[cfg(test)]\nmod tests {\n    fn t() { let e = own_exe(); }\n}\n',
+             'queue/sib.rs': 'fn s() { let f = own_exe()\n        .map_or_else(|_| x(), |e| e.with_file_name("fleet-forge")); }\n',
              'queue/own.rs': 'fn s() { Command::new("agent-queue"); if t == "agent-ask" {} let w = ["--by", "fleet-bench"];\n'
              '    // Command::new("claude-acct")\n    let j = "jq -r . \\"$1\\""; let d = cmd_or("Q_CMD", "notes board");\n'
              '    let n = ("Q_NAME", "agent-ask list"); s += &format!(". {age} ago"); }\n',
@@ -312,6 +325,7 @@ def planted_controls():
                'spawn-argv': ({'bench/s.rs': 'fn s() { run(&[\n    "agent-ask",\n    "x",\n]); }\n'}, 'fleet-bench runs agent-ask'),
                'spawn-join': ({'queue/j.rs': 'fn s() { dir.join("agent-ask"); }\n'}, 'agent-queue runs agent-ask'),
                'spawn-default': ({'store/d.rs': 'const D: &[(&str, &str)] = &[\n    (\n        "STORE_X_CMD",\n        "timeout 9 agent-ask list",\n    ),\n];\n'}, 'fleet-store runs agent-ask'),
+               'self': ({'queue/me.rs': 'fn s() { let e = crate::front::own_exe()?; Command::new(e); }\n'}, 'agent-queue runs itself'),
                'spawn-cap': ({'acct/s.rs': 'fn s() { Command::new("agent-queue"); }\n'}, 'claude-acct runs agent-queue'),
                'program': ({'ask/w.rs': 'fn w() { Command::new("sleep").arg("5"); }\n'}, f'{SRC}/ask/w.rs:1: runs sleep'),
                'program-argv': ({'clock.rs': 'fn d() { run(&[\n    "date",\n    "-d",\n]); }\n'}, f'{SRC}/clock.rs:2: runs date'),
@@ -328,8 +342,9 @@ def planted_controls():
                 'layer-down': ('up', conf.replace('layer 3 fleet-bench', 'layer 1 fleet-bench')),
                 'max-up': ('cap', conf.replace('agent-ask 1 ar-0', 'agent-ask 9 ar-0')),
                 'spawn-max-up': ('spawn-cap', conf.replace('agent-queue 1 ar-0', 'agent-queue 9 ar-0')),
-                'no-ratchet': ('spawn-cap', conf.replace('agent-queue 1 ar-0', 'agent-queue 9 ar-0').replace('ratchet spawn sourced\n', ''))}
-    before = conf.replace('spawn claude-acct agent-queue 1 ar-0\nsourced fleet-bench 1 ar-0\nratchet spawn sourced\n', '')
+                'no-ratchet': ('spawn-cap', conf.replace('agent-queue 1 ar-0', 'agent-queue 9 ar-0').replace('ratchet spawn sourced self\n', '')),
+                'self-added': ('self', conf + 'self agent-queue 9 ar-0\n')}
+    before = conf.replace('spawn claude-acct agent-queue 1 ar-0\nsourced fleet-bench 1 ar-0\nself fleet-bench 1 ar-0\nratchet spawn sourced self\n', '')
     cases = [('clean', {}, None, None, None), ('clean-base', {}, conf, conf, None),
              ('bootstrap', planted['spawn-cap'][0], before, conf.replace('agent-queue 1 ar-0', 'agent-queue 2 ar-0'), None)]
     cases += [(k, v, None, None, want) for k, (v, want) in planted.items()]

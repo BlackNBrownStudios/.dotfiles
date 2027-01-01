@@ -789,13 +789,15 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
         let rc = project_tasks::intake::file(
             p,
             log,
-            &w.project,
-            &w.text,
-            &l.details,
-            None,
-            w.want.as_deref(),
-            w.lane,
-            &writer,
+            &project_tasks::intake::Intake {
+                name: &w.project,
+                text: &w.text,
+                details: &l.details,
+                to: None,
+                want: w.want.as_deref(),
+                lane: w.lane,
+                writer: &writer,
+            },
             Some(crate::standing::SYSTEMS_BIN),
         );
         match rc

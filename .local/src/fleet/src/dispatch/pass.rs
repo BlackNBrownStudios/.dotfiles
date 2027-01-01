@@ -1012,6 +1012,26 @@ mod tests {
                 "Error: boom"
             ]
         );
+        // the lines fleet-triage says under its own prefix and triage's: a held or rowless watch, a red
+        // an open row covers, a failed row write (ar-10755, ar-11377); its tally names no key
+        let out = "check(watch): nightly tripped since: held\n\
+            triage: check(watch): nightly has no open board row\n\
+            fleet-bench: triage: open row ar-777 covers check(watch): links\n\
+            fleet-bench: triage: check(watch): links has no open board row\n\
+            fleet-bench: add failed for fix(runner): tmp-gc is\n\
+            fleet-bench: board write failed for fix(runner): tmp-gc is\n\
+            fleet-bench: 3 rows due: 0 added";
+        assert_eq!(
+            triage_lines(out),
+            [
+                "check(watch): nightly tripped since: held",
+                "check(watch): nightly has no open board row",
+                "open row ar-777 covers check(watch): links",
+                "check(watch): links has no open board row",
+                "add failed for fix(runner): tmp-gc is",
+                "board write failed for fix(runner): tmp-gc is"
+            ]
+        );
         let many = "Error: x\n".repeat(50);
         assert_eq!(triage_lines(&many).len(), TRIAGE_LINES);
     }

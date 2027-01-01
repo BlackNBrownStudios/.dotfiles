@@ -18,3 +18,4 @@ STYLE=style.css
 
 # WAYBAR_BIN: tests point it at a stub, so they never start a real bar.
 exec "${WAYBAR_BIN:-/usr/bin/waybar}" -c "$CONFIG_DIR/config.$PROFILE" -s "$CONFIG_DIR/$STYLE"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

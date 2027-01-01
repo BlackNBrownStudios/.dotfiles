@@ -3,6 +3,10 @@
 
 # git's own gc.auto default: gc --auto packs once about this many loose objects pile up. Tests lower it.
 GC_AUTO=${STORE_SYNC_GC_AUTO:-6700} # mechanism: git's default threshold, not an operator choice
+# The delta search holds a window of whole objects per thread, and git's defaults are a thread per core and no
+# window limit: 24 threads held 4.1G, and the OOM killer took the gc on a 6G slice (ar-13296). Measured on that
+# 4G store with 27k loose objects: 3.9G anon at the defaults, 0.8G with these, in 75s instead of 39s.
+GC_BOUNDS=(-c pack.threads=2 -c pack.windowMemory=256m) # mechanism: the memory bound store-gc.service's MemoryMax rests on
 
 # cmd_gc: the clone's git gc, run by store-gc.timer in a unit of its own. git's auto gc used to start from any
 # commit, fetch or merge in the store, detached but still in its caller's cgroup. Inside agentctl@sentinel.service,
@@ -20,7 +24,7 @@ cmd_gc() {
     [ "$(g config --get "${kv%%=*}")" = "${kv#*=}" ] || g config "${kv%%=*}" "${kv#*=}" \
       || { echo "store-sync: could not set ${kv%%=*} in $STORE, so auto gc stays on" >&2; exit 1; }
   done
-  g -c gc.auto="$GC_AUTO" -c gc.autoDetach=false gc --auto --quiet \
+  g -c gc.auto="$GC_AUTO" -c gc.autoDetach=false "${GC_BOUNDS[@]}" gc --auto --quiet \
     || { echo "store-sync: git gc failed in $STORE" >&2; exit 1; }
 }
 # Rust or bash: Rust: an agent-core store-sync verb, once #7645 frees store-sync | carried by: bash-glue-after-ports | system: dispatch
