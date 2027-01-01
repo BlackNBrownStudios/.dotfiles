@@ -112,12 +112,6 @@ impl Call {
             .unwrap_or_else(unstarted_shown)
     }
 
-    /// Run it, its stderr kept and its stdout written to this process's as the verb goes: a wait that says where
-    /// it is, whose last word is why it failed.
-    pub fn run_live(self) -> Ran {
-        self.ran(true, Stderr::Kept).unwrap_or_else(unstarted)
-    }
-
     /// LIVE: stdout is this process's own, and `Ran.out` is empty.
     fn ran(self, live: bool, to: Stderr) -> io::Result<Ran> {
         #[cfg(any(test, feature = "fixtures"))]
@@ -197,7 +191,7 @@ impl Local<'_> {
     }
 
     /// Run it with the stream SEEN written to this process's as the body goes, the other kept: stderr as
-    /// [`Call::run_shown`], stdout as [`Call::run_live`].
+    /// [`Call::run_shown`]; stdout for a wait that says where it is, whose last word is why it failed.
     pub fn run_seen(self, seen: Seen) -> Ran {
         match seen {
             Seen::Err => self.ran(false, Stderr::Shown).map_err(unstarted_shown),
@@ -475,7 +469,12 @@ mod tests {
         assert_eq!((r.rc, r.err.as_str()), (5, ""));
         assert_eq!(r.out, "own shown\nchild\nno newline");
 
-        let r = TOOL.call(&["6"]).env("KEPT_ONE", "live").run_live();
+        // stdout live, stderr kept: the path Local::run_seen(Seen::Out) takes
+        let r = TOOL
+            .call(&["6"])
+            .env("KEPT_ONE", "live")
+            .ran(true, Stderr::Kept)
+            .unwrap_or_else(unstarted);
         assert_eq!((r.rc, r.out.as_str()), (6, ""));
         assert_eq!(r.err, "own err\nchild err\n");
 
@@ -498,7 +497,7 @@ mod tests {
         assert!(out.contains("1 passed"), "it ran: {out}");
         assert!(out.contains("the process's own stdout"), "{out}");
         assert!(err.contains("the process's own stderr"), "{err}");
-        // run_live's one call wrote its stdout here; the kept ones did not.
+        // the live call wrote its stdout here; the kept ones did not.
         assert_eq!(
             out.matches("own live\nchild\nno newline").count(),
             1,

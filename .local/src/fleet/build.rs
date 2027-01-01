@@ -32,7 +32,7 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 2] = ["fleet-bench", "fleet-triage"];
+const TOOLS: [&str; 1] = ["fleet-bench"];
 
 /// cpu-temp.sh's throttle point (checks::boot_cause): boot-cause has no bash to source it.
 const CPU_TEMP: [(&str, &str); 1] = [("FLEET_HOT_TCTL", "HOT_TCTL")];
