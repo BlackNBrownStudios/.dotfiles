@@ -13,19 +13,14 @@
 
 MACHINE_ENV="${DOTFILES_MACHINE_ENV:-$HOME/.config/dotfiles/machine.env}"
 
+# machine_var <NAME> -> the value machine.env sets for NAME, empty when there is no file or none
+machine_var() { [ -r "$MACHINE_ENV" ] || return 0; (. "$MACHINE_ENV" >/dev/null 2>&1; printf '%s' "${!1:-}"); }
 # machine_role -> the DOTFILES_ROLE the file sets, empty when there is none
-machine_role() {
-  [ -r "$MACHINE_ENV" ] || return 0
-  (. "$MACHINE_ENV" >/dev/null 2>&1; printf '%s' "${DOTFILES_ROLE:-}")
-}
-
+machine_role() { machine_var DOTFILES_ROLE; }
 # machine_compiles -> false when machine.env says DOTFILES_COMPILE=no: the bash twin of `compiles_here` (agent-core bins, which
-# also treats a machine CI does not serve as compiling). For when agent-core cannot answer: dotfiles-autopull asks it with a
+# also treats a machine CI does not serve as compiling), for when agent-core cannot answer: dotfiles-autopull asks it with a
 # broken or pre-`bins` agent-core, and must still never reach cargo on such a machine.
-machine_compiles() {
-  [ -r "$MACHINE_ENV" ] || return 0
-  [ "$(. "$MACHINE_ENV" >/dev/null 2>&1; printf '%s' "${DOTFILES_COMPILE:-}")" != no ]
-}
+machine_compiles() { [ "$(machine_var DOTFILES_COMPILE)" != no ]; }
 
 is_work_machine() { [ "$(machine_role)" = work ]; }
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch
