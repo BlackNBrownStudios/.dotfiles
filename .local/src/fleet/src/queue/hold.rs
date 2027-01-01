@@ -410,6 +410,12 @@ impl<'a> Eval<'a> {
         }
     }
 
+    /// taken_wait asks `t`, whose rows the listing read with those its order needs (ar-13222).
+    pub(super) fn with_taken(mut self, t: gate::Taken<'a>) -> Self {
+        self.taken = Some(Box::new(t));
+        self
+    }
+
     /// The rbw listing is read once per pr_ttl seconds a host, not once per evaluation: a listing
     /// or a dispatch pass answers from the last read (as pr_state does), so a queued item with an
     /// `rbw:` tag no longer costs an ssh hop to the tools lease holder on every `list` (0.73 s on

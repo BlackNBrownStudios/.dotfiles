@@ -424,8 +424,9 @@ bats_require_minimum_version 1.5.0
 
 @test "chain: only the links and reds sections read the fix watermark, so CHAIN_FIX_KEYS names each chain KPI it changes (ar-7458)" {
   # a snapshot hands a key outside CHAIN_FIX_KEYS the count taken with no watermark; a new reader must name its keys there
+  # the sections live in chain_run.rs, and links in chain_links.rs
   local rs="$REPO_ROOT/.local/src/fleet/src/bench/native" readers
-  readers=$(awk '/^(pub(\(super\))? )?fn / { fn = $0; sub(/.*fn /, "", fn); sub(/[(<].*/, "", fn) } !/^ *\/\// && !/r\.fix = / && /r\.fix/ { print fn }' "$rs/chain_run.rs" | sort -u | tr '\n' ' ')
+  readers=$(awk '/^(pub(\(super\))? )?fn / { fn = $0; sub(/.*fn /, "", fn); sub(/[(<].*/, "", fn) } !/^ *\/\// && !/r\.fix = / && /r\.fix/ { print fn }' "$rs/chain_run.rs" "$rs/chain_links.rs" | sort -u | tr '\n' ' ')
   assert_equal "$readers" "links reds "
   grep -qF 'const FIX: [&str; 2] = ["links", "reds"];' "$rs/chain_run.rs" || fail "the fix-only count no longer runs exactly the sections that read the watermark"
   grep -qF 'pub const CHAIN_FIX_KEYS: &str = "untracked_merged_prs merged_open_rows reds_unfixed";' "$rs/conf.rs" || fail "CHAIN_FIX_KEYS changed: walk the new keys in the watermark test above"
