@@ -3,16 +3,37 @@
 # hwmon and thermal trees under BOOT_CAUSE_HWMON and BOOT_CAUSE_THERMAL, never the real sysfs.
 
 setup() {
+  bats_require_minimum_version 1.5.0
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
   export BOOT_CAUSE_HWMON="$BATS_TEST_TMPDIR/hwmon" BOOT_CAUSE_THERMAL="$BATS_TEST_TMPDIR/thermal"
   mkdir -p "$BOOT_CAUSE_HWMON" "$BOOT_CAUSE_THERMAL"
+  local fixture="$BATS_TEST_TMPDIR/local"
+  mkdir -p "$fixture/lib" "$fixture/bin"
+  cp "$ROOT/.local/lib/cpu-temp.sh" "$fixture/lib/"
+  ln -s "$ROOT/.local/bin/boot-cause" "$fixture/bin/boot-cause"
   # shellcheck source=../../.local/lib/cpu-temp.sh
-  . "$ROOT/.local/lib/cpu-temp.sh"
+  . "$fixture/lib/cpu-temp.sh"
 }
 
 zone() { mkdir -p "$BOOT_CAUSE_THERMAL/thermal_zone$1"; echo "$2" > "$BOOT_CAUSE_THERMAL/thermal_zone$1/temp"; }
+
+@test "missing boot-cause fails with a reason instead of a no-sensor dash" {
+  rm "$BATS_TEST_TMPDIR/local/bin/boot-cause"
+  run -127 read_tctl
+  assert_failure 127
+  assert_output --partial 'boot-cause: No such file or directory'
+  refute_line '-'
+}
+
+@test "dangling boot-cause fails with a reason instead of a no-sensor dash" {
+  ln -sfn "$BATS_TEST_TMPDIR/missing-build" "$BATS_TEST_TMPDIR/local/bin/boot-cause"
+  run -127 read_tctl
+  assert_failure 127
+  assert_output --partial 'boot-cause: No such file or directory'
+  refute_line '-'
+}
 
 @test "k10temp Tctl wins over a hotter thermal zone" {
   mkdir -p "$BOOT_CAUSE_HWMON/hwmon3"
@@ -31,6 +52,7 @@ zone() { mkdir -p "$BOOT_CAUSE_THERMAL/thermal_zone$1"; echo "$2" > "$BOOT_CAUSE
 @test "nothing readable is -, the form fleet-assess's verdict takes" {
   zone 0 ''; zone 1 -273150; zone 2 0
   run read_tctl
+  assert_success
   assert_equal "$output" -   # assert_output - would read stdin
 }
 
