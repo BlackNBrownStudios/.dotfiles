@@ -20,20 +20,20 @@ impl App {
         if self.boards_shown() {
             self.read_boards();
         } else {
-            self.boards_stale = true;
+            self.board_reads.stale = true;
         }
     }
 
     /// The page now shown draws the boards: read them if a change came while none did.
     pub(super) fn boards_catch_up(&mut self) {
-        if self.boards_stale && self.boards_shown() {
+        if self.board_reads.stale && self.boards_shown() {
             self.read_boards();
         }
     }
 
     pub fn read_boards(&mut self) {
-        self.boards_stale = false;
-        if self.boards_read.want() {
+        self.board_reads.stale = false;
+        if self.board_reads.full.want() {
             let tx = self.tx.clone();
             let f = self.files.clone();
             let day = self.day.clone();
