@@ -74,8 +74,7 @@ fn pick<'a>(all: &'a [Bin], wanted: &[String]) -> Result<Vec<&'a Bin>, String> {
 }
 
 fn fail(msg: &str) -> i32 {
-    eprintln!("phone-bins: {msg}");
-    1
+    crate::die("phone-bins", 1, msg)
 }
 
 /// `PATH` for the build: a non-interactive ssh run has no login profile, so rustup's bin dir may be missing.
