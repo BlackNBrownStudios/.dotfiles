@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use agent_core::paths::executable;
 use fleet_base::json::{self, Value};
 
+use super::super::autopull::capped;
 use super::{tree, write_through, Paths, Said};
 
 /// The script that splices the global CLAUDE.md's shared sections into the staged overview; the
@@ -77,8 +78,9 @@ fn stage_copy(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Run `cmd`, its output lines into `s` as stderr lines; whether it exited 0.
-fn ran(cmd: &mut Command, s: &mut Said) -> bool {
+/// Run `cmd`, its output lines into `s` as stderr lines; its exit as bash reads it
+/// (127 when it could not start, 124 when [`capped`] ended it).
+fn ran(cmd: &mut Command, s: &mut Said) -> i32 {
     cmd.stdin(Stdio::null());
     match fleet_base::output(cmd) {
         Ok(o) => {
@@ -88,11 +90,11 @@ fn ran(cmd: &mut Command, s: &mut Said) -> bool {
             {
                 s.err(l.to_string());
             }
-            o.status.success()
+            fleet_base::rc_of(o.status)
         }
         Err(e) => {
             s.err(format!("{:?}: {e}", cmd.get_program()));
-            false
+            127
         }
     }
 }
@@ -115,22 +117,31 @@ fn staged(p: &Paths, bin: &Path, stage: &Path, here: Here, s: &mut Said) {
         ));
     }
     // The shared sections live only in the global CLAUDE.md: overview.md names them with markers.
-    let mut splice = Command::new("python3");
-    splice
-        .arg(p.codex_dir.join(SPLICE))
-        .arg(&overview)
-        .arg(&p.rules_claude_md);
-    if !ran(&mut splice, s) {
-        return s.fail(format!("rules: {SPLICE} failed; nothing written"));
-    }
-    let mut gen = Command::new(bin);
-    gen.current_dir(stage)
-        .args(["generate", "--targets", "codexcli,geminicli,opencode"])
-        .args(["--features", "rules,mcp"])
-        .stdout(Stdio::null());
-    if !ran(&mut gen, s) {
+    let args = [&p.codex_dir.join(SPLICE), &overview, &p.rules_claude_md];
+    let args = args.map(|a| a.to_string_lossy());
+    let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+    let rc = ran(&mut capped(p.child_secs, "python3", &args), s);
+    if rc != 0 {
         return s.fail(format!(
-            "rules: {} generate failed; nothing written",
+            "rules: {SPLICE} failed (exit {rc}); nothing written"
+        ));
+    }
+    let mut gen = capped(
+        p.child_secs,
+        &bin.to_string_lossy(),
+        &[
+            "generate",
+            "--targets",
+            "codexcli,geminicli,opencode",
+            "--features",
+            "rules,mcp",
+        ],
+    );
+    gen.current_dir(stage).stdout(Stdio::null());
+    let rc = ran(&mut gen, s);
+    if rc != 0 {
+        return s.fail(format!(
+            "rules: {} generate failed (exit {rc}); nothing written",
             bin.display()
         ));
     }

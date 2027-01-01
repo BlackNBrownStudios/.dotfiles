@@ -17,6 +17,7 @@ use crate::ingest::{self, Event};
 use crate::md;
 use crate::projects;
 use agent_core::cli::Logger;
+use agent_core::day;
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::Write;
@@ -555,7 +556,7 @@ fn save(
     }
     let text = one_line(text);
     let dir = projects::project_dir(p, project)?;
-    let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let day = day::text(day::today());
     let _lock = md::lock_file(&p.state_dir.join("improvements.lock"))?;
     let added = append(&dir, project, IMPROVEMENTS, &text, &day)?;
     // A repeat (a retry after a failed removal) is no second improvement in the record.
