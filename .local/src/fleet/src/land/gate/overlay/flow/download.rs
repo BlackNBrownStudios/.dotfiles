@@ -29,9 +29,8 @@ fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_onc
     let s = script();
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.ok("actions/workflows/tests.yml", "");
+    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
+    s.ok("actions/workflows/tests.yml/runs", "");
     let root = f.root();
     let staged = Rc::new(RefCell::new(None));
     let seen = Rc::clone(&staged);
@@ -66,13 +65,12 @@ fn a_short_download_is_never_kept_for_the_next_landing() {
     core_head(&f);
     let s = script();
     let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
+    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
     s.effect("run download 11 ", |args| {
         let ids = format!("{}\n", std::env::consts::ARCH);
         put(&format!("{}/fleet-bin.ids", args.last().unwrap()), &ids);
     });
-    s.ok("actions/workflows/tests.yml", "");
+    s.ok("actions/workflows/tests.yml/runs", "");
     let why = f.refused();
     assert!(why.contains("run 11: its agent-core: "), "{why}");
     f.refused();

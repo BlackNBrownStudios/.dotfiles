@@ -87,7 +87,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       pending now) goes onto its row; a return of the caller's own item ($AGENT_QUEUE_ITEM) with a row needs one (ar-7205).
       Before a row is un-started, the holds its item still waits on are written onto it as gate tags (writers.rs pending_gates),
       except a pr: on the item's own PR (pr:/open_pr:), which waits on the item's own merge and is dropped (`set tags=` refuses it too);
-      an after: slug with no board row refuses the return.
+      an after: item with no board row is named by its slug (#after/<slug>, which gate.rs item_line reads from the item).
       Each item records why it went back as return_class:, one of RETURN_CLASSES (lib/end-reasons.conf): dropped (--drop, which takes no --class), else --class, which wins over what the gates say, else
       shaped (a shaping run's rewritten row: says "shaped", counted shaped in stats), ask (--ask or an ask/ gate), wait (any other gate),
       hand (the human's plain return); the items after it are chain (upstream under settle-after). A return that says none is refused.
@@ -121,6 +121,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       one open phase filed (add --plan), an epic: new proposed (planapproved.rs)
   codex-stop      the Codex Stop hook: the hook JSON on stdin; a fleet run whose $AGENT_QUEUE_ITEM is running with no PR, no
       pending ask filed for it and this thread among its sessions gets one block naming how to close it (codexstop.rs)
+  first-edit      the Claude PreToolUse hook on the edit tools: the hook JSON on stdin; an attended session with no queue item
+      is told once, at its first edit, to record its work with add --running; never denies (firstedit.rs)
   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
       hold/<resource> nightly/<repo>[/<YYYY-MM-DD>] ci/<owner>/<repo>/<workflow file>/<sha>; an at/ in neither form (a date-only at/2026-12-31) is dead, so dispatch holds its row (ar-10069); any other tag is "none". --all: every gate tag on the board's open rows
@@ -129,12 +131,13 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   claim <slug> [--sid id]    record a Claude session as working this item (default $CLAUDE_CODE_SESSION_ID; that own claim starts a queued item)
   mine [--session s | --sid id] [--newest]  the slug of the running or review item this session records;
       exit 2 when more than one does, unless --newest: a running one before the rest, then the one whose file changed last
-  rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] [--to <new-id> --slug <slug>]
+  rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] [--to <new-id> --slug <slug> [--file <done item file>]]
       re-point every active item working board row <row-id> on board <from> to <board> (row:, profile:, owner:): `notes ptask move --project`
       calls it after a move, since the row keeps its id and the item's row: would name the board it left. The old row left with
       the row, so nothing is un-started (set row= un-starts it). Prints one line per item; no item works the row: no output, rc 0.
       --to with --slug: that one item follows its row to a new id, as store-sync's board driver renumbers a row two hosts both
       minted (ar-6517); the old id is the other host's row then, so it is not un-started either.
+      --file: that item is done (agent-queue list --json --state done gives .file), and its record follows the row (ar-13375).
   set <slug> [--file <done item file>] <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate|moot] [--ask <id>] [--if <state>] [--plan <file>]
       set after= takes slugs and board row ids: the item stays in queued/ until each slug closed ok and each row is done; a dropped row, the item's own row or a cycle is refused
       set title= retitles an item, a done one too, on one line as add --title writes it
@@ -210,9 +213,9 @@ Starts at add (a start event dispatch takes on its next kick, src/queue/events.r
 the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
 A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 clear; only an add that waits on a board row (--after <row-id>) is filed as its board row carrying the gate, and
-exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
-both have rows, and a row item held on an agent-hold someone holds or on an open PR its pr: tag names goes to its row gated #hold/ or #pr/, its PR or branch kept on the item and the queued items after it taken along (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
-gated #after/<its row> at once (a pull event, src/queue/moveverbs.rs pull_after). A low one, or a machine
+exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A queued item held on a live item goes to its row gated #after/<that
+item's row, or its slug when it has none>, a review pair apart (src/dispatch/heldrows.rs queue_home), and a row item held on an agent-hold someone holds or on an open PR its pr: tag names goes to its row gated #hold/ or #pr/, its PR or branch kept on the item and the queued items after it taken along (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
+gated #after/<its row, or its slug> at once (a pull event, src/queue/moveverbs.rs pull_after). A low one, or a machine
 filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
 Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of (src/queue/addsteps.rs).
 A partial: yes item stays open until agent-land without --partial finishes it; if its session ends first, reap requeues it once for that.

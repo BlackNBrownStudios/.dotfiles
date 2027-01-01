@@ -93,10 +93,10 @@ fn a_note_follows_its_table_and_a_quiet_key_adds_none() {
         ["setting", "section", "value", "source", "by", "since", "key"]
     );
     assert_eq!(
-        parts[1]["runs"][0]["text"]["text"],
-        "dispatch.FILL: settings end dispatch.FILL drops it"
+        parts[1]["tiles"][0]["sub"][0]["text"]["text"],
+        "settings end dispatch.FILL drops it"
     );
-    assert_eq!(parts[1]["runs"][0]["tone"], "warn");
+    assert_eq!(parts[1]["tiles"][0]["tone"], "warn");
     // the control: a key with no note adds no line
     let quiet = [item("dispatch.MAX", "int", "", "ok")];
     let kept: Vec<&SettingRow> = quiet.iter().collect();
@@ -111,7 +111,7 @@ fn an_unread_registry_says_why_and_nothing_else() {
     };
     let v = json_of(&fleet(&page, &[], None));
     assert_eq!(v["parts"].as_array().unwrap().len(), 1);
-    assert_eq!(v["parts"][0]["runs"][0]["tone"], "bad");
+    assert_eq!(v["parts"][0]["tiles"][0]["tone"], "bad");
 }
 
 fn hold(resource: &str, can_release: bool) -> HoldRow {
@@ -144,7 +144,7 @@ fn switches_name_the_held_stages_and_release_only_what_may_be() {
     let kept: Vec<&HoldRow> = rows.iter().collect();
     let v = serde_json::to_value(switches(&live, &kept, None)).unwrap();
     assert_eq!(v[0]["head"]["tone"], "warn", "a mode set by hand warns");
-    assert_eq!(v[0]["parts"][1]["runs"][0]["tone"], "warn");
+    assert_eq!(v[0]["parts"][1]["tiles"][0]["tone"], "warn");
     assert!(
         v[1]["parts"][0]["runs"][2]["text"]["text"] == "Held now: promote.",
         "{v}"

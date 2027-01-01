@@ -69,7 +69,7 @@ use owner::*;
 pub(crate) mod intake;
 
 mod decision;
-pub(crate) use decision::{ask_if_decision, ASK_RUNNER};
+pub(crate) use decision::{ask_if_decision, file_decision, ASK_RUNNER};
 
 mod ready;
 use ready::*;
@@ -345,10 +345,10 @@ impl Pick {
         })
     }
 
-    /// The pick a verb on `sheet` acts on, refused when it could act on the wrong row (nc-47).
+    /// The pick a verb on `sheet` acts on, refused when it could act on the wrong row.
     /// [`Pick::sole_in`] refuses twin exact lines. Words that hit more than one open row of
-    /// `## Tasks` or `## Waiting` are refused with each row's id, unless exactly one of them is those words
-    /// whole (its [`md::task_key`]), which is picked by its line. An id on two open rows is
+    /// `## Tasks` or `## Waiting` are refused with each row's id, unless exactly one of them is those
+    /// words whole (its [`md::task_key`]), which is picked by its line. An id on two open rows is
     /// refused. A missing sheet passes: the verb itself reports that.
     pub(crate) fn resolve_in(self, sheet: &Path) -> Result<Pick> {
         if let Pick::Exact(_) = self {
@@ -471,7 +471,7 @@ pub fn list_epics(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
 ///
 /// `--all` is how a machine finds a row by its id or cause, so it reads the rows `add`'s twin
 /// check reads ([`sheet::identity_rows`]), a `## Waiting` one included. Read from Tasks alone, a
-/// gated red had no row to fleet-triage and a twin to `add`, and every pass failed (ar-11433).
+/// gated red has no row to fleet-triage and a twin to `add`, and every pass fails.
 pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lane) -> Result<i32> {
     let dir = projects::project_dir(p, name)?;
     let Some(path) = task_sheet(&dir) else {
@@ -538,7 +538,7 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
 /// A typed leaf with no `#of/` whose area is one of the project's systems goes under that
 /// system's standing epic ([`link_standing`]), filed after every refusal and before the row.
 ///
-/// Every add goes through [`intake::file`], the one writer of a board row (ar-7422): see there for
+/// Every add goes through [`intake::file`], the one writer of a board row: see there for
 /// who files now, who waits in the outbox, and the checks each meets.
 pub fn add(p: &Profile, log: &Logger, row: &intake::Intake) -> Result<i32> {
     intake::file(p, log, row, Some(crate::standing::SYSTEMS_BIN))

@@ -1,6 +1,6 @@
-//! The one intake path to a board (ar-7422, plan jaunty-dancing-goblet P2): [`file`] writes every
-//! row a `ptask add` or an outbox line becomes, for every writer. Its `added` event is built only
-//! here ([`added_event`] is private to this module), so a row on a board came through it.
+//! The one intake path to a board: [`file`] writes every row a `ptask add` or an outbox line
+//! becomes, for every writer. Its `added` event is built only here ([`added_event`] is private to
+//! this module), so a row on a board came through it.
 
 use super::*;
 
@@ -30,7 +30,8 @@ pub struct Intake<'a> {
 /// Twin refusals (exit 3) come first; a self-filing writer's or triage's epic names a system, and
 /// a row like one a live queue item holds is reported as `overlaps <slug>`, never refused.
 /// One row type never reaches a sheet from those writers: a human-lane `decide(` row is an ask
-/// ([`decision`], ar-8192), posted by `ptask add` before the lock and refused here.
+/// ([`decision`], ar-8192), posted by `ptask add` before the lock and refused here; any other
+/// human-lane row passes the human sheet's door ([`human_door`]) first.
 pub(crate) fn file(
     p: &Profile,
     log: &Logger,
@@ -45,9 +46,7 @@ pub(crate) fn file(
     // First, before a row is routed to the outbox, whose sweep would refuse it after the writer left.
     crate::split_phase::refuse_row_text(typed)?;
     let (text, row_details) = row_line(typed, asked.details)?;
-    if decision::routes_to_ask(lane, writer, text) {
-        bail!("a choice is an ask, never a row (~/.local/src/docs/capabilities.md): `notes ptask add` posts a human-lane `decide(` row with `agent-ask post` before it takes the ptask lock, and this path holds it, so the row is left, not filed");
-    }
+    refuse_off_the_human_sheet(lane, writer, text, &row_details)?;
     let want = asked.want.map(projects::want_channel).transpose()?;
     let proj_dir = projects::project_dir(p, name)?;
     let to = asked.to.map(parse_to).transpose()?;
@@ -85,6 +84,27 @@ pub(crate) fn file(
         return Ok(3);
     }
     propose(p, log, &d, systems, inbox)
+}
+
+/// The human sheet's one door, before the row is routed to the outbox, whose triage would refuse
+/// it after the writer left: a choice is an ask (posted before the lock, so refused here), and any
+/// other typed human-lane row passes [`human_door`]. An untyped line waits in the sheet's Inbox,
+/// where triage files it through the same door.
+fn refuse_off_the_human_sheet(
+    lane: Lane,
+    writer: &Writer,
+    text: &str,
+    details: &[String],
+) -> Result<()> {
+    if decision::routes_to_ask(lane, writer, text) {
+        bail!("a choice is an ask, never a row (~/.local/src/docs/capabilities.md): `notes ptask add` posts a human-lane `decide(` row with `agent-ask post` before it takes the ptask lock, and this path holds it, so the row is left, not filed");
+    }
+    if lane == Lane::Human && projects::is_typed(text) {
+        if let Some(why) = human_door(writer, text, details)? {
+            bail!("{why}");
+        }
+    }
+    Ok(())
 }
 
 /// The row line of `typed` and the details it files with: a stamped row's text is its first line
@@ -261,7 +281,7 @@ fn propose(
 /// judges the line ([`crate::gate::kind_refusal`], then [`crate::gate::refusal`], both lifted by
 /// [`crate::gate::pass_admits`]): refused with
 /// [`crate::gate::EXIT_GATED`] and nothing written, so a red below the gate sends no outbox line
-/// (ar-12242: about 996 a day, none filed). A self-filing writer meets the gate in
+/// (about 996 a day, none filed). A self-filing writer meets the gate in
 /// [`intake_refusal`] instead.
 fn board_or_nothing(p: &Profile, d: &Draft, row: &str, inbox: bool) -> Result<Option<i32>> {
     let writer = d.row.writer;

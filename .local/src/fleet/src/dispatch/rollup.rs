@@ -117,7 +117,7 @@ fn line(cells: &[Value]) -> Result<String, String> {
 
 /// `rollup:<kind>:<12 hex of the cause cell's sha1>`: one word `notes` takes whatever the cause's
 /// words are, the same for every pair that names the cause.
-fn cause_id(kind: &str, cause_cell: &str) -> String {
+pub(super) fn cause_id(kind: &str, cause_cell: &str) -> String {
     format!("rollup:{kind}:{}", &sha1::hex(cause_cell.as_bytes())[..12])
 }
 
@@ -218,7 +218,7 @@ fn stated_note(it: &Value) -> bool {
         && !it
             .at("note")
             .text()
-            .starts_with("closed failed with no reason given")
+            .starts_with(crate::queue::close::NO_REASON)
 }
 
 /// The non-landings among the done items `items` (agent-queue's JSON lines): a failed or no-pr one,
@@ -624,6 +624,84 @@ mod tests {
         assert_eq!(
             open(board, &ids),
             vec!["rollup:x:1\tfix it <!-- id:ar-1 cause:rollup:x:1 origin:fleet-dispatch -->"]
+        );
+    }
+
+    #[test]
+    fn a_reject_rated_ok_later_is_no_reject_and_a_torn_line_is_skipped() {
+        let bad = run(
+            "1",
+            "2026-12-02T00:00:00+00:00",
+            "m",
+            "claude:m left no diff",
+        );
+        let torn = r#"{"id":"2","ts":"2026-12-02T"#;
+        let one = format!("{bad}\n{torn}\n");
+        // NEGATIVE CONTROL: the reject alone counts, the torn line after it or not
+        assert_eq!(
+            trainee(&one, "2026-12-01T00:00:00", &stamps("{}"))
+                .unwrap()
+                .len(),
+            1
+        );
+        let ok = r#"{"id":"1","ts":"2026-12-02T00:00:00+00:00","lane":"trainee","ran":"m","harness":"claude","outcome":"ok","rated":"2099-01-01T00:00:00+00:00"}"#;
+        assert!(trainee(
+            &format!("{one}{ok}\n"),
+            "2026-12-01T00:00:00",
+            &stamps("{}")
+        )
+        .unwrap()
+        .is_empty());
+    }
+
+    #[test]
+    fn rejects_naming_different_files_or_no_reason_still_group_as_one_cause() {
+        let ts = "2026-12-02T00:00:00+00:00";
+        let touch = |id, f: &str| {
+            run(id, ts, "m", &format!("claude:m's its diff touches {f}, which is no markdown file, nor a shell or bats file outside a cargo or npm tree, so the sandbox could not build it"))
+        };
+        let bare = r#"{"id":"9","ts":"2026-12-02T00:00:00+00:00","lane":"trainee","ran":"m","harness":"claude","outcome":"failed"}"#;
+        let log = [
+            touch("1", "a.rs"),
+            touch("2", "src/b.ts"),
+            touch("3", "c d.py"),
+            bare.into(),
+        ]
+        .join("\n");
+        let got = trainee(&log, "2026-12-01T00:00:00", &stamps("{}")).unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.iter().any(|l| l
+            .contains("\tfix(trainee): claude:m runs touch a file the sandbox cannot build\t3\t")));
+        assert!(got.iter().any(|l| l
+            .contains("\tfix(trainee): claude:m runs end with no reason recorded\t1\t")
+            && l.contains("no reason recorded (outcome failed)")));
+    }
+
+    #[test]
+    fn a_demote_names_its_class_to_undo_and_a_pair_back_on_trial_files_none() {
+        let event = |lane: &str, event: &str, class: &str, pair: &str, day: u32| {
+            format!(
+                r#"{{"lane":"{lane}","event":"{event}","class":"{class}","candidate":"{pair}","ts":"2026-12-{day:02}T00:00:00+00:00","why":"w"}}"#
+            )
+        };
+        let out = event("trainee", "retired", "-", "nim:old", 2);
+        let log = [
+            event("opus", "demoted", "fix/m", "claude:sonnet", 2),
+            out.clone(),
+            event("trainee", "retrial", "-", "nim:old", 3),
+        ]
+        .join("\n");
+        let got = events(&log, "2026-12-01T00:00:00", &stamps("{}")).unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].contains("\tfix(model-lane): claude:sonnet left lane opus for fix/m\t1\t"));
+        assert!(got[0]
+            .ends_with("Undo: model-lane promote opus --class 'fix/m' --candidate claude:sonnet"));
+        // NEGATIVE CONTROL: the retire with no retrial after it counts
+        assert_eq!(
+            events(&out, "2026-12-01T00:00:00", &stamps("{}"))
+                .unwrap()
+                .len(),
+            1
         );
     }
 }

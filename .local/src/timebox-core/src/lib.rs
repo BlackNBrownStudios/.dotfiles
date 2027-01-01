@@ -11,6 +11,7 @@
 
 pub mod dur;
 pub mod event;
+mod stamp;
 pub mod state;
 pub mod stats;
 pub mod store;

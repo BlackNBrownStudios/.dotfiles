@@ -67,6 +67,11 @@ function setrowSource(it) {
 // The text an opened row opens with: the one-line description, then the longer detail when the registry has one.
 const setrowText = (it, s = shownFull(it.description), d = shownFull(it.detail)) => (s ? `<div>${esc(s)}</div>` : "") + (d ? `<div>${esc(d)}</div>` : "");
 
+// Promote: the action table's `promote` (`settings promote KEY`), which opens the PR; its bar
+// (actbar.js) asks, then says the PR.
+const setrowPromote = (it) => actBar(`promote:${it.key}`, ["promote"], { target: it.key }, null, {
+  label: "Promote", ask: `Open the PR that makes ${it.key} ${it.value_text} its conf default?`, pending: `set:${it.key}:promote`, lock: `set:${it.key}`, invalidates: ["/api/settings"] });
+
 // The detail under an opened row: the description, its detail and why its default is what it is (settings why),
 // the facts, Promote, the time hint, and the schedule, a window a line.
 function setrowDetail(it, o) {
@@ -76,10 +81,8 @@ function setrowDetail(it, o) {
       kvLine("Why locked", esc(shownFull(it.reason))) + kvLine("Changed by", `a PR to <code>${esc(it.file)}</code>`) + kvLine("Rule", `<code>${esc(it.rule)}</code>`) +
       kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope));
   }
-  const said = o.said?.[it.key];
   const promote = it.source === "override"
-    ? kvLine("Make it the default", `<button type="button" class="btn sm" data-promote="${k}"${setPend(it.key, "promote")}>Promote</button> opens the PR (one per repo that holds its default: its conf, or its registry row and the fixture), and the override ends once the last merges`) +
-      (said ? `<div class="muted wrap">${esc(said)}</div>` : "") : "";
+    ? kvLine("Make it the default", `${setrowPromote(it)} opens the PR (one per repo that holds its default: its conf, or its registry row and the fixture), and the override ends once the last merges`) : "";
   const zone = setrowZone(), days = o.maxDays;
   const sched = it.schedule.map((r) => {
     const end = r.can_end ? ` <button type="button" class="btn sm" data-end="${k}"${r.start != null ? ` data-from="${r.start}"` : ""}${setPend(it.key, `end:${r.start ?? ""}`)}>End</button>` : "";
@@ -108,7 +111,7 @@ function setrowValue(it, o) {
 }
 
 // What a key draws under its row across `span` columns: its detail when opened, then its last
-// refusal. In `o`: open (key -> true), msg (key -> refusal), said (key -> what Promote printed),
+// refusal. In `o`: open (key -> true), msg (key -> refusal),
 // maxDays (the longest window).
 const setrowUnder = (it, o, span) => (o.open?.[it.key] ? `<tr class="wdet"><td colspan="${span}"><div class="sdet">${setrowDetail(it, o)}</div></td></tr>` : "") +
   (o.msg?.[it.key] ? `<tr class="wdet"><td colspan="${span}">${errPanel(o.msg[it.key], { id: `set-msg-${esc(it.key)}` })}</td></tr>` : "");

@@ -238,7 +238,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/manual-mode-investigate.sh"
+            "command": "~/.local/bin/sessions manual-mode"
           }
         ]
       },
@@ -247,7 +247,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/item-first-edit.sh || true",
+            "command": "~/.local/bin/agent-queue first-edit",
             "timeout": 10
           }
         ]
@@ -258,6 +258,11 @@
           {
             "type": "command",
             "command": "python3 ~/.claude/hooks/hosted-runner-guard.py || true",
+            "timeout": 8
+          },
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/checkout-guard.py || true",
             "timeout": 8
           }
         ]
@@ -384,7 +389,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/worktree-create.sh"
+            "command": "~/.local/bin/wt hook create"
           }
         ]
       }
@@ -394,7 +399,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/worktree-remove.sh"
+            "command": "~/.local/bin/wt hook remove"
           }
         ]
       }

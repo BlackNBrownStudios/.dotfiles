@@ -516,6 +516,8 @@ fn build_argv(def: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     let base: &[&str] = match def.name {
         "recheck" => &["watch-companion-loop", "recheck"],
         "resolve" => &["watch-companion-loop", "resolve"],
+        "watch-pause" => &["watch-companion-loop", "pause"],
+        "watch-resume" => &["watch-companion-loop", "resume"],
         "sentinel-run" => &["watch-companion-loop", "run"],
         "flush" => &["agent-notify", "flush"],
         n => return Err(format!("no command for {n}")),
@@ -533,7 +535,10 @@ fn build_argv(def: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
         }
     }
     // Recheck and resolve print each watch's state and exit 1 while one is still red.
-    let ok: &[i32] = if def.on == Record::Watch { &[1] } else { &[] };
+    let ok: &[i32] = match def.name {
+        "recheck" | "resolve" => &[1],
+        _ => &[],
+    };
     Ok(vec![Step {
         argv,
         check: true,
@@ -595,6 +600,40 @@ fn sentinel_rows() -> [Def; 4] {
             verb: "flush",
             params: &[],
             cli: &["agent-notify flush"],
+            build: Build::Do(build_argv),
+        },
+    ]
+}
+
+/// A watch's pause, which silences a check, and its resume: the web's form of `kblab watch hold`
+/// and `release`, whose place in the CLI stays the tool's own.
+fn watch_pause_rows() -> [Def; 2] {
+    [
+        Def {
+            name: "watch-pause",
+            label: "Pause",
+            describe:
+                "stop checking the watch until it is resumed: nothing pages while it is paused",
+            danger: false,
+            confirm: Confirm::Once,
+            on: Record::Watch,
+            noun: "watch",
+            verb: "hold",
+            params: &[WATCH],
+            cli: &["watch-companion-loop pause"],
+            build: Build::Do(build_argv),
+        },
+        Def {
+            name: "watch-resume",
+            label: "Resume",
+            describe: "check the paused watch again, from its last state",
+            danger: false,
+            confirm: Confirm::No,
+            on: Record::Watch,
+            noun: "watch",
+            verb: "release",
+            params: &[WATCH],
+            cli: &["watch-companion-loop resume"],
             build: Build::Do(build_argv),
         },
     ]
@@ -800,6 +839,7 @@ pub fn table() -> Vec<Def> {
     t.extend(item_rows::rows());
     t.extend(shepherd_rows());
     t.extend(sentinel_rows());
+    t.extend(watch_pause_rows());
     t.extend(project_and_setting_rows());
     t.extend(intake::rows());
     t.extend(notes::rows());
@@ -1134,7 +1174,7 @@ mod tests {
             &'static [(&'static str, &'static str)],
             &'static str,
         );
-        let cases: [Case; 5] = [
+        let cases: [Case; 7] = [
             (
                 "recheck",
                 &[("target", "disk-full")],
@@ -1146,6 +1186,16 @@ mod tests {
                 &[("target", "spend"), ("pr", "kb/dotfiles#4319")],
                 "watch-companion-loop resolve spend --pr kb/dotfiles#4319",
             ),
+            (
+                "watch-pause",
+                &[("target", "disk-full")],
+                "watch-companion-loop pause disk-full",
+            ),
+            (
+                "watch-resume",
+                &[("target", "disk-full")],
+                "watch-companion-loop resume disk-full",
+            ),
             ("sentinel-run", &[], "watch-companion-loop run"),
             ("flush", &[], "agent-notify flush"),
         ];
@@ -1153,10 +1203,17 @@ mod tests {
             assert_eq!(ran(name, a), Ok(vec![want.to_string()]), "{name}");
         }
         assert_eq!(audit_action(&find("recheck").unwrap()), "watch.rechecked");
+        assert_eq!(audit_action(&find("watch-pause").unwrap()), "watch.held");
+        assert_eq!(
+            audit_action(&find("watch-resume").unwrap()),
+            "watch.released"
+        );
         assert_eq!(audit_action(&find("sentinel-run").unwrap()), "sentinel.ran");
         assert_eq!(audit_action(&find("flush").unwrap()), "pager.flushed");
         assert_eq!(find("resolve").unwrap().confirm, Confirm::Once);
         assert_eq!(find("recheck").unwrap().confirm, Confirm::No);
+        assert_eq!(find("watch-pause").unwrap().confirm, Confirm::Once);
+        assert_eq!(find("watch-resume").unwrap().confirm, Confirm::No);
     }
 
     #[test]
@@ -1177,6 +1234,8 @@ mod tests {
         let w = args(&[("target", "spend"), ("pr", "kb/dotfiles#1")]);
         assert_eq!(ok("recheck", &args(&[])), [1]);
         assert_eq!(ok("resolve", &w), [1]);
+        // A pause prints no state: its exit 1 is a pause that did not happen.
+        assert!(ok("watch-pause", &w).is_empty());
         assert!(ok("sentinel-run", &args(&[])).is_empty());
         assert!(ok("flush", &args(&[])).is_empty());
         // The real runner keeps the states a red exit printed, and still fails on any other code.
