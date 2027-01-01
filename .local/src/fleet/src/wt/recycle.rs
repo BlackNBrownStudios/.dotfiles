@@ -23,7 +23,7 @@ fn git_loud(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
     if let Ok(fd) = std::io::stderr().as_fd().try_clone_to_owned() {
         c.stdout(Stdio::from(fd));
     }
-    fleet_base::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut c)
 }
 
 const NO_SMUDGE: [(&str, &str); 1] = [("GIT_LFS_SKIP_SMUDGE", "1")];

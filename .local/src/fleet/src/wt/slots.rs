@@ -49,8 +49,7 @@ fn alive(pid: &str) -> bool {
     }
     !pid.is_empty()
         && pid.bytes().all(|b| b.is_ascii_digit())
-        && fleet_base::status(std::process::Command::new("kill").args(["-0", pid]))
-            .is_ok_and(|s| s.success())
+        && fleet_base::succeeds(std::process::Command::new("kill").args(["-0", pid]))
 }
 
 fn holder(link: &Path) -> String {

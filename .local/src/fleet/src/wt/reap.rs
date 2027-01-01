@@ -6,7 +6,7 @@
 //! The fetch record lives in this process's environment (`WT_FETCHED_REPOS`, `WT_PRUNED_REPOS`,
 //! newline lists): [`super::merged::landed`] reads the second, and `gc` fetches each repo once.
 
-use super::new::{cause, creds, fetch_cmd, hold, local_tool, ok, to_stderr, Held};
+use super::new::{cause, creds, fetch_cmd, hold, local_tool, to_stderr, Held};
 use super::recycle::warn;
 use super::state::{self, Work};
 use super::{repo, rows, slots};
@@ -250,7 +250,7 @@ pub(super) fn repo_lock(repo: &str) -> Result<Held, String> {
 pub(super) fn add_tree(main: &str, path: &str, args: &[&str]) -> Result<(), String> {
     let mut cmd = vec!["git", "-C", main, "worktree", "add", "--quiet"];
     cmd.extend_from_slice(args);
-    if ok(to_stderr(&mut creds(&cmd))) {
+    if fleet_base::succeeds(to_stderr(&mut creds(&cmd))) {
         Ok(())
     } else {
         Err(format!("git worktree add failed: {path}"))

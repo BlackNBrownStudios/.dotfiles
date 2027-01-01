@@ -389,12 +389,11 @@ fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
 /// itself, and a scope it fails to start (a name a leftover scope still holds, a manager that
 /// refuses it) would then start no session at all.
 fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
-    fleet_base::status(
+    fleet_base::succeeds(
         Command::new("busctl")
             .args(scope_args(unit, pid, d))
             .stdout(Stdio::null()),
     )
-    .is_ok_and(|s| s.success())
 }
 
 /// The busctl call for `start_scope`. OOMPolicy=continue: a kernel OOM kill of one child (a rustc)

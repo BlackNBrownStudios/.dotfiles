@@ -66,7 +66,7 @@ fn lane_word(s: &str) -> bool {
 }
 
 fn die(msg: &str) -> i32 {
-    crate::die("fleet-lease", msg)
+    crate::die("fleet-lease", 2, msg)
 }
 
 fn words(var: &str, default: &str) -> Vec<String> {

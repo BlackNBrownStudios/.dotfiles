@@ -235,7 +235,7 @@ pub mod deploy {
         .arg(format!("http://127.0.0.1:{port}/healthz"))
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-        fleet_base::status(&mut c).is_ok_and(|s| s.success())
+        fleet_base::succeeds(&mut c)
     }
 
     /// One pass's summary and its exit: 0 under budget, 1 over it, 2 it could not run.

@@ -551,10 +551,6 @@ fn a_capture_its_move_its_filing_and_a_row_write_share_one_key_and_a_chain_step_
             None
         ]
     );
-    assert_eq!(
-        evs[4].line_key(),
-        "fix the flaky test",
-        "an unkeyed event folds its text"
-    );
+    assert_eq!(evs[4].line_key(), "", "a chain step joins by no words");
     let _ = fs::remove_dir_all(&dir);
 }

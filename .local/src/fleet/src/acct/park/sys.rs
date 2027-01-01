@@ -108,7 +108,7 @@ pub fn tmux_read(server: &str, args: &[&str]) -> Option<String> {
 
 /// A tmux command whose output goes where the caller's goes; whether it succeeded.
 pub fn tmux_do(server: &str, args: &[&str]) -> bool {
-    fleet_base::status(&mut tmux_cmd(server, args)).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut tmux_cmd(server, args))
 }
 
 pub fn capture(server: &str, pane: &str) -> String {
@@ -161,7 +161,7 @@ fn program(lib: &Path, args: &[&str]) -> Command {
 /// bash `libs` dir, which the fleet's park and shepherd each find their own way).
 pub fn leave_mode(libs: &Path, server: &str, pane: &str) -> bool {
     let mut c = program(&libs.join("tmux-pane.sh"), &["leave-mode", server, pane]);
-    fleet_base::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut c)
 }
 
 /// Every tmux server there is, one name a line (tmux-servers.sh in the shared bash `libs` dir).

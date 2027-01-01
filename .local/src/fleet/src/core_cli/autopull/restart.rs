@@ -248,7 +248,7 @@ fn exec_line(raw: &[u8]) -> Option<String> {
 
 /// A fresh shell in `cwd` for `pane`, then `line` typed in; true when both tmux calls succeeded.
 fn respawn(srv: &str, pane: &str, cwd: &str, line: &str) -> bool {
-    let ok = |args: &[&str]| fleet_base::status(&mut tmux(srv, args)).is_ok_and(|s| s.success());
+    let ok = |args: &[&str]| fleet_base::succeeds(&mut tmux(srv, args));
     ok(&["respawn-pane", "-k", "-t", pane, "-c", cwd])
         && ok(&["send-keys", "-t", pane, line, "Enter"])
 }

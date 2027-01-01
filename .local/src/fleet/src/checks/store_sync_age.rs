@@ -147,8 +147,7 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 fn usage(why: &str) -> i32 {
-    eprintln!("{ME}: {why}");
-    USAGE
+    crate::die(ME, USAGE, why)
 }
 
 /// `dirname`, as coreutils reads a path: `.` for a bare name, `/` for the root.

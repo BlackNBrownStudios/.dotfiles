@@ -159,13 +159,10 @@ impl Event {
         self
     }
 
-    /// The words a reader joins this event's line by: the stamped [`Event::key`], else the text
-    /// folded. The fold fallback reads events written before the key (2026-12-07); drop it once
-    /// [`KEEP_DAYS`] have passed, on or after 2026-12-15.
+    /// The words a reader joins this event's line by: the stamped [`Event::key`], empty on a chain
+    /// step, which carries none.
     pub fn line_key(&self) -> String {
-        self.key
-            .clone()
-            .unwrap_or_else(|| agent_core::lines::fold_line(&self.text))
+        self.key.clone().unwrap_or_default()
     }
 
     /// Whether it is a verb's write to a board row ([`Event::row`] from a project's board, stage

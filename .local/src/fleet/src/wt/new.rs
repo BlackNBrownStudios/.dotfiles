@@ -88,10 +88,6 @@ pub(super) fn to_stderr(c: &mut Command) -> &mut Command {
     c
 }
 
-pub(super) fn ok(c: &mut Command) -> bool {
-    fleet_base::status(c).is_ok_and(|s| s.success())
-}
-
 /// The command `wt new` opens a session for (`WT_NEW_CMD`; empty, a plain shell).
 fn new_cmd() -> String {
     fleet_base::var("WT_NEW_CMD")
@@ -269,7 +265,7 @@ fn open_in_tmux(main: &str, path: &str, slot: &Slot, o: &Opts) -> Result<(), Str
         fleet_base::checkout::own_exe().map_or_else(|_| "wt".into(), |p| p.display().to_string());
     let words: [&str; 8] = [&me, "_prepare", main, path, &slot.n, kind, &run, &o.pin];
     let line: String = words.iter().map(|w| shell_quote(w) + " ").collect();
-    if !ok(state::tmux(None).args([
+    if !fleet_base::succeeds(state::tmux(None).args([
         "new-session",
         "-ds",
         name.as_str(),
@@ -326,7 +322,11 @@ fn remote(host: &str, dir: &str, pin: &str) -> Result<(), String> {
 /// panel_ensure_session, plus the one thing it cannot do: a session for `name` rooted in `dir`,
 /// running `WT_NEW_CMD` (through its staged file) when one is set. True when it exists after.
 pub fn ensure_session(name: &str, dir: &str) -> bool {
-    if ok(state::tmux(None).args(["has-session", "-t", format!("={name}").as_str()])) {
+    if fleet_base::succeeds(state::tmux(None).args([
+        "has-session",
+        "-t",
+        format!("={name}").as_str(),
+    ])) {
         return true;
     }
     let Ok((run, file)) = staged(&new_cmd()) else {
@@ -337,7 +337,7 @@ pub fn ensure_session(name: &str, dir: &str) -> bool {
     if !run.is_empty() {
         c.arg(&run);
     }
-    if ok(&mut c) {
+    if fleet_base::succeeds(&mut c) {
         return true;
     }
     if !file.is_empty() {
@@ -466,7 +466,7 @@ fn cut(main: &str, path: &str, n: &str, kind: &str, base: &str) -> Result<(), St
     if kind == "recycle" {
         // Under the host's credentials, as `wt _recycle`: `agent-core wt prepare` reaches here too.
         let wt = local_tool("bin/wt");
-        if !ok(&mut creds(&[&wt, "_recycle", path, n, base])) {
+        if !fleet_base::succeeds(&mut creds(&[&wt, "_recycle", path, n, base])) {
             return Err(format!("could not reset idle worktree {path} onto {base}"));
         }
         warn(&format!(
@@ -481,7 +481,7 @@ fn cut(main: &str, path: &str, n: &str, kind: &str, base: &str) -> Result<(), St
     let add: [&str; 9] = [
         "git", "-C", main, "worktree", "add", path, "-b", &branch, base,
     ];
-    if !ok(to_stderr(&mut creds(&add))) {
+    if !fleet_base::succeeds(to_stderr(&mut creds(&add))) {
         return Err(format!("git worktree add failed: {path}"));
     }
     // A fresh tree leaves its submodules to the repo's own setup, which needs a working URL.

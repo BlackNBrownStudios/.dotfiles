@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """The small helpers of the fleet's Rust each have one home (epic ar-10964, P11): a raw epoch read of the system clock,
-a second `days_from_civil` or `stdout_of`, and a `$HOME` read that falls back to empty each live in one module, and
-the rest of .local/src calls it. A copy outside the home fails here, so the next change cannot add a sixth one.
+a second `days_from_civil` or `stdout_of`, a `$HOME` read that falls back to empty, a `status(..)` read only for success
+and a fn that prints `<tool>: <msg>` and gives an exit code each live in one module, and the rest of .local/src calls it. A copy outside the home fails here, so the next change cannot add a sixth one.
 
   lint-helpers.py               print each offence as `path:line: what`, exit 1 when there is one
   lint-helpers.py --self-test   the negative control: a planted copy of each must fail, a clean tree must pass
 
 The homes: the clock is agent-core `now`/`now_secs` and fleet-base `clock::since_epoch` (whole seconds `clock::now`);
 `days_from_civil` is agent-core's lib.rs; `stdout_of` is agent-core's cmd.rs and fleet-base's lib.rs (the same rule, the
-second with the test seam); `$HOME` is agent-core's `paths::home_or_empty` (`home_or_empty_string`) and `session::home`.
+second with the test seam); `$HOME` is agent-core's `paths::home_or_empty` (`home_or_empty_string`) and `session::home`;
+"it ran and exited 0" is fleet-base's `succeeds`; the message and exit code is fleet's `die(tool, code, msg)`.
 A mtime read (`t.duration_since(UNIX_EPOCH)` on a file's time) is no clock read and is not matched.
 """
 import glob
@@ -26,6 +27,25 @@ CLOCK = re.compile(r'SystemTime\s*::\s*now\s*\(\s*\)\s*\.\s*duration_since\s*\(\
 DAYS = re.compile(r'\bfn\s+days_from_civil\b')
 STDOUT = re.compile(r'\bfn\s+stdout_of\b')
 HOME = re.compile(r'env\s*::\s*var(?:_os)?\s*\(\s*"HOME"\s*\)\s*\.\s*unwrap_or_default')
+STATUS = re.compile(r'\b(?:fleet_base\s*::\s*|crate\s*::\s*)?(?<![.\w])status\s*\(')
+SUCCESS = re.compile(r'\s*\.\s*is_ok_and\s*\(\s*\|\s*(\w+)\s*\|\s*\1\s*\.\s*success\s*\(\s*\)\s*\)')
+DIE = re.compile(r'\bfn\s+\w+\s*\([^)]*\)\s*->\s*i32\s*\{\s*eprintln!\s*\(\s*"(?:[^"{}]+|\{\w+\}): \{\w+\}"\s*,?\s*\)\s*;'
+                 r'\s*\w+\s*\}')
+
+
+class Succeeds:
+    """A `status(..)` call, its parentheses balanced, read at once by `.is_ok_and(|s| s.success())`."""
+
+    @staticmethod
+    def finditer(code):
+        for m in STATUS.finditer(code):
+            depth, i = 1, m.end()
+            while depth and i < len(code):
+                depth += {'(': 1, ')': -1}.get(code[i], 0)
+                i += 1
+            if not depth and SUCCESS.match(code, i):
+                yield m
+
 
 # rule name, pattern, the files that may hold it, what to say
 RULES = (
@@ -36,6 +56,8 @@ RULES = (
      'a second stdout_of: call fleet_base::stdout_of (agent_core::cmd::stdout_of below fleet-base), or name the other rule in the fn name'),
     ('home', HOME, {'agent-core/src/paths.rs'},
      '$HOME read and emptied again: call agent_core::paths::home_or_empty or home_or_empty_string'),
+    ('succeeds', Succeeds, {'fleet-base/src/lib.rs'}, 'status(..) read only for success: call fleet_base::succeeds'),
+    ('die', DIE, {'fleet/src/lib.rs'}, 'a second die: call crate::die(tool, code, msg)'),
 )
 
 
@@ -45,11 +67,11 @@ def scan(root):
     for path in sorted(glob.glob(os.path.join(root, '*', 'src', '**', '*.rs'), recursive=True)):
         rel = os.path.relpath(path, root)
         text = open(path, encoding='utf-8').read()
-        code, words = rust_code(text)[:2]  # words: comments blanked, strings kept, for the HOME pattern
+        code, words = rust_code(text)[:2]  # words: comments blanked, strings kept, for the patterns that read one
         for name, pat, homes, why in RULES:
             if rel in homes:
                 continue
-            body = words if name == 'home' else code
+            body = words if name in ('home', 'die') else code
             for m in pat.finditer(body):
                 hits.append(f'{path}:{body.count(chr(10), 0, m.start()) + 1}: {why}')
     return hits
@@ -62,10 +84,14 @@ def run_controls():
         'days_from_civil': 'fn days_from_civil(y: i64, m: i64, d: i64) -> i64 { y + m + d }\n',
         'stdout_of': 'fn stdout_of(c: &mut Command) -> Option<String> { None }\n',
         'home': 'fn h() -> String { std::env::var("HOME").unwrap_or_default() }\n',
+        'succeeds': 'fn s(c: &mut Command) -> bool {\n    fleet_base::status(c.arg(f(")")))\n        .is_ok_and(|s| s.success())\n}\n',
+        'die': 'fn fail(msg: &str) -> i32 {\n    eprintln!("tool: {msg}");\n    1\n}\n',
     }
     clean = ('// SystemTime::now().duration_since(UNIX_EPOCH) in a comment\n'
              'fn f(t: std::time::SystemTime) { t.duration_since(std::time::UNIX_EPOCH).ok(); }\n'
-             '// std::env::var("HOME").unwrap_or_default()\n')
+             '// std::env::var("HOME").unwrap_or_default()\n'
+             'fn g(c: &mut Command) -> bool { fleet_base::status(c).inspect_err(|_| note()).is_ok_and(|s| s.success()) }\n'
+             'fn die(msg: &str) -> i32 { crate::die("tool", 1, msg) }\n')
     bad = []
     with tempfile.TemporaryDirectory() as d:
         os.makedirs(os.path.join(d, 'tool', 'src'))

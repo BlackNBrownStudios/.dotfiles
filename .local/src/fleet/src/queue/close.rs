@@ -95,8 +95,7 @@ pub(super) fn lane_note(f: &Path) -> String {
 }
 
 fn refuse(msg: &str, rc: i32) -> i32 {
-    eprintln!("agent-queue: {msg}");
-    rc
+    crate::die("agent-queue", rc, msg)
 }
 
 /// The plan's checklist as plan_phase_list reads it (`<glue> glue plan-phases <plan>`); none when it

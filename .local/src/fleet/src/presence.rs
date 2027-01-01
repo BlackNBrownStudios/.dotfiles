@@ -173,19 +173,20 @@ fn desktop(args: &[String]) -> i32 {
             std::fs::write(&f, format!("{}\n", fleet_base::clock::now() - secs))
         }
         (Some("idle"), None) => {
-            return crate::die(TOOL, "usage: fleet-presence desktop idle <seconds>")
+            return crate::die(TOOL, 2, "usage: fleet-presence desktop idle <seconds>")
         }
         (Some("active"), _) => std::fs::write(&f, ""),
         _ => {
             return crate::die(
                 TOOL,
+                2,
                 "usage: fleet-presence desktop idle <seconds> | desktop active",
             )
         }
     };
     match r {
         Ok(()) => 0,
-        Err(e) => crate::die(TOOL, &format!("{}: {e}", f.display())),
+        Err(e) => crate::die(TOOL, 2, &format!("{}: {e}", f.display())),
     }
 }
 
@@ -212,6 +213,7 @@ fn publish(dir: &std::path::Path) -> i32 {
     if !host_ok(&host) {
         return crate::die(
             TOOL,
+            2,
             &format!("this machine's name {host} cannot name a presence file"),
         );
     }
@@ -224,7 +226,7 @@ fn publish(dir: &std::path::Path) -> i32 {
     if let Err(e) = std::fs::create_dir_all(dir)
         .and_then(|()| agent_core::files::replace(&f, format!("{epoch} {source}\n")))
     {
-        return crate::die(TOOL, &format!("cannot write {}: {e}", f.display()));
+        return crate::die(TOOL, 2, &format!("cannot write {}: {e}", f.display()));
     }
     let pushed = fleet_base::status(Command::new("store-sync").args(["--now", "--bg"]));
     if !pushed.is_ok_and(|s| s.success()) {
@@ -239,7 +241,7 @@ fn publish(dir: &std::path::Path) -> i32 {
 pub fn run(args: &[String]) -> i32 {
     let dir = match report_dir() {
         Ok(d) => d,
-        Err(e) => return crate::die(TOOL, &e),
+        Err(e) => return crate::die(TOOL, 2, &e),
     };
     match args.first().map(String::as_str) {
         None => status(&dir),
@@ -249,7 +251,7 @@ pub fn run(args: &[String]) -> i32 {
             println!("{HELP}");
             0
         }
-        Some(v) => crate::die(TOOL, &format!("unknown verb: {v} (desktop, publish)")),
+        Some(v) => crate::die(TOOL, 2, &format!("unknown verb: {v} (desktop, publish)")),
     }
 }
 

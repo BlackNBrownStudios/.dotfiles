@@ -125,14 +125,13 @@ fn lower_unit(f: &Path, lowered: &mut String, unit: &str, what: &str) -> Result<
         format!("{lowered},{unit}")
     };
     fm_set(f, &[("lowered", lowered)])?;
-    let set = fleet_base::status(Command::new("systemctl").args([
+    let set = fleet_base::succeeds(Command::new("systemctl").args([
         "--user",
         "set-property",
         "--runtime",
         unit,
         LOW_CPU_WEIGHT,
-    ]))
-    .is_ok_and(|s| s.success());
+    ]));
     if set {
         println!("lowered: {unit} ({what})");
         return Ok(true);

@@ -15,8 +15,7 @@ use crate::proof::Env;
 use fleet_base::EX_TEMPFAIL;
 
 fn refused(line: &str) -> i32 {
-    eprintln!("agentctl-run: {line}");
-    EX_TEMPFAIL
+    crate::die("agentctl-run", EX_TEMPFAIL, line)
 }
 
 /// `line` printed; exit 0.

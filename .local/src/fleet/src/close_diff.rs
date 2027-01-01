@@ -186,7 +186,7 @@ impl Run {
         if dir.is_dir() {
             return dir.join(DEFAULTS).is_file();
         }
-        fleet_base::status(
+        fleet_base::succeeds(
             agent_core::forge::remote::git_cmd(
                 &self.repo,
                 &["cat-file", "-e", &format!("{side}:{DEFAULTS}")],
@@ -195,7 +195,6 @@ impl Run {
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
         )
-        .is_ok_and(|s| s.success())
     }
 
     /// That version's fleet-sessions binary. A path builds in its own target directory and a
@@ -215,7 +214,7 @@ impl Run {
         let target = tree.join(".local/src/target");
         let cargo = crate::var_or("CARGO", "cargo");
         // in its turn and a memory-capped scope, as every build on a shared host runs
-        let built = fleet_base::status(
+        let built = fleet_base::succeeds(
             Command::new(local.join("bin/build-run"))
                 .arg(&cargo)
                 .args(["build", "--quiet", "--locked", "--manifest-path"])
@@ -225,8 +224,7 @@ impl Run {
                 .env("CARGO_PROFILE_DEV_DEBUG", "0")
                 .stdin(Stdio::null())
                 .stdout(std::io::stderr()),
-        )
-        .is_ok_and(|s| s.success());
+        );
         go_on()?;
         if !built {
             return Err(cannot());

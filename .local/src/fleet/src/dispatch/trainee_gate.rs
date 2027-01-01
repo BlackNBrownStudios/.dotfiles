@@ -736,7 +736,7 @@ mod tests {
                 &["-c", "user.name=t", "-c", "user.email=t@t"],
             );
             git.args(["-c", "commit.gpgsign=false"]).args(a);
-            let ok = fleet_base::status(&mut git).is_ok_and(|s| s.success());
+            let ok = fleet_base::succeeds(&mut git);
             assert!(ok, "git {a:?}");
         }
         r

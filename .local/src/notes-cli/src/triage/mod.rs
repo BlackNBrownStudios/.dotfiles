@@ -510,13 +510,12 @@ impl Pass {
         }
         // The pass runs as a machine, so the chain event log names the runner, not a session:
         // judge-eval reads a tag by inbox-triage as the pass's, and fleet-bench finds the last pass by it.
-        let ok = fleet_base::status(
+        let ok = fleet_base::succeeds(
             Command::new(NOTES)
                 .args(&argv)
                 .env("AGENTCTL_NAME", NAME)
                 .stdout(Stdio::null()),
-        )
-        .is_ok_and(|s| s.success());
+        );
         if !ok {
             self.say(&format!("{p} ({lane}): refused: {}", args.join(" ")));
             self.why(&format!("{p} ({lane}): ptask refused an edit"));

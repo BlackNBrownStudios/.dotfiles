@@ -33,13 +33,14 @@ pub fn cli(args: &[String]) -> i32 {
     let need = |verb: &str| {
         crate::die(
             TOOL,
+            2,
             &format!("usage: control-menu {verb} <key> [left|right] [arg]"),
         )
     };
     match arg(0) {
         "" | "menu" => menu(),
         "rows" => rows(arg(1) == "--live").map_or_else(
-            |e| crate::die(TOOL, &e),
+            |e| crate::die(TOOL, 2, &e),
             |r| {
                 crate::out(&r);
                 0
@@ -53,7 +54,7 @@ pub fn cli(args: &[String]) -> i32 {
         }
         "on" if !arg(1).is_empty() => {
             let Some(mark) = crate::env_set("CONTROL_MENU_MARK") else {
-                return crate::die(TOOL, "CONTROL_MENU_MARK: set by the menu");
+                return crate::die(TOOL, 2, "CONTROL_MENU_MARK: set by the menu");
             };
             let ev = Event::from_env();
             let saved = std::fs::read_to_string(&mark).unwrap_or_default();
@@ -598,13 +599,13 @@ fn menu() -> i32 {
     }
     let tmp = match Scratch::new() {
         Ok(t) => t,
-        Err(e) => return crate::die(TOOL, &e),
+        Err(e) => return crate::die(TOOL, 2, &e),
     };
     // The first list is the registry alone, so the menu opens at once; the bar texts replace it on
     // its load, reload-sync, so that list stays on screen until then (a start:reload dropped it).
     let first = match rows(false) {
         Ok(r) => r,
-        Err(e) => return crate::die(TOOL, &e),
+        Err(e) => return crate::die(TOOL, 2, &e),
     };
     let me = panel::me(TOOL);
     let mut c = Command::new("fzf");
@@ -627,7 +628,7 @@ fn menu() -> i32 {
     c.env("CONTROL_MENU_MARK", tmp.0.join("mark"))
         .stdin(Stdio::piped());
     let Ok(mut child) = fleet_base::spawn(&mut c) else {
-        return crate::die(TOOL, "cannot start fzf");
+        return crate::die(TOOL, 2, "cannot start fzf");
     };
     if let Some(mut i) = child.stdin.take() {
         use std::io::Write;
