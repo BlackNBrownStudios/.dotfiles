@@ -60,12 +60,7 @@ fn loose(cache: &Cache) -> Option<Vec<Value>> {
         cache,
         board: strs(&planlinks::BOARD_ARGV),
     };
-    planlinks::stuck(
-        &planlinks::approvals(),
-        &reads,
-        &conf::home(),
-        clock::now(),
-    )
+    planlinks::stuck(&planlinks::approvals(), &reads, &conf::home(), clock::now())
 }
 
 /// The chain count's two lines. plans_unqueued counts a plan of any age, so a plan nothing carries
