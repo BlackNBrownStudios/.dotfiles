@@ -18,8 +18,6 @@ crate .local/src/notes-cli
 crate .local/src/project-map
 crate .local/src/timebox
 crate .local/src/timebox-core
-input .local/src/Cargo.toml
-input .local/src/Cargo.lock
 input .claude/hooks/hooklib.py
 input .config/agent-ask
 input .config/agent-hold/groups.conf
@@ -40,9 +38,10 @@ input .config/machine-mode/levels
 input .config/machine-mode/modes
 input .config/priority/priorities.json
 input .config/spend-work/classes
-input docs/architecture.md
-input .local/bin/agentctl
+input .config/systemd/user/fleet-pulse.service
+input .config/systemd/user/fleet-pulse.timer
 input .local/bin/agent-web-shot
+input .local/bin/agentctl
 input .local/bin/comms-lint
 input .local/bin/settings
 input .local/lib/agent-proof.sh
@@ -60,6 +59,8 @@ input .local/lib/gh-budget.sh
 input .local/lib/human-ask.sh
 input .local/lib/judge.sh
 input .local/lib/scratch.sh
+input .local/src/Cargo.lock
+input .local/src/Cargo.toml
 input .local/src/agent-core/clippy.toml
 input .local/src/agent-web/src
 input .local/src/agent-web/static
@@ -68,10 +69,12 @@ input .local/src/docs/capabilities.md
 input .local/src/docs/stages.md
 input .local/src/hub-tui/src
 input .local/src/schedules-sync/schedules_sync/config.py
+input .local/src/store-sync/agent.attributes
 input .local/src/tmux
 input .local/src/tmux/panel-palette.sh
 input .local/src/web-kit
 input .stow-local-ignore
+input docs/architecture.md
 build .github/workflows/main-bins.yml
 build .github/actions/test-image
 build tests/Dockerfile
