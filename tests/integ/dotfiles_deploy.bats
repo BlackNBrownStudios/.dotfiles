@@ -799,10 +799,13 @@ ignored_under_fold() {
   printf 'bin\n' > "$PUB/.local/src/target/release/hub"
   stow_link "$HOME/.local/opt" "$PUB/.local/opt"
   ln -s "$PUB/.local/src/target/release/hub" "$PUB/.local/opt/hub"
-  # A build that is gone: the link still names the cache.
+  # A build that is gone: the link still names the cache, so it moves out, and is STALE there.
   ln -s "$PUB/.local/src/target/release/unbuilt" "$PUB/.local/opt/unbuilt"
   run "$DEPLOY" --apply
-  assert_success
+  assert_failure 1
+  assert_output --partial 'unfolded  ~/.local/opt: 1 link(s), 2 runtime entr(ies) moved out'
+  assert_output --regexp 'STALE +public +\.local/opt/unbuilt'
+  refute_output --regexp 'STALE +public +\.local/opt/hub'
   assert_equal "$(cat "$HOME/.local/opt/hub")" 'bin'
   [ -L "$HOME/.local/opt/unbuilt" ] || fail 'the link to a build that is gone was lost'
   assert_equal "$(git -C "$PUB" ls-files --others -- .local/opt)" ''
