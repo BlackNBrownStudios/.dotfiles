@@ -22,6 +22,8 @@
 .local/src/fleet       .config/agent-panel/edit-tools.conf
 .local/src/fleet       .local/lib/cpu-temp.sh
 .local/src/fleet       .config/agent-ask/
+.local/src/fleet       .config/systemd/user/fleet-pulse.service
+.local/src/fleet       .config/systemd/user/fleet-pulse.timer
 .local/src/fleet       docs/architecture.md
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
@@ -108,6 +110,7 @@
 .local/src/fleet       .stow-local-ignore
 .local/src/fleet       .config/inbox-triage/rules/priority-reasons.tsv
 .local/src/fleet       .config/fleet-dispatch/run-types.json
+.local/src/fleet       .local/src/store-sync/agent.attributes
 .local/src/hub-core    .local/src/Cargo.toml
 .local/src/hub-core    .local/src/Cargo.lock
 .local/src/hub-tui     .local/src/Cargo.toml

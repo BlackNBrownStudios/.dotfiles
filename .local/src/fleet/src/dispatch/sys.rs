@@ -18,6 +18,16 @@ use std::process::Command;
 pub const TOOL: &str = "fleet-dispatch";
 pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is missing or lost a key
 
+/// A child in its own transient scope, out of the caller's service cgroup, so the unit's stop does not kill it.
+pub(crate) const SCOPE: [&str; 6] = [
+    "systemd-run",
+    "--user",
+    "--scope",
+    "--expand-environment=no",
+    "--quiet",
+    "--collect",
+];
+
 /// `argv` set up to outlive this process: a child that can (a tmux server, a pull, a worktree's
 /// session) runs in a systemd scope of its own when this runs in a unit, whose cgroup is killed when
 /// it stops, with --collect so a scope a stop failed is not left behind (ar-6516). It keeps no
@@ -29,14 +39,8 @@ pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is mis
 pub(crate) fn no_inherit(argv: &[&str]) -> Command {
     let mut cmd = match crate::env_set("INVOCATION_ID") {
         Some(_) => {
-            let mut c = Command::new("systemd-run");
-            c.args([
-                "--user",
-                "--scope",
-                "--expand-environment=no",
-                "--quiet",
-                "--collect",
-            ]);
+            let mut c = Command::new(SCOPE[0]);
+            c.args(&SCOPE[1..]);
             c.args(argv);
             c
         }
