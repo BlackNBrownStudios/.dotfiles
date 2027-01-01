@@ -57,6 +57,7 @@ pub fn cli(args: &[String]) -> i32 {
                 return crate::die(TOOL, "CONTROL_MENU_MARK: set by the menu");
             };
             let ev = Event::from_env();
+            // lossy: the mark lives only for this menu, and the press writes it afresh.
             let saved = std::fs::read_to_string(&mark).unwrap_or_default();
             let (text, mark_now) =
                 ev.actions(arg(1), &panel::me(TOOL), saved.trim_end_matches('\n'));

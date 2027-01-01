@@ -25,13 +25,12 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use crate::release_state::scope;
-use agent_core::files::with_suffix;
+use agent_core::files::{append, report_write, with_suffix};
 use agent_core::scratch::RunDir;
 
 const TOOL: &str = "pool-test-failures";
@@ -183,9 +182,7 @@ impl Sync {
             .iter()
             .map(|c| format!("{}\t{wt}\t{}\t{c}\n", run.end, run.branch))
             .collect();
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(ledger) {
-            let _ = f.write_all(text.as_bytes());
-        }
+        report_write(ledger, append(ledger, text));
         let _ = fs::remove_dir_all(&dir);
         true
     }
@@ -328,9 +325,7 @@ fn count_lines(path: &Path, key: &str) -> usize {
 }
 
 fn append_line(path: &Path, line: &str) {
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{line}");
-    }
+    report_write(path, append(path, format!("{line}\n")));
 }
 
 /// `tail -n <n> f`, replaced whole.
@@ -339,7 +334,7 @@ fn keep_tail(path: &Path, n: usize) {
     let text = String::from_utf8_lossy(&b);
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let tail = lines[lines.len().saturating_sub(n)..].concat();
-    let _ = agent_core::files::replace(path, tail);
+    report_write(path, agent_core::files::replace(path, tail));
 }
 
 /// The ledger lines whose epoch is at least `cut`, as `awk -F'\t' '$1 >= cut'` keeps them: a field
@@ -449,7 +444,8 @@ fn read_new_runs(
 fn trim_ledger(ledger: &Path) {
     if let Ok(b) = fs::read(ledger) {
         let cut = fleet_base::clock::now() - KEEP_DAYS * crate::outcome_rows::DAY;
-        let _ = agent_core::files::replace(ledger, kept(&String::from_utf8_lossy(&b), cut));
+        let rows = kept(&String::from_utf8_lossy(&b), cut);
+        report_write(ledger, agent_core::files::replace(ledger, rows));
     }
 }
 
