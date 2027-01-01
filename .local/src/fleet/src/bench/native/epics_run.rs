@@ -12,7 +12,6 @@ use super::{conf, reads, review};
 use crate::bench::epic_idle::Ask;
 use crate::bench::{board, epic_idle, epic_projects, epics, epics_view};
 use crate::queue::{epicplans, story::Real};
-use crate::stream;
 use fleet_base::call::Call;
 use fleet_base::json::Value;
 use std::collections::HashMap;
@@ -77,17 +76,14 @@ struct Gathered {
 }
 
 fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String> {
-    std::thread::scope(|s| {
+    crate::stream::scope(|s| {
         let items = s.spawn(|| all_items(r.cache));
-        let errs = stream::errs();
         let projects = s.spawn(move || {
-            stream::with_errs(errs, || {
-                epic_projects::read(&epic_projects::Reads {
-                    projects_cmd: &conf::get("BENCH_PROJECTS_CMD"),
-                    roadmap_cmd: &conf::get("BENCH_ROADMAP_CMD"),
-                    cache: Some(&r.cache.dir),
-                    project,
-                })
+            epic_projects::read(&epic_projects::Reads {
+                projects_cmd: &conf::get("BENCH_PROJECTS_CMD"),
+                roadmap_cmd: &conf::get("BENCH_ROADMAP_CMD"),
+                cache: Some(&r.cache.dir),
+                project,
             })
         });
         let plans = s.spawn(|| epicplans::read(&Real, &crate::planlinks::plan_dirs()));

@@ -146,7 +146,7 @@ fn sec<'a>(name: &'static str, f: impl FnOnce() -> String + Send + 'a) -> Sectio
 /// Every section at once, each on a thread; a section that panicked printed nothing, as a failed
 /// bash section did.
 fn run_all(sections: Vec<Section>) -> Vec<(&'static str, String)> {
-    std::thread::scope(|s| {
+    crate::stream::scope(|s| {
         let running: Vec<_> = sections
             .into_iter()
             .map(|(name, f)| (name, s.spawn(f)))

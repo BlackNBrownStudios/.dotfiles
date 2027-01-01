@@ -28,10 +28,9 @@ pub struct Ran {
     pub err: String,
 }
 
-/// A thread's stderr: hand it to a thread a verb starts ([`errs`], [`with_errs`]), or what that
-/// thread says goes to the process's own.
+/// A thread's stderr, which [`scope`] hands to the threads it starts.
 #[derive(Clone, Default)]
-pub enum Sink {
+enum Sink {
     #[default]
     Process,
     Nowhere,
@@ -88,14 +87,38 @@ pub fn run(input: &[u8], to: Errs, f: impl FnOnce() -> i32) -> Ran {
 }
 
 /// This thread's stderr.
-pub fn errs() -> Sink {
+fn errs() -> Sink {
     HERE.with(|h| h.borrow().errs.clone())
 }
 
-/// Runs `f` on a started thread with its starter's stderr.
-pub fn with_errs<T>(errs: Sink, f: impl FnOnce() -> T) -> T {
-    let _was = enter(Streams { kept: None, errs });
-    f()
+/// `std::thread::scope` whose threads write their stderr where the thread that opened it does. Their
+/// stdout is the process's own: a thread hands its text back.
+pub fn scope<'env, F, T>(f: F) -> T
+where
+    F: for<'scope> FnOnce(&Scope<'scope, 'env>) -> T,
+{
+    std::thread::scope(|s| f(&Scope { s, errs: errs() }))
+}
+
+/// What [`scope`] hands its closure.
+pub struct Scope<'scope, 'env: 'scope> {
+    s: &'scope std::thread::Scope<'scope, 'env>,
+    errs: Sink,
+}
+
+impl<'scope> Scope<'scope, '_> {
+    /// Runs `f` on a thread of its own.
+    pub fn spawn<F, T>(&self, f: F) -> std::thread::ScopedJoinHandle<'scope, T>
+    where
+        F: FnOnce() -> T + Send + 'scope,
+        T: Send + 'scope,
+    {
+        let errs = self.errs.clone();
+        self.s.spawn(move || {
+            let _was = enter(Streams { kept: None, errs });
+            f()
+        })
+    }
 }
 
 /// Writes to stdout.
@@ -205,17 +228,16 @@ mod tests {
     #[test]
     fn a_started_thread_says_into_its_starters_stderr() {
         let r = run(b"", Errs::Kept, || {
-            let sink = errs();
-            std::thread::scope(|s| {
-                s.spawn(|| with_errs(sink, || err_line("from the thread")));
+            scope(|s| {
+                s.spawn(|| err_line("from the thread"));
             });
             0
         });
         assert_eq!(r.err, "from the thread\n");
     }
 
-    /// A raw print in bench escapes a kept run: hub-core would log it, and a verb would mix a store
-    /// op's answer into its own.
+    /// A raw print in bench, or one on a thread started raw, escapes a kept run: hub-core would log it,
+    /// and a verb would mix a store op's answer into its own.
     #[test]
     fn bench_prints_only_through_this_file() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bench");
@@ -224,6 +246,8 @@ mod tests {
             concat!("print", "!("),
             concat!("io::", "stdin()"),
             concat!("io::", "stdout()"),
+            concat!("thread::", "scope("),
+            concat!("thread::", "spawn("),
         ];
         let mut dirs = vec![dir];
         let mut found = Vec::new();

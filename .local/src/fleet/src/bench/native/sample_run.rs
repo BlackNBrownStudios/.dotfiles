@@ -491,7 +491,7 @@ fn pipeline_push(snapshot: &Path) {
     };
     let peers = crate::hosts::peers(&crate::hosts::Cfg::from_env()).unwrap_or_default();
     let roster = crate::hosts::roster_text();
-    let failed: Vec<String> = std::thread::scope(|s| {
+    let failed: Vec<String> = crate::stream::scope(|s| {
         let pushes: Vec<_> = peers
             .iter()
             .map(|h| {

@@ -80,7 +80,7 @@ pub(super) fn apply(
         .flag("--classes")
         .filter(|s| !s.is_empty() && tokens.contains(&"queued"));
     let cache = c.flag("--mix-cache").unwrap_or("");
-    let (rows, base) = std::thread::scope(|s| {
+    let (rows, base) = crate::stream::scope(|s| {
         let board = s.spawn(|| storyprio::row_prios(&super::story::Real, Path::new(dir), &tokens));
         let base = match cfg {
             Some(cfg) => mix_base(dir, cfg, cache, &tokens, &items),

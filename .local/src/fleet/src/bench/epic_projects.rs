@@ -32,7 +32,7 @@ pub fn read(r: &Reads) -> Result<Vec<Value>, String> {
     let mut argv = words(r.projects_cmd);
     argv.extend(r.project.map(String::from));
     // a named project's roadmap is read beside the stats, not after them (ar-8853)
-    let (stats, named) = std::thread::scope(|s| {
+    let (stats, named) = crate::stream::scope(|s| {
         let rm = r
             .project
             .map(|p| s.spawn(move || roadmap(r.roadmap_cmd, p)));
@@ -96,7 +96,7 @@ fn cell(v: &Value) -> String {
 fn roadmaps(cmd: &str, rows: &[(String, String, String)]) -> Vec<Option<Value>> {
     let next = AtomicUsize::new(0);
     let got = Mutex::new(vec![None; rows.len()]);
-    std::thread::scope(|s| {
+    crate::stream::scope(|s| {
         for _ in 0..ROADMAP_JOBS.min(rows.len()) {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
