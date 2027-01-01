@@ -17,7 +17,8 @@ use super::{is_read, named_repo};
 
 /// The variable a caller sets to share: the oldest answer it takes, in seconds.
 pub(crate) const SHARE_ENV: &str = "GH_SHARE_S";
-/// The oldest answer a caller that polls takes.
+/// The oldest answer a caller that reads once, or waits by poll_gap, takes. One that polls faster, or acts on what it
+/// reads, names its own.
 pub(crate) const POLL_SHARE_S: u64 = 45; // mechanism: under poll_gap's first 60 s, so a poller never reads its own last answer
 /// The oldest answer taken to a question whose answer never changes, like the workflow file of a run.
 pub(crate) const FIXED_SHARE_S: u64 = 86_400; // mechanism: the day the wrapper's sweep keeps an answer
