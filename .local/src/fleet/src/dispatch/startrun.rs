@@ -1052,6 +1052,38 @@ mod tests {
     }
 
     #[test]
+    fn a_start_runs_its_workers_model_as_no_pin_and_a_bad_definition_starts_nothing() {
+        use super::super::stage_worker::tests::{tree, BUILD};
+        let haiku = [("builder", "floor", "-"), ("builder", "model", "haiku")];
+        let start = |edits: &[(&str, &str, &str)], a: Args, item: &str| {
+            let _held = tree(edits, BUILD);
+            let mut st = St::new(a, table());
+            st.it = fleet_base::json::parse(item).unwrap();
+            st.lay_worker()?;
+            st.claude_model();
+            Ok::<_, i32>((st.a.model, st.pin))
+        };
+        let (new, own) = (r#"{"slug":"x"}"#, r#"{"slug":"x","model":"opus"}"#);
+        let none = Args::default;
+        assert_eq!(start(&haiku, none(), new), Ok(("haiku".into(), false)));
+        // the item's own model and --model win, each a pin
+        assert_eq!(start(&haiku, none(), own), Ok(("opus".into(), true)));
+        let asked = Args {
+            model: "sonnet".into(),
+            ..none()
+        };
+        assert_eq!(start(&haiku, asked, new), Ok(("sonnet".into(), true)));
+        let bad = [("builder", "harness", "nope")];
+        assert_eq!(start(&bad, none(), new), Err(2));
+        // the human's own conversation reopens whatever the definition says
+        let resume = Args {
+            resume: "sid".into(),
+            ..none()
+        };
+        assert!(start(&bad, resume, r#"{"slug":"x","origin":"scratch"}"#).is_ok());
+    }
+
+    #[test]
     fn a_new_session_goes_to_the_declared_agent_world_and_only_a_resume_names_its_server() {
         let pick = |a: Args, world: &str| {
             let s = Script::new();

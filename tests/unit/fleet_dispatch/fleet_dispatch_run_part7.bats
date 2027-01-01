@@ -36,4 +36,17 @@ load 'run'
   assert_output --partial 'queue item canary-bare has no source with room it may run on: codex: the item names no model: for it'
   refute_output --partial 'could not start queue item canary-bare'
   assert_equal "$(item_state canary-bare)" queued
+  # An item that names no harness starts on the one its stage's worker names, by the definition alone, and
+  # records it as a route, never a pin (stage_worker.rs).
+  agent-queue add --project game --slug by-worker --priority urgent "fix(menu): sides overlap" >/dev/null
+  factory_edit '.workers.builder.harness = "nope"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'queue item by-worker does not start'
+  assert_output --partial 'no harness "nope"'
+  assert_equal "$(item_state by-worker)" queued
+  factory_edit '.workers.builder |= (del(.floor) | .harness = "codex" | .model = "sol")'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item by-worker on codex (sol)'
+  f=$(qitem running by-worker)
+  assert_equal "$(qfield "$f" agent) $(qfield "$f" routed)" 'codex codex'
 }

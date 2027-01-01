@@ -366,6 +366,32 @@ mod tests {
     }
 
     #[test]
+    fn model_lane_is_asked_at_the_floor_the_items_worker_sets() {
+        use super::super::stage_worker::tests::{tree, BUILD};
+        let asked = |edits: &[(&str, &str, &str)]| {
+            let (_dir, script) = tree(edits, BUILD);
+            script.ok(
+                "agent-queue show",
+                r#"{"slug":"x","state":"queued","task":"fix(menu): sides overlap"}"#,
+            );
+            words("x", "")
+        };
+        let floor = |edits: &[(&str, &str, &str)]| {
+            let w = asked(edits).unwrap();
+            let at = w.iter().position(|a| a == "--floor");
+            at.map(|i| w[i + 1].clone())
+        };
+        assert_eq!(floor(&[]).as_deref(), Some("sonnet"));
+        let opus = [("builder", "floor", "opus")];
+        assert_eq!(floor(&opus).as_deref(), Some("opus"));
+        assert_eq!(floor(&[("builder", "floor", "-")]), None);
+        // a worker that names its model, or cannot be read, leaves model-lane nothing to pick
+        let named = [("builder", "floor", "-"), ("builder", "model", "haiku")];
+        assert_eq!(asked(&named), None);
+        assert_eq!(asked(&[("builder", "harness", "nope")]), None);
+    }
+
+    #[test]
     fn a_start_with_no_verdict_is_an_eval_or_logs_nothing() {
         assert_eq!(lane("opencode", false, ""), rec("eval", "human", "ran", ""));
         assert_eq!(lane("claude", false, ""), None);

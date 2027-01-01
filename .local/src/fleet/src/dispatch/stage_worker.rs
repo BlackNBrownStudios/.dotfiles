@@ -168,19 +168,19 @@ fn role_denies(name: &str) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use fleet_base::json;
     use fleet_base::test_util::{calls::Script, Scratch};
 
     const FIXTURE: &str =
         include_str!("../../../../../tests/fixtures/factory/factory/factory.json");
-    const BUILD: &str = "ROLE_WRITE=yes\nROLE_TASK=yes\nROLE_BASH=yes\nROLE_MCP=build\nROLE_MCP_DENY=\"\"\nROLE_APPROVE=\"\"\n";
+    pub const BUILD: &str = "ROLE_WRITE=yes\nROLE_TASK=yes\nROLE_BASH=yes\nROLE_MCP=build\nROLE_MCP_DENY=\"\"\nROLE_APPROVE=\"\"\n";
     const ITEM: &str = r#"{"slug":"x","project":"game","type":"fix","task":"fix it"}"#;
 
-    /// A factory tree whose workers are the fixture's with `key` set to `value` on worker `who`, run
-    /// under `f`.
-    fn on<T>(edits: &[(&str, &str, &str)], role: &str, f: impl FnOnce() -> T) -> T {
+    /// A factory tree whose workers are the fixture's with each `(worker, key, value)` of `edits` set
+    /// (`-` removes the key) and whose build role is `role`, read while the two returned live.
+    pub fn tree(edits: &[(&str, &str, &str)], role: &str) -> (Scratch, Script) {
         let s = Scratch::new("stageworker");
         let mut def = json::parse(FIXTURE).unwrap();
         let mut workers = def.at("workers").clone();
@@ -202,10 +202,13 @@ mod tests {
         let names = r#"{"harnesses":{"claude":{},"codex":{}}}"#;
         std::fs::write(s.0.join("harnesses.json"), names).unwrap();
         let script = Script::new();
-        script.env(
-            "AGENT_FACTORY_DIR",
-            &s.0.join("factory").display().to_string(),
-        );
+        let dir = s.0.join("factory").display().to_string();
+        script.env("AGENT_FACTORY_DIR", &dir);
+        (s, script)
+    }
+
+    fn on<T>(edits: &[(&str, &str, &str)], role: &str, f: impl FnOnce() -> T) -> T {
+        let _held = tree(edits, role);
         f()
     }
 
