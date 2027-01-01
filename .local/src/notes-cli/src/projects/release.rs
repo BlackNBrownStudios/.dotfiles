@@ -457,8 +457,8 @@ pub(super) fn take_section(content: &str, heading: &str) -> (Vec<String>, String
     (rows, format!("{}\n", rest.join("\n")))
 }
 
-/// How a release is cut, one field per flag of `notes projects --release`; the default is a bare
-/// release.
+/// How [`release`] cuts, from the flags of `notes projects --release`; the default is the bare
+/// command.
 #[derive(Clone, Copy, Default)]
 pub struct ReleaseOpts<'a> {
     /// `--patch`, `--minor` or `--major`: the bump the next version opens at.
@@ -469,7 +469,7 @@ pub struct ReleaseOpts<'a> {
     pub carry: bool,
     /// The next version `--next` names, as typed.
     pub next_at: Option<&'a str>,
-    /// `--renumber`: the open version moves, instead of closing under a tag.
+    /// Let `next_at` be below the open version.
     pub renumber: bool,
     /// The release tag closing the version, as typed.
     pub tag: Option<&'a str>,
