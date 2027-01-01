@@ -386,6 +386,8 @@ build_at() {
   local rev crate bins member b rel skip out rc left deadline how key new crates pkgs='' synced='' CRATE_NEED='' i=0 again=0 once='' moved='' todo=() AGENT_CORE=$AGENT_CORE
   BUILT='' CI_TOOK=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
+  # What to build comes from agent-core's bins group, so one without it (gone, broken, from before it) is replaced first
+  left=$AFTER_SECS front_ready bins || true
   crates=$(rust_crates "$rev" "$2")
   [ "$2" != staged ] || pkgs=$("$AGENT_CORE" bins member-pkgs "${REPOS[0]}" "$rev" <<<"$crates")
   mapfile -t todo <<<"$crates"
