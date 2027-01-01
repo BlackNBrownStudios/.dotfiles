@@ -291,6 +291,7 @@ mod tests {
             r#"{"slug":"old","plan":"/old.md"}"#,
             r#"{"slug":"done","plan":"/done.md"}"#,
             r#"{"slug":"plain"}"#,
+            r#"{"slug":"machine-plan","plan":"/m.md","from":"auto:plans"}"#,
         ))
         .unwrap();
         let got = human_urgent(&items, 0, 0.0, "/done.md", |p| p == "/old.md").unwrap();

@@ -22,7 +22,9 @@ libc = { version = "0.2", optional = true }
 # The one-shot CLI helpers notes-cli and timebox share (`cli`: the logger and the SIGPIPE reset). Off for the views, so they build without jiff and libc.
 cli = ["dep:jiff", "dep:libc"]
 # The board row and task-line grammar (`md`): notes-cli writes rows with it, fleet reads them in process.
-md = ["dep:chrono"]
+md = ["day"]
+# Calendar days (`day`): the one module that names the date library. Off for the views that hold no day.
+day = ["dep:chrono", "dep:jiff"]
 # The sample dialog panes (`dialog::fixtures`) and the stage registry fixture (`stages::fixture`), the throwaway git repo helper (`git_fixture`) and the fake program writer (`exec_stub`), for a dependent crate's tests.
 fixtures = ["git_fixture", "exec_stub"]
 # The throwaway git repo helper (`git_fixture`) alone, likewise without the fake caller: fleet-base's `fixtures` takes it for fleet's tests.

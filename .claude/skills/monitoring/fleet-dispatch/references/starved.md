@@ -45,7 +45,7 @@ After the reason, it lists the stuck rows of the last pass's row-state record (`
 
 ## `fleet-dispatch row-state`
 
-`fleet-dispatch row-state --dry-run [--json]` gives each open agent row its Board contract state (`~/.config/agentctl/QUEUE.md`, Board contract), its group (next, planned, scheduled, human, stuck, started) with the reason, and the owner that moves it; unowned rows first, then counts per state and owner and `board_unowned_rows=N`. It exits 1 above 0, 0 at 0, 2 on a failed read.
+`fleet-dispatch row-state --dry-run [--json]` gives each open agent row its Board contract state (`~/.config/agentctl/QUEUE.md`, Board contract), its group (next, planned, scheduled, stuck, started) with the reason, and the owner that moves it; unowned rows first, then counts per state and owner and `board_unowned_rows=N`. It exits 1 above 0, 0 at 0, 2 on a failed read.
 
 - Off the lease holder it runs on the holder, whose checkouts decide which projects dispatch lists. When the hop fails it exits 2 and adds the last pass's count from the synced KPI log (`unowned_last`).
 - Each real pass appends its count to `~/.agent/dispatch/unowned.jsonl` after route, so a row the pass moved counts as moved (`unowned_record` in `rowstate.rs`). It is a report: `route` moves the rows.

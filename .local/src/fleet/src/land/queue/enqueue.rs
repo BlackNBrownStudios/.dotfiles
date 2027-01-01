@@ -335,9 +335,21 @@ fn a_job_that_failed_at_checkout_is_no_code_red_ar_12081() {
     assert!(line.contains("run 9, failed: shard (unit, 7))"), "{line}");
 }
 
-#[test]
-fn two_removals_at_one_head_are_refused_without_reading_the_runs() {
-    let s = Script::new();
+/// The merge_group run of one entry at the head, then that of a second entry, each (id, conclusion).
+fn two_entries(first: (&str, &str), second: (&str, &str)) -> String {
+    let run = |id: &str, branch: &str, concl: &str, at: &str| {
+        format!(
+            r#"{{"databaseId":{id},"headBranch":"gh-readonly-queue/main/pr-42-{branch}","status":"completed","conclusion":"{concl}","createdAt":"{at}"}}"#
+        )
+    };
+    format!(
+        "[{},{}]",
+        run(first.0, "aaaa", first.1, "2026-12-15T00:10:00Z"),
+        run(second.0, "bbbb", second.1, "2026-12-15T01:10:00Z")
+    )
+}
+
+fn removed_twice(s: &Script) {
     s.ok(
         PRIOR,
         &prior(
@@ -345,17 +357,52 @@ fn two_removals_at_one_head_are_refused_without_reading_the_runs() {
             PUSHED,
         ),
     );
-    let (rc, line) = queued();
-    assert_eq!(rc, 1);
-    assert!(
-        line.contains("(01234567, removed 2 times, last at 2026-12-15T01:30:00Z)"),
-        "{line}"
-    );
-    assert_eq!(s.count("gh pr merge"), 0);
-    assert_eq!(s.count(RUNS), 0);
 }
 
-/// The one rerun per head an infra red gets: a run that failed no job, only cancelled or timed-out ones.
+/// Removed twice: run 11's entry only cancelled (a queue restart), then run 12's with its one job JOB.
+fn cancelled_then(s: &Script, job: (&str, &str, &str)) {
+    removed_twice(s);
+    s.ok(RUNS, &two_entries(("11", "cancelled"), ("12", "failure")));
+    s.ok(
+        "gh run view 11 ",
+        &jobs(&[("lint", "cancelled", "Run lint")]),
+    );
+    s.ok("gh run view 12 ", &jobs(&[job]));
+}
+
+/// ar-13119: #7971 was removed twice at one head, run 53055456691 cancelled by a queue restart and run 53056911619
+/// stopped at checkout, and refused on the count alone, so a green PR needed a no-op merge-up to be queued again.
+#[test]
+fn two_removals_only_cancelled_or_stopped_at_checkout_enqueue_once_more_ar_13119() {
+    let s = Script::new();
+    cancelled_then(&s, ("lint", "failure", "Run actions/checkout@v4"));
+    s.ok("gh pr merge", "");
+    reads(&s, &[MERGED]);
+    assert_eq!(queued(), (0, String::new()));
+    assert_eq!(s.count("gh pr merge"), 1);
+}
+
+#[test]
+fn negative_control_two_removals_stopped_at_checkout_or_one_red_are_refused() {
+    let stall = jobs(&[("lint", "failure", "Run actions/checkout@v4")]);
+    let s = Script::new();
+    removed_twice(&s);
+    s.ok(RUNS, &two_entries(("11", "failure"), ("12", "failure")));
+    s.ok(JOBS, &stall);
+    let (rc, line) = queued();
+    assert_eq!(rc, 1);
+    assert!(line.contains("(01234567, removed 2 times, last at 2026-12-15T01:30:00Z; 2 queue entries stopped at checkout (runs 11, 12)"), "{line}");
+    assert_eq!(s.count("gh pr merge"), 0);
+
+    let s = Script::new();
+    cancelled_then(&s, ("shard (unit, 7)", "failure", "Run tests"));
+    let (rc, line) = queued();
+    assert_eq!(rc, 1);
+    assert!(line.contains("run 12, failed: shard (unit, 7))"), "{line}");
+    assert_eq!(s.count("gh pr merge"), 0);
+}
+
+/// A run that itself concluded cancelled is a queue restart, so it never holds the head.
 #[test]
 fn one_removal_whose_run_failed_no_job_enqueues_once_more() {
     let s = Script::new();
@@ -422,9 +469,12 @@ fn a_head_with_no_check_suite_reads_its_push_from_its_commit_date() {
             commit,
         ),
     );
+    s.ok(RUNS, &two_entries(("11", "failure"), ("12", "failure")));
+    s.ok(JOBS, &jobs(&[("shard (unit, 7)", "failure", "Run tests")]));
     let (rc, line) = queued();
     assert_eq!(rc, 1);
-    assert!(line.contains("removed 2 times"), "{line}");
+    assert!(line.contains("(01234567, removed 2 times, last at 2026-12-15T01:30:00Z; run 11, failed: shard (unit, 7); run 12, failed: shard (unit, 7))"), "{line}");
+    assert_eq!(s.count("gh pr merge"), 0);
 }
 
 #[test]
@@ -530,9 +580,12 @@ fn a_pr_github_will_not_take_out_keeps_its_place() {
 #[test]
 fn an_urgent_head_the_queue_removed_on_failed_checks_is_not_enqueued() {
     let s = Script::new();
-    let twice = ejected(&["2026-12-15T00:30:00Z", "2026-12-15T01:30:00Z"]);
-    s.ok(PRIOR, &prior(&twice, PUSHED));
-    assert_eq!(merge_of(&["--queue", "--first"]).0, 1);
+    removed_twice(&s);
+    s.ok(RUNS, &two_entries(("11", "failure"), ("12", "failure")));
+    s.ok(JOBS, &jobs(&[("shard (unit, 7)", "failure", "Run tests")]));
+    let (rc, line) = merge_of(&["--queue", "--first"]);
+    assert_eq!(rc, 1);
+    assert!(line.contains("run 12, failed: shard (unit, 7))"), "{line}");
     assert_eq!(s.count("mutation"), 0);
 }
 
@@ -616,6 +669,10 @@ fn a_head_dropped_on_failed_checks_stands_red_and_one_the_runner_failed_stands_f
         stands(&s, &ejected(&["2026-12-15T00:30:00Z"])),
         Ok(Standing::Free)
     );
+    // ar-13119: #7971's two removals, a queue restart and a checkout stall, are no red for dispatch to fix.
+    let s = Script::new();
+    cancelled_then(&s, ("lint", "failure", "Run actions/checkout@v4"));
+    assert_eq!(standing("o/r#42", HEAD), Ok(Standing::Free));
 }
 
 #[test]
