@@ -12,12 +12,11 @@ use std::process::{Command, Stdio};
 /// A BENCH_*_CMD's words with `args` after them: its stdout when it exits 0, stderr passing through.
 fn read(cmd: &str, args: &[&str]) -> Option<String> {
     let mut words = cmd.split_whitespace();
-    let out = fleet_base::output(
+    let out = stream::output(
         Command::new(words.next()?)
             .args(words)
             .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::inherit()),
+            .stdin(Stdio::null()),
     )
     .ok()?;
     out.status

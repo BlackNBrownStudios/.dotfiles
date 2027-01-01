@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::io::{self, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Where stderr goes inside a [`run`].
@@ -165,6 +166,13 @@ pub fn err_line(line: &str) {
     err(&format!("{line}\n"));
 }
 
+/// `cmd.output()` with what the program says on stderr said to stderr here, once it ends.
+pub fn output(cmd: &mut Command) -> io::Result<Output> {
+    let o = fleet_base::output(cmd.stderr(Stdio::piped()))?;
+    err(&String::from_utf8_lossy(&o.stderr));
+    Ok(o)
+}
+
 /// The whole of stdin.
 pub fn input() -> io::Result<Vec<u8>> {
     let kept = HERE.with(|h| h.borrow_mut().kept.as_mut().map(|(i, _)| std::mem::take(i)));
@@ -236,7 +244,21 @@ mod tests {
         assert_eq!(r.err, "from the thread\n");
     }
 
-    /// A raw print in bench, or one on a thread started raw, escapes a kept run: hub-core would log it,
+    #[test]
+    fn a_programs_stderr_is_kept_with_the_runs() {
+        let r = run(b"", Errs::Kept, || {
+            let mut sh = Command::new("sh");
+            let o = output(sh.args(["-c", "echo no route >&2; echo part; exit 3"])).unwrap();
+            out(&o.stdout).unwrap();
+            o.status.code().unwrap()
+        });
+        assert_eq!(
+            (r.rc, text(&r.out), r.err.as_str()),
+            (3, "part\n", "no route\n")
+        );
+    }
+
+    /// A raw print in bench, one on a thread started raw, or a program handed this stderr, escapes a kept run: hub-core would log it,
     /// and a verb would mix a store op's answer into its own.
     #[test]
     fn bench_prints_only_through_this_file() {
@@ -248,6 +270,7 @@ mod tests {
             concat!("io::", "stdout()"),
             concat!("thread::", "scope("),
             concat!("thread::", "spawn("),
+            concat!("Stdio::", "inherit("),
         ];
         let mut dirs = vec![dir];
         let mut found = Vec::new();

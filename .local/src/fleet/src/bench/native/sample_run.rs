@@ -265,10 +265,9 @@ fn session_rows(t: i64, cache: &Cache) -> Result<Vec<Value>, (i32, String)> {
     let Some((prog, args)) = argv.split_first() else {
         return Err(fail(1, "BENCH_SESSIONS_CMD is empty".into()));
     };
-    let out = fleet_base::output(Command::new(prog).args(args).stdin(Stdio::null()))
+    let out = crate::stream::output(Command::new(prog).args(args).stdin(Stdio::null()))
         .map_err(|e| fail(1, format!("cannot run {prog}: {e}")))?;
     let err = String::from_utf8_lossy(&out.stderr);
-    crate::stream::err(&err);
     let why = err.lines().rev().find(|l| !l.trim().is_empty());
     let why = why.unwrap_or("no reason given").to_string();
     match out.status.code() {
