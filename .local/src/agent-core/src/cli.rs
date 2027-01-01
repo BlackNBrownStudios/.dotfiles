@@ -29,6 +29,7 @@ impl Logger {
             .append(true)
             .open(&self.path)
         {
+            // lossy: one log line; a WARN or ERROR is on stderr too.
             let _ = f.write_all(line.as_bytes());
         }
         if self.verbose || level == "WARN" || level == "ERROR" {

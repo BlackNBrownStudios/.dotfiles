@@ -364,9 +364,8 @@ pub(super) fn has_own_version(dir: &Path) -> bool {
 /// A project's current version. The sheet's `Version:` line is the source of truth; a sheet
 /// that has lost it falls back to the highest note in `versions/`.
 ///
-/// `versions/` and nothing else. The fallback used to scan the project root and `changelog/`
-/// instead - the two places the frozen record is NOT kept - so the one directory holding
-/// frozen versions was invisible here while two legacy locations were authoritative.
+/// `versions/` and nothing else: the project root and `changelog/` do not hold the frozen
+/// record.
 pub(super) fn current_version(dir: &Path) -> Option<(u32, u32, u32)> {
     if let Some(sheet) = sheet_path(dir) {
         if let Some(v) = fs::read_to_string(&sheet)
@@ -488,16 +487,15 @@ pub(super) fn project_dir_in(p: &Profile, want: &str) -> Option<PathBuf> {
 
 /// Resolve a current project's directory by name (case-insensitive), ACROSS ORGS.
 ///
-/// A project name used to be resolvable only within the active org, so addressing a project
-/// required knowing which org it was in:
+/// Resolved only within the active org, a name would need its org spelled out:
 ///
 ///   notes ptask <name> list                 -> no current project named '<name>'
 ///   notes ptask --profile <org> <name> list  -> works
 ///
 /// That does not scale with the number of orgs -- it is a flag whose correct value you memorise
-/// per project -- and a keybinding cannot supply it at all, which is how it surfaced. Names are
-/// unique across orgs (`project-map doctor` fails when one resolves in two roots), so the org is
-/// derivable and should not have to be typed.
+/// per project -- and a keybinding cannot supply it at all. Names are unique across orgs
+/// (`project-map doctor` fails when one resolves in two roots), so the org is derivable and
+/// should not have to be typed.
 ///
 /// The active org still wins when it holds the name unambiguously, so explicit context is never
 /// overridden. When several orgs hold it, the one carrying a live `## Tasks` sheet wins -- the
@@ -568,8 +566,8 @@ pub(crate) fn project_org(p: &Profile, name: &str) -> Option<String> {
 }
 
 /// Pick between orgs that all hold the same project name. Split out from the directory walk so
-/// the POLICY is testable without a config file or a vault on disk — the walk is I/O, this is
-/// the decision, and the decision is the part that has been wrong before.
+/// the POLICY is testable without a config file or a vault on disk - the walk is I/O, this is
+/// the decision.
 pub(super) fn choose_project_dir(
     name: &str,
     mut found: Vec<(String, PathBuf, bool)>,
@@ -578,9 +576,9 @@ pub(super) fn choose_project_dir(
         0 => bail!("no current project named '{name}' in any org"),
         1 => Ok(found.remove(0).1),
         _ => {
-            // Carrying a live `## Tasks` sheet is what makes a copy the real one. 2026-08-11: a
-            // stub in the always-first personal root shadowed the live sheet held by another
-            // org, so writes went to the copy nothing read.
+            // Carrying a live `## Tasks` sheet is what makes a copy the real one: a stub in the
+            // always-first personal root must not shadow the live sheet another org holds, or
+            // writes go to a copy nothing reads.
             let live: Vec<&(String, PathBuf, bool)> = found.iter().filter(|(_, _, l)| *l).collect();
             if live.len() == 1 {
                 return Ok(live[0].1.clone());

@@ -49,9 +49,9 @@ impl Plan {
     }
 
     /// Record a waiting line's refusal, which no pass asks about again, and drop a session's line
-    /// (no #from/ is a person's, which stays), since nothing else would ever take it off the Inbox
-    /// (ar-10738). A line too big for one row stays for its shaping session, and one the plan sized
-    /// l is tagged #size/l first (ar-10947); one an open row waits on stays too: dropped, its gated
+    /// (no #from/ is a person's, which stays), since nothing else would ever take it off the Inbox.
+    /// A line too big for one row stays for its shaping session, and one the plan sized
+    /// l is tagged #size/l first; one an open row waits on stays too: dropped, its gated
     /// row would start again with the blocker unowned. 3, or 1 when the drop failed.
     pub(super) fn line_refused(&mut self, row: &Value, why: &str, size: &str) -> i32 {
         let (from, raw) = (field(row, "from"), field(row, "raw"));
@@ -84,7 +84,7 @@ impl Plan {
                 ],
                 true,
             );
-            // Gone while planned (filed, dropped, edited) is not a refusal to record (ar-12303).
+            // Gone while planned (filed, dropped, edited) is not a refusal to record.
             if rc == EXIT_NO_LINE {
                 self.say(&format!(
                     "{from}: left the Inbox while it was planned, not refused: {text}"
@@ -188,7 +188,7 @@ impl Plan {
             0 => {}
             DOOR_RC => return self.door_refused(row, err, &f.size),
             GATE_RC => return self.gate_kept(row, err, &f.size),
-            // Gone while planned is not a broken plan: nothing to record or refuse (ar-12303).
+            // Gone while planned is not a broken plan: nothing to record or refuse.
             EXIT_NO_LINE => {
                 self.say(&format!(
                     "{from}: left the Inbox while it was planned, not filed: {text}"
@@ -378,7 +378,7 @@ impl Plan {
     }
 
     /// Add each split row (add_split) under `id`; then the plan's `split:` line, counting only rows
-    /// added, and a `held split:` line for each the board did not take (ar-6670). The record's words for it.
+    /// added, and a `held split:` line for each the board did not take. The record's words for it.
     fn add_splits(&mut self, p: &str, id: &str, lane: &str, line: &str, rows: &[String]) -> String {
         let (mut n, mut waiting, mut after) = (0, 0, Vec::<String>::new());
         for r in rows {
@@ -418,7 +418,7 @@ impl Plan {
 
     /// One split row `row<US>goal<US>check` under `id` of project `p` (`at` is p, id, lane and the
     /// line), its brief the goal and check the door asks for, with the line's reason and gates
-    /// (line_words; the gate refuses a critical row that names no reason, ar-8462). One the board
+    /// (line_words; the gate refuses a critical row that names no reason). One the board
     /// did not take is a `held split:` line in `after`. (added, held by the board's intake).
     fn add_split(&mut self, at: [&str; 4], r: &str, after: &mut Vec<String>) -> (bool, bool) {
         let [p, id, lane, line] = at;

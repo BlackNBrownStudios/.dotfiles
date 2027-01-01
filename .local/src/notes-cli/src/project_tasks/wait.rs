@@ -1,5 +1,4 @@
-//! `ptask wait`: a held row off the board into `## Waiting` (plan ar-10439 P3), the inverse of
-//! `release`
+//! `ptask wait`: a held row off the board into `## Waiting`, the inverse of `release`
 
 use super::*;
 
