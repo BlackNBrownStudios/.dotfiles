@@ -44,7 +44,7 @@
 //! and only when that reset is at most GH_RATE_WAIT_CAP_S away: any other read fails as before, and says why.
 //!
 //! Pace: a queue item's App reads go at once up to APP_PACE_BURST, then one per APP_PACE_S, in every process
-//! it runs ([`Gh::pace`], GH_CALLS_DIR/app-pace), so one agent's loop cannot spend the installation's secondary
+//! it runs ([`Gh::pace_app`], GH_CALLS_DIR/app-pace), so one agent's loop cannot spend the installation's secondary
 //! limit for the fleet (ar-13106).
 //!
 //! Run logs: a `run view --log` or `--log-failed` gets a private XDG_CACHE_HOME, so gh's run-log zip
@@ -581,9 +581,9 @@ fn write_private(p: &Path, text: &str) -> std::io::Result<()> {
     agent_core::files::replace_private(p, text.as_bytes())
 }
 
-/// The burst of App reads one queue item makes at once before [`Gh::pace`] spaces them. measured: App reads per item per
+/// The burst of App reads one queue item makes at once before [`Gh::pace_app`] spaces them. measured: App reads per item per
 /// minute, 47887 item-minutes of gh-calls 2026-12-28..31, p99 15, p99.9 53; the loops it cuts ran 64 to 340.
-const APP_PACE_BURST: i64 = 60;
+const APP_PACE_BURST: i64 = 60; // mechanism: the measured p99.9 above, so a normal item never waits
 /// The seconds between an item's App reads past the burst: 60 a minute, above the p99.9 of 53.
 const APP_PACE_S: i64 = 1; // mechanism: with APP_PACE_BURST, the sustained pace is one read a second
 
@@ -617,7 +617,7 @@ pub(crate) fn poll_gap(waited: u64) -> u64 {
 }
 const POLL_FIRST_S: u64 = 60; // mechanism: a CI run takes minutes, and every read costs a call
 const POLL_GROWTH: u64 = 5; // mechanism: the gap is a fifth of the wait, so a finish is seen at most 20% late
-const POLL_MAX_S: u64 = 300; // mechanism: a finish is seen within five minutes of it, however long the wait
+const POLL_MAX_S: u64 = 300; // limit(fact): a finish is seen within five minutes of it, however long the wait
 
 /// A run's output: each stream held, or None for one that went straight to this process's own.
 struct Ran {
@@ -1079,7 +1079,7 @@ impl Gh {
     /// the burst sleeps until its slot, so a loop an agent wrote slows down instead of spending the installation's
     /// secondary limit for every caller: ucp-5068 read 1300 job logs in 5 minutes and hc-2350 2870 job lists in 14
     /// (2026-12-30, 31, ar-13106). The human at a terminal and a read with no item are not paced.
-    fn pace(&self) {
+    fn pace_app(&self) {
         let item = fleet_base::var("AGENT_QUEUE_ITEM");
         if item.is_empty() || item.contains(char::is_whitespace) || std::io::stdin().is_terminal() {
             return;
@@ -1390,7 +1390,7 @@ fn via_app(gh: &mut Gh, owner: &str, okey: &str, mut abkt: String) -> i32 {
     // therefore arrives whole once gh exits, never streamed. Other commands print errors on stderr
     // only, so their stdout streams, except a retryable read, which exec_retry buffers.
     let tok = gh.tok.clone();
-    gh.pace();
+    gh.pace_app();
     let r = gh.exec_retry(&tok, crate::nth(&gh.args, 0) == "api", true);
     if r.rc != 0 && has(&gh.k.rate_err, r.err()) {
         if contains(r.err(), "GraphQL:") {
