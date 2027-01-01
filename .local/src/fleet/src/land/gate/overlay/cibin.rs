@@ -204,6 +204,9 @@ mod tests {
         let s = Scratch::new("cibin-prune");
         let root = s.0.join("agent-land");
         fetch(&root, "10", &root.join("overlay.1/ci.10"), &fill).unwrap();
+        // A process another test is starting can still hold this fetch's lock, and prune rightly skips a held one: a new
+        // lock file has no holder.
+        std::fs::remove_file(root.join(DIR).join("10.lock")).unwrap();
         let old = SystemTime::now() - KEEP - Duration::from_secs(60);
         std::fs::File::open(root.join(DIR).join("10"))
             .unwrap()
