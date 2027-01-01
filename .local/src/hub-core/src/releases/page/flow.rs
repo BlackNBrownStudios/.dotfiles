@@ -121,7 +121,7 @@ mod tests {
         let says = s.head.as_ref().unwrap().says.as_ref().unwrap();
         assert_eq!(says.full(), "flowprobe, window 7d, 2 projects");
         assert!(s.parts.iter().any(
-            |p| matches!(p, Part::Line { runs } if runs[0].tone == Tone::Warn && runs[0].text.full() == "the ledger keeps 30 days")
+            |p| matches!(p, Part::Tiles { tiles } if tiles[0].tone == Tone::Warn && tiles[0].sub[0].text.full() == "the ledger keeps 30 days")
         ));
         let lanes: Vec<(&str, usize, &str, &str)> = s
             .parts

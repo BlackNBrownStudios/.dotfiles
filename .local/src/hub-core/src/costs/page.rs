@@ -1192,9 +1192,12 @@ fn langfuse(b: &Board) -> Option<Built> {
         let why = t.langfuse.why.as_ref().map_or(NO_LANGFUSE, |w| w.full());
         return Some((
             head(name, Tone::Warn, Some(&says), fold),
-            vec![tiles(vec![
-                Tile::figure("Langfuse", "No data", Tone::Warn).noted(why)
-            ])],
+            vec![tiles(vec![Tile::figure(
+                "Langfuse",
+                crate::reading::NO_DATA,
+                Tone::Warn,
+            )
+            .noted(why)])],
         ));
     };
     let lead = if t.stale {

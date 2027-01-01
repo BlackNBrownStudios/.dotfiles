@@ -405,7 +405,7 @@ mod tests {
             let (_, name, parts) = fold(section(read, &k, 0, true));
             assert_eq!(name, "Items by time in stage");
             assert!(
-                matches!(&parts[..], [Part::Line { runs }] if runs[0].text.full() == why && runs[0].tone == Tone::Bad)
+                matches!(&parts[..], [Part::Tiles { tiles }] if tiles[0].sub[0].text.full() == why && tiles[0].tone == Tone::Bad)
             );
         }
     }

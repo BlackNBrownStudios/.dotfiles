@@ -129,7 +129,7 @@ fn u_folds_and_opens_the_tokens_fold_on_costs_and_goes_to_it_and_big_u_switches_
     assert_eq!(a.seek, None, "the section is on the page, so seek lands");
     a.handle(k(KeyCode::Char('U')));
     assert!(a.cv.tokens.day);
-    assert!(screen(&mut a, 100, 60).contains("yesterday:"));
+    assert!(screen(&mut a, 100, 60).contains("yesterday; snapshot"));
     a.handle(k(KeyCode::Char('u')));
     assert_eq!(a.cv.tokens.open, Some(false));
     // x clears the view, not the folds.

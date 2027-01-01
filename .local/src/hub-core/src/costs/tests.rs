@@ -1347,8 +1347,18 @@ fn token_figures_are_tiles_and_partial_coverage_warns() {
         Keys::default(),
         &Default::default(),
     );
-    let t = b.tokens.as_mut().expect("the fixture has token figures");
-    t.week.partial = 1;
+    let t = b.tokens.insert(crate::tokens::Tokens {
+        date: "2027-01-14".into(),
+        week: crate::tokens::Split {
+            days: 7,
+            partial: 1,
+            context: 2000,
+            per_response: 100,
+            carried_share: 0.15,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let expected = [
         agent_core::fmt::tokens(Some(t.week.context as f64)),
         agent_core::fmt::tokens(Some(t.week.per_response as f64)),

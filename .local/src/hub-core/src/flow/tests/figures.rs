@@ -143,5 +143,7 @@ fn a_state_lists_the_moves_that_leave_it_and_a_stale_snapshot_says_how_old() {
         "{words:?}"
     );
     let parts = head(&r, Pick::Node(node_at(&r, "queued")));
-    assert!(parts.iter().all(|p| !matches!(p, Part::Tiles { .. })));
+    assert!(parts.iter().all(
+        |p| !matches!(p, Part::Tiles { tiles } if tiles.iter().any(|t| t.label.full() == "Snapshot age"))
+    ));
 }
