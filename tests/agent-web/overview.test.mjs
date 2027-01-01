@@ -115,7 +115,7 @@ test("a card hub_core::cards::Card::drawn capped ends in +N more, opening its ta
 
 test("a card whose read failed says NO DATA and why, never an all-clear", () => {
   const h = drawCard("alerts", "Alerts", { big: "-", unit: "no data", tone: "neutral", error: "Prometheus: down" });
-  assert.match(h, /<div class="kbig ">-<span class="ku">no data<\/span><\/div><div class="kbar" title="no data"><i><\/i><\/div><div class="cline warn">Prometheus: down<\/div>/);
+  assert.match(h, /<div class="kbig ">-<span class="ku">no data<\/span><\/div><div class="kbar" title="no data"><i><\/i><\/div><div class="err">Prometheus: down<\/div>/);
   assert.doesNotMatch(h, /kbig ok/);
 });
 
@@ -143,7 +143,7 @@ test("vitals all on target are one green line, and the trend is one click away",
 });
 
 test("no vitals read is said, never drawn as green", async () => {
-  assert.match(await draw(answer(null)), /id="sec-agents">.*<div class="cline warn" id="sec-vitals">vitals: Prometheus answered, but no vitals could be read from it\./);
+  assert.match(await draw(answer(null)), /id="sec-agents">.*<div class="err" id="sec-vitals">vitals: Prometheus answered, but no vitals could be read from it\./);
 });
 
 test("a section with no card says no data, never an empty grid", async () => {
@@ -167,7 +167,7 @@ test("a card not read marks its section amber, never as healthy as a green one",
 test("a failed vitals read says so under Agents, and the vitals show with the sections unread", async () => {
   await draw(answer(vitals()));
   run('openingStates.kblab.data = null; openingStates.kblab.err = "prometheus: timeout"; drawOpening("kblab")');
-  assert.match(box.innerHTML, /id="sec-agents">.*<div class="cline warn" id="sec-vitals">vitals: prometheus: timeout<\/div>/);
+  assert.match(box.innerHTML, /id="sec-agents">.*<div class="err" id="sec-vitals">vitals: prometheus: timeout<\/div>/);
   run('openingStates.kblab.err = null; drawOpening("kblab")');
   assert.match(box.innerHTML, /<div class="cline muted" id="sec-vitals">vitals: reading\.\.\.<\/div>/);
   run(`openingStates.kblab.data = ${JSON.stringify(answer(vitals()))}; openingStates.kblab.page = null; openingStates.kblab.pageErr = 'boom'; drawOpening("kblab")`);
