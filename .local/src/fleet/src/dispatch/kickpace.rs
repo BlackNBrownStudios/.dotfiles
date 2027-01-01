@@ -11,7 +11,7 @@
 
 use super::kickcycle::{item_skip, place_store, remote_open, runnable_held, start_items};
 use super::lease::Lease;
-use super::pace::{acct_pick, Pick};
+use super::pace::{acct_pick, gate_id, has_tag, Pick};
 use super::switch::{host_free, Pass};
 use super::{active, feed, gate as gates, live, load, marks, snap, sys};
 use crate::machine::Machine;
@@ -439,11 +439,49 @@ pub(crate) fn sync_sprint_tags(pass: &mut Pass) {
 /// gate, with the floor `set` turns on, as the bash's `HUMAN_PASS=1 gate` in `$(...)`: the floor flag is
 /// put back after (gate puts back the account state itself).
 fn gate_with(pass: &mut Pass, set: fn(&mut Pass)) -> Result<String, String> {
-    let kept = (pass.run.human_pass, pass.pace.short_pass);
+    let kept = (
+        pass.run.human_pass,
+        pass.run.review_pass,
+        pass.pace.short_pass,
+    );
     set(pass);
     let why = gate(pass);
-    (pass.run.human_pass, pass.pace.short_pass) = kept;
+    (
+        pass.run.human_pass,
+        pass.run.review_pass,
+        pass.pace.short_pass,
+    ) = kept;
     why
+}
+
+/// review_floor_start <item json lines> <room> <why> -- start the validate items among them past the
+/// dispatch stage's hold; the hold stands. A runners hold, a restore walk, account room, load and memory hold
+/// them as any start. FLOOR_SHUT when <why> is no such hold, none is queued or another gate holds.
+pub(crate) fn review_floor_start(
+    pass: &mut Pass,
+    items: &str,
+    room: &str,
+    why: &str,
+) -> Result<i32, String> {
+    if gate_id(why) != "hold" {
+        return Ok(FLOOR_SHUT);
+    }
+    let reviews: Vec<Value> = json::values(items)
+        .into_iter()
+        .filter(|it| has_tag(it, "validate"))
+        .collect();
+    if reviews.is_empty() || !gate_with(pass, |p| p.run.review_pass = true)?.is_empty() {
+        return Ok(FLOOR_SHUT);
+    }
+    say(
+        "fleet-dispatch",
+        &format!("{why}; the validate items start past the dispatch hold"),
+    );
+    let ordered = super::kickcycle::pass_order(pass, &reviews);
+    pass.run.review_pass = true;
+    let rc = start_items(pass, &ordered, room);
+    pass.run.review_pass = false;
+    rc
 }
 
 /// human_floor_start <item json lines> <room> <why> -- start the human's urgent items and fresh asks among
@@ -735,7 +773,7 @@ pub fn gate(pass: &mut Pass) -> Result<String, String> {
 }
 
 fn gate_verdict(pass: &mut Pass) -> Result<String, String> {
-    let held = gates::hold_why();
+    let held = gates::hold_why(pass.run.review_pass);
     if !held.is_empty() {
         return Ok(held);
     }

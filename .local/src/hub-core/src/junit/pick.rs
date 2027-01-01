@@ -63,6 +63,30 @@ impl PickRun {
         }
     }
 
+    /// One attempt of a run named by its repo and id, with the repo's artifact globs and store: what
+    /// a reader outside the builds ledger loads (`hub-cases failed`, behind ci-failures.py). The
+    /// ledger's fields it does not need stay empty.
+    pub fn named(reg: Option<&Registry>, repo: &str, id: u64, attempt: u32) -> PickRun {
+        PickRun {
+            repo: repo.to_string(),
+            id,
+            attempt,
+            branch: String::new(),
+            sha: String::new(),
+            title: crate::display::Shown::name(""),
+            state: String::new(),
+            level: Level::Ok,
+            started: 0,
+            prs: vec![],
+            url: String::new(),
+            path: String::new(),
+            event: String::new(),
+            rank: 0,
+            artifacts: reg.map(|r| r.test_artifacts(repo)).unwrap_or_default(),
+            store: reg.and_then(|r| crate::artifact_store::lister(r, repo)),
+        }
+    }
+
     /// Its artifact globs, `junit-*` when none were given.
     pub(crate) fn globs(&self) -> Vec<&str> {
         match self.artifacts.as_slice() {

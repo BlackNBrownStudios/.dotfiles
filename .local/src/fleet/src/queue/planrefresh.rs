@@ -5,6 +5,9 @@
 //!
 //! Only an open row is rewritten, and only when the add wrote its goal: a started row's session reads the
 //! plan, and a goal written by hand is that hand's.
+//!
+//! A phase that waits on a deferred one, which `add --plan` refuses its whole plan for, is set aside and named;
+//! the plan's other rows are still refreshed (ar-12980).
 
 use super::addops::die;
 use super::owners;
@@ -136,13 +139,17 @@ fn run(n: &dyn Notes, args: &[String]) -> R<i32> {
         || plans_named(&first),
         |f| BTreeSet::from([planscan::realpath_m(f)]),
     );
-    let mut sum = Done::default();
+    let (mut sum, mut unread) = (Done::default(), 0);
     let mut board = first;
     for p in &plans {
-        let Ok(items) = planrun::items(p) else {
+        let Ok((items, aside)) = planrun::items(p) else {
             sum.failed += 1; // its why is said
             continue;
         };
+        for (ph, k) in &aside {
+            eprintln!("agent-queue: phase {ph} of {p} waits on phase {k}, which is deferred or waits on one, so its row keeps the words it has; undefer {k} or drop the marker");
+        }
+        unread += aside.len();
         let d = refresh(n, &board, p, &items, &HashSet::new(), dry);
         sum.changed += d.changed;
         sum.failed += d.failed;
@@ -152,7 +159,7 @@ fn run(n: &dyn Notes, args: &[String]) -> R<i32> {
         }
     }
     println!(
-        "{} {} of {} plan(s); {} could not be done",
+        "{} {} of {} plan(s); {} could not be done{}",
         if dry {
             "rows to rewrite:"
         } else {
@@ -160,7 +167,12 @@ fn run(n: &dyn Notes, args: &[String]) -> R<i32> {
         },
         sum.changed,
         plans.len(),
-        sum.failed
+        sum.failed,
+        if unread > 0 {
+            format!("; {unread} phase(s) wait on a deferred one and were not read")
+        } else {
+            String::new()
+        }
     );
     Ok(i32::from(sum.failed > 0))
 }
@@ -180,11 +192,29 @@ mod tests {
 
     /// A plan of one open phase that reads `words`, and the board with its row as an add of `filed` wrote it.
     fn world(s: &Scratch, words: &str, filed: &str, state: &str) -> (String, Value) {
+        world_after(s, "", 1, words, filed, state)
+    }
+
+    /// [`world`] with the checklist lines `head` above the row's line, phase `n`.
+    fn world_after(
+        s: &Scratch,
+        head: &str,
+        n: usize,
+        words: &str,
+        filed: &str,
+        state: &str,
+    ) -> (String, Value) {
         let f = s.0.join("plan.md");
-        let plan = |w: &str| format!("# a plan\n\n## Phases\n\n- [ ] P1 {w} <!-- row:ar-9 -->\n");
+        let plan =
+            |w: &str| format!("# a plan\n\n## Phases\n\n{head}- [ ] P{n} {w} <!-- row:ar-9 -->\n");
         std::fs::write(&f, plan(filed)).unwrap();
         let planf = planscan::realpath_m(&f.display().to_string());
-        let task = planrun::items(&planf).unwrap()[0].task();
+        let (items, _) = planrun::items(&planf).unwrap();
+        let task = items
+            .iter()
+            .find(|i| i.phases == n.to_string())
+            .unwrap()
+            .task();
         std::fs::write(&f, plan(words)).unwrap();
         let mut details: Vec<Value> = vec![Value::Str("why: asked".into())];
         details.extend(task.lines().map(|l| Value::Str(l.into())));
@@ -199,7 +229,7 @@ mod tests {
     }
 
     fn pass(n: &Fake, planf: &str, board: &Value, dry: bool) -> Done {
-        let items = planrun::items(planf).unwrap();
+        let (items, _) = planrun::items(planf).unwrap();
         refresh(n, board, planf, &items, &HashSet::new(), dry)
     }
 
@@ -287,6 +317,28 @@ mod tests {
                 failed: 1
             }
         );
+    }
+
+    #[test]
+    fn a_phase_that_waits_on_a_deferred_one_is_named_and_the_rest_still_refresh() {
+        let s = Scratch::new("planrefresh-deferred");
+        let head =
+            "- [-] P1 later: deferred, ar-1\n- [ ] P2 the next one (after 1; needs its parser)\n";
+        let (planf, board) = world_after(&s, head, 3, LONG, "the 12 functions", "open");
+        let (items, aside) = planrun::items(&planf).unwrap();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        assert_eq!((aside[0].0.n, aside[0].1.n), (2, 1));
+        assert!(items.iter().all(|i| i.phases != "2"), "{items:?}");
+        let n = Fake::new(&[("edit", 0, ""), ("board", 0, &board.to_json())]);
+        let args = |a: &[&str]| a.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            run(&n, &args(&["--all"])),
+            Ok(0),
+            "set aside is named, not a failure"
+        );
+        assert_eq!(n.count("edit ar-9"), 1, "{:?}", n.calls);
+        assert!(n.saw("Phase 3 of the plan"), "{:?}", n.calls);
+        assert!(!n.saw("12 functions"), "{:?}", n.calls);
     }
 
     #[test]
