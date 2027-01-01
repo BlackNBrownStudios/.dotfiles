@@ -668,6 +668,102 @@ mod tests {
         }
     }
 
+    fn review_world(line: &str, rc: i32) -> (fleet_base::test_util::calls::Script, Value) {
+        let s = fleet_base::test_util::calls::Script::new();
+        let it = v(
+            r#"{"slug":"x","file":"f","state":"queued","project":"p","tags":"validate","after":"author","review_pr":"o/r#7","pr":"o/other#8"}"#,
+        );
+        s.ok("agent-core forge dir", "/r/p")
+            .on("agent-core forge view o/r#7", rc, "{}", "")
+            .ok("agent-core pr-ci line", line)
+            .ok("agent-queue show x --json", &it.to_json())
+            .ok(
+                "agent-queue show x --json",
+                r#"{"state":"done","status":"cancelled","cancel_as":"moot"}"#,
+            )
+            .ok("agent-queue drop x --as moot --why", "")
+            .ok("logger", "");
+        (s, it)
+    }
+
+    #[test]
+    fn a_queued_validate_item_whose_review_pr_merged_closes_moot_before_any_session_starts() {
+        let (s, it) = review_world("MERGED abc", 0);
+        let runs = Runs {
+            harnesses: "",
+            run_types: "",
+            threads: Path::new("/nonexistent"),
+            proc: Path::new("/nonexistent"),
+            host_secs: "0",
+        };
+        assert!(
+            matches!(fresh_load("x", it, "0", &runs), Err(MERGED)),
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("agent-queue drop x --as moot --why review PR o/r#7 already merged"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        for absent in [
+            "wt new",
+            "claude",
+            "systemd-run",
+            "agent-queue move",
+            "agent-queue set author",
+            "agent-core forge view o/other#8",
+        ] {
+            assert_eq!(s.count(absent), 0, "{absent}: {:?}", s.log());
+        }
+    }
+
+    #[test]
+    fn only_a_confirmed_merge_of_a_queued_items_review_pr_cancels_the_review() {
+        for (line, rc) in [("OPEN -", 0), ("CLOSED -", 0), ("", 0), ("MERGED abc", 1)] {
+            let (s, it) = review_world(line, rc);
+            assert!(
+                matches!(
+                    start_merged("x", &it, Some("MERGED other"), "0", &UNGATED),
+                    Merged::GoOn
+                ),
+                "{line}: {:?}",
+                s.log()
+            );
+            assert_eq!(s.count("agent-queue drop"), 0, "{:?}", s.log());
+        }
+        for (key, value) in [("review_pr", ""), ("state", "running"), ("state", "review")] {
+            let (s, mut it) = review_world("MERGED abc", 0);
+            it.put(key, Value::Str(value.into()));
+            assert!(matches!(
+                start_merged("x", &it, Some("MERGED other"), "0", &UNGATED),
+                Merged::GoOn
+            ));
+            assert_eq!(s.count("agent-queue drop"), 0, "{:?}", s.log());
+            assert_eq!(s.count("agent-core forge view"), 0, "{:?}", s.log());
+        }
+    }
+
+    #[test]
+    fn a_refused_moot_close_of_a_merged_review_does_not_allow_a_start() {
+        let s = fleet_base::test_util::calls::Script::new();
+        s.on("agent-queue drop", 75, "", "busy");
+        s.ok("agent-core forge dir", "/r/p")
+            .ok("agent-core forge view", "{}")
+            .ok("agent-core pr-ci line", "MERGED abc")
+            .ok("agent-queue show x --json", r#"{"file":"f"}"#)
+            .ok("logger", "");
+        let it = v(r#"{"file":"f","state":"queued","tags":"validate","review_pr":"o/r#7"}"#);
+        assert!(
+            matches!(start_merged("x", &it, None, "0", &UNGATED), Merged::Busy),
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(s.count("agent-queue drop"), 1, "{:?}", s.log());
+        assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
+    }
+
     /// A queued item x whose one PR o/r#7 the queue merged at abc, read under a script that answers its queue record and
     /// forge: REF_FORGE is ref-forge's exit (1 GitHub, 0 Forgejo), RUN systemd-run's.
     fn merged_world(ref_forge: i32, run: i32) -> (fleet_base::test_util::calls::Script, Value) {
