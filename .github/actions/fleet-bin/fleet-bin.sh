@@ -38,8 +38,8 @@ esac
 # from created to done (93 green runs to 2026-12-31), one that finds no queue run first builds them in a run of
 # its own, one that fails saves nothing, and the callers have 5 minutes. So a main checkout does not wait: it walks
 # back at most FRONTS_BACK first-parent commits to the newest key the registry holds. measured: main took 534 merges in the 48 h to
-# 2026-12-31 (about 11 an hour), so 20 is over an hour of merges; the registry keeps the 3 newest keys and any
-# pulled in 7 days (cargo-cache.sh), so a key further back is gone anyway.
+# 2026-12-31 (about 11 an hour), so 20 is over an hour of merges; the registry keeps the 50 newest tags
+# whatever their age (home-config apps/ci-registry), so a quiet day leaves these in place.
 FRONTS_BACK=20
 # A checkout that cannot move (fail-before's merge base, a commit off main) or found nothing to move to asks again for
 # its key. The registry sends no event when a tag lands and this job may be on another forge: one loop, one cadence,

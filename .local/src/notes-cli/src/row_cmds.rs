@@ -293,16 +293,41 @@ pub(super) fn ptask_add(
     project_tasks::add(prof, log, &r.intake(name, lane))
 }
 
-/// An add of a human-lane `decide(` row by an automated writer is an ask (`project_tasks::decision`):
-/// Some(exit) once posted, None for any other verb or row. It runs before the ptask lock, which the
-/// `agent-ask` it calls may need through `notes ptask add`.
+/// A human-lane `decide(` row from an automated writer is an ask (`project_tasks::decision`), by
+/// `add` or by triage's `file` of an inbox line: Some(exit) once posted, None for any other verb or
+/// row. It runs before the ptask lock, which the `agent-ask` it calls may need through
+/// `notes ptask add`. A split's choices are asked and taken out of its `--as` rows, the rest filed.
 pub(super) fn ptask_decision(
+    prof: &Profile,
     log: &Logger,
     name: &str,
     lane: Lane,
     owner: Option<Lane>,
-    sub: &Option<PtaskCmd>,
+    exact: bool,
+    sub: &mut Option<PtaskCmd>,
 ) -> Result<Option<i32>> {
+    if let Some(PtaskCmd::File {
+        rows,
+        dup: None,
+        project,
+        detail,
+        query,
+        ..
+    }) = sub
+    {
+        return project_tasks::file_decision(
+            prof,
+            log,
+            project_tasks::ASK_RUNNER,
+            name,
+            &Pick::line(&query.join(" "), exact)?,
+            project.as_deref(),
+            rows,
+            detail,
+            lane,
+            &project_tasks::Writer::from_env(None),
+        );
+    }
     let Some(r) = sub
         .as_ref()
         .map(|s| add_row(s, owner))
