@@ -52,6 +52,19 @@ pub(crate) fn vault(tag: &str, inbox: &str, tasks: &str) -> Vault {
     Vault { root, p, log }
 }
 
+/// An add of `text` to the scratch board as `writer` types it, with no details, version or want.
+pub(crate) fn scratch_add<'a>(text: &'a str, lane: Lane, writer: &'a Writer) -> intake::Intake<'a> {
+    intake::Intake {
+        name: "scratch",
+        text,
+        details: &[],
+        to: None,
+        want: None,
+        lane,
+        writer,
+    }
+}
+
 /// A brief, so an agent row these tests file passes its ready check (ready.rs).
 pub(crate) fn brief() -> Vec<String> {
     vec![

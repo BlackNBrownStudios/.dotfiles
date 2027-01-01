@@ -553,16 +553,7 @@ fn a_new_row_is_never_linked_under_a_closed_parent() {
     ]
     .map(String::from)
     .to_vec();
-    let added = new_rows(
-        &p,
-        "demo",
-        &dir,
-        &NewRows {
-            texts: &texts,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let added = new_rows(&p, "demo", &dir, &NewRows::of(&texts, None)).unwrap();
     assert!(
         added[0].contains("#of/dm-1") && !added[0].contains("#of/dm-2"),
         "{added:?}"

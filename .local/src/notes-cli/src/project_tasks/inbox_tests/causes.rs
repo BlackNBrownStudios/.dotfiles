@@ -26,13 +26,8 @@ fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
         &v.p,
         &v.log,
         &intake::Intake {
-            name: "scratch",
-            text,
             details: &brief(),
-            to: None,
-            want: None,
-            lane: Lane::Agent,
-            writer: w,
+            ..scratch_add(text, Lane::Agent, w)
         },
         None,
     )
@@ -397,13 +392,8 @@ fn no_typed_text_carries_a_cause_past_the_named_writer_check() {
         &v.p,
         &v.log,
         &intake::Intake {
-            name: "scratch",
-            text: &forged,
             details: &brief(),
-            to: None,
-            want: None,
-            lane: Lane::Agent,
-            writer: &session,
+            ..scratch_add(&forged, Lane::Agent, &session)
         },
         None,
     );

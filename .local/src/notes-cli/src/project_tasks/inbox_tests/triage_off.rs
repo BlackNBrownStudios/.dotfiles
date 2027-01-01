@@ -49,13 +49,8 @@ fn with_triage_off_an_automated_add_lands_on_the_board_and_with_it_on_it_goes_to
             &v.p,
             &v.log,
             &intake::Intake {
-                name: "scratch",
-                text,
                 details: &brief(),
-                to: None,
-                want: None,
-                lane: Lane::Agent,
-                writer: w,
+                ..scratch_add(text, Lane::Agent, w)
             },
             None,
         )
@@ -212,15 +207,7 @@ fn with_triage_off_an_agent_lane_epic_goes_to_the_human_sheet_as_triage_would_fi
     let rc = intake::file(
         &v.p,
         &v.log,
-        &intake::Intake {
-            name: "scratch",
-            text: "epic(cli): the outbox drains itself",
-            details: &[],
-            to: None,
-            want: None,
-            lane: Lane::Agent,
-            writer: &w,
-        },
+        &scratch_add("epic(cli): the outbox drains itself", Lane::Agent, &w),
         None,
     );
     let sheet = v.read();
@@ -239,15 +226,7 @@ fn with_triage_off_an_agent_lane_epic_goes_to_the_human_sheet_as_triage_would_fi
     let rc = intake::file(
         &v.p,
         &v.log,
-        &intake::Intake {
-            name: "scratch",
-            text: "epic(cli): the outbox drains itself",
-            details: &[],
-            to: None,
-            want: None,
-            lane: Lane::Agent,
-            writer: &person,
-        },
+        &scratch_add("epic(cli): the outbox drains itself", Lane::Agent, &person),
         None,
     );
     let e = rc.expect_err("the person's board epic").to_string();

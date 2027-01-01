@@ -27,6 +27,9 @@ pub use settle::*;
 mod filing;
 pub use filing::*;
 
+mod new_rows;
+use new_rows::*;
+
 mod continues;
 use continues::*;
 

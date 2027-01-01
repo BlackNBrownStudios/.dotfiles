@@ -159,6 +159,25 @@ impl Draft<'_> {
             || owned_elsewhere(self.row.name, &self.content, self.row.writer)
     }
 
+    /// The row as stamped for its board, its details under it, tagged for a want on the agent lane.
+    fn stamped_rows(&self, p: &Profile) -> Result<Vec<String>> {
+        let row = &self.row;
+        let marker: Vec<String> = row.writer.cause.iter().flat_map(Cause::tokens).collect();
+        let rows = NewRows {
+            texts: &[row.text.to_string()],
+            to: self.to,
+            cur: self.cur,
+            marker: &marker,
+            details: row.details,
+        };
+        let block = new_rows(p, row.name, &self.proj_dir, &rows)?;
+        let mut block = crate::agent_sheet::stamp_owner(block, row.lane);
+        if self.want.is_some() && row.lane == Lane::Agent {
+            block[0] = md::add_tag(&block[0], WANT_TAG);
+        }
+        Ok(block)
+    }
+
     /// Whether the row files again one the human dropped ([`human_dropped_twin`]), refused (exit 3)
     /// unless the words are the human's: a person at a terminal, or a human `--want` channel.
     fn refiles_human_drop(&self) -> bool {
@@ -191,29 +210,11 @@ fn propose(
     let &Intake {
         name,
         text,
-        details,
         lane,
         writer,
         ..
     } = &d.row;
-    let texts = [text.to_string()];
-    let mk: Vec<String> = writer.cause.iter().flat_map(Cause::tokens).collect();
-    let block = new_rows(
-        p,
-        name,
-        &d.proj_dir,
-        &NewRows {
-            texts: &texts,
-            to: d.to,
-            cur: d.cur,
-            marker: &mk,
-            details,
-        },
-    )?;
-    let mut block = crate::agent_sheet::stamp_owner(block, lane);
-    if d.want.is_some() && lane == Lane::Agent {
-        block[0] = md::add_tag(&block[0], WANT_TAG);
-    }
+    let block = d.stamped_rows(p)?;
     // A session's own row is held to the board's grammar (type, title length, id), as triage's is.
     let grammar = writer.held_to_grammar() && lane == Lane::Agent;
     if let Some(why) = projects::row_findings(&block.join("\n"), grammar).first() {
@@ -247,6 +248,7 @@ fn propose(
         session_grammar(&block[0])?;
     }
     if let Some(bin) = systems {
+        let texts = [text.to_string()];
         if let Some(linked) = link_standing(p, log, name, &d.proj_dir, &texts, bin)? {
             let text = &linked[0];
             return file(p, log, &Intake { text, ..d.row }, None);

@@ -41,13 +41,8 @@ fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
         &v.p,
         &v.log,
         &intake::Intake {
-            name: "scratch",
-            text,
             details: &brief(),
-            to: None,
-            want: None,
-            lane: Lane::Agent,
-            writer: w,
+            ..scratch_add(text, Lane::Agent, w)
         },
         None,
     )

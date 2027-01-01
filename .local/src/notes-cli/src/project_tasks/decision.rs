@@ -134,7 +134,7 @@ pub(crate) fn ask_if_decision(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project_tasks::inbox_tests::vault;
+    use crate::project_tasks::inbox_tests::{scratch_add, vault};
 
     /// A stub `agent-ask`: one argument a line into `<root>/args`, then `out` and the exit code.
     fn stub(root: &Path, out: &str, code: i32) -> PathBuf {
@@ -327,15 +327,7 @@ mod tests {
         let e = intake::file(
             &v.p,
             &v.log,
-            &intake::Intake {
-                name: "scratch",
-                text: "decide(ui): rename it?",
-                details: &[],
-                to: None,
-                want: None,
-                lane: Lane::Human,
-                writer: &agent,
-            },
+            &scratch_add("decide(ui): rename it?", Lane::Human, &agent),
             None,
         )
         .unwrap_err();
