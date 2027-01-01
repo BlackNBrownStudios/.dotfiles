@@ -1032,12 +1032,12 @@ pub(crate) fn page(dir: &Path, cur: V) -> Result<Page> {
             } else {
                 classes.committed(&k)
             };
-            let (kind, area) = projects::row_type_area(&line).unzip();
+            let (kind, area) = md::row_type_area(&line).unzip();
             PageRow {
                 id: md::row_id(&line),
                 kind,
                 area,
-                title: projects::row_title(&line),
+                title: md::row_title(&line),
                 pts: projects::size_weight(&line),
                 state,
                 outcome: cut(outcome),
