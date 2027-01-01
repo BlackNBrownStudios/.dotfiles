@@ -194,7 +194,7 @@ fn close_page(ctx: &Ctx, sid: &str, target: &str, fact: &str) {
     if !taken {
         return;
     }
-    let _ = sys::append(&paged, format!("{sid}\n"));
+    sys::report_write(&paged, sys::append(&paged, format!("{sid}\n")));
     note(
         ctx,
         &format!("close-failed: {target}: paged, closing its window failed ({fact})"),
@@ -446,7 +446,7 @@ fn close_window(
         let line = format!("{sid} {}", row.asks);
         let ledger = ctx.ledger.join(".reopen-failed");
         if !has_line(&ledger, &line) {
-            let _ = sys::append(&ledger, format!("{line}\n"));
+            sys::report_write(&ledger, sys::append(&ledger, format!("{line}\n")));
             note(ctx, &format!("close: {target}: its asks ({}) could not be set to reopen it, so its window stays for the next check ({fact})", row.asks));
         }
         return false;
@@ -465,7 +465,7 @@ fn close_window(
             false
         }
         _ => {
-            let _ = sys::append(&failed, format!("{sid}\n"));
+            sys::report_write(&failed, sys::append(&failed, format!("{sid}\n")));
             note(
                 ctx,
                 &format!("close: {target}: closing its window failed ({fact})"),

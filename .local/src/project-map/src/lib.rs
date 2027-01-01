@@ -923,6 +923,7 @@ mod tests {
     }
 
     use super::*;
+    use agent_core::git_fixture::git;
 
     const FIXTURE_JSON: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1301,19 +1302,6 @@ mod tests {
         assert_eq!(bare_name("owner/repo/"), "repo");
     }
 
-    fn git(dir: &Path, args: &[&str]) {
-        let ok = std::process::Command::new("git")
-            .args(["-c", "user.email=t@t", "-c", "user.name=t", "-C"])
-            .arg(dir)
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .output()
-            .expect("git runs")
-            .status
-            .success();
-        assert!(ok, "git {args:?} in {}", dir.display());
-    }
-
     /// The monorepo `mono` under `repos` and its worktrees, one per branch rule the cases pin.
     fn pfp_mono(repos: &Path, wt: &Path) -> PathBuf {
         let mono = repos.join("mono");
@@ -1364,7 +1352,7 @@ mod tests {
         ] {
             std::fs::create_dir_all(d).unwrap();
         }
-        git(&tmp.join("tmp.AbC123xyZ"), &["init", "-q", "-b", "main"]);
+        git(tmp.join("tmp.AbC123xyZ"), &["init", "-q", "-b", "main"]);
         let stranger = repos.join("stranger");
         std::fs::write(stranger.join("f"), "").unwrap();
         git(&stranger, &["init", "-q", "-b", "main"]);

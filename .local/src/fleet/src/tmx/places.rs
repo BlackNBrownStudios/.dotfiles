@@ -5,7 +5,7 @@
 //! closed in the last week where it was.
 
 use super::{die, land, tm, worlds};
-use agent_core::files::{flock_within, replace, Mode};
+use agent_core::files::{flock_within, replace, report_write, Mode};
 use std::path::PathBuf;
 
 /// How long a mark waits on the places lock: the holder runs one list-clients, so past this a
@@ -124,9 +124,10 @@ fn seen(srv: &str, sess: &str) {
         return;
     }
     let now = fleet_base::clock::now_f64() as i64;
-    let _ = replace(
-        &seen_file(srv, sess),
-        format!("{now}\t{srv}\t{sess}\t{dir}\n"),
+    let seen = seen_file(srv, sess);
+    report_write(
+        &seen,
+        replace(&seen, format!("{now}\t{srv}\t{sess}\t{dir}\n")),
     );
 }
 

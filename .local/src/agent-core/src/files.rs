@@ -43,7 +43,8 @@ pub fn append(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
 
 /// Whether the write to `path` went through; a failed one is said on stderr, the program's name,
 /// the file and the error, so a caller that carries on past it never loses the write unseen.
-/// A write whose loss is harmless skips this and says why on a `// lossy:` comment on or above it.
+/// A write whose loss is harmless skips this and says why on a `// lossy:` comment on or above it;
+/// `tests/lint-lost-io.py` fails one that does neither.
 pub fn report_write(path: &Path, r: std::io::Result<()>) -> bool {
     let Err(e) = r else { return true };
     let prog = std::env::args().next().unwrap_or_default();

@@ -1,7 +1,7 @@
 //! `list`, `live`, `rows` and `show`: the registry and the running sessions as tables.
 
 use super::reg::{self, chars, marker, Live};
-use super::{file, Env};
+use super::Env;
 use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -72,9 +72,8 @@ fn scope(env: &Env, key: &str) -> Vec<Value> {
             .and_then(|r| r.tracker(key)?.get("repo")?.as_str().map(str::to_string))
             .unwrap_or_default()
     };
-    let own = file::of(&env.root, key);
-    let own_empty = std::fs::metadata(&own).map_or(true, |m| m.len() == 0);
-    if !repo.is_empty() && repo != key && own_empty {
+    let own = reg::registry(env, key);
+    if !repo.is_empty() && repo != key && own.is_empty() {
         let ids = credited(key);
         if ids.is_empty() {
             return Vec::new();
@@ -84,7 +83,7 @@ fn scope(env: &Env, key: &str) -> Vec<Value> {
             .filter(|v| ids.contains(v.str_at("session_id")))
             .collect();
     }
-    reg::registry(env, key)
+    own
 }
 
 /// A scope's rows, newest first.

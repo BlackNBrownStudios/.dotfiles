@@ -562,18 +562,7 @@ mod tests {
         let linked = root.join("linked");
         std::fs::create_dir_all(&main).unwrap();
         let run = |dir: &Path, args: &[&str]| {
-            let ok = Command::new("git")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_SYSTEM", "/dev/null")
-                .arg("-C")
-                .arg(dir)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            crate::git_fixture::git(dir, args);
         };
         run(&main, &["init", "-q"]);
         run(&main, &["commit", "-q", "--allow-empty", "-m", "x"]);
@@ -752,7 +741,7 @@ mod tests {
         std::fs::write(c.join(MARKERS[0]), "").unwrap();
         let (dir, state) = (c.to_str().unwrap(), root.join("state"));
         let hosts = Hosts("elsewhere.example".into());
-        let git_ok = |args: &[&str]| assert!(git(dir, args).is_some(), "git {args:?}");
+        let git_ok = |args: &[&str]| crate::git_fixture::git(dir, args);
         git_ok(&["init", "-q"]);
         git_ok(&["remote", "add", "origin", "https://github.com/o/hc.git"]);
         assert_eq!(forge_remote(dir, &hosts, &state), Err(NotForgejo::Unlisted));
@@ -780,7 +769,7 @@ mod tests {
         std::fs::write(&map, "{\"forges\":{\"forgejo\":\"store.example\"}}\n").unwrap();
         let (dir, state) = (c.to_str().unwrap(), root.join("state"));
         let hosts = Hosts("store.example alias.example".into());
-        let git_ok = |args: &[&str]| assert!(git(dir, args).is_some(), "git {args:?}");
+        let git_ok = |args: &[&str]| crate::git_fixture::git(dir, args);
         git_ok(&["init", "-q"]);
         git_ok(&["remote", "add", "origin", "https://alias.example/o/r.git"]);
         let key = || checkout_store_key(dir, &hosts, &state, &map);

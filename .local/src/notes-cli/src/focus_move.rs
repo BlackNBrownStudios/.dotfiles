@@ -31,11 +31,10 @@ fn task_text(line: &str) -> (String, Option<String>) {
     // Priority FIRST: `stamp_line` pins it after the comment (`... <!-- since --> #high`),
     // so truncating at `<!--` before lifting it would silently drop the tag.
     //
-    // Through `md::split_priority`, NOT an end-anchored match. This used to test
-    // `t.ends_with(p)`, which was true while a priority tag was always last - but a release tag
-    // now follows it (`#high #v0.0.2`), and an anchored match reads such a line as untagged
-    // and drops the tag on the way through `mv`. The same trap the nvim `strip_priority`
-    // already had to be un-anchored for.
+    // Through `md::split_priority`, NOT an end-anchored match. A release tag may follow the
+    // priority (`#high #v0.0.2`), and an anchored match reads such a line as untagged and drops
+    // the tag on the way through `mv`. The nvim `strip_priority` is un-anchored for the same
+    // reason.
     let (cleaned, prio) = md::split_priority_pub(&t);
     let prio = prio.map(str::to_string);
     // The created tag sits between the day count and the priority, so it must go before the
@@ -119,7 +118,7 @@ fn take_first(content: &str, pick: &Pick) -> Option<(String, String)> {
 }
 
 /// The line a moved task lands as: retagged, re-stamped from its ORIGINAL origin date so the
-/// age survives the move, and still in progress when it was (human, 2026-11-17).
+/// age survives the move, and still in progress when it was.
 fn moved_line(
     line: &str,
     tag: Option<&str>,
@@ -208,9 +207,8 @@ pub fn mv(
 mod tests {
     use super::*;
 
-    // The bug this parser had: it matched a priority tag only at END of line, which was true
-    // while a priority tag was always last. A release tag now follows it, and an anchored match
-    // read such a line as untagged and dropped the tag on the way through `mv`.
+    // A release tag may follow the priority tag, so a match only at END of line would read such
+    // a line as untagged and drop the tag on the way through `mv`.
     #[test]
     fn a_priority_tag_survives_a_release_tag_following_it() {
         let (text, prio) = task_text("- [ ] a thing #high #v0.12.1");

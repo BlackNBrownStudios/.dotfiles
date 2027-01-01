@@ -10,7 +10,7 @@
 //! the CLI's: `ptask file --as` takes the line off the Inbox as that row (file.rs), `ptask add` adds
 //! each split row under it. A refusal is on the chain event log, so later passes skip the line
 //! until its words change (pick.rs). The model's "needs info" and the board door's refusal leave
-//! the pass BLOCKED, not FAILED (ar-7443); a malformed plan fails it. A line the person wrote (no
+//! the pass BLOCKED, not FAILED; a malformed plan fails it. A line the person wrote (no
 //! #from/) is a want: its row gets #requested; one they typed #plan on with no #go is filed planned,
 //! unsplit, keeping their #plan, then held in a plan-mode session for their review (hold_row).
 //!
