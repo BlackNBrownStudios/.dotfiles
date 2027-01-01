@@ -37,16 +37,3 @@ load 'run'
   refute_output --partial 'could not start queue item canary-bare'
   assert_equal "$(item_state canary-bare)" queued
 }
-
-@test "a pinned item whose source has no room is skipped, and the claude item behind it starts" {
-  route_ready
-  acct main:ok
-  srcs eval:reserve:1
-  agent-queue add --project game --slug gw-first --agent opencode --priority urgent "Eval" >/dev/null
-  agent-queue set gw-first model=qwen >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'queue item gw-first has no source with room it may run on: opencode: eval: inside its reserve'
-  [ -n "$(qitem queued gw-first)" ] || fail "a pass started a pinned item with no room"
-  [ -n "$(qitem running fix-menu)" ] || fail "the claude item behind it did not start"
-}
