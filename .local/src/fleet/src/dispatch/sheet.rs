@@ -178,7 +178,11 @@ fn pending(root: &Path, scope: Scope) -> Vec<Open> {
             let open = Open {
                 id: a.id_or(f).to_string(),
                 profile: a.get("profile").to_string(),
-                project: a.get("project").to_string(),
+                // The directory it sits in is its project (`<root>/<project>/<id>.md`).
+                project: f
+                    .parent()
+                    .and_then(Path::file_name)
+                    .map_or(String::new(), |d| d.to_string_lossy().into_owned()),
                 lines: sheet_lines(a.get("context"))
                     .into_iter()
                     .map(|(_, r, l)| (r, l))
@@ -191,11 +195,14 @@ fn pending(root: &Path, scope: Scope) -> Vec<Open> {
     v.into_iter().map(|(_, o)| o).collect()
 }
 
-/// The board's pending sheets in the ask store, oldest first; `prof` empty matches any profile.
+/// The board's pending sheets in the ask store, oldest first; `prof` empty, or a sheet that names no
+/// profile, matches any profile.
 fn open(prof: &str, p: &str, root: &Path) -> Vec<String> {
     pending(root, Scope::Project(p))
         .into_iter()
-        .filter(|o| o.project == p && (prof.is_empty() || o.profile == prof))
+        .filter(|o| {
+            o.project == p && (prof.is_empty() || o.profile.is_empty() || o.profile == prof)
+        })
         .map(|o| o.id)
         .collect()
 }
@@ -216,7 +223,8 @@ enum Tidy {
     },
 }
 
-/// The rows open on the board (rows and `## Waiting`, open or doing) gated on sheet `id` of `p`.
+/// The rows on the board (rows and `## Waiting`) in any state but done or dropped, gated on sheet `id`
+/// of `p`: a row that still waits on the gate in any state keeps its line.
 fn rows_on(board: &Value, p: &str, id: &str) -> Vec<String> {
     let gate = format!("ask/{id}/line");
     ["rows", "waiting"]
@@ -224,7 +232,7 @@ fn rows_on(board: &Value, p: &str, id: &str) -> Vec<String> {
         .flat_map(|k| board.at(k).items())
         .filter(|r| {
             key_text(r, "project") == p
-                && matches!(key_text(r, "state").as_str(), "open" | "doing")
+                && !matches!(key_text(r, "state").as_str(), "done" | "dropped")
                 && tags(r).iter().any(|t| t.eq_ignore_ascii_case(&gate))
         })
         .map(|r| key_text(r, "id"))
@@ -354,13 +362,14 @@ pub(super) fn tidy_sheets() -> i32 {
                 line,
             } => {
                 let (prof, p) = (prof_of[from.as_str()], project_of[from.as_str()]);
-                let moved = gate_row(
-                    prof,
-                    p,
-                    &format!("ask/{to}/line"),
-                    &format!("ask/{from}/line"),
-                    &row,
-                ) && crate::ask::TOOL.call(&["line", &to, &line]).run().rc == 0;
+                // The line goes on first, so a row is never gated on a sheet with no line for it; a gate
+                // that will not move takes the line off again.
+                let lined = crate::ask::TOOL.call(&["line", &to, &line]).run().rc == 0;
+                let (g, old) = (format!("ask/{to}/line"), format!("ask/{from}/line"));
+                let moved = lined && gate_row(prof, p, &g, &old, &row);
+                if lined && !moved {
+                    crate::ask::TOOL.call(&["unline", &to, &row]).run();
+                }
                 if !moved {
                     failed.push(from.clone());
                 }
@@ -528,8 +537,10 @@ mod tests {
             "Merge this?",
         );
         ask("bnb1", "bnb", "2026-12-31T09:00:00-0800", "pending", &q);
-        assert_eq!(open("personal", "p", &root), ["aOld", "zNew"]);
-        assert_eq!(open("", "p", &root), ["bnb1", "aOld", "zNew"]);
+        // A sheet that names no profile (the bats stub's) is any profile's.
+        ask("mid", "", "2026-12-31T11:00:00-0800", "pending", &q);
+        assert_eq!(open("personal", "p", &root), ["aOld", "mid", "zNew"]);
+        assert_eq!(open("", "p", &root), ["bnb1", "aOld", "mid", "zNew"]);
         assert!(open("personal", "q", &root).is_empty());
         assert_eq!(
             pending(&root, Scope::All)[1].lines,
