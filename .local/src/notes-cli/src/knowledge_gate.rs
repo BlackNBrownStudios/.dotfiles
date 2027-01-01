@@ -23,7 +23,6 @@
 
 use crate::agent_sheet::EXPORT_DIR;
 use crate::config::Profile;
-use crate::knowledge_repo;
 use crate::{knowledge, md};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
