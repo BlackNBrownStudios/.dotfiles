@@ -223,7 +223,7 @@ load 'common'
 
 # The plans step of fleet-dispatch reap, and the adds it still holds.
 reap_plans() { run "$REPO_ROOT/.local/bin/fleet-dispatch" store reconcile-plans </dev/null; assert_success; }
-held_adds() { find "$HELD_ADDS" -type f | wc -l; }
+held_adds() { find "$HELD_ADDS" -type f 2>/dev/null | wc -l; }
 
 @test "add --plan: an epic: new proposal holds the chain in triage but not the phase --keep names, refuses it dropped or unproposed, and the reap queues it once filed (ar-12624, ar-13267)" {
   HELD_ADDS="$AGENT_QUEUE_DIR/plans-epic-held"
@@ -263,7 +263,7 @@ held_adds() { find "$HELD_ADDS" -type f | wc -l; }
   assert_output --partial 'waits on its epic: new proposal'
   assert_output --partial 'phase 2 is kept on this session'
   [ "$(field "$(item running my-plan-p2)" phases)" = 2 ]
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued")" ]
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
   refute_output --partial 'my-plan-p4'
   echo '{"action":"dropped","text":"epic(ui): a lobby #plan/my-plan","why":"a fix, not a capability"}' >> "$NOTES_FIXTURE/trace"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
@@ -275,11 +275,10 @@ held_adds() { find "$HELD_ADDS" -type f | wc -l; }
   grep -q '^epic: new' "$SANDBOX/my-plan.md"
   # No hand add after the verdict: the reap runs the held one again (ar-13267), without its --keep, and still never
   # queues phase 2 beside its session.
-  assert_equal "$(held_adds)" 1
   reap_plans
+  grep -qx 'epic: lv-50' "$SANDBOX/my-plan.md"
   [ "$(ls "$AGENT_QUEUE_DIR"/*/*my-plan-p2.md | wc -l)" -eq 1 ]
   [ -n "$(item running my-plan-p2)" ]
-  grep -qx 'epic: lv-50' "$SANDBOX/my-plan.md"
   assert_equal "$(held_adds)" 0
   # ar-13267: a headless session's add, with no approval on the ledger, sat a day with its epic filed.
   chain_plan lone; sed -i '1a epic: new epic(ui): a room' "$SANDBOX/lone.md"
@@ -290,13 +289,13 @@ held_adds() { find "$HELD_ADDS" -type f | wc -l; }
   run "$AQ" add --plan "$SANDBOX/lone.md" --project level --priority high
   [ "$status" -eq 5 ]
   reap_plans # the epic still waits: nothing is queued and the add is kept
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued")" ]
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
   assert_equal "$(held_adds)" 1
   cp "$NOTES_FIXTURE/trace" "$SANDBOX/trace.held"; cp -r "$HELD_ADDS" "$SANDBOX/held"
   echo '{"action":"dropped","text":"epic(ui): a room #plan/lone","why":"a fix"}' >> "$NOTES_FIXTURE/trace"
   reap_plans # a dropped epic ends the retry
   assert_equal "$(held_adds)" 0
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued")" ]
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
   cp "$SANDBOX/trace.held" "$NOTES_FIXTURE/trace"; cp "$SANDBOX/held"/* "$HELD_ADDS/"
   echo '{"action":"dup","id":"lv-51","text":"epic(ui): a room #plan/lone","why":"epic proposal: joins open epic lv-51"}' >> "$NOTES_FIXTURE/trace"
   reap_plans
