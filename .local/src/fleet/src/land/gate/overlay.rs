@@ -727,15 +727,15 @@ fn gh_cmd(tmp: Option<&Path>, args: &[&str]) -> Command {
     cmd
 }
 
-/// A gh call's stdout on exit 0, else why: the guard's cut (`timeout` exits 124 and gh prints nothing) is named as such,
-/// never left an empty error (#7955 refused 3 times with one, ar-13078).
+/// A gh call's stdout on exit 0, else why (`exit_why`), with the guard's cut (`timeout` exits 124) named by its limit
+/// (#7955 refused 3 times with an empty error, ar-13078).
 fn gh_said(rc: i32, out: String, err: &str) -> Result<String, String> {
     match rc {
         0 => Ok(out),
         124 => Err(format!(
             "cut by the overlay gate's {CI_TIMEOUT} s limit on a gh call"
         )),
-        _ => Err(lastline(&format!("{out}{err}")).to_string()),
+        _ => Err(super::ctx::exit_why(rc, &out, err)),
     }
 }
 
