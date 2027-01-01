@@ -30,8 +30,8 @@ fn lbl(v: &Value) -> String {
         .replace('\n', "\\n")
 }
 
-/// The HELP and TYPE lines of `name`.
-fn head(out: &mut String, name: &str, help: &str) {
+/// The HELP and TYPE lines of `name`, a gauge.
+pub fn head(out: &mut String, name: &str, help: &str) {
     out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} gauge\n"));
 }
 

@@ -406,8 +406,11 @@ def ratio_findings(root, base, files, now_c, then_c):
 
 def moved_controls(d, put, against, commit):
     """self_test's controls on a bridge that moves: a renamed crate file, and a sourcing script that
-    names its lib in place, which passes where one beside it or in another file fails."""
+    names its lib in place, which passes where one beside it or in another file fails; and on a store
+    verb that only names a path, which is no store op."""
     checks = []
+    put(".local/bin/p", '#!/usr/bin/env bash\nd="$(agent-core store dir x)"; r="$(agent-core store root)"\n')
+    checks.append(("a store verb that only names a path passes", against() == 0))
     put(".local/src/fleet/src/v.rs", 'fn h() {\n    c.arg(lib("y.sh"));\n}\n')
     commit("split")
     ratchet_git(d, "mv", ".local/src/fleet/src/v.rs", ".local/src/fleet/src/w.rs")
@@ -579,8 +582,6 @@ def self_test():
         checks += moved_controls(d, put, against, commit)
         put(".local/lib/w.sh", '#!/usr/bin/env bash\n_w() { "$AQ" store "$@"; }\nf() { _w op; }\n')
         commit("a lib with its own wrapper")
-        put(".local/bin/c", '#!/usr/bin/env bash\nd="$(agent-core store dir x)"; r="$(agent-core store root)"\n')
-        checks.append(("a store verb that only names a path passes", against() == 0))
         put(".local/bin/c", '#!/usr/bin/env bash\nagent-queue store op\n')
         checks.append(("a store-op call added outside a tool fails", against() == 1))
         os.remove(os.path.join(d, ".local/lib/w.sh"))

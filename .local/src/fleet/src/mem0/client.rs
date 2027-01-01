@@ -10,7 +10,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use fleet_base::json::{self, Value};
+use fleet_base::json::{self, text, Value};
 
 const KEY: &str = "MEM0_API_KEY";
 const ACCESS_ID: &str = "CF_ACCESS_CLIENT_ID";
@@ -327,10 +327,6 @@ impl Client {
             body: body.to_string(),
         }
     }
-}
-
-fn text(s: &str) -> Value {
-    Value::Str(s.to_string())
 }
 
 fn memory_path(id: &str) -> Result<String, String> {

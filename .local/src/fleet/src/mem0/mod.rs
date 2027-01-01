@@ -12,7 +12,6 @@ use std::process::Command;
 use client::{Client, Config, Credentials};
 use fleet_base::json::{self, Value};
 
-const USAGE: &str = include_str!("usage.txt");
 const EX_MISUSE: i32 = 2; // mechanism: the exit code callers of this tool know a bad call by
 /// `search`'s row count when `-n` names none.
 const TOP_K: &str = "5";
@@ -154,7 +153,7 @@ fn become_command(words: &[String], mem0: &Client) -> i32 {
 
 pub fn main(args: &[String]) -> i32 {
     let Some(call) = parse(args) else {
-        eprint!("{USAGE}");
+        eprint!("{}", include_str!("usage.txt"));
         return EX_MISUSE;
     };
     let ready = Config::load().and_then(|c| Ok(Client::new(Credentials::read(&c.secret)?, c)));
