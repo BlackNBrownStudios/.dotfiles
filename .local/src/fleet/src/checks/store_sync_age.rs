@@ -9,7 +9,9 @@
 //! conflict with origin (the `conflict` file beside the log) is stuck, exit 1, whatever the COMPLETE
 //! line says, and so is a losing side store-sync kept in lost/ beside it. --peers also asks each
 //! worker that joined the store (fleet_peers) about its own, so the watch sees a stuck worker; one
-//! that does not answer is fleet-liveness's. --notes also judges this machine's notes store
+//! that does not answer is fleet-liveness's. Every red line under --peers names its host,
+//! `store sync red on <host>: ...`, this one's too: the probe runs on the fleet-lease holder,
+//! which may be a worker (ar-10911). --notes also judges this machine's notes store
 //! (store-sync --store notes keeps its log outside the vault) the same way: on 2026-11-20 a
 //! zero-byte object stopped every notes sync for a day while this read ~/.agent only. With --peers it
 //! asks each worker for its notes store too: razer-laptop's notes sat in a merge conflict from
@@ -89,7 +91,8 @@ fn add_notes_line(o: &Opts, home: &str, out: &mut Vec<String>, rc: i32) -> i32 {
     // A real red on one side must not hide behind the other side's unreadable line (the
     // companion reads any `unreadable:` line as could-not-check), so that line is labelled with
     // its store.
-    let (mut nline, nok) = local_age(o, &o.notes_log, "notes ", home);
+    let (nline, nok) = local_age(o, &o.notes_log, "notes ", home);
+    let mut nline = if o.peers { own_host(nline, nok) } else { nline };
     if !nok && !nline.starts_with("unreadable:") {
         *out = std::mem::take(out)
             .into_iter()
@@ -315,6 +318,21 @@ fn lost_files(dir: &str) -> Vec<String> {
 }
 
 /// Asks each joined worker for its verdict: (red lines, names that did not answer).
+/// How a red line names the host it is about, here and for each worker (`ask_peers`).
+const RED_ON: &str = "store sync red on ";
+
+/// With --peers, a red line about this host names it as a worker's does: the probe runs on the
+/// fleet-lease holder, which may be a worker, so a bare line read as the workstation's. On 2026-12-31
+/// razer-laptop held the lease and its own conflicts came out unnamed (ar-10911). A could-not-check
+/// line stays bare, since the companion reads `unreadable:` only at a line's start.
+fn own_host(line: String, ok: bool) -> String {
+    if ok || line.starts_with("unreadable:") {
+        line
+    } else {
+        format!("{RED_ON}{}: {line}", hosts::this_host())
+    }
+}
+
 fn ask_peers(o: &Opts, roster: &str) -> (Vec<String>, Vec<String>) {
     let peers = hosts::but(&fleet_base::json::values(roster), &hosts::this_host());
     let host_run = hosts::host_run();
@@ -351,11 +369,12 @@ fn ask_peers(o: &Opts, roster: &str) -> (Vec<String>, Vec<String>) {
 
 /// The agent store's lines, here and with --peers on every joined worker; its exit code.
 fn agent_verdict(o: &Opts, home: &str) -> (Vec<String>, i32) {
-    let (mut mine, ok) = local_age(o, &o.log, "", home);
+    let (mine, ok) = local_age(o, &o.log, "", home);
     let mut rc = i32::from(!ok);
     if !o.peers {
         return (vec![mine], rc);
     }
+    let mut mine = own_host(mine, ok);
     let roster = hosts::roster_text();
     if roster.trim_end_matches('\n').is_empty() {
         // No roster (no home-config checkout, no inventory, no group) checks no worker: say so
@@ -371,11 +390,8 @@ fn agent_verdict(o: &Opts, home: &str) -> (Vec<String>, i32) {
         return (vec![mine, format!("also: {why}")], rc);
     }
     let (red, quiet) = ask_peers(o, &roster);
-    let mut lines: Vec<String> = red
-        .iter()
-        .map(|r| format!("store sync red on {r}"))
-        .collect();
-    if !red.is_empty() {
+    let mut lines: Vec<String> = red.iter().map(|r| format!("{RED_ON}{r}")).collect();
+    if !red.is_empty() && !mine.starts_with(RED_ON) {
         // The Sentinel companion reads any line starting `unreadable:` as "could not check", which
         // would hide the red peer behind this machine's own unreadable log.
         mine = format!("this machine: {mine}");

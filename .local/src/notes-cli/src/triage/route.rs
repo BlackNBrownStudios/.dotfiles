@@ -115,7 +115,8 @@ pub(super) fn has_word(text: &str, w: &str) -> bool {
 /// `#from/` the filing reads off the line, and any the board refuses there (`#medium`, a second priority).
 fn typed_row(text: &str, types: &str) -> Option<String> {
     let words = Ere::new("^(#[^[:space:]]+[[:space:]]+)+").replace(text, "", false);
-    let off_line = |t: &str| t == "#agent" || t.starts_with("#p:") || t.starts_with("#from/");
+    let off_line =
+        |t: &str| t == "#agent" || ["#p:", "#from/", "#want/"].iter().any(|p| t.starts_with(p));
     let refused =
         |row: &str| !crate::projects::row_findings(&format!("- [ ] {row}"), false).is_empty();
     let row = text[..text.len() - words.len()]

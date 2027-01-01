@@ -66,6 +66,8 @@ pub struct Run {
     /// floor's; PLANS_STARTED: the plans it started a phase of, a line each; STARTED: this pass's starts
     /// (a dry run's would-starts), which the load gate and promote_ready read.
     pub human_pass: bool,
+    /// The start is the review floor's: the gate reads past the dispatch stage's hold.
+    pub review_pass: bool,
     pub plans_started: String,
     pub queue_held: String,
     pub checkout_held: String,
@@ -223,6 +225,7 @@ pub fn pass_mark(pass: &mut Pass, step: &str) -> Result<i32, String> {
 pub fn pass_reset(pass: &mut Pass) -> Result<i32, String> {
     let r = &mut pass.run;
     r.human_pass = false;
+    r.review_pass = false;
     r.plans_started.clear();
     r.queue_held.clear();
     r.checkout_held.clear();

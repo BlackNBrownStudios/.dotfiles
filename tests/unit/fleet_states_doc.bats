@@ -5,12 +5,12 @@
 # `@test`, or (d) a row whose actor is the shepherd is missing from fleet-shepherd's due functions.
 # The close table there drives the close flow's checks: (e) its Step ids and verdict words, in order,
 # must be the `// step:<id>` tagged branches of `verdict` in src/sessions/close.rs.
-# The Owners table names one writer per shared fact; `.local/bin/fact-owners check` reads it (f) its
+# The Owners rows (.config/fact-owners/owners.json) name one writer per shared fact; `.local/bin/fact-owners check` reads them (f) its
 # forbidden copy matches nothing outside the writer file, (g) the writer functions (shell or Rust)
 # exist and take the lock the row names, (h) its pins exist (a bats @test, or a Rust test fn), (i) the
 # generated rules of .config/fact-owners/rules.json find no vocabulary list, raw two-field read or
 # untagged schema field outside a row's home, and (j) every known copy is Debt naming an open row,
-# with the count at or under `Debt pinned`. A writer or pin spelled `private:<...>` resolves in
+# with the count equal to `debt_pinned`. A writer or pin spelled `private:<...>` resolves in
 # the private repo ($DOTFILES_PRIVATE), and is skipped where that repo is not checked out (public CI).
 # Each check takes its files as arguments, so the negative controls run it on a broken copy.
 
@@ -21,6 +21,7 @@ setup() {
   load '../helpers/tool_text'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   DOC="$REPO_ROOT/.local/src/docs/fleet-states.md"
+  OWNERS="$REPO_ROOT/.config/fact-owners/owners.json"
   SESSIONS="$(rust_text sessions/bucket.rs sessions/rows.rs)"   # the classifier (ar-8094) and the NIGHTLY rows (P111)
   VOCAB="$REPO_ROOT/.local/src/fleet/src/sessions/conf.rs"      # the bucket vocabulary
   SHEPHERD="$REPO_ROOT/.local/src/fleet/src/shepherd"   # the due lines: due.rs and checks.rs
@@ -118,19 +119,23 @@ check_steps() { # <doc> <close.rs>
   diff <(close_rows "$1") <(close_tags "$2") || { echo "close table (<) and close.rs step tags (>) differ"; return 1; }
 }
 
-# The Owners table is checked by .local/bin/fact-owners, the one checker (this file is its CI run). These wrappers hand it this test's PRIVATE (a stand-in repo in the negative controls) and
+# The Owners rows are checked by .local/bin/fact-owners, the one checker (this file is its CI run). These wrappers hand it this test's PRIVATE (a stand-in repo in the negative controls) and
 # keep each check's output for the assertions below.
 FACT_OWNERS() { DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" "$@"; }
 
 # owned_files -> every tracked file the forbidden copies are checked in, from fact-owners
 owned_files() { FACT_OWNERS files; }
 
-check_owner_cells() { out=$(FACT_OWNERS check --doc "$1" --cells) || { echo "$out"; return 1; }; } # <doc>
-check_owner_pins() { out=$(FACT_OWNERS check --doc "$1" --pins) || { echo "$out"; return 1; }; } # <doc>
-check_owner_copies() { # <doc> <file>...
-  local doc=$1 out; shift
-  out=$(FACT_OWNERS check --doc "$doc" --copies "$@") || { echo "$out"; return 1; }
+check_owner_cells() { out=$(FACT_OWNERS check --owners "$1" --cells) || { echo "$out"; return 1; }; } # <owners.json>
+check_owner_pins() { out=$(FACT_OWNERS check --owners "$1" --pins) || { echo "$out"; return 1; }; } # <owners.json>
+check_owner_copies() { # <owners.json> <file>...
+  local owners=$1 out; shift
+  out=$(FACT_OWNERS check --owners "$owners" --copies "$@") || { echo "$out"; return 1; }
 }
+
+# owner_sed <fact prefix> <sed command>: owners.json with the command run on one row's lines only, from its
+# "fact" line to the brace that closes it (each field is one line, as the file is written)
+owner_sed() { sed "/\"fact\": \"$1/,/^    }/ $2" "$OWNERS"; }
 
 @test "the bucket table names exactly the buckets fleet-sessions emits" {
   run check_words "$DOC" "$SESSIONS"
@@ -206,15 +211,15 @@ check_owner_copies() { # <doc> <file>...
 
 @test "every Owners row names a writer that exists, a lock it takes, and pinning tests that exist" {
   has_private || echo "# private: rows unchecked, no checkout at $PRIVATE" >&3
-  run check_owner_cells "$DOC"
+  run check_owner_cells "$OWNERS"
   assert_success
-  run check_owner_pins "$DOC"
+  run check_owner_pins "$OWNERS"
   assert_success
 }
 
 @test "no Owners row's forbidden copy appears outside its writer" {
   mapfile -t files < <(owned_files)
-  run check_owner_copies "$DOC" "${files[@]}"
+  run check_owner_copies "$OWNERS" "${files[@]}"
   assert_success
 }
 
@@ -248,7 +253,7 @@ check_owner_copies() { # <doc> <file>...
     '    let of = |k: Kind| waiting.iter().filter(|n| n.kind == k).count();' > "$t/phone.rs"
   # the stale-age copies the one conf replaced: the minutes env default, and a literal beside hub-core's const
   printf '%s\n' '  [ "$age" -le "${FLEET_STATE_STALE_MIN:-5}" ]' 'pub const FLEET_STATE_STALE_SECS: i64 = 300;' > "$t/stale"
-  run check_owner_copies "$DOC" "${files[@]}" "$t/wake-pace.sh" "$t/reader" "$t/agent-land" "$t/capacity.rs" "$t/home.rs" "$t/filer" "$t/recall" "$t/render.rs" "$t/asks" "$t/cards.rs" "$t/table.rs" "$t/outcomes.sh" "$t/branch" "$t/stale" "$t/phone.rs"
+  run check_owner_copies "$OWNERS" "${files[@]}" "$t/wake-pace.sh" "$t/reader" "$t/agent-land" "$t/capacity.rs" "$t/home.rs" "$t/filer" "$t/recall" "$t/render.rs" "$t/asks" "$t/cards.rs" "$t/table.rs" "$t/outcomes.sh" "$t/branch" "$t/stale" "$t/phone.rs"
   assert_failure
   assert_output --partial "The pace numbers"
   assert_output --partial "$t/wake-pace.sh:"
@@ -280,118 +285,118 @@ check_owner_copies() { # <doc> <file>...
   assert_output --partial "How old the state document may be"
   assert_output --partial "$t/stale:1:"
   assert_output --partial "$t/stale:2:"
-  sed '/^| Who parked/ s/`.local\/src\/fleet\/src\/acct\/park\/flow.rs:run`/`.local\/src\/fleet\/src\/acct\/park\/flow.rs:runs`/' "$DOC" > "$t/no-writer.md"
-  run check_owner_cells "$t/no-writer.md"
+  owner_sed 'Who parked' 's/`.local\/src\/fleet\/src\/acct\/park\/flow.rs:run`/`.local\/src\/fleet\/src\/acct\/park\/flow.rs:runs`/' > "$t/no-writer.json"
+  run check_owner_cells "$t/no-writer.json"
   assert_failure
   assert_output --partial '.local/src/fleet/src/acct/park/flow.rs has no function runs'
-  sed '/^| Who parked/ s/park\/sys.rs:take`/park\/sys.rs:release`/' "$DOC" > "$t/no-lock.md"
-  run check_owner_cells "$t/no-lock.md"
+  owner_sed 'Who parked' 's/park\/sys.rs:take`/park\/sys.rs:release`/' > "$t/no-lock.json"
+  run check_owner_cells "$t/no-lock.json"
   assert_failure
   assert_output --partial 'its lock release takes no flock'
-  sed '/^| Who parked/ s/unpark.rs:cmd_unpark`/unpark.rs:ledger_session`/' "$DOC" > "$t/skips.md"
-  run check_owner_cells "$t/skips.md"
+  owner_sed 'Who parked' 's/unpark.rs:cmd_unpark`/unpark.rs:ledger_session`/' > "$t/skips.json"
+  run check_owner_cells "$t/skips.json"
   assert_failure
   assert_output --partial 'ledger_session does not take its lock take'
-  sed '/^| One shepherd pass/ s/cmd_run\\(ctx`/cmd_run(ctx`/' "$DOC" > "$t/bad-re.md"
-  run check_owner_copies "$t/bad-re.md" "${files[@]}"
+  owner_sed 'One shepherd pass' 's/cmd_run\\\\(ctx`/cmd_run(ctx`/' > "$t/bad-re.json"
+  run check_owner_copies "$t/bad-re.json" "${files[@]}"
   assert_failure
   assert_output --partial 'is not a valid regex: '
   assert_output --partial 'cmd_run(ctx'
-  sed '/^| One shepherd pass/ s/exits 75 having sampled nothing/exits 75/' "$DOC" > "$t/dead.md"
-  run check_owner_pins "$t/dead.md"
+  owner_sed 'One shepherd pass' 's/exits 75 having sampled nothing/exits 75/' > "$t/dead.json"
+  run check_owner_pins "$t/dead.json"
   assert_failure
   assert_output --partial 'past FLEET_SHEPHERD_CHECK_WAIT exits 75"'
 }
 
 @test "negative controls for a constant writer: a renamed constant and a jq def planted outside its lib both fail" {
-  local t="$BATS_TEST_TMPDIR" row='/^| Whether the human asked for this work/'
-  sed "$row s/human-ask.sh:HUMAN_ASK_JQ\`/human-ask.sh:HUMAN_ASK_JQS\`/" "$DOC" > "$t/no-const.md"
-  run check_owner_cells "$t/no-const.md"
+  local t="$BATS_TEST_TMPDIR" row='Whether the human asked for this work'
+  owner_sed "$row" "s/human-ask.sh:HUMAN_ASK_JQ\`/human-ask.sh:HUMAN_ASK_JQS\`/" > "$t/no-const.json"
+  run check_owner_cells "$t/no-const.json"
   assert_failure
   assert_output --partial '.local/lib/human-ask.sh has no function HUMAN_ASK_JQS'
   mapfile -t files < <(owned_files)
   printf '%s\n' "ASK='def human_ask: true;'" > "$t/twin"
-  run check_owner_copies "$DOC" "${files[@]}" "$t/twin"
+  run check_owner_copies "$OWNERS" "${files[@]}" "$t/twin"
   assert_failure
   assert_output --partial "$t/twin:1:"
 }
 
 @test "negative controls for a Rust writer: a planted raw typer, a missing fn, a fn that skips the lock, a lock with no flock and a dead Rust pin all fail" {
-  local t="$BATS_TEST_TMPDIR" row='/^| Keystrokes into a Claude pane/'
+  local t="$BATS_TEST_TMPDIR" row='Keystrokes into a Claude pane'
   mapfile -t files < <(owned_files)
   # main's close_sample line (fleet-shepherd before P9)
   printf '%s\n' '    if tmux -L "$server" send-keys -t "$pane" -l "$cmd" && tmux -L "$server" send-keys -t "$pane" Enter; then' > "$t/typer"
-  run check_owner_copies "$DOC" "${files[@]}" "$t/typer"
+  run check_owner_copies "$OWNERS" "${files[@]}" "$t/typer"
   assert_failure
   assert_output --partial 'Keystrokes into a Claude pane'
   assert_output --partial "$t/typer:1:"
-  sed "$row s/send.rs:message\`/send.rs:messages\`/" "$DOC" > "$t/no-fn.md"
-  run check_owner_cells "$t/no-fn.md"
+  owner_sed "$row" "s/send.rs:message\`/send.rs:messages\`/" > "$t/no-fn.json"
+  run check_owner_cells "$t/no-fn.json"
   assert_failure
   assert_output --partial '.local/src/agent-core/src/send.rs has no function messages'
-  sed "$row s/send.rs:message\` (/send.rs:message\` (also \`deliver\`; /" "$DOC" > "$t/rs-skips.md"
-  run check_owner_cells "$t/rs-skips.md"
+  owner_sed "$row" "s/send.rs:message\` (/send.rs:message\` (also \`deliver\`; /" > "$t/rs-skips.json"
+  run check_owner_cells "$t/rs-skips.json"
   assert_failure
   assert_output --partial 'deliver does not take its lock lock_pane'
-  sed "$row s/dialog.rs:answer_in/dialog.rs:answer/" "$DOC" > "$t/rs-other-file.md"
-  run check_owner_cells "$t/rs-other-file.md"
+  owner_sed "$row" "s/dialog.rs:answer_in/dialog.rs:answer/" > "$t/rs-other-file.json"
+  run check_owner_cells "$t/rs-other-file.json"
   assert_failure
   assert_output --partial 'answer does not take its lock lock_pane'
-  sed "$row s/| \`lock_pane\` |/| \`pane_key\` |/" "$DOC" > "$t/rs-no-lock.md"
-  run check_owner_cells "$t/rs-no-lock.md"
+  owner_sed "$row" "s/\"lock\": \"\`lock_pane\`\"/\"lock\": \"\`pane_key\`\"/" > "$t/rs-no-lock.json"
+  run check_owner_cells "$t/rs-no-lock.json"
   assert_failure
   assert_output --partial 'its lock pane_key takes no flock'
-  sed "$row s/then_goes\`/then_goes_now\`/" "$DOC" > "$t/rs-dead.md"
-  run check_owner_pins "$t/rs-dead.md"
+  owner_sed "$row" "s/then_goes\`/then_goes_now\`/" > "$t/rs-dead.json"
+  run check_owner_pins "$t/rs-dead.json"
   assert_failure
   # Only the tail: the whole name in quotes here would be the @test the check finds.
   assert_output --partial 'finish_then_goes_now"'
 }
 
 @test "negative controls for a private writer: a planted key reader, a missing fn, a fn that skips the lock, a lock with no flock and a dead private pin all fail; with no private checkout the row is skipped" {
-  local t="$BATS_TEST_TMPDIR" row='/^| One page per fact/' w
+  local t="$BATS_TEST_TMPDIR" row='One page per fact' w
   # A stand-in private repo, so this runs where the real one is not checked out.
   PRIVATE="$t/priv"; w="$PRIVATE/.local/bin/agent-notify"
   git init -q "$PRIVATE"; mkdir -p "$PRIVATE/.local/bin" "$PRIVATE/tests"
   printf '%s\n' 'KEYS="$LEDGER.keys"' 'ledger_lock() {' '  flock -w 5 9' '}' 'record_page() {' '  ledger_lock' '}' > "$w"
   printf 'same "%s"\n' 'a repeat inside the window buzzes once' 'two pages with one key raised at once buzz once' 'a lock it cannot take says so' 'a page no channel took and nothing spooled gives its key back: the retry is news' > "$PRIVATE/tests/agent-notify.sh"
-  run check_owner_cells "$DOC"
+  run check_owner_cells "$OWNERS"
   assert_success
-  run check_owner_pins "$DOC"
+  run check_owner_pins "$OWNERS"
   assert_success
   printf 'k="$HOME/.local/state/agent-notify/log.keys"\n' > "$t/reader"
-  run check_owner_copies "$DOC" "$w" "$t/reader"
+  run check_owner_copies "$OWNERS" "$w" "$t/reader"
   assert_failure
   assert_output --partial 'One page per fact'
   assert_output --partial "$t/reader:1:"
   refute_output --partial "$w:"
-  sed "$row s/agent-notify:record_page\`/agent-notify:record_pages\`/" "$DOC" > "$t/no-fn.md"
-  run check_owner_cells "$t/no-fn.md"
+  owner_sed "$row" "s/agent-notify:record_page\`/agent-notify:record_pages\`/" > "$t/no-fn.json"
+  run check_owner_cells "$t/no-fn.json"
   assert_failure
   assert_output --partial '.local/bin/agent-notify has no function record_pages'
   printf '%s\n' 'ledger_lock() {' '  flock -w 5 9' '}' 'record_page() {' '  dedupe_page' '}' > "$w"
-  run check_owner_cells "$DOC"
+  run check_owner_cells "$OWNERS"
   assert_failure
   assert_output --partial 'record_page does not take its lock ledger_lock'
   printf '%s\n' 'ledger_lock() {' '  :' '}' 'record_page() {' '  ledger_lock' '}' > "$w"
-  run check_owner_cells "$DOC"
+  run check_owner_cells "$OWNERS"
   assert_failure
   assert_output --partial 'its lock ledger_lock takes no flock'
-  sed "$row s/private:a lock it cannot take says so/private:a lock it cannot take says so twice/" "$DOC" > "$t/dead.md"
-  run check_owner_pins "$t/dead.md"
+  owner_sed "$row" "s/private:a lock it cannot take says so/private:a lock it cannot take says so twice/" > "$t/dead.json"
+  run check_owner_pins "$t/dead.json"
   assert_failure
   assert_output --partial 'no private test "a lock it cannot take says so twice"'
   PRIVATE="$t/absent"
-  run check_owner_cells "$t/no-fn.md"
+  run check_owner_cells "$t/no-fn.json"
   assert_success
-  run check_owner_pins "$t/dead.md"
+  run check_owner_pins "$t/dead.json"
   assert_success
 }
 
 @test "the forbidden copies are looked for in skill scripts under .claude/ too, not only its hooks" {
   run owned_files
   assert_success
-  assert_output --partial "/.claude/skills/memory/project-index/regen-anchor.sh"
+  assert_output --partial "/.claude/skills/workstreams/code-hygiene/scripts/find-slop.sh"
   assert_output --partial "/.claude/hooks/block-pip.py"
 }
 
@@ -419,7 +424,7 @@ check_owner_copies() { # <doc> <file>...
   printf '%s\n' '  test("^[+-]#(urgent|size/[sml]|plan)$")' > "$t/words"
   printf '%s\n' '    .map_or(Val::None, |s| at(&["xs", "s", "m", "l", "xl"], s)),' > "$t/sizes.rs"
   printf '%s\n' '  (if ($c | startswith("[Request interrupted by user")) then .interrupts += 1 else . end)' > "$t/interrupts"
-  run check_owner_copies "$DOC" "$REPO_ROOT/.local/src/agent-core/src/merge_proof.rs" "$t/branch" "$t/prefix" "$t/compact.py" "$t/single.py" "$t/capture" "$t/words" "$t/sizes.rs" "$t/interrupts"
+  run check_owner_copies "$OWNERS" "$REPO_ROOT/.local/src/agent-core/src/merge_proof.rs" "$t/branch" "$t/prefix" "$t/compact.py" "$t/single.py" "$t/capture" "$t/words" "$t/sizes.rs" "$t/interrupts"
   assert_failure
   for f in branch prefix compact.py single.py capture words sizes.rs; do assert_output --partial "$t/$f:1:"; done
   refute_output --partial "$t/interrupts"
@@ -433,7 +438,7 @@ check_owner_copies() { # <doc> <file>...
   printf '%s\n' '  printf "%s" "${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"' > "$t/both"
   printf '%s\n' '        .or_else(|| env("AGENTCTL_STATE"))' > "$t/rust-old"
   printf '%s\n' 'STATE="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"' > "$t/one-new"
-  run check_owner_copies "$DOC" "$REPO_ROOT/.local/src/fleet/src/queue/outcome.rs" "$t/landed" "$t/one-old" "$t/both" "$t/rust-old" "$t/one-new"
+  run check_owner_copies "$OWNERS" "$REPO_ROOT/.local/src/fleet/src/queue/outcome.rs" "$t/landed" "$t/one-old" "$t/both" "$t/rust-old" "$t/one-new"
   assert_failure
   for f in landed one-old both rust-old; do assert_output --partial "$t/$f:1:"; done
   refute_output --partial "$t/one-new"
@@ -488,29 +493,29 @@ check_owner_copies() { # <doc> <file>...
   local t="$BATS_TEST_TMPDIR" n
   n=$(DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" count --debt)
   # a pin above the count, as a debt entry dropped without lowering the pin leaves it (no real entry: debt reaches 0)
-  sed "s/^Debt pinned: .*/Debt pinned: $((n + 1))/" "$DOC" > "$t/dropped.md"
-  run FACT_OWNERS check --doc "$t/dropped.md" --debt
+  sed "s/\"debt_pinned\": [0-9]*/\"debt_pinned\": $((n + 1))/" "$OWNERS" > "$t/dropped.json"
+  run FACT_OWNERS check --owners "$t/dropped.json" --debt
   assert_failure
-  assert_output --partial "are below Debt pinned"
+  assert_output --partial "are below debt_pinned"
   # an entry whose file holds no copy any more, one whose file is gone, and a pin under the count: the two
   # entries put the count at n + 2 over a pin left at n, which holds at a debt of 0, where n - 1 is no pin
-  sed -e '/^| `room-verdict`/ s/| - |$/| `.local\/bin\/fact-owners` (ar-6967) |/' \
-    -e '/^| One shepherd pass/ s/| - |$/| `.local\/bin\/no-such-file` (ar-6967) |/' "$DOC" > "$t/bad.md"
-  run FACT_OWNERS check --doc "$t/bad.md" --debt
+  sed -e '/"fact": "`room-verdict`/,/^    }/ s/"debt": "-"/"debt": "`.local\/bin\/fact-owners` (ar-6967)"/' \
+    -e '/"fact": "One shepherd pass/,/^    }/ s/"debt": "-"/"debt": "`.local\/bin\/no-such-file` (ar-6967)"/' "$OWNERS" > "$t/bad.json"
+  run FACT_OWNERS check --owners "$t/bad.json" --debt
   assert_failure
   assert_output --partial "debt .local/bin/fact-owners (ar-6967) is no longer a copy"
   assert_output --partial "debt .local/bin/no-such-file does not exist"
-  assert_output --partial "are above Debt pinned $n"
+  assert_output --partial "are above debt_pinned $n"
   # a copy of the account list in a file no Debt cell lists
   mkdir -p "$t/hub-core/src"
   printf '%s\n' 'let names = ["main", "alt", "bnb"];' > "$t/hub-core/src/fresh.rs"
-  run FACT_OWNERS check --doc "$DOC" --generated "$t/hub-core/src/fresh.rs"
+  run FACT_OWNERS check --owners "$OWNERS" --generated "$t/hub-core/src/fresh.rs"
   assert_failure
   assert_output --partial "accounts: a copy outside its home"
   assert_output --partial "$t/hub-core/src/fresh.rs:1: a list of 3 account words"
   # a match whose arms pick one verdict is a classifier, not a copy of the list
   printf '%s\n' 'let v = match rc {' '    1 => "FAILED",' '    75 => "BLOCKED",' '    _ if n > 0 => "WORKED",' '    _ => "NOOP",' '};' > "$t/hub-core/src/arms.rs"
-  run FACT_OWNERS check --doc "$DOC" --generated "$t/hub-core/src/arms.rs"
+  run FACT_OWNERS check --owners "$OWNERS" --generated "$t/hub-core/src/arms.rs"
   assert_success
 }
 
@@ -534,14 +539,14 @@ PY
   cp "$REPO_ROOT/.local/bin/fact-owners" "$t/repo/.local/bin/fact-owners"
   printf '%s\n' '{"build": {"rung": "x"}}' > "$t/repo/conf.json"
   printf '%s\n' 'load() {' '  :' '}' > "$t/repo/.local/bin/reader"
-  run env DOTFILES_PRIVATE="$PRIVATE" "$t/repo/.local/bin/fact-owners" check --doc "$DOC" --generated "$t/repo/.local/bin/reader"
+  run env DOTFILES_PRIVATE="$PRIVATE" "$t/repo/.local/bin/fact-owners" check --owners "$OWNERS" --generated "$t/repo/.local/bin/reader"
   assert_failure
   assert_output --partial "tagged derived: no-such-row with no Owners row"
   assert_output --partial "rule empty: its source {\"words\": []} yields no words"
   assert_output --partial "config key absent: not in conf.json"
   assert_output --partial "its reader .local/bin/reader:load never reads it"
   printf '%s\n' 'no tag here' > "$t/repo/docs/schema.md"
-  run env DOTFILES_PRIVATE="$PRIVATE" "$t/repo/.local/bin/fact-owners" check --doc "$DOC" --generated "$t/repo/.local/bin/reader"
+  run env DOTFILES_PRIVATE="$PRIVATE" "$t/repo/.local/bin/fact-owners" check --owners "$OWNERS" --generated "$t/repo/.local/bin/reader"
   assert_output --partial "a schema doc with no \`<!-- derived: <row> -->\` tag"
 }
 
@@ -551,7 +556,7 @@ PY
   printf '%s\n' "  jq 'select(.state == \"queued\" or .state == \"running\" or .state == \"review\")'" > "$t/active"
   printf '%s\n' '  [[ "$text" == *"#size/"* ]] || text+=" #size/s"' > "$t/size"
   printf '%s\n' '  case "$p" in urgent) echo 0 ;; high) echo 1 ;; low) echo 3 ;; esac' > "$t/prio"
-  run check_owner_copies "$DOC" "$t/marker" "$t/active" "$t/size" "$t/prio"
+  run check_owner_copies "$OWNERS" "$t/marker" "$t/active" "$t/size" "$t/prio"
   assert_failure
   for f in marker active size prio; do assert_output --partial "$t/$f:1:"; done
 }
@@ -562,7 +567,7 @@ PY
   printf '%s\n' '  - (($o[0:1] + "1") | tonumber) * (($o[1:3] | tonumber)*3600 + ($o[4:6] | tonumber) * 60)' > "$t/tight"
   printf '%s\n' '    def epoch: (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601);' > "$t/utc"
   printf '%s\n' '  jq -r --argjson since "$s" "$JQ_EPOCH"'"'"'select((.at | epoch) >= $since)'"'"'' > "$t/reader"
-  run check_owner_copies "$DOC" "$REPO_ROOT/.local/lib/fmt.sh" "$t/sum" "$t/tight" "$t/utc" "$t/reader"
+  run check_owner_copies "$OWNERS" "$REPO_ROOT/.local/lib/fmt.sh" "$t/sum" "$t/tight" "$t/utc" "$t/reader"
   assert_failure
   for f in sum tight utc; do assert_output --partial "$t/$f:1:"; done
   refute_output --partial "$t/reader"
@@ -576,7 +581,7 @@ PY
   printf '%s\n' 'let s = if n != 1 { "s" } else { "" };' > "$t/c.rs"
   printf '%s\n' 'fn live() {}' '#[cfg(test)]' 'mod tests {' '    fn age(secs: f64) -> u8 { 0 }' '}' > "$t/d.rs"
   printf '%s\n' 'pub fn span(d: i64) -> String { format!("{}d", d / 86_400) }' > "$t/e.rs"
-  run check_owner_copies "$DOC" "$t/a.rs" "$t/b.rs" "$t/c.rs" "$t/d.rs" "$t/e.rs"
+  run check_owner_copies "$OWNERS" "$t/a.rs" "$t/b.rs" "$t/c.rs" "$t/d.rs" "$t/e.rs"
   assert_failure
   assert_output --partial "$t/e.rs:1:"
   assert_output --partial "$t/a.rs:1:"
@@ -586,70 +591,76 @@ PY
 }
 
 @test "fact-owners names lists each row key and writer file, a private writer by its path, and each registry store, for a plan's Owners: line" {
-  cat > "$BATS_TEST_TMPDIR/doc.md" <<'MD'
-| Fact | Writer | Home | Forbidden copy | Lock | Pinned by | Debt |
-| --- | --- | --- | --- | --- | --- | --- |
-| `kinds`: a row kind | `.local/bin/a:fn` | `h` | `x` | - | `t` | - |
-| plain fact | `private:.local/bin/b:fn` | `h` | `y` | - | `t` | - |
-MD
+  cat > "$BATS_TEST_TMPDIR/owners.json" <<'JSON'
+{"debt_pinned": 0, "rows": [
+  {"fact": "`kinds`: a row kind", "writer": "`.local/bin/a:fn`", "home": "`h`", "copy": "`x`", "lock": "-", "pinned": "`t`", "debt": "-"},
+  {"fact": "plain fact", "writer": "`private:.local/bin/b:fn`", "home": "`h`", "copy": "`y`", "lock": "-", "pinned": "`t`", "debt": "-"}
+]}
+JSON
   echo '{"stores":{"holds":{"writer":".local/bin/agent-hold"}}}' > "$BATS_TEST_TMPDIR/stores.json"
-  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/stores.json" run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/stores.json" run FACT_OWNERS names --owners "$BATS_TEST_TMPDIR/owners.json"
   assert_success
   assert_output $'.local/bin/a\n.local/bin/b\nholds\nkinds'
-  # an unreadable registry leaves the table's names standing
-  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/none.json" run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
+  # an unreadable registry leaves the rows' names standing
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/none.json" run FACT_OWNERS names --owners "$BATS_TEST_TMPDIR/owners.json"
   assert_success
   assert_output $'.local/bin/a\n.local/bin/b\nkinds'
   # a registry that is there but broken is named, never read as no stores
   echo '{"stores":[' > "$BATS_TEST_TMPDIR/bad.json"
-  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/bad.json" run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/bad.json" run FACT_OWNERS names --owners "$BATS_TEST_TMPDIR/owners.json"
   assert_failure
   assert_output --partial "cannot read the store registry $BATS_TEST_TMPDIR/bad.json"
   echo '{"stores":[{"holds":1}]}' > "$BATS_TEST_TMPDIR/bad.json"
-  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/bad.json" run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/bad.json" run FACT_OWNERS names --owners "$BATS_TEST_TMPDIR/owners.json"
   assert_failure
   assert_output --partial "stores is not an object"
+  # a broken Owners file is named and fails, never read as no rows: the plan check refuses on it
+  echo '{"debt_pinned": 0, "rows": [' > "$BATS_TEST_TMPDIR/broken.json"
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/stores.json" run FACT_OWNERS names --owners "$BATS_TEST_TMPDIR/broken.json"
+  assert_failure
+  assert_output --partial "cannot read the Owners file $BATS_TEST_TMPDIR/broken.json"
+  echo '{"debt_pinned": 0, "rows": [{"fact": "f", "writer": "w"}]}' > "$BATS_TEST_TMPDIR/broken.json"
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/stores.json" run FACT_OWNERS names --owners "$BATS_TEST_TMPDIR/broken.json"
+  assert_failure
+  assert_output --partial "row 0 is not an object of the string fields"
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/stores.json" run FACT_OWNERS names --owners "$BATS_TEST_TMPDIR/absent.json"
+  assert_failure
+  assert_output --partial "cannot read the Owners file"
 }
 
 @test "fact-owners count prints rows=N beside unowned, so zero unowned never reads as the whole project; --json keeps its two keys" {
-  cat > "$BATS_TEST_TMPDIR/doc.md" <<'MD'
-| Fact | Writer | Home | Forbidden copy | Lock | Pinned by | Debt |
-| --- | --- | --- | --- | --- | --- | --- |
-| `kinds`: a row kind | `.local/bin/a:fn` | `h` | `zz-no-such-copy-a` | - | `t` | - |
-| plain fact | `.local/bin/b:fn` | `h` | `zz-no-such-copy-b` | - | `t` | - |
-
-Debt pinned: 0
-MD
+  cat > "$BATS_TEST_TMPDIR/owners.json" <<'JSON'
+{"debt_pinned": 0, "rows": [
+  {"fact": "`kinds`: a row kind", "writer": "`.local/bin/a:fn`", "home": "`h`", "copy": "`zz-no-such-copy-a`", "lock": "-", "pinned": "`t`", "debt": "-"},
+  {"fact": "plain fact", "writer": "`.local/bin/b:fn`", "home": "`h`", "copy": "`zz-no-such-copy-b`", "lock": "-", "pinned": "`t`", "debt": "-"}
+]}
+JSON
   : > "$BATS_TEST_TMPDIR/empty.sh"
-  run FACT_OWNERS count --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  run FACT_OWNERS count --owners "$BATS_TEST_TMPDIR/owners.json" "$BATS_TEST_TMPDIR/empty.sh"
   assert_success
   assert_output 'rows=2 owner_debt=0 unowned=0'
-  run FACT_OWNERS count --json --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  run FACT_OWNERS count --json --owners "$BATS_TEST_TMPDIR/owners.json" "$BATS_TEST_TMPDIR/empty.sh"
   assert_output '{"owner_debt": 0, "unowned": 0}'
-  run FACT_OWNERS count --debt --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  run FACT_OWNERS count --debt --owners "$BATS_TEST_TMPDIR/owners.json" "$BATS_TEST_TMPDIR/empty.sh"
   assert_output '0'
-  run FACT_OWNERS count --unowned --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  run FACT_OWNERS count --unowned --owners "$BATS_TEST_TMPDIR/owners.json" "$BATS_TEST_TMPDIR/empty.sh"
   assert_output '0'
 }
 
 @test "fact-owners count --debt never starts the copy scan: no grep or xargs runs, so the rules measure stays inside its timeout" {
-  cat > "$BATS_TEST_TMPDIR/doc.md" <<'MD'
-| Fact | Writer | Home | Forbidden copy | Lock | Pinned by | Debt |
-| --- | --- | --- | --- | --- | --- | --- |
-| plain fact | `.local/bin/b:fn` | `h` | `zz-no-such-copy-b` | - | `t` | - |
-
-Debt pinned: 0
-MD
+  cat > "$BATS_TEST_TMPDIR/owners.json" <<'JSON'
+{"debt_pinned": 0, "rows": [{"fact": "plain fact", "writer": "`.local/bin/b:fn`", "home": "`h`", "copy": "`zz-no-such-copy-b`", "lock": "-", "pinned": "`t`", "debt": "-"}]}
+JSON
   : > "$BATS_TEST_TMPDIR/empty.sh"
   mkdir "$BATS_TEST_TMPDIR/shim"
   for t in grep xargs; do
     printf '#!/bin/sh\necho %s >> "%s/scan.log"\nexec /usr/bin/%s "$@"\n' "$t" "$BATS_TEST_TMPDIR" "$t" > "$BATS_TEST_TMPDIR/shim/$t"
     chmod +x "$BATS_TEST_TMPDIR/shim/$t"
   done
-  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run FACT_OWNERS count --debt --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run FACT_OWNERS count --debt --owners "$BATS_TEST_TMPDIR/owners.json" "$BATS_TEST_TMPDIR/empty.sh"
   assert_output '0'
   [ ! -e "$BATS_TEST_TMPDIR/scan.log" ]
-  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run FACT_OWNERS count --unowned --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" run FACT_OWNERS count --unowned --owners "$BATS_TEST_TMPDIR/owners.json" "$BATS_TEST_TMPDIR/empty.sh"
   assert_output '0'
   [ -e "$BATS_TEST_TMPDIR/scan.log" ]
 }
