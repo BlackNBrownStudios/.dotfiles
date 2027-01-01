@@ -44,8 +44,7 @@ fn read(dir: &Path, f: &str) -> String {
 }
 
 /// The feature that made the last version a minor counts toward that version alone: the next,
-/// holding only a fix, is cut as itself and opens its patch (notes-cockpit v0.2.0 was a minor
-/// for nc-122, which closed in v0.1.0).
+/// holding only a fix, is cut as itself and opens its patch.
 #[test]
 fn a_version_holding_only_fixes_is_cut_as_itself() {
     let fix = "- [x] fix(ui): a bug <!-- id:db-3 pr:6 -->\n";

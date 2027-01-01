@@ -895,7 +895,7 @@ fn target_work_sums_the_open_version_and_every_later_one_up_to_the_target() {
     assert!(json["target_backlog"].is_null(), "{json}");
 }
 
-/// ar-3540: with a release window open, the open version's share of the target's work is the
+/// With a release window open, the open version's share of the target's work is the
 /// window's promise (its rows still open plus each interrupt filed into it), not every untagged
 /// row; the shipped versions' filings and the later versions' rows stay as they were.
 #[test]

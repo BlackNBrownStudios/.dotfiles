@@ -191,8 +191,7 @@ fn a_leaf_row_weighs_its_size_tag_and_a_retired_points_tag_weighs_nothing() {
 
 #[test]
 fn the_roadmap_json_carries_the_rows_the_join_needs() {
-    // NEGATIVE CONTROL: before this the JSON held counts only, so a reader could not say
-    // which rows sit under which epic.
+    // Counts alone could not say which rows sit under which epic.
     let dir = journey_project("rows");
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
@@ -243,8 +242,8 @@ fn a_leaf_row_carries_its_area_and_an_unprefixed_row_has_none() {
 
 #[test]
 fn a_closed_epic_stays_listed_with_what_closed_it() {
-    // NEGATIVE CONTROL: before this a closed epic left every reader, so nothing could
-    // tell verified from landed.
+    // Dropped from the list, a closed epic would leave no reader able to tell verified
+    // from landed.
     let dir = journey_project("closed");
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
@@ -268,7 +267,7 @@ fn a_closed_epic_stays_listed_with_what_closed_it() {
 
 #[test]
 fn a_shipped_version_reads_from_its_notes_and_stays_out_of_the_tsv() {
-    // NEGATIVE CONTROL: before this the roadmap stopped at the open version.
+    // The roadmap does not stop at the open version.
     let dir = journey_project("shipped");
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
@@ -454,15 +453,12 @@ fn template_carries_the_load_bearing_markers() {
     // and NOT a canonical marker: the directory name is the project name, so a
     // scaffolded marker is a second source of truth for it from the very first day.
     assert!(!t.contains("canonical:"));
-    // and NOT the retired wiring marker: that is the registry entry now.
+    // and NOT the retired wiring marker: the registry entry holds that.
     assert!(!t.contains("cockpit:"));
     // the summary points at the working sheet; the task list is NOT in summary.md
     assert!(t.contains("Working sheet: [[README]]"));
-    // and NOT the retired human->agent channel. It was read by the preflight and
-    // written by nobody, in all seven live projects, while the board's `#ai` lane was
-    // written by the human and read by nobody. Scaffolding it into every NEW project
-    // widened the trap: a section that says "type a want" and is read by nothing is
-    // worse than no section. Points at the board instead.
+    // and NOT the retired human->agent channel: a section that says "type a want" and is
+    // read by nothing is worse than no section. The board is that channel.
     assert!(!t.contains("For the agents"));
     assert!(t.contains("ptask my-app --owner agent add"));
     assert!(!t.contains("#ai"));
@@ -740,7 +736,7 @@ fn a_tag_freezes_each_row_under_the_first_tag_containing_its_commit() {
 
 /// Rows already archived into the open version's agent note before the tag was cut are sorted
 /// by tag too, a row with no `commit:` by its PRs' merges: one the tag missed moves to the next
-/// version's note, in the same section, and never freezes under this tag (ar-5591).
+/// version's note, in the same section, and never freezes under this tag.
 #[test]
 fn a_tag_sorts_the_rows_already_in_the_versions_agent_note() {
     let root = board_scratch("release-note-sort");
@@ -874,7 +870,7 @@ fn a_release_note_lists_the_prs_of_both_owners_closed_rows() {
     let _ = fs::remove_dir_all(&root);
 }
 
-// ar-5321: a carry release aimed the sheet's open rows forward but left the agent's on the
+// A carry release aimed the sheet's open rows forward but left the agent's on the
 // closed version, so no later window committed them. A row an earlier cut stranded goes too.
 #[test]
 fn a_carry_release_carries_the_agents_tagged_open_rows() {
@@ -1170,9 +1166,8 @@ fn adoption_writes_the_same_version_that_version_of_reported() {
 }
 
 // --- cross-org name resolution -------------------------------------------------------
-// A project used to be addressable only inside the active org, so `notes ptask <name>`
-// needed a --profile whose right value you memorised per project -- and a keybinding cannot
-// supply one.
+// A project is addressable from any org: a --profile would be a value you memorise per
+// project, and a keybinding cannot supply one.
 
 fn cand(org: &str, dir: &str, live: bool) -> (String, PathBuf, bool) {
     (org.to_string(), PathBuf::from(dir), live)
@@ -1190,8 +1185,8 @@ fn one_org_holds_it_so_no_flag_is_needed() {
     );
 }
 
-/// The 2026-08-11 failure, as a test: a stub in one org must not shadow the sheet someone is
-/// actually editing in another. Same tiebreak `lab_project_root` uses on the shell side.
+/// A stub in one org must not shadow the sheet someone is actually editing in another. Same
+/// tiebreak `lab_project_root` uses on the shell side.
 #[test]
 fn a_stub_never_shadows_the_org_carrying_the_live_sheet() {
     let got = choose_project_dir(
@@ -1226,7 +1221,7 @@ fn two_live_sheets_is_an_error_that_names_the_orgs() {
 }
 
 /// Duplicated with NO live sheet anywhere is still ambiguous -- silently picking the first
-/// would be the old first-root-wins bug with extra steps.
+/// would send writes to a copy nobody reads.
 #[test]
 fn duplicated_stubs_with_no_sheet_are_still_refused() {
     assert!(choose_project_dir(
@@ -1245,7 +1240,7 @@ fn no_org_holds_it_says_so() {
     assert!(err.contains("ghost") && err.contains("any org"), "{err}");
 }
 
-/// nc-147: a closed row left in a frozen version's agent note under `## Sheet done rows` (where
+/// A closed row left in a frozen version's agent note under `## Sheet done rows` (where
 /// `ship_earlier` sends an earlier tag's rows) is on no frozen record, so the doctor names it by
 /// id, or by title when it has none. A row the frozen sheet holds, and an agent-lane row, pass.
 #[test]

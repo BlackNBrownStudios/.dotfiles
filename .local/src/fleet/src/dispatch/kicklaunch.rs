@@ -24,7 +24,7 @@ use super::pass::{room_flush, room_pick_back, settle};
 use super::restorepull::{start_words, walk_env};
 #[cfg(target_os = "linux")]
 use super::roundnext::next as round_next;
-use super::roundtail::{join_said, round_push, Beside, RoundTail};
+use super::roundtail::{beside, round_push, say_ended, Beside, RoundTail};
 use super::startrows::no_route_list;
 use super::switch::{item_state, Pass};
 use super::{key_text, kickwake, runnow, sys};
@@ -48,7 +48,7 @@ const FAIL_RUN: i64 = 3; // mechanism: the bash's default, a fault every start h
 /// The exit a launch that could not run reads as, as a shell's for a command it could not start.
 const EX_NO_RUN: i32 = 127; // mechanism: the shell's exit for a command that did not run
 
-fn fail_run() -> i64 {
+pub(super) fn fail_run() -> i64 {
     crate::env_set("DISPATCH_LAUNCH_FAIL_RUN")
         .and_then(|v| v.parse().ok())
         .unwrap_or(FAIL_RUN)
@@ -77,6 +77,8 @@ fn swap_locals(a: &mut Round, b: &mut Round) {
     swap(&mut a.usage, &mut b.usage);
     swap(&mut a.yielded, &mut b.yielded);
     swap(&mut a.picks, &mut b.picks);
+    swap(&mut a.early, &mut b.early);
+    swap(&mut a.early_dir, &mut b.early_dir);
     swap(&mut a.fails, &mut b.fails);
     swap(&mut a.rd_pick, &mut b.rd_pick);
     swap(&mut a.read_at, &mut b.read_at);
@@ -242,8 +244,8 @@ fn taken_why(taken: i64, live: i64, late: i64, slot: i64) -> String {
 }
 
 /// One launch of a wave: its child while it runs, then its exit, its seconds and the cause it gave.
-struct Launch {
-    i: usize,
+pub(super) struct Launch {
+    pub(super) i: usize,
     child: Option<Child>,
     begun: Instant,
     rc: i32,
@@ -257,7 +259,7 @@ impl Launch {
     }
 
     /// Reap the child, its exit as a shell reads one (128 + the signal that ended it).
-    fn reap(&mut self) {
+    pub(super) fn reap(&mut self) {
         let Some(mut child) = self.child.take() else {
             return;
         };
@@ -295,7 +297,7 @@ impl Wave {
 }
 
 /// A scratch directory of the round's own, under the command's scratch dir (or the temp dir).
-fn round_dir(pass: &Pass, tag: &str) -> std::io::Result<PathBuf> {
+pub(super) fn round_dir(pass: &Pass, tag: &str) -> std::io::Result<PathBuf> {
     let base = if pass.pace.scratch.is_empty() {
         std::env::temp_dir()
     } else {
@@ -321,10 +323,12 @@ fn live_picks(r: &Round) -> impl Iterator<Item = (usize, &RoundPick)> {
 /// DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between. The store syncs of its worker
 /// starts are the round's, one push each side of the launches and one pull a worker after: a sync a start cost
 /// about 7 s each, one after another (ar-8363, ar-9668). The push before runs beside the local launches, which go
-/// first; a worker pick waits on it (push_wait, ar-12689). The push after and the pulls run beside the next round
+/// first; a worker pick waits on it (push_wait, ar-12689). A local pick's launch begins as the pick is placed
+/// (kickearly.rs, ar-12890) and joins the first wave. The push after and the pulls run beside the next round
 /// (roundtail.rs, ar-13229).
 fn start_round_run(pass: &mut Pass) -> Result<i32, String> {
-    let dir = match round_dir(pass, "round") {
+    let early = pass.round.early_dir.take().map(Ok);
+    let dir = match early.unwrap_or_else(|| round_dir(pass, "round")) {
         Ok(d) => d,
         Err(_) => {
             say(sys::TOOL, "start: no temp dir for the round's launches");
@@ -374,32 +378,53 @@ fn push_beside(pass: &Pass) -> Option<Beside> {
         pass.tails.sync.clone(),
         pass.round.read_at.unwrap_or_else(Instant::now),
     );
-    Some(std::thread::spawn(move || {
+    Some(beside(move || {
         round_push(
             &sync,
             since,
             "before their panes",
             &pre.join(" "),
             "each session reads its item once a sync carries it",
-        )
-        .into_iter()
-        .collect()
+        );
     }))
+}
+
+/// The picks of the next wave: the launches already running (launch_early), then as many of `todo` as the
+/// wave holds, launched now.
+fn begin_wave(
+    pass: &mut Pass,
+    w: &mut Wave,
+    running: &mut Vec<Launch>,
+    todo: &mut Vec<usize>,
+    fail_run: i64,
+) -> Result<Vec<usize>, String> {
+    let untrusted = pass.run.started == 0 && !launch_trusted(pass);
+    let left = todo.len() + running.len();
+    let wave = wave_size(left, untrusted, pass.round.fails, fail_run);
+    let mut now: Vec<usize> = running.iter().map(|l| l.i).collect();
+    let take = wave.saturating_sub(now.len()).min(todo.len());
+    let fresh: Vec<usize> = todo.drain(..take).collect();
+    now.extend(&fresh);
+    if !fresh.is_empty() {
+        running.extend(launch_wave(pass, &w.dir, &fresh, &mut w.push)?);
+    }
+    Ok(now)
 }
 
 fn waves(pass: &mut Pass, w: &mut Wave) -> Result<i32, String> {
     w.push = push_beside(pass);
     w.mark("push_before");
     let fail_run = fail_run();
+    // The launches begun as their picks were placed (launch_early) open the first wave: local picks, in pick
+    // order, no more than that wave holds, so they are the head of local_first's list.
+    let mut running = std::mem::take(&mut pass.round.early);
     let mut todo = local_first(&pass.round);
+    todo.retain(|i| running.iter().all(|l| l.i != *i));
     let mut post: Vec<String> = Vec::new();
-    while !todo.is_empty() {
-        let untrusted = pass.run.started == 0 && !launch_trusted(pass);
-        let wave = wave_size(todo.len(), untrusted, pass.round.fails, fail_run);
-        let now: Vec<usize> = todo.drain(..wave).collect();
-        let mut running = launch_wave(pass, &w.dir, &now, &mut w.push)?;
+    while !todo.is_empty() || !running.is_empty() {
+        let now = begin_wave(pass, w, &mut running, &mut todo, fail_run)?;
         round_wait(pass, w, &mut running, &todo)?;
-        w.done.extend(running.into_iter().map(|l| (l.i, l)));
+        w.done.extend(running.drain(..).map(|l| (l.i, l)));
         w.mark("launches");
         finish_wave(pass, w, &now, fail_run, &mut post)?;
         w.mark("finish");
@@ -492,7 +517,7 @@ fn give_back(pass: &mut Pass, todo: &[usize]) {
 /// How many of the `left` picks the next wave launches: all of them, unless the pass has started nothing on
 /// hosts it cannot trust yet or launches are failing, when no more than the failures `fail_run` has left (one
 /// at the least).
-fn wave_size(left: usize, untrusted: bool, fails: i64, fail_run: i64) -> usize {
+pub(super) fn wave_size(left: usize, untrusted: bool, fails: i64, fail_run: i64) -> usize {
     if !untrusted && fails == 0 {
         return left;
     }
@@ -501,7 +526,7 @@ fn wave_size(left: usize, untrusted: bool, fails: i64, fail_run: i64) -> usize {
 }
 
 /// A finished launch's stdout and stderr, replayed in pick order as the bash's `cat` did.
-fn replay(dir: &Path, i: usize) {
+pub(super) fn replay(dir: &Path, i: usize) {
     let out = std::fs::read_to_string(dir.join(format!("{i}.out"))).unwrap_or_default();
     fleet_base::call::put(&out);
     let err = std::fs::read_to_string(dir.join(format!("{i}.err"))).unwrap_or_default();
@@ -539,7 +564,7 @@ fn launch_wave(
 /// command) as a child beside the wave's others: its stdout and stderr go to <dir>/<i>.out and .err for
 /// start_round_run to replay in pick order. A dry run launches nothing and reads as started. START_PULL leaves
 /// the worker's store pull to the round, once a worker for all its starts.
-fn start_item_launch(
+pub(super) fn start_item_launch(
     pass: &Pass,
     i: usize,
     dir: &Path,
@@ -994,10 +1019,10 @@ pub fn item_pinned(_pass: &mut Pass, item: &str) -> Result<i32, String> {
     Ok(i32::from(!pinned))
 }
 
-/// Wait for the round's push before its launches (waves) and say its line, once.
+/// Wait for the round's push before its launches (waves), once, and say what it said.
 fn push_wait(push: &mut Option<Beside>) {
     if let Some(running) = push.take() {
-        join_said(running);
+        say_ended(&running.join().unwrap_or_default());
     }
 }
 

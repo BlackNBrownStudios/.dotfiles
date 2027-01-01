@@ -200,13 +200,12 @@ pub fn log(
 /// rows they were filed as or joined, and of the queue items those rows became, oldest first.
 /// It reads this whole record plus every event the other hosts' ledgers keep
 /// ([`crate::intake_ledger::for_trace`]), so a line triaged on another machine shows its verdict
-/// here: a dropped `epic: new` proposal read `pending` on every machine but the triager's (ar-8474).
+/// here: a dropped `epic: new` proposal read `pending` on every machine but the triager's.
 pub fn trace(p: &Profile, words: &str, json: bool) -> anyhow::Result<i32> {
     let hits = trace_events(p, words);
     if hits.is_empty() {
         // `--json` is the machine read (plan_epic_verdicts): no event is an empty stream, a result
-        // and not a failure, so a caller reads the exit code alone and never this message's words,
-        // which changed once (#5294) and made every `epic: new` plan read unknown.
+        // and not a failure, so a caller reads the exit code alone and never this message's words.
         if json {
             return Ok(0);
         }

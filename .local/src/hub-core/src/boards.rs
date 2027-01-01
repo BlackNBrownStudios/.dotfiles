@@ -149,13 +149,6 @@ fn unreadable(state: &mut Value, source: &str) {
 const AT_PROMPT: &str = "waiting on a prompt or permission";
 const PLAN_WAITING: &str = "plan awaiting approval";
 
-/// Whether session row `s` has a dialog open: the kind its row carries (`dialogs`), or the reason that names
-/// one when the row carries none (a dialog the pass has not read yet).
-pub(crate) fn at_dialog(s: &Value) -> bool {
-    s["dialog"].as_str().is_some_and(|d| !d.is_empty())
-        || matches!(s["reason"].as_str(), Some(AT_PROMPT | PLAN_WAITING))
-}
-
 /// Who waits on the human now, over the document's answer from a pass ago: a live agent that has
 /// left what made its row NEEDS ([`answered`]) stops being NEEDS the moment it is answered, and one
 /// at a dialog is NEEDS the moment it opens. Only an open dialog makes a row NEEDS here: an ask held
@@ -238,6 +231,11 @@ fn dialogs(state: &mut Value) {
 /// Where `fleet-sessions` keeps watch.log (`FLEET_SHEPHERD_DIR`).
 pub fn shepherd_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")
+}
+
+/// watch.log there, as the log of segments it is kept as.
+pub fn watch_log() -> agent_core::seglog::Log {
+    agent_core::seglog::watch_log(&shepherd_dir())
 }
 
 /// `fleet-dispatch`'s derived state, out of the autocommitted ~/.agent: `candidates.jsonl`, the

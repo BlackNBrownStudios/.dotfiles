@@ -211,7 +211,8 @@ pub(super) fn ship_earlier(
 /// tag, so one a later tag or none holds moves to the note of `next`, and one an earlier tag
 /// shipped to that tag's. A dropped row shipped nothing and stays. The rows' new notes are
 /// written first: a failure leaves a row in both, and a re-run writes a row with an id once
-/// (`archive_blocks`). Why: v0.5.7 of the playground froze 66 rows merged after its tag (ar-5591).
+/// (`archive_blocks`). Why: a row merged after the tag would freeze under a version that does
+/// not hold it.
 pub(super) fn sort_agent_note(
     dir: &Path,
     name: &str,
