@@ -571,14 +571,14 @@ mod tests {
             assert_eq!(blocked(&f, row), why, "{row}");
         }
         // a red of triage's board is triage's to queue, or its ask's once its cause is spent
-        let red = r#"{"project":"kpi","text":"- [ ] check(alert): Disk firing"}"#;
+        let red = r#"{"project":"kpi","text":"- [ ] check(alert): game Disk firing"}"#;
         assert_eq!(blocked(&f, red), "fleet-bench triage queues it");
-        f.spent = "c\tcheck(alert): Disk\tAsk1\t\n".into();
+        f.spent = "c\tcheck(alert): game Disk\tAsk1\t\n".into();
         assert_eq!(
             blocked(&f, red),
             "fleet-bench triage spent its cause: ask Ask1 decides it"
         );
-        f.spent = "c\tcheck(alert): Disk\t\t\n".into();
+        f.spent = "c\tcheck(alert): game Disk\t\t\n".into();
         assert_eq!(
             blocked(&f, red),
             "fleet-bench triage spent its cause: no ask holds it yet"
