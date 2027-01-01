@@ -693,10 +693,21 @@ fn derived(
     if act.iter().any(|r| r.file.contains("/queued/")) {
         w = hold_world(c)?;
         let e = Eval::new(&w).cache_rbw();
-        eval = Some(match taken {
+        let mut e = match taken {
             Some(read) => e.with_taken(gate::Taken::of_read(&w, read)),
             None => e,
-        });
+        };
+        let asks: Vec<hold::Asks> = act
+            .iter()
+            .filter(|r| r.file.contains("/queued/") && in_index(dir, &r.file))
+            .map(|r| hold::Asks {
+                after: r.first("after"),
+                tags: r.first("tags"),
+                review_pr: r.first("review_pr"),
+            })
+            .collect();
+        e.warm_prs(&asks);
+        eval = Some(e);
     }
     let mut out = Vec::with_capacity(act.len() + old.len());
     for r in act {
