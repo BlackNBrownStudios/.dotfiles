@@ -31,7 +31,7 @@ skipv() {
   # bounded: a test fixture value
   jq -c --arg k "$1" --arg r "$2" --arg why "${3:-r}" --argjson c "${4:-true}" --argjson ao "${SKIPV_AO:-$ao}" --arg cap "${SKIPV_CAP-$cap}" \
     'if .key == $k then .rule = $r | .reason = $why | .clear = $c | .agent_only = $ao | .capability = $cap else . end' \
-    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+    <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"
 }
 
 # private_or_skip <what> -> $PRIVATE, the private checkout (read-only: the account home suite_home

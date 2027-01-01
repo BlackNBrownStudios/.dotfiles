@@ -685,10 +685,47 @@ enf_row() {
   assert_output ''
 }
 
-@test "rules --check: a source on another machine is absent before its enforcer is read" {
+@test "rules --check: a dead enforcer fails whether or not the row's source is on this machine (ar-13464)" {
   enf_row '"hook:/nonexistent/h.sh"' /nonexistent/x.md
   run "$SUBJECT" rules --check
+  assert_failure 1
+  assert_output 'enforcer: x.md: Never force push: enforced_by hook:/nonexistent/h.sh does not resolve: no such file, or the test name is not in it'
+  run "$SUBJECT" rules --json
+  assert_equal "$(jq -r '.[0].state' <<<"$output")" enforcer
+}
+
+# ci_register_step: gate-guard.yml's own "Rules register" step, run as the runner does over a guard and a repo checkout.
+ci_register_step() {
+  python3 - "$REPO_ROOT/.github/workflows/gate-guard.yml" > "$SANDBOX/step.sh" <<'PY'
+import sys, yaml
+steps = [s for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values() for s in j["steps"]]
+print(next(s["run"] for s in steps if s.get("name", "").startswith("Rules register")))
+PY
+  run env -C "$SANDBOX/ci" bash -eo pipefail "$SANDBOX/step.sh"
+}
+
+@test "gate-guard's Rules register step fails a row whose check is gone from either checkout, and passes one that is there (ar-13464)" {
+  local ci="$SANDBOX/ci" reg
+  reg="$ci/repo/.config/agentctl/rules.jsonl"
+  mkdir -p "$ci/guard/.local/bin" "$ci/guard/hooks" "$ci/repo/tests" "${reg%/*}"
+  ln -s "$SUBJECT" "$ci/guard/.local/bin/fleet-bench"
+  echo 'review=1' > "$ci/repo/.config/agentctl/rules-prose-baseline"
+  : > "$ci/guard/hooks/h.sh"
+  printf '@test "held" {\n}\n' > "$ci/repo/tests/t.bats"
+  enf_row '"hook:~/.dotfiles/hooks/h.sh"' '~/.dotfiles/x.md'
+  enf_row '"test:~/.dotfiles-private/tests/t.bats::held"' '~/.dotfiles-private/x.md'
+  enf_row '"review"' '~/dev/other/x.md'
+  cp "$RULES_REGISTER" "$reg"
+  ci_register_step
   assert_success
+  local gone
+  for gone in 'hook:~/.dotfiles/hooks/gone.sh' 'test:~/.dotfiles-private/tests/t.bats::gone' 'hook:~/.config/gone.sh'; do
+    cp "$RULES_REGISTER" "$reg"
+    RULES_REGISTER="$reg" enf_row "\"$gone\"" '~/dev/other/x.md'
+    ci_register_step
+    assert_failure 1
+    assert_line --partial 'does not resolve'
+  done
 }
 
 @test "rules --check: the review rows only shrink against the baseline, in both directions" {

@@ -54,7 +54,7 @@ Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresho
 | `ready_unstarted_h` | while dispatch has room, the hours the oldest `ready` row has stayed ready (sightings in `chain.ready.tsv`); 0 with no room |
 | `done_inline_old` | closed rows past the Done window the nightly sweep has not rolled into `versions/` after its grace |
 | `prio_default` | open rows with no priority tag or no `#why/`, filed before the last priority pass started: rows the pass missed. `prio-defaults` lists them by filer |
-| `reds_unfixed` | merged red fixes whose red is still or again red (`reds`); bound 0, its watch routes to fix-red |
+| `reds_unfixed` | merged red fixes whose red is still or again red (`reds`) and that nothing owns (`reds --json` `owner`: a later item, a board row, `triage`, `watch`, or `proving` until its `proves_at` plus patience); bound 0, its watch routes to fix-red |
 | `request_to_live_h` | p50 hours from a human request queued to live (merged, or the first release tag holding it), over `BENCH_LEAD_DAYS` (28) |
 | `landed_unverified` | open epics whose every leaf is done, waiting on proof of the outcome; standing epics left out |
 | `epic_idle_h` | the most hours an open, unlanded epic with no running item has gone without a move |

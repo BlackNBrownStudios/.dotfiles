@@ -222,7 +222,7 @@ fn row(repo: &str, sid: String, reason: String, owners: String, until: String) -
 /// The row of repo `slug`'s `main_<slug>` line: a RED or an UNKNOWN; None for a green main, or
 /// for one hidden by a ledger down for every repo, whose repo name goes to `down`.
 fn main_row(slug: &str, line: &str, owners: &[String], down: &mut Vec<String>) -> Option<Nightly> {
-    let [st, wfs, _, repo, kind]: [String; 5] = fields(line, 5).try_into().ok()?;
+    let [st, wfs, _, repo, kind, _]: [String; 6] = fields(line, 6).try_into().ok()?;
     let (reason, settle) = match st.as_str() {
         "RED" => (format!("{repo} red: {wfs}"), kind),
         "UNKNOWN" if kind == "ledger" => {
@@ -662,7 +662,7 @@ mod tests {
     fn a_red_main_is_a_row_with_its_settle_and_owners_in_sorted_first_seen_order() {
         let s = src(
             &[
-                ("o_r", "RED\tTests @abc (#1)\tabc\tr\t1700\n"),
+                ("o_r", "RED\tTests @abc (#1)\tabc\tr\t1700\ta.yml\tb.yml\n"),
                 ("o_g", "OK"),
             ],
             &["o_r\tsid-b", "o_x\tsid-c", "o_r\tsid-a", "o_r\tsid-b"],
