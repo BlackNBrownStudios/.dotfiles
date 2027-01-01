@@ -63,10 +63,7 @@ pub fn run(args: &[String]) -> i32 {
             Err(_) => usage(&format!("budget batch-note: N is not a number: {n}")),
         },
         ("raise", [name]) => pair(budget::raise(&env(), name)),
-        ("caps", [name]) => {
-            let c = caps();
-            pair(budget::caps_of(&env(), name, &c.day, &c.hour))
-        }
+        ("caps", [name]) => pair(budget::caps_of(&env(), &caps_for(name))),
         ("spent", [name]) => pair(budget::spent(name)),
         ("conf", [name]) => super::print_lines(budget::conf(name)),
         ("over", [name]) => match budget::over(&env(), &caps_for(name)) {

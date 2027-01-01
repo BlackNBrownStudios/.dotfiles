@@ -347,7 +347,7 @@ impl Route {
     /// held at a cap refuses the run; one whose state did not read is let through.
     fn source_room(&mut self, default: &str, env: &CallEnv) -> Result<(), Exit> {
         let cmd = crate::var_or("AGENTCTL_ACCT_CMD", "claude-acct");
-        let src = env.filled("SOURCE").unwrap_or_else(|| default.into());
+        let src = env.get_or("SOURCE", default);
         if crate::which(&cmd).is_none() {
             return Err(die(format!(
                 "no {cmd} on PATH: a plan run must check its source ({src})."

@@ -42,6 +42,11 @@ impl CallEnv {
         Some(self.get(k)).filter(|v| !v.is_empty())
     }
 
+    /// [`CallEnv::get`], `default` when unset or empty.
+    pub fn get_or(&self, k: &str, default: &str) -> String {
+        self.filled(k).unwrap_or_else(|| default.into())
+    }
+
     /// The name the call is recorded and budgeted under, empty for a hand run.
     pub fn name(&self) -> String {
         crate::calls::name(|k| self.get(k))
@@ -50,6 +55,11 @@ impl CallEnv {
     /// The caps the call runs on.
     pub fn caps(&self) -> crate::budget::Caps {
         crate::budget::Caps::read(|k| self.get(k))
+    }
+
+    /// What the call's outcome is filed under.
+    pub fn proof(&self) -> crate::proof::Env {
+        crate::proof::Env::read(|k| self.get(k))
     }
 
     /// `program`, to run with this environment.

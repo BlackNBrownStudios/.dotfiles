@@ -41,6 +41,17 @@ impl Caps {
             hour,
         }
     }
+
+    /// Runner `name`'s, from its conf's lines ([`conf`]).
+    pub fn of_conf(name: &str) -> Caps {
+        let [call, day, hour] = conf(name);
+        Caps {
+            name: name.into(),
+            call,
+            day,
+            hour,
+        }
+    }
 }
 
 fn state(env: &Env, name: &str) -> PathBuf {
@@ -138,8 +149,8 @@ pub(crate) fn awk_print(n: f64) -> String {
     trim(&format!("{n:.places$}"))
 }
 
-/// `(<day cap>, <hour cap>)`: the day and hour cap given (or the defaults) plus today's raise.
-pub fn caps_of(env: &Env, name: &str, day: &str, hour: &str) -> (String, String) {
+/// `(<day cap>, <hour cap>)`: the day and hour cap of `caps` (or the defaults) plus today's raise.
+pub fn caps_of(env: &Env, caps: &Caps) -> (String, String) {
     let or = |v: &str, d: &str| {
         if v.is_empty() {
             d.to_string()
@@ -147,9 +158,9 @@ pub fn caps_of(env: &Env, name: &str, day: &str, hour: &str) -> (String, String)
             v.to_string()
         }
     };
-    let (usd, calls) = raise(env, name);
-    let day = awk_num(&or(day, DEFAULT_DAY_USD)) + awk_num(&usd);
-    let hour = awk_num(&or(hour, DEFAULT_CALLS_HOUR)) + awk_num(&calls);
+    let (usd, calls) = raise(env, &caps.name);
+    let day = awk_num(&or(&caps.day, DEFAULT_DAY_USD)) + awk_num(&usd);
+    let hour = awk_num(&or(&caps.hour, DEFAULT_CALLS_HOUR)) + awk_num(&calls);
     (awk_print(day), awk_print(hour))
 }
 
@@ -202,7 +213,7 @@ pub fn conf(name: &str) -> [String; 3] {
 
 /// Why `caps.name` is over its day or hour cap ([`caps_of`]), None when it may call.
 pub fn over(env: &Env, caps: &Caps) -> Option<String> {
-    let (day, cap) = caps_of(env, &caps.name, &caps.day, &caps.hour);
+    let (day, cap) = caps_of(env, caps);
     let (usd, hour) = spent(&caps.name);
     if awk_num(&usd) >= awk_num(&day) {
         Some(format!(
@@ -308,7 +319,7 @@ pub fn explain(env: &Env, caps: &Caps) -> String {
         return "budget:      none (a hand run)".into();
     }
     let (usd, hour) = spent(name);
-    let (day, cap) = caps_of(env, name, &caps.day, &caps.hour);
+    let (day, cap) = caps_of(env, caps);
     format!(
         "budget:      {name}: ${} a call, ${usd} of ${day} today, {hour} of {cap} calls this hour",
         call_usd(caps)

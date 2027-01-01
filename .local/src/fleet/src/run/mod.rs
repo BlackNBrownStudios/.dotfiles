@@ -308,9 +308,7 @@ fn routed(
     env: &mut CallEnv,
 ) -> Result<(route::Route, String), Exit> {
     let mut route = route::load(&route::resolve(&declared.route, role_route, harness), env)?;
-    let class = env
-        .filled("AGENTCTL_DATA_CLASS")
-        .unwrap_or_else(|| "personal".into());
+    let class = env.get_or("AGENTCTL_DATA_CLASS", "personal");
     route.from = match declared.from {
         "" if role_route.is_empty() => "built-in default",
         "" => "role default",
@@ -366,10 +364,7 @@ fn launch(
     let run_model = call.role.run_model(model, &call.env);
     call.env.set_some("ANTHROPIC_MODEL", &run_model);
     let caps = call.env.caps();
-    let proof = crate::proof::Env {
-        name: call.env.get("AGENTCTL_NAME"),
-        ..crate::proof::Env::from_env()
-    };
+    let proof = call.env.proof();
     if call.explain {
         print!("{}", explain(&call, loaded, class, &run_model)?);
         println!("{}", crate::budget::explain(&proof, &caps));

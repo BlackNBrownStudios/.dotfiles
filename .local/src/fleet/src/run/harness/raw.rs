@@ -131,7 +131,7 @@ impl Drop for Scratch {
 
 /// The request body, or None when RAW_MESSAGES or RAW_RESPONSE_FORMAT is not JSON.
 fn body(env: &CallEnv, input: &str, system: &str, model: &str) -> Option<String> {
-    let num = |k: &str, d: &str| json::tonumber(&env.filled(k).unwrap_or_else(|| d.into()));
+    let num = |k: &str, d: &str| json::tonumber(&env.get_or(k, d));
     let mut b = Value::obj(vec![
         ("model", Value::Str(model.into())),
         ("temperature", num("AGENT_TEMPERATURE", "0")?),
@@ -250,7 +250,7 @@ fn post(env: &CallEnv, url: &str, key: &str, dir: &std::path::Path) -> (i32, Str
     cmd.args([
         "-sS",
         "--max-time",
-        &env.filled("RAW_TIMEOUT_S").unwrap_or_else(|| "240".into()),
+        &env.get_or("RAW_TIMEOUT_S", "240"),
         "-o",
     ])
     .arg(dir.join("out"))
