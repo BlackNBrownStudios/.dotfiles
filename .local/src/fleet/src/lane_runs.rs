@@ -12,6 +12,15 @@ pub fn read(path: &str) -> std::io::Result<String> {
     Log::at(Path::new(path))?.read()
 }
 
+/// [`read`], where a log that is not there yet holds no runs. Any other failure is the caller's to answer:
+/// a log it could not read is not a log with no runs.
+pub fn so_far(path: &str) -> std::io::Result<String> {
+    match read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        log => log,
+    }
+}
+
 /// The fold over a run log's text: one row per run id, the newest `rated`
 /// stamp winning, then a rated row over an unrated one, then the later line; a run keeps the place
 /// of its first line. A line that is no JSON object with an id and a ts (a torn append) is skipped.
@@ -96,6 +105,9 @@ mod tests {
         let log = Log::at(&path).unwrap();
         let path = path.to_str().unwrap();
         assert!(read(path).is_err());
+        assert_eq!(so_far(path).unwrap(), "");
+        // A directory under the log's name: there, and not readable.
+        assert!(so_far(d.join("").to_str().unwrap()).is_err());
         std::fs::write(path, "{\"id\":\"a\",\"ts\":\"1\"}\n").unwrap();
         log.adopt("razer").unwrap();
         // Rated on one machine, rated again on another: the live files read in host order, not by time.
