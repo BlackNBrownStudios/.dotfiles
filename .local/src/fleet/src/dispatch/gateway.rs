@@ -23,6 +23,28 @@ use fleet_base::clock;
 use fleet_base::json::Value;
 use std::path::Path;
 
+// Keep a failed resume readable after its pane process exits. Set this outside the jail.
+const AGY_PANE: &str = r#"tmux set-option -p -t "$TMUX_PANE" remain-on-exit failed"#;
+
+// A replay must refuse a missing login before the TUI opens its sign-in prompt.
+const AGY_VIEWER: &str = r#"timeout "$1" agy login --status >/dev/null
+rc=$?
+if [ "$rc" -eq 124 ]; then
+  printf 'agy viewer: login status timed out after %ss\n' "$1" >&2
+  exit "$rc"
+fi
+if [ "$rc" -ne 0 ]; then
+  printf 'agy viewer: login status failed (rc %s); sign in with agy login\n' "$rc" >&2
+  exit "$rc"
+fi
+if [ -n "$2" ]; then
+  set -- --conversation "$2"
+else
+  set --
+fi
+exec agy --settings "$(jq -nc --arg d "$PWD" '{trustedWorkspaces: [$d]}')" "$@"
+"#;
+
 /// Whether the harness's runs go through the LiteLLM gateway; codex, claude-cloud and claude do not.
 pub(super) fn spends_gateway(map: &Value, h: &str) -> bool {
     matches!(
@@ -385,6 +407,13 @@ impl Start<'_> {
             let f = &self.router.sources.file;
             return Err(refuse(2, &format!("{h} runs agy, which runs only in a lane sandbox (sandbox: in {f}); nothing started")));
         }
+        let types =
+            crate::runtypes::RunTypes::load(&sys::run_types()).map_err(|why| refuse(2, &why))?;
+        let seconds = types
+            .harness_type("agy")
+            .map(|t| t.at("ready_probe").at("timeout").text())
+            .filter(|s| s.parse::<u64>().is_ok_and(|n| n > 0))
+            .ok_or_else(|| refuse(2, "agy viewer: ready_probe has no positive timeout"))?;
         let sid = format!("agy_{}", fleet_base::clock::nanos());
         let run = self.prep(&sid)?;
         let jail = Jail::new(&run, &sid);
@@ -401,10 +430,11 @@ impl Start<'_> {
             q(&self.id),
             q(self.brief)
         );
-        // The pane's own directory is the worktree, on whichever host it opened (wt new names it there).
-        let trust = "\"$(jq -nc --arg d \"$PWD\" '{trustedWorkspaces: [$d]}')\"";
-        let viewer = format!("agy --settings {trust} $(jq -rR 'fromjson? | select(.event == \"init\") | \"--conversation \" + .conversation_id' {log} 2>/dev/null | head -n 1)");
+        let script = q(AGY_VIEWER);
+        // The pane shell expands this argument before srt masks the run log.
+        let viewer = format!("sh -c {script} -- {seconds} \"$(jq -rR 'fromjson? | select(.event == \"init\") | .conversation_id' {log} 2>/dev/null | head -n 1)\"");
         let cmd = self.replay(&cmd, &tail, &env, &viewer, &jail);
+        let cmd = format!("{AGY_PANE}; {cmd}");
         Ok(Launch {
             cmd,
             sid,

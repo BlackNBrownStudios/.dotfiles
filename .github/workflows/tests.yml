@@ -233,7 +233,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         with: *text-only
-      # Smallest stage first: the later stages build on its layers in this pod's docker.
+      # Smallest stage first: each later stage builds on the registry's copy of the one before it.
       - name: Seed the editors stage
         id: editors
         uses: ./.github/actions/test-image
