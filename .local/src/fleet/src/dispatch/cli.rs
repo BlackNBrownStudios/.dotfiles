@@ -94,7 +94,6 @@ const TABLES: &[&Ops] = &[
     super::marks::OPS,
     super::starved::STARVED_OPS,
     super::snap::OPS,
-    super::ladder::OPS,
     super::runnow::OPS,
     super::active::OPS,
     super::ahead::OPS,
