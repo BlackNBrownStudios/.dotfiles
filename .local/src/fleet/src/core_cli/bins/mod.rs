@@ -59,7 +59,7 @@ pub fn run(args: &[String]) -> i32 {
             targets::run(verb, a)
         }
         "ci-place" | "ci-hold" => decide::run(verb, a),
-        "ci-wake-run" | "ci-download" => ci::run(verb, a),
+        "ci-wake-run" | "ci-download" | "ci-held" => ci::run(verb, a),
         "build-named" => named::run(a),
         other => usage(&format!("bins: unknown verb '{other}'")),
     }

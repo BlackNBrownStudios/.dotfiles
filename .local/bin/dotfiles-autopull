@@ -24,6 +24,8 @@
 #                                   dotfiles-drift gives a merge before it counts it as BEHIND
 #   dotfiles-autopull --passes      print the most passes a fetched merge waits on before its checkout moves:
 #                                   how many foreground --now passes deploy-step runs while a cut build holds it
+#   dotfiles-autopull --gh-held     print the epoch second GitHub's rate limit on the reads of CI's builds ends, when it
+#                                   holds a checkout here: nothing with no limit known, or where a pass compiles instead
 #
 # Stow serves the main checkouts, so a merged change is live only once its checkout moves, and a
 # file it adds or moves to the other repo only once it has a link: every pass, moved or not (another
@@ -239,6 +241,7 @@ HOLD_PASSES=3 # measured: ctl-hel1 cut at most 2 pre-merge builds in a row (14 c
 PASSES=$((HOLD_PASSES + 2))
 [ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + PASSES * BUILD_SECS))"; exit 0; }
 [ "${1:-}" = --passes ] && { echo "$PASSES"; exit 0; }
+[ "${1:-}" = --gh-held ] && { "$AGENT_CORE" bins ci-held; exit 0; }
 
 command -v git >/dev/null 2>&1 || exit 0
 
@@ -1087,8 +1090,7 @@ fi
 
 if [ "${1:-}" = --now ]; then
   set -- --now "${2:-.}" "${3:-}"
-  main=$(main_checkout "$2") || exit 0
-  main=$(phys "$main") || exit 0
+  main=$(main_checkout "$2") && main=$(phys "$main") || exit 0
   for repo in "${REPOS[@]}"; do
     [ -d "$repo/.git" ] && [ "$(phys "$repo")" = "$main" ] || continue
     # --bg, agent-land's form: the pass runs detached so its builds never hold a landing, holding a

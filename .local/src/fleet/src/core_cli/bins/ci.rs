@@ -110,21 +110,20 @@ fn gh_api(path: &str, jq: &str) -> (i32, String, String) {
 /// The exit a read gives while gh's rate limit holds.
 const RATE_HELD: i32 = 75; // mechanism: EX_TEMPFAIL, the code gh itself gives a limit
 
+/// The time (epoch second) and reason of the rate limit gh named, while that time is ahead.
+fn held_now() -> Option<(i64, String)> {
+    let text = std::fs::read_to_string(build_dir()?.join("ci-gh-held")).ok()?;
+    let (until, why) = text.trim_end().split_once(' ')?;
+    let until = until.parse::<i64>().ok()?;
+    ((agent_core::now_secs() as i64) < until).then(|| (until, why.to_string()))
+}
+
 /// Runs a GitHub read -> (exit, stdout, why), `why` empty on success and else the exit and the line gh gave as the
 /// reason. When gh names the time its rate limit ends, no pass asks again before then: `ci-gh-held` in the build dir
 /// keeps that time and the reason, and the read fails with them, exit 75. Why: a limit read only as "exit 75", and each
 /// pass asked again inside the back-off (1009 log lines in a day, ar-13249).
 fn gh_read(cmd: &mut Command) -> (i32, String, String) {
-    let held = build_dir().map(|b| b.join("ci-gh-held"));
-    let now = agent_core::now_secs() as i64;
-    let kept = held
-        .as_ref()
-        .and_then(|h| std::fs::read_to_string(h).ok())
-        .and_then(|t| {
-            let (u, w) = t.trim_end().split_once(' ')?;
-            Some((u.parse::<i64>().ok()?, w.to_string()))
-        });
-    if let Some((_, why)) = kept.filter(|(until, _)| now < *until) {
+    if let Some((_, why)) = held_now() {
         return (RATE_HELD, String::new(), why);
     }
     cmd.stdin(std::process::Stdio::null());
@@ -571,6 +570,15 @@ pub(super) fn broke_run(checkout: &str, up: &str) -> Option<String> {
 pub(super) fn run(verb: &str, a: &[&str]) -> i32 {
     match verb {
         "ci-wake-run" => wake_run(a),
+        // The epoch second the rate limit on CI's builds ends, on a machine that waits for them (`--gh-held`).
+        "ci-held" => {
+            if !compiles_here() {
+                if let Some((until, _)) = held_now() {
+                    print_lines([until.to_string()]);
+                }
+            }
+            0
+        }
         "ci-download" => {
             let [slug, run, artifact, dir] = a else {
                 return usage("bins ci-download <owner/repo> <run id> <artifact> <dir>");
