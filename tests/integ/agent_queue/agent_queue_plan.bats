@@ -11,12 +11,14 @@ load 'common'
   assert_success
   assert_equal "$(asked)" 'pull lv-9'
   served
-  # NEGATIVE CONTROLS: a failed close and an item with no row pull nothing.
+  # NEGATIVE CONTROL: a failed close pulls nothing. An item with no row pulls the rows gated on its slug (ar-12084).
   "$AQ" add --project level --running --slug f1 "fails" >/dev/null
   "$AQ" move f1 done --status failed >/dev/null
   "$AQ" add --project game --running --slug g1 "no row" >/dev/null
-  "$AQ" move g1 done --status ok >/dev/null
   assert_equal "$(asked)" ''
+  "$AQ" move g1 done --status ok >/dev/null
+  assert_equal "$(asked)" 'pull g1'
+  served
   # The shepherd's idle close (AGENT_QUEUE_START=0) pulls too: its chain's next phase waited 10h on a pass
   # when it did not (2026-11-21, ar-4357); its event says queue-only, so the pull starts none.
   AGENT_QUEUE_START=0 "$AQ" add --project level --running --slug z1 "parent" >/dev/null

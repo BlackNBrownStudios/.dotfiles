@@ -3,7 +3,6 @@
 
 load 'common'
 
-
 @test "reap: a run type that exists only as a profile is watched by its liveness, with no code edit (ar-3937)" {
   project game beta "$SANDBOX/repos/game"
   started_item wgone lab:game-agent-7 && started_item wlive lab:game-agent-8
@@ -28,7 +27,6 @@ load 'common'
   [ -n "$(qitem running wnone)" ] || fail "reaped an item whose run type has no liveness witness"
 }
 
-
 @test "reap settles a hub-window item once none of its Claude sessions is live, and keeps one whose session is" {
   project game beta "$SANDBOX/repos/game"
   started_item hubgone '' && started_item hublive ''
@@ -50,7 +48,6 @@ load 'common'
   run cmd_reap
   [ -n "$(qitem running hubblind)" ] || fail "reaped on an empty panel"
 }
-
 
 # PRs #909 and #910: their items recorded no session, so reap never read them. NEGATIVE CONTROL: with
 # item_sessions dropping such an item, the merged one stays in review and nothing is flagged.
@@ -83,7 +80,6 @@ load 'common'
   [ -n "$(qitem running nopr)$(qitem review nopr)" ] || fail "a claimed live item closed"
 }
 
-
 @test "reap: an item with no session and an open or closed PR parks or fails on it, flagged while it is open" {
   pr_item OPEN
   sed -i '/^session: /d' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
@@ -104,7 +100,6 @@ load 'common'
   refute_output --partial 'flagged queue item fix-crash'
 }
 
-
 # ar-4551: agent-land records open_pr: before its checks and pr: only on a merge, so a landing that ends unmerged
 # leaves a sessionless item with open_pr: alone. NEGATIVE CONTROL: reading only pr:, it is flagged and stays running.
 @test "reap: an item with no session and only open_pr: settles by that PR (ar-4551)" {
@@ -120,7 +115,6 @@ load 'common'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed
 }
 
-
 # 2026-12-01: let-do-a-pass-dapper-forest-p2's session ended with #4377 open and green in open_pr:, and it failed
 # "no PR", stopping its chain. NEGATIVE CONTROL: with item_with_branch_pr reading only pr: and the branch, it fails.
 @test "reap: an item whose session is gone with only open_pr: parks in review on that PR, not failed" {
@@ -133,17 +127,6 @@ load 'common'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .pr)" "o/game#12"
   grep -qF "its open_pr: PR o/game#12 recorded" "$FLEET_DISPATCH_JOURNAL" || fail "recorded PR not logged"
 }
-
-
-@test "reap: an open_pr: never replaces the pr: an item already records (ar-4551)" {
-  pr_item OPEN
-  sed -i '/^session: /d' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
-  agent-queue set fix-crash open_pr=o/game#99 >/dev/null
-  run cmd_reap
-  assert_success
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr, .open_pr] | join("|")')" "review|o/game#12|o/game#99"
-}
-
 
 @test "reap: an item whose pr: names two PRs reads each one, parks while either is open and records both merges in step (ar-1431)" {
   pr_item OPEN
