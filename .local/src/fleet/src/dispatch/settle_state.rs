@@ -9,11 +9,12 @@ use super::key_text;
 use super::parked::fix_tries;
 use super::partial::{owned, rest_merged, said};
 use super::reapclose::{
-    no_pr_red, note_add as note_added, reap_close_ok as close_ok, reap_move as moved,
-    settle_closed as closed, watch_wait, CloseRules, Shut,
+    close_unread, no_pr_red, note_add as note_added, reap_close_ok as close_ok, reap_move as moved,
+    settle_closed as closed, watch_wait, CloseRules, Proof, Shut, Unread,
 };
 use super::runend::item_end as end_of;
 use super::startload::{pr_owner_drop, MERGE_UNRECORDED};
+use super::superseded::{replaced, Replaced};
 use super::switch::{dispatch_event, item_state, Pass};
 use super::sys;
 use super::takeover::{item_with_branch_pr, pushed, takeover_branch};
@@ -163,7 +164,7 @@ impl<'a> Settle<'a> {
 
     /// reap_close_ok, its line printed once asked; true once the item closed. A close that found a lock busy leaves the
     /// item for the next pass, and the pass's later closes wait 0 s for that lock.
-    fn close_ok(&mut self, what: &str) -> bool {
+    fn close_ok<'p>(&mut self, proof: impl Into<Proof<'p>>) -> bool {
         let wait = self
             .pass
             .reap_watch_busy
@@ -175,7 +176,7 @@ impl<'a> Settle<'a> {
             &self.it,
             self.sess,
             &self.st,
-            what,
+            proof,
             &wait,
         );
         if let Some(line) = said {
@@ -191,8 +192,9 @@ impl<'a> Settle<'a> {
         }
     }
 
-    /// lib/settle.sh `settle_closed`: reapclose.rs settle_closed once peer_ahead passes. A running item was asked in
-    /// reap_settle; this asks before settle_closed ends any wait its stuck marker holds.
+    /// A PR closed unmerged, once peer_ahead passes: the item closes on the merged PR that replaced it (superseded.rs),
+    /// else by reapclose.rs settle_closed; a close that cannot be read leaves it for the next pass.
+    /// A running item was asked in reap_settle; this asks before settle_closed ends any wait its stuck marker holds.
     fn settle_closed(&mut self, pr: &str) {
         let host = key_text(&self.it, "host");
         if self.st != "running" && peer_ahead(self.pass, self.slug, &host, &self.st, &self.it) {
@@ -203,11 +205,45 @@ impl<'a> Settle<'a> {
             answers: &setting("DISPATCH_CLOSE_ANSWERS"),
             window: setting("DISPATCH_CLOSE_COMMENT_S").parse().unwrap_or(300),
         };
-        let said = closed(
-            self.slug, self.sess, &self.it, pr, &self.st, &self.why, &rules,
-        );
+        let said = match replaced(&self.it, pr, rules.window) {
+            Ok(Some(by)) => return self.superseded(pr, &by),
+            Ok(None) => closed(
+                self.slug, self.sess, &self.it, pr, &self.st, &self.why, &rules,
+            ),
+            Err(Unread) => close_unread(self.slug, self.sess, &self.it, pr),
+        };
         if let Some(line) = said {
             println!("{line}");
+        }
+    }
+
+    /// The item whose closed PR a merged one replaced closes ok as landed_by_other, then records that PR and its merge
+    /// commit, as settle_landed does, so its row closes on their proof. A red item's watch hold stands as for its own
+    /// merge: a refused close writes no PR, and the next pass reads the replacement again.
+    fn superseded(&mut self, pr: &str, by: &Replaced) {
+        let (slug, sess) = (self.slug, self.sess);
+        let (prs, oids) = (by.prs.join(" "), by.oids.join(" "));
+        self.it.put("pr", Value::Str(prs.clone()));
+        self.it.put("merged", Value::Str(oids.clone()));
+        let what = format!("landed by {}, which superseded PR {pr}", by.first);
+        if !self.close_ok(Proof {
+            what: &what,
+            end: "landed_by_other",
+        }) {
+            return;
+        }
+        let set = ["set", slug, &format!("pr={prs}"), &format!("merged={oids}")];
+        if sys::queue_quiet(sys::queue(&set).env("AQ_PR_PROVEN", "1")) != 0 {
+            sys::logline(&format!(
+                "queue item {slug}: {what}, but recording it failed"
+            ));
+        }
+        sys::logline(&format!(
+            "reaped {sess}: session gone, queue item {slug} done, {what} (end_reason landed_by_other)"
+        ));
+        println!("closed queue item {slug} ({what})");
+        if let Some(now) = sys::show(slug) {
+            tell(slug, &now, close_row(slug, &now, false));
         }
     }
 
@@ -600,7 +636,7 @@ impl<'a> Settle<'a> {
                 }
             }
         } else if !report.is_empty() {
-            if self.close_ok(&format!("report {report}")) {
+            if self.close_ok(format!("report {report}").as_str()) {
                 sys::logline(&format!(
                     "reaped {}: session gone, queue item {} done with its report {report}",
                     self.sess, self.slug
@@ -684,7 +720,7 @@ impl<'a> Settle<'a> {
         let last = oid.rsplit(' ').next().unwrap_or_default();
         let it = self.it.clone();
         if merged_handoff(self.pass, slug, sess, &it, pr, last)
-            || !self.close_ok(&format!("PR {pr} merged"))
+            || !self.close_ok(format!("PR {pr} merged").as_str())
         {
             return;
         }

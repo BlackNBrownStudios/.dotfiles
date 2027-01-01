@@ -210,6 +210,55 @@ fn a_merge_is_recorded_before_the_close_and_one_with_no_commit_closes_nothing() 
     r.none("agent-queue move");
 }
 
+/// A reap of the item on o/r#4, closed with `comment` as the land brief has a lander close a superseded PR, and the
+/// PR it names reading `line`.
+fn closed_for(name: &str, comment: &str, line: &str) -> Reap {
+    let mut r = reap(name).ended("");
+    let close = format!(
+        r#"{{"closedAt":"2026-12-31T17:51:41Z","comments":[{{"body":"{comment}","createdAt":"2026-12-31T17:51:41Z"}}]}}"#
+    );
+    r.s.ok("agent-core forge dir", "/tmp")
+        .ok("closedAt,comments", &close)
+        .ok("agent-core forge view", "{}")
+        .ok("agent-core pr-ci line", "CLOSED -")
+        .ok("agent-core pr-ci line", line);
+    r.pass.pr_snap.insert("o/r#4".into(), "CLOSED -".into());
+    r
+}
+
+#[test]
+fn a_pr_closed_for_a_merged_one_closes_the_item_landed_by_other() {
+    // ar-12468's #7696, closed for the merged #7841 (run af601ec5), was stamped failed (ar-13462).
+    let said = "Closing: superseded by #9 at bde58d6bc612 on main; the current diff is empty.";
+    let mut r = closed_for("flow-superseded", said, "MERGED abc1234");
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.one("agent-queue move t done --status ok --if running --end landed_by_other --why landed by o/r#9, which superseded PR o/r#4");
+    r.one("agent-queue set t pr=o/r#9 merged=abc1234");
+    r.none("--status failed");
+    drop(r);
+    // A refused close records nothing, so the next pass reads the replacement again.
+    let mut r = closed_for("flow-superseded-refused", said, "MERGED abc1234");
+    r.s.on("agent-queue move t done", 1, "", "locked");
+    r.settle(&far(r#","pr":"o/r#4""#));
+    r.none("agent-queue set t pr=");
+}
+
+#[test]
+fn a_pr_closed_for_one_not_merged_fails_the_item() {
+    // NEGATIVE CONTROL: ar-13211's #8158 named #8173, still open, so nothing had landed the work.
+    let said =
+        "superseded by #9: the same gate there. #9 is still open: reopen this if it is dropped.";
+    for (name, comment, line) in [
+        ("flow-superseded-open", said, "OPEN -"),
+        ("flow-closed-stale", "went stale", "MERGED abc1234"),
+    ] {
+        let mut r = closed_for(name, comment, line);
+        r.settle(&far(r#","pr":"o/r#4""#));
+        r.one("agent-queue move t done --status failed --end stopped --if running");
+        r.none("landed_by_other");
+    }
+}
+
 #[test]
 fn a_recorded_merge_closes_with_no_forge_read() {
     let mut r = reap("flow-recorded");
