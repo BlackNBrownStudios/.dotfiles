@@ -42,3 +42,4 @@ KARAKEEP_KEY="$key" jq -s --arg home "$HOME" \
     "$base" ${overlay:+"$overlay"} >"$tmp"
 mv "$tmp" "$out"
 trap - EXIT
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -5,6 +5,7 @@
 mod after;
 mod args;
 mod base;
+mod build_wait;
 mod checks;
 mod dry;
 mod finish;
