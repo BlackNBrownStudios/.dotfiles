@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::admission;
+use agent_core::day;
 
 /// The marker key of a row's cause.
 pub(crate) const CAUSE: &str = "cause:";
@@ -251,7 +252,7 @@ pub fn retire(
         .filter(|(_, c)| c.origin == r.origin && !keep.contains(c.id.as_str()))
         .filter(|(_, c)| r.within.as_deref().is_none_or(|w| c.id.starts_with(w)))
         .collect();
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     let proof = r
         .proof
         .clone()

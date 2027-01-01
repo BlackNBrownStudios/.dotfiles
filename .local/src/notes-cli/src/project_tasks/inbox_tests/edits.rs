@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 
 #[test]
 fn edit_text_keeps_the_parent_and_refuses_another() {
@@ -169,7 +170,7 @@ fn done_takes_the_close_day_and_refuses_a_future_one() {
         let pick = Pick::Id(id.into());
         done(v.row(&pick), Some(proof), None, on, None)
     };
-    let today = done_token(chrono::Local::now().date_naive());
+    let today = done_token(day::today());
     close("sc-1", "pr:7", Some("2026-10-03")).unwrap();
     close("sc-2", "pr:8", None).unwrap();
     // A close older than the Done window rolls off the sheet into the agent note.
@@ -525,7 +526,7 @@ fn a_frozen_window_takes_an_add_next_time_unless_the_row_says_interrupt() {
         ),
     )
     .unwrap();
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+    let day = day::new(2026, 11, 18).unwrap();
     let ix = crate::epics::Index::of(&dir, Some((0, 1, 0)));
     let n = crate::window::record(&dir, "scratch", (0, 1, 0), day, None, &ix).unwrap();
     assert_eq!(n, Some(1));
@@ -605,7 +606,7 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
     )
     .unwrap();
     let (open, next) = ((0, 1, 0), (0, 1, 1));
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
+    let day = day::new(2026, 11, 19).unwrap();
     let ix = crate::epics::Index::of(&dir, Some(open));
     assert_eq!(
         crate::window::record(&dir, "scratch", open, day, None, &ix).unwrap(),
@@ -757,17 +758,13 @@ fn filing_moves_the_line_to_a_typed_row_that_keeps_the_human_words() {
         .find(|l| l.contains("fix(audio): gun sound"))
         .unwrap();
     assert!(row.contains("#high"), "{row}");
-    let today = chrono::Local::now().date_naive();
-    assert_eq!(
-        filed_on(row),
-        Some(today.format("%Y-%m-%d").to_string()),
-        "{row}"
-    );
+    let today = day::today();
+    assert_eq!(filed_on(row), Some(day::text(today)), "{row}");
     assert!(
         tasks.contains("  was: the gun sound is off\n  - since the top-down patch\n"),
         "{s}"
     );
-    let ev = crate::ingest::on_day(&v.p, &today.format("%Y-%m-%d").to_string());
+    let ev = crate::ingest::on_day(&v.p, &day::text(today));
     assert_eq!(ev.len(), 1, "one filing, one record");
     assert_eq!(
         (
@@ -822,7 +819,7 @@ fn a_dropped_inbox_line_leaves_is_recorded_with_its_why_and_restores() {
         1,
         "no row was written:\n{s}"
     );
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let today = day::text(day::today());
     let ev = crate::ingest::on_day(&v.p, &today);
     assert_eq!(ev.len(), 1, "one drop, one record");
     assert_eq!(

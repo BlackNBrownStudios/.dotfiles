@@ -531,7 +531,7 @@ test("Since last night shows only what is not ok, links each row and folds the o
 test("a failed briefing read says why instead of an all-clear", () => {
   vm.runInContext("hst.night = null; hst.nightErr = 'agent-web: 502'", ctx);
   const html = draw(home());
-  assert.match(html, /<h2 class="sec warn" id="sec-night">Since last night<\/h2><div class="cline warn">agent-web: 502<\/div>/);
+  assert.match(html, /<h2 class="sec warn" id="sec-night">Since last night<\/h2><div class="err">agent-web: 502<\/div>/);
   assert.doesNotMatch(html, /areas ok/);
   vm.runInContext("hst.nightErr = null", ctx);
 });
@@ -573,7 +573,7 @@ test("a fix the queue already holds shows its item, and a new window offers fixe
     await vm.runInContext("refreshHome()", ctx);
     assert.equal(vm.runInContext("hst.nightErr", ctx), "briefing: boom");
     html = draw(home());
-    assert.match(html, /<div class="cline warn">briefing: boom<\/div>/);
+    assert.match(html, /<div class="err">briefing: boom<\/div>/);
     assert.match(html, /data-fix="Nightly"/, "the last good read stays up under a failed one");
   } finally { ctx.fetch = before; ctx.input = tab; vm.runInContext("st.tab = input", ctx); }
   vm.runInContext("hst.night = null; hst.nightErr = null; hst.fix = {}", ctx);

@@ -351,6 +351,7 @@ fn the_human_chip_counts_and_lists_home_s_needs_you_and_no_other_chip_does() {
 
 #[test]
 fn ticking_a_need_never_ticks_the_board_row_of_the_same_id() {
+    use crate::table::Row as _;
     let home = home_waiting();
     let needs = needs::rows(&home.needs, &Feed::default());
     assert!(!needs.is_empty());

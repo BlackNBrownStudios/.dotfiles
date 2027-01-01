@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 
 #[test]
 fn a_sibling_of_the_same_session_is_no_near_twin_but_a_real_twin_still_is() {
@@ -199,10 +200,7 @@ fn a_filed_row_that_twins_an_open_row_joins_it_and_files_nothing() {
         "the words joined the open row:\n{s}"
     );
     assert!(!s.split("## Tasks").next().unwrap().contains("gun"), "{s}");
-    let today = chrono::Local::now()
-        .date_naive()
-        .format("%Y-%m-%d")
-        .to_string();
+    let today = day::text(day::today());
     let ev = crate::ingest::on_day(&v.p, &today);
     assert_eq!(
         (ev[0].action.as_str(), ev[0].id.as_deref()),
@@ -559,7 +557,7 @@ fn start_and_unstart_leave_a_row_already_there_unchanged() {
 fn run_marks_a_started_row_and_start_unstart_and_done_clear_it() {
     let v = vault("runmark", "", "- [ ] fix(ui): flicker <!-- id:sc-1 -->\n");
     let one = Pick::Id("sc-1".into());
-    let today = chrono::Local::now().format("%m%d").to_string();
+    let today = day::text_as(day::today(), "%m%d");
     run(v.row(&one)).unwrap();
     let ran = v.read();
     assert!(

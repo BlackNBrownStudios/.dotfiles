@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 
 #[test]
 fn render_strips_the_checkbox_but_keeps_every_word() {
@@ -166,7 +167,7 @@ fn an_id_lookup_finds_a_row_in_any_version_open_or_closed_and_names_its_dup() {
         "# demo v0.5.4\n\n## Done rows\n- [x] fix(e): rolled <!-- id:dm-5 dup:dm-2 -->\n",
     )
     .unwrap();
-    let today = Local::now().date_naive();
+    let today = day::today();
     let ids: Vec<String> = ["dm-2", "dm-3", "dm-4", "dm-5"].map(String::from).to_vec();
     let rows = rows_where("bnb", "demo", &dir, today, &with_id(&ids));
     let got: Vec<_> = rows
@@ -312,7 +313,7 @@ pub(super) fn write_agent_sheet(dir: &std::path::Path, body: &str) {
 // window stays, one closed past it, or with no `done:` date, counts whatever its owner.
 #[test]
 fn the_feed_counts_the_done_rows_the_next_sweep_rolls_off() {
-    let now = chrono::Local::now().date_naive().format("%Y-%m-%d");
+    let now = day::text(day::today());
     let dir = sheet(
             "feed-done-old",
             &format!(
@@ -321,7 +322,7 @@ fn the_feed_counts_the_done_rows_the_next_sweep_rolls_off() {
             ),
         );
     write_agent_sheet(&dir, "- [x] undated close\n");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, _) = feed_for_dir("bnb", "demo", &dir, today);
     assert_eq!(
         proj.done_old, 2,
@@ -345,7 +346,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
              ### Next up\n- [ ] feat(saves): sync #of/dm-1 <!-- id:dm-6 -->\n",
     );
     write_agent_sheet(&dir, "- [ ] fix(fleet): a row <!-- id:dm-8 -->\n");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
     assert_eq!((proj.wire.epic_open, proj.wire.epic_backlog), (2, 1));
     let two = [proj, feed_for_dir("bnb", "demo", &dir, today).0];
@@ -389,7 +390,7 @@ fn open_is_every_task_and_agent_the_rows_nobody_started_with_a_parked_row_in_and
          - [ ] fix(a): a parked row #hold/row-dm-5 <!-- id:dm-5 -->\n\
          - [ ] epic(a): an agent epic <!-- id:dm-6 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
     assert!(
         rows.iter().any(|r| r.wire.parked),
@@ -429,7 +430,7 @@ fn demo_feed(name: &str) -> (std::path::PathBuf, FeedProject, Vec<FeedRow>) {
         "# Playtest\n\n## Arena\n- [ ] spawn 4 bots <!-- pr:812 -->\n",
     )
     .unwrap();
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
     (dir, proj, rows)
 }
@@ -441,7 +442,7 @@ fn the_feed_carries_the_sheet_stage() {
         "feed-stage",
         "# sketch\nVersion: v0.1.0 #draft\n\n## Tasks\n- [ ] one\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, _) = feed_for_dir("personal", "sketch", &dir, today);
     assert_eq!(proj.wire.stage.as_deref(), Some("draft"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -607,7 +608,7 @@ fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
             sheet_row: true,
             aim: None,
         };
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 26).unwrap();
+        let today = day::new(2026, 11, 26).unwrap();
         feed_row(&o, (1, line), Vec::new(), today)
     };
     let r = row("- [ ] fix(x): a #high #plan #go #v0.4.0 #ask/Ab12/yes <!-- id:dm-1 -->");
@@ -645,7 +646,7 @@ fn a_row_carries_the_rank_fault_bit() {
             sheet_row: true,
             aim: None,
         };
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let today = day::new(2026, 12, 11).unwrap();
         let r = feed_row(&o, (1, line), Vec::new(), today);
         assert_eq!(serde_json::to_value(&r).unwrap()["fault"], r.fault);
         r.fault
@@ -680,7 +681,7 @@ fn an_open_agent_row_with_no_brief_is_unbriefed() {
             sheet_row: true,
             aim: None,
         };
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let today = day::new(2026, 12, 2).unwrap();
         let details = details.iter().map(|d| d.to_string()).collect();
         feed_row(&o, (1, line), details, today).unbriefed
     };
@@ -766,7 +767,7 @@ fn each_row_carries_its_sheet_section_rank_due_and_parent() {
              - [ ] child #urgent #of/dm-1 #due1110 #size/m <!-- id:dm-4 -->\n\
              - [ ] plain #low <!-- id:dm-5 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let today = day::new(2026, 11, 9).unwrap();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let got: Vec<(Option<&str>, Option<&str>)> = rows
         .iter()
@@ -802,7 +803,7 @@ fn each_row_carries_its_sheet_section_rank_due_and_parent() {
 // ones) is clear, so the check is not just "always warn".
 #[test]
 fn urgent_findings_flag_a_pile_or_an_aged_row_per_board() {
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 26).unwrap();
+    let today = day::new(2026, 11, 26).unwrap();
     let rows = |project: &str, lines: &[&str]| -> Vec<FeedRow> {
         let o = Origin {
             profile: "p",
@@ -872,7 +873,7 @@ fn an_epic_ranks_as_its_most_urgent_open_row() {
              - [/] chore(b): sweep #low #of/dm-2 <!-- id:dm-9 -->\n\
              - [ ] chore(b): untagged #of/dm-2 <!-- id:dm-10 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let today = day::new(2026, 11, 9).unwrap();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let row = |id: &str| {
         rows.iter()
@@ -919,7 +920,7 @@ fn a_row_aimed_at_the_target_ranks_by_the_target_day() {
         "- [ ] plain #low #c1001 <!-- id:dm-2 -->\n\
              - [ ] aimed #low #c1002 #of/dm-1 <!-- id:dm-3 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let today = day::new(2026, 11, 9).unwrap();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let row = |id: &str| {
         rows.iter()
@@ -974,7 +975,7 @@ fn done_reads_the_sheets_and_with_a_window_the_rolled_rows() {
              ## Sheet done rows\n- [x] human rolled <!-- id:dm-6 done:2026-11-02 -->\n",
     )
     .unwrap();
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let today = day::new(2026, 11, 9).unwrap();
     let ids = |rows: Vec<FeedRow>| -> Vec<(String, String)> {
         rows.into_iter()
             .map(|r| (r.wire.id.unwrap_or_default(), r.wire.owner.unwrap()))
@@ -1028,7 +1029,7 @@ fn the_feed_carries_each_rows_details() {
          - [ ] planned one <!-- id:dm-1 -->\n  goal: it works\n  check: a test\n\
          - [ ] bare one <!-- id:dm-2 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let got: Vec<(&str, Vec<String>)> = rows
         .iter()
@@ -1062,7 +1063,7 @@ fn focus_rows_are_the_open_focus_tasks_with_no_project() {
              ## Log\n- [ ] not focus\n",
     )
     .unwrap();
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let rows = focus_rows("personal", &note, today);
     let got: Vec<(Option<&str>, &str, Option<&str>, usize)> = rows
         .iter()
@@ -1084,7 +1085,7 @@ fn focus_rows_are_the_open_focus_tasks_with_no_project() {
 #[test]
 fn a_project_with_no_sheet_is_still_in_the_feed_with_no_rows() {
     let dir = sheet("feedbare", "# prose only\n");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("personal", "bare", &dir, today);
     assert!(rows.is_empty());
     assert_eq!((proj.wire.version, proj.wire.open), (None, 0));
@@ -1347,10 +1348,10 @@ fn a_window_reads_its_build_off_its_cut_row() {
              - [ ] release(deploy): festival demo for demo #at/2026-12-15/0900\n\
              - [ ] release(steam): cut other games #at/2026-11-19/1400\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
+    let today = day::new(2026, 11, 19).unwrap();
     let (fp, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let frame = crate::window::Frame {
-        opened: chrono::NaiveDate::from_ymd_opt(2026, 11, 12).unwrap(),
+        opened: day::new(2026, 11, 12).unwrap(),
         due: Some(today),
         ..Default::default()
     };
@@ -1424,7 +1425,7 @@ fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
              - [x] feat(c): closed #urgent #after/dm-4 <!-- id:dm-5 -->\n\
              - [ ] feat(d): later #urgent #v0.9.0 #after/dm-4 #c1209 <!-- id:dm-6 -->\n",
     );
-    let today = Local::now().date_naive();
+    let today = day::today();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let of = |rows: &[FeedRow], id: &str| {
         rows.iter()
