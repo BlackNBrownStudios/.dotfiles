@@ -106,13 +106,15 @@ impl Weights {
 
     /// Every claude another machine runs on one of `accounts` (name, dir), marked and weighed as
     /// `live` does this machine's: the rows of the fleet state document that name a `host`. A parked
-    /// row has no claude, and a session on no listed account (the gateway) spends none.
+    /// row, a finished run's replay (`done`) and a vacated pane (`gone`) have no claude; a status
+    /// that could not be read is working, as in `mark_of`. A session on no listed account (the gateway) spends none.
     fn on_others(&self, doc: &FleetState, accounts: &[(String, String)]) -> Vec<Life> {
         doc.sessions()
             .unwrap_or_default()
             .iter()
             .filter(|r| r["host"].as_str().is_some_and(|h| !h.is_empty()))
-            .filter(|r| r["harness"] == "claude" && r["activity"] != "parked")
+            .filter(|r| r["harness"] == "claude")
+            .filter(|r| !matches!(r["activity"].as_str(), Some("parked" | "done" | "gone")))
             .filter_map(|r| {
                 let (_, dir) = accounts.iter().find(|(n, _)| r["account"] == n.as_str())?;
                 let idle = matches!(r["activity"].as_str(), Some("idle" | "waiting"))
@@ -348,7 +350,9 @@ mod tests {
             doc_row("b", "alt", "shell", 20, "claude-sonnet-5"),
             doc_row("b", "alt", "shell", 21, "claude-opus-5"), // silent past the active window
             doc_row("b", "alt", "idle", 0, "claude-opus-5"),
-            doc_row("b", "alt", "parked", 0, "claude-opus-5"), // no claude runs
+            doc_row("b", "alt", "parked", 0, "claude-opus-5"), // no claude runs in these three
+            doc_row("b", "alt", "done", 0, "claude-opus-5"),
+            doc_row("b", "alt", "gone", 0, "claude-opus-5"),
             doc_row("b", "gateway", "busy", 0, "claude-opus-5"), // spends no account
             doc_row("c", "main", "waiting", 0, "claude-opus-5"),
         ];
