@@ -207,7 +207,7 @@ pub fn ts(s: &str) -> Option<i64> {
         .map(|d| d.timestamp())
 }
 
-/// The last `max` bytes of a file, from the first whole line, and whether that cut anything.
+/// The last `max` bytes of a file, from the start of a line (`agent_core::files::tail`), and whether that cut anything.
 /// A missing file is empty: a fresh install has no log yet.
 pub(crate) fn tail(p: &Path, max: u64) -> Result<(String, bool), String> {
     match agent_core::files::tail(p, max) {
