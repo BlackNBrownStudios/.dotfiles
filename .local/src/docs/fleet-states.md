@@ -53,6 +53,8 @@ Each session row carries `close` {`verdict`, `why`, `left`, `items`}: may it clo
 
 Quiet is the smaller of `idle_min` and `age_min` plus `quiet_before_min` (the quiet a `fleet-dispatch restore` pane had before its reopen); a null age reads 0, so it never closes on the timer. A PARKED row's quiet is its idle alone.
 
+If a failed reviewer reads `keep: land it` because its completed validate item still has an `after:` wait, check its local work: once the item moved on, a clean tree with every commit in the PR has no landing blocker from that wait. The moved item takes its unfinished plan phases along; dirty work, commits outside the PR and open asks still block closing.
+
 Who closes a `now`: the session itself (the Stop hook's self-close step runs `close --self`), else the shepherd's `close_sample`, on each check and in `fleet-shepherd close` after every tick. It types `/wind-down auto` (`/wind-down quiet` for CHAT) into an empty prompt once per session (`marks.rs` `mark_close`), and closes the window of one still due `FLEET_IDLE_CLOSE_MIN` after, or at once for a prompt that takes no keys. It skips a window on screen, one without Claude in front, and one with a turn running (see the header of `shepherd/close.rs`).
 
 The chain is `stays_open` then `verdict` in `.local/src/fleet/src/sessions/close.rs`, run by `fleet-sessions close --judge`; each branch carries its Step id as `// step:<id>`, and the first that matches decides.

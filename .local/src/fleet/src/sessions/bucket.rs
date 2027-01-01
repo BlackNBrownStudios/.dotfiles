@@ -799,12 +799,12 @@ fn open_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
         if item.starts_with("review:") && conflict_ready(f, rule) {
             w.b.push(format!("PR #{pr} open, conflicts with the default branch"));
         }
+    } else if (wait.starts_with("failed ") || wait.starts_with("after: "))
+        && validate_failed_done(item, dirty, in_pr)
+    {
+        (w.merged, w.left) = (true, true);
     } else if let Some(v) = wait.strip_prefix("failed ") {
-        if validate_failed_done(item, dirty, in_pr) {
-            (w.merged, w.left) = (true, true);
-        } else {
-            w.b.push(format!("PR #{pr} failed validation ({v})"));
-        }
+        w.b.push(format!("PR #{pr} failed validation ({v})"));
     } else if wait != "-" {
         w.b.push(format!("PR #{pr} open, waiting on {wait}"));
     } else if pr_left(item, pr, f.ci(), dirty, in_pr, f.job()) {
@@ -1371,6 +1371,28 @@ pub(crate) mod tests {
             session_bucket(&sub.with(3, "1"), &r),
             "NEEDS 1 pending ask(s), carrying on"
         );
+    }
+
+    #[test]
+    fn a_failed_reviewer_whose_item_is_done_has_no_after_wait_blocker() {
+        let r = rule();
+        let row = at(
+            "idle 0 0 0 30 1 0 1 8207 OPEN PASS 1 - 0/1 review",
+            &[
+                (20, "moved:validate-ar-13061-d8c99e70 moved on (done)"),
+                (21, "after: ar-13061"),
+            ],
+        );
+        assert_eq!(work_blockers("", &row, &r), "");
+        assert_eq!(work_blockers("a1", &row, &r), "open ask a1");
+        for unfinished in [
+            row.with(20, "own:validate-ar-13061-d8c99e70"),
+            row.with(7, "1"),
+            row.with(12, "0"),
+        ] {
+            assert!(work_blockers("", &unfinished, &r)
+                .contains("PR #8207 open, waiting on after: ar-13061"));
+        }
     }
 
     #[test]
