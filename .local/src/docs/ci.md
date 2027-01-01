@@ -76,6 +76,12 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 - A pool job hands a binary to another pool job through the LAN registry, never as an artifact; an artifact hosted shards need is built on a hosted runner and copied into the registry after the merge (`main-fronts.yml`). Each transfer has its own measured `timeout-minutes` (`tests/unit/ci_tier_uploads.bats`). Why: a pool pod's upload crosses the home uplink.
 - No test file weighs past about 220 s: split it (`<file>_part2.bats`, setup in `common.bash`) instead of adding shards.
 
+## Rust advisories
+
+`.github/workflows/advisories.yml` runs daily at 06:23 UTC and by hand with `gh workflow run advisories.yml --ref <branch>`. It loads the shared Rust CI image, whose `tests/Dockerfile` pins cargo-deny, and checks the workspace lockfile with `cargo deny --locked --all-features check advisories`. It fetches the current RustSec database on each run. There is no pull request or merge queue trigger, and `.config/ci/run-classes.toml` classes it maintenance.
+
+Before checking the workspace, `tests/advisories.sh --self-test` must reject the deliberately vulnerable smallvec 0.6.13 lockfile with RUSTSEC-2021-0003. It reads metadata without compiling the fixture. A failed scan stays a failed workflow in the run ledger and follows the existing red handling below. For a red, read the advisory ID and affected dependency in the run log, update the dependency and lockfile in their owning crate, then dispatch the scan again. A database or registry fetch error also fails the run; its log distinguishes it from an advisory.
+
 ## Red handling
 
 One decision list. Walk it top to bottom for every red.

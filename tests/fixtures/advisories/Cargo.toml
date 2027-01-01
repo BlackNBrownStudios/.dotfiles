@@ -1,0 +1,14 @@
+# RUSTSEC-2021-0003: deliberately vulnerable, never compiled or shipped.
+[package]
+name = "advisory-negative-control"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[workspace]
+
+[dependencies]
+smallvec = "=0.6.13"
