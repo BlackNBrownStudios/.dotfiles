@@ -359,8 +359,11 @@ pub struct BoardAt {
 /// What a watch holds now: paused, quarantined, and whether it may be quarantined.
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WatchHold {
+    #[serde(skip_serializing_if = "is_default")]
     pub paused: bool,
+    #[serde(skip_serializing_if = "is_default")]
     pub held: bool,
+    #[serde(skip_serializing_if = "is_default")]
     pub can: bool,
 }
 
