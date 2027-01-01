@@ -6,6 +6,7 @@
 use super::merged::{self, Scan};
 use super::repo::{self, Masks};
 use super::state::Work;
+use agent_core::forge::remote::git;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -93,7 +94,7 @@ fn files_held(path: &str) -> Option<String> {
 /// `node_modules`. git lists each wholly ignored directory once (`--directory`), and only those are walked.
 fn ignored_held(path: &str) -> Option<String> {
     let args = ["ls-files", "-oi", "--exclude-standard", "--directory"];
-    let Some(out) = super::git(path, &args) else {
+    let Some(out) = git(path, &args) else {
         return Some("git ls-files fails".into());
     };
     let root = Path::new(path);
@@ -149,7 +150,7 @@ fn kept_inside(dir: &Path) -> Option<Result<PathBuf, PathBuf>> {
 /// HEAD, a branch, a tag or any other local ref reaches and neither a remote ref nor a merged PR has.
 /// Remote refs count only after this run's pruned fetch (`WT_PRUNED_REPOS`), so a failed fetch holds it.
 fn refs_held(path: &str) -> Option<String> {
-    let git = |args: &[&str]| super::git(path, args);
+    let git = |args: &[&str]| git(path, args);
     match git(&["stash", "list"]) {
         None => return Some("git stash list fails".into()),
         Some(s) if !s.is_empty() => return Some("it has a stash".into()),

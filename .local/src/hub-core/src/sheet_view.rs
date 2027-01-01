@@ -57,12 +57,12 @@ fn epic_text(e: &projects::EpicRollup, rows: &[&Row]) -> String {
     };
     let kids: Vec<&&Row> = rows
         .iter()
-        .filter(|r| r.parent.as_deref() == Some(e.id.as_str()))
+        .filter(|r| r.wire.parent.as_deref() == Some(e.id.as_str()))
         .collect();
     s += &format!(", {} open", kids.len());
     if let Some(k) = kids.first() {
-        let title = Shown::title(&k.row_text);
-        s += &format!(", next {} {title}", k.id.as_deref().unwrap_or(""));
+        let title = Shown::title(&k.wire.text);
+        s += &format!(", next {} {title}", k.wire.id.as_deref().unwrap_or(""));
     }
     s
 }
@@ -77,27 +77,28 @@ pub fn hints(feed: &Feed, stats: &[Stats]) -> Vec<Hint> {
         let mut words: Vec<String> = Vec::new();
         // A forecast is drawn on Next up only: Now is under way, and Board's and Backlog's
         // are far guesses.
-        let next = r.section_id.as_deref() == Some("next");
+        let next = r.wire.section.as_deref() == Some("next");
         let when = r.when_with(r.forecast.as_deref().filter(|_| next));
         if !when.is_empty() {
             words.push(when);
         }
-        if r.section_id.as_deref() == Some("epics") {
+        if r.wire.section.as_deref() == Some("epics") {
             let e = stats
                 .iter()
                 .filter(|s| {
-                    s.profile == r.profile && Some(s.project.as_str()) == r.project.as_deref()
+                    s.profile == r.wire.profile
+                        && Some(s.project.as_str()) == r.wire.project.as_deref()
                 })
                 .flat_map(|s| &s.epics)
-                .find(|e| Some(e.id.as_str()) == r.id.as_deref());
+                .find(|e| Some(e.id.as_str()) == r.wire.id.as_deref());
             if let Some(e) = e {
                 words.push(epic_text(e, &rows));
             }
         }
         if !words.is_empty() {
             out.push(Hint {
-                sheet: r.sheet.clone(),
-                line: r.line,
+                sheet: r.wire.sheet.clone(),
+                line: r.wire.line,
                 text: Shown::sub(&words.join(", ")),
             });
         }
@@ -170,12 +171,15 @@ pub fn join(mut feed: Feed, stats: Result<&[Stats], &str>, queue: &crate::queue:
 /// names in `#of/`: an epic or parent weighs what its children weigh, so it adds nothing and
 /// gets no day. A project with no net rate gets no day, never a guess.
 fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
-    let parents: std::collections::HashSet<String> =
-        feed.rows.iter().filter_map(|r| r.parent.clone()).collect();
+    let parents: std::collections::HashSet<String> = feed
+        .rows
+        .iter()
+        .filter_map(|r| r.wire.parent.clone())
+        .collect();
     let mut order: Vec<usize> = (0..feed.rows.len()).collect();
     order.sort_by_key(|&i| {
         let r = &feed.rows[i];
-        (tasks::section_order(r.section_id.as_deref()), r.rank)
+        (tasks::section_order(r.wire.section.as_deref()), r.wire.rank)
     });
     let mut leaves = Vec::new();
     let mut input = Vec::new();
@@ -183,20 +187,20 @@ fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
         let r = &mut feed.rows[i];
         r.forecast = None;
         let leaf = matches!(
-            r.section_id.as_deref(),
+            r.wire.section.as_deref(),
             Some("now" | "next" | "board" | "backlog")
-        ) && r.id.as_ref().is_none_or(|id| !parents.contains(id));
-        let Some(project) = r.project.clone().filter(|_| leaf) else {
+        ) && r.wire.id.as_ref().is_none_or(|id| !parents.contains(id));
+        let Some(project) = r.wire.project.clone().filter(|_| leaf) else {
             continue;
         };
         let rate = stats
             .iter()
-            .find(|s| s.project == project && s.profile == r.profile)
+            .find(|s| s.project == project && s.profile == r.wire.profile)
             .and_then(|s| {
                 throughput::net_rate(s.progress.closed_weight_28d, s.progress.filed_weight_28d)
             });
         leaves.push(i);
-        input.push(((r.profile.clone(), project), r.weight, rate));
+        input.push(((r.wire.profile.clone(), project), r.wire.weight, rate));
     }
     for (i, days) in leaves.into_iter().zip(throughput::row_days(input)) {
         feed.rows[i].forecast = days.map(|d| (today + chrono::Days::new(u64::from(d))).to_string());
@@ -248,6 +252,7 @@ mod tests {
     use super::*;
     use crate::projects::{EpicRollup, Progress};
     use crate::tasks::Project;
+    use agent_core::board_feed;
 
     /// Answers `notes board` and `notes projects --stats` and records every argv, so a test can
     /// say which CLIs a read ran.
@@ -316,19 +321,19 @@ mod tests {
     }
 
     fn row(id: &str, section: &str, rank: u64, weight: u32) -> Row {
-        Row {
+        Row::from(board_feed::Row {
             profile: "personal".into(),
             project: Some("db".into()),
             owner: Some("agent".into()),
             id: Some(id.into()),
-            row_text: format!("row {id} #size/s"),
-            section_id: Some(section.into()),
+            text: format!("row {id} #size/s"),
+            section: Some(section.into()),
             rank,
             weight,
             sheet: "/n/db/README.md".into(),
             line: rank as usize,
-            ..Row::default()
-        }
+            ..Default::default()
+        })
     }
 
     fn stats(closed_weight_28d: u32, filed_weight_28d: u32) -> Stats {
@@ -369,7 +374,7 @@ mod tests {
         let got: Vec<(&str, Option<&str>)> = feed
             .rows
             .iter()
-            .map(|r| (r.id.as_deref().unwrap(), r.forecast.as_deref()))
+            .map(|r| (r.wire.id.as_deref().unwrap(), r.forecast.as_deref()))
             .collect();
         assert_eq!(
             got,
@@ -404,7 +409,7 @@ mod tests {
     #[test]
     fn a_parent_row_weighs_nothing_and_gets_no_day() {
         let mut kid = row("db-8", "next", 2, 1);
-        kid.parent = Some("db-7".into());
+        kid.wire.parent = Some("db-7".into());
         let mut feed = Feed {
             rows: vec![row("db-7", "next", 1, 8), kid],
             ..Feed::default()
@@ -417,7 +422,7 @@ mod tests {
     #[test]
     fn hints_say_the_queue_state_the_forecast_and_the_epic_rollup() {
         let mut kid = row("db-3", "next", 9, 1);
-        kid.parent = Some("db-1".into());
+        kid.wire.parent = Some("db-1".into());
         kid.queue = Some("queued".into());
         let mut running = row("db-2", "now", 5, 1);
         running.queue = Some("running".into());

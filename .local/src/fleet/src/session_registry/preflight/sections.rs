@@ -108,7 +108,7 @@ fn work_text(c: &Ctx) -> (String, String) {
         }
     }
     let git = |args: &[&str]| {
-        out_of(Command::new("git").arg("-C").arg(&c.dir).args(args))
+        out_of(&mut agent_core::forge::remote::git_cmd(&c.dir, args))
             .trim()
             .to_string()
     };
@@ -234,11 +234,7 @@ pub(super) fn open(c: &Ctx) -> String {
 /// The last commits of one app of a monorepo, scoped to its subtree; Claude Code's gitStatus
 /// already lists the repo's own.
 pub(super) fn commits(c: &Ctx) -> String {
-    let git = || {
-        let mut g = Command::new("git");
-        g.arg("-C").arg(&c.dir);
-        g
-    };
+    let git = || agent_core::forge::remote::git_cmd(&c.dir, &[]);
     if c.filter.is_empty()
         || fleet_base::code_and_out(git().args(["rev-parse", "--git-dir"])).0 != 0
     {

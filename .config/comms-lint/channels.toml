@@ -136,6 +136,13 @@ max_item = 240
 require = [['(?im)^#*\s*done\b', 'Done section'], ['(?im)^#*\s*next\b', 'Next section'], ['(?im)^#*\s*needs you\b', 'Needs you section']]
 source = { kind = "files", glob = "~/.agent/shepherd/rundowns/*.md" }
 
+# An answer to a question the human asked Binks in chat, kept by `fleet-shepherd log --answer`:
+# prose, but not the rundown shape, so no Done, Next or Needs you section is required.
+[channel.answer]
+prose = true
+max_item = 240
+source = { kind = "files", glob = "~/.agent/shepherd/answers/*.md" }
+
 # A status update in the one shape (Done, Doing, Next, Needs you).
 [channel.status]
 prose = true

@@ -33,6 +33,7 @@ const ctx = vm.createContext({
   document: doc,
   window: { addEventListener() {} },
   URLSearchParams,
+  CSS: { escape: (s) => s.replace(/[:"\\]/g, "\\$&") },
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
   fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path.startsWith("/api/home/proposals") ? propAnswer({ proposals: [] }) : path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : path.startsWith("/api/opening") ? OPENING_NONE : []) }; },
@@ -728,7 +729,6 @@ test("a page's #home/ask/<id> opens that ask's answer card, and one no longer wa
   ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : answer) });
   ctx.URLSearchParams = URLSearchParams;
   const pick = doc.querySelector, picked = [];
-  ctx.CSS = { escape: (s) => s.replace(/[:"\\]/g, "\\$&") };
   doc.querySelector = (sel) => (sel.startsWith("#home tr") ? { scrollIntoView: (o) => picked.push([sel, o.block]) } : pick(sel));
   try {
     vm.runInContext(`st.tab = "home"; st.arg = "ask/a2"; hst.open = new Set(); takeAskArg()`, ctx);
@@ -770,7 +770,7 @@ test("a page's #home/ask/<id> opens that ask's answer card, and one no longer wa
     assert.equal(vm.runInContext("hst.gone", ctx), null, "the held answer did not call the ask gone");
     await shown;
     assert.equal(vm.runInContext("JSON.stringify([...hst.open])", ctx), '["ask:a1"]', "the read after the link opens it");
-  } finally { ctx.fetch = before; doc.querySelector = pick; delete ctx.CSS; vm.runInContext(`hst.open = new Set(); hst.want = null; hst.gone = null; st.tab = "home"; st.arg = ""; st.views.home = ""`, ctx); }
+  } finally { ctx.fetch = before; doc.querySelector = pick; vm.runInContext(`hst.open = new Set(); hst.want = null; hst.gone = null; st.tab = "home"; st.arg = ""; st.views.home = ""`, ctx); }
 });
 
 test("a reopened Home draws what this browser kept at once, says how old it is, and the read replaces it", async () => {
@@ -819,50 +819,68 @@ test("a reopened Home draws what this browser kept at once, says how old it is, 
   } finally { ctx.fetch = before; delete ctx.localStorage; vm.runInContext(`QUERY.clear(); hst.data = null; hst.err = null; hst.kept = {}; st.views.home = ""`, ctx); }
 });
 
-test("a hold's and a budget stop's opened card carry the control their text names, which runs its table action after an ask", async () => {
-  const needs = [
-    { kind: "hold", need: "blocked", project: "", text: "Hold dispatch, 2h: deploy.", id: "hold:dispatch", since: now() - 60 },
-    { kind: "budget", need: "blocked", project: "", text: "claude-a stopped at its daily budget.", id: "budget:claude-a", since: now() - 60 },
-    { kind: "red", need: "red", project: "", text: "x is red", id: "red:x" },
-  ];
-  const html = draw(home({ needs }), [], ["hold:hold:dispatch", "budget:budget:claude-a", "red:red:x"]);
-  assert.match(html, /data-nact="hold:hold:dispatch" data-nkind="hold" data-ntarget="dispatch"><button class="btn sm" data-nask data-pending="need:hold:hold:dispatch">Release<\/button>/);
-  assert.match(html, /data-nact="budget:budget:claude-a" data-nkind="budget" data-ntarget="claude-a"><input data-free data-nusd[^>]*><button class="btn sm" data-nask data-pending="need:budget:budget:claude-a">Raise today<\/button>/);
-  assert.equal(html.split("data-nact=").length, 3, "no other kind has one");
-  const asked = [], was = ctx.fetch;
-  ctx.fetch = Object.assign(async (path, init) => { if (init?.body === undefined) return was(path, init); asked.push([path, init.body]); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ action: "x", output: "" }) }; }, { whole: true });
-  const click = (nact, kind, target, hit) => { ctx.box = { dataset: { nact, nkind: kind, ntarget: target } }; ctx.t = { closest: (sel) => (sel === hit ? {} : null) }; vm.runInContext("needActClick(box, t)", ctx); };
-  click("hold:hold:dispatch", "hold", "dispatch", "[data-nask]");
-  assert.deepEqual(asked, [], "the first click only asks");
-  assert.equal(vm.runInContext("hst.act['hold:hold:dispatch'].ask", ctx), true);
-  click("budget:budget:claude-a", "budget", "claude-a", "[data-nask]");
-  assert.match(vm.runInContext("hst.act['budget:budget:claude-a'].err", ctx), /Give the dollars/, "a budget with no amount is refused here");
-  vm.runInContext("hst.act['budget:budget:claude-a'].usd = '2.50'", ctx);
-  click("budget:budget:claude-a", "budget", "claude-a", "[data-nask]");
-  click("budget:budget:claude-a", "budget", "claude-a", "[data-nyes]");
-  click("hold:hold:dispatch", "hold", "dispatch", "[data-nyes]");
-  await vm.runInContext("Promise.resolve()", ctx);
-  assert.deepEqual(asked.sort(), [
-    ["/api/action/budget-raise", JSON.stringify({ target: "claude-a", usd: "2.50", confirm: true })],
-    ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })],
-  ].sort());
-  await vm.runInContext("refreshHome()", ctx);
-  ctx.fetch = was;
-  vm.runInContext("hst.act = {}", ctx);
-  reads.length = 0;
-});
+// hub_core::action_table's two rows a Needs you card carries, as GET /api/action lists them.
+const NEED_ROWS = [
+  { name: "hold-release", label: "Release", describe: "end the hold", confirm: "once", on: "hold", params: [{ name: "target", kind: "word", required: true }] },
+  { name: "budget-raise", label: "Raise today", describe: "lift the budget", confirm: "once", on: "runner", params: [{ name: "target", kind: "word", required: true }, { name: "usd", kind: "number", required: true }] },
+];
+const HOLD_BAR = "need:hold:hold:dispatch", BUDGET_BAR = "need:budget:budget:claude-a";
+const HELD_NEED = { kind: "hold", need: "blocked", project: "", text: "Hold dispatch, 2h: deploy.", id: "hold:dispatch", since: now() - 60 };
+const BUDGET_NEED = { kind: "budget", need: "blocked", project: "", text: "claude-a stopped at its daily budget.", id: "budget:claude-a", since: now() - 60 };
+const press = (key, d) => vm.runInContext(`abPress(${JSON.stringify(key)}, ${JSON.stringify(d)})`, ctx);
+// `f` with the two rows read, both needs listed by every read of Home, and each write answered by
+// `answer`; what was posted is its argument.
+async function withBars(answer, f) {
+  const was = ctx.fetch, asked = [];
+  // The page's own read of the rows (none here) lands first, so it cannot replace these.
+  await vm.runInContext("AB.read", ctx);
+  ctx.needRows = NEED_ROWS;
+  ctx.fetch = Object.assign(async (path, init) => { if (path.startsWith("/api/home")) return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => home({ needs: [HELD_NEED, BUDGET_NEED] }) }; if (init?.body === undefined) return was(path, init); asked.push([path, JSON.parse(init.body)]); return answer; }, { whole: true });
+  const clean = "AB.bars = {}; AB.armed = {}; AB.vals = {}; AB.msg = {}";
+  vm.runInContext(`AB.rows = needRows; ${clean}`, ctx);
+  try { await f(asked); } finally { ctx.fetch = was; vm.runInContext(`AB.rows = null; ${clean}`, ctx); reads.length = 0; }
+}
+const settle = () => new Promise((r) => setImmediate(r));
 
-test("a refused budget raise keeps its armed confirm and the dollars typed, and says why", async () => {
-  const was = ctx.fetch;
-  ctx.fetch = Object.assign(async (path, init) => (init?.body === undefined ? was(path, init)
-    : { ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "budget-raise: over the cap" }), { whole: true });
-  try {
-    vm.runInContext("hst.act['budget:budget:claude-a'] = { usd: '2.50', ask: true }", ctx);
-    await vm.runInContext("runNeedAction('budget:budget:claude-a', 'budget', 'claude-a')", ctx);
-    const a = vm.runInContext("hst.act['budget:budget:claude-a']", ctx);
-    assert.match(a.err, /over the cap/);
-    assert.equal(vm.runInContext(`mutating("need:budget:budget:claude-a")`, ctx), false);
-    assert.equal(a.ask, true, "the armed confirm stays, so Yes sends again");
-    assert.equal(a.usd, "2.50");
-  } finally { ctx.fetch = was; vm.runInContext("hst.act = {}", ctx); reads.length = 0; }
-});
+test("a hold's and a budget stop's opened card carry the action bar their text names, which posts its row after an ask", () => withBars(
+  { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ action: "x", output: "" }) }, async (asked) => {
+    const needs = [HELD_NEED, BUDGET_NEED, { kind: "red", need: "red", project: "", text: "x is red", id: "red:x" }];
+    const shown = () => draw(home({ needs }), [], ["hold:hold:dispatch", "budget:budget:claude-a", "red:red:x"]);
+    const html = shown();
+    assert.match(html, /data-abar="need:hold:hold:dispatch"><button class="btn sm" data-abn="hold-release"[^>]*>Release<\/button>/);
+    assert.match(html, /data-abar="need:budget:budget:claude-a"><button class="btn sm" data-abn="budget-raise"[^>]*>Raise today<\/button>/);
+    assert.equal(html.split("data-abar=").length, 3, "no other kind has one");
+    press(HOLD_BAR, { abn: "hold-release" });
+    press(BUDGET_BAR, { abn: "budget-raise" });
+    assert.deepEqual(asked, [], "the first press only asks");
+    assert.match(shown(), /data-abin="usd" inputmode="decimal"[^>]*> <button class="btn sm" data-abgo[^>]* disabled>Yes, raise today/, "no Yes before the dollars are typed");
+    press(BUDGET_BAR, { abgo: "" });
+    assert.deepEqual(asked, [], "a budget with no amount is refused here");
+    vm.runInContext(`AB.vals["${BUDGET_BAR}"] = { usd: " 2.50 " }`, ctx);
+    press(BUDGET_BAR, { abgo: "" });
+    press(HOLD_BAR, { abgo: "" });
+    await settle();
+    assert.deepEqual(asked, [["/api/action/budget-raise", { confirm: true, target: "claude-a", usd: "2.50" }], ["/api/action/hold-release", { confirm: true, target: "dispatch" }]]);
+  }));
+
+test("a refused budget raise keeps its armed confirm and the dollars typed, and says why", () => withBars(
+  { ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "budget-raise: over the cap" }, async () => {
+    const shown = () => draw(home({ needs: [BUDGET_NEED] }), [], ["budget:budget:claude-a"]);
+    shown();
+    press(BUDGET_BAR, { abn: "budget-raise" });
+    vm.runInContext(`AB.vals["${BUDGET_BAR}"] = { usd: "2.50" }`, ctx);
+    press(BUDGET_BAR, { abgo: "" });
+    await settle();
+    const html = shown();
+    assert.match(html, /over the cap/);
+    assert.match(html, /value="2\.50"[^>]*> <button class="btn sm" data-abgo data-pending="[^"]*">Yes/, "the dollars stay, and Yes sends again");
+  }));
+
+test("a need that left the list takes its bar's state with it, so a hold set again says nothing of the last one", () => withBars(null, async () => {
+  draw(home({ needs: [HELD_NEED, BUDGET_NEED] }), [], ["hold:hold:dispatch", "budget:budget:claude-a"]);
+  vm.runInContext(`AB.msg["${HOLD_BAR}"] = { text: "Release (dispatch): done." }; AB.msg["${BUDGET_BAR}"] = { text: "kept" }`, ctx);
+  ctx.input = home({ needs: [BUDGET_NEED] });
+  vm.runInContext("takeHome({ data: input }, homePath())", ctx);
+  assert.equal(vm.runInContext(`AB.msg["${HOLD_BAR}"]`, ctx), undefined);
+  assert.equal(vm.runInContext(`AB.msg["${BUDGET_BAR}"].text`, ctx), "kept", "one still listed keeps its answer");
+}));

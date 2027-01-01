@@ -602,17 +602,10 @@ fn ci_hosts(args: &[String]) -> i32 {
         die(USAGE);
     }
     let paths = hub_core::builds::Paths::from_env();
-    let text = match hub_core::builds::read_text(&paths.jobs) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("hub ci hosts: {e}");
-            return 1;
-        }
-    };
-    let report = match hub_core::builds::pass_by_runner(&text, since, until, last) {
+    let report = match hub_core::builds::pass_by_runner(&paths.jobs, since, until, last) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("hub ci hosts: {}: {e}", paths.jobs.display());
+            eprintln!("hub ci hosts: {e}");
             return 1;
         }
     };
@@ -1223,11 +1216,12 @@ impl Routes {
             let _ = files.send(m);
         }
         let b = &self.boards;
-        let parts: [(bool, Msg); 9] = [
+        let parts: [(bool, Msg); 10] = [
             (touches(&|p| b.is_token_file(p)), Msg::TokenFiles),
             (touches(&|p| b.is_release_file(p)), Msg::ReleaseFile),
             (touches(&|p| b.is_build_file(p)), Msg::BuildFile),
             (touches(&|p| b.is_board_file(p)), Msg::BoardFiles),
+            (touches(&|p| b.is_fleet_file(p)), Msg::FleetFiles),
             (touches(&|p| b.is_due_file(p)), Msg::ShepherdFiles),
             (
                 touches(&|p| app::is_queue_file(&self.queue, p)),

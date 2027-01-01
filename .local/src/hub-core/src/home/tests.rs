@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::board_feed;
 use serde_json::json;
 
 /// `build` with every kind in `needs`, for the tests of the ranking and the rows themselves;
@@ -275,6 +276,34 @@ fn a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask() {
 }
 
 #[test]
+fn a_machine_check_lists_no_need_or_page_but_a_physical_check_does() {
+    let mut st = state();
+    st["sessions"].as_array_mut().unwrap().truncate(1);
+    st["main"] = json!([]);
+    st["asks"][0]["machine_wait"] = json!(true);
+    st["asks"][0]["judge_level"] = json!("critical");
+    let h = build(Some(&st), None, None, None, NOW);
+    assert!(!h.needs.iter().any(|n| n.id == "a1"));
+    assert!(!h.needs.iter().any(|n| n.kind == Kind::Session));
+    // a permission prompt in the same session is still the human's
+    let mut at = st.clone();
+    at["sessions"][0]["bucket"] = json!("NEEDS");
+    at["sessions"][0]["dialog"] = json!("tool");
+    let at = build(Some(&at), None, None, None, NOW);
+    assert!(at.needs.iter().any(|n| n.kind == Kind::Session));
+    let cfg = crate::pager::config(include_str!(
+        "../../../../../.config/comms-lint/channels.toml"
+    ))
+    .unwrap();
+    assert!(crate::pager::decide(&h.needs, &Default::default(), 0, &cfg)
+        .page
+        .is_none());
+    st["asks"][0]["machine_wait"] = json!(false);
+    let h = build(Some(&st), None, None, None, NOW);
+    assert!(h.needs.iter().any(|n| n.id == "a1"));
+}
+
+#[test]
 fn an_audit_ask_lists_nothing() {
     let mut st = with_nine(state());
     st["asks"][0]["audit_of"] = json!("q1");
@@ -513,14 +542,12 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
         ..Default::default()
     };
     let mut feed = board().unwrap();
-    feed.rows
-        .iter_mut()
-        .find(|r| r.id.as_deref() == Some("tr-9"))
-        .unwrap()
-        .parent = Some("tr-1".into());
+    let mut rows = feed.rows.iter_mut();
+    let tr9 = rows.find(|r| r.wire.id.as_deref() == Some("tr-9"));
+    tr9.unwrap().wire.parent = Some("tr-1".into());
     // The epic's own row names its system, the area the chip groups running work by.
     let mut epic = sheet("tr-1", "agent", "epic", "high", "2026-11-01");
-    epic.area = Some("data".into());
+    epic.wire.area = Some("data".into());
     feed.rows.push(epic);
     let run = running(&st, &q, Some(&feed));
     let r = &run[0];
@@ -815,22 +842,22 @@ fn needs_you_lists_only_what_the_human_owns_and_ranks_from_one() {
 }
 
 fn sheet(id: &str, owner: &str, ty: &str, priority: &str, since: &str) -> Row {
-    Row {
+    Row::from(board_feed::Row {
         project: Some("trader".into()),
         owner: Some(owner.into()),
         r#type: Some(ty.into()),
         state: "open".into(),
         priority: priority.into(),
         id: Some(id.into()),
-        row_text: format!("{ty}(markets): do {id} #{priority}"),
+        text: format!("{ty}(markets): do {id} #{priority}"),
         since: Some(since.into()),
-        ..Row::default()
-    }
+        ..Default::default()
+    })
 }
 
 fn board() -> Result<Feed, String> {
     let mut doing = sheet("tr-9", "human", "run", "urgent", "2026-11-01");
-    doing.state = "doing".into();
+    doing.wire.state = "doing".into();
     Ok(Feed {
         rows: vec![
             sheet("tr-117", "human", "run", "high", "2026-11-01"),
@@ -932,8 +959,8 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
 #[test]
 fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
     let mut mail = sheet("ar-9", "human", "check", "high", "2026-11-30");
-    mail.project = Some("agent-runtime".into());
-    mail.row_text = "check(mail): answer \"Security alert\" from google #high".into();
+    mail.wire.project = Some("agent-runtime".into());
+    mail.wire.text = "check(mail): answer \"Security alert\" from google #high".into();
     let feed = |m: &Row| {
         Ok(Feed {
             rows: vec![m.clone()],
@@ -953,7 +980,7 @@ fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
         .collect();
     assert_eq!(ids, ["ar-9"]);
     // Negative control: the same row closed leaves nothing about the mail on Needs you.
-    mail.state = "done".into();
+    mail.wire.state = "done".into();
     let closed = build(Some(&st), None, Some(&feed(&mail)), None, NOW);
     assert!(
         !closed
@@ -1272,21 +1299,23 @@ fn a_levelled_ask_holding_a_board_row_cannot_wait_and_does_not_page() {
         {"id": "a5", "project": "repo", "question": "Started?", "kind": "question",
          "judge_level": "fleet", "created": 1793894400},
     ]);
-    let waiting = |id: &str, on: &str| Row {
-        id: Some(id.into()),
-        state: "open".into(),
-        group: Some(RowGroup {
-            group: ON_HUMAN.into(),
-            reason: "ask".into(),
-            on: on.into(),
-        }),
-        ..Row::default()
+    let waiting = |id: &str, on: &str| {
+        Row::from(board_feed::Row {
+            id: Some(id.into()),
+            state: "open".into(),
+            group: Some(RowGroup {
+                group: ON_HUMAN.into(),
+                reason: "ask".into(),
+                on: on.into(),
+            }),
+            ..Default::default()
+        })
     };
-    let started = Row {
+    let started = Row::from(board_feed::Row {
         id: Some("ar-3".into()),
         state: "doing".into(),
-        ..Row::default()
-    };
+        ..Default::default()
+    });
     let feed = Ok(Feed {
         // One row on Ab2 alone, one on Ab2 and another ask, one on an ask that is not pending;
         // the feed lowercases tags, so `on` names Ab2 as ab2.
