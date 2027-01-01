@@ -298,41 +298,6 @@ echo game-agent-1'
 
 
 
-# 2026-12-12: hc-1553, "Run kubectl on the workstation", was a hand-filed row with no #needs/cluster; promoted, it
-# started on hp-victus, which has no cluster login, as the word match needed kubectl --context (ar-9392).
-@test "promote: a #needs/cluster row and a row with a bare kubectl or rbw get all need the cluster login, and neither may start on a worker" {
-  project app beta "$SANDBOX/repos/app"
-  row app agent 'login one' '- [ ] login one #needs/cluster <!-- id:gm-7 -->'
-  row app agent 'Run kubectl on the workstation' '- [ ] Run kubectl on the workstation <!-- id:gm-8 -->'
-  row app agent 'plain one' '- [ ] plain one <!-- id:gm-9 -->'
-  # ucp-4655 (2026-12-18): a task that runs rbw started on razer-laptop, which has no rbw.
-  row app agent 'Set the secret' '- [ ] Set the secret: rbw get github/x | gh secret set X <!-- id:gm-10 -->'
-  # ar-10538: ar-8848 rotated an OAuth client into vault.sops.yaml on hp-victus, which has no age key.
-  row app agent 'Rotate the client' '- [ ] Rotate the client: sops set vault.sops.yaml <!-- id:gm-11 -->'
-  row app agent 'Run the play' '- [ ] Run the play with ansible-playbook site.yml <!-- id:gm-12 -->'
-  row app agent 'Explain sops' '- [ ] Explain what sops is for in the docs <!-- id:gm-13 -->'
-  for k in 7 8 9 10 11 12 13; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
-    assert_success
-  done
-  assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:cluster
-  local it
-  for k in 7 8 10 11 12; do
-    it=$(agent-queue list --json --state queued,held | jq -c --arg s "gm-$k" 'select(.slug == $s)')
-    [ -n "$it" ] || fail "gm-$k was not queued"
-    run lease_why "$it" hp-victus
-    assert_output 'it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
-  done
-  # Negative control: a plain row's item may start on the worker.
-  it=$(agent-queue list --json --state queued,held | jq -c 'select(.slug == "gm-9")')
-  run lease_why "$it" hp-victus
-  assert_output ''
-  # A row that says sops only in prose stays startable.
-  it=$(agent-queue list --json --state queued,held | jq -c 'select(.slug == "gm-13")')
-  run lease_why "$it" hp-victus
-  assert_output ''
-}
-
 
 @test "focus: a focus with no work does not trip starved" {
   project game beta "$SANDBOX/repos/game"

@@ -265,7 +265,10 @@ load 'fleet_dispatch_reap_ended'
   assert_success
   [ -e "$FLEET_DISPATCH_DIR/host-live/fix-crash" ] || fail "no live mark for a run whose Claude runs in its tmux session: $output"
   [ -e "$FLEET_DISPATCH_DIR/host-live/hand" ] || fail "no live mark for a run whose Claude runs with no tmux session: $output"
-  : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  : > "$NOTES_FIXTURE/tmux.sessions.lab"   # its tmux session is renamed: gone by name, its Claude still running
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "a rename ended a live run: $output"
   rm "$HOME/.claude/sessions/$PPID.json"   # fix-crash's run ends
   run cmd_reap
   assert_success

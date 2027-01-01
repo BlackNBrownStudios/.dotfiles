@@ -152,6 +152,13 @@ mod tests {
             title_of("- [/] #high fix(app): the C# port #of/ar-1 <!-- id:ar-2 -->"),
             "fix(app): the C# port"
         );
+        // The title opens with its type, which the check(alert) readers test for (ar-9021).
+        assert_eq!(
+            title_of(
+                "- [ ] #agent #from/fleet-bench check(alert): x firing #high <!-- id:ar-3 -->"
+            ),
+            "check(alert): x firing"
+        );
     }
 
     #[test]

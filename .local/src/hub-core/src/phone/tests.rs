@@ -252,7 +252,7 @@ fn needs_count_the_rows_home_counts() {
     assert_eq!(home.waiting().count, 3);
     assert_eq!(
         needs[0],
-        "Needs you: 3 (Question 2, Your turn 1, Only you 3, Sessions 1, Decide 0, Parked 0)"
+        "Needs you: 3 (Question 2, Your turn 1, Only you 3, Sessions 1, Parked 0)"
     );
     assert!(needs[1].starts_with("dotfiles 1"), "{}", needs[1]);
 }

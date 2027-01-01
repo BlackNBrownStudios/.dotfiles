@@ -1,9 +1,11 @@
 //! The priority of a row and the rows a task names: what an add reads off the board.
 
+use super::board::{self, Board};
 use super::story::{board_all, board_feed, call, feed_row, Notes};
 use super::{hold, store};
 use agent_core::priority;
 use fleet_base::json;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 // ---------------------------------------------------------------------------------------------
@@ -39,33 +41,53 @@ pub fn row_prio_write(n: &dyn Notes, file: &str, prio: &str) -> Option<String> {
     })
 }
 
-/// row_prios: `{"<board>:<id>": priority}` of each open board row an item in `states` (done aside) works,
-/// one board read of those rows only (the whole board was past the kernel's argument limit), or none
-/// when no item works a row or notes cannot answer. An untagged row reads as the feed gives it. The
-/// feed it read comes second: every row of those ids, which item-list --order writes to its --feed for
-/// a listing's sizes (sizing_join) to reuse.
-pub fn row_prios(n: &dyn Notes, dir: &Path, states: &[&str]) -> Option<(String, String)> {
-    let keys = worked_rows(dir, states);
-    let mut ids: Vec<&str> = Vec::new();
-    for k in &keys {
-        let id = k.rsplit(':').next().unwrap_or_default();
-        if !id.is_empty() && !ids.contains(&id) {
-            ids.push(id);
+/// One `notes board --json --id` read of the rows a listing needs: those its active items work, whose
+/// priority the order takes, and those its queued items take, whose gates hold them (gate::Taken). Only
+/// those rows are asked for: the whole board was past the kernel's argument limit.
+pub struct RowsRead {
+    /// The `<board>:<id>` of each row an item in the listed states works.
+    worked: Vec<String>,
+    /// The feed parsed, and as notes printed it; none when no row was asked for or notes cannot answer.
+    feed: Option<(json::Value, String)>,
+}
+
+impl RowsRead {
+    /// The rows the items in `states` (done aside) work and the row ids `taken`, in one call.
+    pub fn read(n: &dyn Notes, dir: &Path, states: &[&str], taken: &[String]) -> Self {
+        let worked = worked_rows(dir, states);
+        let ids: BTreeSet<&str> = worked
+            .iter()
+            .filter_map(|k| k.rsplit(':').next())
+            .chain(taken.iter().map(String::as_str))
+            .filter(|id| !id.is_empty())
+            .collect();
+        let mut args = vec!["board", "--json"];
+        for id in &ids {
+            args.extend(["--id", id]);
         }
+        let out = (!ids.is_empty()).then(|| call(n, "", &args));
+        let feed = out
+            .filter(|(rc, _)| *rc == 0)
+            .and_then(|(_, out)| Some((json::parse(&out)?, out)));
+        RowsRead { worked, feed }
     }
-    if ids.is_empty() {
-        return None;
+
+    /// `{"<board>:<id>": priority}` of each open row worked. An untagged row reads as the feed gives it.
+    pub fn prios(&self) -> Option<String> {
+        let (feed, _) = self.feed.as_ref()?;
+        Some(prio_object(feed, &self.worked))
     }
-    let mut args = vec!["board", "--json"];
-    for id in &ids {
-        args.extend(["--id", id]);
+
+    /// The rows read, as the gates read them.
+    pub fn board(&self) -> Option<Board> {
+        self.feed.as_ref().map(|(v, _)| board::of_value(v))
     }
-    let (rc, out) = call(n, "", &args);
-    if rc != 0 {
-        return None;
+
+    /// What notes printed, which item-list --order writes to its --feed for a listing's sizes
+    /// (sizing_join) to reuse.
+    pub fn text(&self) -> Option<&str> {
+        self.feed.as_ref().map(|(_, t)| t.as_str())
     }
-    let feed = json::parse(&out)?;
-    Some((prio_object(&feed, &keys), out))
 }
 
 /// The `<board>:<id>` of each row an item in `states` (done aside) names as its `row:` or `from:`, sorted,
@@ -300,35 +322,40 @@ mod tests {
             {"id":"ar-7","project":"other","state":"open","priority":"high"},
             {"id":"ar-6","project":"ar","state":"done","priority":"high"}]}"#;
         let n = Fake::new(&[("board --json", 0, feed)]);
-        let (got, read) = row_prios(&n, &w.dir, &["queued", "running", "done"]).unwrap();
+        let taken = ["ar-9".to_string(), "ar-7".to_string()];
+        let read = RowsRead::read(&n, &w.dir, &["queued", "running", "done"], &taken);
         assert_eq!(
-            got, r#"{"ar:ar-8":"high","ar:ar-7":"urgent"}"#,
+            read.prios().unwrap(),
+            r#"{"ar:ar-8":"high","ar:ar-7":"urgent"}"#,
             "a lifted row at its lift"
         );
-        assert_eq!(read, feed, "the feed it read, whole");
+        assert_eq!(read.text(), Some(feed), "the feed it read, whole");
+        assert_eq!(read.board().unwrap().rows.len(), 5, "the gates' rows");
         assert_eq!(
-            n.count("|board --json --id ar-7 --id ar-8"),
+            n.count("|board --json --id ar-7 --id ar-8 --id ar-9"),
             1,
-            "{:?}",
+            "both sets in one read, each id once: {:?}",
             n.calls
         );
         assert_eq!(
-            row_prios(&n, &w.dir, &["done"]),
+            RowsRead::read(&n, &w.dir, &["done"], &[]).prios(),
             None,
             "done items work no row"
         );
         let down = Fake::new(&[("board", 1, "")]);
-        assert_eq!(row_prios(&down, &w.dir, &["queued"]), None);
+        let read = |n: &Fake| RowsRead::read(n, &w.dir, &["queued"], &[]);
+        assert_eq!(read(&down).prios(), None);
+        assert!(
+            read(&down).board().is_none(),
+            "an unread board, never an empty one"
+        );
         let empty = Fake::new(&[("board", 0, r#"{"rows":[]}"#)]);
-        assert_eq!(row_prios(&empty, &w.dir, &["queued"]).unwrap().0, "{}");
+        assert_eq!(read(&empty).prios().unwrap(), "{}");
         // ar-4885: a #normal row is normal, the queue's own word, never mapped to high.
         let normal =
             r#"{"rows":[{"id":"ar-7","project":"ar","state":"open","priority":"normal"}]}"#;
         let n = Fake::new(&[("board", 0, normal)]);
-        assert_eq!(
-            row_prios(&n, &w.dir, &["queued"]).unwrap().0,
-            r#"{"ar:ar-7":"normal"}"#
-        );
+        assert_eq!(read(&n).prios().unwrap(), r#"{"ar:ar-7":"normal"}"#);
     }
 
     #[test]

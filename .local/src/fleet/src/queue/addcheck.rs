@@ -6,7 +6,9 @@
 
 use super::owners::{self, Ask, Item};
 use super::{hold, store};
-use fleet_base::{clock, json};
+use crate::row_tags;
+use fleet_base::clock;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 /// An add refused for a board row another live item works (AQ_EX_OWNED).
@@ -269,65 +271,36 @@ pub fn unread(q: &Checks, steps: &[Step]) -> Said {
     steps.first().map_or_else(Said::default, |s| s.unread(q))
 }
 
-/// The seconds of an ISO time a notes log event or an item header holds, fractional seconds cut.
-fn ts_epoch(s: &str) -> Option<i64> {
-    let s = s.trim();
-    match s.get(19..) {
-        Some(rest) if rest.starts_with('.') => {
-            let zone = rest[1..].trim_start_matches(|c: char| c.is_ascii_digit());
-            clock::iso_epoch(&format!("{}{zone}", &s[..19]))
-        }
-        _ => clock::iso_epoch(s),
-    }
-}
-
-/// The `ts` value of each JSON record in `out` (`jq -r .ts` over `notes log --json`'s lines).
-fn log_times(out: &str) -> impl Iterator<Item = String> + '_ {
-    out.lines()
-        .filter_map(|l| Some(json::parse(l)?.get("ts")?.as_str()?.to_string()))
-}
-
-/// reopened: 0 when the notes log shows `<board>:<key>` reopened at or after `finished`, 1 when it
-/// shows none, 2 when `finished` is empty or unread or the log cannot be read. `log` runs `notes`
-/// with its args and answers its exit and stdout. A `done` event is no proof of a close (ar-6517);
-/// a row flipped open by hand in nvim writes no event, so it reads 1.
-pub fn reopened(
-    row: &str,
-    finished: &str,
-    profile: &str,
-    now: i64,
-    log: impl FnOnce(&[&str]) -> (i32, String),
-) -> i32 {
+/// reopened: 0 when the board row `<board>:<key>` in `feed` (a `notes board --json` answer, its
+/// `rows` and `done`) carries a `reopened:` stamp (row_tags::reopened_at) at or after `finished`, 1
+/// when it carries none or the feed has no such row, 2 when `finished` is empty or unread or the
+/// feed could not be read (`None`). The stamp is in the shared store, so a reopen made on another
+/// host reads here too, where its log event did not (ar-13032). A `done` stamp is no proof of a
+/// close (ar-6517); a row flipped open by hand in nvim carries no stamp, so it reads 1.
+pub fn reopened(feed: Option<&Value>, row: &str, finished: &str) -> i32 {
     let Some(since) = (!finished.is_empty())
         .then(|| clock::iso_epoch(finished))
         .flatten()
     else {
         return 2;
     };
-    let days = (now - since) / 86400 + 2;
-    let (board, key) = row.split_once(':').unwrap_or((row, row));
-    let days = days.to_string();
-    let mut args = Vec::new();
-    if !profile.is_empty() {
-        args.extend(["--profile", profile]);
-    }
-    args.extend([
-        "log",
-        "--project",
-        board,
-        "--id",
-        key,
-        "--action",
-        "reopened",
-        "--days",
-        &days,
-        "--json",
-    ]);
-    let (rc, out) = log(&args);
-    if rc != 0 {
+    let Some(feed) = feed else {
         return 2;
-    }
-    if log_times(&out).any(|t| ts_epoch(&t).unwrap_or(0) >= since) {
+    };
+    let (board, key) = row.split_once(':').unwrap_or(("", row));
+    let at = ["rows", "done"]
+        .iter()
+        .flat_map(|k| feed.at(k).items())
+        .filter(|r| {
+            (board.is_empty() || r.at("project").as_str() == Some(board))
+                && r.at("id")
+                    .as_str()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(key))
+        })
+        .map(row_tags::reopened_at)
+        .max()
+        .unwrap_or(0);
+    if at > 0 && at >= since {
         0
     } else {
         1
@@ -344,14 +317,14 @@ fn pr_part(f: &Path) -> String {
 /// finished_ok: why an add of `slug` is refused as work that already finished ok, or `None`. The
 /// slug's newest item closed ok (and, when `text` is given, its task opens with the same line), or a
 /// promote's board row (`from` is `board:<board>:<key>`) has a newest item that closed ok; a row
-/// reopened on the notes log since that close (`reopened`) is new work.
+/// reopened since that close (`reopened`) is new work.
 // gate: aq-finished-ok
 pub fn finished(
     dir: &Path,
     slug: &str,
     text: &str,
     from: &str,
-    mut reopened: impl FnMut(&str, &str, &str) -> i32,
+    mut reopened: impl FnMut(&str, &str) -> i32,
 ) -> Option<String> {
     let row = from.strip_prefix("board:").unwrap_or("");
     let h = |f: &Path, k: &str| store::header(f, k).unwrap_or_default();
@@ -373,7 +346,7 @@ pub fn finished(
         let same = text.is_empty() || hold::body(&f).split('\n').next() == text.split('\n').next();
         if h(&f, "status") == "ok"
             && same
-            && (row.is_empty() || reopened(row, &h(&f, "finished"), &h(&f, "profile")) != 0)
+            && (row.is_empty() || reopened(row, &h(&f, "finished")) != 0)
         {
             return Some(format!(
                 "{slug} already finished ok ({}{}): pass --repeat to queue it again as new work",
@@ -386,7 +359,7 @@ pub fn finished(
         return None;
     }
     let f = owners::row_last_done(dir, row)?;
-    if h(&f, "status") != "ok" || reopened(row, &h(&f, "finished"), &h(&f, "profile")) == 0 {
+    if h(&f, "status") != "ok" || reopened(row, &h(&f, "finished")) == 0 {
         return None;
     }
     Some(format!(
@@ -457,6 +430,7 @@ pub fn named_row(title: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::json;
     use fleet_base::test_util::Scratch;
 
     fn item(head: &str) -> Item {
@@ -596,49 +570,50 @@ mod tests {
     }
 
     #[test]
-    fn reopened_reads_the_log_since_the_close() {
-        let at = clock::iso_epoch("2026-12-01T00:00:00Z").unwrap();
-        let log = |out: &'static str, rc: i32| {
-            move |a: &[&str]| {
-                assert_eq!(a[..3], ["--profile", "home", "log"]);
-                assert!(a.contains(&"ar-1") && a.contains(&"4"));
-                (rc, out.to_string())
-            }
+    fn reopened_reads_the_rows_marker_since_the_close() {
+        let feed = |list: &str, marker: &str| {
+            json::parse(&format!(
+                r#"{{"{list}":[{{"project":"other","id":"ar-1","marker":"reopened:2026-12-02T00:00:00Z"}},{{"project":"ar","id":"AR-1","marker":"id:ar-1 {marker}"}}]}}"#
+            ))
         };
-        let now = at + 2 * 86400;
-        let after = "{\"ts\":\"2026-12-01T00:00:01.5Z\",\"action\":\"reopened\"}";
+        let closed = "2026-12-01T00:00:00Z";
+        let at =
+            |list: &str, marker: &str| reopened(feed(list, marker).as_ref(), "ar:ar-1", closed);
         assert_eq!(
-            reopened(
-                "ar:ar-1",
-                "2026-12-01T00:00:00Z",
-                "home",
-                now,
-                log(after, 0)
-            ),
-            0
-        );
-        let before = "{\"ts\": \"2026-11-30T23:59:59-00:00\"}\n{\"action\":\"reopened\"}";
-        assert_eq!(
-            reopened(
-                "ar:ar-1",
-                "2026-12-01T00:00:00Z",
-                "home",
-                now,
-                log(before, 0)
-            ),
-            1
+            at("rows", "reopened:2026-12-01T00:00:01Z"),
+            0,
+            "reopened after the close"
         );
         assert_eq!(
-            reopened(
-                "ar:ar-1",
-                "2026-12-01T00:00:00Z",
-                "home",
-                now,
-                log(after, 2)
-            ),
-            2
+            at("done", "reopened:2026-12-01T00:00:00Z done:2026-12-01"),
+            0,
+            "closed again by hand"
         );
-        assert_eq!(reopened("ar:ar-1", "", "home", now, |_| unreachable!()), 2);
+        assert_eq!(
+            at("rows", "reopened:2026-11-30T23:59:59Z"),
+            1,
+            "a reopen before the close"
+        );
+        assert_eq!(
+            at("rows", "run:1231"),
+            1,
+            "never reopened; the other board's row is not this one"
+        );
+        assert_eq!(
+            reopened(json::parse(r#"{"rows":[]}"#).as_ref(), "ar:ar-1", closed),
+            1,
+            "no such row"
+        );
+        assert_eq!(
+            reopened(None, "ar:ar-1", closed),
+            2,
+            "the board could not be read"
+        );
+        assert_eq!(
+            reopened(feed("rows", "").as_ref(), "ar:ar-1", ""),
+            2,
+            "no close time"
+        );
     }
 
     #[test]
@@ -651,7 +626,7 @@ mod tests {
             "status: ok\nfinished: 2026-12-01T00:00:00Z\npr: o/r#7\nrow: ar:ar-1\n",
             "ship it\n",
         );
-        let none = |_: &str, _: &str, _: &str| 1;
+        let none = |_: &str, _: &str| 1;
         assert_eq!(
             finished(d, "landed", "", "", none).as_deref(),
             Some("landed already finished ok (2026-12-01T00:00:00Z, PR o/r#7): pass --repeat to queue it again as new work")
@@ -666,7 +641,7 @@ mod tests {
             Some("ar:ar-1 already finished ok on its own item landed (2026-12-01T00:00:00Z, PR o/r#7): pass --repeat to queue it again as new work")
         );
         assert_eq!(
-            finished(d, "new", "", "board:ar:ar-1", |_, _, _| 0),
+            finished(d, "new", "", "board:ar:ar-1", |_, _| 0),
             None,
             "reopened since: new work"
         );
@@ -684,7 +659,7 @@ mod tests {
             "status: failed\nfinished: 2026-12-30T15:57:45Z\n",
             "check(deploy): x\n",
         );
-        let none = |_: &str, _: &str, _: &str| 1;
+        let none = |_: &str, _: &str| 1;
         assert_eq!(
             finished(d, step, "check(deploy): edited", "item:ar-1", none).as_deref(),
             Some("after-deploy-7619-102672d-dotfiles already ran (failed 2026-12-30T15:57:45Z): an After deploy: step runs once a merge, a failed one is its -fix session's; pass --repeat to run it again")
