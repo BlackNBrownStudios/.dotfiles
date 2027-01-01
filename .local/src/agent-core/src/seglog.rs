@@ -1,0 +1,289 @@
+//! An append-only log of the `~/.agent` store kept as segments, so a sync commits one small file and
+//! not the whole log again. The log callers name by its one-file path, `<dir>/<name>.<ext>`, lives in
+//! `<dir>/<name>.d/`: each machine appends to its own `live-<host>.<ext>`, and the append that finds
+//! the live file at the cap ([`cap_bytes`]) first renames it to `<epoch ms>-<host>.<ext>`, a sealed
+//! segment that never changes again. No file has two machines writing it, so none needs a union merge.
+//!
+//! [`Log::read`] is the one read path: the one-file path first when it is still there (a peer on
+//! older code writes it, and a log not yet moved has nothing else), then the sealed segments by the
+//! time they were sealed, then the live files. Lines are in order within a machine, not across
+//! machines: a reader that needs one order sorts by the line's own stamp.
+//!
+//! Shell and Python reach it as `agent-core seglog` (fleet's `core_cli/seglog.rs`).
+
+use std::fs::{self, File};
+use std::io::{Error, ErrorKind, Result};
+use std::path::{Path, PathBuf};
+
+use crate::files::Mode;
+
+const LIVE: &str = "live-";
+
+/// The size at which a live segment is sealed: `seglog.cap_bytes` of the store registry
+/// (`.config/agent-stores/stores.json`), which is built in.
+pub fn cap_bytes() -> u64 {
+    crate::store::registry()["seglog"]["cap_bytes"]
+        .as_u64()
+        .expect("stores.json has seglog.cap_bytes (the_registry_has_a_cap)")
+}
+
+/// One log, named by its one-file path.
+pub struct Log {
+    single: PathBuf,
+    dir: PathBuf,
+    ext: String,
+}
+
+impl Log {
+    /// The log `<dir>/<name>.<ext>`; an error for a path with no name or no extension.
+    pub fn at(single: &Path) -> Result<Log> {
+        let ext = single.extension().and_then(|e| e.to_str());
+        let Some(ext) = ext.filter(|e| !e.is_empty()) else {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!("{} is no <name>.<ext> log path", single.display()),
+            ));
+        };
+        Ok(Log {
+            single: single.to_path_buf(),
+            dir: single.with_extension("d"),
+            ext: ext.to_string(),
+        })
+    }
+
+    /// `text` added to `host`'s live segment as whole lines (a missing last newline is added),
+    /// sealing the segment first when it holds `cap` bytes or more. The log's directory is made when
+    /// missing; the store directory it sits in is the caller's to make.
+    pub fn append(&self, host: &str, text: &str, cap: u64) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let live = self.live(host)?;
+        let _lock = self.lock_to_write()?;
+        if fs::metadata(&live).is_ok_and(|m| m.len() >= cap) {
+            self.seal(&live, host)?;
+        }
+        let nl = if text.ends_with('\n') { "" } else { "\n" };
+        crate::files::append(&live, format!("{text}{nl}"))
+    }
+
+    /// Every line of the log, on every machine, in the order the module doc gives. `NotFound` when
+    /// neither the one-file path nor the segments are there.
+    pub fn read(&self) -> Result<String> {
+        // Shared, so no seal renames a file between the listing and its read.
+        let _lock = match self.lock(Mode::Shared) {
+            Err(e) if e.kind() == ErrorKind::NotFound => match fs::read_to_string(&self.single) {
+                // Both gone: adopted between the two looks, or no log at all, which this lock says.
+                Err(e) if e.kind() == ErrorKind::NotFound => self.lock(Mode::Shared)?,
+                whole => return whole,
+            },
+            lock => lock?,
+        };
+        let mut out = crate::files::read_or_empty(&self.single)?;
+        for name in self.segments()? {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&fs::read_to_string(self.dir.join(name))?);
+        }
+        Ok(out)
+    }
+
+    /// Move the one-file log into a sealed segment of `host`, whatever its size; false when there is
+    /// no such file. Git stores the same blob under the new name, so the move costs the store nothing.
+    /// It is sealed as of now: adopt a log before its first segment is sealed, and its lines stay first.
+    pub fn adopt(&self, host: &str) -> Result<bool> {
+        self.live(host)?;
+        if !self.single.is_file() {
+            return Ok(false);
+        }
+        let _lock = self.lock_to_write()?;
+        match self.seal(&self.single, host) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            r => r.map(|()| true),
+        }
+    }
+
+    /// `host`'s live segment; an error for a host that cannot be part of a file name.
+    fn live(&self, host: &str) -> Result<PathBuf> {
+        if host.is_empty() || host.contains('/') {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!("'{host}' is no host name to keep a log segment under"),
+            ));
+        }
+        Ok(self.dir.join(format!("{LIVE}{host}.{}", self.ext)))
+    }
+
+    /// `file` made `host`'s newest sealed segment. The caller holds the write lock.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a whole log file to its sealed name"
+    )]
+    fn seal(&self, file: &Path, host: &str) -> Result<()> {
+        fs::rename(file, self.next_sealed(host)?)
+    }
+
+    /// The name of the next sealed segment of `host`: now, or past its newest one when the clock has
+    /// not moved on from that, so a seal never lands on a segment and a machine's stay in order.
+    fn next_sealed(&self, host: &str) -> Result<PathBuf> {
+        let tail = format!("-{host}.{}", self.ext);
+        let newest = self
+            .segments()?
+            .iter()
+            .filter_map(|n| n.strip_suffix(&tail)?.parse::<u128>().ok())
+            .max();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let at = newest.map_or(now, |n| now.max(n + 1));
+        Ok(self.dir.join(format!("{at:013}{tail}")))
+    }
+
+    /// The segments' file names, sealed ones by stamp, then the live ones.
+    fn segments(&self) -> Result<Vec<String>> {
+        let dot_ext = format!(".{}", self.ext);
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&self.dir)? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            if name.ends_with(&dot_ext) && !name.starts_with('.') {
+                names.push(name);
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    fn lock_to_write(&self) -> Result<File> {
+        match fs::create_dir(&self.dir) {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => Err(e),
+            _ => self.lock(Mode::Exclusive),
+        }
+    }
+
+    /// The flock on the log's directory itself, so the store gets no lock file to commit. Held until
+    /// the returned file drops.
+    fn lock(&self, mode: Mode) -> Result<File> {
+        let dir = File::open(&self.dir)?;
+        match mode {
+            Mode::Shared => dir.lock_shared()?,
+            Mode::Exclusive => dir.lock()?,
+        }
+        Ok(dir)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    fn log(d: &Scratch) -> Log {
+        Log::at(&d.join("watch.log")).unwrap()
+    }
+
+    #[test]
+    fn the_registry_has_a_cap() {
+        assert!(cap_bytes() > 0);
+    }
+
+    #[test]
+    fn a_live_segment_at_the_cap_is_sealed_and_never_written_again() {
+        let d = Scratch::new("seglog-seal");
+        let l = log(&d);
+        l.append("razer", "one\n", 4).unwrap();
+        assert_eq!(l.segments().unwrap(), ["live-razer.log"]);
+        l.append("razer", "two", 4).unwrap();
+        let names = l.segments().unwrap();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names[0].ends_with("-razer.log") && names[1] == "live-razer.log");
+        let sealed = d.join("watch.d").join(&names[0]);
+        assert_eq!(fs::read_to_string(&sealed).unwrap(), "one\n");
+        l.append("razer", "three\n", 99).unwrap();
+        assert_eq!(fs::read_to_string(&sealed).unwrap(), "one\n");
+        assert_eq!(l.read().unwrap(), "one\ntwo\nthree\n");
+    }
+
+    #[test]
+    fn seals_within_one_clock_tick_keep_every_line_in_order() {
+        let d = Scratch::new("seglog-tick");
+        let l = log(&d);
+        let want: String = (0..50).map(|i| format!("{i}\n")).collect();
+        for line in want.lines() {
+            l.append("razer", line, 1).unwrap();
+        }
+        assert_eq!(l.segments().unwrap().len(), 50);
+        assert_eq!(l.read().unwrap(), want);
+    }
+
+    #[test]
+    fn a_read_spans_the_old_file_and_every_machines_segments() {
+        let d = Scratch::new("seglog-span");
+        let l = log(&d);
+        // The old file's last line was cut short: the next segment still starts a line of its own.
+        fs::write(d.join("watch.log"), "old\ntorn").unwrap();
+        l.append("razer", "r1", 1).unwrap();
+        l.append("razer", "r2", 1).unwrap();
+        l.append("ctl", "c1", 1).unwrap();
+        fs::write(d.join("watch.d/.live-x.log"), "not a segment\n").unwrap();
+        assert_eq!(l.read().unwrap(), "old\ntorn\nr1\nc1\nr2\n");
+    }
+
+    #[test]
+    fn an_unmoved_log_reads_whole_and_a_missing_one_is_not_found() {
+        let d = Scratch::new("seglog-unmoved");
+        let l = log(&d);
+        assert_eq!(l.read().unwrap_err().kind(), ErrorKind::NotFound);
+        fs::write(d.join("watch.log"), "old\n").unwrap();
+        assert_eq!(l.read().unwrap(), "old\n");
+        assert!(!d.join("watch.d").exists(), "a read makes nothing");
+    }
+
+    #[test]
+    fn adopt_moves_the_old_file_into_a_sealed_segment_once() {
+        let d = Scratch::new("seglog-adopt");
+        let l = log(&d);
+        assert!(!l.adopt("razer").unwrap());
+        assert!(
+            !d.join("watch.d").exists(),
+            "nothing to adopt, nothing made"
+        );
+        fs::write(d.join("watch.log"), "old\n").unwrap();
+        assert!(l.adopt("razer").unwrap());
+        assert!(!l.adopt("razer").unwrap());
+        assert!(!d.join("watch.log").exists());
+        l.append("razer", "new", 1).unwrap();
+        assert_eq!(l.read().unwrap(), "old\nnew\n");
+    }
+
+    #[test]
+    fn appends_from_many_threads_lose_no_line_across_seals() {
+        let d = Scratch::new("seglog-threads");
+        std::thread::scope(|s| {
+            for t in 0..8 {
+                let l = log(&d);
+                s.spawn(move || {
+                    for i in 0..25 {
+                        l.append("razer", &format!("{t}-{i}"), 20).unwrap();
+                        l.read().unwrap();
+                    }
+                });
+            }
+        });
+        let all = log(&d).read().unwrap();
+        let lines: std::collections::BTreeSet<&str> = all.lines().collect();
+        assert_eq!((all.lines().count(), lines.len()), (200, 200));
+    }
+
+    #[test]
+    fn a_path_or_host_that_names_no_segment_is_refused() {
+        let d = Scratch::new("seglog-refuse");
+        assert!(Log::at(&d.join("watch")).is_err());
+        for host in ["", "a/b"] {
+            let e = log(&d).append(host, "x", 1).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::InvalidInput);
+        }
+        let gone = Log::at(&d.join("no-store/watch.log")).unwrap();
+        assert!(gone.append("razer", "x", 1).is_err(), "no store is made");
+    }
+}
