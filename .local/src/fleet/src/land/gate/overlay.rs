@@ -602,7 +602,27 @@ impl<'a> Trees<'a> {
         if rev != self.base {
             return format!("re-run agent-land once tests.yml has built the head and, for a head behind {}, its tip", self.c.onto());
         }
-        self.base_run()
+        let (run, green) = self.base_run();
+        if green {
+            run
+        } else {
+            format!("{run}{}", self.ci_gate())
+        }
+    }
+
+    /// The queue gate that holds the item until main has a green build of the base tip, for a session that will not wait:
+    /// its question to the human would only wait on that build (`ask/heldwait`). Empty on any other base, since a ci gate
+    /// reads main's builds only.
+    fn ci_gate(&self) -> String {
+        if self.c.base != "main" {
+            return String::new();
+        }
+        let slug = if self.c.item.is_empty() {
+            "<slug>"
+        } else {
+            self.c.item.as_str()
+        };
+        format!("; to wait without a session, `agent-queue return {slug} --why \"main has no build\" --gate ci/{}/tests.yml/{}`", self.conf.repo, self.base)
     }
 
     /// A tests.yml run on the base branch, which builds its tip: the newest run on the branch at the tip that is not a
@@ -610,8 +630,9 @@ impl<'a> Trees<'a> {
     /// Any event counts, so a schedule run or main-fronts.yml's dispatch already building main's tip is named, never
     /// doubled; a merge_group run is never on main's tip until it passed. A green one that still fits nothing (its
     /// fleet-bin expired, another arch) is named with a rerun, never answered with another dispatch, so a re-run of
-    /// agent-land never starts a second suite on one tip (ar-12958 review).
-    fn base_run(&self) -> String {
+    /// agent-land never starts a second suite on one tip (ar-12958 review). The flag: that run is green, so a gate on
+    /// main's build would hold nothing.
+    fn base_run(&self) -> (String, bool) {
         let (repo, branch, tip) = (&self.conf.repo, &self.c.base, cut(&self.base));
         let start = format!("gh workflow run tests.yml -R {repo} --ref {branch}");
         let building = || {
@@ -619,9 +640,10 @@ impl<'a> Trees<'a> {
         };
         let newest = match newest_run(repo, branch, &self.base) {
             Ok(run) => run,
-            Err(e) => return format!("reading the tests.yml runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
+            Err(e) => return (format!("reading the tests.yml runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"), false),
         };
-        match newest {
+        let green = matches!(&newest, Some((_, status, conclusion)) if status == "completed" && conclusion == "success");
+        let run = match newest {
             Some((id, status, _)) if status != "completed" => {
                 // One that kept its build already fits nothing here, and its end brings no other.
                 if !kept_bin(repo, &id) {
@@ -638,7 +660,8 @@ impl<'a> Trees<'a> {
                 }
                 Err(e) => format!("starting tests.yml on {branch} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
             },
-        }
+        };
+        (run, green)
     }
 
     /// Run ID's agent-core, downloaded once a gate, and its fleet-bin.ids, when it was built for this machine and runs.
@@ -1067,6 +1090,7 @@ mod limited;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git as sh;
 
     fn set(lines: &[&str]) -> BTreeSet<String> {
         lines.iter().map(|l| l.to_string()).collect()
@@ -1129,21 +1153,13 @@ mod tests {
         assert!(new_reds(&set(&["s: old"]), &set(&["s: old"])).is_empty());
     }
 
-    fn sh(dir: &str, args: &[&str]) -> String {
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        let mut all = vec!["-C", dir];
-        all.extend(id);
-        all.extend(args);
-        git(&all).unwrap()
-    }
-
     /// An origin and a clone of it on a PR branch that rewrites the file main has; the gate fetches in process.
     fn waiting(name: &str) -> (fleet_base::test_util::Scratch, String, Ctx) {
         let s = fleet_base::test_util::Scratch::new(name);
         let top = s.0.to_string_lossy().to_string();
         let (origin, work) = (format!("{top}/origin"), format!("{top}/work"));
-        git(&["init", "-q", "--bare", "-b", "main", &origin]).unwrap();
-        git(&["clone", "-q", &origin, &work]).unwrap();
+        sh(&s.0, &["init", "-q", "--bare", "-b", "main", &origin]);
+        sh(&s.0, &["clone", "-q", &origin, &work]);
         std::fs::write(format!("{work}/f"), "a\n").unwrap();
         sh(&work, &["add", "f"]);
         sh(&work, &["commit", "-qm", "base"]);
@@ -1166,10 +1182,10 @@ mod tests {
     fn main_moves(s: &fleet_base::test_util::Scratch) {
         let top = s.0.to_string_lossy().to_string();
         let other = format!("{top}/other");
-        git(&["clone", "-q", &format!("{top}/origin"), &other]).unwrap();
+        sh(&s.0, &["clone", "-q", &format!("{top}/origin"), &other]);
         std::fs::write(format!("{other}/f"), "x\n").unwrap();
         sh(&other, &["commit", "-qam", "main moves"]);
-        sh(&other, &["push", "-q", "origin", "HEAD:main"]);
+        sh(&*other, &["push", "-q", "origin", "HEAD:main"]);
     }
 
     #[test]
@@ -1177,11 +1193,11 @@ mod tests {
         let (s, work, c) = waiting("overlay-private-behind");
         let top = s.0.display().to_string();
         let other = format!("{top}/other");
-        git(&["clone", "-q", &format!("{top}/origin"), &other]).unwrap();
+        sh(&s.0, &["clone", "-q", &format!("{top}/origin"), &other]);
         std::fs::write(format!("{other}/g"), "fixed\n").unwrap();
         sh(&other, &["add", "g"]);
         sh(&other, &["commit", "-qm", "main fixes a row"]);
-        sh(&other, &["push", "-q", "origin", "HEAD:main"]);
+        sh(&*other, &["push", "-q", "origin", "HEAD:main"]);
         sh(&work, &["fetch", "-q", "origin"]);
         let main = sh(&work, &["rev-parse", "origin/main"]);
         let conf = super::flow::conf(&work, "", s.0.join("cache"));

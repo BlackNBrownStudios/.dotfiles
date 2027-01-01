@@ -1,12 +1,13 @@
 # An ask with a check is answered once the check passes
 
-A machine wait is a question or gate that its check will answer, so it asks no person (`agent-core::asks::Ask::machine_wait`). Needs you, Decisions and their pager leave it out while its check keeps running, and the board shows it as planned.
+An ask that only waits on a machine is refused, exit 2, by `post` and by `agent-ask check` (`.local/src/fleet/src/ask/heldwait.rs`): a question or gate that asks to resume, retry, land or push the asker's own work once a hold lifts, a PR merges, a CI run ends or another row lands. The refusal prints the command that sends the item back to wait there, and dispatch starts it again when the wait ends:
 
-These stay with the human, check or not: an approval, an audit, a setting change, an ask the judge sent to them, a physical act or a credential (a check on one only observes that it is done), and an ask the check could not settle even once it passes. The due pass finds that last kind and writes the reason on the ask as `check_left:`, dropping the line when it no longer holds.
+- a PR's merge: the gate tag `pr/<owner>/<repo>/<N>`
+- a green build of main: the gate tag `ci/<owner>/<repo>/<workflow file>/<sha>`
+- another row's work, or a file it puts on main: the gate tag `after/<row id>`
+- a hold: back in the queue behind that hold
 
-A machine wait is late once it has waited longer than the p99 of the asks their check has settled. The due pass marks it `check_late: true`; it is then stuck on the board and back in Needs you, since its check may be wrong and never pass. With no settled ask to measure, none is late.
-
-On a board row, anything only a person clears (their answer, a secret, a hold they set) is shown before a machine wait. A session with a dialog open is listed for that dialog whatever checks its asks carry.
+An ask that needs a person posts whatever its check reads: a physical act, a credential, an approval, a setting or a real choice. Its first option names that act (`fix`, `merge`, `ship`), or its question says "you". Why: the human answered ask XQIhlH on 2026-12-31 that the queue should wait for a merge or a build (ar-13254). A machine wait the refusal does not know still posts and is listed to the human; add its shape to `heldwait.rs`.
 
 An ask that waits on an act (a login, a key restored, a host back) can carry the proof that the act is done: `check:`, a command that exits 0 once it is, run on the ask's `host:`. `post --check '<cmd>'` gives it one (one line, run with `bash -c`) and refuses the ask while the check already passes here: rerun the step that failed, and if it still fails, find the real cause. `agent-ask check <id> '<cmd>'` gives a pending ask one later, from the machine it should run on, and answers it at once when it passes: the asker that finds the act done gives that proof, never only a `recommend` why, which is a claim no pass re-runs.
 

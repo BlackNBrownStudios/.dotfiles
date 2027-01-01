@@ -477,7 +477,7 @@ fn check_recommend(options: &str, recommend: &str, why: &str) -> Res<()> {
     Ok(())
 }
 
-/// A gate that only waits on a machine is refused, with a check or without one (`heldwait`).
+/// An ask that only waits on a machine is refused, with a check or without one (`heldwait`).
 fn machine_wait(p: &Post) -> Res<()> {
     let wait = heldwait::Wait {
         kind: &p.kind,
@@ -487,11 +487,8 @@ fn machine_wait(p: &Post) -> Res<()> {
         blocker: &p.blocker,
         check: &p.check,
     };
-    match wait.belongs() {
-        Some(home) => no(
-            &format!("agent-ask post: this asks the human nothing, it waits on a machine. That wait is {home}. If only the human can end it, ask them for that act."),
-            EX_BAD_CALL,
-        ),
+    match wait.refusal("post") {
+        Some(why) => no(&why, EX_BAD_CALL),
         None => Ok(()),
     }
 }

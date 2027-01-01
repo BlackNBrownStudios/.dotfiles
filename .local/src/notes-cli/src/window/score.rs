@@ -103,8 +103,8 @@ pub(super) fn slip(cut: NaiveDate, day: NaiveDate, late: &str, ok: &str) -> Stri
 /// The score a cut writes: the counts, then the window's due day and the human's target
 /// (when one was promised for this version) against the day it was cut. A cut of a window that
 /// committed rows and delivered none of them, or carried more than it delivered, did not ship
-/// the promise, so its target reads `not shipped`, plus the days when it was also late (ar-3641:
-/// v0.5.3 delivered 1 of 71 and read `met`). A dropped row is a scope cut, not a carried promise.
+/// the promise, so its target reads `not shipped`, plus the days when it was also late. A dropped
+/// row is a scope cut, not a carried promise.
 pub(super) fn cut_line(
     snap: &Snapshot,
     t: &Tally,
@@ -234,7 +234,7 @@ pub(crate) fn open(dir: &Path, cur: V, ix: &Index) -> Option<OpenWindow> {
 /// version (its committed rows and every interrupt that entered; a row re-aimed later is that
 /// version's), and the interrupt rows that entered, open or shipped, its only scope growth.
 /// `None` when it has no snapshot. What `projects::TargetWork` weighs for the open version in
-/// place of its whole sheet (ar-3540).
+/// place of its whole sheet.
 pub(crate) fn promise(dir: &Path, cur: V, ix: &Index) -> Option<(u32, Vec<String>)> {
     let snap = read(dir, cur)?;
     let rows = rows_for(dir, cur, ix, &snap);
