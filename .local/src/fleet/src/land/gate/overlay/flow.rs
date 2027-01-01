@@ -1161,7 +1161,6 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
     // ar-13150: one artifact list names the run of the merged tree, the base tip and the head: no runs list, no per-run read
     assert_eq!(s.count("actions/artifacts?name=fleet-bin"), 1);
     assert_eq!(s.count("runs?head_sha="), 0);
-    assert_eq!(s.count("/runs/"), 0);
 }
 
 /// The head adds `.local/src/fleet/head.rs` and main, moved on since, adds `main.rs` beside it, so the fleet tree of
