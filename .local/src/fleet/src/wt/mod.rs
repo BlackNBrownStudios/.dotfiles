@@ -5,8 +5,9 @@
 //! reaped ([`state`]), with the queue's claim on it ([`claim`]); the picker's
 //! rows ([`rows`]), slots and locks ([`slots`]), recycling a tree ([`recycle`]) and reaching a
 //! session ([`pane`]); `wt new` itself ([`new`]); reap and revive ([`reap`]), archive bundles
-//! ([`archive`]), done and gc ([`done`]) and the `wt` binary's verbs and picker ([`cli`]). What a run
-//! carries between them is one value ([`run::Run`]). The bats reach the plumbing as
+//! ([`archive`]), done and gc ([`done`]), the `wt` binary's verbs and picker ([`cli`]) and Claude's
+//! worktree hooks ([`hook`]). What a run carries between them is one value ([`run::Run`]). The bats
+//! reach the plumbing as
 //! `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
 
 pub mod archive;
@@ -14,6 +15,7 @@ pub mod claim;
 pub mod cli;
 pub mod clone;
 pub mod done;
+pub mod hook;
 pub mod merged;
 pub mod new;
 pub mod orphans;

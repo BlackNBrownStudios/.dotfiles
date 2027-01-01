@@ -26,3 +26,4 @@ verb agent-core:project:work-machine  # private: .config/agentctl/QUEUE.md, the 
 verb agent-core:prompt:render  # private: .local/bin/agentctl-dream
 verb agent-core:prompt:vars  # private: .local/bin/agentctl-dream
 verb agent-core:seglog:adopt  # run by hand once a store: the After deploy steps of ar-13263 and ar-13264 adopt each old one-file log with it
+verb agent-core:telemetry:launch  # dynamic: the claude_telemetry_launch function that `agent-core telemetry env` prints calls it, for .ai-rc

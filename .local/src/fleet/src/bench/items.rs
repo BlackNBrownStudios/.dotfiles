@@ -1,7 +1,6 @@
 //! What the skills and landed reports (and the models report after them) read of a done queue
 //! item: its session ids, the PRs it names, and what the outcome rows of its sessions say of
-//! those PRs. fleet-bench's JQ_LIB `sids`, `landed`, `rated` and `ep`, and core.sh's
-//! outcomes_by_session, as one home.
+//! those PRs. The one home of those rules.
 
 use crate::queue;
 use fleet_base::clock;
@@ -196,7 +195,7 @@ pub fn red_again(outcome: &Value) -> bool {
 /// The verb and flags of every queue listing bench reads.
 pub const LISTING: [&str; 3] = ["list", "--json", "--cached"];
 
-/// The command line of the read `words`, `queue_view <args...>` (core.sh queue_view): the name a
+/// The command line of the read `words`, `queue_view <args...>`: the name a
 /// chain count keeps its one listing under in the read cache.
 pub fn listing_line(words: &[String]) -> Vec<String> {
     std::iter::once(queue::TOOL.name)

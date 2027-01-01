@@ -9,8 +9,7 @@ description: >-
   first-parent commit that has them, with a warning; a merge base, a commit off main or a walk
   that found none waits for its own key, bounded. No key in
   reach, or a registry it cannot reach, fails the step, the error saying which. The checkout
-  must hold .github/actions (this action and cargo-cache) and each named front's bash folder, which
-  --version hashes; a blob:none sparse checkout does.
+  must hold .github/actions (this action and cargo-cache); a blob:none sparse checkout does.
 inputs:
   path:
     description: the checkout of this repo to fill, relative to the workspace

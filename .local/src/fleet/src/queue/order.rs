@@ -82,7 +82,7 @@ pub(super) fn apply(
         .flag("--classes")
         .filter(|s| !s.is_empty() && tokens.contains(&"queued"));
     let cache = c.flag("--mix-cache").unwrap_or("");
-    let (rows, base) = std::thread::scope(|s| {
+    let (rows, base) = crate::stream::scope(|s| {
         let board = s.spawn(|| {
             read.unwrap_or_else(|| {
                 RowsRead::read(&super::story::Real, Path::new(dir), &tokens, &[])

@@ -168,7 +168,7 @@ fn an_id_lookup_finds_a_row_in_any_version_open_or_closed_and_names_its_dup() {
     .unwrap();
     let today = Local::now().date_naive();
     let ids: Vec<String> = ["dm-2", "dm-3", "dm-4", "dm-5"].map(String::from).to_vec();
-    let rows = rows_by_id("bnb", "demo", &dir, today, &ids);
+    let rows = rows_where("bnb", "demo", &dir, today, &with_id(&ids));
     let got: Vec<_> = rows
         .iter()
         .map(|r| {
@@ -199,7 +199,12 @@ fn an_id_lookup_finds_a_row_in_any_version_open_or_closed_and_names_its_dup() {
     );
     // NEGATIVE CONTROL: an id that is not asked for, open on the board, is not printed.
     assert!(rows.iter().all(|r| r.wire.id.as_deref() != Some("dm-1")));
-    assert!(rows_by_id("bnb", "demo", &dir, today, &["dm-77".into()]).is_empty());
+    let none = ["dm-77".to_string()];
+    assert!(rows_where("bnb", "demo", &dir, today, &with_id(&none)).is_empty());
+    // --dropped: every row closed undelivered, rolled ones too, and never an open row
+    let gone = rows_where("bnb", "demo", &dir, today, &md::is_dropped);
+    let gone: Vec<_> = gone.iter().filter_map(|r| r.wire.id.as_deref()).collect();
+    assert_eq!(gone, ["dm-3", "dm-4", "dm-5"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -709,6 +714,43 @@ fn an_open_agent_row_with_no_brief_is_unbriefed() {
         &[]
     ));
     assert!(!row("human", bare, &[]));
+}
+
+// `unready` is the board door's own ready check on one row (`ready::unready`), read by
+// `kblab item where`: an open agent row sized L says why; a ready one, a closed one and a
+// human-lane row carry nothing, so the key is absent from the feed.
+#[test]
+fn an_open_agent_row_the_door_refuses_says_why() {
+    let sheet = std::path::Path::new("README.md");
+    let row = |owner: &'static str, line: &str| {
+        let o = Origin {
+            profile: "p",
+            project: Some("demo"),
+            owner: Lane::parse(owner),
+            version: Some("v0.3.0"),
+            sheet,
+            sheet_row: true,
+            aim: None,
+        };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let brief = vec!["goal: g".to_string(), "check: c".to_string()];
+        feed_row(&o, (1, line), brief, today)
+    };
+    let large = "- [ ] fix(x): too big #size/l <!-- id:dm-1 -->";
+    let why = row("agent", large).unready;
+    assert_eq!(why.len(), 1, "{why:?}");
+    assert!(why[0].starts_with("#size/l"), "{why:?}");
+    // Negative controls.
+    let ready = row("agent", "- [ ] fix(x): fine #size/m <!-- id:dm-2 -->");
+    assert!(ready.unready.is_empty());
+    let v = serde_json::to_value(&ready).unwrap();
+    assert!(v.get("unready").is_none(), "absent when ready: {v}");
+    assert!(
+        row("agent", "- [x] fix(x): too big #size/l <!-- id:dm-3 -->")
+            .unready
+            .is_empty()
+    );
+    assert!(row("human", large).unready.is_empty());
 }
 
 // The feed says where the sweep lays each row out and in what order, so a view groups and
@@ -1409,7 +1451,7 @@ fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
         "it ranks with the high rows"
     );
     let ids: Vec<String> = ["dm-1", "dm-4"].map(String::from).to_vec();
-    let by_id = rows_by_id("bnb", "demo", &dir, today, &ids);
+    let by_id = rows_where("bnb", "demo", &dir, today, &with_id(&ids));
     assert_eq!(
         of(&by_id, "dm-1"),
         of(&rows, "dm-1"),

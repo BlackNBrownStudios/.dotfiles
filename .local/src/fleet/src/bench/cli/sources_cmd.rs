@@ -10,7 +10,7 @@ use fleet_base::call::Call;
 use std::path::Path;
 
 /// sizes: the table, or with `--json` the object.
-pub(super) fn op(c: &Call) -> Result<i32, Fail> {
+pub(super) fn sizes(c: &Call) -> Result<i32, Fail> {
     flags_only(
         c,
         &[
@@ -25,7 +25,9 @@ pub(super) fn op(c: &Call) -> Result<i32, Fail> {
     let items = match board::values(Path::new(need(c, "--items")?)) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("fleet-bench: store: sizes: the done queue items are unreadable ({e})");
+            crate::stream::err_line(&format!(
+                "fleet-bench: store: sizes: the done queue items are unreadable ({e})"
+            ));
             return Ok(1);
         }
     };
@@ -40,7 +42,7 @@ pub(super) fn op(c: &Call) -> Result<i32, Fail> {
     let j = match sizes::report(&i) {
         Ok(j) => j,
         Err(e) => {
-            eprintln!("fleet-bench: store: sizes: {e}");
+            crate::stream::err_line(&format!("fleet-bench: store: sizes: {e}"));
             return Ok(1);
         }
     };

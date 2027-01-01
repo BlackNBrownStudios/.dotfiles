@@ -60,10 +60,9 @@ autopull --now $R"
   assert_output --partial "not a dotfiles checkout"
 }
 
-@test "a tree with no .git skips the pull and still builds and hands over" {
+@test "a tree with no .git skips the pull, builds agent-core and stops: the installer builds the rest" {
   rmdir "$R/.git"
   PATH="$STUBS:$PATH" run "$BOOT"
   assert_success
-  assert_equal "$(cat "$LOG")" "cargo build --release -p fleet --features front --bin agent-core
-autopull --now $R"
+  assert_equal "$(cat "$LOG")" "cargo build --release -p fleet --features front --bin agent-core"
 }

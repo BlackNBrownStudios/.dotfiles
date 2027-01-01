@@ -2,7 +2,7 @@
 
 use super::run::Run;
 use super::state::PANEL;
-use super::{archive, done, new, orphans, pane, reap, rows};
+use super::{archive, done, hook, new, orphans, pane, reap, rows};
 use crate::panel;
 use std::process::{Command, Stdio};
 
@@ -45,6 +45,9 @@ Verbs:
                     reap every eligible worktree and NAME the ones it kept, one state word per
                     tree (README: \"Worktree states\"). --tsv prints state, action, name, path,
                     reason per tree and no total.
+  hook create|remove
+                    Claude Code's WorktreeCreate and WorktreeRemove hooks, the payload on stdin:
+                    create prints the path of ~/.worktrees/<repo>-<name>, remove reaps the tree.
   orphans [-n]      end every orphan daemon whose editor is gone, and name each by pid.
   --list            the picker's rows, TSV.
   preview <path>    the picker's preview pane for one worktree.
@@ -81,6 +84,7 @@ pub fn run(args: &[String]) -> i32 {
         ["archive", rest @ ..] => archive::archive(&mut run, rest),
         ["bundle-state", rest @ ..] => archive::bundle_state(&run, rest),
         ["gc", rest @ ..] => done::gc(&mut run, rest),
+        ["hook", rest @ ..] => hook::run(&mut run, rest),
         ["orphans", ..] => orphans::run(&args[1..]),
         ["preview", p] => crate::core_cli::print_lines(rows::preview(&run, p)),
         ["layout-next"] => {

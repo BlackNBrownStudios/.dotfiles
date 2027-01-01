@@ -199,11 +199,11 @@ fn health(a: &Alerts, o: &Opts) -> Built {
     if a.health.is_empty() {
         parts.push(Part::line(
             "No health: Prometheus did not answer.",
-            Tone::Dim,
+            Tone::Plain,
         ));
     }
     let read = format!("Read {}", clock(a.at, o.now));
-    parts.push(Part::line(&read, Tone::Dim));
+    parts.push(Part::line(&read, Tone::Plain));
     let n = (!a.health.is_empty()).then_some(a.health.len());
     (head("health", n, worst, ""), parts)
 }
@@ -296,7 +296,7 @@ fn firing_cells(r: &Alert, now: i64) -> Vec<Cell> {
 
 /// A label and its words, or nothing when it has none.
 fn said(label: &str, text: &str) -> Option<Part> {
-    (!text.is_empty()).then(|| Part::labelled(label, text, Tone::Plain))
+    (!text.is_empty()).then(|| Part::line(&format!("{label}: {text}"), Tone::Plain))
 }
 
 /// `OWNER/REPO#N` from a fix PR's page (GitHub's /pull/N, Forgejo's /pulls/N), which Resolve is
@@ -317,7 +317,7 @@ fn pr_ref(url: &str) -> Option<String> {
 /// The opened firing row: what it checks, where, what to do, its fix and its controls, then its
 /// last probe output; an Alertmanager rule's opens its alerts instead.
 fn opened(r: &Alert, now: i64) -> Vec<Part> {
-    let mut out = vec![Part::line(r.what.full(), Tone::Head)];
+    let mut out = vec![Part::line(r.what.full(), Tone::Plain)];
     out.extend(said("What it checks", r.about.full()));
     if !r.pages.is_empty() {
         out.extend(said("What to do", r.action.full()));
@@ -352,7 +352,7 @@ fn opened(r: &Alert, now: i64) -> Vec<Part> {
             ..Ctl::new("watch", r.what.full())
         }));
     }
-    out.extend(Part::lines(r.probe_output.lines(), Tone::Dim));
+    out.extend(Part::lines(r.probe_output.lines(), Tone::Plain));
     if r.about.is_empty()
         && r.location.is_empty()
         && r.action.is_empty()
@@ -363,7 +363,7 @@ fn opened(r: &Alert, now: i64) -> Vec<Part> {
                 "No watch file says more: {} reports only that it is red.",
                 r.source
             ),
-            Tone::Dim,
+            Tone::Plain,
         ));
     }
     out
@@ -412,7 +412,9 @@ fn fixes(a: &Alerts, o: &Opts) -> Built {
     if let Some(e) = a.unread("fleet-bench reds:") {
         return (
             head("fixes", None, Tone::Bad, "read failed"),
-            vec![Part::line(e.full(), Tone::Bad)],
+            vec![Part::Tiles {
+                tiles: vec![Tile::figure("Fixes", "Read failed", Tone::Bad).noted(e.full())],
+            }],
         );
     }
     let all: Vec<&Red> = a.fixes.rows().collect();
@@ -659,7 +661,7 @@ fn history(a: &Alerts, o: &Opts) -> Built {
     )
 }
 
-/// The pages ntfy has not taken: a count line, the flush control, then their table.
+/// The pages ntfy has not taken: a count tile, the flush control, then their table.
 fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
     let mut parts = vec![];
     let (rows, summary) =
@@ -667,10 +669,9 @@ fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
             .shown_page(spooled, o.pending_page, crate::layout::page_rows("pending"));
     let n = spooled.len();
     if n > 0 {
-        parts.push(Part::line(
-            &format!("{} waiting for ntfy", agent_core::fmt::counted(n, "page")),
-            Tone::Warn,
-        ));
+        parts.push(Part::Tiles {
+            tiles: vec![Tile::figure("Waiting for ntfy", &n.to_string(), Tone::Warn)],
+        });
     }
     parts.push(Part::Ctl(Ctl {
         count: Some(n),
