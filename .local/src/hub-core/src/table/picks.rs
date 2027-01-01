@@ -52,6 +52,7 @@ impl Picks {
 }
 
 /// The most of a key a row sends, enough for a record's id or a name.
+// limit(size): a longer key goes as its digest, no row is refused.
 const KEY_MAX: usize = 12;
 
 /// `key` as it is sent: one longer than [`KEY_MAX`] as its digest, since the browser only compares
