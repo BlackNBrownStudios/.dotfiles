@@ -651,6 +651,19 @@ impl<'a> Taken<'a> {
         }
     }
 
+    /// The PRs the gates of a read made ahead wait on: those of its asked rows that are open.
+    pub(super) fn ahead_prs(&self) -> Vec<String> {
+        let Some((asked, Some(b))) = &self.ahead else {
+            return Vec::new();
+        };
+        b.rows
+            .iter()
+            .filter(|r| r.open() && r.id.as_ref().is_some_and(|id| asked.contains(id)))
+            .flat_map(|r| &r.tags)
+            .filter_map(|t| hold::gate_pr(bare(t)))
+            .collect()
+    }
+
     /// Reads each row of `keys` not asked for yet; a row whose read failed is not asked again.
     fn read(&mut self, keys: &[String]) {
         if let Some((asked, b)) = self.ahead.take() {

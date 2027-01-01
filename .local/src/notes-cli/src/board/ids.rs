@@ -135,7 +135,7 @@ pub fn print_ids(ids: &[String]) -> Result<i32> {
 /// `{today, rows, done}` in `--json`'s row shape, order and ranking: `rows` the open ones, `done`
 /// each sheet's `### Done` ones, newest close first. READ-ONLY. For a caller that reads epics alone
 /// (`plan_epic_verdicts`, `board_epics` in the fleet crate's plans.rs): the whole feed ranks, counts and serializes every row, 1.7 s on
-/// hp-victus (ar-9144). It walks the profiles and projects as [`print_json`] does: a profile or
+/// hp-victus. It walks the profiles and projects as [`print_json`] does: a profile or
 /// project rule added there belongs here too.
 pub fn print_epics() -> Result<i32> {
     #[derive(serde::Serialize)]
@@ -216,7 +216,7 @@ struct Part {
 
 /// [`print_json`]'s reads of the project `proj` of profile `name` at `dir`, each sheet and version
 /// read on its own thread: agent-runtime's open rows and its rolled versions took 0.3 s each in
-/// series (ar-11452).
+/// series.
 fn project_part(
     (name, proj, dir, today): (&str, &str, &std::path::Path, chrono::NaiveDate),
     done_days: Option<i64>,
@@ -259,7 +259,7 @@ fn project_part(
 
 /// `notes board --json` - every project of every profile and every open row, as one JSON
 /// object `{today, projects: [...], rows: [...]}`. Each project is read on its own thread and
-/// joined in order, so the feed is as slow as its slowest project, not their sum (ar-11452).
+/// joined in order, so the feed is as slow as its slowest project, not their sum.
 ///
 /// READ-ONLY and exit 0 like `--agent`: the web and hub boards poll it. Every profile is
 /// listed in full whatever the board layout folds, because a UI filters for itself.

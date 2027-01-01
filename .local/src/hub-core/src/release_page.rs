@@ -21,7 +21,7 @@ use crate::links::{Kind, Link};
 use crate::pipeline::dated;
 use crate::release_graph::{Reached, Shipment};
 use crate::releases::{App, Level};
-use crate::run_detail::{took_text, ts, Record};
+use crate::run_detail::{took_text, ts, Job, Record};
 use crate::run_page::{job_boxes, StageJob};
 
 /// The version a tag or version string is a cut of: `v0.5.3-dodginballs5` and `0.5.3` are both
@@ -412,18 +412,21 @@ fn took_of(r: &Run) -> Option<i64> {
     r.done().then_some(r.took).flatten()
 }
 
-/// Each archived job's runner wait, its `created_at` to `started_at`, longest first. The run's
-/// own `created_at` to `run_started_at` is no wait: GitHub sets the two equal. A re-run attempt's
-/// record gives every job the attempt's `created_at`, but a job carried over from an older attempt
-/// keeps its old `started_at`, before that: it has no wait in this attempt, nor has a job not started.
+/// A job's runner wait, its `created_at` to `started_at`. The run's own `created_at` to
+/// `run_started_at` is no wait: GitHub sets the two equal. A re-run attempt's record gives every job
+/// the attempt's `created_at`, but a job carried over from an older attempt keeps its old
+/// `started_at`, before that: it has no wait in this attempt, nor has a job not started.
+fn job_wait(j: &Job) -> Option<i64> {
+    let d = ts(&j.started_at)? - ts(&j.created_at)?;
+    (d >= 0).then_some(d)
+}
+
+/// Each archived job's runner wait, longest first.
 fn job_waits(rec: &Record) -> Vec<(&str, i64)> {
     let mut w: Vec<(&str, i64)> = rec
         .jobs
         .iter()
-        .filter_map(|j| {
-            let d = ts(&j.started_at)? - ts(&j.created_at)?;
-            (d >= 0).then_some((j.job.as_str(), d))
-        })
+        .filter_map(|j| Some((j.job.as_str(), job_wait(j)?)))
         .collect();
     w.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     w
