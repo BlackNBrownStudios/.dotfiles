@@ -110,7 +110,7 @@ owners_all() {
 }
 
 # lease_keys_all -> each key file a fleet-lease lane reads, its path asked of a model-lane stub, a harness map,
-# the real agent-usage (SO_LF_KEY_FILE) and the real push.sh, and a Forgejo token in the env, the first place
+# the real agent-usage (SO_LF_KEY_FILE), and a Forgejo token in the env, the first place
 # forgejo-token looks.
 lease_keys_all() {
   printf '#!/bin/sh

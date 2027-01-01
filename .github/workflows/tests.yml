@@ -896,7 +896,7 @@ jobs:
 
   # queue-bin's fronts and notes into the LAN registry for fail-before and the private repo's jobs, on the schedule and a
   # manual run (main-fronts.yml copies a queue run's after the merge). Each step has its own limit inside the
-  # job's (ci_tier_uploads.bats). measured: 1008 restores p99 21 s, 131 saves p99 14 s; 93 home-pool fleet-bin
+  # job's (ci_tier_uploads.bats). The registry's times: cargo-cache.sh's header. measured: 93 home-pool fleet-bin
   # downloads under load (250 runs, 2026-12-31) p50 113 s, p99 204 s, max 223 s (ar-13079).
   queue-bin-save:
     name: ${{ matrix.set }} in the registry
@@ -942,6 +942,9 @@ jobs:
           name: ${{ matrix.name }}
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
+          # Ends as a miss inside the step's limit, so a slow unpack goes on to the download: run 53125042004 was red
+          # on a tar still writing at 1 minute, every test green (ar-10108). measured: cargo-cache.sh's header.
+          restore-secs: 45
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Two steps, each with its own limit: a composite's steps take none, so one 2-minute limit covered both of
@@ -1060,7 +1063,7 @@ jobs:
         run: |
           names=$(.github/actions/fleet-bin/fleet-bin.sh fronts | sed 's#.*/##' | xargs)
           echo "::warning::queue-bin-base did not copy: $names (built: ${{ steps.build.outputs.built || steps.build.outcome }}, match ${{ steps.match.outcome }})"
-      # Keyed by the run, so a --failed rerun reads it. measured: 36 saves of the 45 MB fronts, p50 3 s, max 15 s;
+      # Keyed by the run, so a --failed rerun reads it. measured: the saves in cargo-cache.sh's header, max 37 s;
       # the registry keeps a copy 1 day past its last push or pull (home-config apps/ci-registry), so a later
       # rerun is a whole one.
       - name: Save the base's front binaries
@@ -1220,7 +1223,7 @@ jobs:
         if: needs.image.outputs.fail-before-base != 'true'
         with:
           path: base/.local/src/target/release
-      # measured: the 1008 restores in queue-bin-save's note, of these same fronts: p99 21 s, max 53 s.
+      # measured: the restores in cargo-cache.sh's header, of these same fronts: the slowest to finish took 67 s.
       - name: The merge base's own fronts
         id: base
         if: needs.queue-bin-base.outputs.key != ''
