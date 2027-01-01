@@ -752,13 +752,7 @@ pub fn apply(
         date,
         dry_run,
     };
-    let mut changes = apply_domains(
-        &run,
-        batch.ops.iter().filter(|o| o.op == "domain"),
-        &mut reg,
-        &mut out,
-        &mut compiled,
-    )?;
+    let mut changes = apply_domains(&run, &batch.ops, &mut reg, &mut out, &mut compiled)?;
 
     let rules = Rules::new(p, reg, &batch, gate, retired);
     let mut warnings = Vec::new();
@@ -973,15 +967,15 @@ struct BatchRun<'a> {
 /// Register each domain op the registry accepts, and return its Changes lines. A vault with no
 /// registry refuses every one: the first domain turns the registry rules on for every page, so
 /// a person makes it. The sources a domain op cites are recorded in `c` like a page op's.
-fn apply_domains<'a>(
+fn apply_domains(
     run: &BatchRun,
-    ops: impl Iterator<Item = &'a Op>,
+    ops: &[Op],
     reg: &mut Option<registry::Registry>,
     out: &mut Outcome,
     c: &mut Compiled,
 ) -> Result<Vec<String>> {
     let mut changes = Vec::new();
-    for op in ops {
+    for op in ops.iter().filter(|o| o.op == "domain") {
         let d = Domain {
             id: op.id.trim().to_string(),
             is: op.is.trim().to_string(),

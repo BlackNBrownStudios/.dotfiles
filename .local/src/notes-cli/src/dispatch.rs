@@ -703,9 +703,9 @@ fn cmd_projects_read(prof: &Prof, a: &ProjectsArgs) -> Result<bool> {
     Ok(true)
 }
 
-/// The `projects` lifecycle and read flags: they take precedence over the plain list.
-fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()> {
-    let level = if a.major {
+/// The bump `--major`, `--minor` or `--patch` names, None with none of them.
+fn release_level(a: &ProjectsArgs) -> Option<projects::Bump> {
+    if a.major {
         Some(projects::Bump::Major)
     } else if a.minor {
         Some(projects::Bump::Minor)
@@ -713,7 +713,12 @@ fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()>
         Some(projects::Bump::Patch)
     } else {
         None
-    };
+    }
+}
+
+/// The `projects` lifecycle and read flags: they take precedence over the plain list.
+fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()> {
+    let level = release_level(&a);
     match (
         a.new,
         a.archive,
