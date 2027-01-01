@@ -13,9 +13,8 @@ use fleet_base::json::Value;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-/// The queue items of the last REDS_DAYS, one value each (TRIAGE_ITEMS_CMD under the read cache).
-pub fn queue_items(cache: &Cache, now: i64) -> Result<Vec<Value>, String> {
-    let days = conf::whole("REDS_DAYS")?;
+/// The queue items of the last `days` days, one value each (TRIAGE_ITEMS_CMD under the read cache).
+pub fn queue_items(cache: &Cache, now: i64, days: i64) -> Result<Vec<Value>, String> {
     let mut argv = io::words(&conf::get("TRIAGE_ITEMS_CMD"));
     argv.extend([
         "--since".into(),
@@ -157,9 +156,9 @@ fn board_rows(cache: &Cache) -> Result<Vec<String>, ()> {
 /// a read was partial: a cleanup hold or the board could not be read, so a red that hold should key
 /// may be missing from live (a fix can read fixed while its red is not gone) and a miss its board
 /// row owns reads unowned. Err, after saying why, when the queue or the titles cannot be read.
-pub fn reds_json(cache: &Cache, now: i64) -> Result<(Vec<Value>, bool), ()> {
+pub fn reds_json(cache: &Cache, now: i64, days: i64) -> Result<(Vec<Value>, bool), ()> {
     let fail = |e: String| io::say(&format!("reds: {e}"));
-    let items = queue_items(cache, now).map_err(|_| {
+    let items = queue_items(cache, now, days).map_err(|_| {
         io::say(&format!(
             "reds: cannot read the queue ({})",
             conf::get("TRIAGE_ITEMS_CMD")
@@ -220,8 +219,8 @@ pub fn reds_json(cache: &Cache, now: i64) -> Result<(Vec<Value>, bool), ()> {
 /// The reds KPI lines: merged fixes whose red is back or never went (reds_unfixed), and the median
 /// minutes from queued to merged (red_fix_min_p50), `?` when the queue cannot be read; reds_unfixed
 /// alone is `?` on a partial read, since it reads what is red now and who owns it.
-pub fn counts(cache: &Cache, now: i64, fix: i64) -> String {
-    let Ok((rows, partial)) = reds_json(cache, now) else {
+pub fn counts(cache: &Cache, now: i64, fix: i64, days: i64) -> String {
+    let Ok((rows, partial)) = reds_json(cache, now, days) else {
         return "reds_unfixed=?\nred_fix_min_p50=?\n".into();
     };
     reds::counts(&rows, fix as f64, partial).unwrap_or_else(|e| {
@@ -240,13 +239,14 @@ fn day_count(s: Option<&String>) -> Option<&String> {
 /// `fleet-bench reds [--json] [--days N]`: the red fixes and cleanups of the last N days.
 pub fn reds_verb(args: &[String]) -> i32 {
     let mut json = false;
+    let mut window = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--json" => json = true,
             "--days" if i + 1 < args.len() => {
                 i += 1;
-                std::env::set_var("REDS_DAYS", &args[i]);
+                window = Some(args[i].clone());
             }
             _ => {
                 io::say("usage: fleet-bench reds [--json] [--days N]");
@@ -255,15 +255,15 @@ pub fn reds_verb(args: &[String]) -> i32 {
         }
         i += 1;
     }
-    let days = conf::get("REDS_DAYS");
-    if day_count(Some(&days)).is_none() {
+    let days = window.unwrap_or_else(|| conf::get("REDS_DAYS"));
+    let Some(window) = day_count(Some(&days)).and_then(|d| d.parse::<i64>().ok()) else {
         io::say("reds: --days takes a day count");
         return 2;
-    }
+    };
     let Ok(cache) = Cache::open().map_err(|e| io::say(&e)) else {
         return 1;
     };
-    let Ok((rows, partial)) = reds_json(&cache, io::now()) else {
+    let Ok((rows, partial)) = reds_json(&cache, io::now(), window) else {
         return 1;
     };
     if partial {
@@ -314,8 +314,12 @@ fn done_items(cache: &Cache, now: i64, days: i64) -> Option<String> {
 
 /// reds_json's rows as a file for a store op, or `--no-reds` when it could not be read (it said
 /// why; the reds columns read unknown, the rest stands).
-fn reds_flag(cache: &Cache, now: i64) -> Result<(Vec<String>, Option<io::Temp>), String> {
-    match reds_json(cache, now) {
+fn reds_flag(
+    cache: &Cache,
+    now: i64,
+    days: i64,
+) -> Result<(Vec<String>, Option<io::Temp>), String> {
+    match reds_json(cache, now, days) {
         Ok((rows, _)) => {
             let t = io::Temp::new(io::json_lines(&rows).as_bytes())?;
             Ok((vec!["--reds".into(), t.arg()], Some(t)))
@@ -347,6 +351,7 @@ fn path(p: Result<std::path::PathBuf, String>) -> Result<String, String> {
 /// BENCH_QUEUE_DAYS whose sessions ran it, joined to what came of them (src/bench/skills.rs scores).
 pub fn skills_verb(args: &[String]) -> i32 {
     let mut json = false;
+    let mut window = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -356,7 +361,7 @@ pub fn skills_verb(args: &[String]) -> i32 {
                     io::say("skills: --days takes a day count");
                     return 2;
                 };
-                std::env::set_var("BENCH_QUEUE_DAYS", d);
+                window = Some(d.clone());
                 i += 1;
             }
             _ => {
@@ -367,11 +372,15 @@ pub fn skills_verb(args: &[String]) -> i32 {
         i += 1;
     }
     let run = || -> Result<i32, String> {
-        let days = conf::whole("BENCH_QUEUE_DAYS")?;
-        std::env::set_var("REDS_DAYS", days.to_string());
+        let days = match &window {
+            Some(d) => d
+                .parse::<i64>()
+                .map_err(|_| "skills: --days takes a day count".to_string())?,
+            None => conf::whole("BENCH_QUEUE_DAYS")?,
+        };
         let cache = Cache::open()?;
         let now = io::now();
-        let (reds, _keep) = reds_flag(&cache, now)?;
+        let (reds, _keep) = reds_flag(&cache, now, days)?;
         let items = io::Temp::new(done_items(&cache, now, days).unwrap_or_default().as_bytes())?;
         let moved = hold::ci_moved(&hold::Ledger::read()).to_json();
         let ci = hold::ci_file().map_or(String::new(), |f| f.display().to_string());
@@ -406,11 +415,11 @@ pub fn skills_verb(args: &[String]) -> i32 {
 /// `fleet-bench landed [--project P] [--days N] [--json]`: what the work that landed was, where it
 /// came from, what it was for, what it cost and what of it held (src/bench/landed.rs scores).
 pub fn landed_verb(args: &[String]) -> i32 {
-    let (json, project) = match landed_args(args) {
+    let (json, project, window) = match landed_args(args) {
         Ok(a) => a,
         Err(rc) => return rc,
     };
-    match landed_run(&project, json) {
+    match landed_run(&project, json, window) {
         Ok(rc) => rc,
         Err(e) => {
             io::say(&e);
@@ -419,9 +428,10 @@ pub fn landed_verb(args: &[String]) -> i32 {
     }
 }
 
-/// landed's flags: (--json, the project); --days sets LANDED_DAYS. Err is the usage exit, said.
-fn landed_args(args: &[String]) -> Result<(bool, String), i32> {
-    let (mut json, mut project) = (false, "agent-runtime".to_string());
+/// landed's flags: (--json, the project, --days); a day count is LANDED_DAYS's when none is given. Err is the
+/// usage exit, said.
+fn landed_args(args: &[String]) -> Result<(bool, String, Option<String>), i32> {
+    let (mut json, mut project, mut window) = (false, "agent-runtime".to_string(), None);
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -441,7 +451,7 @@ fn landed_args(args: &[String]) -> Result<(bool, String), i32> {
                     io::say("landed: --days takes a day count");
                     return Err(2);
                 };
-                std::env::set_var("LANDED_DAYS", d);
+                window = Some(d.clone());
                 i += 1;
             }
             _ => {
@@ -451,13 +461,17 @@ fn landed_args(args: &[String]) -> Result<(bool, String), i32> {
         }
         i += 1;
     }
-    Ok((json, project))
+    Ok((json, project, window))
 }
 
 /// landed's gather: its inputs read, then landed-json (and with no --json, landed-table) scores them.
-fn landed_run(project: &str, json: bool) -> Result<i32, String> {
-    let days = conf::whole("LANDED_DAYS")?;
-    std::env::set_var("REDS_DAYS", days.to_string());
+fn landed_run(project: &str, json: bool, window: Option<String>) -> Result<i32, String> {
+    let days = match window {
+        Some(d) => d
+            .parse::<i64>()
+            .map_err(|_| "landed: --days takes a day count".to_string())?,
+        None => conf::whole("LANDED_DAYS")?,
+    };
     let cache = Cache::open()?;
     let now = io::now();
     let ingest = reads::ingest_path(&cache);
@@ -474,7 +488,7 @@ fn landed_run(project: &str, json: bool) -> Result<i32, String> {
         )
     })?;
     let items = io::Temp::new(items.as_bytes())?;
-    let (reds, _keep) = reds_flag(&cache, now)?;
+    let (reds, _keep) = reds_flag(&cache, now, days)?;
     let effect = conf::bench_dir()?.join("effect.jsonl");
     let effect = io::Temp::new(&std::fs::read(effect).unwrap_or_default())?;
     let mut a: Vec<String> = vec![
@@ -527,5 +541,17 @@ mod tests {
         ]
         .join("\n");
         assert_eq!(rowed(&rows), vec!["ar-12\tfix(runner): a b".to_string()]);
+    }
+
+    #[test]
+    fn landed_days_arrive_as_a_value_and_the_environment_stays_as_it_was() {
+        let args: Vec<String> = ["--days", "30", "--json"].map(String::from).to_vec();
+        let (json, project, window) = landed_args(&args).unwrap();
+        assert_eq!((json, project.as_str()), (true, "agent-runtime"));
+        assert_eq!(window.as_deref(), Some("30"));
+        assert!(std::env::var_os("LANDED_DAYS").is_none());
+        // NEGATIVE CONTROL: no --days leaves the setting's own default to read
+        assert_eq!(landed_args(&[]).unwrap().2, None);
+        assert_eq!(landed_args(&["--days".to_string(), "0".into()]), Err(2));
     }
 }

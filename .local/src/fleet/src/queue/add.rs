@@ -349,7 +349,7 @@ fn drop_phase_env() {
         );
     }
     for k in PHASE_ENV {
-        std::env::remove_var(k);
+        fleet_base::exported::unset(k);
     }
 }
 
@@ -513,10 +513,10 @@ pub(super) fn guard(args: &[String], s: &Setting) -> Result<(), i32> {
     .map_err(die)
 }
 
-/// AGENT_QUEUE_BY, taken out of the environment: the add records it, no child needs it.
+/// AGENT_QUEUE_BY, taken out of the children's environment: the add records it, no child needs it.
 pub(super) fn take_by() -> String {
     let by = crate::env_set("AGENT_QUEUE_BY").unwrap_or_default();
-    std::env::remove_var("AGENT_QUEUE_BY");
+    fleet_base::exported::unset("AGENT_QUEUE_BY");
     by
 }
 

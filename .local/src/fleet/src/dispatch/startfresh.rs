@@ -83,7 +83,7 @@ fn sandboxed_with(src: &super::source_gate::Sources, h: &str, read: impl FnOnce(
         if r.code == 0
             && fleet_base::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_)))
         {
-            std::env::set_var("TRAINEE_CONF", &r.out);
+            fleet_base::exported::set("TRAINEE_CONF", &r.out);
         }
     }
     sandboxed

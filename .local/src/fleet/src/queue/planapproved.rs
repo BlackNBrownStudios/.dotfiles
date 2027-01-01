@@ -305,7 +305,7 @@ pub fn approve(a: &Approval) -> Vec<String> {
     match verdict {
         "none" => {
             if crate::env_set("CLAUDE_CODE_SESSION_ID").is_none() {
-                std::env::set_var("CLAUDE_CODE_SESSION_ID", &a.session);
+                fleet_base::exported::set("CLAUDE_CODE_SESSION_ID", &a.session);
             }
             // a failed proposal is told too, and queues nothing: its epic is not there
             let (rc, told) = planfile::propose(a.notes, &a.plan, &a.board, &title);

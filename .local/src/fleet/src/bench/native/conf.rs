@@ -630,9 +630,10 @@ mod tests {
                 assert_eq!(line.split_whitespace().next(), Some(*value), "{key}");
             }
         }
-        std::env::set_var("INFLOW_DAYS", "99");
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("INFLOW_DAYS", "99");
         assert_eq!(get("INFLOW_DAYS"), "14");
-        std::env::remove_var("INFLOW_DAYS");
+        drop(script);
         assert_eq!(
             whole("BENCH_WINDOW_H"),
             Ok(crate::queue::requests::WINDOW_H)
@@ -641,7 +642,8 @@ mod tests {
 
     #[test]
     fn an_empty_value_reads_as_unset_and_a_default_expands() {
-        std::env::set_var("BENCH_UNIT_TEST_QUEUE_DAYS", "");
+        let script = fleet_base::test_util::calls::Script::new();
+        script.env("BENCH_UNIT_TEST_QUEUE_DAYS", "");
         assert_eq!(get("BENCH_UNIT_TEST_QUEUE_DAYS"), "");
         assert_eq!(get("BENCH_QUEUE_DAYS"), "7");
         assert!(get("KPI_THRESHOLDS").ends_with("/.config/agentctl/kpi-thresholds"));
