@@ -9,8 +9,8 @@ use super::key_text;
 use super::parked::fix_tries;
 use super::partial::{owned, rest_merged, said};
 use super::reapclose::{
-    note_add as note_added, reap_close_ok as close_ok, reap_move as moved, settle_closed as closed,
-    watch_wait, CloseRules, Shut,
+    no_pr_red, note_add as note_added, reap_close_ok as close_ok, reap_move as moved,
+    settle_closed as closed, watch_wait, CloseRules, Shut,
 };
 use super::runend::item_end as end_of;
 use super::startload::{pr_owner_drop, MERGE_UNRECORDED};
@@ -554,10 +554,12 @@ impl<'a> Settle<'a> {
     }
 
     /// False (nothing more to do) for a review item with neither PR nor report, and for a PR its forge cannot read (a repo
-    /// gh does not know): logged once, the human asked once it has stood a while.
+    /// gh does not know): logged once, the human asked once it has stood a while. A red watch item with neither closes
+    /// once its watch reads OK (no_pr_red), off the pass.
     fn readable(&mut self, pr: &str, report: &str, state: &str) -> bool {
         let (slug, sess) = (self.slug, self.sess);
         if self.st == "review" && pr.is_empty() && report.is_empty() {
+            no_pr_red(slug, &self.it);
             if key_text(&self.it, "note").is_empty() {
                 note_added(
                     slug,

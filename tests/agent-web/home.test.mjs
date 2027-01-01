@@ -35,25 +35,27 @@ const ctx = vm.createContext({
   URLSearchParams,
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path.startsWith("/api/home/proposals") ? propAnswer({ proposals: [] }) : path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : []) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path.startsWith("/api/home/proposals") ? propAnswer({ proposals: [] }) : path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : path.startsWith("/api/opening") ? OPENING_NONE : []) }; },
 });
-// Every Home refresh also reads the Parked fold (none parked), so a test's own fetch stub answers
-// that read with the fixture and only has to stub the reads it is about.
+// Every Home refresh also reads the Parked fold (none parked) and Work's opening (no figures, no
+// cards), so a test's own fetch stub answers those reads with the fixture and only has to stub the
+// reads it is about.
 const PARKED_NONE = { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } };
-const fixed = (path) => (path.startsWith("/api/asks/parked") ? PARKED_NONE : undefined);
+const OPENING_NONE = { strip: [], sections: [] };
+const fixed = (path) => (path.startsWith("/api/asks/parked") ? PARKED_NONE : path.startsWith("/api/opening") ? OPENING_NONE : undefined);
 let fetchNow = ctx.fetch;
 Object.defineProperty(ctx, "fetch", { get: () => fetchNow, set: (f) => {
   fetchNow = f.whole ? f : Object.assign((path, o) => (fixed(path) !== undefined ? Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => fixed(path) }) : f(path, o)), { whole: true });
 } });
 // In the page's own order: a script that calls another at load needs it loaded first.
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
-const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "actions.js", "table.js", "flow.js", "waiting.js", "home.js", "triage.js", "page.js", "queue.js"]);
+const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "actions.js", "table.js", "flow.js", "waiting.js", "cards.js", "opening.js", "home.js", "triage.js", "page.js", "queue.js"]);
 for (const f of [...page.matchAll(/static\/([a-z-]+\.js)/g)].map((m) => m[1]).filter((f) => scripts.has(f))) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), ctx, { filename: f });
 
 const now = () => Math.floor(Date.now() / 1000);
 function draw(home, agents = [], opened = []) {
   ctx.input = { home, agents, opened };
-  return vm.runInContext(`st.agents = input.agents; hst.data = input.home; hst.err = null; hst.open = new Set(input.opened); drawHome(); $("home").innerHTML`, ctx);
+  return vm.runInContext(`st.agents = input.agents; hst.data = input.home; hst.err = null; hst.open = new Set(input.opened); drawWorkHome(); $("home").innerHTML`, ctx);
 }
 // Home's answer as the read layer holds it, for a test about what a read does next.
 const seed = (h) => { ctx.input = h; vm.runInContext(`querySet("/api/home", input)`, ctx); };
@@ -114,6 +116,19 @@ const shipIt = { id: "a1", project: "p", kind: "question", question: { role: "no
 const prop = (id, o) => ({ id, stream: "dream", project: "dotfiles", title: { role: "title", text: `Keep ${id}` }, why: { role: "note", text: "said twice" }, evidence: "", verb: "queue",
   does: "agent-queue add --project dotfiles -- x", created: "2026-11-05T10:00:00Z", expires: "2026-12-05T10:00:00Z", error: null, ...o });
 const PARKED_ONE = "pkd.data = { rows: [{ id: 'p1', project: 'dotfiles', parked_until: '2026-12-01', title: { role: 'title', text: 'later' } }], table: { total: 1, shown: 1, state: 'all', states: [], facets: [], columns: [], sort: 'back', dir: 'asc', page: 1, pages: 1, from: 1 } }";
+
+test("Work's Home is the opening frame: the nine figures, Needs you as its lead, Work's cards, then Decide and Proposals", () => {
+  const card = { tab: "projects", title: "Projects", big: { role: "title", text: "4" }, unit: "", tone: "ok", bar: [], parts: [], lists: [], link: "#projects", counted: { role: "note", text: "" } };
+  ctx.input = { strip: [{ label: { role: "title", text: "Needs you" }, value: { role: "title", text: "2" }, hue: "c-other", tone: "ok", href: "#home", sub: [] }], sections: [{ site: "work", title: "Work", cards: [card] }] };
+  vm.runInContext("openingStates.work.page = input; openingStates.work.pageErr = null", ctx);
+  const decisions = [{ kind: "ask", need: "ask", project: "p", text: "Pick one?", id: "d1", since: now() - 60 }];
+  const html = draw(home({ decisions }));
+  const at = (re) => { const m = re.exec(html); assert.ok(m, `${re} not on Home: ${html}`); return m.index; };
+  const strip = at(/class="kb-tiles kb-opening"/), needs = at(/Needs you/), cards = at(/data-card="projects"/), decide = at(/data-k="decide"/), props = at(/Proposals/);
+  assert.ok(strip < needs && needs < cards && cards < decide && decide < props, `order: strip ${strip}, needs ${needs}, cards ${cards}, decide ${decide}, proposals ${props}`);
+  assert.equal(html.match(/class="kb-tiles kb-opening"/g).length, 1, "one figure row");
+  vm.runInContext("openingStates.work.page = null", ctx);
+});
 
 test("the Decide fold lists the day's decisions beside Parked, shut, and opens an answer card in place", () => {
   const decisions = [
@@ -311,7 +326,7 @@ test("a reply being typed in an open card survives a refresh", () => {
 
 test("what could not be read is drawn as hub-core worded it", () => {
   const html = draw(home({ errors: ["Prometheus: down"] }));
-  assert.match(html, /^<div class="kb-phead"><h2 class="sec">Home<\/h2><\/div><div id="sec-errors"><div class="cline cbody"><span class="warn">Prometheus: down<\/span><\/div><\/div>/, "the page head, then what could not be read");
+  assert.match(html, /^<div class="kb-phead"><h2 class="sec">Home<\/h2><\/div><div class="kb-tiles kb-opening"><\/div><div id="sec-errors"><div class="cline cbody"><span class="warn">Prometheus: down<\/span><\/div><\/div>/, "the page head, then what could not be read");
 });
 
 test("an overdue verdict, not a past ETA, is what etaText draws late", () => {
@@ -351,13 +366,13 @@ test("Proposals is one row per stream with its count; a click searches that stre
   vm.runInContext(`st.tab = input; st.views.home = ""`, ctx);
 });
 
-test("Home draws and reads no status card: Needs you leads, and the cards and Vitals are the Overview's", async () => {
+test("Home's cards are Work's opening read: Needs you leads under the figures, and Vitals is Agents'", async () => {
   const html = draw(home({ vitals: { head: "1 of 2 off target", line: "", all_ok: false, rows: [] } }));
   assert.ok(html.includes(">Needs you"), html);
-  assert.doesNotMatch(html, /kcard|kgrid|Vitals|home-vitals/);
-  const title = html.indexOf(">Home</h2>");
-  assert.ok(title > -1, html);
-  assert.doesNotMatch(html.slice(title, html.indexOf(">Needs you")), /<h2|<section|<table/, "nothing sits between the page's title and Needs you");
+  assert.doesNotMatch(html, /Vitals|home-vitals|sec-vitals/);
+  const row = html.indexOf("kb-opening");
+  assert.ok(row > -1, html);
+  assert.doesNotMatch(html.slice(row, html.indexOf(">Needs you")), /<h2|<section|<table/, "nothing sits between the figures and Needs you");
   const tab = vm.runInContext("st.tab", ctx);
   reads.length = 0;
   vm.runInContext(`st.tab = "home"`, ctx);
@@ -365,9 +380,14 @@ test("Home draws and reads no status card: Needs you leads, and the cards and Vi
   ctx.input = tab; vm.runInContext("st.tab = input", ctx);
   const read = reads.map((p) => p.split("?")[0]);
   assert.ok(read.includes("/api/home"), read.join(" "));
-  assert.deepEqual(read.filter((p) => !["/api/home", "/api/briefing", "/api/asks/parked"].includes(p)), [], "Home reads its own three and no card read");
+  assert.ok(reads.includes("/api/opening?site=work"), reads.join(" "));
+  assert.deepEqual(read.filter((p) => !["/api/home", "/api/briefing", "/api/asks/parked", "/api/opening"].includes(p)), [], "Home reads its own three and Work's opening, no card of its own");
+  // Off Home on a tab that reads none of Home's keys (the Overview reads /api/opening too, and
+  // re-reads it when a write here marks it stale).
   reads.length = 0;
+  vm.runInContext(`st.tab = "none"`, ctx);
   await vm.runInContext("refreshHome()", ctx);
+  ctx.input = tab; vm.runInContext("st.tab = input", ctx);
   assert.equal(reads.length, 0, "off Home a write only marks its reads stale; the next show reads them");
 });
 
@@ -739,7 +759,7 @@ test("a page's #home/ask/<id> opens that ask's answer card, and one no longer wa
     assert.equal(vm.runInContext("JSON.stringify([...hst.open])", ctx), '["ask:a2"]');
     assert.deepEqual(picked, [['#home tr[data-key="ask\\:a2"]', "center"]], "and scrolls its row into view, once");
     assert.equal(vm.runInContext("hst.scroll", ctx), null);
-    assert.doesNotMatch(vm.runInContext("drawHome(); $('home').innerHTML", ctx), /no longer waits/);
+    assert.doesNotMatch(vm.runInContext("drawWorkHome(); $('home').innerHTML", ctx), /no longer waits/);
     // A link to a decision opens it inside the Decide fold, which opens with it.
     const withDecision = home({ needs: [a("a1")], decisions: [a("d9")] });
     ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : withDecision) });
@@ -750,9 +770,9 @@ test("a page's #home/ask/<id> opens that ask's answer card, and one no longer wa
     ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : answer) });
     vm.runInContext(`askst.open = {}; st.arg = "ask/gone1"; takeAskArg()`, ctx);
     await vm.runInContext("refreshHome()", ctx);
-    assert.match(vm.runInContext("drawHome(); $('home').innerHTML", ctx), /Ask gone1 no longer waits on you: it was answered or withdrawn\./);
+    assert.match(vm.runInContext("drawWorkHome(); $('home').innerHTML", ctx), /Ask gone1 no longer waits on you: it was answered or withdrawn\./);
     vm.runInContext(`takeAskArg()`, ctx);
-    assert.doesNotMatch(vm.runInContext("drawHome(); $('home').innerHTML", ctx), /no longer waits/, "Home shown again without a link drops the note");
+    assert.doesNotMatch(vm.runInContext("drawWorkHome(); $('home').innerHTML", ctx), /no longer waits/, "Home shown again without a link drops the note");
     vm.runInContext(`st.views.home = "nq=kind:turn&ns=x&nsort=waited"; st.arg = "ask/a1"; takeAskArg()`, ctx);
     assert.equal(vm.runInContext("st.views.home", ctx), "nsort=waited", "the link clears the Needs you search and chip that could hide it");
     // A read already running when the link came cannot rule on it; the next one does.

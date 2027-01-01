@@ -460,12 +460,14 @@ STUB
 @test "an installer build of a workspace member's bin runs in that member's dir, so cargo selects that package alone (ar-10965, timebox a member since ar-12375)" {
   # From .local/src cargo selects every member: fleet's default `front` then lands in hub-core's build and fails it.
   stub cargo 'printf "cargo %s in %s\n" "$*" "$PWD" >>"'"$LOG"'"'
-  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools hub timebox agent-queue
+  # agent-web-exit is a verb link into fleet-checks: it builds the binary it names, never a bin of its own name.
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools hub timebox agent-queue agent-web-exit
   assert_success
   run grep '^cargo ' "$LOG"
   assert_output "$(printf '%s\n' "cargo build --release --bin hub in $HOME/.dotfiles/.local/src/hub-tui" \
     "cargo build --release --bin timebox in $HOME/.dotfiles/.local/src/timebox" \
-    "cargo build --release --bin agent-queue in $HOME/.dotfiles/.local/src/fleet")"
+    "cargo build --release --bin agent-queue in $HOME/.dotfiles/.local/src/fleet" \
+    "cargo build --release --bin fleet-checks in $HOME/.dotfiles/.local/src/fleet")"
 }
 
 @test "local_rust_tools names each tool's own crate dir, never the workspace root the fleet-worker install key would hash whole (ar-10965)" {

@@ -1056,3 +1056,41 @@ STUB
   # Negative control: the key is never in argv.
   run ! grep -q k3y "$NOTES_FIXTURE/curl.args"
 }
+
+@test "projects: the minute bar tick refreshes a new dispatch record and keeps the sorted Next count" {
+  seed_bar
+  seed_projects
+  export FLEET_DISPATCH_STATE="$NOTES_FIXTURE/dispatch"
+  mkdir -p "$FLEET_DISPATCH_STATE"
+  record="$FLEET_DISPATCH_STATE/row-state.json"
+  echo '{"rows":[],"waiting":[]}' > "$record"
+  touch -d @100 "$record"
+  jq '.board = {sorted: {as_of: 100, next: 21}}' "$NOTES_FIXTURE/projects.json" > "$NOTES_FIXTURE/first.json"
+  mv "$NOTES_FIXTURE/first.json" "$NOTES_FIXTURE/projects.json"
+  "$PUB" --full --quiet
+  : > "$PUBLOG"
+  run "$PUB" --bar --quiet
+  assert_success
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
+  [ -z "$(payload agents/testhost/summary/projects)" ]
+
+  # The accepted send is newer than the record, but carries an older row count.
+  touch -d @200 "$record"
+  jq '.board.sorted = {as_of: 200, next: 9, unsorted: 2}' "$NOTES_FIXTURE/projects.json" > "$NOTES_FIXTURE/new.json"
+  mv "$NOTES_FIXTURE/new.json" "$NOTES_FIXTURE/projects.json"
+  run "$PUB" --bar --quiet
+  assert_success
+  p="$(payload agents/testhost/summary/projects)"
+  assert_equal "$(jq -r '.board.sorted | [.as_of, .next, .unsorted] | @tsv' <<< "$p")" $'200\t9\t2'
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+  : > "$PUBLOG"
+  run "$PUB" --bar --quiet
+  assert_success
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+  [ -z "$(payload agents/testhost/summary/projects)" ]
+
+  touch -d @300 "$record"
+  FLEET_LEASE_RC=1 run "$PUB" --bar --quiet
+  assert_success
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+}
