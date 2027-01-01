@@ -1,7 +1,7 @@
 //! `fleet-shepherd post-checkout <old> <new> <flag>`: git's post-checkout hook, which records who
-//! moved a deployed checkout off its default branch. `.githooks/post-checkout` is a link to this
-//! binary, which reads the hook name from argv[0] (bin/fleet-shepherd.rs); a host with no binary
-//! (the work Mac) has a dangling link, which git and the global dispatcher skip as not executable.
+//! moved a deployed checkout off its default branch. `.githooks/post-checkout` runs the deployed
+//! checkout's build of this verb, never a worktree's own, which can predate it (ar-13148); a host
+//! with no build (the work Mac) records nothing.
 //!
 //! Stow links $HOME at this tree, so a checkout here changes what every session runs. The reflog
 //! says when and to what, never who: on 2026-11-06 finding the actor took a search through subagent

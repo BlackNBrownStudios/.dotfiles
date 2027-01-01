@@ -1,1 +1,6 @@
-../.local/bin/fleet-shepherd
+#!/bin/sh
+# Post-checkout hook: `fleet-shepherd post-checkout` records who moved the deployed checkout off its default branch (shepherd/checkout.rs).
+# It runs the deployed checkout's build, never this tree's: a worktree's own build can predate the verb and fail every checkout there (ar-13148). A host with no build (the work Mac) has nothing to record.
+bin="${DOTFILES:-$HOME/.dotfiles}/.local/bin/fleet-shepherd"
+[ -x "$bin" ] || exit 0
+exec "$bin" post-checkout "$@"

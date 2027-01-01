@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # checkout-guard.py: a checkout stow deploys stays on its default branch. The repos are fixtures
-# built here; the hook only reads git state. .githooks/post-checkout (a link to fleet-shepherd, shepherd/checkout.rs) is the record of a move that
+# built here; the hook only reads git state. .githooks/post-checkout (the deployed build's fleet-shepherd post-checkout, shepherd/checkout.rs) is the record of a move that
 # got past it, run by a real checkout in the fixture.
 
 setup() {
@@ -68,6 +68,8 @@ allowed() { assert_success; assert_output ''; }
 @test "post-checkout records who moved the deployed checkout, and nothing else" {
   export FLEET_SHEPHERD_DIR="$T/ledger" CLAUDE_CODE_SESSION_ID=abcdef0123 AGENT_QUEUE_ITEM=some-item
   g -C "$T/dots" config core.hooksPath "$ROOT/.githooks"
+  mkdir -p "$T/dots/.local/bin"
+  ln -s "$ROOT/.local/bin/fleet-shepherd" "$T/dots/.local/bin/fleet-shepherd"
   # negative controls: a worktree's move, and a return to the default branch, leave no record
   g -C "$T/wt" switch -c elsewhere
   g -C "$T/dots" switch main
@@ -83,12 +85,28 @@ allowed() { assert_success; assert_output ''; }
   assert_output --partial 'git'
 }
 
-@test "a host with no binary skips the dangling hook link, and the checkout goes through" {
+@test "a host with no binary skips the hook, and the checkout goes through" {
   export FLEET_SHEPHERD_DIR="$T/ledger"
-  mkdir "$T/hooks"
-  ln -s "$T/no-such-binary" "$T/hooks/post-checkout"
-  g -C "$T/dots" config core.hooksPath "$T/hooks"
+  g -C "$T/dots" config core.hooksPath "$ROOT/.githooks"
   run git -C "$T/dots" checkout -q --detach origin/fix/x
+  assert_success
+  assert_output ''
+  [ ! -e "$T/ledger/checkout-moves.tsv" ]
+}
+
+@test "a worktree whose own fleet-shepherd predates the verb still checks out (ar-13148)" {
+  export FLEET_SHEPHERD_DIR="$T/ledger"
+  # razer's relative hooksPath, like the global dispatcher, runs each worktree's own .githooks
+  g -C "$T/dots" config core.hooksPath .githooks
+  for d in "$T/dots" "$T/wt"; do
+    mkdir -p "$d/.githooks" "$d/.local/bin"
+    cp -P "$ROOT/.githooks/post-checkout" "$d/.githooks/"
+  done
+  ln -s "$ROOT/.local/bin/fleet-shepherd" "$T/dots/.local/bin/fleet-shepherd"
+  # a build from before #8015: no post-checkout verb, so any call exits non-zero
+  printf '#!/bin/sh\necho "unknown verb" >&2\nexit 2\n' > "$T/wt/.local/bin/fleet-shepherd"
+  chmod +x "$T/wt/.local/bin/fleet-shepherd"
+  run git -C "$T/wt" switch -q -c recycled
   assert_success
   assert_output ''
   [ ! -e "$T/ledger/checkout-moves.tsv" ]
