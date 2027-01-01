@@ -10,9 +10,8 @@ fn the_fleet_bin_download_stages_its_zip_in_a_per_run_cache_dir_that_is_gone_onc
     let s = script();
     let head = g(&f.public, &["rev-parse", "HEAD"]);
     let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
-    s.ok("actions/workflows/tests.yml", "");
+    s.ok("actions/artifacts?name=fleet-bin", &format!("{head} 11"));
+    s.ok("actions/workflows/tests.yml/runs", "");
     let root = f.root();
     let staged = Rc::new(RefCell::new(None));
     let seen = Rc::clone(&staged);
@@ -43,7 +42,15 @@ fn a_build_an_earlier_gate_kept_on_this_host_is_neither_asked_about_nor_download
     let mut f = Fx::new("ov-ci-kept");
     core_head(&f);
     let s = script();
-    ci_build(&f, &s, None);
+    // Older than the artifact list, so the gate asks about run 11 by itself (ar-13150).
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    no_ci(&s);
+    s.effect("run download 11 ", move |args| {
+        artifact(args.last().unwrap(), &fleet);
+    });
     f.passed();
     let (read, got) = ("runs/11/artifacts", "run download 11 ");
     assert_eq!((s.count(read), s.count(got)), (1, 1));
