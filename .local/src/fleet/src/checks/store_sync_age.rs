@@ -134,7 +134,7 @@ fn add_commit_rate(log: &str, out: &mut Vec<String>) -> bool {
     for l in out.iter_mut().filter(|l| l.starts_with("unreadable:")) {
         *l = format!("agent store: {l}");
     }
-    let line = format!("store sync commits: {day} in 24 h (limit {DAY_COMMITS}) and {hour} in the last hour; what makes them: QUEUE.md, Troubleshooting");
+    let line = format!("store sync commits: {day} in 24 h (limit {DAY_COMMITS}) and {hour} in the last hour; what makes them: agent-queue docs/troubleshooting.md");
     out.insert(0, own_host(line, false));
     true
 }

@@ -17,15 +17,20 @@ Origin authenticates with this machine's deploy key `~/.ssh/id_agent_sync` when 
 
 | Trigger | What it commits |
 | --- | --- |
-| A write: `agent-queue`, `agent-ask` and `agent-hold` run `store-sync --now --bg` as they exit | The coordination paths, `NOW_PATHS` in `store-sync` (its comment says why each is there), plus any dirty file the merge also changes. A burst of writes shares one push: each sync waits on `.sync/lock` and the first through carries them all. |
-| A plain sync (fleet-dispatch's pushes, `fresh`) | Every path but the bulk ones (`store-sync=bulk` in `agent.attributes`: the growing logs and per-minute snapshots). |
+| A write: `agent-queue`, `agent-ask` and `agent-hold` run `store-sync --now --bg` as they exit | The coordination paths, `NOW_PATHS` in `store-sync` (its comment says why each is there), plus any dirty file the merge also changes. See The pace. |
+| A read: `store-sync fresh`, when origin is ahead | The same paths as a write, and no others (`--fresh`). |
+| A plain sync (fleet-dispatch's pushes) | Every path but the bulk ones (`store-sync=bulk` in `agent.attributes`: the growing logs and per-minute snapshots). |
 | The bulk pass: `store-sync.timer`, every 15 minutes (`--bulk`) | Every path. A bulk pass that finds the lock busy leaves `.sync/bulk-want`, and the next `--now` sync through the lock carries every path. |
 
 `plans` is one of the `NOW_PATHS`, so a close and the plan box it ticks reach every machine in one push.
 
+### The pace
+
+A `--now --bg` sync commits at most once a minute per host (`agent-core store-sync pace`, `.local/src/fleet/src/store_sync/pace.rs`). One sync waits the minute out and carries every write made meanwhile, so a peer may lag by a minute. Two kinds go at once: a write under `holds` or `watch-requests`, which another machine waits on, and a sync without `--bg`. Why: a sync per write made most of the 18,779 commits of 2026-12-31 (ar-13273).
+
 ### Reading origin before a decision
 
-- Before an item transition (`claim`, `drop`, `return`, `move`, `requeue`, `handoff`, `start`, `reopen`, `restore`), `agent-queue` runs `store-sync fresh <slug>` outside its lock (`transition` in `.local/src/fleet/src/queue/setverbs.rs`, `fresh_item` in `lists.rs`). It fetches origin into a ref of its own. When origin changed that item since the merge base, it runs a full sync that waits at most `FRESH_LOCK_WAIT_S` (60 s) on a running sync, then skips so the caller goes on. Otherwise it costs one fetch.
+- Before an item transition (`claim`, `drop`, `return`, `move`, `requeue`, `handoff`, `start`, `reopen`, `restore`), `agent-queue` runs `store-sync fresh <slug>` outside its lock (`transition` in `.local/src/fleet/src/queue/setverbs.rs`, `fresh_item` in `lists.rs`). It fetches origin into a ref of its own. When origin changed that item since the merge base, it syncs the coordination paths, waiting at most `FRESH_LOCK_WAIT_S` (60 s) on a running sync and then skipping, so the caller goes on. Otherwise it costs one fetch.
 - With no slug, `store-sync fresh` is the whole-store read of fleet-dispatch fill and reap (`fresh_store` in `.local/src/store-sync/fresh.sh`): the fetch alone when origin is in HEAD, else a foreground sync with `--no-backup`. It exits 0 only when the fetched tip is in HEAD. Reap calls it (`stores_fresh` in `.local/src/fleet/src/dispatch/reaploop.rs`) before it settles an item a peer runs, and leaves the item for the next pass when it fails.
 
 ## One sync
@@ -79,7 +84,7 @@ The `item` driver's full order, including requeues, two moves to one state and t
 | ERROR | a conflict, an unjoined clone, or origin did not take HEAD |
 | JOIN | a join |
 
-`store-sync-age` (`.local/src/fleet/src/checks/store_sync_age.rs`, the `store-sync-fresh` watch) reads only the newest COMPLETE line, red past 30 minutes. It reads the `.sync/conflict` file, and any file in `.sync/lost/`, as red at once. `--peers` asks each joined worker the same over ssh, and `--notes` judges the notes store too.
+`store-sync-age` (`.local/src/fleet/src/checks/store_sync_age.rs`, the `store-sync-fresh` watch) reads only the newest COMPLETE line, red past 30 minutes. It reads the `.sync/conflict` file, and any file in `.sync/lost/`, as red at once. `--peers` asks each joined worker the same over ssh and counts the store's commits: over 10,000 in 24 h with more than 416 in the last hour is red. `--notes` judges the notes store too.
 
 ## The notes store
 
