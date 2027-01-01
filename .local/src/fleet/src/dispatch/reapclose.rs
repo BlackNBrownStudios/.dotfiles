@@ -3,7 +3,8 @@
 //! a session once its merged fix has not cleared the red in DISPATCH_ORPHAN_HOURS (red_retry); a red watch item in
 //! review with no PR closes in its own unit once its watch reads OK (no_pr_red); one whose
 //! PR closed unmerged fails, or is cancelled as done when it is an adopt item whose close cites a
-//! decision (settle_closed, adopt_close_decision). settle_item in lib/settle.sh calls them.
+//! decision (settle_closed, adopt_close_decision); one whose close names the merged PR that replaced it is asked
+//! first (superseded.rs). settle_item in lib/settle.sh calls them.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), the item on stdin:
 //! reap-close-ok --watch-wait S -- SLUG SESSION STATE WHAT   close the item done ok; exit 0 closed, 1 not, 3 its close found a lock busy (settle.sh reap_close_ok)
@@ -122,6 +123,38 @@ pub(super) fn watch_wait(dir: &Path, slug: &str) -> bool {
         .is_some_and(|t| t.starts_with("fix(red): "))
 }
 
+/// What a close ok rests on: `what` landed the work, and the `--end` of a close other work landed, whose --why is
+/// then `what` itself ("landed by <owner>/<repo>#N ...", queue/moveverbs.rs landed_ref). A bare text has no end.
+pub(super) struct Proof<'a> {
+    pub(super) what: &'a str,
+    pub(super) end: &'a str,
+}
+
+impl<'a> From<&'a str> for Proof<'a> {
+    fn from(what: &'a str) -> Self {
+        Proof { what, end: "" }
+    }
+}
+
+impl Proof<'_> {
+    /// The queue's close ok of the item on this proof: its exit and what it said.
+    fn close(&self, dir: &Path, slug: &str, it: &Value, st: &str, wait: &str) -> (i32, String) {
+        let mut why = self.what.replace('\n', " ");
+        let mut w = vec![slug, "done", "--status", "ok", "--if", st];
+        if self.end.is_empty() {
+            why.insert_str(0, "reaped: ");
+        } else {
+            w.extend(["--end", self.end]);
+        }
+        w.extend(["--why", &why]);
+        let close = reap_move(&w)
+            .env("RED_CAUSES_FILE", &red_causes(dir, it))
+            .env("SENTINEL_LOCK_WAIT", wait);
+        let r = close.run();
+        (r.rc, r.err)
+    }
+}
+
 /// What reap_close_ok came to: the item closed, or not (it stays, said why), or its close found a lock busy.
 pub(super) enum Shut {
     Closed,
@@ -144,24 +177,21 @@ const EX_VALIDATE_OPEN: i32 = 7;
 /// (2026-12-12, ar-9334). The hold's start (reap_stuck's first epoch) is a live close refused after the merge,
 /// so a red reading taken before the fix merged never skips the recheck. The close waits `wait` seconds for
 /// the Sentinel loop's lock; the line it prints is reap_stuck's, once asked. `dir` is the dispatch dir.
-pub(super) fn reap_close_ok(
+pub(super) fn reap_close_ok<'a>(
     dir: &Path,
     slug: &str,
     it: &Value,
     sess: &str,
     st: &str,
-    what: &str,
+    proof: impl Into<Proof<'a>>,
     wait: &str,
 ) -> (Shut, Option<String>) {
+    let proof = proof.into();
+    let what = proof.what;
     let (rc, out) = if st == "review" && watch_wait(dir, slug) && held_for_watch(dir, slug, it) {
         (EX_WATCH_OPEN, String::new())
     } else {
-        let why = format!("reaped: {}", what.replace('\n', " "));
-        let close = reap_move(&[slug, "done", "--status", "ok", "--if", st, "--why", &why])
-            .env("RED_CAUSES_FILE", &red_causes(dir, it))
-            .env("SENTINEL_LOCK_WAIT", wait);
-        let r = close.run();
-        (r.rc, r.err)
+        proof.close(dir, slug, it, st, wait)
     };
     match rc {
         0 => {
@@ -402,7 +432,7 @@ pub(super) struct CloseRules<'a> {
     pub(super) window: i64,
 }
 
-/// settle_closed: the item whose PR closed unmerged fails. An adopt item's work is to land or close its PR,
+/// settle_closed: the item whose PR closed unmerged, no merged PR in its place, fails. An adopt item's work is to land or close its PR,
 /// so a close that cites a decision (adopt_close_decision) is that work done: cancelled as done, and
 /// settle_row drops its row with the comment. Failed, the row goes back and dispatch starts it again
 /// (ar-7876: ar-6458 re-ran on #3595, closed on ask ywriLY). A close comment that cannot be read leaves
@@ -419,15 +449,7 @@ pub(super) fn settle_closed(
 ) -> Option<String> {
     merge_ask_drop(it, &format!("PR {pr} closed"));
     let decision = match adopt_close_decision(it, pr, rules) {
-        Err(Unread) => {
-            return reap_stuck(
-                slug,
-                it,
-                &format!("reaped {sess}: queue item {slug} left: could not read the close comment of PR {pr}"),
-                &format!("chore(review): reap has not read the close comment of PR {pr} for {DISPATCH_ORPHAN_HOURS}h; close adopt item {slug} by hand"),
-                false,
-            )
-        }
+        Err(Unread) => return close_unread(slug, sess, it, pr),
         Ok(d) => d,
     };
     unstuck(slug);
@@ -450,6 +472,17 @@ pub(super) fn settle_closed(
     Some(format!(
         "failed queue item {slug} (PR {pr} closed unmerged)"
     ))
+}
+
+/// The item whose PR's close could not be read stays for the next pass, timed by reap_stuck.
+pub(super) fn close_unread(slug: &str, sess: &str, it: &Value, pr: &str) -> Option<String> {
+    reap_stuck(
+        slug,
+        it,
+        &format!("reaped {sess}: queue item {slug} left: could not read the close comment of PR {pr}, or the PR it names"),
+        &format!("chore(review): reap has not read the close comment of PR {pr}, or the PR it names, for {DISPATCH_ORPHAN_HOURS}h; close item {slug} by hand"),
+        false,
+    )
 }
 
 /// settle_closed's decided close: the adopt item is cancelled as done, None when the queue refused the move.
@@ -514,19 +547,10 @@ pub(super) fn adopt_close_decision(
     pr: &str,
     rules: &CloseRules,
 ) -> Result<Option<String>, Unread> {
-    // from: is adopt-prs' own stamp, kept when a session rewrites tags: whole (agent-queue set tags=...).
-    let tags = key_text(it, "tags");
-    if it.str_at("from") != "auto:adopt" && !tags.split([' ', ',']).any(|t| t == "adopt") {
+    if !is_adopt(it) {
         return Ok(None);
     }
-    let pick = "{closedAt, comments: [.comments[]? | {body, createdAt}]} | tojson";
-    let dir = pr_dir(pr, &key_text(it, "project"));
-    let view = forge_pr(&["view", pr, &dir, "closedAt,comments", pick], false);
-    if !view.ok() {
-        return Err(Unread);
-    }
-    let read = json::parse(view.out.trim()).ok_or(Unread)?;
-    let text = close_comment(&read, rules.window)?;
+    let text = close_text(it, pr, rules.window)?;
     if text.trim().is_empty() {
         return Ok(None);
     }
@@ -547,6 +571,24 @@ pub(super) fn adopt_close_decision(
         }
     }
     Ok(None)
+}
+
+/// Whether adopt-prs filed the item: from: is its own stamp, kept when a session rewrites tags: whole
+/// (agent-queue set tags=...).
+pub(super) fn is_adopt(it: &Value) -> bool {
+    let tags = key_text(it, "tags");
+    it.str_at("from") == "auto:adopt" || tags.split([' ', ',']).any(|t| t == "adopt")
+}
+
+/// The comment made with the close of `pr`, one PR of the item, read live (close_comment).
+pub(super) fn close_text(it: &Value, pr: &str, window: i64) -> Result<String, Unread> {
+    let pick = "{closedAt, comments: [.comments[]? | {body, createdAt}]} | tojson";
+    let dir = pr_dir(pr, &key_text(it, "project"));
+    let view = forge_pr(&["view", pr, &dir, "closedAt,comments", pick], false);
+    if !view.ok() {
+        return Err(Unread);
+    }
+    close_comment(&json::parse(view.out.trim()).ok_or(Unread)?, window)
 }
 
 /// The text of the comment made with the close: the one made at most `window` seconds before closedAt, the

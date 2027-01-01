@@ -41,10 +41,11 @@ pub struct Rules<'a> {
     pub deploy_probes: &'a str,
 }
 
-/// One red workflow: its name, the red run's and last green's head, and the latest start of a
-/// later run still open, None once a later run failed again or none is open.
+/// One red workflow: its name, its file (its name when the ledger has none), the red run's and last
+/// green's head, and the latest start of a later run still open, None once a later run failed again or none is open.
 struct Red {
     wf: Value,
+    path: String,
     red: Value,
     green: Value,
     open: Option<i64>,
@@ -103,6 +104,7 @@ fn red_of(runs: &[Value], s: &Value) -> Result<Red, String> {
     }
     Ok(Red {
         wf: s.at("workflow").clone(),
+        path: json::tsv_cell(red.or("workflowPath", red.at("workflowName")))?,
         red: red.at("headSha").clone(),
         green: s.at("green").at("headSha").clone(),
         open,
@@ -170,15 +172,36 @@ fn repo_name(url: &str) -> &str {
 /// ledger is down for a shared cause (main_rows folds those into one row), a RED's settle epoch or
 /// `-` (the NIGHTLY row's wait_until: the latest open later run's start plus `SETTLE_MIN`, when
 /// every red workflow has one, so the shepherd does not page for a red a later run cleared, ar-7198).
+/// A RED's fields after that are its red workflows' files, one each (red_workflows).
 /// A red workflow's range is last-green..red on this clone, and its `(#N)` squash subjects are its
 /// suspects when there are `SUSPECTS_MAX` or fewer, kept in `blame_<slug>` for main_blame. An
 /// UNKNOWN marks the row blind.
 pub fn main_health(p: &Pass, dir: &str, r: &Rules) -> String {
+    let line = main_line(p, dir, r);
+    let head: Vec<&str> = line.splitn(4, '\t').take(3).collect();
+    if head[0] == "UNKNOWN" {
+        p.blind_row();
+    }
+    head.join("\t")
+}
+
+/// The files of the workflows red on `dir`'s main, from main_health's own line; empty unless RED.
+pub fn red_workflows(p: &Pass, dir: &str, r: &Rules) -> Vec<String> {
+    let line = main_line(p, dir, r);
+    let mut f = line.split('\t');
+    if f.next() != Some("RED") {
+        return Vec::new();
+    }
+    f.skip(4).map(str::to_string).collect()
+}
+
+/// The `main_<slug>` line of `dir`'s repo, filled once a pass; `OK` for no repo.
+fn main_line(p: &Pass, dir: &str, r: &Rules) -> String {
     let Some(slug) = git::repo_slug(dir, p.cache) else {
         return "OK".into();
     };
     let blame = p.file(&format!("blame_{slug}"));
-    let line =
+    let text =
         pass_fill(
             &p.file(&format!("main_{slug}")),
             || match agent_core::forge::remote::name_url(dir) {
@@ -186,17 +209,7 @@ pub fn main_health(p: &Pass, dir: &str, r: &Rules) -> String {
                 None => "OK\n".into(),
             },
         );
-    let head: Vec<&str> = line
-        .lines()
-        .next()
-        .unwrap_or("")
-        .splitn(4, '\t')
-        .take(3)
-        .collect();
-    if head[0] == "UNKNOWN" {
-        p.blind_row();
-    }
-    head.join("\t")
+    text.lines().next().unwrap_or("").to_string()
 }
 
 /// The ledger id `main-<slug>` of each repo whose main read green this pass: an `OK` line in its
@@ -239,6 +252,7 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
         },
     };
     let probes = (!r.deploy_probes.is_empty()).then(|| Ere::new(r.deploy_probes));
+    let mut files = String::new();
     let (mut wfs, mut sha, mut settle, mut blamed) =
         (Vec::new(), String::new(), Some(0), String::new());
     for x in &reds {
@@ -262,6 +276,7 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
             blamed.push_str(&format!("{n}\t{one}\n"));
         }
         wfs.push(one);
+        files.push_str(&format!("\t{}", x.path));
     }
     report_write(blame, std::fs::write(blame, blamed));
     if wfs.is_empty() {
@@ -269,7 +284,7 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
     }
     let settle = settle.map_or("-".to_string(), |s| s.to_string());
     format!(
-        "RED\t{}\t{}\t{repo}\t{settle}\n",
+        "RED\t{}\t{}\t{repo}\t{settle}{files}\n",
         wfs.join(", "),
         json::head(&sha, 8)
     )
@@ -663,11 +678,15 @@ pub(crate) mod tests {
             let c = fleet_base::test_util::Scratch::new("health-fj-pass");
             let cache = c.0.to_str().unwrap();
             seed_forge(cache, d, forge);
-            main_health(&pass(cache, &ss), d, &RULES)
+            let p = pass(cache, &ss);
+            (main_health(&p, d, &RULES), red_workflows(&p, d, &RULES))
         };
         assert_eq!(
             read("forgejo fj.example/o/r"),
-            format!("RED\tTests @{} (#7)\t{}", &red[..8], &red[..8])
+            (
+                format!("RED\tTests @{} (#7)\t{}", &red[..8], &red[..8]),
+                vec!["Tests.yml".to_string()]
+            )
         );
         assert!(
             calls().lines().any(|l| l == "runs forgejo:o/r"),
@@ -676,7 +695,7 @@ pub(crate) mod tests {
         );
         // NEGATIVE CONTROL: landing on origin, whose ledger has no runs, main reads green.
         std::fs::write(s.0.join("calls"), "").unwrap();
-        assert_eq!(read("origin"), "OK");
+        assert_eq!(read("origin"), ("OK".into(), Vec::new()));
         assert!(calls().starts_with("runs "), "{}", calls());
         assert!(!calls().contains("forgejo:"), "{}", calls());
     }

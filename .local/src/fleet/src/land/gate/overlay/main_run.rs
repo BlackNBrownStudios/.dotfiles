@@ -9,12 +9,14 @@ fn a_head_with_no_run_of_its_own_takes_an_earlier_green_main_build_of_the_same_i
     core_head(&f);
     let s = script();
     let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
-    s.ok("runs?status=success&per_page=40", "33");
-    s.ok("runs/33/artifacts", "5");
+    // Run 34's failed artifact read does not lose run 33 (ar-13238).
+    s.ok("runs?status=success&per_page=40", "34\n33");
+    s.on("runs/34/artifacts", 1, "", "HTTP 502");
+    s.ok("runs/33/artifacts?name=agent-core", "5");
     s.effect("run download 33 ", move |args| {
         artifact(args.last().unwrap(), &fleet);
     });
-    s.ok("actions/artifacts?name=fleet-bin", "");
+    s.ok("actions/artifacts?name=agent-core", "");
     s.ok("actions/workflows/tests.yml", "");
     let said = f.passed();
     assert!(
@@ -39,7 +41,7 @@ fn an_earlier_main_build_of_other_inputs_fits_nothing_and_the_head_is_still_refu
             "0000000000000000000000000000000000000000",
         );
     });
-    s.ok("actions/artifacts?name=fleet-bin", "");
+    s.ok("actions/artifacts?name=agent-core", "");
     s.ok("actions/workflows/tests.yml", "");
     let why = f.refused();
     assert!(why.contains("run 33:"), "{why}");
