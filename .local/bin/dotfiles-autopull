@@ -1097,8 +1097,7 @@ fi
 
 if [ "${1:-}" = --now ]; then
   set -- --now "${2:-.}" "${3:-}"
-  main=$(main_checkout "$2") || exit 0
-  main=$(phys "$main") || exit 0
+  main=$(main_checkout "$2") && main=$(phys "$main") || exit 0
   for repo in "${REPOS[@]}"; do
     [ -d "$repo/.git" ] && [ "$(phys "$repo")" = "$main" ] || continue
     # --bg, agent-land's form: the pass runs detached so its builds never hold a landing, holding a
