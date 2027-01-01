@@ -52,6 +52,18 @@ shown() { t display-message -p -t "$1" '#{E:@fleet_fmt}' | sed 's/#\[[^]]*\]//g'
   assert_equal "$(shown '=one:1')" ''
 }
 
+@test "a worker marks its own windows from the copy it was sent, past tmux's argument limit" {
+  # 300 closed windows first: as one command line this is "command too long", and a missing target ends the chain.
+  jq --arg s "$SRV" '.sessions = [range(300) | {session_id: "x\(.)", target: "\($s)/closed-session-\(.):0", bucket: "WORKING", labels: ["stay"]}] + .sessions' \
+    "$DOC" > "$DOC.big"
+  FLEET_STATE_FILE="$DOC.big" run "$REPO_ROOT/.local/bin/fleet-sessions" store windows
+  assert_success
+  refute_output --partial failed
+  assert_equal "$(t show-options -wv -t '=one:0' @fleet_stage)" STALLED
+  assert_equal "$(t show-options -wv -t '=one:0' @fleet_labels)" manual
+  assert_equal "$(t show-options -wqv -t '=two:0' @fleet_stage)" ''
+}
+
 @test "a label change lands on the window at once, without a tick" {
   publish
   export FLEET_STATE_FILE="$DOC"

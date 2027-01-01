@@ -4,7 +4,8 @@
 //! - `hold`: the land stage's hold, and the holds that lock files.
 //! - `review`, `validate`, `handoff`: the second agent's review, and a failed merge handed back.
 //! - `item`: the item's record and its loose rows. `split`, `pair`: the item's other open PRs.
-//! - `pin`, `quarantine`, `tree`: the diff, and the merge method. `overlay`: the private repo's suites on it.
+//! - `pin`, `quarantine`, `tree`: the diff, and the merge method. `pair_cut`: the lines the
+//!   item's other dotfiles PR deletes. `overlay`: the private repo's suites on it.
 //! - `comeback`: a red fixed before names that fix and adds a test.
 //! - `redmain`: one read of the base's red tests. `ledger`: the run ledger's row for a merged PR's repo.
 
@@ -18,6 +19,7 @@ pub(super) mod item;
 pub(super) mod ledger;
 pub(super) mod overlay;
 mod pair;
+mod pair_cut;
 pub(super) mod pin;
 pub(super) mod quarantine;
 pub(super) mod redmain;
