@@ -7,7 +7,7 @@
 //! flock belongs to the open file description, so the lock outlives this process exactly as it
 //! outlived util-linux `flock -w N 8` before it.
 
-use agent_core::files::{flock_within, Mode};
+use agent_core::files::{flock_within, report_write, Mode};
 use fleet_base::clock;
 use fleet_base::json::quote;
 use std::fs::{self, File, OpenOptions};
@@ -66,7 +66,10 @@ pub fn take(t: &Taker, lock: File, mode: Mode) -> std::io::Result<Took> {
 
 fn miss(t: &Taker, mode: Mode, stage: Stage) -> std::io::Result<Took> {
     let me = [std::process::id(), std::os::unix::process::parent_id()];
-    let _ = append_miss(&t.miss_log, &miss_line(t, mode, stage, &me));
+    report_write(
+        &t.miss_log,
+        append_miss(&t.miss_log, &miss_line(t, mode, stage, &me)),
+    );
     Ok(Took::Busy)
 }
 

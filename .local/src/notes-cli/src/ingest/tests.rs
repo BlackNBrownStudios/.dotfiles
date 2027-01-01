@@ -73,7 +73,7 @@ fn an_import_takes_every_line_it_lacks_row_writes_too_and_reports_the_newest_ins
     let held = line("2026-11-23T12:00:00-08:00", Some("a"));
     let new = line("2026-11-23T12:05:00-08:00", Some("a"));
     // A row write (a reopen, no item) is taken too: the worker's sync carries its sheet, not
-    // this record (tr-550, ar-6525).
+    // this record.
     let itemless = line("2026-11-23T12:09:00-08:00", None);
     let input = format!("{held}\n{new}\n{itemless}\nnot json\n");
     let have = std::collections::HashSet::from([held.as_str()]);
@@ -285,8 +285,8 @@ fn a_filter_matches_either_end_of_a_move_and_narrows_on_each_field() {
 
 #[test]
 fn a_json_trace_that_matches_nothing_is_an_empty_stream_and_exit_0_the_text_one_fails() {
-    // plan_epic_verdicts reads `--trace --json` by its exit code: a no-match exit 1 there was
-    // read by its words, and when #5294 reworded them every `epic: new` plan read unknown.
+    // plan_epic_verdicts reads `--trace --json` by its exit code: a no-match exit 1 there
+    // could be told from a failure only by its words.
     let dir = std::env::temp_dir().join(format!("ingest-trace-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let p = crate::config::test_profile(dir.to_str().unwrap());
@@ -374,7 +374,7 @@ fn a_record_a_day_past_keep_days_is_pruned_on_its_next_append_however_small() {
     fs::write(path(&p), &young).unwrap();
     assert!(!outlived(&path(&p)));
     // A worker's record far under MAX_BYTES whose first line is 12 days old: a worker-era move
-    // whose close only the old lease holder wrote (ar-7910).
+    // whose close only the old lease holder wrote.
     let old = line(12, "worker-era") + &line(1, "kept");
     fs::write(path(&p), &old).unwrap();
     assert!(outlived(&path(&p)));
@@ -402,8 +402,7 @@ fn a_prune_keeps_a_record_of_keep_days_at_normal_volume_whole() {
     let _ = fs::remove_dir_all(&dir);
     let p = crate::config::test_profile(dir.to_str().unwrap());
     fs::create_dir_all(path(&p).parent().unwrap()).unwrap();
-    // The top day measured (2026-11-24..25), as one line an hour back to KEEP_DAYS ago. Under the
-    // old 16 MB cut this kept the newest day and a third and lost the rest (ar-5881).
+    // The top day measured (2026-11-24..25), as one line an hour back to KEEP_DAYS ago.
     let normal_day = 12 * 1024 * 1024;
     let hours = KEEP_DAYS * 24 - 1;
     let pad = "x".repeat(normal_day / 24);
@@ -471,8 +470,8 @@ fn a_prune_cuts_by_stamp_so_an_imported_older_block_goes_before_newer_local_line
         .lines()
         .map(|l| serde_json::from_str::<Event>(l).unwrap().text)
         .collect();
-    // A cut by place (the code before ar-4902) kept local c and the worker's block; one by stamp text
-    // kept the worker's UTC lines over this machine's newer -08:00 ones.
+    // A cut by place keeps local c and the worker's block; one by stamp text keeps the worker's UTC
+    // lines over this machine's newer -08:00 ones.
     assert_eq!(
         texts,
         ["local a", "local b", "local c"],

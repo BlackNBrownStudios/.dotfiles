@@ -131,12 +131,13 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   claim <slug> [--sid id]    record a Claude session as working this item (default $CLAUDE_CODE_SESSION_ID; that own claim starts a queued item)
   mine [--session s | --sid id] [--newest]  the slug of the running or review item this session records;
       exit 2 when more than one does, unless --newest: a running one before the rest, then the one whose file changed last
-  rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] [--to <new-id> --slug <slug>]
+  rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] [--to <new-id> --slug <slug> [--file <done item file>]]
       re-point every active item working board row <row-id> on board <from> to <board> (row:, profile:, owner:): `notes ptask move --project`
       calls it after a move, since the row keeps its id and the item's row: would name the board it left. The old row left with
       the row, so nothing is un-started (set row= un-starts it). Prints one line per item; no item works the row: no output, rc 0.
       --to with --slug: that one item follows its row to a new id, as store-sync's board driver renumbers a row two hosts both
       minted (ar-6517); the old id is the other host's row then, so it is not un-started either.
+      --file: that item is done (agent-queue list --json --state done gives .file), and its record follows the row (ar-13375).
   set <slug> [--file <done item file>] <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate|moot] [--ask <id>] [--if <state>] [--plan <file>]
       set after= takes slugs and board row ids: the item stays in queued/ until each slug closed ok and each row is done; a dropped row, the item's own row or a cycle is refused
       set title= retitles an item, a done one too, on one line as add --title writes it

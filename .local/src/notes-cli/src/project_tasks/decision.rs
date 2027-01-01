@@ -1,4 +1,4 @@
-//! A choice is an ask, never a sheet row (`~/.local/src/docs/capabilities.md`, ar-8192): a
+//! A choice is an ask, never a sheet row (`~/.local/src/docs/capabilities.md`): a
 //! `decide(area): title` row an automated writer files on the human lane is posted with
 //! `agent-ask post` instead, so it carries options and a recommendation and Needs you counts it as
 //! a decision. A person's own `decide(` row files as they typed it.

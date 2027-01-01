@@ -13,14 +13,27 @@
 // rows before they are read); opts.pick a param's choices, drawn as a select in place of its input
 // (a move's accounts); opts.draw the page's own redraw of the part holding the bar, run in place of
 // redrawing the bar alone (a part drawn differently while armed); opts.draft the params a row starts
-// armed with, typed already; opts.invalidates the reads its run drops (mutate's). A row's other params are inputs
+// armed with, typed already; opts.invalidates the reads its run drops (mutate's); opts.until what a
+// run waits for before its control is freed (mutate's after: the re-read that takes the row away);
+// opts.pending the write's id in place of the bar's own, for a page control that spins with it;
+// opts.lock a group of ids one write at a time runs in; opts.danger a row this record makes
+// dangerous; opts.done(answer) tells a run that worked in the page's own words, and opts.fail(words)
+// a refusal it answers itself (true), in place of the bar's. A row's other params are inputs
 // while it is armed, and its Yes stays disabled until every required one is typed. The bar keeps
 // its state by key (a stable id of the record, never its changing text), so a page that redraws it
 // mid-confirm keeps the confirm, and a refused run keeps it too, with what was typed.
+//
+// A page's own control (a rail switch, a row's form) asks here too: its click calls
+// actAsk(key, name, fixed, after, opts), which arms the row, and actSlot(key) in the page's HTML is
+// where the question, the run and its refusal show. A control whose own click is the confirm (a
+// segmented pick, a toast's Undo) posts through actSend. No other file confirms an action
+// (tests/agent-web/text.test.mjs).
 
 const AB = { rows: null, err: null, read: null, bars: {}, armed: {}, vals: {}, msg: {} };
-// A bar's pending id: the write its Yes runs (mutate's o.pending), busy until it settles.
-const abPend = (key) => `ab:${key}`;
+// A bar's pending id: the write its Yes runs (mutate's o.pending), busy until it settles, as it is
+// while any write of its opts.lock runs.
+const abPend = (key) => AB.bars[key]?.opts.pending || `ab:${key}`;
+const abBusy = (key) => { const lock = AB.bars[key]?.opts.lock; return mutating(abPend(key)) || !!(lock && mutating(lock)); };
 // The rows, read once a page through query.js, here and nowhere else: every page that names a row
 // (a bar, Daily's capture bar, Alerts' buttons) asks abLoad and abRow, so no second copy can
 // disagree. The browser keeps them, so a page opened again draws its bars at once from the last
@@ -58,8 +71,28 @@ function abMissing(key) {
 function actBar(key, names, fixed = {}, after = null, opts = {}) {
   AB.bars[key] = { names, fixed, after, opts };
   abLoad();
-  return `<span class="abar" data-abar="${esc(key)}">${abInner(key)}</span>`;
+  return actSlot(key);
 }
+// Where a bar shows; empty (and not drawn, app.css) for a page's own control until it asks.
+const actSlot = (key) => `<span class="abar" data-abar="${esc(key)}">${abInner(key)}</span>`;
+
+// Row `name` armed from a page's own control, which draws actSlot(key) where the question goes.
+function actAsk(key, name, fixed = {}, after = null, opts = {}) {
+  if (abBusy(key) || (opts.lock && mutating(opts.lock))) return;
+  abForget(key);
+  AB.bars[key] = { names: [], fixed, after, opts };
+  abArm(key, name);
+  abLoad();
+  abRedraw(key);
+}
+function abArm(key, name) {
+  const draft = AB.bars[key].opts.draft;
+  AB.armed[key] = { name, twice: false };
+  if (draft && !AB.vals[key]) AB.vals[key] = { ...draft };
+}
+
+// A write whose control is its own confirm: one click to make, one click to put back.
+const actSend = (o) => mutate({ ...o, params: { ...o.params, confirm: true } });
 
 function abInner(key) {
   const b = AB.bars[key];
@@ -67,25 +100,28 @@ function abInner(key) {
   if (!AB.rows) {
     return AB.err ? abErr() + `<button class="btn sm" data-abretry${AB.read ? " disabled>Retrying" : ">Retry"}</button>` : "";
   }
-  const busy = mutating(abPend(key)), a = AB.armed[key];
+  const o = b.opts, busy = abBusy(key), a = AB.armed[key];
   const label = (r) => esc(abLabel(b, r));
+  const danger = (r) => (r.danger || o.danger ? " danger" : "");
   let h;
-  if (a) {
+  if (a && !abRow(a.name)) {
+    h = errPanel(`The action table has no row ${a.name}: reload the page.`, { cls: "msg" }) + `<button class="btn sm" data-abno>Cancel</button>`;
+  } else if (a) {
     const r = abRow(a.name);
     const vals = AB.vals[key] || {};
     const inputs = r.params.filter((p) => !(p.name in b.fixed)).map((p) => {
-      const name = esc(`${p.name} (${p.required ? "required" : "optional"})`), vs = b.opts.pick?.[p.name];
+      const name = esc(`${p.name} (${p.required ? "required" : "optional"})`), vs = o.pick?.[p.name];
       if (vs) return `<select class="abin" data-abin="${esc(p.name)}" aria-label="${name}"><option value="">${name}</option>${vs.map((v) =>
         `<option${vals[p.name] === v ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
       return `<input class="abin" data-abin="${esc(p.name)}"${p.kind === "number" ? ' inputmode="decimal"' : ""} value="${esc(vals[p.name] || "")}" placeholder="${name}" aria-label="${name}">`;
     }).join(" ");
-    const ask = b.opts.ask ? esc(b.opts.ask) : `${label(r)}? This will ${esc(r.describe)}.`;
+    const ask = o.ask ? esc(o.ask) : `${label(r)}? This will ${esc(r.describe)}.`;
     h = `<span class="capask">${[(a.twice ? "Sure? " : "") + ask, inputs,
-      `<button class="btn sm${r.danger ? " danger" : ""}" data-abgo${pendingAttrs(abPend(key), { off: abMissing(key).length > 0 })}>Yes, ${label(r).toLowerCase()}</button>`,
+      `<button class="btn sm${danger(r)}" data-abgo${pendingAttrs(abPend(key), { lock: o.lock, off: abMissing(key).length > 0 })}>Yes, ${label(r).toLowerCase()}</button>`,
       `<button class="btn sm" data-abno ${busy ? "disabled" : ""}>Cancel</button>`].filter(Boolean).join(" ")}</span>`;
   } else {
-    h = b.names.map(abRow).filter((r) => r && (!b.opts.on || r.on === b.opts.on)).map((r) =>
-      `<button class="btn sm${r.danger ? " danger" : ""}" data-abn="${esc(r.name)}" title="${esc(r.describe)}" ${busy ? "disabled" : ""}>${label(r)}</button>`).join(" ");
+    h = b.names.map(abRow).filter((r) => r && (!o.on || r.on === o.on)).map((r) =>
+      `<button class="btn sm${danger(r)}" data-abn="${esc(r.name)}" title="${esc(r.describe)}"${o.lock ? pendingAttrs(abPend(key), { lock: o.lock }) : busy ? " disabled" : ""}>${label(r)}</button>`).join(" ");
   }
   return h + abMsg(key);
 }
@@ -129,9 +165,9 @@ function abPrune() {
 
 function abRedraw(key) {
   const draw = AB.bars[key] && AB.bars[key].opts.draw;
-  if (draw) { draw(); return; }
-  document.querySelectorAll(`[data-abar="${CSS.escape(key)}"]`).forEach((el) => { el.innerHTML = abInner(key); });
+  if (draw) draw(); else abPaint(key);
 }
+const abPaint = (key) => document.querySelectorAll(`[data-abar="${CSS.escape(key)}"]`).forEach((el) => { el.innerHTML = abInner(key); });
 // Every bar on the page, in one scan: the rows' read (or its failure) changes all of them. A part
 // its page draws (opts.draw) may hold no bar before the rows are read, so it is drawn again once
 // they are; after a failed read it is not, so its redraw starts no read of its own.
@@ -140,9 +176,10 @@ function abRedrawAll() {
   if (AB.rows) new Set(Object.values(AB.bars).map((b) => b.opts.draw).filter(Boolean)).forEach((d) => d());
 }
 
+const AB_TARGET_MAX = 60;
 async function abRun(key) {
   const b = AB.bars[key], a = AB.armed[key], r = a && abRow(a.name);
-  if (!r || mutating(abPend(key))) return;
+  if (!r || abBusy(key)) return;
   // The server refuses a row without its required params, so a blank one is said here instead.
   const missing = abMissing(key);
   if (missing.length) { AB.msg[key] = { text: `Type ${missing.join(" and ")} first.`, err: true }; abRedraw(key); return; }
@@ -150,22 +187,26 @@ async function abRun(key) {
   const typed = Object.entries(AB.vals[key] || {}).map(([k, v]) => [k, String(v || "").trim()]);
   const given = { ...Object.fromEntries(typed), ...b.fixed }, body = { confirm: true };
   for (const p of r.params) if (String(given[p.name] || "").trim()) body[p.name] = given[p.name];
-  const what = `${abLabel(b, r)}${body.target ? ` (${body.target})` : ""}`;
-  const run = mutate({ action: r.name, params: body, pending: abPend(key), invalidates: b.opts.invalidates, throws: true });
+  // A target that is a whole line is already on the record.
+  const on = String(body.target || ""), what = abLabel(b, r) + (on && on.length <= AB_TARGET_MAX ? ` (${on})` : "");
+  const run = mutate({ action: r.name, params: body, pending: abPend(key), after: b.opts.until, invalidates: b.opts.invalidates, throws: true });
   AB.msg[key] = { text: `${what}: running.` };
   abRedraw(key);
+  let told = null;
   try {
     const out = await run;
-    AB.msg[key] = { text: `${what}: done.`, out: out && out.output };
-    delete AB.armed[key];
-    delete AB.vals[key];
+    abForget(key);
+    if (b.opts.done) told = b.opts.done(out);
+    else AB.msg[key] = { text: `${what}: done.`, out: out && out.output };
   } catch (e) {
     // Refused: the confirm stays armed with what was typed, for another try; a twice row asks its
     // "Sure?" again before that try.
-    AB.msg[key] = { text: `${what} failed. ${e.message}`, err: true };
+    if (b.opts.fail && b.opts.fail(e.message)) abForget(key);
+    else AB.msg[key] = { text: `${what} failed. ${e.message}`, err: true };
     if (AB.armed[key]) AB.armed[key].twice = false;
   }
   abRedraw(key);
+  await told;
   if (b.after) b.after();
 }
 
@@ -183,8 +224,7 @@ function abPress(key, d) {
     const r = abRow(d.abn);
     if (!r) return;
     delete AB.msg[key];
-    AB.armed[key] = { name: r.name, twice: false };
-    if (AB.bars[key].opts.draft && !AB.vals[key]) AB.vals[key] = { ...AB.bars[key].opts.draft };
+    abArm(key, r.name);
     // A row that asks nothing runs on the press, unless it needs a param the record does not
     // give: then it arms, so the reader can type it (Add label).
     const typed = r.params.some((p) => p.required && !(p.name in AB.bars[key].fixed));
@@ -209,6 +249,6 @@ function abType(t) {
   const key = bar.dataset.abar;
   (AB.vals[key] ||= {})[t.dataset.abin] = t.value;
   const yes = bar.querySelector("[data-abgo]");
-  if (yes) yes.disabled = mutating(abPend(key)) || abMissing(key).length > 0;
+  if (yes) yes.disabled = abBusy(key) || abMissing(key).length > 0;
 }
 document.addEventListener("input", (e) => abType(e.target));

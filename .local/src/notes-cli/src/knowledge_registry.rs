@@ -213,7 +213,7 @@ pub fn render(reg: Option<&Registry>) -> String {
     };
     let mut out = String::new();
     for d in &reg.domain {
-        // The description ends a sentence, so `Aliases:` starts one (ar-3882).
+        // The description ends a sentence, so `Aliases:` starts one.
         let is = d.is.trim();
         out.push_str(&format!("- `{}`:", d.id));
         if !is.is_empty() {
