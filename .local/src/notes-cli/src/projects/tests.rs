@@ -39,10 +39,10 @@ fn progress_weighs_open_and_closed_rows_of_the_open_version_by_size() {
     p.note(PROGRESS_NOTE, &ix, today);
     let by_kind = std::mem::take(&mut p.by_kind);
     p.rows.clear();
-    assert_eq!(by_kind.keys().collect::<Vec<_>>(), ["fix", UNTYPED]);
+    assert_eq!(by_kind.keys().collect::<Vec<_>>(), ["fix", md::UNTYPED]);
     // the Proof table's fix row closed inside 28 days; the older one is out
     assert_eq!(by_kind["fix"].closed_weight_28d, 8);
-    assert_eq!(by_kind[UNTYPED].open, 3);
+    assert_eq!(by_kind[md::UNTYPED].open, 3);
     assert_eq!(
         p,
         Progress {
@@ -335,59 +335,8 @@ fn by_kind_counts_bugs_as_fix_rows_and_splits_them_by_priority() {
         (1, 8)
     );
     assert_eq!(p.by_kind["research"].filed_28d, 1);
-    assert_eq!(p.by_kind[UNTYPED].open, 1);
+    assert_eq!(p.by_kind[md::UNTYPED].open, 1);
     assert_eq!(p.by_kind.len(), 4);
-}
-
-#[test]
-fn the_new_kinds_parse_as_row_types() {
-    for ty in ["research", "design", "legal"] {
-        let row = format!("- [ ] {ty}(store): a title");
-        assert_eq!(
-            row_type_area(&row).map(|(t, _)| t),
-            Some(ty.to_string()),
-            "{ty}"
-        );
-    }
-    // a bug is a fix row, not a type of its own
-    assert_eq!(row_type_area("- [ ] bug(store): a title"), None);
-}
-
-#[test]
-fn row_parse_prints_four_columns_for_every_line() {
-    assert_eq!(
-        row_parse_tsv("fix(audio): the gun sound plays late #high #size/s"),
-        "fix\taudio\tthe gun sound plays late\t1"
-    );
-    assert_eq!(
-        row_parse_tsv("- [/] feat(fleet-bench): a row line #c1107 <!-- id:ar-1 -->"),
-        "feat\tfleet-bench\ta row line\t1"
-    );
-    // the grammar's own refusals: an unknown type, a breaking `!`, an area with a slash
-    for text in [
-        "feature(x): a",
-        "fix(x)!: a",
-        "fix(a/b): a",
-        "no prefix at all",
-    ] {
-        let out = row_parse_tsv(text);
-        assert!(
-            out.starts_with("-\t-\t") && out.ends_with("\t0"),
-            "{text}: {out}"
-        );
-    }
-    assert_eq!(row_parse_tsv(""), "-\t-\t-\t0");
-    // a tab or CR inside the text never makes a fifth column: the title is its words
-    assert_eq!(row_parse_tsv("fix(x): a\tb\r"), "fix\tx\ta b\t1");
-    assert_eq!(row_parse_tsv("fix(x): a").split('\t').count(), 4);
-}
-
-#[test]
-fn filer_types_are_the_row_types_but_epic() {
-    let types: Vec<_> = filer_types().collect();
-    assert!(!types.contains(&"epic"));
-    assert_eq!(types.len(), ROW_TYPES.len() - 1);
-    assert_eq!(types[..2], ["feat", "fix"]);
 }
 
 #[test]

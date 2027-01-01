@@ -15,11 +15,10 @@ pub use crate::triage_files::{
     process_env, read_table, routed, setting, settings_sh, tab_read, table_at, table_of, Line,
     SETTINGS,
 };
+use agent_core::md;
 use fleet_base::ere::{collate, Ere};
 use fleet_base::json::Value;
 use std::collections::HashMap;
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 /// The `date` triage_shape's watch row carries as a stand-in: 2026-01-01.
 const SHAPE_SINCE: i64 = 1_767_268_800; // mechanism: the same day the alert shape names
@@ -51,6 +50,14 @@ pub(crate) fn lines_of(path: &str) -> Vec<String> {
         }
         _ => Vec::new(),
     }
+}
+
+/// watch_row_ok: whether `<row>: x` reads back through the row grammar (`agent_core::md`) as that
+/// type and area, titled `x`.
+fn reads_back(row: &str) -> bool {
+    let line = format!("{row}: x");
+    md::row_type_area(&line).is_some_and(|(t, a)| format!("{t}({a})") == row)
+        && md::row_title(&line) == "x"
 }
 
 /// The rest of a manifest's first line opening `<key>:`, the leading space dropped (each awk reader's
@@ -177,7 +184,7 @@ impl Ctx {
 
     /// watch_row: a manifest's `row: <type>(<area>)`, quotes and a comment dropped; nothing when it
     /// has none or watch_row_ok refuses it (a reserved prefix, or not read back as that type and
-    /// area by `notes row parse`). A notes that cannot answer says so and gives nothing.
+    /// area by the row grammar).
     pub fn watch_row(&self, watch: &str) -> String {
         let Some(v) = manifest_value(&self.manifest(watch), "row") else {
             return String::new();
@@ -190,38 +197,11 @@ impl Ctx {
         if r.is_empty() || self.reserved_ere.is_match(&r) {
             return String::new();
         }
-        match self.row_parse(&r) {
-            Some(true) => r,
-            Some(false) => String::new(),
-            None => {
-                say(&format!(
-                    "triage: notes row parse could not read {watch}'s row: {r}, so it files the check(watch) row"
-                ));
-                String::new()
-            }
+        if reads_back(&r) {
+            r
+        } else {
+            String::new()
         }
-    }
-
-    /// watch_row_ok's `notes row parse` of `<row>: x`: whether it reads back as that row; `None` when
-    /// notes could not answer.
-    fn row_parse(&self, row: &str) -> Option<bool> {
-        let mut child = fleet_base::spawn(
-            Command::new(&self.notes)
-                .args(["row", "parse"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped()),
-        )
-        .ok()?;
-        if let Some(mut i) = child.stdin.take() {
-            let _ = writeln!(i, "{row}: x");
-        }
-        let out = child.wait_with_output().ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let s = String::from_utf8_lossy(&out.stdout);
-        let f = tab_read(s.trim_end_matches('\n').split('\n').next().unwrap_or(""), 4);
-        Some(f[3] == "1" && f[2] == "x" && format!("{}({})", f[0], f[1]) == row)
     }
 
     /// watch_fault: group 1 of a manifest's `fault: '<ERE>'` on the first red line of its evidence,
@@ -1303,11 +1283,13 @@ mod tests {
             Some("w")
         );
         assert_eq!(c.key_watch("fix(runner): a is"), None);
-        // a row: the notes command cannot answer is the plain row; a reserved prefix is never asked
+        // a reserved prefix is refused, a row the grammar reads back is kept, one it does not is the plain row
         write(&s.0.join("watches/r.yaml"), "row: 'fix(hold)'\n");
         assert_eq!(c.watch_row("r"), "");
         write(&s.0.join("watches/r.yaml"), "row: fix(area) # c\n");
-        assert_eq!(c.watch_row("r"), "", "no notes: the plain row");
+        assert_eq!(c.watch_row("r"), "fix(area)");
+        write(&s.0.join("watches/r.yaml"), "row: Fix tests\n");
+        assert_eq!(c.watch_row("r"), "", "not a <type>(<area>): the plain row");
     }
 
     #[test]
