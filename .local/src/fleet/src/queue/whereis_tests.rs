@@ -148,6 +148,32 @@ fn a_pending_gate_is_what_the_row_waits_for_and_no_fault() {
 }
 
 #[test]
+fn an_ask_gate_is_looked_up_by_the_id_as_written() {
+    let s = Scratch::new("whereis-ask-case");
+    // As the feed gives a row: `tags` lowercased, `tags_cased` as written.
+    let mut r5 = row("ar-5", &["ask/beuzwe/land/close"], vec![]);
+    r5.put(
+        "tags_cased",
+        Value::Arr(vec![Value::Str("ask/bEuzWE/land/close".into())]),
+    );
+    let asks = |ids: Vec<String>| {
+        ids.into_iter()
+            .map(|id| {
+                let st = if id == "ask/bEuzWE/land/close" {
+                    (State::Pending, "the answer to ask bEuzWE".to_string())
+                } else {
+                    (State::Dead, "no agent-ask has that id".to_string())
+                };
+                (id, st)
+            })
+            .collect()
+    };
+    let r = run(&s, Some(&board(vec![r5])), &["ar-5"], &asks);
+    assert!(!r.bad(), "{}", r.text());
+    assert_eq!(r.tasks[0].note, "waits on the answer to ask bEuzWE");
+}
+
+#[test]
 fn a_cleared_gate_of_any_kind_holds_nothing() {
     let s = Scratch::new("whereis-cleared");
     let b = board(vec![row(

@@ -11,6 +11,7 @@
 
 use super::add::Setting;
 use super::addops::die;
+use super::board;
 use super::gate::{self, State};
 use super::items;
 use super::plan;
@@ -223,12 +224,10 @@ impl<'a> World<'a> {
                     why.text()
                 ));
             }
-            t.gates = r
-                .at("tags")
-                .items()
-                .iter()
-                .map(Value::text)
+            t.gates = board::row_tags(r)
+                .into_iter()
                 .filter(|g| planscan::is_gate(g))
+                .map(str::to_string)
                 .collect();
         }
         t
