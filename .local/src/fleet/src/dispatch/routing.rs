@@ -573,6 +573,21 @@ mod tests {
     }
 
     #[test]
+    fn a_source_with_no_room_is_passed_over_and_leaves_a_pinned_item_waiting() {
+        let rows = r#"{"accounts":[{"dir":"","rank":2}],"sources":[
+            {"name":"codex","rank":1,"room":{"ok":false,"why":"inside its reserve"}},
+            {"name":"go","rank":3,"room":{"ok":true}}]}"#;
+        let r = Router::of(MAP, rows);
+        let (ok, why) = routed(&r, ITEM, &[("codex", 0), ("gw", 1)], &pass());
+        assert_eq!(ok, ["gw m"]);
+        assert_eq!(why, "codex: codex: inside its reserve");
+        let pin = r#"{"slug":"x","project":"game","type":"fix","title":"t","agent":"codex","model":"sol"}"#;
+        let got = r.route(&v(pin), &Value::Null, &pass());
+        assert!(got.ok.is_empty() && !got.lasting);
+        assert_eq!(got.why, "codex: codex: inside its reserve");
+    }
+
+    #[test]
     fn a_pinned_item_takes_its_own_harness_and_needs_a_model() {
         let r = router();
         let pin = |m: &str| {

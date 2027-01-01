@@ -697,6 +697,9 @@ pub(super) mod tests {
             p.own_checkout_why().unwrap(),
             "this machine has no checkout of /nowhere"
         );
+        // A repo this machine lacks goes to the worker that lists it.
+        p.t.roster[1] = v(r#"{"name":"w2","repos":["/nowhere"]}"#);
+        assert_eq!(p.takers(Some("claude")), ["w2"]);
     }
 
     #[test]
@@ -927,6 +930,9 @@ pub(super) mod tests {
         let here = vec![item(r#","tags":"cloud-ok""#); 4];
         assert_eq!(fits(&here, 99, "0"), 0);
         assert_eq!(fits(&here, 99, "1"), 1);
+        // One beside it that a worker takes is room for that one.
+        let mixed = [here[0].clone(), item("")];
+        assert_eq!(fits(&mixed, 99, "0"), 1);
         // A stacked item takes a worker's unit like any item (ar-11821).
         let stacked = vec![item(r#","stacked_on":"o/r#1""#); free as usize + 4];
         assert_eq!(fits(&stacked, 99, "0"), free);

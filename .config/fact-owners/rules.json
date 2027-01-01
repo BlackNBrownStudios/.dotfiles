@@ -122,6 +122,6 @@
     }
   ],
   "schema_docs": [
-    ".local/src/docs/fleet-states.md"
+    ".local/src/fleet/docs/fleet-state.md"
   ]
 }
