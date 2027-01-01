@@ -5,9 +5,10 @@
 //! was closed as a run with no record (after-deploy-2962).
 
 use fleet_base::json::{self, Value};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::UNIX_EPOCH;
 
 /// A log's text, and why it is not all of it when a file of it did not read.
 pub type Text = (String, Option<String>);
@@ -54,18 +55,87 @@ pub fn back_to(log: &Path, before: impl Fn(&Value) -> bool) -> Text {
             break;
         }
     }
+    // A file cut off mid-row does not run into the next one's first row.
+    for p in parts.iter_mut().skip(1) {
+        if !p.is_empty() && !p.ends_with('\n') {
+            p.push('\n');
+        }
+    }
     parts.reverse();
     (parts.concat(), why)
 }
 
-/// The newest of `log` and its rotations that is at least `len` bytes long: where a range ending at `len`
-/// still is once the live file was truncated. None when no file reaches it.
-pub fn holding(log: &Path, len: u64) -> Option<Vec<u8>> {
-    let long = |b: &Vec<u8>| b.len() as u64 >= len;
-    Some(read(log).0).filter(long).or_else(|| {
-        let older = rotations(log).ok()?;
-        older.iter().map(|f| read(f).0).find(long)
+/// A runner's output log and its rotations, listed once: where the byte range a ledger row names is read.
+pub struct Output(Vec<File>);
+
+struct File {
+    path: PathBuf,
+    /// Its last write, epoch seconds; logrotate keeps it on the copy it makes.
+    wrote: i64,
+    len: u64,
+    /// A gzipped file's text once a range of it was read.
+    text: Option<Vec<u8>>,
+}
+
+impl Output {
+    pub fn of(log: &Path) -> Output {
+        // The live file is measured first, as in back_to.
+        let live = measured(log.to_path_buf());
+        let older = rotations(log).unwrap_or_default();
+        let mut files: Vec<File> = older.into_iter().rev().filter_map(measured).collect();
+        files.extend(live);
+        Output(files)
+    }
+
+    /// The bytes `from..to` a run that finished at `at` wrote; None when no file holds them. The range is the
+    /// oldest file's that was written at or after the finish, or ends where the run did: a live log truncated
+    /// since and grown past `to` holds another run's bytes there.
+    pub fn range(&mut self, (from, to): (u64, u64), at: i64) -> Option<Vec<u8>> {
+        let f = self
+            .0
+            .iter_mut()
+            .find(|f| f.len == to || (f.len > to && f.wrote >= at))?;
+        if gzipped(&f.path) {
+            let text = f.text.get_or_insert_with(|| unzip(&f.path).0);
+            return text.get(from as usize..to as usize).map(<[u8]>::to_vec);
+        }
+        let mut file = std::fs::File::open(&f.path).ok()?;
+        file.seek(SeekFrom::Start(from)).ok()?;
+        let mut bytes = Vec::new();
+        file.take(to.checked_sub(from)?)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        Some(bytes)
+    }
+}
+
+fn measured(path: PathBuf) -> Option<File> {
+    let m = std::fs::metadata(&path).ok()?;
+    let wrote = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    let len = if gzipped(&path) {
+        unzipped_len(&path)?
+    } else {
+        m.len()
+    };
+    Some(File {
+        wrote: wrote.as_secs() as i64,
+        len,
+        text: None,
+        path,
     })
+}
+
+/// The length a gzip file's last four bytes give its text (RFC 1952 ISIZE; these logs are far under 4 GB).
+fn unzipped_len(f: &Path) -> Option<u64> {
+    let mut file = std::fs::File::open(f).ok()?;
+    file.seek(SeekFrom::End(-4)).ok()?;
+    let mut size = [0u8; 4];
+    file.read_exact(&mut size).ok()?;
+    Some(u32::from_le_bytes(size).into())
+}
+
+fn gzipped(f: &Path) -> bool {
+    f.extension().is_some_and(|e| e == "gz")
 }
 
 fn lossy((bytes, why): (Vec<u8>, Option<String>)) -> Text {
@@ -74,7 +144,7 @@ fn lossy((bytes, why): (Vec<u8>, Option<String>)) -> Text {
 
 /// A file's bytes, a gzipped one's through `zcat`; a missing one is empty.
 fn read(f: &Path) -> (Vec<u8>, Option<String>) {
-    if f.extension().is_some_and(|e| e == "gz") {
+    if gzipped(f) {
         return unzip(f);
     }
     match std::fs::read(f) {
@@ -151,8 +221,7 @@ mod tests {
 
     fn gz(path: &Path, text: &str) {
         write(path, text);
-        let ok = Command::new("gzip").arg("-f").arg(path).status().unwrap();
-        assert!(ok.success());
+        gz_kept(path);
     }
 
     fn row(t: u32) -> String {
@@ -223,13 +292,40 @@ mod tests {
     }
 
     #[test]
-    fn a_range_past_a_truncated_log_is_in_its_rotation() {
-        let t = Scratch::new("rotated-holding");
+    fn a_torn_last_row_does_not_join_the_next_file_s_first() {
+        let t = Scratch::new("rotated-torn");
+        let log = t.0.join("runs.jsonl");
+        write(&log, &row(9));
+        write(&t.0.join("runs.jsonl.1"), "{\"fini");
+        assert_eq!(text(&log).0, format!("{{\"fini\n{}", row(9)));
+    }
+
+    #[test]
+    fn a_run_s_range_is_read_from_the_file_it_was_written_to() {
+        let t = Scratch::new("rotated-output");
         let log = t.0.join("a.stdout.log");
-        write(&log, "new\n");
-        gz(&t.0.join("a.stdout.log.1"), "one\ntwo\n");
-        assert_eq!(holding(&log, 8).unwrap(), b"one\ntwo\n");
-        assert_eq!(holding(&log, 4).unwrap(), b"new\n");
-        assert!(holding(&log, 9).is_none());
+        let (old, now) = (t.0.join("a.stdout.log.1"), fleet_base::clock::now());
+        let wrote = |p: &Path, at: i64| {
+            let f = std::fs::File::options().append(true).open(p).unwrap();
+            f.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(at as u64))
+                .unwrap();
+        };
+        write(&old, "one\ntwo\nthree\n");
+        wrote(&old, now - 100);
+        gz_kept(&old);
+        write(&log, "another run wrote this\n");
+        let mut out = Output::of(&log);
+        // finished before the rotated file's last write: its bytes, though the live log is longer
+        assert_eq!(out.range((4, 8), now - 200).unwrap(), b"two\n");
+        // the rotated file's last run, quiet before its finish
+        assert_eq!(out.range((8, 14), now - 90).unwrap(), b"three\n");
+        // NEGATIVE CONTROL: a run since the rotation reads the live log
+        assert_eq!(out.range((0, 7), now - 50).unwrap(), b"another");
+        assert!(out.range((0, 99), now - 200).is_none());
+    }
+
+    fn gz_kept(path: &Path) {
+        let ok = Command::new("gzip").arg(path).status().unwrap();
+        assert!(ok.success(), "gzip keeps the file's time");
     }
 }

@@ -9,6 +9,7 @@
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
 use crate::board_keys::BOARD_KEY_ERE;
+use crate::rotated::Output;
 use fleet_base::ere::Ere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -432,8 +433,8 @@ fn cut(s: &str, n: usize) -> &str {
 }
 
 /// log_lines' read of one proof state dir: each run of runs.jsonl and its rotations finished at or after `since` with
-/// a numeric err range (`err[1] >= err[0]`), oldest first, whose `<name>.stderr.log` is readable and
-/// still holds the range, as `<name> TAB <err start>`; then for each line of that byte range the
+/// a numeric err range (`err[1] >= err[0]`), oldest first, whose `<name>.stderr.log` or a
+/// rotation of it holds the range, as `<name> TAB <err start>`; then for each line of that byte range the
 /// case-folded `err_re` matches (`grep -aiE`) outside a board row's key ([`Errs::keeps`]) and the
 /// case-folded `info_re` does not (an error-looking line that is info, never a row; empty: none is), tabs and CRs dropped, `<name> TAB
 /// <err start> TAB <log_norm> TAB <line>`. A ledger jq could not read gives nothing, as the pipe it
@@ -452,35 +453,34 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<V
         norm: Sed::log_norm(),
     };
     let mut out = Vec::new();
-    for (name, a_text, b_text) in log_runs(&runs, since) {
+    let mut logs: BTreeMap<String, Output> = BTreeMap::new();
+    for (name, a_text, b_text, at) in log_runs(&runs, since) {
         // the bash read each through `[ -ge ]`, which takes a whole number only
         let (Ok(a), Ok(b)) = (a_text.parse::<i64>(), b_text.parse::<i64>()) else {
             continue;
         };
-        let Ok(file) = std::fs::File::open(sd.join(format!("{name}.stderr.log"))) else {
+        if name.is_empty() {
+            continue;
+        }
+        let log = logs
+            .entry(name.clone())
+            .or_insert_with(|| Output::of(&sd.join(format!("{name}.stderr.log"))));
+        let end = b.max(0) as u64;
+        let from = u64::try_from(a).unwrap_or(end);
+        let Some(range) = log.range((from, end), at) else {
             continue;
         };
-        if name.is_empty()
-            || file
-                .metadata()
-                .map_or(true, |m| i128::from(m.len()) < i128::from(b))
-        {
-            continue;
-        }
         out.extend_from_slice(format!("{name}\t{a_text}\n").as_bytes());
-        if b > a && a >= 0 {
-            let lead = format!("{name}\t{a_text}\t");
-            run_errors(&mut out, file, a as u64, (b - a) as u64, &lead, &errs);
-        }
+        run_errors(&mut out, &range, &format!("{name}\t{a_text}\t"), &errs);
     }
     Ok(out)
 }
 
-/// The jq half of log_lines: `[name, err[0], err[1]]` as `@tsv` writes each, for each run of the
+/// The jq half of log_lines: `[name, err[0], err[1]]` as `@tsv` writes each, and its finish, for each run of the
 /// ledger finished at or after `since` whose err range is two numbers in order, oldest first. A
 /// ledger jq could not read gives none: a text that is no JSON, or a selected run that is no object
 /// or whose err is no array (`.err[0]` fails the whole read).
-fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
+fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String, i64)> {
     use fleet_base::json::{self, Value};
     let Ok(runs) = json::stream(ledger)
         .map(|r| r.map(|(v, _)| v))
@@ -516,7 +516,7 @@ fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
         ) else {
             break;
         };
-        rows.push((name, a, b));
+        rows.push((name, a, b, r.at("finished").as_f64().unwrap_or(0.0) as i64));
     }
     rows
 }
@@ -540,22 +540,9 @@ impl Errs {
     }
 }
 
-/// The `len` bytes of `file` from `start`, each line `errs` keeps with tabs, CRs and NULs dropped
+/// Each line of `range` `errs` keeps, with tabs, CRs and NULs dropped
 /// (`tr -d '\t\r'`, and bash's read drops a NUL), as `<lead><log_norm> TAB <line>`.
-fn run_errors(
-    out: &mut Vec<u8>,
-    mut file: std::fs::File,
-    start: u64,
-    len: u64,
-    lead: &str,
-    errs: &Errs,
-) {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut range = Vec::new();
-    if file.seek(SeekFrom::Start(start)).is_err() || file.take(len).read_to_end(&mut range).is_err()
-    {
-        return;
-    }
+fn run_errors(out: &mut Vec<u8>, range: &[u8], lead: &str, errs: &Errs) {
     for line in range.split(|&c| c == b'\n') {
         // grep -a matched a line with a NUL in it, which the C string regexec reads cannot hold
         let text: Vec<u8> = line.iter().copied().filter(|&c| c != 0).collect();

@@ -14,6 +14,7 @@ use crate::ask::sys::{run, Opt};
 use crate::proof;
 use crate::queue::admitops::conf_dir;
 use crate::queue::settleafter::job_fix;
+use crate::rotated::{self, Output};
 use fleet_base::call::{say, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
@@ -236,24 +237,18 @@ fn finished_run(ledger: &str, runner: &str, since: i64) -> Option<Run> {
     })
 }
 
-/// The bytes of the log `file` from `range`'s start up to its end, out of its rotation once it was truncated;
-/// nothing for an empty range or one no file holds.
-fn slice(file: &Path, (from, to): (u64, u64)) -> Vec<u8> {
-    if to <= from {
-        return Vec::new();
-    }
-    let text = crate::rotated::holding(file, to).unwrap_or_default();
-    text.get(from as usize..to as usize)
-        .map_or_else(Vec::new, <[u8]>::to_vec)
-}
-
 /// How many of a failed run's last output lines its session item carries, as job_fail_item says.
 const OUTPUT_LINES: usize = 40; // mechanism: the length of one brief's quote
 
 /// The last lines of what a run wrote to stdout, then stderr.
 fn run_output(dir: &Path, runner: &str, r: &Run) -> String {
-    let mut all = slice(&dir.join(format!("{runner}.stdout.log")), r.out);
-    all.extend(slice(&dir.join(format!("{runner}.stderr.log")), r.err));
+    let read = |log: &str, range| {
+        Output::of(&dir.join(format!("{runner}.{log}.log")))
+            .range(range, r.finished.unwrap_or(0))
+            .unwrap_or_default()
+    };
+    let mut all = read("stdout", r.out);
+    all.extend(read("stderr", r.err));
     let text = String::from_utf8_lossy(&all);
     let lines: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
     lines[lines.len().saturating_sub(OUTPUT_LINES)..].join("\n")
@@ -416,7 +411,7 @@ pub(super) fn reap_job(it: &Value, grace: i64) {
         ));
     };
     let dir = proof::Env::from_env().state_dir;
-    let (ledger, unread) = crate::rotated::runs(&dir.join("runs.jsonl"), since as f64);
+    let (ledger, unread) = rotated::runs(&dir.join("runs.jsonl"), since as f64);
     match finished_run(&ledger, name, since) {
         Some(r) => {
             let ok = matches!(r.word.as_str(), "WORKED" | "NOOP");
@@ -434,11 +429,13 @@ pub(super) fn reap_job(it: &Value, grace: i64) {
             }
         }
         None if clock::now() - since >= grace && !unit_live(name) => {
-            let why = unread.map_or_else(
-                || "its start was skipped (a runners hold) or the unit failed".to_string(),
-                |e| format!("the run ledger does not read whole ({e})"),
-            );
-            let note = format!("runner {name} left no run record {grace} s after the start: {why}; agentctl status {name}");
+            // The run may be in the part that did not read, so no verdict is given on it.
+            if let Some(why) = unread {
+                return sys::logline(&format!(
+                    "reap: job {slug} left running, reading the run ledger failed: {why}"
+                ));
+            }
+            let note = format!("runner {name} left no run record {grace} s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status {name}");
             file_session(it, name, "with no run record", String::new, None);
             close(&slug, "failed", &note, "running", name);
         }
