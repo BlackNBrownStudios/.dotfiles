@@ -8,7 +8,6 @@ use crate::outcomes::Seen;
 use agent_core::seglog::{cap_bytes, Log};
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -60,24 +59,14 @@ pub fn files(root: &Path, project: &str) -> Files {
         one => vec![of(root, one)],
     };
     for f in candidates {
-        let single = there(&f, Metadata::is_file);
-        match single.and_then(|one| Ok(one || there(&f.with_extension("d"), Metadata::is_dir)?)) {
+        match Log::at(&f).and_then(|log| log.exists()) {
             Ok(true) => out.found.push(f),
             Ok(false) => {}
-            Err(why) => out.unread.push(why),
+            Err(e) => out.unread.push(format!("{}: {e}", f.display())),
         }
     }
     out.found.sort();
     out
-}
-
-/// Whether `p` is there and is what `kind` tests.
-fn there(p: &Path, kind: fn(&Metadata) -> bool) -> Result<bool, String> {
-    match std::fs::metadata(p) {
-        Ok(m) => Ok(kind(&m)),
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
-        Err(e) => Err(format!("{}: {e}", p.display())),
-    }
 }
 
 /// Every line of the registry `f` names, each machine's.
