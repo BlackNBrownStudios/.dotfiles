@@ -22,12 +22,15 @@ class StartupTimeout(RuntimeError):
 
 def command(repo, seconds, log, untrusted=False):
     source = (repo / ".local/src/fleet/src/dispatch/gateway.rs").read_text()
-    source = source.split("fn agy(&self)", 1)[1].split("\n    ///", 1)[0]
-    match = re.search(r'let viewer = format!\(("(?:[^"\\]|\\.)*")\);', source)
+    agy = source.split("fn agy(&self)", 1)[1].split("\n    ///", 1)[0]
+    match = re.search(r'let viewer = format!\(("(?:[^"\\]|\\.)*")\);', agy)
     if not match:
         raise RuntimeError("agy smoke: cannot read gateway's viewer command")
     template = json.loads(match[1])
-    script = (repo / ".local/src/fleet/src/dispatch/agy-viewer.sh").read_text()
+    script_match = re.search(r'const AGY_VIEWER: &str = r#"(.*?)"#;', source, re.DOTALL)
+    if not script_match or "let script = q(AGY_VIEWER);" not in agy:
+        raise RuntimeError("agy smoke: cannot read gateway's viewer script")
+    script = script_match[1]
     if untrusted:
         trust = '--settings "$(jq -nc --arg d "$PWD" \'{trustedWorkspaces: [$d]}\')"'
         if script.count(trust) != 1:
@@ -46,7 +49,7 @@ class ViewerSmoke:
         ]["agy"]["ready_probe"]["timeout"]
         if type(self.seconds) is not int or self.seconds <= 0:
             raise RuntimeError("agy smoke: ready_probe has no positive timeout")
-        self.env = {"HOME": str(root), "PATH": os.environ["PATH"], "TERM": "xterm-256color", "LANG": "C.UTF-8"}
+        self.env = {"HOME": str(root), "PATH": f"{repo.parent}/.local/bin:{os.environ['PATH']}", "TERM": "xterm-256color", "LANG": "C.UTF-8"}
         self.socket = str(root / "tmux.sock")
 
     def tmux(self, *args):

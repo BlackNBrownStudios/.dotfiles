@@ -31,7 +31,6 @@ on:
       - tests/fleet-agent-smoke.sh
       - tests/fleet-agy-smoke.py
       - tests/fixtures/agy-tui/**
-      - .local/src/fleet/src/dispatch/agy-viewer.sh
       - .local/src/fleet/src/dispatch/gateway.rs
       - .config/fleet-dispatch/run-types.json
       - .github/workflows/fleet-agent.yml
@@ -61,7 +60,6 @@ on:
       - tests/fleet-agent-smoke.sh
       - tests/fleet-agy-smoke.py
       - tests/fixtures/agy-tui/**
-      - .local/src/fleet/src/dispatch/agy-viewer.sh
       - .local/src/fleet/src/dispatch/gateway.rs
       - .config/fleet-dispatch/run-types.json
       - .github/workflows/fleet-agent.yml

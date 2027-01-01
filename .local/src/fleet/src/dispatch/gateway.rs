@@ -23,6 +23,16 @@ use fleet_base::clock;
 use fleet_base::json::Value;
 use std::path::Path;
 
+// A replay must refuse a missing login before the TUI opens its sign-in prompt.
+const AGY_VIEWER: &str = r#"timeout "$1" agy login --status >/dev/null
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  printf 'agy viewer: login status failed (rc %s); sign in with agy login\n' "$rc" >&2
+  exit "$rc"
+fi
+exec agy --settings "$(jq -nc --arg d "$PWD" '{trustedWorkspaces: [$d]}')" $(jq -rR 'fromjson? | select(.event == "init") | "--conversation " + .conversation_id' "$2" 2>/dev/null | head -n 1)
+"#;
+
 /// Whether the harness's runs go through the LiteLLM gateway; codex, claude-cloud and claude do not.
 pub(super) fn spends_gateway(map: &Value, h: &str) -> bool {
     matches!(
@@ -408,7 +418,7 @@ impl Start<'_> {
             q(&self.id),
             q(self.brief)
         );
-        let script = q(include_str!("agy-viewer.sh"));
+        let script = q(AGY_VIEWER);
         let viewer = format!("sh -c {script} -- {seconds} {log}");
         let cmd = self.replay(&cmd, &tail, &env, &viewer, &jail);
         Ok(Launch {
