@@ -57,8 +57,11 @@ pub fn crate_target(text: &str) -> bool {
 
 /// Give `to` a working build of each of its crate links (crate-links.sh's crate_borrow, whose twin
 /// tests/fail-before.sh keeps in bash). A build whose `--version` exits 0 fits its checkout's bash
-/// (the front's contract, which fleet-node ready reads too) and is kept; any other, or none, is
-/// replaced by a copy of `from`'s. A copy, never a link: the front finds its bash entry from its own
+/// (the front's contract, which fleet-node ready reads too) and is kept, unless it checks no bash
+/// (its line ends `bash none`, so exit 0 proves nothing) and is not `from`'s build; any other, or
+/// none, is replaced by a copy of `from`'s. Why: a tree kept a fleet-shepherd from before
+/// `.githooks/post-checkout` linked to it, which failed every checkout there (ar-11282). A copy,
+/// never a link: the front finds its bash entry from its own
 /// canonical path, so the copy runs `to`'s bash. Names each tool it could not give a working build on
 /// stderr (no build in `from`, a failed copy, or a copy whose --version refuses, as when `from`'s
 /// build predates `to`'s bash) and returns false.
@@ -71,15 +74,23 @@ pub fn crate_borrow(from: &Path, to: &Path) -> bool {
                 .stderr(Stdio::piped()),
         )
     };
+    let line = |bin: &Path| {
+        version(bin)
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
     let mut all = true;
     for (name, built) in crate_links(to) {
-        if version(&built).is_ok_and(|o| o.status.success()) {
-            continue;
-        }
         let Ok(rel) = built.strip_prefix(to) else {
             continue;
         };
         let src = from.join(rel);
+        if let Some(own) = line(&built) {
+            if !own.ends_with(" bash none") || !src.is_file() || line(&src) == Some(own) {
+                continue;
+            }
+        }
         if !src.is_file() {
             eprintln!(
                 "crate_borrow: {name}: {} has no build to copy",
