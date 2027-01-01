@@ -303,6 +303,30 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .own_asks <<<"$output")" = 0 ]
   [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+  # ar-13235: filed for this item by a session that never ran it, it holds it with no tag. #8053 sat green on
+  # such an ask (XQIhlH), and its session read STALLED and was nudged to land it.
+  sed -i '/^tags: /d' "$f"
+  printf 'id: For1\nstatus: pending\nsession: s0\nclaude_session: sid-out\ntask: other-item\n' > "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+  sed -i 's/^task: .*/task: fix-wave-save/' "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+  [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask For1' ]
+  # about its PR, with no task: as #8053's was; about another PR, it holds nothing
+  sed -i "/^---\$/i open_pr: o/r#8053" "$f"
+  sed -i 's/^task: .*/task: \nabout_pr: o\/r#7/' "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+  sed -i 's/^about_pr: .*/about_pr: o\/r#8053/' "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+  [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask For1' ]
+  # another session's ask, so the shepherd sends no nudge about it; the session's own beside it still counts
+  [ "$(jq -c '[.asks, .outside_asks]' <<<"$output")" = '[1,1]' ]
+  sed -i "s/^claude_session: .*/claude_session: $(jq -r .session_id <<<"$output")/" "$ASK_ROOT/apociseum/For1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -c '[.asks, .outside_asks]' <<<"$output")" = '[1,0]' ]
 }
 
 @test "end to end: a session whose own ask the human parked waits on the human's later step: NEEDS, never STALLED, and its window reopens on the answer (ar-7872)" {

@@ -4,9 +4,12 @@
 //! behind it. On 2026-12-29 dispatch's headless landings and lander sessions re-enqueued #7302, #7283, #7286 and #7325
 //! three times each at a head the queue had removed, which made most of the day's 55 failed queue runs (ar-12031).
 //! A removal counts when it came after the head reached the forge: its first check suite's createdAt (the push), else
-//! its committedDate. One removal whose merge_group runs (one per workflow) failed or timed out no job, so only
-//! cancelled ones or jobs that never got past checkout (a GitHub fetch stall, ar-12081: #7345 run 52595474957, job
-//! 162749126405), both the runner's fault, and no `fast` shard `fail-fast` cut beside such a stall, gets one more enqueue, as a PR's infra red gets one rerun per head. A read that fails holds nothing, with a line.
+//! its committedDate. Each queue entry since then (one `gh-readonly-queue` branch, one merge_group run per workflow)
+//! is read: a job past checkout that failed or timed out, or a `fast` shard `fail-fast` cut beside a checkout stall,
+//! refuses. An entry only cancelled is a queue restart and never counts (ar-13119: #7971 was refused on one plus a
+//! stall); one entry stopped at checkout (a GitHub fetch stall, ar-12081: #7345 run 52595474957, job 162749126405),
+//! the runner's fault, gets one more enqueue, as a PR's infra red gets one rerun per head, and a second refuses. A
+//! read of the removals that fails holds nothing, with a line.
 
 use super::{gh_text, github_pr, graphql_vars, lastline, pull};
 use crate::land::pr::Pr;
@@ -100,7 +103,7 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
 enum Judged {
     /// None since its push.
     Clear,
-    /// One, the runner's fault: enqueue it once more, and the line that says so.
+    /// Only the runner's fault: enqueue it once more, and the line that says so.
     Again(String),
     /// A red of its code: the line that refuses it.
     Red(String),
@@ -120,43 +123,136 @@ fn judge(pr: &Pr, base: &str, head: &str, ans: &Value) -> Judged {
     let line = |what: String| {
         format!("#{n} left {base}'s merge queue on failed checks at this head ({short}, {what}): enqueued again it tests the same code and fails the same way, restarting the entries behind it, so it is not enqueued; fix the red on the PR (fix-ci), or merge {base} in when it clashes with a PR that landed since, push, then re-run")
     };
-    let red = |what: String| Judged::Red(line(what));
-    if reds.len() > 1 {
-        return red(format!("removed {} times, last at {last}", reds.len()));
-    }
+    let removed = removed(reds.len(), last);
     let runs = match merge_group_runs(pr).and_then(|runs| entry_runs(&runs, base, n, &pushed)) {
         Ok(runs) if runs.is_empty() => {
-            return red(format!("removed at {last}, its merge_group runs not found"));
+            return Judged::Red(line(format!("{removed}, its merge_group runs not found")));
         }
         Ok(runs) => runs,
         Err(e) => {
             return Judged::Unread(line(format!(
-                "removed at {last}, its merge_group runs unread: {}",
+                "{removed}, its merge_group runs unread: {}",
                 lastline(&e)
             )));
         }
     };
-    let (mut failed, mut unread) = (Vec::new(), false);
-    for run in &runs {
-        match run_jobs(pr, run).and_then(|jobs| code_red_jobs(&jobs)) {
-            Ok(jobs) if jobs.is_empty() => {}
-            Ok(jobs) => failed.push(format!("run {run}, failed: {jobs}")),
-            Err(e) => {
-                unread = true;
-                failed.push(format!("run {run}'s jobs unread: {}", lastline(&e)));
-            }
+    let read: Vec<(String, String, Run)> = runs
+        .into_iter()
+        .map(|(entry, run, concl)| {
+            let v = run_jobs(pr, &run)
+                .and_then(|jobs| run_verdict(&jobs, &concl))
+                .unwrap_or_else(|e| Run::Unread(lastline(&e).to_string()));
+            (entry, run, v)
+        })
+        .collect();
+    match verdict(&read) {
+        Verdict::Enqueue { stall, cut } => {
+            Judged::Again(format!("merge: #{n}'s queue removals at this head failed no job past checkout in their merge_group runs ({}): {cut} entr{} only cancelled (a queue restart) and {stall} stopped at checkout by a fetch stall, both the runner's fault, so it is enqueued once more", read.iter().map(|r| r.1.as_str()).collect::<Vec<_>>().join(", "), if cut == 1 { "y" } else { "ies" }))
+        }
+        Verdict::Refuse(what) => Judged::Red(line(format!("{removed}; {what}"))),
+        Verdict::Unread(what) => Judged::Unread(line(format!("{removed}; {what}"))),
+    }
+}
+
+/// "removed at LAST", or "removed K times, last at LAST" for more than one removal.
+fn removed(k: usize, last: &str) -> String {
+    if k == 1 {
+        format!("removed at {last}")
+    } else {
+        format!("removed {k} times, last at {last}")
+    }
+}
+
+/// What one merge_group run says of the code at the head: a job past checkout failed, a job stopped at checkout
+/// (a fetch stall), neither (cancelled, a queue restart), or nothing, its jobs unread for this reason.
+#[derive(Debug, PartialEq)]
+enum Run {
+    Red(String),
+    Stall,
+    Cut,
+    Unread(String),
+}
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    /// STALL entries stopped at checkout (at most one) and CUT ones only cancelled.
+    Enqueue {
+        stall: usize,
+        cut: usize,
+    },
+    Refuse(String),
+    /// A run's jobs could not be read, so the head is neither red nor clear.
+    Unread(String),
+}
+
+/// The verdict on the head from its merge_group runs since the push, as (entry branch, run id, Run). A queue entry is
+/// one `gh-readonly-queue` branch, all its workflows' runs. Any unread run leaves the head unread, else any red one
+/// refuses. An entry whose runs were only cancelled is a queue restart, no fault of the head, so it never counts; one
+/// entry stopped at checkout gets the one more enqueue a PR's infra red gets per head, and a second refuses, since two
+/// stalls at one head are the pool's or the code's (ar-13119: #7971 was refused on a cancelled entry plus one stall).
+fn verdict(runs: &[(String, String, Run)]) -> Verdict {
+    let held: Vec<String> = runs
+        .iter()
+        .filter_map(|(_, id, v)| match v {
+            Run::Red(jobs) => Some(format!("run {id}, failed: {jobs}")),
+            Run::Unread(why) => Some(format!("run {id}'s jobs unread: {why}")),
+            Run::Stall | Run::Cut => None,
+        })
+        .collect();
+    if runs.iter().any(|r| matches!(r.2, Run::Unread(_))) {
+        return Verdict::Unread(held.join("; "));
+    }
+    if !held.is_empty() {
+        return Verdict::Refuse(held.join("; "));
+    }
+    let mut entries: Vec<(&str, bool)> = Vec::new();
+    for (entry, _, v) in runs {
+        let stalled = *v == Run::Stall;
+        match entries.iter_mut().find(|e| e.0 == entry.as_str()) {
+            Some(e) => e.1 |= stalled,
+            None => entries.push((entry.as_str(), stalled)),
         }
     }
-    if failed.is_empty() {
-        let ids = runs.join(", ");
-        return Judged::Again(format!("merge: #{n}'s one queue removal at this head failed no job past checkout in its merge_group runs ({ids}), only cancelled ones or jobs a fetch stall stopped at checkout, so it is enqueued once more"));
+    let stall = entries.iter().filter(|e| e.1).count();
+    if stall > 1 {
+        let ids: Vec<&str> = runs
+            .iter()
+            .filter(|r| r.2 == Run::Stall)
+            .map(|r| r.1.as_str())
+            .collect();
+        return Verdict::Refuse(format!(
+            "{stall} queue entries stopped at checkout (runs {}), past the one more enqueue a head gets for a runner fault",
+            ids.join(", ")
+        ));
     }
-    let what = line(format!("removed at {last}; {}", failed.join("; ")));
-    if unread {
-        Judged::Unread(what)
+    Verdict::Enqueue {
+        stall,
+        cut: entries.len() - stall,
+    }
+}
+
+/// The Run of JOBS (`gh run view --json jobs -q .jobs`) of a run that concluded CONCL. Only a run that itself
+/// concluded cancelled is a Cut: a failed or timed-out run with no job past checkout to name (no jobs, a job killed at
+/// `timeout-minutes` read cancelled) failed on its own, so it stays red.
+fn run_verdict(jobs: &str, concl: &str) -> Result<Run, String> {
+    let red = code_red_jobs(jobs)?;
+    if !red.is_empty() {
+        return Ok(Run::Red(red));
+    }
+    let list = json::parse(jobs).unwrap_or(Value::Null);
+    let stalled = list.items().iter().any(|j| {
+        matches!(j.at("conclusion").as_str(), Some("failure" | "timed_out"))
+            && stopped_at_checkout(j)
+    });
+    Ok(if stalled {
+        Run::Stall
+    } else if concl == "cancelled" {
+        Run::Cut
     } else {
-        Judged::Red(what)
-    }
+        Run::Red(format!(
+            "the run concluded {concl} with no job past checkout to name"
+        ))
+    })
 }
 
 /// The repo's merge_group run list, newest first.
@@ -226,9 +322,15 @@ fn stopped_at_checkout(job: &Value) -> bool {
         })
 }
 
-/// The ids of the PR's merge_group runs (`gh-readonly-queue/BASE/pr-N-`, every workflow) created at or
-/// after PUSHED that did not pass: a passed run has no red job to read.
-fn entry_runs(runs: &str, base: &str, n: &str, pushed: &str) -> Result<Vec<String>, String> {
+/// The PR's merge_group runs (`gh-readonly-queue/BASE/pr-N-`, every workflow) created at or after PUSHED that did
+/// not pass, as (head branch, run id, conclusion): a passed run has no red job to read, and the branch names its
+/// queue entry.
+fn entry_runs(
+    runs: &str,
+    base: &str,
+    n: &str,
+    pushed: &str,
+) -> Result<Vec<(String, String, String)>, String> {
     let ans = json::parse(runs).ok_or("the run list is not JSON")?;
     let Value::Arr(list) = &ans else {
         return Err("the run list is not a list".into());
@@ -243,7 +345,13 @@ fn entry_runs(runs: &str, base: &str, n: &str, pushed: &str) -> Result<Vec<Strin
         })
         .filter(|r| r.at("createdAt").as_str().is_some_and(|t| t >= pushed))
         .filter(|r| r.at("conclusion").as_str() != Some("success"))
-        .map(|r| r.at("databaseId").text())
+        .map(|r| {
+            (
+                r.at("headBranch").text(),
+                r.at("databaseId").text(),
+                r.at("conclusion").text(),
+            )
+        })
         .collect())
 }
 
@@ -286,7 +394,7 @@ fn reds_since_push(ans: &Value) -> Option<(String, Vec<String>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::code_red_jobs;
+    use super::{code_red_jobs, run_verdict, verdict, Run, Verdict};
 
     /// A job as `gh run view --json jobs` lists it: NAME, its CONCLUSION, and the first step that did not succeed.
     fn job(name: &str, concl: &str, step: &str) -> String {
@@ -347,5 +455,86 @@ mod tests {
         assert_eq!(reds(&[&rust_stall, &cut]), "");
         let red = job("fast tier (unit 5/24)", "failure", "Run the shard");
         assert_eq!(reds(&[&red, &cut]), "fast tier (unit 5/24)");
+    }
+
+    fn entry(branch: &str, id: &str, v: Run) -> (String, String, Run) {
+        (
+            format!("gh-readonly-queue/main/pr-7971-{branch}"),
+            id.into(),
+            v,
+        )
+    }
+
+    #[test]
+    fn a_run_stopped_at_checkout_is_a_stall_and_one_only_cancelled_is_a_cut() {
+        let stall = job("lint", "failure", "Run actions/checkout@v4");
+        let cut = job("lint", "cancelled", "Run lint");
+        let red = job("lint", "failure", "Run lint");
+        assert_eq!(
+            run_verdict(&format!("[{stall}]"), "failure"),
+            Ok(Run::Stall)
+        );
+        assert_eq!(run_verdict(&format!("[{cut}]"), "cancelled"), Ok(Run::Cut));
+        assert_eq!(run_verdict("[]", "cancelled"), Ok(Run::Cut));
+        // NEGATIVE CONTROL: a run that failed on its own with no job to name (none, or one killed at timeout-minutes
+        // read cancelled) is no queue restart.
+        assert!(matches!(run_verdict("[]", "failure"), Ok(Run::Red(_))));
+        assert!(matches!(
+            run_verdict(&format!("[{cut}]"), "failure"),
+            Ok(Run::Red(_))
+        ));
+        assert_eq!(
+            run_verdict(&format!("[{cut},{red}]"), "failure"),
+            Ok(Run::Red("lint".into()))
+        );
+    }
+
+    #[test]
+    fn a_head_whose_only_non_green_entries_are_cancelled_or_stalled_is_enqueued() {
+        // #7971: run 53055456691 cancelled by a queue restart, then run 53056911619 stopped at checkout.
+        let runs = [
+            entry("aaa", "53055456691", Run::Cut),
+            entry("aaa", "53055456692", Run::Cut),
+            entry("bbb", "53056911619", Run::Stall),
+            entry("bbb", "53056911620", Run::Cut),
+        ];
+        assert_eq!(verdict(&runs), Verdict::Enqueue { stall: 1, cut: 1 });
+        // Cancelled entries alone, however many, never count.
+        let cuts = [
+            entry("a", "1", Run::Cut),
+            entry("b", "2", Run::Cut),
+            entry("c", "3", Run::Cut),
+        ];
+        assert_eq!(verdict(&cuts), Verdict::Enqueue { stall: 0, cut: 3 });
+    }
+
+    #[test]
+    fn a_code_red_or_a_second_stall_at_the_head_is_refused() {
+        // NEGATIVE CONTROL: a job past checkout failed in any entry refuses, beside cancelled ones.
+        let red = [
+            entry("a", "1", Run::Cut),
+            entry("b", "2", Run::Red("rust crates (tests)".into())),
+        ];
+        assert_eq!(
+            verdict(&red),
+            Verdict::Refuse("run 2, failed: rust crates (tests)".into())
+        );
+        // NEGATIVE CONTROL: the one more enqueue per head for a stall is spent by the first.
+        let stalls = [entry("a", "1", Run::Stall), entry("b", "2", Run::Stall)];
+        assert!(
+            matches!(verdict(&stalls), Verdict::Refuse(w) if w.contains("2 queue entries stopped at checkout"))
+        );
+        // Jobs gh could not read are no red, so dispatch spends no fix try on them, and no clear head either.
+        let unread = [
+            entry("a", "1", Run::Cut),
+            entry("b", "2", Run::Unread("HTTP 502".into())),
+        ];
+        assert_eq!(
+            verdict(&unread),
+            Verdict::Unread("run 2's jobs unread: HTTP 502".into())
+        );
+        // Two workflows of one entry stalled are still one entry.
+        let one = [entry("a", "1", Run::Stall), entry("a", "2", Run::Stall)];
+        assert_eq!(verdict(&one), Verdict::Enqueue { stall: 1, cut: 0 });
     }
 }
