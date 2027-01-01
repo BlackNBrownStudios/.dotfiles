@@ -346,7 +346,6 @@ liveness_runner() {
   liveness_runner tool o/r x
   cleanup near -7200 5 aaa11111 x
   watch fleet-liveness TRIP -3600 urgent
-  parses 'fix(liveness): x' fix liveness x
   echo 'row: fix(liveness)' >> "$TRIAGE_WATCHES/fleet-liveness.yaml"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_line --partial "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merge near (PR 5 at aaa11111)"
@@ -453,7 +452,6 @@ liveness_runner() {
   cleanup a -7200 5 aaa11111 x
   watch fleet-liveness TRIP -3600 urgent
   red_item fixit done "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merge a (PR 5 at aaa11111): x" -3000 -600 o/r#9 eee55555 ok 'red cause:h1'
-  parses "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merge a (PR 5 at aaa11111): x" fix hold "liveness-$((T0 - 3600)) went red after cleanup merge a (PR 5 at aaa11111): x"
   run "$SUBJECT" reds --json
   run jq -rs 'map("\(.slug) \(.red) \(.outcome)") | .[]' <<<"$output"
   assert_output "$(printf '%s\n' "fixit hold liveness-$((T0 - 3600)) still red" 'a cleanup chore(x): a went red')"

@@ -130,9 +130,9 @@ setup() {
   assert_output "$(printf 'DEADPATH ~/gone/a\nDEADPATH ~/gone/b\nDEADPATH ~/gone/c\nDEADPATH ~/gone/here')"
 }
 
-# KNOB reads the defaults from the scripts beside skill-drift (FLEET_HOLD_MEM_PCT: fleet-assess), so the test takes the
-# real default from the script rather than restating it.
-knob_default() { grep -hoE "^[[:space:]]*: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/bin/fleet-assess" | awk -F= 'NR == 1 {print $NF}'; }
+# KNOB reads the defaults from this checkout's code (FLEET_HOLD_MEM_PCT: fleet-assess's Rust table), so the test takes the
+# real default from there rather than restating it.
+knob_default() { sed -nE "s/^ *\\(\"$1\", \"([0-9]+)\"\\),.*/\\1/p" "$REPO_ROOT/.local/src/fleet/src/assess/mod.rs"; }
 
 @test "KNOB: a number that is not the knob's effective value is reported, the right one is not" {
   def=$(knob_default FLEET_HOLD_MEM_PCT)

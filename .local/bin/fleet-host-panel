@@ -18,4 +18,4 @@ case "${1:-}:$#" in
   [!-]*:1) fleet_host_panel "$1" ;;
   *) echo "usage: fleet-host-panel <worker> | --row <session id>" >&2; exit 2 ;;
 esac
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: fleet-node reads a worker's panel rows itself (host_ssh) and the Rust callers call it in process, once #7965 and #7589 settle fleet-hosts.sh | carried by: bash-glue-after-ports | system: dispatch
