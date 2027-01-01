@@ -519,6 +519,14 @@ fn is_chain_record(p: &Path) -> bool {
             .is_some_and(|n| n == "notes")
 }
 
+/// The fleet's run log and dispatch's verdicts log (one file, or per-host segments in `verdicts.d/`).
+fn is_fleet_log(parent: &str, name: &str) -> bool {
+    matches!(
+        (parent, name),
+        ("agentctl", "runs.jsonl") | ("dispatch", "verdicts.jsonl")
+    ) || parent == "verdicts.d"
+}
+
 pub(super) fn classify(p: &Path) -> Option<String> {
     if p == agent_core::vocab::fleet_state_file() || p == boards::shepherd_dir().join("watch.log") {
         return Some(r#"{"kind":"watch"}"#.to_string());
@@ -584,9 +592,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
         return Some(OUTBOX_EVENT.to_string());
     }
     let ext = p.extension()?.to_str()?;
-    if matches!((parent, name), ("agentctl", "runs.jsonl") | ("dispatch", "verdicts.jsonl"))
-        || parent == "verdicts.d"
-    {
+    if is_fleet_log(parent, name) {
         return Some(FLEET_EVENT.to_string());
     }
     match ext {
