@@ -28,7 +28,7 @@ const NOT_PLACED: i32 = 3; // mechanism: a verb exit code the bash glue reads, n
 /// flock's exit for a lock it waited 330 s for and did not get.
 const LOCK_BUSY: i32 = 200; // mechanism: a verb exit code the bash glue reads, no operator choice
 /// How many of CI's builds stay in the cache: the one in use and the last before it.
-const KEPT: usize = 2; // mechanism: a verb exit code the bash glue reads, no operator choice
+const KEPT: usize = 2; // mechanism: the cache holds the build in use and the one before, no operator choice
 
 /// Runs of main-bins.yml that are still open, on main or its merge queue, "<id> <sha>" newest first.
 const OPEN_RUNS_JQ: &str = r#".workflow_runs[]

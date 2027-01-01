@@ -500,13 +500,8 @@ crate_built() {
 }
 
 # build_key <rev> -> what decides whether a crate has anything to compile at <rev>: the toolchain and every tracked
-# file a crate is built from (rust_paths). A <rev> without that list is its own key.
-build_key() {
-  local repo=${REPOS[0]} list p paths=()
-  list=$(rust_paths "$repo" "$1") || { echo "$1"; return; }
-  while IFS= read -r p; do [ -z "$p" ] || paths+=("$p"); done <<<"$list"
-  { rustc -vV 2>/dev/null; git -C "$repo" ls-tree -r "$1" -- "${paths[@]}"; } | git hash-object --stdin
-}
+# file a crate is built from (tests/deploy-key-paths.txt). A <rev> without that list is its own key.
+build_key() { "$AGENT_CORE" bins build-key "${REPOS[0]}" "$1"; }
 
 # build_crate <dir> <target dir> staged|after <deadline> <key> <bins> [pkgs] -> cargo build --release of each named binary
 # (`--bin`, space-separated) in <dir>, a member or a crate of its own, with `-p` for each of [pkgs] (build_at's why), so a staged build compiles no after tool; its output on

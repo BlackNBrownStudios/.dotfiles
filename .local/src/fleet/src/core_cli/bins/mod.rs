@@ -11,10 +11,9 @@
 //! `tests/deploy-key-paths.txt` at <rev>, the one list main-bins.yml reads too.
 //!
 //! CI's build (ci.rs; reads DOTFILES_AUTOPULL_BUILD_DIR, DOTFILES_AUTOPULL_BUILD_NAMES, DOTFILES_MACHINE_ENV):
-//! `ci-have <checkout> <rev> <bin>...` and `ci-install <checkout> <rev> <into> <stamp> <bin>...` exit 1 when
-//! CI's build of <rev> is not here, 2 when it lacks a <bin> or does not load, 3 when it could not be put in
-//! place; `ci-built`, `ci-running`, `ci-wake-run`, `ci-broke`, `ci-serves`, `compiles-here`; `ci-download` is
-//! the part `ci-have` runs under the download lock.
+//! `ci-place` puts CI's build of a rev in place and says what the pass does next (installed, kept, wait, cargo);
+//! `ci-hold` says whether the checkout stays on its old head (broke, hold); `ci-wake-run` names the run a
+//! waiter awaits; `ci-download` is the part `ci-place` runs under the download lock.
 //!
 //! `build-named <name>...` (named.rs): dotfiles-autopull --build.
 

@@ -15,9 +15,10 @@ want=()
 while IFS= read -r entry; do
   want+=("$dot/.local/src/target/release/${entry%%:*}")
 done < <(local_rust_tools)
+fronts=$("$dot/.local/src/target/release/agent-core" bins crate-links "$dot") || exit 1
 while IFS=$'\t' read -r _ bin; do
-  want+=("$bin")
-done < <("$dot/.local/src/target/release/agent-core" bins crate-links "$dot")
+  [ -z "$bin" ] || want+=("$bin")
+done <<<"$fronts"
 
 missing=0
 for bin in "${want[@]}"; do
