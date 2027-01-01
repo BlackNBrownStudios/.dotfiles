@@ -213,13 +213,21 @@ SH
   chmod +x "$STUB/bin/tar"
   run timeout 20 "$SUBJECT" restore
   assert_success
-  assert_line --partial "::warning::cargo cache: registry miss, unpacking $TAG failed after "
+  assert_line --regexp "^::warning::cargo cache: registry miss, unpacking $TAG failed after [0-9]+ s: cut at the restore's limit of 1 s \\(restore-secs\\)\$"
   assert_equal "$(tail -n 1 "$GITHUB_OUTPUT")" cache-hit=false
   # The tag list, the manifest and the layer each took no more than the limit.
   assert_equal "$(grep -c -- '--max-time 1 ' "$STUB/args")" 3
   run kill -0 "$(cat "$STUB/tar.pid")"
   assert_failure
   exec 7>&-
+  # A tar that fails, or that something else kills, inside the limit keeps its own cause.
+  printf '#!/usr/bin/env bash\necho "tar: disk full" >&2\nexit 2\n' >"$STUB/bin/tar"
+  RESTORE_SECS=20 run "$SUBJECT" restore
+  assert_line --partial ' s: tar: disk full'
+  printf '#!/usr/bin/env bash\nkill -9 $$\n' >"$STUB/bin/tar"
+  RESTORE_SECS=20 run "$SUBJECT" restore
+  assert_line --partial "registry miss, unpacking $TAG failed after "
+  refute_output --partial "the restore's limit"
   # Negative control: the same limit with a tar that ends is a hit.
   rm "$STUB/bin/tar" "$GITHUB_OUTPUT"
   RESTORE_SECS=20 run "$SUBJECT" restore
