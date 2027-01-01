@@ -735,7 +735,7 @@ validated_item() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   session="$(jq -c 'select(.bucket != "NIGHTLY")' <<<"$output")"
   main="$(jq -c 'select(.bucket == "NIGHTLY")' <<<"$output")"
-  [ "$(jq -r .reason <<<"$session")" = 'PR #9 conflicts with the default branch' ]
+  [ "$(jq -r .reason <<<"$session")" = 'PR #9 conflicts with its base branch' ]
   [ "$(jq -r .main_red <<<"$session")" = true ]
   [ "$(jq -r '.owners | length' <<<"$main")" = 0 ]
 }

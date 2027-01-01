@@ -12,7 +12,7 @@ load 'common'
   run cmd_reap
   assert_success
   grep -qF -- '- [ ] fix crash' "$NOTES_FIXTURE/rows.game.human" || fail "row still started"
-  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl")" failed
+  assert_equal "$(jq -r .verdict <(verdicts_log))" failed
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed
 }
 

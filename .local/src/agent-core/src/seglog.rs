@@ -170,44 +170,120 @@ impl Log {
     /// and of the adopted segment), from a line's start: no machine's newest lines are crowded out by
     /// another's, and a reader of the log's end opens no older segment.
     pub fn tail(&self, max: u64) -> Result<String> {
+        self.tail_parts(max).map(|(text, _)| text)
+    }
+
+    /// One `(lines, cut)` per writer whose lines the log holds, each one's `cut` saying its walk left older lines out (each machine, the adopted segment and
+    /// the one-file path apart), oldest first, so a reader can judge each one's window on its own. A log
+    /// that is not there has none. Each machine's newest files are read a bounded part at a time.
+    pub fn tail_writers(&self, max: u64) -> Result<Vec<(String, bool)>> {
+        match self.walk(max) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+            Ok((parts, cuts)) => {
+                let mut by: Vec<(String, Vec<u8>, bool)> = Vec::new();
+                for (writer, part) in parts.iter().rev() {
+                    let at = match by.iter().position(|(w, _, _)| w == writer) {
+                        Some(i) => i,
+                        None => {
+                            by.push((
+                                writer.clone(),
+                                Vec::new(),
+                                cuts.get(writer).copied().unwrap_or(false),
+                            ));
+                            by.len() - 1
+                        }
+                    };
+                    join(&mut by[at].1, part);
+                }
+                Ok(by
+                    .into_iter()
+                    .map(|(_, text, cut)| (text_of(text), cut))
+                    .collect())
+            }
+        }
+    }
+
+    fn tail_parts(&self, max: u64) -> Result<(String, bool)> {
+        let (parts, cuts) = self.walk(max)?;
+        let mut out = Vec::new();
+        for (_, part) in parts.iter().rev() {
+            join(&mut out, part);
+        }
+        Ok((text_of(out), cuts.values().any(|c| *c)))
+    }
+
+    /// Each file's tail, newest file first, tagged with its writer, and whether each writer's walk left
+    /// lines out. The one-file path is writer `""`.
+    fn walk(&self, max: u64) -> Result<Walk> {
         // Shared, so no seal renames a file between the listing and its read.
         let _lock = match self.lock(Mode::Shared) {
             Err(e) if e.kind() == ErrorKind::NotFound => match tail(&self.single, max) {
                 // Both gone: adopted between the two looks, or no log at all, which this lock says.
                 Err(e) if e.kind() == ErrorKind::NotFound => self.lock(Mode::Shared)?,
-                whole => return whole.map(|(text, _)| text_of(text)),
+                whole => {
+                    let (part, cut) = whole?;
+                    return Ok((
+                        vec![(String::new(), part)],
+                        HashMap::from([(String::new(), cut)]),
+                    ));
+                }
             },
             lock => lock?,
         };
         let mut left: HashMap<String, u64> = HashMap::new();
+        let mut cuts: HashMap<String, bool> = HashMap::new();
         let mut parts = Vec::new();
         for name in self.segments()?.iter().rev() {
             // `live-<host>.<ext>` and `<epoch secs>-<host>.<ext>`: one writer's.
             let writer = name.split_once('-').map_or(name.as_str(), |(_, w)| w);
             let left = left.entry(writer.to_string()).or_insert(max);
-            if *left > 0 {
+            if *left == 0 {
+                cuts.insert(writer.to_string(), true);
+            } else {
                 let (part, cut) = tail(&self.dir.join(name), *left)?;
                 // One that was cut ends this writer's walk, so no older line follows a gap.
+                if cut {
+                    cuts.insert(writer.to_string(), true);
+                }
                 *left = if cut {
                     0
                 } else {
                     left.saturating_sub(part.len() as u64)
                 };
-                parts.push(part);
+                parts.push((writer.to_string(), part));
             }
         }
         match tail(&self.single, max) {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            part => parts.push(part?.0),
-        }
-        let mut out = Vec::new();
-        for part in parts.iter().rev() {
-            if !out.is_empty() && !out.ends_with(b"\n") {
-                out.push(b'\n');
+            part => {
+                let (part, cut) = part?;
+                cuts.insert(String::new(), cut);
+                parts.push((String::new(), part));
             }
-            out.extend_from_slice(part);
         }
-        Ok(text_of(out))
+        Ok((parts, cuts))
+    }
+
+    /// When the newest file of the log was last written, none for a log that is not there.
+    pub fn modified(&self) -> Option<std::time::SystemTime> {
+        let segments = self.segments().unwrap_or_default();
+        let files = segments.iter().map(|n| self.dir.join(n));
+        files
+            .chain([self.single.clone()])
+            .filter_map(|f| fs::metadata(f).and_then(|m| m.modified()).ok())
+            .max()
+    }
+
+    /// `host`'s live segment made, or its write time set to now, so [`Log::modified`] reads now with
+    /// no line added.
+    pub fn touch(&self, host: &str) -> Result<()> {
+        let live = self.live(host)?;
+        let _lock = self.lock_to_write()?;
+        match crate::files::touch(&live) {
+            true => Ok(()),
+            false => Err(Error::other(format!("could not touch {}", live.display()))),
+        }
     }
 
     /// Move the one-file log into the [`ADOPTED`] segment, whatever its size; false when there is no
@@ -299,6 +375,17 @@ impl Log {
 )]
 fn seal(file: &Path, to: &Path) -> Result<()> {
     fs::rename(file, to)
+}
+
+/// Each file's tail, newest first, tagged with its writer, and which writers' walks were cut.
+type Walk = (Vec<(String, Vec<u8>)>, HashMap<String, bool>);
+
+/// `part` after `out`, a line break between when `out` ends without one.
+fn join(out: &mut Vec<u8>, part: &[u8]) {
+    if !out.is_empty() && !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    out.extend_from_slice(part);
 }
 
 fn text_of(bytes: Vec<u8>) -> String {
@@ -425,6 +512,16 @@ mod tests {
         );
     }
 
+    /// The kept lines of every writer in one string, and whether any writer's walk was cut.
+    fn cut_of(l: &Log, max: u64) -> Result<(String, bool)> {
+        let writers = l.tail_writers(max)?;
+        let mut out = Vec::new();
+        for (text, _) in &writers {
+            join(&mut out, text.as_bytes());
+        }
+        Ok((text_of(out), writers.iter().any(|(_, c)| *c)))
+    }
+
     #[test]
     fn an_unmoved_log_reads_whole_and_a_missing_one_is_not_found() {
         let d = Scratch::new("seglog-unmoved");
@@ -433,6 +530,70 @@ mod tests {
         fs::write(d.join("watch.log"), "old\n").unwrap();
         assert_eq!(l.read().unwrap(), "old\n");
         assert!(!d.join("watch.d").exists(), "a read makes nothing");
+    }
+
+    #[test]
+    fn a_tail_is_the_newest_lines_from_a_whole_line_and_says_when_it_cut() {
+        let d = Scratch::new("seglog-tail");
+        let l = log(&d);
+        assert_eq!(cut_of(&l, 10).unwrap(), (String::new(), false));
+        assert!(l.modified().is_none());
+        fs::write(d.join("watch.log"), "old\n").unwrap();
+        assert_eq!(cut_of(&l, 100).unwrap(), ("old\n".to_string(), false));
+        for line in ["r1", "r2", "r3"] {
+            l.append("razer", line, 1).unwrap();
+        }
+        assert_eq!(
+            cut_of(&l, 100).unwrap(),
+            ("old\nr1\nr2\nr3\n".to_string(), false)
+        );
+        // Each machine is budgeted on its own: the one-file path's 4 bytes and razer's 9 both fit.
+        assert_eq!(
+            cut_of(&l, 9).unwrap(),
+            ("old\nr1\nr2\nr3\n".to_string(), false)
+        );
+        assert_eq!(cut_of(&l, 7).unwrap(), ("old\nr2\nr3\n".to_string(), true));
+        assert_eq!(cut_of(&l, 6).unwrap(), ("old\nr2\nr3\n".to_string(), true));
+        assert_eq!(cut_of(&l, 3).unwrap(), ("r3\n".to_string(), true));
+        assert!(l.modified().is_some());
+    }
+
+    #[test]
+    fn a_tail_is_cut_by_what_a_machine_left_out_not_by_file_order() {
+        let d = Scratch::new("seglog-tail-hosts");
+        let l = log(&d);
+        // A quiet host with one old line and a busy one with three: the quiet one's line is whole, so
+        // only the busy host's walk is cut, and the quiet host's line is kept beside its newest.
+        l.append("asus", "quiet", 1).unwrap();
+        for line in ["b1", "b2", "b3"] {
+            l.append("razer", line, 1).unwrap();
+        }
+        assert!(
+            !cut_of(&l, 100).unwrap().1,
+            "nothing was left out when every line fits"
+        );
+        let (text, cut) = cut_of(&l, 6).unwrap();
+        assert!(cut, "razer's b1 was left out");
+        assert!(
+            text.contains("quiet\n"),
+            "a quiet host's line is not crowded out: {text}"
+        );
+        for kept in ["b2\n", "b3\n"] {
+            assert!(text.contains(kept), "{text}");
+        }
+        assert!(!text.contains("b1"), "{text}");
+        let (text, cut) = cut_of(&l, 9).unwrap();
+        assert!(!cut, "each host's lines all fit its own budget: {text}");
+    }
+
+    #[test]
+    fn a_touch_makes_the_live_segment_without_a_line() {
+        let d = Scratch::new("seglog-touch");
+        let l = log(&d);
+        l.touch("razer").unwrap();
+        assert_eq!(l.read().unwrap(), "");
+        assert!(l.modified().is_some());
+        assert!(l.touch("a/b").is_err());
     }
 
     #[test]

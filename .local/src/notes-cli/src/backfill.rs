@@ -173,8 +173,7 @@ fn parse_checked_days(log: &str) -> HashMap<String, Day> {
                 .trim()
                 .parse::<i64>()
                 .ok()
-                .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
-                .map(|d| d.with_timezone(&chrono::Local).date_naive());
+                .and_then(crate::moment::epoch_day);
         } else if let (Some(row), Some(d)) = (l.strip_prefix('+'), day) {
             if row.starts_with("- [") && md::is_checked(row) {
                 first
@@ -248,9 +247,8 @@ impl Cut {
     /// last second of its week, or of the day before `first` for the baseline.
     fn rolled(&self, first: Day) -> i64 {
         let end = self.week.map_or(first, |m| day::add(m, 7));
-        end.and_hms_opt(0, 0, 0)
-            .and_then(|t| t.and_local_timezone(chrono::Local).earliest())
-            .map_or(0, |t| t.timestamp() - 1)
+        crate::moment::of_local(day::at(end, jiff::civil::Time::midnight()))
+            .map_or(0, |t| t.as_second() - 1)
     }
 
     fn label(&self, first: Day) -> String {
@@ -924,10 +922,7 @@ mod tests {
     fn history_dates_a_row_by_the_first_commit_that_shows_it_checked() {
         let log = "@@T1754300000\n+- [ ] fix(views): two <!-- id:ar-2 -->\n@@T1754900000\n+- [x] fix(views): two <!-- id:ar-2 -->\n@@T1755900000\n+- [x] fix(views): two #high <!-- id:ar-2 -->\n";
         let days = parse_checked_days(log);
-        let want = chrono::DateTime::from_timestamp(1_754_900_000, 0)
-            .unwrap()
-            .with_timezone(&chrono::Local)
-            .date_naive();
+        let want = d(&fleet_base::clock::local_day(1_754_900_000));
         assert_eq!(days.get("ar-2"), Some(&want));
     }
 
@@ -1115,14 +1110,8 @@ mod tests {
             "an area the project does not list is other: {out}"
         );
         assert!(out.contains("- pr:12\n- pr:13\n"), "{out}");
-        let end = d("2026-08-10")
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_local_timezone(chrono::Local)
-            .earliest()
-            .unwrap()
-            .timestamp()
-            - 1;
+        let midnight = "2026-08-10T00:00:00".parse().unwrap();
+        let end = crate::moment::of_local(midnight).unwrap().as_second() - 1;
         assert!(out.ends_with(&format!("<!-- rolled: {end} -->\n")), "{out}");
     }
 }

@@ -21,7 +21,7 @@ use super::{cut, fail, git, Gate};
 /// The private paths read for callers: runner confs (their COMMAND lines), the shell scripts under SCRIPTS and the
 /// systemd units under UNITS (their Exec lines source and run shared-hooks scripts).
 const CONFS: &str = ".config/agentctl/";
-const SCRIPTS: [&str; 3] = [".local/", ".config/", ".claude/"];
+pub(super) const SCRIPTS: [&str; 3] = [".local/", ".config/", ".claude/"];
 const UNITS: &str = ".config/systemd/";
 
 /// The dirs a private file runs a public command from: `.local/bin` by PATH, `.config/shared-hooks`, the sourced
@@ -138,7 +138,7 @@ pub(super) fn lost<'a>(public: &Path, private: &Path, changed: &'a [String]) -> 
 }
 
 /// A doc, a test or a build output under `.local`, which runs nothing on the host.
-fn is_doc(rel: &str) -> bool {
+pub(super) fn is_doc(rel: &str) -> bool {
     rel.ends_with(".md")
         || rel
             .split('/')
@@ -154,7 +154,7 @@ fn python(rel: &str, text: &str) -> bool {
 
 /// Whether the file REL holding TEXT is a shell script: a `.sh` or `.bash` name, or a shell on its `#!` line. A
 /// Rust or data file that names a command only mentions it.
-fn shell(rel: &str, text: &str) -> bool {
+pub(super) fn shell(rel: &str, text: &str) -> bool {
     let first = text.lines().next().unwrap_or_default();
     rel.ends_with(".sh")
         || rel.ends_with(".bash")
@@ -165,7 +165,7 @@ fn shell(rel: &str, text: &str) -> bool {
 }
 
 /// Whether LINE runs NAME: a whole word of the line before any comment, and in a conf only its COMMAND.
-fn calls(line: &str, name: &str, conf: bool) -> bool {
+pub(super) fn calls(line: &str, name: &str, conf: bool) -> bool {
     let l = line.trim_start();
     if l.starts_with('#') || conf && !l.starts_with("COMMAND=") {
         return false;

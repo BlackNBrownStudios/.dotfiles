@@ -178,6 +178,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // the counts --check holds to the baseline; a direct launch is held per file (launches.rs)
     ("LEDGER_GATED", "runners timers"),
     ("RULES_REGISTER", "$HOME/.config/agentctl/rules.jsonl"),
+    // the clauses dropped from the register, each with its verdict (rules --dropped)
+    ("RULES_DROPPED", "$HOME/.config/agentctl/rules-dropped.jsonl"),
     // review=N: the most rule rows that may name no check but review; lower it when rows gain one
     ("RULES_PROSE_BASELINE", "$HOME/.config/agentctl/rules-prose-baseline"),
     // seconds one rule's measure may run

@@ -50,6 +50,7 @@ pub mod ledgers;
 pub mod live;
 pub mod locks;
 pub mod lost;
+mod lostclose;
 pub mod movedgates;
 pub(crate) mod op;
 pub mod orphans;
@@ -166,6 +167,7 @@ pub mod settle;
 mod settle_flow_tests;
 mod settle_state;
 pub mod settle_tree;
+pub mod superseded;
 pub mod switch;
 
 use fleet_base::json::Value;

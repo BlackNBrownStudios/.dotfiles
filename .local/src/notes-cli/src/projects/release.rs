@@ -777,11 +777,11 @@ pub(super) fn open_next_window(
         // kept: a roll after its planned start moves the start and cut to now
         // ([`crate::window::open_queued`]). Any other existing snapshot was already recorded.
         Ok(None) => {
-            let now = chrono::Local::now().naive_local();
+            let now = jiff::ZonedDateTime::now().datetime();
             match crate::window::open_queued(dir, next, now) {
                 Ok(Some(cut)) => println!(
                     "window {next_s}: the queued sprint opens, cut {}",
-                    cut.format("%Y-%m-%d %H:%M")
+                    cut.strftime("%Y-%m-%d %H:%M")
                 ),
                 Ok(None) => println!("window {next_s}: already recorded"),
                 Err(e) => eprintln!("warning: window {next_s}: queued sprint not reopened: {e:#}"),
@@ -865,7 +865,7 @@ fn lock_window(
         "--hours runs from 1 minute to {} hours",
         max / 60.0
     );
-    let now = chrono::Local::now().naive_local();
+    let now = jiff::ZonedDateTime::now().datetime();
     let target = match queue {
         None | Some("") => None,
         Some(v) => Some(
@@ -893,9 +893,9 @@ fn lock_window(
 
 /// Logs and prints the sprint a lock committed.
 fn report_lock(log: &Logger, name: &str, l: &crate::window::Locked, queued: bool) {
-    let (v, cut) = (fmt_version(l.version), l.cut.format("%Y-%m-%d %H:%M"));
+    let (v, cut) = (fmt_version(l.version), l.cut.strftime("%Y-%m-%d %H:%M"));
     let queued = if queued {
-        format!(", queued from {}", l.start.format("%Y-%m-%d %H:%M"))
+        format!(", queued from {}", l.start.strftime("%Y-%m-%d %H:%M"))
     } else {
         String::new()
     };

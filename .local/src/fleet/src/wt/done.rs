@@ -88,7 +88,7 @@ fn run_done(run: &mut Run, args: &[&str]) -> Result<Option<String>, String> {
         crate::quoted(&path),
         crate::quoted(&log)
     );
-    if !super::new::ok(state::tmux(run, None).args(["run-shell", "-b", "-c", "/", &job])) {
+    if !fleet_base::succeeds(state::tmux(run, None).args(["run-shell", "-b", "-c", "/", &job])) {
         return Err("could not schedule the teardown on the tmux server".into());
     }
     Ok(Some(format!("done: killing {name}, then reaping its worktree unless something still holds it (log: {log})")))
@@ -152,7 +152,7 @@ fn arm(run: &Run, path: &str, name: &str) -> bool {
     if git(&cwd, &["rev-parse", "--show-toplevel"]).as_deref() != Some(path) {
         return false;
     }
-    super::new::ok(
+    fleet_base::succeeds(
         Command::new(local_tool("bin/wind-down"))
             .args(["arm", "--session"])
             .stdout(Stdio::null()),

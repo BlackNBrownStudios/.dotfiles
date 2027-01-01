@@ -21,6 +21,7 @@ use crate::display::Shown;
 use crate::intake_review::Line;
 use crate::queue::{Candidate, Item, State};
 use agent_core::board_count::{row_key, OFF_BOARD, STARTED};
+use fleet_base::clock;
 
 /// The label vocabulary of a task, one name each, as a query key (`stage:running`): the columns
 /// `tasks::Row` answers that name a label. Any other tag stays `tag:<x>`.
@@ -105,17 +106,13 @@ fn put_item(r: &mut Row, i: &Item) {
     r.plan = i.plan_label.as_ref().map(|p| p.full().to_string());
     r.cost = i.cost();
     r.unproven = i.unproven();
-    r.lands = i.lands_word(chrono::Utc::now().timestamp());
+    r.lands = i.lands_word(agent_core::now());
     if let Some((label, url)) = i.pr_link() {
         r.pr_ref = Some(label);
         r.pr_url = url;
     }
     if i.state == State::Done {
-        r.finished = i.finished_at().map(|t| {
-            t.with_timezone(&chrono::Local)
-                .format("%Y-%m-%dT%H:%M")
-                .to_string()
-        });
+        r.finished = i.finished_at().map(clock::local_minute);
         r.status = Some(
             i.status
                 .clone()
@@ -217,11 +214,10 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
             id: i.board_row().map(|(_, id)| id.to_string()),
             text: i.item_text.clone(),
             // The day it finished, local as the feed's `today`: what `done`'s preset matches.
-            closed: i.finished_at().filter(|_| i.state == State::Done).map(|t| {
-                t.with_timezone(&chrono::Local)
-                    .format("%Y-%m-%d")
-                    .to_string()
-            }),
+            closed: i
+                .finished_at()
+                .filter(|_| i.state == State::Done)
+                .map(clock::local_day),
             ..Default::default()
         },
         stage: stage_of(i).into(),
@@ -233,10 +229,7 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
 }
 
 fn line_row(l: &Line) -> Row {
-    let day = l
-        .since
-        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-        .map(|t| t.format("%Y-%m-%d").to_string());
+    let day = l.since.map(|t| clock::day_of(t.div_euclid(86_400)));
     Row {
         wire: board_feed::Row {
             profile: l.profile.clone(),
@@ -292,10 +285,7 @@ pub fn all(src: &Sources) -> Vec<Row> {
                 continue;
             }
         }
-        if i.state == State::Done
-            && i.finished_at()
-                .is_none_or(|t| t.timestamp() < src.done_since)
-        {
+        if i.state == State::Done && i.finished_at().is_none_or(|t| t < src.done_since) {
             continue;
         }
         rows.push(item_row(i, &profiles));
@@ -427,9 +417,7 @@ mod tests {
     const MIDNIGHT: &str = "2026-12-07T00:00:00Z";
 
     fn midnight() -> i64 {
-        chrono::DateTime::parse_from_rfc3339(MIDNIGHT)
-            .unwrap()
-            .timestamp()
+        crate::fleet::ts(MIDNIGHT).unwrap()
     }
 
     fn board(id: &str, state: &str) -> Row {
@@ -712,7 +700,7 @@ mod tests {
         );
         let day = r.done_at().expect("a finished item says when");
         assert_eq!(day.len(), "2026-12-03T08:30".len());
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        let today = agent_core::day::new(2026, 12, 9).unwrap();
         assert!(Window::parse("", today).keeps_at(true, Some("2026-12-04T00:00")));
         assert!(!Window::parse("", today).keeps_at(true, Some("2026-12-01T00:00")));
         assert!(Window::parse("30d", today).keeps_at(true, Some("2026-12-01T00:00")));

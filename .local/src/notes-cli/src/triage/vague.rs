@@ -264,7 +264,7 @@ impl Pass {
             for (i, v) in asked.into_iter().enumerate() {
                 let last = r.iter().rfind(|e| e.from == v.from && e.text == v.text);
                 let open = last.is_some_and(|l| l.action == "asked" && l.why.as_deref() == Some(w));
-                let at = chrono::DateTime::parse_from_rfc3339(&v.ts).map_or(0, |t| t.timestamp());
+                let at = crate::moment::instant(&v.ts).map_or(0, |t| t.as_second());
                 out.push(Asked {
                     id: w.into(),
                     index: i + 1,

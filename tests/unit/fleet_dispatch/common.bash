@@ -608,6 +608,12 @@ walk_of() {
   echo "${f[4]}|${f[6]}"
 }
 
+# The verdicts log is the one-file path (what a test writes as a fixture) and the per-host segments in verdicts.d/ (what
+# the fleet writes, agent-core seglog): read it with verdicts_log, and replace it whole with verdicts_put or verdicts_reset.
+verdicts_log() { cat "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR"/verdicts.d/*.jsonl 2>/dev/null || true; }
+verdicts_reset() { rm -rf "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$FLEET_DISPATCH_DIR/verdicts.d"; mkdir -p "$FLEET_DISPATCH_DIR/verdicts.d"; }
+verdicts_put() { rm -rf "$FLEET_DISPATCH_DIR/verdicts.d"; mv "$1" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
+
 # verdict <project> <lane> <key> <verdict> [size] [tier] [area] -- made under the current policy for the row's current text
 verdict() {
   mkdir -p "$FLEET_DISPATCH_DIR"
@@ -632,11 +638,11 @@ plan_fixture() {
   board_row game agent ga-6 '["plan"]' '[]'
   board_row game human gh-1 '[]' '[]'
   rule() { verdict game "$1" "$2" skip; jq -c --arg r "$3" 'if .key == "'"$2"'" then .rule = $r else . end' \
-    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
+    <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"; }
   rule agent ga-1 unclear; rule agent ga-2 design; rule agent ga-3 unclear; rule agent ga-5 unclear
   rule agent ga-7 bundle; rule human gh-1 unclear
   # ga-2 is a design skip the judge says needs a person, so it keeps the human exit
-  jq -c 'if .key == "ga-2" then .agent_only = false | .capability = "taste" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c 'if .key == "ga-2" then .agent_only = false | .capability = "taste" else . end' <(verdicts_log) > "$SANDBOX/v" && verdicts_put "$SANDBOX/v"
   verdict game agent ga-4 dispatch
   # ga-5 was edited after its verdict
   sed -i 's/row ga-5/row ga-5 now longer/' "$NOTES_FIXTURE/rows.game.agent"
@@ -923,7 +929,8 @@ qfield() { awk -v k="$2: " '$0 == "---" { exit } index($0, k) == 1 { print subst
 qitem() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md 2>/dev/null; }
 
 # pr_item <state> -- a board item on a gone session, its PR o/game#12 in <state> per the gh stub,
-# its row started, and the project's checkout a real clone whose origin/main holds one commit (OID).
+# its row started, and the project's checkout a real clone whose origin/main holds one commit (OID). gh runs its real
+# -q filter over pr.close.json for the read of a PR's close, which here has no comment.
 pr_item() {
   # Named o/game.git: forge_pr::pr_dir trusts a checkout only when a remote has the ref's repo name.
   git init -q --bare "$SANDBOX/o/game.git"
@@ -937,7 +944,9 @@ pr_item() {
   started_item fix-crash lab:game-agent-1 run '' 'board:game:fix crash'
   agent-queue set fix-crash pr=o/game#12 owner=agent >/dev/null
   printf '%s %s\n' "$1" "${2:-$OID}" > "$NOTES_FIXTURE/pr.state"
-  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+  echo '{"closedAt": null, "comments": []}' > "$NOTES_FIXTURE/pr.close.json"
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1
+case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
 }
 
 # fj_item <state> <status> [merge sha] -- pr_item's fix-crash on fj_checkout's Forgejo checkout. Forgejo's API
@@ -956,6 +965,7 @@ fj_checkout() {
   git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
   # merge proof reads the forgejo remote's main, as fetched; https is refused, so its fetch leaves it as set here
   git -C "$SANDBOX/repos/game" update-ref refs/remotes/forgejo/main "$OID"
+  echo '[]' > "$NOTES_FIXTURE/fj.comments"
   export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test GIT_ALLOW_PROTOCOL=file
   printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 1'

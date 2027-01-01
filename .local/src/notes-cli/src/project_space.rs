@@ -8,7 +8,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use anyhow::{bail, Result};
 use serde::Serialize;
@@ -38,9 +37,8 @@ fn day_of(path: &Path) -> String {
     fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .and_then(|d| chrono::DateTime::from_timestamp(i64::try_from(d.as_secs()).ok()?, 0))
-        .map(|t| t.with_timezone(&chrono::Local).date_naive().to_string())
+        .and_then(|t| jiff::Timestamp::try_from(t).ok())
+        .map(|at| agent_core::day::text(crate::moment::day(at)))
         .unwrap_or_default()
 }
 
