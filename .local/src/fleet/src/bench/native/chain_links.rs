@@ -32,7 +32,9 @@ struct Reads {
 /// The link KPIs at the run's clock, the started orphans counted as held; None when a source read
 /// cannot be answered.
 pub(super) fn links(r: &Run) -> Option<String> {
-    let lines = chain::lines(&read(r)?).map_err(|e| store_said(&e)).ok()?;
+    let lines = chain::lines(&read(r, r.fix)?)
+        .map_err(|e| store_said(&e))
+        .ok()?;
     if lines.is_empty() {
         return None;
     }
@@ -44,20 +46,21 @@ pub(super) fn links(r: &Run) -> Option<String> {
 /// none when a source cannot be read.
 pub(super) fn merged_open_note(t: i64, cache: &Cache) -> Option<String> {
     let shared = shared(t, cache);
-    chain::merged_open_note(&read(&Run::new(t, &shared))?)
+    chain::merged_open_note(&read(&Run::new(t, &shared), 0)?)
         .map_err(|e| store_said(&e))
         .ok()?
 }
 
-/// The link KPIs' sources at the run's clock; None when a rule over them failed.
-fn read(r: &Run) -> Option<chain::Links> {
+/// The link KPIs' sources at the run's clock, counted from the watermark `fix` (0: none); None when a
+/// rule over them failed.
+fn read(r: &Run, fix: i64) -> Option<chain::Links> {
     let src = sources(r);
     let (orphans, epics) = rules(r, &src)?;
     let reopens = orphans::row_last(&reads::ingest_path(r.cache), &["reopened"]);
     Some(chain::Links {
         t: r.t,
         days: r.days(),
-        fix: r.fix,
+        fix,
         grace: crate::dispatch_constants::DISPATCH_REAP_GRACE,
         items: src.items.map(Value::Arr),
         done: src.done,

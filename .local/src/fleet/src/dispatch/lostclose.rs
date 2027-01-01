@@ -102,7 +102,13 @@ mod tests {
         let feed = format!(
             r#"{{"open_of":{{}},"done":[],"rows":[{{"project":"game","id":"go-1","state":"open","tags":[],"marker":"{marker}"}}]}}"#
         );
-        s.ok("agent-hold check", "")
+        // the registry names the land stage's hold; without it the stage reads as held
+        let factory = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/factory/factory"
+        );
+        s.env("AGENT_FACTORY_DIR", factory)
+            .ok("agent-hold check", "")
             .ok("--state done", &done)
             .ok("agent-queue list", "")
             .on("--done-days", rc, &feed, "")
