@@ -1,5 +1,5 @@
 //! What the fleet's Rust tools share that holds no fleet fact: the jq value model, bash's EREs, the
-//! `date` strings, sha1 and sha256, the `store` call parser, signals, Prometheus text, what `systemctl` prints, and the one way
+//! `date` strings, sha1 and sha256, the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, and the one way
 //! to run a program. A module that names a queue, an ask, an account or a lane belongs above this
 //! crate; it depends on agent-core alone.
 #![warn(unused_crate_dependencies)]
@@ -16,6 +16,7 @@ pub mod sha1;
 pub mod sha256;
 pub mod signals;
 pub mod systemd;
+pub mod tty;
 
 /// The usage error (sysexits EX_USAGE), every front's.
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
@@ -50,6 +51,15 @@ pub fn busy_retry<T>(
             }
             r => return r,
         }
+    }
+}
+
+/// `[ a -ef b ]`: the same file, by device and inode; false when either cannot be read.
+pub fn same_file(a: impl AsRef<std::path::Path>, b: impl AsRef<std::path::Path>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+        _ => false,
     }
 }
 
@@ -97,6 +107,11 @@ pub fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
+/// True when `cmd` runs and exits 0, its output shown: bash's `if cmd; then`.
+pub fn succeeds(cmd: &mut std::process::Command) -> bool {
+    status(cmd).is_ok_and(|s| s.success())
+}
+
 /// `$k`, empty when unset or not unicode. A test's held script may set it for its own thread (`test_util::calls`).
 pub fn var(k: &str) -> String {
     #[cfg(any(test, feature = "fixtures"))]
@@ -137,7 +152,6 @@ pub mod test_util {
     /// A command at `<dir>/stub` that appends its words to `<dir>/stub.log`, prints `out` and exits
     /// `rc`; its path, for a setting that names a command (`AGENT_ASK_QUEUE_CMD`).
     pub fn logging_stub(dir: &Path, rc: i32, out: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let (cmd, log, body) = (dir.join("stub"), dir.join("stub.log"), dir.join("stub.out"));
         write(&body, out);
         let script = format!(
@@ -145,8 +159,7 @@ pub mod test_util {
             log.display(),
             body.display()
         );
-        write(&cmd, &script);
-        fs::set_permissions(&cmd, fs::Permissions::from_mode(0o755)).unwrap();
+        agent_core::exec_stub::write_exec(&cmd, &script);
         cmd.to_string_lossy().into_owned()
     }
 

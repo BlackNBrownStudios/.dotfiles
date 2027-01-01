@@ -93,12 +93,6 @@ macro_rules! store_write_dir {
     };
 }
 
-/// The writers of store `name` as the registry spells them: checkout-relative paths, `private:` for
-/// the overlay's. A caller that runs a store's writer finds it here, not by a path of its own.
-pub fn writers_of(name: &str) -> Result<Vec<String>> {
-    writers(registry(), name)
-}
-
 /// The store's writers as the registry spells them, or an error for an unknown store.
 fn writers(registry: &Value, name: &str) -> Result<Vec<String>> {
     let s = registry
@@ -124,7 +118,7 @@ fn writers(registry: &Value, name: &str) -> Result<Vec<String>> {
 
 /// The caller's source file: `file!()` is relative to the dir rustc ran in, the workspace root: the
 /// crate's own manifest dir when it is its own workspace, an ancestor for a workspace member (the
-/// .local/src workspace, ar-10965), so the outermost ancestor that puts the file inside the crate is
+/// .local/src workspace), so the outermost ancestor that puts the file inside the crate is
 /// that root; absolute for a crate built from outside the workspace.
 fn caller_path(manifest_dir: &str, file: &str) -> PathBuf {
     let (m, f) = (Path::new(manifest_dir), Path::new(file));

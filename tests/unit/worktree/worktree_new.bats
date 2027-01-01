@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# worktree.sh, cutting a worktree: its name, slot numbering and recycling, the submodule fill and the trunk it is cut from.
+# wt, cutting a worktree: its name, slot numbering and recycling, the submodule fill and the trunk it is cut from.
 # One of the tests/unit/worktree/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
 
 load 'common'
@@ -543,24 +543,23 @@ make_unfilled_submodule() {
   tip=$(git -C "$ORIGIN" rev-parse main)
   git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
   export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
-  # prepare runs each network git as `forge-pr creds <cmd>` (host_creds; its own tests: origin_repo.bats). This
+  # prepare runs each network git as `agent-core forge creds <cmd>` (host_creds; its own tests: forge_pr's). This
   # stand-in rewrites a URL only it can, so the fetch and the cut work only through it, and logs each command.
-  mv "$SANDBOX/bin/forge-pr" "$SANDBOX/bin/forge-pr.real"
-  cat >"$SANDBOX/bin/forge-pr" <<STUB
+  real="$SANDBOX/src/target/release/agent-core" # the sandbox's build, so its checkout stays the sandbox
+  cat >"$SANDBOX/bin/agent-core" <<STUB
 #!/usr/bin/env bash
-[ "\$1" = creds ] || exec "$SANDBOX/bin/forge-pr.real" "\$@"
-shift
-printf '%s\n' "\$1" >>"$SANDBOX/creds-calls"
+[ "\$1 \$2" = "forge creds" ] || exec "$real" "\$@"
+shift 2
+printf '%s\n' "\$(basename "\$1") \$2" >>"$SANDBOX/creds-calls"
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$ORIGIN.insteadOf" GIT_CONFIG_VALUE_0=gh.invalid:o/repo.git
-[ "\$1" != repo_fetch ] || { shift; exec "$SANDBOX/bin/forge-pr.real" fetch "\$@"; }
 exec "\$@"
 STUB
-  chmod +x "$SANDBOX/bin/forge-pr"
+  chmod +x "$SANDBOX/bin/agent-core"
   agent-core wt prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh 2>"$SANDBOX/err"
   run cat "$SANDBOX/err"
   refute_output --partial 'fetch failed'
   assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
-  assert_equal "$(cat "$SANDBOX/creds-calls")" "$(printf 'repo_fetch\ngit')"
+  assert_equal "$(cat "$SANDBOX/creds-calls")" "$(printf 'agent-core forge\ngit -C')"
 }
 
 @test "a recycle in a partial clone fetches the blobs it lacks over the host's own credentials (ar-3218)" {
@@ -633,30 +632,37 @@ STUB
   run cat "$SANDBOX/err"
   assert_output --partial "fetch failed (fatal: unable to access 'https://git.invalid/o/repo.git/': Could not resolve host: git.invalid); cutting off the local trunk"
   assert_equal "$(wc -l <"$SANDBOX/fetches")" 1
-  # a killed fetch prints nothing of its own, so the cause names the bound
-  timeout() { return 124; }
+  # a killed fetch prints nothing of its own, so the cause names the bound (agent-core runs timeout from PATH)
+  printf '#!/bin/sh\nexit 124\n' >"$SANDBOX/bin/timeout" && chmod +x "$SANDBOX/bin/timeout"
   run repo_fetch "$MAIN" 7 origin
   assert_failure
   assert_output 'timed out after 7s'
 }
 
-@test "wt_fetch_pruned fetches over the host's own credentials, and a failure names git's cause (ar-3218)" {
+@test "gc fetches each repo over the host's own credentials, and a failure names git's cause (ar-3218)" {
   make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
   git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
   export GIT_SSH_COMMAND='sh -c "echo refused-by-ssh >&2; exit 255"' # a broken wiring fails here
-  github_over_https() {
-    local n=${GIT_CONFIG_COUNT:-0}
-    export "GIT_CONFIG_KEY_$n=url.$ORIGIN.insteadOf" "GIT_CONFIG_VALUE_$n=gh.invalid:o/repo.git"
-    export GIT_CONFIG_COUNT=$((n + 1))
-  }
-  so_forgejo_git_env() { :; }
-  gh_has_token() { true; }
-  wt_fetch_pruned "$MAIN"
-  grep -qxF "$MAIN" <<<"$(printf '%s\n' "$WT_PRUNED_REPOS")" || fail "the fetch did not go over the host's credentials"
-  # NEGATIVE CONTROL: with no gh token the URL stays on ssh, which refuses, and the warning says why
-  unset WT_FETCHED_REPOS WT_PRUNED_REPOS
-  gh_has_token() { false; }
-  run wt_fetch_pruned "$MAIN"
+  # The fetch runs as `agent-core forge creds agent-core forge fetch` (host_creds; its own tests: forge_pr's). This
+  # stand-in rewrites a URL only it can, so the fetch works only through it.
+  mv "$SANDBOX/bin/agent-core" "$SANDBOX/bin/agent-core.real"
+  cat >"$SANDBOX/bin/agent-core" <<STUB
+#!/usr/bin/env bash
+[ "\$1 \$2" = "forge creds" ] || exec "$SANDBOX/bin/agent-core.real" "\$@"
+shift 2
+printf '%s\n' "\$(basename "\$1") \$2 \$3" >>"$SANDBOX/creds-calls"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$ORIGIN.insteadOf" GIT_CONFIG_VALUE_0=gh.invalid:o/repo.git
+exec "\$@"
+STUB
+  chmod +x "$SANDBOX/bin/agent-core"
+  run wt gc -n
+  assert_success
+  refute_output --partial 'fetch --prune failed'
+  grep -qx 'agent-core forge fetch' "$SANDBOX/creds-calls" || fail "the fetch did not go over the host's credentials"
+  # NEGATIVE CONTROL: without the credentials the URL stays on ssh, which refuses, and the warning says why
+  mv -f "$SANDBOX/bin/agent-core.real" "$SANDBOX/bin/agent-core"
+  run wt gc -n
   assert_output --partial 'fetch --prune failed in'
   assert_output --partial 'Could not read from remote repository'
 }
@@ -1027,4 +1033,69 @@ EOF
   run crate_borrow "$MAIN" "$WT"
   assert_failure
   assert_output --partial "crate_borrow: tool: the copy's --version refused"
+}
+
+@test "crate_borrow replaces a tree's build that checks no bash unless it is the main checkout's (ar-11282)" {
+  # An all-Rust front's --version prints `bash none` and exits 0 however old it is, so a tree kept a
+  # fleet-shepherd from before .githooks/post-checkout linked to it, and every checkout there failed.
+  . "$REPO_ROOT/.local/lib/crate-links.sh"
+  MAIN="$SANDBOX/main" WT="$SANDBOX/tree"
+  for d in "$MAIN" "$WT"; do
+    mkdir -p "$d/.local/bin" "$d/.local/src/target/release"
+    ln -s ../src/target/release/tool "$d/.local/bin/tool"
+  done
+  # build <path> <name> <--version line>: a front stub that prints its name and answers --version with the line.
+  build() { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "%s"; exit 0; }\necho %s\n' "$3" "$2" >"$1" && chmod +x "$1"; }
+  build "$WT/.local/src/target/release/tool" old-build "tool 0.1.0 src old bash none"
+  # NEGATIVE CONTROL: with no build in the main checkout the tree's own is kept, and the call passes.
+  run crate_borrow "$MAIN" "$WT"
+  assert_success
+  assert_equal "$("$WT/.local/bin/tool")" old-build
+  build "$MAIN/.local/src/target/release/tool" main-build "tool 0.1.0 src new bash none"
+  run crate_borrow "$MAIN" "$WT"
+  assert_success
+  assert_equal "$("$WT/.local/bin/tool")" main-build
+  build "$WT/.local/src/target/release/tool" same-build "tool 0.1.0 src new bash none"
+  run crate_borrow "$MAIN" "$WT"
+  assert_equal "$("$WT/.local/bin/tool")" same-build
+  build "$WT/.local/src/target/release/tool" bash-build "tool 0.1.0 src old bash abc123"
+  run crate_borrow "$MAIN" "$WT"
+  assert_equal "$("$WT/.local/bin/tool")" bash-build
+  # A main build that refuses never replaces one that runs.
+  build "$WT/.local/src/target/release/tool" old-build "tool 0.1.0 src old bash none"
+  printf '#!/bin/sh\nexit 3\n' >"$MAIN/.local/src/target/release/tool"
+  run crate_borrow "$MAIN" "$WT"
+  assert_success
+  assert_equal "$("$WT/.local/bin/tool")" old-build
+}
+
+@test "wt prepare refreshes a recycled tree's builds before its checkout runs a hook linked to one (ar-11282)" {
+  # dotfiles' .githooks/post-checkout links to .local/bin/fleet-shepherd, in a worktree the tree's own
+  # copy; an old copy died on git's hook args, git made that the checkout's exit, and the recycle failed.
+  make_repo
+  mkdir -p "$MAIN/.local/bin" "$MAIN/.local/src/target/release" "$MAIN/.githooks"
+  ln -s ../src/target/release/tool "$MAIN/.local/bin/tool"
+  ln -s ../.local/bin/tool "$MAIN/.githooks/post-checkout"
+  printf '/target\n' >"$MAIN/.local/src/.gitignore"
+  git -C "$MAIN" add .local .githooks
+  git -C "$MAIN" commit --quiet -m crate
+  git -C "$MAIN" push --quiet origin main
+  git -C "$MAIN" config core.hooksPath .githooks
+  # build <path> <--version line> <exit of every other call>
+  build() { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "%s"; exit 0; }\nexit %s\n' "$2" "$3" >"$1" && chmod +x "$1"; }
+  build "$MAIN/.local/src/target/release/tool" "tool 0.1.0 src new bash none" 0
+  WT="$WT_ROOT/platform-agent-1"
+  git -C "$MAIN" worktree add --quiet "$WT" -b agent-1 origin/main
+  mkdir -p "$WT/.local/src/target/release"
+  build "$WT/.local/src/target/release/tool" "tool 0.1.0 src old bash none" 1
+  # NEGATIVE CONTROL: the tree's hook, as it stands, fails.
+  run "$WT/.githooks/post-checkout" a b 1
+  assert_failure
+  printf 'next\n' >"$MAIN/file.txt"
+  git -C "$MAIN" commit --quiet -am next
+  git -C "$MAIN" push --quiet origin main
+  run agent-core wt prepare "$MAIN" "$WT" 1 recycle
+  assert_success
+  assert_output --partial 'reusing idle'
+  assert_equal "$(git -C "$WT" rev-parse HEAD)" "$(git -C "$MAIN" rev-parse origin/main)"
 }

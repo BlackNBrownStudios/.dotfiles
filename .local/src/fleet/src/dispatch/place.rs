@@ -80,8 +80,8 @@ pub(crate) fn maps_text(
 impl Table {
     pub fn load(c: &Call) -> Result<Table, String> {
         Ok(Table {
-            me: var("FLEET_HOST"),
-            group: var("FLEET_HOSTS_GROUP"),
+            me: hosts::this_host(),
+            group: hosts::Cfg::from_env().group,
             knobs: Knobs::load()?,
             crit: crate::dispatch_constants::setting("FLEET_CRIT_TCTL"),
             sandbox: var("DISPATCH_SANDBOX_PROFILE"),
@@ -270,7 +270,7 @@ impl Table {
         self.split.get_or_init(ask).as_deref()
     }
 
-    /// Whether a call to it ran past the ssh deadline earlier in this run, which marks it (_fh_ssh).
+    /// Whether a call to it ran past the ssh deadline earlier in this run, which marks it (host_ssh.rs).
     fn wedged(&self, name: &str) -> bool {
         let marks = var("FLEET_SSH_WEDGED_DIR");
         let dest = self.row(name).map_or("", |r| r.str_at("dest"));

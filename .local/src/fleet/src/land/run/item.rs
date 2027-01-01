@@ -12,15 +12,11 @@ use fleet_base::json::{self, Value};
 /// The keys of an item that hold PR refs.
 const REF_KEYS: [&str; 3] = ["pr", "open_pr", "closing_pr"];
 
-/// `<owner>/<repo>#<n>` as its two halves; None for a bare number.
+/// `[host/]<owner>/<repo>#<n>` as its two halves; None for a bare number.
 pub(super) fn split_ref(r: &str) -> Option<(&str, &str)> {
-    let (repo, n) = r.rsplit_once('#')?;
-    let (owner, name) = repo.split_once('/')?;
-    let ok = !owner.is_empty()
-        && !name.is_empty()
-        && !name.contains(['/', '#'])
-        && n.parse::<u64>().is_ok();
-    ok.then_some((repo, n))
+    agent_core::forge::pr_ref(r)
+        .then(|| r.rsplit_once('#'))
+        .flatten()
 }
 
 /// The slug on BODY's first `Item:` line; "" for none, and for a line that names nothing.
@@ -389,7 +385,7 @@ impl Land {
             }
         }
         let new = new.trim_end_matches('\n').to_string();
-        let r = self.c.op_fed("pr-edit-body", &format!("{new}\n"));
+        let r = self.c.edit_body(&format!("{new}\n"));
         if r.rc != 0 {
             // gate: none
             return fail("item-line", format!("{} pr edit: {}", self.api(), last(&r)));
@@ -565,7 +561,8 @@ impl Land {
     fn merge_of(&self, r: &str) -> Gate<String> {
         let dir = self.c.forge_pr(&["dir", r]).unwrap_or_default();
         let (fields, query) = ("state,mergeCommit", ".mergeCommit.oid // .state");
-        let (rc, out, err) = run(&mut self.c.forge_cmd(&["view", r, &dir, fields, query]));
+        let crate::ask::sys::Ran { code: rc, out, err } =
+            self.c.forge(&["view", r, &dir, fields, query]);
         if !err.is_empty() {
             eprintln!("{err}");
         }
@@ -574,7 +571,7 @@ impl Land {
             3 => Ok("CLOSED".into()),
             // gate: none
             _ => die(format!(
-                "reading {r} from its forge failed (so_pr_view rc {rc}): re-run"
+                "reading {r} from its forge failed (agent-core forge view rc {rc}): re-run"
             )),
         }
     }

@@ -8,7 +8,11 @@ use crate::queue::TOOL as QUEUE;
 use std::collections::HashMap;
 use std::process::Command;
 
-/// An open board row an earlier night filed for an area: board, id, filed epoch, its state now.
+/// The row file's board word for a pass the add sent to the outbox: its id is the pass's slug.
+const OUTBOX_LINE: &str = "outbox";
+
+/// An open board row an earlier night filed for an area: board, id, filed epoch, its state now. A
+/// pass still waiting in an outbox or inbox is one too, `outbox`, its slug, state `open`.
 struct Row {
     board: String,
     id: String,
@@ -27,8 +31,15 @@ struct Tally {
     held: Vec<String>,
     gated: Vec<String>,
     bad: Vec<String>,
-    /// The row file's lines to keep: `<board>\t<id>\t<filed epoch>\t<area>`.
+    /// The row file's lines to keep: `<board>\t<id>\t<filed epoch>\t<area>`, or
+    /// `outbox\t<slug>\t<filed epoch>\t<area>` for a pass the outbox took.
     keep: Vec<String>,
+    /// Each area's `outbox` line still waiting in an outbox or inbox, kept while the area drifts.
+    waiting: HashMap<String, String>,
+    /// The night each area's [`Sent::Gone`] pass was first sent, which a re-send keeps.
+    sent: HashMap<String, i64>,
+    /// Each pass sent again tonight after it went nowhere: its slug and first night.
+    resent: Vec<(String, i64)>,
 }
 
 /// File each area in `said` that has no pass open, then report the night: the exit code, or Err for
@@ -58,7 +69,14 @@ pub(super) fn file(n: &Night, said: &[(&str, String)], summary: &str) -> Result<
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("no SKILL= in the {0} conf (agentctl skill {0})", n.name))?;
     for (a, words) in said {
+        t.keep.extend(t.waiting.remove(*a));
         area(n, a, words, &skill, open_rows.get(*a), &mut t);
+    }
+    for (slug, since) in std::mem::take(&mut t.resent) {
+        if n.starved(since) {
+            let day = fleet_base::clock::local_day(since);
+            t.bad.push(format!("pass {slug} sent to the outbox every night since {day}, never filed as a board row or started"));
+        }
     }
     verdict(n, t, summary)
 }
@@ -66,7 +84,8 @@ pub(super) fn file(n: &Night, said: &[(&str, String)], summary: &str) -> Result<
 /// The board rows the last adds filed (one row file line per area) are the open passes while the
 /// board lists them: open is not started yet, starved past the starved age; doing is an item
 /// working it. A row the board no longer lists closed or was dropped, so its line goes and tonight
-/// files that area again. A line with no area is from when one row was the whole pass: while the
+/// files that area again. An `outbox` line ([`Sent`]) is followed by its area's title to the row
+/// it became; one still waiting is kept only while its area drifts. A line with no area is from when one row was the whole pass: while the
 /// board lists it, every area waits on it, as it did then, and the night ends there (`Some`).
 fn read_rows(
     n: &Night,
@@ -92,6 +111,24 @@ fn read_rows(
         let mut f = line.splitn(4, '\t');
         let (rboard, rid) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
         let (filed_s, rarea) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
+        let filed = filed_s.trim().parse().unwrap_or(0);
+        if rboard == OUTBOX_LINE && !rid.is_empty() && !rarea.is_empty() {
+            match outboxed(&board, rid, filed, rarea) {
+                Sent::Filed(row, kept) => {
+                    t.keep.push(kept);
+                    open.insert(rarea.to_string(), row);
+                }
+                Sent::Waiting(row, kept) => {
+                    t.waiting.insert(rarea.to_string(), kept);
+                    open.insert(rarea.to_string(), row);
+                }
+                Sent::Gone => {
+                    t.sent.insert(rarea.to_string(), filed);
+                }
+                Sent::Closed => {}
+            }
+            continue;
+        }
         let state = row_state(&board, rboard, rid);
         if rid.is_empty() || state.is_empty() {
             continue;
@@ -99,7 +136,7 @@ fn read_rows(
         let row = Row {
             board: rboard.into(),
             id: rid.into(),
-            filed: filed_s.trim().parse().unwrap_or(0),
+            filed,
             state,
         };
         if rarea.is_empty() {
@@ -129,6 +166,75 @@ fn legacy_row(n: &Night, r: &Row, summary: &str) -> Result<i32, String> {
     n.report("NOOP", &format!("{said} ({summary})"));
     println!("docs-cleanup: {said}, not filing another ({summary})");
     Ok(0)
+}
+
+/// Where a pass the add sent to the outbox is now, found by its area's title lead in the board feed.
+enum Sent {
+    /// The open or doing row inbox-triage filed for it, with that row's line: the board rules above
+    /// follow it from here.
+    Filed(Row, String),
+    /// Still a line in an outbox or a project's inbox: unfiled, open since the night it was sent.
+    Waiting(Row, String),
+    /// Its row closed since that night: tonight files the area again.
+    Closed,
+    /// Neither (triage dropped the line, or the row was dropped or parked): tonight sends it again,
+    /// still counted from that night so a pass that never starts starves.
+    Gone,
+}
+
+/// Resolve an `outbox` row line, `slug` sent `filed` for area `a` (ar-13028).
+fn outboxed(board: &fleet_base::json::Value, slug: &str, filed: i64, a: &str) -> Sent {
+    use fleet_base::json::Value;
+    let lead = lead(a);
+    let names = |r: &&Value| {
+        r.get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|x| x.contains(&lead))
+    };
+    let list = |k: &str| board.get(k).map(Value::items).unwrap_or_default();
+    if let Some(r) = list("rows").iter().find(names) {
+        let str_at = |k: &str| r.at(k).as_str().unwrap_or("").to_string();
+        let (project, id) = (str_at("project"), str_at("id"));
+        let state = row_state(board, &project, &id);
+        if !id.is_empty() && !state.is_empty() {
+            let kept = format!("{project}\t{id}\t{filed}\t{a}");
+            let row = Row {
+                board: project,
+                id,
+                filed,
+                state,
+            };
+            return Sent::Filed(row, kept);
+        }
+    }
+    // A line still waiting wins over a closed row: that row may be an earlier pass of the area
+    // that closed the day this one was sent.
+    let lines = board
+        .at("inbox")
+        .get("lines")
+        .map(Value::items)
+        .unwrap_or_default();
+    if lines.iter().any(|l| names(&l)) {
+        let row = Row {
+            board: OUTBOX_LINE.into(),
+            id: slug.into(),
+            filed,
+            state: "open".into(),
+        };
+        return Sent::Waiting(row, format!("{OUTBOX_LINE}\t{slug}\t{filed}\t{a}"));
+    }
+    let day = fleet_base::clock::local_day(filed);
+    let closed = |r: &Value| r.at("closed").as_str().is_some_and(|c| c >= day.as_str());
+    match list("done").iter().filter(names).any(closed) {
+        true => Sent::Closed,
+        false => Sent::Gone,
+    }
+}
+
+/// The words every pass's title starts with, which name its area: the row inbox-triage files from
+/// the outbox line is found by them.
+fn lead(a: &str) -> String {
+    format!("Docs-cleanup area {a}:")
 }
 
 /// `first(.rows[]? | select(.project == $p and .id == $k) | .state) // empty`.
@@ -180,26 +286,42 @@ fn area(n: &Night, a: &str, words: &str, skill: &str, row: Option<&Row>, t: &mut
         return println!("docs-cleanup: pass {slug} still {state}, not queuing another");
     }
     if let Some(r) = row {
-        if r.state == "open" && n.starved(r.filed) {
-            let day = fleet_base::clock::local_day(r.filed);
-            return t.bad.push(format!(
-                "pass {slug} starved: board row {} on {} filed {day}, never started",
-                r.id, r.board
-            ));
-        }
-        t.open.push(format!("{slug} row {} {}", r.id, r.state));
-        return println!(
-            "docs-cleanup: pass {slug} is board row {} on {}, {}, not filing another",
-            r.id, r.board, r.state
-        );
+        return on_row(n, &slug, r, t);
     }
     // The area leads the row's title, so notes' twin check (the first 80 characters) never links one
     // area's add to another area's open row, nor refuses it as a similar row.
-    let task = format!("Docs-cleanup area {a}: run the {skill} skill on that area of tonight's baseline in {}: {words}. Fix it by cause in one PR and write the pass report.", tilde(&n.dir));
+    let task = format!("{} run the {skill} skill on that area of tonight's baseline in {}: {words}. Fix it by cause in one PR and write the pass report.", lead(a), tilde(&n.dir));
     if n.dry {
         return println!("docs-cleanup: would queue {slug}: {task}");
     }
     add(a, &slug, &task, t);
+}
+
+/// An area whose last pass has a row line: starved when unstarted past the starved age, else open.
+fn on_row(n: &Night, slug: &str, r: &Row, t: &mut Tally) {
+    let day = fleet_base::clock::local_day(r.filed);
+    if r.board == OUTBOX_LINE {
+        if n.starved(r.filed) {
+            return t.bad.push(format!(
+                "pass {slug} starved: sent to the outbox {day}, never filed as a board row or started"
+            ));
+        }
+        t.open.push(format!("{slug} in the outbox since {day}"));
+        return println!(
+            "docs-cleanup: pass {slug} sent to the outbox {day}, not on the board yet, not filing another"
+        );
+    }
+    if r.state == "open" && n.starved(r.filed) {
+        return t.bad.push(format!(
+            "pass {slug} starved: board row {} on {} filed {day}, never started",
+            r.id, r.board
+        ));
+    }
+    t.open.push(format!("{slug} row {} {}", r.id, r.state));
+    println!(
+        "docs-cleanup: pass {slug} is board row {} on {}, {}, not filing another",
+        r.id, r.board, r.state
+    );
 }
 
 /// `${dir/#$HOME/\~}`.
@@ -267,13 +389,18 @@ fn held_line(a: &str, slug: &str, out: &str, t: &mut Tally) {
     });
     let Some((board, id)) = target.and_then(|to| to.split_once(':')) else {
         // A runner's row waits in the outbox (ar-7103 P5, #4300): the add prints `inboxed <slug> ->
-        // inbox` and no row id, and inbox-triage files the board row. There is no row to follow, so
-        // the pass is filed with no row line; the next night's add lands on the same outbox line or
-        // its open twin.
+        // inbox` and no row id, and inbox-triage files the board row. The row line names the pass by
+        // its slug until then ([`Sent`]), so one that never becomes a started row starves.
         return match out.contains(&format!("inboxed {slug} -> ")) {
-            true => t.filed.push(format!(
-                "sent {slug} to the outbox, inbox-triage files its board row"
-            )),
+            true => {
+                let first = t.sent.get(a).copied();
+                let since = first.unwrap_or_else(agent_core::now);
+                t.resent.extend(first.map(|f| (slug.to_string(), f)));
+                t.keep.push(format!("{OUTBOX_LINE}\t{slug}\t{since}\t{a}"));
+                t.filed.push(format!(
+                    "sent {slug} to the outbox, inbox-triage files its board row"
+                ))
+            }
             false => t.bad.push(format!(
                 "the board took pass {slug} but printed no held line"
             )),
@@ -309,7 +436,10 @@ fn verdict(n: &Night, mut t: Tally, summary: &str) -> Result<i32, String> {
         let since = match since.trim().parse::<i64>() {
             Ok(s) if !since.is_empty() => s,
             _ => {
-                let _ = std::fs::write(&heldf, format!("{}\n", n.now));
+                agent_core::files::report_write(
+                    &heldf,
+                    std::fs::write(&heldf, format!("{}\n", n.now)),
+                );
                 n.now
             }
         };
@@ -352,4 +482,93 @@ fn failed(t: &Tally, summary: &str) -> String {
         }
     }
     format!("{s} ({summary})")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(s: &str) -> fleet_base::json::Value {
+        fleet_base::json::parse(s).unwrap()
+    }
+
+    const SLUG: &str = "docs-cleanup-pass-docs";
+
+    #[test]
+    fn an_inboxed_add_writes_a_row_line_naming_its_slug() {
+        let mut t = Tally::default();
+        held_line("docs", SLUG, &format!("inboxed {SLUG} -> inbox"), &mut t);
+        assert!(t.bad.is_empty(), "{:?}", t.bad);
+        assert_eq!(t.filed.len(), 1);
+        assert!(t.resent.is_empty());
+        let f: Vec<&str> = t.keep[0].split('\t').collect();
+        assert_eq!((f[0], f[1], f[3]), (OUTBOX_LINE, SLUG, "docs"));
+        assert!((agent_core::now() - f[2].parse::<i64>().unwrap()).abs() < 60);
+    }
+
+    #[test]
+    fn a_pass_sent_again_after_it_went_nowhere_keeps_its_first_night() {
+        let mut t = Tally::default();
+        t.sent.insert("docs".into(), 1000);
+        held_line("docs", SLUG, &format!("inboxed {SLUG} -> inbox"), &mut t);
+        assert_eq!(t.keep, [format!("{OUTBOX_LINE}\t{SLUG}\t1000\tdocs")]);
+        assert_eq!(t.resent, [(SLUG.to_string(), 1000)]);
+    }
+
+    #[test]
+    fn an_outbox_line_still_in_an_inbox_is_an_open_pass_from_its_night() {
+        let board = feed(
+            r#"{"rows":[],"done":[],"inbox":{"lines":[{"text":"feat(agent-runtime): Docs-cleanup area docs: run it"}]}}"#,
+        );
+        let Sent::Waiting(r, kept) = outboxed(&board, SLUG, 1000, "docs") else {
+            panic!("not waiting")
+        };
+        assert_eq!((r.board.as_str(), r.id.as_str()), (OUTBOX_LINE, SLUG));
+        assert_eq!((r.filed, r.state.as_str()), (1000, "open"));
+        assert_eq!(kept, format!("{OUTBOX_LINE}\t{SLUG}\t1000\tdocs"));
+        assert!(matches!(
+            outboxed(&feed(r#"{"rows":[]}"#), SLUG, 1000, "docs"),
+            Sent::Gone
+        ));
+    }
+
+    #[test]
+    fn an_outbox_line_follows_the_board_row_triage_filed_for_it() {
+        let board = feed(
+            r#"{"rows":[{"project":"agent-runtime","id":"ar-7","state":"doing","text":"feat(agent-runtime): Docs-cleanup area docs: run it"},{"project":"agent-runtime","id":"ar-8","state":"open","text":"Docs-cleanup area docs-x: other"}]}"#,
+        );
+        let Sent::Filed(r, kept) = outboxed(&board, SLUG, 1000, "docs") else {
+            panic!("not filed")
+        };
+        assert_eq!((r.board.as_str(), r.id.as_str()), ("agent-runtime", "ar-7"));
+        assert_eq!((r.filed, r.state.as_str()), (1000, "doing"));
+        assert_eq!(kept, "agent-runtime\tar-7\t1000\tdocs");
+    }
+
+    #[test]
+    fn an_outbox_line_whose_row_closed_since_goes() {
+        let sent = 1797768000; // 2026-12-20 12:00 UTC
+        let closed = |day: &str| {
+            feed(&format!(
+                r#"{{"rows":[],"done":[{{"text":"Docs-cleanup area docs: run it","closed":"{day}"}}]}}"#
+            ))
+        };
+        assert!(matches!(
+            outboxed(&closed("2026-12-22"), SLUG, sent, "docs"),
+            Sent::Closed
+        ));
+        // A row of an earlier pass, closed before this one was sent, is not this pass.
+        assert!(matches!(
+            outboxed(&closed("2026-12-01"), SLUG, sent, "docs"),
+            Sent::Gone
+        ));
+        // An earlier pass closed that day, and this one still waits in the inbox: waiting.
+        let both = feed(
+            r#"{"rows":[],"done":[{"text":"Docs-cleanup area docs: run it","closed":"2026-12-20"}],"inbox":{"lines":[{"text":"Docs-cleanup area docs: run it"}]}}"#,
+        );
+        assert!(matches!(
+            outboxed(&both, SLUG, sent, "docs"),
+            Sent::Waiting(..)
+        ));
+    }
 }

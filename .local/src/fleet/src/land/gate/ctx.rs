@@ -6,16 +6,13 @@ use std::process::{Command, Stdio};
 use super::Stop;
 use crate::dispatch::adopt::row_key;
 pub(crate) use crate::dispatch::key_text as text;
-use crate::kept::{Call, Ran, Tool};
+use crate::kept::Ran;
 use crate::land::plumb::lastline;
-use crate::land::pr::{Pr, PR_FLAGS};
+use crate::land::pr::Pr;
 pub(crate) use crate::queue::hold::has_word;
 use crate::queue::itemevent::chain_event;
 use crate::rc_of;
 use fleet_base::json::{self, Value};
-
-/// This crate's own `agent-land store` ops, run in this process, each with its token, its retries and its words.
-const STORE: Tool = Tool::new("agent-land-store", crate::land::cli::run);
 
 /// The land steps whose failure is no landing that stopped: a wrong checkout, an unfinished body and
 /// a refused --outage gate never began one, nor did a protected file waiting on the human's yes.
@@ -106,6 +103,20 @@ impl Ctx {
             .rsplit_once('#')
             .map(|(r, _)| r)
             .filter(|r| r.contains('/'))
+            .map(|r| {
+                r.split_once('/')
+                    .filter(|(_, bare)| bare.contains('/'))
+                    .map_or(r, |(_, bare)| bare)
+            })
+    }
+
+    /// `pr_ref` without the forge host an adopted Forgejo PR's ref carries (`<host>/<owner>/<repo>#<n>`, ar-12883):
+    /// the `<owner>/<repo>#<n>` the open-PR search rows and their owner read.
+    pub fn bare_ref(&self) -> String {
+        match (self.nwo(), self.pr_ref.rsplit_once('#')) {
+            (Some(r), Some((_, n))) => format!("{r}#{n}"),
+            _ => self.pr_ref.clone(),
+        }
     }
 
     /// A key of the item's record, "" when unset.
@@ -175,80 +186,8 @@ impl Ctx {
         }
     }
 
-    /// The store op OP with the landing's PR: its stdout, or the last line saying why not.
-    pub fn op(&self, op: &str, flags: &[&str], words: &[&str]) -> Result<String, String> {
-        told(self.op_ran(op, flags, words))
-    }
-
-    /// [`Ctx::op`] with its exit, for an op whose exits differ.
-    pub fn op_ran(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
-        let r = self.op_call(op, flags, words).run();
-        fleet_base::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] with the op's stderr shown as it goes.
-    pub fn op_shown(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
-        let r = self.op_call(op, flags, words).run_shown();
-        fleet_base::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] with the op's stdout shown as it goes: a wait's progress.
-    pub fn op_live(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
-        let r = self.op_call(op, flags, words).run_live();
-        fleet_base::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] of an op that reads TEXT after the token's line.
-    pub fn op_fed(&self, op: &str, text: &str) -> Ran {
-        let r = self
-            .op_call(op, &[], &[])
-            .stdin(&format!("{}\n{text}", self.token))
-            .run();
-        fleet_base::signals::stop_if_caught();
-        r
-    }
-
-    /// [`Ctx::op_ran`] on another PR, OF its `--pr --repo --fj --pr-ref`, with each of ENV set while it runs: the
-    /// overlay gate asks whether the item's private PR can land now.
-    pub fn op_about(
-        &self,
-        of: [&str; 4],
-        (op, flags, words): (&str, &[&str], &[&str]),
-        env: &[(&'static str, &str)],
-    ) -> Ran {
-        let call = env
-            .iter()
-            .fold(self.call_of(of, op, flags, words), |c, (k, v)| c.env(k, v));
-        let r = call.run();
-        fleet_base::signals::stop_if_caught();
-        r
-    }
-
-    /// OP's call, with those of the landing's own flags it takes: fj-detect runs before the PR's repo is known.
-    fn op_call(&self, op: &str, flags: &[&str], words: &[&str]) -> Call {
-        let own = [&self.pr, &self.repo, &self.fj, &self.pr_ref].map(String::as_str);
-        self.call_of(own, op, flags, words)
-    }
-
-    /// OP's call with those of the PR flags OF it takes.
-    fn call_of(&self, of: [&str; 4], op: &str, flags: &[&str], words: &[&str]) -> Call {
-        let mut args = vec![op];
-        for (flag, value) in PR_FLAGS.iter().zip(of) {
-            if crate::land::cli::takes(op, flag) {
-                args.extend([*flag, value]);
-            }
-        }
-        args.extend(flags);
-        args.push("--");
-        args.extend(words);
-        STORE.call(&args).stdin(&format!("{}\n", self.token))
-    }
-
     /// The PR's changed paths, one a line, a rename's old path too; Err says why they cannot be read.
-    /// GitHub's reads a diff too big for GitHub from this checkout (forge-pr gh-files).
+    /// GitHub's reads a diff too big for GitHub from this checkout (agent-core forge gh-files).
     pub fn files(&self) -> Result<String, String> {
         if !self.fj.is_empty() {
             return self.fj_files();
@@ -261,7 +200,7 @@ impl Ctx {
     pub fn files_read(&self) -> Result<String, String> {
         let paths = self.files()?;
         if !self.scratch.is_empty() {
-            // A list that is not kept is read again (files_kept).
+            // lossy: a list that is not kept is read again (files_kept).
             let _ = std::fs::write(self.kept(), &paths);
         }
         Ok(paths)
@@ -279,19 +218,30 @@ impl Ctx {
         format!("{}/pr-files", self.scratch)
     }
 
-    /// `forge-pr <args>`, the forge libs as a program.
-    pub fn forge_cmd(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(format!("{}/forge-pr", self.land_bin));
-        crate::land::pr::reaped(&mut cmd, &self.as_pr());
-        cmd.args(args).stdin(Stdio::null());
-        cmd
+    /// Where an `agent-core forge` call of this landing runs: over the project map, from `/` with the PR's repo in
+    /// GH_REPO once the worktree is reaped (land::pr::reaped).
+    pub fn forge_sys(&self) -> crate::forge_pr::Sys {
+        let mut sys = crate::forge_pr::Sys::over(crate::map_path());
+        crate::land::pr::reaped_sys(&mut sys, &self.as_pr());
+        sys
     }
 
-    /// [`Ctx::forge_cmd`]'s stdout, or why not, which those libs print there.
+    /// `agent-core forge <args>`, in process, its stdout less the trailing newline as a program's read
+    /// gave it: a `dir` answer is a path, and a view's sha or state is matched whole (a merge commit
+    /// read with its newline was no sha, so every earlier PR of a --partial item refused).
+    pub fn forge(&self, args: &[&str]) -> crate::ask::sys::Ran {
+        let r = crate::forge_pr::call(args, &self.forge_sys());
+        crate::ask::sys::Ran {
+            out: r.out.trim_end_matches('\n').to_string(),
+            ..r
+        }
+    }
+
+    /// [`Ctx::forge`]'s stdout, or why not, which the verbs print on stdout or stderr.
     pub fn forge_pr(&self, args: &[&str]) -> Result<String, String> {
-        match run(&mut self.forge_cmd(args)) {
-            (0, out, _) => Ok(out),
-            (_, out, err) => Err(lastline(if out.is_empty() { &err } else { &out }).to_string()),
+        match self.forge(args) {
+            r if r.code == 0 => Ok(r.out),
+            r => Err(lastline(if r.out.is_empty() { &r.err } else { &r.out }).to_string()),
         }
     }
 
@@ -482,11 +432,22 @@ pub fn piped(cmd: &mut Command, text: &str) -> (i32, String, String) {
     answer(cmd, got)
 }
 
-/// CMD's stdout, or the last line of what it printed when it failed.
+/// CMD's stdout, or why it failed (`exit_why`).
 pub fn out_or_why(cmd: &mut Command) -> Result<String, String> {
     match run(cmd.stdin(Stdio::null())) {
         (0, out, _) => Ok(out),
-        (_, out, err) => Err(lastline(if err.is_empty() { &out } else { &err }).to_string()),
+        (rc, out, err) => Err(exit_why(rc, &out, &err)),
+    }
+}
+
+/// Why a call that exited RC failed: the last line of its stderr, else of its stdout, else its exit, never empty.
+/// `timeout` exits 124 and prints nothing, so a download it cut refused #7676 with no reason (ar-13171).
+pub fn exit_why(rc: i32, out: &str, err: &str) -> String {
+    let said = lastline(if err.is_empty() { out } else { err });
+    match rc {
+        _ if !said.trim().is_empty() => said.to_string(),
+        124 => "it timed out (exit 124) and printed nothing".into(),
+        _ => format!("it exited {rc} and printed nothing"),
     }
 }
 
@@ -540,6 +501,23 @@ mod tests {
         assert_eq!(rc("exit 1"), 1);
         assert_eq!(rc("kill -9 $$"), 137);
         assert_eq!(run(&mut Command::new("/no/such/program")).0, 127);
+    }
+
+    #[test]
+    fn a_failed_call_always_says_why() {
+        let why = |s: &str| out_or_why(Command::new("sh").args(["-c", s]));
+        let err = |s: &str| Err::<String, _>(s.to_string());
+        assert_eq!(why("echo a; echo b >&2; echo c >&2; exit 1"), err("c"));
+        assert_eq!(why("echo a; exit 1"), err("a"));
+        // `timeout` cut it: no word on either stream
+        assert_eq!(
+            why("exit 124"),
+            err("it timed out (exit 124) and printed nothing")
+        );
+        assert_eq!(why("exit 4"), err("it exited 4 and printed nothing"));
+        // NEGATIVE CONTROL: a call that printed its own reason keeps it on 124, and one that passed silently is no failure
+        assert_eq!(why("echo late >&2; exit 124"), err("late"));
+        assert_eq!(why("exit 0"), Ok(String::new()));
     }
 
     #[test]

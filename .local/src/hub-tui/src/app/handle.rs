@@ -23,8 +23,9 @@ impl App {
             Msg::BuildFile if reads_runs(self.tab) => self.read_builds(),
             Msg::BuildFile => {}
             Msg::BoardFiles => self.boards_changed(),
+            Msg::FleetFiles => self.fleet_changed(),
             Msg::ProposalFiles => self.read_proposals(),
-            Msg::SessionFiles if self.tab.home_reads() => self.read_boards(),
+            Msg::SessionFiles if self.tab.home_reads() => self.read_watch(),
             Msg::SessionFiles => {}
             Msg::Tab(t, q) => {
                 self.go(t);
@@ -150,9 +151,22 @@ impl App {
             Msg::Boards(b) => {
                 self.controls.read(&b.watch.state);
                 self.boards = Some(*b);
-                if self.boards_read.done() {
+                if self.board_reads.full.done() {
                     self.read_boards();
                 }
+            }
+            Msg::Watch(w) => {
+                self.controls.read(&w.state);
+                if let Some(b) = self.boards.as_mut() {
+                    b.watch = *w;
+                }
+                if self.board_reads.watch.done() {
+                    self.read_watch();
+                }
+            }
+            Msg::WatchDue => {
+                self.board_reads.watch.armed = false;
+                self.read_watch();
             }
             Msg::Costs(c) => {
                 self.costs = Some(*c);
@@ -368,6 +382,7 @@ impl App {
                 }
             }
             Msg::Stages(s) => self.line.stages = *s,
+            Msg::Merges(m) => self.line.merges = Some(m),
             Msg::Pipeline(r) => {
                 self.line.pipeline = Some(r);
                 if self.pipeline_read.done() {

@@ -273,7 +273,7 @@ panel_in_tmux() { [ -n "${TMUX:-}" ]; }
 # load-bearing and they answer different failures:
 #
 #   the strip -- `~/.dotfiles` is the project `dotfiles` to every other layer of this repo
-#     (project-name.sh:resolve_project_name, and .config/tmux-servers/hub.conf names the
+#     (`agent-core project for-path`, and .config/tmux-servers/hub.conf names the
 #     session `dotfiles` by hand). A picker that folded instead of stripped produced
 #     `_dotfiles`, so Prefix+f on ~/.dotfiles opened a SECOND session beside the one already
 #     sitting there -- same directory, two sessions, neither one wrong-looking.

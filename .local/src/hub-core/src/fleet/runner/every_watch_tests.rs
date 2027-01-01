@@ -1,5 +1,4 @@
-//! `every_watch`: the list Alerts' Watches draws, paused and quarantined included (Settings'
-//! Watches read it until 2026-12-18).
+//! `every_watch`: the list Alerts' Watches draws, paused and quarantined included.
 
 use super::*;
 

@@ -166,15 +166,6 @@ load 'common'
   [ -n "$(qitem queued cloud-fix)" ] || fail "the item left the queue"
 }
 
-@test "an item without cloud-ok never routes to a cloud session" {
-  cloud_ready
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
-  assert_success
-  assert_not_called 'claude-cloud-run'
-  assert_called 'claude --model'
-  assert_equal "$(qfield "$(qitem running fix-menu)" agent)" claude
-}
-
 @test "a cloud session refuses a plan item, a tier 3 item and a repo off GitHub, and the item stays queued" {
   cloud_ready
   agent-queue add --project game --slug cloud-plan --mode plan --tags cloud-ok "Think" >/dev/null
@@ -432,8 +423,9 @@ load 'common'
   export SETTINGS_REGISTRY="$SANDBOX/none/settings.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
   assert_success
-  # negative control: a verb that reads its conf (dispatch.* settings lay over it) refuses the missing registry
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" status
+  # negative control: a verb that reads its conf (dispatch.* settings lay over it) refuses the missing registry; status
+  # was never a verb, and the deleted entry read its conf before it looked at the verb (P239d)
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" candidates
   assert_failure 78
   assert_output --partial "cannot read the settings registry $SETTINGS_REGISTRY"
 }

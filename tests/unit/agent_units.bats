@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# .local/lib/agent-units.sh is the one list of agent batch units that fleet-assess CAP_PROBE
-# and worktree.sh read; the Rust agent-hold keeps a copy, hold/lower.rs BATCH_UNITS, which the last test holds equal (ar-4869).
+# .local/lib/agent-units.sh is the one list of agent batch units that the fleet-assess cap probe (assess/fleet.rs, through agent-core shlib)
+# and wt read; the Rust agent-hold keeps a copy, hold/lower.rs BATCH_UNITS, which the last test holds equal (ar-4869).
 
 setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
@@ -11,15 +11,6 @@ setup() {
   local g
   for g in "${AGENT_PANE_SCOPES[@]}"; do
     [[ " ${AGENT_BATCH_UNITS[*]} " == *" $g "* ]] || { echo "pane scope $g is not a batch unit" >&2; return 1; }
-  done
-}
-
-@test "fleet-assess CAP_PROBE lists the pane scopes from the lib" {
-  run bash -c 'set -e; . "$1/.local/lib/agent-units.sh"; eval "$(grep "^CAP_PROBE=" "$1/.local/bin/fleet-assess")"; printf "%s" "$CAP_PROBE"' _ "$ROOT"
-  [ "$status" -eq 0 ]
-  local g
-  for g in "${AGENT_PANE_SCOPES[@]}"; do
-    [[ "$output" == *"\"$g\" "* ]] || { echo "CAP_PROBE does not list $g" >&2; return 1; }
   done
 }
 

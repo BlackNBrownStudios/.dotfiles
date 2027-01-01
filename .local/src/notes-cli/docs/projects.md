@@ -15,7 +15,7 @@ The one description of the lab. `~/.notes/lab/README.md`, the `lab-status` skill
 ~/.notes/employment/jobs/<job>/projects/{current,archived}/<name>/   a client profile
 ```
 
-- The projects dir comes from the profile (`notes config` prints it). The folder name is the project name and must be a key in `project-map.json` (`project-map-doctor` fails otherwise); `~/.agent/{plans,lessons,sessions,asks}/<name>` use the same name.
+- The projects dir comes from the profile (`notes config` prints it). The folder name is the project name and must be a key in `project-map.json` (`project-map doctor` fails otherwise); `~/.agent/{plans,lessons,sessions,asks}/<name>` use the same name.
 - A profile with `automation = false` is left out of every automated pass (sweep, write pass, doctor, migration, triage), and `board --json` and `projects --stats --json` mark its rows and projects `"automation": false`.
 - A stage never moves a folder: the stage is the hashtag on the sheet's `Version:` line. Only `projects --archive` moves a folder.
 - Each profile has a `projects/index.md`. lab-sync writes its `AUTO` overview; the CLI owns the `## Current` and `## Archived` lanes. A lane entry points at the project's `README.md`, relative to the profile root. Do not hand-edit either half.
@@ -83,7 +83,7 @@ After creating, staging, releasing or archiving a project, moving rows between p
 | I want to | Command |
 |---|---|
 | see projects | `notes projects`, `--archived`, `notes projects <name>` for its files |
-| add a project | `project-map add <name> --type game\|app\|infra --lab <profile>` (plus `--repo <key> --path <dir>` or `--repo-dir <abs>`): registry entry, folder, anchor, `project-map-doctor`. `--scaffold` first cuts the code from `.config/project-map/scaffold.json` and ends with `project-stage-check`. Land it with dotfiles-land |
+| add a project | `project-map add <name> --type game\|app\|infra --lab <profile>` (plus `--repo <key> --path <dir>` or `--repo-dir <abs>`): registry entry, folder, anchor, `project-map doctor`. `--scaffold` first cuts the code from `.config/project-map/scaffold.json` and ends with `project-stage-check`. Land it with dotfiles-land |
 | fill in a missing shape file | `notes --profile <p> projects --new <name>` |
 | check every project's shape | `notes doctor --projects` (missing files, required registry facts, loose root notes, a row open twice) |
 | set its stage | `projects --stage <name> --set draft\|dev\|alpha\|beta\|prod`; a move up runs `project-stage-check` first. `projects --stages` prints the ladder; `projects --front-page <dir>` the file the tags live on |
@@ -113,7 +113,7 @@ After creating, staging, releasing or archiving a project, moving rows between p
 ### The JSON readers
 
 - `--roadmap` prints one line per version, `version state open done open_weight done_weight unsized_open` (scripts read the first two columns). `--json` adds shipped versions and, per version, its goal, leaf rows, epics and closed epics with proof.
-- `--stats` is TSV, what the projects popup reads. `--stats --json` adds each project's dir, version, goal, `progress` (open and done rows and weight, unsized rows, weight filed and closed in 7 and 28 days, `by_kind` by row type), `epics`, `weights`, the STATUS line, and when a `Target:` is set `target_version`, `target_on`, `target_work` and `target_backlog`. It also emits `window` and `last_window`. `regen-anchor.sh` and the hub Projects tab read it.
+- `--stats` is TSV, what the projects popup reads. `--stats --json` adds each project's dir, version, goal, `progress` (open and done rows and weight, unsized rows, weight filed and closed in 7 and 28 days, `by_kind` by row type), `epics`, `weights`, the STATUS line, and when a `Target:` is set `target_version`, `target_on`, `target_work` and `target_backlog`. It also emits `window` and `last_window`. The hub Projects tab reads it.
 - `--sprints --version vX.Y.Z --json` gives the window head, live counts, the frozen `score` once cut, and one row per committed row and interrupt with its `outcome` (delivered, open, carried, dropped).
 - `projects <name> --json` is the data behind the Knowledge tab (`hub_core::space`): the `--stats` fields, `waves`, `cadence`, `registry`, `tracker`, `lab`, `repo` (null with no clone), `agent` and `knowledge`. Lists are not capped. Open asks and queue items are joined by hub-core.
 

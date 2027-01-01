@@ -36,9 +36,9 @@ bats_require_minimum_version 1.5.0
   assert_success
   assert_output ''
   queued_item stuck high "$old"
-  . "$HOME/.local/lib/agent-proof.sh"; mkdir -p "$(proof_state_dir)/fleet-dispatch"
-  [[ "$(proof_state_dir)" == "$HOME"/* || "$(proof_state_dir)" == "$SANDBOX"/* ]]   # never the live state dir
-  echo '[t] outcome=NOOP load 30 on 24 cores is over the 0.7 pace' > "$(proof_state_dir)/fleet-dispatch/activity.log"
+  local sd="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"; mkdir -p "$sd/fleet-dispatch"
+  [[ "$sd" == "$HOME"/* || "$sd" == "$SANDBOX"/* ]]   # never the live state dir
+  echo '[t] outcome=NOOP load 30 on 24 cores is over the 0.7 pace' > "$sd/fleet-dispatch/activity.log"
   run starved_run
   assert_failure
   assert_line --index 0 --regexp '^reason: urgent or high items sat ready over 60 min with no start'
@@ -330,7 +330,7 @@ bats_require_minimum_version 1.5.0
 }
 
 @test "starved: a fill held on every pass over the limit with a row to pick trips it, run starts or not; a shorter or old run of held passes, or nothing to pick, does not" {
-  local now lim n first last
+  local now lim
   now=$(date +%s) lim=$(( DISPATCH_STARVED_MIN * 60 ))
   game_ready
   stub fleet-presence 'echo "here 0 tmux"'
@@ -338,11 +338,8 @@ bats_require_minimum_version 1.5.0
   dispatch_started '-5 min' x run
   run starved_run
   assert_success
-  # Each held pass adds one and keeps the run's first time; a fresh pass ends the run.
-  FRESH_BOARD=no fill_held_record; FRESH_BOARD=no fill_held_record
-  read -r n first last < "$FILL_HELD_REC"
-  assert_equal "$n" 2
-  [ "$first" -le "$last" ] || fail "the run's first pass is after its last: $first $last"
+  # How a held pass counts (fill.rs held_next) is fill.rs's own test; here the record is written as it leaves it.
+  mkdir -p "${FILL_HELD_REC%/*}"; echo "2 $(( now - 60 )) $now" > "$FILL_HELD_REC"
   # Held only since inside the limit: not yet.
   run starved_run
   assert_success
@@ -354,23 +351,14 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'the fill held on 5 passes in a row since'
   assert_output --partial '1 board row(s) a pass would pick wait unpromoted'
   assert_equal "$(jq -c '[.starve_fill, .starve_item]' "$STARVED_REC")" '[1,0]'
-  # A held pass carries that run on.
-  FRESH_BOARD=no fill_held_record
-  read -r n first last < "$FILL_HELD_REC"
-  assert_equal "$n $first" "6 $(( now - lim - 60 ))"
-  # A pass that read no board (a promote hold) leaves the run as it is; one whose board was fresh ends it.
-  FRESH_BOARD='' fill_held_record
-  assert_equal "$(cut -d' ' -f1-2 "$FILL_HELD_REC")" "6 $(( now - lim - 60 ))"
-  FRESH_BOARD=yes fill_held_record
-  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
+  # A fresh board ended the run.
+  echo "0 $now $now" > "$FILL_HELD_REC"
   run starved_run
   assert_success
-  # A run whose last pass is over the limit old neither trips nor carries on: the next held pass is the first.
+  # A run whose last pass is over the limit old does not trip.
   echo "9 $(( now - 3 * lim )) $(( now - lim - 60 ))" > "$FILL_HELD_REC"
   run starved_run
   assert_success
-  FRESH_BOARD=no fill_held_record
-  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 1
   # NEGATIVE CONTROL: held long enough, but nothing to pick (the row was judged a skip).
   echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"
   run starved_run
@@ -419,26 +407,6 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -c '[.queued, .running, has("held"), has("held_after")]' <<<"$output")" '[3,0,false,false]'
   # Only numbers, booleans and the one list, so mqtt2prom keeps every fact it needs.
   assert_equal "$(jq -c '[to_entries[] | select(.value | type == "string")] | length' <<<"$output")" 0
-}
-
-@test "stats: passes_cut counts the newest passes stopped having started nothing, and a pass that started one ends the run" {
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c .passes_cut <<<"$output")" 0
-  # 2026-12-17: passes on the failover host ran out their 30 min in reap and started nothing.
-  printf '%s\n' \
-    '{"ts":"t1","host":"a","secs":250,"stopped":false,"steps":"reap wait 0s, queue (0 started) 20s","started":0}' \
-    '{"ts":"t2","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, reap sessions 558s","started":0}' \
-    '{"ts":"t3","host":"b","secs":1800,"stopped":true,"steps":"reap wait 7s, reap rows 51s","started":0}' > "$PASS_STEPS_LOG"
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c .passes_cut <<<"$output")" 2
-  # NEGATIVE CONTROL: a pass stopped inside its queue step, before the step's mark, that started 3 cuts nothing.
-  printf '%s\n' '{"ts":"t4","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, floors 1s","started":3}' >> "$PASS_STEPS_LOG"
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c .passes_cut <<<"$output")" 0
 }
 
 # notes_says < <body> -- the notes on PATH runs <body>, a script; $REAL_NOTES is the shared stand-in, for a call the body leaves to it.

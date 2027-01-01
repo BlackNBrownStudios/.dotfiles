@@ -7,7 +7,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::prompt::{human_typed, queued_prompt, typed_prompt};
+use super::prompt::{human_queued, human_typed, typed_prompt};
 use super::read::{content_blocks, iso_epoch, own_turn, read};
 
 /// The most of `shown` kept: its tail, which is what the human saw last.
@@ -41,7 +41,7 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
     let mut shown = Shown::default();
     for line in text.lines() {
         let assistant = line.contains("\"type\":\"assistant\"");
-        let queued = if assistant { None } else { queued_prompt(line) };
+        let queued = if assistant { None } else { human_queued(line) };
         if !assistant && queued.is_none() && !line.contains("\"type\":\"user\"") {
             continue;
         }
@@ -102,7 +102,7 @@ fn human_said(text: &str, since: u64) -> Vec<HumanSaid> {
 
 /// What a human entry answered. Each entry sees the session's text since the last one; one sent
 /// right after another, with no session entry between (a paste, then "yes"), sees what that one
-/// saw, not nothing. A session entry ends that, so an old ask is never carried forward (ar-12586).
+/// saw, not nothing. A session entry ends that, so an old ask is never carried forward.
 #[derive(Default)]
 struct Shown {
     /// The session's text since the last human entry.
@@ -284,7 +284,7 @@ mod tests {
                 11,
                 r#""type":"attachment","attachment":{"type":"queued_command","prompt":"park AbC123","commandMode":"prompt","origin":{"kind":"peer","name":"dotfiles-9"}}"#,
             ),
-            // What the human sent while the session worked is theirs (ar-5269).
+            // What the human sent while the session worked is theirs.
             at(
                 12,
                 r#""type":"attachment","attachment":{"type":"queued_command","prompt":"ok yes","commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true}"#,

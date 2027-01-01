@@ -1,11 +1,12 @@
 //! fleet-node: make this machine a fleet node, and say what it still lacks. `signin` lists what only the
 //! human can do here, `ready` what this peer lacks to hold the fleet lease and run every singleton lane,
 //! `tools` what it lacks for the tools lease, `publish` writes that to `lease-ready/<host>` in the store,
-//! `peers` and `size` read what every machine published. `install` is bootstrap bash
+//! `peers` and `size` read what every machine published, `drill` runs the two live lease drills. `install` is bootstrap bash
 //! (installation_scripts/node-install): it runs before this binary can exist.
 //! Logins are never copied here (Auth-State Safety): the human pushes each token.
 
 mod cpu;
+mod drill;
 mod needs;
 mod peers;
 
@@ -14,7 +15,7 @@ use std::path::PathBuf;
 
 pub use needs::KUBE_NEEDS;
 
-const USAGE: &str = "usage: fleet-node install|signin|tools|ready [claude|tools]|files|publish|size|peers [--names] [--tools]|peers --homes";
+const USAGE: &str = "usage: fleet-node install|signin|tools|ready [claude|tools]|files|publish|size|peers [--names] [--tools]|peers --homes|drill failover|drill lease-page";
 
 const HELP: &str = "fleet-node - make this machine a fleet node, and say what it still lacks.
 
@@ -41,6 +42,12 @@ Usage:
   fleet-node peers [--names] [--tools] | peers --homes
       one line per machine that published; exit 1 under FLEET_LEASE_MIN_READY (2). --homes: each lease home,
       OK or RED, for the Sentinel watch fleet-homes-ready.
+  fleet-node drill failover [--taker HOST] [--dry-run]
+      the human's failover drill, run on the lease holder: pins the fleet lease to the taker, checks it
+      holds and works there, pins it back (any exit pins it back). --help for the steps.
+  fleet-node drill lease-page [--lease NAME] [--dry-run]
+      the holder-down page drill on a scratch pinned lease: the page must fire within 420 s and clear on
+      the holder's return. Any peer runs it, an agent session included. --help for the steps.
 ";
 
 /// What every check reads: where this binary's checkout is, this machine's name, the two dotfiles
@@ -130,7 +137,7 @@ pub(crate) fn first_line(s: &str, n: usize) -> String {
 
 /// A setting that must be whole digits, as bash's `[[ $v =~ ^[0-9]+$ ]]` reads it (acct::route's count).
 pub(crate) fn digits(s: &str) -> Option<u64> {
-    crate::acct::route::digits(s).and_then(|n| u64::try_from(n).ok())
+    crate::count(s).and_then(|n| u64::try_from(n).ok())
 }
 
 /// `date -d @t '+%m-%d %H:%M'`, local time.
@@ -174,7 +181,7 @@ pub fn run_cli(args: &[String]) -> i32 {
     }
     if !matches!(
         word,
-        "install" | "signin" | "tools" | "ready" | "files" | "publish" | "size" | "peers"
+        "install" | "signin" | "tools" | "ready" | "files" | "publish" | "size" | "peers" | "drill"
     ) {
         eprintln!("{USAGE}");
         return 2;
@@ -208,6 +215,7 @@ pub fn run_cli(args: &[String]) -> i32 {
             cpu::holder_size(&c)
         }
         "peers" => peers::peers_verb(&c, &args[1..]),
+        "drill" => drill::run(&c, &args[1..]),
         _ => ready(&c, &rest),
     }
 }

@@ -6,6 +6,12 @@ What the hub boards read and the session actions they offer, as one Rust library
 - The rules every view follows: `~/.local/src/docs/dashboards.md`. The tabs, inner tabs and section order that ship: `src/layout.rs`.
 - Where the hub sits in the agent system: `~/.config/agentctl/ARCHITECTURE.md`, the Observability row of its Layers table.
 
+The Running chip's Machines summary shows each host's note below its machine line when present, including alerts, failure rate, last boot and why it is idle. The note comes from the dispatch snapshot, as in `hub bar --json`.
+
+| Symptom | Check |
+|---|---|
+| A machine has no note in the Running chip | Compare its `hosts[].note` in `hub bar --json` with the Running node's `chain.nodes[].summary`. A null note adds no line; a stale or unread dispatch snapshot leaves it absent. |
+
 Flow's waiting panel is described by `flow::inbox`: both hubs draw its columns, review lead and control markers. Its control list also supplies the TUI triage menu, including disabled reasons. The review remains `intake_review`; the task view selects the web's page.
 Flow's intake panel is described by `flow::gates`: the hours table and the Gates section (a `settings-group` control for the registry rows, then one table of boards whose intake and inbox cells carry `gate-intake` and `gate-inbox` switches). Both hubs draw it; the registry rows stay the Settings tab's own.
 Flow's dispatch panel is described by `flow::controls`: Dispatch now (the last pass, its hold, the queue's counts, a Limits table with the binding limit marked, and the projects dispatch leaves waiting, each with a `dispatch-find` control) and the Controls section (a `settings-group` control for the registry rows, then the projects table whose cells carry the `gate-dispatch` switch and the `project-focus` pick, its choices in `Ctl.opts`). Both hubs draw it.
@@ -34,7 +40,7 @@ Each module's first `//!` line says what it reads and for which part; this map g
 | Part | Modules |
 |---|---|
 | Overview | `vitals`, `money`, `sites` |
-| Home | `home`, `opening`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `holder`, `chain`, `briefing`, `parked_asks` |
+| Home | `home`, `home_view`, `opening`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `holder`, `chain`, `briefing`, `parked_asks` |
 | Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `intake_dropped`, `reports`, `proposals` |
 | Log | `actions`, `worklog`, `changes`, `day`, `log_bench`, `intake_trace`, `outcomes`, `audit` |
 | Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `fleet_switch`, `flow`, `pipeline`, `dispatch_now`, `dispatch_snapshot`, `pass_health` |

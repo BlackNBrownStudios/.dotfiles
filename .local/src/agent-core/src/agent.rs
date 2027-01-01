@@ -72,7 +72,7 @@ pub struct Agent {
 impl Agent {
     /// Waiting on the human, the fleet's NEEDS (`~/.local/src/docs/fleet-states.md`): at a
     /// prompt or dialog (`!`, a plan to approve included) or holding a pending ask. Idle in plan
-    /// mode with no dialog open waits on nothing, as fleet-sessions reads it since #1360. A
+    /// mode with no dialog open waits on nothing, as fleet-sessions reads it. A
     /// question asked only in the conversation is not a source here: the Stop check makes the
     /// session file it, and fleet-sessions reads it from the row's `asks_human`.
     pub fn needs_attention(&self) -> bool {
@@ -93,7 +93,7 @@ pub fn collect() -> Vec<Agent> {
 
 /// What one read of the live agents could not see, one line per source that failed: a live
 /// tmux server's panes, `ps`, a live claude's session file. Empty when the read was whole. A
-/// view can show a partial list; a caller that decides a session is gone must not (ar-916).
+/// view can show a partial list; a caller that decides a session is gone must not.
 pub type Gaps = Vec<String>;
 
 /// `collect`, and what that read could not see.
@@ -365,7 +365,7 @@ fn last_write(file: Option<&Path>, activity: u64) -> u64 {
 /// Epoch seconds process `pid` started: its start in clock ticks after boot (`/proc/<pid>/stat`
 /// field 22) plus the boot time (`btime` in `/proc/stat`). None when either cannot be read (no
 /// `/proc`, as on macOS). Linux reports these ticks at USER_HZ, which is 100.
-fn proc_started(proc_root: &Path, pid: u32) -> Option<u64> {
+pub fn proc_started(proc_root: &Path, pid: u32) -> Option<u64> {
     const USER_HZ: u64 = 100;
     let stat = fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).ok()?;
     // Fields after the parenthesised comm, which may hold spaces: state is field 3, starttime 22.
@@ -406,7 +406,7 @@ fn context_window(proc_root: &Path, pid: u32, model: &str) -> Option<u64> {
 }
 
 /// Process `pid`'s NUL-separated argv; None when it cannot be read.
-fn cmdline(proc_root: &Path, pid: u32) -> Option<Vec<u8>> {
+pub fn cmdline(proc_root: &Path, pid: u32) -> Option<Vec<u8>> {
     fs::read(proc_root.join(pid.to_string()).join("cmdline")).ok()
 }
 

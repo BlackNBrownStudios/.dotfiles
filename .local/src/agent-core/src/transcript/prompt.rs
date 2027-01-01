@@ -2,11 +2,11 @@
 
 use serde_json::Value;
 
-use super::read::iso_epoch;
+use super::read::{iso_epoch, text_of};
 use crate::prefixes::{fleet_typed, harness_text, typed_kind};
 
 /// The newest timestamp of a prompt the human typed: a `typed_prompt` that is not one our own
-/// tooling types into the pane (`fleet_typed`), or a message they sent mid-turn (`queued_prompt`).
+/// tooling types into the pane (`fleet_typed`), or a message they sent mid-turn (`human_queued`).
 pub(super) fn human_at(text: &str) -> Option<u64> {
     text.lines()
         .rev()
@@ -23,14 +23,15 @@ pub(super) fn human_at(text: &str) -> Option<u64> {
 /// A typed prompt the human sent, not one our tooling typed into the pane (a resume is no typed
 /// prompt at all, a task is one but not the human's).
 pub(super) fn human_typed(line: &str) -> bool {
-    typed_prompt(line).is_some_and(|p| !fleet_typed(&p)) || queued_prompt(line).is_some()
+    typed_prompt(line).is_some_and(|p| !fleet_typed(&p)) || human_queued(line).is_some()
 }
 
 /// The words of a message the human sent while the session worked. The harness queues it and
 /// delivers it mid-turn as a `queued_command` attachment, never as a user entry, so read only as
-/// a user entry an answer typed mid-turn was refused (ar-5269: 'ok yes' in session dde1b8cd). A
-/// task notice or a peer's message queued the same way names another origin and is not theirs.
-pub(super) fn queued_prompt(line: &str) -> Option<String> {
+/// a user entry an answer typed mid-turn was refused ('ok yes' was one). A
+/// task notice or a peer's message queued the same way names another origin and is not theirs. With
+/// an image in it the prompt is a list of blocks, and its words are the text blocks.
+pub fn queued_prompt(line: &str) -> Option<String> {
     if !line.contains("\"queued_command\"") {
         return None;
     }
@@ -44,8 +45,15 @@ pub(super) fn queued_prompt(line: &str) -> Option<String> {
     {
         return None;
     }
-    let s = a.get("prompt")?.as_str()?.trim();
-    (!s.is_empty() && !harness_text(s) && !fleet_typed(s)).then(|| s.to_string())
+    let words = text_of(a.get("prompt"));
+    let s = words.trim();
+    (!s.is_empty() && !harness_text(s)).then(|| s.to_string())
+}
+
+/// A `queued_prompt` that is not one our own tooling types into the pane (`fleet_typed`): proof the
+/// human was there, which a list of a session's prompts does not ask for.
+pub(super) fn human_queued(line: &str) -> Option<String> {
+    queued_prompt(line).filter(|p| !fleet_typed(p))
 }
 
 /// The text of a prompt the human typed, for a main-thread user entry that is one: a string,
@@ -188,9 +196,31 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_prompt_with_an_image_is_its_text_blocks() {
+        let line = |kind: &str| {
+            format!(
+                r#"{{"type":"attachment","attachment":{{"type":"queued_command","prompt":[{{"type":"text","text":"[Image #1] is this done?"}},{{"type":"image","source":{{"data":"x"}}}}],"commandMode":"prompt","origin":{{"kind":"{kind}"}}}}}}"#
+            )
+        };
+        assert_eq!(
+            queued_prompt(&line("human")).as_deref(),
+            Some("[Image #1] is this done?")
+        );
+        assert_eq!(queued_prompt(&line("peer")), None);
+    }
+
+    #[test]
+    fn a_queued_line_our_tooling_types_is_a_prompt_but_not_proof_of_the_human() {
+        let line = r#"{"type":"attachment","attachment":{"type":"queued_command","prompt":"/wind-down","commandMode":"prompt","origin":{"kind":"human"}}}"#;
+        assert_eq!(queued_prompt(line).as_deref(), Some("/wind-down"));
+        assert_eq!(human_queued(line), None);
+        assert!(!human_typed(line));
+    }
+
+    #[test]
     fn harness_text_follows_the_table() {
         // Each table line opens a prompt nobody typed; another session's idle notice is one
-        // (ar-3487: two cancelled an ask as the human's reply).
+        // (a cancelled ask must not read as the human's reply).
         let mut n = 0;
         for h in crate::prefixes::harness_prefixes() {
             let line =

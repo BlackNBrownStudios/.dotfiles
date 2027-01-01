@@ -30,7 +30,7 @@ fn mark_board(c: &Ctx, line: &str) {
             let _ = std::fs::remove_file(&f);
         }
     } else if !line.starts_with("notes took") && !f.exists() && !ok(&[&c.lease, "held"], 0) {
-        let _ = std::fs::write(&f, format!("{BOARD_MARK}\n{line}\n"));
+        agent_core::files::report_write(&f, std::fs::write(&f, format!("{BOARD_MARK}\n{line}\n")));
     }
 }
 
@@ -305,6 +305,12 @@ fn judge(r: &Value, tools: bool, now: i64, since: i64) -> (String, bool, String)
     } else {
         (h.clone(), true, format!("{h}: lease-ready"))
     }
+}
+
+/// The names `peers --names` prints, each machine whose record reads lease-ready; None when the
+/// lease-ready store is not registered. `drill failover` picks its taker from them.
+pub(super) fn ready_names() -> Option<Vec<String>> {
+    read_peers(false).map(|p| p.names)
 }
 
 fn read_peers(tools: bool) -> Option<Peers> {

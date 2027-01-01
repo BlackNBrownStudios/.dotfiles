@@ -58,24 +58,6 @@ fn token(marker: &str, k: &str) -> String {
     String::new()
 }
 
-/// The rows of board_key_rows lines as bash keeps them (file, line, text, raw, cause, origin), so
-/// a caller in bash hands over the board it read.
-pub fn key_lines(text: &str) -> Vec<Row> {
-    text.lines()
-        .filter(|l| !l.is_empty())
-        .map(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            let at = |i: usize| f.get(i).copied().unwrap_or("").to_string();
-            Row {
-                text: at(2),
-                raw: at(3),
-                cause: at(4),
-                origin: at(5),
-            }
-        })
-        .collect()
-}
-
 /// board_key_rows of a `notes ptask <board> list --all`.
 pub fn rows(list: &str) -> Vec<Row> {
     let tags = Ere::new(BOARD_TAGS_ERE);
@@ -385,7 +367,7 @@ pub fn members(feed: &Value) -> Vec<(String, String)> {
 
 /// What a board upsert did: board_upsert's UPSERT_* counts, the keys a live item or an open row
 /// holds, and the keys whose write failed.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub added: u32,
     pub edited: u32,
@@ -412,7 +394,7 @@ impl State {
         .to_json()
     }
 
-    /// The state `to_json` wrote; an empty text is a pass that wrote nothing (upsert_zero).
+    /// The state `to_json` wrote; an empty text is a pass that wrote nothing (triage_act sets it so).
     pub fn parse(text: &str) -> Result<State, String> {
         if text.trim().is_empty() {
             return Ok(State::default());
@@ -433,12 +415,15 @@ impl State {
 }
 
 /// upsert_report's words: the lines it says, then the verdict and words of the pass's outcome;
-/// `due` is the count of rows due, `more` what else the pass did, `part` a note after it.
+/// `due` is the count of rows due, `more` what else the pass did, `part` a note after it, `ops` the
+/// pass's failed store ops ("triage-filed failed (status 1)", `; ` between), said last and FAILED, so a
+/// pass records one outcome however many steps failed (ar-12814).
 pub fn report(
     s: &State,
     due: usize,
     more: &str,
     part: &str,
+    ops: &str,
 ) -> (Vec<String>, &'static str, String) {
     let mut did = format!("{} added, {} refreshed", s.added, s.edited);
     if s.reopened > 0 {
@@ -460,10 +445,19 @@ pub fn report(
         did += &format!("; {part}");
     }
     let mut said = vec![format!("{due} rows due: {did}")];
+    let mut fails = Vec::new();
     if !s.failed.is_empty() {
-        let f = s.failed.join(";");
-        said.push(format!("board write failed for {f}"));
-        return (said, "FAILED", format!("board write failed for {f}; {did}"));
+        let f = format!("board write failed for {}", s.failed.join(";"));
+        said.push(f.clone());
+        fails.push(f);
+    }
+    if !ops.is_empty() {
+        said.push(format!("triage: {ops}"));
+        fails.push(ops.to_string());
+    }
+    if !fails.is_empty() {
+        fails.push(did);
+        return (said, "FAILED", fails.join("; "));
     }
     if s.added + s.edited + s.reopened + s.dropped == 0 && more.is_empty() {
         let words = if s.capped == 0 && s.owned.is_empty() {

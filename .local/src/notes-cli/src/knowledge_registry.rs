@@ -303,7 +303,10 @@ pub fn add(p: &Profile, log: &Logger, d: Domain, today: NaiveDate) -> Result<Vec
     }
 
     let file = path(p);
-    let mut text = fs::read_to_string(&file).unwrap_or_else(|_| HEADER.to_string());
+    let mut text = md::read_or_empty(&file)?;
+    if text.is_empty() {
+        text = HEADER.to_string();
+    }
     if !text.ends_with('\n') {
         text.push('\n');
     }

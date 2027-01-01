@@ -92,11 +92,7 @@ impl Land {
         if self.policy.is_none() {
             let lines = match self.c.nwo() {
                 None => String::new(),
-                Some(repo) => {
-                    self.c
-                        .op_shown("branch-policy", &[], &[repo, &self.c.base])
-                        .out
-                }
+                Some(repo) => self.c.branch_policy(repo, &self.c.base).out,
             };
             self.policy = Some(policy_of(&lines));
         }
@@ -219,9 +215,16 @@ impl Land {
     }
 
     /// Take the PR out of the base's merge queue, whether it is in it or not (GH006 refuses a push to a queued head).
+    /// GitHub records that as it does a person's removal, so `dequeued: <head>` says it was ours and holds nothing.
     pub(super) fn dequeue(&self) -> bool {
-        let got = self.queue_op("pr-dequeue", &[]);
+        let got = self.c.dequeue(&self.c.base);
         print!("{}", got.out);
+        if got.out.starts_with(crate::land::queue::TOOK) && !self.c.item.is_empty() {
+            let ours = format!("dequeued={}", self.c.head);
+            if let Err(why) = self.c.aq_do(&["set", &self.c.item, &ours]) {
+                eprintln!("agent-land: {} does not say this dequeue was ours ({why}), so dispatch reads it as a person's hold", self.c.item);
+            }
+        }
         got.rc == 0
     }
 

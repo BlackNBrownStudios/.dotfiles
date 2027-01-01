@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-lease-page-drill: a scratch holder takes a scratch pinned lease and stops, this machine's renews must
+# fleet-node drill lease-page (.local/src/fleet/src/node/drill/lease_page.rs): a scratch holder takes a scratch pinned lease and stops, this machine's renews must
 # page urgent within the budget, and the holder's next renew must clear it. The fleet-lease stub logs each
 # call's lease env to calls.log, holds the lease once the holder renews, pages on this machine's renew number
 # $PAGE_AT (a ledger line too, unless no-ledger), and clears once the holder has renewed again (unless
@@ -11,7 +11,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init
-  DRILL="$REPO_ROOT/.local/bin/fleet-lease-page-drill"
+  FLEET_NODE="$REPO_ROOT/.local/bin/fleet-node"
   export SANDBOX FLEET_HOST=node1 AGENT_STORE_DIR="$HOME/.agent" PAGE_AT=2
   export DRILL_RENEW_S=0 DRILL_MAX_RENEWS=3
   mkdir -p "$AGENT_STORE_DIR/.sync" && echo joined >"$AGENT_STORE_DIR/.sync/peer"
@@ -45,8 +45,10 @@ EOF
   chmod +x "$FLEET_LEASE_BIN" "$FLEET_LEASE_NOTIFY"
 }
 
+drill() { "$FLEET_NODE" drill lease-page "$@"; }
+
 @test "the holder stops, this machine pages urgent within the budget, and the holder's return clears it" {
-  run "$DRILL"
+  run drill
   assert_success
   assert_line --partial 'PASS: drill-holder holds the drill lease until'
   assert_line --regexp '^PASS: node1 paged urgent [0-9]+ s after drill-holder.s last renew \(budget 420 s\)'
@@ -68,19 +70,19 @@ EOF
 
 @test "no page within the renews the budget allows fails the drill" {
   export PAGE_AT=99
-  run "$DRILL"
+  run drill
   assert_failure
   assert_line --partial 'FAIL: no page after 3 renews'
   # Negative control: the same run paging on the last renew passes.
   rm -f "$SANDBOX/taken" "$SANDBOX/back" "$SANDBOX/renews"
   export PAGE_AT=3
-  run "$DRILL"
+  run drill
   assert_success
 }
 
 @test "a page fleet-lease reports that agent-notify's ledger lacks fails the drill, and its clear still runs" {
   touch "$SANDBOX/no-ledger"
-  run "$DRILL"
+  run drill
   assert_failure
   assert_line --partial "FAIL: fleet-lease said it paged, but agent-notify's ledger has no urgent"
   # The exit runs the real clear path: the holder renews and this machine renews once more.
@@ -89,14 +91,14 @@ EOF
 
 @test "a holder's return that the next renew does not clear fails the drill" {
   touch "$SANDBOX/no-clear"
-  run "$DRILL"
+  run drill
   assert_failure
   assert_line --partial 'FAIL: drill-holder renewed, but the next renew did not clear the page'
 }
 
 @test "a holder that never takes the lease fails before this machine renews" {
   touch "$SANDBOX/no-take"
-  run "$DRILL"
+  run drill
   assert_failure
   assert_line --partial 'FAIL: drill-holder did not take the drill lease'
   run grep -c '^node1 renew' "$SANDBOX/calls.log"
@@ -105,21 +107,21 @@ EOF
 
 @test "it refuses the real leases and a machine that is not a peer, paging nothing" {
   for l in fleet tools; do
-    run "$DRILL" --lease "$l"
+    run drill --lease "$l"
     assert_failure
     assert_line "FAIL: the drill never touches the $l lease: name a scratch one"
   done
   # A store.env with no remote: the scratch holder could never reach the store.
   : >"$STORE_SYNC_CONF"
-  run "$DRILL"
+  run drill
   assert_failure
   assert_line --partial 'names no store remote'
   rm "$AGENT_STORE_DIR/.sync/peer"
-  run "$DRILL"
+  run drill
   assert_failure
   assert_line --partial 'is not a peer clone of the store'
   # A --lease with no name is a usage error, never a loop.
-  run timeout 5 "$DRILL" --lease
+  run timeout 5 "$FLEET_NODE" drill lease-page --lease
   assert_failure 2
   [ ! -e "$SANDBOX/notify.log" ] || fail "paged on a refusal: $(cat "$SANDBOX/notify.log")"
   [ ! -e "$SANDBOX/calls.log" ] || fail "renewed on a refusal: $(cat "$SANDBOX/calls.log")"

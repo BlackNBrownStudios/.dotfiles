@@ -1,6 +1,6 @@
 //! release-state, all of it: `refresh` probes the targets and writes the snapshot (refresh), the
 //! read verbs answer from it and from git (`provenance`, `changelog`, `released`, `merged` in verbs,
-//! `show` and `check` in view). The registry reads are scope, the git-release.sh rules the verbs need are tags, the
+//! `show` and `check` in view). The registry reads are scope, the tag and version rules the verbs need are tags, the
 //! provenance rule is prov, an untagged project's changelog is board, and what refresh adds to its rows is facts and links. version is what a
 //! project shipped and what owns its version number, which fleet-bench's release link reads. hub answers hub-core's JSON reads in its process.
 
@@ -17,6 +17,10 @@ pub mod version;
 mod view;
 
 pub use verbs::VERBS;
+
+/// The first day of the release notes when RELEASE_NOTES_SINCE is unset: the day each new release tag
+/// started getting its own lab version note (agentctl-wave-roll); an older tag with none is history.
+pub const RELEASE_NOTES_SINCE: &str = "2026-11-11";
 
 /// `release-state <verb> [args...]`; `-h`, `--help` and `help` print the usage, anything else
 /// unknown prints it and exits 2.

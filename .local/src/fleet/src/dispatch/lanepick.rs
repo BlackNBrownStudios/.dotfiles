@@ -9,7 +9,7 @@ use super::op::{item, json_of, line, text_out, Ops};
 use super::startrows::{lane_route, LaneRoute};
 use super::sys::{self, logline};
 use super::trainee_gate::kind_or;
-use super::walkload::{row_heads, RowHead};
+use super::walkload::RowHead;
 use super::{key_text, launch};
 use crate::queue::store::headline;
 use crate::row_tags;
@@ -101,8 +101,8 @@ fn words(slug: &str, harness: &str, floor: &str) -> Option<Vec<String>> {
     }
     let head = headline(&it);
     let size = size_of(&it).to_string();
-    let kind = kind_or(&it, |text| row_head(text).kind);
-    let area = row_head(&head).area;
+    let kind = kind_or(&it, |text| RowHead::of(text).kind);
+    let area = RowHead::of(&head).area;
     let mut words = vec![
         "model-lane".into(),
         "classify".into(),
@@ -169,6 +169,7 @@ fn kept(dir: Option<&str>, slug: &str, harness: &str, floor: &str) -> Option<Opt
 fn keep(dir: Option<&str>, slug: &str, harness: &str, floor: &str, v: &Option<Value>) {
     if let Some(dir) = dir {
         let text = v.as_ref().map(Value::to_json).unwrap_or_default();
+        // lossy: a round's kept answer; a later pick without it classifies again
         let _ = std::fs::write(kept_file(dir, slug, harness, floor), text);
     }
 }
@@ -194,12 +195,6 @@ pub(super) fn size_of(it: &Value) -> &'static str {
         "L" => "l",
         _ => "",
     }
-}
-
-/// A row's type and area, each empty when `notes row parse` names none or fails (row_heads says so).
-pub(super) fn row_head(text: &str) -> RowHead {
-    let head = row_heads(&[text]).and_then(|h| h.into_iter().next());
-    head.unwrap_or_default()
 }
 
 /// What ran the item.
@@ -242,7 +237,7 @@ pub(super) fn log(slug: &str, it: &Value, run: &Run, verdict: &Value) {
         return;
     };
     let task = headline(it);
-    let role = row_head(&task).area;
+    let role = RowHead::of(&task).area;
     let harness = match run.harness {
         "claude" => "",
         h => h,

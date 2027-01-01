@@ -17,7 +17,7 @@ front = []
 
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
-agent-core = { path = "../agent-core" }
+agent-core = { path = "../agent-core", features = ["md"] }
 # JSON, EREs, clock, hashes, running a program: everything here that holds no fleet fact.
 fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
@@ -65,6 +65,21 @@ required-features = ["front"]
 [[bin]]
 name = "agent-ask"
 path = "src/bin/agent-ask.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "gh"
+path = "src/bin/gh.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "gh-app"
+path = "src/bin/gh-app.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "gh-run-wait"
+path = "src/bin/gh-run-wait.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -248,6 +263,11 @@ path = "src/bin/dirty-park.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "wt"
+path = "src/bin/wt.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "wind-down"
 path = "src/bin/wind-down.rs"
 required-features = ["front"]
@@ -268,8 +288,23 @@ path = "src/bin/release-state.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "research-pick"
+path = "src/bin/research-pick.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-mqtt-publish"
+path = "src/bin/agent-mqtt-publish.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-forge"
 path = "src/bin/fleet-forge.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "skill-drift"
+path = "src/bin/skill-drift.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -340,6 +375,34 @@ required-features = ["front"]
 [[bin]]
 name = "project-map"
 path = "src/bin/project-map.rs"
+required-features = ["front"]
+
+# The telemetry checks, one binary under every check's name: each .local/bin/<check> links here and
+# the name it runs under picks the check (checks::main). One link step for all of them, not one each
+# of the 157k-line lib (plan pasted-content-id-4566 P19).
+[[bin]]
+name = "fleet-checks"
+path = "src/bin/fleet-checks.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "settings"
+path = "src/bin/settings.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "machine-mode"
+path = "src/bin/machine-mode.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-lease"
+path = "src/bin/fleet-lease.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-assess"
+path = "src/bin/fleet-assess.rs"
 required-features = ["front"]
 
 [[bin]]

@@ -13,7 +13,7 @@ docs/evidence/ that prove it (`evidence`, --json: evidence); --by-dept groups th
 stages.md's Departments table, with its met/total. Exit 0 when nothing blocks, 1 when a FAIL blocks (from
 stages.md's `Enforced from:` date; before it the gate only reports), 2 on usage or an unknown
 project. --json prints the counts, the gate and each row instead, with the same exit. Callers:
-`notes projects --stage <name> --set <stage>` (refuses on 1), project-map-doctor.
+`notes projects --stage <name> --set <stage>` (refuses on 1), `project-map doctor`.
 Systems mode runs the Criteria rows of systems.md for every system the project's type has (or
 one, with --system): the same lines, then met/total per system; --json prints those counts and
 each row instead. A row the project's project-map entry lists under `not_applicable` is N/A with
@@ -32,7 +32,7 @@ first. A gap whose row on either sheet, matched by title, its `was:` title or fr
 closed or dropped by hand is never filed again, unless it was dropped as a dup of another row
 for that gap. Each open agent row of a row that now PASSes is closed with the check as proof.
 With --systems, a repo with no sheet of its own files on the board project-map names for it
-(`project_board`, as dotfiles-private on agent-runtime), each row and its from line prefixed
+(`agent-core project board`, as dotfiles-private on agent-runtime), each row and its from line prefixed
 with the repo's name.
 Exit 0, 1 when a write failed, 2 as above. With --json those lines go to stderr, and stdout gets
 the check's own --json (`stage` is the target) plus filed_open and filed_closed: the gaps the

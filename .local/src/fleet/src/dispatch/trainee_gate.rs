@@ -257,7 +257,7 @@ pub(crate) struct Gate {
     cache: Mutex<Cache>,
 }
 
-/// The checkout of the repo that owns a project, in the project map (project_repo_path): the
+/// The checkout of the repo that owns a project, in the project map (`agent-core project repo-path`): the
 /// project's tracker repo, else its own name, then the first path listed for it.
 pub(crate) fn repo_path(map: &Value, project: &str) -> String {
     let tracked = map.at("trackers").at(project).at("repo");
@@ -314,11 +314,8 @@ impl Gate {
 
     /// Parse the types of many row texts at once, so a pass over the board asks notes once.
     pub(crate) fn know_kinds(&self, texts: &[&str]) {
-        let Some(kinds) = row_kinds(texts) else {
-            return;
-        };
         let mut c = self.cache();
-        for (t, k) in texts.iter().zip(kinds) {
+        for (t, k) in texts.iter().zip(row_kinds(texts)) {
             c.kinds.insert(t.to_string(), k);
         }
     }

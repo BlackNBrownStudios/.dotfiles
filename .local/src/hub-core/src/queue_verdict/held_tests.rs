@@ -1,4 +1,4 @@
-//! The held and checkout trips' lines (ar-10197, ar-11157), kept beside queue_verdict.rs so that file stays under its size cap.
+//! The held and checkout trips' lines, kept beside queue_verdict.rs so that file stays under its size cap.
 
 use super::tests::judge;
 use super::UP_NEXT;
@@ -7,7 +7,7 @@ use crate::home::Level;
 
 #[test]
 fn a_held_trip_is_its_own_red_dispatch_line() {
-    // ar-10197: a held queue item is named on its own line, never as "unnamed".
+    // A held queue item is named on its own line, never as "unnamed".
     let l = judge(&[
         "watch_queue_starved.tripped=1",
         "summary_dispatch.starve_held=1",
@@ -35,7 +35,7 @@ fn a_held_trip_is_its_own_red_dispatch_line() {
 
 #[test]
 fn a_checkout_trip_is_its_own_red_dispatch_line() {
-    // ar-11157: an item held on a missing checkout is named on its own line, never as "unnamed".
+    // An item held on a missing checkout is named on its own line, never as "unnamed".
     let l = judge(&[
         "watch_queue_starved.tripped=1",
         "summary_dispatch.starve_checkout=1",

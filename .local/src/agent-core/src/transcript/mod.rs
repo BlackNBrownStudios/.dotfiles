@@ -21,6 +21,7 @@ mod usage;
 
 pub use ask::{asks_human_at, dialog_this_turn_at, open_plan_at, open_question_at, Question};
 pub use human::{human_said_at, HumanSaid};
+pub use prompt::queued_prompt;
 pub use read::{clip, iso_epoch, str_of, tool_input};
 pub use said::{said_around_at, Said};
 pub use time_use::{time_use_at, Commands, TimeUse};

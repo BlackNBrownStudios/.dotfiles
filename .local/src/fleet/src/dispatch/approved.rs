@@ -5,7 +5,7 @@
 
 use super::candidates::{latest, Gates, Input};
 use super::op::Ops;
-use super::promote::{to_agent_lane, Rules};
+use super::promote::{lift_hold, to_agent_lane, Rules};
 use super::rowfacts::{sig, t3_skips, Holds};
 use super::walkload::row_kinds;
 use super::{covered, feed, sys, verbs, walk};
@@ -78,6 +78,43 @@ fn answered(row: &Value, gates: &Gates) -> bool {
     known.iter().any(names_option) && gates.wait(&known.join(" "), field(row, "id")).is_empty()
 }
 
+/// Whether a gate the row passes names `start` as its answer (`#ask/<id>/start`): the human told the row to start.
+fn started(row: &Value, gates: &Gates) -> bool {
+    tags(row).into_iter().filter(|t| gates.knows(t)).any(|t| {
+        let id = t.strip_prefix("ask/").and_then(|r| r.split_once('/'));
+        id.is_some_and(|(id, option)| !id.is_empty() && option.eq_ignore_ascii_case("start"))
+    })
+}
+
+/// What `t3_skips` matched does to an answered row: no match lets it through as is (`Some(None)`), a tag on the
+/// human-merge list lifts on a start answer (`Some(Some(tag))`, no `#`), and a kind, or any other answer, keeps it
+/// the human's (`None`).
+fn lifted(skip: &str, started: bool) -> Option<Option<&str>> {
+    match skip {
+        "" => Some(None),
+        s => s.strip_prefix('#').filter(|_| started).map(Some),
+    }
+}
+
+/// Hands one answered human row to the agent lane, taking the hold a start answer lifted off it first.
+fn hand_over(row: &Value, lift: Option<&str>) {
+    let (id, project, prof) = (
+        field(row, "id"),
+        field(row, "project"),
+        field(row, "profile"),
+    );
+    let what = match lift {
+        Some(tag) => format!("take_approved_rows: human row {id} is answered start, #{tag} lifted"),
+        None => format!("take_approved_rows: human row {id} is answered"),
+    };
+    if lift.is_some_and(|tag| !lift_hold(prof, project, id, tag, &what)) {
+        return;
+    }
+    if to_agent_lane(prof, project, id, &what, "human") {
+        sys::logline(&format!("{what}, now #owner/agent on {project}"));
+    }
+}
+
 /// The capability a current skip names that only the human has (capabilities.md): an answer settles a decision,
 /// not an act only they can do.
 fn capability<'a>(
@@ -101,8 +138,9 @@ fn capability<'a>(
 
 /// take_approved_rows: an open human row whose gates all read clear and that names its answer is agent work now, so
 /// it becomes the agent's on the pass that sees it, its id and #ask gate kept, and picks starts it there as the
-/// committed work a cleared gate makes it. A row on the human-merge list stays the human's, and so does one of a
-/// project before dev or off. On 2026-12-03 nine rows of one app the human answered take-all on 12-01 still sat on
+/// committed work a cleared gate makes it. A row on the human-merge list stays the human's unless its answer is
+/// start, which takes the hold tag off first (hc-2296 and three more sat held after a start, ar-12635), and so does
+/// one of a project before dev or off. On 2026-12-03 nine rows of one app the human answered take-all on 12-01 still sat on
 /// their sheet, and on 12-05 fourteen did, behind a full queue (ar-7495).
 fn take(gates: &Gates) {
     if crate::env_set("GATES_FAILED").is_some() || verbs::held("promote") {
@@ -126,7 +164,7 @@ fn take(gates: &Gates) {
         .map(|r| r.or("raw", r.at("text")).text())
         .collect();
     let kinds = row_kinds(&raws.iter().map(String::as_str).collect::<Vec<_>>());
-    let (Some(kinds), Ok(verdicts)) = (kinds, latest()) else {
+    let Ok(verdicts) = latest() else {
         return;
     };
     let doc = super::verbs::judge_files().map(|f| f.1).unwrap_or_default();
@@ -140,17 +178,18 @@ fn take(gates: &Gates) {
     };
     for ((row, raw), kind) in rows.into_iter().zip(&raws).zip(&kinds) {
         let (id, project) = (field(row, "id"), field(row, "project"));
-        if !eligible.contains(project) || !t3_skips(raw, kind, &holds).is_empty() {
+        let skip = t3_skips(raw, kind, &holds);
+        let Some(lift) = lifted(&skip, started(row, gates)) else {
+            continue;
+        };
+        if !eligible.contains(project) {
             continue;
         }
         if let Some(cap) = capability(row, raw, &verdicts, &keys) {
             sys::logline(&format!("take_approved_rows: human row {id} stays on the sheet: the judge names capability: {cap}, which only the human can do"));
             continue;
         }
-        let what = format!("take_approved_rows: human row {id} is answered");
-        if to_agent_lane(field(row, "profile"), project, id, &what, "human") {
-            sys::logline(&format!("{what}, now #owner/agent on {project}"));
-        }
+        hand_over(row, lift);
     }
 }
 
@@ -176,6 +215,36 @@ mod tests {
         );
         let ids: Vec<&str> = asked(&b).iter().map(|r| field(r, "id")).collect();
         assert_eq!(ids, ["a-1"]);
+    }
+
+    #[test]
+    fn a_start_answer_lifts_the_human_merge_hold() {
+        let g = Gates::parse("\x1eask/x/start\x1fclear\x1f\x1f\x1f\nask/y/no\x1fclear\x1f\x1f\x1f\nask/z\x1fclear\x1f\x1f\x1f");
+        let row = |tags: &str| rows(&format!(r#"{{"id":"hc-1","tags":[{tags}]}}"#));
+        let held = row(r#""ask/x/start","needs/human-merge""#);
+        let raw = "- [ ] fix: ship it #ask/x/start #needs/human-merge";
+        let holds = Holds {
+            skip: "^#needs/human-merge$",
+            cleanup_not: "",
+            scopes: "",
+            repo: "",
+        };
+        let skip = t3_skips(raw, "", &holds);
+        assert!(answered(&held, &g));
+        assert_eq!(
+            lifted(&skip, started(&held, &g)),
+            Some(Some("needs/human-merge"))
+        );
+        assert_eq!(lifted("", false), Some(None));
+        // NEGATIVE CONTROL: a non-start answer and a bare ask stay held, and a kind on the list never lifts
+        let no = row(r#""ask/y/no","needs/human-merge""#);
+        assert!(answered(&no, &g));
+        assert_eq!(lifted(&skip, started(&no, &g)), None);
+        assert_eq!(
+            lifted(&skip, started(&row(r#""ask/z","needs/human-merge""#), &g)),
+            None
+        );
+        assert_eq!(lifted("kind/auth", true), None);
     }
 
     #[test]

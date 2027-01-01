@@ -5,11 +5,11 @@
 //! and a state with none is a part of the state the first loop into it leaves (else the main state
 //! before it), said under it as `N <label>`. The Flow tab draws it on agent-web (`flow.js`) and the
 //! hub TUI (`flowline.rs`), and the bar's chain (`chain.rs`) counts each state from it, so no two
-//! surfaces word or count a state differently (plan we-ned-to-sclen-lexical-rossum P1).
+//! surfaces word or count a state differently.
 //!
 //! Where each number comes from: up next, running and on a PR are the live queue's items as the
 //! task list draws them, the stage's preset over it (`tasks::queue_counts`), so the count is what
-//! agent-web's Flow table for that state lists, on every surface (ar-12766); done is the items
+//! agent-web's Flow table for that state lists, on every surface; done is the items
 //! shipped since local midnight (`Queue::done_today`); inbox and the agent board are the board
 //! feed's `inbox.total` and `totals.board` ([`Board`], notes-cli's one count each), read by the
 //! caller at draw time, never fleet-bench's 10-minute snapshot of them, so the bar and the inbox
@@ -270,6 +270,10 @@ pub struct Node {
     pub moves: Vec<Move>,
     /// The flow verdict's lines about this state (`queue_verdict`), each with its Do.
     pub said: Vec<Said>,
+    /// The merge queue as read and the time it is aged at (`Rail::with_merge_queue`): "on a PR"'s
+    /// only. A hub draws it from `figures::under`, so it is never sent raw.
+    #[serde(skip)]
+    pub merge_queue: Option<(merge_queue::Queues, i64)>,
 }
 
 /// One stage between two main states, drawn before the state it feeds.
@@ -954,8 +958,7 @@ fn node_head(n: &Node) -> Option<Head> {
 
 /// The head: a held link or a stopped state (red), then a deliberately held link, a paused link, then where work piles up
 /// ([`Ctx::pile_rank`]); within a level the first in flow order. A verdict line is said under its
-/// entry and a bound on its node, never as the head (ar-10157: a fixed exception wording headed
-/// the rail while 9 items sat held on hold and 20 PRs failed to land).
+/// entry and a bound on its node, never as the head, so a fixed exception wording never hides held items and failed lands.
 fn worst(nodes: &[Node], links: &[Link], pile: Option<Head>) -> Option<Head> {
     let link_in = |state| links.iter().find_map(|l| link_head(l, state));
     (links
@@ -1007,7 +1010,7 @@ impl Ctx<'_> {
     /// (`stage_counts`); done's, the inbox's and the backlog's are sourced: done is the items
     /// shipped today, the inbox and the backlog are the board feed's two counts ([`Board`]), each
     /// the bar's, Home's, the hub's and tmux's one figure, while a table lists every close
-    /// (failed, checks, closed rows) or every live line and row (ar-8396, ar-8423).
+    /// (failed, checks, closed rows) or every live line and row.
     fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
         let (count, to, table) = sourced(id, self.queue, &self.board, self.now);
         let count = match &self.stage_counts {
@@ -1081,6 +1084,7 @@ impl Ctx<'_> {
             problems,
             moves: vec![],
             said: vec![],
+            merge_queue: None,
         }
     }
 
@@ -1159,7 +1163,7 @@ impl Ctx<'_> {
         }
     }
 
-    /// Where work piles up (ar-10157): the most items the newest pass held on one cause, on up
+    /// Where work piles up: the most items the newest pass held on one cause, on up
     /// next, or the in-flight step past its bound whose 24h out fell furthest below its in, so a
     /// day's ordinary growth is no pile; whichever is more items, a tie to the held cause, which
     /// names its gate. Its owner is the `owner` of the arrow that drains the state (the pipeline).
@@ -1429,6 +1433,7 @@ pub mod inbox;
 pub mod items;
 pub mod lanes;
 mod mark;
+pub mod merge_queue;
 pub mod stats;
 mod strip;
 pub use strip::{stats, StageRow};

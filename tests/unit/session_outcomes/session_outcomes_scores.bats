@@ -830,11 +830,11 @@ rows() { cat "$SO_OUT"/*/*.jsonl | jq -s --arg s "sess-$1" 'map(select(.session_
   unset FORGEJO_TOKEN
   printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/bin/rbw-none"; chmod +x "$SANDBOX/bin/rbw-none"
   mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
-  run bash -c '. "$REPO_ROOT/.local/lib/forge-pr.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
+  run bash -c '. "$REPO_ROOT/.local/lib/origin-repo.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
     so_forgejo_auth git.example.test/o/r && printf "%s\n" "$SO_FORGEJO_TOKEN"' _ "$SANDBOX/bin/rbw-none"
   assert_success; assert_output worker-tok
   rm "$HOME/.config/forgejo/token"
-  run bash -c '. "$REPO_ROOT/.local/lib/forge-pr.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
+  run bash -c '. "$REPO_ROOT/.local/lib/origin-repo.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
     so_forgejo_auth git.example.test/o/r; echo "rc=$? $SO_FORGEJO_ERR"' _ "$SANDBOX/bin/rbw-none"
   assert_output --partial 'rc=1 no token: FORGEJO_TOKEN unset'
   assert_output --partial 'rbw forgejo_repo_admin unread, git.example.test/o/r unread'

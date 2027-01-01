@@ -49,7 +49,6 @@ mod knowledge_retired;
 mod lab_refresh;
 mod line_store;
 mod live_plans;
-mod md;
 mod meeting;
 mod outbox;
 mod outbox_cmd;
@@ -78,6 +77,7 @@ mod waiting;
 mod window;
 mod zettel;
 
+use agent_core::md;
 use anyhow::Result;
 use clap::Parser;
 use cli::{Cli, Cmd};
@@ -124,10 +124,6 @@ fn main() -> Result<()> {
 
     std::process::exit(code);
 }
-
-#[cfg(test)]
-#[path = "../tests/support/exec_stub.rs"]
-mod exec_stub;
 
 #[cfg(test)]
 mod tests {
