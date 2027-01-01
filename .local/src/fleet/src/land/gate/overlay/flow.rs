@@ -1316,12 +1316,9 @@ fn a_main_tip_with_no_build_of_its_own_gets_tests_yml_started_on_main_or_its_run
         s.ok("tests.yml/dispatches", "");
         no_ci(&s);
         let t = short(&base);
-        // The queue gate that waits for main's build is named unless main's build is already green (ar-13254).
-        let gate = if remedy.contains(" green but left ") {
-            String::new()
-        } else {
-            format!("; to wait without a session, `agent-queue return hc-x --why \"main has no build\" --gate ci/o/r/tests.yml/{base}`")
-        };
+        // The ci gate is named unless main's build is already green (ar-13254).
+        let gate = format!("; to wait without a session, `agent-queue return hc-x --why \"main has no build\" --gate ci/o/r/tests.yml/{base}`");
+        let gate = if remedy.contains(" green but ") { "" } else { &gate };
         let want = format!(
             "overlay: agent-core at {t} has no CI build of the same inputs (no tests.yml run on {t}, the base tip or the PR's head kept a fleet-bin artifact), and the gate builds none here, nothing touched: {}{gate}",
             remedy.replace("{t}", t)

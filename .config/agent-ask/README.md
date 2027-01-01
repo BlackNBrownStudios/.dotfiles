@@ -85,7 +85,7 @@ On 2026-11-19, 25 of 44 open asks needed no human. The closers below handle thos
 
 ## An ask with a check is answered once the check passes
 
-[Check commands and machine waits](checks.md) covers the machine waits `post` refuses and the queue gate for each, filing proof, automatic settlement, and the human-only exceptions.
+[Check commands and machine waits](checks.md) covers the machine waits `post` refuses, filing proof, automatic settlement and the human-only exceptions.
 
 ## Verbs
 

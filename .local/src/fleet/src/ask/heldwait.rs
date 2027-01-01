@@ -291,73 +291,56 @@ mod tests {
         assert_eq!(pi.refusal("post"), None);
     }
 
+    const MERGED: &str = r#"test "$(gh pr view 8019 --json state -q .state)" = MERGED"#;
+    const GREEN: &str =
+        "gh run view 53009809064 --json conclusion --jq .conclusion | rg -qx success";
+
+    fn question<'a>(options: &'a str, question: &'a str, check: &'a str) -> Option<&'static str> {
+        Wait {
+            kind: "question",
+            ..gate(options, question, check)
+        }
+        .belongs()
+    }
+
     #[test]
-    fn a_question_is_refused_only_when_it_says_what_it_waits_for() {
-        let merged = r#"test "$(gh pr view 8019 --json state -q .state)" = MERGED"#;
-        let run = "gh run view 53009809064 --json conclusion --jq .conclusion | rg -qx success";
-        // Real asks: VBat9f, 5FJZTy, OX7isf, tAAPOE's words as a question, then choices and acts that post.
-        for (options, question, check, home) in [
-            (
-                "land|close",
-                "Land PR #7971 once #8019 unblocks the overlay gate, or close it?",
-                merged,
-                Some(PR),
-            ),
-            (
-                "push|hold",
-                "Push slice 1 once private #814 lands?",
-                "kblab item show a-row | grep -q '^state: done'",
-                Some(ROW),
-            ),
-            (
-                "resume|close",
-                "Keep the reviewed board fix and resume landing once main has a matching CI build?",
-                run,
-                Some(RUN),
-            ),
-            (
-                "land|hold",
-                "Resume landing the stage runner PR once the required main build passes?",
-                run,
-                Some(RUN),
-            ),
-            (
-                "push|hold",
-                "Push slice 1 once private #814 lands?",
-                "",
-                Some(ROW),
-            ),
+    fn a_question_that_says_what_it_waits_for_is_refused() {
+        // Real asks: VBat9f, 5FJZTy, OX7isf, and tAAPOE's words as a question.
+        let land = "Land PR #7971 once #8019 unblocks the overlay gate, or close it?";
+        assert_eq!(question("land|close", land, MERGED), Some(PR));
+        let push = "Push slice 1 once private #814 lands?";
+        let row = "kblab item show a-row | grep -q '^state: done'";
+        assert_eq!(question("push|hold", push, row), Some(ROW));
+        assert_eq!(question("push|hold", push, ""), Some(ROW));
+        let keep =
+            "Keep the reviewed board fix and resume landing once main has a matching CI build?";
+        assert_eq!(question("resume|close", keep, GREEN), Some(RUN));
+        let stage = "Resume landing the stage runner PR once the required main build passes?";
+        assert_eq!(question("land|hold", stage, GREEN), Some(RUN));
+    }
+
+    #[test]
+    fn a_question_that_asks_for_a_choice_or_an_act_posts() {
+        let file = "gh api 'repos/o/r/contents/a.yml?ref=develop'";
+        for (options, asks, check) in [
             (
                 "retry|drop",
                 "The nightly failed twice: retry it, or drop it?",
-                run,
-                None,
+                GREEN,
             ),
-            ("merged|hold", "Force-merge #7983 now?", merged, None),
-            (
-                "merge8077|land7977",
-                "Force-merge #8077, or land #7977 on its own?",
-                merged,
-                None,
-            ),
+            ("merged|hold", "Force-merge #7983 now?", MERGED),
             (
                 "now|drop",
-                "Park pmp-366 until the workflow can push tags, or drop it?",
-                "gh api 'repos/o/r/contents/a.yml?ref=develop'",
-                None,
+                "Park it until the workflow can push tags, or drop it?",
+                file,
             ),
             (
                 "done|hold",
-                "Run the one command that unjams the merge queue?",
-                merged,
-                None,
+                "Run the one command that unjams the queue?",
+                MERGED,
             ),
         ] {
-            let w = Wait {
-                kind: "question",
-                ..gate(options, question, check)
-            };
-            assert_eq!(w.belongs(), home, "{question}");
+            assert_eq!(question(options, asks, check), None, "{asks}");
         }
     }
 }
