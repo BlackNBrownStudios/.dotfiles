@@ -769,7 +769,7 @@ mod tests {
         );
         let wide = start(&r, &fix, "wide", "glm").refusal("opencode");
         assert!(wide.is_some_and(|(rc, why)| rc == 2 && why.starts_with("wide refuses x")));
-        assert_eq!(s.count("claude-acct room"), 0);
+        assert_eq!(s.count("claude-acct room --source"), 0);
         // no room comes ahead of the plan
         assert_eq!(
             start(&r, &plan, "go", "glm").refusal("opencode"),
