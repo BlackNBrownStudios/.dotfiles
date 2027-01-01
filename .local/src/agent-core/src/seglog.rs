@@ -71,6 +71,22 @@ impl Log {
     /// sealing the segment first when it holds `cap` bytes or more. The log's directory is made when
     /// missing; the store directory it sits in is the caller's to make.
     pub fn append(&self, host: &str, text: impl AsRef<[u8]>, cap: u64) -> Result<()> {
+        self.append_folded(host, text, cap, |whole| whole.to_string())
+    }
+
+    /// [`Log::append`], where the live segment is passed through `fold` as it is sealed, so the sealed
+    /// segment holds what `fold` keeps of it. A log of rows that replace one another folds each
+    /// segment to the row that answers; `fold` must drop only a line that a line kept in the same
+    /// segment replaces, since no other segment is looked at. The folded text is written whole
+    /// under the sealed name before the live file goes, so a crash in between repeats lines and
+    /// loses none.
+    pub fn append_folded(
+        &self,
+        host: &str,
+        text: impl AsRef<[u8]>,
+        cap: u64,
+        fold: impl Fn(&str) -> String,
+    ) -> Result<()> {
         let text = text.as_ref();
         if text.is_empty() {
             return Ok(());
@@ -78,7 +94,10 @@ impl Log {
         let live = self.live(host)?;
         let _lock = self.lock_to_write()?;
         if fs::metadata(&live).is_ok_and(|m| m.len() >= cap) {
-            seal(&live, &self.next_sealed(host)?)?;
+            let to = self.next_sealed(host)?;
+            let folded = fold(&text_of(fs::read(&live)?));
+            crate::files::replace(&to, folded)?;
+            fs::remove_file(&live)?;
         }
         let nl: &[u8] = if text.ends_with(b"\n") { b"" } else { b"\n" };
         crate::files::append(&live, [text, nl].concat())
@@ -232,6 +251,24 @@ mod tests {
         l.append("razer", "three\n", 99).unwrap();
         assert_eq!(fs::read_to_string(&sealed).unwrap(), "one\n");
         assert_eq!(l.read().unwrap(), "one\ntwo\nthree\n");
+    }
+
+    #[test]
+    fn a_sealed_segment_holds_what_the_fold_keeps_of_the_live_one() {
+        let d = Scratch::new("seglog-fold");
+        let l = log(&d);
+        let last_two = |whole: &str| {
+            let lines: Vec<&str> = whole.lines().collect();
+            lines[lines.len().saturating_sub(2)..]
+                .iter()
+                .map(|x| format!("{x}\n"))
+                .collect()
+        };
+        l.append_folded("razer", "a\nb\nc\n", 1, last_two).unwrap();
+        assert_eq!(l.read().unwrap(), "a\nb\nc\n");
+        l.append_folded("razer", "d", 1, last_two).unwrap();
+        assert_eq!(l.read().unwrap(), "b\nc\nd\n");
+        assert_eq!(l.segments().unwrap().len(), 2);
     }
 
     #[test]
