@@ -2,7 +2,7 @@
 //! checkout, which holds main: the text the item's other PR deletes is still there, so the half that adds it to this repo
 //! read as a restatement, and the other half could not land first either (the links it leaves point at files only this half
 //! has). .dotfiles#8073 and .dotfiles-private#914 each waited on the other (ar-13163). So a pair is spared when its other
-//! side is a line an open PR of the pair repo, naming the same item, deletes and does not add back. Only an exact deletion
+//! side is a line an open PR of the pair repo, naming the same item, deletes and leaves no copy of in a doc it touches. Only an exact deletion
 //! spares: a line that PR keeps still stops this landing, and one it rewords is an added line its own landing scores. The
 //! split gate refuses a full landing while that PR is open, so the item stays open until the deletion lands.
 
@@ -13,8 +13,11 @@ use super::ctx::{git, word, Ctx};
 use super::split;
 use super::tree::Hit;
 
-/// The doc lines one PR deletes, by path in its repo, less any it adds back to a doc of that repo.
+/// The doc lines one PR deletes, by path in its repo, less any a doc it touches still holds at its head.
 type Cut = HashMap<String, HashSet<String>>;
+
+/// A diff's context wide enough to hold every line of a doc.
+const WHOLE: &str = "-U1000000"; // mechanism: more lines than any doc has
 
 /// The pair repo of a dotfiles PR: its stowed checkout, resolved as skill-drift prints its files.
 pub(super) struct Pair<'a> {
@@ -91,12 +94,13 @@ impl<'a> Pair<'a> {
         }
         self.c.fetch(&self.dir, &["origin", "main", &head])?;
         let mb = at(&["merge-base", oid, "origin/main"])?;
-        // --no-renames: a doc moved inside the pair repo deletes its old lines and adds them back elsewhere.
+        // --no-renames: a doc moved inside the pair repo deletes its old lines and adds them back elsewhere. Every line is
+        // context, so a second copy the PR keeps is seen.
         let diff = at(&[
             "-c",
             "core.quotePath=false",
             "diff",
-            "-U0",
+            WHOLE,
             "--no-renames",
             &mb,
             oid,
@@ -116,31 +120,37 @@ fn line_of(file: &str, line: &str) -> Option<String> {
     text.lines().nth(n.checked_sub(1)?).map(str::to_string)
 }
 
-/// The lines a -U0 diff deletes, trimmed. A hunk's header counts its lines, so a deleted "-- x" never reads as a file name.
+/// The lines a whole-file diff deletes, trimmed, less each its new side still holds. A hunk's header counts its lines, so
+/// a deleted "-- x" never reads as a file name.
 fn cut_in(diff: &str) -> Cut {
     let count = |w: &str| match w.split_once(',') {
         Some((_, n)) => n.parse().unwrap_or(0),
         None => 1,
     };
-    let (mut file, mut cut, mut back) = (String::new(), Cut::new(), HashSet::new());
-    let (mut dels, mut adds) = (0usize, 0usize);
+    let (mut file, mut cut, mut kept) = (String::new(), Cut::new(), HashSet::new());
+    let (mut old, mut new) = (0usize, 0usize);
     for l in diff.lines() {
-        if let Some(t) = l.strip_prefix('-').filter(|_| dels > 0) {
-            dels -= 1;
-            let lines = cut.entry(file.clone()).or_default();
-            lines.insert(t.trim().to_string());
-        } else if let Some(t) = l.strip_prefix('+').filter(|_| adds > 0) {
-            adds -= 1;
-            back.insert(t.trim().to_string());
+        if old + new > 0 {
+            if let Some(t) = l.strip_prefix('-') {
+                old = old.saturating_sub(1);
+                let lines = cut.entry(file.clone()).or_default();
+                lines.insert(t.trim().to_string());
+            } else if let Some(t) = l.strip_prefix('+') {
+                new = new.saturating_sub(1);
+                kept.insert(t.trim().to_string());
+            } else if !l.starts_with('\\') {
+                (old, new) = (old.saturating_sub(1), new.saturating_sub(1));
+                kept.insert(l.trim().to_string());
+            }
         } else if let Some(f) = l.strip_prefix("--- a/") {
             // git ends a name with a space in it with a tab.
             file = f.strip_suffix('\t').unwrap_or(f).to_string();
         } else if l.starts_with("@@ ") {
-            (dels, adds) = (count(word(l, 1)), count(word(l, 2)));
+            (old, new) = (count(word(l, 1)), count(word(l, 2)));
         }
     }
     for lines in cut.values_mut() {
-        lines.retain(|t| !back.contains(t));
+        lines.retain(|t| !kept.contains(t));
     }
     cut
 }
@@ -150,8 +160,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_cut_is_each_line_deleted_and_not_added_back() {
-        let diff = "--- a/x y.md\t\n+++ b/x y.md\t\n@@ -3,3 +3 @@ # h\n-gone\n--- a/not a file\n-moved\n+a link\n--- a/old.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-  whole doc \n--- /dev/null\n+++ b/new.md\n@@ -0,0 +1 @@\n+moved\n";
+    fn a_cut_is_each_line_deleted_with_no_copy_left() {
+        let diff = "--- a/x y.md\t\n+++ b/x y.md\t\n@@ -1,6 +1,3 @@\n twice\n-gone\n--- a/not a file\n-moved\n-twice\n+a link\n last\n\\ No newline at end of file\n--- a/old.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-  whole doc \n--- /dev/null\n+++ b/new.md\n@@ -0,0 +1 @@\n+moved\n";
         let cut = cut_in(diff);
         let of = |f: &str| {
             let mut l: Vec<_> = cut[f].iter().map(String::as_str).collect();
@@ -169,7 +179,7 @@ mod tests {
     }
 
     /// The doc move of .dotfiles#8073 and .dotfiles-private#914: a public PR adds to a doc the lines a private doc holds,
-    /// and private PR 7 deletes the first of its three. Real git: the private checkout, on main, and its origin.
+    /// and private PR 7 deletes the first of its lines and one copy of the last. Real git: the private checkout, on main, and its origin.
     fn split_move(name: &str) -> (fleet_base::test_util::Scratch, Ctx) {
         let s = fleet_base::test_util::Scratch::new(name);
         let at = |d: &str| s.0.join(d).to_string_lossy().into_owned();
@@ -179,12 +189,12 @@ mod tests {
         git(&["init", "-q", "-b", "main", &private]).unwrap();
         in_repo(&private, &["remote", "add", "origin", &origin]);
         let doc = format!("{private}/QUEUE.md");
-        std::fs::write(&doc, "moved line\nkept line\nlast line\n").unwrap();
+        std::fs::write(&doc, "moved line\nkept line\ntwice line\ntwice line\n").unwrap();
         in_repo(&private, &["add", "-A"]);
         in_repo(&private, &["commit", "-qm", "base"]);
         in_repo(&private, &["push", "-q", "origin", "main"]);
         in_repo(&private, &["checkout", "-q", "--detach"]);
-        std::fs::write(&doc, "kept line\nlast line\n").unwrap();
+        std::fs::write(&doc, "kept line\ntwice line\n").unwrap();
         in_repo(&private, &["commit", "-qam", "cut"]);
         in_repo(&private, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]);
         in_repo(&private, &["checkout", "-q", "main"]);
@@ -220,6 +230,9 @@ mod tests {
             Ok(vec![hit(&pair, "QUEUE.md", 2)])
         );
         assert_eq!(pair.spare_by(both(), || Ok(vec![])), Ok(both()));
+        // The PR deletes one copy of this line and keeps the other, so a hit on either counts.
+        let twice = || vec![hit(&pair, "QUEUE.md", 3), hit(&pair, "QUEUE.md", 4)];
+        assert_eq!(pair.spare_by(twice(), || open("7")), Ok(twice()));
         // A forge or a head that cannot be read is an error, never a spared line.
         let down = pair.spare_by(both(), || Err("down".into()));
         assert_eq!(down, Err("down".into()));
