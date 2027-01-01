@@ -23,7 +23,7 @@ use crate::{epics, md, project_tasks, projects, sheet};
 /// wins over its parent's: a row aimed at another release does not inherit. Parents are read
 /// from the project's own sheet only, so a child whose `#of/` names another project's
 /// row does not inherit. A target day already past ranks the aimed rows overdue, as a past
-/// `#due` would: the release is late, and P3's `release-late` watch pages for a new date.
+/// `#due` would: the release is late, and the `release-late` watch pages for a new date.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Aim {
     pub version: V,
@@ -106,9 +106,9 @@ pub(crate) struct Lift {
 
 /// The [`Lift`] of each open row of one sheet that a more urgent open row waits on. A blocker ranked
 /// below the work it holds starts last and holds that work: on 2026-12-17 ar-8625 (normal, size L)
-/// sat 168th of 202 queued while every phase of epic ar-8003 behind it waited (ar-10390 P1). It
-/// only lifts, never lowers, and never rewrites the row's own tag; a row that leaves the sheet's
-/// open rows (done, dropped) holds nothing, so its blocker falls back to its own priority.
+/// sat 168th of 202 queued while every phase of the epic behind it waited. It only lifts, never
+/// lowers, and never rewrites the row's own tag; a row that leaves the sheet's open rows (done,
+/// dropped) holds nothing, so its blocker falls back to its own priority.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct Lifts(HashMap<String, Lift>);
 
@@ -169,16 +169,13 @@ impl Lifts {
 const REQUESTED: &str = "#requested";
 
 /// The row type of a fault: a `fix(area):` row ranks before every other row of its priority
-/// (the hc-1341 rule "faults first"; dotfiles `.config/fleet-dispatch/kinds.json` ranks the same
-/// kind first).
+/// ("faults first"; dotfiles `.config/fleet-dispatch/kinds.json` ranks the same kind first).
 const FAULT_TYPE: &str = "fix";
 
-/// The `#why/` reasons that make a row a fault whatever its type (hc-1840): a `chore(...)` row
-/// tagged one ranks as a `fix(area):` row does, and [`Rank::called_for`] commits it to a window
-/// with the asks. Every fault slug of `priority-reasons.tsv` at every level (hc-2036: a
-/// `feat(...)` tagged access-hole and `check(...)` rows tagged red-main or firing-alert ranked
-/// below plain rows); the rest of its slugs (release-needs, requested, feature, epic-turn, sot,
-/// upkeep) name no fault.
+/// The `#why/` reasons that make a row a fault whatever its type: a `chore(...)` row tagged one
+/// ranks as a `fix(area):` row does, and [`Rank::called_for`] commits it to a window with the
+/// asks. Every fault slug of `priority-reasons.tsv` at every level; the rest of its slugs
+/// (release-needs, requested, feature, epic-turn, sot, upkeep) name no fault.
 const FAULT_WHYS: [&str; 10] = [
     "#why/outage",
     "#why/live-exposure",
@@ -430,7 +427,7 @@ mod tests {
 
     #[test]
     fn a_fault_ranks_above_its_priority_and_below_a_higher_one() {
-        // hc-1703: fix rows sat under a same-priority #requested feat (hc-1474 under hc-1637).
+        // A fix row ranks above a same-priority #requested feat.
         let out = sorted(&[
             "- [ ] feat(fleet): asked normal #normal #requested #c1101",
             "- [ ] chore(printer): old normal #normal #c0901",
@@ -455,8 +452,8 @@ mod tests {
 
     #[test]
     fn a_fault_tag_makes_a_row_of_any_type_a_fault() {
-        // hc-1840: hc-1674 (a chore tagged #why/runtime-fault) sat under hc-1589, a plain row of its priority.
-        // hc-2036: hc-1853 (a feat tagged #why/access-hole) ranked below plain #high rows.
+        // A chore tagged #why/runtime-fault and a feat tagged #why/access-hole each rank above a
+        // plain row of their priority.
         for why in [
             "fault",
             "runtime-fault",

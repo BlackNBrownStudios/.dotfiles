@@ -21,6 +21,22 @@ hwmon_tctl() {
   echo "$1" > "$BOOT_CAUSE_HWMON/hwmon0/temp1_input"
 }
 
+@test "embedded temperature reader holds on a hot sensor without a boot-cause executable" {
+  [ ! -e "$SANDBOX/bin/boot-cause" ]
+  hwmon_tctl 105000
+  run "$SANDBOX/bin/fleet-assess" --watch-probe
+  assert_failure 1
+  assert_output --partial 'HOLD tctl 105.0 C >= 100 C critical'
+}
+
+@test "embedded temperature reader holds on a hot sensor with a dangling boot-cause link" {
+  ln -s "$BATS_TEST_TMPDIR/missing-build" "$SANDBOX/bin/boot-cause"
+  hwmon_tctl 105000
+  run "$SANDBOX/bin/fleet-assess" --watch-probe
+  assert_failure 1
+  assert_output --partial 'HOLD tctl 105.0 C >= 100 C critical'
+}
+
 @test "--watch-probe exits 1 on HOLD and 0 on OK" {
   FLEET_HOLD_LOAD_X=0 run "$SANDBOX/bin/fleet-assess" --watch-probe
   assert_failure 1
