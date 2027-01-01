@@ -16,6 +16,11 @@ use std::process::{Command, Stdio};
 /// git's own gc.auto default: gc --auto packs once about this many loose objects pile up. Tests lower it
 /// (STORE_SYNC_GC_AUTO).
 const GC_AUTO: &str = "6700"; // mechanism: git's default threshold, not an operator choice
+/// The delta search holds a window of whole objects per thread, and git's defaults are a thread per core and no
+/// window limit: 24 threads held 4.1G, and the OOM killer took the gc on a 6G slice (ar-13296). Measured on that
+/// 4G store with 27k loose objects: 3.9G anon at the defaults, 0.8G with these, in 75s instead of 39s.
+// mechanism: the memory bound store-gc.service's MemoryMax rests on
+const GC_BOUNDS: [&str; 4] = ["-c", "pack.threads=2", "-c", "pack.windowMemory=256m"];
 
 pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
     (verb == "gc").then(|| {
@@ -52,15 +57,12 @@ fn gc(ctx: &Ctx) -> i32 {
         }
     }
     let auto = format!("gc.auto={}", crate::var_or("STORE_SYNC_GC_AUTO", GC_AUTO));
-    let ok = fleet_base::status(g(ctx).args([
-        "-c",
-        &auto,
-        "-c",
-        "gc.autoDetach=false",
-        "gc",
-        "--auto",
-        "--quiet",
-    ]))
+    let ok = fleet_base::status(
+        g(ctx)
+            .args(["-c", &auto, "-c", "gc.autoDetach=false"])
+            .args(GC_BOUNDS)
+            .args(["gc", "--auto", "--quiet"]),
+    )
     .is_ok_and(|s| s.success());
     if !ok {
         eprintln!("store-sync: git gc failed in {}", ctx.store.display());

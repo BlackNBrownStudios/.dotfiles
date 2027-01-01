@@ -6,6 +6,9 @@ Type=oneshot
 ExecStart=%h/.local/bin/store-sync gc
 # No MemoryHigh on purpose: git's auto gc ran detached inside agentctl@sentinel.service and its 1G memory.high
 # throttled pack-objects for over 7 minutes, which raised host memory PSI and held the fleet (ar-12237).
+# MemoryMax is a backstop: git itself holds under 1G (GC_BOUNDS in fleet store_sync/gc.rs), the rest is page cache of the
+# 4G pack, which reclaims. If git outgrows it, this unit alone is killed, not a neighbour in the user slice (ar-13296).
+MemoryMax=3G
 Nice=10
 IOSchedulingClass=idle
 # A full repack of the 4 GB store, the slowest case a --auto pass can start.

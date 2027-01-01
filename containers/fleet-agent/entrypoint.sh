@@ -48,3 +48,4 @@ fi
 # Before systemd, so the units (sshd's key, the user's units in HOME) find everything in place.
 echo "fleet-agent: starting systemd"
 exec /lib/systemd/systemd
+# Rust or bash: Bash: not agent system (CI and the worker image's build: a job or image-stage step, like the installer, that reads no agent store) | carried by: stays | system: none

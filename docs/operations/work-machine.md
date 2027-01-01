@@ -11,14 +11,14 @@ A work machine carries only a clean core of this repo: shell, editor, terminal, 
    printf 'DOTFILES_ROLE=work\nCLAUDE_ORG="<work org name, as /status shows it>"\n' > ~/.config/dotfiles/machine.env
    ```
 
-2. Run `~/.dotfiles/.local/bin/work-deploy` to see the plan, then `work-deploy --apply`. It pulls `~/.dotfiles` (fast-forward only), links every row of `work-machine/manifest`, and records those links in `~/.config/dotfiles/work-links`; a later run removes a recorded link whose row the manifest dropped. With no record yet, the absolute links into `~/.dotfiles` already in `$HOME` are the record. A real file in the way is reported as CONFLICT and left alone.
+2. Run `~/.dotfiles/.local/bin/work-deploy` to see the plan, then `work-deploy --apply`. It pulls `~/.dotfiles` (fast-forward only), links every row of `work-machine/manifest`, and records those links in `~/.config/dotfiles/work-links`; a later run removes a recorded link whose row the manifest dropped. With no record yet, the absolute links into `~/.dotfiles` already in `$HOME` are the record. A real file in the way is reported as CONFLICT and left alone. <!-- skill-drift: ignore (paths on a work machine only) -->
 3. Open a new shell. `cl` and `claude` now start only when `~/.claude.json` is logged in to `$CLAUDE_ORG`.
 
 ## What changes on a work machine
 
 | Tool | On a work machine |
 |---|---|
-| `work-deploy` | the deployer, in macOS's own bash 3.2: pulls, links the manifest, removes the links of dropped rows. Each interactive `.zshrc` start runs it with `--apply --quiet` in the background, which tries a pull at most every 6h and appends what it reports (changes, conflicts, a failed pull) to `~/.cache/work-deploy.log` |
+| `work-deploy` | the deployer, in macOS's own bash 3.2: pulls, links the manifest, removes the links of dropped rows. Each interactive `.zshrc` start runs it with `--apply --quiet` in the background, which tries a pull at most every 6h and appends what it reports (changes, conflicts, a failed pull) to `~/.cache/work-deploy.log` <!-- skill-drift: ignore (paths on a work machine only) --> |
 | `dotfiles-deploy`, `skill-deploy` | Rust fronts of the fleet crate, not built there; a build of either refuses to run (exit 2) and names `work-deploy` |
 | `dotfiles-autopull`, `rgs` | not linked; `dotfiles-autopull` run from the checkout hands over to the deployer |
 | `cl` | plain `claude` in plan mode on the one logged-in account, bypass in the Shift+Tab cycle; no `claude-acct`, no Lazer |
@@ -34,7 +34,7 @@ The role is read from `~/.config/dotfiles/machine.env` by `.local/lib/machine-ro
 Everything per job is configuration; the skills and tools are the same on every work machine.
 
 1. Write the role file (above), with the new job's `CLAUDE_ORG`.
-2. In `~/.dotfiles/.config/notes/config.toml` (machine-local, from `config.toml.example`), add the job's `[profile.<job>]` with its notes root, and a `hostname_map` row mapping this host to it. Check: `notes path` prints a daily note under that root, and `notes projects` lists the job's projects.
+2. In `~/.dotfiles/.config/notes/config.toml` (machine-local, from `config.toml.example`), add the job's `[profile.<job>]` with its notes root, and a `hostname_map` row mapping this host to it. Check: `notes path` prints a daily note under that root, and `notes projects` lists the job's projects. <!-- skill-drift: ignore (paths on a work machine only) -->
 3. `work-deploy --apply`; it exits 2 with `not a work machine` when the role file is wrong.
 
 ## Adding something to a work machine
