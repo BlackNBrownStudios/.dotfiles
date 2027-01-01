@@ -161,7 +161,6 @@ details.csec > summary { cursor: pointer; }
 .cchip.warn, .cchip.prio.high { --c: var(--b-stalled); }
 .cchip.state::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: var(--sp-1); vertical-align: 1px; background: var(--c); }
 .cline.warn { color: var(--b-stalled); } .cline.bad { color: var(--b-needs); }
-.cline.vital b { display: inline-block; min-width: 5em; }
 .cline { font-size: var(--fs-sm); color: var(--muted); margin-bottom: var(--sp-2); }
 .cline.cbody { color: var(--ink); }
 .cline a { color: var(--accent); }

@@ -9,6 +9,7 @@ use crate::display::Shown;
 use crate::home::Level;
 use crate::infra::Infra;
 use crate::phone::kpi;
+use crate::view::{Tile, Tone};
 
 const GAUGE: &str = "agent_bench_vital";
 /// The window a row reads. A vital that is a level, not a rate, carries the same value in each.
@@ -44,6 +45,20 @@ pub struct Row {
     pub level: Level,
     /// One clause per KPI; joined, they are the row's text, and a narrow screen stacks them.
     pub parts: Vec<Shown>,
+    /// The KPI the row's tile leads with.
+    #[serde(skip)]
+    pub lead: Lead,
+}
+
+/// The KPI that set a row's level, its number apart from its words.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lead {
+    /// Its place in the row's `parts`.
+    at: usize,
+    /// "340h", or `no data`.
+    value: String,
+    /// "oldest request, limit 72h".
+    words: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -67,9 +82,25 @@ impl Vitals {
         let on = self.rows.iter().filter(|r| r.level == Level::Ok).count();
         format!("{on}/{}", self.rows.len())
     }
+
+    /// A tile a question, in the rows' order.
+    pub fn tiles(&self) -> Vec<Tile> {
+        self.rows.iter().map(Row::tile).collect()
+    }
 }
 
 impl Row {
+    /// The row as a tile: the number that set its level in its verdict's tone (no data grey, never green), then that number's words and
+    /// the row's other KPIs. The one tile of a vital, for the Scorecard and every site's Home.
+    pub fn tile(&self) -> Tile {
+        let rest = self.parts.iter().enumerate();
+        let rest = rest.filter(|(i, _)| *i != self.lead.at);
+        let mut note = vec![self.lead.words.as_str()];
+        note.extend(rest.map(|(_, p)| p.full()));
+        let tone = Tone::verdict(self.level.into());
+        Tile::figure(self.question.full(), &self.lead.value, tone).noted(&note.join("; "))
+    }
+
     pub fn text(&self) -> String {
         Shown::joined(&self.parts, "; ")
     }
@@ -105,25 +136,37 @@ fn gauge(infra: &Infra, name: &str, key: &str) -> Option<f64> {
     kpi(infra, name, key, "")
 }
 
-/// "Oldest request 340h", then ", limit 72h" while it is past that limit; "?" for no reading.
-fn clause(infra: &Infra, key: &str, past: bool) -> String {
+/// One KPI said whole (`text`), and its number apart from its words for a tile.
+struct Clause {
+    text: String,
+    value: String,
+    words: String,
+}
+
+/// "Oldest request 340h", then ", limit 72h" while it is past that limit; "?" for no reading,
+/// which a tile's value says as `no data`.
+fn clause(infra: &Infra, key: &str, past: bool) -> Clause {
     let (words, unit) = WORDS
         .iter()
         .find(|(k, _, _)| *k == key)
         .map_or((None, Unit::Plain), |(_, w, u)| (Some(*w), *u));
     let reading = kpi(infra, "agent_bench_kpi", key, WINDOW);
-    let value = reading.map_or("?".into(), |x| number(x, unit));
-    let mut said = match words {
-        Some(w) => w.replace("{}", &value),
-        None => format!("{} {value}", key.replace('_', " ")),
-    };
+    let words = words.map_or_else(|| format!("{} {{}}", key.replace('_', " ")), str::to_string);
+    let value = reading.map(|x| number(x, unit));
+    let mut tail = String::new();
     // The row is named only when there is something to act on: a reading past its limit.
     if let Some(row) = subject(infra, key).filter(|_| past && reading.is_some()) {
-        said = format!("{said} ({row})");
+        tail = format!(" ({row})");
     }
-    match gauge(infra, "agent_bench_kpi_limit", key).filter(|_| past) {
-        Some(limit) => format!("{said}, limit {}", number(limit, unit)),
-        None => said,
+    if let Some(limit) = gauge(infra, "agent_bench_kpi_limit", key).filter(|_| past) {
+        tail = format!("{tail}, limit {}", number(limit, unit));
+    }
+    let said = words.replace("{}", value.as_deref().unwrap_or("?"));
+    let bare = words.replace("{}", "").trim().to_lowercase();
+    Clause {
+        text: format!("{said}{tail}"),
+        value: value.unwrap_or_else(|| crate::reading::NO_DATA.into()),
+        words: format!("{bare}{tail}"),
     }
 }
 
@@ -181,7 +224,7 @@ pub fn past(infra: &Infra) -> Vec<Shown> {
     keys.sort_unstable();
     keys.dedup();
     keys.into_iter()
-        .map(|k| Shown::note(&clause(infra, k, true)))
+        .map(|k| Shown::note(&clause(infra, k, true).text))
         .collect()
 }
 
@@ -212,16 +255,27 @@ pub fn read(infra: &Infra) -> Option<Vitals> {
             (false, false) => Level::Nodata,
             (false, true) => Level::Ok,
         };
-        let part = Shown::note(&clause(infra, key, past));
+        let said = clause(infra, key, past);
+        let part = Shown::note(&said.text);
+        let lead = |at| Lead {
+            at,
+            value: said.value,
+            words: said.words,
+        };
         match rows.iter_mut().find(|r| r.question == question) {
             Some(r) => {
+                let level = worse(r.level, level);
+                if level != r.level {
+                    r.lead = lead(r.parts.len());
+                    r.level = level;
+                }
                 r.parts.push(part);
-                r.level = worse(r.level, level);
             }
             None => rows.push(Row {
                 question,
                 level,
                 parts: vec![part],
+                lead: lead(0),
             }),
         }
     }
@@ -371,6 +425,32 @@ mod tests {
         assert!(!v.all_ok);
     }
 
+    /// Each tile as "label value tone: note".
+    fn tiled(v: &Vitals) -> Vec<String> {
+        v.tiles()
+            .iter()
+            .map(|t| {
+                let note: Vec<&str> = t.sub.iter().map(|r| r.text.full()).collect();
+                let (label, value) = (t.label.full(), t.value.full());
+                format!("{label} {value} {:?}: {}", t.tone, note.join(" "))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_tile_leads_with_the_number_that_set_its_level() {
+        assert_eq!(
+            tiled(&read(&fleet()).unwrap()),
+            [
+                "You 35.9 Warn: decisions a day, limit 5; 61.3 buzzes a day, limit 15",
+                "Outcome 340h Warn: oldest request, limit 72h; 12 unverified, limit 0",
+                // Rework is within its limit, so the amber number is the first pass's.
+                "Quality 43.8% Warn: first pass, limit 70%; Rework 25.4%",
+                "Cost $12.54 Ok: per merged item",
+            ]
+        );
+    }
+
     #[test]
     fn a_limit_is_said_only_while_it_is_past() {
         let v = read(&infra(vital(
@@ -399,6 +479,9 @@ mod tests {
         .unwrap();
         assert_eq!(v.rows[0].text(), "? per merged item");
         assert_eq!(v.rows[0].level, Level::Nodata);
+        let t = v.rows[0].tile();
+        assert_eq!(t.value.full(), crate::reading::NO_DATA);
+        assert!(!matches!(t.tone, Tone::Ok), "unread is never green");
         assert_eq!(v.head, "0 of 1 on target, 1 unread");
         assert_eq!(v.line, "0 of 1 on target, 1 unread: Cost");
         assert!(!v.all_ok);
