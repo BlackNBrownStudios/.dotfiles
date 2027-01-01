@@ -20,7 +20,8 @@ class GhError(Exception):
 
 class GhShared(GhError):
     """A cause every repo of the pass meets, not this repo's own: the user's REST budget (`budget`), a
-    GitHub App's own budget (`app`), or the exporter feed (`feed`). sync.json keeps the kind as the entry's `error_shared`, and `runs`
+    GitHub App's own budget (`app`), the exporter feed (`feed`), or a Forgejo host that is down (`forge`).
+    sync.json keeps the kind as the entry's `error_shared`, and `runs`
     exits 5 on it, so a reader shows one outage, not one unreadable repo per repo (ar-230)."""
 
     def __init__(self, msg, detail=None, kind="budget"):

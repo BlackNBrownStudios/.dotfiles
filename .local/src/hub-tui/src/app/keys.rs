@@ -1,5 +1,7 @@
 //! Navigation and the per-tab key handlers.
 
+use std::sync::OnceLock;
+
 use super::*;
 
 impl App {
@@ -790,8 +792,9 @@ impl App {
         let runner = self.runner.as_ref();
         let (items, gather) = (self.queue_items(), self.seams.gather);
         let now = jobs::now();
-        // One `fleet-bench reds` for Schedules and Alerts: whichever asks second waits for it.
-        let reds = std::sync::OnceLock::new();
+        // One `fleet-bench reds` for Schedules and Alerts: the one the App holds (`--once` with no
+        // tab has read Alerts already), else whichever asks second waits for it.
+        let reds = self.reds.clone().map_or_else(OnceLock::new, OnceLock::from);
         let reds = &reds;
         std::thread::scope(|s| {
             let sessions = s.spawn(|| {
@@ -809,7 +812,6 @@ impl App {
             let trader = s.spawn(move || hub_core::money::trader_today_from_prom(now));
             let daylog = &self.files.daylog;
             let projects = s.spawn(move || projtab::load(runner, daylog));
-            // `--once` with no tab has read Alerts already; it is not read twice.
             let alerts = self
                 .infra
                 .as_ref()
