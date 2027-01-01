@@ -54,7 +54,7 @@ lines() { jq -cn "$GAUGE_JQ"'gauge("m"; "A help."; ([{a: "x\"y"}, 3], [{a: "gone
   assert_equal "$(ls -A "$PROM_TEXTFILE_DIR")" ''
 }
 
-@test "the units' ConditionPathIsDirectory lines are promtext's DIRS, so a unit skips exactly where the tool would" {
+@test "the units' ConditionPathIsDirectory lines are promtext's DIRS, so a unit skips exactly where the tool would, and dotfiles-autopull's list is the same" {
   local unit want have
   want="$(sed -n 's/^ *const DIRS: &str = "\(.*\)";$/\1/p' "$REPO_ROOT/.local/src/fleet-base/src/promtext.rs" | tr ':' '\n')"
   [ -n "$want" ] || fail "no DIRS in promtext.rs"
@@ -62,6 +62,8 @@ lines() { jq -cn "$GAUGE_JQ"'gauge("m"; "A help."; ([{a: "x\"y"}, 3], [{a: "gone
     have="$(sed -n 's/^ConditionPathIsDirectory=|//p' "$REPO_ROOT/.config/systemd/user/$unit.service")"
     assert_equal "$have" "$want"
   done
+  have="$(sed -n 's/^ *local dirs=\(.*\)$/\1/p' "$REPO_ROOT/.local/src/dotfiles-autopull/lib/stuck.sh" | tr ':' '\n')"
+  assert_equal "$have" "$want"
 }
 
 @test "tool_mode: no argument or --json is json, publish is publish, help is usage 0, anything else usage" {

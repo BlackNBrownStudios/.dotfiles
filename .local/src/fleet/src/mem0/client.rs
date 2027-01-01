@@ -171,7 +171,7 @@ impl Client {
         }
     }
 
-    /// The names a process needs to call the server with no config file and no sops.
+    /// The names a process needs to call the server with no sops: the config file, which [`Config::load`] still reads, yields to them.
     pub fn exports(&self) -> Vec<(&'static str, &str)> {
         let (c, k) = (&self.config, &self.credentials);
         let mut out = vec![
