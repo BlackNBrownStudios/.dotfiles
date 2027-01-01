@@ -357,21 +357,19 @@ impl Runner for Fixed {
 }
 
 #[test]
-fn a_needs_session_takes_its_transcripts_open_dialog() {
-    let dir = std::env::temp_dir().join(format!("hub-core-dialogs-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let plan = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"ExitPlanMode","input":{"plan":"do it"}}]}}"#;
-    std::fs::write(dir.join("p.jsonl"), format!("{plan}\n")).unwrap();
+fn a_needs_session_keeps_the_dialog_its_row_carries() {
     let mut s = json!({"sessions": [
-        {"bucket": "NEEDS", "session_id": "p", "cwd": "/w"},
-        {"bucket": "WORKING", "session_id": "p", "cwd": "/w"},
-        {"bucket": "NEEDS", "session_id": "gone", "cwd": "/w"},
+        {"bucket": "NEEDS", "session_id": "p", "cwd": "/gone", "dialog": "plan"},
+        {"bucket": "NEEDS", "session_id": "q", "cwd": "/gone", "dialog": "choice"},
+        {"bucket": "WORKING", "session_id": "w", "cwd": "/w", "dialog": "choice"},
+        {"bucket": "NEEDS", "session_id": "n", "cwd": "/w"},
     ]});
-    dialogs(&mut s, |id, _| dir.join(format!("{id}.jsonl")));
+    dialogs(&mut s);
     assert_eq!(s["sessions"][0]["dialog"], "plan");
-    assert_eq!(s["sessions"][1]["dialog"], Value::Null, "only NEEDS rows");
-    assert_eq!(s["sessions"][2]["dialog"], Value::Null, "no transcript");
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(s["sessions"][0]["reason"], PLAN_WAITING);
+    assert_eq!(s["sessions"][1]["dialog"], "choice", "no transcript here");
+    assert_eq!(s["sessions"][2]["dialog"], Value::Null, "only NEEDS rows");
+    assert_eq!(s["sessions"][3]["dialog"], Value::Null);
 }
 
 #[test]

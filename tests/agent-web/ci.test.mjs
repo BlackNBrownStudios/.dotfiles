@@ -598,7 +598,7 @@ test("the counts of every lane add up in the tests tile and match the lanes' own
 test("a suite whose failures are all quarantined is amber, and its tests say quarantined", async () => {
   showTests(tdata({ lanes: [lane({ rows: [srowOf({ failed: 0, quarantined: 1, state: "quarantined", level: "warn" })] })] }));
   assert.match(tests_.innerHTML, /<td class="wrap"><span class="muted">\+<\/span> a\.<wbr>bats<\/td><td><span class="cchip state warn">Quarantined<\/span><\/td><td>unit<\/td><td class="n">4<\/td><td class="n muted">0<\/td><td class="n warn">1<\/td>/);
-  cases = cdata([{ name: "held one", fullname: "A.held", result: "quarantined", time: 0.2, message: "Expected 1" }], { quarantined: 1 });
+  cases = cdata([{ name: "held one", fullname: "A.held", result: "quarantined", level: "warn", time: 0.2, message: "Expected 1" }], { quarantined: 1 });
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
   assert.match(tests_.innerHTML, /<span class="cchip state warn">Quarantined<\/span> held one/);
@@ -740,7 +740,7 @@ test("a run with no artifacts says why, and no lane at all names the declared wo
 test("opening a suite reads its tests then, failed first with result tiles counted over every test, and again closes it", async () => {
   showTests();
   // 310 failed in all, page 1 of 4 sent: the tile says the server's count, not the rows'.
-  cases = cdata([{ name: "fails here", result: "failed", time: 0.2, message: "line 2: [ 1 -gt 2 ] failed" }, { name: "skipped one", result: "skipped", time: 0, message: "not on CI" }, { name: "passes", result: "passed", time: 0.1, message: "" }], { failed: 310, skipped: 1, passed: 1 }, { page: 1, pages: 4, per: 100 });
+  cases = cdata([{ name: "fails here", result: "failed", level: "bad", time: 0.2, message: "line 2: [ 1 -gt 2 ] failed" }, { name: "skipped one", result: "skipped", level: "neutral", time: 0, message: "not on CI" }, { name: "passes", result: "passed", level: "ok", time: 0.1, message: "" }], { failed: 310, skipped: 1, passed: 1 }, { page: 1, pages: 4, per: 100 });
   asked.length = 0;
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
@@ -759,7 +759,7 @@ test("opening a suite reads its tests then, failed first with result tiles count
   await settled();
   assert.deepEqual(asked, ["/api/tests/cases?cpg=2&run=9&tier=unit&suite=a.bats"]);
   // A tile is a view key the server applies (`cs`), read again for the same suite.
-  cases = cdata([{ name: "skipped one", result: "skipped", time: 0, message: "not on CI" }], { failed: 310, skipped: 1, passed: 1 });
+  cases = cdata([{ name: "skipped one", result: "skipped", level: "neutral", time: 0, message: "not on CI" }], { failed: 310, skipped: 1, passed: 1 });
   cases.table.state = "skipped";
   asked.length = 0;
   fire(tests_, "click", { type: "click", target: caseTile("skipped") });

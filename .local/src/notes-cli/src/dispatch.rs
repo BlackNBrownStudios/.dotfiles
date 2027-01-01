@@ -595,6 +595,10 @@ fn cmd_projects(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<i32> {
     if let Some(code) = cmd_projects_flag(prof, log, &a)? {
         return Ok(code);
     }
+    if a.dirs {
+        projects::dirs(a.name.as_deref(), a.json)?;
+        return Ok(0);
+    }
     if a.json && !a.stats && a.roadmap.is_none() && a.sprints.is_none() {
         project_space::print_or_bail(prof, a.name.as_deref())?;
         return Ok(0);

@@ -117,7 +117,7 @@ pub fn state_with(
         return state;
     }
     live_waits(&mut state, live);
-    dialogs(&mut state, agent_core::session::jsonl_path);
+    dialogs(&mut state);
     // One read of the open asks, split by whether the human parked them (`parked_until` is filled
     // only while parked): a pending ask and a parked one are two lists of one snapshot, so no ask
     // falls between them as a park expires. The read is in process and cannot fail, so the board
@@ -149,8 +149,8 @@ fn unreadable(state: &mut Value, source: &str) {
 const AT_PROMPT: &str = "waiting on a prompt or permission";
 const PLAN_WAITING: &str = "plan awaiting approval";
 
-/// Whether session row `s` has a dialog open: the one `dialogs` read, or the reason that names one
-/// when its transcript could not be read here (a worker host's).
+/// Whether session row `s` has a dialog open: the kind its row carries (`dialogs`), or the reason that names
+/// one when the row carries none (a dialog the pass has not read yet).
 pub(crate) fn at_dialog(s: &Value) -> bool {
     s["dialog"].as_str().is_some_and(|d| !d.is_empty())
         || matches!(s["reason"].as_str(), Some(AT_PROMPT | PLAN_WAITING))
@@ -218,24 +218,19 @@ fn answered(s: &Value, a: &Agent) -> bool {
     seen_live || s["activity"] != a.status.as_str()
 }
 
-/// Each NEEDS session's open dialog, read live from the end of its transcript (`path`, by session
-/// id and cwd) into the row's `dialog`, so `home::needs` stays pure over this document. A row
-/// whose transcript has nothing pending or cannot be read gets none.
-fn dialogs(state: &mut Value, path: impl Fn(&str, &str) -> PathBuf) {
+/// Each NEEDS session's open dialog, as its row carries it: the pass copies the kind from the
+/// agent-panel row of the machine the session runs on, so every reader takes the one kind and
+/// none reads a transcript it may not have. A plan to approve takes its reason, and a row no
+/// longer NEEDS (answered live) drops a kind the pass read a moment ago.
+fn dialogs(state: &mut Value) {
     let sessions = state.get_mut("sessions").and_then(Value::as_array_mut);
     for s in sessions.into_iter().flatten() {
         if s["bucket"] != "NEEDS" {
-            continue;
-        }
-        let at = path(
-            s["session_id"].as_str().unwrap_or(""),
-            s["cwd"].as_str().unwrap_or(""),
-        );
-        if let Some(q) = agent_core::transcript::open_question_at(&at) {
-            if q.kind == "plan" {
-                s["reason"] = PLAN_WAITING.into();
+            if let Some(o) = s.as_object_mut() {
+                o.remove("dialog");
             }
-            s["dialog"] = q.kind.into();
+        } else if s["dialog"] == "plan" {
+            s["reason"] = PLAN_WAITING.into();
         }
     }
 }

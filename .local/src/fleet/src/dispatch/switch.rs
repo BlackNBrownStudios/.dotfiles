@@ -95,6 +95,8 @@ pub struct Pass {
     /// The round of picks and the machine table place_store hands the ops (P237b, kickround.rs).
     pub round: super::kickcycle::Round,
     pub place: super::kickcycle::Place,
+    /// The round tails still running beside this pass (roundtail.rs).
+    pub tails: super::roundtail::Tails,
     /// PR_SNAP: the reap's prefetched PR line for each ref (reap_prs), dropped once read (pr_snap_line).
     pub pr_snap: HashMap<String, String>,
     /// REAP_SNAP: `agent-queue list --json --state active` as the reap read it, None until read (live_validate, session_reused).
