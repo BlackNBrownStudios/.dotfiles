@@ -728,7 +728,7 @@ fn dated_word(question: &str) -> Option<String> {
 ///   - A question that names a board row the human answered an ask on after it was posted is
 ///     cancelled as a duplicate of that answer, when no live session waits on it.
 ///   - An ask whose question names only PRs that have all merged or closed, the last after it was
-///     posted, is cancelled as moot, a live session's too: that session is done waiting.
+///     posted, is cancelled as moot, a live session's too, once that session is told so.
 ///   - An audit whose row's queue item landed after it was posted is cancelled as moot.
 ///   - An ask whose task row was dropped, with no hand-off and no open row gated on it, is
 ///     cancelled as moot, the drop's words its evidence.
@@ -784,9 +784,13 @@ pub fn expire(env: &Env, dry: bool) -> Out {
         if parked && !moot.any() {
             continue;
         }
+        let prs_done = moot.prs.is_some();
         let Some((act, why)) = rules.action(env, &ask, moot, (born, now), free) else {
             continue;
         };
+        if prs_done && !dry && !super::deliver::tell_withdrawn(env, &ask, &why) {
+            continue;
+        }
         out += &format!("{}\t{id}\t{act}\t{why}\n", ask.get("project"));
         if dry {
             continue;
@@ -810,8 +814,8 @@ fn any_session(env: &Env, a: &Ask) -> bool {
         .any(|s| session::alive(s).unwrap_or(true))
 }
 
-/// What makes a pending ask moot: every PR it names done (how each ended), a board row the human answered since (`row`, ask id, said), an
-/// audit whose row landed (`row`, pr), the row its task works dropped (`row`, the drop's words), or
+/// What makes a pending ask moot: every PR it names done (how each ended), a board row the human
+/// answered since (`row`, ask id, said), an audit whose row landed (`row`, pr), the row its task works dropped (`row`, the drop's words), or
 /// the day its question named passing (the word).
 #[derive(Default)]
 struct Moot {
@@ -832,7 +836,7 @@ impl Moot {
     }
 
     /// Whether a live session that waits on the ask keeps it open. Not once its PRs are all done: an
-    /// idle session stays alive for days, and its question is over (ar-12903).
+    /// idle session stays alive for days, so it is told the ask is withdrawn instead (ar-12903).
     fn session_keeps(&self) -> bool {
         self.any() && self.prs.is_none()
     }
@@ -903,7 +907,11 @@ impl Expiry {
     fn moot(&mut self, env: &Env, ask: &Ask, born: i64) -> Moot {
         let mut m = Moot::default();
         let question = ask.get("question");
-        m.prs = self.prs.settled(question, ask.get("repo"), born);
+        // A resume command of its own is work the answer starts.
+        let own_resume = !(ask.get("resume").is_empty() || ask.get("resume") == self.reopen);
+        if !own_resume {
+            m.prs = self.prs.settled(question, ask.get("repo"), born);
+        }
         if m.prs.is_some() {
             return m;
         }
@@ -939,8 +947,7 @@ impl Expiry {
             return m;
         }
         m.dropped = self.dropped(env, ask);
-        if m.dropped.is_none() && (ask.get("resume").is_empty() || ask.get("resume") == self.reopen)
-        {
+        if m.dropped.is_none() && !own_resume {
             let now = env.now();
             m.dated = dated_due(question, born, self.dated_h)
                 .filter(|(_, due)| now >= *due)

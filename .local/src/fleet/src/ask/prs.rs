@@ -49,7 +49,9 @@ fn refs<'a>(
     let other = |w: &str| !w.eq_ignore_ascii_case(repo_word(here)) && registered(w);
     let mut out = Vec::new();
     for (i, w) in words.iter().enumerate() {
-        let w = w.trim_end_matches(|c: char| !c.is_ascii_digit());
+        let w = w
+            .trim_end_matches("'s")
+            .trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
         let Some((repo, n)) = w.split_once('#').filter(|(_, n)| !n.is_empty()) else {
             continue;
         };
@@ -94,8 +96,8 @@ fn question_prs(
     here: &str,
     registered: impl Fn(&str) -> bool,
 ) -> Option<Vec<(String, u64)>> {
-    if question.contains("/pull") {
-        return None; // a PR named by its URL, which refs does not read
+    if question.contains("://") || question.contains("/pull") {
+        return None; // a link may name a PR, and refs does not read one
     }
     let prs = refs(question, here, registered)
         .into_iter()
@@ -274,6 +276,10 @@ mod tests {
         assert_eq!(of("Merge #1-#3?"), None);
         assert_eq!(of("Merge #1 once #ask/a1 is in?"), None);
         assert_eq!(of("Merge #1 after https://h/o/r/pull/2?"), None);
+        assert_eq!(of("Merge #1, given https://h/o/r/issues/9#c-5?"), None);
+        // a number with letters after it is a colour or a log mark, not a PR; a possessive is one
+        assert_eq!(of("Use #333fff for the border?"), None);
+        assert_eq!(of("Is #7's gate wrong?"), is("o/.dots#7"));
         assert_eq!(question_prs("Merge #1?", "", |_| false), None);
     }
 

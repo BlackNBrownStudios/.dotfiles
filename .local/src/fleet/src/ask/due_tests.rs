@@ -156,6 +156,24 @@ fn park_with_parks_a_pending_ask_for_its_park_days_and_refuses_the_rest() {
     );
 }
 
+/// The store's rows for o/r: 1 merged, 2 closed, 3 open.
+const PR_ROWS: &str = r#"[
+    {"number":1,"state":"MERGED","merged_at":"2026-12-31T01:00:00Z","closed_at":"2026-12-31T01:00:00Z"},
+    {"number":2,"state":"CLOSED","merged_at":null,"closed_at":"2026-12-31T02:00:00Z"},
+    {"number":3,"state":"OPEN","merged_at":null,"closed_at":null}]"#;
+
+/// An expire pass over `s`'s asks, its queue read by `aq`.
+fn prs_env(s: &Scratch) -> Env {
+    let conf = s.0.join("park.conf");
+    Env::for_test(
+        s.0.join("asks"),
+        &[
+            ("AGENT_ASK_PARK_CONF", conf.to_str().unwrap()),
+            ("AGENT_ASK_QUEUE_CMD", "aq"),
+        ],
+    )
+}
+
 /// Asks that name PRs: `A*` are settled by PRs 1 (merged) and 2 (closed), `B*` stay.
 fn pr_asks(s: &Scratch) {
     let ask = |id: &str, created: &str, more: &str| {
@@ -169,7 +187,8 @@ fn pr_asks(s: &Scratch) {
     ask("A2closed", before, "question: Land r#2 past its gate?");
     ask("A3both", before, "question: #1 or #2 first?\nrepo: o/r");
     // NEGATIVE CONTROLS: an open PR, one of two open, a bare number with no repo, a question
-    // asked once its PR was in, one a queue item waits on, one the human parked
+    // asked once its PR was in, one a queue item waits on, one the human parked,
+    // one whose answer starts a command of its own
     ask("B1open", before, "question: Merge o/r#3?");
     ask("B2half", before, "question: Fold o/r#3 into o/r#1?");
     ask("B3bare", before, "question: Merge #1?");
@@ -180,6 +199,11 @@ fn pr_asks(s: &Scratch) {
         before,
         "question: Merge o/r#1 later?\nparked_until: 2999-01-01T00:00:00Z",
     );
+    ask(
+        "B7resume",
+        before,
+        "question: Merge o/r#1 now?\nresume: run: rework o/r",
+    );
     write(&s.0.join("park.conf"), "IDLE_DAYS=99999\n");
 }
 
@@ -187,35 +211,20 @@ fn pr_asks(s: &Scratch) {
 fn expire_withdraws_an_ask_once_every_pr_it_names_merged_or_closed_and_keeps_an_open_ones() {
     let s = Scratch::new("expire-prs");
     pr_asks(&s);
-    let env = || {
-        Env::for_test(
-            s.0.join("asks"),
-            &[
-                (
-                    "AGENT_ASK_PARK_CONF",
-                    s.0.join("park.conf").to_str().unwrap(),
-                ),
-                ("AGENT_ASK_QUEUE_CMD", "aq"),
-            ],
-        )
-    };
-    let rows = r#"[
-        {"number":1,"state":"MERGED","merged_at":"2026-12-31T01:00:00Z","closed_at":"2026-12-31T01:00:00Z"},
-        {"number":2,"state":"CLOSED","merged_at":null,"closed_at":"2026-12-31T02:00:00Z"},
-        {"number":3,"state":"OPEN","merged_at":null,"closed_at":null}]"#;
+    let env = || prs_env(&s);
     let held = "item\tB5held\tapprove\n";
     // A store that is behind answers with its rows and exit 1: nothing is withdrawn on it.
     {
         let sh = Script::new();
         sh.ok("aq ask-holds", held)
             .ok("schedules-sync repos", r#"[{"repo":"o/r"}]"#)
-            .on("schedules-sync prs o/r --state all", 1, rows, "");
+            .on("schedules-sync prs o/r --state all", 1, PR_ROWS, "");
         assert_eq!(expire(&env(), false), (String::new(), 0));
     }
     let sh = Script::new();
     sh.ok("aq ask-holds", held)
         .ok("schedules-sync repos", r#"[{"repo":"o/r"}]"#)
-        .ok("schedules-sync prs o/r --state all", rows);
+        .ok("schedules-sync prs o/r --state all", PR_ROWS);
     let (out, rc) = expire(&env(), false);
     assert_eq!(rc, 0);
     assert_eq!(
@@ -237,9 +246,35 @@ fn expire_withdraws_an_ask_once_every_pr_it_names_merged_or_closed_and_keeps_an_
         assert_eq!(status(id), "cancelled", "{id}");
     }
     for id in [
-        "B1open", "B2half", "B3bare", "B4later", "B5held", "B6parked",
+        "B1open", "B2half", "B3bare", "B4later", "B5held", "B6parked", "B7resume",
     ] {
         assert_eq!(status(id), "pending", "{id}");
+    }
+}
+
+#[test]
+fn a_live_session_is_told_its_ask_is_withdrawn_and_keeps_it_while_it_cannot_be() {
+    let s = Scratch::new("expire-prs-live");
+    let file = s.0.join("asks/demo/L1.md");
+    write(
+        &file,
+        "id: L1\nproject: demo\nstatus: pending\ncreated: 2026-12-30T10:00:00-0800\nclaude_session: sid-1\nquestion: Merge o/r#1?\n",
+    );
+    write(&s.0.join("park.conf"), "IDLE_DAYS=99999\n");
+    // what the session is doing, whether it is sent the notice, and the ask's status after the pass
+    for (doing, sent, status) in [("waiting", 0, "pending"), ("idle", 1, "cancelled")] {
+        let panel = format!(r#"{{"session_id":"sid-1","pane":"%7","status":"{doing}"}}"#);
+        let sh = Script::new();
+        sh.ok("aq ask-holds", "")
+            .ok("schedules-sync repos", r#"[{"repo":"o/r"}]"#)
+            .ok("schedules-sync prs o/r --state all", PR_ROWS)
+            .ok("agent-panel list --json", &panel)
+            .ok("agent-panel send --pane %7", "");
+        expire(&prs_env(&s), false);
+        let told =
+            "agent-panel send --pane %7 Ask L1 was withdrawn with no answer (moot: o/r#1 merged";
+        assert_eq!(sh.count(told), sent, "{doing}");
+        assert_eq!(Ask::read(&file).unwrap().get("status"), status, "{doing}");
     }
 }
 
