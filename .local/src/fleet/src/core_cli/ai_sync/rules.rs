@@ -349,7 +349,7 @@ fn replace_json(path: &Path, v: &Value) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    agent_core::files::replace(path, format!("{}\n", v.to_pretty()))
+    agent_core::files::replace_private(path, format!("{}\n", v.to_pretty()).as_bytes())
         .map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
@@ -584,7 +584,7 @@ fn codex_config(p: &Paths, stage: &Path) -> Result<(), String> {
     let owned = read_text(&p.codex_owned_toml)?;
     let rs = read_text(&stage.join(".codex/config.toml"))?;
     let _ = std::fs::create_dir_all(&p.codex_home);
-    agent_core::files::replace(&path, merge_config(&current, &owned, &rs))
+    agent_core::files::replace_private(&path, merge_config(&current, &owned, &rs).as_bytes())
         .map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 

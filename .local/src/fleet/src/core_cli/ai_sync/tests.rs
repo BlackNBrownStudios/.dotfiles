@@ -365,6 +365,43 @@ fn a_linked_agents_md_and_opencode_json_are_written_through_their_links() {
         .is_symlink());
 }
 
+// -- modes
+
+#[test]
+fn a_file_that_can_hold_a_token_is_owner_only_whether_it_was_there_or_is_new() {
+    use std::os::unix::fs::PermissionsExt;
+    let files = [
+        "home/.codex/config.toml",
+        "home/.codex/hooks.json",
+        "home/.gemini/config/mcp_config.json",
+        "home/.gemini/config/skills.json",
+        "home/.gemini/antigravity-cli/settings.json",
+        "home/.opencode/opencode.json",
+    ];
+    // The mode each file has before the sync; None is no file.
+    for before in [Some(0o600), Some(0o644), None] {
+        let h = Home::new("modes");
+        h.write(
+            "rulesync/.rulesync/mcp.json",
+            r#"{"mcpServers": {"web": {"url": "https://x/mcp", "headers": {"A": "token"}}}}"#,
+        );
+        h.deny(&["Bash(rm:*)"]);
+        if let Some(mode) = before {
+            for f in files {
+                h.write(f, if f.ends_with(".toml") { "" } else { "{}" });
+                fs::set_permissions(h.p(f), fs::Permissions::from_mode(mode)).unwrap();
+            }
+        }
+        ok(h.rules());
+        h.codex_part();
+        for f in files {
+            assert!(!["", "{}"].contains(&h.read(f).as_str()), "{f} not written");
+            let mode = fs::metadata(h.p(f)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{f}, before: {before:o?}");
+        }
+    }
+}
+
 // -- rules: agy
 
 #[test]

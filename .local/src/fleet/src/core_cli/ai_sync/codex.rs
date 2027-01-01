@@ -171,7 +171,9 @@ fn render_hooks(p: &Paths, s: &mut Said) {
     }
     let dst = p.codex_home.join("hooks.json");
     let _ = std::fs::create_dir_all(&p.codex_home);
-    if let Err(e) = agent_core::files::replace(&dst, format!("{}\n", v.to_pretty())) {
+    if let Err(e) =
+        agent_core::files::replace_private(&dst, format!("{}\n", v.to_pretty()).as_bytes())
+    {
         return s.fail(format!(
             "Codex hooks: could not write {}: {e}",
             dst.display()
