@@ -389,22 +389,31 @@ pub fn hold(path: &str) {
 /// with the reason warned, when it fails.
 pub fn prepare(main: &str, path: &str, n: &str, kind: &str, pin: &str) -> bool {
     fetch(main);
+    // A recycle's checkout runs the tree's hooks, and dotfiles' post-checkout is a link to the tree's
+    // own fleet-shepherd build, so its builds are brought current before it (ar-11282).
+    if kind == "recycle" {
+        borrow(main, path);
+    }
     if let Err(m) = base_of(main, pin).and_then(|base| cut(main, path, n, kind, &base)) {
         warn(&m);
         return false;
     }
     link_vendor(main, path);
-    // A tracked link into a crate's build (dotfiles' .local/bin/agent-queue) dangles until the crate
-    // is built, so the tree borrows the main checkout's build, which dotfiles-autopull keeps current
-    // (ar-8514).
+    borrow(main, path);
+    hold(path);
+    true
+}
+
+/// A tracked link into a crate's build (dotfiles' .local/bin/agent-queue) dangles until the crate is
+/// built, so the tree borrows the main checkout's build, which dotfiles-autopull keeps current
+/// (ar-8514). A build that will not run there is warned, never fatal.
+fn borrow(main: &str, path: &str) {
     if !crate::deploy::stow::crate_borrow(Path::new(main), Path::new(path)) {
         warn(&format!(
             "a crate build named above does not run in {}; cargo build --release in its crate builds it",
             base_name(Path::new(path))
         ));
     }
-    hold(path);
-    true
 }
 
 /// The cause a failed `agent-core forge fetch` printed, as ` (<cause>)`, empty when it said none.
