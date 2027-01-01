@@ -160,9 +160,9 @@ pub fn held_asks(pending: &str, items: &str, rel: &str) -> String {
     joined(out)
 }
 
-/// The pending asks that hold an item running here, one id per line: each one filed for it (`task`),
-/// whoever filed it (ar-13235: #8053 waited on XQIhlH, asked by a session that never ran its item, and
-/// its session read STALLED and was nudged to land it), and each one its earlier sessions filed (its
+/// The pending asks that hold an item running here, one id per line: each one filed for it (`task`) by a
+/// session that never ran it, live or not (ar-13235: #8053 waited on XQIhlH, asked by such a session, and
+/// its own session read STALLED and was nudged to land it), and each one its earlier sessions filed (its
 /// `sessions:`, in order, before `me`), skipping a session a panel row shows live: it owns its ask
 /// (ar-4650). `rel` is item_of's answer (`own:`), `panel` the agent-panel rows (JSON lines).
 pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -> String {
@@ -179,13 +179,6 @@ pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -
     let mut sib = BTreeSet::new();
     let mut out = String::new();
     for item in owned(&items, &own) {
-        let slug = item.at("slug").as_str().unwrap_or("");
-        for l in records(pending) {
-            let c: Vec<&str> = l.split('\t').collect();
-            if !slug.is_empty() && c.get(3) == Some(&slug) {
-                out.push_str(&format!("{}\n", c[1]));
-            }
-        }
         let list: Vec<&str> = item
             .at("sessions")
             .as_str()
@@ -193,6 +186,17 @@ pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -
             .split(' ')
             .filter(|s| !s.is_empty())
             .collect();
+        let slug = item.at("slug").as_str().unwrap_or("");
+        // An ask's first line names its poster; a run of the item keeps the sessions: rule below.
+        let mut seen = HashSet::new();
+        for l in records(pending) {
+            let c: Vec<&str> = l.split('\t').collect();
+            let id = c.get(1).copied().unwrap_or("");
+            let first = seen.insert(id);
+            if first && !slug.is_empty() && c.get(3) == Some(&slug) && !list.contains(&c[0]) {
+                out.push_str(&format!("{id}\n"));
+            }
+        }
         let before = list.iter().position(|s| *s == me).unwrap_or(list.len());
         sib.extend(
             list[..before]
@@ -614,6 +618,10 @@ mod tests {
         let panel = r#"{"session_id":"sid-out"}"#;
         assert_eq!(item_asks(p, items, "own:a", "sid-me", panel), "For1\n");
         assert_eq!(item_asks(p, items, "-", "sid-me", panel), "");
+        // every ask an item's run posts names the item: a live or a later run's stays its own (ar-4650)
+        let p = "sid-live\tLive1\t\ta\nsid-x\tLive1\t\ta\nsid-new\tNew1\t\ta\n";
+        let panel = r#"{"session_id":"sid-live"}"#;
+        assert_eq!(item_asks(p, items, "own:a", "sid-me", panel), "");
     }
 
     #[test]

@@ -1126,7 +1126,8 @@ fn pr_item(env: &Env, p: &Post) -> Option<String> {
     if p.owner.is_empty() || p.kind != "question" || p.file_answer {
         return None;
     }
-    let pr = question_pr(&p.question, || agent_core::forge::remote::origin_repo("."))?;
+    let here = agent_core::forge::remote::origin_repo(".");
+    let pr = question_pr(&p.question, &here, registered)?;
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let r = run(&sys::with(q, &["owner-check", "--pr", &pr]), &Opt::quiet());
     running_owner(&r.out)
@@ -1142,24 +1143,48 @@ fn running_owner(rows: &str) -> Option<String> {
     slugs.next().is_none().then_some(one)
 }
 
-/// The one PR a question names, as `<owner>/<repo>#<N>`; a bare `#<N>` is in `here`, the asker's repo.
-/// None for no PR, or more than one: the ask is then about no single item.
-fn question_pr(question: &str, here: impl Fn() -> String) -> Option<String> {
-    let mut prs: Vec<String> = question
+/// Whether `word` names a project or a registered checkout (`platform`, `dotfiles`).
+fn registered(word: &str) -> bool {
+    project_map::cached().is_some_and(|r| {
+        r.known(word)
+            || r.checkout_paths()
+                .iter()
+                .any(|p| repo_word(p).eq_ignore_ascii_case(word))
+    })
+}
+
+/// A repo or checkout path's last name with no leading dot, as a question spells it.
+fn repo_word(path: &str) -> &str {
+    path.rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .trim_start_matches('.')
+}
+
+/// The one PR a question names, as `<owner>/<repo>#<N>`. A bare `#<N>` is in `here`, the asker's repo,
+/// unless a word names another repo ("merge home-config #2350"). None for no PR, or more than one:
+/// the ask is then about no single item.
+fn question_pr(question: &str, here: &str, registered: impl Fn(&str) -> bool) -> Option<String> {
+    let words = question
         .split_whitespace()
-        .filter_map(|w| {
-            let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !"#._".contains(c));
-            let w = w.trim_end_matches(|c: char| !c.is_ascii_digit());
-            let full = if w.starts_with('#') {
-                format!("{}{w}", here())
-            } else {
-                w.to_string()
-            };
-            agent_core::md::is_pr_ref(&full).then_some(full)
-        })
-        .collect();
-    prs.sort();
-    prs.dedup();
+        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !"#._".contains(c)));
+    let mut elsewhere = words.clone().map(|w| w.trim_matches('.'));
+    let bare_ok = !elsewhere.any(|w| !w.eq_ignore_ascii_case(repo_word(here)) && registered(w));
+    let mut prs: Vec<String> = Vec::new();
+    for w in words {
+        let w = w.trim_end_matches(|c: char| !c.is_ascii_digit());
+        if w.starts_with('#') && w.len() > 1 && !bare_ok {
+            return None;
+        }
+        let full = if w.starts_with('#') {
+            format!("{here}{w}")
+        } else {
+            w.to_string()
+        };
+        if agent_core::md::is_pr_ref(&full) && !prs.contains(&full) {
+            prs.push(full);
+        }
+    }
     (prs.len() == 1).then(|| prs.remove(0))
 }
 
@@ -1256,7 +1281,7 @@ pub fn post(env: &Env, words: &[String]) -> Out {
 mod tests {
     #[test]
     fn a_question_naming_one_pr_gives_its_full_ref_and_any_other_none() {
-        let of = |q: &str| question_pr(q, || "o/.dots".into());
+        let of = |q: &str| question_pr(q, "o/.dots", |w| ["dots", "infra"].contains(&w));
         let dots = Some("o/.dots#8053".to_string());
         assert_eq!(of("Rework phase 3, or merge PR #8053 as built?"), dots);
         assert_eq!(of("Merge #8053?"), dots);
@@ -1267,7 +1292,11 @@ mod tests {
         assert_eq!(of("Merge dots#8053?"), None);
         assert_eq!(of("Keep the # mark?"), None);
         assert_eq!(of("Which one?"), None);
-        assert_eq!(question_pr("Merge #1?", String::new), None);
+        assert_eq!(question_pr("Merge #1?", "", |_| false), None);
+        // a bare number beside another repo's name is that repo's, not the asker's
+        assert_eq!(of("Merge dots PR #8053 now?"), dots);
+        assert_eq!(of("Merge infra #8053 now?"), None);
+        assert_eq!(of("Merge x/y#7 in infra?"), Some("x/y#7".into()));
     }
 
     #[test]
