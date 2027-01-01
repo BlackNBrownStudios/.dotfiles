@@ -261,7 +261,7 @@ $2"; else stub_bin "$1" "$2"; fi
   agent-ask) export AGENT_ASK="$SANDBOX/bin/agent-ask" ;;
   esac
 }
-# stub_on_lan: getent answers hp-victus with the home address in setup's command-center env, so the launch env exports telemetry.
+# stub_on_lan: getent answers hp-victus.lan with the home address in setup's command-center env, so the launch env exports telemetry.
 stub_on_lan() { stub getent "echo '10.0.0.9        STREAM hp-victus.lan'"; }
 # stub_pr_files '<body>' -- gh's PR files read (`gh api repos/<owner/repo>/pulls/<N>/files ...`, which agent-core forge's
 # `files` runs in process) runs <body> ($1 the repo, $2 the number); every other gh call gets the stub's canned answers.

@@ -14,7 +14,7 @@
 //!
 //! THE LAN GUARD IS LOAD-BEARING FOR CONTENT PRIVACY: READ BEFORE WIDENING IT. The OTEL_LOG_* exports put
 //! real prompt and response text into the self-hosted Langfuse on the home LAN; work sessions on a
-//! corporate machine must never export. hp-victus resolving to its home address ([`home_answers`]) is the
+//! corporate machine must never export. [`COLLECTOR`] resolving to its home address ([`home_answers`]) is the
 //! only thing enforcing that, and every consumer gets the same guard because this is its one copy.
 //!
 //! Why the export is set for every process and not only interactive shells: systemd user services run
@@ -35,13 +35,18 @@ const LAUNCH_PREFIX: &str = "claude-acct scope env -u CLAUDECODE -u CLAUDE_PID -
 /// the launcher (as --disallowedTools), never by claude, so it is not here.
 const LAUNCH_VARS: &[&str] = &["ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_ARTIFACT"];
 
+/// The collector's name on the home router's DNS, which the guard looks up and the endpoint names. Never
+/// the bare `hp-victus`: Tailscale's MagicDNS answers that with the tailnet address, so the guard read
+/// away at home (ar-13412), and an endpoint by that name still reaches the collector from away.
+const COLLECTOR: &str = "hp-victus.lan";
+
 /// The telemetry exports, set only where the LAN guard passed, each with its value; the export
 /// interval keeps a launch-time value ([`computed`]).
 const TELEMETRY: &[(&str, &str)] = &[
     ("CLAUDE_CODE_ENABLE_TELEMETRY", "1"),
     // Alloy on the home-k3s binds the OTLP port as a hostPort on every node; hp-victus is the stable
-    // pick. It fans out to Prometheus and Loki (home-config apps/alloy).
-    ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://hp-victus:4318"),
+    // pick. It fans out to Prometheus and Loki (home-config apps/alloy). The host is [`COLLECTOR`].
+    ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://hp-victus.lan:4318"),
     ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
     ("OTEL_METRICS_EXPORTER", "otlp"),
     ("OTEL_LOGS_EXPORTER", "otlp"),
@@ -147,12 +152,12 @@ pub(crate) fn computed(get: &dyn Fn(&str) -> Option<String>, lan: bool) -> Compu
     Computed { exports, lan }
 }
 
-/// hp-victus resolves, within 0.3s, to CC_OTLP_ADDR, its address in the private command-center env. Off
+/// [`COLLECTOR`] resolves, within 0.3s, to CC_OTLP_ADDR, its address in the private command-center env. Off
 /// the home LAN the resolver blocks about 8s on the name, which would stall every shell and runner, hence
 /// the cut; a cut lookup is asked once more, since one stalled lookup kept a queue session dark for its
 /// whole 98 minutes (ar-11353). An answer counts only when it holds the home address: a resolver on
-/// another network can answer the name too (ar-12654). Any IPv4 address of the answer counts, since on
-/// hp-victus itself the name lists every local address. No address configured: false, with no lookup.
+/// another network can answer the name too (ar-12654). The tailnet address never counts: it answers away
+/// from home as well. No address configured: false, with no lookup.
 fn home_answers(home: &Path) -> bool {
     let text = std::fs::read_to_string(home.join(".config/command-center/env")).unwrap_or_default();
     let addr = agent_core::conf::kv(&text, &["CC_OTLP_ADDR"], &home.to_string_lossy())
@@ -163,7 +168,7 @@ fn home_answers(home: &Path) -> bool {
     }
     let ask = || {
         let mut c = Command::new("timeout");
-        c.args(["0.3", "getent", "ahostsv4", "hp-victus"]);
+        c.args(["0.3", "getent", "ahostsv4", COLLECTOR]);
         c.stdin(Stdio::null()).stderr(Stdio::null());
         fleet_base::output(&mut c).ok()
     };
@@ -406,7 +411,7 @@ mod tests {
     fn the_launch_prefix_carries_telemetry_only_on_the_lan() {
         let env = |k: &str| match k {
             "ENABLE_CLAUDEAI_MCP_SERVERS" => Some("false".to_string()),
-            "OTEL_EXPORTER_OTLP_ENDPOINT" => Some("http://hp-victus:4318".to_string()),
+            "OTEL_EXPORTER_OTLP_ENDPOINT" => Some("http://hp-victus.lan:4318".to_string()),
             "OTEL_LOG_USER_PROMPTS" => Some(String::new()),
             _ => None,
         };
@@ -418,7 +423,7 @@ mod tests {
         let on = launch_env(&env, Some("a=b c"));
         assert_eq!(
             on,
-            format!("{LAUNCH_PREFIX}ENABLE_CLAUDEAI_MCP_SERVERS=false OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318 OTEL_LOG_USER_PROMPTS='' OTEL_RESOURCE_ATTRIBUTES=a=b\\ c ")
+            format!("{LAUNCH_PREFIX}ENABLE_CLAUDEAI_MCP_SERVERS=false OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus.lan:4318 OTEL_LOG_USER_PROMPTS='' OTEL_RESOURCE_ATTRIBUTES=a=b\\ c ")
         );
     }
 
@@ -428,11 +433,13 @@ mod tests {
             "10.0.0.9        STREAM hp-victus.lan\n",
             "10.0.0.9"
         ));
-        // hp-victus itself lists every local address; the home one among them counts.
-        assert!(answers(
-            "100.67.175.8    STREAM hp-victus\n10.0.0.9        STREAM\n",
-            "10.0.0.9"
-        ));
+        assert!(
+            !answers(
+                "100.67.175.8    STREAM hp-victus.example.ts.net\n",
+                "10.0.0.9"
+            ),
+            "the tailnet address answers away from home too"
+        );
         assert!(!answers(
             "10.0.0.98       STREAM hp-victus.example\n",
             "10.0.0.9"
@@ -442,6 +449,15 @@ mod tests {
             "a longer address is another one"
         );
         assert!(!answers("", "10.0.0.9"));
+    }
+
+    #[test]
+    fn the_endpoint_is_the_name_the_guard_looks_up() {
+        let endpoint = TELEMETRY
+            .iter()
+            .find(|(k, _)| *k == "OTEL_EXPORTER_OTLP_ENDPOINT")
+            .map(|(_, v)| v.to_string());
+        assert_eq!(endpoint, Some(format!("http://{COLLECTOR}:4318")));
     }
 
     #[test]
