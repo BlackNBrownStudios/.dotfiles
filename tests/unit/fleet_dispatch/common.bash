@@ -431,8 +431,6 @@ case "${args[0]}" in
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
           !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      edit)   # edit <id> --detail <line>: the line is in calls.log; $F/edit.fail.<id> refuses it
-        [ ! -f "$F/edit.fail.${args[3]}" ] || exit 1 ;;
       owner)   # owner <id> <agent|human> [--detail LINE]... ($F/owner.fail.<id> refuses it with no physical key, exit 4 as notes' human_door does; owner.broken.<id> exit 1): the open row goes to that owner's rows, id kept, an #owner/ tag it
         # carries retagged (calls.log has the details); the stub keeps each owner's rows in its own file, as the feed's lane
         Q="${args[3]}"; to="${args[4]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"

@@ -297,7 +297,7 @@ rerun_item() {
   row game agent gm-15 "- [ ] check(deploy): live check $T #ask/slug1/a <!-- id:gm-15 -->"
   row game agent gm-16 "- [ ] feat(game): new board $T #ask/slug2/a <!-- id:gm-16 -->"
   row game agent gm-17 "- [ ] feat(game): answer not written $T #ask/mint1/a <!-- id:gm-17 -->"
-  touch "$NOTES_FIXTURE/edit.fail.gm-17"
+  sed -i '2i [[ "$*" != *" edit gm-17 "* ]] || exit 1' "$SANDBOX/bin/notes"   # its answer cannot be written
   row game human hm-1 "- [ ] feat(game): the human's own row $T #ask/skip1/a <!-- id:hm-1 -->"
   run dispatch_store answered-gates </dev/null
   assert_success
