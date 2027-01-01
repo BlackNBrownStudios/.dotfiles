@@ -429,7 +429,7 @@ pub fn feed_from(
     errors.extend(unread.iter().map(|e| format!("session registry: {e}")));
     if skipped > 0 {
         errors.push(format!(
-            "sessions.jsonl: {skipped} unreadable line(s) skipped"
+            "session registry: {skipped} unreadable line(s) skipped"
         ));
     }
     Feed {

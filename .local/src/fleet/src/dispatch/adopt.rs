@@ -29,11 +29,11 @@
 
 use super::blocker::forgejo_blocker;
 use super::scope::workflow_scope;
+use super::stage::hash6;
 use super::sys::{
     self, forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref,
     TOOL,
 };
-use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
 use crate::dispatch::key_text;
 use fleet_base::call::say;

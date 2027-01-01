@@ -75,9 +75,9 @@ fn stamps_of(text: &str) -> Value {
 /// One input's cause lines; Err when it cannot be read, said on stderr.
 fn part(p: &Pass, which: &str, since: &str, stamps: &Value) -> Result<Vec<String>, ()> {
     let got = match which {
-        "causes" => std::fs::read(&p.lane_runs)
+        "causes" => fleet_store::lane_runs::read(&p.lane_runs)
             .map_err(|e| format!("lane runs: {e}"))
-            .and_then(|b| rollup::trainee(&String::from_utf8_lossy(&b), since, stamps)),
+            .and_then(|log| rollup::trainee(&log, since, stamps)),
         "ends" => {
             let day = json::head(since, 10);
             let r = sys::queue_read(&["list", "--json", "--state", "done", "--since", day]);
@@ -152,7 +152,7 @@ fn kind_text(p: &Pass, kind: &str, title: &str, pairs: &str, hs: &str) -> (Strin
     match kind {
         "trainee" => (
             "trainee rejects".into(),
-            format!("jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))' {}", p.lane_runs),
+            format!("agent-core seglog read {} | jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))'", p.lane_runs),
             if title.starts_with("fix(trainee): trainee runs ") { many } else { format!("how {pair} runs, or drop the pair (model-lane): no other model hits it") },
         ),
         "runs" => (

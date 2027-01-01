@@ -170,7 +170,7 @@ mod tests {
         let s = fleet_base::test_util::Scratch::new("gate-pair");
         let top = s.0.to_string_lossy().to_string();
         assert!(!is_repo_root(&top));
-        git(&["init", "-q", &top]).unwrap();
+        agent_core::git_fixture::git(&top, &["init", "-q"]);
         std::fs::create_dir(s.0.join("in")).unwrap();
         assert!(is_repo_root(&top) && !is_repo_root(&format!("{top}/in")));
     }

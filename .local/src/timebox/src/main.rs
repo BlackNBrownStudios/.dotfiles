@@ -11,8 +11,8 @@ mod config;
 mod notify;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Local};
 use clap::{Parser, Subcommand, ValueEnum};
+use jiff::{tz::TimeZone, Timestamp};
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use timebox_core::dur::{self, fmt_hms, fmt_short};
@@ -175,11 +175,11 @@ fn main() -> Result<()> {
     let cfg = config::resolve()?;
     let log = agent_core::cli::Logger::new(cfg.log_file.clone(), cli.verbose);
 
-    let now: DateTime<Local> = match &cli.now {
-        Some(s) => DateTime::parse_from_rfc3339(s)
-            .with_context(|| format!("bad --now timestamp '{s}'"))?
-            .with_timezone(&Local),
-        None => Local::now(),
+    let now: Timestamp = match &cli.now {
+        Some(s) => s
+            .parse::<Timestamp>()
+            .with_context(|| format!("bad --now timestamp '{s}'"))?,
+        None => Timestamp::now(),
     };
 
     // Held to the exit, past the save: another run at once waits rather than load a stale copy.
@@ -220,13 +220,13 @@ fn main() -> Result<()> {
 }
 
 /// A stopwatch state change: `Snapshot::pause`, `stop` and the like.
-type Apply = fn(&mut Snapshot, DateTime<Local>, &str) -> Vec<timebox_core::Event>;
+type Apply = fn(&mut Snapshot, Timestamp, &str) -> Vec<timebox_core::Event>;
 
 /// What one command run shares: config, log, the clock and the state-dirty flag.
 struct Cx<'a> {
     cfg: &'a config::Config,
     log: &'a agent_core::cli::Logger,
-    now: DateTime<Local>,
+    now: Timestamp,
     dirty: &'a mut bool,
 }
 
@@ -454,7 +454,7 @@ fn run(
     cfg: &config::Config,
     log: &agent_core::cli::Logger,
     snap: &mut Snapshot,
-    now: DateTime<Local>,
+    now: Timestamp,
     dirty: &mut bool,
 ) -> Result<i32> {
     let mut cx = Cx {
@@ -540,7 +540,7 @@ fn state_label(s: RunState) -> &'static str {
     }
 }
 
-fn print_one(snap: &Snapshot, op: &str, now: DateTime<Local>) {
+fn print_one(snap: &Snapshot, op: &str, now: Timestamp) {
     if let Some(sw) = snap.stopwatches.get(op) {
         let mut line = format!(
             "  {op}  {}  {}",
@@ -561,7 +561,7 @@ fn pos(n: usize) -> Result<usize> {
 }
 
 /// The head's countdown while the queue is on (None when off or paused).
-fn head_countdown(snap: &Snapshot, now: DateTime<Local>) -> Option<i64> {
+fn head_countdown(snap: &Snapshot, now: Timestamp) -> Option<i64> {
     let h = snap.queue.head()?;
     if !snap.queue.active {
         return None;
@@ -571,7 +571,7 @@ fn head_countdown(snap: &Snapshot, now: DateTime<Local>) -> Option<i64> {
 
 /// One line per task: `1  guitar  5m  running 3:12 left  x1`. The panel parses the
 /// leading position, so it stays first.
-fn queue_lines(snap: &Snapshot, now: DateTime<Local>) -> Vec<String> {
+fn queue_lines(snap: &Snapshot, now: Timestamp) -> Vec<String> {
     snap.queue
         .tasks
         .iter()
@@ -597,7 +597,7 @@ fn queue_lines(snap: &Snapshot, now: DateTime<Local>) -> Vec<String> {
         .collect()
 }
 
-fn print_queue(snap: &Snapshot, now: DateTime<Local>) {
+fn print_queue(snap: &Snapshot, now: Timestamp) {
     if snap.queue.tasks.is_empty() {
         println!("queue empty");
         return;
@@ -616,7 +616,7 @@ fn print_queue(snap: &Snapshot, now: DateTime<Local>) {
     }
 }
 
-fn queue_json(snap: &Snapshot, now: DateTime<Local>) -> String {
+fn queue_json(snap: &Snapshot, now: Timestamp) -> String {
     serde_json::json!({
         "active": snap.queue.active,
         "preset": snap.queue.preset,
@@ -627,7 +627,7 @@ fn queue_json(snap: &Snapshot, now: DateTime<Local>) -> String {
     .to_string()
 }
 
-fn print_status(snap: &Snapshot, now: DateTime<Local>) {
+fn print_status(snap: &Snapshot, now: Timestamp) {
     if snap.stopwatches.is_empty() {
         println!("no stopwatches");
         return;
@@ -655,7 +655,7 @@ fn print_status(snap: &Snapshot, now: DateTime<Local>) {
 }
 
 /// Build the Waybar module JSON: `{text, tooltip, class}`.
-fn waybar_json(snap: &Snapshot, cfg: &config::Config, now: DateTime<Local>) -> String {
+fn waybar_json(snap: &Snapshot, cfg: &config::Config, now: Timestamp) -> String {
     let obj = match snap.display_op() {
         None => {
             let waiting = snap.queue.tasks.len();
@@ -720,7 +720,7 @@ fn waybar_json(snap: &Snapshot, cfg: &config::Config, now: DateTime<Local>) -> S
     obj.to_string()
 }
 
-fn tooltip(cfg: &config::Config, snap: &Snapshot, now: DateTime<Local>) -> String {
+fn tooltip(cfg: &config::Config, snap: &Snapshot, now: Timestamp) -> String {
     let mut lines = vec!["timebox".to_string()];
     if !snap.queue.tasks.is_empty() {
         lines.push(
@@ -762,10 +762,10 @@ fn print_stats(
     snap: &Snapshot,
     filter: Option<&str>,
     json: bool,
-    now: DateTime<Local>,
+    now: Timestamp,
 ) {
     let events = store::read_events(&cfg.events_path);
-    let mut totals = stats::today_totals(&events, now);
+    let mut totals = stats::today_totals(&events, &now.to_zoned_datetime(TimeZone::system()));
     if let Some(f) = filter {
         totals.retain(|k, _| k == f);
     }

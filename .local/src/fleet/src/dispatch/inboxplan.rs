@@ -17,11 +17,11 @@ use fleet_base::call::{need, say};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use fleet_store::queue::admit::EX_HELD;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(crate) const OPS: &Ops = &[("inbox-plan-items", &["--shape", "--off"], 0, |c| {
     let shape = Ere::icase(need(c, "--shape")?);
-    if let Err(why) = plan_items(&shape, c.flag("--off").unwrap_or_default()) {
+    if let Err(why) = plan_items(&shape, c.flag("--off").unwrap_or_default(), plans_store) {
         say(TOOL, &format!("inbox plan: {why}"));
     }
     Ok(0)
@@ -96,8 +96,8 @@ Line: {text}
 }
 
 /// Queue each line, and say how many. A project switched `inbox off` (no sweep reads its Inbox) or off
-/// dispatch is left; a switch read that fails reads no Inbox, never every one.
-fn plan_items(shape: &Ere, off: &str) -> Result<(), String> {
+/// dispatch is left; a switch read that fails reads no Inbox, never every one. STORE is asked once a line needs it.
+fn plan_items(shape: &Ere, off: &str, store: Store) -> Result<(), String> {
     let switches = switches::lines()
         .map_err(|_| "the project switches could not be read, so no Inbox is read".to_string())?;
     let board = sys::board(&[]).ok_or("notes board --json failed")?;
@@ -107,7 +107,7 @@ fn plan_items(shape: &Ere, off: &str) -> Result<(), String> {
         let inbox = closers::notes(&page, &["inbox", "--json"], &Opt::quiet());
         let lines = json::parse(&inbox.out).unwrap_or(Value::Null);
         for line in lines.items().iter().map(|l| line_of(&page, l)) {
-            if line.ours(shape) && file(&line)? {
+            if line.ours(shape) && file(&line, store)? {
                 queued += 1;
             }
         }
@@ -145,16 +145,21 @@ fn line_of(page: &BoardRow, line: &Value) -> Line {
     }
 }
 
+/// Where the plans go, or why that did not resolve.
+type Store = fn() -> Result<PathBuf, String>;
+
+fn plans_store() -> Result<PathBuf, String> {
+    agent_core::store_write_dir!("plans").map_err(|_| "the plans store did not resolve".to_string())
+}
+
 /// Write the line's plan and queue it, true once it is. An add the queue refuses is logged, its plan
 /// removed so no other filer reads it, and tried again next pass; Err stops the pass.
-fn file(line: &Line) -> Result<bool, String> {
+fn file(line: &Line, store: Store) -> Result<bool, String> {
     let (slug, p) = (line.slug(), &line.project);
     if sys::show(&format!("{slug}-p1")).is_some() {
         return Ok(false);
     }
-    let store = agent_core::store_write_dir!("plans")
-        .map_err(|_| "the plans store did not resolve".to_string())?;
-    let plan = store.join(p).join(format!("{slug}.md"));
+    let plan = store()?.join(p).join(format!("{slug}.md"));
     if let Err(e) = write(&plan, &line.plan()) {
         say(
             TOOL,
@@ -196,6 +201,8 @@ fn write(plan: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::{self, Script};
+    use fleet_base::test_util::Scratch;
 
     const SHAPE: &str = fleet_store::board_keys::SHAPE_TAG_ERE;
 
@@ -270,5 +277,104 @@ mod tests {
         assert!(took(EX_HELD, "queued x\nheld x-p1: the intake is off"));
         assert!(!took(EX_HELD, "agent-queue: refused"));
         assert!(!took(1, "held x-p1"));
+    }
+
+    /// A pass over the game Inbox LINES, each its text, and the scratch its plans went to.
+    struct Inbox(Scratch, Script);
+
+    impl Inbox {
+        fn of(name: &str, lines: &[&str]) -> Inbox {
+            let (d, s) = (Scratch::new(name), Script::new());
+            s.env("PLANS", &d.0.to_string_lossy());
+            let board = r#"{"projects":[{"project":"game","profile":"work","inbox":2}]}"#;
+            let lines: Vec<String> = lines
+                .iter()
+                .map(|t| format!(r#"{{"text":"{t}"}}"#))
+                .collect();
+            s.ok("notes board --json", board).ok("logger", "");
+            s.ok("ptask game inbox --json", &format!("[{}]", lines.join(",")));
+            Inbox(d, s)
+        }
+
+        fn pass(&self) -> Result<(), String> {
+            let store: Store = || {
+                calls::var("PLANS")
+                    .map(PathBuf::from)
+                    .ok_or_else(String::new)
+            };
+            plan_items(&Ere::icase(SHAPE), "", store)
+        }
+
+        fn plan(&self, text: &str) -> PathBuf {
+            self.0 .0.join(format!("game/{}.md", line(text).slug()))
+        }
+    }
+
+    #[test]
+    fn a_line_with_no_item_gets_its_plan_and_one_add_and_one_with_an_item_gets_neither() {
+        let (new, old) = (
+            "rework the save system #size/l",
+            "split the loader #size/l #of/gm-9",
+        );
+        let i = Inbox::of("inbox-add", &[new, old, "tidy a test #size/s"]);
+        let (slug, had) = (line(new).slug(), line(old).slug());
+        i.1.ok("projects --switches", "");
+        i.1.ok(&format!("show {had}-p1 --json"), "{}");
+        i.1.on("agent-queue show", 1, "", "no item")
+            .ok("agent-queue add", "queued");
+        assert_eq!(i.pass(), Ok(()));
+        let plan = i.plan(new);
+        let add = format!(
+            "agent-queue add --plan {} --project game --slug {slug} --from auto:inbox-shape",
+            plan.display()
+        );
+        assert_eq!(
+            (i.1.count(&add), i.1.count("agent-queue add")),
+            (1, 1),
+            "{:?}",
+            i.1.log()
+        );
+        assert_eq!(
+            i.1.count("agent-queue show"),
+            2,
+            "a size S line is not asked of"
+        );
+        assert_eq!(i.1.count("notes --profile work ptask game inbox --json"), 1);
+        let text = std::fs::read_to_string(&plan).unwrap();
+        // ar-8832: move to done refuses with no --status, so the plan names one.
+        assert!(text.contains(r#"`agent-queue move "$AGENT_QUEUE_ITEM" done --status ok`."#));
+        assert!(!i.plan(old).exists());
+    }
+
+    #[test]
+    fn a_refused_add_leaves_no_plan_stops_no_other_line_and_is_tried_next_pass() {
+        let (one, two) = ("one big thing #size/l", "two big thing #size/xl");
+        let i = Inbox::of("inbox-refused", &[one, two]);
+        i.1.ok("projects --switches", "")
+            .on("agent-queue show", 1, "", "");
+        i.1.on("agent-queue add", 2, "", "refused")
+            .on("agent-queue add", 2, "", "refused");
+        i.1.ok("agent-queue add", "queued");
+        assert_eq!(i.pass(), Ok(()));
+        assert_eq!(i.1.count("agent-queue add"), 2);
+        assert!(!i.plan(one).exists() && !i.plan(two).exists());
+        assert_eq!(i.pass(), Ok(()));
+        assert_eq!(i.1.count("agent-queue add"), 4);
+        assert!(i.plan(one).exists() && i.plan(two).exists());
+    }
+
+    #[test]
+    fn switches_that_do_not_read_or_shut_the_project_read_no_inbox() {
+        let i = Inbox::of("inbox-switches", &["big thing #size/l"]);
+        i.1.on("projects --switches", 1, "", "");
+        i.1.ok("projects --switches", "game\tinbox\toff");
+        let why = "the project switches could not be read, so no Inbox is read";
+        assert_eq!(i.pass(), Err(why.into()));
+        assert_eq!(i.1.count("notes board"), 0);
+        assert_eq!(i.pass(), Ok(()));
+        assert_eq!(
+            (i.1.count("notes board"), i.1.count("ptask game inbox")),
+            (1, 0)
+        );
     }
 }

@@ -562,6 +562,15 @@ pub fn pull_closed_after(pass: &mut Pass) -> Result<i32, String> {
 
 // --- restore ---------------------------------------------------------------------------------------------------
 
+/// The spin-down store, where a window asked to close leaves its marker; None when it does not resolve.
+fn spin_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = fleet_base::test_util::calls::var("AGENT_STORE_DIR") {
+        return Some(Path::new(&root).join("spin-down"));
+    }
+    agent_core::store::dir("spin-down").ok()
+}
+
 /// lib/restore.sh:19 `wound_down`: it asked to close: armed, or fired since its window last showed in a record.
 /// wind-down disarm clears both on the next prompt, so a conversation taken up again is reopened.
 fn wound_down(id: &str, spin: &Path) -> bool {
@@ -680,7 +689,7 @@ fn alive_at(at: &str) -> Option<String> {
 /// spin-down store do not read: that record is not in `restore_walked`, so it stays owed and the minute record walks
 /// it again.
 fn restore_world(pass: &mut Pass, f: &Path, dry: bool) -> i32 {
-    let Ok(spin) = agent_core::store::dir("spin-down") else {
+    let Some(spin) = spin_dir() else {
         return 2;
     };
     let Ok(walked) = fs::read(f) else {
@@ -694,7 +703,7 @@ fn restore_world(pass: &mut Pass, f: &Path, dry: bool) -> i32 {
     let mut walk = Walk {
         srv,
         alive: alive_at(record.str_at("at")),
-        pane_file: std::env::temp_dir().join(format!("fleet-restore-pane-{}", std::process::id())),
+        pane_file: f.with_file_name(format!(".restore-pane-{}", std::process::id())),
         dry,
         failed: 0,
         opened: 0,
@@ -1222,6 +1231,9 @@ fn restore_words(words: &[&str]) -> Result<RestoreWords, i32> {
     }
     Ok(w)
 }
+
+#[cfg(test)]
+mod walk_tests;
 
 #[cfg(test)]
 mod tests {

@@ -196,6 +196,8 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
 
 /// The settings the entry has no line for, as nothing in bash reads them.
 pub const OWN_DEFAULTS: &[(&str, &str)] = &[
+    // + a project: each project's name, profile and dir, all the epics page needs of it
+    ("BENCH_PROJECT_DIRS_CMD", "notes projects --dirs --json"),
     // the sample verb (sample_run.rs). Given <state file> <now>: the live session rows, or status 1
     // and why the document is stale or missing; not a --write pass of its own (ar-6797)
     ("BENCH_SESSIONS_CMD", "agent-core state rows"),
@@ -501,7 +503,7 @@ pub fn calls() -> String {
     })
 }
 
-/// `BENCH_LANE_LOG`: model-lane's run log, one row per dispatched run.
+/// `BENCH_LANE_LOG`: model-lane's run log by its one-file path (read it with `lane_runs::read`).
 pub fn lane_log() -> String {
     in_store("BENCH_LANE_LOG", "model-lane", "runs.jsonl")
 }

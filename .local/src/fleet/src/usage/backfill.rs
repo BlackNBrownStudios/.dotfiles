@@ -6,20 +6,14 @@
 //!    has it, for a week. Past that a row with tokens is skipped: its transcript, which can reach
 //!    hundreds of MB, would only give the same partial numbers again.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-
-use agent_core::files::{flock_within, replace_private, with_suffix, Mode};
 
 use super::session::Usage;
 use crate::session_registry::file;
-use fleet_base::json::{self, Value};
+use fleet_base::json::Value;
 
 /// How far back a row's cost is still looked for: Prometheus's week and a day of slack.
 const REPAIRABLE_S: i64 = 8 * 86_400; // mechanism: the metric store's retention plus a day
-
-/// Seconds to wait for a registry another writer holds, as the register hook does.
-const LOCK_S: u64 = 10; // mechanism: the register hook's own `flock -w 10`
 
 /// The fields a fill sets.
 const FIELDS: [&str; 6] = [
@@ -66,46 +60,25 @@ fn looked_up(id: &str, r: &Value) -> Usage {
     Usage::of(id, named.or_else(|| agent_core::session::transcript(id)))
 }
 
-/// Fill one registry file and count the rows changed. The sources are read first; then, under the
-/// lock the register hook takes, the file is read again and only the lines looked up are replaced,
-/// so a row written meanwhile is kept.
-fn fill(file: &Path, since: i64, usage: impl Fn(&str, &Value) -> Usage) -> Result<usize, String> {
-    let failed = |e: std::io::Error| format!("{}: {e}", file.display());
-    let read = || std::fs::read(file).map_err(failed);
-    let mut fills: HashMap<Vec<u8>, String> = HashMap::new();
-    for line in read()?.split(|b| *b == b'\n') {
-        let row = std::str::from_utf8(line).ok().and_then(json::parse);
-        let Some((r, id)) = row.and_then(|r| wanting(&r, since).map(|id| (r, id))) else {
+/// Fill the sessions of one registry and count them. A filled row is appended, stamped `backfilled`, so it
+/// answers in place of the one it repairs (`outcomes::Seen`) and never of a Stop written meanwhile.
+fn fill(
+    file: &Path,
+    host: &str,
+    since: i64,
+    usage: impl Fn(&str, &Value) -> Usage,
+) -> Result<usize, String> {
+    let mut n = 0;
+    for r in file::rows(file)? {
+        let Some(id) = wanting(&r, since) else {
             continue;
         };
-        if let Some(new) = filled(&r, &usage(&id, &r)) {
-            fills.insert(line.to_vec(), new.to_json());
+        if let Some(mut new) = filled(&r, &usage(&id, &r)) {
+            new.put("backfilled", Value::Num(agent_core::now() as f64));
+            file::append(file, host, &new)?;
+            n += 1;
         }
     }
-    if fills.is_empty() {
-        return Ok(0);
-    }
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(with_suffix(file, ".lock"))
-        .map_err(failed)?;
-    let _held = flock_within(lock, Mode::Exclusive, LOCK_S)
-        .map_err(failed)?
-        .ok_or_else(|| format!("{}: another writer held it {LOCK_S}s", file.display()))?;
-    let mut n = 0;
-    let mut out = Vec::new();
-    for line in read()?.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-        match fills.get(line) {
-            Some(new) => {
-                n += 1;
-                out.extend_from_slice(new.as_bytes());
-            }
-            None => out.extend_from_slice(line),
-        }
-        out.push(b'\n');
-    }
-    replace_private(file, &out).map_err(failed)?;
     Ok(n)
 }
 
@@ -132,13 +105,14 @@ pub fn run(argv: &[String]) -> i32 {
         false => &a.what,
     };
     let (mut n, mut rc) = (0, 0);
+    let host = fleet_store::hosts::this_host();
     let files = file::files(&root, project);
     for why in &files.unread {
         eprintln!("agent-usage: {why}");
         rc = 1;
     }
     for f in files.found {
-        match fill(&f, since, looked_up) {
+        match fill(&f, &host, since, looked_up) {
             Ok(k) => n += k,
             Err(e) => {
                 eprintln!("agent-usage: {e}");
@@ -155,6 +129,7 @@ mod tests {
     use super::*;
     use crate::usage::session::tests::{measured, read, usage};
     use crate::usage::transcript::Transcript;
+    use fleet_base::json;
     use fleet_base::test_util::{write, Scratch};
 
     fn parse(s: &str) -> Value {
@@ -202,38 +177,45 @@ mod tests {
         );
     }
 
-    #[test]
-    fn only_the_filled_line_changes_and_one_written_meanwhile_stays() {
-        let dir = Scratch::new("usage-backfill");
-        let f = dir.0.join("p.jsonl");
-        let keep = "not json\n{\"session_id\":\"b\", \"title\":\"t\",\"cost_usd\":1.50}\n";
-        write(&f, &format!("{{\"session_id\":\"a\",\"n\":1}}\n{keep}"));
-        let late = "{\"session_id\":\"late\"}\n";
-        let n = fill(&f, 0, |id, _| {
-            assert_eq!(id, "a");
-            let text = std::fs::read_to_string(&f).unwrap();
-            write(&f, &(text + late));
-            usage(measured(&[("m", 2.5)]), None)
-        });
-        assert_eq!(n, Ok(1));
-        let text = std::fs::read_to_string(&f).unwrap();
-        let (first, rest) = text.split_once('\n').unwrap();
-        assert_eq!(rest, format!("{keep}{late}"));
-        assert!(
-            first.starts_with(r#"{"session_id":"a","n":1,"cost_usd":2.5,"usage_source":"otel""#)
-        );
+    /// Every row of `f`'s registry, and the newest of each session.
+    fn both(f: &Path) -> (usize, Vec<Value>) {
+        let all = file::text(f).unwrap().lines().count();
+        (all, file::rows(f).unwrap())
     }
 
     #[test]
-    fn a_registry_with_nothing_to_fill_is_not_rewritten() {
+    fn a_filled_row_answers_from_any_segment_until_a_later_stop() {
+        let dir = Scratch::new("usage-backfill");
+        let f = file::of(&dir.0, "p");
+        // The row to fill is in a segment the log reads after the one the fill is written to.
+        write(
+            &dir.0.join("p/sessions.d/live-z.jsonl"),
+            "{\"session_id\":\"a\",\"n\":1,\"updated\":5}\nnot json\n{\"session_id\":\"b\",\"title\":\"t\",\"cost_usd\":1.5}\n",
+        );
+        let found = |id: &str, _: &Value| {
+            assert_eq!(id, "a");
+            usage(measured(&[("m", 2.5)]), None)
+        };
+        assert_eq!(fill(&f, "here", 0, found), Ok(1));
+        let (all, rows) = both(&f);
+        let a = rows.iter().find(|r| r.str_at("session_id") == "a").unwrap();
+        assert_eq!((all, rows.len()), (4, 2));
+        assert_eq!((a.at("n").f(), a.at("cost_usd").f()), (1.0, 2.5));
+        let stop = parse(r#"{"session_id":"a","n":2,"updated":6}"#);
+        file::append(&f, "a", &stop).unwrap();
+        assert!(both(&f).1.contains(&stop));
+    }
+
+    #[test]
+    fn a_registry_with_nothing_to_fill_is_not_written() {
         let dir = Scratch::new("usage-backfill-none");
-        let f = dir.0.join("p.jsonl");
+        let f = file::of(&dir.0, "p");
         write(&f, "{\"session_id\":\"a\"}\n\n");
-        assert_eq!(fill(&f, 0, |_, _| usage(None, None)), Ok(0));
+        assert_eq!(fill(&f, "here", 0, |_, _| usage(None, None)), Ok(0));
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
             "{\"session_id\":\"a\"}\n\n"
         );
-        assert!(!with_suffix(&f, ".lock").exists());
+        assert!(!f.with_extension("d").exists());
     }
 }
