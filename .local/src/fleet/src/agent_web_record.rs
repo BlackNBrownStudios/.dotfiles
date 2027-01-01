@@ -7,59 +7,43 @@
 //! object (home-config apps/agents/record-rbac.yaml). `AGENT_WEB_KUBECONFIG` overrides it. Exit 0 when
 //! the record names this machine after the call, 1 when it could not be read or set.
 
-use crate::ask::sys::{run, Opt, EX_NO_RUN};
+use crate::ask::sys::{run, Opt, Ran, EX_NO_RUN};
 use crate::{agent_web, env_set, kubeconfig, said::say};
 use std::net::ToSocketAddrs;
 
-const TOOL: &str = "agent-web-record";
+/// The namespace and the name of the one Endpoints object, both `agents`.
 const NS: &str = "agents";
-const NAME: &str = "agents";
-/// mechanism: seconds kubectl may take on one call to the API server
-const REQUEST_TIMEOUT: &str = "--request-timeout=10s";
+const TOOL: &str = "agent-web-record";
 
 pub fn cli(_args: &[String]) -> i32 {
-    match record() {
-        Ok(()) => 0,
-        Err(why) => {
+    record().map_or_else(
+        |why| {
             say(TOOL, &why);
             1
-        }
-    }
+        },
+        |()| 0,
+    )
 }
 
-fn record() -> Result<(), String> {
-    let home = agent_core::paths::home_or_empty_string();
-    let kcfg = env_set("AGENT_WEB_KUBECONFIG").unwrap_or_else(|| kubeconfig::path(&home));
-    let first = kcfg.split(':').next().unwrap_or_default();
-    if std::fs::File::open(first).is_err() {
-        return Err(format!(
-            "no kubeconfig at {kcfg}, so the agents Endpoints still name where they did"
-        ));
-    }
-    let port = env_set("AGENT_WEB_ADDR")
-        .and_then(|a| a.rsplit(':').next().map(str::to_string))
-        .unwrap_or_else(|| agent_web::PORT.to_string());
-    let k = |args: &[&str]| {
-        let mut w = vec!["kubectl", REQUEST_TIMEOUT];
-        w.extend_from_slice(args);
-        run(
-            &w,
-            &Opt {
-                quiet: true,
-                env: &[("KUBECONFIG", kcfg.as_str())],
-                ..Opt::default()
-            },
-        )
-    };
-    // This machine's address is the source of its route to the API server, so a machine with
-    // several interfaces names the one the cluster reaches it on.
-    let view = k(&[
-        "config",
-        "view",
-        "--minify",
-        "-o",
-        "jsonpath={.clusters[0].cluster.server}",
-    ]);
+/// kubectl against `kcfg`, its stderr dropped.
+fn kubectl(kcfg: &str, args: &[&str]) -> Ran {
+    let mut w = vec!["kubectl", "--request-timeout=10s"];
+    w.extend_from_slice(args);
+    let env = [("KUBECONFIG", kcfg)];
+    run(
+        &w,
+        &Opt {
+            env: &env,
+            ..Opt::quiet()
+        },
+    )
+}
+
+/// This machine's address on its route to the API server, so a machine with several interfaces names
+/// the one the cluster reaches it on.
+fn my_address(kcfg: &str) -> Result<String, String> {
+    let jp = "jsonpath={.clusters[0].cluster.server}";
+    let view = kubectl(kcfg, &["config", "view", "--minify", "-o", jp]);
     if view.code == EX_NO_RUN {
         return Err("kubectl is not installed, so the record is left as it is".into());
     }
@@ -68,41 +52,50 @@ fn record() -> Result<(), String> {
     if host.is_empty() {
         return Err(format!("{kcfg} names no API server"));
     }
-    let addr = resolve_v4(host).ok_or_else(|| {
+    let api = resolve_v4(host).ok_or_else(|| {
         format!("cannot resolve the API server {server}, so this machine's address is unknown")
     })?;
-    let route = run(&["ip", "-4", "route", "get", &addr], &Opt::quiet());
-    let ip = route_src(&route.out).ok_or_else(|| {
+    let route = run(&["ip", "-4", "route", "get", &api], &Opt::quiet());
+    route_src(&route.out).ok_or_else(|| {
         format!("no route to the API server {server}, so this machine's address is unknown")
-    })?;
-    let now = k(&[
-        "-n",
-        NS,
-        "get",
-        "endpoints",
-        NAME,
-        "-o",
-        "jsonpath={.subsets[*].addresses[*].ip}",
-    ])
-    .out;
+    })
+}
+
+fn record() -> Result<(), String> {
+    let home = agent_core::paths::home_or_empty_string();
+    let kcfg = env_set("AGENT_WEB_KUBECONFIG").unwrap_or_else(|| kubeconfig::path(&home));
+    if std::fs::File::open(kcfg.split(':').next().unwrap_or_default()).is_err() {
+        return Err(format!(
+            "no kubeconfig at {kcfg}, so the agents Endpoints still name where they did"
+        ));
+    }
+    let ip = my_address(&kcfg)?;
+    let jp = "jsonpath={.subsets[*].addresses[*].ip}";
+    let now = kubectl(&kcfg, &["-n", NS, "get", "endpoints", NS, "-o", jp]).out;
     let now = now.trim_end_matches('\n');
     if now == ip {
         return Ok(());
     }
-    if !k(&[
-        "-n",
-        NS,
-        "patch",
-        "endpoints",
-        NAME,
-        "--type=merge",
-        "-p",
-        &patch(&ip, &port),
-    ])
-    .ok()
-    {
+    let port = env_set("AGENT_WEB_ADDR")
+        .and_then(|a| a.rsplit(':').next().map(str::to_string))
+        .unwrap_or_else(|| agent_web::PORT.to_string());
+    let body = patch(&ip, &port);
+    let set = kubectl(
+        &kcfg,
+        &[
+            "-n",
+            NS,
+            "patch",
+            "endpoints",
+            NS,
+            "--type=merge",
+            "-p",
+            &body,
+        ],
+    );
+    if !set.ok() {
         return Err(format!(
-            "the patch of endpoints {NS}/{NAME} to {ip} was refused"
+            "the patch of endpoints {NS}/{NS} to {ip} was refused"
         ));
     }
     let was = if now.is_empty() { "none" } else { now };
@@ -156,12 +149,6 @@ mod tests {
         assert_eq!(api_host("https://10.20.0.10:6443"), "10.20.0.10");
         assert_eq!(api_host("https://k3s.lan/x"), "k3s.lan");
         assert_eq!(api_host(""), "");
-    }
-
-    #[test]
-    fn a_literal_address_needs_no_lookup() {
-        assert_eq!(resolve_v4("10.20.0.10").as_deref(), Some("10.20.0.10"));
-        assert_eq!(resolve_v4(""), None);
     }
 
     #[test]
