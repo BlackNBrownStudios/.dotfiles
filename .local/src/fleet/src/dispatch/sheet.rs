@@ -238,7 +238,6 @@ pub(super) fn to_human(prof: &str, p: &str, id: &str, details: &[String]) -> Han
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fleet_base::json;
 
     #[test]
     fn every_dead_gate_comes_off_with_the_sheet_gate_and_the_sheet_gate_is_kept() {
