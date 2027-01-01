@@ -19,8 +19,10 @@ fn a_fleet_bin_download_cut_by_the_guard_while_github_is_rate_limited_holds_with
     let s = script();
     s.env("GH_CALLS_DIR", &calls);
     let head = g(&f.public, &["rev-parse", "HEAD"]);
-    s.ok(&format!("runs?head_sha={head}"), "11");
-    s.ok("runs/11/artifacts", "5");
+    s.ok(
+        "actions/artifacts?name=fleet-bin",
+        &format!("{head} 11 false"),
+    );
     s.on("run download 11 ", 124, "", "");
     s.ok("actions/workflows/tests.yml", "");
     let why = f.refused();
