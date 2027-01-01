@@ -317,6 +317,11 @@ SH
   [ "$(jq -r .nudged <<<"$output")" = false ]
   [ "$(jq -r .pane <<<"$output")" = %7 ]
 
+  # A typed close is no nudge: read as one, a session that stalls after it is never nudged or taken over (ar-13404).
+  fs store mark-close -- sid-9
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_equal "$(jq -r '"close_sent \(.close_sent) nudged \(.nudged)"' <<<"$output")" 'close_sent true nudged false'
+
   # The table of a full pass (--fresh): bucket heading, then the reason as the last column with no pane glued on.
   run "$REPO_ROOT/.local/bin/fleet-sessions" --fresh
   assert_line --index 0 LANDED

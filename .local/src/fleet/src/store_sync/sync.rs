@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use fleet_base::signals::{self, SIGHUP, SIGINT, SIGTERM};
 
-use crate::dispatch::sys::SCOPE;
+use crate::dispatch::sys::USER_SCOPE;
 use crate::shepherd::sys::quiet;
 
 use super::engine::{die, last_line, stamp, Exit, Run, EXIT_NO_COMMIT, R};
@@ -85,8 +85,8 @@ impl Run {
         argv.extend(fwd.iter().map(|a| a.to_string()));
         argv.push("--paced".into());
         if cg.ends_with(".service") {
-            let mut c = Command::new(SCOPE[0]);
-            c.args(&SCOPE[1..]).args(&argv);
+            let mut c = Command::new("systemd-run");
+            c.args(USER_SCOPE).args(&argv);
             if quiet(c) == 0 {
                 return Ok(0);
             }

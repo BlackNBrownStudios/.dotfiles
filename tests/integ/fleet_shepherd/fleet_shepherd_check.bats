@@ -59,7 +59,7 @@ load 'common'
   run "$SH" due
   assert_output ''
   refute_output --partial 'nudge'
-  # One typed its close (close_sent, read as nudged) whose verdict held is close_sample's window close
+  # One typed its close (close_sent) whose verdict held is close_sample's window close
   # (close_refused); its ask is the human's on the asks board, so the pass gets no line either (ar-2763).
   doc "[$(row e NEEDS true false '[]' now | jq -c '. + {own_asks: 1, close_sent: true, reason: "1 pending ask(s)"}')]"
   run "$SH" due
@@ -138,7 +138,8 @@ load 'common'
         $(needs d false '{"own_asks": 0}'), $(needs e true '{}'), $(needs f false '{"labels": ["manual"]}'),
         $(row g NEEDS false false | jq -c '. + {own_asks: 1, activity: "idle", idle_min: 300, reason: "1 pending ask(s)"}'), $(needs h false '{}'),
         $(needs i false '{}'), $(needs j false '{"reason": "1 pending ask(s), carrying on"}'),
-        $(needs k false '{"asks": 1, "parked_asks": 1}'), $(needs l false '{"asks": 2, "parked_asks": 1}')]"
+        $(needs k false '{"asks": 1, "parked_asks": 1}'), $(needs l false '{"asks": 2, "parked_asks": 1}'),
+        $(needs m false '{"asks": 1, "outside_asks": 1}')]"
   said h human "$(ago 10)" "still here"
   jq -nc --arg at "$(date -d '20 minutes ago' -Iseconds)" '{at:$at, sid:"i", kind:"nudge", fact:"x"}' > "$FLEET_SHEPHERD_DIR/nudges.jsonl"
   run "$SH" due
@@ -147,13 +148,14 @@ load 'common'
   # e: already nudged for this fact; f: the human's; g: never escalated, which an ask row
   # never is (ar-2763), so it is nudged the same; h: the human just typed; i: nudged 20m ago, inside the gap;
   # j: carrying on, which overdue_due owns; k: its one ask the human parked, its answer already coming (ar-7872);
-  # l: one of its two asks parked, so the other is owed now and it is nudged.
+  # l: one of its two asks parked, so the other is owed now and it is nudged; m: its one ask is another session's (ar-13235).
   assert_line 'nudge NEEDS: a f-a'
   assert_line 'nudge NEEDS: g f-g'
   assert_line 'nudge NEEDS: l f-l'
   assert_equal "$(grep -c '^nudge NEEDS' <<<"$output")" 3
   refute_output --partial 'escalate NEEDS: g'
   refute_output --partial 'NEEDS: k'
+  refute_output --partial 'NEEDS: m'
 }
 
 @test "due holds a held DONE or LANDED row's nudge for a hand-started session whose only human turn is its first, and frees it once the lease passes (ar-1576)" {
@@ -865,7 +867,7 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
   assert_output ''
   run cut -f2 "$FLEET_SHEPHERD_DIR/.skipped"
   assert_output 'the human is on it in chat'
-  run tail -1 "$FLEET_SHEPHERD_DIR/log.md"
+  run tail -1 "$SHLOG"
   assert_output --partial 'skipped: nudge STALLED: a f-a: the human is on it in chat'
   doc "[]"; "$SH" check || true        # no longer due: the skip is spent
   doc "[$(row a STALLED false false)]"
@@ -891,7 +893,7 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
   [ ! -s "$FLEET_SHEPHERD_DIR/.skipped" ]
   [ ! -s "$FLEET_SHEPHERD_DIR/.paged" ]
   [ ! -e "$HOME/pages" ] || ! grep -q unhandled "$HOME/pages"
-  run grep 'skip expired after 4h: nudge STALLED: a f-a (was: regate once the pool fix lands)' "$FLEET_SHEPHERD_DIR/log.md"
+  run grep 'skip expired after 4h: nudge STALLED: a f-a (was: regate once the pool fix lands)' "$SHLOG"
   assert_success
 }
 
@@ -914,7 +916,7 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
   assert_failure 2
   assert_output --partial "nearest due: 'nudge STALLED: a f-a'"
   [ ! -s "$FLEET_SHEPHERD_DIR/.skipped" ]
-  if grep -qs skipped "$FLEET_SHEPHERD_DIR/log.md"; then false; fi
+  if grep -qs skipped "$SHLOG"; then false; fi
   # Negative control: the line as check printed it is accepted and stays out of the next check.
   run "$SH" skip 'nudge STALLED: a f-a' 'the human has it'
   assert_success

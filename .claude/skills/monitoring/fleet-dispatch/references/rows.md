@@ -41,7 +41,7 @@ What kind of work a row is comes from its type prefix (`fix(area):`). `~/.config
 - shape: a plan rule, a size L or XL row, a row with no brief, a human rule naming no person, a waits skip with no safe gate, and a `duplicate` skip become a shaping item (slug the row id, tagged `shaping`, typed `check`, exit report). The session splits the row into S/M rows or rewrites it in place, or drops a duplicate onto the work it names (`kblab item drop --dup-of` or `--done-by`). A shaping item whose row closes by other hands is cancelled by reap (`cancel_shaped_away`).
 - sheet: a human rule naming a capability, a disabled kind and a `DISPATCH_T3_SKIP` row (rule `human-merge`) join the board's decision sheet (`sheet.rs`), recommended sheet with the judge's `capability:`.
 - gate: a waits skip the judge read as S/M, clear, agent-only and one area takes the gate its reason names (`#after/<id>` on a board row, or `#pr/<owner>/<repo>/<N>`).
-- ungate: an `#after/` on a row dropped or never filed comes off, or moves to the open rows the dropped row's work went to (`src/dispatch/movedgates.rs`). A dead `#outbox/<slug>` moves to the rows filed `#from/<slug>`. Any other dead gate whose why names its fix (a date, an ask, a slug) stays for `starved`.
+- ungate: an `#after/` on a row dropped or never filed, or on an item with no row that closed cancelled, comes off, or moves to the open rows the dropped row's work went to (`src/dispatch/movedgates.rs`). A dead `#outbox/<slug>` moves to the rows filed `#from/<slug>`. Any other dead gate whose why names its fix (a date, an ask, a failed item to queue again) stays for `starved`.
 - link: an open item's unlinked story row is linked to that item.
 - settle: a started row no live item names runs reap's own sweeps once, under `.reap` (`route_settle`).
 - A row in `## Waiting` whose gate can never clear (group `stuck`) joins its decision sheet with the dead gates taken off.
@@ -59,7 +59,7 @@ Every agent row only the human can decide (a route `sheet` move, held failed run
 
 ## Stage switches
 
-Each stage of the pipeline (`~/.config/agentctl/factory/factory.json`) has one switch, the agent-hold resource its row names (`stage_held`, `.local/lib/stage-hold.sh`). Each switch is on its connector in agent-web's Flow; `fleet-dispatch stopped` lists each held stage.
+Each stage of the pipeline (`~/.config/agentctl/factory/factory.json`) has one switch, the agent-hold resource its row names (`.local/src/fleet/src/stage_hold.rs`). Each switch is on its connector in agent-web's Flow; `fleet-dispatch stopped` lists each held stage.
 
 - `kblab hold set promote hours=<h> reason="<reason>"` stops every automatic promote (a pass's fill, `fill`, pull-after, triage), each refusal logged as promote `held`.
 - A `dispatch` hold stops starts only; the pass still promotes (`held_fill`) unless promote is held too, and green PRs still land headless (`pass.md`). A `validate` item starts under it, waiting only on a runners hold, a restore walk, account room and load, because its review is what lets a built PR land. `start` does not check it.

@@ -687,10 +687,10 @@ ghpr() {
 }
 
 # shapebranch <message...>: origin/main at a commit with a shape-grow stand-in that logs its call and body and
-# fails on a Bash: line in the body, as the real one does on a stale one; then branch feat with one commit.
+# fails on a Stale: line in the body, standing in for an escape line the real one refuses; then branch feat with one commit.
 shapebranch() {
   mkrepo; stubs
-  stub .local/bin/shape-grow 'echo "shape $*" >>"$CALLS"; sed "s/^/body: /" "$2" >>"$CALLS"; ! grep -q "^Bash:" "$2" && exit "${STUB_SHAPE_RC:-0}"'
+  stub .local/bin/shape-grow 'echo "shape $*" >>"$CALLS"; sed "s/^/body: /" "$2" >>"$CALLS"; ! grep -q "^Stale:" "$2" && exit "${STUB_SHAPE_RC:-0}"'
   git -C "$W" add .local/bin/shape-grow && git -C "$W" commit -qm tool
   git -C "$W" update-ref refs/remotes/origin/main HEAD
   base=$(git -C "$W" rev-parse HEAD)
@@ -722,15 +722,15 @@ prepush() { run --separate-stderr "$@" bash -c "cd '$W' && printf 'refs/heads/fe
   assert_output 0
 }
 
-@test "a stale Bash: line in pushed history does not refuse the push when the open PR's body, CI's body, is clean (ar-12207)" {
-  shapebranch -m 'Bash: ar-1 fleet-x'
+@test "a stale escape line in pushed history does not refuse the push when the open PR's body, CI's body, is clean (ar-12207)" {
+  shapebranch -m 'Stale: ar-1 fleet-x'
   ghpr $'pr\nSummary.\nDup: ar-9 a.sh'
   prepush
   assert_success
   [[ "$stderr" == *"copy+shape (shape-grow) ok"* ]]
   run cat "$CALLS"
   assert_line "body: Dup: ar-9 a.sh"
-  refute_line --partial "Bash: ar-1"
+  refute_line --partial "Stale: ar-1"
   # The same history with no PR open reads the messages, and the stand-in refuses it as CI would that body.
   : >"$CALLS"
   ghpr ''
@@ -742,12 +742,12 @@ prepush() { run --separate-stderr "$@" bash -c "cd '$W' && printf 'refs/heads/fe
   ghpr 'pr'
   prepush
   assert_success
-  run grep -c 'Bash:' "$CALLS"
+  run grep -c 'Stale:' "$CALLS"
   assert_output 0
 }
 
 @test "a PR lookup that fails leaves shape-grow to CI and says so" {
-  shapebranch -m 'Bash: ar-1 fleet-x'
+  shapebranch -m 'Stale: ar-1 fleet-x'
   ghpr '' 1
   prepush
   assert_success

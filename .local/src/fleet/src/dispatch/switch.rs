@@ -22,6 +22,8 @@ pub struct Pass {
     pub reap_item: HashMap<String, Value>,
     /// REAP_HOST: each host's host-lost answer, read once a reap (host_lost).
     pub reap_host: HashMap<String, String>,
+    /// Why each `<repo> <base>` a landing found red still holds its PRs, None once green, read once a reap (redhold.rs).
+    pub red_base: HashMap<String, Option<String>>,
     /// The Claude sessions each worker runs, or the exit that could not tell, read once a reap (host_claudes).
     pub reap_claudes: HashMap<String, Result<Vec<String>, i32>>,
     /// $REAP_BY: AGENT_QUEUE_BY for the moves a reap makes (reap_move).

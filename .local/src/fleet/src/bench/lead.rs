@@ -12,7 +12,7 @@ fn each_or_none(v: &Value) -> Vec<&Value> {
     each(v).unwrap_or_default()
 }
 
-/// A done item the human asked for and that has merge proof: queue.sh's `from` and `merged`.
+/// A done item the human asked for and that has merge proof.
 struct Done<'a> {
     project: &'a Value,
     merged: &'a str,

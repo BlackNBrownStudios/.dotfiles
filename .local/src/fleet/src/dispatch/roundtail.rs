@@ -5,9 +5,10 @@
 //! (razer round-steps.jsonl 2026-12-31, 323 rounds, ar-13229).
 
 use super::{startfresh, sys};
-use fleet_base::call::say;
+use crate::said::{carried, kept, say};
 use fleet_base::json::Value;
 use std::collections::BTreeMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -71,11 +72,31 @@ impl Pushes {
     }
 }
 
+/// A thread beside the pass, answering what it said.
+pub(super) type Beside = JoinHandle<Vec<String>>;
+
+/// Run `f` beside the pass. It prints nothing itself: what it says is handed to `say_ended`. Why: the pass beside it
+/// runs verbs with the process's stderr pointed at a file (kept.rs), and a line printed then is lost into it.
+pub(super) fn beside(f: impl FnOnce() + Send + 'static) -> Beside {
+    std::thread::spawn(move || {
+        // A thread that panics is named by the panic hook; what it said before is handed over all the same.
+        kept(|| catch_unwind(AssertUnwindSafe(f))).1
+    })
+}
+
+/// Say what a thread beside the pass said, once it has ended.
+pub(super) fn say_ended(lines: &[String]) {
+    for line in lines {
+        let (tool, msg) = line.split_once(": ").unwrap_or((sys::TOOL, line));
+        say(tool, msg);
+    }
+}
+
 /// The tails of this process's rounds that still run.
 #[derive(Default)]
 pub struct Tails {
     pub(super) sync: Arc<Pushes>,
-    running: Vec<JoinHandle<()>>,
+    running: Vec<Beside>,
 }
 
 impl Tails {
@@ -85,21 +106,23 @@ impl Tails {
         if tail.pull.is_empty() {
             tail.run(&sync);
         } else {
-            self.beside(move || tail.run(&sync));
+            self.running.push(beside(move || tail.run(&sync)));
         }
     }
 
-    fn beside(&mut self, f: impl FnOnce() + Send + 'static) {
-        self.running.push(std::thread::spawn(f));
-    }
-
-    /// Wait for every tail; whether there was one.
+    /// Wait for every tail and say what each said; whether there was one.
     pub(super) fn wait(&mut self) -> bool {
         let any = !self.running.is_empty();
-        for t in self.running.drain(..) {
-            let _ = t.join(); // a tail that panicked said so; its starts are made either way
-        }
+        say_ended(&self.ended());
         any
+    }
+
+    /// What every tail said, in the order they began, once each has ended.
+    fn ended(&mut self) -> Vec<String> {
+        self.running
+            .drain(..)
+            .flat_map(|t| t.join().unwrap_or_default())
+            .collect()
     }
 }
 
@@ -187,7 +210,7 @@ fn round_pull(pull: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, u64> {
         let pulls: Vec<_> = pull
             .iter()
             .map(|(host, slugs)| {
-                s.spawn(move || {
+                s.spawn(carried(move || {
                     let t = Instant::now();
                     let items: Vec<&str> = slugs.iter().map(String::as_str).collect();
                     startfresh::worker_pull(host, &items);
@@ -198,7 +221,7 @@ fn round_pull(pull: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, u64> {
                     );
                     say(sys::TOOL, &line);
                     (host.clone(), secs)
-                })
+                }))
             })
             .collect();
         pulls.into_iter().filter_map(|h| h.join().ok()).collect()
@@ -357,10 +380,10 @@ mod tests {
         let (go, gate) = channel::<()>();
         let (done, ended) = channel();
         // The tail ends only once what follows it has run: a start that waited its tail out would never return.
-        tails.beside(move || {
+        tails.running.push(beside(move || {
             gate.recv().unwrap();
             done.send(()).unwrap();
-        });
+        }));
         assert!(ended.try_recv().is_err());
         go.send(()).unwrap();
         assert!(tails.wait());
@@ -368,10 +391,27 @@ mod tests {
     }
 
     #[test]
+    fn a_tail_prints_nothing_itself_and_hands_its_lines_to_the_wait_in_order() {
+        let mut tails = Tails::default();
+        tails.running.push(beside(|| {
+            say("t", "one");
+            std::thread::scope(|s| {
+                s.spawn(carried(|| say("t", "its pull")));
+            });
+        }));
+        tails.running.push(beside(|| {
+            say("t", "two");
+            panic!("a tail's own panic keeps what it said");
+        }));
+        assert_eq!(tails.ended(), ["t: one", "t: its pull", "t: two"]);
+        assert!(tails.ended().is_empty()); // NEGATIVE CONTROL: each line is handed over once
+    }
+
+    #[test]
     fn a_dropped_pass_waits_for_its_tails() {
         let (done, ended) = channel();
         let mut tails = Tails::default();
-        tails.beside(move || done.send(()).unwrap());
+        tails.running.push(beside(move || done.send(()).unwrap()));
         drop(tails);
         assert!(ended.try_recv().is_ok());
     }

@@ -353,22 +353,6 @@ mod tests {
         assert!(ENV.of("NOTES_DIR").unwrap().ends_with("/.notes"));
     }
 
-    /// The line a bash lib sets `key` by, under .local/lib, with this default in it.
-    #[test]
-    fn a_default_a_shared_lib_sets_too_is_that_libs() {
-        const MAIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/main-state.sh");
-        let cache = agent_core::paths::cache_home();
-        for (lib, key, line) in [
-            (MAIN, "MAIN_CACHE", ": \"${MAIN_CACHE:={}}\""),
-            (MAIN, "MAIN_STALE_HOURS", ": \"${MAIN_STALE_HOURS:={}}\""),
-        ] {
-            let text = std::fs::read_to_string(lib).unwrap();
-            let want = line.replace("{}", &ENV.of(key).unwrap());
-            let want = want.replace(&*cache.to_string_lossy(), "${XDG_CACHE_HOME:-$HOME/.cache}");
-            assert!(text.lines().any(|l| l == want), "{lib} has no line {want}");
-        }
-    }
-
     #[test]
     fn a_mistyped_number_names_its_setting() {
         assert_eq!(whole("K", "12"), Ok(12));

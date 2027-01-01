@@ -27,6 +27,33 @@ const TIMER: &str = include_str!("../../../../../.config/systemd/user/fleet-puls
 const MAC_INTERVAL: u32 = 60;
 const LABEL: &str = "com.kblack.fleet-pulse";
 
+/// The systems a check-in is set up on, by the name `--os` takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Os {
+    Linux,
+    Macos,
+    Termux,
+}
+
+impl Os {
+    const ALL: [Os; 3] = [Os::Linux, Os::Macos, Os::Termux];
+
+    fn name(self) -> &'static str {
+        match self {
+            Os::Linux => "linux",
+            Os::Macos => "macos",
+            Os::Termux => "termux",
+        }
+    }
+
+    fn named(s: &str) -> Result<Os, String> {
+        Os::ALL
+            .into_iter()
+            .find(|o| o.name() == s)
+            .ok_or_else(|| format!("--os '{s}' is not linux, macos or termux"))
+    }
+}
+
 #[derive(Default)]
 struct Opts {
     name: String,
@@ -169,29 +196,29 @@ fn write_private(p: &Path, body: &str) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", p.display()))
 }
 
-fn detect_os() -> &'static str {
+fn detect_os() -> Os {
     if !var("TERMUX_VERSION").is_empty() || Path::new("/data/data/com.termux/files/usr").is_dir() {
-        "termux"
+        Os::Termux
     } else if cfg!(target_os = "macos") {
-        "macos"
+        Os::Macos
     } else {
-        "linux"
+        Os::Linux
     }
 }
 
 /// The lines to paste on the machine, its config at `conf`.
-fn paste_lines(os: &str) -> Result<String, String> {
+fn paste_lines(os: Os) -> String {
     // the target's own home: the lines run there, not on the machine that wrote them
     let conf = "$HOME/.config/fleet-pulse/curl.conf";
     match os {
-        "linux" => Ok(format!(
+        Os::Linux => format!(
             "mkdir -p ~/.config/systemd/user\n\
              cat > ~/.config/systemd/user/fleet-pulse.service <<'UNIT'\n{SERVICE}UNIT\n\
              cat > ~/.config/systemd/user/fleet-pulse.timer <<'UNIT'\n{TIMER}UNIT\n\
              loginctl enable-linger \"$USER\" || true\n\
              systemctl --user daemon-reload && systemctl --user enable --now fleet-pulse.timer\n"
-        )),
-        "macos" => Ok(format!(
+        ),
+        Os::Macos => format!(
             "mkdir -p ~/Library/LaunchAgents\n\
              cat > ~/Library/LaunchAgents/{LABEL}.plist <<'PLIST'\n\
              <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -204,13 +231,12 @@ fn paste_lines(os: &str) -> Result<String, String> {
              </dict></plist>\n\
              PLIST\n\
              launchctl unload ~/Library/LaunchAgents/{LABEL}.plist 2>/dev/null; launchctl load -w ~/Library/LaunchAgents/{LABEL}.plist\n"
-        )),
-        "termux" => Ok(format!(
+        ),
+        Os::Termux => format!(
             "mkdir -p ~/.termux/boot && printf '#!/data/data/com.termux/files/usr/bin/sh\\ncrond\\n' > ~/.termux/boot/fleet-pulse.sh && chmod +x ~/.termux/boot/fleet-pulse.sh\n\
              (crontab -l 2>/dev/null | grep -vF 'fleet-pulse/curl.conf'; echo '*/15 * * * * curl -K \"{conf}\"') | crontab -\n\
              crond\n"
-        )),
-        o => Err(format!("--os '{o}' is not linux, macos or termux")),
+        ),
     }
 }
 
@@ -276,10 +302,11 @@ fn verdict(key: &str, code: Option<u32>) -> Result<(), String> {
 }
 
 /// Refuses to put another machine's config at `target`, this machine's own.
-fn own(target: &Path, os: &str, key: &str) -> Result<(), String> {
+fn own(target: &Path, os: Os, key: &str) -> Result<(), String> {
     if os != detect_os() {
         return Err(format!(
-            "--os {os} is another machine: pass --out FILE to write its config; nothing written"
+            "--os {} is another machine: pass --out FILE to write its config; nothing written",
+            os.name()
         ));
     }
     let was = fs::read_to_string(target).unwrap_or_default();
@@ -296,11 +323,11 @@ fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
     let home = PathBuf::from(var("HOME"));
     resolve(&mut o, &home)?;
     let os = if o.os.is_empty() {
-        detect_os().to_string()
+        detect_os()
     } else {
-        o.os.clone()
+        Os::named(&o.os)?
     };
-    let lines = paste_lines(&os)?;
+    let lines = paste_lines(os);
     let token = read_token(&o.token_file, &home)?;
     let conf = curl_conf(&o.gatus, &o.group, &o.name, token.trim())?;
     let target = conf_path(&home, "curl.conf");
@@ -312,7 +339,7 @@ fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
 
     let key = format!("{}_{}", o.group, o.name);
     if dest == target && !o.probe_only {
-        own(&target, &os, &key)?;
+        own(&target, os, &key)?;
     }
 
     // Probe through the very config the timer will run, and keep it only when gatus knows the key.
@@ -335,7 +362,7 @@ fn enroll(mut o: Opts, curl: &str) -> Result<(), String> {
             target.display()
         );
     }
-    println!("# paste on the machine ({os}):\n{lines}");
+    println!("# paste on the machine ({}):\n{lines}", os.name());
     Ok(())
 }
 
@@ -383,16 +410,12 @@ mod tests {
 
     #[test]
     fn each_os_gets_lines_and_a_wrong_one_is_refused() {
-        assert!(paste_lines("linux")
-            .unwrap()
-            .contains("enable --now fleet-pulse.timer"));
-        assert!(paste_lines("macos")
-            .unwrap()
-            .contains("curl -K \"$HOME/.config/fleet-pulse/curl.conf\""));
-        assert!(paste_lines("termux")
-            .unwrap()
+        assert!(paste_lines(Os::Linux).contains("enable --now fleet-pulse.timer"));
+        assert!(paste_lines(Os::Macos).contains("curl -K \"$HOME/.config/fleet-pulse/curl.conf\""));
+        assert!(paste_lines(Os::Termux)
             .contains("*/15 * * * * curl -K \"$HOME/.config/fleet-pulse/curl.conf\""));
-        assert!(paste_lines("beos").is_err());
+        assert!(Os::named("macos").is_ok_and(|o| o == Os::Macos));
+        assert!(Os::named("beos").is_err());
     }
 
     #[test]
@@ -406,7 +429,11 @@ mod tests {
         let s = Scratch::new("fleet-pulse-own");
         let conf = s.join("curl.conf");
         let here = detect_os();
-        let other = if here == "macos" { "linux" } else { "macos" };
+        let other = if here == Os::Macos {
+            Os::Linux
+        } else {
+            Os::Macos
+        };
         assert!(own(&conf, other, "homelab_x")
             .unwrap_err()
             .contains("--out"));

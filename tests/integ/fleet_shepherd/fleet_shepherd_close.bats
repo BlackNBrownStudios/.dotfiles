@@ -42,8 +42,8 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   # Each is claimed through the one-per-session close claim first, never the fact ledger.
   assert_equal "$(claims | sort)" "$(printf 'close %s\n' 1 2 3)"
   assert [ -e "$FLEET_SHEPHERD_DIR/.closed/1" ]
-  grep -q 'close: lab/1:1 DONE: typed /wind-down auto (DONE f-1)' "$FLEET_SHEPHERD_DIR/log.md"
-  grep -q 'close: lab/3:1 CLOSE: typed /wind-down auto' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/1:1 DONE: typed /wind-down auto (DONE f-1)' "$SHLOG"
+  grep -q 'close: lab/3:1 CLOSE: typed /wind-down auto' "$SHLOG"
 }
 
 @test "a close whose pane another send holds (agent-panel send exit 75) types no keys of its own and gives its claim back" {
@@ -51,17 +51,17 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   STUB_PANEL_RC=75 STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   run typed
   assert_output 'send --wait 0 --pane lab/%1 /wind-down auto'
-  grep -q 'close: lab/1:1 DONE: another send held its pane; the next check types it' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/1:1 DONE: another send held its pane; the next check types it' "$SHLOG"
   # The claim goes back, and the ledger logs the release (ar-461).
   assert_equal "$(claims)" $'close 1\nclose-released 1'
   assert [ ! -e "$FLEET_SHEPHERD_DIR/.closed/1" ]
-  ! grep -q 'typed /wind-down' "$FLEET_SHEPHERD_DIR/log.md"
+  ! grep -q 'typed /wind-down' "$SHLOG"
   run grep -c 'send-keys' "$HOME/tmux.calls"
   assert_output 0
   # An Enter the pane did not take (exit 3) leaves the text in its box: logged as such.
   doc "[$(crow 2 DONE now)]"
   STUB_PANEL_RC=3 STUB_PANE="$IDLE" "$SH" check >/dev/null || true
-  grep -q 'close: lab/2:1 DONE: typed /wind-down auto, but its Enter was not taken; the window close, 60m on if it is still due, carries it' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/2:1 DONE: typed /wind-down auto, but its Enter was not taken; the window close, 60m on if it is still due, carries it' "$SHLOG"
 }
 
 @test "close_sample reads the quiet again before it acts: a prompt since the pass read it keeps the session (2026-11-30)" {
@@ -71,7 +71,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   STUB_PANEL_LIST="$(fresh 1 120)" STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(typed)" ]
   assert_equal "$(claims)" ''
-  grep -q 'close: lab/1:1: active since this pass read it' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/1:1: active since this pass read it' "$SHLOG"
   # Its window close (a prompt that takes no keys) is held the same way.
   doc "[$(crow 2 DONE now)]"
   STUB_PANEL_LIST="$(fresh 2 120)" STUB_PANE='a dialog: 1. Yes  2. No' "$SH" check >/dev/null || true
@@ -98,7 +98,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   : > "$HOME/wind-down.calls"
   STUB_IN_MODE=1 STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   run closes; assert_output 'close --server lab --pane %1 --sid 1'
-  grep -q 'close: lab/1:1: closed its window, its prompt not idle (a draft, a dialog, tmux mode or an unreadable screen), kept in its saved scrollback (DONE f-1)' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/1:1: closed its window, its prompt not idle (a draft, a dialog, tmux mode or an unreadable screen), kept in its saved scrollback (DONE f-1)' "$SHLOG"
   [ -z "$(typed)" ]
   assert_equal "$(claims)" ''
   # Held: a window a client shows, another program in front (an editor's unsaved buffer), a running
@@ -122,7 +122,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   assert_output 'send --wait 0 --pane lab/%7 /wind-down auto'
   grep -qx 'razer agent-panel send --wait 0 --pane lab/%7 /wind-down auto' "$HOME/ssh.calls"
   grep -q '^razer tmux -L lab capture-pane' "$HOME/ssh.calls"
-  grep -q 'close: razer@lab/7:1 DONE: typed /wind-down auto' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: razer@lab/7:1 DONE: typed /wind-down auto' "$SHLOG"
   # ssh failing (255): nothing typed, the claim is given back for the next check.
   : > "$HOME/panel.calls"
   doc "[$(crow 8 DONE now '{"target":"razer@lab/8:1","host":"razer"}')]"
@@ -131,7 +131,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   run claims
   assert_line 'close-released 8'
   assert [ ! -e "$FLEET_SHEPHERD_DIR/.closed/8" ]
-  grep -q 'close: razer@lab/8:1 DONE: its machine did not answer over ssh; the next check types it' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: razer@lab/8:1 DONE: its machine did not answer over ssh; the next check types it' "$SHLOG"
   # A local row never goes through ssh.
   : > "$HOME/ssh.calls"; doc "[$(crow 9 DONE now)]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
@@ -148,7 +148,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   doc "[$(crow 7 DONE now '{"target":"razer@lab/7:1","host":"razer","nudged":true,"close_sent":true,"idle_min":2000}')]"
   STUB_SSH_FAIL=wind-down STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(closes)" ]
-  grep -q 'close: razer@lab/7:1: its machine did not answer over ssh; the next check closes its window' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: razer@lab/7:1: its machine did not answer over ssh; the next check closes its window' "$SHLOG"
   run grep -qx 7 "$FLEET_SHEPHERD_DIR/.close-failed"; assert_failure
   # ssh back: the next check closes it with the worker's script, not this machine's.
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
@@ -229,7 +229,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   grep -q '^razer-laptop tmux -L lab copy-mode -q -t %12$' "$HOME/ssh.calls"
   grep -q 'copy-mode -q -t %12' "$HOME/tmux.calls"
   assert_equal "$(claims)" 'nudge 12 STALLED f-12'
-  grep -q 'mode-left: razer-laptop@lab/%12: left its tmux mode on an unwatched pane' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'mode-left: razer-laptop@lab/%12: left its tmux mode on an unwatched pane' "$SHLOG"
   # Negative controls: a pane a client shows keeps its mode, and one that will not leave is typed nothing.
   rm -f "$HOME/.mode-left" "$FLEET_SHEPHERD_DIR/nudges.jsonl" "$FLEET_SHEPHERD_DIR/12"; : > "$HOME/tmux.calls"; : > "$HOME/panel.calls"
   STUB_SHOWN="1 1" STUB_IN_MODE=1 STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR."
@@ -339,7 +339,7 @@ HOOK
   assert_line 'close --server lab --pane %2 --sid 2'
   # Open plan phases hold no window: reap files them once it is gone.
   assert_line 'close --server lab --pane %3 --sid 3'
-  grep -q 'close: lab/1:1: closed its window, still due 60m after its close was typed (DONE f-1)' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/1:1: closed its window, still due 60m after its close was typed (DONE f-1)' "$SHLOG"
   [ "$(wc -l < "$HOME/refresh.calls")" = 2 ]
   [ -z "$(typed)" ]
   # Negative control: a close that fails (a protected window) is logged and paged once per fact.
@@ -347,11 +347,11 @@ HOOK
   : > "$HOME/wind-down.calls"; doc "[$row1]"
   STUB_WD_FAIL=1 STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   STUB_WD_FAIL=1 STUB_PANE="$IDLE" "$SH" check >/dev/null || true
-  [ "$(grep -c 'close: lab/1:1: closing its window failed' "$FLEET_SHEPHERD_DIR/log.md")" = 1 ]
+  [ "$(grep -c 'close: lab/1:1: closing its window failed' "$SHLOG")" = 1 ]
   [ "$(grep -c . "$HOME/wind-down.calls")" = 1 ]
   [ "$(grep -c 'its window will not close' "$HOME/pages")" = 1 ]
   grep -q 'Closing the window of lab/1:1 failed' "$HOME/pages"
-  grep -q 'close-failed: lab/1:1: paged' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close-failed: lab/1:1: paged' "$SHLOG"
 }
 
 @test "a refused close page is tried again at the next check, and a paged close is not paged twice" {
@@ -372,7 +372,7 @@ HOOK
   STUB_ASK_FAIL=1 STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   STUB_ASK_FAIL=1 STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(closes)" ]
-  [ "$(grep -c 'close: lab/3:1: its asks (Ab12,Cd34) could not be set to reopen it' "$FLEET_SHEPHERD_DIR/log.md")" = 1 ]
+  [ "$(grep -c 'close: lab/3:1: its asks (Ab12,Cd34) could not be set to reopen it' "$SHLOG")" = 1 ]
   # The failure does not latch: once the asks can be set, the next check closes the window.
   : > "$HOME/ask.calls"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
@@ -390,7 +390,7 @@ HOOK
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(closes)" ]
   [ ! -s "$HOME/ask.calls" ]
-  grep -q 'close: lab/3:1: its asks (Ab12) could not be set to reopen it' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/3:1: its asks (Ab12) could not be set to reopen it' "$SHLOG"
 }
 
 @test "check closes the window of a row whose only ask a queue item holds, setting no reopen (ar-4271)" {
@@ -401,7 +401,7 @@ HOOK
   doc "[$(crow 3 DONE now '{"nudged":true,"close_sent":true,"own_asks":1,"asks":0,"idle_min":2000,"blockers":[]}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ ! -s "$HOME/ask.calls" ]
-  run grep -q 'could not be set to reopen it' "$FLEET_SHEPHERD_DIR/log.md"; assert_failure 1
+  run grep -q 'could not be set to reopen it' "$SHLOG"; assert_failure 1
   run closes
   assert_line 'close --server lab --pane %3 --sid 3'
 }
@@ -439,7 +439,7 @@ HOOK
   run closes; assert_output 'close --server lab --pane %1 --sid 1'
   [ -z "$(typed)" ]
   assert_equal "$(claims)" ''
-  grep -q 'close: lab/1:1: closed its window, parked: its claude is gone and nothing is left to land' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/1:1: closed its window, parked: its claude is gone and nothing is left to land' "$SHLOG"
   # Held: its window shown, or a parked row whose verdict is keep (work left here).
   : > "$HOME/wind-down.calls"; doc "[$(crow 1 PARKED now)]"
   STUB_SHOWN="1 1" STUB_FG=bash "$SH" check >/dev/null || true
@@ -463,8 +463,8 @@ HOOK
   assert_output "0 move fin-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
 0 move parked-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
 0 move refused done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land"
-  grep -q 'close: lab/1:1: closed its item fin-1' "$FLEET_SHEPHERD_DIR/log.md"
-  grep -q 'close: lab/4:1: could not close its item refused (agent-queue: refused has a partial landing)' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/1:1: closed its item fin-1' "$SHLOG"
+  grep -q 'close: lab/4:1: could not close its item refused (agent-queue: refused has a partial landing)' "$SHLOG"
   # The refusal is logged once.
   : > "$HOME/aq.calls"; "$SH" check >/dev/null || true
   run bash -c 'grep -h " move " "$HOME/aq.calls"'; assert_output "0 move fin-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
@@ -483,9 +483,9 @@ HOOK
 0 move stuck review --if running
 0 move val-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
 0 move val-1 review --if running"
-  grep -q 'close: lab/1:1: parked its item red-1 in review, its watch still trips' "$FLEET_SHEPHERD_DIR/log.md"
-  grep -q 'close: lab/2:1: its item stuck could not be parked in review (its watch still trips' "$FLEET_SHEPHERD_DIR/log.md"
-  grep -q "close: lab/3:1: parked its item val-1 in review, its PR waits on its validate item's verdict" "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/1:1: parked its item red-1 in review, its watch still trips' "$SHLOG"
+  grep -q 'close: lab/2:1: its item stuck could not be parked in review (its watch still trips' "$SHLOG"
+  grep -q "close: lab/3:1: parked its item val-1 in review, its PR waits on its validate item's verdict" "$SHLOG"
   # The failed park waits the close timer; the parked item is tried again only while the row still names it.
   : > "$HOME/aq.calls"; doc "[$(crow 2 STALLED after "$(jq -c '.close.items = ["stuck"]' <<<"$items")")]"
   "$SH" check >/dev/null || true
@@ -533,7 +533,7 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   run closes
   assert_output 'close --server lab --pane %1 --sid 1'
-  grep -q 'takeover: lab/1:1: closed its window, quiet 400m past its nudge; item it-1 takes branch agent-9-x over (try 1 of 2)' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'takeover: lab/1:1: closed its window, quiet 400m past its nudge; item it-1 takes branch agent-9-x over (try 1 of 2)' "$SHLOG"
   run cat "$FLEET_SHEPHERD_DIR/.takeover"
   assert_output --regexp '^close	agent-9-x	[0-9]+	1$'
   run grep -q 'not taken over' "$HOME/pages"; assert_failure
@@ -547,7 +547,7 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   grep -q 'copy-mode -q -t %1' "$HOME/tmux.calls"
   run closes
   assert_output 'close --server lab --pane %1 --sid 1'
-  grep -q 'mode-left: lab/%1: left its tmux mode on an unwatched pane' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'mode-left: lab/%1: left its tmux mode on an unwatched pane' "$SHLOG"
   # takeovers_24h counts the one closed window, not the leave-mode line (ar-4619).
   assert_equal "$("$SH" stats | jq -c '[.takeovers_24h, .takeovers_failed_24h]')" '[1,0]'
   # Negative controls: a pane shown to a client keeps its mode, and a mode that will not leave closes nothing.
@@ -565,10 +565,10 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   [ -z "$(closes)" ]
   grep -q 'copy-mode -q -t %1' "$HOME/tmux.calls"
   # A mode left on a pane that is then not at an idle prompt closes nothing and is no takeover (ar-4619).
-  rm -f "$HOME/.mode-left" "$HOME/tmux.calls" "$FLEET_SHEPHERD_DIR/log.md" "$FLEET_SHEPHERD_DIR/.takeover"
+  rm -f "$HOME/.mode-left" "$HOME/tmux.calls" "$SHLOG" "$FLEET_SHEPHERD_DIR/.takeover"
   STUB_IN_MODE=1 STUB_PANE="working on it" "$SH" check >/dev/null || true
   [ -z "$(closes)" ]
-  grep -q 'mode-left: lab/%1' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'mode-left: lab/%1' "$SHLOG"
   assert_equal "$("$SH" stats | jq -c '[.takeovers_24h, .takeovers_failed_24h]')" '[0,0]'
 }
 
@@ -619,7 +619,7 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   assert_output 'worker close --server lab --pane %7 --sid 7'
   grep -q "^razer git -C $HOME/wt branch -r --contains HEAD" "$HOME/ssh.calls"
   grep -q '^razer tmux -L lab capture-pane' "$HOME/ssh.calls"
-  grep -q 'takeover: razer@lab/7:1: closed its window, quiet 400m past its nudge; item it-1 takes branch agent-9-x over (try 1 of 2)' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'takeover: razer@lab/7:1: closed its window, quiet 400m past its nudge; item it-1 takes branch agent-9-x over (try 1 of 2)' "$SHLOG"
   # A worker's checkout with unpushed commits is paged, not closed, like a local one.
   rm -rf "$HOME/wt" "$HOME/remote.git" "$HOME/wind-down.calls"; takeover_checkout "$HOME/wt" unpushed; nudge_ago 120 8
   doc "[$(trow 8 '{"target":"razer@lab/8:1","host":"razer"}')]"
@@ -639,7 +639,7 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   grep -q 'lab/1:1 has sat STALLED 400m past its nudge and no fresh agent can take it over: its tree state could not be read' "$HOME/pages"
   grep -q 'no queue item owns it' "$HOME/pages"
   grep -q 'it holds no branch of its own' "$HOME/pages"
-  [ "$(grep -c 'takeover-failed:' "$FLEET_SHEPHERD_DIR/log.md")" = 3 ]
+  [ "$(grep -c 'takeover-failed:' "$SHLOG")" = 3 ]
   # Commits that are not on any remote are work a closed window would strand.
   nudge_ago 120 4
   rm -rf "$HOME/wt" "$HOME/remote.git" "$HOME/pages"; takeover_checkout "$HOME/wt" unpushed
@@ -673,7 +673,7 @@ hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
   STUB_PANE="> running bats -r tests/unit" "$SH" check >/dev/null || true
   run closes
   assert_output 'close --server lab --pane %1 --sid ses_eval1'
-  grep -q 'takeover: lab/1:1: closed its window, quiet 400m as a headless run no nudge reaches; item it-1 takes branch agent-9-x over (try 1 of 2)' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'takeover: lab/1:1: closed its window, quiet 400m as a headless run no nudge reaches; item it-1 takes branch agent-9-x over (try 1 of 2)' "$SHLOG"
   run grep -q 'not taken over' "$HOME/pages"; assert_failure
   # Its tree is dirty (lab/dotfiles-agent-65, 8 files): the human is paged, the channel that reaches someone.
   : > "$HOME/wind-down.calls"
@@ -746,7 +746,7 @@ hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
   STUB_PANE="$THRASH" "$SH" check >/dev/null || true
   run closes
   assert_output 'close --server lab --pane %1 --sid 1'
-  grep -q 'takeover: lab/1:1: closed its window, quiet 400m past its nudge; item it-1 takes branch agent-9-x over (try 1 of 2)' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'takeover: lab/1:1: closed its window, quiet 400m past its nudge; item it-1 takes branch agent-9-x over (try 1 of 2)' "$SHLOG"
   # Negative control: a draft that holds the placeholder's words among others is still a draft, so say sends nothing.
   unmark 12; : > "$HOME/panel.calls"
   doc "[$(wrow 12 STALLED)]"

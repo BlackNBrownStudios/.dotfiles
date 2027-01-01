@@ -309,13 +309,13 @@ EOF
 
 @test "log records the keys of the matched lines only, one line per call" {
   "$BIN" pick -n 4 "$F" "waybar chip" | "$BIN" log proj "$F"
-  run cat "$LESSONS_DELIVERED_DIR/$(date +%Y-%m).tsv"
+  run cat "$LESSONS_DELIVERED_DIR/$(date +%Y-%m).d"/live-*.tsv
   assert_output --regexp "^$(date +%F)	proj	[0-9a-f]{8},[0-9a-f]{8}$"
 }
 
 @test "log records nothing for a digest that matched nothing" {
   "$BIN" pick -n 3 "$F" "kubernetes ingress" | "$BIN" log proj "$F"
-  [ ! -e "$LESSONS_DELIVERED_DIR/$(date +%Y-%m).tsv" ]
+  [ ! -e "$LESSONS_DELIVERED_DIR/$(date +%Y-%m).d" ]
 }
 
 @test "archive moves nothing until the delivery log covers the window" {
@@ -404,6 +404,27 @@ EOF
   run "$BIN" archive "$DIR"
   assert_success
   refute_output --partial "nothing moves until"
+}
+
+@test "archive reads and prunes a delivery month kept as each machine's segments" {
+  key=$("$BIN" archive --dry-run "$DIR" | awk '/Waybar chips/ { print $2 }')
+  [ -n "$key" ]
+  old="$LESSONS_DELIVERED_DIR/$(date -d '-200 days' +%Y-%m).d" last="$LESSONS_DELIVERED_DIR/$(date -d '-150 days' +%Y-%m).d"
+  now="$LESSONS_DELIVERED_DIR/$(date +%Y-%m).d"
+  mkdir -p "$old" "$last" "$now"
+  printf '%s\tproj\tabc\n' "$(date -d '-200 days' +%F)" > "$old/live-a.tsv"
+  printf '%s\tproj\tabc\n' "$(date -d '-150 days' +%F)" > "$last/live-a.tsv"
+  printf '%s\tproj\tabc\n' "$(date +%F)" > "$now/live-a.tsv"
+  printf '%s\tproj\t%s\n' "$(date +%F)" "$key" > "$now/live-b.tsv"
+  run "$BIN" archive "$DIR"
+  assert_success
+  refute_output --partial "nothing moves until"
+  grep -q "Waybar chips cost width" "$F"
+  run grep -c "Tmux sessions survive" "$F"
+  assert_output 0
+  [ ! -e "$old" ]
+  [ -e "$last/live-a.tsv" ]
+  [ -e "$now/live-b.tsv" ]
 }
 
 # --- groups: a heading that labels bullets is no lesson; each bullet is one -------------------

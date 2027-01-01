@@ -97,6 +97,7 @@ impl<'a> Row<'a> {
             m.insert(k, "-".into());
         }
         m.insert("parkn", "0".into());
+        m.insert("outn", "0".into());
         m.insert("now", ctx.now.to_string());
         Row {
             ctx,
@@ -264,7 +265,9 @@ impl<'a> Row<'a> {
         let a = row::row_asks(&ctx.asks, &r, Path::new(cfg.asks), &ctx.host, ctx.home);
         let n = a.ids.len();
         self.set_all(
-            &["item", "ownask", "askids", "asks", "hv", "parkn", "askfor"],
+            &[
+                "item", "ownask", "askids", "asks", "hv", "parkn", "outn", "askfor",
+            ],
             vec![
                 a.item,
                 a.own.to_string(),
@@ -272,6 +275,7 @@ impl<'a> Row<'a> {
                 n.to_string(),
                 bit(a.heavy),
                 a.parked.to_string(),
+                a.outside.to_string(),
                 a.waited.join(" "),
             ],
         );

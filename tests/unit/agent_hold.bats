@@ -269,7 +269,7 @@ STUB
   "$HOLD" set intake --kind resource --by human --until released "$(printf 'closed until the board is clean %.0s' {1..8})"
   run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" release intake --by human --quote 'did you not open the intake'
   assert_success
-  run jq -r 'select(.action == "hold.released") | .to' "$HOME/.agent/audit/actions.jsonl"
+  run jq -r 'select(.action == "hold.released") | .to' "$HOME"/.agent/audit/actions.d/*.jsonl
   assert_output --partial "on the human's words: did you not open the intake"
 }
 
@@ -352,7 +352,7 @@ STUB
   "$HOLD" set intake --kind resource --by human --until released "closed"
   run "$HOLD" release intake --by human
   assert_success
-  grep -F 'outside any session' "$HOME/.agent/audit/actions.jsonl"
+  grep -F 'outside any session' "$HOME"/.agent/audit/actions.d/*.jsonl
   # Past its until, the human's hold is over and anyone ends it.
   "$HOLD" set critical --kind resource --by human --until '+1 hour' "lockdown"
   sed -i "s/^until: .*/until: $(date -d '-1 minute' +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/critical"
@@ -891,14 +891,14 @@ STUB
   CLAUDE_CODE_SESSION_ID=s-x "$HOLD" claim mac-desktop "screenshots"
   run "$HOLD" release mac-desktop --by s-x
   assert_success
-  grep -F 'released as s-x' "$HOME/.agent/audit/actions.jsonl"
+  grep -F 'released as s-x' "$HOME"/.agent/audit/actions.d/*.jsonl
   unset TMUX TMUX_PANE
   # a holder gone: --force frees it
   "$HOLD" claim mac-desktop --by agent-42 "store form"
   run "$HOLD" release mac-desktop --force
   assert_success
   [ ! -e "$AGENT_HOLD_DIR/mac-desktop" ]
-  grep -F 'forced over agent-42' "$HOME/.agent/audit/actions.jsonl"
+  grep -F 'forced over agent-42' "$HOME"/.agent/audit/actions.d/*.jsonl
   # a claim past its until is over, so anyone releases it with no --force
   "$HOLD" claim mac-desktop --by agent-42 "store form"
   echo "until: $(date -d '-1 minute' +%Y-%m-%dT%H:%M:%S%z)" >> "$AGENT_HOLD_DIR/mac-desktop"
@@ -1160,7 +1160,7 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   assert_success
   run "$HOLD" release unity-tests
   assert_success
-  log="$HOME/.agent/audit/actions.jsonl"
+  log=$(echo "$HOME"/.agent/audit/actions.d/live-*.jsonl)
   run jq -rc '[.actor, .action, .target, .outcome, .via, .to] | @tsv' "$log"
   assert_line --index 0 $'coordinator\thold.placed\tunity-tests\tok\tcli\t96 C'
   assert_line --index 1 --partial $'hold.granted\tunity-tests\tok\tcli\tagent-2'

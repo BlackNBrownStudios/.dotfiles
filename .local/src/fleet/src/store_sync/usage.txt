@@ -25,5 +25,5 @@ tree, less any file over its size limit, on its own `snapshot` branch (backup_sn
 origin is unreachable or refuses the write. origin's commits come in by merge, never rebase, and a
 conflict stops with every local commit kept and pages once. COMPLETE in sync.log means origin
 holds HEAD, which store-sync-age reads. An unjoined agent clone never pushes.
-Design, rollout and troubleshooting: ~/.config/agentctl/QUEUE.md, "The store: every machine a
-peer"; the notes side: ~/.local/src/git/NOTES_SYNC_SETUP.md.
+Design: ~/.local/src/agent-queue/docs/store.md; troubleshooting: troubleshooting.md beside it;
+the notes side: ~/.local/src/git/NOTES_SYNC_SETUP.md.

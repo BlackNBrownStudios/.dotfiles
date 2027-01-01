@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::line_store;
+use agent_core::day;
 
 /// `notes ptask <name> start <query>` - mark the first matching open task in progress (`[/]`).
 /// A row already started is left as it is (exit 0, "already started"): start sets, it never
@@ -32,7 +33,7 @@ pub(super) fn start_as(e: RowEdit, running: bool) -> Result<i32> {
     let id = project_map::Registry::load()
         .and_then(|r| r.code(name))
         .map(|code| next_id(&dir, &code));
-    let today = chrono::Local::now().format("%m%d").to_string();
+    let today = day::text_as(day::today(), "%m%d");
     let verb = if running { "running" } else { "started" };
     let (rc, matched) = edit(e, verb, None, |l| {
         let row = started(l, id.as_deref());
@@ -319,7 +320,7 @@ pub(crate) fn sweep_file(
 /// `Version:` bump counts.
 pub(crate) fn sweep_ctx(dir: &Path, content: &str, rewrite: bool) -> project_sweep::Ctx {
     project_sweep::Ctx {
-        today: chrono::Local::now().date_naive(),
+        today: day::today(),
         shape: crate::config::sheet_shape(),
         aim: crate::rank::Aim::of_sheet(content),
         open: version_in(dir, content),
@@ -339,7 +340,7 @@ pub(crate) fn board_budget(dir: &Path, days: u32) -> u32 {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let shipped = crate::board::shipped_weight(&name, dir, today, BUDGET_WINDOW_DAYS.into());
     (shipped * days).div_ceil(BUDGET_WINDOW_DAYS)
 }

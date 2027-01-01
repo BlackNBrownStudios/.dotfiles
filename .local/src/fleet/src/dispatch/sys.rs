@@ -18,9 +18,8 @@ use std::process::Command;
 pub const TOOL: &str = "fleet-dispatch";
 pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is missing or lost a key
 
-/// A child in its own transient scope, out of the caller's service cgroup, so the unit's stop does not kill it.
-pub(crate) const SCOPE: [&str; 6] = [
-    "systemd-run",
+/// The systemd-run options that run a command as given in a transient user scope, collected when it ends.
+pub(crate) const USER_SCOPE: [&str; 5] = [
     "--user",
     "--scope",
     "--expand-environment=no",
@@ -39,8 +38,8 @@ pub(crate) const SCOPE: [&str; 6] = [
 pub(crate) fn no_inherit(argv: &[&str]) -> Command {
     let mut cmd = match crate::env_set("INVOCATION_ID") {
         Some(_) => {
-            let mut c = Command::new(SCOPE[0]);
-            c.args(&SCOPE[1..]);
+            let mut c = Command::new("systemd-run");
+            c.args(USER_SCOPE);
             c.args(argv);
             c
         }

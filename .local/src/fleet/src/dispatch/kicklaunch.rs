@@ -24,7 +24,7 @@ use super::pass::{room_flush, room_pick_back, settle};
 use super::restorepull::{start_words, walk_env};
 #[cfg(target_os = "linux")]
 use super::roundnext::next as round_next;
-use super::roundtail::{round_push, RoundTail};
+use super::roundtail::{beside, round_push, say_ended, Beside, RoundTail};
 use super::startrows::no_route_list;
 use super::switch::{item_state, Pass};
 use super::{key_text, runnow, sys};
@@ -35,7 +35,6 @@ use std::fs::File;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::thread::JoinHandle;
 use std::time::Instant;
 
 /// DISPATCH_LAUNCH_TRUST_S: how old the last launch on a host may be and still let a pass's first wave take its
@@ -285,7 +284,7 @@ struct Wave {
     serve: bool,
     stop: bool,
     /// The push before the round's launches while it runs (push_wait).
-    push: Option<JoinHandle<()>>,
+    push: Option<Beside>,
 }
 
 impl Wave {
@@ -367,7 +366,7 @@ fn local_first(r: &Round) -> Vec<usize> {
 
 /// The store push that carries the round's worker picks, started beside its launches; none for a dry run or a
 /// round with no worker pick. A push this process began since the items were read, an earlier round's, serves.
-fn push_beside(pass: &Pass) -> Option<JoinHandle<()>> {
+fn push_beside(pass: &Pass) -> Option<Beside> {
     let pre: Vec<String> = live_picks(&pass.round)
         .filter(|(_, p)| !p.host.is_empty())
         .map(|(_, p)| p.slug.clone())
@@ -379,7 +378,7 @@ fn push_beside(pass: &Pass) -> Option<JoinHandle<()>> {
         pass.tails.sync.clone(),
         pass.round.read_at.unwrap_or_else(Instant::now),
     );
-    Some(std::thread::spawn(move || {
+    Some(beside(move || {
         round_push(
             &sync,
             since,
@@ -542,7 +541,7 @@ fn launch_wave(
     pass: &mut Pass,
     dir: &Path,
     wave: &[usize],
-    push: &mut Option<JoinHandle<()>>,
+    push: &mut Option<Beside>,
 ) -> Result<Vec<Launch>, String> {
     fleet_base::signals::stop_if_caught(); // a step edge for a TERM (passentry.rs guarded): no wave launches after one
     let (table, env) = place_input(pass);
@@ -1009,21 +1008,23 @@ pub fn slot_full(pass: &mut Pass, host: &str, dir: &str) -> Result<i32, String> 
 }
 
 /// lib/core.sh:402 `item_pinned` <item json> -- rc 0 when the item names a harness other than claude (or
-/// claude-cloud) that no route recorded (`routed:`): pinned by hand, so a requeue keeps it.
+/// claude-cloud) that no route recorded (`routed:`): pinned by hand, so a requeue keeps it. One its
+/// worker names (stage_worker.rs) other than claude counts too: model-lane picks for neither.
 pub fn item_pinned(_pass: &mut Pass, item: &str) -> Result<i32, String> {
     let it = json::parse(item.trim()).unwrap_or(Value::Null);
-    let agent = match key_text(&it, "agent") {
-        a if a.is_empty() => "claude".to_owned(),
-        a => a,
+    let worker = super::stage_worker::harness(&it);
+    let pinned = if worker.is_empty() {
+        super::routing::own_harness(&it)
+    } else {
+        worker != "claude"
     };
-    let pinned = agent != "claude" && agent != "claude-cloud" && agent != key_text(&it, "routed");
     Ok(i32::from(!pinned))
 }
 
-/// Wait for the round's push before its launches (waves), once.
-fn push_wait(push: &mut Option<JoinHandle<()>>) {
+/// Wait for the round's push before its launches (waves), once, and say what it said.
+fn push_wait(push: &mut Option<Beside>) {
     if let Some(running) = push.take() {
-        let _ = running.join();
+        say_ended(&running.join().unwrap_or_default());
     }
 }
 

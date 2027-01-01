@@ -135,7 +135,8 @@ real_epic_board() {
   run reconcile plans
   assert_success
   assert_equal "$(agent-queue list --json --state queued,held | jq -r '.slug + " " + (.after // "")' | paste -sd,)" 'orphan-p2 '
-  assert_output --partial 'cannot hold orphan-p3 on the board'
+  assert_output --partial 'game has no board row to file this on'
+  assert_output --partial 'orphan-p3 and the rest are not queued'
   [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a plan whose waiting phase was refused is marked filed"
   rm -f "$FLEET_DISPATCH_DIR/plans-filed"
   # held with nothing filed (its epic: new proposal waits): not marked filed, so the next pass tries again (ar-5605)

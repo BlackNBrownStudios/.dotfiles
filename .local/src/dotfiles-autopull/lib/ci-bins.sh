@@ -41,6 +41,13 @@ ci_has() {
   return 1
 }
 
+# ci_gh_held -> the epoch second the rate limit gh named ends and the reason, while that time is ahead; else fails.
+ci_gh_held() {
+  local until='' why=''
+  read -r until why 2>/dev/null <"$BUILD_DIR/ci-gh-held"
+  [[ "$until" =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$until" ] && echo "$until $why"
+}
+
 # ci_gh <command>... -> the command's status, with its output in CI_GH_OUT, and on a failure CI_GH_WHY: its exit and the
 # line gh gave as the reason. Every GitHub read here goes through it. When gh names the time its rate limit ends, no pass
 # asks again before then: $BUILD_DIR/ci-gh-held keeps that time and the reason, and ci_gh fails with them, exit 75. Why: a
@@ -50,11 +57,11 @@ CI_GH_WHY=''
 ci_gh() {
   local held="$BUILD_DIR/ci-gh-held" until='' why='' err now rc=0 clock='(spent|backing off) until ([0-9]{2}:[0-9]{2}(:[0-9]{2})?)'
   CI_GH_OUT='' CI_GH_WHY=''
-  now=$(date +%s)
-  if read -r until why 2>/dev/null <"$held" && [[ "$until" =~ ^[0-9]+$ ]] && [ "$now" -lt "$until" ]; then
-    CI_GH_WHY=$why
+  if why=$(ci_gh_held); then
+    CI_GH_WHY=${why#* }
     return 75
   fi
+  now=$(date +%s)
   mkdir -p "$BUILD_DIR" && err=$(mktemp "$BUILD_DIR/ci-gh-err.XXXXXX") || { CI_GH_WHY="$BUILD_DIR cannot be written"; return 1; }
   CI_GH_OUT=$("$@" 2>"$err") || rc=$?
   if [ "$rc" != 0 ]; then
