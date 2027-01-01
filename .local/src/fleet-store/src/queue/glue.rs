@@ -238,15 +238,14 @@ fn refresh(repo: &str, list: &Path, keep: bool) -> bool {
     let Ok(out) = File::create(&tmp) else {
         return false;
     };
-    let read = fleet_base::status(
+    let read = fleet_base::succeeds(
         Command::new("gh")
             .args(["pr", "list", "-R", repo, "--state", "open", "--limit"])
             .args([PR_LIST_LIMIT, "--json", "number", "-q", ".[].number"])
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(Stdio::null()),
-    )
-    .is_ok_and(|st| st.success());
+    );
     if read {
         return fs::rename(&tmp, list).is_ok();
     }

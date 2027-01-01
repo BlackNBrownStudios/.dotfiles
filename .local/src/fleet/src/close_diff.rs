@@ -179,7 +179,7 @@ impl Run {
         if dir.is_dir() {
             return dir.join(DEFAULTS).is_file();
         }
-        fleet_base::status(
+        fleet_base::succeeds(
             agent_core::forge::remote::git_cmd(
                 &self.repo,
                 &["cat-file", "-e", &format!("{side}:{DEFAULTS}")],
@@ -188,7 +188,6 @@ impl Run {
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
         )
-        .is_ok_and(|s| s.success())
     }
 
     /// That version's fleet-sessions binary. A path builds in its own target directory and a
@@ -339,7 +338,7 @@ fn build_in_turn<'a>(cmd: impl Iterator<Item = &'a OsStr>) -> bool {
     c.env("CARGO_PROFILE_DEV_DEBUG", "0")
         .stdin(Stdio::null())
         .stdout(std::io::stderr());
-    let built = fleet_base::status(&mut c).is_ok_and(|s| s.success());
+    let built = fleet_base::succeeds(&mut c);
     drop(turn);
     built
 }

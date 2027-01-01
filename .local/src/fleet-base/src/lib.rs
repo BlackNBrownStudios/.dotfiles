@@ -138,10 +138,11 @@ pub fn field(row: &str, i: usize) -> &str {
     row.split('\t').nth(i).unwrap_or("")
 }
 
-/// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
-pub fn die(tool: &str, msg: &str) -> i32 {
+/// The bash `die` of a front: TOOL's message on stderr, then the exit code the caller returns (2 is a usage or
+/// config error).
+pub fn die(tool: &str, code: i32, msg: &str) -> i32 {
     eprintln!("{tool}: {msg}");
-    2
+    code
 }
 
 /// When `p` last changed, None when it cannot be read.

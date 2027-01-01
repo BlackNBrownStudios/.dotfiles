@@ -807,7 +807,7 @@ fn reopen_from_the_archive_on_one_sheet_keeps_the_rows_lane() {
 fn unstamped(board: &str, ids: &[&str]) -> String {
     for row in board.lines().filter(|l| l.contains("<!--")) {
         let stamp = crate::md::marker_token(row, "reopened:")
-            .and_then(|t| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%SZ").ok());
+            .and_then(|t| jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%SZ", t).ok());
         let id = crate::md::row_id(row).unwrap_or_default();
         assert_eq!(stamp.is_some(), ids.contains(&id.as_str()), "{row}");
     }
@@ -821,9 +821,9 @@ fn unstamped(board: &str, ids: &[&str]) -> String {
 // replaces an earlier reopen's.
 #[test]
 fn unclose_opens_the_row_and_stamps_the_reopen() {
-    let at = chrono::DateTime::parse_from_rfc3339("2026-12-02T11:20:22Z")
+    let at = crate::moment::instant("2026-12-02T11:20:22Z")
         .unwrap()
-        .to_utc();
+        .as_second();
     let stamp = reopened_token(at);
     assert_eq!(stamp, "reopened:2026-12-02T11:20:22Z");
     assert_eq!(

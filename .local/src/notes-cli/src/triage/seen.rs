@@ -141,7 +141,7 @@ impl Pass {
         if why.starts_with("the board refused it: ") {
             return e.ts.get(..10) == Some(today);
         }
-        chrono::DateTime::parse_from_rfc3339(&e.ts).map_or(0, |t| t.timestamp()) >= since
+        crate::moment::instant(&e.ts).map_or(0, |t| t.as_second()) >= since
     }
 
     /// Leave each line that ends in `(row <id>)`, and each `(was <id>)` line of a held project, with the reopen

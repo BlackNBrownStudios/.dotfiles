@@ -77,7 +77,7 @@ fn show_line(line: &str) -> Option<String> {
 fn queue_ok(args: &[&str]) -> bool {
     let mut c = Command::new("agent-queue");
     c.args(args).stdin(Stdio::null()).stdout(Stdio::null());
-    fleet_base::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut c)
 }
 
 /// The item's row as `agent-queue show --json` gives it.
@@ -91,7 +91,7 @@ fn item_row(item: &str) -> Option<Value> {
 fn git_ok(args: &[&str]) -> bool {
     let mut c = agent_core::forge::remote::git_cmd("", args);
     c.stdin(Stdio::null());
-    fleet_base::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut c)
 }
 
 /// codex exec with `args` (--json among them), its events printed as they finish. The thread it names

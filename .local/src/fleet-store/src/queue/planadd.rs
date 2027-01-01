@@ -176,10 +176,7 @@ fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
     };
     let (n, name) = (first.at("n").text(), first.at("name").text());
     let kept = format!("{own}.queued");
-    if fleet_base::status(std::process::Command::new("cp").args(["-p", "--", &own, &kept]))
-        .map(|st| !st.success())
-        .unwrap_or(true)
-    {
+    if !fleet_base::succeeds(std::process::Command::new("cp").args(["-p", "--", &own, &kept])) {
         eprintln!(
             "agent-queue: {own} still lists its own open phases: it could not be kept as {kept}"
         );

@@ -8,12 +8,24 @@ use super::{
 };
 use crate::ask::answer::key_value;
 use crate::release_state::tags::sort_v;
+use crate::sms::read::last_line;
 use fleet_base::text::prefix;
 use std::cmp::Ordering;
 use std::process::Command;
 
 /// How many characters of a sha the log lines name a commit by.
 const SHA_LEN: usize = 10; // mechanism: the log lines' sha width, which tests read back
+
+/// The agent row that asks for a release PR from BR: its title and its brief's `goal:` and `check:`.
+/// The agent board refuses a title that is not `type(area): title` and parks a row with no brief
+/// (notes-cli docs/board.md, "The task row").
+pub(super) fn prepare_row(nv: &str, br: &str, reason: &str, check: &str) -> [String; 3] {
+    [
+        format!("run(release): prepare {nv}: open and land its release PR from {br} to {OWNER_BRANCH}, up to the owner's ship command; {reason} #size/s"),
+        format!("goal: {OWNER_BRANCH} holds {nv}, so release-cut can cut it"),
+        format!("check: {check}"),
+    ]
+}
 
 /// One cut's dispatch: the cut workflow, the tests workflow's title, the tag, the green sha, the
 /// version's cuts mark, and why the window cuts.
@@ -393,9 +405,9 @@ impl Cut {
         }
     }
 
-    /// A row on the project's sheet; else notes' exit. 0 filed, 4 waits in the outbox for
-    /// inbox-triage, 3 an open twin holds it: each means the row exists.
-    fn cut_row(&self, cause: &str, text: &str, flags: &[&str]) -> Result<(), i32> {
+    /// A row on the project's sheet; else notes' exit and the line that says why. 0 filed, 4 waits in the
+    /// outbox for inbox-triage, 3 an open twin holds it: each means the row exists.
+    fn cut_row(&self, cause: &str, text: &str, flags: &[&str]) -> Result<(), String> {
         let mut args = vec![
             "notes",
             "--profile",
@@ -407,9 +419,16 @@ impl Cut {
         ];
         args.extend(flags);
         args.extend(["--origin", "release-cut", "--cause", cause]);
-        match run(&args, &Opt::silent()).code {
+        let ran = run(
+            &args,
+            &Opt {
+                capture_err: true,
+                ..Opt::default()
+            },
+        );
+        match ran.code {
             0 | 3 | 4 => Ok(()),
-            rc => Err(rc),
+            rc => Err(format!("(exit {rc}: {})", last_line(&ran.err))),
         }
     }
 
@@ -433,9 +452,9 @@ impl Cut {
             self.log(&format!("would file for {name}: {text} ({ran}; {why})"));
             return self.actions.push(format!("would file {nv} ship row"));
         }
-        if let Err(rc) = self.cut_row(&format!("release-cut:ship:{name}@{ver}"), &text, &[]) {
+        if let Err(e) = self.cut_row(&format!("release-cut:ship:{name}@{ver}"), &text, &[]) {
             return self.fail(&format!(
-                "{nv}: {ran}, but notes ptask add of its ship row failed (exit {rc}) ({why})"
+                "{nv}: {ran}, but notes ptask add of its ship row failed {e} ({why})"
             ));
         } else if !self.set_cut_state("passed") {
             return self.fail(&format!("{nv}: {ran} and its ship row is filed, but its cuts mark could not record it, so the next pass files it again ({why})"));
@@ -492,11 +511,11 @@ impl Cut {
         true
     }
 
-    /// The cut waits on a release PR to OWNER_BRANCH, for REASON. No dispatch and no fail: said and
+    /// The cut waits on a release PR to OWNER_BRANCH, for REASON, until CHECK is true. No dispatch and no fail: said and
     /// named in the outcome every pass, and filed once per REASON as an agent row, since nothing else
     /// asks for that PR. A cut sent before the hold is forgotten: its failure is no news, and its sha
     /// can be cut again.
-    fn hold(&mut self, reason: &str, why: &str) {
+    fn hold(&mut self, reason: &str, check: &str, why: &str) {
         let (nv, name, ver, br) = (
             self.nv(),
             self.name.clone(),
@@ -512,14 +531,23 @@ impl Cut {
         if self.dry || held.is_some_and(|h| trim(&h) == reason) {
             return;
         }
-        let text = format!("prepare {nv}: open and land its release PR from {br} to {OWNER_BRANCH}, up to the owner's ship command; {reason}");
-        if let Err(rc) = self.cut_row(
+        let [text, goal, check] = prepare_row(&nv, &br, reason, check);
+        if let Err(e) = self.cut_row(
             &format!("release-cut:prepare:{name}@{ver}"),
             &text,
-            &["--owner", "agent"],
+            &[
+                "--owner",
+                "agent",
+                "--why",
+                "release-needs",
+                "--detail",
+                &goal,
+                "--detail",
+                &check,
+            ],
         ) {
             return self.fail(&format!(
-                "{nv}: {reason}, and notes ptask add of its prepare row failed (exit {rc}) ({why})"
+                "{nv}: {reason}, and notes ptask add of its prepare row failed {e} ({why})"
             ));
         }
         self.rm(&format!("cuts/{name}@{ver}"));
@@ -565,7 +593,8 @@ impl Cut {
             if sort_v(h, v).then_with(|| h.cmp(v)) == Ordering::Greater {
                 self.fail(&format!("{nv}: {OWNER_BRANCH} is already at {h}, past the open version, so it can never be cut ({why})"));
             } else {
-                self.hold(&format!("{OWNER_BRANCH} is at {h}"), why);
+                let check = format!("{file} on {OWNER_BRANCH} reads {v}");
+                self.hold(&format!("{OWNER_BRANCH} is at {h}"), &check, why);
             }
             return false;
         }
@@ -581,7 +610,8 @@ impl Cut {
         }
         let lacks = lacking(&self.need, &self.unpromoted);
         if !lacks.is_empty() {
-            self.hold(&format!("{OWNER_BRANCH} lacks{lacks}"), why);
+            let check = format!("{OWNER_BRANCH} has the commits of{lacks}");
+            self.hold(&format!("{OWNER_BRANCH} lacks{lacks}"), &check, why);
             return false;
         } else if !self.dry {
             self.rm(&format!("unpromoted/{}@{}", self.name, self.ver));

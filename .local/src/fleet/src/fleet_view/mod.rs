@@ -73,7 +73,7 @@ pub fn cli(args: &[String]) -> i32 {
         "--header-line" => println!("{}", header_line()),
         "" => return pick(&v),
         "-h" | "--help" => println!("{USAGE}"),
-        other => return fleet_base::die(PANEL, &format!("unknown verb: {other} (try --help)")),
+        other => return fleet_base::die(PANEL, 2, &format!("unknown verb: {other} (try --help)")),
     }
     0
 }

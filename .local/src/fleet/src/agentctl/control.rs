@@ -132,12 +132,11 @@ fn settings_bin() -> Result<PathBuf, String> {
 /// Run `settings ARGS` quietly; Err with `fail` when it does not succeed.
 fn settings(args: &[&str], fail: &str) -> Result<(), String> {
     let bin = settings_bin()?;
-    let ok = fleet_base::status(
+    let ok = fleet_base::succeeds(
         Command::new(bin)
             .args(args)
             .stdout(std::process::Stdio::null()),
-    )
-    .is_ok_and(|s| s.success());
+    );
     ok.then_some(()).ok_or_else(|| fail.to_string())
 }
 

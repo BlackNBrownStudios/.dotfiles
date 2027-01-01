@@ -173,19 +173,20 @@ fn desktop(args: &[String]) -> i32 {
             std::fs::write(&f, format!("{}\n", fleet_base::clock::now() - secs))
         }
         (Some("idle"), None) => {
-            return fleet_base::die(TOOL, "usage: fleet-presence desktop idle <seconds>")
+            return fleet_base::die(TOOL, 2, "usage: fleet-presence desktop idle <seconds>")
         }
         (Some("active"), _) => std::fs::write(&f, ""),
         _ => {
             return fleet_base::die(
                 TOOL,
+                2,
                 "usage: fleet-presence desktop idle <seconds> | desktop active",
             )
         }
     };
     match r {
         Ok(()) => 0,
-        Err(e) => fleet_base::die(TOOL, &format!("{}: {e}", f.display())),
+        Err(e) => fleet_base::die(TOOL, 2, &format!("{}: {e}", f.display())),
     }
 }
 
@@ -212,6 +213,7 @@ fn publish(dir: &std::path::Path) -> i32 {
     if !host_ok(&host) {
         return fleet_base::die(
             TOOL,
+            2,
             &format!("this machine's name {host} cannot name a presence file"),
         );
     }
@@ -224,10 +226,9 @@ fn publish(dir: &std::path::Path) -> i32 {
     if let Err(e) = std::fs::create_dir_all(dir)
         .and_then(|()| agent_core::files::replace(&f, format!("{epoch} {source}\n")))
     {
-        return fleet_base::die(TOOL, &format!("cannot write {}: {e}", f.display()));
+        return fleet_base::die(TOOL, 2, &format!("cannot write {}: {e}", f.display()));
     }
-    let pushed = fleet_base::status(Command::new("store-sync").args(["--now", "--bg"]));
-    if !pushed.is_ok_and(|s| s.success()) {
+    if !fleet_base::succeeds(Command::new("store-sync").args(["--now", "--bg"])) {
         eprintln!(
             "{TOOL}: store-sync did not start, so {} reaches the other machines on its next sync",
             f.display()
@@ -239,7 +240,7 @@ fn publish(dir: &std::path::Path) -> i32 {
 pub fn run(args: &[String]) -> i32 {
     let dir = match report_dir() {
         Ok(d) => d,
-        Err(e) => return fleet_base::die(TOOL, &e),
+        Err(e) => return fleet_base::die(TOOL, 2, &e),
     };
     match args.first().map(String::as_str) {
         None => status(&dir),
@@ -249,7 +250,7 @@ pub fn run(args: &[String]) -> i32 {
             println!("{HELP}");
             0
         }
-        Some(v) => fleet_base::die(TOOL, &format!("unknown verb: {v} (desktop, publish)")),
+        Some(v) => fleet_base::die(TOOL, 2, &format!("unknown verb: {v} (desktop, publish)")),
     }
 }
 

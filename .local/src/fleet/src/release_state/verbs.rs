@@ -28,7 +28,7 @@ pub(super) const CHANGELOG_LINES: usize = 100; // mechanism: a display length, t
 const ALL_SUBJECTS: usize = 100_000; // mechanism: git log -n's stand-in for no cap, every subject in range
 
 pub(super) fn die(msg: &str) -> i32 {
-    fleet_base::die("release-state", msg)
+    fleet_base::die("release-state", 2, msg)
 }
 
 /// The usage text, then `code`.

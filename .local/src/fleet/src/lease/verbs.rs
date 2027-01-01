@@ -48,7 +48,7 @@ fn systemctl(args: &[&str]) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    fleet_base::status(&mut s).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut s)
 }
 
 /// One remote as status read it: None when it did not answer, else whether it has a lease, its holder

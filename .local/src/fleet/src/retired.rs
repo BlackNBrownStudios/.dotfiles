@@ -25,8 +25,7 @@ const TOOL: &str = "knowledge-retired";
 const INVENTORY: &str = "ansible/inventory.yml";
 
 fn fail(msg: &str) -> i32 {
-    eprintln!("{TOOL}: {msg}");
-    1
+    fleet_base::die(TOOL, 1, msg)
 }
 
 /// Every host name under a `hosts:` mapping anywhere in the inventory.

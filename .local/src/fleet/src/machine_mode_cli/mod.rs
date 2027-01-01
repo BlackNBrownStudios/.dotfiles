@@ -36,8 +36,7 @@ struct Mm {
 }
 
 fn die(msg: &str) -> i32 {
-    eprintln!("machine-mode: {msg}");
-    1
+    fleet_base::die("machine-mode", 1, msg)
 }
 
 fn read(p: &PathBuf) -> Option<String> {

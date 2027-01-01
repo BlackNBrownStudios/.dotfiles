@@ -464,14 +464,13 @@ fn unknown(open: &[String]) -> Vec<String> {
     }
     left.retain(|w| !rows.contains(w));
     left.retain(|w| {
-        !fleet_base::status(
+        !fleet_base::succeeds(
             Command::new("agent-queue")
                 .args(["show", w])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
         )
-        .is_ok_and(|s| s.success())
     });
     left
 }

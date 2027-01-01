@@ -29,8 +29,7 @@ Verbs: <world> | ensure <world> [<session>] | ls | pick | rows | hop <world> | t
 
 /// `tmx: <msg>` on stderr, exit 1.
 pub fn die(msg: &str) -> i32 {
-    eprintln!("tmx: {msg}");
-    1
+    fleet_base::die("tmx", 1, msg)
 }
 
 fn hop_dir() -> PathBuf {

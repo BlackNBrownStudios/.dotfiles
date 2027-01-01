@@ -151,7 +151,7 @@ fn probe(tmp: &Tmp, tok: &str) -> bool {
         return false;
     };
     let Ok(f2) = f.try_clone() else { return false };
-    let ran = fleet_base::status(
+    let ran = fleet_base::succeeds(
         Command::new("claude")
             .args([
                 "-p",
@@ -167,8 +167,7 @@ fn probe(tmp: &Tmp, tok: &str) -> bool {
             .stdin(Stdio::null())
             .stdout(f)
             .stderr(f2),
-    )
-    .is_ok_and(|s| s.success());
+    );
     checkpoint(tmp);
     ran && has_word_ok(&fs::read(&out).unwrap_or_default())
 }
@@ -241,13 +240,12 @@ fn store(tmp: &Tmp, name: &str, entry: &str) -> Result<(), String> {
     } else {
         "add"
     };
-    let ok = fleet_base::status(
+    let ok = fleet_base::succeeds(
         Command::new("rbw")
             .args([verb, &rbw_name])
             .env("EDITOR", &ed)
             .env("VISUAL", &ed),
-    )
-    .is_ok_and(|s| s.success());
+    );
     checkpoint(tmp);
     if ok {
         Ok(())

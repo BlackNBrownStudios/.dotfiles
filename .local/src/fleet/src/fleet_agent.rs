@@ -270,9 +270,7 @@ pub fn main(args: &[String]) -> i32 {
     match args.first().map(String::as_str).unwrap_or("") {
         "up" => up(&c),
         "down" => {
-            if fleet_base::status(docker(&["rm", "-f", &c.name]).stdout(Stdio::null()))
-                .is_ok_and(|s| s.success())
-            {
+            if fleet_base::succeeds(docker(&["rm", "-f", &c.name]).stdout(Stdio::null())) {
                 println!("{TOOL}: removed the container; volumes kept");
                 0
             } else {

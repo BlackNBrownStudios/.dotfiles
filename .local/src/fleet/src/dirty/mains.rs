@@ -223,7 +223,7 @@ pub fn run(args: &[String]) -> i32 {
             println!("{HELP}");
             return 0;
         }
-        Some(other) => return fleet_base::die(TOOL, &format!("unknown argument: {other}")),
+        Some(other) => return fleet_base::die(TOOL, 2, &format!("unknown argument: {other}")),
     };
     let map = fleet_base::env_set("DIRTY_MAINS_MAP").unwrap_or_else(|| {
         format!(
@@ -232,7 +232,7 @@ pub fn run(args: &[String]) -> i32 {
         )
     });
     let Some(paths) = map_paths(&map) else {
-        return fleet_base::die(TOOL, &format!("cannot read the paths of {map}"));
+        return fleet_base::die(TOOL, 2, &format!("cannot read the paths of {map}"));
     };
     let now = agent_core::now();
     let mut found = 0;

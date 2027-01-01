@@ -70,8 +70,7 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 fn usage(why: &str) -> i32 {
-    eprintln!("{ME}: {why}");
-    fleet_base::EX_USAGE
+    fleet_base::die(ME, fleet_base::EX_USAGE, why)
 }
 
 /// The Alertmanager base and its host, the name every `unreadable:` line gives.

@@ -107,9 +107,7 @@ impl Run {
             .args(["read-tree", "HEAD"])
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let mut tree = fleet_base::status(ok)
-            .is_ok_and(|s| s.success())
-            .then_some(());
+        let mut tree = fleet_base::succeeds(ok).then_some(());
         if tree.is_some() {
             let mut c = self.g();
             c.env("GIT_INDEX_FILE", &idx)

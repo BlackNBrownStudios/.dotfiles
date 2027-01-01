@@ -41,6 +41,7 @@ dependencies = [
  "chrono",
  "fleet-base",
  "hub-core",
+ "jiff",
  "notify",
  "project-map",
  "qrcodegen",
@@ -381,9 +382,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
- "wasm-bindgen",
  "windows-link",
 ]
 
@@ -926,6 +925,7 @@ dependencies = [
  "fleet",
  "fleet-base",
  "fleet-store",
+ "jiff",
  "project-map",
  "regex",
  "serde",
@@ -941,6 +941,7 @@ dependencies = [
  "chrono",
  "fleet-base",
  "hub-core",
+ "jiff",
  "notify",
  "ratatui",
  "serde_json",
@@ -1356,11 +1357,11 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "anyhow",
- "chrono",
  "clap",
  "fleet",
  "fleet-base",
  "fleet-store",
+ "jiff",
  "project-map",
  "serde",
  "serde_json",

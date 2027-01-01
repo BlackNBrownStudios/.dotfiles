@@ -139,9 +139,10 @@ fn rbw_ready() -> Result<(), String> {
     }
     let mut c = tags::probe("rbw");
     c.arg("unlocked").stdout(Stdio::null());
-    match fleet_base::status(&mut c) {
-        Ok(s) if s.success() => Ok(()),
-        _ => Err("rbw is locked".into()),
+    if fleet_base::succeeds(&mut c) {
+        Ok(())
+    } else {
+        Err("rbw is locked".into())
     }
 }
 

@@ -51,8 +51,8 @@ impl FeedRow {
 
 /// The feed's totals, its agent board sorted by the record dispatch last wrote on the fleet lease holder.
 pub(super) fn totals(rows: &mut [FeedRow], projects: &mut [FeedProject]) -> Totals {
-    let holder = fleet_store::hosts::lease_holder("fleet").filter(|h| !h.is_empty());
-    let now = chrono::Local::now().timestamp();
+    let holder = fleet::hosts::lease_holder("fleet").filter(|h| !h.is_empty());
+    let now = agent_core::now();
     let record = holders_record(
         holder.as_deref(),
         &record_file(),

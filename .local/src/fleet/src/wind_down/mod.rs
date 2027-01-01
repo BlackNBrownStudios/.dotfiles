@@ -52,7 +52,7 @@ pub fn run(args: &[String]) -> i32 {
 fn with_spin(f: impl FnOnce(PathBuf) -> i32) -> i32 {
     match agent_core::store_write_dir!("spin-down") {
         Ok(d) => f(d),
-        Err(e) => fleet_base::die(TOOL, &format!("{e:#}")),
+        Err(e) => fleet_base::die(TOOL, 2, &format!("{e:#}")),
     }
 }
 
@@ -372,7 +372,7 @@ fn note(draft: &str) -> i32 {
     }
     let dir = match agent_core::store_write_dir!("sessions") {
         Ok(d) => d.join(project()),
-        Err(e) => return fleet_base::die(TOOL, &format!("{e:#}")),
+        Err(e) => return fleet_base::die(TOOL, 2, &format!("{e:#}")),
     };
     let _ = fs::create_dir_all(&dir);
     let note = dir.join(format!(
@@ -381,7 +381,7 @@ fn note(draft: &str) -> i32 {
     ));
     // Two sessions winding down at once each add a whole block, never interleaved lines.
     let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&note) else {
-        return fleet_base::die(TOOL, &format!("cannot open {}", note.display()));
+        return fleet_base::die(TOOL, 2, &format!("cannot open {}", note.display()));
     };
     let _ = f.lock();
     let mut block = Vec::new();
@@ -393,7 +393,7 @@ fn note(draft: &str) -> i32 {
         block.push(b'\n');
     }
     if let Err(e) = f.write_all(&block) {
-        return fleet_base::die(TOOL, &format!("cannot write {}: {e}", note.display()));
+        return fleet_base::die(TOOL, 2, &format!("cannot write {}: {e}", note.display()));
     }
     println!("{}", note.display());
     0

@@ -328,7 +328,7 @@ fn passes(var: &str, args: &[&str], guard: Option<&str>, quiet: bool) -> bool {
     if quiet {
         command.stdout(Stdio::null());
     }
-    fleet_base::status(&mut command).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut command)
 }
 
 fn nightly(dir: &Path, day: &str) -> Done {

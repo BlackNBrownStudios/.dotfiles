@@ -560,7 +560,7 @@ fn cover(ctx: &Ctx, roster: &Value) {
     if ctx.dry {
         retire.arg("--dry-run");
     }
-    if !fleet_base::status(&mut retire).is_ok_and(|s| s.success()) {
+    if !fleet_base::succeeds(&mut retire) {
         say("coverage: the roster rows of covered projects were not all retired");
     }
     let Some((name, path)) = gap.first() else {

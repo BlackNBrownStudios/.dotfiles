@@ -88,7 +88,7 @@ fn queue(args: &[&str], proven: bool) -> bool {
     if proven {
         c.env("AQ_PR_PROVEN", "1");
     }
-    fleet_base::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut c)
 }
 
 fn note(slug: &str, words: &str) {
@@ -99,7 +99,7 @@ fn note(slug: &str, words: &str) {
 fn number(name: &str, default: &str) -> Result<u64, i32> {
     let v = fleet_base::var_or(name, default);
     v.parse()
-        .map_err(|_| fleet_base::die(TOOL, &format!("{name}='{v}' is not a whole number")))
+        .map_err(|_| fleet_base::die(TOOL, 2, &format!("{name}='{v}' is not a whole number")))
 }
 
 /// The create, in this pane's tty as it is for a person: script(1) keeps the tty and a transcript to read the
@@ -176,10 +176,10 @@ fn await_pr(
 
 pub fn main(args: &[String]) -> i32 {
     let [slug, repo, brief] = args else {
-        return fleet_base::die(TOOL, USAGE);
+        return fleet_base::die(TOOL, 2, USAGE);
     };
     if [slug, repo, brief].iter().any(|a| a.is_empty()) {
-        return fleet_base::die(TOOL, USAGE);
+        return fleet_base::die(TOOL, 2, USAGE);
     }
     let (timeout_min, poll) = match (
         number("CLOUD_TIMEOUT_MIN", TIMEOUT_MIN),

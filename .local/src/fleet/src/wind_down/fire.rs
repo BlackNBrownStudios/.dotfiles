@@ -172,7 +172,7 @@ pub(super) fn fire(spin: &Path, sentinel: &str, scheduled: &mut bool) -> i32 {
     save_screen(&tm, &target, killtarget, &sid);
     let kill_cmd = match close_cmd(&tm, &scope, &session, &target, &socket) {
         Ok(c) => c,
-        Err(e) => return fleet_base::die(super::TOOL, &e),
+        Err(e) => return fleet_base::die(super::TOOL, 2, &e),
     };
     let logs = logf.display();
     let chain = format!(
