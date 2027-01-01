@@ -20,7 +20,6 @@ use crate::{line_store, md};
 use agent_core::cli::Logger;
 use agent_core::day::{self, Day};
 use anyhow::{bail, Context, Result};
-use chrono::Local;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -146,8 +145,8 @@ fn mtime_age_days(path: &Path, today: Day) -> i64 {
         Ok(m) => m,
         Err(_) => return 0,
     };
-    let dt: chrono::DateTime<Local> = modified.into();
-    day::between(dt.date_naive(), today).max(0)
+    jiff::Timestamp::try_from(modified)
+        .map_or(0, |at| day::between(crate::moment::day(at), today).max(0))
 }
 
 /// `notes inbox` / `notes inbox list` — the triage view.
@@ -214,15 +213,15 @@ pub(crate) fn append(p: &Profile, body: &str) -> Result<PathBuf> {
     fs::create_dir_all(&p.captures)
         .with_context(|| format!("creating captures dir {}", p.captures.display()))?;
     let _lock = lock(p)?;
-    let now = Local::now();
-    let date = day::text(now.date_naive());
+    let now = jiff::ZonedDateTime::now().datetime();
+    let date = day::text(day::of(now));
     let file = p.captures.join(format!("{date}.md"));
     let text = if file.exists() {
         fs::read_to_string(&file)?
     } else {
         format!("# Captures - {date}\n")
     };
-    let line = format!("- {} {}", now.format("%H:%M"), body);
+    let line = format!("- {} {}", now.strftime("%H:%M"), body);
     md::write_atomic(
         &file,
         &sheet::put_in(&text, sheet::LEAD, &[String::new(), line]),

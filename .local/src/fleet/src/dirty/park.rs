@@ -46,10 +46,10 @@ pub fn run(args: &[String]) -> i32 {
     }
     let repo = a.get(1).copied().unwrap_or("");
     if repo.is_empty() {
-        return crate::die(TOOL, &format!("{cmd} needs a repo"));
+        return crate::die(TOOL, 2, &format!("{cmd} needs a repo"));
     }
     if !git_ok(repo, &["rev-parse", "--is-inside-work-tree"], &[]) {
-        return crate::die(TOOL, &format!("not a git checkout: {repo}"));
+        return crate::die(TOOL, 2, &format!("not a git checkout: {repo}"));
     }
     let rest = &a[2..];
     let out = match cmd {
@@ -57,7 +57,7 @@ pub fn run(args: &[String]) -> i32 {
         "paths" => paths(repo, rest),
         _ => list(repo),
     };
-    out.unwrap_or_else(|e| crate::die(TOOL, &e))
+    out.unwrap_or_else(|e| crate::die(TOOL, 2, &e))
 }
 
 fn list(repo: &str) -> Outcome {

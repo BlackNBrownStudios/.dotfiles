@@ -19,6 +19,7 @@
 
 use std::collections::HashSet;
 
+use agent_core::day;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -794,10 +795,7 @@ impl Home {
             .filter(|u| !u.is_empty())
             .min()?;
         let day = at.get(..10).unwrap_or(at);
-        Some(
-            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                .map_or_else(|_| day.to_string(), |d| d.format("%b %-d").to_string()),
-        )
+        Some(day::parse(day).map_or_else(|| day.to_string(), |d| day::text_as(d, "%b %-d")))
     }
 }
 
@@ -862,12 +860,9 @@ fn worked_rows(items: &[&Item]) -> HashSet<String> {
 
 /// Unix seconds at the local start of a `YYYY-MM-DD` day, a sheet row's `since`.
 pub(crate) fn day_start(day: &str) -> Option<i64> {
-    use chrono::TimeZone;
-    let d = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
-    chrono::Local
-        .from_local_datetime(&d.and_hms_opt(0, 0, 0)?)
-        .earliest()
-        .map(|t| t.timestamp())
+    let midnight = day::at(day::parse(day)?, jiff::civil::Time::midnight());
+    let at = jiff::tz::TimeZone::system().to_timestamp(midnight).ok()?;
+    Some(at.as_second())
 }
 
 /// A tier-3 queue item (tag `tier3`, merging behind the red-fix gate) that finished failed: it ran unattended, so its failure is the human's.

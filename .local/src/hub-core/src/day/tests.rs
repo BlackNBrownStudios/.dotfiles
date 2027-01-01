@@ -27,7 +27,7 @@ fn record() -> Value {
 const NOW: i64 = 1_793_737_800;
 
 fn page(rec: &Value) -> Value {
-    let g = merges_by_hour(rec, &chrono::Utc);
+    let g = merges_by_hour(rec, &jiff::tz::TimeZone::UTC);
     serde_json::to_value(day(Some(rec), &g, NOW)).unwrap()
 }
 
@@ -65,7 +65,7 @@ fn a_day_is_its_head_figures_sessions_hours_and_timeline_in_that_order() {
     // The sessions table: the main column never hides, the target loses its window.
     let t = &p[1]["parts"][0];
     let r = record();
-    let secs = day(Some(&r), &merges_by_hour(&r, &chrono::Utc), NOW);
+    let secs = day(Some(&r), &merges_by_hour(&r, &jiff::tz::TimeZone::UTC), NOW);
     let Part::Table(lb) = &secs[1].parts[0] else {
         panic!("sessions is a table")
     };
@@ -131,7 +131,7 @@ fn the_open_tile_counts_the_old_prs_and_waiting_links_home() {
         pr("2026-10-01T09:00:00Z")
     ]);
     let tiles = |rec: &Value, now: i64| {
-        let g = merges_by_hour(rec, &chrono::Utc);
+        let g = merges_by_hour(rec, &jiff::tz::TimeZone::UTC);
         let p = serde_json::to_value(day(Some(rec), &g, now)).unwrap();
         p[0]["parts"][0]["tiles"].clone()
     };
@@ -173,7 +173,7 @@ fn a_past_day_says_it_is_past_and_no_record_says_who_writes_one() {
 
 #[test]
 fn merges_by_hour_are_a_bar_per_hour_and_none_when_nothing_merged() {
-    let c = by_hour(&merges_by_hour(&record(), &chrono::Utc)).unwrap();
+    let c = by_hour(&merges_by_hour(&record(), &jiff::tz::TimeZone::UTC)).unwrap();
     assert_eq!(c.bars.len(), 24);
     assert_eq!(c.bars[18].segs[0].v, 1.0, "dotfiles first by name at a tie");
     assert!(

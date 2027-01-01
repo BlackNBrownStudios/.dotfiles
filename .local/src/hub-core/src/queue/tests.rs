@@ -257,7 +257,7 @@ impl Runner for Rig {
     }
 }
 
-fn at(s: &str) -> chrono::DateTime<chrono::Utc> {
+fn at(s: &str) -> i64 {
     stamp(s).unwrap()
 }
 

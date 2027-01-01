@@ -588,8 +588,7 @@ fn step(cmd: &mut Command) -> bool {
     if let Ok(out) = std::io::stdout().as_fd().try_clone_to_owned() {
         cmd.stderr(Stdio::from(out));
     }
-    signals::caught().is_none()
-        && fleet_base::status(cmd.stdin(Stdio::null())).is_ok_and(|s| s.success())
+    signals::caught().is_none() && fleet_base::succeeds(cmd.stdin(Stdio::null()))
 }
 
 /// The run's worktree and private refs, removed on drop.

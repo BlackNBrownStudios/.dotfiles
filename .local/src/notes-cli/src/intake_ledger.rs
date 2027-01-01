@@ -11,6 +11,7 @@
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
+use crate::moment;
 use agent_core::day::{self, Day};
 use agent_core::seglog;
 
@@ -132,9 +133,7 @@ fn files(dir: &std::path::Path) -> Vec<(std::path::PathBuf, Day)> {
 
 /// The local day `e` happened on, whatever zone its host stamped it in.
 fn local_day(e: &Event) -> Option<Day> {
-    chrono::DateTime::parse_from_rfc3339(&e.ts)
-        .ok()
-        .map(|t| t.with_timezone(&chrono::Local).date_naive())
+    moment::instant(&e.ts).map(moment::day)
 }
 
 /// The other hosts' ledger events whose local day is in `from..=to` and whose line `keep` takes.
@@ -233,27 +232,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gate-ledger-log-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let p = crate::config::test_profile(dir.to_str().unwrap());
-        let now = chrono::Local::now();
-        let today = now.date_naive();
+        let now = jiff::ZonedDateTime::now();
+        let today = moment::day(now.timestamp());
         // This host files one row: its record and its own ledger both hold it.
-        ingest::record(&p, &added("gungan", "chore(ci): mine", &now.to_rfc3339()));
+        ingest::record(&p, &added("gungan", "chore(ci): mine", &moment::text(&now)));
         // Another host (razer-laptop runs inbox-triage, 2026-12-07) admitted one more, stamped in
         // UTC in a file named by its UTC day, plus one row yesterday.
         let other = p.intake_ledger.join("log-other-host");
         std::fs::create_dir_all(&other).unwrap();
-        let utc = now.with_timezone(&chrono::Utc);
-        let theirs = [added("gungan", "chore(ci): theirs", &utc.to_rfc3339())];
-        let named = other.join(format!("{}.jsonl", utc.date_naive()));
+        let utc = now.with_time_zone(jiff::tz::TimeZone::UTC);
+        let theirs = [added("gungan", "chore(ci): theirs", &moment::text(&utc))];
+        let named = other.join(format!("{}.jsonl", utc.date()));
         std::fs::write(named, ledger_lines(&theirs)).unwrap();
-        let yesterday = now - chrono::Duration::days(1);
-        let old = [added("gungan", "chore(ci): old", &yesterday.to_rfc3339())];
-        let named = other.join(format!("{}.jsonl", yesterday.date_naive()));
+        let yesterday = &now - jiff::SignedDuration::from_hours(24);
+        let old = [added("gungan", "chore(ci): old", &moment::text(&yesterday))];
+        let named = other.join(format!("{}.jsonl", yesterday.date()));
         std::fs::write(named, ledger_lines(&old)).unwrap();
         let found = elsewhere(&p, today, today);
         assert_eq!(found.len(), 1, "only the other host's row today: {found:?}");
         assert!(found[0].1.text.contains("theirs"));
         // NEGATIVE CONTROL: this machine's record alone misses their row (the bug).
-        let local = ingest::on_day(&p, &now.format("%Y-%m-%d").to_string());
+        let local = ingest::on_day(&p, &now.strftime("%Y-%m-%d").to_string());
         assert!(!local.iter().any(|e| e.text.contains("theirs")));
         let (logged, _) = ingest::log_events(&p, None, Some(1));
         let texts: Vec<&str> = logged.iter().map(|e| e.text.as_str()).collect();
@@ -365,13 +364,9 @@ mod tests {
         // Another host's ledger: the log's reader takes rows, never these verdicts.
         let theirs = p.intake_ledger.join("other-host");
         std::fs::create_dir_all(&theirs).unwrap();
-        let both = [added(
-            "gungan",
-            "chore(ci): row",
-            &chrono::Local::now().to_rfc3339(),
-        )]
-        .into_iter()
-        .chain([Event::new("dropped", "outbox", "", line)]);
+        let both = [added("gungan", "chore(ci): row", &moment::now_text())]
+            .into_iter()
+            .chain([Event::new("dropped", "outbox", "", line)]);
         let both: Vec<Event> = both.collect();
         std::fs::write(theirs.join(format!("{day}.jsonl")), ledger_lines(&both)).unwrap();
         let rows = elsewhere(&p, day, day);
@@ -485,14 +480,7 @@ mod tests {
             std::fs::create_dir_all(segs(back)).unwrap();
             std::fs::write(segs(back).join("live-h.jsonl"), "{}\n").unwrap();
         }
-        note(
-            &p,
-            &added(
-                "gungan",
-                "chore(ci): one",
-                &chrono::Local::now().to_rfc3339(),
-            ),
-        );
+        note(&p, &added("gungan", "chore(ci): one", &moment::now_text()));
         assert!(segs(0).exists());
         assert!(!mine.join(day(0)).exists());
         assert!(mine.join(day(KEEP_DAYS)).exists());
@@ -501,18 +489,10 @@ mod tests {
         assert!(!segs(KEEP_DAYS + 1).exists());
         assert!(mine.join("notes.txt").exists());
         // NEGATIVE CONTROL: a human-lane row and an event on no board are not ledgered.
-        let mut human = added(
-            "gungan",
-            "chore(ci): theirs",
-            &chrono::Local::now().to_rfc3339(),
-        );
+        let mut human = added("gungan", "chore(ci): theirs", &moment::now_text());
         human.lane = "human".into();
         note(&p, &human);
-        let mut left = added(
-            "gungan",
-            "chore(ci): two",
-            &chrono::Local::now().to_rfc3339(),
-        );
+        let mut left = added("gungan", "chore(ci): two", &moment::now_text());
         left.action = "left".into();
         note(&p, &left);
         let kept = ledger_of(&mine, today).unwrap();
@@ -528,7 +508,7 @@ mod tests {
         let p = crate::config::test_profile(dir.to_str().unwrap());
         let mine = super::dir(&p).unwrap();
         let today = day::today();
-        let now = chrono::Local::now().to_rfc3339();
+        let now = moment::now_text();
         // The writer appends to its live segment, and the segments it sealed keep reading.
         std::fs::create_dir_all(&mine).unwrap();
         let log = seglog::Log::at(&day_log(&mine, today)).unwrap();

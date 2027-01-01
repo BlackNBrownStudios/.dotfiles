@@ -81,6 +81,14 @@ pub fn conf(key: &str, default: &str) -> String {
     conf_from(key, default, &var, &agent_core::session::home())
 }
 
+/// The ask policy `work_level` rates by: ask-judge.conf's PROMPT, else the one beside the tools in `bin`.
+pub fn policy(bin: &str) -> String {
+    conf(
+        "PROMPT",
+        &format!("{bin}/../../.config/agent-ask/policy.md"),
+    )
+}
+
 /// [`conf`] with the environment read through `var` and `home` as HOME, so a test can give it the
 /// lander's environment (ar-11556).
 fn conf_from(

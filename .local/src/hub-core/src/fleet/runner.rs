@@ -14,6 +14,9 @@
 //!
 //! A runner with no run in the window is an empty `runs`, not an error; an unknown name is.
 
+use agent_core::day;
+use fleet_base::clock;
+
 use super::*;
 use crate::display::{Notes, Shown};
 use crate::outbox::Step;
@@ -555,12 +558,12 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
     }
     let mut mine: Vec<Job> = all.into_iter().filter(|j| j.job == name).collect();
     mine.sort_by_key(|j| std::cmp::Reverse(j.finished));
-    let today = local_day(at);
+    let today = day::parse(&clock::local_day(at));
     let mut days: Vec<Day> = (0..RUN_DAYS)
         .rev()
-        .filter_map(|i| today.map(|d| d - chrono::Days::new(i as u64)))
+        .filter_map(|i| today.map(|d| day::add(d, -i)))
         .map(|d| Day {
-            day: d.format("%m-%d").to_string(),
+            day: day::text_as(d, "%m-%d"),
             ..Default::default()
         })
         .collect();
@@ -568,11 +571,13 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
     for j in &mine {
         total += 1;
         failed += u32::from(j.ok == Some(false));
-        let Some(d) = j.finished.and_then(local_day) else {
+        let Some(key) = j.finished.map(clock::local_day) else {
             continue;
         };
-        let key = d.format("%m-%d").to_string();
-        if let Some(b) = days.iter_mut().find(|b| b.day == key) {
+        if let Some(b) = days
+            .iter_mut()
+            .find(|b| b.day == crate::text::short_day(&key))
+        {
             b.runs += 1;
             b.failed += u32::from(j.ok == Some(false));
         }
@@ -583,10 +588,6 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
     let since = running.as_ref().and_then(|j| j.started);
     mine.splice(0..0, running);
     (mine, total, older, failed, days, since)
-}
-
-fn local_day(t: i64) -> Option<chrono::NaiveDate> {
-    Local.timestamp_opt(t, 0).single().map(|d| d.date_naive())
 }
 
 /// The run in flight, from the `run` sidecar agentctl writes at a start and removes at the stop:
@@ -931,9 +932,7 @@ mod tests {
     }
 
     fn iso(t: i64) -> String {
-        DateTime::<chrono::Utc>::from_timestamp(t, 0)
-            .unwrap()
-            .to_rfc3339()
+        clock::utc_iso(t)
     }
 
     fn ledger(

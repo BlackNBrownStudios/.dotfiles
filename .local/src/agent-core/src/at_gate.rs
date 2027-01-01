@@ -5,13 +5,14 @@
 //! a gate's time from it, so the label cannot drift from the hold. `tests/fixtures/at-gates.tsv` pins its
 //! answers, and a row writer refuses a tag in neither form ([`refuse_unread`]).
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use crate::day::{self, Day};
+use jiff::civil::{DateTime, Time};
 
 /// The time a gate names: a clock time, and the date it is on when the gate names one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct At {
-    day: Option<NaiveDate>,
-    time: NaiveTime,
+    day: Option<Day>,
+    time: Time,
 }
 
 impl At {
@@ -53,8 +54,8 @@ impl At {
     }
 
     /// When it opens, a clock time on `today`.
-    pub fn opens(&self, today: NaiveDate) -> NaiveDateTime {
-        self.day.unwrap_or(today).and_time(self.time)
+    pub fn opens(&self, today: Day) -> DateTime {
+        day::at(self.day.unwrap_or(today), self.time)
     }
 
     /// When it opens as the local minute `YYYY-MM-DDTHH:MM`, a clock time on `today` (`YYYY-MM-DD`):
@@ -68,39 +69,38 @@ impl At {
 
     /// Its value after `at/`, as the board writes it.
     pub fn board_form(&self) -> String {
-        let time = self.time.format("%H%M");
+        let time = self.time.strftime("%H%M");
         match self.day {
-            Some(d) => format!("{d}/{time}"),
+            Some(d) => format!("{}/{time}", day::text(d)),
             None => time.to_string(),
         }
     }
 
     /// Its value after `at:`, as a closed older item and a PR body have it.
     pub fn colon_form(&self) -> String {
-        let time = self.time.format("%H:%M");
+        let time = self.time.strftime("%H:%M");
         match self.day {
-            Some(d) => format!("{d}T{time}"),
+            Some(d) => format!("{}T{time}", day::text(d)),
             None => time.to_string(),
         }
     }
 }
 
 /// `s` as `n` ASCII digits.
-fn number(s: &str, n: usize) -> Option<u32> {
+fn number<N: std::str::FromStr>(s: &str, n: usize) -> Option<N> {
     (s.len() == n && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok())?
 }
 
 /// Two digits of an hour and two of a minute, 00:00 to 23:59.
-fn clock(h: &str, m: &str) -> Option<NaiveTime> {
-    NaiveTime::from_hms_opt(number(h, 2)?, number(m, 2)?, 0)
+fn clock(h: &str, m: &str) -> Option<Time> {
+    Time::new(number(h, 2)?, number(m, 2)?, 0, 0).ok()
 }
 
 /// `YYYY-MM-DD`, zero-padded, a date its month has.
-fn day(s: &str) -> Option<NaiveDate> {
+fn day(s: &str) -> Option<Day> {
     let mut p = s.splitn(3, '-');
     let y = number(p.next()?, 4)?;
-    let (m, d) = (number(p.next()?, 2)?, number(p.next()?, 2)?);
-    NaiveDate::from_ymd_opt(y as i32, m, d)
+    day::new(y, number(p.next()?, 2)?, number(p.next()?, 2)?)
 }
 
 /// Whether `v` (as written after `at/`) is a date with no hour, the mistake a refusal names the fix for.
@@ -123,7 +123,7 @@ pub fn dropped(line: &str) -> String {
 }
 
 /// When gate `at` (as written after `#at/`) opens, a clock one on `today`; None for one never read.
-pub fn opens(at: &str, today: NaiveDate) -> Option<NaiveDateTime> {
+pub fn opens(at: &str, today: Day) -> Option<DateTime> {
     At::board(at).map(|a| a.opens(today))
 }
 
@@ -159,38 +159,38 @@ pub fn refuse_unread(old: &str, new: &str) -> anyhow::Result<()> {
 
 /// The dated gate of a row, `#at/<YYYY-MM-DD>/<HHMM>`. A plain `#at/<HHMM>` has no date and is
 /// `None`.
-pub fn dated(line: &str) -> Option<NaiveDateTime> {
+pub fn dated(line: &str) -> Option<DateTime> {
     tags(line)
         .filter(|at| at.contains('/'))
-        .find_map(|at| opens(at, NaiveDate::MIN))
+        .find_map(|at| opens(at, day::EPOCH))
 }
 
 /// Until when the row's `#at/` gates hold it at `now`: the latest gate still ahead, since dispatch
 /// starts it only once every gate has opened. None when none is ahead.
-pub fn held_until(line: &str, now: NaiveDateTime) -> Option<NaiveDateTime> {
+pub fn held_until(line: &str, now: DateTime) -> Option<DateTime> {
     tags(line)
-        .filter_map(|at| opens(at, now.date()))
+        .filter_map(|at| opens(at, day::of(now)))
         .filter(|at| *at > now)
         .max()
 }
 
 /// The board feed's `held_until` for row `line` read on `today`: `YYYY-MM-DDTHH:MM` while an open
 /// row's gate is ahead, None on a closed row or a clear one.
-pub fn feed_label(line: &str, today: NaiveDate) -> Option<String> {
+pub fn feed_label(line: &str, today: Day) -> Option<String> {
     if crate::md::is_checked(line) {
         return None;
     }
-    held_until(line, feed_clock(today)).map(|t| t.format("%Y-%m-%dT%H:%M").to_string())
+    held_until(line, feed_clock(today)).map(|t| t.strftime("%Y-%m-%dT%H:%M").to_string())
 }
 
 /// The moment a feed judges a gate against: now when `today` is the clock's day, else the start
 /// of `today`, so a feed read for a fixed day (a test, a replay) reads the same every time.
-fn feed_clock(today: NaiveDate) -> NaiveDateTime {
-    let now = chrono::Local::now().naive_local();
-    if now.date() == today {
+fn feed_clock(today: Day) -> DateTime {
+    let now = jiff::ZonedDateTime::now().datetime();
+    if day::of(now) == today {
         now
     } else {
-        today.and_time(NaiveTime::MIN)
+        day::at(today, Time::midnight())
     }
 }
 
@@ -270,9 +270,9 @@ mod tests {
             let [tag, now, want] = l.split('\t').collect::<Vec<_>>()[..] else {
                 panic!("three columns: {l}")
             };
-            let now = NaiveDateTime::parse_from_str(now, STAMP).unwrap();
+            let now = DateTime::strptime(STAMP, now).unwrap();
             let line = format!("- [ ] x #{tag}");
-            let got = held_until(&line, now).map(|t| t.format(STAMP).to_string());
+            let got = held_until(&line, now).map(|t| t.strftime(STAMP).to_string());
             if want == "refused" {
                 assert_eq!(got, None, "{l}");
                 assert!(refuse_unread("", &line).is_err(), "{l}");
@@ -287,11 +287,11 @@ mod tests {
 
     #[test]
     fn the_latest_gate_ahead_holds_and_the_marker_is_not_read() {
-        let now = NaiveDateTime::parse_from_str("2026-11-30T07:00", STAMP).unwrap();
+        let now = DateTime::strptime(STAMP, "2026-11-30T07:00").unwrap();
         let line = "- [ ] x #at/2026-12-01/0200 #at/2026-12-03/0900 <!-- #at/2026-12-09/0900 -->";
         assert_eq!(
             held_until(line, now)
-                .map(|t| t.format(STAMP).to_string())
+                .map(|t| t.strftime(STAMP).to_string())
                 .as_deref(),
             Some("2026-12-03T09:00")
         );
@@ -312,7 +312,7 @@ mod tests {
         assert!(refuse_unread(old, "- [ ] x #at/2026-12-31 #at/noon").is_err());
         assert_eq!(
             dated("- [ ] x #at/1300 #at/2026-12-01/0200")
-                .map(|t| t.format(STAMP).to_string())
+                .map(|t| t.strftime(STAMP).to_string())
                 .as_deref(),
             Some("2026-12-01T02:00")
         );
