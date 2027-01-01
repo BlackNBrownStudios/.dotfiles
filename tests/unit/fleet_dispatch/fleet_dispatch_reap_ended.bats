@@ -79,7 +79,7 @@ load 'fleet_dispatch_reap_ended'
   assert_success
   run cmd_reap
   [ -n "$(qitem running fix-crash)" ] || fail "settled an item whose Claude runs on its worker"
-  grep -q 'host-claude-live' "$NOTES_FIXTURE/calls.log" || fail "the worker was not asked for its Claude"
+  grep -q 'host-claudes' "$NOTES_FIXTURE/calls.log" || fail "the worker was not asked for its Claude"
   # miss, no answer, miss: a read that cannot tell clears the first miss, so only two in a row settle
   rm "$HOME/.claude/sessions/$$.json"
   run cmd_reap

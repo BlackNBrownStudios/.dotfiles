@@ -118,3 +118,4 @@ paused=''
 retained_bar && jq -e 'any(.fleet | .held[]?, .paced[]?; .resource == "runners")' <<< "$BAR_DOC" > /dev/null &&
   paused="$(paint "$C_PAUSED" "Runners held: watch results may be old")"$'\n'
 emit "$(paint "${LEVEL_COLOUR[$overall]}" "$ICON")" "$paused$title  $dots  $head"$'\n\n'"<tt>${body%$'\n'}</tt>" "${LEVEL_CLASS[$overall]}"
+# Rust or bash: Bash: not agent system (a desktop bar module: it draws what our tools print and decides nothing) | carried by: stays | system: views

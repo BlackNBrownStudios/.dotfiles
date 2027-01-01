@@ -95,3 +95,4 @@ render_rules() {
 link_skills
 render_hooks
 render_rules
+# Rust or bash: Rust: the AI config sync renders our rules, skills, hooks and agents into each CLI's home | carried by: ar-13005 (moth P18) | system: notes

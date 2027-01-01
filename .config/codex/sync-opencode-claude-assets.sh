@@ -135,3 +135,4 @@ if commands_src.is_dir():
 manifest_path.write_text("\n".join(written) + "\n")
 print(f"synced {len(written)} files into {dst} ({len([w for w in written if w.startswith('agents')])} agents, {len([w for w in written if w.startswith('commands')])} commands)")
 PYEOF
+# Rust or bash: Rust: the AI config sync renders our rules, skills, hooks and agents into each CLI's home | carried by: ar-13005 (moth P18) | system: notes

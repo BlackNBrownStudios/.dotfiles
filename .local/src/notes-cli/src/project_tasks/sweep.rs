@@ -14,33 +14,27 @@ use crate::line_store;
 ///
 /// A row whose item had started (`run:`) and is queued again loses its `run:`: it is back in
 /// Next up, not Now.
-pub fn start(p: &Profile, log: &Logger, name: &str, pick: &Pick, lane: Lane) -> Result<i32> {
-    start_as(p, log, name, pick, lane, false)
+pub fn start(e: RowEdit) -> Result<i32> {
+    start_as(e, false)
 }
 
 /// `notes ptask <name> run <query>` - the row's queue item has started: `[/]` plus a
 /// `run:MMDD` token in the marker, which puts the row in Now (a `[/]` row without it is
 /// queued, in Next up). `agent-queue` writes it on the item's move to running. A row already
 /// running is left as it is.
-pub fn run(p: &Profile, log: &Logger, name: &str, pick: &Pick, lane: Lane) -> Result<i32> {
-    start_as(p, log, name, pick, lane, true)
+pub fn run(e: RowEdit) -> Result<i32> {
+    start_as(e, true)
 }
 
-pub(super) fn start_as(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
-    lane: Lane,
-    running: bool,
-) -> Result<i32> {
+pub(super) fn start_as(e: RowEdit, running: bool) -> Result<i32> {
+    let RowEdit { p, name, .. } = e;
     let dir = projects::project_dir(p, name)?;
     let id = project_map::Registry::load()
         .and_then(|r| r.code(name))
         .map(|code| next_id(&dir, &code));
     let today = chrono::Local::now().format("%m%d").to_string();
     let verb = if running { "running" } else { "started" };
-    let (rc, matched) = edit(p, log, name, pick, verb, None, lane, |l| {
+    let (rc, matched) = edit(e, verb, None, |l| {
         let row = started(l, id.as_deref());
         match (running, is_running(l)) {
             (true, false) => Some(md::add_marker(&row, &format!("run:{today}"))),
@@ -60,8 +54,8 @@ pub(super) fn start_as(
 
 /// `notes ptask <name> unstart <query>` - hand the first matching started task back to todo
 /// (`[/]` -> `[ ]`). A row not started is left as it is (exit 0, "not started").
-pub fn unstart(p: &Profile, log: &Logger, name: &str, pick: &Pick, lane: Lane) -> Result<i32> {
-    Ok(edit(p, log, name, pick, "unstarted", None, lane, |l| {
+pub fn unstart(e: RowEdit) -> Result<i32> {
+    Ok(edit(e, "unstarted", None, |l| {
         md::is_in_progress(l).then(|| md::remove_marker_token(&md::set_checkbox(l, ' '), "run:"))
     })?
     .0)
@@ -582,20 +576,22 @@ pub(crate) fn cut_rows(content: &str, ranges: &[std::ops::Range<usize>]) -> Stri
 /// "unchanged"). Returns `(exit_code, matched_line)`. Non-zero exit on no-match (the cockpit
 /// drives these through `execute-silent`, which discards stdout, so a zero exit would hide
 /// "matched nothing").
-#[allow(clippy::too_many_arguments)]
 pub(super) fn edit<F>(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    pick: &Pick,
+    e: RowEdit,
     verb: &str,
     why: Option<&str>,
-    lane: Lane,
     f: F,
 ) -> Result<(i32, Option<String>)>
 where
     F: Fn(&str) -> Option<String>,
 {
+    let RowEdit {
+        p,
+        log,
+        name,
+        pick,
+        lane,
+    } = e;
     let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet — add one with `notes ptask {name} add \"…\"`");
     };

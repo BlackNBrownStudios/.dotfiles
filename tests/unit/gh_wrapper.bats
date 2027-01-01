@@ -122,11 +122,11 @@ bucket() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f2; }
 }
 
 @test "an api read the App is refused prints only the user's answer, not the refusal's body (ar-4139)" {
-  DENY='Resource not accessible by integration' REAL_OUT=1 run --separate-stderr "$WRAP" api repos/acme/x/actions/runners -q length
+  DENY='Resource not accessible by integration' REAL_OUT=1 run --separate-stderr "$WRAP" api repos/acme/x/actions/secrets -q length
   assert_success
   assert_output 1
   assert_equal "$(bucket)" user:app-denied
-  REAL_OUT=2 run --separate-stderr "$WRAP" api repos/acme/x/actions/runners -q length
+  REAL_OUT=2 run --separate-stderr "$WRAP" api repos/acme/x/actions/secrets -q length
   assert_output 2
   assert_equal "$(bucket)" app:acme
   REAL_RC=1 REAL_OUT='{"message":"Not Found"}' run --separate-stderr "$WRAP" api repos/acme/x/nope
@@ -135,6 +135,13 @@ bucket() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f2; }
   mkdir "$BATS_TEST_TMPDIR/t"
   TMPDIR="$BATS_TEST_TMPDIR/t" DENY=x "$WRAP" api repos/acme/x/runners >/dev/null
   assert_equal "$(ls -A "$BATS_TEST_TMPDIR/t")" ""
+}
+
+@test "a runner read goes on the user's token at once, never the App that is denied it (hc-2568)" {
+  DENY='Resource not accessible by integration' REAL_OUT=1 run --separate-stderr "$WRAP" api 'repos/acme/x/actions/runners?name=m' -q length
+  assert_success
+  assert_output 1
+  assert_equal "$(bucket)" user
 }
 
 @test "the log blanks bodies, fields and headers, keeps only the subcommand of secret, and is yours only" {

@@ -1,6 +1,6 @@
 "use strict";
 // The Home tab, Work's opening page (opening.js openingHtml): the nine figures, then what needs you
-// as its lead, Work's cards, then Decide, Parked, what changed since last night and what analysis
+// as its lead, Work's cards, then Parked, what changed since last night and what analysis
 // proposes. The work chain and its stall line are Flow's rail.
 // The list, the session counts and the spend are hub_core::home (/api/home), the same join the hub TUI's Home tab
 // draws; this file only lays them out. Needs you is the shared table (table.js, the view in the
@@ -16,7 +16,7 @@ const HOME_REFRESH_MS = 60e3;
 // `fix`: per area, what Queue a fix answered ({ ok, text }). `kept`: per read, when the
 // answer on screen was read while it is still what this browser kept (query.js), and `reading`
 // while the list's read runs; Home says how old it is until each read lands.
-const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, open: new Set(), prop: { open: null, err: null, readErr: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, wantFrom: 0, gone: null, scroll: null, unfold: false };
+const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, open: new Set(), prop: { open: null, err: null, readErr: null }, night: null, nightErr: null, fix: {}, close: {}, want: null, wantFrom: 0, gone: null, scroll: null };
 
 // Since last night's answer: a new window offers every fix again; the last good read stays up
 // under a failed one.
@@ -46,7 +46,7 @@ const opened = (t) => ({ ...t, rows: t.rows.map((r) => (r.key && hst.open.has(r.
 
 // What an opened row draws under it: a need its answer card (or its plain card), a proposal its
 // record: why, the evidence and what accept runs.
-const needOf = (k) => [...(hst.data.needs || []), ...(hst.data.decisions ?? [])].find((n) => needKey(n) === k);
+const needOf = (k) => (hst.data.needs || []).find((n) => needKey(n) === k);
 function needUnder(r, cols) {
   const n = hst.open.has(r.key) && needOf(r.key);
   return n ? `<tr class="wdet"><td colspan="${cols}">${needAnswer(n) || needCard(n)}</td></tr>` : "";
@@ -93,15 +93,16 @@ function takeHome(p, path) {
   hst.reading = !!p.fetching;
   const d = p.data;
   if (!d) return;
-  // An open row may sit in Needs you or in the Decide fold.
-  const keys = new Set([...(d.needs || []), ...(d.decisions ?? [])].map(needKey));
+  const keys = new Set((d.needs || []).map(needKey));
   if (d !== hst.data) {
     if (hst.data && hst.propFrom > p.from) takeProposals(d, { proposals: hst.data.proposals, section: hst.data.page.find((s) => s.id === "proposals") });
     hst.data = d;
     for (const k of hst.open) if (!keys.has(k)) hst.open.delete(k);
   }
+  // A need that left takes its bar's state with it: a hold set again must not say the last was released.
+  for (const k of Object.keys(AB.bars)) if (k.startsWith(NEED_BAR) && !keys.has(k.slice(NEED_BAR.length))) abForget(k);
   const want = hst.want;
-  if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; if ((d.decisions ?? []).some((n) => needKey(n) === k)) { hst.unfold = true; askst.open.decide = true; } } else hst.gone = want; hst.want = null; }
+  if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; } else hst.gone = want; hst.want = null; }
 }
 
 // Home's four reads, all at once: the list, Since last night (the slowest), the Parked fold
@@ -191,48 +192,13 @@ function needCard(n) {
   return `<div class="kb-card need k-${k}"${close} title="${esc(n.target || n.id)}">${band}<div class="ntitle">${task ? tblLink(task, shownFull(n.text)) : esc(shownFull(n.text))}</div>${btn}</div>`;
 }
 
-// The control a hold's or a stopped runner's card carries, the one its text names
-// (hub_core::action_table): Release the hold (`hold:<resource>`), Raise today for a runner at its
-// budget (`budget:<runner>`, with the dollars). The first click asks, the second runs it.
-const NEED_ACTS = {
-  hold: { name: "hold-release", label: "Release", ask: (t) => `Release the hold on ${t}?` },
-  budget: { name: "budget-raise", label: "Raise today", ask: (t, a) => `Raise ${t}'s budget by $${a.usd} for the rest of today?`, usd: true },
-};
-const needTarget = (n) => n.id.replace(/^[a-z]+:/, "");
-// A card's write, the one its Ask and its Yes run (mutate's pending).
-const needPend = (key) => `need:${key}`;
-function needAction(n) {
-  const d = NEED_ACTS[n.kind], key = needKey(n), a = hst.act[key] || {}, t = needTarget(n), pend = pendingAttrs(needPend(key));
-  const usd = d.usd ? `<input data-free data-nusd value="${esc(a.usd || "")}" placeholder="dollars" inputmode="decimal" size="6">` : "";
-  const go = a.ask
-    ? `<span class="q">${esc(d.ask(t, a))}</span><button class="btn sm primary" data-nyes${pend}>Yes, ${esc(d.label.toLowerCase())}</button><button class="btn sm" data-nno>Cancel</button>`
-    : `<button class="btn sm" data-nask${pend}>${esc(d.label)}</button>`;
-  return `<div class="opts" data-nact="${esc(key)}" data-nkind="${esc(n.kind)}" data-ntarget="${esc(t)}">${a.ask ? "" : usd}${go}</div>${errPanel(a.err)}`;
-}
-
-async function runNeedAction(key, kind, target) {
-  const d = NEED_ACTS[kind], a = hst.act[key] ??= {};
-  a.err = "";
-  renderHome();
-  try {
-    await mutate({ action: d.name, params: d.usd ? { target, usd: (a.usd || "").trim() } : { target }, ask: true, pending: needPend(key), after: refreshHome, throws: true });
-    hst.act[key] = null;
-    renderHome();
-  // A refusal keeps the confirm armed and the dollars typed, so Yes sends again.
-  } catch (e) { a.err = e.message; renderHome(); }
-}
-
-// Ask first; a budget needs a number the table will take before it asks.
-function needActClick(box, t) {
-  const key = box.dataset.nact, kind = box.dataset.nkind, a = hst.act[key] ??= {};
-  if (mutating(needPend(key))) return;
-  if (t.closest("[data-nyes]")) { runNeedAction(key, kind, box.dataset.ntarget); return; }
-  if (t.closest("[data-nno]")) { a.ask = false; renderHome(); return; }
-  if (!t.closest("[data-nask]")) return;
-  if (NEED_ACTS[kind].usd && !(/^\d+(\.\d+)?$/.test((a.usd || "").trim()) && /[1-9]/.test(a.usd))) { a.err = "Give the dollars to add, such as 5 or 2.50."; renderHome(); return; }
-  a.err = ""; a.ask = true; a.usd = (a.usd || "").trim();
-  renderHome();
-}
+// The action-table row a hold's or a stopped runner's card carries, the one its text names, as an
+// actBar (actbar.js): Release the hold (`hold:<resource>`), Raise today for a runner at its budget
+// (`budget:<runner>`), which asks for the dollars.
+const NEED_ACTS = { hold: "hold-release", budget: "budget-raise" };
+const NEED_BAR = "need:";
+const needAction = (n) =>
+  `<div class="opts">${actBar(NEED_BAR + needKey(n), [NEED_ACTS[n.kind]], { target: n.id.replace(/^[a-z]+:/, "") }, refreshHome)}</div>`;
 
 // A sheet row closes on its card as on the Board form (CLOSE_HOW), through the board's write. Its
 // choice, text and error live in hst.close by row id, so a refresh redraws them (keepTyping keeps
@@ -303,8 +269,7 @@ async function queueFix(name) {
 
 // Work's lead and tail around its cards, as hub_core::home_view describes them, drawn by page.js.
 // Needs you leads, its head in the first phone screen (tests/agent-web/phone/render.mjs); a red
-// Since last night follows it, before the cards (dashboards rule 4). Decide (the day's decisions:
-// they wait on you, but not now) is shut until opened; Parked is waiting.js's.
+// Since last night follows it, before the cards (dashboards rule 4). Parked is waiting.js's.
 function homeParts() {
   const h = hst.data;
   if (!h) return [hst.err ? errPanel(hst.err) : '<div class="empty">Reading...</div>', ""];
@@ -315,12 +280,10 @@ function homeParts() {
   const sec = (id) => (h.page || []).find((s) => s.id === id);
   const draw = (s, own = "") => (s ? viewSection(s, askst.open, own) : "");
   const gone = hst.gone ? `<div class="capline muted">Ask ${esc(hst.gone)} no longer waits on you: it was answered or withdrawn.</div>` : "";
-  const d = sec("decide");
-  const decide = d ? cfold("decide", `Decide <span class="muted">${esc(d.head.count)}</span>`, `<div data-need-rows>${viewRows(opened(d.parts[0]), needUnder)}</div>`, askst.open) : "";
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
   const own = homeTable("home-prop") && VIEW_TABS.get("home-prop");
   return [errs + draw(sec("errors")) + gone + draw(sec("needs")) + (red ? night : ""),
-    decide + parkedSection() + (red ? "" : night) + draw(sec("proposals"), own ? own.html() : "") + warn(hst.prop.err)];
+    parkedSection() + (red ? "" : night) + draw(sec("proposals"), own ? own.html() : "") + warn(hst.prop.err)];
 }
 const drawWorkHome = () => paint($("home"), openingHtml("work", ...homeParts()), askst.open);
 // Session events re-render this often; keep a reply that is being typed, and a table's search
@@ -330,10 +293,7 @@ const renderHome = () => {
   const tables = [...["home-need", "home-str", "home-prop"].filter(homeTable).map((id) => VIEW_TABS.get(id)).filter(Boolean), pkd];
   const busy = tables.find((t) => t.repaint());
   if (busy) { for (const t of tables) if (t !== busy) t.redraw(); return; }
-  keepTyping("#home .kb-card", drawWorkHome);
-  // paint copies each fold's DOM state into the map before it swaps the html, so a fold a link
-  // opened is marked open again once that paint is over.
-  if (hst.unfold) { askst.open.decide = true; hst.unfold = false; }
+  abKeep(() => keepTyping("#home .kb-card", drawWorkHome));
   if (hst.scroll) { document.querySelector(`#home tr[data-key="${CSS.escape(hst.scroll)}"]`)?.scrollIntoView({ block: "center" }); hst.scroll = null; }
 };
 
@@ -351,8 +311,6 @@ $("home").addEventListener("click", (e) => {
     return;
   }
   if (e.target.dataset.tab) { setTab(e.target.dataset.tab); return; }
-  const nact = t.closest("[data-nact]");
-  if (nact) { needActClick(nact, t); return; }
   const closing = t.closest(".kb-card[data-close]");
   if (closing) {
     if (t.closest("[data-closego]")) closeSheetRow(closing.dataset.close, closing.dataset.closeproj);
@@ -360,7 +318,7 @@ $("home").addEventListener("click", (e) => {
   }
   const card = e.target.closest(".kb-card[data-t], .kb-card[data-id]");
   if (card) { answerCard(card, e).then(refreshHome); return; }
-  // A row of Needs you or Decide opens its card, a stream row its records, a record its why.
+  // A row of Needs you opens its card, a stream row its records, a record its why.
   const row = t.closest("tr[data-key]");
   if (!row || t.closest("a, button")) return;
   const k = row.dataset.key, pre = row.closest("[data-tbl], [data-need-rows]")?.dataset.tbl;
@@ -375,8 +333,6 @@ $("home").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.matches("[data-closewhy]")) { e.preventDefault(); closeSheetRow(closing.dataset.close, closing.dataset.closeproj); }
 });
 for (const ev of ["input", "change"]) $("home").addEventListener(ev, (e) => {
-  const nact = e.target.closest && e.target.closest("[data-nact]");
-  if (nact && e.target.matches("[data-nusd]")) { (hst.act[nact.dataset.nact] ??= {}).usd = e.target.value; return; }
   const closing = e.target.closest && e.target.closest(".kb-card[data-close]");
   if (!closing) return;
   const c = hst.close[closing.dataset.close] ??= {};

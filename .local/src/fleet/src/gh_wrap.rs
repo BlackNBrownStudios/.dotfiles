@@ -6,7 +6,8 @@
 //! Routed: run list|view|download, pr list|view with --json, pr checks|diff, issue list|view with
 //! --json, workflow list|view, release list|view|download, and `gh api` GETs under repos/<owner>/,
 //! when the repo's owner is known (-R, GH_REPO, the api path, or a lone github.com origin). Not
-//! routed: writes, @me, --watch, graphql, a caller that set GH_TOKEN, or no App configured.
+//! routed: writes, @me, --watch, graphql, a caller that set GH_TOKEN, no App configured, or a path
+//! the App holds no permission for ([`APP_UNREADABLE`]).
 //! A read the App's token is refused for (a permission gap: 401, 403, not accessible) reruns on the user's.
 //! A read the App's budget refuses never does by default: the human's 5000/h is not the App's overflow (it
 //! drained that bucket on 2026-12-08 PST). The App's reset goes in GH_CALLS_DIR/app-spent-<owner>-<core|graphql>
@@ -65,7 +66,9 @@ use fleet_base::ere::{Ere, Grep};
 
 use crate::gh_budget::{self, Left};
 
+mod limit;
 mod pace;
+pub use limit::limited_until;
 pub(crate) use pace::poll_gap;
 
 /// gh's stderr on a 5xx, on an empty or cut-off reply, or on a request that got no reply for a
@@ -79,6 +82,11 @@ const RATE_ERR: &str = "API rate limit (already )?exceeded|secondary rate limit|
 const PRIMARY_ERR: &str = "API rate limit (already )?exceeded";
 /// A refused App token: uninstalled, revoked, a missing permission.
 const DENIED_ERR: &str = "HTTP 40[13]|Bad credentials|not accessible by integration";
+/// `gh api` paths the App holds no permission for (self-hosted runners need Administration), so they go
+/// on the user's token at once. Routed, every one was refused (user:app-denied), and while the App backed
+/// off it waited and exited 75 for a budget it never spends: mac-mini's runner read in the ansible play
+/// sat 29 minutes and failed the run (hc-2568, 2026-12-31).
+const APP_UNREADABLE: &[&str] = &["actions/runners"];
 /// The programs whose reads spend the reserve: a gate, a merge, the night. A read with one of them
 /// anywhere above it (through timeout, bash -c or xargs) goes through; every other read waits. A list
 /// of who waits let each new script spend the reserve: ci-cost.py took it to 14 on 2026-11-17.
@@ -413,6 +421,13 @@ fn api_repo(n: &Named) -> Option<String> {
         return None;
     }
     let path = n.path.strip_prefix('/').unwrap_or(&n.path);
+    let bare = path.split('?').next().unwrap_or("");
+    if APP_UNREADABLE
+        .iter()
+        .any(|u| bare.ends_with(u) || bare.contains(&format!("{u}/")))
+    {
+        return None;
+    }
     if path.starts_with("repos/{owner}/") || path.starts_with("repos/:owner/") {
         // gh fills these from GH_REPO, else the directory
         Some(n.repo.clone())
@@ -1207,6 +1222,18 @@ pub(crate) fn user_left(dir: &Path) -> Option<Left> {
     gh_budget::user_left(&real, dir, Knobs::from_env().budget_stale_s)
 }
 
+/// GH_CALLS_DIR, else gh-calls under XDG_STATE_HOME or HOME's .local/state: where the wrapper keeps its log and marks.
+fn calls_dir_of(home: &str) -> PathBuf {
+    crate::env_set("GH_CALLS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            crate::env_set("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(format!("{home}/.local/state")))
+                .join("gh-calls")
+        })
+}
+
 /// gh's `main`: every argument is the real gh's.
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args_os()
@@ -1238,14 +1265,7 @@ pub fn main() -> i32 {
         eprintln!("gh: no gh on PATH besides this wrapper ({shown})");
         return 127;
     };
-    let calls_dir = crate::env_set("GH_CALLS_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            crate::env_set("XDG_STATE_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(format!("{home}/.local/state")))
-                .join("gh-calls")
-        });
+    let calls_dir = calls_dir_of(&home);
     let k = Knobs::from_env();
     let mut gh = Gh {
         rpause: k.rate_pause_s,
@@ -1413,6 +1433,18 @@ mod tests {
             Some("acme")
         );
         assert_eq!(route_owner(&v("api repos/acme/x/runs -f a=b")), None);
+        assert_eq!(
+            route_owner(&v("api repos/acme/x/actions/runners?name=mac-mini-mac")),
+            None
+        );
+        assert_eq!(
+            route_owner(&v("api repos/acme/x/actions/runners/7/labels")),
+            None
+        );
+        assert_eq!(
+            route_owner(&v("api repos/acme/x/actions/runs")).as_deref(),
+            Some("acme")
+        );
         assert_eq!(
             route_owner(&v("pr checks https://github.com/acme/x/pull/5")).as_deref(),
             Some("acme")

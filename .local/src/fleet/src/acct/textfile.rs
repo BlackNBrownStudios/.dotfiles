@@ -61,10 +61,18 @@ pub fn textfile(rows: &[Value], fleet: &Value) -> String {
         ("claude_account_resets_timestamp_seconds", "resets"),
         ("claude_account_run_out_timestamp_seconds", "run_out"),
         ("claude_account_live_sessions", "live"),
-        ("claude_account_working_cost", "working_cost"),
     ] {
         key_series(&mut out, rows, metric, key);
     }
+    // the measured session rate divides by this series (fetch.rs `rate_query`), so a count short of
+    // a machine is no sample: it would read as fewer sessions burning the same week
+    series(&mut out, rows, "claude_account_working_cost", &|r| {
+        if is_null(r.at("count_gap")) {
+            r.at("working_cost").clone()
+        } else {
+            Value::Null
+        }
+    });
     paced_series(&mut out, rows);
     fleet_series(&mut out, fleet);
     key_series(&mut out, rows, "claude_account_cost_24h_usd", "usd_24h");
