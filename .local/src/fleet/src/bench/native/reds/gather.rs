@@ -6,6 +6,7 @@
 use super::super::io::{self, Cache};
 use super::super::{conf, reads};
 use super::{hold, live};
+use crate::bench::causes::Cause;
 use crate::bench::{board, reds, routes, watch};
 use crate::triage_files::{fresh, SPENT_STALE_MIN};
 use fleet_base::ere::Ere;
@@ -152,6 +153,16 @@ fn board_rows(cache: &Cache) -> Result<Vec<String>, ()> {
     }
 }
 
+/// Triage's patience with a closed fix, from triage's settings.
+fn proves(now: i64) -> Result<Cause, String> {
+    Ok(Cause::patience(
+        now,
+        conf::whole("TRIAGE_WATCH_AFTER")?,
+        conf::whole("TRIAGE_PROVES_MAX")?,
+        conf::whole("TRIAGE_PROVES_DAYS")? * 86400,
+    ))
+}
+
 /// reds_json: each red fix's row, then each merged cleanup's (src/bench/reds.rs rows), and whether
 /// a read was partial: a cleanup hold or the board could not be read, so a red that hold should key
 /// may be missing from live (a fix can read fixed while its red is not gone) and a miss its board
@@ -209,7 +220,7 @@ pub fn reds_json(cache: &Cache, now: i64, days: i64) -> Result<(Vec<Value>, bool
         moved,
         rowed: reds::rowed(&rowed),
         seen: seen(now),
-        patience: conf::whole("TRIAGE_WATCH_AFTER").map_err(fail)? as f64,
+        proves: proves(now).map_err(fail)?,
         now: now as f64,
         hold_s: (conf::whole("HOLD_HOURS").map_err(fail)? * 3600) as f64,
         samples: conf::whole("REDS_ETA_SAMPLES").map_err(fail)? as f64,

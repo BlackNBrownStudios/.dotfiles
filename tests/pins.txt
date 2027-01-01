@@ -63,7 +63,8 @@ tests/integ/dotfiles_autopull.bash  integ/dotfiles_autopull.bats integ/dotfiles_
 .local/bin/fleet-bootstrap  unit/fleet_bootstrap.bats integ/tree_scans.bats unit/fleet_agent.bats unit/dotfiles_repos_owner.bats !integ/install_apply_dotfiles.bats !integ/agent_ask/agent_ask_blockers.bats !unit/install_rust_tools.bats
 # Why: #7656 changed main-bins.yml's download step, its PR ran no test of it, and every queued PR failed on it (ar-12590); ci_gate.bats failed 3 PRs in the queue the same way (2026-12-30).
 # fail_before.bats runs the image job's steps from tests.yml: #7194 and #7461 broke it (ar-13158).
-.github/  unit/artifact_download_action.bats unit/ci_gate.bats unit/fail_before.bats
+# ci_front_inputs.bats and pr_ci.bats read the upload steps of tests.yml: #8173 added one and only the merge queue ran them (run 53130181140, ar-13238).
+.github/  unit/artifact_download_action.bats unit/ci_gate.bats unit/fail_before.bats unit/ci_front_inputs.bats unit/pr_ci.bats
 # Why: fleet_stages.bats reads the reasons in bucket.rs; it failed 3 PRs only in the merge queue (2026-12-30).
 .local/src/fleet/src/sessions/  unit/fleet_stages.bats
 # Why: #7757 cut the triage ops from ops.rs while triage.sh still called them; its PR ran no triage test, and it failed the merge queue twice (run 52893459916, ar-12255).
