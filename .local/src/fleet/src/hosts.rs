@@ -200,7 +200,7 @@ impl Cfg {
 /// The home-config checkout project-map names, the roster's home. None when no map names one; a
 /// malformed map says so on stderr (project-map's own warning).
 pub fn inventory_repo() -> Option<String> {
-    let reg = project_map::Registry::load()?;
+    let reg = project_map::Registry::from_path(&crate::map_path())?;
     reg.repo_path("home-config")
         .filter(|p| !p.is_empty())
         .map(str::to_string)
