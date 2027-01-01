@@ -27,9 +27,11 @@ EOF
   chmod +x "$SANDBOX/bin/agent-queue"
   # dotfiles-autopull --passes: 3. --now <dir>: logs its call, fetches when <dir> has a remote, and fast-forwards
   # <dir> to $SANDBOX/pull.to when that is set, except in the first $SANDBOX/holds passes (a cut build held it).
+  # --gh-held: the epoch in $SANDBOX/gh.until, when a test set one.
   cat > "$SANDBOX/bin/dotfiles-autopull" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = --passes ] && { echo 3; exit 0; }
+[ "$1" = --gh-held ] && { cat "$SANDBOX/gh.until" 2>/dev/null; exit 0; }
 echo "$*" >> "$SANDBOX/pulls"
 [ -z "$(git -C "$2" remote)" ] || git -C "$2" fetch -q
 [ "$(wc -l < "$SANDBOX/pulls")" -gt "$(cat "$SANDBOX/holds" 2>/dev/null || echo 0)" ] || exit 0
@@ -130,6 +132,37 @@ task() { printf 'Run the step.\n%s#42 (merge %s) left this step for once its cha
   assert_output --partial 'FAILED: the change is not live on state'
   assert [ ! -e "$CHECKOUT/ran.txt" ]
   assert_equal "$(wc -l < "$SANDBOX/pulls")" 3
+}
+
+# #8215's step ran its 5 passes in 7 minutes of one rate limit that autopull had the end of, and failed into a session.
+@test "a stowed checkout GitHub's rate limit holds behind the merge waits for the limit's end, and that pass is not counted" {
+  tip=$(upstream)
+  echo "$tip" > "$SANDBOX/pull.to"
+  # the limit's pass and two cut builds' after it: one pass more than --passes, were the limit's counted
+  echo 3 > "$SANDBOX/holds"
+  echo $(($(date +%s) + 1200)) > "$SANDBOX/gh.until"
+  # sleep: logs its seconds, and the limit has ended
+  printf '#!/usr/bin/env bash\necho "$1" >> "$SANDBOX/sleeps"\nrm -f "$SANDBOX/gh.until"\n' > "$SANDBOX/bin/sleep"
+  chmod +x "$SANDBOX/bin/sleep"
+  task 'touch ran.txt' "$tip"
+  run "$STEP_BIN" after-deploy-42-x
+  assert_success
+  assert [ -e "$CHECKOUT/ran.txt" ]
+  assert_output --partial "held by GitHub's rate limit until "
+  assert_equal "$(wc -l < "$SANDBOX/pulls")" 4
+  assert_equal "$(wc -l < "$SANDBOX/sleeps")" 1
+  assert [ "$(cat "$SANDBOX/sleeps")" -gt 1000 ]
+  assert [ "$(cat "$SANDBOX/sleeps")" -le 1200 ]
+  # NEGATIVE CONTROL: a limit that ends past the hour is not waited for, and no further pass runs
+  rm "$SANDBOX/pulls" "$SANDBOX/sleeps" "$CHECKOUT/ran.txt"
+  git -C "$CHECKOUT" reset -q --hard "$MERGE"
+  echo $(($(date +%s) + 7200)) > "$SANDBOX/gh.until"
+  run "$STEP_BIN" after-deploy-42-x
+  assert_failure 1
+  assert_output --partial 'past the time this step waits to'
+  assert [ ! -e "$CHECKOUT/ran.txt" ]
+  assert [ ! -e "$SANDBOX/sleeps" ]
+  assert_equal "$(wc -l < "$SANDBOX/pulls")" 1
 }
 
 # ar-10657: a command step of a repo that is not stowed was a session, home-config's and platform's included.

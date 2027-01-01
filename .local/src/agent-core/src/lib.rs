@@ -37,6 +37,7 @@ pub mod forge;
 #[cfg(any(test, feature = "git_fixture"))]
 pub mod git_fixture;
 pub mod heap;
+pub mod host;
 pub mod launch_ready;
 pub mod lines;
 pub mod live;
@@ -52,7 +53,6 @@ pub mod priority;
 pub mod procmap;
 pub mod prom;
 pub mod rows;
-#[cfg(any(test, feature = "scratch"))]
 pub mod scratch;
 pub mod seglog;
 pub mod send;

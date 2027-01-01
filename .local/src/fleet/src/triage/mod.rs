@@ -141,7 +141,7 @@ fn add(text: &str, detail: &str, reason: &str, cause: &str) -> Result<String, i3
         WRITER
     };
     match run(&notes(&args), Some(name), false) {
-        (0, out) => improve::added_id(&out).ok_or_else(|| {
+        (0, out) => agent_core::sheet_rows::printed_id(&out).ok_or_else(|| {
             fleet_base::call::say(
                 WRITER,
                 "improve: the row was added but notes printed no id, so nothing claims it",
