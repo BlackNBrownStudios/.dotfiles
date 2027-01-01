@@ -378,9 +378,7 @@ impl St {
     /// ask an LLM (20 s), and another start must not wait on it.
     fn lock_item(&mut self) -> Result<(), i32> {
         let a = &mut self.a;
-        if a.harness.is_empty()
-            && a.model.is_empty()
-            && sys::show(&a.item).is_some_and(|it| super::routing::cloud_routed(&it))
+        if a.harness.is_empty() && a.model.is_empty() && super::stage_worker::cloud_routed(&a.item)
         {
             a.harness = "claude-cloud".into();
         }
@@ -388,8 +386,7 @@ impl St {
         self.verdict = if !given.is_empty() {
             json::parse(&given).unwrap_or(Value::Null)
         } else if a.model.is_empty() {
-            let floor = crate::dispatch_constants::DISPATCH_LANE_FLOOR;
-            super::lanepick::pick(&a.item, &a.harness, floor).unwrap_or(Value::Null)
+            super::lanepick::pick(&a.item, &a.harness).unwrap_or(Value::Null)
         } else {
             Value::Null
         };
@@ -434,6 +431,7 @@ impl St {
                 return Err(rc);
             }
         }
+        self.lay_worker()?;
         if !self.a.resume.is_empty() {
             let rh = key_text(&self.it, "agent");
             self.rh = if rh.is_empty() || rh == "claude" {
@@ -445,6 +443,28 @@ impl St {
         self.a.project = key_text(&self.it, "project");
         if self.a.area.is_empty() {
             self.a.area = key_text(&self.it, "area");
+        }
+        Ok(())
+    }
+
+    /// The worker of the item's stage, laid on it (stage_worker.rs): a resume takes its effort and role
+    /// alone, and the human's own conversation none of it. A definition that does not load starts nothing.
+    fn lay_worker(&mut self) -> Result<(), i32> {
+        let resume = &self.a.resume;
+        let laid = if resume.is_empty() {
+            super::stage_worker::lay(&self.it, &self.a.harness)
+        } else if claude_start::is_humans(&self.it, resume) {
+            return Ok(());
+        } else {
+            super::stage_worker::lay_resumed(&self.it)
+        };
+        match laid {
+            Ok(it) => self.it = it,
+            Err(why) => {
+                self.item_lock = None;
+                let item = &self.a.item;
+                return Err(refuse(2, &format!("{item} does not start: {why}")));
+            }
         }
         Ok(())
     }
@@ -555,21 +575,13 @@ impl St {
     /// fleet item resumed records resume, which caller.rs reads as a session (it trusts only hand as
     /// the human); fleet_started (ar-11643) keeps the model pin for run, hand, ask and resume alike.
     fn resume_origin(&mut self) -> String {
-        let told = env("START_ORIGIN");
-        self.origin = if told.is_empty() {
-            "resume".into()
-        } else {
-            told.clone()
-        };
         let kept = key_text(&self.it, "origin");
         if kept.is_empty() {
             self.agent_work = false;
         }
-        if told.is_empty() && matches!(kept.as_str(), "" | "scratch" | "hand") {
-            kept
-        } else {
-            self.origin.clone()
-        }
+        let recorded;
+        (self.origin, recorded) = resumed_origin(&env("START_ORIGIN"), &kept);
+        recorded
     }
 
     /// The resumed conversation's launch: claude's own resume, or a gateway harness's thread with its
@@ -848,6 +860,14 @@ impl St {
     }
 }
 
+/// A resume's origin, and the one its item records: TOLD is what the caller names, KEPT what the item has.
+fn resumed_origin(told: &str, kept: &str) -> (String, String) {
+    let origin = if told.is_empty() { "resume" } else { told };
+    let own = told.is_empty() && matches!(kept, "" | "scratch" | "hand");
+    let recorded = if own { kept } else { origin };
+    (origin.to_string(), recorded.to_string())
+}
+
 /// The --brief start's checks, and its brief: the file's text, its trailing newlines cut.
 fn brief_text(a: &Args) -> Result<String, i32> {
     if !a.resume.is_empty() || !a.item.is_empty() {
@@ -899,7 +919,9 @@ fn row_lane(prof: &str, project: &str, lane: &str, key: &str) -> Result<String, 
 
 #[cfg(test)]
 mod tests {
+    use super::super::place::tests::table;
     use super::*;
+    use fleet_base::test_util::calls::Script;
     use fleet_base::test_util::Scratch;
 
     #[test]
@@ -1012,6 +1034,105 @@ mod tests {
         }
         fs::write(&file, "\n").unwrap();
         assert_eq!(brief_text(&ok), Err(2), "an empty brief");
+    }
+
+    #[test]
+    fn a_resume_records_resume_only_on_a_fleet_item_unless_the_caller_names_an_origin() {
+        let recorded = |told, kept| resumed_origin(told, kept).1;
+        for own in ["", "scratch", "hand"] {
+            assert_eq!(recorded("", own), own, "the human's own keeps its origin");
+            assert_eq!(recorded("restore", own), "restore");
+        }
+        for fleet in ["run", "ask", "resume"] {
+            assert_eq!(recorded("", fleet), "resume", "{fleet}");
+        }
+        // The started event names a resume whatever the item keeps.
+        assert_eq!(resumed_origin("", "scratch").0, "resume");
+        assert_eq!(resumed_origin("restore", "").0, "restore");
+    }
+
+    #[test]
+    fn a_start_runs_its_workers_model_as_no_pin_and_a_bad_definition_starts_nothing() {
+        use super::super::stage_worker::tests::{tree, BUILD};
+        let haiku = [("builder", "floor", "-"), ("builder", "model", "haiku")];
+        let start = |edits: &[(&str, &str, &str)], a: Args, item: &str| {
+            let _held = tree(edits, BUILD);
+            let mut st = St::new(a, table());
+            st.it = fleet_base::json::parse(item).unwrap();
+            st.lay_worker()?;
+            st.claude_model();
+            Ok::<_, i32>((st.a.model, st.pin))
+        };
+        let (new, own) = (r#"{"slug":"x"}"#, r#"{"slug":"x","model":"opus"}"#);
+        let none = Args::default;
+        assert_eq!(start(&haiku, none(), new), Ok(("haiku".into(), false)));
+        // the item's own model and --model win, each a pin
+        assert_eq!(start(&haiku, none(), own), Ok(("opus".into(), true)));
+        let asked = Args {
+            model: "sonnet".into(),
+            ..none()
+        };
+        assert_eq!(start(&haiku, asked, new), Ok(("sonnet".into(), true)));
+        let bad = [("builder", "harness", "nope")];
+        assert_eq!(start(&bad, none(), new), Err(2));
+        // the human's own conversation reopens whatever the definition says
+        let resume = Args {
+            resume: "sid".into(),
+            ..none()
+        };
+        assert!(start(&bad, resume, r#"{"slug":"x","origin":"scratch"}"#).is_ok());
+    }
+
+    #[test]
+    fn a_new_session_goes_to_the_declared_agent_world_and_only_a_resume_names_its_server() {
+        let pick = |a: Args, world: &str| {
+            let s = Script::new();
+            s.ok("tmux-world agents", world);
+            let mut st = St::new(a, table());
+            let rc = st.pick_server();
+            (rc, st.a.server, s.count("tmux-world agents"))
+        };
+        let server = Args {
+            server: "hub".into(),
+            ..Args::default()
+        };
+        assert_eq!(pick(Args::default(), "lab\n"), (Ok(()), "lab".into(), 1));
+        assert_eq!(pick(server.clone(), "lab\n").0, Err(2));
+        // No world declares @agents: refused, never guessed.
+        assert_eq!(pick(Args::default(), "").0, Err(1));
+        // NEGATIVE CONTROL: a resume goes back to the server it names, and the world is not asked.
+        let resume = Args {
+            resume: "sid".into(),
+            ..server
+        };
+        assert_eq!(pick(resume, "lab\n"), (Ok(()), "hub".into(), 0));
+    }
+
+    #[test]
+    fn a_start_that_names_no_launch_is_refused_and_opens_nothing() {
+        let s = Script::new();
+        s.ok("tmux-world agents", "lab\n");
+        let row = Args {
+            project: "p".into(),
+            key: "ar-1".into(),
+            ..Args::default()
+        };
+        assert_eq!(St::new(row, table()).run(), Err(2));
+        // A resume with no session to open, and one that names a row.
+        let resume = Args {
+            resume: "sid".into(),
+            cwd: "/".into(),
+            ..Args::default()
+        };
+        let checks = |a: Args| St::new(a, table()).resume_checks();
+        assert_eq!(checks(resume.clone()), Err(2));
+        let named = Args {
+            session: "s".into(),
+            key: "ar-1".into(),
+            ..resume
+        };
+        assert_eq!(checks(named), Err(2));
+        assert_eq!(s.log(), ["tmux-world agents"], "nothing else ran");
     }
 
     #[test]

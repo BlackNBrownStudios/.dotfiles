@@ -363,6 +363,7 @@ pub fn verb(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     fn js(t: &str) -> Value {
         json::parse(t).unwrap()
@@ -382,6 +383,19 @@ mod tests {
             flow(&l).to_json(),
             r#"{"added_1h":1,"started_1h":null,"done_1h":4,"added_6h":2,"started_6h":null,"done_6h":5,"added_24h":3,"started_24h":null,"done_24h":6,"failed_24h":7}"#
         );
+    }
+
+    /// An unread record leaves its keys out of the document, never 0 (ar-5886).
+    #[test]
+    fn a_record_that_does_not_read_gives_no_document() {
+        let s = Script::new();
+        s.on("notes log --steps", 1, r#"{"steps":[]}"#, "")
+            .ok("notes log --steps", "torn{")
+            .ok("notes log --steps", r#"{"steps":[]}"#);
+        let read = || read_json(&["notes", "log", "--steps", "--json"]);
+        assert_eq!((read(), read()), (None, None));
+        // NEGATIVE CONTROL: one that reads
+        assert_eq!(read(), Some(js(r#"{"steps":[]}"#)));
     }
 
     #[test]

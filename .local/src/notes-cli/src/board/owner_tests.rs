@@ -1,5 +1,6 @@
 use super::tests::sheet;
 use super::*;
+use agent_core::day;
 
 // An `#owner/` tag is the feed's `owner`, the human's on a row with none. The section is the sheet's, whoever owns the row. `unbriefed` and the agent
 // count are the agent-owned rows'.
@@ -12,7 +13,7 @@ fn the_feed_owner_is_the_rows_owner_tag_else_the_human() {
              - [ ] decide(x): the human's call #high <!-- id:dm-2 -->\n\
              - [ ] fix(y): handed back #high #owner/human <!-- id:dm-3 -->\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let today = day::new(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let got: Vec<(Option<&str>, Option<&str>)> = rows
         .iter()

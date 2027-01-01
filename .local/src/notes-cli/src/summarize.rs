@@ -2,7 +2,7 @@
 //!
 //! Dedup-safe: the continuous log is the source of truth — if it already contains
 //! a `### YYYY-MM-DD` entry we skip (unless `--force`). Missing notes and empty
-//! extractions WARN loudly instead of failing silently (the old Python bug).
+//! extractions WARN loudly instead of failing silently.
 
 use crate::config::Profile;
 use crate::md;

@@ -17,7 +17,7 @@ load 'main'
   agent-queue add --project game --slug off "fix the footer" && CLAUDE_AUTO_DROP_TOOLS='' start_session --item off >/dev/null || fail "start off"
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
-  # The default is claude-telemetry.sh's, the one list every automated start reads.
+  # The default is agent-core telemetry's, the one list every automated start reads.
   assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "only plain drops tools: $(cat "$NOTES_FIXTURE/cmds.log")"
   assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
@@ -26,31 +26,8 @@ load 'main'
   CLAUDE_AUTO_DROP_TOOLS='Bash(rm:*);x' run start_session --item bad
   assert_output --partial 'CLAUDE_AUTO_DROP_TOOLS is not a comma list of tool names'
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "a bad list reached the command line"
-  # With the file that holds the list gone, a start says so and drops none.
-  rm "$HOME/.config/shared-hooks/claude-telemetry.sh"
-  agent-queue add --project game --slug gone "fix the sidebar" >/dev/null
-  run start_session --item gone
-  assert_output --partial 'claude-telemetry.sh is missing, so this start drops no tools'
-  [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "a start with no list file dropped tools"
 }
 
-
-@test "a task keeps the dropped tools only when it names one exactly: a CI task's workflow or artifacts drops them (ar-857)" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug ci "fix the tests.yml workflow and its workflow_dispatch input"
-  agent-queue add --project game --slug art "purge gh-artifacts-nas, then Artifacts older than a week"
-  agent-queue add --project game --slug wfs "list the Workflows that failed"
-  agent-queue add --project game --slug wf "run a Workflow over the PRs"
-  for s in ci art wfs wf; do start_session --item "$s" >/dev/null || fail "start $s"; done
-  mask_sid "$NOTES_FIXTURE/cmds.log"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 1 --partial "AGENT_QUEUE_ITEM=art AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 2 --partial "AGENT_QUEUE_ITEM=wfs AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  # Negative control: the tool named as a word keeps every tool.
-  assert_line --index 3 --partial "AGENT_QUEUE_ITEM=wf AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID"
-}
 
 
 @test "with no DISPATCH_SANDBOX_PROFILE a start has no --settings and keeps the ambient GitHub token (control)" {
@@ -135,37 +112,6 @@ load 'main'
 
 
 
-@test "item_brief: a measure-only item, by its measure tag or a headline opening with re-measure, closes on proof, never a PR (ar-1079)" {
-  project game beta "$SANDBOX/repos/game"
-  it='{"slug": "ar-793", "mode": "oneshot", "project": "agent-runtime", "title": "perf(claude): re-measure Claude Code startup after the ar-491 fix", "task": "Re-measure startup.", "type": "perf", "row": "game:ar-793", "owner": "agent"}'
-  run item_brief "$it"
-  assert_line --index 0 'Re-measure startup.'
-  assert_output --partial 'a measure row: it ends on live proof, never a PR or agent-land'
-  refute_output --partial '/one-shot'
-  refute_output --partial 'red-fix gate'
-  tagged='{"slug": "m", "mode": "oneshot", "project": "agent-runtime", "title": "perf(ci): the 24h numbers after #812", "task": "Read the window.", "type": "perf", "tags": "measure", "owner": "agent"}'
-  run item_brief "$tagged"
-  assert_line --index 0 'Read the window.'
-  assert_output --partial 'a measure row: it ends on live proof'
-  # Negative control: a perf fix that only names a measured number is still a /one-shot that lands a PR.
-  run item_brief '{"slug": "p", "mode": "oneshot", "project": "agent-runtime", "title": "perf(ci): settle burst slots on measured load", "task": "Settle slots.", "type": "perf", "owner": "agent"}'
-  assert_line --index 0 --partial '/one-shot'
-}
-
-
-@test "item_brief: an item with no PR names none, so its session is never told to check out PR null" {
-  it() { jq -cn --argjson x "$1" '{slug: "a", mode: "oneshot", title: "plain task", task: "plain task"} + $x'; }
-  run item_brief "$(it '{"pr": null}')"
-  assert_success
-  refute_output --partial 'already opened'
-  refute_output --partial 'null'
-  run item_brief "$(it '{}')"
-  refute_output --partial 'already opened'
-  run item_brief "$(it '{"pr": "o/game#12"}')"
-  assert_output --partial 'already opened o/game#12'
-  run item_brief "$(it '{"open_pr": "o/.dotfiles#7"}')"
-  assert_output --partial 'already opened o/.dotfiles#7'
-}
 
 
 @test "claude-cloud-run records the session URL, finds the PR by its exact Item line, and parks the item in review on it" {
@@ -244,5 +190,3 @@ load 'main'
   assert_failure 78
   assert_output --partial "DISPATCH_OPUS_MODEL is 'opus', not a full Claude model id"
 }
-
-

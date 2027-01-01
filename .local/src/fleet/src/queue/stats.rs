@@ -27,19 +27,26 @@ use super::lists::{self, How, Sel};
 use super::reads::{print, setting};
 use super::store::ACTIVE;
 use crate::text::or_none;
-use agent_core::priority;
+use agent_core::{audit, priority};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::fs;
 use std::process::{Command, Stdio};
 
-/// Whether `tag` is a gate on an event, not a predecessor (an ask, PR, nightly, rbw or hold gate in
+/// Whether `tag` is a gate on an event, not a predecessor (an ask, PR, nightly, ci, rbw or hold gate in
 /// either spelling): such an item's ready time is not its handoff.
 fn event_gate(tag: &str) -> bool {
     use crate::queue::gatetag::Gate;
     matches!(
         Gate::parse(tag),
-        Some(Gate::Ask(_) | Gate::Pr(_) | Gate::Nightly(_) | Gate::Rbw(_) | Gate::Hold(_))
+        Some(
+            Gate::Ask(_)
+                | Gate::Pr(_)
+                | Gate::Nightly(_)
+                | Gate::Ci(_)
+                | Gate::Rbw(_)
+                | Gate::Hold(_)
+        )
     )
 }
 
@@ -344,8 +351,8 @@ struct Off {
 
 /// A record's text, "" when it is missing; one that cannot be read is named, so its minutes stay
 /// the chain's.
-fn record_text(path: &std::path::Path, what: &str) -> String {
-    match fs::read_to_string(path) {
+fn record_text(path: &std::path::Path, text: std::io::Result<String>, what: &str) -> String {
+    match text {
         Ok(text) => text,
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
@@ -362,13 +369,11 @@ fn record_text(path: &std::path::Path, what: &str) -> String {
 /// The pace spans of fleet-dispatch's passes.jsonl (pace_spans) and the stop hold spans of the audit
 /// log (hold_spans). A missing record takes nothing out, so every minute counts as the chain's.
 fn off_record() -> Off {
-    let passes = record_text(
-        &crate::proof::Env::from_env()
-            .state_dir
-            .join("fleet-dispatch/passes.jsonl"),
-        "the weekly pace",
-    );
-    let audit = record_text(&agent_core::audit::path(), "a dispatch hold");
+    let passes = crate::proof::Env::from_env()
+        .state_dir
+        .join("fleet-dispatch/passes.jsonl");
+    let passes = record_text(&passes, fs::read_to_string(&passes), "the weekly pace");
+    let audit = record_text(&audit::path(), audit::read(), "a dispatch hold");
     let now = clock::now_f64() as i64;
     Off {
         paced: pace_spans(&passes, now),

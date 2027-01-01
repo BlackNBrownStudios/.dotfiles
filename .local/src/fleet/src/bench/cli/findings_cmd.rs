@@ -45,7 +45,7 @@ fn op_run(c: &Call) -> Result<(), Fail> {
     let (l, prior) = match evaluated {
         Ok(x) => x,
         Err(e) => {
-            agent_core::settings::say("fleet-bench", &e);
+            crate::bench::routes::say(&e);
             return Ok(());
         }
     };
@@ -77,7 +77,7 @@ fn op_run(c: &Call) -> Result<(), Fail> {
 }
 
 fn say(m: &str) {
-    agent_core::settings::say("fleet-bench", &format!("findings: {m}"));
+    crate::bench::routes::say(&format!("findings: {m}"));
 }
 
 /// Says on stderr which rules an unread source turned off; whether Prometheus was read at all.

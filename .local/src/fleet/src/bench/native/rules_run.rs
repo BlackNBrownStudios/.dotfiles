@@ -351,7 +351,7 @@ pub(super) fn read(mode: &str) -> i32 {
     0
 }
 
-/// `fleet-bench rules`. The plain and `--json` reads are kept answers, which the bash entry holds.
+/// `fleet-bench rules`. The plain and `--json` reads are kept answers (kept_run.rs).
 pub(super) fn verb(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         None | Some("--json" | "--live") => super::kept_run::kept("rules", args),

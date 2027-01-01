@@ -58,16 +58,10 @@ pub(crate) mod id_rows;
 
 /// THE board — one file, one address, the same for every org.
 ///
-/// This used to derive from the profile's own `project_index`, which made a cross-org artifact
-/// have a per-org address. Two things went wrong at once and neither was visible: `write()`
-/// resolved the ACTIVE profile, so the aggregate landed wherever the current org happened to
-/// point (personal, in practice) and `notes --profile bnb today` silently rewrote personal's
-/// file; while `ensure_footer` used the PER-PROFILE address, so every non-active org's daily
-/// note linked a `board.md` that had never been written there. Verified on disk: one board
-/// existed, and bnb's note carried a dangling `Board: [[projects/board]]`.
+/// It is anchored to the vault, never derived from a profile: with a per-profile address
+/// `write()` would land the aggregate in the active org while `ensure_footer` linked each
+/// other org's note to a `board.md` nobody wrote.
 ///
-/// Anchoring to the vault removes the disagreement by construction — there is no longer a
-/// per-profile answer for the two sides to differ on.
 pub fn board_path(p: &Profile) -> Option<PathBuf> {
     Some(p.board.clone())
 }
@@ -76,7 +70,7 @@ pub fn board_path(p: &Profile) -> Option<PathBuf> {
 ///
 /// Same argument `board_path` makes above: one address, identical on every profile. A second
 /// config key would be a second thing to get wrong, and two surfaces that disagree about
-/// where the agent lane lives is exactly the bug that left orgs linking a board nobody wrote.
+/// where the agent lane lives would leave an org linking a board nobody writes.
 pub fn agent_board_path(p: &Profile) -> Option<PathBuf> {
     Some(p.board.with_file_name("agent-board.md"))
 }
@@ -324,7 +318,7 @@ pub fn write(log: &Logger) -> Result<Option<PathBuf>> {
 /// Render + write ONE board. Two lanes, one renderer, so `board.md` and `agent-board.md` cannot
 /// disagree about what a project's list holds.
 /// Both are `generated: true`: every host regenerates them, so store-sync's `derived` driver keeps one
-/// side's copy whole instead of stopping the sync on a text conflict (ar-6890).
+/// side's copy whole instead of stopping the sync on a text conflict.
 fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf> {
     let mut s = board_head(lane);
 
@@ -484,6 +478,11 @@ struct FeedRow {
     /// detail line, and not exempt ([`crate::projects::needs_brief`], doctor's `no brief`).
     /// False on every other lane and on a closed row.
     unbriefed: bool,
+    /// Why the agent board's ready check ([`project_tasks::unready`]) would refuse this open agent row, one
+    /// reason per rule it fails: what `kblab item where` reports, so no reader keeps a copy of the rules.
+    /// Absent when it is ready, on every other lane and on a closed row.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unready: Vec<String>,
     /// The slug of the row's `#why/<slug>`: why it has its priority, one of
     /// `priority-reasons.tsv`. None for a row with no reason.
     prio_why: Option<String>,
@@ -877,6 +876,15 @@ fn unbriefed(owner: Option<Lane>, line: &str, details: &[String]) -> bool {
         && crate::projects::needs_brief(line, details)
 }
 
+/// Why the ready check refuses an open agent-owned row; empty on any other row.
+fn unready(owner: Option<Lane>, line: &str, details: &[String]) -> Vec<String> {
+    if owner == Some(Lane::Agent) && md::is_open_task(line) {
+        project_tasks::unready(line, details)
+    } else {
+        Vec::new()
+    }
+}
+
 /// The sheet section a sheet row sits in: `done` once checked, else its open section.
 fn sheet_section(line: &str) -> &'static str {
     if md::is_checked(line) {
@@ -900,7 +908,6 @@ fn feed_row(
     details: Vec<String>,
     today: chrono::NaiveDate,
 ) -> FeedRow {
-    let words: Vec<&str> = md::PRIORITIES.iter().map(|(w, _, _)| *w).collect();
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
     let cased = md::find_hashtags_cased(head);
     let all: Vec<String> = cased.iter().map(|t| t.to_lowercase()).collect();
@@ -913,7 +920,7 @@ fn feed_row(
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
         .zip(cased)
-        .filter(|(t, _)| !words.contains(&t.as_str()) && !is_field_tag(t))
+        .filter(|(t, _)| !md::is_priority(t) && !is_field_tag(t))
         .unzip();
     let rank = crate::rank::aimed(line, today, o.aim);
     FeedRow {
@@ -930,6 +937,7 @@ fn feed_row(
         ask,
         tags_cased,
         unbriefed: unbriefed(o.owner, line, &details),
+        unready: unready(o.owner, line, &details),
         details,
         automation: true,
         untriaged: md::task_priority(line).is_none(),

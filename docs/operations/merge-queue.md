@@ -24,6 +24,16 @@ What to do when PRs stop merging into `main` of a GitHub repo with a merge queue
 | no job has been created | GitHub has not started the run | check for a GitHub Actions incident; with one open, `kblab land merge <pr> --outage` is the path |
 | `bypass: ON` with nobody merging | a forced run was killed before it could close it | the human runs `kblab land unjam --close --repo BlackNBrownStudios/.dotfiles` |
 
+## First in line
+
+An urgent item's PR goes to the front of the queue and is still tested there. Nothing is asked and there is no flag: `kblab land merge` reads the item's `priority:`, and [priority.md](../../.local/src/docs/priority.md) says what may be urgent. The landing prints `merge: queued first (urgent)` and the item keeps `queued_first: <head>`.
+
+- A PR that is queued already when its item turns urgent: run `kblab land merge <pr> --item <slug>` again. It takes the PR out and puts it back first. Another run moves nothing.
+- It keeps its place when it is first already, when GitHub will not let it go (it is being merged), or while `main` reads red on a test the PR does not fix: at the front it would fail on that test.
+- When GitHub refuses the jump, as it does while a required check is pending, the landing says so and queues the PR as any other.
+- Each jump restarts the builds in flight, up to 5 PRs at about 15 minutes each. Why urgent stays rare: if most PRs jump, none is first.
+- Two urgent PRs close together: GitHub does not document which goes first, and it is not measured yet.
+
 ## Who waits on a queued PR
 
 Nobody. `kblab land merge` puts the PR in the queue and ends at exit 6 with its item in review. Dispatch's pass reads where the PR stands (`.local/src/fleet/src/dispatch/parked.rs`):
@@ -31,6 +41,7 @@ Nobody. `kblab land merge` puts the PR in the queue and ends at exit 6 with its 
 | The PR is | Dispatch does |
 | --- | --- |
 | in the queue | nothing |
+| held, main is red on a test it does not fix | asks each pass whether main is still red, and lands it with no session once it is green; a fix pushed to the PR lands without the wait |
 | merged | records it with no session: After deploy steps, item, board row, plan phase |
 | dropped on failed checks | starts a `fix-ci` session once the window that landed it has closed; this head is never queued again |
 | taken out by a person | leaves it parked, with a note, until a person runs `kblab land merge` |
