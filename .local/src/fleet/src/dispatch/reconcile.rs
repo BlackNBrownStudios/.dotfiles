@@ -46,12 +46,20 @@ pub(super) const OPS: &Ops = &[
 const SETTLE_SKIP: &str =
     r"\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b";
 
-/// An answer that defers the work: it decided the row, so the row is held, never asked again.
-const SETTLE_HOLD: &str =
-    r"\b(hold|held|later|keep|wait|park|defer|postpone|pause|not yet|not now)\b";
+/// An opening (`opening`) that defers the work: it starts with a hold, or ends on one ("b not yet", "do it later").
+/// keep alone is no hold: "keep the new name" is work to do.
+const SETTLE_HOLD: &str = r"^(hold|held|wait|parked?|defer|postpone|paused?|later|not yet|not now|keep (it|this|that|them) (held|on hold|parked|waiting|as is))\b|\b(later|not yet|not now|on hold)$";
 
-/// An answer that opens with a no: as settled as a hold.
-const SETTLE_NO: &str = r"^[[:space:]]*(no|reject|deny|decline|refuse)\b";
+/// An option slug that is a hold whatever its meaning says, the whole slug: keep-going and no-wait are work.
+const HOLD_SLUG: &str = "^(hold|held|later|keep|wait|park|defer|postpone|pause|not-yet|not-now)$";
+
+/// An opening that refuses the work: as settled as a hold.
+const SETTLE_NO: &str =
+    r"^(no|nope|reject|deny|decline|refuse|stop|do not|don[^ ]*t|never|neither|none|abort)\b";
+
+/// An opening that reads as a no and is a go.
+const SETTLE_GO: &str =
+    r"^(no[ -]need|no-wait|no (problem|rush|objection)|(do not|don[^ ]*t) (wait|hold))";
 
 /// What a cancelled ask posed again opens its context with, so it is posed once: posed again, it is cancelled for
 /// good and its row goes on the decision sheet. A cancel is nobody deciding (lesson 2026-09-16).
@@ -892,83 +900,116 @@ enum Other {
     /// An answer that defers the work, or the human's no: the row stays with agents, dated, and nothing asks again
     /// (held).
     Held,
-    /// Any other answer of the human's: the gate comes off and an agent does what the answer says (start).
+    /// Any other answer of the human's: the answer clears the gate and an agent does what it says (start).
     Start,
     /// Any other answer of the judge's or an agent's: the row goes on the decision sheet (sheet_dead).
     Sheet,
 }
 
-/// other_verdict: an answer of the human's is a decision, so it never puts the row on the sheet: their skip drops it
-/// (their words, or the meaning of the option they picked when it opens with a skip, so "run it, do not cancel the
-/// deploy" is none); a hold read the same way, a no, or anything but the yes on an approval holds it; any other answer
-/// starts it. The judge's or an agent's holds it on a hold option alone, and any other goes to the human on the sheet
-/// (P15, ar-7844). `pick` is agent-ask answer-names' slug. Also who answered and the answer as a why quotes it, a bare
-/// slug with its meaning.
-fn other_verdict(ask: &str, pick: &str) -> (Other, String, String) {
-    let mut ans = field(ask, "answer").to_string();
-    let mut skip = Ere::icase(SETTLE_SKIP).is_match(&ans);
-    let (hold, no) = (Ere::icase(SETTLE_HOLD), Ere::icase(SETTLE_NO));
-    let mut defers = hold.is_match(&ans) || no.is_match(&ans);
-    let pick = pick.to_lowercase();
-    if !pick.is_empty() && !pick.contains('\n') {
-        let notes: Vec<&str> = field(ask, "option_notes").split('|').collect();
-        let options = field(ask, "options").split('|');
-        let lead = Ere::icase(&format!("^[[:space:]]*{SETTLE_SKIP}"));
-        if let Some(note) = options
-            .zip(notes.iter().chain(std::iter::repeat(&"")))
-            .find(|(o, n)| o.to_lowercase() == pick && !n.is_empty())
-            .map(|(_, n)| *n)
-        {
-            if ans.to_lowercase() == pick {
-                ans = format!("{ans}: {note}");
-            }
-            skip |= lead.is_match(note);
-            defers |= no.is_match(note)
-                || Ere::icase(&format!("^[[:space:]]*{SETTLE_HOLD}")).is_match(note);
+/// Where a decision is said: the first clause of an answer or of an option's meaning, lower case, past the option it
+/// picks. "b: it is pushed. Keep the switch off" opens with "it is pushed", which is no hold.
+fn opening(s: &str, pick: &str) -> String {
+    let mut rest = s.to_lowercase().trim().to_string();
+    for lead in ["in session:", pick, "ok", "please"] {
+        let after = rest
+            .strip_prefix(lead)
+            .filter(|r| !r.starts_with(|c: char| c.is_alphanumeric()));
+        let after = after.map(|r| r.trim_start_matches(|c: char| !c.is_alphanumeric()));
+        if let Some(r) = after.filter(|r| !r.is_empty()) {
+            rest = r.to_string();
         }
+    }
+    let clause = rest.split(['.', ',', ';', ':', '!', '(']).next();
+    clause.unwrap_or_default().trim().to_string()
+}
+
+/// other_verdict: an answer of the human's is a decision, so it never puts the row on the sheet: words that open with a
+/// hold hold it, over any skip after them; their skip, where their words or the picked option's meaning opens,
+/// drops it ("a for the three keys. Drop the codex one" is none); an option that is a hold, a no, or
+/// anything but the yes on an approval holds it; any other answer starts it. The judge's or an agent's holds it on a
+/// hold option alone, and any other goes to the human on the sheet (P15, ar-7844). `pick` is agent-ask answer-names'
+/// slug. Also who answered and the answer as a why quotes it, a bare slug with its meaning.
+fn other_verdict(ask: &str, pick: &str) -> (Other, String, String) {
+    let pick = pick.to_lowercase();
+    let pick = if pick.contains('\n') {
+        ""
+    } else {
+        pick.as_str()
+    };
+    let mut ans = field(ask, "answer").to_string();
+    let notes = field(ask, "option_notes")
+        .split('|')
+        .chain(std::iter::repeat(""));
+    let note = field(ask, "options")
+        .split('|')
+        .zip(notes)
+        .find(|(o, n)| !pick.is_empty() && o.to_lowercase() == pick && !n.is_empty())
+        .map_or("", |(_, n)| n);
+    let (said, means) = (opening(&ans, pick), opening(note, ""));
+    let (hold, no, go) = (
+        Ere::new(SETTLE_HOLD),
+        Ere::new(SETTLE_NO),
+        Ere::new(SETTLE_GO),
+    );
+    let refuses = |s: &str| no.is_match(s) && !go.is_match(s);
+    let skip = Ere::icase(&format!("^{SETTLE_SKIP}"));
+    let skips = skip.is_match(&said) || skip.is_match(&means);
+    let hold_slug = Ere::new(HOLD_SLUG).is_match(pick);
+    if !note.is_empty() && ans.to_lowercase() == pick {
+        ans = format!("{ans}: {note}");
     }
     // Unset is the human, as the judge reads it (ask/judge.rs).
     let by = field(ask, "answered_by");
-    let human = by.is_empty() || by == "human";
-    let who = if human {
-        "the human".to_string()
-    } else {
-        format!("the {by}")
-    };
-    let verdict = if skip && human {
-        Other::Drop
-    } else if human && (defers || field(ask, "kind") == "approval") || hold.is_match(&pick) {
+    let verdict = if !(by.is_empty() || by == "human") {
+        if hold_slug {
+            Other::Held
+        } else {
+            Other::Sheet
+        }
+    } else if hold.is_match(&said) {
         Other::Held
-    } else if human {
-        Other::Start
+    } else if skips {
+        Other::Drop
+    } else if hold_slug
+        || hold.is_match(&means)
+        || [said.as_str(), means.as_str(), pick]
+            .into_iter()
+            .any(refuses)
+        || field(ask, "kind") == "approval"
+    {
+        Other::Held
     } else {
-        Other::Sheet
+        Other::Start
     };
-    (verdict, who, plain(&ans, 160))
+    let who = format!("the {}", if by.is_empty() { "human" } else { by });
+    let cut = if ans.chars().count() > 160 { "..." } else { "" };
+    (verdict, who, format!("{}{cut}", plain(&ans, 160)))
 }
 
-/// The answer as a detail line on its row, so the agent that takes the row reads it and does not ask again.
+/// The answer as a detail line on its row, so the agent that takes the row acts on it and does not ask again. The row
+/// may be the work of the option not picked, and the words here are cut and plain, so it sends the agent to the ask,
+/// which has them whole and what the human typed beside the pick (`answer_note`).
 fn noted(l: &Line, who: &str, ans: &str) -> bool {
     let line = format!(
-        "answered: {who} said \"{ans}\" to ask {}; do what it says and do not ask it again",
-        l.aid
+        "answered: {who} said \"{ans}\" to ask {0}, and this row waited on another answer ({1}). First read the answer and its note whole with `agent-ask show {0}`, then do only what it says: work it turned down is dropped, work it defers is dated again, and nobody is asked again",
+        l.aid, l.g
     );
     ptask(l.prof, l.p, &["edit", l.id, "--detail", &line])
 }
 
-/// start: a row whose ask the human answered with another option than the one it waited on loses the gate, the answer
-/// on it, and dispatch starts it. A write that fails leaves the gate for the next pass, said, and asks nothing.
+/// start: a row whose ask the human answered with another option than the one it waited on waits on the ask alone,
+/// which its answer clears, the answer on it: still committed work, so no judge reads it and puts it on a sheet. A
+/// write that fails leaves the gate for the next pass, said, and asks nothing.
 fn start(l: &Line, who: &str, ans: &str) {
-    let (p, id, g) = (l.p, l.id, l.g);
-    if noted(l, who, ans) && ptask(l.prof, p, &["tag", "--remove", g, id]) {
+    let (p, id, g, aid) = (l.p, l.id, l.g, l.aid);
+    if noted(l, who, ans) && l.retag(&format!("ask/{aid}")) {
         sys::logline(&format!(
-            "took #{g} off {p} row {id}: {who} answered \"{ans}\" to ask {}",
-            l.aid
+            "freed {p} row {id} from #{g}: {who} answered \"{ans}\" to ask {aid}"
         ));
     } else {
         say(
             TOOL,
-            &format!("settle_answered_gates: could not take #{g} off {p} row {id} ({who} answered \"{ans}\")"),
+            &format!("settle_answered_gates: could not free {p} row {id} from #{g} ({who} answered \"{ans}\")"),
         );
     }
 }
@@ -1298,6 +1339,21 @@ mod tests {
             "human;No, leave it;a|b;go|stop;;Held;No, leave it",
             "human;b;a|b;use the old key|mint a new key;b;Start;b: mint a new key",
             "human;b;a|b;stop|run it, no need to wait;b;Start;b: run it, no need to wait",
+            "human;stop;ship|stop;ship it|do not ship;stop;Held;stop: do not ship",
+            "human;b;a|b;ship it|never ship it;b;Held;b: never ship it",
+            "human;Neither, billing stays;a|b;go|go on;;Held;Neither, billing stays",
+            "human;b not yet, CI is full;a|b;go|go on;b;Held;b not yet, CI is full",
+            "human;b: skip it for now;a|b;go|go on;b;Drop;b: skip it for now",
+            "human;a for three keys. Drop the codex one;a|b;go|go on;a;Start;a for three keys. Drop the codex one",
+            "human;do it later;a|b;go|go on;;Held;do it later",
+            "human;hold, do not drop it;a|b;go|go on;;Held;hold, do not drop it",
+            "human;b: it is pushed. Keep the switch off;a|b;go|go on;b;Start;b: it is pushed. Keep the switch off",
+            "human;b, and keep the old file;a|b;go|go on;b;Start;b, and keep the old file",
+            "human;b - run it now, don't wait;a|b;go|go on;b;Start;b - run it now, don't wait",
+            "human;no need to wait, go with b;a|b;go|go on;b;Start;no need to wait, go with b",
+            "human;keep-new-name;a|keep-new-name;go|use the new name;keep-new-name;Start;keep-new-name: use the new name",
+            "human;no-wait;a|no-wait;go|run it now;no-wait;Start;no-wait: run it now",
+            "judge;keep-going;a|keep-going;go|carry on;keep-going;Sheet;keep-going: carry on",
             "judge;b;a|b;use the old key|mint a new key;b;Sheet;b: mint a new key",
         ];
         for c in cases {
@@ -1313,6 +1369,12 @@ mod tests {
                 "{c}"
             );
         }
+    }
+
+    #[test]
+    fn an_answer_the_why_cuts_says_so() {
+        let (_, _, why) = other_verdict(&format!("answer: go {}\n", "x".repeat(200)), "");
+        assert!(why.ends_with("x...") && why.len() == 163, "{why}");
     }
 
     #[test]

@@ -14,7 +14,9 @@ settle_fixture() {
   # ask <id> <status> <by> <kind> <judge_type> <answer>
   ask() { printf 'id: %s\nstatus: %s\nanswered_by: %s\nkind: %s\njudge_type: %s\nanswer: %s\nquestion: q?\n' "$@" > "$d/$1.md"; }
   ask hold1 answered human question proceed_or_hold 'a: keep it held until I say #now'
+  printf 'options: a|b\noption_notes: leave it|go ahead\n' >> "$d/hold1.md"
   ask skip1 answered human question credential_or_account 'b: skip it for now'
+  printf 'options: a|b\noption_notes: go|go on\n' >> "$d/skip1.md"
   ask mint1 answered human question credential_or_account 'b: mint a new key'
   ask appr1 answered human approval '' 'b: not yet'
   ask judge1 answered judge question credential_or_account 'b: skip it'
@@ -305,9 +307,9 @@ rerun_item() {
   # on the board's one decision sheet (plan naur P4): the first such row posts it, the rest join it as lines, each
   # row gated on it with its dead gate off, recommended sheet with the answer as its why; never unfiled or held
   grep -Eq '^- \[ \] feat\(game\): xbox p3 .*#at/[0-9-]{10}/0900 <!-- id:gm-1 -->' <<<"$rows" || fail "$rows"
-  # an answer of the human's is a decision, never a new question: on the row as a detail line, its gate off
-  grep -q '^- \[ \] feat(game): use the old key .* <!-- id:gm-6 -->' <<<"$rows"
-  grep -q 'edit gm-6 --detail answered: the human said "b: mint a new key" to ask mint1; do what it says' "$NOTES_FIXTURE/calls.log"
+  # an answer of the human's is a decision, never a new question: on the row as a detail line, its gate one the answer clears
+  grep -q '^- \[ \] feat(game): use the old key .*#ask/mint1 <!-- id:gm-6 -->' <<<"$rows"
+  grep -q 'edit gm-6 --detail answered: the human said "b: mint a new key" to ask mint1, and this row waited on another answer (ask/mint1/a). First read the answer and its note whole with `agent-ask show mint1`' "$NOTES_FIXTURE/calls.log"
   # a row whose answer could not be written keeps its gate for the next pass
   grep -q '^- \[ \] feat(game): answer not written .*#ask/mint1/a <!-- id:gm-17 -->' <<<"$rows"
   grep -Eq '^- \[ \] feat\(game\): approved launch .*#at/[0-9-]{10}/0900 <!-- id:gm-7 -->' <<<"$rows" || fail "$rows"
@@ -361,7 +363,7 @@ rerun_item() {
   grep -q '^- \[ \] feat(game): still waits .*#ask/hold1/a' <<<"$rows"
   grep -q '^- \[ \] feat(game): the human' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"
   grep -q 'held game row gm-1 on #at/' "$FLEET_DISPATCH_JOURNAL"
-  grep -q 'took #ask/mint1/a off game row gm-6: the human answered "b: mint a new key" to ask mint1' "$FLEET_DISPATCH_JOURNAL"
+  grep -q 'freed game row gm-6 from #ask/mint1/a: the human answered "b: mint a new key" to ask mint1' "$FLEET_DISPATCH_JOURNAL"
   grep -q 'dropped game row gm-2' "$FLEET_DISPATCH_JOURNAL"
   # settled once: the next reap finds no dead gate to act on
   : > "$NOTES_FIXTURE/calls.log"
