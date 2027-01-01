@@ -422,26 +422,34 @@ test("the day's briefing comes with the day and is drawn as one open fold after 
   assert.doesNotMatch(draw(day), /data-k="brief"/, "a day with no briefing draws none");
 });
 
-test("the briefing's Decisions carry Take all picks, which runs the batch-take action after a confirm", async () => {
+test("the briefing's Needs you carries Take all picks when its line offers it, which runs the batch-take action after a confirm", async () => {
   const brief = { note: { ...day.note, target: "journal/refs/2026-11-05/briefing", rel: "journal/refs/2026-11-05/briefing", date: null, links: [] }, focus: null,
-    sections: [{ title: { role: "title", text: "Needs you" }, markdown: "- a red" }, { title: { role: "title", text: "Decisions" }, markdown: "- ask one" }] };
+    sections: [{ title: { role: "title", text: "Needs you" }, markdown: "- ask one\n- Reply once: Take all picks (Briefing, agent-web); approvals and cuts need their own answer." }, { title: { role: "title", text: "Money" }, markdown: "- spent" }] };
   const h = draw({ ...day, brief });
-  assert.equal(h.split('data-f="take"').length, 2, "one button, on Decisions only");
-  assert.ok(h.indexOf('data-f="take"') > h.indexOf("<h3>Decisions</h3>"));
+  assert.equal(h.split('data-f="take"').length, 2, "one button, under the line that names it");
+  assert.ok(h.indexOf('data-f="take"') < h.indexOf("<h3>Money</h3>"));
   assert.ok(h.indexOf('data-f="take"') > h.indexOf("ask one"));
-  const was = ctx.fetch, wasConfirm = ctx.confirm, asked = [];
-  ctx.fetch = async (url, init) => { if (init?.body === undefined) return reply(200, { ...day, brief })(); asked.push([url, init.body]); return reply(200, { action: "batch-take", output: "took 2" })(); };
-  ctx.confirm = () => false;
+  const was = ctx.fetch, wasConfirm = ctx.confirm, asked = [], said = [];
+  let picks = reply(200, [{ role: "note", text: "yes: Rename...", full: "yes: Rename the lane? (p, ask a1)" }, { role: "note", text: "b: Which repo? (p, ask a2)" }]);
+  ctx.fetch = async (url, init) => { if (url === "/api/home/picks") return picks(); if (init?.body === undefined) return reply(200, { ...day, brief })(); asked.push([url, init.body]); return reply(200, { action: "batch-take", output: "took 2" })(); };
+  ctx.confirm = (q) => { said.push(q); return false; };
   await run("takePicks()");
+  assert.match(said[0], /these 2 asks[\s\S]*yes: Rename the lane\? \(p, ask a1\)\nb: Which repo\? \(p, ask a2\)/, "the confirm names each ask and its pick, uncut");
   assert.deepEqual(asked, [], "declined: nothing is posted");
   ctx.confirm = () => true;
   await run("takePicks()");
   assert.deepEqual(asked, [["/api/action/batch-take", JSON.stringify({ confirm: true })]]);
   assert.equal(run("fcs.data.brief.sections.length"), 2, "the note is read again after a take");
   assert.match(box("d-note").innerHTML, /<div class="muted">took 2<\/div>/);
-  ctx.fetch = async (url, init) => (init?.body === undefined ? reply(200, { ...day, brief })() : reply(400, { error: "no picks" })());
+  ctx.fetch = async (url, init) => url === "/api/home/picks" ? picks() : (init?.body === undefined ? reply(200, { ...day, brief })() : reply(400, { error: "no picks" })());
   await run("takePicks()");
   assert.match(box("d-note").innerHTML, /no picks/);
+  picks = reply(502, { error: "down" });
+  const before = said.length;
+  ctx.confirm = (q) => { said.push(q); return true; };
+  await run("takePicks()");
+  assert.match(box("d-note").innerHTML, /could not be read, so nothing was answered/);
+  assert.equal(said.length, before, "unread picks are never confirmed");
   ctx.fetch = was; ctx.confirm = wasConfirm;
   run("fcs.take = null");
 });
