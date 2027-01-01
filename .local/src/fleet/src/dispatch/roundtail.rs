@@ -3,6 +3,10 @@
 //! its own beside the rounds after it, and the pass waits for every tail once, at its end (`Tails::wait`). Why: each
 //! round waited out its own push and pull, 30% of a round's seconds, before the next one picked
 //! (razer round-steps.jsonl 2026-12-31, 323 rounds, ar-13229).
+//!
+//! A thread beside the pass prints nothing: it answers its lines, and the pass says them as it joins it
+//! (`join_said`). Why: a kept call (crate::kept) points the whole process's stderr at its own capture, so a line
+//! printed while the pass makes one was lost in it.
 
 use super::{startfresh, sys};
 use fleet_base::call::say;
@@ -71,11 +75,28 @@ impl Pushes {
     }
 }
 
+/// A thread beside the pass, and the lines it answers.
+pub(super) type Beside = JoinHandle<Vec<String>>;
+
+/// Wait for a thread beside the pass and say its lines, or that it died: its starts are made either way.
+pub(super) fn join_said(beside: Beside) {
+    let lines = beside.join().unwrap_or_else(|_| {
+        vec!["start: a store sync beside the round died, so its lines are lost".into()]
+    });
+    say_all(&lines);
+}
+
+fn say_all(lines: &[String]) {
+    for line in lines {
+        say(sys::TOOL, line);
+    }
+}
+
 /// The tails of this process's rounds that still run.
 #[derive(Default)]
 pub struct Tails {
     pub(super) sync: Arc<Pushes>,
-    running: Vec<JoinHandle<()>>,
+    running: Vec<Beside>,
 }
 
 impl Tails {
@@ -83,21 +104,21 @@ impl Tails {
     pub(super) fn start(&mut self, tail: RoundTail) {
         let sync = self.sync.clone();
         if tail.pull.is_empty() {
-            tail.run(&sync);
+            say_all(&tail.run(&sync));
         } else {
             self.beside(move || tail.run(&sync));
         }
     }
 
-    fn beside(&mut self, f: impl FnOnce() + Send + 'static) {
+    fn beside(&mut self, f: impl FnOnce() -> Vec<String> + Send + 'static) {
         self.running.push(std::thread::spawn(f));
     }
 
-    /// Wait for every tail; whether there was one.
+    /// Wait for every tail and say its lines; whether there was one.
     pub(super) fn wait(&mut self) -> bool {
         let any = !self.running.is_empty();
         for t in self.running.drain(..) {
-            let _ = t.join(); // a tail that panicked said so; its starts are made either way
+            join_said(t);
         }
         any
     }
@@ -126,63 +147,73 @@ pub(super) struct RoundTail {
 }
 
 impl RoundTail {
-    fn run(mut self, sync: &Pushes) {
+    /// Carry the round's starts to their workers; the lines to say of it.
+    fn run(mut self, sync: &Pushes) -> Vec<String> {
+        let mut lines = Vec::new();
         let t = Instant::now();
         if !self.pull.is_empty() {
-            round_push(
+            lines.extend(round_push(
                 sync,
                 self.since,
                 "after their starts",
                 &self.post.join(" "),
                 "its worker's pull below reads each one",
-            );
+            ));
         }
         self.phases.insert("push_after", t.elapsed().as_secs());
         let t = Instant::now();
-        let pulls = round_pull(&self.pull);
+        let (pulls, said) = round_pull(&self.pull);
+        lines.extend(said);
         self.phases.insert("pull", t.elapsed().as_secs());
-        self.say_steps(&pulls, sync);
+        lines.extend(self.steps_lines(&pulls, sync));
+        lines
     }
 
     /// lib/queue.sh:366 `round_steps_say` -- one `round steps:` line for the round: its starts, each phase's
     /// seconds, the slowest launch with its item and host, the slowest worker pull, and each host's slowest launch
     /// and pull (ar-9010). Rounds of 2 or more starts are kept in ROUND_STEPS_LOG for `stats --kick`, a serve's
     /// flagged nested: its seconds are also inside the outer round's launches.
-    fn say_steps(&self, pulls: &BTreeMap<String, u64>, sync: &Pushes) {
+    fn steps_lines(&self, pulls: &BTreeMap<String, u64>, sync: &Pushes) -> Vec<String> {
         let steps = Steps {
             launches: &self.launches,
             pulls,
             pick: self.pick,
             rs: &self.phases,
         };
-        say(sys::TOOL, &format!("round steps: {}", steps.line()));
+        let mut lines = vec![format!("round steps: {}", steps.line())];
         if self.launches.len() >= 2 {
             let ts = fleet_base::clock::local_iso(fleet_base::clock::now());
             let line = steps.record(&ts, self.nested).to_json();
             let _one = lock(&sync.record);
-            round_steps_record(&round_steps_log(), &line);
+            lines.extend(round_steps_record(&round_steps_log(), &line));
         }
+        lines
     }
 }
 
 /// lib/queue.sh:474 `round_push` <when> <slugs> <then> -- the one store push of a round's worker starts on its
-/// side <when> of their launches, saying its seconds, and when it did not confirm, that origin may not hold
-/// them and <then>. Nothing is pushed or said when a push begun after `since` already carried them.
-pub(super) fn round_push(sync: &Pushes, since: Instant, when: &str, slugs: &str, then: &str) {
+/// side <when> of their launches. Answers the line of its seconds, and when it did not confirm, that origin may
+/// not hold them and <then>. Nothing is pushed or answered when a push begun after `since` already carried them.
+pub(super) fn round_push(
+    sync: &Pushes,
+    since: Instant,
+    when: &str,
+    slugs: &str,
+    then: &str,
+) -> Option<String> {
     let t = Instant::now();
     let pushed = sync.push_since(since, startfresh::store_push);
     let s = t.elapsed().as_secs();
-    let line = match pushed {
-        Pushed::Carried => return,
-        Pushed::Confirmed => format!("start: store push for {slugs} {when}: {s}s"),
-        Pushed::Unsure => format!("start: store push for {slugs} {when} did not confirm (exit or timeout) in {s}s, so origin may not hold them yet; {then}"),
-    };
-    say(sys::TOOL, &line);
+    match pushed {
+        Pushed::Carried => None,
+        Pushed::Confirmed => Some(format!("start: store push for {slugs} {when}: {s}s")),
+        Pushed::Unsure => Some(format!("start: store push for {slugs} {when} did not confirm (exit or timeout) in {s}s, so origin may not hold them yet; {then}")),
+    }
 }
 
 /// lib/queue.sh:483 `round_pull` -- each worker a round's starts went to pulls its store once for all of them,
-/// the workers at once, each saying its seconds; answers them by host for the round's steps line.
-fn round_pull(pull: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, u64> {
+/// the workers at once; answers their seconds by host for the round's steps line, and the lines to say.
+fn round_pull(pull: &BTreeMap<String, Vec<String>>) -> (BTreeMap<String, u64>, Vec<String>) {
     std::thread::scope(|s| {
         let pulls: Vec<_> = pull
             .iter()
@@ -190,18 +221,22 @@ fn round_pull(pull: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, u64> {
                 s.spawn(move || {
                     let t = Instant::now();
                     let items: Vec<&str> = slugs.iter().map(String::as_str).collect();
-                    startfresh::worker_pull(host, &items);
+                    let mut lines = startfresh::worker_pull(host, &items);
                     let secs = t.elapsed().as_secs();
-                    let line = format!(
+                    lines.push(format!(
                         "start: store pull on {host} for {}: {secs}s",
                         items.join(" ")
-                    );
-                    say(sys::TOOL, &line);
-                    (host.clone(), secs)
+                    ));
+                    (host.clone(), secs, lines)
                 })
             })
             .collect();
-        pulls.into_iter().filter_map(|h| h.join().ok()).collect()
+        let (mut secs, mut lines) = (BTreeMap::new(), Vec::new());
+        for (host, s, said) in pulls.into_iter().filter_map(|h| h.join().ok()) {
+            secs.insert(host, s);
+            lines.extend(said);
+        }
+        (secs, lines)
     })
 }
 
@@ -313,8 +348,8 @@ impl Steps<'_> {
 }
 
 /// lib/queue.sh:401 `round_steps_record` -- append the round's line, cut to ROUND_STEPS_KEEP lines once it is 100
-/// over; a failed write is no failure of the round.
-fn round_steps_record(log: &Path, line: &str) {
+/// over; a failed write is no failure of the round, only the line answered.
+fn round_steps_record(log: &Path, line: &str) -> Option<String> {
     use std::io::Write;
     let appended = log
         .parent()
@@ -328,21 +363,18 @@ fn round_steps_record(log: &Path, line: &str) {
         });
     if appended.is_err() {
         let at = log.display();
-        say(
-            sys::TOOL,
-            &format!("round steps: cannot append to {at}, so stats --kick will not see this round"),
-        );
-        return;
+        return Some(format!(
+            "round steps: cannot append to {at}, so stats --kick will not see this round"
+        ));
     }
-    let Ok(text) = std::fs::read_to_string(log) else {
-        return;
-    };
+    let text = std::fs::read_to_string(log).ok()?;
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() <= ROUND_STEPS_KEEP + 100 {
-        return;
+        return None;
     }
     let kept = lines[lines.len() - ROUND_STEPS_KEEP..].join("\n") + "\n";
     let _ = super::headroom::write_file(&log.to_string_lossy(), &kept);
+    None
 }
 
 #[cfg(test)]
@@ -360,6 +392,7 @@ mod tests {
         tails.beside(move || {
             gate.recv().unwrap();
             done.send(()).unwrap();
+            Vec::new()
         });
         assert!(ended.try_recv().is_err());
         go.send(()).unwrap();
@@ -371,9 +404,62 @@ mod tests {
     fn a_dropped_pass_waits_for_its_tails() {
         let (done, ended) = channel();
         let mut tails = Tails::default();
-        tails.beside(move || done.send(()).unwrap());
+        tails.beside(move || {
+            done.send(()).unwrap();
+            Vec::new()
+        });
         drop(tails);
         assert!(ended.try_recv().is_ok());
+    }
+
+    /// In a process of its own, as the kept call takes the whole process's stderr. Run by the test below.
+    #[test]
+    #[ignore = "run alone by a_tail_that_ends_inside_a_kept_call_loses_no_line"]
+    fn alone() {
+        let (go, gate) = channel::<()>();
+        let (done, ended) = channel();
+        let tail = RoundTail {
+            since: Instant::now(),
+            post: Vec::new(),
+            pull: BTreeMap::new(),
+            launches: vec![("a".into(), "local".into(), 1)],
+            pick: 0,
+            phases: BTreeMap::new(),
+            nested: false,
+        };
+        let mut tails = Tails::default();
+        let sync = tails.sync.clone();
+        tails.beside(move || {
+            gate.recv().unwrap();
+            let lines = tail.run(&sync);
+            done.send(()).unwrap();
+            lines
+        });
+        // The tail runs whole while the call holds the process's stderr.
+        let r = crate::kept::local("kept", Vec::new(), || {
+            go.send(()).unwrap();
+            ended.recv().unwrap();
+            0
+        })
+        .run();
+        assert_eq!((r.rc, r.err.as_str()), (0, ""));
+        assert!(tails.wait());
+    }
+
+    #[test]
+    fn a_tail_that_ends_inside_a_kept_call_loses_no_line() {
+        let mut c = std::process::Command::new(fleet_base::checkout::own_exe().unwrap());
+        c.args(["--exact", "dispatch::roundtail::tests::alone", "--ignored"])
+            .args(["--nocapture", "--test-threads=1"])
+            .env_remove("SAY_QUIET");
+        let o = fleet_base::output(&mut c).unwrap();
+        let (out, err) = (
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr),
+        );
+        assert!(o.status.success(), "{out}\n{err}");
+        assert!(out.contains("1 passed"), "it ran: {out}");
+        assert_eq!(err.matches("round steps: 1 starts").count(), 1, "{err}");
     }
 
     #[test]
@@ -448,7 +534,7 @@ mod tests {
         let log = dir.join("round-steps.jsonl");
         let _ = std::fs::remove_dir_all(&dir);
         for k in 0..=ROUND_STEPS_KEEP + 100 {
-            round_steps_record(&log, &format!("{{\"k\":{k}}}"));
+            let _ = round_steps_record(&log, &format!("{{\"k\":{k}}}"));
         }
         let text = std::fs::read_to_string(&log).unwrap();
         assert_eq!(text.lines().count(), ROUND_STEPS_KEEP);
@@ -458,7 +544,7 @@ mod tests {
         );
         // NEGATIVE CONTROL: a log under the mark keeps every line
         let short = dir.join("short.jsonl");
-        round_steps_record(&short, "{}");
+        assert_eq!(round_steps_record(&short, "{}"), None);
         assert_eq!(std::fs::read_to_string(&short).unwrap(), "{}\n");
         let _ = std::fs::remove_dir_all(&dir);
     }

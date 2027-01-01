@@ -255,7 +255,9 @@ impl St {
         // pulls here.
         if !host.is_empty() && env("START_PULL").is_empty() {
             store_push();
-            worker_pull(&host, &[item.as_str()]);
+            for line in worker_pull(&host, &[item.as_str()]) {
+                say(TOOL, &line);
+            }
             self.marks.mark("pull");
         }
     }
@@ -612,15 +614,15 @@ fn worker_sync(host: &str) -> Ran {
     on_host(host, &words, &Opt::silent())
 }
 
-/// The worker's store pulls, then reads each item running, each miss said: a close there before its
+/// The worker's store pulls, then reads each item running; answers a line to say for each miss: a close there before its
 /// next sync conflicts. A hand start pulls once for its item, a pass's round once a worker for all of
 /// its starts there (roundtail.rs round_pull).
-pub(super) fn worker_pull(host: &str, items: &[&str]) {
+pub(super) fn worker_pull(host: &str, items: &[&str]) -> Vec<String> {
     if !worker_sync(host).ok() {
         let all = items.join(" ");
-        say(TOOL, &format!("start: {host} could not run its store sync, so its store may not hold {all} as running; a close there before its next sync conflicts"));
-        return;
+        return vec![format!("start: {host} could not run its store sync, so its store may not hold {all} as running; a close there before its next sync conflicts")];
     }
+    let mut missed = Vec::new();
     for item in items {
         let bin = crate::hosts::host_run();
         let shown = run(&[&bin, host, "agent-queue", "show", item], &Opt::quiet());
@@ -628,9 +630,10 @@ pub(super) fn worker_pull(host: &str, items: &[&str]) {
         let st = first.strip_prefix("state: ").unwrap_or("");
         if st != "running" {
             let st = if st.is_empty() { "unreadable" } else { st };
-            say(TOOL, &format!("start: the store on {host} reads {item} as {st}, not running (did this machine's store-sync reach origin?); a close there before its next sync conflicts"));
+            missed.push(format!("start: the store on {host} reads {item} as {st}, not running (did this machine's store-sync reach origin?); a close there before its next sync conflicts"));
         }
     }
+    missed
 }
 
 /// A pass's round's two halves of the worker sync (roundtail.rs round_push, round_pull): one push for all
@@ -640,7 +643,9 @@ pub(crate) const OPS: &Ops = &[
     ("worker-pull", &[], usize::MAX, |c| {
         let host = c.word(0, "a machine")?;
         let items: Vec<&str> = c.words[1..].iter().map(String::as_str).collect();
-        worker_pull(host, &items);
+        for line in worker_pull(host, &items) {
+            say(TOOL, &line);
+        }
         Ok(0)
     }),
 ];
