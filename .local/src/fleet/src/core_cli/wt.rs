@@ -107,24 +107,27 @@ pub fn run(args: &[String]) -> i32 {
         ["landed", p, base] => yes(merged::landed(&run, p, base)),
         ["in-merged-pr", d, b, rev] => yes(merged::in_merged_pr(d, b, rev, &run.scan)),
         ["merged-pr-heads", d, b] => print_lines(merged::merged_pr_heads(d, b, &run.scan)),
-        ["scan-warm", file, mains @ ..] => {
-            let mains: Vec<String> = mains.iter().map(|m| m.to_string()).collect();
-            let scan = Scan::read(&mains);
-            if !scan.read {
-                return 0;
-            }
-            match std::fs::write(file, scan.lines().join("\n") + "\n") {
-                Ok(()) => 0,
-                Err(e) => {
-                    eprintln!("agent-core wt scan-warm: {file}: {e}");
-                    1
-                }
-            }
-        }
+        ["scan-warm", file, mains @ ..] => scan_warm(file, mains),
         _ => new_verb(&run, &a)
             .or_else(|| state_verb(&run, &a))
             .or_else(|| rows_verb(&run, &a))
             .unwrap_or_else(|| usage(USAGE)),
+    }
+}
+
+/// What one scan of `mains` reads of the PR store, written to `file`; no file when the store gave nothing.
+fn scan_warm(file: &str, mains: &[&str]) -> i32 {
+    let mains: Vec<String> = mains.iter().map(|m| m.to_string()).collect();
+    let scan = Scan::read(&mains);
+    if !scan.read {
+        return 0;
+    }
+    match std::fs::write(file, scan.lines().join("\n") + "\n") {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("agent-core wt scan-warm: {file}: {e}");
+            1
+        }
     }
 }
 
