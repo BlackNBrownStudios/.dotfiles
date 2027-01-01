@@ -33,7 +33,6 @@ use crate::pr_ci::{Checks, Settings};
 use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
 use fleet_base::kept::Ran;
-use fleet_base::kept::Ran;
 
 /// The exit `gh pr checks` gives while a check is pending.
 const PENDING: i32 = 8; // mechanism: gh's own exit for a pending check
