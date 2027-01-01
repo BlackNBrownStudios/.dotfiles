@@ -26,6 +26,10 @@ pub(super) fn enter(dir: &str) -> std::io::Result<()> {
         return Ok(());
     }
     std::env::set_current_dir(dir)?;
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves with the process directory; a landing has one thread"
+    )]
     std::env::set_var("PWD", std::env::current_dir()?);
     Ok(())
 }
