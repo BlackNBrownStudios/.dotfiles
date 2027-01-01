@@ -1,4 +1,4 @@
-"""Which ~/.agent stores a shell file writes into, read from its text (agent-store-check --bash).
+"""Which agent stores a shell file writes into, read from its text (agent-store-check --bash).
 
 A write is a redirect, or a command of WRITE_CMDS, whose path starts at a store: `$(store_dir <name>)`
 in either mode, `$(store_root)/<name>`, or a variable last assigned such a path (an `${X:-default}`
