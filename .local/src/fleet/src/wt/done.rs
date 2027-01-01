@@ -5,21 +5,22 @@
 //! `done` cannot report after it kills its own terminal, so the deferred reap writes to the wt
 //! store's `done.log`, as wind-down's fire does to its own.
 
-use super::merged;
-use super::new::{in_tmux, local_tool};
+use super::merged::Scan;
+use super::new::local_tool;
 use super::reap::{
     fetch_pruned, name_of, pwd, realpath, reap_tree, tool_word, work_reason_fetched,
 };
 use super::recycle::warn;
+use super::run::Run;
 use super::state::{self, Work};
-use super::{git, git_ok, repo, rows};
-use agent_core::forge::remote::main_checkout;
+use super::{git_ok, repo, rows};
+use agent_core::forge::remote::{git, main_checkout};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// `done [<name|path>]`.
-pub fn done(args: &[&str]) -> i32 {
-    match run_done(args) {
+pub fn done(run: &mut Run, args: &[&str]) -> i32 {
+    match run_done(run, args) {
         Ok(Some(line)) => {
             println!("{line}");
             0
@@ -27,13 +28,13 @@ pub fn done(args: &[&str]) -> i32 {
         Ok(None) => 0,
         Err(m) if m.is_empty() => 1,
         Err(m) => {
-            warn(&m);
+            warn(run, &m);
             1
         }
     }
 }
 
-fn run_done(args: &[&str]) -> Result<Option<String>, String> {
+fn run_done(run: &mut Run, args: &[&str]) -> Result<Option<String>, String> {
     let target = args.first().map_or_else(pwd, |a| a.to_string());
     // A bare name means a worktree.
     let path = if target.contains('/') {
@@ -57,19 +58,19 @@ fn run_done(args: &[&str]) -> Result<Option<String>, String> {
         });
     }
     let name = name_of(&path);
-    if let Work::Held(r) | Work::NotATree(r) = work_reason_fetched(&path) {
+    if let Work::Held(r) | Work::NotATree(r) = work_reason_fetched(run, &path) {
         return Err(format!("kept {name}: {r}"));
     }
-    let other = other_agent(&name).map_err(|()| {
+    let other = other_agent(run, &name).map_err(|()| {
         format!("kept {name}: agent-panel could not say whether another window runs an agent")
     })?;
     if let Some((window, pane, harness)) = other {
         return Err(format!("kept {name}: window {window} (pane {pane}) still runs {harness}; close only this window, then run done from the last one"));
     }
-    if !in_tmux() && state::session_server(&name).is_none() {
-        return reap_tree(&path, false).map(Some);
+    if !run.in_tmux && state::session_server(run, &name).is_none() {
+        return reap_tree(run, &path, false).map(Some);
     }
-    if arm(&path, &name) {
+    if arm(run, &path, &name) {
         let log = agent_core::store::path("spin-down").join("fire.log");
         return Ok(Some(format!("done: armed {name}; its session closes at the next clean Stop, then its worktree is reaped unless something still holds it (log: {})", log.display())));
     }
@@ -84,11 +85,11 @@ fn run_done(args: &[&str]) -> Result<Option<String>, String> {
     let me = crate::panel::me("wt");
     let job = format!(
         "{{ sleep 1; {}; {me} reap --after-kill {}; }} >> {} 2>&1; true",
-        close_cmd(&name),
+        close_cmd(run, &name),
         crate::quoted(&path),
         crate::quoted(&log)
     );
-    if !super::new::ok(state::tmux(None).args(["run-shell", "-b", "-c", "/", &job])) {
+    if !super::new::ok(state::tmux(run, None).args(["run-shell", "-b", "-c", "/", &job])) {
         return Err("could not schedule the teardown on the tmux server".into());
     }
     Ok(Some(format!("done: killing {name}, then reaping its worktree unless something still holds it (log: {log})")))
@@ -96,8 +97,8 @@ fn run_done(args: &[&str]) -> Result<Option<String>, String> {
 
 /// The first other pane of session `name` that runs an agent: `(window, pane, harness)`, None when
 /// there is none or no session; Err when agent-panel cannot say.
-fn other_agent(name: &str) -> Result<Option<(String, String, String)>, ()> {
-    let Some(srv) = state::session_server(name) else {
+fn other_agent(run: &Run, name: &str) -> Result<Option<(String, String, String)>, ()> {
+    let Some(srv) = state::session_server(run, name) else {
         return Ok(None);
     };
     let me = crate::env_set("TMUX_PANE")
@@ -130,7 +131,7 @@ fn other_agent(name: &str) -> Result<Option<(String, String, String)>, ()> {
 
 /// From a Claude session in the tree's own session, with its pane in the tree: arm its wind-down,
 /// so the session closes at its next clean Stop. False when any of that does not hold.
-fn arm(path: &str, name: &str) -> bool {
+fn arm(run: &Run, path: &str, name: &str) -> bool {
     let (Some(_), Some(pane)) = (
         crate::env_set("CLAUDE_CODE_SESSION_ID"),
         crate::env_set("TMUX_PANE"),
@@ -141,7 +142,7 @@ fn arm(path: &str, name: &str) -> bool {
         return false;
     }
     let ask = |f: &str| {
-        fleet_base::output(state::tmux(None).args(["display-message", "-p", "-t", &pane, f]))
+        fleet_base::output(state::tmux(run, None).args(["display-message", "-p", "-t", &pane, f]))
             .map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string())
             .unwrap_or_default()
     };
@@ -160,8 +161,8 @@ fn arm(path: &str, name: &str) -> bool {
 }
 
 /// The tmux-close line that ends session `name`, naming its server when it is not this one.
-fn close_cmd(name: &str) -> String {
-    let on = match state::session_server(name) {
+fn close_cmd(run: &Run, name: &str) -> String {
+    let on = match state::session_server(run, name) {
         Some(srv) if srv != state::current_server() => format!("-L '{srv}' "),
         _ => String::new(),
     };
@@ -248,8 +249,8 @@ fn all_trees() -> Vec<String> {
 
 /// A claimed tree whose session is an idle prompt: close it (or say it would) and judge again.
 /// `(state, action, reason)`, None when it is no idle prompt.
-fn gc_idle(path: &str, reason: &str, dry: bool) -> Option<(String, String, String)> {
-    let (srv, pids) = state::idle_prompt(path)?;
+fn gc_idle(run: &Run, path: &str, reason: &str, dry: bool) -> Option<(String, String, String)> {
+    let (srv, pids) = state::idle_prompt(run, path)?;
     if dry {
         let then = match reason.strip_prefix("its tmux session is live") {
             Some(rest) => format!("reaped if nothing else is in it{rest}"),
@@ -285,7 +286,7 @@ fn gc_idle(path: &str, reason: &str, dry: bool) -> Option<(String, String, Strin
         }
     }
     state::await_exit(&pids);
-    let (st, why) = state::state(path);
+    let (st, why) = state::state(run, path);
     let why = if why.is_empty() {
         why
     } else {
@@ -299,14 +300,14 @@ fn gc_idle(path: &str, reason: &str, dry: bool) -> Option<(String, String, Strin
 }
 
 /// `gc [<repo>] [-n] [--tsv]`.
-pub fn gc(args: &[&str]) -> i32 {
+pub fn gc(run: &mut Run, args: &[&str]) -> i32 {
     let (mut dry, mut tsv, mut repo) = (false, false, "");
     for a in args {
         match *a {
             "-n" | "--dry-run" => dry = true,
             "--tsv" => tsv = true,
             f if f.starts_with('-') => {
-                warn(&format!("gc: unknown flag: {f}"));
+                warn(run, &format!("gc: unknown flag: {f}"));
                 return 1;
             }
             r => repo = r,
@@ -315,7 +316,7 @@ pub fn gc(args: &[&str]) -> i32 {
     let (repo, cands) = match gc_targets(repo) {
         Ok(t) => t,
         Err(m) => {
-            warn(&m);
+            warn(run, &m);
             return 1;
         }
     };
@@ -327,15 +328,14 @@ pub fn gc(args: &[&str]) -> i32 {
         let pp = Path::new(path);
         !pp.is_symlink() && pp.join(".git").exists()
     }));
-    fetch_pruned(&fetched);
-    let Some(_scan) = ScanFile::open(&fetched) else {
-        warn("no scan file for the head pass");
-        return 1;
-    };
+    fetch_pruned(run, &fetched);
+    if !fetched.is_empty() {
+        run.scan = Scan::read(&fetched);
+    }
     let rows: Vec<GcRow> = cands
         .iter()
         .map(|path| {
-            let r = gc_row(path, dry);
+            let r = gc_row(run, path, dry);
             print_row(path, &r, tsv);
             r
         })
@@ -416,8 +416,8 @@ struct GcRow {
 }
 
 /// Judge one tree, close an idle prompt in it, and reap it when it is landed or a husk.
-fn gc_row(path: &str, dry: bool) -> GcRow {
-    let (st, reason) = state::state(path);
+fn gc_row(run: &mut Run, path: &str, dry: bool) -> GcRow {
+    let (st, reason) = state::state(run, path);
     let mut r = GcRow {
         st: st.into(),
         action: "kept".into(),
@@ -425,7 +425,7 @@ fn gc_row(path: &str, dry: bool) -> GcRow {
         reaped: false,
     };
     if st == "claimed" {
-        if let Some((s, a, why)) = gc_idle(path, &r.reason, dry) {
+        if let Some((s, a, why)) = gc_idle(run, path, &r.reason, dry) {
             (r.st, r.action, r.reason) = (s, a, why);
         }
     }
@@ -435,7 +435,7 @@ fn gc_row(path: &str, dry: bool) -> GcRow {
             if dry {
                 (r.action, r.reaped) = ("would reap".into(), true);
             } else {
-                match reap_tree(path, false) {
+                match reap_tree(run, path, false) {
                     Ok(_) => (r.action, r.reaped) = ("reaped".into(), true),
                     Err(m) => r.reason = m,
                 }
@@ -490,32 +490,6 @@ fn gc_summary(rows: &[GcRow], pruned: &[String], dry: bool) {
         rows.len() - reaped - skipped,
         by.join(", ")
     );
-}
-
-/// The head pass's scan file (`WT_SCAN_FILE`), warmed with the fetched mains and removed on drop.
-struct ScanFile(String);
-
-impl ScanFile {
-    fn open(mains: &[String]) -> Option<ScanFile> {
-        let file = std::env::temp_dir()
-            .join(format!("wt-scan-{}", std::process::id()))
-            .display()
-            .to_string();
-        std::fs::write(&file, "").ok()?;
-        std::env::set_var("WT_SCAN_FILE", &file);
-        let f = ScanFile(file);
-        if !mains.is_empty() {
-            let _ = merged::warm(&f.0, mains);
-        }
-        Some(f)
-    }
-}
-
-impl Drop for ScanFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-        std::env::remove_var("WT_SCAN_FILE");
-    }
 }
 
 #[cfg(test)]

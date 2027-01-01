@@ -4,7 +4,8 @@
 //! the stage check's mirror fetch, wave-roll's tag fetch and `agent-core forge creds` build theirs here. origin-repo.sh's
 //! github_over_https and so_forgejo_git_env are the bash twins wt and the hooks still use (P13e).
 
-/// The ssh spellings of a GitHub URL that `url.https://github.com/.insteadOf` turns to https.
+/// The ssh spellings of a GitHub URL that `url.https://github.com/.insteadOf` turns to https: a dispatched session has
+/// no ssh-agent key, and git asks gh for the token over https.
 pub const GITHUB_SSH: [&str; 3] = [
     "git@github.com:",
     "ssh://git@github.com/",

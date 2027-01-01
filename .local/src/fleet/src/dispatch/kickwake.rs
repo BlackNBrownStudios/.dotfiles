@@ -11,18 +11,21 @@ use super::kickcycle::{
     gate, hosts_write, kick_cache, live_total, pass_order, run_queue, runnable, start_failed_end,
     start_items, start_units, sync_sprint_tags, unpark_pr_waits,
 };
+use super::pace::has_tag;
 use super::pass::{
     pass_begin, pass_mark, pass_reset, pass_room, room_reads_said, room_said, settle,
 };
 use super::restorepull::fill_day;
 use super::switch::{host_free, load_gates, Pass};
-use super::{roundnext, runnow, sys, verbs};
+use super::{runnow, sys, verbs};
 use crate::ask::sys::{run, Opt};
 use agent_core::files::{flock_polled, Mode};
 use fleet_base::call::say;
+use fleet_base::clock::local_iso;
 use fleet_base::json::Value;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// KICK_WAIT_S's default: the longest a timed pass waits out a kick's hold (pass_wait). A kick's reads take about
@@ -70,7 +73,17 @@ fn invocation() -> String {
 
 /// dispatch_wake_mtime: the `.wake` mtime a read notes and compares, empty when it has none.
 fn wake_mtime(dir: &Path) -> String {
-    roundnext::mtime(&dir.join(".wake"))
+    mtime(&dir.join(".wake"))
+}
+
+/// The file's mtime as `stat -c %y` prints it (dispatch-wake.sh dispatch_wake_mtime), empty for none.
+pub(super) fn mtime(file: &Path) -> String {
+    let Ok(m) = file.metadata() else {
+        return String::new();
+    };
+    let at = local_iso(m.mtime());
+    let (day, clock, zone) = (&at[..10], &at[11..19], &at[19..]);
+    format!("{day} {clock}.{:09} {zone}", m.mtime_nsec())
 }
 
 /// The wake's words, `<epoch> <why>` (dispatch_wake), its first line cut to WAKE_WORDS.
@@ -390,6 +403,10 @@ pub(crate) fn cmd_kick(pass: &mut Pass) -> Result<i32, String> {
             return Err(e);
         }
     };
+    // Past the locks: the next kick or pass may start beside the last rounds' pushes and pulls.
+    if pass.tails.wait() {
+        pass_mark(pass, "round tails")?;
+    }
     steps_said(pass);
     Ok(rc)
 }
@@ -470,9 +487,10 @@ fn store_shown(args: &[&str]) {
 /// live sessions and room, then the starts of what is queued (run_queue). Only a clean end with no outcome is
 /// settled here, so the unit declares one and agentctl does not read the run as STALLED (ar-6548). Under the
 /// dispatch hold the green reap still runs: a green PR's land is finished work the hold leaves to run, and
-/// without the kick it waits 15 to 30 minutes for the timed reap (settle_tree.rs machine_down, ar-13075).
+/// without the kick it waits 15 to 30 minutes for the timed reap (settle_tree.rs machine_down, ar-13075). A
+/// runnable review goes on past it too, and run_queue starts it alone (review_floor_start).
 fn kick_start(pass: &mut Pass) -> Result<i32, String> {
-    if verbs::held("dispatch") {
+    if verbs::held("dispatch") && !review_waits(pass) {
         green_reap(pass)?;
         return settle(
             pass,
@@ -524,6 +542,12 @@ fn kick_start(pass: &mut Pass) -> Result<i32, String> {
     Ok(rc)
 }
 
+/// Whether a validate item the dispatch hold does not keep is runnable; a queue that does not read says so.
+fn review_waits(pass: &mut Pass) -> bool {
+    super::gate::hold_why(true).is_empty()
+        && runnable(pass, true).is_ok_and(|q| q.iter().any(|it| has_tag(it, "validate")))
+}
+
 /// kick_start's reads before the room: PR waits, green reaps and job items (no run unit, ar-12166), the gates.
 fn kick_first_reads(pass: &mut Pass) -> Result<(), String> {
     let lead = pass.kick.round.clone();
@@ -568,6 +592,7 @@ struct Kept {
     reads: String,
     wake: String,
     human: bool,
+    review: bool,
     gated: bool,
     queue_held: String,
     checkout_held: String,
@@ -587,6 +612,7 @@ impl Kept {
             reads: std::mem::take(&mut r.room_reads),
             wake: r.kick_wake.clone(),
             human: std::mem::take(&mut r.human_pass),
+            review: std::mem::take(&mut r.review_pass),
             gated: std::mem::take(&mut r.run_gated),
             queue_held: std::mem::take(&mut r.queue_held),
             checkout_held: std::mem::take(&mut r.checkout_held),
@@ -610,6 +636,7 @@ impl Kept {
         r.room_reads = self.reads;
         r.kick_wake = self.wake;
         r.human_pass = self.human;
+        r.review_pass = self.review;
         r.run_gated = self.gated;
         r.queue_held = self.queue_held;
         r.checkout_held = self.checkout_held;
@@ -751,6 +778,20 @@ mod tests {
 
     fn dir(tag: &str) -> Scratch {
         Scratch::new(&format!("kickwake-{tag}"))
+    }
+
+    #[test]
+    fn the_mtime_reads_as_stat_prints_it() {
+        let d = dir("stat");
+        let w = d.join(".wake");
+        assert_eq!(mtime(&w), "");
+        fs::write(&w, "x").unwrap();
+        let mut stat = std::process::Command::new("stat");
+        let stat = fleet_base::output(stat.args(["-c", "%y"]).arg(&w)).unwrap();
+        assert_eq!(
+            mtime(&w),
+            String::from_utf8(stat.stdout).unwrap().trim_end()
+        );
     }
 
     #[test]

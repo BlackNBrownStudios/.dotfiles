@@ -64,3 +64,4 @@ case ${1:-} in
   clean) rm -rf "$root"; echo "removed $root" ;;
   *) sed -n 2,6p "$0"; exit 2 ;;
 esac
+# Rust or bash: Rust: it audits agent transcripts for blind-review | carried by: ar-13008 (moth P21) | system: notes

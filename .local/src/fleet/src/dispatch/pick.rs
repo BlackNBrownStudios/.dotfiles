@@ -411,7 +411,7 @@ mod tests {
             r#"{"slug":"small"}"#,
         ]);
         let got = pick(&mut p, list, &reads(""));
-        assert!(got.item.is_none());
+        assert!(got.item.is_none() && got.full);
         assert_eq!(key_text(got.reserved.as_ref().unwrap(), "slug"), "big");
         let Said::Skip(_, _, _, why) = &got.said[1] else {
             panic!("{:?}", got.said)
@@ -425,6 +425,36 @@ mod tests {
         ]);
         let got = pick(&mut p, list, &reads(""));
         assert_eq!(key_text(&got.item.unwrap().0, "slug"), "next");
+        // urgent is no way past a full machine
+        let mut p = here_only("0");
+        let list = items(&[r#"{"slug":"now","priority":"urgent"}"#]);
+        assert!(pick(&mut p, list, &reads("")).item.is_none());
+    }
+
+    // ar-10416: no hold keeps queued work waiting while run units are free.
+    #[test]
+    fn a_short_class_s_heavy_item_waiting_on_units_keeps_none_from_a_light_one() {
+        let mut p = here_only("1");
+        let list = items(&[
+            r#"{"slug":"big","priority":"high","weight":"heavy","short":true}"#,
+            r#"{"slug":"small","priority":"high"}"#,
+        ]);
+        let got = pick(&mut p, list, &reads(""));
+        assert_eq!(key_text(&got.item.unwrap().0, "slug"), "small");
+        assert!(got.reserved.is_none());
+    }
+
+    #[test]
+    fn a_heavy_item_short_of_units_leaves_them_to_a_light_one_behind_it() {
+        let mut p = here_only("1");
+        let big = r#"{"slug":"big","weight":"heavy"}"#;
+        let list = items(&[big, r#"{"slug":"small","priority":"low","weight":"light"}"#]);
+        let got = pick(&mut p, list, &reads(""));
+        assert_eq!(key_text(&got.item.unwrap().0, "slug"), "small");
+        assert!(got.reserved.is_none());
+        // alone it waits on units, and a fleet full of units is a NOOP, not a hold (pick_stop)
+        let got = pick(&mut here_only("1"), items(&[big]), &reads(""));
+        assert!(got.item.is_none() && got.full, "{}", got.why);
     }
 
     #[test]
@@ -442,6 +472,27 @@ mod tests {
             "{}",
             got.why
         );
+        // a worker with room for one light session takes no heavy item, so the pace here holds it
+        let heavy = |room: &str| {
+            let mut p = placer("{}");
+            repo_at(&mut p, "/r/dot", "game");
+            p.t.set("var", "units_free", "3");
+            p.t.set("var", "self_pace", "fleet-assess says HOLD");
+            for w in ["w1", "w2"] {
+                p.t.set("room", w, room);
+            }
+            let list = items(&[r#"{"slug":"h","project":"game","weight":"heavy"}"#]);
+            pick(&mut p, list, &reads(""))
+        };
+        let got = heavy("1 0 50 2 x");
+        assert!(got.item.is_none());
+        let Said::Skip(_, kind, _, why) = &got.said[0] else {
+            panic!("{:?}", got.said)
+        };
+        assert_eq!(*kind, "machine");
+        assert_eq!(why, "fleet-assess says HOLD, and no fleet worker takes it");
+        // NEGATIVE CONTROL: with room for two it goes to a worker past the same pace
+        assert_eq!(heavy("2 0 50 2 x").item.unwrap().1, "w1");
     }
 
     #[test]
@@ -476,15 +527,23 @@ mod tests {
             panic!("{:?}", got.said)
         };
         assert_eq!((*kind, cause.as_str()), ("cluster", "k3s red"));
-        // NEGATIVE CONTROL: work off the cluster projects is picked past a red cluster, and a
-        // green cluster holds nothing
+        // NEGATIVE CONTROL: work off the cluster projects is picked past a red cluster and the
+        // cluster item it holds, and a green cluster holds nothing
         let mut p = here_only("3");
-        let got = pick(
-            &mut p,
-            items(&[r#"{"slug":"g","project":"game"}"#]),
-            &reads("k3s red"),
+        let list = items(&[
+            r#"{"slug":"c1","project":"home-config","priority":"high"}"#,
+            r#"{"slug":"g","project":"game","priority":"low"}"#,
+        ]);
+        let got = pick(&mut p, list, &reads("infra: k3s nodes red"));
+        assert_eq!(key_text(&got.item.unwrap().0, "slug"), "g");
+        let [Said::Skip(it, _, _, why)] = &got.said[..] else {
+            panic!("{:?}", got.said)
+        };
+        assert_eq!(key_text(it, "slug"), "c1");
+        assert_eq!(
+            why,
+            "infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"
         );
-        assert!(got.item.is_some());
         let mut p = here_only("3");
         let got = pick(
             &mut p,

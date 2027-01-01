@@ -8,6 +8,7 @@
 //! the bash. Two seams wait on other parts: `load_gates` (P231) fills `Pass::gates_out` and `gate_st`, and the machine
 //! table a start places on (`place_frame`, P237's host maps) is empty here, so a resume starts on this machine.
 
+use super::pace::has_tag;
 use super::restore::{newest_owner, panes_dir, restore_defer_op, restore_page_op};
 use super::switch::{load_gates, Pass};
 use super::sys::{last_line, logline, own_tool, queue_read, show, TOOL};
@@ -404,9 +405,9 @@ fn row_task(raw: &str) -> &str {
 /// that row's item closed ok, so a plan's next phase waits for no pass. Each is promoted as a pass would (its other gates
 /// still hold it); a row it could not queue gets a log line. An urgent or high one is started at once, a low one waits
 /// its turn. The ok close is the proof, so the row's after/ counts clear here (`gate_clear`). Under the promote hold
-/// nothing is pulled; the dispatch hold and --queue-only queue the rows and start none.
+/// nothing is pulled; --queue-only queues the rows and starts none, and the dispatch hold lets only a review start.
 pub fn cmd_pull_after(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
-    let (id, mut queue_only) = match pull_words(rest) {
+    let (id, queue_only) = match pull_words(rest) {
         Ok(w) => w,
         Err(rc) => return Ok(rc),
     };
@@ -420,7 +421,15 @@ pub fn cmd_pull_after(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
         );
         return Ok(0);
     }
-    queue_only |= verbs::held_line("dispatch").is_some();
+    let starts = if queue_only {
+        Starts::None
+    } else if !verbs::held("dispatch") {
+        Starts::All
+    } else if super::gate::hold_why(true).is_empty() {
+        Starts::Reviews
+    } else {
+        Starts::None
+    };
     let listed = run(&["notes", "board", "--json", "--waiting"], &Opt::quiet());
     let Some(board) = Some(listed)
         .filter(|r| r.ok())
@@ -437,9 +446,17 @@ pub fn cmd_pull_after(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
     let saved = std::mem::replace(&mut pass.gate_clear, format!("after/{id}"));
     let done = after_rows(&board, id)
         .iter()
-        .try_for_each(|c| pull_row(pass, id, c, queue_only));
+        .try_for_each(|c| pull_row(pass, id, c, starts));
     pass.gate_clear = saved;
     done.map(|()| 0)
+}
+
+/// Which of the pulled rows' items pull-after starts itself.
+#[derive(Clone, Copy, PartialEq)]
+enum Starts {
+    All,
+    Reviews,
+    None,
 }
 
 /// The row id and --queue-only of a pull-after call; Err is the exit of a call that said what was wrong.
@@ -466,7 +483,7 @@ fn pull_words<'a>(rest: &[&'a str]) -> Result<(&'a str, bool), i32> {
 }
 
 /// One row after `id`: promoted as a pass would, then started at once when urgent or high.
-fn pull_row(pass: &mut Pass, id: &str, c: &Value, queue_only: bool) -> Result<(), String> {
+fn pull_row(pass: &mut Pass, id: &str, c: &Value, starts: Starts) -> Result<(), String> {
     pass.promoted.clear();
     let key = c.str_at("key").to_string();
     let task = row_task(c.str_at("raw")).to_string();
@@ -476,13 +493,15 @@ fn pull_row(pass: &mut Pass, id: &str, c: &Value, queue_only: bool) -> Result<()
         return Ok(());
     }
     // A plan row whose chain filed every phase on its own row queued nothing to start.
-    if pass.promoted.is_empty() || queue_only {
+    if pass.promoted.is_empty() || starts == Starts::None {
         return Ok(());
     }
     let item = pass.promoted.clone();
-    let pri = show(&item)
-        .map(|it| it.str_at("priority").to_string())
-        .unwrap_or_default();
+    let it = show(&item).unwrap_or_default();
+    if starts == Starts::Reviews && !has_tag(&it, "validate") {
+        return Ok(());
+    }
+    let pri = it.str_at("priority").to_string();
     // Normal and low wait for a pass, as at agent-queue add (waits_turn): only urgent and high jump.
     if pri == "normal" || pri == "low" {
         say(
@@ -541,6 +560,15 @@ pub fn pull_closed_after(pass: &mut Pass) -> Result<i32, String> {
 }
 
 // --- restore ---------------------------------------------------------------------------------------------------
+
+/// The spin-down store, where a window asked to close leaves its marker; None when it does not resolve.
+fn spin_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = fleet_base::test_util::calls::var("AGENT_STORE_DIR") {
+        return Some(Path::new(&root).join("spin-down"));
+    }
+    agent_core::store::dir("spin-down").ok()
+}
 
 /// lib/restore.sh:19 `wound_down`: it asked to close: armed, or fired since its window last showed in a record.
 /// wind-down disarm clears both on the next prompt, so a conversation taken up again is reopened.
@@ -660,7 +688,7 @@ fn alive_at(at: &str) -> Option<String> {
 /// spin-down store do not read: that record is not in `restore_walked`, so it stays owed and the minute record walks
 /// it again.
 fn restore_world(pass: &mut Pass, f: &Path, dry: bool) -> i32 {
-    let Ok(spin) = agent_core::store::dir("spin-down") else {
+    let Some(spin) = spin_dir() else {
         return 2;
     };
     let Ok(walked) = fs::read(f) else {
@@ -674,7 +702,7 @@ fn restore_world(pass: &mut Pass, f: &Path, dry: bool) -> i32 {
     let mut walk = Walk {
         srv,
         alive: alive_at(record.str_at("at")),
-        pane_file: std::env::temp_dir().join(format!("fleet-restore-pane-{}", std::process::id())),
+        pane_file: f.with_file_name(format!(".restore-pane-{}", std::process::id())),
         dry,
         failed: 0,
         opened: 0,
@@ -1201,6 +1229,9 @@ fn restore_words(words: &[&str]) -> Result<RestoreWords, i32> {
     }
     Ok(w)
 }
+
+#[cfg(test)]
+mod walk_tests;
 
 #[cfg(test)]
 mod tests {

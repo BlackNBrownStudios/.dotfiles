@@ -39,6 +39,7 @@ mod printonce;
 mod projtab;
 mod proptab;
 mod queuetab;
+mod releasecmd;
 mod releases;
 mod reportstab;
 mod schedules;
@@ -79,6 +80,8 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub board --json
        hub transcript PATH --uses
        hub releases --json | check
+       hub releases page APP VERSION --json
+       hub releases versions APP [--json]
        hub quarantine soon
        hub tabs
   TAB     a tab id (`hub tabs` lists them), or a retired name (hub_core::layout::RETIRED)
@@ -111,13 +114,13 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           every card, one section each, with `updated_at`, read cold; the cards' whole numbers come
           from agent-web's `/widget.json?figures=true`, over the reads it keeps
   phone   the phone widget's rows as {state, rows}: what agent-mqtt-publish sends Home Assistant
-  needs   Home's NEEDS YOU as {needs, decisions, parked, errors, figures}, ranked, each row with the score it
-          counted; `decisions` and `parked` are the asks behind the Decide and Parked parts; figures are the
-          Needs you card's whole numbers (needs_headline, needs_only_you, needs_decide, needs_parked, ...)
+  needs   Home's NEEDS YOU as {needs, parked, errors, figures}, ranked, each row with the score it
+          counted; `parked` is the asks behind the Parked part; figures are the
+          Needs you card's whole numbers (needs_headline, needs_only_you, needs_parked, ...)
           --page sends one grouped page for the new critical asks that hold work, over the
           bar in channels.toml [pager.needs], and once more for an ask still open in its
-          repage window (hub-needs-page.service runs it after every fleet-state pass); a decision (an ask
-          below critical, a plan approval) waits for the briefing's daily Decisions batch
+          repage window (hub-needs-page.service runs it after every fleet-state pass); an ask below
+          critical or a plan approval is listed and never pages
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
   conversation
@@ -172,6 +175,15 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           one line per place the stores disagree: a PR an item or a tag names that the PR store
           lacks, a bare pr:N on a project with no one repo, a deploy naming a run the runs ledger
           lacks. Exits 1 when it prints a line or a store could not be read
+  releases page APP VERSION --json
+          one version's release in numbers, as {errors, release} (hub_core::release_page::report):
+          its totals (wall, first_live, runner wait; runs, failed, cancelled, reruns, resends),
+          then each cut with every workflow's runs and the channels it reached. Seconds and unix
+          times, null when unknown. VERSION is 0.5.3 or one cut's tag. Exits 2 when the app or the
+          version is not found, 1 when a source could not be read
+  releases versions APP [--json]
+          those totals, one line a version, newest first; --json as {errors, versions}. Exits as
+          page does
   quarantine soon
           each owner row whose quarantine entries end within hub_core::quarantine::SOON_DAYS
           of today and have not ended, soonest first, as repo<TAB>row<TAB>entries<TAB>ends<TAB>
@@ -200,7 +212,7 @@ const VERBS: [(&str, Verb); 15] = [
     ("needs", needs),
     ("ui-text", ui_text),
     ("providers", providers),
-    ("releases", releases_cmd),
+    ("releases", releasecmd::run),
     ("quarantine", quarantine_cmd),
     ("transcript", transcript_cmd),
 ];
@@ -513,11 +525,10 @@ fn needs(args: Vec<String>) -> i32 {
         let mut card = hub_core::cards::needs(&home);
         card.error = None;
         let figures = hub_core::widget_doc::figures(&[card]);
-        // `decisions` and `parked` are the rows behind the Decide and Parked figures: with `needs`,
+        // `parked` is the rows behind the Parked figure: with `needs`,
         // every open ask is listed once.
         let out = serde_json::json!({
             "needs": home.needs,
-            "decisions": home.decisions,
             "parked": home.parked,
             "errors": home.errors,
             "figures": figures,
@@ -603,17 +614,10 @@ fn ci_hosts(args: &[String]) -> i32 {
         die(USAGE);
     }
     let paths = hub_core::builds::Paths::from_env();
-    let text = match hub_core::builds::read_text(&paths.jobs) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("hub ci hosts: {e}");
-            return 1;
-        }
-    };
-    let report = match hub_core::builds::pass_by_runner(&text, since, until, last) {
+    let report = match hub_core::builds::pass_by_runner(&paths.jobs, since, until, last) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("hub ci hosts: {}: {e}", paths.jobs.display());
+            eprintln!("hub ci hosts: {e}");
             return 1;
         }
     };
@@ -781,62 +785,6 @@ fn phone(args: Vec<String>) -> i32 {
     );
     println!("{}", serde_json::to_string(&phone).unwrap_or_default());
     0
-}
-
-/// `hub releases --json`: the Releases tab's read, joined to the queue. `hub releases check`:
-/// one line per place the stores disagree. Either exits 1 when a source could not be read; check
-/// also exits 1 when a line is printed.
-fn releases_cmd(args: Vec<String>) -> i32 {
-    let sys = hub_core::session_actions::System;
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        ["--json"] => {
-            let (items, queue_error) = hub_core::actions::queue_items();
-            // One release-state read for the releases and the runs' join.
-            let snapshot = hub_core::releases::snapshot(&sys);
-            let mut r = hub_core::releases::from(&snapshot, &items);
-            let groups = r.check_groups();
-            r.with_checks(&hub_core::app_status::badges(
-                &sys,
-                &groups,
-                hub_core::jobs::now(),
-            ));
-            let join = hub_core::builds::Join {
-                snapshot,
-                items: &items,
-            };
-            let paths = hub_core::builds::Paths::from_env();
-            let b = hub_core::builds::read(&paths, Some(join), hub_core::jobs::now());
-            r.with_builds(&b.rows);
-            r.errors.extend(
-                b.errors
-                    .iter()
-                    .map(|e| hub_core::display::Shown::note(&format!("build runs: {}", e.full()))),
-            );
-            r.errors
-                .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
-            match serde_json::to_string(&r) {
-                Ok(s) => println!("{s}"),
-                Err(e) => die(&format!("hub releases --json: {e}")),
-            }
-            i32::from(!r.errors.is_empty())
-        }
-        ["check"] => {
-            let (problems, errors) = hub_core::release_graph::audit(&sys, hub_core::jobs::now());
-            for p in &problems {
-                println!("{p}");
-            }
-            for e in &errors {
-                eprintln!("hub releases check: {e}");
-            }
-            i32::from(!problems.is_empty() || !errors.is_empty())
-        }
-        _ => die(USAGE),
-    }
 }
 
 /// `hub quarantine soon`: each owner row whose entries end within `SOON_DAYS`, one TSV line each.
@@ -1097,6 +1045,9 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
 fn print_once(req: Option<tabreq::Req>) -> i32 {
     // The Queue tab draws a `size` column; none of the verbs in main shows it.
     hub_core::queue::join_sizes();
+    // One page, one queue list: the store is written several times a minute, and each write
+    // during the print would otherwise list it again.
+    hub_core::queue::Memo::system().hold();
     let section = req.as_ref().and_then(|r| r.1.clone());
     let section = section.as_deref();
     let tab = req.map(|r| r.0);
@@ -1224,11 +1175,12 @@ impl Routes {
             let _ = files.send(m);
         }
         let b = &self.boards;
-        let parts: [(bool, Msg); 9] = [
+        let parts: [(bool, Msg); 10] = [
             (touches(&|p| b.is_token_file(p)), Msg::TokenFiles),
             (touches(&|p| b.is_release_file(p)), Msg::ReleaseFile),
             (touches(&|p| b.is_build_file(p)), Msg::BuildFile),
             (touches(&|p| b.is_board_file(p)), Msg::BoardFiles),
+            (touches(&|p| b.is_fleet_file(p)), Msg::FleetFiles),
             (touches(&|p| b.is_due_file(p)), Msg::ShepherdFiles),
             (
                 touches(&|p| app::is_queue_file(&self.queue, p)),
