@@ -15,7 +15,7 @@ Only the board fills the queue. An agent or a script files a board row; dispatch
 - A `--plan` is no board add: from any caller it queues each open phase as an item, each later one held on the phase before it (`after:`), one session a phase, with no row for the whole plan. An add from a `board:` origin that is a plan's row (`add --plan --from board:<project>:<id>`) still queues the plan's chain.
 - The human's `--want` starts the item at add unless its priority is normal or low (`starts_at_add`, `waits_turn`), and a human caller in an interactive Claude session starts it too. A headless run's `--want` is refused, and a dispatched session's follow-up goes to the outbox ([doors.md](doors.md)).
 - Refused on a work machine (its notes profile is a `clients` one): every add but `--running`, `--dry-run` and `--check`. No dispatcher runs there and home runners never take work, so follow-ups go to the project's own tracker (`add_guard` in `queue/additem.rs`).
-- `agent-queue admission [--json | --exemptions]` prints the runnable count, the adds sent to the board and the land steps let in, over 7 days (`HELD_DAYS`): JSON keys `runnable`, `boarded_7d`, `underway_7d`. `--exemptions` prints the table below with each row on or off. Each add sent to the board, and each land step let in, appends one line to `admission.jsonl` in the store.
+- `agent-queue admission [--json | --exemptions]` prints the runnable count, the adds sent to the board and the land steps let in, over 7 days (`HELD_DAYS`): JSON keys `runnable`, `boarded_7d`, `underway_7d`. `--exemptions` prints `admission.json` ("Exemptions are data" below) with each row on or off. Each add sent to the board, and each land step let in, appends one line to `admission.jsonl` in the store.
 
 ## The land step
 
