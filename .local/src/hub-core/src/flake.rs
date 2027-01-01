@@ -625,15 +625,8 @@ impl Scorer {
         }
     }
 
-    pub fn finish(self, repo: &str, causes: Option<&Causes>, now: i64) -> Score {
-        let lift = causes
-            .and_then(|c| c.lift_bound)
-            .unwrap_or(DEFAULT_LIFT_BOUND);
-        let lift_from = match causes.and_then(|c| c.lift_bound.map(|_| &c.path)) {
-            Some(p) => p.display().to_string(),
-            None => "default".to_string(),
-        };
-        let (false_red, _) = self.false_red(i64::MIN);
+    /// The false-red rate over the policy window ending at `now`, against the policy's budget.
+    fn false_red_window(&self, causes: Option<&Causes>, now: i64) -> FalseRedWindow {
         let days = causes
             .and_then(|c| c.false_red_days)
             .unwrap_or(DEFAULT_FALSE_RED_DAYS);
@@ -642,7 +635,7 @@ impl Scorer {
             .unwrap_or(DEFAULT_FALSE_RED_BUDGET);
         let from = now - days * 86_400;
         let (counts, found) = self.false_red(from);
-        let false_red_window = FalseRedWindow {
+        FalseRedWindow {
             days,
             from,
             budget,
@@ -653,7 +646,19 @@ impl Scorer {
             over: counts.runs > 0 && counts.rate > budget,
             counts,
             false_red_runs: found.into_iter().map(|g| self.false_red_run(g)).collect(),
+        }
+    }
+
+    pub fn finish(self, repo: &str, causes: Option<&Causes>, now: i64) -> Score {
+        let lift = causes
+            .and_then(|c| c.lift_bound)
+            .unwrap_or(DEFAULT_LIFT_BOUND);
+        let lift_from = match causes.and_then(|c| c.lift_bound.map(|_| &c.path)) {
+            Some(p) => p.display().to_string(),
+            None => "default".to_string(),
         };
+        let (false_red, _) = self.false_red(i64::MIN);
+        let false_red_window = self.false_red_window(causes, now);
         let mut out = BTreeMap::new();
         let mut classes: BTreeMap<String, ClassScore> = BTreeMap::new();
         for (case, (class, execs)) in &self.cases {

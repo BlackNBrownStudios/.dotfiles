@@ -74,6 +74,7 @@ key choices
 key ci
 key ci_url
 key class
+key classes # the test classes red in a false-red run, as tier/class (flake.rs, flake_read.rs)
 key claude_session
 key clear_q # a facet query with its column terms taken out (table.rs)
 key clock_mode # the mode name a clock part runs in, as full or quiet (settings_live.rs)
