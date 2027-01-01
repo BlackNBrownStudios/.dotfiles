@@ -1,4 +1,5 @@
 use super::*;
+use crate::job_archive::Held;
 
 const NOW: i64 = 1_794_000_000;
 
@@ -230,7 +231,7 @@ fn a_missing_ledger_is_an_error_and_the_rest_still_reads() {
         sync: d.join("sync.json"),
         fleet: d.join("state.json"),
         prs: store(&d),
-        jobs: d.join("jobs.jsonl"),
+        jobs: d.join("jobs.jsonl").into(),
         quarantine: d.join("quarantine.json"),
         run_tags: d.join("run-tags.jsonl"),
     };
@@ -258,7 +259,7 @@ fn a_log_is_looked_up_by_key_and_a_forgejo_run_points_at_itself() {
         sync: d.join("sync.json"),
         fleet: d.join("state.json"),
         prs: store(&d),
-        jobs: d.join("jobs.jsonl"),
+        jobs: d.join("jobs.jsonl").into(),
         quarantine: d.join("quarantine.json"),
         run_tags: d.join("run-tags.jsonl"),
     };
@@ -289,7 +290,7 @@ fn a_re_run_attempt_does_not_show_the_latest_attempts_log() {
         sync: d.join("sync.json"),
         fleet: d.join("state.json"),
         prs: store(&d),
-        jobs: d.join("jobs.jsonl"),
+        jobs: d.join("jobs.jsonl").into(),
         quarantine: d.join("quarantine.json"),
         run_tags: d.join("run-tags.jsonl"),
     };
@@ -355,7 +356,7 @@ fn opened(name: &str, runs: &[String], jobs: &str) -> (PathBuf, Paths) {
         sync: d.join("sync.json"),
         fleet: d.join("state.json"),
         prs: store(&d),
-        jobs: d.join("jobs.jsonl"),
+        jobs: d.join("jobs.jsonl").into(),
         quarantine: d.join("quarantine.json"),
         run_tags: d.join("run-tags.jsonl"),
     };
@@ -764,7 +765,8 @@ fn a_hosts_pass_is_its_slots_last_jobs_before_the_cut_counted_by_verdict() {
         record(2, true, first),
     ]
     .join("\n");
-    let got = pass_by_runner(&text, None, NOW, 4).unwrap();
+    let archive = Held::new(text);
+    let got = pass_by_runner(&archive, None, NOW, 4).unwrap();
     assert_eq!(
         got.keys().map(String::as_str).collect::<Vec<_>>(),
         [
@@ -788,7 +790,7 @@ fn a_hosts_pass_is_its_slots_last_jobs_before_the_cut_counted_by_verdict() {
     // With a since, a group whose newest counted job is older is a retired host and is left
     // out (the pool's is NOW - 500); one job at or after it keeps the whole group, its older
     // jobs counted too.
-    let retired = pass_by_runner(&text, Some(NOW - 450), NOW, 4).unwrap();
+    let retired = pass_by_runner(&archive, Some(NOW - 450), NOW, 4).unwrap();
     assert_eq!(
         retired.keys().map(String::as_str).collect::<Vec<_>>(),
         [
@@ -798,10 +800,10 @@ fn a_hosts_pass_is_its_slots_last_jobs_before_the_cut_counted_by_verdict() {
             "ms-a2-heavy"
         ]
     );
-    let kept = pass_by_runner(&text, Some(NOW - 550), NOW, 4).unwrap();
+    let kept = pass_by_runner(&archive, Some(NOW - 550), NOW, 4).unwrap();
     assert_eq!(kept[pool], got[pool]);
     // A job that completed at the since itself is inside it.
-    let at_since = pass_by_runner(&text, Some(NOW - 500), NOW, 4).unwrap();
+    let at_since = pass_by_runner(&archive, Some(NOW - 500), NOW, 4).unwrap();
     assert_eq!(at_since[pool], got[pool]);
     assert_eq!(
         slots_of("razer-laptop-unity-pool-12"),
@@ -818,13 +820,18 @@ fn a_hosts_pass_is_its_slots_last_jobs_before_the_cut_counted_by_verdict() {
         "arc-org-light-runner"
     );
     assert_eq!(slots_of("deskslim-2-light-12345"), "deskslim-2-light");
-    // A broken line mid-archive fails the read; a torn last line is a write in progress.
-    let broken = format!("{text}\nnot json\n{}", record(3, true, vec![]));
+}
+
+#[test]
+fn a_hosts_pass_fails_on_a_broken_line_mid_archive_and_not_on_a_torn_last_one() {
+    let (one, two) = (record(1, true, vec![]), record(2, true, vec![]));
+    let broken = Held::new(format!("{one}\nnot json\n{two}"));
     assert_eq!(
         pass_by_runner(&broken, None, NOW, 4).unwrap_err(),
-        "job archive lines that do not parse: 1"
+        format!("{}: job archive lines that do not parse: 1", *broken)
     );
-    assert!(pass_by_runner(&format!("{text}\n{{\"forge\""), None, NOW, 4).is_ok());
+    let torn = Held::new(format!("{one}\n{{\"forge\""));
+    assert!(pass_by_runner(&torn, None, NOW, 4).is_ok());
 }
 
 #[test]
@@ -1103,4 +1110,25 @@ fn a_run_waiting_on_approval_is_queued_never_red() {
     assert_eq!(state_of("completed", Some("startup_failure")), "red");
     // NEGATIVE CONTROL: a cancel is neither red nor waiting.
     assert_eq!(state_of("completed", Some("cancelled")), "other");
+}
+
+#[test]
+fn a_graph_with_no_stages_says_no_data_not_that_a_read_failed() {
+    use crate::view::{Part, Tone};
+    let why = "the workflow file lists no jobs: stages unknown";
+    let parts = page::stages(&run_page::Stages {
+        note: Shown::note(why),
+        ..Default::default()
+    });
+    let Part::Tiles { tiles } = &parts[0] else {
+        panic!("the reason is a tile")
+    };
+    assert_eq!(
+        (tiles[0].label.full(), tiles[0].value.full(), tiles[0].tone),
+        ("Stages", "No data", Tone::Warn)
+    );
+    assert_eq!(tiles[0].sub[0].text.full(), why);
+    // NEGATIVE CONTROL: stages read from the file draw no such tile.
+    let known = page::stages(&run_page::Stages::default());
+    assert!(known.iter().all(|p| !matches!(p, Part::Tiles { .. })));
 }

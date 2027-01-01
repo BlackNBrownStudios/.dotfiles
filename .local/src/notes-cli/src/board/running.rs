@@ -7,14 +7,14 @@ impl FeedRow {
     /// without it holds a queue item no session has started (or a stale one), so it waits. An
     /// open or closed row is never running, whatever its marker still says.
     fn is_running(&self) -> bool {
-        self.state == "doing" && md::marker_token(&self.raw, "run:").is_some()
+        self.wire.state == "doing" && md::marker_token(&self.wire.raw, "run:").is_some()
     }
 }
 
 /// Fill `t.running` and `t.queued` over the rows `doing` counts: a task either owner holds, never
 /// an epic.
 pub(super) fn count_running(t: &mut Totals, rows: &[FeedRow]) {
-    let doing = |r: &&FeedRow| r.state == "doing" && r.on_board();
+    let doing = |r: &&FeedRow| r.wire.state == "doing" && r.on_board();
     t.running = rows.iter().filter(doing).filter(|r| r.is_running()).count();
     t.queued = t.doing - t.running;
 }
@@ -23,6 +23,7 @@ pub(super) fn count_running(t: &mut Totals, rows: &[FeedRow]) {
 mod tests {
     use super::super::tests::{sheet, write_agent_sheet};
     use super::super::*;
+    use agent_core::day;
 
     // The per-org split counts by the totals' own rules, so its rows add up to `agent` and `human`.
     #[test]
@@ -32,7 +33,7 @@ mod tests {
             "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] one\n- [x] closed\n",
         );
         write_agent_sheet(&dir, "- [ ] fix(fleet): a row <!-- id:dm-8 -->\n");
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let today = day::new(2026, 11, 4).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
         let t = totals_of(&rows, std::slice::from_ref(&proj));
         let want = ProfileTotal {
@@ -61,12 +62,12 @@ mod tests {
              - [ ] waiting #low <!-- id:dm-5 run:1109 -->\n\
              - [ ] waiting too #low <!-- id:dm-6 -->\n",
         );
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+        let today = day::new(2026, 11, 9).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
         let running: Vec<Option<&str>> = rows
             .iter()
             .filter(|r| r.is_running())
-            .map(|r| r.id.as_deref())
+            .map(|r| r.wire.id.as_deref())
             .collect();
         assert_eq!(
             running,

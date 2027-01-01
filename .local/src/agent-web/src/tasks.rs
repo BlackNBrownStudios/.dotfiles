@@ -19,6 +19,7 @@ use hub_core::queue::{self as hub_queue, pr_live, Candidate, Candidates, Item, Q
 
 use crate::cache::ReadCache;
 use hub_core::table::{self, View};
+use hub_core::tasks::needs::Listed;
 use hub_core::tasks::{self, Feed, Row, Sources};
 use hub_core::view::{Part, Section};
 use serde::Deserialize;
@@ -45,6 +46,8 @@ struct Read<'a> {
     candidates: &'a [Candidate],
     /// The registry's actions by state id, none when it could not be read (`errors` says why).
     actions: &'a BTreeMap<String, Vec<String>>,
+    /// Home's Needs you, the `human` chip's rows on the Tasks tab; Flow lists stages and has none.
+    needs: &'a Listed,
     /// Why a part could not be read; the rest still shows.
     errors: Vec<String>,
     /// Epoch seconds of the local midnight: the done items shown are today's.
@@ -72,16 +75,22 @@ fn row_json(r: &Read, t: &Row) -> Value {
 }
 
 fn shown(r: &Read, q: &TasksQuery) -> Value {
-    let rows = rows_of(r);
+    let mut rows = rows_of(r);
+    rows.extend(r.needs.rows.iter().cloned());
     let view = View::new::<Row>(&q.q, &q.s, &q.sort, &q.dir);
     let (kept, mut table) =
         view.shown_page(&rows, q.pg.parse().unwrap_or(1), layout::page_rows("tasks"));
+    table.states = r.needs.chips(table.states);
     if let Some(first) = table.states.first_mut() {
         first.state = FIRST_CHIP.into();
         first.means = Some(hub_core::display::Shown::note(FIRST_MEANS));
     }
     let uncounted = r.feed.uncounted().map(|e| e.full().to_string());
-    let errors: Vec<String> = r.errors.iter().cloned().chain(uncounted).collect();
+    let short = (r.needs.unread.as_ref()).map(|e| e.full().to_string());
+    let errors: Vec<String> = (r.errors.iter().cloned())
+        .chain(uncounted)
+        .chain(short)
+        .collect();
     let tree = view.chip_order::<Row>().is_some();
     let rows: Vec<Value> = kept
         .iter()
@@ -109,6 +118,7 @@ struct Got {
     inbox: std::sync::Arc<Review>,
     cands: Result<std::sync::Arc<Candidates>, String>,
     actions: BTreeMap<String, Vec<String>>,
+    needs: Listed,
     errors: Vec<String>,
 }
 
@@ -149,13 +159,14 @@ impl Got {
         Got {
             feed,
             blank: Feed {
-                day: chrono::Local::now().format("%Y-%m-%d").to_string(),
+                day: fleet_base::clock::today(),
                 ..Feed::default()
             },
             items,
             inbox,
             cands,
             actions,
+            needs: Listed::default(),
             errors,
         }
     }
@@ -167,8 +178,9 @@ impl Got {
             inbox: &self.inbox.lines,
             candidates: self.cands.as_ref().map_or(&[], |c| c.rows.as_slice()),
             actions: &self.actions,
+            needs: &self.needs,
             errors: self.errors.clone(),
-            midnight: hub_core::text::local_day_start(chrono::Utc::now().timestamp()),
+            midnight: hub_core::text::local_day_start(agent_core::now()),
         }
     }
 }
@@ -184,9 +196,10 @@ fn rows_of(r: &Read) -> Vec<Row> {
 }
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiResult<Json<Value>> {
-    let got = Got::read(&s).await;
-    if let Err(e) = got.feed.as_ref() {
-        return Err(bad(StatusCode::BAD_GATEWAY, e.clone()));
+    let (mut got, home) = tokio::join!(Got::read(&s), crate::home::home_read(&s));
+    match got.feed.as_ref() {
+        Ok(f) => got.needs = crate::board::needs_of(&home, f),
+        Err(e) => return Err(bad(StatusCode::BAD_GATEWAY, e.clone())),
     }
     Ok(Json(shown(&got.of(), &q)))
 }
@@ -207,7 +220,7 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
     tokio::task::spawn_blocking(move || {
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
-        let now = chrono::Utc::now().timestamp();
+        let now = agent_core::now();
         // A queue stage with no count reads `-`, never another source's; done counts from the
         // queue, the inbox and the backlog from the board feed (`-` when it failed).
         let board = hub_core::flow::Board::of(feed.as_deref().ok().and_then(|f| f.as_ref().ok()));
@@ -263,7 +276,7 @@ fn staged(
     asked: &str,
     q: &HashMap<String, String>,
     cands: Result<&Candidates, &str>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: i64,
 ) -> Option<Value> {
     let arg = |k: &str| q.get(k).map_or("", String::as_str);
     let by_slug: Slugs = (queue.iter().enumerate())
@@ -304,7 +317,7 @@ fn staged(
         "sel": sel_row.map(|x| detail(r, x, now)),
     });
     if stage == "inbox" {
-        v["page"] = json!([inbox_section(r, &kept, table, now.timestamp())]);
+        v["page"] = json!([inbox_section(r, &kept, table, now)]);
     } else if !put_table(&mut v, stage, &kept, table, only, cands, now) {
         return Some(v);
     }
@@ -321,12 +334,11 @@ fn put_table(
     table: table::Summary,
     only: &str,
     cands: Result<&Candidates, &str>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: i64,
 ) -> bool {
     match stage {
         "backlog" => {
-            let local = now.with_timezone(&chrono::Local);
-            v["page"] = json!([backlog::section(kept, Some(table), cands, local)]);
+            v["page"] = json!([backlog::section(kept, Some(table), cands, now)]);
             false
         }
         _ => {
@@ -381,10 +393,10 @@ fn inbox_rows<'a>(r: &'a Read, kept: &[&Row]) -> Vec<&'a Line> {
         .filter_map(|t| {
             lines
                 .get(&(
-                    t.profile.as_str(),
-                    t.project.as_deref().unwrap_or("outbox"),
-                    t.owner.as_deref(),
-                    t.raw_line.as_str(),
+                    t.wire.profile.as_str(),
+                    t.wire.project.as_deref().unwrap_or("outbox"),
+                    t.wire.owner.as_deref(),
+                    t.wire.raw.as_str(),
                 ))
                 .copied()
         })
@@ -429,7 +441,7 @@ fn paged(
     table.shown = kept.len();
     table.states.clear();
     table.legend = None;
-    table.links = table::links(kept);
+    table.beside(kept);
     let per = match stage {
         "inbox" => layout::page_rows("flow/inbox"),
         "backlog" => layout::page_rows("candidates"),
@@ -445,7 +457,7 @@ fn paged(
 
 /// An item's opened view: its queue view and the rows it offers (`flow::items::actions`), which
 /// `queue.js` draws as they come.
-fn detail(r: &Read, x: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> Value {
+fn detail(r: &Read, x: &QueueRow, now: i64) -> Value {
     let mut v = crate::queue::row_view(x, now);
     v["actions"] = json!(items::actions(r.actions, x.item));
     v
@@ -453,12 +465,7 @@ fn detail(r: &Read, x: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> Value {
 
 /// Each shown row as Flow draws it: the list's json plus `held` and `detail`, the record its opened
 /// view draws (the item's queue view, or the inbox line with its kept answer).
-fn rows_out(
-    r: &Read,
-    kept: &[&Row],
-    by_slug: &Slugs,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Vec<Value> {
+fn rows_out(r: &Read, kept: &[&Row], by_slug: &Slugs, now: i64) -> Vec<Value> {
     let lines = inbox_index(r);
     (kept.iter())
         .map(|t| {
@@ -468,12 +475,12 @@ fn rows_out(
             if let Some(&(_, x)) = item {
                 v["detail"] = detail(r, x, now);
             } else if t.stage == "inbox" {
-                let from = t.project.as_deref().unwrap_or("outbox");
+                let from = t.wire.project.as_deref().unwrap_or("outbox");
                 if let Some(l) = lines.get(&(
-                    t.profile.as_str(),
+                    t.wire.profile.as_str(),
                     from,
-                    t.owner.as_deref(),
-                    t.raw_line.as_str(),
+                    t.wire.owner.as_deref(),
+                    t.wire.raw.as_str(),
                 )) {
                     v["detail"] = json!(l);
                     // The line as written, tags kept: what the File prompt starts from.
@@ -526,10 +533,10 @@ pub async fn stage(
     Path(asked): Path<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> ApiResult<Json<Value>> {
-    let now = chrono::Utc::now();
+    let now = agent_core::now();
     // The sessions are read from the fleet state on disk, so off the runtime's threads.
     let sessions = tokio::task::spawn_blocking(move || {
-        hub_queue::sessions(&hub_core::boards::fleet_state(), now.timestamp())
+        hub_queue::sessions(&hub_core::boards::fleet_state(), now)
     });
     let (got, recent, sessions) = tokio::join!(Got::read(&s), s.queue.recent(), sessions);
     // The rows list today's items; a link may name one finished on an earlier day, which `sel`
@@ -578,6 +585,7 @@ pub async fn stage(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::board_feed;
     use hub_core::queue::State;
     use std::collections::BTreeMap;
 
@@ -596,24 +604,24 @@ mod tests {
     /// The agent's row and the human's.
     fn two_rows() -> Vec<Row> {
         vec![
-            Row {
+            Row::from(board_feed::Row {
                 project: Some("dotfiles".into()),
                 owner: Some("agent".into()),
                 state: "open".into(),
                 id: Some("ar-1".into()),
-                row_text: "fix(x): one".into(),
-                raw_line: "- [ ] one".into(),
-                ..Row::default()
-            },
-            Row {
+                text: "fix(x): one".into(),
+                raw: "- [ ] one".into(),
+                ..Default::default()
+            }),
+            Row::from(board_feed::Row {
                 project: Some("dotfiles".into()),
                 owner: Some("human".into()),
                 state: "open".into(),
                 id: Some("ar-2".into()),
-                row_text: "fix(x): two".into(),
-                raw_line: "- [ ] two".into(),
-                ..Row::default()
-            },
+                text: "fix(x): two".into(),
+                raw: "- [ ] two".into(),
+                ..Default::default()
+            }),
         ]
     }
 
@@ -656,6 +664,7 @@ mod tests {
                 inbox: &inbox,
                 candidates: &[],
                 actions: &actions,
+                needs: &Listed::default(),
                 errors: vec![],
                 midnight: 0,
             },
@@ -709,7 +718,8 @@ mod tests {
             errors(json!({"why": "the record is 70 minutes old"})),
             json!(["the groups are not counted: the record is 70 minutes old"])
         );
-        let sorted = json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0, "off": 0});
+        let sorted =
+            json!({"next": 1, "planned": 0, "scheduled": 0, "stuck": 0, "started": 0, "off": 0});
         assert_eq!(errors(json!({ "sorted": sorted })), json!([]));
         assert_eq!(
             errors(json!({"sorted": {"working": 1}}))
@@ -749,10 +759,8 @@ mod tests {
         );
     }
 
-    fn at(t: &str) -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::parse_from_rfc3339(t)
-            .unwrap()
-            .with_timezone(&chrono::Utc)
+    fn at(t: &str) -> i64 {
+        hub_core::fleet::ts(t).unwrap()
     }
 
     /// The queue `staged_answer` serves: one item in each state and an old done one.
@@ -814,6 +822,7 @@ mod tests {
             inbox: &inbox,
             candidates: &[],
             actions: &actions,
+            needs: &Listed::default(),
             errors: vec![],
             midnight: 0,
         };
@@ -837,14 +846,16 @@ mod tests {
     /// [`staged_answer`] over the queue `queue`.
     fn staged_over(queue: &str, asked: &str, query: &[(&str, &str)]) -> Value {
         let now = at("2026-12-07T12:00:00Z");
-        let row = |id: &str, owner: &str| Row {
-            project: Some("dotfiles".into()),
-            owner: Some(owner.into()),
-            state: "open".into(),
-            id: Some(id.into()),
-            row_text: format!("fix(x): {id}"),
-            raw_line: format!("- [ ] {id}"),
-            ..Row::default()
+        let row = |id: &str, owner: &str| {
+            Row::from(board_feed::Row {
+                project: Some("dotfiles".into()),
+                owner: Some(owner.into()),
+                state: "open".into(),
+                id: Some(id.into()),
+                text: format!("fix(x): {id}"),
+                raw: format!("- [ ] {id}"),
+                ..Default::default()
+            })
         };
         let feed = Feed {
             rows: vec![row("ar-1", "agent"), row("ar-2", "human")],
@@ -868,8 +879,9 @@ mod tests {
             inbox: &inbox,
             candidates: &[],
             actions: &actions,
+            needs: &Listed::default(),
             errors: vec![],
-            midnight: hub_core::text::local_day_start(now.timestamp()),
+            midnight: hub_core::text::local_day_start(now),
         };
         let q: HashMap<String, String> = (query.iter())
             .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -1008,6 +1020,7 @@ mod tests {
             inbox: &[],
             candidates: &[],
             actions: &actions,
+            needs: &Listed::default(),
             errors: vec![],
             midnight: 0,
         };

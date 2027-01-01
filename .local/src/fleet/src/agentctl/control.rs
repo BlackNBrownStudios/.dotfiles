@@ -132,12 +132,11 @@ fn settings_bin() -> Result<PathBuf, String> {
 /// Run `settings ARGS` quietly; Err with `fail` when it does not succeed.
 fn settings(args: &[&str], fail: &str) -> Result<(), String> {
     let bin = settings_bin()?;
-    let ok = fleet_base::status(
+    let ok = fleet_base::succeeds(
         Command::new(bin)
             .args(args)
             .stdout(std::process::Stdio::null()),
-    )
-    .is_ok_and(|s| s.success());
+    );
     ok.then_some(()).ok_or_else(|| fail.to_string())
 }
 
@@ -285,15 +284,20 @@ pub(crate) fn logs(env: &Env, args: &[String]) -> i32 {
 /// call today, which never calls a model.
 fn budget_row(benv: &crate::proof::Env, name: &str) -> Option<String> {
     use crate::budget;
-    let [call, day, hour] = budget::conf(name);
+    let caps = budget::Caps::of_conf(name);
     let (usd, calls) = budget::spent(name);
-    if call.is_empty() && day.is_empty() && hour.is_empty() && usd == "0" && calls == 0 {
+    if caps.call.is_empty()
+        && caps.day.is_empty()
+        && caps.hour.is_empty()
+        && usd == "0"
+        && calls == 0
+    {
         return None;
     }
-    let (dcap, hcap) = budget::caps_of(benv, name, &day, &hour);
+    let (dcap, hcap) = budget::caps_of(benv, &caps);
     Some(format!(
         "{name:<18} {:>8} {:>16} {:>12}",
-        format!("${}", budget::call_cap(&call)),
+        format!("${}", budget::call_cap(&caps.call)),
         format!("${usd} of ${dcap}"),
         format!("{calls} of {hcap}")
     ))

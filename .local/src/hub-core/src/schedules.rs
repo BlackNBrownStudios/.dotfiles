@@ -29,7 +29,7 @@ pub use ci_state::{
     ci_state, layers, state_path, CiJob, CiRepo, CiRun, CiState, CiWorkflow, NightSet,
 };
 
-/// How far back a streak looks; agentctl's ledger and the journal both hold a week.
+/// How far back a streak looks; agentctl's ledger and the kept timer runs hold a week.
 const WEEK: i64 = 7 * 86400;
 /// The furthest `cron_next` looks: a month and a day covers a monthly cron.
 const NEXT_MINUTES: i64 = 32 * 1440;
@@ -224,6 +224,7 @@ impl Row for Schedule {
         "no-purpose",
     ];
     const FACETS: &'static [&'static str] = &["kind", "state", "repo", "result"];
+    const KEY: &'static [&'static str] = &["kind", "name", "repo"];
     const LEAD: &'static str = "name";
     // How often it runs and when it last did: a streak repeats across most rows that pass.
     const GLANCE: &'static [&'static str] = &["state", "schedule", "last"];
@@ -952,7 +953,7 @@ impl Held {
         for gate in rows
             .iter()
             .filter(|r| !r.doing())
-            .flat_map(|r| &r.tags)
+            .flat_map(|r| &r.wire.tags)
             .filter_map(|t| t.strip_prefix("nightly/"))
         {
             let (repo, day) = gate.split_once('/').unwrap_or((gate, ""));
@@ -1223,6 +1224,7 @@ pub fn runner_starts(
 
 /// Every timer systemd lists, the rows of those agentctl does not own, and what went wrong.
 fn read_timers(
+    paths: &jobs::Paths,
     runner: &dyn Runner,
     at: i64,
     home: &str,
@@ -1249,7 +1251,7 @@ fn read_timers(
         "timers",
         &mut errors,
     );
-    let (runs, e) = jobs::timer_runs(at - WEEK, at);
+    let (runs, e) = jobs::timer_runs(paths, at - WEEK, at);
     tagged(e, "timers", &mut errors);
     let rows = timer_rows(&listed, &timers, &ran, &runs, home);
     (listed, rows, errors)
@@ -1258,16 +1260,23 @@ fn read_timers(
 /// Every schedule the four sources know of. They read at once, as `jobs::collect` does: only the
 /// triage routes wait, on the rows they are asked about.
 pub fn read(paths: &fleet::Paths, runner: &(dyn Runner + Sync)) -> Schedules {
-    read_with(paths, runner, || reds::read(runner).map(|r| r.open))
+    read_with(
+        paths,
+        runner,
+        || reds::read(runner).map(|r| r.open),
+        || tasks::feed(runner),
+    )
 }
 
 /// As `read`, with the open reds from `reds`, run beside the other sources: agent-web's Alerts tab
 /// and the hub's Home pass hand in the reads they share, so the slowest source (`fleet-bench
-/// reds`) runs once for both.
+/// reds`) runs once for both. `board` is the open board the same way: a printed hub page has read
+/// it for Home, and a second `notes board --json --waiting` is a CPU-second for the same answer.
 pub fn read_with(
     paths: &fleet::Paths,
     runner: &(dyn Runner + Sync),
     reds: impl FnOnce() -> Result<Vec<Red>, String> + Send,
+    board: impl FnOnce() -> Result<tasks::Feed, String> + Send,
 ) -> Schedules {
     let at = jobs::now();
     let off = Local::now().offset().local_minus_utc();
@@ -1275,7 +1284,7 @@ pub fn read_with(
     let mut errors = vec![];
     let mut rows = vec![];
 
-    let read = Sources::read(runner, at, off, &home, reds);
+    let read = Sources::read(&paths.jobs, runner, at, off, &home, reds, board);
     let ci_at = read_ci(&home, at, off, &mut rows, &mut errors);
     let (listed, timer_rows, e) = read.timers;
     errors.extend(e);
@@ -1336,18 +1345,20 @@ struct Sources {
 impl Sources {
     /// Every source on its own thread; one that panics reads as that error.
     fn read(
+        paths: &jobs::Paths,
         runner: &(dyn Runner + Sync),
         at: i64,
         off: i32,
         home: &str,
         reds: impl FnOnce() -> Result<Vec<Red>, String> + Send,
+        board: impl FnOnce() -> Result<tasks::Feed, String> + Send,
     ) -> Sources {
         std::thread::scope(|s| {
-            let timers = s.spawn(|| read_timers(runner, at, home));
+            let timers = s.spawn(|| read_timers(paths, runner, at, home));
             let k8s = s.spawn(|| read_k8s(at, off));
             let reds = s.spawn(reds);
             let queued = s.spawn(|| queue::list(runner, "queued"));
-            let board = s.spawn(|| tasks::feed(runner));
+            let board = s.spawn(board);
             let live = s.spawn(|| {
                 runner
                     .output(&["agentctl", "liveness", "--peek"].map(String::from))

@@ -19,8 +19,8 @@
 //!
 //! Why it polls: nothing a process can block on tells it a run finished (a workflow_run webhook needs a
 //! public endpoint), and `gh run watch` is denied by block-poll.py for reading the API every 3s. Each
-//! `gh run view` spends one call from the actions REST bucket (fleet-assess gh_budget), so the cadence
-//! is slow.
+//! read spends one call from the actions REST bucket (fleet-assess gh_budget), so the cadence
+//! is slow: one read a minute, then a fifth of the time waited, up to five minutes (gh_wrap::poll_gap).
 //!
 //! Exit: 0 success, neutral or skipped (with --started: the run started); 1 any other conclusion; 2
 //! usage; 3 FIRST_READS reads failed before a good one (wrong repo or id, auth) or MAX_ERRORS later
@@ -33,16 +33,14 @@ use agent_core::forge::api::{Client, Curl};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 use std::process::{Command, Stdio};
 
-const POLL_SECS: u64 = 60; // mechanism: the one cadence: a CI run takes minutes, and every read costs a call
 const MAX_SECS: u64 = 12 * 3600; // limit(cost): guard, not a cadence: a run still open after 12h is not worth a session's wait
-const MAX_ERRORS: u32 = 15; // limit(fact): consecutive failed reads after a good one (network, rate limit): 15 min of outage
+const MAX_ERRORS: u32 = 15; // limit(fact): consecutive failed reads after a good one (network, rate limit): at least 15 min of outage
 const FIRST_READS: u32 = 3; // mechanism: a run `gh workflow run` just started can 404 for seconds; a wrong id still fails in 2 min
 
 const USAGE: &str = "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] [--attempt <n>: after gh run rerun] <run-id: a run page number or API id> [label]";
 
 fn die(code: i32, msg: &str) -> i32 {
-    eprintln!("gh-run-wait: {msg}");
-    code
+    crate::die("gh-run-wait", code, msg)
 }
 
 /// A Forgejo run's own status is its result once it is done, so it reads as completed with it.
@@ -121,21 +119,14 @@ enum Read {
 /// with that attempt and its status (never its conclusion, which is not the answer) in the
 /// conclusion's place.
 fn gh_read(id: &str, attempt: u64) -> Read {
+    let run = format!("repos/{{owner}}/{{repo}}/actions/runs/{id}");
     let jq = format!(
-        r#"if (.attempt // 1) < {attempt} then "requested \(.url) attempt \(.attempt // 1), \(.status)" else "\(.status) \(.url) \(.conclusion)" end"#
+        r#"(.run_attempt // 1) as $n | if $n < {attempt} then "requested \(.html_url) attempt \($n), \(.status)" else "\(.status) \(.html_url) \(.conclusion // "")" end"#
     );
     let mut cmd = Command::new("gh");
-    cmd.args([
-        "run",
-        "view",
-        id,
-        "--json",
-        "attempt,status,conclusion,url",
-        "--jq",
-        &jq,
-    ])
-    .stdin(Stdio::inherit())
-    .stderr(Stdio::inherit());
+    cmd.args(["api", &run, "--jq", &jq])
+        .stdin(Stdio::inherit())
+        .stderr(Stdio::inherit());
     match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => Read::Line(String::from_utf8_lossy(&o.stdout).into_owned()),
         Ok(o) if crate::rc_of(o.status) == fleet_base::EX_TEMPFAIL => Read::Deferred,
@@ -326,7 +317,7 @@ pub fn main(argv: &[String]) -> i32 {
     };
     let to_start = if o.started { " to start" } else { "" };
     println!(
-        "{}: waiting on run {id}{from}{to_start}, one read every {POLL_SECS}s",
+        "{}: waiting on run {id}{from}{to_start}, one read a minute, slower as the wait grows (up to one per 5 min)",
         o.label
     );
     let clock = std::time::Instant::now();
@@ -365,6 +356,6 @@ pub fn main(argv: &[String]) -> i32 {
                 &format!("run {id}{from} still {} after {hours}h{at}", seen.status),
             );
         }
-        pause(POLL_SECS);
+        pause(crate::gh_wrap::poll_gap(clock.elapsed().as_secs()));
     }
 }

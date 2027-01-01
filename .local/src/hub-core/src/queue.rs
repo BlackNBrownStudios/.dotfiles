@@ -18,7 +18,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_core::account::GATEWAY;
+use agent_core::day;
 use agent_core::fmt::usd;
+use fleet_base::clock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -59,7 +61,7 @@ pub const HARNESS_DEFAULT: &str = "claude";
 pub const HARNESS_GATEWAY: &str = "claude-lazer";
 
 /// The harness a session ran on, for every reader (Sessions rows, the Costs cuts): what its item
-/// or outcomes row says, where empty or blank is claude (rows written before #1125 carry none),
+/// or outcomes row says, where empty or blank is claude (older rows carry none),
 /// except that a session on the gateway account that says claude, or nothing, ran claude-lazer.
 pub fn harness_of(said: &str, account: &str) -> String {
     match said.trim() {
@@ -297,14 +299,19 @@ pub(crate) fn said(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 
-/// One of the ledger's UTC stamps (`2026-11-03T10:00:00Z`, or an older `2026-11-03T10:00`).
-fn stamp(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_rfc3339(s.trim())
-        .map(|t| t.with_timezone(&chrono::Utc))
-        .or_else(|_| {
-            chrono::NaiveDateTime::parse_from_str(s.trim(), "%Y-%m-%dT%H:%M").map(|t| t.and_utc())
-        })
-        .ok()
+/// One of the ledger's UTC stamps (`2026-11-03T10:00:00Z`, or an older `2026-11-03T10:00`) as
+/// epoch seconds.
+fn stamp(s: &str) -> Option<i64> {
+    let s = s.trim();
+    crate::fleet::ts(s).or_else(|| {
+        let t = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M", s).ok()?;
+        Some(jiff::tz::TimeZone::UTC.to_timestamp(t).ok()?.as_second())
+    })
+}
+
+/// The whole minutes from `a` to `b` (epoch seconds), 0 when `b` is the earlier.
+fn minutes_between(a: i64, b: i64) -> i64 {
+    ((b - a) / 60).max(0)
 }
 
 /// The queued state counted once (`Queue::queued_counts`): the items that can start now, and the
@@ -342,6 +349,10 @@ pub struct Step {
     /// The merge commit, on `merged` only.
     pub sha: Option<String>,
 }
+
+/// The `#why/` reasons of a security fix, the sec kind of `priority-reasons.tsv` (notes-cli
+/// `triage/priority.rs` `closest_reason`): an open access hole, or one exposed live now.
+pub const SECURITY_REASONS: [&str; 2] = ["why/access-hole", "why/live-exposure"];
 
 /// The prefix of an opencode session id, which a trainee run appends to an item's `sessions`.
 pub const TRAINEE_SESSION_PREFIX: &str = "ses_";
@@ -387,6 +398,20 @@ impl Item {
             .filter_map(fleet_tools::queue::gatetag::ask_id)
     }
 
+    /// The id of its merge ask (`merge_ask: <id> <head>`, fleet `dispatch/mergeask.rs`): the
+    /// approval dispatch files for its green PR, which names the item nowhere else.
+    pub fn merge_ask(&self) -> Option<&str> {
+        self.extra_str("merge_ask")?.split_whitespace().next()
+    }
+
+    /// Whether the row it works is a security fix: its task's `#why/` reason is one of
+    /// `SECURITY_REASONS`.
+    pub fn works_security_row(&self) -> bool {
+        crate::spend_work::row_tags(&self.item_text)
+            .iter()
+            .any(|t| SECURITY_REASONS.contains(&t.as_str()))
+    }
+
     /// Whether it is held on ask `id`.
     pub fn held_on(&self, id: &str) -> bool {
         !id.is_empty() && self.ask_holds().any(|a| a == id)
@@ -397,7 +422,7 @@ impl Item {
     /// A stage the item has not reached is left out. The one reader of this for both surfaces.
     pub fn timeline(&self) -> Vec<Step> {
         let mut out = vec![];
-        let mut prev: Option<chrono::DateTime<chrono::Utc>> = None;
+        let mut prev: Option<i64> = None;
         for (step, v) in [
             ("queued", &self.filed),
             ("ready", &self.ready),
@@ -408,7 +433,7 @@ impl Item {
         ] {
             let Some(at) = said(v) else { continue };
             let when = stamp(at);
-            let gap_min = prev.zip(when).map(|(p, w)| (w - p).num_minutes().max(0));
+            let gap_min = prev.zip(when).map(|(p, w)| minutes_between(p, w));
             out.push(Step {
                 step,
                 at: Some(at.to_string()),
@@ -428,8 +453,9 @@ impl Item {
         out
     }
 
-    /// When it finished, read by the same stamp rule as `timing` (the older minute stamps too).
-    pub fn finished_at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+    /// When it finished (epoch seconds), read by the same stamp rule as `timing` (the older minute
+    /// stamps too).
+    pub fn finished_at(&self) -> Option<i64> {
         said(&self.finished).and_then(stamp)
     }
 
@@ -458,11 +484,11 @@ impl Item {
         Some(fleet_tools::queue::landing::word(f, now))
     }
 
-    /// Minutes it has been ready at `now`: from `ready` (its hold's release), else `queued`,
-    /// the start `timing`'s wait measures from. None for an item with neither stamp.
-    pub fn ready_min(&self, now: chrono::DateTime<chrono::Utc>) -> Option<i64> {
+    /// Minutes it has been ready at `now` (epoch seconds): from `ready` (its hold's release), else
+    /// `queued`, the start `timing`'s wait measures from. None for an item with neither stamp.
+    pub fn ready_min(&self, now: i64) -> Option<i64> {
         let from = said(&self.ready).or(said(&self.filed)).and_then(stamp)?;
-        Some((now - from).num_minutes().max(0))
+        Some(minutes_between(from, now))
     }
 
     /// The slugs its `after:` names, split on spaces or commas as `--after` takes them.
@@ -510,12 +536,11 @@ impl Item {
         Some((self.extra_str("plan")?, self.extra_str("phases")?))
     }
 
-    /// The stage times at `now` (see [`Timing`]). A stamp before the one it is measured from
-    /// (a clock step, a re-run predecessor) counts 0, never a negative span.
-    pub fn timing(&self, now: chrono::DateTime<chrono::Utc>) -> Timing {
+    /// The stage times at `now`, epoch seconds (see [`Timing`]). A stamp before the one it is
+    /// measured from (a clock step, a re-run predecessor) counts 0, never a negative span.
+    pub fn timing(&self, now: i64) -> Timing {
         let at = |v: &Option<String>| said(v).and_then(stamp);
-        type At = Option<chrono::DateTime<chrono::Utc>>;
-        let mins = |a: At, b: At| Some((b? - a?).num_minutes().max(0));
+        let span = |a: Option<i64>, b: Option<i64>| Some(minutes_between(a?, b?));
         let (queued, started, finished) = (at(&self.filed), at(&self.started), at(&self.finished));
         let waiting = at(&self.waiting);
         let done = self.state == State::Done;
@@ -523,19 +548,19 @@ impl Item {
         Timing {
             in_state: match self.state {
                 State::Done => None,
-                State::Queued => mins(queued, Some(now)),
-                State::Running => mins(started, Some(now)),
-                State::Review => mins(at(&self.review).or(waiting).or(started), Some(now)),
+                State::Queued => span(queued, Some(now)),
+                State::Running => span(started, Some(now)),
+                State::Review => span(at(&self.review).or(waiting).or(started), Some(now)),
             },
-            wait: mins(at(&self.ready).or(queued), started),
+            wait: span(at(&self.ready).or(queued), started),
             run: match self.state {
                 State::Review => {
                     let parked = at(&self.review).or(waiting);
-                    mins(started, parked.filter(|w| Some(*w) >= started).or(end))
+                    span(started, parked.filter(|w| Some(*w) >= started).or(end))
                 }
-                _ => mins(started, end),
+                _ => span(started, end),
             },
-            lead: mins(queued, end),
+            lead: span(queued, end),
         }
     }
 
@@ -900,12 +925,7 @@ impl DayTotal {
 
 /// The local date (`YYYY-MM-DD`) of one of the ledger's UTC stamps, the day an item counts on.
 pub fn day_of(at: &str) -> Option<String> {
-    Some(
-        stamp(at)?
-            .with_timezone(&chrono::Local)
-            .format("%Y-%m-%d")
-            .to_string(),
-    )
+    stamp(at).map(clock::local_day)
 }
 
 /// What a finished item counts as, by [`Item::closed_as`].
@@ -928,7 +948,7 @@ pub struct DoneToday {
 pub fn done_today<'a>(items: impl IntoIterator<Item = &'a Item>, midnight: i64) -> DoneToday {
     let mut shipped: HashMap<&str, bool> = HashMap::new();
     for i in items {
-        if i.finished_at().is_none_or(|f| f.timestamp() < midnight) {
+        if i.finished_at().is_none_or(|f| f < midnight) {
             continue;
         }
         if let Some(c) = i.closed_as() {
@@ -1088,7 +1108,7 @@ pub fn show(runner: &dyn Runner, slug: &str) -> Result<Item, String> {
 /// queued time. `all` is every active item plus today's finished ones. Every state but `done`
 /// comes from the runner's `Memo` when it has one, and reads only its `today` half, which holds
 /// every active item and today's finished ones: a cold read neither waits on the earlier days'
-/// (ar-8853) nor runs a second `agent-queue list` for them (ar-9438).
+/// nor runs a second `agent-queue list` for them.
 pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
     if let Some(memo) = runner.memo() {
         match state {
@@ -1130,7 +1150,7 @@ static SIZES: AtomicBool = AtomicBool::new(false);
 /// --sizes`: its current `size`). Only a process that draws them calls it, first
 /// thing: the hub TUI and agent-web, whose queue table has a `size` column. The join is a board
 /// read on every list, 1.7 CPU-s on the week's (5.5 against 3.8, 2026-12-05), and `hub bar`, `phone`, `cards` and
-/// `projects` ran it on every call for nothing (ar-7707). The memo keeps what its reads joined, so
+/// `projects` ran it on every call for nothing. The memo keeps what its reads joined, so
 /// a call after the first read takes effect only once that read lapses.
 pub fn join_sizes() {
     SIZES.store(true, Ordering::Relaxed);
@@ -1138,7 +1158,7 @@ pub fn join_sizes() {
 
 /// The argv of `agent-queue list --json --cached` with `args`, `--sizes` when `sizes`. `--cached`: a
 /// view never waits on gh for a stale open-PR list, it reads the one it has and the refresh runs
-/// behind it (ar-9980).
+/// behind it.
 fn list_argv<'a>(sizes: bool, args: &[&'a str]) -> Vec<&'a str> {
     let mut a = vec![CLI, "list", "--json", "--cached"];
     if sizes {
@@ -1199,9 +1219,7 @@ pub fn in_state(items: &[Item], state: State) -> Vec<Item> {
 
 /// The local date `days` before today, as `list_since` takes it.
 pub fn days_ago(days: i64) -> String {
-    (chrono::Local::now().date_naive() - chrono::Days::new(days.max(0) as u64))
-        .format("%Y-%m-%d")
-        .to_string()
+    day::text(day::add(day::today(), -days.max(0)))
 }
 
 /// `agent-queue stats --json`, from the runner's `Memo` when it has one.
@@ -1281,7 +1299,7 @@ impl Queue {
     }
 
     pub fn read(runner: &dyn Runner) -> Queue {
-        let now = chrono::Utc::now().timestamp();
+        let now = agent_core::now();
         // The verdict is a Prometheus call, so it runs beside agent-queue's two reads.
         std::thread::scope(|s| {
             let verdict = s.spawn(|| crate::queue_verdict::Verdict::read(now));
@@ -1349,7 +1367,7 @@ impl Queue {
 
     /// The running items a stuck state word marks (`rows`), the sub-count of the running state:
     /// the running count includes them, and the Stuck section lists them.
-    pub fn stuck_running(&self, at: chrono::DateTime<chrono::Utc>) -> usize {
+    pub fn stuck_running(&self, at: i64) -> usize {
         self.rows(at)
             .iter()
             .filter(|r| r.item.state == State::Running && r.stuck.is_some())

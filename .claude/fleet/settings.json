@@ -128,14 +128,9 @@
     "disableAutoMode": "disable"
   },
   "model": "opus",
-  "modelSettings": {
-    "claude-opus-5-6": {
-      "effortLevel": "high"
-    }
-  },
   "fallbackModel": [
-    "claude-sonnet-4-6",
-    "claude-haiku-4-5-20251001"
+    "sonnet",
+    "haiku"
   ],
   "enableAllProjectMcpServers": true,
   "skillOverrides": {
@@ -243,7 +238,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/manual-mode-investigate.sh"
+            "command": "~/.local/bin/sessions manual-mode"
           }
         ]
       },
@@ -252,7 +247,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/item-first-edit.sh || true",
+            "command": "~/.local/bin/agent-queue first-edit",
             "timeout": 10
           }
         ]
@@ -263,6 +258,11 @@
           {
             "type": "command",
             "command": "python3 ~/.claude/hooks/hosted-runner-guard.py || true",
+            "timeout": 8
+          },
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/checkout-guard.py || true",
             "timeout": 8
           }
         ]
@@ -348,7 +348,7 @@
           },
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/ask-settle.sh answered"
+            "command": "~/.local/bin/agent-ask settle-hook answered"
           },
           {
             "type": "command",
@@ -389,7 +389,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/worktree-create.sh"
+            "command": "~/.local/bin/wt hook create"
           }
         ]
       }
@@ -399,7 +399,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/worktree-remove.sh"
+            "command": "~/.local/bin/wt hook remove"
           }
         ]
       }
@@ -408,7 +408,6 @@
   "enabledPlugins": {
     "clangd-lsp@claude-plugins-official": true
   },
-  "subagentPromptCacheTtl": "1h",
   "autoCompactWindow": 200000,
   "tui": "default",
   "skipDangerousModePermissionPrompt": true,

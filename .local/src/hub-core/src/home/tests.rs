@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::board_feed;
 use serde_json::json;
 
 /// `build` with every kind in `needs`, for the tests of the ranking and the rows themselves;
@@ -329,7 +330,7 @@ fn an_ask_finds_its_session_by_claude_session_never_by_name() {
 
 #[test]
 fn a_session_whose_every_ask_is_parked_is_not_a_needs_you_row() {
-    // The human parked its ask, so agent-ask lists it nowhere and the row waits on the human's later step (ar-7872).
+    // The human parked its ask, so agent-ask lists it nowhere and the row waits on the human's later step.
     let mut st = state();
     st["asks"] = json!([]);
     st["sessions"][0]["parked_asks"] = json!(1);
@@ -342,6 +343,28 @@ fn a_session_whose_every_ask_is_parked_is_not_a_needs_you_row() {
         .needs
         .iter()
         .any(|n| n.kind == Kind::Session && n.id == "lab/repo-agent-1:1"));
+}
+
+#[test]
+fn a_session_held_by_another_sessions_ask_is_one_row_the_asks_own() {
+    // The PR's session reads NEEDS on an ask another session filed: the ask's row is the decision (ar-13235).
+    let mut st = state();
+    st["asks"] = json!([]);
+    st["sessions"][0]["asks"] = json!(1);
+    st["sessions"][0]["outside_asks"] = json!(1);
+    let shown = |st: &Value| {
+        let h = build(Some(st), None, None, None, NOW);
+        h.needs
+            .iter()
+            .any(|n| n.kind == Kind::Session && n.id == "lab/repo-agent-1:1")
+    };
+    assert!(!shown(&st));
+    // negative controls: an ask of its own beside it, or a dialog in its own terminal, is its own wait
+    st["sessions"][0]["asks"] = json!(2);
+    assert!(shown(&st));
+    st["sessions"][0]["asks"] = json!(1);
+    st["sessions"][0]["dialog"] = json!("plan");
+    assert!(shown(&st));
 }
 
 #[test]
@@ -486,20 +509,6 @@ fn each_item_finds_the_needs_rows_that_stand_for_it() {
             .collect::<Vec<_>>(),
         [json!("a1"), json!("a2")]
     );
-    // A decision standing for the item (the Decide fold's row) is found too, after the rows to
-    // act on now: Flow answers it in place like any other.
-    let mut day = h.clone();
-    day.decisions = vec![Need {
-        id: "d1".into(),
-        ..day.needs[0].clone()
-    }];
-    assert_eq!(
-        day.needs_for("asked")
-            .iter()
-            .map(|v| v["id"].clone())
-            .collect::<Vec<_>>(),
-        [json!("a1"), json!("d1")]
-    );
     // NEGATIVE CONTROL: a running item no row stands for, and a slug no item has, find none.
     assert!(rows_for("busy").is_empty());
     assert!(rows_for("nope").is_empty());
@@ -527,14 +536,12 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
         ..Default::default()
     };
     let mut feed = board().unwrap();
-    feed.rows
-        .iter_mut()
-        .find(|r| r.id.as_deref() == Some("tr-9"))
-        .unwrap()
-        .parent = Some("tr-1".into());
+    let mut rows = feed.rows.iter_mut();
+    let tr9 = rows.find(|r| r.wire.id.as_deref() == Some("tr-9"));
+    tr9.unwrap().wire.parent = Some("tr-1".into());
     // The epic's own row names its system, the area the chip groups running work by.
     let mut epic = sheet("tr-1", "agent", "epic", "high", "2026-11-01");
-    epic.area = Some("data".into());
+    epic.wire.area = Some("data".into());
     feed.rows.push(epic);
     let run = running(&st, &q, Some(&feed));
     let r = &run[0];
@@ -829,22 +836,22 @@ fn needs_you_lists_only_what_the_human_owns_and_ranks_from_one() {
 }
 
 fn sheet(id: &str, owner: &str, ty: &str, priority: &str, since: &str) -> Row {
-    Row {
+    Row::from(board_feed::Row {
         project: Some("trader".into()),
         owner: Some(owner.into()),
         r#type: Some(ty.into()),
         state: "open".into(),
         priority: priority.into(),
         id: Some(id.into()),
-        row_text: format!("{ty}(markets): do {id} #{priority}"),
+        text: format!("{ty}(markets): do {id} #{priority}"),
         since: Some(since.into()),
-        ..Row::default()
-    }
+        ..Default::default()
+    })
 }
 
 fn board() -> Result<Feed, String> {
     let mut doing = sheet("tr-9", "human", "run", "urgent", "2026-11-01");
-    doing.state = "doing".into();
+    doing.wire.state = "doing".into();
     Ok(Feed {
         rows: vec![
             sheet("tr-117", "human", "run", "high", "2026-11-01"),
@@ -946,8 +953,8 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
 #[test]
 fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
     let mut mail = sheet("ar-9", "human", "check", "high", "2026-11-30");
-    mail.project = Some("agent-runtime".into());
-    mail.row_text = "check(mail): answer \"Security alert\" from google #high".into();
+    mail.wire.project = Some("agent-runtime".into());
+    mail.wire.text = "check(mail): answer \"Security alert\" from google #high".into();
     let feed = |m: &Row| {
         Ok(Feed {
             rows: vec![m.clone()],
@@ -967,7 +974,7 @@ fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
         .collect();
     assert_eq!(ids, ["ar-9"]);
     // Negative control: the same row closed leaves nothing about the mail on Needs you.
-    mail.state = "done".into();
+    mail.wire.state = "done".into();
     let closed = build(Some(&st), None, Some(&feed(&mail)), None, NOW);
     assert!(
         !closed
@@ -1201,7 +1208,7 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
         e.len() == 1 && e[0].full().starts_with("fleet state stopped reporting at "),
         "{e:?}"
     );
-    // a read still on its way is reading, never "no fleet state yet" (ar-919)
+    // a read still on its way is reading, never "no fleet state yet"
     let errs = build(None, None, None, None, NOW).errors;
     assert!(errs.iter().any(|e| e == "fleet state: reading"), "{errs:?}");
     assert!(
@@ -1214,39 +1221,45 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
     assert_eq!(said(&undated).len(), 1);
 }
 
-/// Needs you lists only what cannot wait: an ask the judge levelled below critical goes to
-/// `decisions` (the briefing's daily batch), never into Needs you or its count (ar-4072).
+/// An ask the judge levelled below critical can wait a day: Needs you lists and counts it like any
+/// other, last, and it never pages.
 #[test]
-fn a_levelled_ask_is_a_decision_not_a_need() {
+fn a_levelled_ask_is_a_need_ranked_last_that_never_pages() {
     let mut st = state();
     st["asks"] = json!([
+        {"id": "a2", "project": "repo", "question": "Fleet level?", "kind": "question",
+         "judge_level": "fleet", "created": 1},
         {"id": "a1", "project": "repo", "question": "Unlevelled?", "kind": "question",
          "claude_session": "sid-1", "created": 1793894400},
-        {"id": "a2", "project": "repo", "question": "Fleet level?", "kind": "question",
-         "judge_level": "fleet", "created": 1793894400},
         {"id": "a3", "project": "repo", "question": "Critical?", "kind": "question",
          "judge_level": "critical", "created": 1793894400},
     ]);
     let h = build(Some(&st), None, None, None, NOW);
-    let ids = |l: &[Need]| l.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
-    assert_eq!(ids(&h.decisions), ["a2"], "{:?}", ids(&h.decisions));
-    let needs = ids(&h.needs);
-    assert!(!needs.contains(&"a2".to_string()), "{needs:?}");
-    // Negative control: a critical ask, an unlevelled one and a session at a prompt stay.
+    let ids: Vec<_> = h.needs.iter().map(|n| n.id.as_str()).collect();
+    // It waited longest, so only `can_wait` puts it behind the rows that cannot.
+    assert_eq!(ids.last(), Some(&"a2"), "{ids:?}");
     for id in ["a1", "a3", "hub/dotfiles:2"] {
-        assert!(needs.contains(&id.to_string()), "{id}: {needs:?}");
+        assert!(ids.contains(&id), "{id}: {ids:?}");
     }
-    // The count is the unsplit human list less the one decision.
+    let last = h.needs.last().unwrap();
+    assert!(last.can_wait() && !last.pages());
+    assert_eq!(last.rank, h.needs.len());
+    // The count is the whole human list: nothing that waits is left out of it.
     let (human, _) = by_owner(super::needs(&st, None, None, None));
-    assert_eq!(h.waiting().count, human.len() - 1);
-    assert!(h.decisions.iter().all(|n| n.rank >= 1));
+    assert_eq!(h.waiting().count, human.len());
     let v = serde_json::to_value(&h).unwrap();
-    assert_eq!(v["decisions"].as_array().map(Vec::len), Some(1), "{v}");
+    assert!(v.get("decisions").is_none(), "one list: {v}");
 }
 
-/// A levelled ask that blocks an epic idle past the bar holds work: it leaves the daily batch,
-/// pages once with the epic and its idle hours, and a levelled ask holding nothing stays a decision
-/// (ar-11606).
+/// The ids of the rows that can wait, in Home's order.
+fn can_wait(h: &Home) -> Vec<&str> {
+    (h.needs.iter().filter(|n| n.can_wait()))
+        .map(|n| n.id.as_str())
+        .collect()
+}
+
+/// A levelled ask that blocks an epic idle past the bar holds work: it cannot
+/// wait, pages once with the epic and its idle hours, and a levelled ask holding nothing can wait.
 #[test]
 fn a_levelled_ask_blocking_an_idle_epic_pages_with_the_epic_and_its_hours() {
     let mut st = state();
@@ -1258,20 +1271,19 @@ fn a_levelled_ask_blocking_an_idle_epic_pages_with_the_epic_and_its_hours() {
     ]);
     st["epic_holds"] = json!([{"ask": "a2", "epic": "pmp-178", "idle_h": 182}]);
     let h = build(Some(&st), None, None, None, NOW);
-    let ids = |l: &[Need]| l.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
-    assert_eq!(ids(&h.decisions), ["a4"]);
+    assert_eq!(can_wait(&h), ["a4"]);
     let held = h.needs.iter().find(|n| n.id == "a2").expect("a2 needs you");
     assert_eq!(held.holds(), "epic pmp-178 idle 182h");
     assert!(held.pages());
-    assert!(!h.decisions[0].pages());
+    assert!(!h.needs.iter().any(|n| n.id == "a4" && n.pages()));
 }
 
-/// A levelled ask that an agent board row not started waits on holds work: it counts in Needs you
-/// and says how many rows, but pages no more than before. A levelled ask with no row, or whose
-/// row is started (no group), stays a decision (ar-12598).
+/// A levelled ask that an agent board row not started waits on holds work: it ranks with the
+/// rows that cannot wait and says how many rows, but pages no more than before. A levelled ask with
+/// no row, or whose row is started (no group), can wait.
 #[test]
-fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
-    use agent_core::board_count::{RowGroup, ON_HUMAN};
+fn a_levelled_ask_holding_a_board_row_cannot_wait_and_does_not_page() {
+    use agent_core::board_count::{RowGroup, ASK, PLANNED};
     let mut st = state();
     st["asks"] = json!([
         {"id": "Ab2", "project": "repo", "question": "Fleet level?", "kind": "question",
@@ -1281,21 +1293,23 @@ fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
         {"id": "a5", "project": "repo", "question": "Started?", "kind": "question",
          "judge_level": "fleet", "created": 1793894400},
     ]);
-    let waiting = |id: &str, on: &str| Row {
-        id: Some(id.into()),
-        state: "open".into(),
-        group: Some(RowGroup {
-            group: ON_HUMAN.into(),
-            reason: "ask".into(),
-            on: on.into(),
-        }),
-        ..Row::default()
+    let waiting = |id: &str, on: &str| {
+        Row::from(board_feed::Row {
+            id: Some(id.into()),
+            state: "open".into(),
+            group: Some(RowGroup {
+                group: PLANNED.into(),
+                reason: ASK.into(),
+                on: on.into(),
+            }),
+            ..Default::default()
+        })
     };
-    let started = Row {
+    let started = Row::from(board_feed::Row {
         id: Some("ar-3".into()),
         state: "doing".into(),
-        ..Row::default()
-    };
+        ..Default::default()
+    });
     let feed = Ok(Feed {
         // One row on Ab2 alone, one on Ab2 and another ask, one on an ask that is not pending;
         // the feed lowercases tags, so `on` names Ab2 as ab2.
@@ -1308,8 +1322,7 @@ fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
         ..Feed::default()
     });
     let h = build(Some(&st), None, Some(&feed), None, NOW);
-    let ids = |l: &[Need]| l.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
-    assert_eq!(ids(&h.decisions), ["a4", "a5"], "{:?}", ids(&h.decisions));
+    assert_eq!(can_wait(&h), ["a4", "a5"]);
     let held = h
         .needs
         .iter()
@@ -1319,9 +1332,70 @@ fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
     assert_eq!(held.holds(), "2 rows");
     assert_eq!(held.holds_line(), "holds 2 rows");
     assert!(!held.pages(), "a held row adds no page");
-    // Negative control: with no board read, Ab2 is a decision again.
+    // Negative control: with no board read, Ab2 can wait again.
     let h = build(Some(&st), None, None, None, NOW);
-    assert_eq!(ids(&h.decisions), ["Ab2", "a4", "a5"]);
+    assert_eq!(can_wait(&h), ["Ab2", "a4", "a5"]);
+}
+
+/// Dispatch's merge approval names no task or owner: the item names it, by `merge_ask:`. When
+/// that item works an access-hole or live-exposure row the ask cannot wait and pages no more than
+/// before; an ordinary levelled merge ask can wait.
+#[test]
+fn a_merge_ask_on_a_security_row_cannot_wait_and_an_ordinary_one_can() {
+    let mut st = state();
+    st["asks"] = json!([
+        {"id": "70JCeI", "project": "repo", "question": "Merge PR o/r#1 at 1ef8992?",
+         "kind": "approval", "judge_level": "fleet", "created": 1793894400},
+        {"id": "Plain1", "project": "repo", "question": "Merge PR o/r#2 at 2ab0000?",
+         "kind": "approval", "judge_level": "fleet", "created": 1793894400},
+    ]);
+    let review = |slug: &str, why: &str, ask: &str| {
+        let mut i = item(slug, State::Review, None);
+        i.item_text = format!("fix(net): close {slug} #why/{why} #high");
+        i.extra
+            .insert("merge_ask".into(), json!(format!("{ask} 1ef8992")));
+        i
+    };
+    let q = Queue {
+        items: vec![
+            review("ssh", "access-hole", "70JCeI"),
+            review("plain", "runtime-fault", "Plain1"),
+        ],
+        ..Default::default()
+    };
+    let h = build(Some(&st), Some(&q), None, None, NOW);
+    assert_eq!(can_wait(&h), ["Plain1"]);
+    let held = h
+        .needs
+        .iter()
+        .find(|n| n.id == "70JCeI")
+        .expect("70JCeI needs you");
+    assert_eq!(held.queue_item.as_deref(), Some("ssh"));
+    assert!(held.score.as_ref().unwrap().security);
+    assert!(!held.pages(), "a security row adds no page");
+    let plain = h.needs.iter().find(|n| n.id == "Plain1").unwrap();
+    assert_eq!(plain.queue_item.as_deref(), Some("plain"));
+    assert!(held.rank < plain.rank, "the security row ranks first");
+    // The item adds nothing to what an ask holds, so an unlevelled merge ask whose item has a
+    // queued dependent pages no more than before.
+    let mut st2 = st.clone();
+    st2["asks"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("judge_level");
+    let mut after = item("next", State::Queued, None);
+    after.deps = Some("ssh".into());
+    let mut q2 = q.clone();
+    q2.items.push(after);
+    let h = build(Some(&st2), Some(&q2), None, None, NOW);
+    let unlevelled = h.needs.iter().find(|n| n.id == "70JCeI").unwrap();
+    assert_eq!(unlevelled.holds(), "");
+    assert!(!unlevelled.pages());
+    // live-exposure is the other security reason.
+    let mut q = q;
+    q.items[1].item_text = "fix(net): close plain #why/live-exposure #urgent".into();
+    let h = build(Some(&st), Some(&q), None, None, NOW);
+    assert!(can_wait(&h).is_empty(), "{:?}", can_wait(&h));
 }
 
 #[test]

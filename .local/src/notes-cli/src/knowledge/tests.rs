@@ -1,4 +1,7 @@
 use super::*;
+use agent_core::day::{self, Day};
+
+mod pass;
 
 fn vault(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("notes-knowledge-{name}-{}", std::process::id()));
@@ -17,7 +20,7 @@ fn logger(root: &Path) -> Logger {
 
 #[test]
 fn trace_says_where_a_moved_or_merged_page_is_now() {
-    // ar-3783: a log from before a move names the old page, and the log is never rewritten.
+    // A log from before a move names the old page, and the log is never rewritten.
     let root = vault("trace-moved");
     fs::create_dir_all(root.join("knowledge/subjects/health")).unwrap();
     fs::write(root.join("knowledge/subjects/health/bw.md"), "# BW\n").unwrap();
@@ -802,7 +805,7 @@ fn a_cited_vault_source_must_be_listed_in_sources() {
 fn domain_add_registers_writes_the_hub_and_the_schema_then_gates_apply() {
     let root = vault("add");
     let p = profile(&root);
-    let today = NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
+    let today = day::new(2026, 11, 19).unwrap();
     let d = |id: &str, aliases: &[&str]| Domain {
         id: id.into(),
         is: "what belongs here".into(),
@@ -881,7 +884,7 @@ fn apply_regenerates_the_readme_with_the_domain_index_and_the_health_line() {
             .articles,
         1
     );
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let health = md::section_lines(&readme, "Health").unwrap().join("\n");
     assert_eq!(
             health,
@@ -894,7 +897,7 @@ fn apply_regenerates_the_readme_with_the_domain_index_and_the_health_line() {
 fn the_readme_without_a_registry_says_how_to_start_one() {
     let root = vault("readme-none");
     let p = profile(&root);
-    let today = NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
+    let today = day::new(2026, 11, 19).unwrap();
     write_readme(&p, &List::default(), today).unwrap();
     let readme = fs::read_to_string(root.join("knowledge/README.md")).unwrap();
     assert!(readme.contains("`notes knowledge domain add` writes `knowledge/domains.toml`"));
@@ -925,7 +928,7 @@ fn morning_lists_each_log_once_then_says_when_it_last_compiled() {
     let p = profile(&root);
     // The log is what this test reads; with no page left there is no drift to report.
     fs::remove_file(root.join("knowledge/software/gw.md")).unwrap();
-    let today = NaiveDate::from_ymd_opt(2026, 10, 14).unwrap();
+    let today = day::new(2026, 10, 14).unwrap();
 
     let lines = morning_lines(&p, Some("# yesterday\n"), today);
     assert_eq!(
@@ -934,23 +937,20 @@ fn morning_lists_each_log_once_then_says_when_it_last_compiled() {
     );
     // Tomorrow's note sees today's note already listed it, and still links the log; the
     // day between has no log, so it is owed.
-    let quiet = morning_lines(&p, Some(&lines), today + Duration::days(1));
+    let quiet = morning_lines(&p, Some(&lines), day::add(today, 1));
     assert_eq!(
             quiet,
             "- Knowledge: nothing new (last compiled [[knowledge/_log/2026/10/2026-10-13]]); pending: 1 day(s)\n"
         );
     // The day after a quiet note, the log is still not listed again.
     assert_eq!(
-        morning_lines(&p, Some(&quiet), today + Duration::days(2)),
+        morning_lines(&p, Some(&quiet), day::add(today, 2)),
         quiet.replace("1 day(s)", "2 day(s)")
     );
     // A note in the old per-log format is keyed the same way.
     let old =
         "- Knowledge: [[knowledge/_log/2026/10/2026-10-13]]\n  - new [[knowledge/software/gw]]\n";
-    assert_eq!(
-        morning_lines(&p, Some(old), today + Duration::days(1)),
-        quiet
-    );
+    assert_eq!(morning_lines(&p, Some(old), day::add(today, 1)), quiet);
     assert_eq!(
         morning_lines(&profile(&vault("empty")), None, today),
         "- Knowledge: nothing compiled yet\n"
@@ -988,7 +988,7 @@ fn a_domain_op_registers_one_unless_its_name_is_taken_or_there_is_no_registry() 
 
     let root = vault("domain-op2");
     let p = profile(&root);
-    let today = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+    let today = day::new(2026, 10, 1).unwrap();
     let ops = Domain {
         id: "core/ops".into(),
         is: "how we run things".into(),
@@ -1099,7 +1099,7 @@ fn every_gated_source_gets_a_disposition_and_todo_items_go_to_the_outbox() {
     assert_eq!(added(), 2, "each routed item is in the chain event log");
 
     // Trace a source by its path, and a day: both read the Dispositions.
-    let today = NaiveDate::from_ymd_opt(2026, 10, 14).unwrap();
+    let today = day::new(2026, 10, 14).unwrap();
     assert_eq!(
         trace(&p, &format!("{refs}/ingest.md"), today, false).unwrap(),
         0
@@ -1185,7 +1185,7 @@ fn a_log_from_before_dispositions_is_rebuilt_from_its_sources_and_changes() {
 fn days_before_the_first_nightly_log_are_backfill_and_never_pending() {
     let root = vault("backfill");
     let p = profile(&root);
-    let today = NaiveDate::from_ymd_opt(2026, 10, 20).unwrap();
+    let today = day::new(2026, 10, 20).unwrap();
     let put = |rel: &str| {
         let f = root.join(rel);
         fs::create_dir_all(f.parent().unwrap()).unwrap();
@@ -1200,7 +1200,7 @@ fn days_before_the_first_nightly_log_are_backfill_and_never_pending() {
     // No nightly log yet: nothing is behind it.
     assert!(backfill(&p).is_empty());
     run(&root, &[]).unwrap(); // 2026-10-13, the first nightly log
-    let days = |v: Vec<NaiveDate>| v.iter().map(|d| d.to_string()).collect::<Vec<_>>();
+    let days = |v: Vec<Day>| v.iter().map(|d| d.to_string()).collect::<Vec<_>>();
     // From the oldest source (the zettel id), through the day before the nightly began.
     assert_eq!(
         days(backfill(&p)),
@@ -1252,9 +1252,9 @@ fn days_before_the_first_nightly_log_are_backfill_and_never_pending() {
 fn every_day_since_the_first_log_without_one_is_pending_however_old() {
     let root = vault("pending");
     let p = profile(&root);
-    let today = NaiveDate::from_ymd_opt(2026, 10, 20).unwrap();
+    let today = day::new(2026, 10, 20).unwrap();
     // No log yet: only yesterday is owed.
-    assert_eq!(pending(&p, today), [today - Duration::days(1)]);
+    assert_eq!(pending(&p, today), [day::add(today, -1)]);
     run(&root, &[]).unwrap(); // 2026-10-13
     let log = |d: &str| {
         let f = root.join(format!("knowledge/_log/2026/10/{d}.md"));
@@ -1296,7 +1296,7 @@ fn repo_apply(root: &Path, content: &str, path: &str) -> (Outcome, Gate) {
     let gate = Gate {
         date: "2026-10-13".into(),
         items: vec![Item {
-            sha: knowledge_repo::sha(NUT.as_bytes()),
+            sha: fleet_base::sha256::hex(NUT.as_bytes()),
             ..item("s1", doc, GateKind::Note, true)
         }],
     };
@@ -1371,15 +1371,15 @@ fn a_repo_doc_the_model_rejects_with_a_reason_is_ledgered_as_rejected() {
         date: "2026-10-13".into(),
         items: vec![
             Item {
-                sha: knowledge_repo::sha(NUT.as_bytes()),
+                sha: fleet_base::sha256::hex(NUT.as_bytes()),
                 ..item("s1", kept, GateKind::Note, true)
             },
             Item {
-                sha: knowledge_repo::sha(b"# Index\n"),
+                sha: fleet_base::sha256::hex(b"# Index\n"),
                 ..item("s2", index, GateKind::Note, true)
             },
             Item {
-                sha: knowledge_repo::sha(b"# Mute\n"),
+                sha: fleet_base::sha256::hex(b"# Mute\n"),
                 ..item("s3", mute, GateKind::Note, true)
             },
         ],
@@ -1402,7 +1402,7 @@ fn a_repo_doc_the_model_rejects_with_a_reason_is_ledgered_as_rejected() {
     .unwrap();
     let ledger = fs::read_to_string(root.join("knowledge/_log/repo-docs.tsv")).unwrap();
     // Dated the day of the run, not the batch's: the rejected wait counts from the read.
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     assert_eq!(
         ledger,
         format!(
@@ -1424,7 +1424,7 @@ fn apply_ledgers_every_repo_doc_the_gate_listed_and_a_dry_run_does_not() {
         format!(
             ".repos/home/docs/nut-ups.md\t{}\t{}\n",
             gate.items[0].sha,
-            chrono::Local::now().date_naive()
+            day::today()
         )
     );
     let _ = fs::remove_dir_all(&root);
@@ -1465,7 +1465,7 @@ fn the_morning_line_counts_owed_days_and_drift() {
     )
     .unwrap();
     let p = profile(&root);
-    let today = NaiveDate::from_ymd_opt(2026, 10, 17).unwrap();
+    let today = day::new(2026, 10, 17).unwrap();
     // No registry, so the page is unregistered: one finding.
     assert_eq!(
             morning_lines(&p, None, today),

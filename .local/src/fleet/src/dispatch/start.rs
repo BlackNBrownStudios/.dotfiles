@@ -72,7 +72,7 @@ fn comments_with(it: &Value, ended: &dyn Fn(&str, &str) -> Vec<String>) -> Vec<S
 /// The audit log, which names every hold ever placed; one that cannot be read names none, so a
 /// comment prints as it was written.
 fn audit_log() -> String {
-    std::fs::read_to_string(agent_core::audit::path()).unwrap_or_default()
+    agent_core::audit::read().unwrap_or_default()
 }
 
 /// The holds `text` names as `hold <name>`, `hold:<name>` or `hold/<name>`, each once, that stood when
@@ -131,8 +131,8 @@ fn name_char(c: char) -> bool {
 
 /// An earlier run of the item handed it to this fresh session to keep its context small
 /// (agent-queue handoff, `handoff:` its note): the new session reads that note before anything else.
-/// An item handed off with --await (agent-land ended its checks wait before the cache TTL, ar-6496)
-/// has `awaiting:` its PR: the session that starts on that PR's checks finishing is a lander or a
+/// An item handed off with --await (agent-land left the PR to its checks or its merge queue, ar-6496)
+/// has `awaiting:` its PR: the session that starts on that PR next is a lander or a
 /// fix-ci session, and the note holds the landing command to re-run.
 pub fn handoff_line(it: &Value) -> Option<String> {
     let note = key_text(it, "handoff");
@@ -143,7 +143,7 @@ pub fn handoff_line(it: &Value) -> Option<String> {
     Some(if aw.is_empty() {
         format!("An earlier run of this item handed it to this fresh session to keep context small (agent-queue handoff): read {note} first. It says what is done, what is next and what that run learned; do not redo what it finished, and keep that file as this run's plan.")
     } else {
-        format!("An earlier run of this item ended its wait on the checks of {aw} before the prompt cache lapsed (agent-queue handoff --await): read {note} first. It holds the landing command that run was waiting on; with the checks finished, re-run it (agent-land merges a green PR and records it on the item) or fix the PR first when they are red.")
+        format!("An earlier run of this item left {aw} to its checks or its merge queue and ended (agent-queue handoff --await): read {note} first. It holds the landing command that run was on; re-run it (agent-land merges a green PR and records it on the item), or fix the PR first when it is red.")
     })
 }
 
@@ -182,10 +182,13 @@ pub(crate) fn lost_line(it: &Value) -> Option<String> {
 
 /// The `routed:` a start of the item on `harness` records: none on claude, so an earlier route's
 /// record cannot make a later hand pin of that harness read as no pin; else the item's own, which
-/// start_item sets for a routed start.
+/// start_item sets for a routed start. A harness the item's worker named is no hand pin either, so the
+/// next start reads the worker again.
 pub fn routed(it: &Value, harness: &str) -> String {
     if harness == "claude" {
         String::new()
+    } else if super::stage_worker::harness(it) == harness {
+        harness.to_string()
     } else {
         key_text(it, "routed")
     }
@@ -310,7 +313,7 @@ mod tests {
         let plain = handoff_line(&v(r#"{"handoff":"/p/n.md"}"#)).unwrap();
         assert!(plain.contains("(agent-queue handoff): read /p/n.md first."));
         let aw = handoff_line(&v(r#"{"handoff":"/p/n.md","awaiting":"o/r#5"}"#)).unwrap();
-        assert!(aw.starts_with("An earlier run of this item ended its wait on the checks of o/r#5"));
+        assert!(aw.starts_with("An earlier run of this item left o/r#5 to its checks"));
         // NEGATIVE CONTROL: no handoff, no line, whatever else it awaits
         assert_eq!(
             handoff_line(&v(r#"{"awaiting":"o/r#5","handoff":""}"#)),
@@ -346,6 +349,9 @@ mod tests {
         let it = v(r#"{"routed":"qwen"}"#);
         assert_eq!(routed(&it, "qwen"), "qwen");
         assert_eq!(routed(&v("{}"), "qwen"), "");
+        // the worker's harness is recorded as a route's, never as a pin
+        let laid = v(r#"{"agent":"codex","worker_harness":"codex"}"#);
+        assert_eq!(routed(&laid, "codex"), "codex");
         // NEGATIVE CONTROL: claude records none, whatever the item says
         assert_eq!(routed(&it, "claude"), "");
     }

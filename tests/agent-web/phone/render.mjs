@@ -30,8 +30,8 @@
 // The cards check: the Overview at phone width shows every card, two across, and at phone and desk width
 // each card starts one gap under the card above it in its section; under --control it forces one card
 // per row and cards that do not fill their row, and fails unless both are reported.
-// The Home check: at phone width Home draws no status card and Needs you's head ends inside the first
-// screen; --control pushes the head down a screen and fails unless that is reported.
+// The Home check: at phone width Needs you's head ends inside the first screen, under the opening
+// figure row (opening.mjs checks the row on Home as on every site); --control pushes the head down a screen and fails unless that is reported.
 // The panel check (app.css .tbl-body): at 1400x900 Flow's table, a full page of FOLD_ROWS items, scrolls its rows inside
 // its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
 // cap off and fails unless the check reports it.
@@ -51,12 +51,15 @@
 // line and fails unless it is reported at both widths.
 // The look check (looks): on the same pages and widths, a fold's arrow sits on its heading's line and a warn or bad word
 // has a colour of its own. --control undoes both and fails unless each is reported.
+// The selection check (picks.mjs): at phone and desk width a tick on Costs, Flow's inbox and a version's Board shows the bar with
+// its count, subtotal and action, opens no row, and the action sends exactly the ticked ones.
 // The filter check (filters.mjs): at phone width the first record of Log, Home and Sessions is in the first screen, the
 // bar is one line and the sort, facets and window are only in the Filters sheet, which sorts, ticks and picks a window
 // on Log staying open; --control draws them in the bar again and fails unless that is reported.
 // The dialog check: each page head's dialog (an opened project's Rows' New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
+import { checkGallery } from "./gallery.mjs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism, homedir } from "node:os";
@@ -65,6 +68,7 @@ import { fileURLToPath } from "node:url";
 import { FILTER_CONTROL_CSS, filterCheck } from "./filters.mjs";
 import { intakeCheck } from "./intake.mjs";
 import { OPENING_CONTROL_CSS, openingCheck } from "./opening.mjs";
+import { picksCheck } from "./picks.mjs";
 import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, pageRows } from "./fixtures.mjs";
 
 const VIEWPORT = { width: 390, height: 844 };
@@ -403,7 +407,10 @@ function rowCards({ row: selector, cards, strip }) {
       for (const e of facts) if (!("named" in e.dataset) && /^[\d.,]+$/.test(e.textContent.trim())) faults.add(`the fact ${e.dataset.label} is a bare number`);
       if (!lead) faults.add("a record has no title");
       else {
-        if (!near(lead.getBoundingClientRect().left - box.left, 13)) faults.add("a title is not at the card's left edge");
+        // A table whose rows can be selected has its tick box at the card's left edge, a thumb wide, and the title beside it.
+        const tick = lead.querySelector(":scope > .tpick")?.getBoundingClientRect();
+        if (tick && (!near(tick.left - box.left, 1) || !near(tick.width, 44))) faults.add("a tick box is not at the card's left edge, a thumb wide");
+        if (!near(lead.getBoundingClientRect().left - box.left, tick ? 45 : 13)) faults.add(`a title is not at the card's left edge${tick ? ", beside its tick box" : ""}`);
         if (/nowrap|pre$/.test(getComputedStyle(lead).whiteSpace)) faults.add(`a title cannot wrap: "${lead.textContent.trim().slice(0, 40)}"`);
         if (!tr.classList.contains("tx") && lines(lead) > 2.2) faults.add(`a title takes ${lines(lead).toFixed(1)} lines: "${lead.textContent.trim().slice(0, 40)}"`);
         if (status && status.getBoundingClientRect().left < lead.getBoundingClientRect().right - 1) faults.add("the state lies over the title");
@@ -739,7 +746,7 @@ const DLGS = [
 const DLG_CONTROL_CSS = "dialog.kb-dlg { width: 560px !important; max-width: none !important; margin: auto !important; } dialog.kb-dlg input, dialog.kb-dlg select { font-size: 13px !important; }";
 async function controlsCheck(browser, page0, css) {
   const errors = await dialogCheck(browser, page0, css);
-  if (!css && !api) errors.push(...await intakeCheck((viewport, phone) => openPage(browser, page0, viewport, phone), ORIGIN, out, (body, drift) => withRoles(body, page0.roles, drift)));
+  if (!css && !api) for (const check of [intakeCheck, picksCheck]) errors.push(...await check((viewport, phone) => openPage(browser, page0, viewport, phone), ORIGIN, out, (body, drift) => withRoles(body, page0.roles, drift)));
   return errors;
 }
 
@@ -999,8 +1006,8 @@ const cardsCheck = (browser, page0, css = null) => overviewCards(browser, page0,
 ]);
 const gridCheck = (browser, page0, css = null) => overviewCards(browser, page0, GRID, false, css, "overview-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
 
-// Home at phone width: no status card (they are the Overview's), and the Needs you head inside the
-// first screen (dashboards.md, Needs-you pattern). `css` is the --control breakage, which must be reported.
+// Home at phone width: the Needs you head inside the first screen under the figure row (dashboards.md,
+// Needs-you pattern; the row itself is openingCheck's). `css` is the --control breakage, which must be reported.
 const HOME_CONTROL_CSS = "#sec-needs h3 { padding-top: 900px !important; }";
 async function homeCheck(browser, page0, css = null) {
   const errors = [];
@@ -1010,9 +1017,7 @@ async function homeCheck(browser, page0, css = null) {
     await page.waitForLoadState("networkidle");
     await page.waitForSelector("#sec-needs h3", { state: "attached", timeout: WAIT_MS });
     if (css) await page.addStyleTag({ content: css });
-    const h = await page.evaluate(() => ({ cards: document.querySelectorAll("#home .kcard").length,
-      need: Math.round(document.querySelector("#sec-needs h3").getBoundingClientRect().bottom + window.scrollY) }));
-    if (h.cards) errors.push(`${h.cards} status card(s) on Home`);
+    const h = await page.evaluate(() => ({ need: Math.round(document.querySelector("#sec-needs h3").getBoundingClientRect().bottom + window.scrollY) }));
     if (h.need > VIEWPORT.height) errors.push(`the Needs you head ends at ${h.need}px, not inside the first screen`);
   } catch (e) {
     errors.push(e.message.split("\n")[0]);
@@ -1076,6 +1081,7 @@ async function main() {
     noKit ? [] : Promise.all(TABS.map((spec) => slot(() => renderTab(browser, spec, page)))),
     noKit ? [] : Promise.all(TALL.map((spec) => slot(() => heightOf(browser, spec, page)))),
   ]);
+  if (!control && !noKit) await checkGallery(browser, staticFile, out);
   await browser.close();
   const cardErrors = [...phoneCardErrors, ...deskCardErrors];
   for (const e of openingErrors) console.log(`OPENING ${e}`);
@@ -1127,7 +1133,7 @@ async function main() {
   if (!control && cardErrors.length) fail.push(`Overview cards check, ${cardErrors.length} error(s)`);
   else if (!control && !wide) console.log("cards ok: the Overview's cards show two across, no count cut mid-word, each one gap under the card above it");
   if (!control && homeErrors.length) fail.push(`Home check, ${homeErrors.length} error(s)`);
-  else if (!control && !wide) console.log("home ok: no status card, and the Needs you head inside the first screen");
+  else if (!control && !wide) console.log("home ok: the Needs you head inside the first screen, under the figure row");
   if (!control && filterErrors.length) fail.push(`filter check, ${filterErrors.length} error(s)`);
   else if (!control && !wide) console.log(`filters ok: Log, Home and Sessions start their first record inside the first screen at ${VIEWPORT.width}px under a one-line bar, and Log's Filters sheet sorts, ticks a facet and picks a window, staying open`);
   if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);

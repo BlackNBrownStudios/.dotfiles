@@ -20,7 +20,7 @@ use serde::Serialize;
 use crate::display::Shown;
 use crate::host_history::alternation;
 use crate::prom::{self, Series};
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 /// A sensor this hot or hotter shows amber on a machine's page (the Machines table's cell is `Machine::levels`; agent-web
 /// infra.js `HOT_C` mirrors it): past where a cooled CPU sits at load, short of the 95C to 105C
@@ -84,6 +84,7 @@ impl Row for Device {
     const COLUMNS: &'static [&'static str] = &["device", "hottest", "readings", "chip"];
     const STATES: &'static [&'static str] = &["all", "hot"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["device", "chip"];
     const LEAD: &'static str = "device";
     const GLANCE: &'static [&'static str] = &["hottest"];
 
@@ -116,6 +117,8 @@ impl Row for Pod {
     const COLUMNS: &'static [&'static str] = &["pod", "namespace", "cpu", "mem"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["namespace"];
+    const KEY: &'static [&'static str] = &["namespace", "pod"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("cpu", Sum::Count), ("mem", Sum::Bytes)];
     const LEAD: &'static str = "pod";
     const GLANCE: &'static [&'static str] = &["cpu", "mem"];
 
@@ -153,6 +156,12 @@ impl Row for Proc {
     const COLUMNS: &'static [&'static str] = &["name", "image", "cpu", "mem", "count"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["name", "image"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("cpu", Sum::Count),
+        ("mem", Sum::Bytes),
+        ("count", Sum::Count),
+    ];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["cpu", "mem"];
@@ -194,6 +203,8 @@ impl Row for Session {
     const COLUMNS: &'static [&'static str] = &["project", "item", "cpu", "mem", "tests"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["project", "item"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("cpu", Sum::Count), ("mem", Sum::Bytes)];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["cpu", "mem"];

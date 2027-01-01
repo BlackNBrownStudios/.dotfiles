@@ -32,7 +32,7 @@ pub enum Stuck {
     Stalled,
     /// No session of a fresh, full fleet pass works it, `NO_SESSION_GRACE_MIN` after it started.
     NoSession,
-    /// fleet-dispatch spent its fix-ci tries on the PR and asked the human about it (ask_stuck, ar-9811)
+    /// fleet-dispatch spent its fix-ci tries on the PR and asked the human about it (ask_stuck)
     /// (`fix_human`, a name from when a row went to the human).
     PrRed,
     /// As `PrRed`, but the tries were a lander's (`pr_owner: land`): green, and not merging.
@@ -79,7 +79,7 @@ pub fn stuck_on(item: &Item, session: Seen<'_>, timing: &Timing) -> Option<Stuck
 /// Whether the `fix_human: <head> <owner>...` stamp (fleet-dispatch writes it when an owner's tries
 /// are spent) quiets `owner` (fix or land) at PR `head`, None meaning the stamp's own head. A stamp
 /// naming others (fix-ci's row, then a green head's lander) is still dispatch's to work, and one
-/// from before it named its owners (the head alone) was a fix-ci row. fleet-dispatch's
+/// that names no owners (the head alone) is a fix-ci row. fleet-dispatch's
 /// fix_human_escalated is the same rule; tests/fixtures/fix-human-stamp.tsv is the case table both
 /// read.
 pub fn fix_human_escalated(stamp: &str, owner: &str, head: Option<&str>) -> bool {
@@ -106,11 +106,11 @@ pub enum Seen<'a> {
 }
 
 impl Queue {
-    /// Every item as a table row, timed at `now`, in the table's own order: what needs the human,
-    /// then running by the longest run, then the queued (agent-queue's order; the held ones last), then done, the
-    /// newest finish first.
-    pub fn rows(&self, now: chrono::DateTime<chrono::Utc>) -> Vec<QueueRow<'_>> {
-        let midnight = crate::text::local_day_start(now.timestamp());
+    /// Every item as a table row, timed at `now` (epoch seconds), in the table's own order: what
+    /// needs the human, then running by the longest run, then the queued (agent-queue's order; the
+    /// held ones last), then done, the newest finish first.
+    pub fn rows(&self, now: i64) -> Vec<QueueRow<'_>> {
+        let midnight = crate::text::local_day_start(now);
         let mut rows: Vec<QueueRow<'_>> = self
             .items
             .iter()
@@ -126,11 +126,9 @@ impl Queue {
                     start: None,
                     session,
                     stuck: stuck_on(item, session, &timing),
-                    today: item
-                        .finished_at()
-                        .is_some_and(|f| f.timestamp() >= midnight),
+                    today: item.finished_at().is_some_and(|f| f >= midnight),
                     pr: self.prs.as_ref().and_then(|p| p.of(item)),
-                    now: now.timestamp(),
+                    now,
                 }
             })
             .collect();

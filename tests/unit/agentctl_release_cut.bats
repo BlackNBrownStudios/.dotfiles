@@ -50,7 +50,7 @@ case "$*" in
     [ -e "$FX/commit.fail" ] && { echo "error: game has no Version: line, so no open window" >&2; exit 1; }
     cp "$FX/board.opened" "$FX/board.json"; echo "game v1.2.0: 2 row(s) committed of capacity 3, due 2026-11-20" ;;
   # A project's prepare row: logged to $FX/ptask, exit $FX/ptask.rc (default 4, to the outbox).
-  "--profile p ptask game add"*) echo "$*" >> "$FX/ptask"; exit "$(cat "$FX/ptask.rc" 2>/dev/null || echo 4)" ;;
+  "--profile p ptask game add"*) echo "$*" >> "$FX/ptask"; echo "Error: why notes said no" >&2; exit "$(cat "$FX/ptask.rc" 2>/dev/null || echo 4)" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -393,7 +393,7 @@ on_develop() {
   assert_output --partial 'game v1.2.0: ready to cut, but main is at 1.1.9: filed the row for its release PR from develop'
   refute_output --partial FAILED
   [ ! -e "$F/dispatched" ]
-  assert_equal "$(cat "$F/ptask")" "--profile p ptask game add prepare game v1.2.0: open and land its release PR from develop to main; main is at 1.1.9 --owner agent --origin release-cut --cause release-cut:prepare:game@v1.2.0"
+  assert_equal "$(cat "$F/ptask")" "--profile p ptask game add run(release): prepare game v1.2.0: open and land its release PR from develop to main; main is at 1.1.9 #size/s --owner agent --why release-needs --detail goal: main holds game v1.2.0, so release-cut can cut it --detail check: api/package.json on main reads 1.2.0 --origin release-cut --cause release-cut:prepare:game@v1.2.0"
   # The next pass still holds, and neither logs nor files again.
   run "$BIN"
   assert_success
@@ -409,6 +409,21 @@ on_develop() {
   assert_equal "$(wc -l < "$F/ptask")" 1
 }
 
+@test "a prepare row notes refuses fails the pass with the reason notes gave, and the next pass files it (ar-2940)" {
+  on_develop
+  board - g-1:done
+  echo 1 > "$F/ptask.rc"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'notes ptask add of its prepare row failed (exit 1: Error: why notes said no)'
+  [ ! -e "$F/dispatched" ]
+  # NEGATIVE CONTROL: nothing recorded the refused row as filed.
+  rm "$F/ptask.rc" "$F/ptask"
+  run "$BIN"
+  assert_success
+  assert_equal "$(wc -l < "$F/ptask")" 1
+}
+
 @test "an early or patch cut of a project with a version_file waits until main has the rows it is made for; at its cut time none hold it (ar-11373)" {
   on_develop
   echo '{"version":"1.2.0"}' > "$F/mainver"
@@ -417,6 +432,8 @@ on_develop() {
   run "$BIN"
   assert_success
   assert_output --partial 'game v1.2.0: ready to cut, but main lacks g-2: filed the row'
+  # Main already reads v1.2.0 here, so the row's check names the commits, not the version.
+  grep -qF -- '--detail check: main has the commits of g-2 --origin' "$F/ptask"
   board - g-1:open g-5:done:urgent:bbb2222:i
   echo '{"status":"ahead"}' > "$F/compare"
   run "$BIN"

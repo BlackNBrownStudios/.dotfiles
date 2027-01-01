@@ -8,6 +8,7 @@ pub mod call;
 pub mod checkout;
 pub mod clock;
 pub mod ere;
+pub mod exported;
 pub mod hash;
 pub mod json;
 pub mod jsonl;
@@ -54,6 +55,15 @@ pub fn busy_retry<T>(
     }
 }
 
+/// `[ a -ef b ]`: the same file, by device and inode; false when either cannot be read.
+pub fn same_file(a: impl AsRef<std::path::Path>, b: impl AsRef<std::path::Path>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+        _ => false,
+    }
+}
+
 /// `cmd.output()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
@@ -61,6 +71,7 @@ pub fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::
     if let Some(o) = test_util::calls::ran(cmd) {
         return Ok(o);
     }
+    exported::apply(cmd);
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 
@@ -89,12 +100,14 @@ pub fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
 /// `cmd.spawn()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    exported::apply(cmd);
     busy_retry(BUSY_BUDGET, || cmd.spawn())
 }
 
 /// `cmd.status()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
+    exported::apply(cmd);
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
@@ -109,7 +122,9 @@ pub fn var(k: &str) -> String {
     if let Some(v) = test_util::calls::var(k) {
         return v;
     }
-    std::env::var(k).unwrap_or_default()
+    exported::var_os(k)
+        .and_then(|v| v.into_string().ok())
+        .unwrap_or_default()
 }
 
 /// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
@@ -124,7 +139,7 @@ pub mod test_util {
     pub mod sub;
 
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     /// The one test temp dir, defined in agent-core so its own tests reach it too.
     pub use agent_core::scratch::Scratch;
@@ -158,19 +173,6 @@ pub mod test_util {
     pub fn stub_last_call(dir: &Path) -> String {
         let log = fs::read_to_string(dir.join("stub.log")).unwrap_or_default();
         log.lines().last().unwrap_or_default().to_string()
-    }
-
-    /// `<root>/.local/src/fleet-bench/{fleet-bench,lib/a.sh,lib/b.sh}`, and the path the binary
-    /// would have in the same checkout.
-    pub fn tool_checkout(root: &Path) -> (PathBuf, PathBuf) {
-        let dir = root.join(".local/src/fleet-bench");
-        write(&dir.join("fleet-bench"), "#!/usr/bin/env bash\n");
-        write(&dir.join("lib/b.sh"), "b\n");
-        write(&dir.join("lib/a.sh"), "a\n");
-        write(&dir.join("lib/notes.md"), "not a source\n");
-        let exe = root.join(".local/src/target/release/fleet-bench");
-        write(&exe, "");
-        (dir, exe)
     }
 }
 

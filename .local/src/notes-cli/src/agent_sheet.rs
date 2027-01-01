@@ -2,8 +2,8 @@
 //!
 //! A project has one task sheet, its `README.md`: every row, whoever does it. A row's owner is
 //! its `#owner/<human|agent>` tag, else the human ([`owner`]); `notes ptask --owner agent` acts
-//! on the agent's rows of that sheet (plan ar-7683). Closed rows still roll into
-//! `agent/versions/<vX.Y.Z>.md` ([`crate::projects::agent_versions_dir`]).
+//! on the agent's rows of that sheet. Closed rows still roll into `agent/versions/<vX.Y.Z>.md`
+//! ([`crate::projects::agent_versions_dir`]).
 //!
 //! The head is code-owned: [`link_all`] writes each sheet's `Docs:` list under its `Version:`.
 
@@ -70,7 +70,7 @@ pub(crate) fn owner_of(line: &str) -> Option<Lane> {
 /// `out`, the retext of `old` to `new`, plus `old`'s owner tag when `new` types none and `old`'s
 /// names a lane (a malformed one is left for the retext to clear). The tag is the row's owner
 /// ([`owner`]), routing and not words: fleet-triage's `--text` retext of a
-/// red's row dropped it, moving the row off the agent lane its KPI and dispatch read (ar-10181).
+/// red's row dropped it, moving the row off the agent lane its KPI and dispatch read.
 pub(crate) fn carry_owner(old: &str, new: &str, out: String) -> String {
     match owner_of(old) {
         Some(lane) if owner_words(new).is_empty() => md::add_tag(&out, &lane.owner_tag()),
@@ -208,8 +208,8 @@ pub(crate) const EXPORT_DIR: &str = ".repos";
 const REPO_SLOTS: [(&str, &str); 3] = [("design", ""), ("story", "-story"), ("look", "-look")];
 
 /// Every slot [`docs_list`] can write as `<slot>: none yet`, so only those filler items are
-/// the list's own and a human bullet of the same shape stays. `playtest` is a retired slot
-/// (the lane went 2026-12-01): still filler, so a rewrite drops a sheet's old one.
+/// the list's own and a human bullet of the same shape stays. `playtest` is a retired slot:
+/// still filler, so a rewrite drops a sheet's old one.
 const SLOT_NAMES: [&str; 7] = [
     "idea", "design", "story", "look", "playtest", "ideas", "status",
 ];
@@ -350,10 +350,7 @@ pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: 
 fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
     let dir = checkout.to_string_lossy();
     let rev = |spec: &str| {
-        agent_core::forge::remote::git(
-            &checkout.to_string_lossy(),
-            &["rev-parse", "--verify", "-q", spec],
-        )
+        agent_core::forge::remote::git(checkout, &["rev-parse", "--verify", "-q", spec])
     };
     // No default branch fetched is a fault to leave visible, not a reason to delete an export.
     let Some(default_ref) =

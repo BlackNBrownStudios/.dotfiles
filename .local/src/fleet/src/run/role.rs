@@ -1,9 +1,9 @@
 //! A role: what an agent may do, from `<roles>/<name>.role` (contract keys: docs/contract.md).
 //! Every capability key must be written down: a forgotten one is refused, never read as a no.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use super::{die, env_dir, listing, sourced, Exit};
+use super::{die, env::CallEnv, env_dir, listing, sourced, Exit};
 
 /// The keys a role must set, each refused when it is missing.
 const REQUIRED: [&str; 6] = [
@@ -38,25 +38,30 @@ pub(crate) fn dir() -> PathBuf {
     env_dir("AGENTCTL_ROLES", ".config/agentctl/roles")
 }
 
-fn available() -> String {
-    listing(&dir(), ".role")
+fn available(dir: &Path) -> String {
+    listing(dir, ".role")
 }
 
 /// The role `name`, every contract key checked. The keys a role file may leave out and a runner's
 /// environment may give (its route, opencode agent, sandbox and token file) are read from there.
-pub(crate) fn load(name: &str) -> Result<Role, Exit> {
+pub(crate) fn load(name: &str, env: &CallEnv) -> Result<Role, Exit> {
+    load_in(&dir(), name, env)
+}
+
+/// [`load`], from the roles in `dir`.
+pub(crate) fn load_in(dir: &Path, name: &str, env: &CallEnv) -> Result<Role, Exit> {
     if name.is_empty() {
         return Err(die(format!(
             "no role set. Pass --role <name> or set ROLE in the agent's .conf.\nAvailable: {}",
-            available()
+            available(dir)
         )));
     }
-    let f = dir().join(format!("{name}.role"));
-    let Some(set) = sourced(&f)? else {
+    let f = dir.join(format!("{name}.role"));
+    let Some(set) = sourced(&f, env)? else {
         return Err(die(format!(
             "unknown role '{name}' (no {}).\nAvailable: {}",
             f.display(),
-            available()
+            available(dir)
         )));
     };
     for k in REQUIRED {
@@ -67,7 +72,7 @@ pub(crate) fn load(name: &str) -> Result<Role, Exit> {
         }
     }
     let get = |k: &str| set.get(k).cloned().unwrap_or_default();
-    let or_env = |k: &str| set.get(k).cloned().unwrap_or_else(|| fleet_base::var(k));
+    let or_env = |k: &str| set.get(k).cloned().unwrap_or_else(|| env.get(k));
     for k in ["ROLE_WRITE", "ROLE_TASK", "ROLE_BASH"] {
         if !matches!(get(k).as_str(), "yes" | "no") {
             return Err(die(format!(
@@ -145,27 +150,23 @@ pub(crate) fn family_of(model: &str) -> &'static str {
 impl Role {
     /// The model this call runs on: the role's pin, else AGENTCTL_MODEL (the conf's MODEL), else
     /// the route's model. Empty when nothing names one.
-    pub fn run_model(&self, model: &str) -> String {
-        [
-            self.model.clone(),
-            model.into(),
-            fleet_base::var("ANTHROPIC_MODEL"),
-        ]
-        .into_iter()
-        .find(|m| !m.is_empty())
-        .unwrap_or_default()
+    pub fn run_model(&self, model: &str, env: &CallEnv) -> String {
+        [self.model.clone(), model.into(), env.get("ANTHROPIC_MODEL")]
+            .into_iter()
+            .find(|m| !m.is_empty())
+            .unwrap_or_default()
     }
 
     /// Contract rule 4: ROLE_FAMILY_EXCLUDE (a comma list of families, or `author`, the family in
     /// AGENT_AUTHOR_FAMILY) refuses a run on an excluded family, and refuses on any doubt.
-    pub fn family_check(&self, model: &str) -> Result<(), Exit> {
+    pub fn family_check(&self, model: &str, env: &CallEnv) -> Result<(), Exit> {
         if self.family_exclude.is_empty() {
             return Ok(());
         }
         let name = &self.name;
         let mut excl = self.family_exclude.clone();
         if excl == "author" {
-            let author = fleet_base::var("AGENT_AUTHOR_FAMILY");
+            let author = env.get("AGENT_AUTHOR_FAMILY");
             if author.is_empty() {
                 return Err(die(format!("role '{name}' excludes the AUTHOR's model family, but $AGENT_AUTHOR_FAMILY\nis unset, so there is nothing to compare against. Refusing to run: an\nindependent review that cannot prove its independence is not one.\nSet AGENT_AUTHOR_FAMILY to the family (or model id) that produced the work.")));
             }
@@ -174,7 +175,7 @@ impl Role {
                 return Err(die(format!("role '{name}': cannot classify the author's model '$AGENT_AUTHOR_FAMILY={author}'.\nRefusing rather than assuming it differs from the reviewer's - see\ndocs/contract.md, rule 4.")));
             }
         }
-        let model = self.run_model(model);
+        let model = self.run_model(model, env);
         if model.is_empty() {
             return Err(die(format!("role '{name}' declares ROLE_FAMILY_EXCLUDE but no model is pinned, so the\nfamily it will run on is unknowable before launch. Set ROLE_MODEL in the role\nfile (a route with NO fallback edge - a router fallback silently re-crosses the\nfamily line), or pass AGENTCTL_MODEL.")));
         }
@@ -272,5 +273,24 @@ mod tests {
             "Write,Edit,NotebookEdit,Task,mcp__x,WebFetch"
         );
         assert_eq!(Role::default().denied_tools(), "");
+    }
+
+    #[test]
+    fn the_run_model_is_the_route_s_and_never_a_scrubbed_one() {
+        let t = fleet_base::test_util::calls::Script::new();
+        t.env("ANTHROPIC_MODEL", "claude-ambient");
+        let r = Role {
+            family_exclude: "openai".into(),
+            ..Role::default()
+        };
+        let mut env = CallEnv::default();
+        env.unset("ANTHROPIC_MODEL");
+        assert_eq!(r.run_model("", &env), "");
+        assert!(r.family_check("", &env).is_err());
+        env.set("ANTHROPIC_MODEL", "claude-route");
+        assert_eq!(r.run_model("", &env), "claude-route");
+        assert_eq!(r.run_model("gpt-5", &env), "gpt-5");
+        assert!(r.family_check("", &env).is_ok());
+        assert!(r.family_check("gpt-5", &env).is_err());
     }
 }

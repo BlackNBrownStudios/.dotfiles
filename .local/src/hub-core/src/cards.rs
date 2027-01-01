@@ -329,7 +329,7 @@ fn session_first(r: &crate::session_table::SessionRow, waiting: bool) -> First {
 /// Sessions: the live sessions by fleet-sessions bucket, need-you first. Need you is Home's: the
 /// live rows whose target a Needs you row stands for (`Home::waiting_sessions`, `waits`), so it
 /// reads what the Needs you card's Sessions part reads, never the raw NEEDS bucket, which keeps a
-/// session Home has seen answered or parked (ar-8059). A Home that could not be read leaves Need
+/// session Home has seen answered or parked. A Home that could not be read leaves Need
 /// you unknown: its part reads NOT_READ and the card says why.
 pub fn sessions(
     rows: &[crate::session_table::SessionRow],
@@ -435,7 +435,6 @@ pub fn queue(
     if c.level == Level::Nodata && !q.items.is_empty() {
         c.level = Level::Ok;
     }
-    let at = chrono::DateTime::from_timestamp(now, 0).unwrap_or_default();
     let ready = crate::bar::ready(q, now);
     c = c
         .part("Urgent", ready.urgent, Level::Ok)
@@ -444,7 +443,7 @@ pub fn queue(
         let n = r.failed_24h as usize;
         c = c.part("Failed 24h", n, lvl(n, Level::Warn));
     }
-    let c = queue_lists(c, q, &ready, queued, at);
+    let c = queue_lists(c, q, &ready, queued, now);
     queue_flow(c, q, &ready, pipeline.map(Result::as_ref))
 }
 
@@ -462,11 +461,11 @@ fn item_link(i: &crate::queue::Item) -> Option<Link> {
 }
 
 /// A Running row: the item, its project and how long it has run.
-fn running_row(i: &crate::queue::Item, at: chrono::DateTime<chrono::Utc>) -> First {
+fn running_row(i: &crate::queue::Item, now: i64) -> First {
     let sub = format!(
         "{} - {}",
         i.project.trim(),
-        agent_core::fmt::dur_min(i.timing(at).in_state)
+        agent_core::fmt::dur_min(i.timing(now).in_state)
     );
     row(i.title(), sub, Level::Ok, item_link(i))
 }
@@ -505,10 +504,10 @@ fn queue_lists(
     q: &crate::queue::Queue,
     ready: &crate::bar::Ready,
     queued: Option<crate::queue::Queued>,
-    at: chrono::DateTime<chrono::Utc>,
+    now: i64,
 ) -> Card {
     use crate::queue::State;
-    let working = q.in_state(State::Running).map(|i| running_row(i, at));
+    let working = q.in_state(State::Running).map(|i| running_row(i, now));
     let parked = q.in_state(State::Review).map(parked_row);
     let next = ready.items.iter().map(next_row);
     c.list(
@@ -1101,15 +1100,15 @@ const BOARD_TITLE: &str = "Tasks";
 /// for and not started, then Now and Next not started; None is not a place to look, which a row held
 /// to a date or parked is not: it counts as open, and nobody can work on it yet.
 fn look_at(r: &crate::tasks::Row, today: &str) -> Option<Level> {
-    if r.held() || r.parked {
+    if r.held() || r.wire.parked {
         None
-    } else if r.due.as_deref().is_some_and(|d| d < today) {
+    } else if r.wire.due.as_deref().is_some_and(|d| d < today) {
         Some(Level::Red)
     } else if r.doing() {
         None
-    } else if r.requested {
+    } else if r.wire.requested {
         Some(Level::Warn)
-    } else if matches!(r.section_id.as_deref(), Some("now" | "next")) {
+    } else if matches!(r.wire.section.as_deref(), Some("now" | "next")) {
         Some(Level::Ok)
     } else {
         None
@@ -1179,14 +1178,12 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     c.list(
         head,
         look.into_iter().map(|(r, level)| {
-            let place = r.project.as_deref().unwrap_or(&r.profile);
-            let section = crate::tasks::section_title(r.section_id.as_deref()).to_lowercase();
-            let due = r
-                .due
-                .as_deref()
-                .map(|d| format!(", due {}", crate::text::short_day(d)))
-                .unwrap_or_default();
-            let link = match (&r.id, &r.project) {
+            let w = &r.wire;
+            let place = w.project.as_deref().unwrap_or(&w.profile);
+            let section = crate::tasks::section_title(w.section.as_deref()).to_lowercase();
+            let due = w.due.as_deref().map(crate::text::short_day);
+            let due = due.map(|d| format!(", due {d}")).unwrap_or_default();
+            let link = match (&w.id, &w.project) {
                 (Some(id), _) => Some(Link::to(crate::links::Kind::Row, id.clone())),
                 (None, Some(p)) => Some(Link::to(crate::links::Kind::Project, p.clone())),
                 _ => None,
@@ -1319,7 +1316,7 @@ pub const SECTION: &[(&str, &str)] = &[
     ("schedules", "ops"),
 ];
 
-/// Cards only the phone widget draws: Bar's status pills, Trader's paper P&L (ar-7320 P4) and
+/// Cards only the phone widget draws: Bar's status pills, Trader's paper P&L and
 /// Inbox, the Chain view's card (the web and TUI show the inbox count on the Flow card).
 pub const WIDGET_ONLY: &[&str] = &["inbox", "trader", "bar"];
 

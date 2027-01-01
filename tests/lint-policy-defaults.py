@@ -124,7 +124,7 @@ def rust_read(helpers):
 RUST_READ = rust_read(RUST_HELPERS)
 RUST_ANY_READ = re.compile(r'(?<![\w.:!])(?:[a-z_]+::)*(?:' + "|".join(RUST_HELPERS) + r')(?:::<[^>]*>)?\(\s*&?(\w+)\b')
 RUST_LOCAL = re.compile(r'\bfn\s+(\w+)(?:<[^>]*>)?\(\s*(\w+)\s*:\s*&(?:\'static\s+)?str\b|\blet\s+(\w+)\s*=\s*\|\s*(\w+)\s*:\s*&str\s*\|')
-# A row of a `const <X>DEFAULTS: &[(&str, &str)]` table: fleet-bench's `${KEY:=default}` lines, each a read of KEY.
+# A row of a `const <X>DEFAULTS: &[(&str, &str)]` table: fleet-bench's settings, each a read of KEY.
 DEFAULTS_TABLE = re.compile(r'^\s*(?:pub(?:\([a-z]+\))?\s+)?const\s+\w*DEFAULTS\s*:\s*&\[\(&str,\s*&str\)\]')
 RUST_PAIR = re.compile(r'(?<![\w>!?)\]])\(\s*' + RUST_NAMED + r'\s*,')
 TABLE_ROW = re.compile(r'^\s*\(\s*' + RUST_NAMED + r'\s*,')
@@ -415,8 +415,8 @@ def head_texts(root, files, whole):
         full = os.path.join(root, path) if whole else path
         if path.endswith(".md"):
             continue
-        # A link is counted at its target when that is scanned too (.local/bin/fleet-triage is
-        # .local/src/fleet-triage/fleet-triage); one pointing elsewhere is read through.
+        # A link is counted at its target when that is scanned too (a split tool's .local/bin link is
+        # its .local/src/<tool>/<tool> entry); one pointing elsewhere is read through.
         if os.path.islink(full) and os.path.relpath(os.path.realpath(full), root) in tracked:
             continue
         try:

@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 
 const note = (text) => ({ role: "note", text });
-const summary = (columns, n) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }], facets: [], columns: columns.map((key, i) => ({ key, role: i === 0 ? "lead" : "", sort: "", next_sort: key, next_dir: "asc" })) });
+const summary = (columns, n) => ({ picks: { sums: [], rows: Array.from({ length: n }, (_, i) => ({ key: `line-${i}` })) }, q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }], facets: [], columns: columns.map((key, i) => ({ key, role: i === 0 ? "lead" : "", sort: "", next_sort: key, next_dir: "asc" })) });
 const INBOX_COLS = ["title", "project", "owner", "since", "source", "hold", "answer"];
 const DROPPED_COLS = ["text", "from", "profile", "owner", "day", "why", "by"];
 
-function inboxPage(rows) {
+export function inboxPage(rows) {
   const cols = [["title", "line"], ["project", "project"], ["source", "source"], ["since", "age"], ["hold", "why held"], ["answer", "kept answer"]]
     .map(([key, name]) => ({ key, name, num: key === "since", ...(key === "title" ? { flex: 24 } : {}) }));
   const why = note("no kept answer yet: Propose keeps one");
@@ -60,18 +60,20 @@ async function roundTrip(page, origin, out, width) {
   await page.goto(`${origin}/#flow/inbox`, { waitUntil: "load" });
   const panel = page.locator("#q-inbox");
   await panel.locator('[data-t="edit"]').waitFor({ state: "visible" });
-  page.once("dialog", (d) => d.accept("Edited intake browser line"));
   await panel.locator('[data-t="edit"]').click();
+  await panel.locator('[data-abin="to"]').fill("Edited intake browser line");
+  await panel.locator("[data-abgo]").click();
   await panel.getByText("Edited intake browser line", { exact: true }).waitFor();
-  page.once("dialog", (d) => d.accept("stale"));
   await panel.locator('[data-t="drop"]').click();
+  await panel.locator('[data-abin="why"]').fill("stale");
+  await panel.locator("[data-abgo]").click();
   await panel.locator('[data-t="drop"]').waitFor({ state: "detached" });
   await panel.locator('[data-t="view"][data-v="dropped"]').click();
   await panel.locator('[data-t="restore"]').waitFor({ state: "visible" });
   await panel.getByText("stale", { exact: true }).waitFor();
   await page.screenshot({ path: join(out, `intake-dropped-${width}.png`) });
-  page.once("dialog", (d) => d.accept());
   await panel.locator('[data-t="restore"]').click();
+  await panel.locator("[data-abgo]").click();
   await panel.locator('[data-t="restore"]').waitFor({ state: "detached" });
   await panel.locator('[data-t="view"][data-v="waiting"]').click();
   await panel.getByText("Edited intake browser line", { exact: true }).waitFor();

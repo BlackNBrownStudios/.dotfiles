@@ -170,7 +170,7 @@ pub struct IdleAsk {
 
 /// The asks named in `blocked_by` of an epic that epic_idle_h grades and that has idled past
 /// `max` hours, one per ask, ordered by ask id. An ask holding such an epic holds work, so the
-/// needs pager pages it instead of leaving it in the daily Decisions batch (ar-11606).
+/// needs pager pages it instead of leaving it among the rows that can wait.
 pub fn idle_asks(chains: &[Chain], max: f64) -> Vec<IdleAsk> {
     let mut by_ask: std::collections::BTreeMap<String, IdleAsk> = Default::default();
     let idle = chains

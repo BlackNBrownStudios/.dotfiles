@@ -2,14 +2,14 @@
 //!
 //! Dedup-safe: the continuous log is the source of truth — if it already contains
 //! a `### YYYY-MM-DD` entry we skip (unless `--force`). Missing notes and empty
-//! extractions WARN loudly instead of failing silently (the old Python bug).
+//! extractions WARN loudly instead of failing silently.
 
 use crate::config::Profile;
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::day;
 use agent_core::files;
 use anyhow::{Context, Result};
-use chrono::{Duration, Local, NaiveDate};
 use std::fs;
 use std::path::Path;
 
@@ -31,11 +31,12 @@ pub const SECTIONS: &[(&str, &str)] = &[
 
 pub fn run(p: &Profile, log: &Logger, date: Option<&str>, force: bool) -> Result<()> {
     let date = match date {
-        Some(s) => NaiveDate::parse_from_str(s, "%Y-%m-%d")
-            .with_context(|| format!("invalid --date '{s}' (want YYYY-MM-DD)"))?,
-        None => Local::now().date_naive() - Duration::days(1),
+        Some(s) => {
+            day::parse(s).with_context(|| format!("invalid --date '{s}' (want YYYY-MM-DD)"))?
+        }
+        None => day::add(day::today(), -1),
     };
-    let date_s = date.format("%Y-%m-%d").to_string();
+    let date_s = day::text(date);
     let note = p.daily.join(format!("{date_s}.md"));
 
     if !note.exists() {

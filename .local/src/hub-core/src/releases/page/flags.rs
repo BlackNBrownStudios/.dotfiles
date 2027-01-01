@@ -21,7 +21,14 @@ pub fn flags(p: &Page, q: &HashMap<String, String>, app: Option<&str>) -> Vec<Se
         return vec![Section {
             id: "flags",
             head: Some(Head::new("Flags", Tone::Bad, None)),
-            parts: vec![Part::line(e.full(), Tone::Bad)],
+            parts: vec![Part::Tiles {
+                tiles: vec![crate::view::Tile::figure(
+                    "Flags",
+                    crate::reading::NOT_READ,
+                    Tone::Bad,
+                )
+                .noted(e.full())],
+            }],
         }];
     }
     if app.is_some() && p.apps.is_empty() && p.links.is_empty() {
@@ -161,10 +168,7 @@ fn row(f: &Flag, one: bool) -> Row {
 /// Flags tab, agent-web's Releases; on an app's pane, that app's agent-web page.
 pub fn flags_elsewhere(app: Option<&str>) -> Section {
     let part = match app {
-        None => Part::line(
-            "Flags (each app's Forgejo repo and cluster deploy) are drawn in agent-web's Releases only.",
-            Tone::Dim,
-        ),
+        None => Part::line("Flags (each app's Forgejo repo and cluster deploy) are drawn in agent-web's Releases only.", Tone::Plain),
         Some(app) => {
             let to = Link::to(Kind::App, app.to_string()).href();
             Part::Field {

@@ -1,6 +1,6 @@
 //! dotfiles-drift: is what is merged what is running? BEHIND (a checkout behind origin/main),
-//! MIRROR (a private file copied into the public tree) and LINK (a tracked file $HOME does not
-//! serve from the repo).
+//! MIRROR (a private file copied into the public tree), LINK (a tracked file $HOME does not serve
+//! from the repo) and HELPER (a git config that names a credential helper that is gone).
 use agent_core::forge::remote::git as git_text;
 
 use super::{git, home, is_link, is_repo_root, priv_repo, pub_repo};
@@ -23,6 +23,9 @@ const LEGEND: &str = "
             form stow owns; an absolute link can abort the whole `stow .` run.
             A copy: review the diff and commit any live value worth keeping before
             applying. Differing copies are backed up before replacement.
+  HELPER -> point that config at a helper that exists. On a fleet worker the
+            private clone's is written by home-config's fleet-worker play: fix
+            the role and re-run the play, or the next run writes it back.
 ";
 
 struct Finding {
@@ -46,6 +49,8 @@ pub fn cli(args: &[String]) -> i32 {
     check_mirror(&mut f, &pubr, &privr);
     check_links(&mut f, &pubr, "public");
     check_links(&mut f, &privr, "private");
+    check_helpers(&mut f, &pubr, "public");
+    check_helpers(&mut f, &privr, "private");
     let n = f.len();
     match mode {
         "--quiet" => return i32::from(n > 0),
@@ -172,15 +177,6 @@ fn check_mirror(f: &mut Vec<Finding>, pubr: &str, privr: &str) {
     }
 }
 
-/// `[ a -ef b ]`: the same file, by device and inode.
-fn same_file(a: &str, b: &str) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (std::fs::metadata(a), std::fs::metadata(b)) {
-        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
-        _ => false,
-    }
-}
-
 fn check_links(f: &mut Vec<Finding>, repo: &str, name: &str) {
     if !is_repo_root(repo) {
         return;
@@ -202,7 +198,7 @@ fn check_links(f: &mut Vec<Finding>, repo: &str, name: &str) {
             } else {
                 "not linked into $HOME (stow has not run)"
             }
-        } else if !same_file(&target, &format!("{repo}/{src}")) {
+        } else if !fleet_base::same_file(&target, format!("{repo}/{src}")) {
             "served by a copy, so merges to it do not deploy"
         } else {
             continue;
@@ -212,6 +208,25 @@ fn check_links(f: &mut Vec<Finding>, repo: &str, name: &str) {
             repo: name.into(),
             path: p,
             detail: detail.into(),
+        });
+    }
+}
+
+fn check_helpers(f: &mut Vec<Finding>, repo: &str, name: &str) {
+    if !is_repo_root(repo) {
+        return;
+    }
+    for g in super::cred_helper::gone(repo) {
+        let detail = format!("{} names {}, which is not there", g.key, g.program);
+        // Both repos read the user's own config, so a fault there is found twice.
+        if f.iter().any(|x| x.path == g.file && x.detail == detail) {
+            continue;
+        }
+        f.push(Finding {
+            kind: "HELPER",
+            repo: name.into(),
+            path: g.file,
+            detail,
         });
     }
 }

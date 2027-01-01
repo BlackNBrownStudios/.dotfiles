@@ -116,8 +116,9 @@ impl Requirement {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Page {
     pub project: String,
-    /// `ideas 19 | briefs 2 | ...`; None when the chain could not be read.
-    pub flow_line: Option<Shown>,
+    /// How many of each artifact the chain holds (ideas to verified), each a tile on agent-web and
+    /// `epics::flow_line` in the terminal; None when the chain could not be read.
+    pub flow: Option<epics::Flow>,
     /// What needs the human, grouped by kind, each with its count and every item: the chain's
     /// (`need_groups`), then the next stage's failing and human checks (kind `stage`).
     pub need_groups: Vec<NeedGroup>,
@@ -176,11 +177,7 @@ pub struct Page {
 impl Page {
     /// Sets `merges_today` from `rec`, the day record for today (the one the Log tab reads), with
     /// its hours in `tz`; `None` leaves it unread.
-    pub fn with_merges_today<Tz: chrono::TimeZone>(
-        &mut self,
-        rec: Option<&serde_json::Value>,
-        tz: &Tz,
-    ) {
+    pub fn with_merges_today(&mut self, rec: Option<&serde_json::Value>, tz: &jiff::tz::TimeZone) {
         self.merges_today = rec.map(|r| {
             crate::boards::project_hours(&crate::boards::merges_by_hour(r, tz), &self.project)
         });
@@ -622,7 +619,7 @@ pub fn read_with(
     p.space = own.space.map_err(|e| p.errors.note(e)).ok();
     let chain = chain().map_err(|e| p.errors.note(e)).ok();
     if let Some(c) = &chain {
-        p.flow_line = Some(Shown::note(&epics::flow_line(&c.flow)));
+        p.flow = Some(c.flow);
         p.need_groups = need_groups(c);
         p.build = crate::deliverables::build(std::slice::from_ref(c));
         let in_open = roadmap.as_ref().map(closed_in_open).unwrap_or_default();
@@ -800,7 +797,7 @@ fn status_in(
 ) -> Result<String, String> {
     let (s, p) = staged(runner, name, now)?;
     let next_unread = p.gate.is_none() && p.next_says != NO_NEXT;
-    if p.flow_line.is_none() || next_unread {
+    if p.flow.is_none() || next_unread {
         return Err(crate::display::Shown::joined(&p.errors, "; "));
     }
     let feed = crate::tasks::feed(runner)?;
@@ -1039,10 +1036,10 @@ mod tests {
             .unwrap()
             .iter()
             .any(|l| l.starts_with("fleet-bench")));
-        assert_eq!(given.flow_line, whole.flow_line);
+        assert_eq!(given.flow, whole.flow);
         assert_eq!(given.systems_says, whole.systems_says);
         let none = read_with(&f, "game", "alpha", NOW, || epics::pick(&chains, "other"));
-        assert!(none.flow_line.is_none());
+        assert!(none.flow.is_none());
         assert!(none
             .errors
             .iter()
@@ -1060,7 +1057,7 @@ mod tests {
         assert!(p.errors.is_empty(), "{:?}", p.errors);
         assert_eq!(p.sprint_past.len(), 1, "the scored windows join the page");
         assert_eq!(
-            p.flow_line.as_ref().map(Shown::text),
+            p.flow.as_ref().map(epics::flow_line).as_deref(),
             Some("ideas 3 | briefs 1 | plans 1 | epics 3 | rows 5 | landed 1 | verified 1")
         );
         // Grouped by kind with every item, the next stage's failing and human checks last.
@@ -1182,7 +1179,7 @@ mod tests {
         assert_eq!(p.errors.len(), 2, "{:?}", p.errors);
         assert!(p.errors.iter().all(|e| e.full().contains("exited 2")));
         assert!(
-            p.flow_line.is_some(),
+            p.flow.is_some(),
             "one failed source leaves the rest of the page"
         );
     }
@@ -1203,7 +1200,7 @@ mod tests {
             seen: Mutex::new(vec![]),
         };
         let p = read(&f, "game", "draft", NOW);
-        assert!(p.flow_line.is_none());
+        assert!(p.flow.is_none());
         assert!(
             p.errors.iter().any(|e| e.full().contains("fleet-bench")),
             "{:?}",
@@ -1432,7 +1429,7 @@ mod tests {
                 project: name.into(),
                 ..Default::default()
             };
-            p.with_merges_today(rec, &chrono::Utc);
+            p.with_merges_today(rec, &jiff::tz::TimeZone::UTC);
             p.merges_today
         };
         let got = mine("dotfiles", Some(&rec)).unwrap();
@@ -1450,7 +1447,7 @@ mod tests {
             project: "dotfiles".into(),
             ..Default::default()
         };
-        p.with_merges_today(Some(&rec), &chrono::Utc);
+        p.with_merges_today(Some(&rec), &jiff::tz::TimeZone::UTC);
         assert_eq!(
             to_json(&p)["merges_today"]["counts"],
             serde_json::json!([2, 0, 1])

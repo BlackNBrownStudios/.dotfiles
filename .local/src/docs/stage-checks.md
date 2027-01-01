@@ -6,7 +6,7 @@ How a `Check` cell of the `stages.md` Requirements table is written and run, and
 
 - A backticked shell predicate runs in a subshell from `ROOT` with `NAME`, `TYPE`, `REPO`, `ROOT`, `LAB` and `STAGE` (the stage being checked) set; exit 0 is PASS. `ROOT` is the project's folder in its repo (`trackers.<name>.path`, as `apps/<app>`), else the repo; a project with no folder runs from an empty directory. Write a literal pipe as `\|`.
 - Nothing is sourced: each helper below is a shell function that runs `project-stage-check --helper <name>` (`stage_check/helpers.rs`). A predicate reads local files, git and the `release-state` snapshot, never the network.
-- A repo the map names but this machine has not cloned is read through the helpers from a shallow bare mirror in `~/.cache/project-stage-check/` (`stage_check/mirror.rs`); one that cannot be fetched is not judged (exit 2).
+- A repo the map names but this machine has not cloned is read through the helpers from a shallow bare mirror in `~/.cache/project-stage-check/` (`stage_check/mirror.rs`); one that cannot be fetched is not judged (exit 2). <!-- skill-drift: ignore (the cache is made on first use) -->
 - `human`: only the human can attest it, so the gate lists it and never fails on it. Anything else has no predicate yet, and the gate lists it as TODO with that text.
 
 ## Helpers
@@ -15,7 +15,7 @@ The helpers read the default branch of the remote the checkout lands on (`so_for
 
 - `doc <path>...`, `doc_text <path>`, `doc_files` and `doc_grep <pattern> <path>...` read the docs folder: `trackers.<name>.docs` (a playground game sets it), else `ROOT`.
 - `repo_files`, `repo_text <path>` and `repo_grep <ERE> <path>...` read the repo root. Never read `"$REPO"/...`, which is the working tree.
-- `budget <global|repo|memory>` prints a context budget from `.config/context-budget/budget.conf`; `project_release_version` and `project_version_owner` read versions (`.local/src/fleet/src/stage_check/helpers.rs`).
+- `budget <global|repo|memory>` prints a context budget from `.config/context-budget/budget.conf`; `agent-core project release-version` and `version-owner` read versions (`.local/src/fleet/src/release_state/version.rs`).
 
 ## Evidence
 

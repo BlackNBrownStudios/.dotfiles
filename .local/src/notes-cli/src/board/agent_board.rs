@@ -11,7 +11,7 @@ impl FeedRow {
     /// Open, and its `#at/` gate is still ahead ([`crate::at_gate::feed_label`]): dispatch cannot
     /// start it before then, and a human row counts from its date. A started row is never held. The one place the feed decides it; hub-core reads it as `tasks::Row::held`.
     pub(super) fn held(&self) -> bool {
-        self.state == "open" && self.held_until.is_some()
+        self.wire.state == "open" && self.wire.held_until.is_some()
     }
 
     /// On the agent board: an agent-lane row, open or doing, never
@@ -20,29 +20,29 @@ impl FeedRow {
     /// has the same rule (hub-core `tasks::Row::on_agent_board`); hub-core cannot link this
     /// crate, so `tests/fixtures/agent-board.tsv` pins both rules to one table.
     pub(super) fn on_agent_board(&self) -> bool {
-        self.owner == Some("agent")
-            && self.state != "done"
-            && !agent_core::rows::is_epic(self.r#type.as_deref())
+        self.wire.owner.as_deref() == Some("agent")
+            && self.wire.state != "done"
+            && !agent_core::rows::is_epic(self.wire.r#type.as_deref())
     }
 
     /// An agent-board row nobody has started, what the tiers line's Open and the hub's OPEN tile count.
     pub(super) fn unstarted(&self) -> bool {
-        self.on_agent_board() && unstarted(self.state, self.group.as_ref())
+        self.on_agent_board() && unstarted(&self.wire.state, self.wire.group.as_ref())
     }
 
     /// Counted in the feed's `totals.open`: a human-lane row that is open or doing, never an
     /// epic, held to a date nor in `## Waiting`, or an agent-lane row [`Self::on_agent_board`] passes,
     /// started or not, unless its project is off.
     pub(super) fn on_board(&self) -> bool {
-        match self.owner {
+        match self.wire.owner.as_deref() {
             Some("human") => {
-                self.state != "done"
-                    && !agent_core::rows::is_epic(self.r#type.as_deref())
-                    && self.section != Some("waiting")
+                self.wire.state != "done"
+                    && !agent_core::rows::is_epic(self.wire.r#type.as_deref())
+                    && self.wire.section.as_deref() != Some("waiting")
                     && !self.held()
             }
             Some("agent") => {
-                self.on_agent_board() && !self.group.as_ref().is_some_and(|g| g.is_off())
+                self.on_agent_board() && !self.wire.group.as_ref().is_some_and(|g| g.is_off())
             }
             _ => false,
         }
@@ -52,7 +52,7 @@ impl FeedRow {
 /// The feed's totals, its agent board sorted by the record dispatch last wrote on the fleet lease holder.
 pub(super) fn totals(rows: &mut [FeedRow], projects: &mut [FeedProject]) -> Totals {
     let holder = fleet::hosts::lease_holder("fleet").filter(|h| !h.is_empty());
-    let now = chrono::Local::now().timestamp();
+    let now = agent_core::now();
     let record = holders_record(
         holder.as_deref(),
         &record_file(),
@@ -69,9 +69,9 @@ pub(super) fn totals(rows: &mut [FeedRow], projects: &mut [FeedProject]) -> Tota
 
 /// Dispatch's record as the fleet lease holder has it: `local` when this machine holds the lease or knows
 /// no `holder`, else the holder's own file, read by `hop`. Only the holder's passes write it, so another
-/// machine's copy is its last tenure's or none; read, it counted rows of a project that went off and
-/// printed a total the holder did not (2026-12-30, ar-12720). A failed hop leaves the groups out and
-/// says why, never this machine's copy.
+/// machine's copy is its last tenure's or none; read, it would count rows of a project that is off
+/// and print a total the holder does not. A failed hop leaves the groups out and says why, never
+/// this machine's copy.
 fn holders_record(
     holder: Option<&str>,
     local: &Path,
@@ -96,7 +96,7 @@ fn recount(rows: &[FeedRow], projects: &mut [FeedProject]) {
     for p in projects {
         let w = &p.wire;
         let own = |r: &&FeedRow| {
-            r.profile == w.profile && r.project.as_deref() == Some(w.project.as_str())
+            r.wire.profile == w.profile && r.wire.project.as_deref() == Some(w.project.as_str())
         };
         let open = (rows.iter().filter(own).chain(&p.waiting))
             .filter(|r| r.unstarted())
@@ -121,9 +121,10 @@ pub(super) fn sort(
         .filter(|r| r.on_agent_board())
         .collect();
     for r in &mut board {
-        let (project, id) = (r.project.as_deref(), r.id.as_deref());
-        r.group = place(
-            r.state == "doing",
+        let wire = &mut r.wire;
+        let (project, id) = (wire.project.as_deref(), wire.id.as_deref());
+        wire.group = place(
+            wire.state == "doing",
             project.unwrap_or_default(),
             id.unwrap_or_default(),
             by.as_ref(),
@@ -131,10 +132,10 @@ pub(super) fn sort(
     }
     count(
         board.iter().map(|r| Counted {
-            project: r.project.as_deref().unwrap_or_default(),
-            id: r.id.as_deref().unwrap_or_default(),
-            text: &r.text,
-            group: r.group.as_ref(),
+            project: r.wire.project.as_deref().unwrap_or_default(),
+            id: r.wire.id.as_deref().unwrap_or_default(),
+            text: &r.wire.text,
+            group: r.wire.group.as_ref(),
         }),
         record.map(|r| r.as_of).map_err(String::clone),
     )
@@ -146,12 +147,13 @@ mod tests {
     use super::super::*;
     use super::{holders_record, recount, sort, Answer, Hop};
     use agent_core::board_count::Record;
+    use agent_core::day;
 
     // Open is the OPEN tile's count: hub-core cannot link this crate, so both suites read one
     // table (`tests/fixtures/agent-board.tsv`) and pin their rule to it.
     #[test]
     fn on_agent_board_matches_the_shared_agent_board_fixture() {
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let today = day::new(2026, 11, 30).unwrap();
         let sheet = std::path::Path::new("README.md");
         let mut n = 0;
         let rows = include_str!("../../../../../tests/fixtures/agent-board.tsv")
@@ -212,12 +214,12 @@ mod tests {
              - [/] fix(ui): started early #at/2026-11-20/0900 <!-- id:dm-4 -->\n\
              - [ ] fix(ui): an agent row ready <!-- id:dm-5 -->\n",
         );
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let today = day::new(2026, 11, 4).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
         let held: Vec<_> = rows
             .iter()
             .filter(|r| r.held())
-            .filter_map(|r| r.id.as_deref())
+            .filter_map(|r| r.wire.id.as_deref())
             .collect();
         assert_eq!(
             held,
@@ -231,7 +233,7 @@ mod tests {
             "dm-2 to dm-5: the held human row alone is out, and dm-4 is started, so no open agent row"
         );
         // Negative control: the date reached, the row counts again (the gate is read, never stored).
-        let later = chrono::NaiveDate::from_ymd_opt(2026, 11, 21).unwrap();
+        let later = day::new(2026, 11, 21).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, later);
         assert!(rows.iter().all(|r| !r.held()));
         let t = totals_of(&rows, std::slice::from_ref(&proj));
@@ -270,7 +272,7 @@ mod tests {
     #[test]
     fn the_board_is_sorted_by_dispatchs_record_and_adds_up_to_its_open_rows() {
         let dir = sorted_sheet();
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let today = day::new(2026, 11, 4).unwrap();
         let (proj, mut rows) = feed_for_dir("bnb", "demo", &dir, today);
         let mut projects = [proj];
         let record: Record = serde_json::from_str(
@@ -279,7 +281,7 @@ mod tests {
                 {"project":"demo","key":"dm-3","group":"scheduled","reason":"date","on":"2026-11-20/0900"},
                 {"project":"demo","key":"dm-4","group":"next","reason":"","on":""},
                 {"project":"demo","key":"dm-6","group":"next","reason":"","on":""},
-                {"project":"demo","key":"dm-7","group":"human","reason":"ask","on":"k1"}]}"#,
+                {"project":"demo","key":"dm-7","group":"planned","reason":"ask","on":"k1"}]}"#,
         )
         .unwrap();
         let b = sort(&mut rows, &mut projects, Ok(&record));
@@ -291,29 +293,25 @@ mod tests {
         assert_eq!(b.open, 5, "dm-4 is started");
         assert_eq!(
             b.words().unwrap(),
-            "2 next, 1 planned, 1 scheduled, 1 human, 1 started",
-            "a row filed since the pass is ready, one behind a cancelled question is blocked"
+            "1 next, 2 planned, 1 scheduled, 1 unsorted, 1 started",
+            "a row filed since the pass is unsorted, one behind a question is planned"
         );
         let t = totals_of(&rows, &projects);
-        assert_eq!(
-            (t.agent, t.human),
-            (5, 1),
-            "a waiting human row is in no count"
-        );
+        assert_eq!((t.agent, t.human), (5, 1), "waiting human excluded");
         let sorted = b.sorted.unwrap();
+        let all: usize = sorted.groups().iter().map(|(_, n)| n).sum();
         assert_eq!(
-            sorted.next + sorted.planned + sorted.scheduled + sorted.human + sorted.stuck,
+            all - sorted.started - sorted.off,
             t.agent,
             "the open groups add up to the open rows, the waiting one among them"
         );
         assert_eq!(sorted.dates[0].title, "fix(ui): dated");
-        let asked = projects[0]
-            .waiting
-            .iter()
-            .find(|r| r.id.as_deref() == Some("dm-7"));
-        assert_eq!(asked.unwrap().group.as_ref().unwrap().group, "human");
-        let human = rows.iter().find(|r| r.owner == Some("human")).unwrap();
-        assert_eq!(human.group, None, "a human row is in no group");
+        let dm7 = |r: &&FeedRow| r.wire.id.as_deref() == Some("dm-7");
+        let asked = projects[0].waiting.iter().find(dm7);
+        assert_eq!(asked.unwrap().wire.group.as_ref().unwrap().group, "planned");
+        let by_human = |r: &&FeedRow| r.wire.owner.as_deref() == Some("human");
+        let human = rows.iter().find(by_human).unwrap();
+        assert_eq!(human.wire.group, None, "a human row is in no group");
         // dm-6's project went off: no open count holds it, and the total loses it too.
         let off: Record = serde_json::from_str(
             r#"{"as_of":100,"rows":[{"project":"demo","key":"dm-6","group":"off","reason":"off","on":""}]}"#,
@@ -341,7 +339,7 @@ mod tests {
     #[test]
     fn a_machine_off_the_lease_counts_by_the_holders_record_whatever_its_own_copy() {
         let dir = sorted_sheet();
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let today = day::new(2026, 11, 4).unwrap();
         let local = dir.join("row-state.json");
         let count = |record: Result<Record, String>| {
             let (proj, mut rows) = feed_for_dir("bnb", "demo", &dir, today);

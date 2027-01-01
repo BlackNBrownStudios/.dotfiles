@@ -5,12 +5,13 @@
 //!
 //! The capture is at the file descriptors, not the print calls: 0, 1 and 2 are pointed at files for
 //! the call and put back after it, so a line reaches the caller whether the verb printed it or a
-//! program it ran did. The environment is put back too, as a verb takes variables out of it
-//! (queue/add.rs `take_by`) that the next call must still see.
+//! program it ran did. The environment and the exported settings (`fleet_base::exported`) are put back too, as a
+//! verb takes variables out of them (queue/add.rs `take_by`) that the next call must still see.
 //!
 //! Both belong to the whole process, so a call is made while no other thread prints, reads the
 //! environment or makes one: the command-line tools, never hub-core's threads, whose reads are kept
-//! by queue/hub.rs.
+//! by queue/hub.rs. A thread that runs beside one says through `said::kept`, and its starter prints
+//! the lines (dispatch/roundtail.rs `Tails`).
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -112,12 +113,6 @@ impl Call {
             .unwrap_or_else(unstarted_shown)
     }
 
-    /// Run it, its stderr kept and its stdout written to this process's as the verb goes: a wait that says where
-    /// it is, whose last word is why it failed.
-    pub fn run_live(self) -> Ran {
-        self.ran(true, Stderr::Kept).unwrap_or_else(unstarted)
-    }
-
     /// LIVE: stdout is this process's own, and `Ran.out` is empty.
     fn ran(self, live: bool, to: Stderr) -> io::Result<Ran> {
         #[cfg(test)]
@@ -197,7 +192,7 @@ impl Local<'_> {
     }
 
     /// Run it with the stream SEEN written to this process's as the body goes, the other kept: stderr as
-    /// [`Call::run_shown`], stdout as [`Call::run_live`].
+    /// [`Call::run_shown`]; stdout for a wait that says where it is, whose last word is why it failed.
     pub fn run_seen(self, seen: Seen) -> Ran {
         match seen {
             Seen::Err => self.ran(false, Stderr::Shown).map_err(unstarted_shown),
@@ -360,9 +355,14 @@ fn text(mut f: File) -> io::Result<String> {
 struct World {
     stdio: [OwnedFd; 3],
     env: Vec<(OsString, OsString)>,
+    exported: fleet_base::exported::Snapshot,
 }
 
 impl World {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a verb run in this process gets its variables as a program would; no other thread runs (module doc)"
+    )]
     fn enter(env: &[(&str, String)], files: [&File; 3]) -> io::Result<World> {
         io::stdout().flush()?;
         let own = World {
@@ -372,6 +372,7 @@ impl World {
                 io::stderr().as_fd().try_clone_to_owned()?,
             ],
             env: std::env::vars_os().collect(),
+            exported: fleet_base::exported::snapshot(),
         };
         for (to, f) in (0..).zip(files) {
             point(f, to)?;
@@ -384,8 +385,13 @@ impl World {
 }
 
 impl Drop for World {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "puts back what the verb changed; no other thread runs (module doc)"
+    )]
     fn drop(&mut self) {
         let _ = io::stdout().flush();
+        fleet_base::exported::restore(self.exported.clone());
         for (to, f) in (0..).zip(&self.stdio) {
             let _ = point(f, to);
         }
@@ -418,6 +424,10 @@ mod tests {
 
     /// A tool that writes on both streams, itself and through a child, reads its stdin and its
     /// variable, changes the environment, and ends as its first argument says.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the verb changes the environment, which the call must put back"
+    )]
     fn main(args: &[String]) -> i32 {
         println!("own {}", std::env::var("KEPT_ONE").unwrap_or_default());
         eprintln!("own err");
@@ -426,6 +436,8 @@ mod tests {
         assert!(fleet_base::status(&mut c).unwrap().success());
         std::env::remove_var("KEPT_OWN");
         std::env::set_var("KEPT_NEW", "1");
+        fleet_base::exported::unset("KEPT_EXPORTED");
+        fleet_base::exported::set("KEPT_EXPORTED_NEW", "1");
         print!("no newline");
         match args[0].as_str() {
             "nest" => TOOL.call(&["3"]).run().rc,
@@ -439,9 +451,14 @@ mod tests {
     /// descriptors. Run by the test below.
     #[test]
     #[ignore = "run alone by a_call_is_kept_and_the_process_is_as_it_was"]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test runs alone in a process of its own"
+    )]
     fn alone() {
         std::env::set_var("KEPT_OWN", "own");
         std::env::set_var("TMPDIR", "/no/such/dir");
+        fleet_base::exported::set("KEPT_EXPORTED", "own");
         let r = TOOL.call(&["7"]).env("KEPT_ONE", "1").stdin("in\n").run();
         assert_eq!(r.rc, 7);
         assert_eq!(r.out, "own 1\nchild\nin\nno newline");
@@ -449,6 +466,11 @@ mod tests {
         assert_eq!(std::env::var("KEPT_OWN").as_deref(), Ok("own"));
         assert!(std::env::var_os("KEPT_ONE").is_none());
         assert!(std::env::var_os("KEPT_NEW").is_none());
+        assert_eq!(
+            fleet_base::exported::var_os("KEPT_EXPORTED").unwrap(),
+            "own"
+        );
+        assert!(fleet_base::exported::var_os("KEPT_EXPORTED_NEW").is_none());
 
         let r = TOOL.call(&["0"]).run_both();
         assert_eq!(r.out, "own \nown err\nchild\nchild err\nno newline");
@@ -475,7 +497,12 @@ mod tests {
         assert_eq!((r.rc, r.err.as_str()), (5, ""));
         assert_eq!(r.out, "own shown\nchild\nno newline");
 
-        let r = TOOL.call(&["6"]).env("KEPT_ONE", "live").run_live();
+        // stdout live, stderr kept: the path Local::run_seen(Seen::Out) takes
+        let r = TOOL
+            .call(&["6"])
+            .env("KEPT_ONE", "live")
+            .ran(true, Stderr::Kept)
+            .unwrap_or_else(unstarted);
         assert_eq!((r.rc, r.out.as_str()), (6, ""));
         assert_eq!(r.err, "own err\nchild err\n");
 
@@ -498,7 +525,7 @@ mod tests {
         assert!(out.contains("1 passed"), "it ran: {out}");
         assert!(out.contains("the process's own stdout"), "{out}");
         assert!(err.contains("the process's own stderr"), "{err}");
-        // run_live's one call wrote its stdout here; the kept ones did not.
+        // the live call wrote its stdout here; the kept ones did not.
         assert_eq!(
             out.matches("own live\nchild\nno newline").count(),
             1,

@@ -1,4 +1,5 @@
 use super::*;
+use agent_core::day;
 
 const PROGRESS_SHEET: &str = "\
 # demo
@@ -31,7 +32,7 @@ const PROGRESS_NOTE: &str = "\
 
 #[test]
 fn progress_weighs_open_and_closed_rows_of_the_open_version_by_size() {
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let cur = Some((0, 2, 0));
     let mut p = Progress::default();
     let ix = crate::epics::Index::default();
@@ -39,10 +40,10 @@ fn progress_weighs_open_and_closed_rows_of_the_open_version_by_size() {
     p.note(PROGRESS_NOTE, &ix, today);
     let by_kind = std::mem::take(&mut p.by_kind);
     p.rows.clear();
-    assert_eq!(by_kind.keys().collect::<Vec<_>>(), ["fix", UNTYPED]);
+    assert_eq!(by_kind.keys().collect::<Vec<_>>(), ["fix", md::UNTYPED]);
     // the Proof table's fix row closed inside 28 days; the older one is out
     assert_eq!(by_kind["fix"].closed_weight_28d, 8);
-    assert_eq!(by_kind[UNTYPED].open, 3);
+    assert_eq!(by_kind[md::UNTYPED].open, 3);
     assert_eq!(
         p,
         Progress {
@@ -119,7 +120,7 @@ fn the_roadmap_counts_both_owners_and_keeps_its_leading_columns() {
         &dir,
         "- [ ] feat(a): board #size/s\n- [ ] feat(b): next #v1.5.0\n",
     );
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
     let cols: Vec<(&str, &str, usize, u32)> = r
         .iter()
@@ -191,10 +192,9 @@ fn a_leaf_row_weighs_its_size_tag_and_a_retired_points_tag_weighs_nothing() {
 
 #[test]
 fn the_roadmap_json_carries_the_rows_the_join_needs() {
-    // NEGATIVE CONTROL: before this the JSON held counts only, so a reader could not say
-    // which rows sit under which epic.
+    // Counts alone could not say which rows sit under which epic.
     let dir = journey_project("rows");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
     assert_eq!(r[0].goal, "the page reads itself");
     let rows: Vec<(&str, &str, &str, &str, &str)> = r[0]
@@ -243,10 +243,10 @@ fn a_leaf_row_carries_its_area_and_an_unprefixed_row_has_none() {
 
 #[test]
 fn a_closed_epic_stays_listed_with_what_closed_it() {
-    // NEGATIVE CONTROL: before this a closed epic left every reader, so nothing could
-    // tell verified from landed.
+    // Dropped from the list, a closed epic would leave no reader able to tell verified
+    // from landed.
     let dir = journey_project("closed");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
     let closed: Vec<(&str, &str, bool)> = r[0]
         .closed_epics
@@ -268,9 +268,9 @@ fn a_closed_epic_stays_listed_with_what_closed_it() {
 
 #[test]
 fn a_shipped_version_reads_from_its_notes_and_stays_out_of_the_tsv() {
-    // NEGATIVE CONTROL: before this the roadmap stopped at the open version.
+    // The roadmap does not stop at the open version.
     let dir = journey_project("shipped");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
     assert_eq!(
         r.iter()
@@ -309,7 +309,7 @@ Version: v0.2.0
 #[test]
 fn by_kind_counts_bugs_as_fix_rows_and_splits_them_by_priority() {
     // NEGATIVE CONTROL: before by_kind, a fix row and a feat row were one undivided count.
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let cur = Some((0, 2, 0));
     let mut p = Progress::default();
     p.sheet(KIND_SHEET, cur, cur, &crate::epics::Index::default(), today);
@@ -335,69 +335,18 @@ fn by_kind_counts_bugs_as_fix_rows_and_splits_them_by_priority() {
         (1, 8)
     );
     assert_eq!(p.by_kind["research"].filed_28d, 1);
-    assert_eq!(p.by_kind[UNTYPED].open, 1);
+    assert_eq!(p.by_kind[md::UNTYPED].open, 1);
     assert_eq!(p.by_kind.len(), 4);
 }
 
 #[test]
-fn the_new_kinds_parse_as_row_types() {
-    for ty in ["research", "design", "legal"] {
-        let row = format!("- [ ] {ty}(store): a title");
-        assert_eq!(
-            row_type_area(&row).map(|(t, _)| t),
-            Some(ty.to_string()),
-            "{ty}"
-        );
-    }
-    // a bug is a fix row, not a type of its own
-    assert_eq!(row_type_area("- [ ] bug(store): a title"), None);
-}
-
-#[test]
-fn row_parse_prints_four_columns_for_every_line() {
-    assert_eq!(
-        row_parse_tsv("fix(audio): the gun sound plays late #high #size/s"),
-        "fix\taudio\tthe gun sound plays late\t1"
-    );
-    assert_eq!(
-        row_parse_tsv("- [/] feat(fleet-bench): a row line #c1107 <!-- id:ar-1 -->"),
-        "feat\tfleet-bench\ta row line\t1"
-    );
-    // the grammar's own refusals: an unknown type, a breaking `!`, an area with a slash
-    for text in [
-        "feature(x): a",
-        "fix(x)!: a",
-        "fix(a/b): a",
-        "no prefix at all",
-    ] {
-        let out = row_parse_tsv(text);
-        assert!(
-            out.starts_with("-\t-\t") && out.ends_with("\t0"),
-            "{text}: {out}"
-        );
-    }
-    assert_eq!(row_parse_tsv(""), "-\t-\t-\t0");
-    // a tab or CR inside the text never makes a fifth column: the title is its words
-    assert_eq!(row_parse_tsv("fix(x): a\tb\r"), "fix\tx\ta b\t1");
-    assert_eq!(row_parse_tsv("fix(x): a").split('\t').count(), 4);
-}
-
-#[test]
-fn filer_types_are_the_row_types_but_epic() {
-    let types: Vec<_> = filer_types().collect();
-    assert!(!types.contains(&"epic"));
-    assert_eq!(types.len(), ROW_TYPES.len() - 1);
-    assert_eq!(types[..2], ["feat", "fix"]);
-}
-
-#[test]
 fn a_close_window_counts_today_and_stops_at_its_edge() {
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+    let today = day::new(2026, 11, 5).unwrap();
     let mut p = Progress::default();
-    for ago in [0, 6, 7, 27, 28] {
-        p.close("fix", Some(today - chrono::Days::new(ago)), 1, today);
+    for ago in [0_i64, 6, 7, 27, 28] {
+        p.close("fix", Some(day::add(today, -ago)), 1, today);
     }
-    p.close("fix", Some(today + chrono::Days::new(1)), 1, today);
+    p.close("fix", Some(day::add(today, 1)), 1, today);
     p.close("fix", None, 1, today);
     assert_eq!((p.closed_7d, p.closed_28d), (2, 4));
     assert_eq!(
@@ -406,7 +355,7 @@ fn a_close_window_counts_today_and_stops_at_its_edge() {
         "the newest close dates it, never one after today"
     );
     let mut old = Progress::default();
-    old.close("fix", Some(today - chrono::Days::new(40)), 1, today);
+    old.close("fix", Some(day::add(today, -40)), 1, today);
     assert_eq!(
         (old.closed_28d, old.last_closed.as_deref()),
         (0, Some("2026-09-26"))
@@ -505,15 +454,12 @@ fn template_carries_the_load_bearing_markers() {
     // and NOT a canonical marker: the directory name is the project name, so a
     // scaffolded marker is a second source of truth for it from the very first day.
     assert!(!t.contains("canonical:"));
-    // and NOT the retired wiring marker: that is the registry entry now.
+    // and NOT the retired wiring marker: the registry entry holds that.
     assert!(!t.contains("cockpit:"));
     // the summary points at the working sheet; the task list is NOT in summary.md
     assert!(t.contains("Working sheet: [[README]]"));
-    // and NOT the retired human->agent channel. It was read by the preflight and
-    // written by nobody, in all seven live projects, while the board's `#ai` lane was
-    // written by the human and read by nobody. Scaffolding it into every NEW project
-    // widened the trap: a section that says "type a want" and is read by nothing is
-    // worse than no section. Points at the board instead.
+    // and NOT the retired human->agent channel: a section that says "type a want" and is
+    // read by nothing is worse than no section. The board is that channel.
     assert!(!t.contains("For the agents"));
     assert!(t.contains("ptask my-app --owner agent add"));
     assert!(!t.contains("#ai"));
@@ -622,13 +568,12 @@ fn a_tag_names_the_note_it_freezes_and_a_skipped_tag_gets_an_empty_one() {
             &p,
             &log,
             "demo",
-            None,
-            false,
-            true,
-            Some(next),
-            false,
-            Some(tag),
-            None,
+            &ReleaseOpts {
+                carry: true,
+                next_at: Some(next),
+                tag: Some(tag),
+                ..Default::default()
+            },
         )
     };
 
@@ -661,13 +606,10 @@ fn a_tag_names_the_note_it_freezes_and_a_skipped_tag_gets_an_empty_one() {
             &p,
             &log,
             "demo",
-            None,
-            false,
-            false,
-            None,
-            false,
-            Some(tag),
-            None,
+            &ReleaseOpts {
+                tag: Some(tag),
+                ..Default::default()
+            },
         )
     };
 
@@ -695,13 +637,13 @@ fn a_tag_names_the_note_it_freezes_and_a_skipped_tag_gets_an_empty_one() {
         &p,
         &log,
         "demo",
-        None,
-        false,
-        true,
-        Some("v1.19.5"),
-        true,
-        Some("v1.19.2"),
-        None,
+        &ReleaseOpts {
+            carry: true,
+            next_at: Some("v1.19.5"),
+            renumber: true,
+            tag: Some("v1.19.2"),
+            ..Default::default()
+        }
     )
     .is_err());
 }
@@ -753,13 +695,13 @@ fn a_tag_freezes_each_row_under_the_first_tag_containing_its_commit() {
         &p,
         &log,
         "demo",
-        None,
-        false,
-        true,
-        Some("v1.1.1"),
-        false,
-        Some("v1.1.0"),
-        Some(&family),
+        &ReleaseOpts {
+            carry: true,
+            next_at: Some("v1.1.1"),
+            tag: Some("v1.1.0"),
+            family: Some(&family),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -795,7 +737,7 @@ fn a_tag_freezes_each_row_under_the_first_tag_containing_its_commit() {
 
 /// Rows already archived into the open version's agent note before the tag was cut are sorted
 /// by tag too, a row with no `commit:` by its PRs' merges: one the tag missed moves to the next
-/// version's note, in the same section, and never freezes under this tag (ar-5591).
+/// version's note, in the same section, and never freezes under this tag.
 #[test]
 fn a_tag_sorts_the_rows_already_in_the_versions_agent_note() {
     let root = board_scratch("release-note-sort");
@@ -850,13 +792,13 @@ fn a_tag_sorts_the_rows_already_in_the_versions_agent_note() {
         &p,
         &log,
         "demo",
-        None,
-        false,
-        true,
-        Some("v1.1.1"),
-        false,
-        Some("v1.1.0"),
-        Some(&family),
+        &ReleaseOpts {
+            carry: true,
+            next_at: Some("v1.1.1"),
+            tag: Some("v1.1.0"),
+            family: Some(&family),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -905,13 +847,10 @@ fn a_release_note_lists_the_prs_of_both_owners_closed_rows() {
         &p,
         &log,
         "demo",
-        Some(Bump::Patch),
-        false,
-        false,
-        None,
-        false,
-        None,
-        None,
+        &ReleaseOpts {
+            level: Some(Bump::Patch),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -932,7 +871,7 @@ fn a_release_note_lists_the_prs_of_both_owners_closed_rows() {
     let _ = fs::remove_dir_all(&root);
 }
 
-// ar-5321: a carry release aimed the sheet's open rows forward but left the agent's on the
+// A carry release aimed the sheet's open rows forward but left the agent's on the
 // closed version, so no later window committed them. A row an earlier cut stranded goes too.
 #[test]
 fn a_carry_release_carries_the_agents_tagged_open_rows() {
@@ -951,13 +890,11 @@ fn a_carry_release_carries_the_agents_tagged_open_rows() {
         &p,
         &log,
         "demo",
-        Some(Bump::Minor),
-        false,
-        true,
-        None,
-        false,
-        None,
-        None,
+        &ReleaseOpts {
+            level: Some(Bump::Minor),
+            carry: true,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -1031,13 +968,10 @@ fn a_release_freezes_the_sheet_rows_that_rolled_off() {
         &p,
         &log,
         "demo",
-        Some(Bump::Patch),
-        false,
-        false,
-        None,
-        false,
-        None,
-        None,
+        &ReleaseOpts {
+            level: Some(Bump::Patch),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -1233,9 +1167,8 @@ fn adoption_writes_the_same_version_that_version_of_reported() {
 }
 
 // --- cross-org name resolution -------------------------------------------------------
-// A project used to be addressable only inside the active org, so `notes ptask <name>`
-// needed a --profile whose right value you memorised per project -- and a keybinding cannot
-// supply one.
+// A project is addressable from any org: a --profile would be a value you memorise per
+// project, and a keybinding cannot supply one.
 
 fn cand(org: &str, dir: &str, live: bool) -> (String, PathBuf, bool) {
     (org.to_string(), PathBuf::from(dir), live)
@@ -1253,8 +1186,8 @@ fn one_org_holds_it_so_no_flag_is_needed() {
     );
 }
 
-/// The 2026-08-11 failure, as a test: a stub in one org must not shadow the sheet someone is
-/// actually editing in another. Same tiebreak `lab_project_root` uses on the shell side.
+/// A stub in one org must not shadow the sheet someone is actually editing in another. Same
+/// tiebreak `lab_project_root` uses on the shell side.
 #[test]
 fn a_stub_never_shadows_the_org_carrying_the_live_sheet() {
     let got = choose_project_dir(
@@ -1289,7 +1222,7 @@ fn two_live_sheets_is_an_error_that_names_the_orgs() {
 }
 
 /// Duplicated with NO live sheet anywhere is still ambiguous -- silently picking the first
-/// would be the old first-root-wins bug with extra steps.
+/// would send writes to a copy nobody reads.
 #[test]
 fn duplicated_stubs_with_no_sheet_are_still_refused() {
     assert!(choose_project_dir(
@@ -1308,7 +1241,7 @@ fn no_org_holds_it_says_so() {
     assert!(err.contains("ghost") && err.contains("any org"), "{err}");
 }
 
-/// nc-147: a closed row left in a frozen version's agent note under `## Sheet done rows` (where
+/// A closed row left in a frozen version's agent note under `## Sheet done rows` (where
 /// `ship_earlier` sends an earlier tag's rows) is on no frozen record, so the doctor names it by
 /// id, or by title when it has none. A row the frozen sheet holds, and an agent-lane row, pass.
 #[test]

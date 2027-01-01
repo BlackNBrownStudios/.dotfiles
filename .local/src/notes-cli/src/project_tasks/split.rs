@@ -1,4 +1,4 @@
-//! `ptask split`: one open board row replaced by the rows it is, in one write (ar-7823)
+//! `ptask split`: one open board row replaced by the rows it is, in one write
 
 use super::*;
 
@@ -225,7 +225,7 @@ fn with_line(content: &str, n: usize, line: &str) -> String {
 fn child_of(typed: &str, parent: &str, id: &str, shared: &[String]) -> Result<Child> {
     let (line, more) = typed.trim().split_once('\n').unwrap_or((typed.trim(), ""));
     let mut text = without_tags(
-        &without_origin(&md::without_agent_tag(line.trim())),
+        &without_carried_tags(&md::without_agent_tag(line.trim())),
         "from/",
     );
     if !projects::is_typed(&text) {
@@ -316,8 +316,8 @@ fn phase_lines(children: &mut [Child], phase: Option<PlanPhase>) {
 /// split into several rows with no `(P<N>)` gets none, since the parent's phase is not its alone,
 /// and so does each child whose `(P<N>)` another child shares (`twin`): the first to close would
 /// tick the phase with the other still open.
-/// Why: split wrote only the session's "as phase 88 of <plan> says", which no reader parses, so
-/// the plan box stayed open when the row closed (2026-12-17, ar-10392).
+/// Why: the session's own "as phase 88 of <plan> says" is words no reader parses, so the plan box
+/// would stay open when the row closes.
 fn phase_line(c: &mut Child, ph: &PlanPhase, alone: bool, twin: bool) {
     if plan_phase(&c.details).is_some() {
         return;
@@ -355,7 +355,7 @@ fn child_block(
 ) -> Result<Vec<String>> {
     let texts: Vec<String> = children.iter().map(|c| c.text.clone()).collect();
     let cur = version_in(dir, content);
-    let rows = new_rows(p, name, dir, &texts, None, cur, &[], &[])?;
+    let rows = new_rows(p, name, dir, &NewRows::of(&texts, cur))?;
     let mut block = Vec::new();
     for (row, child) in rows.into_iter().zip(children) {
         block.push(row);

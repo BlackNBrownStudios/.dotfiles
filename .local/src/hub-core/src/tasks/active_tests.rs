@@ -3,19 +3,19 @@ use crate::queue::{Item, State};
 use crate::table::View;
 
 // Flow's `active` chip is one preset over the one list: up next, running and on a PR
-// together, never a second list of rows (ar-8550). Its count is the sum of those three stages'.
+// together, never a second list of rows. Its count is the sum of those three stages'.
 #[test]
 fn the_active_preset_lists_every_in_progress_stage_and_counts_their_sum() {
     let today = "2026-12-10";
     let feed = Feed {
         day: today.into(),
-        rows: vec![Row {
+        rows: vec![Row::from(board_feed::Row {
             project: Some("dotfiles".into()),
             owner: Some("agent".into()),
             state: "open".into(),
             id: Some("ar-1".into()),
-            ..Row::default()
-        }],
+            ..Default::default()
+        })],
         ..Feed::default()
     };
     let item = |slug: &str, state| Item {

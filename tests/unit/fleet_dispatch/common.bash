@@ -191,18 +191,17 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_PROJECT_MAP="$DISPATCH_PROJECT_MAP" AGENT_QUEUE_START=0
   # Fixtures seed the queue as dispatch's pull would; a test of the board-only rule unsets it.
   export AGENT_CALLER_FAKE='{"kind":"dispatch"}'
-  # The launch env as stow deploys it, off the LAN (getent fails), so a start reads its defaults
+  # The launch env off the LAN (getent fails), so a start reads its defaults
   # (dropped_tools) and adds no telemetry unless a test stubs getent to answer the home address (stub_on_lan).
-  mkdir -p "$HOME/.config/shared-hooks" "$HOME/.config/command-center"
+  mkdir -p "$HOME/.config/command-center"
   echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
-  ln -s "$REPO_ROOT/.config/shared-hooks/claude-telemetry.sh" "$HOME/.config/shared-hooks/"   # a link, so it finds the agent-core beside it
   # The map a start reads when no test points DISPATCH_HARNESSES elsewhere: claude's ready, as the real map states it.
   mkdir -p "$HOME/.config/agentctl"
   jq -n "{harnesses: {claude: {ready: $READY_TUI}}}" > "$HOME/.config/agentctl/harnesses.json"
   stub getent 'exit 2'
   stubs_close
   unset CLAUDE_AUTO_DROP_TOOLS
-  # The prefix every launch line starts with (agent-core telemetry launch-env, tested in claude_telemetry.bats).
+  # The prefix every launch line starts with (agent-core telemetry launch-env).
   LAUNCH_ENV=$("$REPO_ROOT/.local/bin/agent-core" telemetry launch-env "$PWD" 2>/dev/null)
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
@@ -262,11 +261,13 @@ $2"; else stub_bin "$1" "$2"; fi
   agent-ask) export AGENT_ASK="$SANDBOX/bin/agent-ask" ;;
   esac
 }
-# stub_on_lan: getent answers hp-victus with the home address in setup's command-center env, so the launch env exports telemetry.
+# stub_on_lan: getent answers hp-victus.lan with the home address in setup's command-center env, so the launch env exports telemetry.
 stub_on_lan() { stub getent "echo '10.0.0.9        STREAM hp-victus.lan'"; }
-# stub_pr_files '<body>' -- forge-pr's `files [--lines] <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is
-# the repo's own. A path <body> prints with no `<count> TAB` before it reads as no count, so it locks (locks.rs `locked`).
-stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift; [ \"\$1\" != --lines ] || shift
+# stub_pr_files '<body>' -- gh's PR files read (`gh api repos/<owner/repo>/pulls/<N>/files ...`, which agent-core forge's
+# `files` runs in process) runs <body> ($1 the repo, $2 the number); every other gh call gets the stub's canned answers.
+# A path <body> prints with no `<count> TAB` before it reads as no count, so it locks (locks.rs `locked`).
+stub_pr_files() { gh_script "case \"\$1 \$2\" in 'api repos/'*/pulls/*/files) ;; *) STUB_FALLTHROUGH=1; return 0 ;; esac
+p=\${2#repos/}; n=\${p%/files}; set -- \"\${p%/pulls/*}\" \"\${n##*/}\"
 $1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
 # AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.
@@ -327,17 +328,6 @@ case "${args[0]}" in
         else echo "$d/summary.md"; fi ;;
       *) cat "$F/projects" 2>/dev/null ;;
     esac ;;
-  row)   # `row id`: the id of a line ending in an `<!-- id:<id> -->` marker, as the shared stub reads it; this stub's
-    # adds print none, so a filed row has no id and is not linked. Read as `row parse`, every add linked one made-up
-    # row, and two items on it are refused (story_owner, ar-8037).
-    [ "${args[1]:-}" != id ] || { sed -nE 's/.*<!--(.* )?id:([a-z0-9]+-[0-9]+)( [^>]*)?-->[[:space:]]*$/\2/p'; exit 0; }
-    # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json.
-    # A last line with no newline is a line too, as notes-cli reads it (add-run sends one bare).
-    while IFS= read -r l || [ -n "$l" ]; do
-      t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l"); a=$(sed -nE 's/^(- \[.\] )?[a-z]+\(([a-z0-9-]+)\):.*/\2/p' <<<"$l")
-      if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t%s\t%s\t1\n' "$t" "$a" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"
-      else printf -- '-\t-\t%s\t0\n' "$l"; fi
-    done ;;
   board)
     [[ " ${args[*]} " != *" --id "* ]] || [ ! -f "$F/board.id.fail" ] || { cat "$F/board.id.fail" >&2; exit 1; }
     # A fixture with board.sprints (one JSON array of the feed's `sprints`) adds them to the feed; without one it is [], as the real feed always carries it.
@@ -662,10 +652,6 @@ board_workers() {
   echo '{"board": {"max_tier": 2}}' > "$DISPATCH_WORKERS"
 }
 
-# c_area <key> <feed rank>: a candidate on project game
-# bounded: a test fixture value
-c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", owner: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
-
 # task_item <slug> <session> <state> <project> <task text> -- a queue item whose task text names paths.
 # worktree_changing <name> <file>... -- a git worktree under $HOME/.worktrees that differs from its origin in those files, as its PR will list them.
 task_item() { started_item "$1" "${2:-}" '' '' '' "${3:-queued}" "${4:-agent-runtime}"; sed -i "\$s|.*|$5|" "$AGENT_QUEUE_DIR/${3:-queued}"/*-"$1".md; }
@@ -678,12 +664,12 @@ worktree_changing() {
   for f in "$@"; do mkdir -p "$wt/${f%/*}"; echo x > "$wt/$f"; done
 }
 
-# kinds_match <kinds.json> -- its keys are notes-cli's ROW_TYPES, no more and no fewer, and every
+# kinds_match <kinds.json> -- its keys are agent-core's ROW_TYPES, no more and no fewer, and every
 # entry carries the fields dispatch and shepherd read
 kinds_match() {
   local types keys
-  types=$(sed -n '/const ROW_TYPES/,/];/p' "$REPO_ROOT/.local/src/notes-cli/src/projects/shape.rs" | grep -oE '"[a-z]+"' | tr -d '"' | sort)
-  [ -n "$types" ] || { echo "no ROW_TYPES read from projects/shape.rs"; return 1; }
+  types=$(sed -n '/const ROW_TYPES/,/];/p' "$REPO_ROOT/.local/src/agent-core/src/md/grammar.rs" | grep -oE '"[a-z]+"' | tr -d '"' | sort)
+  [ -n "$types" ] || { echo "no ROW_TYPES read from agent-core md/grammar.rs"; return 1; }
   keys=$(jq -r 'keys[]' "$1" | sort)
   [ "$types" = "$keys" ] || { echo "kinds.json keys differ from ROW_TYPES:"; diff <(echo "$types") <(echo "$keys"); return 1; }
   jq -e 'to_entries | all(.value | (.rank | type) == "number" and (.entry | type) == "string"
@@ -739,6 +725,14 @@ two_items() {
   agent-queue add --project app --slug fix-app --priority low "fix the app"
 }
 
+# review_item: a runnable validate item `review` of app, its author closed ok.
+review_item() {
+  project app beta "$SANDBOX/repos/app"
+  started_item author '' '' '' '' done/2026-11-03 app
+  sed -i '/^---$/i status: ok' "$AGENT_QUEUE_DIR"/done/2026-11-03/*-author.md
+  agent-queue add --project app --slug review --tags validate --after author "validate author" >/dev/null
+}
+
 # cluster_red <projects>: those projects are cluster work and the k3s cluster reads red, so their items wait
 # (the hold scoped to a project).
 cluster_red() {
@@ -756,9 +750,6 @@ held_game_app_row() {
   cluster_red game
 }
 
-# state_counts <jq filter> -- that filter over the fleet state document's counts, as live_total reads them.
-state_counts() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$FLEET_STATE_FILE" | jq -c "$1"; }
-
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,
 # holding that many live sessions, written that long ago. On top sit a parked, a finished, the
 # shepherd's session and a codex and an opencode run, which the live count never holds.
@@ -775,15 +766,6 @@ fleet_state() {
 dispatch_sessions() {
   fleet_state "$@"
   jq -c '.sessions |= map(. + {by: "dispatch"})' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
-}
-
-# line_state <working> <waiting> <project>: fleet_state's <working> sessions plus <waiting> of <project> whose
-# background shell is a gate waiting its landing turn (open_job queue, fleet-sessions live_wait).
-line_state() {
-  fleet_state "$1"
-  # bounded: a test fixture value
-  jq -c --argjson q "$2" --arg p "$3" '.sessions += [range($q) | {target: "lab/q:\(.)", bucket: "WORKING", project: $p, open_job: "queue"}]' \
-    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }
 
 # outcome: what the pass told fleet-liveness, through the real agent-proof.sh the sandbox links.
@@ -943,7 +925,7 @@ qitem() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md 2>/dev/null; }
 # pr_item <state> -- a board item on a gone session, its PR o/game#12 in <state> per the gh stub,
 # its row started, and the project's checkout a real clone whose origin/main holds one commit (OID).
 pr_item() {
-  # Named o/game.git: so_pr_dir trusts a checkout only when a remote has the ref's repo name.
+  # Named o/game.git: forge_pr::pr_dir trusts a checkout only when a remote has the ref's repo name.
   git init -q --bare "$SANDBOX/o/game.git"
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix crash (#12)"
@@ -1007,14 +989,14 @@ fix_ended() {
 }
 
 # steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`),
-# `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id> and `gh api .../check-runs/<id>/annotations`
+# `gh api .../actions/jobs/<id>` answering $NOTES_FIXTURE/job.<id> and `gh api .../check-runs/<id>/annotations`
 # answering $NOTES_FIXTURE/ann.<id> (ann writes one); a job with no file is one gh cannot read.
 # lost_rollup <head> <step conclusions of job 11>... writes them, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
 # lint passed; job 11 ran those steps (none: its runner was lost before it began) and failed a test, the gate ran two and failed on its needs.
 steps_gh() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
 case "$*" in
-api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; jq -r "$4" "$NOTES_FIXTURE/job.$id" ;;
+api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; cat "$NOTES_FIXTURE/job.$id" ;;
 api\ */check-runs/*/annotations*) id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id" ;;
 *"--json headRefOid,statusCheckRollup -q ."*) cat "$NOTES_FIXTURE/rollup.json" ;;
 *) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
@@ -1328,32 +1310,6 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 
 # --- fleet workers -----------------------------------------------------------------------
 
-# both_listed <state's fleet_harnesses> <razer-laptop's> <harness-ready line> [state's host vars] -- after worker(): list
-# both machines in fleet_workers, so this one's row (FLEET_HOST) has a harness column, read by its own probe here: kit
-# claude, codex and srt, and harness-ready answering <line>. The other's probe is worker()'s ssh answer.
-both_listed() {
-  cat > "$FLEET_INVENTORY" <<EOF
-all:
-  children:
-    desktops:
-      hosts:
-        state: {${4:-}}
-    laptops:
-      hosts:
-        razer-laptop: {ansible_host: 192.0.2.26, ansible_user: kb}
-    fleet_workers:
-      vars:
-        fleet_place: true
-        fleet_repos:
-          - dest: "$SANDBOX/repos/game"
-            repo: game
-      hosts:
-        state: {fleet_harnesses: $1}
-        razer-laptop: {fleet_harnesses: $2}
-EOF
-  stub fleet-dispatch "case \$1 in kit) echo claude codex srt ;; harness-ready) echo '$3' ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
-}
-
 # worker <load cores ready mem% [conflict [notes]]> [place] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
@@ -1396,7 +1352,7 @@ EOF
 eval "set -- ${*: -1}"
 [ "$1 ${2%%=*}" != "env FLEET_PROBE_REPOS" ] || shift 2   # the probe runs as `env FLEET_PROBE_REPOS=<dirs> sh -c ...`
 case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || :
-  # ssh.wedge, when present, is the ssh dest _fh_ssh marks wedged once the probe has answered: a later call that ran past the deadline.
+  # ssh.wedge, when present, is the ssh dest host_ssh.rs marks wedged once the probe has answered: a later call that ran past the deadline.
   [ ! -e "$NOTES_FIXTURE/ssh.wedge" ] || [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || { mkdir -p "$FLEET_SSH_WEDGED_DIR"; : > "$FLEET_SSH_WEDGED_DIR/$(cat "$NOTES_FIXTURE/ssh.wedge")"; } ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; "awk /^btime "*) cat "$NOTES_FIXTURE/ssh.btime" 2>/dev/null || : ;; *) export HOME="${WORKER_HOME:-$HOME}"; "$@" ;; esac'
   # The worker's boot time (reap's booted_since) is ssh.btime, an epoch, and none without one: this machine's
   # /proc/stat would read every item started on the fixtures' 2026-11-03 as killed by a reboot.
@@ -1476,6 +1432,3 @@ provider_hold_why() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fle
 # trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests,
 # and with a harness, a ladder slot open on it (`store trainee-why`, trainee_gate.rs).
 trainee_why() { trainee_load; route_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
-
-# gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
-gateway_up() { echo '{"status":"healthy","db":"connected"}' > "$NOTES_FIXTURE/gateway"; }

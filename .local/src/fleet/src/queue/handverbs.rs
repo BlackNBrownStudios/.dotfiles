@@ -1,4 +1,4 @@
-//! The verbs that hand an item on (once lib/move.sh's), native: `claim` (a session recorded, an own claim's start),
+//! The verbs that hand an item on: `claim` (a session recorded, an own claim's start),
 //! `requeue` (back to the queue behind a held resource) and `handoff` (to a fresh session, or to review on
 //! an awaited PR). Each moves through moveverbs.rs's move under the exclusive lock and reports the move once
 //! the lock is gone, as move does. The caller's tmux session, window and host come from the glue
@@ -41,7 +41,7 @@ fn requeue_tags(tags: &str, res: &str, cls: &str) -> String {
     words.join(" ")
 }
 
-/// The caller's tmux session, window and fleet host (`glue hand-session`: hand_start, hand_host), as add
+/// The caller's tmux session, window and fleet host (`glue hand-session`: hand_start, hosts::start_host), as add
 /// --running records a hand start. Err is the exit; the glue said why.
 fn hand(s: &Setting) -> Result<(String, String, String), i32> {
     let (rc, out) = s.glue(&["hand-session"]);

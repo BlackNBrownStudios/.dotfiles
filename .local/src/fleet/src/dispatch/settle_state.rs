@@ -9,8 +9,8 @@ use super::key_text;
 use super::parked::fix_tries;
 use super::partial::{owned, rest_merged, said};
 use super::reapclose::{
-    note_add as note_added, reap_close_ok as close_ok, reap_move as moved, settle_closed as closed,
-    watch_wait, CloseRules, Shut,
+    no_pr_red, note_add as note_added, reap_close_ok as close_ok, reap_move as moved,
+    settle_closed as closed, watch_wait, CloseRules, Shut,
 };
 use super::runend::item_end as end_of;
 use super::startload::{pr_owner_drop, MERGE_UNRECORDED};
@@ -136,14 +136,16 @@ impl<'a> Settle<'a> {
     /// provider that refuses every run fails the item instead of starting it once a hold window for good (ar-3463). False
     /// past the bound, for settle_item to fail the item; true when settled.
     pub(super) fn settle_provider(&mut self) -> bool {
+        fix_tries("settle_provider").is_none_or(|max| self.provider_requeue(max))
+    }
+
+    /// settle_provider's requeue, at most `max` times.
+    pub(super) fn provider_requeue(&mut self, max: i64) -> bool {
         let tries = key_text(&self.it, "provider_tries");
         let tries: i64 = if !tries.is_empty() && tries.bytes().all(|b| b.is_ascii_digit()) {
             tries.parse().unwrap_or(0)
         } else {
             0
-        };
-        let Some(max) = fix_tries("settle_provider") else {
-            return true;
         };
         if tries >= max {
             return false;
@@ -554,10 +556,12 @@ impl<'a> Settle<'a> {
     }
 
     /// False (nothing more to do) for a review item with neither PR nor report, and for a PR its forge cannot read (a repo
-    /// gh does not know): logged once, the human asked once it has stood a while.
+    /// gh does not know): logged once, the human asked once it has stood a while. A red watch item with neither closes
+    /// once its watch reads OK (no_pr_red), off the pass.
     fn readable(&mut self, pr: &str, report: &str, state: &str) -> bool {
         let (slug, sess) = (self.slug, self.sess);
         if self.st == "review" && pr.is_empty() && report.is_empty() {
+            no_pr_red(slug, &self.it);
             if key_text(&self.it, "note").is_empty() {
                 note_added(
                     slug,

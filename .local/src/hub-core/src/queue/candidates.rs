@@ -113,9 +113,10 @@ impl Candidates {
     }
 
     /// When the snapshot was written, `HH:MM` (the day in front once it is not today's); empty
-    /// when the rows came from no file.
-    pub fn as_of(&self, now: chrono::DateTime<chrono::Local>) -> String {
-        self.written.map_or(String::new(), |t| as_of(t.into(), now))
+    /// when the rows came from no file. `now` is epoch seconds.
+    pub fn as_of(&self, now: i64) -> String {
+        self.written_epoch()
+            .map_or(String::new(), |t| as_of(t, now))
     }
 
     /// The backlog's rows past `shown`.
@@ -217,14 +218,11 @@ pub fn snapshot_key(path: &std::path::Path) -> Option<(std::time::SystemTime, u6
 }
 
 /// `HH:MM`, with the day in front once it is not today's.
-pub(super) fn as_of(
-    t: chrono::DateTime<chrono::Local>,
-    now: chrono::DateTime<chrono::Local>,
-) -> String {
-    let f = if t.date_naive() == now.date_naive() {
-        "%H:%M"
-    } else {
-        "%b %-d %H:%M"
-    };
-    t.format(f).to_string()
+pub(super) fn as_of(t: i64, now: i64) -> String {
+    let (date, hm) = (clock::local_day(t), clock::local_clock(t));
+    if date == clock::local_day(now) {
+        return hm;
+    }
+    let date = day::parse(&date).map_or(date, |d| day::text_as(d, "%b %-d"));
+    format!("{date} {hm}")
 }

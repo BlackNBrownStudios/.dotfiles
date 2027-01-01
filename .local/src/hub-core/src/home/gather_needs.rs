@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{
     ask_need, day_start, has_decision, held_item, item_row, machine_can_answer, needs_the_human,
-    pr_item_failed, short, str_of, tmux_name, waits_on_parked, worked_rows, Kind, Need, NeedKind,
+    no_ask_of_its_own, pr_item_failed, short, str_of, tmux_name, worked_rows, Kind, Need, NeedKind,
     Score, NIGHT_WINDOW_SECS,
 };
 use crate::boards;
@@ -30,15 +30,14 @@ pub(super) struct Ctx<'a> {
 
 /// How many agent board rows wait on each ask, by its id lowercased, since the feed lowercases a
 /// row's tags and an ask id is mixed case (`fleet/src/ask/board.rs` `gates_of`). Dispatch puts a
-/// row behind `#ask/<id>` in the human group with reason `ask` and the ask ids in `on`,
-/// comma-joined; a started row has no such group, so these are the rows an answer would let start
-/// (ar-12598).
+/// row behind `#ask/<id>` in the planned group with reason `ask` and the ask ids in `on`,
+/// comma-joined; a started row has no such group, so these are the rows an answer would let start.
 pub(super) fn rows_by_ask(board: Option<&Feed>) -> HashMap<String, u64> {
     let mut out = HashMap::new();
     let groups = board
         .map_or(&[][..], |f| f.rows.as_slice())
         .iter()
-        .filter_map(|r| r.group.as_ref());
+        .filter_map(|r| r.wire.group.as_ref());
     for g in groups.filter(|g| g.reason == "ask") {
         for id in g.on.split(", ").filter(|id| !id.is_empty()) {
             *out.entry(id.to_lowercase()).or_insert(0) += 1;
@@ -113,6 +112,28 @@ impl<'a> Ctx<'a> {
         })
     }
 
+    /// The item in review whose `merge_ask:` names ask `id`. It is the ask's item for the row's
+    /// link and its security fix, never for what the ask holds, so it pages no more than before.
+    fn merge_item(&self, id: &str) -> Option<&'a Item> {
+        let names = |i: &&Item| i.state == State::Review && i.merge_ask() == Some(id);
+        self.items
+            .iter()
+            .copied()
+            .filter(|_| !id.is_empty())
+            .find(names)
+    }
+
+    /// What ask `id` holds beside its session and item: the idle epic it blocks, the board rows
+    /// waiting on it, and whether its item works a security row.
+    fn hold_work(&self, state: &Value, id: &str, item: Option<&Item>, score: &mut Score) {
+        let mut idle = state["epic_holds"].as_array().into_iter().flatten();
+        if let Some(h) = idle.find(|h| str_of(h, "ask") == id) {
+            score.holding_epic(str_of(h, "epic"), h["idle_h"].as_u64().unwrap_or(0));
+        }
+        score.rows = self.ask_rows.get(&id.to_lowercase()).copied().unwrap_or(0);
+        score.security = item.is_some_and(Item::works_security_row);
+    }
+
     /// Queued items whose `after:` names this one, whether or not another slug there holds them too:
     /// what this item holds up (`agent-queue dependents` lists only the ones its close releases).
     fn dependents(&self, slug: Option<&str>) -> u64 {
@@ -175,11 +196,14 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
         // holds (`held_item`), so an ask whose owner died still stands for it: one decision, one row.
         let by_task = ctx.items.iter().copied().find(|i| i.slug == task);
         claimed.work(by_task);
+        let ask_id = str_of(a, "id");
         let item = ctx
             .item_of(session)
             .or(by_task)
             .or_else(|| held_item(&ctx.items, a, &claimed.asked));
-        claimed.asked.extend(item.map(|i| i.slug.clone()));
+        // Dispatch's merge approval has no owner or task: its item names it (`merge_item`).
+        let merged = item.or_else(|| ctx.merge_item(ask_id));
+        claimed.asked.extend(merged.map(|i| i.slug.clone()));
         let mut score = Score::new(
             !machine_can_answer(str_of(a, "kind"), str_of(a, "judge")),
             target.is_some(),
@@ -187,13 +211,8 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             ctx.dependents(item.map(|i| i.slug.as_str())),
             ctx.age_min(since),
         );
-        let mut idle = state["epic_holds"].as_array().into_iter().flatten();
-        if let Some(h) = idle.find(|h| str_of(h, "ask") == str_of(a, "id")) {
-            score.holding_epic(str_of(h, "epic"), h["idle_h"].as_u64().unwrap_or(0));
-        }
-        let id = str_of(a, "id").to_lowercase();
-        score.rows = ctx.ask_rows.get(&id).copied().unwrap_or(0);
-        out.extend(has_decision(a).then(|| ask_need(a, item, target, since, score)));
+        ctx.hold_work(state, ask_id, merged, &mut score);
+        out.extend(has_decision(a).then(|| ask_need(a, merged, target, since, score)));
     }
     out
 }
@@ -204,7 +223,7 @@ pub(super) fn session_needs(ctx: &Ctx, claimed: &mut Claimed) -> Vec<Need> {
     for s in &ctx.sessions {
         let target = str_of(s, "target");
         let name = tmux_name(target);
-        if str_of(s, "bucket") != "NEEDS" || waits_on_parked(s) || claimed.shown.contains(name) {
+        if str_of(s, "bucket") != "NEEDS" || no_ask_of_its_own(s) || claimed.shown.contains(name) {
             continue;
         }
         claimed.shown.insert(name.to_string());
@@ -241,16 +260,17 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
     let mut out = Vec::new();
     let rows = board.map_or(&[][..], |f| f.rows.as_slice());
     for r in rows.iter().filter(|r| needs_the_human(r)) {
-        let project = r.project.clone().unwrap_or_default();
-        if r.id
+        let project = r.wire.project.clone().unwrap_or_default();
+        if r.wire
+            .id
             .as_ref()
             .is_some_and(|id| claimed.worked.contains(&format!("{project}:{id}")))
         {
             continue;
         }
-        let since = r.since.as_deref().and_then(day_start);
+        let since = r.wire.since.as_deref().and_then(day_start);
         let mut score = Score::new(true, false, 0, 0, ctx.age_min(since));
-        score.priority = Some(r.priority.clone());
+        score.priority = Some(r.wire.priority.clone());
         out.push(Need {
             queue_item: None,
             kind: Kind::Sheet,
@@ -258,8 +278,8 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
             rank: 0,
             ask: None,
             project,
-            text: Shown::note(&short(&r.row_text)),
-            id: r.id.clone().unwrap_or_else(|| short(&r.row_text)),
+            text: Shown::note(&short(&r.wire.text)),
+            id: r.wire.id.clone().unwrap_or_else(|| short(&r.wire.text)),
             target: None,
             since,
             recommend: None,

@@ -1,5 +1,6 @@
 //! The board feed: `notes board --json` read into rows, with the counts and lines a board view shows.
 
+use jiff::civil::DateTime;
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
@@ -82,12 +83,15 @@ pub struct Feed {
     /// notes-cli (`waiting.rs`). `None` from a notes that predates it.
     #[serde(rename = "inbox")]
     pub waiting: Option<waiting::Waiting>,
+    /// Home's Needs you ([`super::needs::Listed`]), set by a surface that holds its own feed.
+    #[serde(skip)]
+    pub needs: super::needs::Listed,
 }
 
 /// Is `r` in `scope`, a (profile, project), or is there no scope?
 fn in_scope(r: &Row, scope: Option<(&str, &str)>) -> bool {
     scope.is_none_or(|(profile, project)| {
-        r.profile == profile && r.project.as_deref() == Some(project)
+        r.wire.profile == profile && r.wire.project.as_deref() == Some(project)
     })
 }
 
@@ -98,8 +102,9 @@ impl Feed {
     /// The row `project`'s `id` names, open or closed; the project matches without case.
     pub fn row(&self, project: &str, id: &str) -> Option<&Row> {
         self.rows.iter().chain(&self.done).find(|r| {
-            r.id.as_deref() == Some(id)
-                && r.project
+            r.wire.id.as_deref() == Some(id)
+                && r.wire
+                    .project
                     .as_deref()
                     .is_some_and(|p| p.eq_ignore_ascii_case(project))
         })
@@ -116,7 +121,7 @@ impl Feed {
         let mut rows: Vec<&Row> = self
             .rows
             .iter()
-            .filter(|r| r.state != "done" && in_scope(r, scope))
+            .filter(|r| r.wire.state != "done" && in_scope(r, scope))
             .collect();
         rows.sort_by_key(|r| r.sheet_key());
         rows
@@ -174,7 +179,7 @@ impl Feed {
         }?;
         let filed = (self.rows.iter().chain(&self.done))
             .filter(|r| in_scope(r, scope) && !r.is_epic())
-            .filter(|r| r.filed.as_deref() == Some(self.day.as_str()))
+            .filter(|r| r.wire.filed.as_deref() == Some(self.day.as_str()))
             .count();
         Some(format!("{tiers} | Filed today {filed}"))
     }
@@ -189,24 +194,31 @@ impl Feed {
     }
 
     /// The board's rows: the open ones as `open_rows` orders them, then the closed ones newest
-    /// first, each day's by project, so Done reads as the days' work.
+    /// first, each day's by project, so Done reads as the days' work, and last Home's Needs you.
     pub fn board_rows(&self, scope: Option<(&str, &str)>) -> Vec<&Row> {
+        self.board_with(&self.needs.rows, scope)
+    }
+
+    /// [`Feed::board_rows`] with `needs` in place of its own, for a feed kept in a shared cache.
+    pub fn board_with<'a>(&'a self, needs: &'a [Row], scope: Option<(&str, &str)>) -> Vec<&'a Row> {
         let mut done: Vec<&Row> = self.done.iter().filter(|r| in_scope(r, scope)).collect();
         done.sort_by(|a, b| {
-            b.closed
-                .cmp(&a.closed)
-                .then_with(|| a.project.cmp(&b.project))
-                .then_with(|| a.profile.cmp(&b.profile))
+            b.wire
+                .closed
+                .cmp(&a.wire.closed)
+                .then_with(|| a.wire.project.cmp(&b.wire.project))
+                .then_with(|| a.wire.profile.cmp(&b.wire.profile))
         });
         let mut rows = self.open_rows(scope);
         rows.extend(done);
+        rows.extend(needs.iter().filter(|r| in_scope(r, scope)));
         rows
     }
 
     /// Put each active queue item's state, and when it should land, on the rows its `row:`
     /// (`<project>:<id>`) names.
     pub fn queue_states(&mut self, items: &[crate::queue::Item]) {
-        let now = chrono::Utc::now().timestamp();
+        let now = agent_core::now();
         let mut by: std::collections::HashMap<(&str, &str), (&'static str, Option<String>)> =
             std::collections::HashMap::new();
         for i in items {
@@ -221,7 +233,7 @@ impl Feed {
             }
         }
         for r in &mut self.rows {
-            if let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) {
+            if let (Some(p), Some(id)) = (r.wire.project.as_deref(), r.wire.id.as_deref()) {
                 let got = by.get(&(p, id));
                 r.queue = got.map(|(w, _)| (*w).to_string());
                 r.lands = got.and_then(|(_, l)| l.clone());
@@ -239,11 +251,7 @@ impl Feed {
 
     /// The Sprints table at `now`: one [`SprintRow`] per window in scope, soonest cut first, a
     /// window with no cut or due day last.
-    pub fn sprint_rows(
-        &self,
-        scope: Option<(&str, &str)>,
-        now: chrono::NaiveDateTime,
-    ) -> Vec<SprintRow> {
+    pub fn sprint_rows(&self, scope: Option<(&str, &str)>, now: DateTime) -> Vec<SprintRow> {
         let mut ws = self.sprints_in(scope);
         ws.sort_by_key(|s| (s.end().is_none(), s.end()));
         ws.into_iter()
@@ -263,22 +271,18 @@ impl Feed {
 pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
     let out = runner.run(&["notes", "board", "--json", "--waiting"].map(String::from))?;
     let mut f: Feed = serde_json::from_str(&out).map_err(|e| format!("notes board --json: {e}"))?;
-    let (focus, rows): (Vec<Row>, Vec<Row>) = f.rows.drain(..).partition(|r| r.owner.is_none());
+    let (focus, rows): (Vec<Row>, Vec<Row>) =
+        f.rows.drain(..).partition(|r| r.wire.owner.is_none());
     f.rows = rows;
     f.rows.append(&mut f.in_waiting);
-    groups::fill(
-        &mut f,
-        runner,
-        crate::holder::broker,
-        chrono::Utc::now().timestamp(),
-    );
+    groups::fill(&mut f, runner, crate::holder::broker, agent_core::now());
     f.titles(&crate::plans::home());
     f.split_waits();
     for r in focus {
-        match f.focus.iter_mut().find(|c| c.profile == r.profile) {
+        match f.focus.iter_mut().find(|c| c.profile == r.wire.profile) {
             Some(c) => c.open += 1,
             None => f.focus.push(FocusOpen {
-                profile: r.profile,
+                profile: r.wire.profile,
                 open: 1,
             }),
         }

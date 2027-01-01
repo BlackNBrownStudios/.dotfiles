@@ -128,7 +128,8 @@ pub(super) fn reap_stuck(
     // title or reason carries (a refusal's stderr) is flattened first.
     let (reason, title) = (&one_line(reason), &one_line(title));
     let file = sys::dir().join("stuck").join(slug);
-    let mark = std::fs::read_to_string(&file).unwrap_or_default();
+    // An unread marker may say asked: the next pass reads it again, and this one asks nothing twice.
+    let mark = crate::store::read_or_set_aside(&file)?;
     let now = clock::now();
     let mut m = Mark::judge(&mark, title, !key_text(it, "ask").is_empty(), now);
     if m.fresh {
@@ -172,6 +173,15 @@ pub(super) fn reap_stuck(
         );
     }
     said
+}
+
+/// stood: the item's stuck marker under the dispatch dir `dir` has held it under `title` for `hours` or more, asked
+/// or not (a red hold reap_close_ok keeps in review, which reapclose.rs still_red sends to a fresh session once it has stood).
+pub(super) fn stood(dir: &std::path::Path, slug: &str, title: &str, hours: i64) -> bool {
+    let mark = std::fs::read_to_string(dir.join("stuck").join(slug)).unwrap_or_default();
+    let now = clock::now();
+    let m = Mark::judge(&mark, &one_line(title), false, now);
+    !m.fresh && m.due(now, hours)
 }
 
 fn write_mark(file: &std::path::Path, m: &Mark, title: &str) -> std::io::Result<()> {

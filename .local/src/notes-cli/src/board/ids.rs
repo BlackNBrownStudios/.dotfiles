@@ -1,6 +1,7 @@
 //! rows by id, focus rows and the json view
 
 use super::*;
+use agent_core::day::{self, Day};
 
 /// A sheet row as [`row_of`] takes it: its 1-based line, text and details.
 pub(super) type Row<'a> = (usize, &'a str, Vec<String>);
@@ -10,7 +11,7 @@ pub(super) type Row<'a> = (usize, &'a str, Vec<String>);
 pub(super) fn row_of(
     o: (&str, &str, Lane, &str, &std::path::Path),
     (n, line, details): Row,
-    today: chrono::NaiveDate,
+    today: Day,
 ) -> FeedRow {
     let (profile, project, owner, version, sheet) = o;
     let o = Origin {
@@ -33,13 +34,13 @@ fn closed_block(lines: &[&str], r: &std::ops::Range<usize>) -> Vec<String> {
         .collect()
 }
 
-/// The rows of the live sheet whose id `wanted` picks, open (`## Tasks`, then `## Waiting` with
+/// The rows of the live sheet whose line `wanted` picks, open (`## Tasks`, then `## Waiting` with
 /// `section` `waiting`) then closed, an open one ranked at its lift over the open version's rows
 /// ([`lifted`]): what waits on a wanted row is rarely wanted.
-fn sheet_rows_by_id(
+fn sheet_rows_where(
     (profile, project): (&str, &str),
     dir: &std::path::Path,
-    today: chrono::NaiveDate,
+    today: Day,
     wanted: &dyn Fn(&str) -> bool,
 ) -> Vec<FeedRow> {
     let Some((path, content, cur)) = read_sheet(dir) else {
@@ -71,19 +72,23 @@ fn sheet_rows_by_id(
     open.into_iter().chain(waiting).chain(done).collect()
 }
 
-/// The rows of one project dir whose id is in `ids`, wherever they sit: open in any version or
+/// Picks the row lines whose id is in `ids`.
+pub(super) fn with_id(ids: &[String]) -> impl Fn(&str) -> bool + '_ {
+    move |l| md::row_id(l).is_some_and(|id| ids.contains(&id))
+}
+
+/// The rows of one project dir whose line `wanted` picks, wherever they sit: open in any version or
 /// closed (dropped and dup-closed too) on the sheet, then rolled into
 /// `agent/versions/` or frozen into `versions/`. Live sheets come first, so a reader taking the
 /// first match per id sees the row as it stands now.
-pub(super) fn rows_by_id(
+pub(super) fn rows_where(
     profile: &str,
     project: &str,
     dir: &std::path::Path,
-    today: chrono::NaiveDate,
-    ids: &[String],
+    today: Day,
+    wanted: &dyn Fn(&str) -> bool,
 ) -> Vec<FeedRow> {
-    let wanted = |l: &str| md::row_id(l).is_some_and(|id| ids.contains(&id));
-    let mut out = sheet_rows_by_id((profile, project), dir, today, &wanted);
+    let mut out = sheet_rows_where((profile, project), dir, today, wanted);
     // The agent note holds both lanes' rolled-off rows, the human sheet's under its own
     // section; a frozen release note holds the human sheet as it shipped.
     let notes = [
@@ -118,14 +123,26 @@ pub(super) fn rows_by_id(
 }
 
 /// `notes board --json --id <ID>...` - the rows with these ids wherever they sit, in every
-/// profile in board order ([`rows_by_id`]), as `{today, rows: [...]}`. READ-ONLY. For a caller that holds
+/// profile in board order ([`rows_where`]), as `{today, rows: [...]}`. READ-ONLY. For a caller that holds
 /// an id the open board may not list: a row aimed at a later release, or one closed into
 /// another (`dup`), which the caller follows to the row that owns the work now.
 pub fn print_ids(ids: &[String]) -> Result<i32> {
-    let today = Local::now().date_naive();
+    print_where(&with_id(ids))
+}
+
+/// `notes board --json --dropped` - every row closed undelivered (dropped or dup-closed), wherever it
+/// sits, in [`print_ids`]'s shape. READ-ONLY. For a caller that must tell dropped work from work never
+/// filed and holds no id: add --plan and the reap's plans step settle a phase whose hand-filed row was
+/// dropped (fleet crate plandrop.rs, ar-13216).
+pub fn print_dropped() -> Result<i32> {
+    print_where(&md::is_dropped)
+}
+
+fn print_where(wanted: &dyn Fn(&str) -> bool) -> Result<i32> {
+    let today = day::today();
     let feed = agent_core::board_feed::IdFeed {
-        today: today.format("%Y-%m-%d").to_string(),
-        rows: id_rows::rows_with_ids(ids, today)?,
+        today: day::text(today),
+        rows: id_rows::every_row_where(wanted, today)?,
     };
     println!("{}", serde_json::to_string(&feed)?);
     Ok(0)
@@ -135,7 +152,7 @@ pub fn print_ids(ids: &[String]) -> Result<i32> {
 /// `{today, rows, done}` in `--json`'s row shape, order and ranking: `rows` the open ones, `done`
 /// each sheet's `### Done` ones, newest close first. READ-ONLY. For a caller that reads epics alone
 /// (`plan_epic_verdicts`, `board_epics` in the fleet crate's plans.rs): the whole feed ranks, counts and serializes every row, 1.7 s on
-/// hp-victus (ar-9144). It walks the profiles and projects as [`print_json`] does: a profile or
+/// hp-victus. It walks the profiles and projects as [`print_json`] does: a profile or
 /// project rule added there belongs here too.
 pub fn print_epics() -> Result<i32> {
     #[derive(serde::Serialize)]
@@ -144,9 +161,9 @@ pub fn print_epics() -> Result<i32> {
         rows: Vec<FeedRow>,
         done: Vec<FeedRow>,
     }
-    let today = Local::now().date_naive();
+    let today = day::today();
     let mut feed = EpicFeed {
-        today: today.format("%Y-%m-%d").to_string(),
+        today: day::text(today),
         rows: Vec::new(),
         done: Vec::new(),
     };
@@ -170,18 +187,14 @@ pub fn print_epics() -> Result<i32> {
         }
     }
     feed.done
-        .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
+        .sort_by_key(|r| std::cmp::Reverse(r.wire.closed.clone()));
     println!("{}", serde_json::to_string(&feed)?);
     Ok(0)
 }
 
 /// A profile's open Focus rows from today's daily note, no owner and no project. Read-only
 /// here: `notes focus` stays their one writer.
-pub(super) fn focus_rows(
-    profile: &str,
-    note: &std::path::Path,
-    today: chrono::NaiveDate,
-) -> Vec<FeedRow> {
+pub(super) fn focus_rows(profile: &str, note: &std::path::Path, today: Day) -> Vec<FeedRow> {
     let Ok(content) = fs::read_to_string(note) else {
         return Vec::new();
     };
@@ -216,9 +229,9 @@ struct Part {
 
 /// [`print_json`]'s reads of the project `proj` of profile `name` at `dir`, each sheet and version
 /// read on its own thread: agent-runtime's open rows and its rolled versions took 0.3 s each in
-/// series (ar-11452).
+/// series.
 fn project_part(
-    (name, proj, dir, today): (&str, &str, &std::path::Path, chrono::NaiveDate),
+    (name, proj, dir, today): (&str, &str, &std::path::Path, Day),
     done_days: Option<i64>,
     with_later: bool,
 ) -> Part {
@@ -242,8 +255,8 @@ fn project_part(
         );
         let closed = if done_days.is_none() { &done } else { &sheet };
         let closed_of = (closed.iter().chain(&rolled))
-            .filter(|r| !agent_core::rows::is_epic(r.r#type.as_deref()))
-            .flat_map(|r| r.tags.iter().filter_map(|t| t.strip_prefix("of/")))
+            .filter(|r| !agent_core::rows::is_epic(r.wire.r#type.as_deref()))
+            .flat_map(|r| r.wire.tags.iter().filter_map(|t| t.strip_prefix("of/")))
             .map(str::to_lowercase)
             .collect();
         Part {
@@ -259,14 +272,14 @@ fn project_part(
 
 /// `notes board --json` - every project of every profile and every open row, as one JSON
 /// object `{today, projects: [...], rows: [...]}`. Each project is read on its own thread and
-/// joined in order, so the feed is as slow as its slowest project, not their sum (ar-11452).
+/// joined in order, so the feed is as slow as its slowest project, not their sum.
 ///
 /// READ-ONLY and exit 0 like `--agent`: the web and hub boards poll it. Every profile is
 /// listed in full whatever the board layout folds, because a UI filters for itself.
 pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) -> Result<i32> {
-    let today = Local::now().date_naive();
+    let today = day::today();
     let mut feed = Feed {
-        today: today.format("%Y-%m-%d").to_string(),
+        today: day::text(today),
         ..Default::default()
     };
     let layout = config::board_layout().unwrap_or_default();
@@ -298,7 +311,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
     }
     // Newest close first across every project; equal days keep feed order.
     feed.done
-        .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
+        .sort_by_key(|r| std::cmp::Reverse(r.wire.closed.clone()));
     feed.totals = agent_board::totals(&mut feed.rows, &mut feed.projects);
     if with_waiting {
         feed.waiting = (feed.projects.iter_mut())
@@ -307,7 +320,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
     }
     feed.tiers = totals_tiers(&feed.totals);
     feed.inbox = waiting_of(&feed.projects);
-    let now = Local::now().naive_local();
+    let now = jiff::ZonedDateTime::now().datetime();
     feed.sprints = sprint_lines(&feed.projects, (&feed.rows, &feed.done), now);
     feed.windows = (feed.projects.iter())
         .filter_map(|fp| open_window(fp, (&feed.rows, &feed.done), now))

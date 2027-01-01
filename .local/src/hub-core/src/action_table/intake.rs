@@ -1,4 +1,4 @@
-//! The intake rows: P10's status view, then P9's review (of the agent-web epic): the review itself (`crate::intake_review`), a
+//! The intake rows: the status view, then the review: the review itself (`crate::intake_review`), a
 //! triage dry run that keeps an answer for each waiting line, the human's own answer for one, the
 //! apply of the answers approved, an outbox line moved to a project or dropped, and a project inbox
 //! line dropped, and a dropped line of either, or of the captures, restored. Every write is the triager's (`notes inbox-triage --dry-run`, `--change`,
@@ -11,11 +11,11 @@ use super::{one, opt, req, Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::intake_review::{self, TRIAGE};
 use crate::session_actions::{self as sa, Step};
 // The owners a filed line goes to: the human's sheet (QUEUE.md's `to-sheet` exit) or the agent
-// board (lib/route.sh files `--owner agent` only for `agent`). The triager's answer still names it
-// `lane` (lib/intake.sh `intake_change`); the inbox line's sheet is its `owner`.
+// board (`--owner agent`, only for `agent`). The triager's answer still names it
+// `lane`; the inbox line's sheet is its `owner`.
 use crate::tasks::OWNERS;
 
-/// The actions `--change` takes (lib/intake.sh `intake_change`).
+/// The actions `--change` takes.
 const ANSWERS: [&str; 4] = ["file", "dup", "skip", "improvement"];
 /// Why a line moved, kept on its `moved` event.
 const MOVED_WHY: &str = "picked on the intake review";
@@ -280,7 +280,7 @@ fn view(
     }
 }
 
-/// The intake views (P10's status, this phase's review), then the review's buttons in the order
+/// The intake views (the status, then the review), then the review's buttons in the order
 /// the panel draws them. Each button asks once but the answer change, which writes only the kept
 /// answer and files nothing.
 pub(super) fn rows() -> Vec<Def> {

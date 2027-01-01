@@ -20,20 +20,20 @@ impl App {
         if self.boards_shown() {
             self.read_boards();
         } else {
-            self.boards_stale = true;
+            self.board_reads.stale = true;
         }
     }
 
     /// The page now shown draws the boards: read them if a change came while none did.
     pub(super) fn boards_catch_up(&mut self) {
-        if self.boards_stale && self.boards_shown() {
+        if self.board_reads.stale && self.boards_shown() {
             self.read_boards();
         }
     }
 
     pub fn read_boards(&mut self) {
-        self.boards_stale = false;
-        if self.boards_read.want() {
+        self.board_reads.stale = false;
+        if self.board_reads.full.want() {
             let tx = self.tx.clone();
             let f = self.files.clone();
             let day = self.day.clone();
@@ -166,7 +166,7 @@ impl App {
             .map(|f| {
                 f.sprint_rows(
                     Some((&profile, &project)),
-                    chrono::Local::now().naive_local(),
+                    jiff::ZonedDateTime::now().datetime(),
                 )
                 .into_iter()
                 .map(|r| r.version)
@@ -194,7 +194,7 @@ impl App {
         if self.pv.across.is_some() {
             return;
         }
-        let now = chrono::Local::now().naive_local();
+        let now = jiff::ZonedDateTime::now().datetime();
         let (open, note) = match &self.tasks {
             None => return,
             Some(Ok(f)) => (
@@ -1100,17 +1100,33 @@ impl App {
         });
     }
 
+    /// The board row selected, for a read to follow.
+    pub(super) fn task_selected(&self) -> Option<hub_core::tasks::Row> {
+        match &self.tasks {
+            Some(Ok(f)) => self.tv.selected(f).cloned(),
+            _ => None,
+        }
+    }
+
+    /// The board's `human` chip is Home's Needs you, so each read Home is built from lists it
+    /// again, and the selection follows `was`.
+    pub(super) fn needs_in(&mut self, was: Option<hub_core::tasks::Row>) {
+        let needs = match &self.tasks {
+            Some(Ok(f)) => hub_core::tasks::needs::Listed::of(Ok(&self.home_build()), f),
+            _ => return,
+        };
+        if let Some(Ok(f)) = self.tasks.as_mut() {
+            f.needs = needs;
+            self.tv.reselect(was, f);
+        }
+    }
+
     /// The board feed came back: the selection follows its row, and a Sprint tab opened before
     /// the first feed reads its across table now that the open window is known.
     pub(super) fn tasks_in(&mut self, f: Result<Feed, String>) {
-        if let Ok(new) = f.as_ref() {
-            let was = match &self.tasks {
-                Some(Ok(old)) => self.tv.selected(old).cloned(),
-                _ => None,
-            };
-            self.tv.reselect(was, new);
-        }
+        let was = self.task_selected();
         self.tasks = Some(f);
+        self.needs_in(was);
         if self.tasks_read.done() {
             self.read_tasks();
         }

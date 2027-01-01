@@ -3,7 +3,7 @@
 # Sourced by panel-lib.sh (so every panel), and fleet-sessions; run as a
 # program (`bash tmux-servers.sh all`) by claude-acct and fleet-shepherd. No `set` options and no
 # globals, so any script may source it.
-# The Owners row in .local/src/docs/fleet-states.md forbids a second walk of the dir.
+# The Owners row in .config/fact-owners/owners.json forbids a second walk of the dir.
 
 # tmux_socket_dir -- the directory tmux keeps its named sockets in. Read at call time, not source
 # time: a caller may set TMUX_TMPDIR after sourcing. It is the dir `tmux -L <name>` resolves

@@ -2,7 +2,7 @@
 //! environment's `DISPATCH_*` value, else the entry's default), and the programs it runs.
 //! A path keeps its bash home until the entry goes (P239): the entry and
 //! these defaults name the same files. adopt-prs and validate reach the dispatch journal
-//! (logline) and the forge reads of the shared forge-pr.sh through the `forge-pr` program over
+//! (logline) and the forge reads of `forge_pr`, run in process over
 //! dispatch's project map, each the way their bash reached it. Every queue call runs in this process
 //! (`queue`), as every landing does (land/landing.rs).
 
@@ -18,6 +18,15 @@ use std::process::Command;
 pub const TOOL: &str = "fleet-dispatch";
 pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is missing or lost a key
 
+/// The systemd-run options that run a command as given in a transient user scope, collected when it ends.
+pub(crate) const USER_SCOPE: [&str; 5] = [
+    "--user",
+    "--scope",
+    "--expand-environment=no",
+    "--quiet",
+    "--collect",
+];
+
 /// `argv` set up to outlive this process: a child that can (a tmux server, a pull, a worktree's
 /// session) runs in a systemd scope of its own when this runs in a unit, whose cgroup is killed when
 /// it stops, with --collect so a scope a stop failed is not left behind (ar-6516). It keeps no
@@ -30,13 +39,7 @@ pub(crate) fn no_inherit(argv: &[&str]) -> Command {
     let mut cmd = match crate::env_set("INVOCATION_ID") {
         Some(_) => {
             let mut c = Command::new("systemd-run");
-            c.args([
-                "--user",
-                "--scope",
-                "--expand-environment=no",
-                "--quiet",
-                "--collect",
-            ]);
+            c.args(USER_SCOPE);
             c.args(argv);
             c
         }
@@ -290,6 +293,30 @@ pub fn own_tool() -> String {
 
 /// logline: one journal line under fleet-dispatch's tag; a logger that fails drops it, as the
 /// bash's `|| :` did.
+/// The systemd-run words that start CMD in the transient user unit UNIT, collected when it ends, from `/`, with this
+/// PATH and each `NAME=value` of ENV: it returns once started and outlives the pass's oneshot cgroup, and a second
+/// start while UNIT runs fails.
+pub fn unit_words(unit: &str, env: &[String], cmd: &[&str]) -> Vec<String> {
+    let mut w: Vec<String> = [
+        "systemd-run",
+        "--user",
+        &format!("--unit={unit}"),
+        "--collect",
+        "--quiet",
+    ]
+    .map(String::from)
+    .into();
+    w.push("--property=WorkingDirectory=/".into());
+    w.push(format!(
+        "--setenv=PATH={}",
+        std::env::var("PATH").unwrap_or_default()
+    ));
+    w.extend(env.iter().map(|e| format!("--setenv={e}")));
+    w.push("--".into());
+    w.extend(cmd.iter().map(|c| c.to_string()));
+    w
+}
+
 pub fn logline(msg: &str) {
     run(&["logger", "-t", TOOL, "--", msg], &Opt::silent());
 }
@@ -409,32 +436,23 @@ pub(super) fn checkout(project: &str) -> Option<String> {
     Some(super::trainee_gate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
 }
 
-/// `forge-pr <words>`: one function of the shared forge-pr.sh, read over dispatch's map, as the
-/// entry's `PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP` made every registry lookup read it.
-/// `loud` keeps its stderr, which only the files read passed through in the bash.
+/// `agent-core forge <words>` in process, over dispatch's map. `loud` passes its stderr on, which
+/// only the files read does.
 pub fn forge_pr(words: &[&str], loud: bool) -> Ran {
-    let map = map_path();
-    let map = map.to_string_lossy();
-    let mut w = vec!["forge-pr"];
-    w.extend_from_slice(words);
-    let env = [("PROJECT_MAP_FILE", map.as_ref())];
-    run(
-        &w,
-        &Opt {
-            quiet: !loud,
-            env: &env,
-            ..Opt::default()
-        },
-    )
+    let r = crate::forge_pr::call(words, &crate::forge_pr::Sys::over(map_path()));
+    if loud {
+        eprint!("{}", r.err);
+    }
+    r
 }
 
-/// so_pr_dir: the checkout a PR's repo has here, nothing for none.
+/// forge_pr::pr_dir: the checkout a PR's repo has here, nothing for none.
 pub fn pr_dir(pr: &str, project: &str) -> String {
     let r = forge_pr(&["dir", pr, project], false);
     r.out.trim_end_matches('\n').to_string()
 }
 
-/// so_ref_forgejo's answer: HOST/OWNER/REPO when it exits 0, else None (GitHub, or a forge it
+/// forge_pr::ref_forgejo's answer: HOST/OWNER/REPO when it exits 0, else None (GitHub, or a forge it
 /// could not read), and what it printed either way.
 pub fn ref_forge(pr: &str, dir: &str) -> (Option<String>, String) {
     let r = forge_pr(&["ref-forge", pr, dir], false);
@@ -442,16 +460,7 @@ pub fn ref_forge(pr: &str, dir: &str) -> (Option<String>, String) {
     (r.ok().then(|| out.clone()), out)
 }
 
-/// A PR ref's repo and number, `${pr%#*}` and `${pr##*#}`: each all of it with no `#`.
-pub fn split_ref(pr: &str) -> (&str, &str) {
-    pr.rsplit_once('#').unwrap_or((pr, pr))
-}
-
-/// Whether `s` has the shape `*/*#*`: a `/`, then a `#` after it.
-pub fn is_repo_ref(s: &str) -> bool {
-    s.split_once('/')
-        .is_some_and(|(_, rest)| rest.contains('#'))
-}
+pub use crate::forge_pr::{is_repo_ref, split_ref};
 
 /// The bash's `[[ $w =~ ^[a-z0-9-]+$ ]]` (a harness) and `^[A-Za-z0-9_-]+$` (a session id).
 pub fn harness_word(w: &str) -> bool {

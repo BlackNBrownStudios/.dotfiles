@@ -4,7 +4,7 @@
 //! carrying a `status: pending` line, and it belongs to the session named on its
 //! `claude_session: <id>` line. Only the asking session owns an ask; the tmux
 //! session name is not a fallback. A parked ask (`parked_until` still ahead) is not pending,
-//! the test of `agent-ask:is_parked` (fleet-states.md Owners, "Whether an ask is pending").
+//! the test of `agent-ask:is_parked` (owners.json, "Whether an ask is pending").
 //!
 //! [`Ask`] is the one reader of an ask file: `agent-ask`'s native verbs (the fleet crate), the
 //! bash libs through its `store` ops and every view here read a file through it, so no reader
@@ -362,6 +362,8 @@ pub struct Pending {
     pub parked_until: String,
     /// The queue item it was filed for (`agent-ask post --task`), empty for none.
     pub task: String,
+    /// The PR its question is about (`<owner>/<repo>#<N>`), empty for none.
+    pub about_pr: String,
 }
 
 /// Every pending ask under `root`, parked or not, by path.
@@ -391,6 +393,7 @@ pub fn pending_all(root: &Path, now: u64) -> Vec<Pending> {
                 sessions,
                 parked_until: until.to_string(),
                 task: ask.get("task").to_string(),
+                about_pr: ask.get("about_pr").to_string(),
             })
         })
         .collect()
@@ -424,6 +427,12 @@ pub fn without_live_owner(root: &Path, live: &HashSet<&str>) -> usize {
         .iter()
         .filter(|(_, sessions)| !sessions.iter().any(|s| live.contains(s.as_str())))
         .count()
+}
+
+/// Whether the `asks` a session row counts all wait on something other than the session: the human parked
+/// them, or a session outside its item filed them (`outside`). The hub and the shepherd both ask this.
+pub fn none_its_own(asks: i64, parked: i64, outside: i64) -> bool {
+    parked + outside > 0 && parked + outside >= asks
 }
 
 #[cfg(test)]

@@ -133,11 +133,8 @@ fn compare(c: &Ctx, top: &str, path: &str, head: &str, base: &str) -> Option<Pin
             .all(|r| git_ok(&["-C", &sub, "cat-file", "-e", &format!("{r}^{{commit}}")]))
     };
     if !holds() {
-        // Whether it brought them is the read below. No prompt: a Forgejo landing exports no GIT_TERMINAL_PROMPT, and
-        // git would ask on the terminal for as long as nobody answers.
-        run(c
-            .forge_cmd(&["fetch", &sub, "0"])
-            .env("GIT_TERMINAL_PROMPT", "0"));
+        // Whether it brought them is the read below.
+        let _ = c.fetch(&sub, &[]);
     }
     let in_order = |a, b| git_ok(&["-C", &sub, "merge-base", "--is-ancestor", a, b]);
     if !holds() {
@@ -154,6 +151,7 @@ fn compare(c: &Ctx, top: &str, path: &str, head: &str, base: &str) -> Option<Pin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git as sh;
     use fleet_base::test_util::Scratch;
 
     #[test]
@@ -164,20 +162,12 @@ mod tests {
         assert!(pins("").is_empty());
     }
 
-    fn sh(dir: &str, args: &[&str]) -> String {
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        let mut all = vec!["-C", dir];
-        all.extend(id);
-        all.extend(args);
-        git(&all).unwrap()
-    }
-
     #[test]
     fn a_pin_is_back_apart_or_unread_against_the_bases() {
         let s = Scratch::new("gate-pin");
         let top = s.0.to_string_lossy().to_string();
         let sub = format!("{top}/sub");
-        git(&["init", "-q", "-b", "main", &sub]).unwrap();
+        sh(&top, &["init", "-q", "-b", "main", &sub]);
         let commit = |m: &str| {
             sh(&sub, &["commit", "-q", "--allow-empty", "-m", m]);
             sh(&sub, &["rev-parse", "HEAD"])
@@ -191,17 +181,9 @@ mod tests {
         assert_eq!(how(&a, &b), Some(Pin::Back));
         assert_eq!(how(&side, &b), Some(Pin::Apart));
         assert_eq!(compare(&c, &top, "none", &a, &b), Some(Pin::Unread));
-        // The fetch for a commit the checkout lacks asks nobody for a credential.
-        let c = Ctx {
-            land_bin: top.clone(),
-            ..Ctx::default()
-        };
-        let (tool, said_env) = (format!("{top}/forge-pr"), format!("{top}/env"));
-        let script = format!("#!/bin/sh\necho \"$1 $GIT_TERMINAL_PROMPT\" >'{said_env}'\n");
-        agent_core::exec_stub::write_exec(std::path::Path::new(&tool), &script);
+        // A commit the checkout lacks, which its remote does not have either, stays unread.
         let lacks = "1".repeat(40);
         assert_eq!(compare(&c, &top, "sub", &lacks, &a), Some(Pin::Unread));
-        assert_eq!(std::fs::read_to_string(&said_env).unwrap(), "fetch 0\n");
         let m = |how| {
             said(
                 &Moved {
@@ -218,17 +200,14 @@ mod tests {
     }
 
     /// The pin gate on PR 42 against base main, run in the superproject's AT with origin/main at main; CLONE says the
-    /// checkout is agent-land's own. A commit the checkout lacks is fetched from the submodule's remote, as forge-pr does.
+    /// checkout is agent-land's own. A commit the checkout lacks is fetched from the submodule's remote.
     fn pins_back(x: &fleet_base::test_util::sub::Sub, at: &str, clone: bool) -> Gate {
         x.at("", &["update-ref", "refs/remotes/origin/main", "main"]);
-        let tool = x.s.0.join("forge-pr");
-        agent_core::exec_stub::write_exec(&tool, "#!/bin/sh\ngit -C \"$2\" fetch -q origin\n");
         let _c = x.script(at);
         gate(&Ctx {
             base: "main".into(),
             pr: "42".into(),
             remote: "origin".into(),
-            land_bin: x.s.0.display().to_string(),
             clone,
             ..Ctx::default()
         })
@@ -277,14 +256,14 @@ mod tests {
 
     #[test]
     fn a_branch_behind_mains_pin_or_one_moving_it_forward_passes_8166() {
-        use fleet_base::test_util::sub::{git, Sub};
+        use fleet_base::test_util::sub::Sub;
         let x = Sub::new("pin-behind");
         assert_eq!(failed(pins_back(&x, "", false)), "");
         // forward past main's pin, to a commit the checkout has not fetched yet
         let x = Sub::new("pin-forward");
-        git(&x.work, &["commit", "-q", "--allow-empty", "-m", "c3"]);
-        git(&x.work, &["push", "-q", "origin", "main"]);
-        let c3 = git(&x.work, &["rev-parse", "HEAD"]);
+        sh(&x.work, &["commit", "-q", "--allow-empty", "-m", "c3"]);
+        sh(&x.work, &["push", "-q", "origin", "main"]);
+        let c3 = sh(&x.work, &["rev-parse", "HEAD"]);
         x.at("", &["merge", "-q", "--no-edit", "main"]);
         x.at(
             "",

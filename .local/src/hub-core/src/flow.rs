@@ -5,11 +5,11 @@
 //! and a state with none is a part of the state the first loop into it leaves (else the main state
 //! before it), said under it as `N <label>`. The Flow tab draws it on agent-web (`flow.js`) and the
 //! hub TUI (`flowline.rs`), and the bar's chain (`chain.rs`) counts each state from it, so no two
-//! surfaces word or count a state differently (plan we-ned-to-sclen-lexical-rossum P1).
+//! surfaces word or count a state differently.
 //!
 //! Where each number comes from: up next, running and on a PR are the live queue's items as the
 //! task list draws them, the stage's preset over it (`tasks::queue_counts`), so the count is what
-//! agent-web's Flow table for that state lists, on every surface (ar-12766); done is the items
+//! agent-web's Flow table for that state lists, on every surface; done is the items
 //! shipped since local midnight (`Queue::done_today`); inbox and the agent board are the board
 //! feed's `inbox.total` and `totals.board` ([`Board`], notes-cli's one count each), read by the
 //! caller at draw time, never fleet-bench's 10-minute snapshot of them, so the bar and the inbox
@@ -548,9 +548,9 @@ fn land_failed_subs(s: &Step) -> Vec<Sub> {
 /// The item that has sat on a PR longest, by its own PR (the first it names), linked when the ref
 /// names a repo: `oldest .dotfiles#6012, 2.3d`; one that names none is said by its slug,
 /// `oldest ar-1, 5.0d, no PR`. None with no item on a PR.
-fn oldest_pr(q: &Queue, at: chrono::DateTime<chrono::Utc>) -> Option<Sub> {
+fn oldest_pr(q: &Queue, now: i64) -> Option<Sub> {
     let (mins, i) = (q.in_state(State::Review))
-        .filter_map(|i| Some((i.timing(at).in_state?, i)))
+        .filter_map(|i| Some((i.timing(now).in_state?, i)))
         .max_by_key(|(m, _)| *m)?;
     let age = agent_core::fmt::age_min(mins as f64);
     let Some((label, href)) = i.pr_refs().next().and_then(crate::queue::pr_link_of) else {
@@ -958,8 +958,7 @@ fn node_head(n: &Node) -> Option<Head> {
 
 /// The head: a held link or a stopped state (red), then a deliberately held link, a paused link, then where work piles up
 /// ([`Ctx::pile_rank`]); within a level the first in flow order. A verdict line is said under its
-/// entry and a bound on its node, never as the head (ar-10157: a fixed exception wording headed
-/// the rail while 9 items sat held on hold and 20 PRs failed to land).
+/// entry and a bound on its node, never as the head, so a fixed exception wording never hides held items and failed lands.
 fn worst(nodes: &[Node], links: &[Link], pile: Option<Head>) -> Option<Head> {
     let link_in = |state| links.iter().find_map(|l| link_head(l, state));
     (links
@@ -1011,7 +1010,7 @@ impl Ctx<'_> {
     /// (`stage_counts`); done's, the inbox's and the backlog's are sourced: done is the items
     /// shipped today, the inbox and the backlog are the board feed's two counts ([`Board`]), each
     /// the bar's, Home's, the hub's and tmux's one figure, while a table lists every close
-    /// (failed, checks, closed rows) or every live line and row (ar-8396, ar-8423).
+    /// (failed, checks, closed rows) or every live line and row.
     fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
         let (count, to, table) = sourced(id, self.queue, &self.board, self.now);
         let count = match &self.stage_counts {
@@ -1113,16 +1112,15 @@ impl Ctx<'_> {
             });
         }
         let Some(q) = self.listed() else { return };
-        let at_time = chrono::DateTime::from_timestamp(self.now, 0).unwrap_or_default();
         if n.key == "review" {
-            n.subs.extend(oldest_pr(q, at_time));
+            n.subs.extend(oldest_pr(q, self.now));
         }
         let part = match n.key.as_str() {
             // The held part off the same task list as the node's count, one per board row.
             "queued" => (self.stage_counts.as_ref())
                 .and_then(|c| c.get("held"))
                 .map(|&h| (h, "held", false)),
-            "running" => Some((q.stuck_running(at_time) as u64, "stuck", true)),
+            "running" => Some((q.stuck_running(self.now) as u64, "stuck", true)),
             _ => None,
         };
         if let Some((c, word, hot)) = part.filter(|(c, ..)| *c > 0) {
@@ -1164,7 +1162,7 @@ impl Ctx<'_> {
         }
     }
 
-    /// Where work piles up (ar-10157): the most items the newest pass held on one cause, on up
+    /// Where work piles up: the most items the newest pass held on one cause, on up
     /// next, or the in-flight step past its bound whose 24h out fell furthest below its in, so a
     /// day's ordinary growth is no pile; whichever is more items, a tie to the held cause, which
     /// names its gate. Its owner is the `owner` of the arrow that drains the state (the pipeline).

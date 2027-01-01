@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{die, Exit};
+use super::{die, env::CallEnv, Exit};
 use crate::judge_eval::{colon_list, Confs};
 use crate::prompt::{blob_sha, expand};
 
@@ -40,8 +40,8 @@ fn sha(file: &str) -> String {
 }
 
 /// Agent `name`'s conf, checked: its NAME, its JSON schema, its call context, its role and that
-/// each PROMPT file expands.
-pub(crate) fn load(name: &str) -> Result<Agent, Exit> {
+/// each PROMPT file expands. Its budget goes on `env`.
+pub(crate) fn load(name: &str, env: &mut CallEnv) -> Result<Agent, Exit> {
     let named = name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && name
             .chars()
@@ -84,7 +84,7 @@ pub(crate) fn load(name: &str) -> Result<Agent, Exit> {
         ("BUDGET_DAY_USD", day),
         ("MAX_CALLS_HOUR", hour),
     ] {
-        std::env::set_var(k, val);
+        env.set(k, &val);
     }
     a.prompts = colon_list(&v("PROMPT")?);
     a.check(&shown)?;
@@ -210,8 +210,9 @@ impl Agent {
         Ok(())
     }
 
-    /// The prompt, schema and limits the harness and the call log read, exported.
-    pub fn export(&self) {
+    /// The prompt, schema and limits the harness and the call log read, on the call's
+    /// environment.
+    pub fn export(&self, env: &mut CallEnv) {
         for (k, v) in [
             ("AGENT_PROMPT", self.prompt.as_str()),
             ("AGENT_PROMPT_SHA", &self.sha),
@@ -224,12 +225,49 @@ impl Agent {
             ("AGENT_TEMPERATURE", &self.temperature),
             ("AGENT_CALL_CONTEXT", &self.call_context),
         ] {
-            std::env::set_var(k, v);
+            env.set(k, v);
         }
-        let otel = fleet_base::var("OTEL_RESOURCE_ATTRIBUTES");
+        let otel = env.get("OTEL_RESOURCE_ATTRIBUTES");
         if !otel.is_empty() {
             let a = crate::core_cli::telemetry::set_attr(&otel, "agentctl.runner", &self.name);
-            std::env::set_var("OTEL_RESOURCE_ATTRIBUTES", a);
+            env.set("OTEL_RESOURCE_ATTRIBUTES", &a);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::run::env::given;
+    use fleet_base::test_util::calls::Script;
+
+    #[test]
+    fn an_agent_s_prompt_schema_and_limits_reach_the_call_and_its_child() {
+        let t = Script::new();
+        t.env("AGENT_SCHEMA", "/parent.json")
+            .env("OTEL_RESOURCE_ATTRIBUTES", "a=b");
+        let a = Agent {
+            name: "judge".into(),
+            prompt: "/p.md".into(),
+            sha: "f00".into(),
+            rendered: true,
+            max_tokens: "64".into(),
+            ..Agent::default()
+        };
+        let mut env = CallEnv::default();
+        a.export(&mut env);
+        assert_eq!(env.get("AGENT_PROMPT"), "/p.md");
+        assert_eq!(env.get("AGENT_PROMPT_SHA"), "f00");
+        assert_eq!(env.get("AGENT_PROMPT_RENDERED"), "1");
+        assert_eq!(env.get("AGENT_MAX_TOKENS"), "64");
+        // A parent agent's schema does not shape this call's reply.
+        assert_eq!(env.filled("AGENT_SCHEMA"), None);
+        let otel = given(&env.command("x"), "OTEL_RESOURCE_ATTRIBUTES")
+            .flatten()
+            .unwrap();
+        assert!(
+            otel.contains("a=b") && otel.contains("agentctl.runner=judge"),
+            "{otel}"
+        );
     }
 }

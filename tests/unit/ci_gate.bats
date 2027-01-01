@@ -143,6 +143,16 @@ for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
 EOF
 }
 
+@test "a merge queue run stops its other fast shards at the first red one, and every other run names every red" {
+  run python3 -I - "$WF" <<'EOF'
+import sys, types, yaml
+v = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]["strategy"]["fail-fast"]
+for ev in ("merge_group", "pull_request", "schedule", "workflow_dispatch"):
+    print(ev, eval(str(v).strip("${} "), {"github": types.SimpleNamespace(event_name=ev)}))
+EOF
+  assert_output "$(printf '%s\n' 'merge_group True' 'pull_request False' 'schedule False' 'workflow_dispatch False')"
+}
+
 # The picker, its weights and its runner router grew by about 120 commits a month and a wide pull request ran 67
 # jobs. A pull request's list is written in the file, so it cannot grow with the change.
 @test "a pull request runs one fixed job list: no matrix is computed, and the fast tier is three jobs" {
@@ -150,7 +160,7 @@ EOF
   assert_success
   assert_output "$(printf '%s\n' 'fast 3' 'rust 2')"
   run matrices "$WF" merge_group
-  assert_line 'fast 30'
+  assert_line 'fast 13'
   # Negative control: a matrix read from another job's output is named.
   sed '/^  fast:$/,/^    steps:/ s/^        shard: .*/        shard: ${{ fromJSON(needs.image.outputs.shards) }}/' "$WF" >"$BATS_TEST_TMPDIR/computed.yml"
   run matrices "$BATS_TEST_TMPDIR/computed.yml" pull_request
@@ -170,7 +180,6 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   local shards s
   cd "$BATS_TEST_DIRNAME/../.."
   shards=$(sed -nE "s/^        shard: .*\|\| '(.*)'\) \}\}$/\1/p" "$WF" | jq -r '.[]')
-  [ "$(grep -c . <<<"$shards")" -eq 30 ] || fail "not the 30 shards: $shards"
   while read -r s; do shard_files merge_group "$s"; done <<<"$shards" | sort >"$BATS_TEST_TMPDIR/dealt"
   run diff "$BATS_TEST_TMPDIR/dealt" <(git ls-files 'tests/unit/*.bats' 'tests/integ/*.bats' | sed 's#^tests/##' | sort)
   assert_success
@@ -237,7 +246,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   assert_output "$(printf '%s\n' $auto integ/dotfiles_drift.bats | sort)"
 }
 
-# A new test that names a pinned path (sources forge-pr.sh, runs forge-pr) and is not pinned to it would run
+# A new test that names a pinned path (sources a pinned lib, runs a pinned bin) and is not pinned to it would run
 # only in the merge queue, as agent_land did for #7249 (ar-11991): every fast-tier file naming a pinned
 # path's basename as a word in its code is one of its targets, or a `!` one that only stubs it. A test that reaches it only through a helper is listed by hand.
 @test "every fast-tier file that names a pinned path is pinned to it" {
@@ -295,31 +304,31 @@ EOF
   local ev tests='tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
   run rust_parts "$WF" pull_request
   assert_success
-  assert_output "$tests"$'\n''lint: RUST_TESTS=0'
+  assert_output "$tests"$'\n''lint: RUST_TESTS=0 MAC_CHECK=1'
   # Off a pull request clippy takes each crate alone: the shared run hides a feature only another crate turns on.
   run rust_parts "$WF" merge_group
   assert_success
-  assert_output "$tests"$'\n''lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1'
+  assert_output "$tests"$'\n''lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1 MAC_CHECK=1'
   # Only a part that builds for both saves: the other's dependencies would be missing from every later restore.
   for ev in schedule workflow_dispatch; do
     run rust_parts "$WF" "$ev"
     assert_success
-    assert_output 'all: CLIPPY_PER_CRATE=1 [Phone render harness] [Tilecast schema] [Save cargo]'
+    assert_output 'all: CLIPPY_PER_CRATE=1 MAC_CHECK=1 [Phone render harness] [Tilecast schema] [Save cargo]'
   done
   # Negative controls: one serial part on a pull request (it would save too), no clippy in any part, and a save from a part are each seen.
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"all\"]'/" "$WF" >"$BATS_TEST_TMPDIR/serial.yml"
   run rust_parts "$BATS_TEST_TMPDIR/serial.yml" pull_request
-  assert_output 'all: everything [Phone render harness] [Tilecast schema] [Save cargo]'
+  assert_output 'all: MAC_CHECK=1 [Phone render harness] [Tilecast schema] [Save cargo]'
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"tests\"]'/" "$WF" >"$BATS_TEST_TMPDIR/nolint.yml"
   run rust_parts "$BATS_TEST_TMPDIR/nolint.yml" pull_request
   assert_output 'tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
   sed "s/'\[\"all\"\]'/'[\"tests\", \"lint\"]'/; s/ && matrix.part == 'all'//" "$WF" >"$BATS_TEST_TMPDIR/partsave.yml"
   run rust_parts "$BATS_TEST_TMPDIR/partsave.yml" schedule
-  assert_line 'lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1 [Save cargo]'
+  assert_line 'lint: RUST_TESTS=0 CLIPPY_PER_CRATE=1 MAC_CHECK=1 [Save cargo]'
   # And a workflow that lost the per-crate setting.
   sed '/^          PER_CRATE: /d' "$WF" >"$BATS_TEST_TMPDIR/shared.yml"
   run rust_parts "$BATS_TEST_TMPDIR/shared.yml" merge_group
-  assert_line 'lint: RUST_TESTS=0'
+  assert_line 'lint: RUST_TESTS=0 MAC_CHECK=1'
 }
 
 @test "every tests.yml job but the hosted queue-bin, fast and lint runs where the one &pool or &job-pod anchor says" {
@@ -1081,7 +1090,7 @@ cancels_by() {
 # queue_safe <file>...: tests.yml never cancels a merge queue run, and every cache save there and
 # in the bats-vendor action that skips a pull request skips a merge queue run too.
 # The ui job, off pull requests too, saves no cache.
-UI_IF="    if: \${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' }}"
+UI_IF="    if: \${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' && !inputs.fronts-only }}"
 queue_safe() {
   grep -qF "cancel-in-progress: \${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}" "$1" || return 1
   ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'" | grep -vxF -e "$UI_IF"

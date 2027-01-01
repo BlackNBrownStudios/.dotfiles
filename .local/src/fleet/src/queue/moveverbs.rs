@@ -826,7 +826,7 @@ fn file_lane(run: &str, o: &str, c: &str, why: &str) {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if !fleet_base::status(&mut cmd).is_ok_and(|st| st.success()) {
+    if !fleet_base::succeeds(&mut cmd) {
         eprintln!("agent-queue: model-lane outcome {run} {o} --cause {c} failed");
     }
 }
@@ -1050,24 +1050,30 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<String, i32> {
 
 /// settle-after <slug> in a process of its own, the lock gone: a failed close settles the items after it.
 fn settle_after(s: &Setting, slug: &str) {
-    let ok = fleet_base::status(Command::new(s.entry()).args(["settle-after", slug]))
-        .is_ok_and(|st| st.success());
+    let ok = fleet_base::succeeds(Command::new(s.entry()).args(["settle-after", slug]));
     if !ok {
         eprintln!("agent-queue: the items after {slug} were not settled; fleet-dispatch reap runs agent-queue settle-after --all again");
     }
 }
 
-/// An item that closed ok asks dispatch to pull the board rows gated #after/<its row> now (an event,
+/// An item that closed ok asks dispatch to pull the board rows gated #after/<its row>, or #after/<its slug> when it
+/// has no row (writers.rs after_gates), now (an event,
 /// events.rs; cmd_pull_after promotes them behind the same gates and room a pass checks and starts the urgent
 /// and high ones), so a row that waits on this one (an add --after its row id, a phase kept on its row) takes
 /// the slot the closing session frees and waits for no timed pass; a phase queued as an item is released by its
-/// own after: instead. An item with no row, or a hand-written row keyed by its text, which no #after/ tag can name,
-/// has nothing waiting on it there. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls, queueing the rows
+/// own after: instead. A hand-written row keyed by its text, which no #after/ tag can name, has nothing waiting on
+/// it there. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls, queueing the rows
 /// and starting none (2026-11-21: ar-4357 sat 10h behind ar-4356, which the shepherd closed with the pull skipped and
 /// a fleet cap kept a pass from filling it). Runs with the lock gone.
 fn pull_after(s: &Setting, dest: &Path) {
-    let row = hold::item_row(&dest.to_string_lossy());
-    let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
+    let file = dest.to_string_lossy();
+    let row = hold::item_row(&file);
+    let slug = store::header(dest, "slug").unwrap_or_default();
+    let id = if row.is_empty() {
+        slug.as_str()
+    } else {
+        writers::row_id(&row)
+    };
     if id.is_empty() || !events::plain(id) {
         return;
     }

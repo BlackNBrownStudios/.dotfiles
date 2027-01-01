@@ -1,4 +1,4 @@
-//! The board door's owner check (ar-9810): a machine filing that names its cause or its PR is
+//! The board door's owner check: a machine filing that names its cause or its PR is
 //! refused (exit 3) when a live agent-queue item already owns either, so one fault has one owner.
 //! The queue answers (`agent-queue owner-check`); a promoted item knows its board row, not the
 //! row's cause, so the door also names every row on the board that carries the same cause.

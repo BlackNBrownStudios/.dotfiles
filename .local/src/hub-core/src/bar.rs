@@ -32,7 +32,7 @@ pub const SNAPSHOT_STALE_SECS: i64 = 3600;
 
 /// How old a machine's probe (its row's `probed`) may be before the bar names its reason's age: one
 /// dispatch pass interval (fleet-dispatch.conf SCHEDULE `*:12/15`). A pass or a kick probes each
-/// worker, so a reason older than this is one no probe has re-read since (ar-7915).
+/// worker, so a reason older than this is one no probe has re-read since.
 // mechanism: the pass cadence the snapshot is written on, which SCHEDULE sets, not a choice here
 pub const PROBE_STALE_SECS: i64 = 900;
 
@@ -191,8 +191,8 @@ pub struct BarHost {
     pub max_live: Option<i64>,
     pub free: Option<i64>,
     /// Why it takes no session, when it last booted, the alerts firing with its name, its 7-day
-    /// failure rate: in `--json` only, since the Running chip's Machines line is one line per machine
-    /// (`chain::machine_line`). None when the snapshot has nothing to say of it, or is stale or unread.
+    /// failure rate: drawn below its machine line in the Running chip's Machines summary.
+    /// None when the snapshot has nothing to say of it, or is stale or unread.
     pub note: Option<crate::display::Shown>,
 }
 
@@ -619,9 +619,8 @@ fn sessions(state: &Value, queue: &Queue) -> Vec<BarSession> {
 }
 
 pub fn ready(queue: &Queue, now: i64) -> Ready {
-    let at = chrono::DateTime::from_timestamp(now, 0).unwrap_or_default();
     let ready: Vec<&queue::Item> = queue
-        .rows(at)
+        .rows(now)
         .into_iter()
         .filter(|r| r.start.is_some())
         .map(|r| r.item)
@@ -644,7 +643,7 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
                     kind: i.kind.clone().or(said.kind).unwrap_or_default(),
                     area: i.area.clone().or(said.area).unwrap_or_default(),
                     title: Shown::name(&i.title()),
-                    ready_min: i.ready_min(at),
+                    ready_min: i.ready_min(now),
                 }
             })
             .collect(),
@@ -685,7 +684,7 @@ pub fn gather() -> Bar {
             merged: crate::phone::merged_today(),
             fleet: crate::fleet_switch::FleetSwitch::now(),
         },
-        chrono::Utc::now().timestamp(),
+        agent_core::now(),
     )
 }
 
@@ -695,12 +694,7 @@ pub fn gather() -> Bar {
 /// builds it here (`gather`).
 pub fn document() -> Value {
     use crate::session_actions::System;
-    document_with(
-        &System,
-        holder::broker(),
-        gather,
-        chrono::Utc::now().timestamp(),
-    )
+    document_with(&System, holder::broker(), gather, agent_core::now())
 }
 
 /// `document` over a runner, the broker `host:port` (Err: why none) and the local build.

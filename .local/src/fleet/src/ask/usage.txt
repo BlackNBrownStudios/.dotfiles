@@ -21,7 +21,9 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                       one only from under the outbound ledger dir
     --check '<cmd>'   a command that exits 0 once what the ask waits on is done; post refuses
                       the ask while it passes, and assume-due answers it with --recommend once
-                      it does (README "An ask with a check"). A check that reads `settings get KEY` of a
+                      it does (README "An ask with a check"). An ask that only waits
+                      on a merge, a CI run, a row or a hold is refused, exit 2, naming the queue
+                      gate for it. A check that reads `settings get KEY` of a
                       who: human key needs --set naming KEY
     --set 'k=v|'      a setting per option, in --options order (empty: none): the human's own
                       answer applies the picked one's (`settings set k v --ask <id>`, by
@@ -120,6 +122,9 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       UserPromptSubmit hook): answered when the text picks an
                                       option (ask/reply.rs picked_option) or the ask has none, pending when
                                       it only names one, else cancelled
+  agent-ask settle-hook answered      the UserPromptSubmit hook: settle-session for the session in
+                                      the payload on stdin, skipping a prompt the transcript records
+                                      as scheduled; prints only the cancel notices, always exits 0
   agent-ask judge <id>                the answer judge: score a pending ask and record what it
                                       would answer (judge, judge_rule, judge_type, judge_reason,
                                       judge_evidence, judge_call), replacing any older verdict;

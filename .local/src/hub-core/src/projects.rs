@@ -20,7 +20,7 @@ use crate::home::{self, Running};
 use crate::links::{Kind, Link};
 use crate::queue::{Item, Queue, State, Wait};
 use crate::session_actions::Runner;
-use crate::table::Val;
+use crate::table::{Sum, Val};
 use crate::tasks::Feed;
 use crate::vocab::Level;
 use agent_core::board_count::{BoardCount, Entry};
@@ -343,8 +343,7 @@ pub fn stats(runner: &dyn Runner) -> Result<Vec<Stats>, String> {
 
 /// This machine's own notes profile (`notes config --machine-profile`), which decides whether a
 /// work project is listed here; `personal` when notes cannot say, so a box without notes hides
-/// work rather than listing it, and says so on stderr (the same fallback as
-/// `agent-core project machine-profile`).
+/// work rather than listing it, and says so on stderr.
 pub fn machine_profile(runner: &dyn Runner) -> String {
     let out = runner.run(&["notes".into(), "config".into(), "--machine-profile".into()]);
     out.ok()
@@ -545,7 +544,7 @@ impl Card {
             Some(_) => self.held += 1,
             None => {
                 self.queued += 1;
-                self.oldest_ready_min = self.oldest_ready_min.max(i.ready_min(now));
+                self.oldest_ready_min = self.oldest_ready_min.max(i.ready_min(now.timestamp()));
             }
         }
     }
@@ -574,6 +573,20 @@ impl crate::table::Row for Card {
     /// Prefix+p popup's `d`, and `all` last keeps every project.
     const STATES: &'static [&'static str] = &["projects", "in flight", "waiting", "drafts", "all"];
     const FACETS: &'static [&'static str] = &["profile", "stage", "state"];
+    const KEY: &'static [&'static str] = &["profile", "project"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("open", Sum::Count),
+        ("doing", Sum::Count),
+        ("hot", Sum::Count),
+        ("done", Sum::Count),
+        ("7d", Sum::Count),
+        ("pts", Sum::Count),
+        ("pts7d", Sum::Count),
+        ("run", Sum::Count),
+        ("wait", Sum::Count),
+        ("queued", Sum::Count),
+        ("shipped", Sum::Count),
+    ];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["state", "stage", "open"];
     const STATUS: &'static str = "state";
@@ -1020,7 +1033,9 @@ fn unlinked(project: &str, title: &str) -> Shown {
 /// Whether `r` is a row DOING and HOT count: one OPEN counts, the open version's in the human and
 /// agent lanes (nothing aimed at a later release), not yet done, none in Waiting.
 fn in_open(r: &crate::tasks::Row, c: &Card) -> bool {
-    r.state != "done" && !r.in_waiting() && (r.version.is_none() || r.version == c.version)
+    r.wire.state != "done"
+        && !r.in_waiting()
+        && (r.wire.version.is_none() || r.wire.version == c.version)
 }
 
 /// The cards, in flight first (running, then waiting), then by closes in 7 days, then name.
@@ -1078,16 +1093,16 @@ fn add_feed(cards: &mut [Card], f: &Feed) {
         }
     }
     for r in &f.rows {
-        let Some(p) = r.project.as_deref() else {
+        let Some(p) = r.wire.project.as_deref() else {
             continue;
         };
         let Some(c) = cards
             .iter_mut()
-            .find(|c| c.project == p && c.profile == r.profile)
+            .find(|c| c.project == p && c.profile == r.wire.profile)
         else {
             continue;
         };
-        c.requested += usize::from(r.requested);
+        c.requested += usize::from(r.wire.requested);
         if in_open(r, c) {
             c.doing += usize::from(r.doing());
             c.hot += usize::from(r.hot());
@@ -1242,7 +1257,7 @@ pub fn fleet_state() -> Value {
 pub fn gather() -> Projects {
     let runner = crate::session_actions::System;
     // The cards join only the queue's items, so its stats (about 0.9 s) are not read, and the
-    // three reads run at once: the anchor's Stop hook waits on this (regen-anchor.sh).
+    // three reads run at once: the anchor's Stop hook waits on this (`sessions anchor`).
     let (gathered, feed) = std::thread::scope(|s| {
         let feed = s.spawn(|| crate::tasks::feed(&runner).ok());
         let gathered = gather_read(&runner);
@@ -1298,7 +1313,7 @@ fn gather_read<R: Runner + Sync>(
 /// The 7-day board flow ending today from the day-log records in `daylog`
 /// (`boards::daylog_dir`): one read per projects load, never per draw.
 pub fn board_flow(daylog: &std::path::Path) -> crate::board_flow::Flows {
-    crate::board_flow::read(daylog, chrono::Local::now().date_naive())
+    crate::board_flow::read(daylog, agent_core::day::today())
 }
 
 /// The cards ([`build`]) with the board's 7-day flow joined, which the Projects card's Growing
@@ -1394,7 +1409,6 @@ pub fn to_json(p: &Projects) -> Value {
             j["window_share"] = window_share(c).into();
             j["due_cell"] = due_cell(c).into();
             j["counts"] = counts(c).into();
-            j["version_lines"] = c.versions.iter().map(version_words).collect();
             j["in_flight"] = c.in_flight().into();
             j["net7d_cell"] = net_cell(c).into();
             j["growing"] = c.growing().into();

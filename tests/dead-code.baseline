@@ -1,19 +1,28 @@
 # What tests/lint-dead-code.py (tests/lint.sh rule 15) finds that stays, one '<kind> <name>  # why' a line. It only
 # shrinks: an item that loses its last caller is deleted, never added here, unless its caller lives where this lint
 # cannot read (the private repo, a dynamic name) or it is a tool someone runs by hand.
+sh-fn stow_link  # ar-12985: test oracle only since first-link.sh went: dotfiles_deploy.bats builds its fixtures with it and deploy/tests.rs holds stow.rs equal to it
 sh-fn caller_pull  # ar-8003: the admission parity gate (agent_queue_admission.bats) compares it with the Rust port
 sh-fn dispatch_events_mark  # private: .config/systemd/user/agentctl@fleet-dispatch-events.service.d/rewake.conf, its ExecStartPre
-sh-fn git_shipping_next  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
-sh-fn git_tag_date  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
-sh-fn git_version_ge  # private: .claude/skills/memory/lab-status/regen-project-index.sh
-sh-fn git_version_max  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh and regen-project-index.sh
 sh-fn lab_feed_fields  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 sh-fn lab_head_tag  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 sh-fn watch_uncovered  # private: .local/src/watch-companion-loop/quarantine.sh
 sh-fn proof_changed  # private: .local/bin/agentctl-project-index and agentctl-lab-sync
 sh-fn proof_report  # private: .local/bin/agentctl-briefing, agentctl-docker-gc, agentctl-cache-scratch-scan and comms-run.sh
 sh-fn proof_watch  # private: .local/bin/agentctl-nightly-sync, agentctl-project-index and agentctl-lab-sync
-bin rbw-put  # private: the vendor-accounts and store-console skills
-bin tailnet-key-expiry  # private: .config/agentctl/triage-routes
 bin mercury-auth-probe  # run by hand: why an app's api pod cannot authenticate to Mercury
 bin sysz  # run by hand: the fzf picker for systemd units (it left `.bin/`, whose alias and abbr named it)
+verb agent-core:git-release:shipping-next  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
+verb agent-core:git-release:tag-date  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
+verb agent-core:git-release:tag-version  # private: .claude/skills/memory/lab-status/regen-project-index.sh
+verb agent-core:git-release:version-ge  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh and regen-project-index.sh
+verb agent-core:git-release:version-max  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh and regen-project-index.sh
+verb agent-core:merge-proof:check  # private: .local/src/ticket/ticket
+verb agent-core:merge-proof:readback  # private: .local/src/ticket/ticket
+verb agent-core:project:dir-key  # private: .local/bin/agentctl-dream
+verb agent-core:project:repo-name  # private: .claude/skills/memory/lab-status/regen-project-index.sh
+verb agent-core:project:work-machine  # private: .config/agentctl/QUEUE.md, the command that says why an add was refused
+verb agent-core:prompt:render  # private: .local/bin/agentctl-dream
+verb agent-core:prompt:vars  # private: .local/bin/agentctl-dream
+verb agent-core:seglog:adopt  # run by hand once a store: the After deploy steps of ar-13263 and ar-13264 adopt each old one-file log with it
+verb agent-core:telemetry:launch  # dynamic: the claude_telemetry_launch function that `agent-core telemetry env` prints calls it, for .ai-rc

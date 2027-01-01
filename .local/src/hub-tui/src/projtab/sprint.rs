@@ -187,7 +187,7 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
         }
         Some(Ok(pg)) => pg,
     };
-    for l in &pg.head {
+    for l in pg.terminal_head() {
         out.extend(wrapped("  ", l.full(), Default::default(), p, w));
     }
     for e in &pg.errors {
@@ -280,7 +280,7 @@ pub(super) fn sprints(
     let Some(f) = feed else {
         return vec![none("reading the board...")];
     };
-    let rows = f.sprint_rows(None, chrono::Local::now().naive_local());
+    let rows = f.sprint_rows(None, jiff::ZonedDateTime::now().datetime());
     let mut out = vec![sec_head("SPRINTS", &rows.len().to_string(), "", p, w)];
     if rows.is_empty() {
         out.push(none("No window is open or queued."));

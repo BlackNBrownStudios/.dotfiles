@@ -29,11 +29,10 @@ const REFUSED: i32 = 2; // mechanism: the exit code callers read as "refused"
 
 /// `project-map: <msg>` on stderr, and the exit of a refused call.
 fn die(msg: &str) -> i32 {
-    eprintln!("project-map: {msg}");
-    REFUSED
+    crate::die("project-map", REFUSED, msg)
 }
 
-/// `<path>` in this binary's checkout, where its config and the anchors writer live.
+/// `<path>` in this binary's checkout, where its config lives.
 fn checkout_file(path: &str) -> Result<std::path::PathBuf, String> {
     fleet_base::checkout::local().map(|l| agent_core::settings::checkout(&l).join(path))
 }

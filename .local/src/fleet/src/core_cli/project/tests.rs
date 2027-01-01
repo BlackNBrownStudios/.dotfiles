@@ -8,11 +8,6 @@ fn fixture(name: &str) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}"))
 }
 
-/// The verb for a relation the fixture names (`of_code` is the verb `of-code`).
-fn verb_of(relation: &str) -> String {
-    relation.replace('_', "-")
-}
-
 #[test]
 fn the_verbs_answer_every_project_relations_row() {
     let reg = Registry::parse(&fixture("project-relations.json")).expect("fixture map");
@@ -23,14 +18,16 @@ fn the_verbs_answer_every_project_relations_row() {
         }
         let f: Vec<&str> = line.split('\t').collect();
         let (rel, arg, want) = (f[0], f[1], f[2]);
-        let args: Vec<&str> = if rel == "codes" { vec![] } else { vec![arg] };
-        let got = answer(Some(&reg), &verb_of(rel), &args).expect("a known verb");
+        if !["board", "slug"].contains(&rel) {
+            continue; // of_code and codes have no verb: the project-map crate's own test reads them
+        }
+        let got = answer(Some(&reg), rel, &[arg]).expect("a known verb");
         let got = got.first().map(String::as_str).unwrap_or("");
         let want = if want == "-" { "" } else { want };
         assert_eq!(got, want, "{rel} {arg}");
         rows += 1;
     }
-    assert!(rows >= 20, "only {rows} rows read");
+    assert!(rows >= 19, "only {rows} rows read");
 }
 
 #[test]
@@ -43,20 +40,18 @@ fn with_no_registry_the_names_are_their_own() {
     assert_eq!(ask("for-path", &["/home/u/.dotfiles"]), ["dotfiles"]);
     assert_eq!(ask("slug", &["unity-core-playground"]), ["ucp"]);
     assert_eq!(ask("slug", &["dotfiles"]), ["dotfiles"]);
-    assert!(ask("of-code", &["ar"]).is_empty());
     assert!(ask("board", &["dotfiles"]).is_empty());
-    assert_eq!(ask("codes", &[]), [""]);
 }
 
 #[test]
 fn a_bad_call_is_none() {
     assert!(answer(None, "canonical", &[]).is_none());
-    assert!(answer(None, "codes", &["x"]).is_none());
+    assert!(answer(None, "map-file", &["x"]).is_none());
     assert!(answer(None, "bogus", &["x"]).is_none());
 }
 
-// -- ported from tests/unit/project_name.bats, project_names.bats and project_visible.bats, whose
-// shell lib (project-name.sh) these verbs replaced. Directory -> project cases live in the
+// -- ported from tests/unit/project_name.bats, project_names.bats and project_visible.bats.
+// Directory -> project cases live in the
 // project-map crate's project_for_path_answers_each_case; the version owner in
 // release_state::version, the machine profile in machine.rs, the tag ladder in release_state::tags.
 
@@ -75,23 +70,7 @@ fn reg_of(json: &str) -> Registry {
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) {
-    let out = fleet_base::output(
-        std::process::Command::new("git")
-            .args([
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "user.name=t",
-                "-c",
-                "tag.gpgSign=false",
-                "-C",
-            ])
-            .arg(dir)
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null"),
-    )
-    .expect("git runs");
-    assert!(out.status.success(), "git {args:?} in {}", dir.display());
+    agent_core::git_fixture::git(dir, args);
 }
 
 /// A repo at `dir` with one commit and the given directories.
@@ -144,12 +123,11 @@ fn repo_name_and_repo_path_hop_through_the_trackers_repo() {
 #[test]
 fn all_keys_are_paths_names_and_object_trackers_never_default_or_a_comment() {
     let r = reg_of(TRACKERS);
-    let all = ask(Some(&r), "all-keys", &[]);
+    let all = r.keys();
     assert_eq!(
         all,
         ["app-one", "app-two", "cockpit", "monorepo", "no-repo", "runtime", "toolrepo"]
     );
-    assert!(ask(None, "all-keys", &[]).is_empty());
     // anchor-keys: a repo-only key (cockpit, runtime, app-two) has no directory, so no anchor
     let anchors: Vec<&str> = all
         .iter()
@@ -188,6 +166,8 @@ fn lab_names_are_the_repo_and_every_project_filed_under_it() {
     );
     // NEGATIVE CONTROL: the string-valued comment key is never a project
     assert!(!tool.iter().any(|k| k.starts_with("_comment")), "{tool:?}");
+    // an unmapped repo has no board: its own name here files a row on a board that does not exist
+    assert!(ask(Some(&r), "lab-names", &["unmapped"]).is_empty());
     assert_eq!(ask(None, "lab-names", &["toolrepo"]), ["toolrepo"]);
 }
 
@@ -435,33 +415,6 @@ fn for_path_keeps_a_temp_dir_repo_and_with_no_registry_is_the_last_segment() {
 }
 
 #[test]
-fn inherited_is_the_projects_own_value_else_the_one_its_projects_share() {
-    let inh = |trackers: &str, p: &str, k: &str| {
-        one(
-            &mono_map(std::path::Path::new("/repos/mono"), trackers),
-            "inherited",
-            &[p, k],
-        )
-    };
-    let own =
-        r#"{"mono": {"type": "game"}, "app": {"repo": "mono", "path": "apps/a", "type": "app"}}"#;
-    assert_eq!(inh(own, "mono", "type"), "game");
-    let share = r#"{"a": {"repo": "mono", "path": "apps/a", "type": "infra"}, "b": {"repo": "mono", "path": "apps/b", "type": "infra"}}"#;
-    assert_eq!(inh(share, "mono", "type"), "infra");
-    let split = r#"{"a": {"repo": "mono", "path": "apps/a", "type": "infra"}, "b": {"repo": "mono", "path": "apps/b", "type": "game"}}"#;
-    assert_eq!(inh(split, "mono", "type"), "", "projects that disagree");
-    assert_eq!(
-        inh(
-            r#"{"a": {"repo": "mono", "path": "apps/a", "client": "acme"}}"#,
-            "mono",
-            "client"
-        ),
-        "acme"
-    );
-    assert_eq!(inh("{}", "nothing", "type"), "");
-}
-
-#[test]
 fn board_is_owner_then_board_then_own_lab_then_first_lab_child() {
     let r = reg_of(
         r#"{"trackers": {"_comment": "x", "mono": {"owner": "tools"}, "tools": {"repo": "mono", "lab": "personal"},
@@ -541,7 +494,6 @@ fn of_repos_json_skips_empty_and_repeated_names() {
         of_repos_json(None, &["owner/.dotfiles", "", "owner/.dotfiles", "x"]),
         r#"{"owner/.dotfiles":"dotfiles","x":"x"}"#
     );
-    assert_eq!(index_json(None), "{}");
 }
 
 /// A machine whose profile is given, so notes is never asked.
@@ -591,7 +543,7 @@ fn every_visibility_project_row_and_keys_per_profile() {
     );
     assert!(
         r.keys().iter().any(|k| k == "acme_kiosk"),
-        "all-keys lists work projects everywhere"
+        "the registry lists work projects everywhere"
     );
     assert!(visible_keys(None).is_empty());
     // work-machine: a client's profile is one; personal and an unknown profile are not

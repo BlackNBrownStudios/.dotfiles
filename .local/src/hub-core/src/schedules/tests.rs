@@ -1,5 +1,6 @@
 use super::*;
 use crate::table::View;
+use agent_core::board_feed;
 
 const PST: i32 = -8 * 3600;
 /// 2026-11-06 22:00 UTC, a Friday.
@@ -123,7 +124,7 @@ fn calendar_words_read_the_shapes_agentctl_and_systemd_write() {
     assert_eq!(calendar_words("*-*-* *:00,30:00"), "hourly at :00, :30");
     assert_eq!(calendar_words("*-*-* *:00/15:00"), "every 15m");
     assert_eq!(calendar_words("*-*-* 00/6:00:00"), "every 6h");
-    // P1's walk found these three left as written beside the worded rows.
+    // Three shapes that stay as written beside the worded rows.
     assert_eq!(calendar_words("*-*-* 00/6:17"), "every 6h at :17");
     assert_eq!(calendar_words("*-*-* 00/6:17:00"), "every 6h at :17");
     assert_eq!(calendar_words("*-*-* 02/6:00:00"), "every 6h from 02:00");
@@ -580,10 +581,12 @@ fn an_open_red_names_the_triage_and_the_route_fills_after() {
 
 #[test]
 fn a_nightly_hold_counts_its_queued_items_and_the_board_rows_due_that_night() {
-    let row = |state: &str, tags: &[&str]| tasks::Row {
-        state: state.into(),
-        tags: tags.iter().map(|t| t.to_string()).collect(),
-        ..Default::default()
+    let row = |state: &str, tags: &[&str]| {
+        tasks::Row::from(board_feed::Row {
+            state: state.into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            ..Default::default()
+        })
     };
     let f = tasks::Feed {
         rows: vec![
@@ -654,6 +657,31 @@ fn row(kind: &str, name: &str, streak: i32, purpose: &str) -> Schedule {
     r
 }
 
+fn said(s: &Schedules) -> (String, String, crate::view::Tone) {
+    let (rows, t) = crate::table::View::default().summary(&s.rows);
+    let p = super::page::page(s, &rows, t, "");
+    let crate::view::Part::Tiles { tiles } = &p[0].parts[0] else {
+        panic!("no tiles")
+    };
+    let t: Vec<String> = tiles
+        .iter()
+        .map(|t| format!("{} {}", t.label.full(), t.value.full()))
+        .collect();
+    let crate::view::Part::Tiles { tiles: read } = &p[0].parts[1] else {
+        panic!("no CI read tile")
+    };
+    assert_eq!(read[0].label.full(), "CI read");
+    assert_eq!(
+        read[0].tone,
+        crate::view::Tone::warn_if(s.ci_at.is_none(), crate::view::Tone::Plain)
+    );
+    (
+        t.join(", "),
+        read[0].value.full().to_string(),
+        tiles[1].tone,
+    )
+}
+
 #[test]
 fn exceptions_lead_and_the_page_tiles_count_them() {
     let mut quiet = row(TIMER, "quiet", 4, "why");
@@ -679,21 +707,6 @@ fn exceptions_lead_and_the_page_tiles_count_them() {
         ci_at: Some(AT - 600),
         rows,
         ..Schedules::default()
-    };
-    let said = |s: &Schedules| {
-        let (rows, t) = crate::table::View::default().summary(&s.rows);
-        let p = super::page::page(s, &rows, t, "");
-        let crate::view::Part::Tiles { tiles } = &p[0].parts[0] else {
-            panic!("no tiles")
-        };
-        let t: Vec<String> = tiles
-            .iter()
-            .map(|t| format!("{} {}", t.label.full(), t.value.full()))
-            .collect();
-        let crate::view::Part::Line { runs } = &p[0].parts[1] else {
-            panic!("no CI line")
-        };
-        (t.join(", "), runs[0].text.full().to_string(), tiles[1].tone)
     };
     assert_eq!(
         said(&s),
@@ -871,7 +884,7 @@ fn the_tab_reads_back_the_same_so_a_restart_can_load_it() {
 mod the_page {
     use super::super::page::{self, cols, key};
     use super::*;
-    use crate::view::{How, Kind, Part};
+    use crate::view::{How, Kind, Part, Tone};
 
     fn sample() -> Schedules {
         let row = |kind: &str, name: &str, page: &str| Schedule {
@@ -941,7 +954,7 @@ mod the_page {
         let p = build(&s, &key(&s.rows[0]));
         let parts = &p[1].parts;
         assert!(
-            matches!(&parts[0], Part::Line { runs } if runs[0].text.full().starts_with("no purpose written"))
+            matches!(&parts[0], Part::Tiles { tiles } if tiles[0].label.full() == "Purpose" && tiles[0].value.full() == "Missing" && tiles[0].tone == Tone::Warn && tiles[0].sub[0].text.full().starts_with("no purpose written"))
         );
         let runs = parts
             .iter()
@@ -958,7 +971,7 @@ mod the_page {
         let s = sample();
         let p = build(&s, "");
         assert!(
-            matches!(&p[0].parts[2], Part::Line { runs } if runs[0].text.full() == "unread: k8s: prometheus down")
+            matches!(&p[0].parts[2], Part::Tiles { tiles } if tiles[0].label.full() == "Schedule sources" && tiles[0].tone == Tone::Warn && tiles[0].sub[0].text.full() == "unread: k8s: prometheus down")
         );
         let (rows, t) = View::new::<Schedule>("nothing-matches", "", "", "").summary(&s.rows);
         let none = page::page(&s, &rows, t, "");

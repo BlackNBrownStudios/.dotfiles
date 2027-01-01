@@ -37,7 +37,7 @@ pub struct Waits {
 }
 
 /// The row's wait: `live` is live_wait over its processes, `watched` a pgrep loop on a gate in its
-/// transcript (watched_gate), `held` a tail --pid or gh listen under its claude (self_wait).
+/// transcript (watched_gate), `held` a tail --pid or an event_wait under its claude (self_wait).
 ///
 /// plan_mode alone is only a mode: an idle session in it with no plan written is not waiting on
 /// anyone (2026-11-06 hub/dotfiles:1 read NEEDS for an unsent draft). An approval is open only
@@ -58,7 +58,7 @@ pub struct Waits {
 ///
 /// A shell waiting on itself is hung whatever the transcript's open job says: its command line
 /// may read as a gate. A live gate or test process found above outranks it. An event wait (a tail
-/// --pid or a gh event listen on another process) only names a shell the transcript could not
+/// --pid on another process, or event_wait.rs) only names a shell the transcript could not
 /// class: a gate's keeps its own; an ended loop hides none.
 pub fn row_waits(
     r: &WaitRow,
@@ -163,6 +163,8 @@ pub struct Asks {
     pub heavy: bool,
     /// How many of `ids` are parked.
     pub parked: usize,
+    /// How many of `ids`, not parked, a session outside the item filed (outside_of).
+    pub outside: usize,
     /// `<slug>=<ask id>` of each item running here that waits on one of `ids` (asks_waited).
     pub waited: Vec<String>,
 }
@@ -181,7 +183,7 @@ fn ids(text: &str) -> Vec<String> {
 
 /// The row's item (item_of, joined with `solo`, the claudes in its tmux session) and its asks.
 /// Every ask this session filed and nobody answered (`own`), the ones a queue item carries on
-/// included, and its item's earlier sessions' (item_asks): the session may close (bucket), and the
+/// included, and those filed for its item or by its earlier sessions (item_asks): the session may close (bucket), and the
 /// close verdict says whether its window must stay open for the answer (the close step "its own
 /// asks are its only blockers"). `ids` are those still its own, held_asks' too: a live item that
 /// took one over carries it (handed_asks, ar-764), and a doc+ask item's ask is its deliverable,
@@ -212,6 +214,7 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
     let server = r.target.split('/').next().unwrap_or("");
     let pane = format!("{server}/{}", r.pane);
     let heavy = r.local && !r.pane.is_empty() && crate::text::records(&p.heavy).any(|l| l == pane);
+    let ran = item.clone(); // the handoff below rewrites `item` to moved:, which names no runs
     if let Some(line) = items::handoff_of(&p.hand, &item, asks, home) {
         let (ask, doc) = line.split_once('\t').unwrap_or((&line, ""));
         if !ask.is_empty() {
@@ -223,6 +226,7 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
         }
     }
     let parked = facts::parked_of(&p.pending, &ids.join(","));
+    let outside = facts::outside_of(&p.pending, &p.live, &ran, r.sid, &ids);
     let waited = facts::asks_waited(&p.pending, &p.live, &item, &ids);
     Asks {
         item,
@@ -230,6 +234,7 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
         ids,
         heavy,
         parked,
+        outside,
         waited,
     }
 }
@@ -536,6 +541,7 @@ mod tests {
             "H1 is handed on; sorted, each once"
         );
         assert_eq!((a.own, a.parked, a.heavy), (5, 1, true));
+        assert_eq!(a.outside, 1, "T1, which sid-x filed");
         assert_eq!(a.waited, ["it=A1"], "a run of its own posted it");
         let mut r = ask_row();
         r.local = false;
@@ -561,6 +567,10 @@ mod tests {
         assert_eq!(a.item, "moved:it handed off its doc report.md and ask D1");
         assert_eq!(a.ids, ["A1", "O1", "T1"]);
         assert_eq!(a.own, 5, "the count of its own asks keeps the handed one");
+        // O1 unparked is still its earlier run's ask, never an outside one: only T1 is
+        p.pending = p.pending.replace("2999-01-01T00:00:00Z", "");
+        let a = row_asks(&p, &ask_row(), &s.0.join("asks"), "", "/home/x");
+        assert_eq!((a.ids.len(), a.parked, a.outside), (3, 0, 1));
     }
 
     #[test]

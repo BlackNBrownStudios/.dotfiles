@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use super::ctx::{cut, git, has_word, piped, run, text, word, Ctx};
 use super::{die, fail, Gate, Stop};
 use crate::ancestry::adds_only_merges;
-use crate::dispatch::validate::validate_slug;
+use crate::dispatch::stage::validate_slug;
 use crate::land::plumb::lastline;
 use crate::land::verdict::body_mark;
 use crate::queue::store::ACTIVE;
@@ -111,16 +111,20 @@ pub fn own_validate(c: &Ctx) -> Option<String> {
 /// The newest filed of ALL whose name starts with PREFIX and that reviews OURS; a bare PR number (pr_ref has no repo)
 /// matches by number.
 fn filed_for(all: &[Value], prefix: &str, ours: &str) -> String {
-    let bare = !ours.is_empty() && ours.bytes().all(|b| b.is_ascii_digit());
-    let matches = |it: &&Value| {
-        let pr = text(it, "review_pr").to_lowercase();
-        text(it, "slug").starts_with(prefix)
-            && (pr == ours || bare && pr.ends_with(&format!("#{ours}")))
-    };
+    let matches =
+        |it: &&Value| text(it, "slug").starts_with(prefix) && reviews(&text(it, "review_pr"), ours);
     all.iter()
         .filter(matches)
         .max_by_key(|it| text(it, "queued"))
         .map_or_else(String::new, |it| text(it, "slug"))
+}
+
+/// The PR a validate item records, REVIEW_PR, is OURS (lowercase); a bare PR number (pr_ref has no repo) matches by
+/// number.
+pub fn reviews(review_pr: &str, ours: &str) -> bool {
+    let pr = review_pr.to_lowercase();
+    let bare = !ours.is_empty() && ours.bytes().all(|b| b.is_ascii_digit());
+    pr == ours || bare && pr.ends_with(&format!("#{ours}"))
 }
 
 /// The head that would merge is SHA, or adds to it nothing but merges of the base that leave SHA's diff as it was
@@ -283,7 +287,7 @@ fn verdict_sha(c: &Ctx, vslug: &str, head: &str) -> Gate<String> {
 /// also takes the PR out of its base's merge queue and clears its auto-merge (`pr-dequeue --failed-by`, whose doc says
 /// why), then sends the author item back to the queue with the findings and stops, the PR left open; a pass goes on to
 /// land, where validate reads the status back. skip-guard denies posting that status any other way. POLL is QUEUE_POLL.
-pub fn verdict(c: &mut Ctx, poll: u64) -> Gate {
+pub fn verdict(c: &mut Ctx, poll: u64, def: &agent_core::factory::Factory) -> Gate {
     if c.verdict.is_empty() {
         return Ok(());
     }
@@ -336,10 +340,25 @@ pub fn verdict(c: &mut Ctx, poll: u64) -> Gate {
         eprintln!("validate: could not record the verdict on {vslug}");
     }
     println!("validate: posted {review} {verdict} on {at} for {vslug}");
-    if verdict != "fail" {
-        return Ok(());
+    verdict_route(c, def, &vslug, at, poll)
+}
+
+fn verdict_route(
+    c: &Ctx,
+    def: &agent_core::factory::Factory,
+    vslug: &str,
+    at: &str,
+    poll: u64,
+) -> Gate {
+    if c.verdict != "fail" {
+        return super::stage::after_review(c, def);
     }
-    failed(c, &vslug, at, poll)
+    let next = super::stage::advance(c, def, agent_core::factory::REVIEW, "fail")?;
+    let resume = match next {
+        crate::dispatch::stage_finish::Next::Resume(stage) => Some(stage),
+        _ => None,
+    };
+    failed(c, vslug, at, poll, def, resume.as_deref())
 }
 
 /// The live item that owns the PR over the author item, by agent-queue's one owner rule (owner-check --twin,
@@ -389,10 +408,34 @@ fn dequeue(c: &Ctx, vslug: &str, poll: u64) -> String {
     }
 }
 
+/// Note the findings on the owner, and when `stage` names the author's stage, resume it as a reject.
+fn send_back(
+    c: &Ctx,
+    item: &str,
+    note: &str,
+    def: &agent_core::factory::Factory,
+    stage: Option<&str>,
+) -> Result<(), String> {
+    // The dequeue before this is the verdict's, not a person's hold on the PR (dispatch/queued.rs standing).
+    let ours = format!("dequeued={}", c.head);
+    c.aq_do(&["set", item, note, &ours])?;
+    match stage {
+        Some(stage) => crate::dispatch::stage_finish::resume(item, def, stage, Some("reject")),
+        None => Ok(()),
+    }
+}
+
 /// The PR out of the merge queue, its owner back in the queue with the findings, and the landing stopped: the author
 /// item, else the item that owns the PR over it (pr_owner_over), sent back only from review, so one author works the
 /// findings.
-fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
+fn failed(
+    c: &Ctx,
+    vslug: &str,
+    at: &str,
+    poll: u64,
+    def: &agent_core::factory::Factory,
+    stage: Option<&str>,
+) -> Gate {
     let pr = &c.pr;
     let left = dequeue(c, vslug, poll);
     let left_note = if left.is_empty() {
@@ -411,11 +454,8 @@ fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
     );
     let (item, requeue) = findings_owner(c);
     let item = &item;
-    let mut back = c.aq_do(&["set", item, &note]);
-    if requeue {
-        back = back.and_then(|()| c.aq_do(&["move", item, "queued", "--cause", "reject"]));
-    }
-    if let Err(e) = back {
+    let requeue = requeue && stage.is_some();
+    if let Err(e) = send_back(c, item, &note, def, stage.filter(|_| requeue)) {
         // gate: al-verdict-gate
         return fail(
             "validate",

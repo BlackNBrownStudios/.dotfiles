@@ -5,14 +5,14 @@
 use agent_core::factory::{Factory, Facts, Route, WorkLevel, DONE, LAND, LAND_READY, REVIEW};
 
 use super::ctx::{cut, git, last, text, Ctx};
-use super::review::{self, covers, head_of, live, own_validate, reread, worked_item};
+use super::review::{self, covers, head_of, live, own_validate, reread, reviews, worked_item};
 use super::{fail, Gate, Stop};
 use crate::ancestry::{is_ancestor, merges_clean};
-use crate::dispatch::validate::{validate_slug, verb};
+use crate::dispatch::stage::{validate_slug, verb, worker_slug};
 use crate::judge;
 use crate::kept::Tool;
 use crate::land::protected::Ask;
-use crate::land::verdict::{hold, marked, Hold};
+use crate::land::verdict::{hold_by, marked, By, Hold};
 use fleet_base::json::Value;
 
 /// `fleet-dispatch validate`, which files the validate item and starts its session.
@@ -29,6 +29,12 @@ pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
     let Some(why) = why else {
         return Ok(());
     };
+    let target = route(c, def, &mut facts, &mut Seen::default())?
+        .stage
+        .clone();
+    if target != REVIEW {
+        return other_worker(c, def, &target, &why, &facts);
+    }
     claim(c)?;
     let pr = c.pr.clone();
     let Some(vslug) = own_validate(c) else {
@@ -48,6 +54,7 @@ pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
         };
         if let Posted::Verdict(v) = got {
             judged(c, &vslug, vit, &v, &why)?;
+            super::stage::after_review(c, def)?;
             return passed(c, def, &mut facts);
         }
         if live(vit) {
@@ -67,11 +74,23 @@ pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
         }
     }
     let vslug = validate_slug(&c.item, &c.head);
-    if let Err(e) = file(c, &vslug, &why) {
+    if let Err(e) = file(c, &vslug, &why, REVIEW, &facts) {
         // gate: al-validate-gate
         return fail("validate", format!("#{pr} needs a second agent's review ({why}), and its validate item could not be filed: {e}"));
     }
     wait(c, &format!("#{pr} needs a second agent's review ({why}), so it merges only on a pass: queued {vslug}, whose session reviews it and lands it on a pass"))
+}
+
+fn other_worker(c: &Ctx, def: &Factory, target: &str, why: &str, facts: &Facts) -> Gate {
+    if super::stage::continue_workers(c, def)? {
+        return Ok(());
+    }
+    let slug = worker_slug(target, &c.item, &c.head);
+    file(c, &slug, why, target, facts).or_else(|e| fail("stage", e))?;
+    wait(
+        c,
+        &format!("#{} waits on factory stage {target}: {slug}", c.pr),
+    )
 }
 
 /// Why this PR waits on a second agent, by the land rule a ready head the review has not passed takes; None, said,
@@ -140,7 +159,7 @@ fn why(c: &Ctx, def: &Factory) -> Gate<(Option<String>, Facts)> {
 /// A rule that lands an unproven run with no review: refused, so a definition that names no rule for `unproven`
 /// fails closed rather than landing a free model's work unread.
 fn lands_unproven(rule: &Route, facts: &Facts) -> bool {
-    rule.stage == DONE && facts.unproven == Some(true) && facts.reviewed != Some(true)
+    rule.stage != REVIEW && facts.unproven == Some(true) && facts.reviewed != Some(true)
 }
 
 /// What a rule read that the landing reads only when a rule names it: the label gate-guard names, when the PR has it.
@@ -169,10 +188,6 @@ fn route<'a>(c: &Ctx, def: &'a Factory, facts: &mut Facts, seen: &mut Seen) -> G
         if lands_unproven(r, facts) {
             // gate: al-validate-gate
             return fail("validate", format!("#{pr} is the run of a free model model-lane has not promoted for its class ({}), and no land rule in the factory definition sends it to review", c.of("trainee")));
-        }
-        if r.stage != DONE && r.stage != REVIEW {
-            // gate: al-validate-gate
-            return fail("validate", format!("the factory definition's land rules send #{pr} to {}, a stage agent-land does not run", r.stage));
         }
         return Ok(r);
     }
@@ -349,9 +364,10 @@ fn judged(c: &Ctx, vslug: &str, vit: &Value, verdict: &Verdict, why: &str) -> Ga
 }
 
 /// Files the validate item for this head and points the author item's validate: at it.
-fn file(c: &Ctx, vslug: &str, why: &str) -> Result<(), String> {
+fn file(c: &Ctx, vslug: &str, why: &str, target: &str, facts: &Facts) -> Result<(), String> {
     let mut args = vec!["validate", &c.item, "--pr", &c.pr_ref, "--head", &c.head];
-    args.extend(["--why", why]);
+    let facts = facts.json()?;
+    args.extend(["--why", why, "--stage", target, "--facts", &facts]);
     if !c.fj.is_empty() {
         args.extend(["--forgejo", &c.fj]);
     }
@@ -364,7 +380,11 @@ fn file(c: &Ctx, vslug: &str, why: &str) -> Result<(), String> {
     if r.rc != 0 {
         return Err(last(&r));
     }
-    c.aq_do(&["set", &c.item, &format!("validate={vslug}")])
+    if target == REVIEW {
+        c.aq_do(&["set", &c.item, &format!("validate={vslug}")])
+    } else {
+        c.aq_do(&["set", &c.item, &format!("factory_next={vslug}")])
+    }
 }
 
 /// Exit 5 with the author's running item parked in review/, where it waits on the validate item's verdict, as
@@ -394,9 +414,17 @@ fn say_merged_by_hand(c: &Ctx, vslug: &str) {
     }
 }
 
-/// Whether the fail VSLUG posted on SHA holds on HEAD, which `covers` already read as SHA plus git's own merges of the
-/// base alone. A fail on the body alone holds while the body reads as it did.
+/// Whether the fail on SHA, VSLUG's head, holds on HEAD, which `covers` already read as SHA plus git's own merges of the
+/// base alone. A fail on the body alone holds while the body reads as it did; one a review of another PR posted holds
+/// only while HEAD is SHA itself.
 fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Gate<Posted> {
+    let by = by(
+        &desc,
+        vslug,
+        &text(vit, "review_pr"),
+        &c.pr_ref.to_lowercase(),
+        c.head.starts_with(head_of(vslug)),
+    );
     let body = if marked(&desc) {
         review::body_now(c).or_else(|e| {
             // gate: al-validate-gate
@@ -411,9 +439,15 @@ fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Ga
     } else {
         String::new()
     };
-    let fix = match hold(&desc, &body) {
+    let fix = match hold_by(&desc, &body, by) {
         Hold::Holds => "a new head",
         Hold::HoldsBody => "an edit of the PR body (or a new head)",
+        Hold::Moved => {
+            println!("validate: the fail on {} came from a review of another PR, and #{} moved on (head {}), so it no longer holds", cut(&sha), c.pr, cut(&c.head));
+            // Its item ruled on that other PR and gives way to a new one; ours with no verdict yet still reviews this PR.
+            let gone = text(vit, "verdict") == "fail";
+            return Ok(if gone { Posted::Stale } else { Posted::None });
+        }
         Hold::Edited => {
             println!("validate: #{}'s body changed since {vslug} failed it, so a new validate item reviews it", c.pr);
             // A reviewer that has ruled will not look again: its item, when not closed yet, is dropped like an older
@@ -431,9 +465,48 @@ fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Ga
     }))
 }
 
+/// Whose review posted the fail DESC on VSLUG's head: another PR's when the status names another validate item (a commit
+/// two PRs share) or VSLUG records a REVIEW_PR other than OURS. EXACT: the head that would merge is that commit.
+fn by(desc: &str, vslug: &str, review_pr: &str, ours: &str, exact: bool) -> By {
+    // One that names no item at all is not read as another PR's: it stays as `hold` reads it.
+    let other = desc.split_once(": ").is_some_and(|(slug, _)| slug != vslug);
+    if other || !review_pr.is_empty() && !reviews(review_pr, ours) {
+        return By::OtherPr { exact };
+    }
+    By::Ours
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fail_is_another_prs_when_it_names_another_item_or_pr() {
+        let (ours, vslug) = ("o/r#5", "validate-a-01234567");
+        let mine = format!("{vslug}: missing test");
+        assert_eq!(by(&mine, vslug, "o/r#5", ours, false), By::Ours);
+        assert_eq!(by(&mine, vslug, "", ours, false), By::Ours);
+        let theirs = "validate-b-89abcdef: missing test";
+        assert_eq!(
+            by(theirs, vslug, "o/r#5", ours, false),
+            By::OtherPr { exact: false }
+        );
+        assert_eq!(
+            by(&mine, vslug, "o/mirror#5", ours, true),
+            By::OtherPr { exact: true }
+        );
+        // NEGATIVE CONTROL: a fail that names no item keeps holding as before
+        assert_eq!(by("missing test", vslug, "o/r#5", ours, false), By::Ours);
+        // a merge-only head no longer carries another PR's fail, where it still carries this PR's own
+        assert_eq!(
+            hold_by(theirs, "", by(theirs, vslug, "o/r#5", ours, false)),
+            Hold::Moved
+        );
+        assert_eq!(
+            hold_by(&mine, "", by(&mine, vslug, "o/r#5", ours, false)),
+            Hold::Holds
+        );
+    }
 
     fn to(stage: &str) -> Route {
         Route {
@@ -451,6 +524,7 @@ mod tests {
             ..Facts::default()
         };
         assert!(lands_unproven(&to(DONE), &on(Some(true), Some(false))));
+        assert!(lands_unproven(&to("audit"), &on(Some(true), Some(false))));
         // NEGATIVE CONTROL: to review, after a pass, a promoted run, or an unread fact, it is no hit
         assert!(!lands_unproven(&to(REVIEW), &on(Some(true), Some(false))));
         assert!(!lands_unproven(&to(DONE), &on(Some(true), Some(true))));

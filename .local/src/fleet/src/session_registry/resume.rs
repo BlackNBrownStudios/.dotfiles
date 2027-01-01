@@ -9,16 +9,6 @@ use std::process::{Command, Stdio};
 /// How many parents up from a Claude process its pane's shell is looked for.
 const PANE_DEPTH: usize = 8; // mechanism: claude sits a few processes under the pane's shell
 
-/// The parent of `pid`, read off status(5): stat's field 4 shifts when the comm has a space.
-fn ppid_of(pid: &str) -> String {
-    std::fs::read_to_string(format!("/proc/{pid}/status"))
-        .unwrap_or_default()
-        .lines()
-        .find_map(|l| l.strip_prefix("PPid:"))
-        .map(|p| p.trim().to_string())
-        .unwrap_or_default()
-}
-
 /// `pane_pid session:window pane_id` of every pane of this tmux server; None outside tmux.
 fn panes() -> Option<String> {
     crate::env_set("TMUX")?;
@@ -50,7 +40,7 @@ fn pane_of_pid(panes: &str, pid: &str) -> Option<(usize, String, String)> {
         }) {
             return Some(hit);
         }
-        p = ppid_of(&p);
+        p = crate::procs::ppid_of(std::path::Path::new("/proc"), &p).unwrap_or_default();
     }
     None
 }
@@ -83,7 +73,7 @@ pub(crate) fn session_window(id: &str) -> Option<String> {
 pub(super) fn tmux(args: &[&str]) -> bool {
     let mut cmd = Command::new("tmux");
     cmd.args(args).stderr(Stdio::null());
-    fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut cmd)
 }
 
 /// A window running `claude-acct run -r <id>`, in the world and session `dir` belongs to, then
@@ -134,7 +124,7 @@ fn open_window(id: &str, dir: &str) -> bool {
     }
     let mut cmd = Command::new("tmx");
     cmd.args(["goto", &world, &name]);
-    fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut cmd)
 }
 
 /// Whether session `id` may be running, said on stderr, read straight off the registry: live()

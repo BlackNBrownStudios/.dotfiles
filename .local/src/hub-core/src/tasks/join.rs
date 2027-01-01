@@ -1,4 +1,4 @@
-//! One task row across the whole flow (ar-8177, epic ar-7961, phase 1): [`all`] reads the
+//! One task row across the whole flow: [`all`] reads the
 //! three stores, each through the reader that owns it, and emits one [`Row`] per piece of work, so
 //! a view is a filter of this one list. It is a read projection: the inbox, the sheets and the
 //! queue keep their stores and writers.
@@ -13,6 +13,7 @@
 //! A done item with no board row and no `finished:` stamp has no day to say it finished today, so it
 //! is left out.
 
+use agent_core::board_feed;
 use std::collections::HashMap;
 
 use super::{Feed, Row};
@@ -20,6 +21,7 @@ use crate::display::Shown;
 use crate::intake_review::Line;
 use crate::queue::{Candidate, Item, State};
 use agent_core::board_count::{row_key, OFF_BOARD, STARTED};
+use fleet_base::clock;
 
 /// The label vocabulary of a task, one name each, as a query key (`stage:running`): the columns
 /// `tasks::Row` answers that name a label. Any other tag stays `tag:<x>`.
@@ -92,9 +94,9 @@ fn by_row(items: &[Item]) -> HashMap<(String, String), &Item> {
 
 fn put_item(r: &mut Row, i: &Item) {
     r.queue_item = Some(i.slug.clone());
-    if r.tags.is_empty() {
+    if r.wire.tags.is_empty() {
         // An item with no board row keeps its tags on the item (`tags:night`), not on a line.
-        r.tags = i.tag_list().map(str::to_string).collect();
+        r.wire.tags = i.tag_list().map(str::to_string).collect();
     }
     r.session = i.session.clone().filter(|s| !s.is_empty());
     r.pr = i.pr.clone().filter(|s| !s.is_empty());
@@ -104,17 +106,13 @@ fn put_item(r: &mut Row, i: &Item) {
     r.plan = i.plan_label.as_ref().map(|p| p.full().to_string());
     r.cost = i.cost();
     r.unproven = i.unproven();
-    r.lands = i.lands_word(chrono::Utc::now().timestamp());
+    r.lands = i.lands_word(agent_core::now());
     if let Some((label, url)) = i.pr_link() {
         r.pr_ref = Some(label);
         r.pr_url = url;
     }
     if i.state == State::Done {
-        r.finished = i.finished_at().map(|t| {
-            t.with_timezone(&chrono::Local)
-                .format("%Y-%m-%dT%H:%M")
-                .to_string()
-        });
+        r.finished = i.finished_at().map(clock::local_minute);
         r.status = Some(
             i.status
                 .clone()
@@ -126,14 +124,15 @@ fn put_item(r: &mut Row, i: &Item) {
 
 /// A closed row's item is attached for its facts only; a live item also sets the stage.
 fn join_row(mut r: Row, by: &HashMap<(String, String), &Item>) -> Row {
-    r.stage = if r.state == "done" { "done" } else { "backlog" }.into();
-    let key = match (r.project.as_deref(), r.id.as_deref()) {
+    let done = r.wire.state == "done";
+    r.stage = if done { "done" } else { "backlog" }.into();
+    let key = match (r.wire.project.as_deref(), r.wire.id.as_deref()) {
         (Some(p), Some(id)) => row_key(p, id),
         _ => return r,
     };
     if let Some(i) = by.get(&key) {
         let live = i.state != State::Done;
-        if live || r.state == "done" {
+        if live || done {
             put_item(&mut r, i);
         }
         if live {
@@ -149,7 +148,7 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     if r.stage != "backlog" {
         return;
     }
-    let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) else {
+    let (Some(p), Some(id)) = (r.wire.project.as_deref(), r.wire.id.as_deref()) else {
         return;
     };
     if let Some(c) = cands.get(&row_key(p, id)) {
@@ -161,15 +160,18 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
 /// TUI's backlog fold).
 pub fn candidate_row(c: &Candidate) -> Row {
     let mut r = Row {
-        profile: c.profile.clone(),
-        project: Some(c.project.clone()).filter(|p| !p.is_empty()),
-        owner: Some(c.owner.clone()).filter(|o| !o.is_empty()),
-        id: Some(c.key.clone()).filter(|k| !k.is_empty()),
+        wire: board_feed::Row {
+            profile: c.profile.clone(),
+            project: Some(c.project.clone()).filter(|p| !p.is_empty()),
+            owner: Some(c.owner.clone()).filter(|o| !o.is_empty()),
+            id: Some(c.key.clone()).filter(|k| !k.is_empty()),
+            priority: c.priority.clone(),
+            raw: c.raw_line.clone(),
+            state: "open".into(),
+            ..Default::default()
+        },
         title: Shown::title(&c.title()),
-        priority: c.priority.clone(),
-        raw_line: c.raw_line.clone(),
         stage: "backlog".into(),
-        state: "open".into(),
         ..Row::default()
     };
     ranked(&mut r, c);
@@ -189,35 +191,37 @@ fn ranked(r: &mut Row, c: &Candidate) {
 }
 
 /// A queue item with no line on the board, as a row of its own. A row id it names (`row:`) is kept
-/// as the row's `id` when the feed no longer lists that row, so its key stays the row's.
+/// as the row's `id` when the feed does not list that row, so its key stays the row's.
 fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
     let mut r = Row {
-        profile: profiles
-            .get(&i.project.to_lowercase())
-            .cloned()
-            .unwrap_or_default(),
-        project: Some(i.project.clone()).filter(|p| !p.is_empty()),
-        owner: Some("agent".into()),
-        // The item's own type, else the one its task led with (`fix(hub): ...`).
-        r#type: i
-            .kind
-            .clone()
-            .filter(|k| !k.is_empty())
-            .or_else(|| crate::text::clean(&i.item_text).kind),
-        area: i.area.clone(),
-        state: state_of(i.state).into(),
-        priority: i.priority.clone(),
-        size: i.size.clone(),
-        id: i.board_row().map(|(_, id)| id.to_string()),
-        row_text: i.item_text.clone(),
+        wire: board_feed::Row {
+            profile: profiles
+                .get(&i.project.to_lowercase())
+                .cloned()
+                .unwrap_or_default(),
+            project: Some(i.project.clone()).filter(|p| !p.is_empty()),
+            owner: Some("agent".into()),
+            // The item's own type, else the one its task led with (`fix(hub): ...`).
+            r#type: i
+                .kind
+                .clone()
+                .filter(|k| !k.is_empty())
+                .or_else(|| crate::text::clean(&i.item_text).kind),
+            area: i.area.clone(),
+            state: state_of(i.state).into(),
+            priority: i.priority.clone(),
+            size: i.size.clone(),
+            id: i.board_row().map(|(_, id)| id.to_string()),
+            text: i.item_text.clone(),
+            // The day it finished, local as the feed's `today`: what `done`'s preset matches.
+            closed: i
+                .finished_at()
+                .filter(|_| i.state == State::Done)
+                .map(clock::local_day),
+            ..Default::default()
+        },
         stage: stage_of(i).into(),
         title: Shown::name(&i.title()),
-        // The day it finished, local as the feed's `today`: what `done`'s preset matches.
-        closed: i.finished_at().filter(|_| i.state == State::Done).map(|t| {
-            t.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d")
-                .to_string()
-        }),
         ..Row::default()
     };
     put_item(&mut r, i);
@@ -225,20 +229,20 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
 }
 
 fn line_row(l: &Line) -> Row {
-    let day = l
-        .since
-        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-        .map(|t| t.format("%Y-%m-%d").to_string());
+    let day = l.since.map(|t| clock::day_of(t.div_euclid(86_400)));
     Row {
-        profile: l.profile.clone(),
-        project: l.owner.as_ref().map(|_| l.from.clone()),
-        owner: l.owner.clone(),
-        state: "open".into(),
-        row_text: l.text.full().to_string(),
-        raw_line: l.raw_line.clone(),
+        wire: board_feed::Row {
+            profile: l.profile.clone(),
+            project: l.owner.as_ref().map(|_| l.from.clone()),
+            owner: l.owner.clone(),
+            state: "open".into(),
+            text: l.text.full().to_string(),
+            raw: l.raw_line.clone(),
+            since: day,
+            ..Default::default()
+        },
         stage: "inbox".into(),
         source: Some(l.source.to_string()),
-        since: day,
         hold: l.held.clone(),
         answer: l.says.clone(),
         title: Shown::title(l.text.full()),
@@ -265,7 +269,7 @@ pub fn all(src: &Sources) -> Vec<Row> {
     let mut rows: Vec<Row> = src.inbox.iter().map(line_row).collect();
     let mut held: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     for r in src.feed.rows.iter().chain(&src.feed.done) {
-        if let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) {
+        if let (Some(p), Some(id)) = (r.wire.project.as_deref(), r.wire.id.as_deref()) {
             held.insert(row_key(p, id));
         }
         let mut row = join_row(r.clone(), &by);
@@ -281,10 +285,7 @@ pub fn all(src: &Sources) -> Vec<Row> {
                 continue;
             }
         }
-        if i.state == State::Done
-            && i.finished_at()
-                .is_none_or(|t| t.timestamp() < src.done_since)
-        {
+        if i.state == State::Done && i.finished_at().is_none_or(|t| t < src.done_since) {
             continue;
         }
         rows.push(item_row(i, &profiles));
@@ -307,7 +308,7 @@ pub fn finished(items: &[Item]) -> Vec<Row> {
 
 /// The pipeline states that list tasks, each with a [`preset`], plus `active`, the work in
 /// progress across them ([`ACTIVE`]): Flow's chip for it is no pipeline state, so no rail node
-/// reads its count (ar-8550).
+/// reads its count.
 pub const PRESET_STAGES: [&str; 8] = [
     "inbox", "backlog", "queued", HELD, "running", "review", "done", "active",
 ];
@@ -321,7 +322,7 @@ pub const ACTIVE: [&str; 4] = ["queued", HELD, "running", "review"];
 
 /// The states whose rail count is one figure every surface reads, never their table's total: done
 /// (`Queue::done_today`) and the inbox and the agent board (the board feed's two counts,
-/// `flow::Board`), so [`stage_counts`] leaves them out (`flow::Ctx::sourced`, ar-8396, ar-8423).
+/// `flow::Board`), so [`stage_counts`] leaves them out (`flow::Ctx::sourced`).
 pub const SOURCED: [&str; 3] = ["inbox", "backlog", "done"];
 
 /// The query a stage's list is: Flow's table for that state reads `/api/tasks/<stage>`, the rail
@@ -343,7 +344,7 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
 /// Each queue stage's count, its [`preset`]'s rows on the list's first chip: the rail's numbers,
 /// so a count and the list it opens never disagree. Done, the inbox and the backlog read the one
 /// figure every surface shows (`flow::Ctx::sourced`), while their lists move after it, so they
-/// have none here (ar-8396, ar-8423).
+/// have none here.
 pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<String, u64> {
     use crate::table::View;
     PRESET_STAGES
@@ -416,22 +417,20 @@ mod tests {
     const MIDNIGHT: &str = "2026-12-07T00:00:00Z";
 
     fn midnight() -> i64 {
-        chrono::DateTime::parse_from_rfc3339(MIDNIGHT)
-            .unwrap()
-            .timestamp()
+        crate::fleet::ts(MIDNIGHT).unwrap()
     }
 
     fn board(id: &str, state: &str) -> Row {
-        Row {
+        Row::from(board_feed::Row {
             profile: "bnb".into(),
             project: Some("dotfiles".into()),
             owner: Some("agent".into()),
             state: state.into(),
             id: Some(id.into()),
-            row_text: format!("fix(x): {id}"),
-            raw_line: format!("- [ ] {id}"),
-            ..Row::default()
-        }
+            text: format!("fix(x): {id}"),
+            raw: format!("- [ ] {id}"),
+            ..Default::default()
+        })
     }
 
     fn item(slug: &str, state: State, row: Option<&str>) -> Item {
@@ -543,7 +542,7 @@ mod tests {
     #[test]
     fn a_closed_row_is_done_and_takes_its_done_items_facts() {
         let mut closed = board("ar-9", "done");
-        closed.closed = Some("2026-12-06".into());
+        closed.wire.closed = Some("2026-12-06".into());
         let f = feed(vec![], vec![closed]);
         let mut d = item("old", State::Done, Some("ar-9"));
         d.pr = Some("77".into());
@@ -569,10 +568,9 @@ mod tests {
     /// and a human row handed to the agent (`notes ptask owner <id> agent`) is in the AI backlog.
     #[test]
     fn an_item_wired_to_its_task_and_a_task_sent_to_the_ai_lane_read_back() {
-        let human = Row {
-            owner: Some("human".into()),
-            ..board("hm-1", "open")
-        };
+        let mut human = board("hm-1", "open");
+        human.wire.owner = Some("human".into());
+
         let backlog = |rows: &[Row]| -> Vec<String> {
             let q = preset("backlog", "2026-12-07").unwrap();
             View::new::<Row>(&q, "", "", "")
@@ -601,7 +599,10 @@ mod tests {
             ..solo
         };
         let sent = Row {
-            owner: Some("agent".into()),
+            wire: board_feed::Row {
+                owner: Some("agent".into()),
+                ..human.wire
+            },
             ..human
         };
         let after = run(
@@ -637,13 +638,20 @@ mod tests {
         let rows = run(&f, &[running], &[], &[]);
         let r = stage(&rows, "solo");
         assert_eq!(r.stage, "running");
-        assert_eq!((r.state.as_str(), r.who()), ("doing", "agent"));
-        assert_eq!(r.profile, "bnb", "the profile its project is listed under");
+        assert_eq!((r.wire.state.as_str(), r.who()), ("doing", "agent"));
         assert_eq!(
-            (r.r#type.as_deref(), r.area.as_deref(), r.priority.as_str()),
+            r.wire.profile, "bnb",
+            "the profile its project is listed under"
+        );
+        assert_eq!(
+            (
+                r.wire.r#type.as_deref(),
+                r.wire.area.as_deref(),
+                r.wire.priority.as_str()
+            ),
             (Some("fix"), Some("ci"), "high")
         );
-        assert_eq!(r.id, None);
+        assert_eq!(r.wire.id, None);
     }
 
     #[test]
@@ -678,7 +686,7 @@ mod tests {
         });
         let r = stage(&all_done, "shipped");
         assert_eq!(
-            r.r#type.as_deref(),
+            r.wire.r#type.as_deref(),
             Some("fix"),
             "the type its task led with"
         );
@@ -692,7 +700,7 @@ mod tests {
         );
         let day = r.done_at().expect("a finished item says when");
         assert_eq!(day.len(), "2026-12-03T08:30".len());
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        let today = agent_core::day::new(2026, 12, 9).unwrap();
         assert!(Window::parse("", today).keeps_at(true, Some("2026-12-04T00:00")));
         assert!(!Window::parse("", today).keeps_at(true, Some("2026-12-01T00:00")));
         assert!(Window::parse("30d", today).keeps_at(true, Some("2026-12-01T00:00")));
@@ -744,12 +752,12 @@ mod tests {
         let rows = run(&f, &[], &[l, line("- from the outbox")], &[]);
         let a = stage(&rows, "dotfiles:- fix the thing");
         assert_eq!(a.stage, "inbox");
-        assert_eq!(a.profile, "home");
-        assert_eq!(a.project.as_deref(), Some("dotfiles"));
+        assert_eq!(a.wire.profile, "home");
+        assert_eq!(a.wire.project.as_deref(), Some("dotfiles"));
         assert_eq!(a.who(), "human");
         assert_eq!(a.source.as_deref(), Some("capture"));
-        assert_eq!(a.since.as_deref(), Some("2026-12-07"));
-        assert_eq!(stage(&rows, "outbox:- from the outbox").project, None);
+        assert_eq!(a.wire.since.as_deref(), Some("2026-12-07"));
+        assert_eq!(stage(&rows, "outbox:- from the outbox").wire.project, None);
     }
 
     #[test]

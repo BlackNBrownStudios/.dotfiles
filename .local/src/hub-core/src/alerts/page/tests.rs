@@ -286,8 +286,14 @@ fn history_shows_the_spool_and_its_flush_only_where_the_spool_is_read() {
     let p = page(&a, &o);
     let s = section(&p, "history");
     let said = texts(s);
-    assert_eq!(said[0], "2 pages waiting for ntfy");
-    assert!(said[1].starts_with("+4 older on "), "{said:?}");
+    let Part::Tiles { tiles } = &s.parts[0] else {
+        panic!("pending pages tile")
+    };
+    assert_eq!(
+        (tiles[0].label.full(), tiles[0].value.full(), tiles[0].tone),
+        ("Waiting for ntfy", "2", Tone::Warn)
+    );
+    assert!(said[0].starts_with("+4 older on "), "{said:?}");
     assert_eq!((ctls(s)[0].ctl, ctls(s)[0].count), ("flush", Some(2)));
     let t = tables(s);
     assert_eq!((t[0].id, t[0].rows.len()), ("al-p", 2));
@@ -475,20 +481,25 @@ fn a_red_ntfy_line_tones_health_though_every_chip_is_green() {
 }
 
 /// alerts.js reads a control's `pr`, `count` and `hold.{paused,held,can}` by name, so a renamed
-/// field fails here and not as a dead button.
+/// field fails here and not as a dead button. A flag that is off is left out, and it reads that
+/// as false.
 #[test]
 fn a_control_sends_the_fields_alerts_js_reads() {
-    let hold = Ctl {
-        hold: Some(WatchHold {
-            paused: true,
-            held: false,
-            can: true,
-        }),
-        ..Ctl::new("watch-hold", "nightly")
+    let sent = |paused, held, can| {
+        let hold = Some(WatchHold { paused, held, can });
+        serde_json::to_value(Ctl {
+            hold,
+            ..Ctl::new("watch-hold", "nightly")
+        })
+        .unwrap()
     };
     assert_eq!(
-        serde_json::to_value(&hold).unwrap(),
-        serde_json::json!({"ctl": "watch-hold", "target": "nightly", "hold": {"paused": true, "held": false, "can": true}})
+        sent(true, true, true),
+        serde_json::json!({"ctl": "watch-hold", "target": "nightly", "hold": {"paused": true, "held": true, "can": true}})
+    );
+    assert_eq!(
+        sent(false, false, false),
+        serde_json::json!({"ctl": "watch-hold", "target": "nightly", "hold": {}})
     );
     let flush = Ctl {
         count: Some(2),

@@ -52,8 +52,8 @@ fn untagged_or_missed(o: &Value, missed: &[String]) -> bool {
 }
 
 /// Marks each line a session's or a `#plan` line. A key fleet-bench files a red row by is filed
-/// as written, never retitled by the model, so triage_retire closes the row by that title once its
-/// red clears (ar-8344).
+/// as written, never retitled by the model, so fleet-triage's retire (src/triage/retire.rs) closes the row by that title once its
+/// red clears.
 fn mark_lines(all: &mut [Line]) {
     let session = Ere::new(SESSION_RE);
     let plan = Ere::icase("(^|[[:space:]])#plan([[:space:]]|$)");
@@ -154,7 +154,7 @@ impl Pass {
         // A `#ask` or `#investigate` line is a question, not work: it is answered and leaves the outbox.
         let ok = !self.only.is_empty() || self.answer_looks(ob, seen);
         ob.retain(|o| jstr(o.get("look")).is_empty());
-        let ok = self.drop_validated(ob, seen) && ok;
+        let ok = self.drop_item_copies(ob, seen) && ok;
         self.move_tagged(ob, seen, missed) && ok
     }
 
@@ -185,9 +185,10 @@ impl Pass {
         ok
     }
 
-    /// A `check(validate): ...` line whose validate item is already live or done is dropped
-    /// before a `#p:` tag moves it onto a sheet. False when one could not be checked or dropped.
-    fn drop_validated(&mut self, ob: &mut Vec<Value>, seen: &Seen) -> bool {
+    /// A line copying a queue item's story (an epic's verify, a `check(validate): ...` line whose
+    /// validate item is already live or done) is dropped before a `#p:` tag moves it onto a sheet.
+    /// False when one could not be checked or dropped.
+    fn drop_item_copies(&mut self, ob: &mut Vec<Value>, seen: &Seen) -> bool {
         let only = self.only.clone();
         let cands: Vec<Line> = ob
             .iter()
@@ -195,7 +196,7 @@ impl Pass {
             .filter(|o| !seen.has("outbox", field(o, "text")))
             .map(|o| line_of("outbox", o))
             .collect();
-        let (ok, kept) = self.drop_validate_lines(cands.clone());
+        let (ok, kept) = self.drop_item_lines(cands.clone());
         let kept: HashSet<String> = kept.into_iter().map(|l| l.raw).collect();
         let gone: HashSet<String> = cands
             .into_iter()
@@ -329,9 +330,9 @@ impl Pass {
         ok &= self.inbox_lines(&mut all);
         all.retain(|l| !seen.has(&l.from, &l.text));
         mark_lines(&mut all);
-        // A line naming a row on a board or a validate item, then the lines a dry run kept an answer for.
+        // A line naming a row on a board, an epic's verify or a validate item, then the lines a dry run kept an answer for.
         let all = self.leave_row_refs(all);
-        let (k, all) = self.drop_validate_lines(all);
+        let (k, all) = self.drop_item_lines(all);
         ok &= k;
         let (k, all) = self.intake_replayed(all);
         ok &= k;
@@ -443,7 +444,7 @@ impl Pass {
     /// The runners hold that stops this sweep, if one is set: `runners` or `runners.<host>`, by
     /// `agent-hold check`. Only its exit 1 is a hold; a check that could not run is said.
     fn runners_held(&self) -> Option<String> {
-        let host = format!("runners.{}", crate::config::system_hostname());
+        let host = format!("runners.{}", agent_core::host::short_name());
         for r in ["runners".to_string(), host] {
             let o = run_cmd(
                 Command::new("agent-hold").args(["check", &r, "--no-caller"]),
@@ -466,9 +467,7 @@ impl Pass {
             .or_else(|| agent_core::store::dir("holds").ok())?;
         let text = std::fs::read_to_string(dir.join(res)).ok()?;
         let until = text.lines().find_map(|l| l.strip_prefix("until: "))?.trim();
-        let t = chrono::DateTime::parse_from_rfc3339(until)
-            .or_else(|_| chrono::DateTime::parse_from_str(until, "%Y-%m-%dT%H:%M:%S%z"));
-        t.ok().map(|t| t.timestamp())
+        crate::moment::instant(until).map(|t| t.as_second())
     }
 
     /// One sweep; its exit is 0, 1 (a step failed) or 75 (stopped at its budget).

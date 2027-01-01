@@ -51,7 +51,7 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
 
-@test "chain: plans_unqueued leaves out a plan an open row or a filing record carries; a record of other phases carries none (ar-6523)" {
+@test "chain: plans_unqueued leaves out a plan an open row carries, and counts one only an old filing record covers (ar-6523, ar-12389 P11)" {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   for p in rowed filed partial; do
@@ -73,7 +73,11 @@ bats_require_minimum_version 1.5.0
   printf '%s\t2,3\n%s\t2\n' "$HOME/.claude/plans/filed.md" "$HOME/.claude/plans/partial.md" > "$FLEET_DISPATCH_DIR/plans-filed"
   BENCH_BOARD_CMD=plan-board run "$SUBJECT" chain --json
   assert_success
-  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 1
+  # rowed is carried by its open row; filed (record only) and partial (phase 3 unfiled) both count
+  assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 2
+  BENCH_BOARD_CMD=plan-board run "$SUBJECT" chain
+  assert_line --partial "plans_unqueued: filed.md (game, approved $(date +%F)): filed once, but no live task, row or session holds it now"
+  refute_output --partial 'rowed.md'
   # a board that cannot be read carries nothing it can show: unreadable, not 3
   BENCH_BOARD_CMD=false run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
@@ -130,12 +134,12 @@ bats_require_minimum_version 1.5.0
 }
 
 # loose_fixture -- chain_fixture plus a ledger plan with one phase still open (a plan whose phases all landed claims no row of its epic, ar-6541), with epic ar-9, a board feed of two open rows
-# (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty chain event log
+# (approved an hour ago, past the two reconcile passes a loose row is given; an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty chain event log
 loose_fixture() {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"
   printf '# Plan\n\nepic: ar-9\n\n## Phases\n\n- [x] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n- [ ] P4 later\n' > "$SANDBOX/done.md"
-  jq -nc --arg p "$SANDBOX/done.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  jq -nc --arg p "$SANDBOX/done.md" --argjson e "$(( $(date +%s) - 3600 ))" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.orig"
   printf '#!/usr/bin/env bash\n[ "$1" != log ] || { [ ! -e %q ] || exit 2; cat %q 2>/dev/null; exit 0; }\nexec %q "$@"\n' \
@@ -161,6 +165,19 @@ loose_fixture() {
   assert_success
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 0
+}
+
+@test "chain: plan_rows_loose counts a row only once reconcile_plans had two passes to take it (ar-13276)" {
+  loose_fixture
+  jq -nc --arg t "$(date -Is -d '2 minutes ago')" '{ts: $t, action: "filed", lane: "agent", id: "ar-91", text: "fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_success
+  # NEGATIVE CONTROL: the same row an hour old is one the passes failed to take
+  jq -nc --arg t "$(date -Is -d '1 hour ago')" '{ts: $t, action: "filed", lane: "agent", id: "ar-91", text: "fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_failure 1
+  assert_output 'plan_rows_loose 1 (max 0)'
 }
 
 @test "chain: plan_rows_loose counts no row of the epic of a plan whose phases all landed (ar-6541)" {

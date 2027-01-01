@@ -213,15 +213,15 @@ fn hop(holder: &str, verb: &str, args: &[String]) -> i32 {
     let err = err.trim_end_matches('\n');
     if rc != hosts::SSH_LOST {
         if !err.is_empty() {
-            eprintln!("{err}");
+            crate::stream::err_line(err);
         }
         return rc;
     }
     let group = hosts::Cfg::from_env().group;
     let (why, _) = hosts::ssh_why(holder, err, &group, hosts::agent_state);
     // a failure with no ssh line may be the holder's own command exiting 255: keep what it wrote
-    if why.ends_with("no ssh line says why") && !err.is_empty() {
-        eprintln!("{err}");
+    if hosts::ssh_cause(err, &group) == hosts::SshCause::Unknown && !err.is_empty() {
+        crate::stream::err_line(err);
     }
     let line = format!("unreadable: {verb} answers on the fleet lease holder, and {why} (rc 255)");
     if args.iter().any(|a| a == "--json") {

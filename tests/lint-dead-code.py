@@ -13,13 +13,19 @@ covers the rest, one kind per line of output:
   py-fn    a top-level public def in a tracked .py outside tests that no file outside tests/ names.
   bin      a .local/bin file that no other tracked file outside tests/ names, docs included.
   src-dir  a .local/src/<dir> that no tracked file outside it and tests/ names.
+  verb     an `agent-core <group> <verb>` or a `fleet-bench store <op>` that no tracked file calls, tests included:
+           named agent-core:<group>:<verb> or fleet-bench:store:<op>.
 
-For sh-fn and py-fn, a comment line (one that starts with # or //) or a .md file is no caller: a doc that
-names a function does not run it. For rs-pub, test code is a #[cfg(test)] item (or one gated on test and a
+For sh-fn and py-fn, a comment line (one that starts with # or //), a .md file or the Owners rows
+(.config/fact-owners/owners.json, which name each writer to check it) is no caller: a doc that names a
+function does not run it. For rs-pub, test code is a #[cfg(test)] item (or one gated on test and a
 feature), a file such an item declares (`#[cfg(test)] mod tests;`) and any path with a tests/ directory;
 comments, string literals and use lines are no caller either. A bin or a src dir only a doc names is live:
 a skill or a runbook that tells someone to run it is its caller. An inventory (tests/doc_inventory.py), a doc
-section that lists files to give each a verdict, is not.
+section that lists files to give each a verdict, is not. A verb is read from the match arms that answer it, and
+its callers are the lines that put its group (or a shell function that forwards to the group with "$@") right
+before it: a command line, an argv list, a skill's command. A comment, the group's own module and the dispatch's unit tests are no
+caller. A bats case is one: it is how the suite reaches what the verb runs.
 
 Only tracked files are read, so a local run and CI agree. Each --callers DIR is another checkout whose tracked
 files count as callers and define nothing: the private repo's CI passes a public main checkout, because the
@@ -40,7 +46,7 @@ import sys
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # python3 -I drops the script dir
-from rust_text import rust_code  # noqa: E402  (tests/rust_text.py, beside this script)
+from rust_text import FILE_TEST, blank, rust_code, strip_test_items, test_module_paths  # noqa: E402  (tests/rust_text.py, beside this script)
 from doc_inventory import blank_inventory  # noqa: E402  (tests/doc_inventory.py)
 
 # A body brace or paren after the () marks a definition: a bare `cleanup()` call line in Python or awk is a caller.
@@ -53,22 +59,16 @@ NAME = re.compile(r'[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?')
 COMMENT = re.compile(r'^\s*(?:#|//)')
 # A backslash escape ends a word: $'\nwp_main' calls wp_main, not nwp_main.
 ESCAPE = re.compile(r'\\.')
-CFG = re.compile(r'#\s*\[\s*cfg\s*\(([^\]]*)\)\s*\]')
-BRACE = re.compile(r"[{}]")
-NOT_NL = re.compile(r"[^\n]")
-# A file whose inner attribute gates it on test is test code from its first line.
-FILE_TEST = re.compile(r'^\s*#!\[\s*cfg\s*\((?:any\s*\()?\s*test\b', re.M)
 USE = re.compile(r'\buse\s[^;]*;')
-TEST_MOD = re.compile(r'\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
-INLINE_MOD = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{')
 
-KINDS = ("sh-fn", "rs-pub", "py-fn", "bin", "src-dir")
+KINDS = ("sh-fn", "rs-pub", "py-fn", "bin", "src-dir", "verb")
 WHY = {
     "sh-fn": "defined in .local/lib, called nowhere outside tests/",
     "rs-pub": "a pub fn in a library crate, called nowhere outside test code",
     "py-fn": "a top-level def, called nowhere outside tests/",
     "bin": "in .local/bin, named by no other tracked file outside tests/",
     "src-dir": "in .local/src, named by no tracked file outside it and tests/",
+    "verb": "a CLI verb no tracked file calls",
 }
 
 
@@ -91,51 +91,6 @@ def read_text(root, rel):
 
 def in_tests(rel):
     return rel.startswith("tests/") or "/tests/" in rel
-
-
-def blank(text, a, b):
-    """text with [a, b) turned to spaces, its newlines kept, so every offset and line stays where it was."""
-    return text[:a] + NOT_NL.sub(' ', text[a:b]) + text[b:]
-
-
-def strip_test_items(code, words):
-    """code and words with each item gated on test blanked, and the names of the module files such an item
-    declares. Spans are found in code, where no brace hides in a string, and blanked in both."""
-    mods = []
-    pos = 0
-    while m := CFG.search(code, pos):
-        inner = m.group(1)
-        if not re.search(r'\btest\b', inner) or re.search(r'\bnot\s*\(\s*test\b', inner):
-            pos = m.end()
-            continue
-        i = m.end()
-        semi, brace = code.find(";", i), code.find("{", i)
-        if brace < 0 or 0 <= semi < brace:
-            end = len(code) if semi < 0 else semi + 1
-            if mm := TEST_MOD.search(code, i, end):
-                mods.append(mm.group(1))
-        else:
-            depth, end = 0, len(code)
-            for br in BRACE.finditer(code, brace):  # brace to brace, not byte to byte (ar-12203)
-                depth += 1 if br.group() == "{" else -1
-                if depth == 0:
-                    end = br.start()
-                    break
-            end += 1
-            # An inline gated module's `mod x;` lines load <module>/x, test code too (fleet-base's test_util).
-            if mb := INLINE_MOD.match(code, i, brace + 1):
-                mods += [f"{mb.group(1)}/{n}" for n in TEST_MOD.findall(code, brace, end)]
-        code, words = blank(code, m.start(), end), blank(words, m.start(), end)
-        pos = m.start()
-    return code, words, mods
-
-
-def test_module_paths(rel, mods):
-    """The files and dirs a test-gated `mod name;` in rel loads, by Rust's module path rule."""
-    d, base = os.path.split(rel)
-    if base not in ("lib.rs", "main.rs", "mod.rs"):
-        d = os.path.join(d, base[:-3])
-    return [os.path.join(d, name) for name in mods]
 
 
 def rust_scan(sources):
@@ -176,12 +131,16 @@ def rust_scan(sources):
     return {n: where[n] for n in defs if uses[n] <= defs[n]}
 
 
+# Data files that name functions without calling them, read as a .md is (no caller for sh-fn and py-fn).
+NAMES_ONLY = {".config/fact-owners/owners.json"}
+
+
 def word_scan(sources):
     """sh-fn and py-fn: names defined in a lib or a module that no line outside tests/, a comment or a .md names."""
     sh, py, defs = {}, {}, Counter()
     lines_of = {}
     for base, rel, home in sources:
-        if in_tests(rel) or rel.endswith(".md"):
+        if in_tests(rel) or rel.endswith(".md") or rel in NAMES_ONLY:
             continue
         text = read_text(base, rel)
         if text is None:
@@ -239,6 +198,123 @@ def name_scan(sources):
             {n: ".local/src/" + n for n in dirs if n not in named_dir})
 
 
+FLEET = ".local/src/fleet/src/"
+CORE = FLEET + "core_cli/"
+# The groups of agent-core, each with the core_cli module that answers it.
+GROUP = re.compile(r'^\s*"([a-z][a-z0-9-]*)" => (\w+)::(\w+)\(rest\)', re.M)
+# A group whose verbs another file matches, for its Rust callers too: there the literal is a caller.
+VERBS_IN = {"forge": FLEET + "forge_pr/mod.rs"}
+BENCH = (FLEET + "bench/", FLEET + "triage/")
+MATCH = re.compile(r'\bmatch\s+([^{;]*?)\s*\{')
+LET = re.compile(r'\blet\s+([^=;{]*)=')
+OPS = re.compile(r'\bconst OPS: [^=]*= \[[^\]]*\]')
+OP_TEST = re.compile(r'\bc\.op == "([a-z][a-z0-9-]*)"')
+# A pattern's leading literals: `["a", x]`, `("a" | "b", [x])`, `Some(("a", rest))`, `"a" | "b"`.
+LEAD = re.compile(r'[\s\[(]*(?:Some\(\()?((?:"[a-z][a-z0-9-]*"[\s|]*)+)')
+LITERAL = re.compile(r'"([a-z][a-z0-9-]*)"')
+# A shell line that forwards its arguments, or its first, to a group: the function around it stands for the group.
+FORWARD = re.compile(r'(?:^|[\s"(])([A-Za-z_][A-Za-z0-9_-]*) "\$[@1]"')
+# What may stand between a group and its verb: quotes, commas and brackets of an argv list, a line continuation.
+GAP = r'[\s"\'`,\[\]()&\\]+'
+
+TOOL = re.compile(r'(?:agent-core|fleet-bench|fleet-triage|kblab bench)[`"\s]+$')
+
+
+def arms(code, start):
+    """(start, end) of each arm's pattern in the match block that opens before start; code has no strings."""
+    i, at, depth, body = start, start, 0, ""  # body: how the arm's body ends, "}" or ","; none inside a pattern
+    while i < len(code):
+        c = code[i]
+        if not body and depth == 0 and code.startswith("=>", i):
+            yield at, i
+            i += 2 + len(code[i + 2:]) - len(code[i + 2:].lstrip())
+            body = "}" if code.startswith("{", i) else ","
+            continue
+        depth += (c in "([{") - (c in ")]}")
+        if depth < 0:
+            return
+        if depth == 0 and c == body:
+            at, body = i + 1, ""
+        i += 1
+
+
+def in_module(rel, mod):
+    return rel in (mod, mod + ".rs", mod + "/mod.rs")
+
+
+def lead_names(pattern):
+    m = LEAD.match(pattern)
+    return LITERAL.findall(m.group(1)) if m else []
+
+
+def verb_scan(sources):
+    """The agent-core verbs and fleet-bench store ops no tracked file calls, with where each is matched."""
+    texts = {(b, f, home): t for b, f, home in sources if (t := read_text(b, f)) is not None}
+    groups = {g: (VERBS_IN.get(g, CORE + mod), fn) for (_, f, home), t in texts.items()
+              if home and f == CORE + "mod.rs" for g, mod, fn in GROUP.findall(t)}
+    verbs, ops, uses = {}, {}, set()
+    for (_, rel, home), text in texts.items():
+        if not (home and rel.endswith(".rs") and rel.startswith(FLEET)):
+            continue
+        mine = {g: fn for g, (mod, fn) in groups.items() if in_module(rel, mod)}
+        code, words, _ = strip_test_items(*rust_code(text))
+        for g, fn in mine.items():
+            a, b = 0, len(code)
+            if len(mine) > 1:  # one file answers two groups, each in its own fn
+                a = code.index(f"fn {fn}(")
+                b = code.index("\n}", a)
+            found = [words[x:y] for m in MATCH.finditer(code, a, b) for x, y in arms(code, m.end())]
+            found += [m.group(1) for m in LET.finditer(words, a, b)]
+            for name in (n for p in found for n in lead_names(p)):
+                verbs.setdefault((g, name), rel)
+        if rel.startswith(BENCH):
+            spans = [(a, b) for m in MATCH.finditer(code) if m.group(1).startswith("c.op")
+                     for a, b in arms(code, m.end())]
+            named = [n for a, b in spans for n in lead_names(words[a:b])] + OP_TEST.findall(words)
+            for n in named:
+                ops.setdefault(n, rel)
+            for a, b in spans:
+                words = blank(words, a, b)
+            words = OP_TEST.sub(" ", OPS.sub(" ", words))
+        if rel not in VERBS_IN.values():
+            uses.update(LITERAL.findall(words))
+    names = {g: g for g in groups} | {"store": "store"}
+    forwards = []
+    for (_, rel, _), text in texts.items():
+        if rel.endswith((".md", ".rs", ".py")):
+            continue
+        fn = None
+        for line in text.splitlines():
+            if m := SH_DEF.match(line):
+                fn = m.group(1)
+            if fn and not COMMENT.match(line):
+                forwards += [(fn, to) for to in FORWARD.findall(line)]
+    while more := {fn: names[to] for fn, to in forwards if to in names and fn not in names}:
+        names |= more  # a helper may forward to a helper
+    any_name = "|".join(sorted(map(re.escape, names), key=len, reverse=True))
+    call = re.compile(rf'(?<![\w-])({any_name})(?={GAP}([a-z][a-z0-9-]*)(?![\w-]))')
+    called = set()
+    for (_, rel, home), text in texts.items():
+        if home and rel == CORE + "mod.rs":
+            continue
+        prose = rel.endswith(".md")
+        if rel.endswith(".rs"):
+            text = rust_code(text)[1]
+        elif not prose:
+            text = "\n".join("" if COMMENT.match(line) else line for line in text.splitlines())
+        for m in call.finditer(text):
+            if prose and not TOOL.search(text, max(0, m.start() - 40), m.start()):
+                continue  # "the project board" is English, `agent-core project board` a command
+            g = names[m.group(1)]
+            if g == "store" or not (home and in_module(rel, groups[g][0])):
+                called.add((g, m.group(2)))
+    dead_verbs = {f"agent-core:{g}:{v}": rel for (g, v), rel in verbs.items()
+                  if (g, v) not in called and not (g in VERBS_IN and v in uses)}
+    dead_ops = {f"fleet-bench:store:{o}": rel for o, rel in ops.items()
+                if o not in uses and ("store", o) not in called}
+    return dead_verbs | dead_ops
+
+
 def dead(root, callers=()):
     """{kind: {name: path}} for every kind. Items come from root's files; root's and each callers
     checkout's files can call them."""
@@ -246,7 +322,8 @@ def dead(root, callers=()):
     sources += [(c, f, False) for c in callers for f in tracked(c)]
     sh, py = word_scan(sources)
     bins, dirs = name_scan(sources)
-    return {"sh-fn": sh, "rs-pub": rust_scan(sources), "py-fn": py, "bin": bins, "src-dir": dirs}
+    return {"sh-fn": sh, "rs-pub": rust_scan(sources), "py-fn": py, "bin": bins, "src-dir": dirs,
+            "verb": verb_scan(sources)}
 
 
 def load_baseline(path):

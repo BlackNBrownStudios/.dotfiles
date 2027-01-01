@@ -1,9 +1,11 @@
 //! What this machine lacks, one line per need: the sign-in lines, the lease needs and the tools lease's.
 //! Each check is local to this machine or asks one peer, store remote or the cluster, bounded.
 
-use super::{digits, first_line, go, md_hm, ok, pq, uid, Ctx};
+use super::{digits, first_line, go, md_hm, ok, pq, Ctx};
+use crate::deploy::is_repo_root;
 use fleet_base::json::{self, Value};
 use std::path::Path;
+use std::process::Stdio;
 
 /// The home-k3s calls the singleton lanes make, one of each kind, as "<can-i args>|<who makes it>".
 /// home-config grants them to the scoped account (apps/github-runner-exporter/fleet-read-rbac.yaml,
@@ -85,31 +87,6 @@ fn codex_runs_here(c: &Ctx) -> bool {
     }
 }
 
-/// `dir` is the top of its own git checkout.
-fn is_repo_root(dir: &str) -> bool {
-    if !Path::new(dir).is_dir() {
-        return false;
-    }
-    let top = go(
-        &["git", "-C", dir, "rev-parse", "--show-toplevel"],
-        0,
-        false,
-        &[],
-    );
-    let top = top.out.trim();
-    top.is_empty()
-        .not_then(|| std::fs::canonicalize(top).ok() == std::fs::canonicalize(dir).ok())
-}
-
-trait NotThen {
-    fn not_then(self, f: impl FnOnce() -> bool) -> bool;
-}
-impl NotThen for bool {
-    fn not_then(self, f: impl FnOnce() -> bool) -> bool {
-        !self && f()
-    }
-}
-
 /// One line per thing the human still has to do on this node.
 pub(crate) fn missing(c: &Ctx) -> Vec<String> {
     let mut v = unsigned_accounts(c);
@@ -177,7 +154,8 @@ fn image_behind(c: &Ctx) -> Option<String> {
 }
 
 /// One line per stowed dotfiles checkout below origin/main, fetched first (a failed fetch reads the last
-/// one). dotfiles-drift owns the comparison, including the grace a merge gets while its pull is in flight.
+/// one), and per git config that names a credential helper that is gone. dotfiles-drift owns both checks,
+/// including the grace a merge gets while its pull is in flight.
 fn behind(c: &Ctx) -> Vec<String> {
     let mut v: Vec<String> = image_behind(c).into_iter().collect();
     for repo in [&c.public, &c.private] {
@@ -208,6 +186,12 @@ fn behind(c: &Ctx) -> Vec<String> {
                 "{p} is behind origin/main ({}): dotfiles-autopull --now {p}",
                 f.at("detail").text()
             ));
+        } else if f.at("type").text() == "HELPER" {
+            v.push(format!(
+                "{}: {}, so plain git there has no login: dotfiles-drift gives the fix",
+                f.at("path").text(),
+                f.at("detail").text()
+            ));
         }
     }
     v
@@ -224,16 +208,8 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
     for repo in [&c.public, &c.private] {
         // Not a checkout of its own (missing, or a parent repo's), or no origin to fetch from: what it lacks
         // is another check's line.
-        let top = go(
-            &["git", "-C", repo, "rev-parse", "--show-toplevel"],
-            0,
-            false,
-            &[],
-        );
-        let own = std::fs::canonicalize(repo).ok() == std::fs::canonicalize(top.out.trim()).ok()
-            && !top.out.trim().is_empty();
         if !Path::new(&format!("{repo}/.git")).exists()
-            || !own
+            || !is_repo_root(repo)
             || !ok(&["git", "-C", repo, "remote", "get-url", "origin"], 0)
         {
             continue;
@@ -273,26 +249,17 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
 }
 
 /// One line per agent store remote this peer cannot reach the way store-sync and fleet-lease do
-/// (store-remote.sh): a holder renews the lease and syncs through both.
+/// (store_remote.rs): a holder renews the lease and syncs through both.
 fn store_unreachable(c: &Ctx) -> Vec<String> {
-    let conf = crate::var_or(
-        "CONF",
-        &crate::var_or(
-            "STORE_SYNC_CONF",
-            &c.under_home(".config/agentctl/store.env"),
-        ),
-    );
-    let urls = store_urls(&conf);
+    let conf = crate::store_remote::conf_path(&c.home);
+    let urls = crate::store_remote::urls(&conf);
     let (primary, backup) = (urls.0.as_str(), urls.1.as_str());
     if primary.is_empty() && backup.is_empty() {
         return vec![format!(
             "no store remotes in {conf}: stow the private overlay"
         )];
     }
-    let key = crate::var_or(
-        "SSH_KEY",
-        &crate::var_or("STORE_SYNC_SSH_KEY", &c.under_home(".ssh/id_agent_sync")),
-    );
+    let key = crate::store_remote::key_path(&c.home);
     let mut v = Vec::new();
     for (name, url) in [("origin", primary), ("backup", backup)] {
         if url.is_empty() {
@@ -308,75 +275,14 @@ fn store_unreachable(c: &Ctx) -> Vec<String> {
     v
 }
 
-/// STORE_PRIMARY_URL and STORE_BACKUP_URL from the store's env file (store-remote's load_conf), empty when
-/// it names none or cannot be read.
-fn store_urls(conf: &str) -> (String, String) {
-    let text = std::fs::read_to_string(conf).unwrap_or_default();
-    let get = |k: &str| {
-        text.lines()
-            .filter_map(|l| l.trim().strip_prefix("export ").or(Some(l.trim())))
-            .filter_map(|l| l.strip_prefix(k)?.strip_prefix('='))
-            .next_back()
-            .map(|v| unquote(v.trim()))
-            .unwrap_or_default()
-    };
-    (get("STORE_PRIMARY_URL"), get("STORE_BACKUP_URL"))
-}
-
-/// A shell word as `printf %q` or a hand edit writes it: backslash escapes the next character, quotes group.
-fn unquote(w: &str) -> String {
-    let (mut out, mut q, mut esc) = (String::new(), None, false);
-    for ch in w.chars() {
-        match (esc, q, ch) {
-            (true, _, _) => {
-                out.push(ch);
-                esc = false;
-            }
-            (false, None | Some('"'), '\\') => esc = true,
-            (false, None, '"' | '\'') => q = Some(ch),
-            (false, Some(c), _) if c == ch => q = None,
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-/// `git ls-remote <url> HEAD` the way store-sync's `net` runs it: origin over ssh with the store's deploy
-/// key when this machine has one, backup (https) through git's credential helper; bounded by ssh's connect
-/// timeout and git's low-speed limit. The shared ssh connection (ControlMaster) is store-sync's speedup
-/// and is left out: one call here.
+/// `git ls-remote <url> HEAD` the way store-sync's `net` runs it, with no shared connection: one call here.
 fn store_reach(remote: &str, url: &str, key: &str) -> bool {
-    let mut ssh = String::from(
-        "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new",
-    );
-    if remote == "origin" && Path::new(key).is_file() {
-        ssh.push_str(&format!(" -i '{key}' -o IdentitiesOnly=yes"));
-    }
-    let sshcmd = format!("core.sshCommand={ssh}");
-    let r = go(
-        &[
-            "git",
-            "-c",
-            "maintenance.reflog-expire.auto=0",
-            "-c",
-            "gc.reflogExpire=never",
-            "-c",
-            "gc.reflogExpireUnreachable=never",
-            "-c",
-            &sshcmd,
-            "-c",
-            "http.lowSpeedLimit=1",
-            "-c",
-            "http.lowSpeedTime=15",
-            "ls-remote",
-            url,
-            "HEAD",
-        ],
-        0,
-        false,
-        &[("GIT_TERMINAL_PROMPT", "0")],
-    );
-    r.code == 0
+    let mut g = crate::store_remote::net(remote, key, false);
+    g.args(["ls-remote", url, "HEAD"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    fleet_base::succeeds(&mut g)
 }
 
 /// The kubeconfig a worker's lanes read: the scoped one when it exists, else the default.
@@ -648,7 +554,7 @@ pub(crate) fn oom_kills() -> Result<Option<(u64, i64)>, ()> {
             r.out
         }
     };
-    let cg = format!("oom_memcg=/user.slice/user-{}.slice,", uid());
+    let cg = format!("oom_memcg=/user.slice/user-{}.slice,", crate::uid());
     let (mut n, mut t) = (0u64, 0i64);
     for l in log
         .lines()
@@ -682,7 +588,7 @@ fn slice_needs() -> Vec<String> {
         Ok(None) => {}
     }
     let cgroup = set("FLEET_NODE_CGROUP", "/sys/fs/cgroup");
-    let slice = format!("{cgroup}/user.slice/user-{}.slice", uid());
+    let slice = format!("{cgroup}/user.slice/user-{}.slice", crate::uid());
     let Some(max) = std::fs::read_to_string(format!("{slice}/memory.max"))
         .ok()
         .and_then(|t| digits(t.lines().next().unwrap_or("")))

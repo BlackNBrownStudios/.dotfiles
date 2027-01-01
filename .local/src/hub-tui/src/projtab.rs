@@ -637,7 +637,7 @@ pub fn top_strip(
 ) -> Line<'static> {
     let total = |i: &layout::Inner| match i.id {
         SPRINTS => feed.map(|f| {
-            f.sprint_rows(None, chrono::Local::now().naive_local())
+            f.sprint_rows(None, jiff::ZonedDateTime::now().datetime())
                 .len()
         }),
         DELIVERABLES => dl.and_then(|d| d.as_ref().ok()).map(|d| d.rows.len()),
@@ -863,7 +863,7 @@ fn windows(
 ) {
     match (feed, project) {
         (Some(f), Some((profile, name))) => f
-            .sprint_rows(Some((profile, name)), chrono::Local::now().naive_local())
+            .sprint_rows(Some((profile, name)), jiff::ZonedDateTime::now().datetime())
             .into_iter()
             .partition(|r| !r.queued),
         _ => (vec![], vec![]),
@@ -958,8 +958,9 @@ fn fact_lines(c: &Card, page: Option<&Page>, p: Palette, w: usize) -> Vec<Line<'
     let Some(pg) = page else {
         return out;
     };
-    if let Some(f) = &pg.flow_line {
-        out.extend(wrapped("  flow     ", f.full(), Default::default(), p, w));
+    if let Some(f) = &pg.flow {
+        let line = hub_core::epics::flow_line(f);
+        out.extend(wrapped("  flow     ", &line, Default::default(), p, w));
     }
     for (lead, band, opens) in [
         ("  releases ", &pg.releases, "R"),

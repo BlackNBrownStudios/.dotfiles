@@ -1,6 +1,6 @@
 //! Which forge a checkout lands on: the Forgejo hosts a token may go to (so_forgejo_hosts), the
 //! remote on one of them (forgejo_remote, so_forge_remote) and whether Forgejo is the repo's
-//! canonical forge (forge_canonical: the mirror marker, and forge-failover's state). The URL rules
+//! canonical forge (forge_canonical: the mirror marker, and agent-core forge failover's state). The URL rules
 //! (url_host, url_repo, host_is_github, main_checkout) stay in origin-repo.sh too, since bash reads
 //! them in loops and on a worker from text; the cases here are origin_repo.bats's, so the two agree.
 
@@ -93,10 +93,13 @@ pub fn conf_value(conf: &str, key: &str) -> Option<String> {
 }
 
 /// `git -C dir args`; an empty `dir` is the current directory, so no `-C` (a scripted test's call
-/// log reads `git <args>`). A caller that pipes or streams the call builds on this one.
-pub fn git_cmd(dir: &str, args: &[&str]) -> Command {
+/// log reads `git <args>`). A caller that pipes or streams the call builds on this one. This is the
+/// one place a tool's git command is built: tests/lint.sh rule 22 refuses a `Command::new("git")`
+/// anywhere else but `git_fixture`.
+pub fn git_cmd(dir: &(impl AsRef<Path> + ?Sized), args: &[&str]) -> Command {
+    let dir = dir.as_ref();
     let mut c = Command::new("git");
-    if !dir.is_empty() {
+    if !dir.as_os_str().is_empty() {
         c.arg("-C").arg(dir);
     }
     c.args(args);
@@ -104,7 +107,7 @@ pub fn git_cmd(dir: &str, args: &[&str]) -> Command {
 }
 
 /// One git call in `dir`: its stdout without the trailing newline, or None when it fails.
-pub fn git(dir: &str, args: &[&str]) -> Option<String> {
+pub fn git(dir: &(impl AsRef<Path> + ?Sized), args: &[&str]) -> Option<String> {
     stdout_of(&mut git_cmd(dir, args))
 }
 
@@ -113,7 +116,7 @@ pub fn git(dir: &str, args: &[&str]) -> Option<String> {
 /// else stdout, else why git did not start. The caller shapes it (its last line, a prefix).
 pub fn git_via(
     run: impl FnOnce(&mut Command) -> std::io::Result<Output>,
-    dir: &str,
+    dir: &(impl AsRef<Path> + ?Sized),
     args: &[&str],
 ) -> Result<String, String> {
     let out = run(git_cmd(dir, args).stdin(Stdio::null())).map_err(|e| format!("git: {e}"))?;
@@ -134,7 +137,7 @@ pub fn git_via(
 }
 
 /// [`git_via`] run directly.
-pub fn git_result(dir: &str, args: &[&str]) -> Result<String, String> {
+pub fn git_result(dir: &(impl AsRef<Path> + ?Sized), args: &[&str]) -> Result<String, String> {
     git_via(|c| c.output(), dir, args)
 }
 
@@ -352,7 +355,7 @@ pub fn main_checkout(dir: &str) -> Option<PathBuf> {
 /// Whether `dir` is inside a LINKED worktree. In a main checkout (a submodule's too) `--git-dir`
 /// and `--git-common-dir` are the same path; in a linked one `--git-dir` is `<common>/worktrees/<name>`.
 /// The guard that stops `reap` ever pointing at a main checkout. False for a directory outside any
-/// repo. origin-repo.sh's `is_linked_checkout` stays for its bash users (sessionizer.sh, fleet-dispatch restore.sh), and
+/// repo. origin-repo.sh's `is_linked_checkout` stays for its bash users (sessionizer.sh), and
 /// the cases below are origin_repo.bats's, so the two agree.
 pub fn is_linked_checkout(dir: &str) -> bool {
     let Some(out) = git(
@@ -370,20 +373,20 @@ pub fn is_linked_checkout(dir: &str) -> bool {
     matches!((lines.next(), lines.next()), (Some(g), Some(c)) if !g.is_empty() && !c.is_empty() && g != c)
 }
 
-/// forge-failover's state directory: `$FORGE_STATE_DIR`, else `~/.local/state/forge`.
+/// agent-core forge failover's state directory: `$FORGE_STATE_DIR`, else `~/.local/state/forge`.
 pub fn state_dir() -> PathBuf {
     crate::paths::env_path("FORGE_STATE_DIR").unwrap_or_else(|| {
         crate::paths::state_under(&crate::paths::env_path("HOME").unwrap_or_default()).join("forge")
     })
 }
 
-/// The repo's failover state file; its one writer is forge-failover, and it exists exactly while the
+/// The repo's failover state file; its one writer is agent-core forge failover, and it exists exactly while the
 /// repo lands on GitHub. With no repo name, the state directory itself (never a file).
 pub fn failover_file(dir: &str, state: &Path) -> PathBuf {
     state.join(repo_name(dir).unwrap_or_default())
 }
 
-/// forge-failover has the repo landing on GitHub. An empty or missing state directory answers with
+/// agent-core forge failover has the repo landing on GitHub. An empty or missing state directory answers with
 /// no git call: every reader asks per checkout.
 pub fn failover_on(dir: &str, state: &Path) -> bool {
     let any = std::fs::read_dir(state).is_ok_and(|mut it| {
@@ -559,18 +562,7 @@ mod tests {
         let linked = root.join("linked");
         std::fs::create_dir_all(&main).unwrap();
         let run = |dir: &Path, args: &[&str]| {
-            let ok = Command::new("git")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_SYSTEM", "/dev/null")
-                .arg("-C")
-                .arg(dir)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
+            crate::git_fixture::git(dir, args);
         };
         run(&main, &["init", "-q"]);
         run(&main, &["commit", "-q", "--allow-empty", "-m", "x"]);
@@ -749,7 +741,7 @@ mod tests {
         std::fs::write(c.join(MARKERS[0]), "").unwrap();
         let (dir, state) = (c.to_str().unwrap(), root.join("state"));
         let hosts = Hosts("elsewhere.example".into());
-        let git_ok = |args: &[&str]| assert!(git(dir, args).is_some(), "git {args:?}");
+        let git_ok = |args: &[&str]| crate::git_fixture::git(dir, args);
         git_ok(&["init", "-q"]);
         git_ok(&["remote", "add", "origin", "https://github.com/o/hc.git"]);
         assert_eq!(forge_remote(dir, &hosts, &state), Err(NotForgejo::Unlisted));
@@ -777,7 +769,7 @@ mod tests {
         std::fs::write(&map, "{\"forges\":{\"forgejo\":\"store.example\"}}\n").unwrap();
         let (dir, state) = (c.to_str().unwrap(), root.join("state"));
         let hosts = Hosts("store.example alias.example".into());
-        let git_ok = |args: &[&str]| assert!(git(dir, args).is_some(), "git {args:?}");
+        let git_ok = |args: &[&str]| crate::git_fixture::git(dir, args);
         git_ok(&["init", "-q"]);
         git_ok(&["remote", "add", "origin", "https://alias.example/o/r.git"]);
         let key = || checkout_store_key(dir, &hosts, &state, &map);

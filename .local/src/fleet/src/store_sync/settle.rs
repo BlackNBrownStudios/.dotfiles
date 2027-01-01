@@ -1,43 +1,11 @@
-//! The settles of a conflicted merge-tree run that no merge driver sees, for the engine's merge_settle
-//! (`.local/src/store-sync/settle.sh`) and merge_ref: `settle-lease` (a conflict on a `merge=lease` path),
-//! `settle-closes` (a queue item closed or moved on one side and moved or edited on the other) and
-//! `record-kept-closes` (the chain record of the open copies such a merge dropped). Each reads the merge-tree
-//! output, or the dropped paths, on stdin.
+//! The settles of a conflicted merge-tree run that no merge driver sees, for the engine's merge_settle and
+//! merge_ref (`merge.rs`): a conflict on a `merge=lease` path, a queue item closed or moved on one side and moved
+//! or edited on the other, and the chain record of the open copies such a merge dropped.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 use std::path::Path;
 
-use super::{drivers, merge_item, twins, Ctx};
-
-/// The verbs this module answers, `None` for any other.
-pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
-    let mut input = String::new();
-    let mut read = || {
-        let _ = std::io::stdin().read_to_string(&mut input);
-        input.clone()
-    };
-    let out = match (verb, args) {
-        ("settle-lease", [rf]) => settle_lease(ctx, rf, &read(), drivers::lease_theirs()),
-        ("settle-closes", [rf, msg]) => settle_closes(ctx, rf, &read(), msg).map(|c| vec![c]),
-        ("record-kept-closes", [rf]) => {
-            record_kept_closes(ctx, rf, &read());
-            return Some(0);
-        }
-        ("settle-lease" | "settle-closes" | "record-kept-closes", _) => {
-            eprintln!(
-                "store-sync: {verb} needs REF{} (merge-tree output on stdin)",
-                if verb == "settle-closes" { " MSG" } else { "" }
-            );
-            return Some(2);
-        }
-        _ => return None,
-    };
-    Some(match out {
-        Some(lines) => crate::core_cli::print_lines(lines),
-        None => 1,
-    })
-}
+use super::{merge_item, twins, Ctx};
 
 /// merge-tree's `--name-only` output: its tree, then each conflict path (blank lines dropped).
 fn parse(out: &str) -> (String, Vec<String>) {
@@ -84,7 +52,7 @@ fn remove(ctx: &Ctx, idx: &Path, paths: &[&str]) -> bool {
 /// so the holder's delete of a stale bench/chain.<epoch>.counts against a worker's edit stopped ctl-hel1's sync until
 /// a hand merge (2026-12-17, ar-10158). `None` when no conflict is on a lease path, or one is a directory on a side
 /// (a file/directory clash is a person's call).
-fn settle_lease(ctx: &Ctx, rf: &str, out: &str, theirs: bool) -> Option<Vec<String>> {
+pub(super) fn settle_lease(ctx: &Ctx, rf: &str, out: &str, theirs: bool) -> Option<Vec<String>> {
     let (tree, mut paths) = parse(out);
     paths.sort();
     paths.dedup();
@@ -112,8 +80,9 @@ fn settle_lease(ctx: &Ctx, rf: &str, out: &str, theirs: bool) -> Option<Vec<Stri
         }
     }
     let win = if theirs { rf } else { "HEAD" };
-    let idx = ctx.scratch(false)?;
-    let i = idx.0.as_path();
+    let idx = ctx.scratch()?;
+    let idx_file = idx.join("index");
+    let i = idx_file.as_path();
     ctx.run(&["read-tree", &tree], Some(i))?;
     if !remove(ctx, i, &lease) || !lease.iter().all(|p| put(ctx, i, win, p, p)) {
         return None;
@@ -239,7 +208,7 @@ fn move_winner(ctx: &Ctx, rf: &str, mb: &str, name: &str, paths: &[String]) -> O
 ///   (twins::conflict_twins): the twin goes and the moved copy stays whole (ar-11323).
 ///
 /// `None`, with nothing written but objects and merge-item's lost/ copy, when any conflict is another kind.
-fn settle_closes(ctx: &Ctx, rf: &str, out: &str, msg: &str) -> Option<String> {
+pub(super) fn settle_closes(ctx: &Ctx, rf: &str, out: &str, msg: &str) -> Option<String> {
     let (tree, paths) = parse(out);
     if paths.is_empty() {
         return None;
@@ -248,8 +217,9 @@ fn settle_closes(ctx: &Ctx, rf: &str, out: &str, msg: &str) -> Option<String> {
     let twin_names = twin_closes(ctx, rf, &tree, &paths, &mut done_at);
     let mut mb: Option<String> = None;
     let moves = merged_moves(ctx, rf, &paths, &done_at, &twin_names, &mut mb)?;
-    let idx = ctx.scratch(false)?;
-    let i = idx.0.as_path();
+    let idx = ctx.scratch()?;
+    let idx_file = idx.join("index");
+    let i = idx_file.as_path();
     ctx.run(&["read-tree", &tree], Some(i))?;
     let all: Vec<&str> = paths.iter().map(String::as_str).collect();
     if !remove(ctx, i, &all) {
@@ -378,8 +348,8 @@ fn merged_moves(
 /// An open move's two copies merged by merge-item with the winner as ours, the result added at the winner's path to
 /// the index `i`.
 fn put_merged(ctx: &Ctx, i: &Path, m: &Move, mb: &str) -> Option<()> {
-    let tmp = ctx.scratch(true)?;
-    let f = |n: &str| tmp.0.join(n);
+    let tmp = ctx.scratch()?;
+    let f = |n: &str| tmp.join(n);
     let base = ctx.cat(&format!("{mb}:{}", m.bp)).unwrap_or_default();
     let ours = ctx.cat(&format!("{}:{}", m.side, m.win))?;
     let theirs = ctx.cat(&format!("{}:{}", m.other, m.lose))?;
@@ -402,7 +372,7 @@ fn put_merged(ctx: &Ctx, i: &Path, m: &Move, mb: &str) -> Option<()> {
 /// is at is no step (notes-cli steps.rs), so a close the record holds already is not counted twice. Why: razer-laptop
 /// closed after-deploy-3792-ce29a78-dotfiles, the fleet home's reap requeued its stale copy, and the record kept it
 /// queued (ar-6542).
-fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
+pub(super) fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
     if dropped.trim().is_empty() {
         return;
     }
@@ -412,7 +382,8 @@ fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
         .iter()
         .map(|p| (agent_core::caller::base(p), p.as_str()))
         .collect();
-    let Some(f) = ctx.scratch(false) else { return };
+    let Some(dir) = ctx.scratch() else { return };
+    let f = dir.join("item");
     let mut seen = HashSet::new();
     for p in dropped.lines() {
         let Some((st @ ("queued" | "running" | "review"), n)) = item_state(p) else {
@@ -428,10 +399,10 @@ fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
         let Some(body) = ctx.cat(&format!("HEAD:{close}")) else {
             continue;
         };
-        if std::fs::write(&f.0, body).is_err() {
+        if std::fs::write(&f, body).is_err() {
             continue;
         }
-        let get = |k: &str| crate::queue::store::field(&f.0, k);
+        let get = |k: &str| crate::queue::store::field(&f, k);
         let slug = get("slug");
         if slug.is_empty() {
             continue;
