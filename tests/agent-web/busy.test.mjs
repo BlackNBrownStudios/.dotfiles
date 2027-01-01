@@ -64,7 +64,11 @@ const DEMO = `({ profile: "personal", name: "demo", dispatch: "on", intake: "ope
 
 test("Home: a proposal's Accept spins and locks Reject; a hold's Release, a sheet row's Close and a night area's Queue a fix spin", async () => {
   await midWrite({ id: "prop:a1:accept", lock: "prop:a1:reject", start: `propDecide("accept", "a1")`, draw: `VIEW_CTL.prop({ ctl: "prop", target: "a1" })` });
-  await midWrite({ id: "need:hold:hold:dispatch", start: `runNeedAction("hold:hold:dispatch", "hold", "dispatch")`, draw: `needAction({ kind: "hold", id: "hold:dispatch", need: "blocked" })` });
+  await midWrite({
+    id: "ab:need:hold:hold:dispatch", setup: `AB.rows = [{ name: "hold-release", label: "Release", describe: "end the hold", confirm: "once", on: "hold", params: [{ name: "target", kind: "word", required: true }] }];
+      needAction({ kind: "hold", id: "hold:dispatch" }); abPress("need:hold:hold:dispatch", { abn: "hold-release" })`,
+    start: `abPress("need:hold:hold:dispatch", { abgo: "" })`, draw: `needAction({ kind: "hold", id: "hold:dispatch" })`,
+  });
   await midWrite({
     id: "close:t-1", setup: `hst.close["t-1"] = { how: "drop:why", why: "stale" }`, start: `closeSheetRow("t-1", "p")`, draw: `sheetClose({ id: "t-1" })`,
     reads: { "/api/board": { rows: [{ id: "t-1", project: "p", profile: "personal", owner: "human", state: "open", raw: "- [ ] x" }] } },
@@ -138,7 +142,7 @@ test("Releases: a flag's flip spins and locks every flip", async () => {
 });
 
 test("Focus: Take all picks and the editor's Save spin", async () => {
-  await midWrite({ id: "focus:take", start: `takePicks()`, draw: `takeAll()` });
+  await midWrite({ id: "focus:take", reads: { "/api/home/picks": [{ role: "note", text: "yes: Which repo? (p, ask a2)" }] }, start: `takePicks()`, draw: `takeAll()` });
   // A refused save keeps the editor, so the draw after it is the same Save, free.
   const h = await midWrite({
     id: "focus:edit", fail: true, setup: `fcs.edit = { path: "n.md", rel: "n.md", target: "daily", orig: "a", base: "h0", text: "b", stale: null, err: null }`,

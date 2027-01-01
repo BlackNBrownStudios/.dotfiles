@@ -8,9 +8,11 @@ This README is for the person using and running it. How it is built, where each 
 
 ## Use it
 
-Compose a wave: on a project's Sprint tab, open its current version and choose Compose wave. The Board opens for that project and version with New row's Release filled in. Typed tasks (`feat(ui): add the menu`) reach the Board directly; plain requests go through intake first. Tick the tasks, then Dispatch to AI: each runs its Board row's Start action (`fleet-dispatch promote`). A task that cannot start is not sent, and a refused one stops the dispatch and shows why; every task not sent stays selected. Only the open sprint offers Compose wave.
+Gallery: `/static/gallery.html` previews shared pieces in your browser theme. If missing after updating, rebuild agent-web.
 
-Select rows: tick rows in any table, and a bar under it shows the count, the subtotal and what can be done with them (Dispatch to AI on the Board, Apply on Flow's inbox). A selection lasts until Clear, an action or a reload.
+Compose a wave (open sprint only): on a project's Sprint tab, open its current version and choose Compose wave. The Board opens for that project and version with New row's Release filled in. Typed tasks (`feat(ui): add the menu`) reach the Board directly; plain requests go through intake first. Tick tasks, then Dispatch to AI: each runs its row's Start action (`fleet-dispatch promote`). A refused task stops the dispatch and shows why; every task not sent stays selected.
+
+Select rows: tick rows in any table, and the bar under it shows the count, subtotal and actions (Dispatch to AI on the Board, Apply on Flow's inbox). A selection lasts until Clear, an action or a reload.
 
 To AI lane, on an open human-owned Board row with an id, runs `notes ptask <project> owner -- <id> agent`: it retags the row `#owner/agent` in place without queuing it; Start also queues it.
 

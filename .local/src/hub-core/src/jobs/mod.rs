@@ -1,7 +1,8 @@
 //! Every job that runs on its own, in one list: queued, running, and what finished in the
 //! window, each with its start, duration, result and a way to read its log.
 //!
-//! Sources, and where each one's truth lives (nothing here keeps a copy):
+//! Sources, and where each one's truth lives (the one copy is `timer-runs.json` in hub's
+//! cache dir, the timer runs already read from journald: `systemd.rs`):
 //!
 //! | source   | running / queued                         | finished                                        |
 //! |----------|------------------------------------------|-------------------------------------------------|
@@ -285,7 +286,7 @@ pub struct Paths {
     /// The local test-run ledger and the dir of runs live now, both written by `tests/run-bats.sh`.
     pub test_runs: PathBuf,
     pub test_live: PathBuf,
-    /// Where finished GitHub logs are kept once fetched.
+    /// Hub's cache dir: finished GitHub logs once fetched, the timer runs read from journald.
     pub cache: PathBuf,
     /// The CI run ledger the Infra head counts.
     pub builds: crate::builds::Paths,
@@ -349,8 +350,8 @@ pub fn agentctl_runs(paths: &Paths, since: i64) -> (Vec<Job>, Vec<String>) {
 }
 
 /// Every timer-started unit's runs since `since`, none folded.
-pub(crate) fn timer_runs(since: i64, at: i64) -> (Vec<Job>, Vec<String>) {
-    systemd::timers(since, at)
+pub(crate) fn timer_runs(paths: &Paths, since: i64, at: i64) -> (Vec<Job>, Vec<String>) {
+    systemd::timers(paths, since, at)
 }
 
 /// Every CronJob's Jobs since `since`, none folded.
@@ -425,7 +426,7 @@ pub fn collect(paths: &Paths, opts: &Opts) -> Jobs {
                 s.spawn(move || {
                     let got = match src {
                         Source::Agentctl => systemd::agentctl(paths, since, at),
-                        Source::Timer => systemd::timers(since, at),
+                        Source::Timer => systemd::timers(paths, since, at),
                         Source::Unity => {
                             let (mut j, mut e) = local::unity(paths, since);
                             let (g, ge) = remote::gates(at);

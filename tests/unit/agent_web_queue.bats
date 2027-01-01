@@ -237,3 +237,8 @@ setup() {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/sites.test.mjs"
   assert_success
 }
+
+@test "agent-web gallery: live pieces, sample states and embedded assets" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/gallery.test.mjs"
+  assert_success
+}
