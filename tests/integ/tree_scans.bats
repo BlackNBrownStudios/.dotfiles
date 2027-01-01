@@ -89,8 +89,8 @@ setup() {
 # with a why, and the files that still spell a store path by hand
 # number exactly its paths_pinned; each pin only falls (agent-store-check; its negative controls
 # are unit/agent_store.bats). The live store is not here, so --dirs and --merges are not run.
-@test "agent-store-check passes on the real tree: the registry, the store names, the writers, the bash writers and the pins" {
-  run "$REPO_ROOT/.local/bin/agent-store-check" check --registry --names --writes --writers --bash --paths
+@test "agent-store-check passes on the real tree: the registry, the store names, the writers, the bash writers, the readers and the pins" {
+  run "$REPO_ROOT/.local/bin/agent-store-check" check --registry --names --writes --writers --bash --readers --paths
   assert_success
 }
 
