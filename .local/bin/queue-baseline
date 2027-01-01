@@ -4,7 +4,8 @@
   queue-baseline cpu [--hours N] [--json] [--record LABEL [--from-json FILE]]
                                                CPU seconds per user service, from the journal's
                                                "Consumed ... CPU time" lines (one per stop), plus
-                                               the running services' cumulative CPU since start;
+                                               the running services' CPU since start; a run that
+                                               began before the window counts only its share inside it;
                                                --record appends the run to the perf store's cpu.jsonl
                                                (the hub Costs tab's CPU block), --from-json records a
                                                saved `cpu --json` instead of reading the journal
@@ -23,14 +24,16 @@
                                                and close queue items
 
 Epic ar-8003 (agent-queue as a Rust crate): P2 writes the baseline, P10 and P41 re-measure with
-the same commands, so a counting change here is a change of the baseline. runtime and load are the
+the same commands, so a counting change here is a change of the baseline. One was made at P41: a run older than the
+window counts only its share inside it. P2 counted whole runs and its journal is gone, so a P2 figure
+for a service then up longer than 24h would read high. runtime and load are the
 stage evidence of stages.md (alpha "A perf baseline measured on the real deploy target", beta "a load
 test at the brief's number"), recorded in the agent-runtime lab's docs/evidence/. Neither writes the
 live queue or board: queue writes go to a scratch HOME holding copies of the live agentctl settings,
 admission and flow tables. Env: QB_AQ is the agent-queue binary (default
 `agent-queue`), QB_HUB, QB_DISPATCH and QB_NOTES the hub, fleet-dispatch and notes binaries,
-QB_LIVE_HOME the home the copies come from (default HOME), QB_JOURNAL a file of journal lines read
-instead of journalctl, QB_PROJECTS the transcript roots (colon-separated, default ~/.claude/projects),
+QB_LIVE_HOME the home the copies come from (default HOME), QB_JOURNAL a file of short-iso journal
+lines read instead of journalctl, QB_PROJECTS the transcript roots (colon-separated, default ~/.claude/projects),
 QB_RUNNING a JSON file of running services read instead of systemctl (`running` of `cpu --json`),
 QB_NOW an ISO time standing in for now. Script and daemon callers of agent-queue are not counted: no
 call log exists for them.
@@ -87,13 +90,20 @@ def mem_bytes(text):
     return float(m.group(1)) * MEM_SCALE[m.group(2)] if m else 0.0
 
 
+def window_share(span_s, inside_s):
+    """The part of a run's CPU and wall clock to count when inside_s of its span_s fell in the window,
+    taking its CPU as even over its life: systemd gives one total per run, so a service up for weeks
+    would otherwise put weeks of CPU in a 24h window."""
+    return min(1.0, max(0.0, inside_s) / span_s) if span_s > 0 else 1.0
+
+
 def journal_lines(hours):
     if os.environ.get("QB_JOURNAL"):
         return Path(os.environ["QB_JOURNAL"]).read_text().splitlines()
     since = (clock() - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
     try:
         out = subprocess.run(
-            ["journalctl", "--user", "--since", since, "-g", "Consumed", "-o", "cat", "--no-pager"],
+            ["journalctl", "--user", "--since", since, "-g", "Consumed", "-o", "short-iso", "--no-pager"],
             capture_output=True, text=True, check=False,
         )
     except OSError as e:
@@ -114,15 +124,22 @@ def cmd_cpu(args):
         record_cpu(args.record, saved)
         return
     rows = defaultdict(lambda: {"runs": 0, "cpu_s": 0.0, "wall_s": 0.0, "mem_peak_b": 0.0})
+    since = clock() - timedelta(hours=args.hours)
     for line in journal_lines(args.hours):
         m = CONSUMED.search(line)
         if not m:
             continue
         unit = "(session scopes)" if m["unit"].endswith(".scope") else m["unit"]
+        try:
+            stopped = datetime.fromisoformat(line.split()[0]).astimezone().replace(tzinfo=None)
+        except ValueError:
+            sys.exit(f"queue-baseline: a journal line has no ISO time to place it in the window: {line[:120]}")
+        wall = duration_secs(m["wall"] or "")
+        share = window_share(wall, (stopped - since).total_seconds())
         r = rows[unit]
         r["runs"] += 1
-        r["cpu_s"] += duration_secs(m["cpu"])
-        r["wall_s"] += duration_secs(m["wall"] or "")
+        r["cpu_s"] += share * duration_secs(m["cpu"])
+        r["wall_s"] += share * wall
         r["mem_peak_b"] = max(r["mem_peak_b"], mem_bytes(m["mem"] or ""))
     if not rows:
         sys.exit("queue-baseline: no Consumed lines in the window; a baseline of 0 would be a lie")
@@ -154,8 +171,8 @@ def cmd_cpu(args):
 
 def record_cpu(label, run):
     """Append one run to the perf store's cpu.jsonl, the hub Costs tab's CPU block. Each unit is
-    its stopped runs in the window plus the running instance (CPU and uptime since it started,
-    which may be before the window), so a service that never stops is not a 0. The block divides
+    its stopped runs plus the running instance, each counted only for its share inside the window,
+    so a service that never stops is neither a 0 nor its whole life. The block divides
     every run's CPU by its window, never by wall_s: a service that runs briefly and often has far
     less wall time than window, and a saved run keeps no wall clock (wall_s 0)."""
     units = {}
@@ -164,9 +181,11 @@ def record_cpu(label, run):
                        "wall_s": round(r.get("wall_s", 0.0), 1), "running": False}
     for unit, r in (run.get("running") or {}).items():
         u = units.setdefault(unit, {"runs": 0, "cpu_s": 0.0, "wall_s": 0.0, "running": False})
+        up_s = r.get("uptime_s", 0.0)
+        share = window_share(up_s, run["hours"] * 3600)
         u["runs"] += 1
-        u["cpu_s"] = round(u["cpu_s"] + r.get("cpu_s", 0.0), 1)
-        u["wall_s"] = round(u["wall_s"] + r.get("uptime_s", 0.0), 1)
+        u["cpu_s"] = round(u["cpu_s"] + share * r.get("cpu_s", 0.0), 1)
+        u["wall_s"] = round(u["wall_s"] + share * up_s, 1)
         u["running"] = True
     line = {"label": label, "at": clock().isoformat(timespec="seconds"), "host": socket.gethostname(),
             "hours": run.get("hours"), "total_cpu_s": run.get("total_cpu_s"), "units": units}
