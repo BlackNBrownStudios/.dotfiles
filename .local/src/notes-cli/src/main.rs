@@ -4,7 +4,7 @@
 //!
 //! Everything here is pure Rust (chrono for dates) so behaviour is identical on
 //! macOS and Linux — no GNU-vs-BSD `date`/`sed`/`stat` divergence.
-// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
+// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
 // and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
 #![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 

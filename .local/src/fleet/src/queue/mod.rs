@@ -62,6 +62,7 @@ pub mod plan;
 pub mod planadd;
 mod planafter;
 pub mod planapproved;
+mod plandrop;
 pub mod planepic;
 pub mod planepicanswer;
 pub mod planfile;

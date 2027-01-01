@@ -176,8 +176,8 @@ pub(crate) fn tag_adds(mut add: Vec<String>, why: Option<&str>) -> Result<Vec<St
 }
 
 /// A new row with its reason's priority when it names a listed reason and types none. A reason
-/// belongs to one priority, so there is nothing to ask the writer for, and refusing left a filed
-/// line in its Inbox for good (ar-11141). An epic takes no priority, so it keeps its reason alone.
+/// belongs to one priority, so there is nothing to ask the writer for, and refusing would leave
+/// a filed line in its Inbox for good. An epic takes no priority, so it keeps its reason alone.
 /// Any other row is returned as it is, for [`refuse_bad`].
 pub(crate) fn priced(row: &str) -> Result<String> {
     if tags_of(row).is_empty() {
