@@ -513,7 +513,7 @@ test("Since last night shows only what is not ok, links each row and folds the o
     ok_line: note("Infra, Nightly, Delivery, Costs ok"),
     errors: ["watches: no such dir"],
   }));
-  assert.match(html, /<h2 class="sec bad" id="sec-night">Since last night<\/h2><div class="cline bad">since Thu 18:00<\/div><div class="cline cbody"><span class="warn">watches: no such dir<\/span><\/div>/, "a bad area hues the title");
+  assert.match(html, /<h2 class="sec bad" id="sec-night">Since last night<\/h2><div class="cline muted">since Thu 18:00<\/div><div class="cline cbody"><span class="warn">watches: no such dir<\/span><\/div>/, "a bad area hues the title");
   assert.match(html, /<td><a href="#fleet\?s=failed">Workers overnight<\/a><\/td><td><span class="cchip state bad">Bad<\/span><\/td><td class="wrap">Workers overnight line<\/td><td><button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/td><td class="wrap"><div class="c2" title="wave-roll failed 02:10">wave-roll failed 02:10<\/div><\/td>/);
   assert.match(html, /<td><a href="#sessions">Sessions<\/a><\/td><td><span class="cchip state warn">Warn<\/span><\/td><td class="wrap">Sessions line<\/td><td><\/td><td class="wrap"><\/td>/, "a warn row has no fix");
   assert.equal(html.match(/data-fix=/g).length, 1);

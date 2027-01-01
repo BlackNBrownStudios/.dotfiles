@@ -376,7 +376,7 @@ test("a machine page with no reading says why, in amber", () => {
   const h = drawPage("machines/aws-burst-1", machinePage());
   assert.match(h, /<span class="pgv capwarn">no reading: Prometheus has no node exporter series for it<\/span>/);
   assert.match(h, /href="https:\/\/g\.example\/d\/kb-fleet\?var-host=aws-burst-1" target="_blank"/);
-  assert.match(h, /<h3 class="sec warn">Sensors<\/h3><div class="cline warn">not read<\/div>/, "a part not read is its head and why, never an empty list");
+  assert.match(h, /<h3 class="sec warn">Sensors<\/h3><div class="cline muted">not read<\/div>/, "a part not read is its head and why, never an empty list");
   assert.match(h, /No runner and no core reading\./);
   assert.match(h, /Nothing firing names it\./);
   assert.match(h, /<h3 class="sec warn">7 days<\/h3><div class="empty">not read\.<\/div>/);

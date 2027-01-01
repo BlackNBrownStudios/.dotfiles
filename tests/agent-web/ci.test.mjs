@@ -161,7 +161,7 @@ test("a run with no owning session draws a dash, and an empty ledger says so", (
 
 test("a ledger that is not being refreshed is amber", () => {
   showBuilds(bdata({ at: NOW() - 7200 }));
-  assert.match(runs.innerHTML, /<h2 class="sec warn" id="sec-runs">Runs <span class="n">1 of 2<\/span><\/h2><div class="cline warn">2 runs in 30 days<\/div><div class="cline cbody"><span class="warn">ledger older than 30m<\/span><\/div>/);
+  assert.match(runs.innerHTML, /<h2 class="sec warn" id="sec-runs">Runs <span class="n">1 of 2<\/span><\/h2><div class="cline muted">2 runs in 30 days<\/div><div class="cline cbody"><span class="warn">ledger older than 30m<\/span><\/div>/);
 });
 
 test("the runs draw the page they are sent with its pager, and one page draws none", () => {
@@ -553,7 +553,7 @@ test("two lanes draw two headed blocks, each with its own run line, counts and s
   const b = tests_.innerHTML;
   const heads = [...b.matchAll(/<h3 class="sec[^"]*" id="sec-tests-(\d)">([^<]*)/g)].map((m) => [m[1], m[2]]);
   assert.deepEqual(heads, [["0", "test "], ["1", "playmode "]], "a lane is named by its workflow file, no path or extension");
-  assert.match(b, /<div class="cline bad">5 tests in 2 suites: 1 failed, 1 skipped, 3 passed<\/div>/, "a lane among several says its own counts, the server's words");
+  assert.match(b, /<div class="cline muted">5 tests in 2 suites: 1 failed, 1 skipped, 3 passed<\/div>/, "a lane among several says its own counts, the server's words");
   assert.match(b, /<h3 class="sec bad" id="sec-tests-0">/, "a lane with a failed suite is red");
   assert.match(b, /<h3 class="sec" id="sec-tests-1">/, "a green lane is not");
   assert.equal((b.match(/<select data-twin="run"/g) || []).length, 2, "a run picker for each lane");
@@ -680,7 +680,7 @@ test("the Flake table lists each case with its verdict, fails/runs, bound, flips
   assert.match(b, /class="tfilters"/, "the facet row");
   assert.match(b, /<td class="wrap">P\.<wbr>Gate\.<wbr>Locks<\/td><td><span class="cchip state bad">Broken<\/span><\/td><td class="n">50\/50<\/td><td class="n">100\.0%<\/td><td class="n">0<\/td><td class="muted">-<\/td><td class="wrap muted">-<\/td>/);
   assert.match(b, /<td class="wrap">P\.<wbr>Gate\.<wbr>Opens<\/td><td><span class="cchip state warn">Flaky<\/span><\/td><td class="n">9\/400<\/td><td class="n">4\.1%<\/td><td class="n" title="[^"]*order flip[^"]*">3o<\/td><td class="">clock<\/td><td class="wrap muted">wait clock<\/td>/);
-  assert.match(b, new RegExp(`<div class="cline bad">${FSAYS.replace(/[()%.]/g, "\\$&")}</div><div class="cline muted">scored 2m ago, 4 cases in O/yard</div>`));
+  assert.match(b, new RegExp(`<div class="err">${FSAYS.replace(/[()%.]/g, "\\$&")}</div><div class="cline muted">scored 2m ago, 4 cases in O/yard</div>`));
   assert.doesNotMatch(b, /flake\.json is/);
 });
 

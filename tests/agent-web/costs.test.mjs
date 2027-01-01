@@ -160,8 +160,8 @@ test("a head says its count and verdict in its tone; a section that folds keeps 
   run("cost.open = {}");
   let h = show(answer());
   assert.match(h, /Spend table/);
-  assert.match(sec(h, "burn"), /<div class="cline bad">4.5 pts\/h vs 1.4 sustainable, 3.3x<\/div>/);
-  assert.match(sec(h, "budget"), /<div class="cline warn">stale, as of 11-01<\/div>/);
+  assert.match(sec(h, "burn"), /<div class="cline muted">4.5 pts\/h vs 1.4 sustainable, 3.3x<\/div>/);
+  assert.match(sec(h, "budget"), /<div class="cline muted">stale, as of 11-01<\/div>/);
   assert.match(sec(h, "spend"), /<div class="cline muted">Nov \$65\/day<\/div>/, "a plain verdict is dim");
   run("cost.open = { burn: false }");
   h = show(answer());

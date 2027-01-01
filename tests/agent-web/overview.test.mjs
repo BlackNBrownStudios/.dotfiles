@@ -124,21 +124,21 @@ test("the vitals lead the Agents section whole, the off rows open, before its ca
   const a = h.indexOf('id="sec-agents"');
   assert.ok(a < h.indexOf("sec-vitals") && h.indexOf("sec-vitals") < h.indexOf('data-card="sessions"') && h.indexOf('data-card="sessions"') < h.indexOf('id="sec-ops"'), "under Agents, before its cards");
   assert.match(h, /<details class="cfold" data-k="vitals" id="sec-vitals" open><summary><span class="warn">vitals: 1 of 2 off target<\/span><\/summary>/);
-  assert.match(h, /<div class="cline vital"><b>Cost<\/b> \$12.54 per merged item<\/div>/);
-  assert.match(h, /<div class="cline vital warn"><b>Outcome<\/b> Oldest request 340h, limit 72h; 12 unverified, limit 0<\/div>/);
+  assert.match(h, /<div class="stline"><span class="cchip state ok">On target<\/span> <b>Cost<\/b> \$12.54 per merged item<\/div>/);
+  assert.match(h, /<div class="stline"><span class="cchip state warn">Off target<\/span> <b>Outcome<\/b> Oldest request 340h, limit 72h; 12 unverified, limit 0<\/div>/);
   // NEGATIVE CONTROL: no link to the retired Agents root's vitals.
   assert.doesNotMatch(h, /#agents\/vitals/);
 });
 
 test("an unread vital is dim, so it never looks like a healthy row", async () => {
   const rows = [row("Cost", "neutral", ["? per merged item"])];
-  assert.match(await draw(answer(vitals({ rows }))), /<div class="cline vital muted"><b>Cost<\/b> \? per merged item<\/div>/);
+  assert.match(await draw(answer(vitals({ rows }))), /<div class="stline"><span class="cchip state">No data<\/span> <b>Cost<\/b> \? per merged item<\/div>/);
 });
 
 test("vitals all on target are one green line, and the trend is one click away", async () => {
   const h = await draw(answer(vitals({ head: { role: "sub", text: "2 of 2 on target" }, all_ok: true })));
   assert.match(h, /<div class="cline" id="sec-vitals">vitals: 2 of 2 on target<\/div>/);
-  assert.doesNotMatch(h, /cline vital/, "green is one line (dashboards rule 4)");
+  assert.doesNotMatch(h, /stline/, "green is one line (dashboards rule 4)");
   assert.match(await draw(answer(vitals(), { grafana: "https://g" })), /<\/details><div class="cline"> <a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/, "the trend link sits beside the fold, never in its summary");
 });
 
