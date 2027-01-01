@@ -184,13 +184,17 @@ fn write_record(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let _ = sys::append(
-        &ctx.ledger.join("log.md"),
-        format!(
-            "- {}: {}: {title} ({}/{file})\n",
-            line_stamp(t),
-            kind.verb(),
-            kind.dir()
+    let log = ctx.ledger.join("log.md");
+    sys::report_write(
+        &log,
+        sys::append(
+            &log,
+            format!(
+                "- {}: {}: {title} ({}/{file})\n",
+                line_stamp(t),
+                kind.verb(),
+                kind.dir()
+            ),
         ),
     );
     Ok(f)

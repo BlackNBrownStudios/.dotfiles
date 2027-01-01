@@ -69,9 +69,9 @@ pub(super) fn totals(rows: &mut [FeedRow], projects: &mut [FeedProject]) -> Tota
 
 /// Dispatch's record as the fleet lease holder has it: `local` when this machine holds the lease or knows
 /// no `holder`, else the holder's own file, read by `hop`. Only the holder's passes write it, so another
-/// machine's copy is its last tenure's or none; read, it counted rows of a project that went off and
-/// printed a total the holder did not (2026-12-30, ar-12720). A failed hop leaves the groups out and
-/// says why, never this machine's copy.
+/// machine's copy is its last tenure's or none; read, it would count rows of a project that is off
+/// and print a total the holder does not. A failed hop leaves the groups out and says why, never
+/// this machine's copy.
 fn holders_record(
     holder: Option<&str>,
     local: &Path,

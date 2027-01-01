@@ -14,7 +14,7 @@ use super::super::row::{self, AskPass, AskRow, ItemRow, WaitRow};
 use super::super::tail::{self, first_of, Cells, Tail, CELLS};
 use super::super::{fills, git, items, own_prs, probes, runs, waits};
 use super::reads::Real;
-use super::{append, Cfg, Cpu, Prof, QueueIndex};
+use super::{note_or_say, Cfg, Cpu, Prof, QueueIndex};
 use fleet_base::json::{self, truthy_text, Value};
 use fleet_base::text::dash;
 use std::cell::OnceCell;
@@ -66,7 +66,7 @@ pub(super) fn build(ctx: &Ctx, p: &Pass, real: &Real, line: &str, prof: &Prof) -
     step(prof, &mut r, "wait", Row::wait);
     let out = prof.step("tail", Cpu::Thread, || r.tail(real));
     if blind.exists() {
-        let _ = append(&p.file("blind"), r.v("sid"));
+        note_or_say(&p.file("blind"), r.v("sid"));
     }
     Some(out)
 }
@@ -703,9 +703,7 @@ impl<'a> Row<'a> {
 
     /// One line appended to the pass file `name`; a write that fails says so.
     fn append(&self, name: &str, line: &str) {
-        if let Err(e) = append(&self.p.file(name), line) {
-            eprintln!("fleet-sessions: {e}");
-        }
+        note_or_say(&self.p.file(name), line);
     }
 }
 

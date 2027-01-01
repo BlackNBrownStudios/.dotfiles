@@ -414,7 +414,8 @@ fn cmd_sample(c: &Cfg) -> Result<(), String> {
     ])
     .to_json();
     let log = c.state.join("samples.log");
-    let old = fs::read_to_string(&log).unwrap_or_default();
+    let old = fleet_store::store::read_or_set_aside(&log)
+        .ok_or_else(|| format!("cannot read {}", log.display()))?;
     let body = format!("{}{line}\n", tail(&old, SAMPLE_KEEP - 1));
     agent_core::files::replace(&log, body)
         .map_err(|e| format!("cannot write {}: {e}", log.display()))

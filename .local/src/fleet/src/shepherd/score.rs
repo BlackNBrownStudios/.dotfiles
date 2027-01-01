@@ -146,9 +146,10 @@ pub fn score_pass(ctx: &Ctx, id: &str, start: i64, n: usize, why: &str) -> (Stri
         (sys::now() - start) / 60
     );
     let stamp = fleet_base::clock::utc_z(start)[..16].replacen('T', " ", 1);
-    let _ = sys::append(
-        &ctx.ledger.join("passes.tsv"),
-        format!("{stamp}\t{id}\t{verdict}\t{detail}\n"),
+    let passes = ctx.ledger.join("passes.tsv");
+    sys::report_write(
+        &passes,
+        sys::append(&passes, format!("{stamp}\t{id}\t{verdict}\t{detail}\n")),
     );
     pass_cost(ctx, id, start, tp.as_deref());
     for f in [

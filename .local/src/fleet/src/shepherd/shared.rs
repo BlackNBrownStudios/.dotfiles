@@ -412,7 +412,7 @@ impl Shared<'_> {
                 }
                 if let Some(o) = self.class_owner(cls) {
                     self.fold(&o, cls, reason);
-                    let _ = sys::append(&self.items, format!("{fact}\t{o}\n"));
+                    self.add_owner(fact, &o);
                     return;
                 }
                 self.file(test, reason)
@@ -420,7 +420,7 @@ impl Shared<'_> {
         };
         match owner {
             Ok(o) => {
-                let _ = sys::append(&self.items, format!("{fact}\t{o}\n"));
+                self.add_owner(fact, &o);
                 note(
                     ctx,
                     &format!("shared red: {reason}; owned by {}", owner_name(&o)),
@@ -455,10 +455,20 @@ impl Shared<'_> {
             .then(|| slug.to_string())
     }
 
+    /// `fact` mapped to its owner, in the items file.
+    fn add_owner(&self, fact: &str, owner: &str) {
+        sys::report_write(
+            &self.items,
+            sys::append(&self.items, format!("{fact}\t{owner}\n")),
+        );
+    }
+
     /// Keep the mappings of the document's live facts whose owner still owns the test.
     fn keep(&self) {
         let ctx = self.ctx;
-        let items = sys::slurp(&self.items);
+        let Some(items) = fleet_store::store::read_or_set_aside(&self.items) else {
+            return;
+        };
         let mut keep = String::new();
         for [fact, test, _] in &self.rows {
             let Some(slug) = owner_of(&items, fact).filter(|o| !fact.is_empty() && !o.is_empty())
@@ -481,7 +491,7 @@ impl Shared<'_> {
                 _ => note(ctx, &format!("shared red: {test} is no longer owned by {}: it landed, is low, does not name the test, or its quarantine ended", owner_name(&slug))),
             }
         }
-        let _ = sys::replace(&self.items, &keep);
+        sys::report_write(&self.items, sys::replace(&self.items, &keep));
     }
 
     /// File an owner for a test no record owns: an item of its project.

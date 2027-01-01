@@ -308,7 +308,10 @@ impl Mm {
         let mut lines = vec![format!("AT:{at}")];
         lines.extend(prefixed(before.trim_end_matches('\n'), "PREV:"));
         lines.extend(prefixed(&self.state_text(), "NOW:"));
-        let _ = agent_core::files::replace(&self.undo, &(lines.join("\n") + "\n"));
+        agent_core::files::report_write(
+            &self.undo,
+            agent_core::files::replace(&self.undo, &(lines.join("\n") + "\n")),
+        );
     }
 
     /// Restore the state before the last hand switch. Refused once the state is not the one that

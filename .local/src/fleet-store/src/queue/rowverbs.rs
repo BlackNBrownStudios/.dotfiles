@@ -7,6 +7,7 @@
 use super::add::Setting;
 use super::addops::die;
 use super::addsteps::project_resolve;
+use super::setlink::target_item;
 use super::setverbs::{exclusive, find, help_asked, item_set, set_header, synced};
 use super::story::{self, Notes};
 use super::{gate, hold, lists, owners, setops, store};
@@ -317,10 +318,11 @@ struct Rehome {
     owner: String,
     to: String,
     only: String,
+    file: String,
 }
 
 fn rehome_args(args: &[String]) -> Result<Rehome, String> {
-    const USAGE: &str = "usage: agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] [--to <new-id> --slug <slug>]";
+    const USAGE: &str = "usage: agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] [--to <new-id> --slug <slug> [--file <done item file>]]";
     let mut r = Rehome::default();
     let (id, mut rest) = match args.split_first() {
         Some((id, rest)) if row_id(id) => (id.clone(), rest),
@@ -335,6 +337,7 @@ fn rehome_args(args: &[String]) -> Result<Rehome, String> {
             "--owner" => (&mut r.owner, "--owner needs agent or human"),
             "--to" => (&mut r.to, "--to needs a row id"),
             "--slug" => (&mut r.only, "--slug needs an item"),
+            "--file" => (&mut r.file, "--file needs a done item file"),
             other => return Err(format!("rehome: unknown argument: {other}")),
         };
         *slot = rest.get(1).filter(|v| !v.is_empty()).ok_or(why)?.clone();
@@ -355,19 +358,22 @@ fn rehome_args(args: &[String]) -> Result<Rehome, String> {
             "rehome --slug goes with --to: a row that moved boards takes every item on it".into(),
         );
     }
+    if !r.file.is_empty() && r.only.is_empty() {
+        return Err("rehome --file goes with --to and --slug".into());
+    }
     if r.to.is_empty() {
         r.to = r.id.clone();
     }
     Ok(r)
 }
 
-/// The items rehome moves, `(slug, old board)`: each active item whose row is `<board>:<id>` (the id in any
+/// The items rehome moves, each with its old board: each of `items` whose row is `<board>:<id>` (the id in any
 /// case) on the board it left, by name or by the project the map folds both into (`same`), `--slug` only.
-fn rehome_hits(
-    items: &[owners::Item],
+fn rehome_hits<'a>(
+    items: &'a [owners::Item],
     r: &Rehome,
     same: impl Fn(&str) -> bool,
-) -> Vec<(String, String)> {
+) -> Vec<(&'a owners::Item, String)> {
     let tail = format!(":{}", r.id.to_lowercase());
     items
         .iter()
@@ -375,20 +381,31 @@ fn rehome_hits(
         .filter(|i| r.only.is_empty() || i.slug == r.only)
         .map(|i| {
             let rb = i.row.rsplit_once(':').map_or("", |(b, _)| b);
-            (i.slug.clone(), rb.to_string())
+            (i, rb.to_string())
         })
         .filter(|(_, rb)| rb.to_lowercase() == r.from.to_lowercase() || same(rb))
         .collect()
 }
 
+/// The finished item `--file` names, refused as `set --file` refuses it.
+fn done_item(s: &Setting, r: &Rehome) -> Result<owners::Item, i32> {
+    let f = target_item(s, &r.only, &r.file)?;
+    let file = f.to_string_lossy().into_owned();
+    let text = std::fs::read(&f).map_err(|e| die(format!("--file {file}: {e}")))?;
+    let item = owners::Item::parse("done", &String::from_utf8_lossy(&text))
+        .ok_or_else(|| die(format!("--file {file} holds no item")))?;
+    Ok(owners::Item { file, ..item })
+}
+
 /// `agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human]
-/// [--to <new-id> --slug <slug>]`: every active item working board row <row-id> on the board <from> left now
+/// [--to <new-id> --slug <slug> [--file <done item file>]]`: every active item working board row <row-id> on the board <from> left now
 /// works it on <board> (row:, and profile:/owner: when given; a `from: board:` naming the old row follows
 /// it). `notes ptask move --project` calls it after a move: the row keeps its id and its started mark, so the
 /// item's row: named a board that no longer held it (ar-5938). Ids are minted per board prefix, so an item on
 /// another board with the same id is left alone. Not `set row=`: that un-starts the row the item leaves, and
 /// that row left with the move. The item's project: stays. `--to <new-id> --slug <slug>`: the row kept its
-/// board and took a new id (store-sync's board driver on a clash, ar-6517), and only that item was its.
+/// board and took a new id (store-sync's board driver on a clash, ar-6517), and only that item was its; `--file` names it once it is done,
+/// so its record does not point at the other host's row (ar-13375).
 pub fn rehome(args: &[String]) -> i32 {
     let r = match rehome_args(args) {
         Ok(r) => r,
@@ -412,10 +429,16 @@ pub fn rehome(args: &[String]) -> i32 {
             format!("the row moved from {}", r.id)
         };
         let new_row = format!("{}:{}", r.board, r.to);
-        for (slug, rb) in rehome_hits(&owners::active_items(&s.dir), &r, same) {
-            let Some(f) = gate::find_any(&s.dir, &slug).ok().flatten() else {
-                continue;
-            };
+        let items = if r.file.is_empty() {
+            owners::active_items(&s.dir)
+        } else {
+            match done_item(s, &r) {
+                Ok(i) => vec![i],
+                Err(rc) => return rc,
+            }
+        };
+        for (item, rb) in rehome_hits(&items, &r, same) {
+            let (slug, f) = (&item.slug, PathBuf::from(&item.file));
             let mut kv = vec![("row", new_row.clone())];
             if hold::head(&f.to_string_lossy(), "from") == format!("board:{rb}:{}", r.id) {
                 kv.push(("from", format!("board:{new_row}")));
@@ -496,6 +519,10 @@ mod tests {
             err(&["ar-5", "--from", "a", "--board", "b", "--slug", "s"]),
             "rehome --slug goes with --to: a row that moved boards takes every item on it"
         );
+        assert_eq!(
+            err(&["ar-5", "--from", "a", "--board", "b", "--file", "f.md"]),
+            "rehome --file goes with --to and --slug"
+        );
     }
 
     #[test]
@@ -513,10 +540,11 @@ mod tests {
         ];
         let r = rehome_args(&strs(&["ar-5", "--from", "old", "--board", "new"])).unwrap();
         let hits = rehome_hits(&items, &r, |rb| rb == "folded");
-        assert_eq!(
-            hits,
-            [("a".into(), "Old".into()), ("c".into(), "folded".into())]
-        );
+        let hits: Vec<_> = hits
+            .iter()
+            .map(|(i, rb)| (i.slug.as_str(), rb.as_str()))
+            .collect();
+        assert_eq!(hits, [("a", "Old"), ("c", "folded")]);
     }
 
     #[test]

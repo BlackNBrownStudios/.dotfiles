@@ -72,6 +72,10 @@ pub fn ensure_local_bin() {
     let bin = format!("{home}/.local/bin");
     let path = fleet_base::var("PATH");
     if !path.split(':').any(|d| d == bin) {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "`which` and every descendant read it; no thread has started yet"
+        )]
         std::env::set_var(
             "PATH",
             if path.is_empty() {

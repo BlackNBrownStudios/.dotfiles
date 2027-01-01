@@ -123,8 +123,8 @@ pub fn list(p: &Profile) -> Result<()> {
 /// Open, not shipped — the cockpit puts this beside the project name, and what belongs
 /// there is the batch in flight. A sheet-model project has always shown that (its
 /// `Version:` line names the open version while `versions/` holds the frozen ones); a
-/// legacy changelog-only project used to show its last RELEASE in the same slot, so one
-/// column meant two different things depending on which model a project happened to be on.
+/// legacy changelog-only project shows the same, never its last RELEASE, so the column
+/// means one thing on every model.
 fn version_str(dir: &Path) -> String {
     open_version(dir).map(fmt_version).unwrap_or_default()
 }
@@ -132,9 +132,8 @@ fn version_str(dir: &Path) -> String {
 /// A project's agent notes: `<project>/agent/versions/`, one note per version.
 ///
 /// ONE resolver, so no caller spells the directory itself. The agents' evidence for a version
-/// used to live only on the runtime axis (`~/.agent/plans/<app>/wave-<ver>-report.md`), where
-/// the human never sees it and where it is eventually archived; this puts it in the lab dir
-/// beside the frozen version notes it belongs to. Version-named, so a release moves nothing.
+/// sits in the lab dir, beside the frozen version notes it belongs to, where the human sees
+/// it. Version-named, so a release moves nothing.
 pub(crate) fn agent_versions_dir(dir: &Path) -> PathBuf {
     dir.join("agent").join("versions")
 }

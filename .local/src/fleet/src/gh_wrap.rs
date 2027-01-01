@@ -869,6 +869,7 @@ impl Gh {
                     .probe(r#".resources.core | "\(.remaining) \(.reset)""#)
                     .filter(|l| !l.is_empty())
                     .unwrap_or_else(|| "- -".into());
+                // lossy: a cache; the next call reads the budget again.
                 let _ = write_private(&f, &format!("{line} {t}\n"));
             }
             if let Some((r, s, _)) = read() {
@@ -1082,6 +1083,7 @@ impl Gh {
                 if self.app_spent(okey, bkt) {
                     return;
                 }
+                // lossy: an unread pause only starts the back-off at its first step.
                 let t = std::fs::read_to_string(&f).unwrap_or_default();
                 let old = t
                     .lines()
@@ -1110,6 +1112,7 @@ impl Gh {
             .create(&self.calls_dir)
             .is_ok()
         {
+            // lossy: a back-off mark; stderr here is gh's, and the next refusal writes it again.
             let _ = write_private(&f, &line);
         }
     }

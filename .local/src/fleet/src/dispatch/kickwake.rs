@@ -19,7 +19,7 @@ use super::restorepull::fill_day;
 use super::switch::{host_free, load_gates, Pass};
 use super::{runnow, sys, verbs};
 use crate::ask::sys::{run, Opt};
-use agent_core::files::{flock_polled, Mode};
+use agent_core::files::{flock_polled, report_write, Mode};
 use fleet_base::call::say;
 use fleet_base::clock::local_iso;
 use fleet_base::json::Value;
@@ -99,9 +99,13 @@ fn wake_words(dir: &Path) -> String {
         .collect()
 }
 
-/// .wake-read <INVOCATION_ID> <seen>: this run's note of the wake it read; a failed write notes nothing.
+/// .wake-read <INVOCATION_ID> <seen>: this run's note of the wake it read; a failed write is said, and notes nothing.
 fn wake_note(dir: &Path, seen: &str) {
-    let _ = std::fs::write(dir.join(".wake-read"), format!("{} {seen}\n", invocation()));
+    let note = dir.join(".wake-read");
+    report_write(
+        &note,
+        std::fs::write(&note, format!("{} {seen}\n", invocation())),
+    );
 }
 
 /// dispatch_wake_unread <dir> <id>: true when `.wake` moved after the read `.wake-read` notes, that note run `id`'s.
@@ -184,7 +188,10 @@ pub fn pass_waiting(pass: &Pass) -> bool {
 /// timeout, so no thread is left to take the lock later (flock_polled); bash closed the fd.
 pub fn pass_wait(pass: &Pass, f: File) -> Option<File> {
     let mark = pass.dir.join(".pass-wait");
-    let _ = std::fs::write(&mark, format!("{}\n", std::process::id()));
+    report_write(
+        &mark,
+        std::fs::write(&mark, format!("{}\n", std::process::id())),
+    );
     let held = flock_polled(f, Mode::Exclusive, kick_wait_s())
         .ok()
         .flatten();
@@ -381,7 +388,8 @@ pub(crate) fn cmd_kick(pass: &mut Pass) -> Result<i32, String> {
     }
     // The mark tells a timed pass the lock is a kick's, held for seconds: it waits (cmd_run).
     if locked {
-        let _ = std::fs::write(pass.dir.join(".kick"), "");
+        let kick = pass.dir.join(".kick");
+        report_write(&kick, std::fs::write(&kick, ""));
     }
     // An Err ends the rounds, not the kick: `.kick` goes and the outcome settles FAILED, or a timed pass
     // waits on a stale mark and the unit reads STALLED.

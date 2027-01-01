@@ -236,9 +236,20 @@ fn retire(p: &Pass) -> bool {
 
 fn pass(p: &Pass) -> i32 {
     let f = sys::dir().join("rollup.tsv");
-    let mut stamps = stamps_of(&String::from_utf8_lossy(
-        &std::fs::read(&f).unwrap_or_default(),
-    ));
+    // Written back below, so an unread file ends the pass; a dry run moves no file aside.
+    let read = if p.dry {
+        fleet_store::store::read_back(&f)
+    } else {
+        fleet_store::store::read_or_set_aside(&f)
+    };
+    let Some(text) = read else {
+        return done(
+            p.dry,
+            "FAILED",
+            &format!("{} could not be read", f.display()),
+        );
+    };
+    let mut stamps = stamps_of(&text);
     let (lines, read_all) = all_lines(p, &stamps);
     // the rows retire only once every input read
     let failed = !read_all || !retire(p);

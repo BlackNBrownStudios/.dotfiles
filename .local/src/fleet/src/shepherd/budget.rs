@@ -187,13 +187,15 @@ fn budget_park(ctx: &Ctx, c: &Checkpoint) {
 fn budget_mark(ctx: &Ctx, slug: &str, n: i64, state: &str, line: &str) {
     let file = ctx.ledger.join(".budget");
     let head = format!("{slug}\t");
-    let mut body: String = sys::slurp(&file)
-        .lines()
-        .filter(|l| !l.starts_with(&head))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    body.push_str(&format!("{slug}\t{n}\t{state}\n"));
-    let _ = sys::replace(&file, &body);
+    if let Some(old) = fleet_store::store::read_or_set_aside(&file) {
+        let mut body: String = old
+            .lines()
+            .filter(|l| !l.starts_with(&head))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        body.push_str(&format!("{slug}\t{n}\t{state}\n"));
+        sys::report_write(&file, sys::replace(&file, &body));
+    }
     note(ctx, line);
 }
 
@@ -325,18 +327,20 @@ fn pr_park_state(ledger: &str, sid: &str, reff: &str) -> String {
 /// One outcome in the ledger (`-` clears it) and log.md.
 fn pr_park_mark(ctx: &Ctx, sid: &str, reff: &str, state: &str, line: &str) {
     let file = ctx.ledger.join(".pr-park");
-    let mut body: String = sys::slurp(&file)
-        .lines()
-        .filter(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            !(f.len() > 1 && f[0] == sid && f[1] == reff)
-        })
-        .map(|l| format!("{l}\n"))
-        .collect();
-    if state != "-" {
-        body.push_str(&format!("{sid}\t{reff}\t{state}\n"));
+    if let Some(old) = fleet_store::store::read_or_set_aside(&file) {
+        let mut body: String = old
+            .lines()
+            .filter(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                !(f.len() > 1 && f[0] == sid && f[1] == reff)
+            })
+            .map(|l| format!("{l}\n"))
+            .collect();
+        if state != "-" {
+            body.push_str(&format!("{sid}\t{reff}\t{state}\n"));
+        }
+        sys::report_write(&file, sys::replace(&file, &body));
     }
-    let _ = sys::replace(&file, &body);
     note(ctx, line);
 }
 

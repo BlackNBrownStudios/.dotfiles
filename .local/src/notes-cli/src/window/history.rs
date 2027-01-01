@@ -286,13 +286,13 @@ pub(crate) enum Route {
 
 /// Route a new row `line` into `window`, the [`frozen_window`] of its project. Only the row says
 /// it is an interrupt: `#interrupt`, `#urgent`, or aimed at the open version by hand. Who files it
-/// does not: a `#high #requested` want from the human's capture joined a locked CI-and-release
-/// window that way (ucp-2807, 2026-11-20, ar-3940), so every other new row goes to the next window.
+/// does not: a `#high #requested` want from the human's capture would join a locked window that
+/// way, so every other new row goes to the next window.
 ///
 /// A row aimed later keeps its aim, and one aimed at the open version by hand is pushed into
 /// the window, so it goes in as an interrupt the score counts. An urgent row that `waits` (it
 /// is [`waiting`] at the window's end) goes to the next window unless aimed at the open one by
-/// hand: a wait would only carry it at the cut, so it ranks in the window it can ship in (ar-3833).
+/// hand: a wait would only carry it at the cut, so it ranks in the window it can ship in.
 pub(super) fn route(window: Option<V>, line: &str, waits: bool) -> Route {
     let Some(c) = window else {
         return Route::Open;

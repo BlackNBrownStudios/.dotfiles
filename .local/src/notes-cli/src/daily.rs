@@ -3,9 +3,8 @@
 //! Model: ONE task list in the note, fed by two files that differ by whether a task has a
 //! time trigger.
 //!   - **`## Focus`** = today's list. Unfinished items carry forward, day-stamped. There is
-//!     no second list: `## Due` ("on deck", formerly `## Priority`) was removed because two
-//!     lists in one note make every glance a merge, and anything a schedule surfaces IS
-//!     today's work.
+//!     no second list: two lists in one note make every glance a merge, and anything a
+//!     schedule surfaces IS today's work.
 //!   - **backlog** (`backlog.md`) = no time trigger. A someday list you pull from by hand;
 //!     a task left there `backlog::MAX_DAYS` returns to Focus at `#low`.
 //!   - **schedule** (`schedule.md`) = a time trigger. `[YYYY-MM-DD]` fires ONCE within
@@ -24,9 +23,8 @@
 //! status page (`status.rs`: watches, comms, inbox) or a regenerated file (`board.rs`), reached
 //! from the footer, one link per line.
 //!
-//! Removed for repeating a page the footer already links: `## Current Projects` (the whole lab
-//! index), `## Work` (a job roster), `## Comms` (now a status page), and `## Projects` (alpha/beta
-//! quick links, which the Board's per-project headings and the project index both carry).
+//! The note repeats no page the footer links: the lab index, comms and the per-project links each
+//! stay on their own page.
 
 use crate::config::{self, Profile};
 use crate::md;
@@ -540,13 +538,9 @@ fn file_date(path: &Path) -> Option<NaiveDate> {
 /// Render the Sentinel registry for the daily note: a one-line roster summary, then a
 /// line per watch that actually needs the human (TRIP / ERROR / paused).
 ///
-/// A healthy watch is deliberately NOT given a line. This section used to print all ten
-/// with their full assertion and target, which is ~2000 characters of prose reporting
-/// that nothing is wrong — in the note whose whole point is the human's focus. The
-/// detail did not become less true, it just does not belong on a glance surface:
-/// `watch-companion-loop list --long` is where a watch explains itself. The summary
-/// line follows the `## Comms` pattern in the same note (counts up top, only what needs
-/// you below).
+/// A healthy watch is deliberately NOT given a line. Its full assertion and target would
+/// be prose reporting that nothing is wrong, in the note whose whole point is the human's
+/// focus: `watch-companion-loop list --long` is where a watch explains itself.
 ///
 /// Read-only — never writes. ASCII state markers (OK / TRIP / ERROR / paused / -).
 /// One watch, as read off the registry. The status page composes its own line from these

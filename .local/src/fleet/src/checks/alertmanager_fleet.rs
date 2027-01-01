@@ -180,7 +180,10 @@ fn record_silenced(am: &Am) {
         let _ = std::fs::remove_file(&file);
         return;
     }
-    let _ = agent_core::files::replace(&file, format!("{names}\n"));
+    agent_core::files::report_write(
+        &file,
+        agent_core::files::replace(&file, format!("{names}\n")),
+    );
 }
 
 /// jq's `.[] | select((.status.silencedBy // []) | length > 0) | .labels.alertname`, raw: the names

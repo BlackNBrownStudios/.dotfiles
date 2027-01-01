@@ -151,7 +151,7 @@ pub(super) fn from_item(text: &str) -> String {
 }
 
 /// from_item, or empty when the line also waits on that item (`#outbox/<item>`): a plan phase a
-/// session added `--after outbox/<its own item>` is the row waiting on the follow-up (ar-10402).
+/// session added `--after outbox/<its own item>` is the row waiting on the follow-up.
 pub(super) fn follow_up_of(text: &str) -> String {
     let slug = from_item(text);
     if slug.is_empty() || has_word(text, &format!("#outbox/{slug}")) {
@@ -186,7 +186,7 @@ pub(super) fn want_channel(from: &str) -> &'static str {
 
 /// (project, id) of the open row a session returned gated on the line's item (`agent-queue return
 /// <item> --gate outbox/<item>`). An unmarked line is its blocker only while no line of the item
-/// marked `#why/blocks-work` waits in the board's inbox: a nice-to-have is never filed as it (ar-9166).
+/// marked `#why/blocks-work` waits in the board's inbox: a nice-to-have is never filed as it.
 pub(super) fn blocker_of(text: &str, board: &Value) -> Option<(String, String)> {
     let slug = follow_up_of(text);
     if slug.is_empty() {
@@ -710,8 +710,7 @@ impl Pass {
     /// drops a session's line no one will ask about again (1), or fails (1); the board's own
     /// refusal (a pause) leaves it in its inbox (2).
     pub(super) fn gate_refused(&mut self, src: &str, raw: &str, text: &str, p: &str) -> i32 {
-        // Any other exit 6 is the board's own (a pause) and holds an admitted line in its inbox
-        // (ar-6777).
+        // Any other exit 6 is the board's own (a pause) and holds an admitted line in its inbox.
         if !self.no_evidence() {
             let last = or(&self.gate_why, "exit 6").lines().last().unwrap_or("");
             let words = clean(last, 160);
@@ -726,7 +725,7 @@ impl Pass {
             return 2;
         }
         // A line both the gate and `notes improve` refuse has no home: a session's is dropped,
-        // since no later sweep asks about it again (ar-10738), unless a shaping session takes it.
+        // since no later sweep asks about it again, unless a shaping session takes it.
         if is_session(text) && !shaped(text) && self.board_work_line(p, text) {
             let why =
                 "refused: the intake gate takes no row for it, and notes improve refuses it too";
@@ -814,10 +813,10 @@ impl Pass {
     }
 
     /// (dest, lane, rows) when the model called the line a dup of an open row its own words link
-    /// to: its `#of/` parent (ar-5549), filed under it; a row its `#after/` waits on (ar-11238), or
-    /// the row its `#from/` session works, which would close with the follow-up inside (hc-2366),
-    /// filed as its own row. A child takes its parent's lane, and so does a session's line; a
-    /// person's line that waits on a row is theirs unless it says `#agent`.
+    /// to: its `#of/` parent, filed under it; a row its `#after/` waits on, or
+    /// the row its `#from/` session works, which would close with the follow-up inside, filed as
+    /// its own row. A child takes its parent's lane, and so does a session's line; a person's
+    /// line that waits on a row is theirs unless it says `#agent`.
     fn own_link_dup(
         &mut self,
         n: usize,
@@ -875,8 +874,8 @@ impl Pass {
 
     /// The project to file on (may be empty) when the model called the line a dup of a sibling:
     /// the batch line `of`, or the open row whose `was:` lines came from the same `#from/` item in
-    /// other words. One session wrote both as separate lines, so the line files as its own row
-    /// (ar-5824); a `was:` in the same words is the line sent again, and the dup stands.
+    /// other words. One session wrote both as separate lines, so the line files as its own row;
+    /// a `was:` in the same words is the line sent again, and the dup stands.
     fn sibling_dup(&self, r: &Route, a: &Answer, text: &str) -> Option<String> {
         let item = from_item(text);
         if a.action != "dup" || item.is_empty() {
@@ -930,7 +929,7 @@ impl Pass {
 
     /// The dest, lane, rows and how of a verdict filed as written instead: a dup of the line's own
     /// parent, gate or origin row, or of a sibling of its item; an improvement or skip of a blocker (blocker_of),
-    /// whose gated row would otherwise re-dispatch with the blocker unowned (ar-8824); an
+    /// whose gated row would otherwise re-dispatch with the blocker unowned; an
     /// improvement verdict on board work, which `notes improve` refuses and every later sweep skips.
     fn file_instead(
         &mut self,
@@ -998,7 +997,7 @@ impl Pass {
                     return None;
                 }
                 // An improvement `notes improve` refuses as board work is filed as the epic, as
-                // file_instead does for a row (2026-12-16).
+                // file_instead does for a row.
                 if act == "improvement" && self.board_work_line(or(dest, from), text) {
                     how = format!("board work, not an improvement; {how}");
                 } else {
@@ -1350,7 +1349,7 @@ mod tests {
         assert_eq!(row(&format!("fix(x): {}", "y".repeat(ROW_CHARS))), None);
     }
 
-    /// hc-2366 and ar-12174 each closed with a follow-up of their own session folded in.
+    /// Folded in, the follow-up would close with the row its own session works.
     #[test]
     fn a_dup_of_the_row_its_own_session_works_files_as_its_own_row() {
         let record =

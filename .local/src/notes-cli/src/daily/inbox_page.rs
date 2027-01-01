@@ -18,6 +18,7 @@ fn inbox_page_scored(p: &Profile, fresh: bool) -> status::Page {
         (false, _) => None,
         (true, true) => {
             let s = triage_score(p, JUDGE_EVAL_BIN, JUDGE_EVAL_TIMEOUT);
+            // lossy: a cache; the next page asks for the score again.
             let _ = fs::write(&cache, s.as_deref().unwrap_or_default());
             s
         }

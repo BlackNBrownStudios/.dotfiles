@@ -139,7 +139,7 @@ pub(super) fn split_rows(ans: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Why a plan leaves a row at size l, which dispatch parks in a hold nothing revisits (ar-7214):
+/// Why a plan leaves a row at size l, which dispatch parks in a hold nothing revisits:
 /// no size of s, m or l, an l plan with fewer than 2 split rows, or an l split row.
 pub(super) fn split_fault(size: &str, rows: &[String]) -> Option<String> {
     const BY_HAND: &str = "(split the row by hand, or edit its words to plan it again)";
@@ -165,7 +165,7 @@ pub(super) fn split_fault(size: &str, rows: &[String]) -> Option<String> {
 /// The line as written, its leading #tags moved after its title, when that title opens with a
 /// key fleet-bench files a red row by (fleet_store::board_keys); None for any other line. Such a row
 /// keeps its words, uncut: board_upsert finds a red's row by its key, so a model's title left the
-/// next red of the same runner with no row, and it filed a twin (ar-9290, ar-9301, ar-9306).
+/// next red of the same runner with no row, and it filed a twin.
 pub(super) fn keyed_title(t: &str) -> Option<String> {
     let tags = Ere::new(fleet_store::board_keys::BOARD_TAGS_ERE).group(t, 0);
     let rest = &t[tags.len()..];

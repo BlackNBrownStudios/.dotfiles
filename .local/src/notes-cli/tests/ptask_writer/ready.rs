@@ -1,6 +1,6 @@
-//! The ready check at the agent rows' door (plan mighty-dawn P2, ar-7752): every writer that makes
-//! an agent row refuses one with no brief, sized L or tagged `#plan`, and takes a ready one. The
-//! human sheet's door refuses a session's move of a row that names no capability key.
+//! The ready check at the agent rows' door: every writer that makes an agent row refuses one
+//! with no brief, sized L or tagged `#plan`, and takes a ready one. The human sheet's door
+//! refuses a session's move of a row that names no capability key.
 
 use super::caller::as_writer;
 use super::{agent, err, ok, Home, CHECK, GOAL};
@@ -255,7 +255,7 @@ fn owner_human_from_a_session_takes_only_a_row_with_a_capability_key() {
         fleet_base::output(&mut c).unwrap()
     };
     let session = [("AGENT_QUEUE_ITEM", "ar-9")];
-    // Its own exit status (4), so fleet-dispatch's sheet asks for the key, never offers the move again (ar-12358).
+    // Its own exit status (4), so fleet-dispatch's sheet asks for the key, never offers the move again.
     let refused = |o: &Output, why: &str| {
         assert_eq!(
             o.status.code(),

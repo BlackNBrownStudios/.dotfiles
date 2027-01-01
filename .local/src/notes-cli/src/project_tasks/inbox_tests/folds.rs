@@ -1,4 +1,4 @@
-//! A session's follow-up folds into the open fault row of its parent that it repeats (ar-11817).
+//! A session's follow-up folds into the open fault row of its parent that it repeats.
 
 use super::*;
 

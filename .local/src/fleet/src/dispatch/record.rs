@@ -355,8 +355,11 @@ fn cpu_sample() {
     };
     let file = path_or_home("DISPATCH_CPU_SAMPLES", ".cache/fleet-dispatch/cpu-samples");
     let _ = file.parent().map(fs::create_dir_all);
-    let kept = samples(&text(&file), clock::now(), &jiffies);
-    let _ = replace(&file, &kept);
+    let Some(old) = fleet_store::store::read_or_set_aside(&file) else {
+        return;
+    };
+    let kept = samples(&old, clock::now(), &jiffies);
+    report_write(&file, replace(&file, &kept));
 }
 
 /// The sample file: its lines still inside the span, then this one.
@@ -457,7 +460,9 @@ fn worker_records(names: &[String], env: &Env) {
 /// would leave the drift where it was.
 fn worker_record_one(name: &str, dir: &Path, env: &Env) {
     let cursor = dir.join(name);
-    let cur = text(&cursor);
+    let Some(cur) = fleet_store::store::read_or_set_aside(&cursor) else {
+        return;
+    };
     let secs = WORKER_RECORD_SECS.to_string();
     let read = r#"f="$HOME/.local/state/notes/ingest.jsonl"; [ -r "$f" ] && awk -v c="$1" 'substr($0, 8, length(c)) >= c' "$f""#;
     let host_run = hosts::host_run();
@@ -644,17 +649,25 @@ fn take_rewind(ingest: &str, rewound: &Path) {
         "{}.rewound",
         ingest.strip_suffix(".jsonl").unwrap_or(ingest)
     );
+    // Read before the mark is taken: an unread pull.rewound leaves both for the next read.
+    let Some(kept) = fleet_store::store::read_or_set_aside(rewound) else {
+        return;
+    };
     let taken = PathBuf::from(format!("{mark}.{}", std::process::id()));
     if fs::rename(&mark, &taken).is_err() {
         return;
     }
-    let lowest = [text(rewound), text(&taken)]
+    let lowest = [kept, text(&taken)]
         .iter()
         .flat_map(|t| t.lines())
         .filter_map(|l| l.trim().parse::<u64>().ok())
         .min();
     if let Some(low) = lowest {
-        let _ = replace(rewound, format!("{low}\n"));
+        if !report_write(rewound, replace(rewound, format!("{low}\n"))) {
+            // not kept, so the mark goes back for the next read
+            let _ = fs::rename(&taken, &mark);
+            return;
+        }
     }
     let _ = fs::remove_file(taken);
 }
@@ -881,6 +894,22 @@ mod tests {
         repos.sort();
         assert_eq!(repos, ["o/r", "o/s"]);
         assert_eq!(appended(&file, next).unwrap(), (String::new(), next));
+    }
+
+    #[test]
+    fn a_rewind_mark_stays_until_its_lowest_byte_is_kept() {
+        let s = Scratch::new("record-rewind");
+        let ingest = s.0.join("ingest.jsonl").display().to_string();
+        let (mark, rewound) = (s.0.join("ingest.rewound"), s.0.join("pull.rewound"));
+        fs::write(&mark, "70\n").unwrap();
+        fs::create_dir(&rewound).unwrap(); // there, and no file to read
+        take_rewind(&ingest, &rewound);
+        assert_eq!(text(&mark), "70\n");
+        fs::remove_dir(&rewound).unwrap();
+        fs::write(&rewound, "40\n").unwrap();
+        take_rewind(&ingest, &rewound);
+        assert_eq!(text(&rewound), "40\n");
+        assert!(!mark.exists());
     }
 
     #[test]
