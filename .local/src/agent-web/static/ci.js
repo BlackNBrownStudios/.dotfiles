@@ -146,7 +146,7 @@ function runDetail(r, o, folds) {
   const own = o === runst ? "run" : "bld";
   const log = o.log && o.log.key === bldKey(r) ? `<pre class="joblog">${esc(o.log.text)}</pre>` : "";
   if (!sections) {
-    const note = read && read.err ? `<div class="cline down">${esc(read.err)}</div>` : `<div class="cline">Loading jobs...</div>`;
+    const note = read && read.err ? errPanel(read.err) : `<div class="cline">Loading jobs...</div>`;
     return `<div class="sdet" data-own="${own}"><div class="muted">${esc(shownFull(r.title) || r.workflow)}</div>${note}${log}</div>`;
   }
   // The table of the Jobs section is this owner's own tab (its bar and repaint).

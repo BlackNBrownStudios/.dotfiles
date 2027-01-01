@@ -1,5 +1,4 @@
-//! The verbs left from the bash scorecard (headline, sessions, bottleneck), over the files the bash
-//! gathers; the page itself is hub-core's scorecard. Each prints what the jq it replaced printed, byte
+//! The headline, sessions and bottleneck verbs' figures, over what native gathers; the page itself is hub-core's scorecard. Each prints what the jq it replaced printed, byte
 //! for byte. Arithmetic on a number a row lacks reads 0 where that jq failed; a median the headline
 //! cannot take still fails, as it did.
 

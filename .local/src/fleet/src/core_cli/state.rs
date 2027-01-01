@@ -1,4 +1,4 @@
-//! `agent-core state <verb>`: the state document fleet-state-doc.sh read (agent_core::fleet_state).
+//! `agent-core state <verb>`: the state document (agent_core::fleet_state).
 //!
 //! - `file`: the state document's path. `stale-secs`: its stale age from state.conf, -1 with the
 //!   complaint on stderr when the conf has no number. `rows FILE NOW`: the session rows, one

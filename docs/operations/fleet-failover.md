@@ -1,6 +1,6 @@
 # fleet-failover
 
-The fleet lease is pinned: it stays on the machine it names until the human moves it with `fleet-lease pin <host>`. No code and no agent moves it. The lease design is `fleet-lease` (a branch `lease/fleet` on the store, TTL 300 s, renewed each minute; its section "The fleet lease" is in the private overlay's `QUEUE.md`). This page is how to tell which peers could hold it, what to do when the holder is lost, and how to prove a move by drill. Plans: `how-do-we-fully-twinkling-wirth` (epic ar-5278), P2; the pin, `pasted-content-id-6936-still-missing-golden-lecun`, P1.
+The fleet lease is pinned: it stays on the machine it names until the human moves it with `fleet-lease pin <host>`. No code and no agent moves it. The lease design is `fleet-lease` (a branch `lease/fleet` on the store, TTL 300 s, renewed each minute; its design is [lease.md](../../.local/src/agent-queue/docs/lease.md)). This page is how to tell which peers could hold it, what to do when the holder is lost, and how to prove a move by drill. Plans: `how-do-we-fully-twinkling-wirth` (epic ar-5278), P2; the pin, `pasted-content-id-6936-still-missing-golden-lecun`, P1.
 
 ## Which peers could hold it
 

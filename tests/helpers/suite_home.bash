@@ -24,7 +24,7 @@ setup_suite() {
   export AGENT_FACTORY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/fixtures/factory/factory"
   export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
   export XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
-  # build-scope.sh reads the user slice's limit and use under this: no limit here, or a build a test starts waits for
+  # `agent-core build` reads the user slice's limit and use under this: no limit here, or a build a test starts waits for
   # room in the runner's own slice. slice_fixture (helpers/slice.bash) sets one.
   export BUILD_CGROUP="$HOME/no-cgroup"
   unset CLAUDE_CONFIG_DIR GH_CONFIG_DIR CODEX_HOME GNUPGHOME \

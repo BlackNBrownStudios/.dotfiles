@@ -68,7 +68,9 @@ fn stop(e: &Pick) -> Vec<Part> {
             .iter()
             .map(|s| {
                 let lead = if n.calm { "Held" } else { "Stopped" };
-                Part::line(&format!("{lead}: {}", s.full()), e.tone())
+                Part::Tiles {
+                    tiles: vec![Tile::figure("State", lead, e.tone()).noted(s.full())],
+                }
             })
             .collect(),
     }
@@ -81,11 +83,22 @@ fn link_stop(l: &Link) -> Vec<Part> {
     } else {
         format!("Paused: {}", s.full())
     };
-    let mut out = vec![Part::line(&said, Pick::Link(l).tone())];
+    let mut out = vec![Part::Tiles {
+        tiles: vec![Tile::figure(
+            "Transition",
+            if l.state == LinkState::Held {
+                "Held"
+            } else {
+                "Paused"
+            },
+            Pick::Link(l).tone(),
+        )
+        .noted(&said)],
+    }];
     if l.switch == Toggle::Locked {
         out.push(Part::line(
             "A session's claim: its holder releases it.",
-            Tone::Dim,
+            Tone::Plain,
         ));
     }
     out
@@ -200,7 +213,7 @@ fn problem_fold(e: &Pick, marked: Option<usize>) -> Option<Part> {
     if n > shown.len() {
         parts.push(Part::line(
             &format!("and {} more", n - shown.len()),
-            Tone::Dim,
+            Tone::Plain,
         ));
     }
     Some(Part::Fold {
@@ -230,12 +243,13 @@ fn facts(e: &Pick) -> Vec<Part> {
         Pick::Link(l) => &l.facts,
     };
     own.iter()
-        .map(|(k, v)| Part::labelled(k, v, Tone::Plain))
-        .chain(
-            listed
-                .iter()
-                .map(|f| Part::labelled(f.label.full(), f.value.full(), Tone::Plain)),
-        )
+        .map(|(k, v)| Part::line(&format!("{}: {}", k, v), Tone::Plain))
+        .chain(listed.iter().map(|f| {
+            Part::line(
+                &format!("{}: {}", f.label.full(), f.value.full()),
+                Tone::Plain,
+            )
+        }))
         .collect()
 }
 
@@ -244,7 +258,17 @@ fn subs(n: &Node) -> Vec<Part> {
     n.subs
         .iter()
         .filter(|s| s.to.is_none() && s.href.is_none())
-        .map(|s| Part::line(s.text.full(), if s.hot { Tone::Warn } else { Tone::Dim }))
+        .map(|s| {
+            if s.hot {
+                Part::Tiles {
+                    tiles: vec![
+                        Tile::figure("State", "Needs action", Tone::Warn).noted(s.text.full())
+                    ],
+                }
+            } else {
+                Part::line(s.text.full(), Tone::Plain)
+            }
+        })
         .collect()
 }
 
@@ -286,7 +310,7 @@ pub fn figures(e: Pick, marked: Option<usize>) -> Vec<Part> {
         Pick::Node(n) => &n.question,
         Pick::Link(l) => &l.question,
     };
-    out.extend(question.iter().map(|q| Part::line(q.full(), Tone::Dim)));
+    out.extend(question.iter().map(|q| Part::line(q.full(), Tone::Plain)));
     if let Pick::Link(l) = e {
         out.extend(switch_keys(l));
     }

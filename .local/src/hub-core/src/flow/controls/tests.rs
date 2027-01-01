@@ -34,6 +34,14 @@ fn lines(s: &Section) -> Vec<String> {
                     .collect::<Vec<_>>()
                     .join(" "),
             ),
+            Part::Tiles { tiles } => Some(
+                tiles
+                    .iter()
+                    .flat_map(|t| t.sub.iter())
+                    .map(|r| r.text.full())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
             _ => None,
         })
         .collect()
@@ -48,6 +56,12 @@ fn counts(s: &Section) -> Vec<String> {
             _ => None,
         })
         .flatten()
+        .filter(|t| {
+            matches!(
+                t.label.full(),
+                "Ready" | "Held by a gate" | "Waiting on an ask"
+            )
+        })
         .map(|t| format!("{} {}", t.label.full(), t.value.full()))
         .collect()
 }
@@ -115,7 +129,7 @@ fn dispatch_now_holds_the_pass_the_hold_the_counts_each_limit_and_the_waiting_pr
         l[1],
         "load 5.1 over the 4.0 cap; slowest step reap sessions 6m"
     );
-    assert_eq!(l[2], "Held: load 5.1 over the 4.0 cap");
+    assert_eq!(l[2], "load 5.1 over the 4.0 cap");
     assert_eq!(
         counts(&s),
         ["Ready 4", "Held by a gate 2", "Waiting on an ask 1"]

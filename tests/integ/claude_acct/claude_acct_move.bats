@@ -198,7 +198,7 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   (( on < exit && exit < respawn && respawn < off ))
 }
 
-# on_lan: getent answers hp-victus with the home address the command-center env holds, so the launch env exports telemetry.
+# on_lan: getent answers hp-victus.lan with the home address the command-center env holds, so the launch env exports telemetry.
 on_lan() {
   mkdir -p "$HOME/.config/command-center"
   echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
@@ -215,7 +215,7 @@ on_lan() {
   assert_success
   run tmux_calls
   assert_line --partial "respawn-pane -t %7 -c $HOME/wt CLAUDE_CONFIG_DIR=$(q "$ALT") AGENT_QUEUE_ITEM=fix-menu claude-acct scope env -u CLAUDECODE"
-  assert_line --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
+  assert_line --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus.lan:4318'
   assert_line --partial 'queue.item=fix-menu'
   assert_line --partial 'claude --model opus --resume sid-1'
 }
@@ -233,7 +233,7 @@ on_lan() {
   assert_success
   run tmux_calls
   assert_line --partial "respawn-pane -t %7 -c $HOME/wt CLAUDE_CONFIG_DIR=$(q "$ALT") AGENT_QUEUE_ITEM=fix-menu claude-acct scope env -u CLAUDECODE"
-  assert_line --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
+  assert_line --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus.lan:4318'
 }
 
 @test "negative control: a respawn off the LAN carries the launch defaults and the queue item, and no OTel export" {

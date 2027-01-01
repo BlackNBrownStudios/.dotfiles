@@ -16,7 +16,7 @@ setup() {
   REAL="${RULES_PRIVATE_REPO:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private}/.config/agentctl/rules.jsonl"
   sandbox_init basic
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
-  export FLEET_BENCH_DIR="$HOME/.agent/bench" BENCH_LIB_DIR="$REPO_ROOT/.local/lib"
+  export FLEET_BENCH_DIR="$HOME/.agent/bench"
   export RULES_REGISTER="$SANDBOX/rules.jsonl"
   printf -- '- Keep it under ten.\n- Never force push.\n' > "$SANDBOX/rules.md"
   # What a rule row's enforced_by points at: a file that exists, so a fixture row has an enforcer.

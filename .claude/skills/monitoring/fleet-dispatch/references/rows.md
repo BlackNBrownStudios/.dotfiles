@@ -59,7 +59,7 @@ Every agent row only the human can decide (a route `sheet` move, held failed run
 
 ## Stage switches
 
-Each stage of the pipeline (`~/.config/agentctl/factory/factory.json`) has one switch, the agent-hold resource its row names (`stage_held`, `.local/lib/stage-hold.sh`). Each switch is on its connector in agent-web's Flow; `fleet-dispatch stopped` lists each held stage.
+Each stage of the pipeline (`~/.config/agentctl/factory/factory.json`) has one switch, the agent-hold resource its row names (`.local/src/fleet/src/stage_hold.rs`). Each switch is on its connector in agent-web's Flow; `fleet-dispatch stopped` lists each held stage.
 
 - `kblab hold set promote hours=<h> reason="<reason>"` stops every automatic promote (a pass's fill, `fill`, pull-after, triage), each refusal logged as promote `held`.
 - A `dispatch` hold stops starts only; the pass still promotes (`held_fill`) unless promote is held too, and green PRs still land headless (`pass.md`). A `validate` item starts under it, waiting only on a runners hold, a restore walk, account room and load, because its review is what lets a built PR land. `start` does not check it.
