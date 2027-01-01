@@ -305,15 +305,11 @@ fn admit(
 ) -> Result<(u64, Option<u64>), (i32, String)> {
     let now = now();
     let mut seen = Seen::default();
-    let mut tickets: Vec<PathBuf> = fs::read_dir(mine.parent().unwrap_or(Path::new(".")))
-        .map_err(|_| (1, String::new()))?
-        .flatten()
-        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-        .map(|e| e.path())
-        .filter(|p| p.is_file() && p != mine)
-        .collect();
-    tickets.sort();
-    for t in tickets {
+    let runs = mine.parent().unwrap_or(Path::new("."));
+    for t in agent_core::paths::files_named(runs, |n| !n.starts_with('.')) {
+        if t == mine || !t.is_file() {
+            continue;
+        }
         let Ok(f) = File::open(&t) else { continue };
         if f.try_lock().is_ok() {
             let _ = fs::remove_file(&t);

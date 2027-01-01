@@ -8,6 +8,7 @@
 
 use fleet_base::json::{self, Value};
 use fleet_base::signals;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -214,18 +215,24 @@ impl Run {
         };
         let target = tree.join(".local/src/target");
         let cargo = crate::var_or("CARGO", "cargo");
-        let built = build_in_turn(&[
-            cargo.into(),
-            "build".into(),
-            "--quiet".into(),
-            "--locked".into(),
-            "--manifest-path".into(),
-            tree.join(".local/src/fleet/Cargo.toml").into(),
-            "--bin".into(),
-            "fleet-sessions".into(),
-            "--target-dir".into(),
-            target.clone().into(),
-        ]);
+        let manifest = tree.join(".local/src/fleet/Cargo.toml");
+        let built = build_in_turn(
+            [
+                cargo.as_str(),
+                "build",
+                "--quiet",
+                "--locked",
+                "--manifest-path",
+            ]
+            .map(OsStr::new)
+            .into_iter()
+            .chain([
+                manifest.as_os_str(),
+                OsStr::new("--bin"),
+                OsStr::new("fleet-sessions"),
+            ])
+            .chain([OsStr::new("--target-dir"), target.as_os_str()]),
+        );
         go_on()?;
         if !built {
             return Err(cannot());
@@ -324,8 +331,9 @@ fn judge(bin: &Path, sid: Option<&str>, input: &str, side: &str) -> Result<Vec<V
 
 /// A cargo build in its turn and a memory-capped scope, as every build on a shared host runs
 /// ([`crate::build`]); its output to stderr, beside this tool's own.
-fn build_in_turn(cmd: &[std::ffi::OsString]) -> bool {
+fn build_in_turn<'a>(cmd: impl Iterator<Item = &'a OsStr>) -> bool {
     use crate::build::{self, Ask, Host, Ticket};
+    let cmd: Vec<OsString> = cmd.map(OsStr::to_os_string).collect();
     let host = Host::from_env();
     let ask = Ask {
         need: build::TEST_NEED_MB,
@@ -336,7 +344,7 @@ fn build_in_turn(cmd: &[std::ffi::OsString]) -> bool {
     }) else {
         return false;
     };
-    let Some(mut c) = build::command(&host.argv(&turn, None, cmd)) else {
+    let Some(mut c) = build::command(&host.argv(&turn, None, &cmd)) else {
         return false;
     };
     c.env("CARGO_PROFILE_DEV_DEBUG", "0")

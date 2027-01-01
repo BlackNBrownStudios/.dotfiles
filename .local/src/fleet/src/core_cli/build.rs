@@ -116,13 +116,10 @@ fn parse(args: &[String]) -> Result<Opts, String> {
 fn run_cmd(o: &Opts) -> i32 {
     let cmd: Vec<OsString> = o.rest.iter().map(OsString::from).collect();
     let capped = |argv: Vec<OsString>| -> Vec<OsString> {
-        match o.cap {
-            Some(s) => [OsString::from("timeout"), s.to_string().into()]
-                .into_iter()
-                .chain(argv)
-                .collect(),
-            None => argv,
-        }
+        let cap = o
+            .cap
+            .map(|s| [OsString::from("timeout"), s.to_string().into()]);
+        cap.into_iter().flatten().chain(argv).collect()
     };
     if build::compiles_nothing(&cmd) {
         return exec(&capped(build::idle(&cmd)));

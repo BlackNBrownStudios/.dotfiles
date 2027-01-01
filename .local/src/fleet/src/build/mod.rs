@@ -199,24 +199,13 @@ impl Host {
     /// hp-victus's 6 GiB slice is 3072 MiB, under rustc's peak, and the kernel killed seven builds in that scope on
     /// 2026-12-28 (hc-2392); the promises a turn counts, not the half, keep two builds from filling the slice.
     pub fn mem_mb(&self, need: Option<u64>, room: Option<u64>) -> Option<u64> {
-        let mut m = digits(&self.mem_override).filter(|&m| m > 0).or_else(|| {
-            let total = meminfo_kb(&self.meminfo, "MemTotal").map(|kb| kb / 2048);
-            match self.slice().and_then(|d| read_num(&d.join("memory.max"))) {
-                Some(max) => Some(
-                    total
-                        .filter(|&t| t <= max / 2_097_152)
-                        .unwrap_or(max / 2_097_152),
-                ),
-                None => total,
-            }
-        });
-        if let (Some(v), Some(n)) = (m, need) {
-            m = Some(v.max(n));
-        }
-        if let Some(r) = room {
-            m = Some(m.map_or(r, |v| v.min(r)));
-        }
-        m
+        let total = meminfo_kb(&self.meminfo, "MemTotal").map(|kb| kb / 2048);
+        let cap =
+            (self.slice()).and_then(|d| read_num(&d.join("memory.max")).map(|b| b / 2_097_152));
+        let half = cap.map_or(total, |c| Some(total.map_or(c, |t| t.min(c))));
+        let m = digits(&self.mem_override).filter(|&m| m > 0).or(half);
+        let m = m.map(|v| need.map_or(v, |n| v.max(n)));
+        room.map_or(m, |r| Some(m.map_or(r, |v| v.min(r))))
     }
 
     /// The CPUs a build may use, as an AllowedCPUs list: DOTFILES_AUTOPULL_BUILD_CPUS, else the host's agent_cpus as
@@ -257,10 +246,10 @@ impl Host {
         }
     }
 
-    /// The CPUs builds here may use: nproc (which counts only the CPUs of this process's cpuset), or
+    /// The CPUs builds here may use: what this process may run on (its cpuset and affinity), or
     /// [`Host::cpus`] when that holds fewer.
     pub fn ncpus(&self) -> u64 {
-        let n = nproc();
+        let n = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
         match crate::node::cpuset_len(&self.cpus()) {
             Some(c) if c >= 1 && c < n => c,
             _ => n,
@@ -379,16 +368,12 @@ fn jobs_of(n: u64, mem: Option<u64>, slot: Option<u64>) -> u64 {
     jobs
 }
 
-/// A scope with these properties can start here, probed under a guard on a hung user bus.
+/// A scope with these properties can start here, probed under a guard on a hung user bus (coreutils timeout, where
+/// systemd-run is).
 fn scope_takes(props: &[&str]) -> bool {
-    let mut c = if crate::which("timeout").is_some() {
-        let mut c = Command::new("timeout");
-        c.arg(SCOPE_PROBE_SECS).arg("systemd-run");
-        c
-    } else {
-        Command::new("systemd-run")
-    };
-    c.args(USER_SCOPE)
+    let mut c = Command::new("timeout");
+    c.args([SCOPE_PROBE_SECS, "systemd-run"])
+        .args(USER_SCOPE)
         .args(props)
         .arg("true")
         .stdin(Stdio::null())
@@ -459,16 +444,4 @@ fn meminfo_kb(p: &Path, key: &str) -> Option<u64> {
     let text = fs::read_to_string(p).ok()?;
     let line = text.lines().find(|l| l.split(':').next() == Some(key))?;
     digits(line.split_whitespace().nth(1)?)
-}
-
-/// nproc, else getconf's count of online CPUs (macOS), else 2.
-fn nproc() -> u64 {
-    let ask = |prog: &str, args: &[&str]| {
-        let mut c = Command::new(prog);
-        c.args(args).stdin(Stdio::null()).stderr(Stdio::null());
-        fleet_base::stdout_of(&mut c).and_then(|o| digits(&o))
-    };
-    ask("nproc", &[])
-        .or_else(|| ask("getconf", &["_NPROCESSORS_ONLN"]))
-        .unwrap_or(2)
 }
