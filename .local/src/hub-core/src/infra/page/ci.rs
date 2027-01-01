@@ -69,7 +69,9 @@ pub(super) fn parts(i: &Infra, o: &Opts) -> Vec<Part> {
         parts.push(Part::Tiles { tiles });
     }
     // A waiting job no online runner can take, worded by `hub_core::ci`: a live fault.
-    parts.extend(ci.red.iter().map(|r| Part::line(r.full(), Tone::Bad)));
+    parts.extend(ci.red.iter().map(|r| Part::Tiles {
+        tiles: vec![Tile::figure("CI", "No runner", Tone::Bad).noted(r.full())],
+    }));
     if let Some(u) = &ci.glance.units {
         parts.push(pool(u));
     }
@@ -229,7 +231,7 @@ fn machine_row(m: &Machine) -> Row {
 fn runners(rows: &[Slot], v: &View) -> Part {
     let (shown, t) = v.summary(rows);
     if t.total == 0 {
-        return Part::line("No runner is running a job.", Tone::Dim);
+        return Part::line("No runner is running a job.", Tone::Plain);
     }
     let name = format!("{} running, one per pod", counted(t.total, "job"));
     Part::Fold {

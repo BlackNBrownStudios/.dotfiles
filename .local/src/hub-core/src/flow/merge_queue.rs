@@ -11,7 +11,7 @@ use serde::Deserialize;
 use super::{snapshot_age, Rail, STALE_SECS};
 use crate::display::Shown;
 use crate::reading::{NOT_READ, NO_DATA};
-use crate::view::{Cell, Col, Part, Row, Run, Table, Tone};
+use crate::view::{Cell, Col, Part, Row, Run, Table, Tile, Tone};
 
 /// The rail's state the queue is drawn under: on a PR.
 pub const STATE: &str = "review";
@@ -69,12 +69,16 @@ impl Queues {
     pub fn parts(&self, now: i64) -> Vec<Part> {
         let repos = match &self.0 {
             Ok(r) if r.is_empty() => {
-                return vec![Part::labelled("Merge queue", NO_DATA, Tone::Warn)]
+                return vec![Part::Tiles {
+                    tiles: vec![Tile::figure("Merge queue", NO_DATA, Tone::Warn)],
+                }]
             }
             Ok(r) => r,
             Err(e) => {
                 let why = format!("{NOT_READ}: {e}");
-                return vec![Part::labelled("Merge queue", &why, Tone::Bad)];
+                return vec![Part::Tiles {
+                    tiles: vec![Tile::figure("Merge queue", &why, Tone::Bad)],
+                }];
             }
         };
         let mut out: Vec<Part> = repos.iter().map(|(n, r)| r.line(n, now)).collect();
@@ -218,6 +222,10 @@ mod tests {
                 Part::Line { runs } => {
                     vec![join(runs.iter().map(|r| r.text.full()).collect(), " ")]
                 }
+                Part::Tiles { tiles } => tiles
+                    .iter()
+                    .map(|tile| format!("{} {}", tile.label.full(), tile.value.full()))
+                    .collect(),
                 Part::Table(t) => (t.rows.iter())
                     .map(|r| join(r.cells.iter().map(|c| c.value.as_str()).collect(), " | "))
                     .collect(),
