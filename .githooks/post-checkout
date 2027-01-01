@@ -5,3 +5,4 @@ bin="${DOTFILES:-$HOME/.dotfiles}/.local/bin/fleet-shepherd"
 [ -x "$bin" ] || exit 0
 # Like the verb, it always exits 0: a deployed build one pull behind, without the verb, prints its error and the checkout still goes through.
 "$bin" post-checkout "$@" || :
+# Rust or bash: Bash: glue, a git hook that runs the deployed fleet-shepherd build and lets the checkout through where there is none (the work Mac) | carried by: stays | system: sessions
