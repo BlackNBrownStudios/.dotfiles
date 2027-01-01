@@ -1298,7 +1298,7 @@ fn a_levelled_ask_blocking_an_idle_epic_pages_with_the_epic_and_its_hours() {
 /// row is started (no group), stays a decision.
 #[test]
 fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
-    use agent_core::board_count::{RowGroup, ON_HUMAN};
+    use agent_core::board_count::{RowGroup, ASK, PLANNED};
     let mut st = state();
     st["asks"] = json!([
         {"id": "Ab2", "project": "repo", "question": "Fleet level?", "kind": "question",
@@ -1313,8 +1313,8 @@ fn a_levelled_ask_holding_a_board_row_needs_you_and_does_not_page() {
             id: Some(id.into()),
             state: "open".into(),
             group: Some(RowGroup {
-                group: ON_HUMAN.into(),
-                reason: "ask".into(),
+                group: PLANNED.into(),
+                reason: ASK.into(),
                 on: on.into(),
             }),
             ..Default::default()

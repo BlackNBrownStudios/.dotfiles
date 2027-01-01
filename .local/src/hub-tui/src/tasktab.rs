@@ -67,6 +67,9 @@ const HEADER: [&str; 15] = [
     "ID", "VERSION", "SIZE", "TIER", "SINCE",
 ];
 
+/// What a key that writes or opens a row says on a Needs you row, which is on no sheet.
+const NEED: &str = "this waits on you: answer it on Home";
+
 #[derive(Debug, Default)]
 pub struct TaskView {
     /// The search, chip and sort over the rows, and the selection, an index into `shown`.
@@ -141,6 +144,7 @@ impl TaskView {
         let why = match self.selected(f) {
             _ if self.running.is_some() => "a write is still running",
             None => "no row selected",
+            Some(r) if r.need.is_some() => NEED,
             Some(r) if r.wire.state == "done" => "a closed row: o opens it on its sheet",
             Some(r) => {
                 self.said = None;
@@ -307,6 +311,10 @@ impl TaskView {
             }
             KeyCode::Char('o') => {
                 return match self.selected(f) {
+                    Some(r) if r.need.is_some() => {
+                        self.said = Some(Err(NEED.into()));
+                        Ask::Done
+                    }
                     Some(r) => Ask::Open(r.wire.sheet.clone(), r.wire.line),
                     None => Ask::Done,
                 };
@@ -647,7 +655,9 @@ pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
         Some(rest) if !home.is_empty() => format!("~{rest}"),
         _ => r.wire.sheet.clone(),
     };
-    out.extend(field("sheet", &[format!("{sheet}:{}", r.wire.line)], ""));
+    if r.need.is_none() {
+        out.extend(field("sheet", &[format!("{sheet}:{}", r.wire.line)], ""));
+    }
     out
 }
 
@@ -921,6 +931,30 @@ pub(crate) mod tests {
         };
         assert_eq!(label, "start in personal/garden");
         assert_eq!(tasks::argv(&w).unwrap()[7], "- [ ] water the beds");
+    }
+
+    #[test]
+    fn a_needs_you_row_takes_no_write_and_opens_no_sheet() {
+        let mut f = fixture();
+        f.needs = vec![Row {
+            need: Some(tasks::needs::Waits {
+                key: "ask:a1".into(),
+                words: "Question".into(),
+                link: hub_core::links::Link::to(hub_core::links::Kind::Ask, "a1"),
+            }),
+            ..sheet_row("personal", Some("garden"), "human", "high", "which hose")
+        }];
+        let mut v = TaskView::default();
+        v.table.view.state = tasks::needs::ON_YOU.into();
+        for c in ['s', 'o'] {
+            v.said = None;
+            assert_eq!(v.key(key(c), Some(&f), 10), Ask::Done, "{c}");
+            assert!(
+                matches!(&v.said, Some(Err(e)) if e == NEED),
+                "{c}: {:?}",
+                v.said
+            );
+        }
     }
 
     #[test]

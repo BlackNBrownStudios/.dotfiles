@@ -67,7 +67,8 @@ pub(super) fn home_shown(mut home: Home, q: &HomeQuery) -> HomeShown {
     table::page(&mut rows, &mut table, q.npg.parse().unwrap_or(1), SHOWN);
     let moved: Vec<&Need> = all
         .into_iter()
-        .filter(|n| open.contains(&n.key().as_str()))
+        // A board row names its ask in lower case (`Row::asks`), so a link from it may too.
+        .filter(|n| open.iter().any(|k| k.eq_ignore_ascii_case(&n.key())))
         .filter(|n| !rows.iter().any(|r| std::ptr::eq(*r, *n)))
         .collect();
     if !moved.is_empty() {

@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use agent_core::board_count::{
-    group_of, DEAD_GATE, MACHINE, MACHINE_STUCK, NEXT, ON_HUMAN, QUEUED, STARTED,
+    group_of, on_you, ASK, DEAD_GATE, MACHINE, MACHINE_STUCK, NEXT, QUEUED, STARTED,
 };
 
 /// What stands between a row and its start.
@@ -44,7 +44,7 @@ pub(super) struct Group {
 /// The gate kinds, the one that says most about a row first: a person's answer, then what clears by
 /// itself. A date is no kind here, since it says least: any other thing in the way comes before it.
 const KINDS: [(&str, &str); 9] = [
-    ("ask/", "ask"),
+    ("ask/", ASK),
     ("rbw/", "secret"),
     // the two holds only the human lifts (Contract::gated)
     ("hold/row-", "held"),
@@ -99,7 +99,7 @@ fn gate<'a>(
     let first = |persons: bool| {
         KINDS
             .iter()
-            .filter(|(_, reason)| (group_of(reason) == ON_HUMAN) == persons)
+            .filter(|(_, reason)| on_you(reason) == persons)
             .filter(|(prefix, _)| *prefix != "ask/" || machine.is_none())
             .map(|(prefix, reason)| (*reason, on(prefix)))
             .find(|(_, on)| !on.is_empty())
@@ -187,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn machine_checks_are_planned_then_stuck_and_a_persons_ask_stays_human() {
+    fn machine_checks_are_planned_then_stuck_and_a_persons_ask_comes_before_them() {
         let machines = HashMap::from([("build".into(), false), ("old".into(), true)]);
         let read = |tags: &[&str]| {
             said(&Facts {
@@ -199,20 +199,17 @@ mod tests {
         };
         assert_eq!(read(&["ask/Build/ready"]), is(PLANNED, "machine", "Build"));
         assert_eq!(read(&["ask/old"]), is(STUCK, "machine-stuck", "old"));
-        assert_eq!(read(&["ask/pi"]), is(ON_HUMAN, "ask", "pi"));
+        assert_eq!(read(&["ask/pi"]), is(PLANNED, "ask", "pi"));
         assert_eq!(
             read(&["ask/build", "ask/pi"]),
-            is(ON_HUMAN, "ask", "build, pi")
+            is(PLANNED, "ask", "build, pi")
         );
         // what only a person clears beside a check is still theirs, and comes before it
         assert_eq!(
             read(&["ask/build", "rbw/folder/name"]),
-            is(ON_HUMAN, "secret", "folder/name")
+            is(PLANNED, "secret", "folder/name")
         );
-        assert_eq!(
-            read(&["ask/old", "hold/human-x"]),
-            is(ON_HUMAN, "held", "x")
-        );
+        assert_eq!(read(&["ask/old", "hold/human-x"]), is(PLANNED, "held", "x"));
         assert_eq!(
             read(&["ask/build", "after/gm-1"]),
             is(PLANNED, "machine", "build")
@@ -241,7 +238,7 @@ mod tests {
         assert_eq!(said(&planned), is(PLANNED, "plan", ""));
         assert_eq!(
             read("human", &["ask/a1/line", at]),
-            is(ON_HUMAN, "ask", "a1")
+            is(PLANNED, "ask", "a1")
         );
     }
 
@@ -263,12 +260,12 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_only_the_human_lifts_is_theirs_and_any_other_is_planned() {
+    fn a_hold_only_the_human_lifts_says_so_and_any_other_is_a_hold() {
         assert_eq!(
             read("human", &["hold/row-gm-1"]),
-            is(ON_HUMAN, "held", "gm-1")
+            is(PLANNED, "held", "gm-1")
         );
-        assert_eq!(read("human", &["hold/human-x"]), is(ON_HUMAN, "held", "x"));
+        assert_eq!(read("human", &["hold/human-x"]), is(PLANNED, "held", "x"));
         assert_eq!(
             read("waits", &["hold/deploy"]),
             is(PLANNED, "hold", "deploy")

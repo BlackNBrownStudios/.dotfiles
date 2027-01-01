@@ -760,6 +760,12 @@ test("a page's #home/ask/<id> opens that ask's answer card, and one no longer wa
     assert.deepEqual(picked, [['#home tr[data-key="ask\\:a2"]', "center"]], "and scrolls its row into view, once");
     assert.equal(vm.runInContext("hst.scroll", ctx), null);
     assert.doesNotMatch(vm.runInContext("drawWorkHome(); $('home').innerHTML", ctx), /no longer waits/);
+    // Dispatch lower-cases the ids a row waits on, so the board's link finds a mixed-case ask.
+    const mixed = home({ needs: [a("aB3")] });
+    ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : mixed) });
+    vm.runInContext(`hst.open = new Set(); st.arg = "ask/ab3"; takeAskArg()`, ctx);
+    await vm.runInContext("refreshHome()", ctx);
+    assert.equal(vm.runInContext("JSON.stringify([[...hst.open], hst.gone])", ctx), '[["ask:aB3"],null]');
     // A link to a decision opens it inside the Decide fold, which opens with it.
     const withDecision = home({ needs: [a("a1")], decisions: [a("d9")] });
     ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : withDecision) });

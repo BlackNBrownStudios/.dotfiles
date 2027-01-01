@@ -30,7 +30,7 @@ pub(super) struct Ctx<'a> {
 
 /// How many agent board rows wait on each ask, by its id lowercased, since the feed lowercases a
 /// row's tags and an ask id is mixed case (`fleet/src/ask/board.rs` `gates_of`). Dispatch puts a
-/// row behind `#ask/<id>` in the human group with reason `ask` and the ask ids in `on`,
+/// row behind `#ask/<id>` in the planned group with reason `ask` and the ask ids in `on`,
 /// comma-joined; a started row has no such group, so these are the rows an answer would let start.
 pub(super) fn rows_by_ask(board: Option<&Feed>) -> HashMap<String, u64> {
     let mut out = HashMap::new();
