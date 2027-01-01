@@ -191,6 +191,12 @@ pub fn row_id(line: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The id of the row a notes answer prints (an add's row, a refusal's `already open on <file>: <row>`):
+/// the first line with a [`row_id`].
+pub fn printed_id(out: &str) -> Option<String> {
+    out.lines().find_map(row_id)
+}
+
 /// The value of the first `<key>value` token in a row's trailing marker (`key` ends in `:`).
 pub fn marker_token<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let t = line.trim_end().strip_suffix("-->")?;
@@ -286,6 +292,21 @@ mod tests {
         assert!(!is_row_id("games-1"));
         assert!(!is_row_id("ar-"));
         assert!(!is_row_id("Ar-1"));
+    }
+
+    #[test]
+    fn a_printed_id_is_the_first_rows_that_has_one() {
+        let of = |out: &str| printed_id(out);
+        assert_eq!(
+            of("added\n- [ ] x <!-- by:me id:ar-5 -->\n<!-- id:ar-6 -->").as_deref(),
+            Some("ar-5")
+        );
+        assert_eq!(
+            of("already open on /x/README.md: - [ ] y <!-- id:hc-1 a:b -->").as_deref(),
+            Some("hc-1")
+        );
+        // NEGATIVE CONTROL: a token that only opens like a row id, or an id outside the marker
+        assert_eq!(of("x <!-- id:ar-7z -->\nid:ar-8\n<!-- id:AR-1 -->"), None);
     }
 
     #[test]
