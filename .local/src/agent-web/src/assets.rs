@@ -318,7 +318,7 @@ fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String
         );
     }
     if stale {
-        html += "<div class=\"cline warn\">Site list not read: showing the last copy</div>\n";
+        html += "<div class=\"warn err\">Site list not read: showing the last copy</div>\n";
     }
     html
 }

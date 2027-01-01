@@ -1351,11 +1351,9 @@ dependencies = [
  "clap",
  "fleet",
  "fleet-base",
- "libc",
  "project-map",
  "serde",
  "serde_json",
- "sha2",
  "toml",
 ]
 
