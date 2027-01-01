@@ -280,7 +280,7 @@ load 'common'
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
   "$AQ" add --project game --running --slug forms --tags "ui" "fill the store forms" >/dev/null
-  "$AQ" set forms "lane_run=r-forms" row=game:gm-4 >/dev/null
+  "$AQ" set forms "lane_run=r-forms" row=game:gm-4 open_pr=o/game#42 >/dev/null
   run "$AQ" requeue forms --hold "../x"
   assert_failure
   run "$AQ" requeue forms
@@ -289,18 +289,36 @@ load 'common'
   run "$AQ" requeue forms --hold mac-desktop
   assert_failure; assert_output --partial "claim it"
   "$REPO_ROOT/.local/bin/agent-hold" claim mac-desktop --by other "steam forms" >/dev/null
-  # The shared selection returns this paused item to its row with its hold.
+  # The shared selection returns this paused item to its row with its hold, from the item's own session too.
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" requeue forms --hold mac-desktop
+  AGENT_QUEUE_ITEM=forms run "$AQ" requeue forms --hold mac-desktop
   assert_success
+  assert_output --partial "it waits on its board row"
   f="$(done_item forms)"
   [ "$(field "$f" end_reason)" = returned ]
   [ "$(field "$f" tags)" = "ui hold/mac-desktop" ]
+  [ "$(field "$f" open_pr)" = "o/game#42" ]
   assert_called "tag --add hold/mac-desktop gm-4"
   # The row mark still reaches the row, and the model is not charged a redo.
   assert_called "ptask game --owner agent start gm-4"
   run grep '^model-lane' "$NOTES_FIXTURE/calls.log"
   assert_failure
+  # NEGATIVE CONTROL: a machine-filed item with no row cannot return, so it waits in queued/.
+  "$AQ" add --project game --running --slug norow "fix(menu): finish the credits page" >/dev/null
+  "$AQ" set norow row= from=auto:plans >/dev/null
+  run "$AQ" requeue norow --hold mac-desktop
+  assert_success
+  assert_output --partial "it waits in the queue"
+  [ -n "$(item queued norow)" ] || fail "norow is not queued"
+  # A board write that fails after the item closes stays an error.
+  "$AQ" add --project game --running --slug broken "fix(audio): repair the mixer" >/dev/null
+  "$AQ" set broken row=game:gm-5 from=board:game:gm-5 >/dev/null
+  printf '#!/usr/bin/env bash\necho "notes $*" >> "$NOTES_FIXTURE/calls.log"\ncase "$*" in *" tag "*) exit 1 ;; esac\n' > "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  AGENT_QUEUE_ITEM=broken run "$AQ" requeue broken --hold mac-desktop
+  assert_failure
+  assert_output --partial "did not take its gates"
+  [ "$(field "$(done_item broken)" end_reason)" = returned ]
 }
 
 @test "requeue --hold files a row for a hand item when the shared selection allows it (ar-4237, ar-12092)" {
