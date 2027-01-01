@@ -444,7 +444,7 @@ fn failed_began(gate: &[Row]) -> HashMap<String, i64> {
 fn folder_began(dir: &str) -> Option<i64> {
     let stamp = dir.get(..16)?;
     let at = jiff::civil::DateTime::strptime("%Y%m%dT%H%M%SZ", stamp).ok()?;
-    let at = at.to_zoned(jiff::tz::TimeZone::UTC).ok()?;
+    let at = at.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?;
     Some(at.timestamp().as_second())
 }
 
