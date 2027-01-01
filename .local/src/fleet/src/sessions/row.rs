@@ -53,8 +53,9 @@ pub struct Waits {
 /// and unity-core-playground-agent-24 read keep "land it" (ar-8415). Its live processes are the
 /// fact (live_wait skips this pass's ancestors), and no transcript probe reads it; an agent or
 /// human job is no Bash call and stays. A pgrep loop on a gate outside the claude's tree is its
-/// wait (ar-2121); a transcript job that already reads gate keeps its class: the probes only add
-/// the queue case.
+/// wait (ar-2121); a transcript job that already reads gate, test or build keeps its class: the
+/// probes only add the queue and marked cases, the two that outlast FLEET_SHELL_STALE_MIN (a
+/// gate-run whose script text names a test line reads test in the transcript, ar-13449).
 ///
 /// A shell waiting on itself is hung whatever the transcript's open job says: its command line
 /// may read as a gate. A live gate or test process found above outranks it. An event wait (a tail
@@ -74,12 +75,17 @@ pub fn row_waits(
         ojob = found.unwrap_or("none").to_string();
     }
     let shell = r.status == "shell";
-    if (r.local || r.listed) && shell && matches!(ojob.as_str(), "jobs" | "none" | "gate") {
+    let classed = matches!(ojob.as_str(), "gate" | "test" | "build");
+    if (r.local || r.listed)
+        && shell
+        && found.is_none()
+        && (classed || matches!(ojob.as_str(), "jobs" | "none"))
+    {
         found = live();
-        if found.is_none() && ojob != "gate" && r.local && !r.me {
+        if found.is_none() && !classed && r.local && !r.me {
             found = watched();
         }
-        if ojob == "gate" && !matches!(found, Some("queue" | "marked")) {
+        if classed && !matches!(found, Some("queue" | "marked")) {
             found = None;
         }
         if let Some(k) = found {
@@ -465,6 +471,19 @@ mod tests {
             "no transcript probe, an event wait names no gate"
         );
         assert_eq!(job(&g, None, None, Some("hung")), "hung");
+        // ar-13449: a gate-run mark outranks the transcript's class and the event wait below it
+        for class in ["jobs", "none", "gate", "test", "build"] {
+            let r = row("shell", class);
+            assert_eq!(
+                job(&r, Some("marked"), None, Some("wait")),
+                "marked",
+                "{class}"
+            );
+        }
+        for class in ["test", "build"] {
+            let r = row("shell", class);
+            assert_eq!(job(&r, Some("gate"), Some("queue"), Some("wait")), class);
+        }
         // an agent job is no shell; a worker row reads only its listed processes
         assert_eq!(
             job(&row("shell", "agent"), Some("test"), None, Some("hung")),

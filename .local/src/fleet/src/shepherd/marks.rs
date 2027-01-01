@@ -109,7 +109,7 @@ pub fn fact_key(fact: &str) -> String {
         let head = fact.split(" @").next().unwrap_or_default();
         match fact
             .rfind(" base ")
-            .filter(|_| head.ends_with("conflicts with the default branch"))
+            .filter(|_| head.ends_with("conflicts with its base branch"))
         {
             Some(i) => format!("{head}{}", &fact[i..]),
             None => head.to_string(),
@@ -939,7 +939,7 @@ mod tests {
     #[test]
     fn a_needs_conflict_fact_keeps_its_merge_base_and_drops_the_head() {
         let f = |b: &str| {
-            format!("NEEDS 1 pending ask(s), PR #9 conflicts with the default branch @br base {b}")
+            format!("NEEDS 1 pending ask(s), PR #9 conflicts with its base branch @br base {b}")
         };
         assert_eq!(fact_key(&f("AAA")), fact_key(&f("AAA")));
         assert_ne!(fact_key(&f("AAA")), fact_key(&f("BBB")));

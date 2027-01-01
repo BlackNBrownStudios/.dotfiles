@@ -160,6 +160,13 @@ pub fn ahead_paths(dir: &str, base: &str) -> Vec<String> {
     ahead_paths_kept(&kept_dir(), dir, base)
 }
 
+/// How many files `ahead_paths` lists, or None for an empty list no clean read backs (a failed git call, no
+/// shared history): for a caller that drops work on a 0.
+pub fn ahead_proven(dir: &str, base: &str) -> Option<usize> {
+    let (paths, clean) = ahead_at(dir, "HEAD", base);
+    (clean || !paths.is_empty()).then_some(paths.len())
+}
+
 /// mechanism: how long a kept `ahead_paths` answer is reused. The answer is a function of the two
 /// commits alone, so this only bounds a wrong one kept from a read git failed part way (those lean to
 /// "not landed"), and lets the dir be purged.
