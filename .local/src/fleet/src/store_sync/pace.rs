@@ -46,7 +46,7 @@ fn pace_for(ctx: &Ctx, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) -> 
         .write(true)
         .open(ctx.sync_dir.join("pace-wait"));
     let Ok(file) = open else { return 0 };
-    let _lock = match flock_polled(file, Mode::Exclusive, 0) {
+    let lock = match flock_polled(file, Mode::Exclusive, 0) {
         Ok(Some(f)) => f,
         Ok(None) => return CARRIED,
         Err(_) => return 0,
@@ -54,10 +54,14 @@ fn pace_for(ctx: &Ctx, pace: i64, now: impl Fn() -> i64, wait: impl Fn(u64)) -> 
     loop {
         let at = now();
         match left(last_carrying(ctx, at - pace), at, pace) {
-            0 => return 0,
+            0 => break,
             s => wait(s),
         }
     }
+    // By name, not by the drop: a child another thread has forked and not yet exec'd holds a copy of the descriptor,
+    // and only an unlock frees the lock for every copy. lossy: the drop is then the release.
+    let _ = lock.unlock();
+    0
 }
 
 /// A write under [`URGENT`] is not committed yet.
@@ -97,6 +101,7 @@ mod tests {
     use agent_core::git_fixture::{command, git, run as run_git};
     use fleet_base::test_util::Scratch;
     use std::cell::{Cell, RefCell};
+    use std::os::fd::{BorrowedFd, OwnedFd};
     use std::path::Path;
 
     const T: i64 = 1_798_700_000;
@@ -175,6 +180,32 @@ mod tests {
             }
         };
         assert_eq!(paced(&ctx, T + 20, renew), (0, vec![40, 50]));
+    }
+
+    /// This process's own copy of the open lock file, as a forked child holds one until it execs.
+    fn copy_of_lock(ctx: &Ctx) -> OwnedFd {
+        let path = ctx.sync_dir.join("pace-wait").canonicalize().unwrap();
+        let fd = std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .flatten()
+            .find(|e| std::fs::read_link(e.path()).is_ok_and(|l| l == path))
+            .and_then(|e| e.file_name().to_str()?.parse::<i32>().ok())
+            .expect("the lock is open");
+        // SAFETY: pace_for holds the lock file open for the whole wait this is called from.
+        unsafe { BorrowedFd::borrow_raw(fd) }
+            .try_clone_to_owned()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_finished_wait_frees_the_lock_while_a_forked_child_still_holds_a_copy() {
+        let t = Scratch::new("pace-copy");
+        let ctx = store(&t.0, "h store-sync now x", T);
+        let copy = RefCell::new(None);
+        let keep = |_| *copy.borrow_mut() = Some(copy_of_lock(&ctx));
+        assert_eq!(paced(&ctx, T + 20, keep), (0, vec![40]));
+        assert!(copy.borrow().is_some());
+        assert_eq!(paced(&ctx, T + 20, |_| ()), (0, vec![40]));
     }
 
     #[test]
