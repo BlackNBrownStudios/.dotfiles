@@ -92,8 +92,8 @@ fn record() -> Result<(), String> {
         return Ok(());
     }
     let port = env_set("AGENT_WEB_ADDR")
-        .and_then(|a| a.rsplit(':').next().map(str::to_string))
-        .unwrap_or_else(|| agent_web::PORT.to_string());
+        .and_then(|a| a.rsplit(':').next()?.parse::<u16>().ok())
+        .unwrap_or(agent_web::PORT);
     let body = format!(
         r#"{{"subsets":[{{"addresses":[{{"ip":"{ip}"}}],"ports":[{{"name":"http","port":{port}}}]}}]}}"#
     );
