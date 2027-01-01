@@ -1,8 +1,8 @@
 //! Which sessions `run` observes tonight.
 
 use super::pr_ref;
+use crate::outcomes::Seen;
 use fleet_base::json::{self, Value};
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
@@ -20,7 +20,7 @@ pub(super) struct When {
 /// The registry-shaped lines of `text` due an observation, with `final`, `rework_settled`, what the
 /// last row said (prior_class, prior_system, prior_harness, prior_landed, prior_agent,
 /// prior_cost_usd) and `queue_landed`, the PRs
-/// the queue credits the session with. A session id on two lines (it moved project mid-life) takes the
+/// the queue credits the session with. A session id on two lines (each Stop adds one) takes the
 /// newest Stop. A line that is no JSON is skipped.
 pub(super) fn due_rows(
     text: &str,
@@ -41,9 +41,9 @@ pub(super) fn due_rows(
     json::group_by(rows, |r| r.at("session_id").clone())
         .into_iter()
         .filter_map(|g| {
-            let newer = |a: Value, b: Value| match json::cmp(a.at("updated"), b.at("updated")) {
-                Ordering::Greater => a,
-                _ => b,
+            let newer = |a: Value, b: Value| match Seen::of(&b).before(&Seen::of(&a)) {
+                true => a,
+                false => b,
             };
             let mut row = g.into_iter().reduce(newer)?;
             let sid = row.at("session_id").text();

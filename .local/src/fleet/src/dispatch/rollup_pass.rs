@@ -78,9 +78,9 @@ fn stamps_of(text: &str) -> Value {
 /// One input's cause lines; Err when it cannot be read, said on stderr.
 fn part(p: &Pass, which: &str, since: &str, stamps: &Value) -> Result<Vec<String>, ()> {
     let got = match which {
-        "causes" => std::fs::read(&p.lane_runs)
+        "causes" => crate::lane_runs::read(&p.lane_runs)
             .map_err(|e| format!("lane runs: {e}"))
-            .and_then(|b| rollup::trainee(&String::from_utf8_lossy(&b), since, stamps)),
+            .and_then(|log| rollup::trainee(&log, since, stamps)),
         "ends" => {
             let day = json::head(since, 10);
             let r = sys::queue_read(&["list", "--json", "--state", "done", "--since", day]);
@@ -155,7 +155,7 @@ fn kind_text(p: &Pass, kind: &str, title: &str, pairs: &str, hs: &str) -> (Strin
     match kind {
         "trainee" => (
             "trainee rejects".into(),
-            format!("jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))' {}", p.lane_runs),
+            format!("agent-core seglog read {} | jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))'", p.lane_runs),
             if title.starts_with("fix(trainee): trainee runs ") { many } else { format!("how {pair} runs, or drop the pair (model-lane): no other model hits it") },
         ),
         "runs" => (
@@ -239,9 +239,20 @@ fn retire(p: &Pass) -> bool {
 
 fn pass(p: &Pass) -> i32 {
     let f = &p.stamps;
-    let mut stamps = stamps_of(&String::from_utf8_lossy(
-        &std::fs::read(f).unwrap_or_default(),
-    ));
+    // Written back below, so an unread file ends the pass; a dry run moves no file aside.
+    let read = if p.dry {
+        crate::store::read_back(f)
+    } else {
+        crate::store::read_or_set_aside(f)
+    };
+    let Some(text) = read else {
+        return done(
+            p.dry,
+            "FAILED",
+            &format!("{} could not be read", f.display()),
+        );
+    };
+    let mut stamps = stamps_of(&text);
     let (lines, read_all) = all_lines(p, &stamps);
     // the rows retire only once every input read
     let failed = !read_all || !retire(p);
@@ -566,6 +577,7 @@ mod tests {
             let n = self.runs.replace(self.runs.get() + 1);
             let (harness, ran) = pair.split_once(':').unwrap();
             let mut f = std::fs::OpenOptions::new()
+                .create(true)
                 .append(true)
                 .open(&self.p.lane_runs)
                 .unwrap();
@@ -628,6 +640,25 @@ mod tests {
         assert_eq!(n.stamped(), format!("{NO_DIFF}\t2026-12-08T00:00:00\n"));
         assert_eq!(pass(&n.p), 0);
         assert_eq!(n.s.count("agent add"), 1);
+    }
+
+    #[test]
+    fn a_cause_whose_rejects_span_the_logs_segments_is_counted_over_all_of_them() {
+        let n = Night::new("rollup-segments");
+        n.s.ok("agent-queue", "")
+            .ok("agent list", "")
+            .ok("agent add", "");
+        for _ in 0..2 {
+            n.reject("nim:glm", 7, "left no diff");
+        }
+        let log = agent_core::seglog::Log::at(std::path::Path::new(&n.p.lane_runs)).unwrap();
+        assert!(log.adopt("one").unwrap());
+        // NEGATIVE CONTROL: the sealed segment alone is under the bar
+        assert_eq!(pass(&n.p), 0);
+        assert_eq!(n.s.count("agent add"), 0);
+        n.reject("nim:glm", 7, "left no diff");
+        assert_eq!(pass(&n.p), 0);
+        assert!(n.line("agent add").contains("3 trainee rejects since"));
     }
 
     #[test]
