@@ -173,18 +173,9 @@ impl Log {
         self.tail_parts(max).map(|(text, _)| text)
     }
 
-    /// As [`Log::tail`], and whether it left lines out. A log that is not there is empty, as a fresh
-    /// install has none. Each machine's newest files are read a bounded part at a time, so a reader of
-    /// the log's end never reads the history, and the flag is judged by what a machine's walk left out.
-    pub fn tail_cut(&self, max: u64) -> Result<(String, bool)> {
-        match self.tail_parts(max) {
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok((String::new(), false)),
-            read => read,
-        }
-    }
-
-    /// As [`Log::tail_cut`], but one `(lines, cut)` per writer (each machine, the adopted segment and
-    /// the one-file path apart), oldest lines first, so a reader can judge each one's window on its own.
+    /// One `(lines, cut)` per writer whose lines the log holds, each one's `cut` saying its walk left older lines out (each machine, the adopted segment and
+    /// the one-file path apart), oldest first, so a reader can judge each one's window on its own. A log
+    /// that is not there has none. Each machine's newest files are read a bounded part at a time.
     pub fn tail_writers(&self, max: u64) -> Result<Vec<(String, bool)>> {
         match self.walk(max) {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
@@ -518,6 +509,16 @@ mod tests {
         );
     }
 
+    /// The kept lines of every writer in one string, and whether any writer's walk was cut.
+    fn cut_of(l: &Log, max: u64) -> Result<(String, bool)> {
+        let writers = l.tail_writers(max)?;
+        let mut out = Vec::new();
+        for (text, _) in &writers {
+            join(&mut out, text.as_bytes());
+        }
+        Ok((text_of(out), writers.iter().any(|(_, c)| *c)))
+    }
+
     #[test]
     fn an_unmoved_log_reads_whole_and_a_missing_one_is_not_found() {
         let d = Scratch::new("seglog-unmoved");
@@ -532,25 +533,25 @@ mod tests {
     fn a_tail_is_the_newest_lines_from_a_whole_line_and_says_when_it_cut() {
         let d = Scratch::new("seglog-tail");
         let l = log(&d);
-        assert_eq!(l.tail_cut(10).unwrap(), (String::new(), false));
+        assert_eq!(cut_of(&l, 10).unwrap(), (String::new(), false));
         assert!(l.modified().is_none());
         fs::write(d.join("watch.log"), "old\n").unwrap();
-        assert_eq!(l.tail_cut(100).unwrap(), ("old\n".to_string(), false));
+        assert_eq!(cut_of(&l, 100).unwrap(), ("old\n".to_string(), false));
         for line in ["r1", "r2", "r3"] {
             l.append("razer", line, 1).unwrap();
         }
         assert_eq!(
-            l.tail_cut(100).unwrap(),
+            cut_of(&l, 100).unwrap(),
             ("old\nr1\nr2\nr3\n".to_string(), false)
         );
         // Each machine is budgeted on its own: the one-file path's 4 bytes and razer's 9 both fit.
         assert_eq!(
-            l.tail_cut(9).unwrap(),
+            cut_of(&l, 9).unwrap(),
             ("old\nr1\nr2\nr3\n".to_string(), false)
         );
-        assert_eq!(l.tail_cut(7).unwrap(), ("old\nr2\nr3\n".to_string(), true));
-        assert_eq!(l.tail_cut(6).unwrap(), ("old\nr2\nr3\n".to_string(), true));
-        assert_eq!(l.tail_cut(3).unwrap(), ("r3\n".to_string(), true));
+        assert_eq!(cut_of(&l, 7).unwrap(), ("old\nr2\nr3\n".to_string(), true));
+        assert_eq!(cut_of(&l, 6).unwrap(), ("old\nr2\nr3\n".to_string(), true));
+        assert_eq!(cut_of(&l, 3).unwrap(), ("r3\n".to_string(), true));
         assert!(l.modified().is_some());
     }
 
@@ -565,10 +566,10 @@ mod tests {
             l.append("razer", line, 1).unwrap();
         }
         assert!(
-            !l.tail_cut(100).unwrap().1,
+            !cut_of(&l, 100).unwrap().1,
             "nothing was left out when every line fits"
         );
-        let (text, cut) = l.tail_cut(6).unwrap();
+        let (text, cut) = cut_of(&l, 6).unwrap();
         assert!(cut, "razer's b1 was left out");
         assert!(
             text.contains("quiet\n"),
@@ -578,7 +579,7 @@ mod tests {
             assert!(text.contains(kept), "{text}");
         }
         assert!(!text.contains("b1"), "{text}");
-        let (text, cut) = l.tail_cut(9).unwrap();
+        let (text, cut) = cut_of(&l, 9).unwrap();
         assert!(!cut, "each host's lines all fit its own budget: {text}");
     }
 

@@ -236,11 +236,16 @@ fn verdicts_count_by_window() {
         )
         .partial
     );
-    // Judged per machine: a cut busy host inside the week is partial though a quiet host or the adopted
-    // segment's tail reaches past it; only the old adopted tail being cut is not.
+}
+
+#[test]
+fn the_partial_flag_is_judged_per_machine() {
+    let v = |at: &str| format!(r#"{{"project":"p","key":"k","verdict":"skip","at":"{at}"}}"#);
+    // A cut busy host inside the week is partial though a quiet host or the adopted tail reaches past it;
+    // only the old adopted tail being cut is not.
     let (old, recent) = (
-        v("skip", "2025-10-20T12:00:00-08:00"),
-        v("skip", "2025-11-03T01:00:00-08:00"),
+        v("2025-10-20T12:00:00-08:00"),
+        v("2025-11-03T01:00:00-08:00"),
     );
     assert!(verdicts(&[(recent.clone(), true), (old.clone(), false)], T).partial);
     assert!(!verdicts(&[(recent, false), (old, true)], T).partial);
