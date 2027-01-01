@@ -750,7 +750,10 @@ pub fn retext(
     lane: Lane,
     writer: &Writer,
 ) -> Result<i32> {
-    let (text, append) = (row_words(text)?, row_words(append)?);
+    let (text, append) = (
+        text.map(row_words).transpose()?,
+        append.map(row_words).transpose()?,
+    );
     let rewrite;
     let (text, details): (Option<&str>, &[String]) = if was {
         match was_rewrite(p, name, pick, text, details)? {
@@ -794,14 +797,6 @@ pub fn retext(
     };
     refuse_rewrite(p, name, pick, writer, |l| new_row(l).unwrap_or_default())?;
     Ok(edit(p, log, name, pick, "edited", None, lane, new_row)?.0)
-}
-
-/// The words of `--text` or `--append`, trimmed. A line break in them is refused here, not only by
-/// [`refuse_row_edit`], since the details and a `--link` epic are written before that guard runs.
-fn row_words(typed: Option<&str>) -> Result<Option<&str>> {
-    let words = typed.map(str::trim);
-    words.map_or(Ok(()), refuse_line_break)?;
-    Ok(words)
 }
 
 /// `--was`: the new text checked and fitted, with the row's old tags carried, and the detail

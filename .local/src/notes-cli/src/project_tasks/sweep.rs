@@ -670,9 +670,18 @@ pub(super) fn refuse_row_edit(old: &str, new: &str) -> Result<()> {
 /// marker lands on the line below, where no pick or board reads it.
 pub(super) fn refuse_line_break(words: &str) -> Result<()> {
     if words.contains(['\n', '\r']) {
-        bail!("a row is one line, and these words have a line break, so nothing was edited: keep the row to one line and put the rest under it with `edit --detail \"<line>\"`");
+        bail!("a row is one line, and these words have a line break, so nothing was written: keep the row to one line and put the rest under it with `--detail \"<line>\"`");
     }
     Ok(())
+}
+
+/// The words typed for a new row, or for `edit --text` and `--append`, trimmed; a line break in
+/// them is refused. An edit asks here as well as in [`refuse_row_edit`], since its details and a
+/// `--link` epic are written before that guard runs.
+pub(super) fn row_words(typed: &str) -> Result<&str> {
+    let words = typed.trim();
+    refuse_line_break(words)?;
+    Ok(words)
 }
 
 /// The sheet `name` and the first line `pick` finds on it, as a verb that edits it will find it.
