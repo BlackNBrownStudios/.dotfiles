@@ -56,7 +56,6 @@ const TABLES: &[&Ops] = &[
     super::board::OPS,
     super::runend::OPS,
     super::provscan::OPS,
-    super::roundnext::OPS,
     super::closers::OPS,
     super::profiles::OPS,
     super::partial::OPS,

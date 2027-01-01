@@ -39,3 +39,4 @@ case "${1:-main}" in
 esac
 body="$(legend "$submap")"
 show "$title" "${body:-no described binds in submap $submap (hyprctl binds -j)}"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

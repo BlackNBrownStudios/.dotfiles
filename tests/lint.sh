@@ -564,10 +564,8 @@ rule_layers() {
 
 # RULE 19: an extern "C" declaration of a Linux-only symbol (memfd_create, inotify, pidfd, epoll...) carries a Linux
 # cfg. macOS has no such symbol, so one ungated line fails the whole crate's link there: the mac-mini built no fleet
-# tool from 2026-12-28, and its git-credential-forgejo answered nothing (hc-2515). CI builds only Linux, so this is
-# the check that holds the mac build; tests/lint-linux-ffi.awk is the match. The gate alone moves the break to the
-# gated code's callers, so Linux-only code also has a macOS side in its file (tests/lint-linux-twin.awk). The planted
-# files are the controls.
+# tool from 2026-12-28, and its git-credential-forgejo answered nothing (hc-2515). CI's macOS
+# check (tests/rust.sh MAC_CHECK) only type-checks, so this holds the link; tests/lint-linux-ffi.awk is the match. The planted files are the controls.
 rule_linux_ffi() {
   lf_plant=$(mktemp -d "$T/plant.XXXXXX")
   printf '%s\n' 'extern "C" {' '    fn dup2(from: i32, to: i32) -> i32;' '    fn memfd_create(name: *const c_char, flags: u32) -> i32;' '}' >"$lf_plant/bad.rs"
@@ -584,24 +582,10 @@ rule_linux_ffi() {
   elif lf_hits=$(git grep -lz 'extern "C"' -- '*.rs' ':!tests/vendor' | xargs -0 -r awk -f tests/lint-linux-ffi.awk) && [ -n "$lf_hits" ]; then
     echo "house-rules: FAILED - a Linux-only symbol is declared with no Linux cfg, so the crate cannot link on macOS:" >&2
     printf '%s\n' "$lf_hits" | sed 's/^/  /' >&2
-    echo '  Put #[cfg(target_os = "linux")] on its extern "C" block (or #![cfg(target_os = "linux")] on its module) and give macOS its own path. See tests/lint.sh rule 19.' >&2
+    echo '  Put #[cfg(target_os = "linux")] on its extern "C" block (or #![cfg(target_os = "linux")] on its module) and give macOS its own path. See tests/lint.sh rule 21.' >&2
     rc=1
   else
     echo "house-rules: every Linux-only extern symbol is behind a Linux cfg"
-  fi
-  printf '%s\n' '#[cfg(target_os = "linux")]' 'pub fn next() {}' >"$lf_plant/lone.rs"
-  printf '%s\n' '#[cfg(target_os = "linux")]' 'pub fn next() {}' '#[cfg(not(target_os = "linux"))]' 'pub fn next() {}' >"$lf_plant/pair.rs"
-  printf '%s\n' '#[cfg(target_os = "linux")]' 'extern "C" {' '}' '#[cfg(test)]' 'mod tests {' '    #[cfg(target_os = "linux")]' '    fn t() {}' '}' >"$lf_plant/own.rs"
-  if [ "$(awk -f tests/lint-linux-twin.awk "$lf_plant/module.rs" "$lf_plant/lone.rs" "$lf_plant/pair.rs" "$lf_plant/own.rs" | cut -d: -f1)" != "$lf_plant/module.rs"$'\n'"$lf_plant/lone.rs" ]; then
-    echo "house-rules: FAILED - the Linux-twin match missed a planted lone gate or took a planted pair (tests/lint-linux-twin.awk is broken)" >&2
-    rc=1
-  elif lf_hits=$(git ls-files -z -- '*/src/*.rs' ':!tests/vendor' ':!*/tests/*' ':!*/tests.rs' | xargs -0 -r awk -f tests/lint-linux-twin.awk) && [ -n "$lf_hits" ]; then
-    echo "house-rules: FAILED - Linux-only code has no macOS side, so a call to it from ungated code breaks the crate there:" >&2
-    printf '%s\n' "$lf_hits" | sed 's/^/  /' >&2
-    echo '  Gate the item, not the file, and add its #[cfg(not(target_os = "linux"))] side in the same file (roundnext.rs next). See tests/lint.sh rule 19.' >&2
-    rc=1
-  else
-    echo "house-rules: every Linux-only item has a macOS side"
   fi
 }
 
