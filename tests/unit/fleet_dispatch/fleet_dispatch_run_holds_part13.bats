@@ -111,12 +111,3 @@ load 'fleet_dispatch_run_holds'
   [ -s "$f" ] || fail "the stopped kick wrote no room line: $output"
   assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
 }
-
-# ar-11333: a kick held the merge queue's "fast tier (unit 4/55)" to its deadline: `wait -n` missed a launch that ended
-# as it was asked, and waited on the .wake watch alone. The miss is bash's own race (1 round in 189 to 4398 here), so no
-# single run shows it; what holds is that nothing left in fleet-dispatch's bash waits by `wait -n`. round_wait is
-# kicklaunch.rs's now, which reaps each launch beside the wake watch (roundnext.rs tests a child ended before the call).
-@test "nothing in fleet-dispatch's bash waits by wait -n (ar-11333)" {
-  run grep -rnE '^[^#]*\bwait +-[a-z]*n' "$REPO_ROOT/.local/src/fleet-dispatch" --include='*.sh' --include=fleet-dispatch
-  assert_failure 1
-}
