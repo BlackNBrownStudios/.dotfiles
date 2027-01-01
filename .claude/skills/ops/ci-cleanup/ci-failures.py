@@ -54,6 +54,10 @@ import re
 import subprocess
 import sys
 
+# A Unity editor that wrote nothing for run.sh's startup limit while in a filesystem call: the runner's
+# disk, before any test ran (unity-core-playground's first-miss.py counts it as infra too). A startup
+# hang in any other frame can be the branch's code, so it stays a test red (ar-13215).
+DISK_HANG = r"editor hung at startup \([^)]*\) in: (\w+ <- LocalFileSystemPosix::|getdents64\b)"
 # What a line has to say to be infra or a timeout. Matched against the job's annotations, its
 # signature line and its exit code, never the whole log: a test log may print these on purpose.
 INFRA = [
@@ -72,6 +76,9 @@ INFRA = [
     (r"error sending request: Post \"https?://[^\s\"/]+:10250/exec/", "kubelet exec failed (container hook)"),
     # The job container was gone from its pod when a step's exec reached the kubelet: dotfiles job 163750429854 (ar-12680).
     (r"unable to upgrade connection: container not found \(\"job\"\)", "job container gone from its pod (container hook)"),
+    # The container hook got no connection to the kube API (the k3s service address): dotfiles job 141995487422 (ar-13017).
+    (r"connect ECONNREFUSED 10\.43\.0\.1:443\b", "kube API refused (container hook)"),
+    (DISK_HANG, "editor startup stalled in a disk read"),
 ]
 # Steps that are red until something else finishes, by design (unity-core-playground's Checks fails
 # "Merge gate line" until the PR body names a green gate for its tree): the [pending] steps of the run
@@ -374,6 +381,10 @@ def record(src, run, attempt, job, jobs):
     notes = [a.get("message", "") for a in src.annotations(job) if a.get("annotation_level") == "failure"]
     said = [n for n in notes if not GENERIC.match(n.strip())]
     line, errors, code = read_log(src.log(job)) if not said else (said[0], said[:5], None)
+    # A test that failed beside a disk hang is the red to read, so the hang never hides it.
+    fails = [e for e in said or errors if e.startswith("FAIL") and not re.search(DISK_HANG, e)]
+    if fails and any(re.search(DISK_HANG, e) for e in said or errors):
+        said, line, errors = said and fails, fails[0], fails[:5]
     if not said and job["id"] in src.logs_missing:
         line = "(no log on GitHub)"  # its own signature, never merged with a blank-line one
     if code is None:

@@ -256,14 +256,15 @@ case "$url" in */pulls/9 | */pulls/10) cat "$NOTES_FIXTURE/fj.pr" ;; *) exit 22 
   assert_not_called 'gh pr view'
 }
 
-@test "adopt-prs: --dry-run names what it would adopt and writes nothing" {
+@test "adopt-prs: --dry-run names every PR it would adopt and writes nothing" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
+  stranded o/game#7 SUCCESS MERGEABLE
   stranded o/game#8 FAILURE MERGEABLE
   gh_head
   run adopt_prs --dry-run
   assert_success
-  assert_output 'would adopt o/game#8 as pr-o-game-8 (fix-ci)'
+  assert_output "$(printf '%s\n' 'would adopt o/game#7 as pr-o-game-7 (land)' 'would adopt o/game#8 as pr-o-game-8 (fix-ci)')"
   [ -z "$(agent-queue show pr-o-game-8 --json 2>/dev/null)" ] || fail "the dry run queued pr-o-game-8"
   assert [ ! -e "$FLEET_DISPATCH_DIR/adopt-prs" ]
 }
@@ -443,17 +444,6 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
   assert_output --partial 'adopted o/game#14 as pr-o-game-14 (land)'
   assert_output --partial 'adopted o/game#15 as pr-o-game-15 (land)'
   [ -z "$(agent-queue show pr-o-game-13 --json 2>/dev/null)" ] || fail "pr-o-game-13 was queued"
-}
-
-@test "adopt-prs: --dry-run lists every PR the real pass would adopt" {
-  project game beta "$SANDBOX/repos/game"
-  : > "$SANDBOX/prs.jsonl"
-  stranded o/game#16 SUCCESS MERGEABLE
-  stranded o/game#17 FAILURE MERGEABLE
-  gh_head
-  run adopt_prs --dry-run
-  assert_success
-  assert_output "$(printf '%s\n' 'would adopt o/game#16 as pr-o-game-16 (land)' 'would adopt o/game#17 as pr-o-game-17 (fix-ci)')"
 }
 
 @test "adopt-prs: an off project's stranded PR gets no owner item (DISPATCH_OFF_PROJECTS)" {

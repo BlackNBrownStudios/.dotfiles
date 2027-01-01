@@ -7,6 +7,7 @@
 use super::answer;
 use super::due::Out;
 use super::floor;
+use super::heldwait::Wait;
 use super::judge;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{EX_BAD_CALL, EX_MISSING};
@@ -119,7 +120,8 @@ pub fn settle(env: &Env, file: &Path, keep_err: bool) -> bool {
 /// `agent-ask check <id> '<command>'`: give a pending ask the command that proves what it asks for
 /// is done, run on this machine, and settle it at once when it passes; assume-due runs it each pass
 /// after. The asker that finds the act done gives the proof, not a claim (`recommend` records a
-/// claim, which leaves an ask the judge sent to the human waiting on them).
+/// claim, which leaves an ask the judge sent to the human waiting on them). A check that makes the ask a wait on a
+/// machine is refused as `post` refuses one (`heldwait`).
 pub fn check(env: &Env, words: &[String]) -> Out {
     let bad = |m: &str, rc: i32| {
         eprintln!("{m}");
@@ -153,6 +155,17 @@ pub fn check(env: &Env, words: &[String]) -> Out {
             &format!("agent-ask check: {id} {floor}, so only the human answers it"),
             EX_BAD_CALL,
         );
+    }
+    let wait = Wait {
+        kind: a.get("kind"),
+        options: a.get("options"),
+        question: a.get("question"),
+        context: a.get("context"),
+        blocker: a.get("blocker"),
+        check: cmd,
+    };
+    if let Some(why) = wait.refusal("check") {
+        return bad(&why, EX_BAD_CALL);
     }
     fm_set(&f, &[("check", cmd), ("host", env.ctx.s("FLEET_HOST"))]);
     env.changed();

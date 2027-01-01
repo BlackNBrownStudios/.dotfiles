@@ -17,3 +17,4 @@ for c in "$@"; do
     if grep -q '^ *Candidate: [^(]' <<<"$(apt-cache policy "$p" 2>/dev/null)"; then echo "$p"; fi
   done
 done | awk '!seen[$0]++'
+# Rust or bash: Bash: not agent system (CI and the worker image's build: a job or image-stage step, like the installer, that reads no agent store) | carried by: stays | system: none

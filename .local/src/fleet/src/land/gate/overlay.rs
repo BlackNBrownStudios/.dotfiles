@@ -22,6 +22,8 @@ const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (`private_main`) at
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
+/// How many green base-branch runs the gate reads for a fit, each a download of about 20s.
+const BRANCH_RUNS: usize = 5; // mechanism: bounds the gate's added wait
 /// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit. measured: a download of the
 /// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
@@ -61,6 +63,8 @@ pub struct Conf {
     pub queued: Queued,
     /// Every line the gate printed, in order.
     said: RefCell<Vec<String>>,
+    /// The base tip the gate refused on while a tests.yml run builds it (`base_run`): the landing waits for that run.
+    building: RefCell<Option<String>>,
 }
 
 impl Conf {
@@ -80,6 +84,7 @@ impl Conf {
             search: Box::new(split::item_pr),
             queued: Box::new(|c| crate::land::queue::in_queue(&c.pr_ref)),
             said: RefCell::default(),
+            building: RefCell::default(),
         }
     }
 
@@ -493,7 +498,7 @@ impl<'a> Trees<'a> {
     /// The agent-core a tests.yml run on REV, the base tip or the PR's head built (queue-bin's `fleet-bin` artifact) from
     /// the inputs REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and
     /// each must be REV's (`same_inputs`), so a CI build of other inputs is never taken. Every run is tried in that order
-    /// and the first that fits is taken; with none, a landed tree behind a base tip whose own build fit takes the head's
+    /// and the first that fits is taken, then the green runs on the base branch (`main_runs`, ar-13170); with none, a landed tree behind a base tip whose own build fit takes the head's
     /// run (`behind`). Why: the overlay gate waited 5 to 34 minutes for the host's build slot after
     /// green checks (#6887, #7164) to build what CI had built (ar-11875); and the landed tree `merged` writes has no run
     /// of its own, the head's run built the head with an older base, so it missed on the first input the base had moved
@@ -531,6 +536,7 @@ impl<'a> Trees<'a> {
                 ),
             );
         }
+        self.main_runs(&mut ids, &mut whys);
         let mut stand_in = None;
         for id in &ids {
             match self.fit(rev, id) {
@@ -549,6 +555,24 @@ impl<'a> Trees<'a> {
         }
     }
 
+    /// Adds the green base-branch runs to IDS after the tip's and head's own: the tip's run is often cancelled by the next
+    /// push, and an earlier one fits whenever the tree has the same inputs (ar-13170).
+    fn main_runs(&self, ids: &mut Vec<String>, whys: &mut Vec<String>) {
+        match branch_runs(self.conf, &self.c.base) {
+            Ok(runs) => {
+                for id in runs {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            Err(e) => whys.push(format!(
+                "reading the tests.yml runs on {}: {e}",
+                self.c.base
+            )),
+        }
+    }
+
     /// Run ID's agent-core when its fleet-bin.ids are REV's inputs; Err says why not, with the build when it fetched and
     /// runs here but was built from other inputs (the head's may stand in, `behind`).
     fn fit(&self, rev: &str, id: &str) -> Result<PathBuf, (String, Option<PathBuf>)> {
@@ -564,7 +588,8 @@ impl<'a> Trees<'a> {
         Ok(core)
     }
 
-    /// Whether REV is the head merged with a base tip whose own CI build fit (`base_fit`), so the head's run may stand
+    /// Whether REV is the head merged with a base tip whose CI build fit (`base_fit`: the tip's own run, or an earlier
+    /// base run of the same inputs, `main_runs`), so the head's run may stand
     /// for it. Why: a PR run builds the head merged with the main of its moment, and an input both sides touch (the one
     /// `.local/src/fleet` tree) gets a new id in each merge-up, so on a main that keeps touching fleet the merge-up was
     /// stale again by the time CI built it and #7854 failed 3 runs (ar-12798). What that build lacks is main's newer
@@ -599,7 +624,27 @@ impl<'a> Trees<'a> {
         if rev != self.base {
             return format!("re-run agent-land once tests.yml has built the head and, for a head behind {}, its tip", self.c.onto());
         }
-        self.base_run()
+        let (run, green) = self.base_run();
+        if green {
+            run
+        } else {
+            format!("{run}{}", self.ci_gate())
+        }
+    }
+
+    /// The queue gate that holds the item until main has a green build of the base tip, for a session that will not wait:
+    /// its question to the human would only wait on that build (`ask/heldwait`). Empty on any other base, since a ci gate
+    /// reads main's builds only.
+    fn ci_gate(&self) -> String {
+        if self.c.base != "main" {
+            return String::new();
+        }
+        let slug = if self.c.item.is_empty() {
+            "<slug>"
+        } else {
+            self.c.item.as_str()
+        };
+        format!("; to wait without a session, `agent-queue return {slug} --why \"main has no build\" --gate ci/{}/tests.yml/{}`", self.conf.repo, self.base)
     }
 
     /// A tests.yml run on the base branch, which builds its tip: the newest run on the branch at the tip that is not a
@@ -607,27 +652,38 @@ impl<'a> Trees<'a> {
     /// Any event counts, so a schedule run or main-fronts.yml's dispatch already building main's tip is named, never
     /// doubled; a merge_group run is never on main's tip until it passed. A green one that still fits nothing (its
     /// fleet-bin expired, another arch) is named with a rerun, never answered with another dispatch, so a re-run of
-    /// agent-land never starts a second suite on one tip (ar-12958 review).
-    fn base_run(&self) -> String {
+    /// agent-land never starts a second suite on one tip (ar-12958 review). The flag: that run is green, so a gate on
+    /// main's build would hold nothing.
+    fn base_run(&self) -> (String, bool) {
         let (repo, branch, tip) = (&self.conf.repo, &self.c.base, cut(&self.base));
         let start = format!("gh workflow run tests.yml -R {repo} --ref {branch}");
-        let runs = format!(
-            "repos/{repo}/actions/workflows/tests.yml/runs?branch={branch}&head_sha={}&per_page=10",
-            self.base
-        );
-        let newest = match gh(&["api", &runs]).and_then(|out| tip_run(&out)) {
-            Ok(run) => run,
-            Err(e) => return format!("reading the tests.yml runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
+        let building = || {
+            self.conf.building.replace(Some(self.base.clone()));
         };
-        match newest {
-            Some((id, status, _)) if status != "completed" => format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green"),
+        let newest = match newest_run(repo, branch, &self.base) {
+            Ok(run) => run,
+            Err(e) => return (format!("reading the tests.yml runs on {branch} at {tip} failed ({e}): run `{start}`, then re-run agent-land once it is green"), false),
+        };
+        let green = matches!(&newest, Some((_, status, conclusion)) if status == "completed" && conclusion == "success");
+        let run = match newest {
+            Some((id, status, _)) if status != "completed" => {
+                // One that kept its build already fits nothing here, and its end brings no other.
+                if !kept_bin(repo, &id) {
+                    building();
+                }
+                format!("tests.yml run {id} on {branch} is building its tip {tip} ({status}): re-run agent-land once it is green")
+            }
             Some((id, _, conclusion)) if conclusion == "success" => format!("tests.yml run {id} on {branch} built its tip {tip} green but left no fleet-bin that fits: `gh run rerun {id} -R {repo}`, then re-run agent-land once it is green"),
             Some((id, _, conclusion)) => format!("tests.yml run {id} on {branch} built its tip {tip} and ended {conclusion}: fix it or `gh run rerun {id} -R {repo}`, then re-run agent-land once it is green"),
             None => match gh(&["api", "-X", "POST", &format!("repos/{repo}/actions/workflows/tests.yml/dispatches"), "-f", &format!("ref={branch}")]) {
-                Ok(_) => format!("the gate started tests.yml on {branch} (workflow_dispatch), which builds its tip {tip}: re-run agent-land once it is green (`gh run list -R {repo} -w tests.yml -b {branch}`)"),
+                Ok(_) => {
+                    building();
+                    format!("the gate started tests.yml on {branch} (workflow_dispatch), which builds its tip {tip}: re-run agent-land once it is green (`gh run list -R {repo} -w tests.yml -b {branch}`)")
+                }
                 Err(e) => format!("starting tests.yml on {branch} failed ({e}): run `{start}`, then re-run agent-land once it is green"),
             },
-        }
+        };
+        (run, green)
     }
 
     /// Run ID's agent-core, downloaded once a gate, and its fleet-bin.ids, when it was built for this machine and runs.
@@ -681,17 +737,29 @@ fn gh(args: &[&str]) -> Result<String, String> {
     gh_in(None, args)
 }
 
-/// [`gh`] with its temp files in TMP when given, a dir the caller removes.
+/// [`gh`] with its temp files in TMP when given, a dir the caller removes. A call `timeout` cut with no word, while
+/// the wrapper marks a GitHub rate limit, fails as held until that reset, never as a timeout (ar-13251).
 fn gh_in(tmp: Option<&Path>, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
-    if let Some(r) = fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
-        return if r.rc == 0 {
-            Ok(r.out)
-        } else {
-            Err(lastline(&format!("{}{}", r.out, r.err)).to_string())
+    let (rc, out, err) =
+        match fleet_base::test_util::calls::answer("gh", &fleet_base::call::strs(args)) {
+            Some(r) => (r.rc, r.out, r.err),
+            None => super::ctx::run(gh_cmd(tmp, args).stdin(std::process::Stdio::null())),
         };
+    #[cfg(not(test))]
+    let (rc, out, err) = super::ctx::run(gh_cmd(tmp, args).stdin(std::process::Stdio::null()));
+    if rc == 0 {
+        return Ok(out);
     }
-    super::ctx::out_or_why(&mut gh_cmd(tmp, args))
+    let silent = rc == 124 && format!("{out}{err}").trim().is_empty();
+    match silent.then(crate::gh_wrap::limited_until).flatten() {
+        Some(reset) => Err(format!(
+            "it timed out (exit 124) and printed nothing, while GitHub is marked rate limited until {} (in {} min), which its wait likely ran into; re-run agent-land after it, or at once if that passes",
+            fleet_base::clock::local_clock(reset),
+            (reset - fleet_base::clock::now() + 59) / 60
+        )),
+        None => Err(super::ctx::exit_why(rc, &out, &err)),
+    }
 }
 
 /// The guarded `gh ARGS` command, its TMPDIR set to TMP when given.
@@ -702,6 +770,26 @@ fn gh_cmd(tmp: Option<&Path>, args: &[&str]) -> Command {
         cmd.env("TMPDIR", tmp);
     }
     cmd
+}
+
+/// The newest tests.yml run on BRANCH at its tip SHA (`tip_run`).
+fn newest_run(
+    repo: &str,
+    branch: &str,
+    sha: &str,
+) -> Result<Option<(String, String, String)>, String> {
+    let runs = format!(
+        "repos/{repo}/actions/workflows/tests.yml/runs?branch={branch}&head_sha={sha}&per_page=10"
+    );
+    gh(&["api", &runs]).and_then(|out| tip_run(&out))
+}
+
+/// Whether the tests.yml run on the base branch's tip SHA kept its fleet-bin, which its first job uploads long before the
+/// run ends, or ended, whatever its conclusion: the gate's next run reads which.
+pub fn tip_built(c: &Ctx, sha: &str) -> Result<bool, String> {
+    let repo = Conf::from_env(c).repo;
+    let run = newest_run(&repo, &c.base, sha)?;
+    Ok(run.is_some_and(|(id, status, _)| status == "completed" || kept_bin(&repo, &id)))
 }
 
 /// The newest run in OUT (the runs API's answer, newest first) that is not a pull request's, as (id, status,
@@ -774,6 +862,12 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The ids in OUT, gh's one-id-a-line answer.
+fn run_ids(out: &str) -> impl Iterator<Item = &str> {
+    out.lines()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact, None when none did; Err when the runs
 /// could not be read.
 fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
@@ -784,19 +878,50 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
         "--jq",
         ".workflow_runs[].id",
     ])?;
-    Ok(runs
-        .lines()
-        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-        .find(|id| {
-            gh(&[
-                "api",
-                &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
-                "--jq",
-                ".artifacts[] | select(.expired | not) | .id",
-            ])
-            .is_ok_and(|a| !a.trim().is_empty())
-        })
-        .map(str::to_string))
+    let found = run_ids(&runs)
+        .find(|id| kept_bin(repo, id))
+        .map(str::to_string);
+    Ok(found)
+}
+
+/// The newest green tests.yml runs that built a commit of BRANCH, up to `BRANCH_RUNS`, each with an unexpired
+/// `fleet-bin`: the queue's merge_group runs (head_branch `gh-readonly-queue/BRANCH/...`, tests.yml has no push trigger)
+/// and a schedule or dispatch run on BRANCH itself, never a pull request's. Why: a tip's own build is cancelled by the
+/// next push while main moves faster than tests.yml finishes (3 tips in a row on 2026-12-31, ar-13170), yet the build of
+/// an earlier main commit fits the tip whenever they share every input, which `fit` reads, so it is not guessed here.
+fn branch_runs(conf: &Conf, branch: &str) -> Result<Vec<String>, String> {
+    if !branch
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        return Err(format!("the base {branch:?} is not a plain branch name"));
+    }
+    let repo = &conf.repo;
+    let keep = format!(
+        r#"[.workflow_runs[] | select(.head_branch == "{branch}" or (.head_branch | startswith("gh-readonly-queue/{branch}/"))) | .id][:{BRANCH_RUNS}][]"#
+    );
+    let runs = gh(&[
+        "api",
+        &format!("repos/{repo}/actions/workflows/tests.yml/runs?status=success&per_page=40"),
+        "--jq",
+        &keep,
+    ])?;
+    let found = run_ids(&runs)
+        .filter(|id| kept_bin(repo, id))
+        .map(str::to_string)
+        .collect();
+    Ok(found)
+}
+
+/// Whether tests.yml run ID kept an unexpired `fleet-bin` artifact; a failed read is no.
+fn kept_bin(repo: &str, id: &str) -> bool {
+    gh(&[
+        "api",
+        &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
+        "--jq",
+        ".artifacts[] | select(.expired | not) | .id",
+    ])
+    .is_ok_and(|a| !a.trim().is_empty())
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
@@ -806,6 +931,14 @@ fn ci_run(conf: &Conf, sha: &str) -> Result<Option<String>, String> {
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
 pub fn gate(c: &Ctx) -> Gate {
     checked(c, &Conf::from_env(c))
+}
+
+/// [`gate`], and the base tip it refused on when a tests.yml run is building that tip, which the landing waits for
+/// (`Land::overlay_gate`).
+pub fn gate_or_tip(c: &Ctx) -> (Gate, Option<String>) {
+    let conf = Conf::from_env(c);
+    let got = checked(c, &conf);
+    (got, conf.building.take())
 }
 
 /// [`gate`] with what it reads from where it runs in CONF.
@@ -1007,10 +1140,15 @@ mod ready;
 
 #[cfg(test)]
 mod flow;
+#[cfg(test)]
+mod limited;
+#[cfg(test)]
+mod main_run;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::git_fixture::git as sh;
 
     fn set(lines: &[&str]) -> BTreeSet<String> {
         lines.iter().map(|l| l.to_string()).collect()
@@ -1073,21 +1211,13 @@ mod tests {
         assert!(new_reds(&set(&["s: old"]), &set(&["s: old"])).is_empty());
     }
 
-    fn sh(dir: &str, args: &[&str]) -> String {
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        let mut all = vec!["-C", dir];
-        all.extend(id);
-        all.extend(args);
-        git(&all).unwrap()
-    }
-
     /// An origin and a clone of it on a PR branch that rewrites the file main has; the gate fetches in process.
     fn waiting(name: &str) -> (fleet_base::test_util::Scratch, String, Ctx) {
         let s = fleet_base::test_util::Scratch::new(name);
         let top = s.0.to_string_lossy().to_string();
         let (origin, work) = (format!("{top}/origin"), format!("{top}/work"));
-        git(&["init", "-q", "--bare", "-b", "main", &origin]).unwrap();
-        git(&["clone", "-q", &origin, &work]).unwrap();
+        sh(&s.0, &["init", "-q", "--bare", "-b", "main", &origin]);
+        sh(&s.0, &["clone", "-q", &origin, &work]);
         std::fs::write(format!("{work}/f"), "a\n").unwrap();
         sh(&work, &["add", "f"]);
         sh(&work, &["commit", "-qm", "base"]);
@@ -1110,10 +1240,10 @@ mod tests {
     fn main_moves(s: &fleet_base::test_util::Scratch) {
         let top = s.0.to_string_lossy().to_string();
         let other = format!("{top}/other");
-        git(&["clone", "-q", &format!("{top}/origin"), &other]).unwrap();
+        sh(&s.0, &["clone", "-q", &format!("{top}/origin"), &other]);
         std::fs::write(format!("{other}/f"), "x\n").unwrap();
         sh(&other, &["commit", "-qam", "main moves"]);
-        sh(&other, &["push", "-q", "origin", "HEAD:main"]);
+        sh(&*other, &["push", "-q", "origin", "HEAD:main"]);
     }
 
     #[test]
@@ -1121,11 +1251,11 @@ mod tests {
         let (s, work, c) = waiting("overlay-private-behind");
         let top = s.0.display().to_string();
         let other = format!("{top}/other");
-        git(&["clone", "-q", &format!("{top}/origin"), &other]).unwrap();
+        sh(&s.0, &["clone", "-q", &format!("{top}/origin"), &other]);
         std::fs::write(format!("{other}/g"), "fixed\n").unwrap();
         sh(&other, &["add", "g"]);
         sh(&other, &["commit", "-qm", "main fixes a row"]);
-        sh(&other, &["push", "-q", "origin", "HEAD:main"]);
+        sh(&*other, &["push", "-q", "origin", "HEAD:main"]);
         sh(&work, &["fetch", "-q", "origin"]);
         let main = sh(&work, &["rev-parse", "origin/main"]);
         let conf = super::flow::conf(&work, "", s.0.join("cache"));

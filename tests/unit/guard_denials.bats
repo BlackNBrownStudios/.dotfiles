@@ -29,7 +29,7 @@ block-pip s-1 Bash number"
 
 @test "a PermissionRequest refusal and a shell hook's deny record through the same writer" {
   payload Bash 'rm -rf "$T"/x' | python3 "$HOOKS/bash-prompt-guard.py" >/dev/null
-  payload Edit '' default | bash "$HOOKS/manual-mode-investigate.sh" >/dev/null
+  payload Edit '' default | "$ROOT/.local/bin/sessions" manual-mode >/dev/null
   run jq -r '.guard + " " + .tool' "$REC"
   assert_output "bash-prompt-guard Bash
 manual-mode-investigate Edit"
@@ -37,7 +37,7 @@ manual-mode-investigate Edit"
 
 @test "negative control: an allowed command and a context note add nothing" {
   payload Bash 'ls -la' | python3 "$HOOKS/walker-guards.py" >/dev/null
-  payload Edit '' bypassPermissions | bash "$HOOKS/manual-mode-investigate.sh" >/dev/null
+  payload Edit '' bypassPermissions | "$ROOT/.local/bin/sessions" manual-mode >/dev/null
   [ ! -e "$REC" ]
 }
 

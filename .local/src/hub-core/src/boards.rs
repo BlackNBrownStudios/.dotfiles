@@ -117,7 +117,7 @@ pub fn state_with(
         return state;
     }
     live_waits(&mut state, live);
-    dialogs(&mut state, agent_core::session::jsonl_path);
+    dialogs(&mut state);
     // One read of the open asks, split by whether the human parked them (`parked_until` is filled
     // only while parked): a pending ask and a parked one are two lists of one snapshot, so no ask
     // falls between them as a park expires. The read is in process and cannot fail, so the board
@@ -211,24 +211,19 @@ fn answered(s: &Value, a: &Agent) -> bool {
     seen_live || s["activity"] != a.status.as_str()
 }
 
-/// Each NEEDS session's open dialog, read live from the end of its transcript (`path`, by session
-/// id and cwd) into the row's `dialog`, so `home::needs` stays pure over this document. A row
-/// whose transcript has nothing pending or cannot be read gets none.
-fn dialogs(state: &mut Value, path: impl Fn(&str, &str) -> PathBuf) {
+/// Each NEEDS session's open dialog, as its row carries it: the pass copies the kind from the
+/// agent-panel row of the machine the session runs on, so every reader takes the one kind and
+/// none reads a transcript it may not have. A plan to approve takes its reason, and a row no
+/// longer NEEDS (answered live) drops a kind the pass read a moment ago.
+fn dialogs(state: &mut Value) {
     let sessions = state.get_mut("sessions").and_then(Value::as_array_mut);
     for s in sessions.into_iter().flatten() {
         if s["bucket"] != "NEEDS" {
-            continue;
-        }
-        let at = path(
-            s["session_id"].as_str().unwrap_or(""),
-            s["cwd"].as_str().unwrap_or(""),
-        );
-        if let Some(q) = agent_core::transcript::open_question_at(&at) {
-            if q.kind == "plan" {
-                s["reason"] = PLAN_WAITING.into();
+            if let Some(o) = s.as_object_mut() {
+                o.remove("dialog");
             }
-            s["dialog"] = q.kind.into();
+        } else if s["dialog"] == "plan" {
+            s["reason"] = PLAN_WAITING.into();
         }
     }
 }
@@ -236,6 +231,11 @@ fn dialogs(state: &mut Value, path: impl Fn(&str, &str) -> PathBuf) {
 /// Where `fleet-sessions` keeps watch.log (`FLEET_SHEPHERD_DIR`).
 pub fn shepherd_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")
+}
+
+/// watch.log there, as the log of segments it is kept as.
+pub fn watch_log() -> agent_core::seglog::Log {
+    agent_core::seglog::watch_log(&shepherd_dir())
 }
 
 /// `fleet-dispatch`'s derived state, out of the autocommitted ~/.agent: `candidates.jsonl`, the

@@ -1,4 +1,4 @@
-//! The filer reports a row that overlaps work a live queue item holds (ar-7421): on stderr for
+//! The filer reports a row that overlaps work a live queue item holds: on stderr for
 //! agent-queue, and on the `added` event; the row files either way.
 
 use super::*;
@@ -17,13 +17,10 @@ fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
     intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        text,
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        w,
+        &intake::Intake {
+            details: &brief(),
+            ..scratch_add(text, Lane::Agent, w)
+        },
         None,
     )
     .unwrap()

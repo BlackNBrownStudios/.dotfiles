@@ -100,6 +100,17 @@ fn raw_rows_read_marks_ids_close_kids_prio_from_and_was() {
     assert_eq!(r[1].was, vec!["old words".to_string()]);
     assert_eq!((rows[2].mark.as_str(), rows[2].kids), ("doing", true));
     assert_eq!(rows[3].close, "met");
+    // the priority is the most urgent whole tag in any case, `-` for a row with none
+    for (tags, want) in [
+        ("#low #high", "high"),
+        ("#High", "high"),
+        ("#highest", "-"),
+        ("", "-"),
+    ] {
+        let text = format!("- [ ] x {tags} <!-- id:ar-6 -->\n");
+        let r = raw_rows(&[("/lab/README.md".into(), text)], "/lab/agent/");
+        assert_eq!(r[0].row.prio, want, "{tags}");
+    }
     assert_eq!(task_indent("  - [ ] x"), Some(2));
     assert_eq!(task_indent("- x"), None);
 }

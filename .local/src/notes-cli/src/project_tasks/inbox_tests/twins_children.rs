@@ -155,6 +155,7 @@ fn an_untyped_filing_and_a_dup_of_no_row_write_nothing() {
         want: None,
         why: None,
         how: How::Dup(id.into()),
+        gated: false,
     };
     assert!(file(&v.p, &v.log, "scratch", &pick, &dup("sc-9")).is_err());
     assert_eq!(v.read(), before);
@@ -234,13 +235,10 @@ fn a_want_that_joins_an_open_twin_marks_the_twin_requested() {
         add(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &[],
-            None,
-            want,
-            Lane::Agent,
-            &Writer::human(),
+            &intake::Intake {
+                want,
+                ..scratch_add(text, Lane::Agent, &Writer::human())
+            },
         )
         .unwrap()
     };
@@ -273,13 +271,11 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
         add(
             &v.p,
             &v.log,
-            "scratch",
-            text,
-            &brief(),
-            None,
-            want,
-            Lane::Agent,
-            &Writer::human(),
+            &intake::Intake {
+                details: &brief(),
+                want,
+                ..scratch_add(text, Lane::Agent, &Writer::human())
+            },
         )
     };
     // A bad channel writes nothing; no channel is no stamp.
@@ -301,13 +297,10 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     add(
         &v.p,
         &v.log,
-        "scratch",
-        "fix(audio): s #size/s",
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        &story,
+        &intake::Intake {
+            details: &brief(),
+            ..scratch_add("fix(audio): s #size/s", Lane::Agent, &story)
+        },
     )
     .unwrap();
     let line = |w: &str| {
@@ -410,16 +403,12 @@ fn a_was_rewrite_keeps_the_old_words_tags_and_stamps_and_refuses_untyped_or_unch
     let pick = Pick::new("sc-4", false).unwrap();
     let edit = |t: &str| {
         retext(
-            &v.p,
-            &v.log,
-            "scratch",
-            &pick,
+            v.row(&pick),
             Some(t),
             None,
             &[],
             true,
             None,
-            Lane::Human,
             &Writer::of(None, None, None, None, &[], false),
         )
     };
@@ -456,23 +445,19 @@ fn a_was_rewrite_keeps_the_old_words_tags_and_stamps_and_refuses_untyped_or_unch
 
 #[test]
 fn a_text_edit_of_a_gated_row_keeps_its_ask_gate() {
-    // `edit --text` is the path fleet-bench's reopen of a red takes (ar-3624).
+    // `edit --text` is the path fleet-bench's reopen of a red takes.
     let v = vault(
         "gatekeep",
         "",
         "- [ ] check(watch): x tripped #size/s #c1119 #high #ask/dU3Ev0/a/b <!-- id:sc-7 -->\n",
     );
     let rc = retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &Pick::new("sc-7", false).unwrap(),
+        v.row(&Pick::new("sc-7", false).unwrap()),
         Some("check(watch): x tripped, why: y #size/s"),
         None,
         &[],
         false,
         None,
-        Lane::Human,
         &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
@@ -501,16 +486,12 @@ fn a_was_rewrite_over_80_chars_is_cut_at_a_word_with_the_whole_title_on_a_full_l
     assert!(title.chars().count() > projects::TITLE_MAX);
     let long = format!("fix(ui): {title} #size/s");
     let rc = retext(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
+        v.row(&pick),
         Some(&long),
         None,
         &[],
         true,
         None,
-        Lane::Human,
         &Writer::of(None, None, None, None, &[], false),
     )
     .unwrap();
@@ -557,13 +538,13 @@ fn a_was_rewrite_title_that_fits_is_left_alone() {
 fn start_and_unstart_leave_a_row_already_there_unchanged() {
     let v = vault("setonly", "", "- [ ] fix(ui): flicker <!-- id:sc-1 -->\n");
     let one = Pick::Id("sc-1".into());
-    start(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    start(v.row(&one)).unwrap();
     let once = v.read();
     assert!(once.contains("- [/] fix(ui): flicker"), "{once}");
-    start(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    start(v.row(&one)).unwrap();
     assert_eq!(v.read(), once, "a second start is a no-op, not an unstart");
-    unstart(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
-    unstart(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    unstart(v.row(&one)).unwrap();
+    unstart(v.row(&one)).unwrap();
     assert!(v.read().contains("- [ ] fix(ui): flicker"), "{}", v.read());
     let ev: Vec<String> = crate::ingest::all(&v.p)
         .into_iter()
@@ -579,7 +560,7 @@ fn run_marks_a_started_row_and_start_unstart_and_done_clear_it() {
     let v = vault("runmark", "", "- [ ] fix(ui): flicker <!-- id:sc-1 -->\n");
     let one = Pick::Id("sc-1".into());
     let today = chrono::Local::now().format("%m%d").to_string();
-    run(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    run(v.row(&one)).unwrap();
     let ran = v.read();
     assert!(
         ran.contains(&format!(
@@ -588,9 +569,9 @@ fn run_marks_a_started_row_and_start_unstart_and_done_clear_it() {
         "{ran}"
     );
     assert!(ran.find("### Now") < ran.find("fix(ui): flicker"), "{ran}");
-    run(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    run(v.row(&one)).unwrap();
     assert_eq!(v.read(), ran, "a second run is a no-op");
-    start(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    start(v.row(&one)).unwrap();
     let queued = v.read();
     assert!(
         queued.contains("- [/] fix(ui): flicker <!-- id:sc-1 -->"),
@@ -600,14 +581,14 @@ fn run_marks_a_started_row_and_start_unstart_and_done_clear_it() {
         queued.contains("### Next up") && !queued.contains("### Now"),
         "{queued}"
     );
-    run(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
-    unstart(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    run(v.row(&one)).unwrap();
+    unstart(v.row(&one)).unwrap();
     assert!(
         v.read().contains("- [ ] fix(ui): flicker <!-- id:sc-1 -->"),
         "{}",
         v.read()
     );
-    run(&v.p, &v.log, "scratch", &one, Lane::Human).unwrap();
+    run(v.row(&one)).unwrap();
     assert_eq!(
         closed("- [/] a <!-- id:sc-1 run:1109 -->"),
         "- [x] a <!-- id:sc-1 -->"
@@ -620,18 +601,7 @@ fn run_marks_a_started_row_and_start_unstart_and_done_clear_it() {
 fn add_writes_no_default_priority() {
     let v = vault("addprio", "", "");
     for t in ["fix(ui): new thing", "fix(ui): hot #urgent"] {
-        add(
-            &v.p,
-            &v.log,
-            "scratch",
-            t,
-            &[],
-            None,
-            None,
-            Lane::Human,
-            &Writer::human(),
-        )
-        .unwrap();
+        add(&v.p, &v.log, &scratch_add(t, Lane::Human, &Writer::human())).unwrap();
     }
     let out = v.read();
     assert!(!out.contains("new thing #high"), "{out}");
@@ -641,7 +611,7 @@ fn add_writes_no_default_priority() {
     );
 }
 
-// nc-47: words on two open rows act on neither; the error names both ids.
+// Words on two open rows act on neither; the error names both ids.
 #[test]
 fn ambiguous_words_are_refused_with_every_id() {
     let v = vault(
@@ -675,24 +645,13 @@ fn ambiguous_words_are_refused_with_every_id() {
     assert_eq!(pick, Pick::Exact("- [ ] fix(ui): menu".into()));
 }
 
-// ar-5374: a dup's children carry its work, so they move to the row it duplicates; a dup of
-// its own descendant is the loop the cut made of ucp-2654 and ucp-652, refused by name.
+// A dup's children carry its work, so they move to the row it duplicates; a dup of
+// its own descendant would be a loop, refused by name.
 #[test]
 fn a_dup_moves_its_open_children_onto_the_kept_row_and_refuses_a_loop() {
     let v = vault("dup-kids", "", TREE);
     let one = Pick::Id("sc-1".into());
-    let go = |dup: &str, kids: Option<&Children>| {
-        drop(
-            &v.p,
-            &v.log,
-            "scratch",
-            &one,
-            None,
-            Some(dup),
-            Lane::Human,
-            kids,
-        )
-    };
+    let go = |dup: &str, kids: Option<&Children>| drop(v.row(&one), None, Some(dup), kids);
     let before = v.read();
     let err = go("sc-3", None).unwrap_err().to_string();
     assert!(err.contains("sc-1 -> sc-2 -> sc-3"), "{err}");
@@ -714,10 +673,9 @@ fn a_dup_moves_its_open_children_onto_the_kept_row_and_refuses_a_loop() {
     );
 }
 
-// ar-6522: a move to another project leaves the row's open children on its source sheet, where no
-// row may name a parent on the destination (ucp-2670 stayed under ucp-2590, which was then
-// dup-closed on unity-core). A bare move over them is refused, and a refusal of the move itself
-// comes before any child is written.
+// A move to another project leaves the row's open children on its source sheet, where no row
+// may name a parent on the destination. A bare move over them is refused, and a refusal of the
+// move itself comes before any child is written.
 #[test]
 fn a_move_to_another_project_settles_the_children_it_leaves() {
     let v = vault("move-kids", "", TREE);
@@ -727,19 +685,7 @@ fn a_move_to_another_project_settles_the_children_it_leaves() {
     fs::write(other.join("README.md"), "# other\nVersion: v0.1.0\n").unwrap();
     let two = Pick::Id("sc-2".into());
     let writer = Writer::of(None, None, None, None, &[], false);
-    let mv = |kids: Option<&Children>| {
-        move_to_project(
-            &v.p,
-            &v.log,
-            "scratch",
-            "other",
-            &two,
-            None,
-            Lane::Human,
-            &writer,
-            kids,
-        )
-    };
+    let mv = |kids: Option<&Children>| move_to_project(v.row(&two), "other", None, &writer, kids);
     let onto = Children::Onto("sc-4".into());
     let before = v.read();
     let err = mv(Some(&onto)).unwrap_err().to_string();
@@ -758,9 +704,8 @@ fn a_move_to_another_project_settles_the_children_it_leaves() {
     );
     assert_eq!(v.read(), before, "a refusal writes nothing");
 
-    let settle = |v: &Vault, kids: &Children| {
-        settle_left_children(&v.p, &v.log, "scratch", "other", &two, Some(kids))
-    };
+    let settle =
+        |v: &Vault, kids: &Children| settle_left_children(v.row(&two), "other", Some(kids));
     settle(&v, &onto).unwrap();
     let kid = row_of(&v, "sc-3");
     assert!(
@@ -787,19 +732,7 @@ fn a_move_to_another_project_settles_the_children_it_leaves() {
 fn a_close_over_open_children_names_both_flags_and_drop_closes_every_one() {
     let v = vault("done-kids", "", TREE);
     let one = Pick::Id("sc-1".into());
-    let go = |kids: Option<&Children>| {
-        done(
-            &v.p,
-            &v.log,
-            "scratch",
-            &one,
-            Some("pr:7"),
-            None,
-            None,
-            Lane::Human,
-            kids,
-        )
-    };
+    let go = |kids: Option<&Children>| done(v.row(&one), Some("pr:7"), None, None, kids);
     let before = v.read();
     let err = go(None).unwrap_err().to_string();
     assert!(
@@ -823,24 +756,14 @@ fn a_drop_moves_its_children_where_children_names() {
     let onto = Children::parse("SC-4").unwrap();
     assert!(Children::parse("later").is_err());
     assert_eq!(
-        drop(
-            &v.p,
-            &v.log,
-            "scratch",
-            &one,
-            Some("superseded"),
-            None,
-            Lane::Human,
-            Some(&onto)
-        )
-        .unwrap(),
+        drop(v.row(&one), Some("superseded"), None, Some(&onto)).unwrap(),
         0
     );
     assert!(row_of(&v, "sc-1").contains("dropped: superseded"));
     assert!(row_of(&v, "sc-2").contains("#of/sc-4"), "{}", v.read());
 }
 
-// ar-5374: a parent whose children carry its work is done when they are, and an epic is not.
+// A parent whose children carry its work is done when they are, and an epic is not.
 #[test]
 fn a_parent_closes_itself_when_its_last_open_child_closes() {
     let v = vault(
@@ -855,33 +778,8 @@ fn a_parent_closes_itself_when_its_last_open_child_closes() {
              - [ ] fix(ui): menu fades #high #of/sc-6 <!-- id:sc-7 -->\n",
     );
     let id = |i: &str| Pick::Id(i.to_string());
-    let close = |i: &str| {
-        done(
-            &v.p,
-            &v.log,
-            "scratch",
-            &id(i),
-            Some("pr:7"),
-            None,
-            None,
-            Lane::Human,
-            None,
-        )
-        .unwrap()
-    };
-    let cut = |i: &str| {
-        drop(
-            &v.p,
-            &v.log,
-            "scratch",
-            &id(i),
-            Some("moot"),
-            None,
-            Lane::Human,
-            None,
-        )
-        .unwrap()
-    };
+    let close = |i: &str| done(v.row(&id(i)), Some("pr:7"), None, None, None).unwrap();
+    let cut = |i: &str| drop(v.row(&id(i)), Some("moot"), None, None).unwrap();
     close("sc-2");
     assert!(
         row_of(&v, "sc-1").starts_with("- [ ]"),
@@ -906,9 +804,8 @@ fn a_parent_closes_itself_when_its_last_open_child_closes() {
     );
 }
 
-// ar-10338: `done ar-9193` also closed its parent ar-9091, read as a text match on the parent's
-// `children: ar-9193` stamp. An id query picks only its row; the parent closed because that was
-// its last open child. A child close closes a parent only once it is spent, and no other row.
+// An id query picks only its row, never a parent whose `children:` stamp names the id. A child
+// close closes a parent only once it is spent, and no other row.
 #[test]
 fn a_child_closed_by_id_closes_only_its_spent_parent() {
     let v = vault(
@@ -928,18 +825,7 @@ fn a_child_closed_by_id_closes_only_its_spent_parent() {
             Pick::Id(q.to_string()),
             "an id-shaped query is an id pick"
         );
-        done(
-            &v.p,
-            &v.log,
-            "scratch",
-            &pick,
-            Some("pr:7"),
-            None,
-            None,
-            Lane::Human,
-            None,
-        )
-        .unwrap()
+        done(v.row(&pick), Some("pr:7"), None, None, None).unwrap()
     };
     let open = |ids: &[&str]| {
         for id in ids {
@@ -960,7 +846,7 @@ fn a_child_closed_by_id_closes_only_its_spent_parent() {
     open(&["sc-4", "sc-5", "sc-6"]);
 }
 
-// ar-5834: a parent with work of its own stays open when its last child closes: a human's
+// A parent with work of its own stays open when its last child closes: a human's
 // `#requested` row, and rows naming a plan's open phases in title or brief (a brief's
 // paragraph break included). Prose that merely says "plan" is no such row.
 #[test]
@@ -985,14 +871,10 @@ fn a_parent_with_work_of_its_own_stays_open_when_its_last_child_closes() {
     );
     for kid in ["sc-2", "sc-4", "sc-6", "sc-8", "sc-10"] {
         done(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::Id(kid.to_string()),
+            v.row(&Pick::Id(kid.to_string())),
             Some("pr:7"),
             None,
             None,
-            Lane::Human,
             None,
         )
         .unwrap();
@@ -1010,7 +892,7 @@ fn a_parent_with_work_of_its_own_stays_open_when_its_last_child_closes() {
     }
 }
 
-// ar-11104: the row of a red stays open when the rows split off it all close, done or dropped,
+// The row of a red stays open when the rows split off it all close, done or dropped,
 // and closes when its writer reads the red clear. The retro's row and another writer's caused
 // row are no red's, so they close as any parent does.
 #[test]
@@ -1031,14 +913,10 @@ fn a_reds_row_outlives_its_split_rows_and_closes_when_the_red_clears() {
     );
     for kid in ["sc-2", "sc-6", "sc-8", "sc-10"] {
         done(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::Id(kid.to_string()),
+            v.row(&Pick::Id(kid.to_string())),
             Some("pr:7"),
             None,
             None,
-            Lane::Human,
             None,
         )
         .unwrap();
@@ -1085,18 +963,7 @@ fn a_close_reaches_open_grandchildren_and_leaves_a_running_child_to_its_session(
              - [/] fix(ui): menu sound #high #of/sc-1 <!-- id:sc-4 run:menu-sound -->\n",
     );
     let one = Pick::Id("sc-1".into());
-    let go = |kids: Option<&Children>| {
-        drop(
-            &v.p,
-            &v.log,
-            "scratch",
-            &one,
-            Some("moot"),
-            None,
-            Lane::Human,
-            kids,
-        )
-    };
+    let go = |kids: Option<&Children>| drop(v.row(&one), Some("moot"), None, kids);
     let before = v.read();
     let err = go(None).unwrap_err().to_string();
     assert!(err.contains("sc-3"), "{err}");
@@ -1105,7 +972,7 @@ fn a_close_reaches_open_grandchildren_and_leaves_a_running_child_to_its_session(
     assert_eq!(v.read(), before, "a refusal writes nothing");
 }
 
-// ar-9526: a child whose queue item is only queued (`[/]`, no `run:`) is held as a running
+// A child whose queue item is only queued (`[/]`, no `run:`) is held as a running
 // one is: dropping its parent leaves it open for the item to close.
 #[test]
 fn a_close_leaves_a_child_a_queued_item_holds_to_its_session() {
@@ -1117,13 +984,9 @@ fn a_close_leaves_a_child_a_queued_item_holds_to_its_session() {
     );
     let before = v.read();
     let err = drop(
-        &v.p,
-        &v.log,
-        "scratch",
-        &Pick::Id("sc-1".into()),
+        v.row(&Pick::Id("sc-1".into())),
         Some("moot"),
         None,
-        Lane::Human,
         Some(&Children::Close),
     )
     .unwrap_err()
@@ -1141,18 +1004,7 @@ fn a_parent_of_an_unverified_child_closes_unverified() {
              - [ ] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 -->\n",
     );
     let two = Pick::Id("sc-2".into());
-    done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &two,
-        None,
-        Some("no artifact"),
-        None,
-        Lane::Human,
-        None,
-    )
-    .unwrap();
+    done(v.row(&two), None, Some("no artifact"), None, None).unwrap();
     let parent = row_of(&v, "sc-1");
     assert!(parent.starts_with("- [x]"), "{parent}");
     assert!(
@@ -1161,9 +1013,8 @@ fn a_parent_of_an_unverified_child_closes_unverified() {
     );
 }
 
-// ar-9515: `drop ar-9487 --dup ar-9066` closed its parent ar-9066 "every child was dropped or
-// moved" while an item was queued on it. A parent a live item holds is that item's to close, and
-// a dup target took the dropped row's work, so neither closes with its last child.
+// A parent a live item holds is that item's to close, and a dup target took the dropped row's
+// work, so neither closes with its last child.
 fn stub_queue(v: &Vault, script: &str) {
     let bin = v.root.join("agent-queue");
     agent_core::exec_stub::write_exec(&bin, script);
@@ -1171,17 +1022,7 @@ fn stub_queue(v: &Vault, script: &str) {
 }
 
 fn cut(v: &Vault, id: &str, why: Option<&str>, dup: Option<&str>) {
-    drop(
-        &v.p,
-        &v.log,
-        "scratch",
-        &Pick::Id(id.to_string()),
-        why,
-        dup,
-        Lane::Human,
-        None,
-    )
-    .unwrap();
+    drop(v.row(&Pick::Id(id.to_string())), why, dup, None).unwrap();
     assert!(row_of(v, id).starts_with("- [x]"));
 }
 
@@ -1239,9 +1080,9 @@ fn a_parent_stays_open_when_the_queue_cannot_say_who_holds_it() {
     );
 }
 
-// ar-10073: a row may sit under another project's row (`#of/` across projects, as ar-10068 under
-// home-config's ar-5278), which the parent's own tree never reads, so a drop, `--children drop`,
-// a spent close and unfile each left it open under a closed parent. Each now sees it.
+// A row may sit under another project's row (`#of/` across projects), which the parent's own
+// tree never reads. A drop, `--children drop`, a spent close and unfile each see it, so none
+// leaves it open under a closed parent.
 fn kid_elsewhere(tag: &str) -> (Vault, std::path::PathBuf) {
     let v = vault(
         tag,
@@ -1268,16 +1109,7 @@ fn kid_elsewhere(tag: &str) -> (Vault, std::path::PathBuf) {
 }
 
 fn drop_moot(v: &Vault, i: &str, kids: Option<&Children>) -> Result<i32> {
-    drop(
-        &v.p,
-        &v.log,
-        "scratch",
-        &Pick::Id(i.to_string()),
-        Some("moot"),
-        None,
-        Lane::Human,
-        kids,
-    )
+    drop(v.row(&Pick::Id(i.to_string())), Some("moot"), None, kids)
 }
 
 #[test]
@@ -1285,17 +1117,7 @@ fn a_child_in_another_project_holds_its_parent_open() {
     let (v, _other) = kid_elsewhere("kid-elsewhere");
     let id = |i: &str| Pick::Id(i.to_string());
     // sc-1's last child here closes, and ot-1 keeps it open.
-    let code = done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &id("sc-2"),
-        Some("pr:7"),
-        None,
-        None,
-        Lane::Human,
-        None,
-    );
+    let code = done(v.row(&id("sc-2")), Some("pr:7"), None, None, None);
     assert_eq!(code.unwrap(), 0);
     assert!(row_of(&v, "sc-1").starts_with("- [ ]"), "{}", v.read());
 
@@ -1313,16 +1135,9 @@ fn a_child_in_another_project_holds_its_parent_open() {
             "{kids:?}: {err}"
         );
     }
-    let err = unfile(
-        &v.p,
-        &v.log,
-        "scratch",
-        &id("sc-1"),
-        "shape it",
-        Lane::Human,
-    )
-    .unwrap_err()
-    .to_string();
+    let err = unfile(v.row(&id("sc-1")), "shape it")
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("ot-1 at other human line 5"), "{err}");
     // ot-2 sits under sc-5, which `--children drop` would close with sc-4.
     let err = drop_moot(&v, "sc-4", Some(&Children::Close))
@@ -1358,26 +1173,16 @@ fn a_closed_or_moved_row_elsewhere_holds_nothing_open() {
     assert!(row_of(&v, "sc-2").contains("dropped: moot"));
     // A move keeps sc-5 open under its id, so ot-2 under it does not refuse the move.
     let writer = Writer::of(None, None, None, None, &[], false);
-    let moved = move_to_project(
-        &v.p,
-        &v.log,
-        "scratch",
-        "other",
-        &id("sc-5"),
-        None,
-        Lane::Human,
-        &writer,
-        None,
-    );
+    let moved = move_to_project(v.row(&id("sc-5")), "other", None, &writer, None);
     assert_eq!(moved.unwrap(), 0, "{}", v.read());
     assert!(fs::read_to_string(other.join("README.md"))
         .unwrap()
         .contains("<!-- id:sc-5"));
 }
 
-// ar-10233: the spent close climbed only the closing row's own tree, so a parent whose last open
-// child sat in another project stayed open when it closed, and `agent-queue store row-parent-unstart`
-// ("it closes with its open children") was false then.
+// The spent close climbs past the closing row's own tree, so a parent whose last open child sits in
+// another project closes with it, as `agent-queue store row-parent-unstart` says ("it closes with
+// its open children").
 #[test]
 fn a_parent_closes_when_its_last_child_in_another_project_closes() {
     let v = vault(
@@ -1404,14 +1209,10 @@ fn a_parent_closes_when_its_last_child_in_another_project_closes() {
     let id = |i: &str| Pick::Id(i.to_string());
     let close = |proj: &str, i: &str| {
         done(
-            &v.p,
-            &v.log,
-            proj,
-            &id(i),
+            RowEdit::new(&v.p, &v.log, proj, &id(i), Lane::Human),
             Some("pr:7"),
             None,
             None,
-            Lane::Human,
             None,
         )
         .unwrap()
@@ -1438,7 +1239,7 @@ fn a_parent_closes_when_its_last_child_in_another_project_closes() {
     assert!(sc6.contains("children: sc-7 ot-3"), "{sc6}");
 }
 
-// ar-10233: the cross-project climb's other verdicts. A parent whose only children, in another
+// The cross-project climb's other verdicts. A parent whose only children, in another
 // project, were all dropped closes as dropped; a child whose parent no project holds closes with
 // no climb and no error.
 #[test]
@@ -1462,13 +1263,9 @@ fn a_parent_drops_when_its_children_in_another_project_all_drop() {
     let go = |i: &str| {
         let pick = Pick::Id(i.to_string());
         drop(
-            &v.p,
-            &v.log,
-            "other",
-            &pick,
+            RowEdit::new(&v.p, &v.log, "other", &pick, Lane::Human),
             Some("not needed"),
             None,
-            Lane::Human,
             None,
         )
         .unwrap()

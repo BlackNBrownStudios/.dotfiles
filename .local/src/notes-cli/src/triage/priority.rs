@@ -4,10 +4,10 @@
 //!
 //! A row with no id is asked too and written by its raw line, unless that line has a twin in its
 //! lane: `ptask --exact` cannot tell twins apart, so the write would fail every night. A started
-//! row is only ever raised (ar-4436: a re-judge that turned a high plan phase #low queued the
+//! row is only ever raised (a re-judge that turned a high plan phase #low queued the
 //! next phase behind every other item). An epic is never asked: `ptask tag` refuses it a tag.
 //! A row aimed at a later release (`later`) or held in `## Waiting` (`waiting`) is asked too, so
-//! it never surfaces untriaged the day its release opens (ar-6525, ar-11096).
+//! it never surfaces untriaged the day its release opens.
 //! `--reasons` adds every open or started row with no `#why/` and keeps the priority it has.
 
 use super::model::{answered, jstr, numbered};
@@ -16,8 +16,8 @@ use crate::reasons;
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// The reason of `target` priority closest in kind to `why` (ask 90S7AX: a row keeps its level
-/// and takes the closest reason there), else the first listed reason of that priority.
+/// The reason of `target` priority closest in kind to `why` (a row keeps its level and takes
+/// the closest reason there), else the first listed reason of that priority.
 pub(super) fn closest_reason(why: &str, target: &str, list: &[reasons::Reason]) -> Option<String> {
     let why = why.replace('_', "-");
     let kind = match why.as_str() {

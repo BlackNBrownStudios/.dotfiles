@@ -76,13 +76,30 @@ pub fn item_pr(c: &Ctx, owner: &str) -> Result<Option<String>, String> {
     naming(c, Some(owner)).map(|hits| private_pr(&hits, &c.item).map(full))
 }
 
+/// The number of each open PR of REPO, the other dotfiles repo, whose first "Item:" line names the item, on the forge
+/// that repo lives on.
+pub(super) fn item_prs(c: &Ctx, repo: &str) -> Result<Vec<String>, String> {
+    let hits = naming(c, None)?;
+    let forge = if repo == ".dotfiles" { "gh" } else { "fj" };
+    let of = half(&hits, &c.item, forge, repo);
+    Ok(of.into_iter().map(|p| text(p, "number")).collect())
+}
+
 /// The first of HITS that is a Forgejo .dotfiles-private PR whose first "Item:" line names ITEM.
 fn private_pr<'a>(hits: &'a [Value], item: &str) -> Option<&'a Value> {
-    hits.iter().find(|p| {
-        first_item(p) == item
-            && text(p, "forge") == "fj"
-            && repo(p).to_lowercase().ends_with("/.dotfiles-private")
-    })
+    half(hits, item, "fj", ".dotfiles-private")
+        .into_iter()
+        .next()
+}
+
+/// The PRs among HITS of the repo named NAME on FORGE whose first "Item:" line names ITEM.
+fn half<'a>(hits: &'a [Value], item: &str, forge: &str, name: &str) -> Vec<&'a Value> {
+    let named = |p: &&Value| {
+        let of = repo(p);
+        let bare = of.rsplit_once('/').map_or("", |(_, r)| r);
+        first_item(p) == item && text(p, "forge") == forge && bare.eq_ignore_ascii_case(name)
+    };
+    hits.iter().filter(named).collect()
 }
 
 /// The slug on a PR body's first "Item:" line, "" with none, as own_item reads it.
@@ -270,6 +287,13 @@ mod tests {
             full(private_pr(&hits, "a").unwrap()),
             "Me/.Dotfiles-Private#7"
         );
+        // the public half is the GitHub one, whatever Forgejo holds under that name
+        let public = [&others[..], &[pr("org/.dotfiles", 8, "gh", "Item: a")]].concat();
+        let of: Vec<_> = half(&public, "a", "gh", ".dotfiles")
+            .into_iter()
+            .map(full)
+            .collect();
+        assert_eq!(of, ["org/.dotfiles#8"]);
     }
 
     #[test]

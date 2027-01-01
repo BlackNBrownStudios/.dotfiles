@@ -515,6 +515,34 @@ not json"#;
 }
 
 #[test]
+fn the_shepherd_log_reads_every_machines_segments_and_the_old_file() {
+    let d = dir("segments");
+    let p = paths(&d);
+    std::fs::write(
+        &p.shepherd_log,
+        "## 2027-01-01 00:10 UTC pass\n- 00:10 UTC 01-01: nudged a\n",
+    )
+    .unwrap();
+    let log = Log::at(&p.shepherd_log).unwrap();
+    // A machine whose segment has no heading yet: its line takes the year from another's.
+    log.append("b", "- 23:50 UTC 12-31: nudged b\n", 1 << 20)
+        .unwrap();
+    log.append("c", "- 00:20 UTC 01-01: nudged c\n", 1 << 20)
+        .unwrap();
+    let g = window(&p, 0, &[]);
+    assert!(g.errors.is_empty());
+    let at: Vec<i64> = g.actions.iter().map(|a| a.at).collect();
+    assert_eq!(
+        at,
+        [
+            utc("2027-01-01T00:20:00Z"),
+            utc("2027-01-01T00:10:00Z"),
+            utc("2026-12-31T23:50:00Z")
+        ]
+    );
+}
+
+#[test]
 fn a_missing_ledger_is_empty_and_an_unreadable_one_is_an_error() {
     let d = dir("missing");
     let p = paths(&d);

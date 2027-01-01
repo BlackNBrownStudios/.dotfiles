@@ -1,10 +1,11 @@
 //! A landing: the steps of `agent-land <pr>`, over the gates (`super::gate`), the merge queue, the checks and the
 //! forge. `Land` is one landing's state; each step is a method in the file of its subject, and a step that stops the
-//! landing returns a [`Stop`], which [`main`] prints, records and turns into the exit.
+//! landing returns a [`Stop`](super::gate::Stop), which [`main`] prints, records and turns into the exit.
 
 mod after;
 mod args;
 mod base;
+mod build_wait;
 mod checks;
 mod dry;
 mod finish;
@@ -26,7 +27,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use super::gate::ctx::{cut, git, run, Ctx};
-use super::gate::{self, fail, Gate, Stop};
+use super::gate::{self, fail, Gate};
 use super::plumb::{lastline, push_why};
 use super::pr;
 use fleet_base::json::Value;
@@ -52,10 +53,8 @@ struct Knobs {
     watch_timeout: u64,
     /// One whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22).
     wait_timeout: u64,
-    /// Between two reads of a merge queue entry or of a red base: neither has an event a CLI can wait on.
+    /// Between two reads of a merge queue entry, which has no event a CLI can wait on.
     queue_poll: u64,
-    /// How long a red base holds an enqueue before it exits EX_TEMPFAIL.
-    red_main_wait: u64,
     /// A re-run makes its new attempt within seconds, so one reading queued with no new job past this never started,
     /// and a first run queued this long on a workflow the base fixed since is cancelled: the PR gate budget, 9.5 min
     /// (~/.local/src/docs/ci.md, Budgets).
@@ -97,7 +96,6 @@ impl Knobs {
             watch_timeout: knob("CHECKS_WATCH_TIMEOUT", 600),
             wait_timeout,
             queue_poll: knob("QUEUE_POLL", 30),
-            red_main_wait: knob("RED_MAIN_WAIT", wait_timeout),
             start_budget: knob("RERUN_START_BUDGET", 570),
             handoff_after: knob("HANDOFF_AFTER", 2400),
             tries: knob("CHECKS_TRIES", 12),
@@ -153,6 +151,8 @@ struct Land {
     turn_spent: bool,
     outage: outage::Outage,
     handoff_off: bool,
+    /// The PR was in the queue when the base read red, so this run leaves it where it is.
+    keep_place: bool,
     /// The PR is proven the item's, so an unmerged end takes its auto-merge off.
     armed: bool,
     /// The folder this run started in, where a fresh run starts too (ar-12589).
@@ -356,24 +356,17 @@ impl Land {
         Ok(())
     }
 
-    /// On a base with a merge queue, wait while the base is red on tests this PR does not fix.
-    fn red_main_wait(&mut self) -> Gate {
+    /// On a base with a merge queue, end while the base is red on tests this PR does not fix.
+    fn red_main(&mut self) -> Gate {
         if !self.queue_base() {
             return Ok(());
         }
-        let files = format!("{}/red-main-files", self.c.scratch);
-        let deadline = self.secs() + self.k.red_main_wait;
-        let (mut again, mut left) = (false, self.k.red_main_wait);
-        loop {
-            match gate::redmain::gate(&self.c, again, left, self.k.queue_poll, &files) {
-                Err(Stop::Exit(gate::redmain::WAIT)) => {}
-                done => return done,
+        match gate::redmain::gate(&self.c) {
+            Ok(held) => {
+                self.keep_place = held == gate::redmain::Main::RedButQueued;
+                Ok(())
             }
-            again = true;
-            self.wait_handoff("checks")?;
-            // The ledger has no event: hub-cases ingest rewrites it on a timer.
-            self.nap(self.k.queue_poll);
-            left = deadline.saturating_sub(self.secs());
+            Err(why) => self.held_on_red(&why),
         }
     }
 }
@@ -381,6 +374,7 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::land::gate::Stop;
 
     /// The read of the PR's body (read_body).
     pub const BODY: &str = "pr-view";

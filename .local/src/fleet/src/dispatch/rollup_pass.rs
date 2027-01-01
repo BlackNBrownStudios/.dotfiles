@@ -75,9 +75,9 @@ fn stamps_of(text: &str) -> Value {
 /// One input's cause lines; Err when it cannot be read, said on stderr.
 fn part(p: &Pass, which: &str, since: &str, stamps: &Value) -> Result<Vec<String>, ()> {
     let got = match which {
-        "causes" => std::fs::read(&p.lane_runs)
+        "causes" => crate::lane_runs::read(&p.lane_runs)
             .map_err(|e| format!("lane runs: {e}"))
-            .and_then(|b| rollup::trainee(&String::from_utf8_lossy(&b), since, stamps)),
+            .and_then(|log| rollup::trainee(&log, since, stamps)),
         "ends" => {
             let day = json::head(since, 10);
             let r = sys::queue_read(&["list", "--json", "--state", "done", "--since", day]);
@@ -138,13 +138,6 @@ fn before_last_blank(s: &str) -> &str {
     s.rfind(' ').map_or(s, |i| &s[..i])
 }
 
-/// The board row id an open row's text carries (its last `<!-- id:...` marker), else none.
-fn row_id(hit: &str) -> Option<&str> {
-    let i = hit.rfind("<!-- id:")?;
-    let id = hit[i + 8..].split(' ').next().unwrap_or("");
-    (!id.is_empty()).then_some(id)
-}
-
 /// What a filed row says of its kind: the events, the command that lists them, and where to fix it.
 fn kind_text(p: &Pass, kind: &str, title: &str, pairs: &str, hs: &str) -> (String, String, String) {
     let many = format!("the harness or source ({hs}): more than one model hits it");
@@ -152,7 +145,7 @@ fn kind_text(p: &Pass, kind: &str, title: &str, pairs: &str, hs: &str) -> (Strin
     match kind {
         "trainee" => (
             "trainee rejects".into(),
-            format!("jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))' {}", p.lane_runs),
+            format!("agent-core seglog read {} | jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))'", p.lane_runs),
             if title.starts_with("fix(trainee): trainee runs ") { many } else { format!("how {pair} runs, or drop the pair (model-lane): no other model hits it") },
         ),
         "runs" => (
@@ -170,15 +163,12 @@ fn kind_text(p: &Pass, kind: &str, title: &str, pairs: &str, hs: &str) -> (Strin
 
 /// The reason the conf's priority tag names (priority-reasons.tsv); a priority with no fit files untagged.
 fn reason(tags: &str) -> Option<&'static str> {
-    let t = format!(" {tags} ");
-    [
-        (" #low ", "minor-fault"),
-        (" #normal ", "fault"),
-        (" #high ", "runtime-fault"),
-    ]
-    .iter()
-    .find(|(tag, _)| t.contains(tag))
-    .map(|(_, r)| *r)
+    match agent_core::md::task_priority(tags)? {
+        "#low" => Some("minor-fault"),
+        "#normal" => Some("fault"),
+        "#high" => Some("runtime-fault"),
+        _ => None,
+    }
 }
 
 /// Every input's causes, in order; false when one could not be read (the others still count).
@@ -236,9 +226,20 @@ fn retire(p: &Pass) -> bool {
 
 fn pass(p: &Pass) -> i32 {
     let f = sys::dir().join("rollup.tsv");
-    let mut stamps = stamps_of(&String::from_utf8_lossy(
-        &std::fs::read(&f).unwrap_or_default(),
-    ));
+    // Written back below, so an unread file ends the pass; a dry run moves no file aside.
+    let read = if p.dry {
+        crate::store::read_back(&f)
+    } else {
+        crate::store::read_or_set_aside(&f)
+    };
+    let Some(text) = read else {
+        return done(
+            p.dry,
+            "FAILED",
+            &format!("{} could not be read", f.display()),
+        );
+    };
+    let mut stamps = stamps_of(&text);
     let (lines, read_all) = all_lines(p, &stamps);
     // the rows retire only once every input read
     let failed = !read_all || !retire(p);
@@ -355,7 +356,7 @@ fn act(p: &Pass, lines: &[String], open: &[(String, String)], stamps: &mut Value
             .map(|(_, v)| v.as_str())
             .filter(|v| !v.is_empty());
         if let Some(hit) = hit {
-            let id = row_id(hit).unwrap_or("its open row");
+            let id = agent_core::sheet_rows::row_id(hit).unwrap_or_else(|| "its open row".into());
             emit(format!("joined {id}: {title} ({tally})"));
         } else if p.dry {
             emit(format!("would file: {title} ({tally})"));
@@ -503,15 +504,22 @@ mod tests {
     #[test]
     fn a_rows_id_reason_and_pair_read_as_the_bash_did() {
         assert_eq!(
-            row_id("- [ ] fix x <!-- id:ar-12 origin:fleet-dispatch -->"),
-            Some("ar-12")
+            agent_core::sheet_rows::row_id("- [ ] fix x <!-- id:ar-12 origin:fleet-dispatch -->"),
+            Some("ar-12".into())
         );
         assert_eq!(before_last_blank("claude sonnet"), "claude");
         assert_eq!(before_last_blank("solo"), "solo");
         assert_eq!(reason("#size/s #low"), Some("minor-fault"));
         assert_eq!(reason("#high"), Some("runtime-fault"));
         // NEGATIVE CONTROL
-        assert_eq!(row_id("- [ ] fix x <!-- origin:fleet-dispatch -->"), None);
+        assert_eq!(
+            agent_core::sheet_rows::row_id("- [ ] fix x <!-- origin:fleet-dispatch -->"),
+            None
+        );
+        // a tag is a whole word in any case, and the most urgent one names the reason
+        assert_eq!(reason("#High"), Some("runtime-fault"));
+        assert_eq!(reason("#low #high"), Some("runtime-fault"));
+        assert_eq!(reason("#urgent"), None);
         assert_eq!(reason("#size/s #lowish"), None);
         // a dry pass reports nothing, and only FAILED is a failed pass
         assert_eq!(done(true, "NOOP", "x"), 0);

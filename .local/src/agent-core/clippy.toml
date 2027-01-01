@@ -1,10 +1,14 @@
 # For agent-core and the crates built on it alone (timebox, timebox-core, agent-panel, and project-map
-# under it), which link here: the rename ban of the workspace clippy.toml without its program-run bans,
+# under it), which link here: the rename and environment bans of the workspace clippy.toml without its program-run bans,
 # since fleet_base's runners are out of their reach. A file is written whole through
 # agent_core::files::replace (or replace_mode, replace_private, replace_stamped), the one
 # temp-and-rename: hand-rolled ones shared a fixed `<file>.tmp` between writers (ar-12364). A real move
 # (a file or directory to a new name, a staged file committed later) carries
 # #[allow(clippy::disallowed_methods, reason = "...")] naming what it moves.
+# The process environment is not written: every thread shares it, so a write beside one is undefined behaviour
+# (ar-13093). A write no thread can race carries the same allow, naming what rules the race out.
 disallowed-methods = [
     { path = "std::fs::rename", reason = "write a file through agent_core::files::replace; a real move carries an allow saying what it moves" },
+    { path = "std::env::set_var", reason = "pass the value as an argument or on the child's Command; a write no thread can race carries an allow saying why" },
+    { path = "std::env::remove_var", reason = "drop it from the child's Command (env_remove); a write no thread can race carries an allow saying why" },
 ]

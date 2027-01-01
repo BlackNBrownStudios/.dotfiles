@@ -3,10 +3,13 @@
 use std::process::{Command, Stdio};
 
 use super::ctx::{cut, git, git_for, git_ok, piped, run, text, word, Ctx};
+use super::pair_cut::Pair;
 use super::{fail, item, Gate};
 use crate::land::body;
 use crate::land::plumb::lastline;
+use crate::land::pr::gh_text;
 use agent_core::sheet_rows;
+use fleet_base::call::strs;
 use fleet_base::json::{self, Value};
 
 /// shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A repo whose CI
@@ -132,7 +135,8 @@ pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 /// restated line an agent PR merged (#5594 wrote one line into five skills, private #429 one into release-coordinator),
 /// and the edit-time warning (agent-core context-guard) is advisory and saw one file at a time (ar-9115). skill-drift --dups
 /// reads each changed doc of this checkout in place of its stowed twin; a pair stops the landing only when its line on
-/// this PR's side is one the PR added, so a pair main already has never blocks an unrelated PR. A checkout skill-drift
+/// this PR's side is one the PR added, so a pair main already has never blocks an unrelated PR, nor one whose
+/// other side the item's open PR in the pair repo deletes (`pair_cut`, ar-13163). A checkout skill-drift
 /// cannot swap in (a plain clone, not the stowed checkout or a worktree of it) and a scorer that cannot run (no corpus, no
 /// homes file) refuse, never pass unchecked: from a plain clone every changed doc reads as outside the corpus, so #5594
 /// would have scored 0 pairs.
@@ -165,10 +169,15 @@ pub fn dups(c: &Ctx) -> Gate {
         println!("dups: no doc line added");
         return Ok(());
     }
-    let hits = restated(&scores(c, &added)?, &added);
+    let mut hits = restated(&scores(c, &added)?, &added);
+    if let Some(pair) = Pair::of(c, me) {
+        let found = said(&hits);
+        // gate: al-dups-gate
+        hits = pair.spare(hits).or_else(|e| fail("dups", format!("{found}, and whether the item's open pair PR deletes the other side could not be read: {e}. Nothing merged: re-run once it can")))?;
+    }
     if !hits.is_empty() {
         // gate: al-dups-gate
-        return fail("dups", format!("{}. Nothing merged: keep the fact in its one home and make the added line a link to it (skill-drift --dups names the winner), push and re-run", hits.join("; ")));
+        return fail("dups", format!("{}. Nothing merged: keep the fact in its one home and make the added line a link to it (skill-drift --dups names the winner), push and re-run", said(&hits)));
     }
     println!("dups: no added line restates another home");
     Ok(())
@@ -221,19 +230,36 @@ fn scores(c: &Ctx, added: &[(String, usize)]) -> Gate<Value> {
     fail("dups", format!("skill-drift --dups could not score the change (exit {rc}): {why}. Nothing merged: land it from a machine with both dotfiles checkouts stowed"))
 }
 
-/// `<file>:<line> restates <file>:<line>` for each pair with a side ADDED holds, that side first.
-fn restated(scored: &Value, added: &[(String, usize)]) -> Vec<String> {
+/// A scored pair with a side the PR added: that line, and the other home's it restates, each (absolute path, line).
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Hit {
+    pub(super) mine: (String, String),
+    pub(super) theirs: (String, String),
+}
+
+/// `<file>:<line> restates <file>:<line>` for each of HITS.
+fn said(hits: &[Hit]) -> String {
+    let one = |h: &Hit| {
+        let ((f, l), (of, ol)) = (&h.mine, &h.theirs);
+        format!("{f}:{l} restates {of}:{ol}")
+    };
+    hits.iter().map(one).collect::<Vec<_>>().join("; ")
+}
+
+/// Each scored pair with a side ADDED holds.
+fn restated(scored: &Value, added: &[(String, usize)]) -> Vec<Hit> {
     let home = agent_core::session::home().to_string_lossy().to_string();
-    let at = |s: &Value| (text(s, "file"), text(s, "line"));
+    let at = |s: &Value| {
+        let file = text(s, "file");
+        let full = file.strip_prefix('~').map(|r| format!("{home}{r}"));
+        (full.unwrap_or(file), text(s, "line"))
+    };
     let new = |(file, line): &(String, String)| {
-        let file = file
-            .strip_prefix('~')
-            .map_or(file.clone(), |r| format!("{home}{r}"));
         added
             .iter()
-            .any(|(f, n)| *f == file && n.to_string() == *line)
+            .any(|(f, n)| f == file && n.to_string() == *line)
     };
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<Hit> = Vec::new();
     for pair in scored.at("items").items() {
         let (a, b) = (at(pair.at("a")), at(pair.at("b")));
         let (mine, theirs) = if new(&a) {
@@ -243,10 +269,7 @@ fn restated(scored: &Value, added: &[(String, usize)]) -> Vec<String> {
         } else {
             continue;
         };
-        out.push(format!(
-            "{}:{} restates {}:{}",
-            mine.0, mine.1, theirs.0, theirs.1
-        ));
+        out.push(Hit { mine, theirs });
     }
     out.sort();
     out.dedup();
@@ -260,7 +283,7 @@ fn restated(scored: &Value, added: &[(String, usize)]) -> Vec<String> {
 /// base (second parent on it) or a `git pull` of the PR's own branch (first parent off it) still squashes. Only the
 /// first-parent line: a merge inside a side branch is that branch's own history, which a squash is meant to fold. A
 /// second parent off the base is checked again after a fetch, so a base that moved on since catch_up's fetch never reads
-/// a merge-up as foreign.
+/// a merge-up as foreign. Nor is the branch of a PR that already landed on the base (`in_landed_pr`).
 pub fn merge_method(c: &Ctx) -> Gate<String> {
     let method = if c.method == "--squash" {
         foreign(c)?
@@ -303,10 +326,30 @@ fn foreign(c: &Ctx) -> Gate<Option<&'static str>> {
                 continue;
             }
         }
+        if in_landed_pr(c, &second)? {
+            continue;
+        }
         eprintln!("merge: {} merges a history from outside {onto} onto it, so #{} lands as a merge commit, which keeps that parent, not a squash", cut(m), c.pr);
         return Ok(Some("--merge"));
     }
     Ok(None)
+}
+
+/// REV is a commit of a PR that merged into the base, its head or an earlier one. That PR's squash put its work on the
+/// base, so a PR stacked on it drops nothing when it squashes too; read as foreign, #8177 could never land, since the
+/// queue refuses a merge commit and its ruleset has no bypass actor. GitHub only: a Forgejo base has no merge queue, so
+/// a merge commit lands there. A failed read fails the merge step, as `on_base`'s does.
+fn in_landed_pr(c: &Ctx, rev: &str) -> Gate<bool> {
+    let (true, Some(repo)) = (c.fj.is_empty(), c.nwo()) else {
+        return Ok(false);
+    };
+    let sha = git_for("merge", &["rev-parse", rev])?;
+    let path = format!("repos/{repo}/commits/{sha}/pulls?per_page=100");
+    let each = ".[] | select(.merged_at != null) | .base.ref";
+    let prs = gh_text(&strs(&["api", &path, "--jq", each]), &c.as_pr())
+        // gate: none
+        .or_else(|e| fail("merge", format!("reading the PRs of {}: {e}", cut(&sha))))?;
+    Ok(prs.lines().any(|base| base == c.base))
 }
 
 /// REV is on ONTO. A git error (a missing ref or object) fails the merge step: read as either answer, it would pick the
@@ -421,6 +464,37 @@ mod tests {
         assert_eq!(got, Ok("--squash".into()));
     }
 
+    /// A landing of o/r#42 whose head merged d00d onto the base, where GitHub's read of d00d's merged PRs exits RC with PRS.
+    fn stacked_on(rc: i32, prs: &str) -> Gate<String> {
+        let s = Script::new();
+        s.on("--is-ancestor cafe2222^2 origin/main", 1, "", "");
+        s.ok("git merge-base --is-ancestor", "")
+            .ok("agent-core forge fetch", "")
+            .ok("git rev-list --first-parent --merges", "cafe2222\n")
+            .ok("git rev-parse cafe2222^2", "d00d\n");
+        s.on("gh api repos/o/r/commits/d00d/pulls", rc, prs, "HTTP 502\n");
+        merge_method(&Ctx {
+            pr: "42".into(),
+            pr_ref: "o/r#42".into(),
+            remote: "origin".into(),
+            base: "main".into(),
+            method: "--squash".into(),
+            ..Ctx::default()
+        })
+    }
+
+    /// #8177 merged #8174's branch, #8174 landed as a squash, and the landing then asked for a merge commit the queue
+    /// refuses.
+    #[test]
+    fn a_pr_stacked_on_a_landed_pr_squashes() {
+        assert_eq!(stacked_on(0, "main\n"), Ok("--squash".into()));
+        // NEGATIVE CONTROL: no merged PR, and one merged into another base
+        for prs in ["", "dev\n"] {
+            assert_eq!(stacked_on(0, prs), Ok("--merge".into()), "{prs:?}");
+        }
+        assert!(matches!(stacked_on(1, ""), Err(Stop::Fail("merge", _))));
+    }
+
     /// ar-7535: merges whose first parents are all off the base are the PR branch's own pulls, so it squashes, with no
     /// fetch.
     #[test]
@@ -454,10 +528,10 @@ mod tests {
     fn a_pair_counts_only_when_the_pr_added_one_side() {
         let v = json::parse(r#"{"items":[{"a":{"file":"/t/a.md","line":1},"b":{"file":"/t/b.md","line":2}},{"a":{"file":"/t/a.md","line":9},"b":{"file":"/t/c.md","line":9}}]}"#).unwrap();
         let hits = restated(&v, &[("/t/b.md".into(), 2)]);
-        assert_eq!(hits, ["/t/b.md:2 restates /t/a.md:1"]);
+        assert_eq!(said(&hits), "/t/b.md:2 restates /t/a.md:1");
         // Both sides added: the scorer's a side is named first, once.
         let both = restated(&v, &[("/t/a.md".into(), 1), ("/t/b.md".into(), 2)]);
-        assert_eq!(both, ["/t/a.md:1 restates /t/b.md:2"]);
+        assert_eq!(said(&both), "/t/a.md:1 restates /t/b.md:2");
         assert!(restated(&v, &[("/t/a.md".into(), 2)]).is_empty());
     }
 
