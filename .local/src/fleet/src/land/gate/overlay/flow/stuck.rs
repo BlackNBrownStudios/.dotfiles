@@ -80,3 +80,16 @@ fn a_stuck_private_pr_that_waits_on_a_protected_file_asks_nothing() {
     assert!(why.contains("ask Ab12Cd is waiting on them"), "{why}");
     assert_eq!(s.count("pair-gate"), 0, "{:?}", s.log());
 }
+
+#[test]
+fn a_stuck_private_pr_behind_private_main_asks_nothing_since_the_merge_up_would_void_the_yes() {
+    let (mut f, s) = private_stuck(CLEAR);
+    f.private_main_has("other", "x\n");
+    let why = f.refused();
+    assert!(
+        why.contains("only when kblack0610/.dotfiles-private#7 can land right after it"),
+        "{why}"
+    );
+    assert!(why.contains("does not hold private main"), "{why}");
+    assert_eq!(s.count("pair-gate"), 0, "{:?}", s.log());
+}

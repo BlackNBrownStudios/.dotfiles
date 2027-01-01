@@ -1,8 +1,9 @@
 //! A public head and the item's private PR that each need the other (a fact checked both ways) land back to back, the
 //! public one first, so the public one lands only while the private one can follow at once: its protected files have
-//! the human's yes and its own checks are green. Why: public #7484 merged on the both-ways pass while its private half,
-//! dotfiles-private#801, waited on the human's yes to factory.json, so private main stayed red and every private push
-//! waited behind it (2026-12-29, ar-12342). The protected-file op and its consent store are called, not copied.
+//! the human's yes, its head holds private main and its own checks are green. Why: public #7484 merged on the both-ways
+//! pass while its private half, dotfiles-private#801, waited on the human's yes to factory.json, so private main stayed
+//! red and every private push waited behind it (2026-12-29, ar-12342). The protected-file op and its consent store are
+//! called, not copied.
 //!
 //! A private PR the suites read as green at the public base, whose own checks are red, cannot land first either: those
 //! checks build against public main, which lacks the head, when its need is one no suite reads (a new `agent-core`
@@ -13,7 +14,7 @@
 
 use super::{die, fail, git, Gate, Trees};
 use crate::ask::consent::{self, Change};
-use crate::land::gate::ctx::{cut, last};
+use crate::land::gate::ctx::{cut, git_ok, last};
 use crate::land::gate::validate::{protected_list, HUMANS_TURN};
 use crate::land::plumb::{lastline, origin_url};
 use crate::land::protected::Ask;
@@ -61,7 +62,7 @@ impl Them {
 pub(super) fn ready(t: &Trees, pr: &str, ppr: &str, (head, main): (&str, &str)) -> Gate {
     let them = Them::new(t, ppr);
     let them = them.flags();
-    let why = match protected(t, them, head, main)? {
+    let why = match held(t, them, head, main)? {
         Some(why) => why,
         None => match checks(t, them, head, true)? {
             Ok(()) => return Ok(()),
@@ -84,7 +85,7 @@ pub(super) fn stuck(t: &Trees, ppr: &str, head: &str) -> Gate<Option<Vec<String>
 }
 
 /// The human's yes to the public PR landing before PPR, whose head is HEAD and whose checks REDS are red (named in the
-/// refusal, not the ask, so a yes outlives a change in which checks are red): the line naming their yes, else the refusal. PPR must still be able to land right after (its protected files), and the yes covers
+/// refusal, not the ask, so a yes outlives a change in which checks are red): the line naming their yes, else the refusal. PPR must still be able to land right after (`held`), and the yes covers
 /// the public head and HEAD alone, so a new push of either asks again.
 pub(super) fn agreed(
     t: &Trees,
@@ -95,7 +96,7 @@ pub(super) fn agreed(
     let c = t.c;
     let pr = &c.pr;
     let them = Them::new(t, ppr);
-    if let Some(why) = protected(t, them.flags(), head, main)? {
+    if let Some(why) = held(t, them.flags(), head, main)? {
         // gate: al-overlay-gate
         return die(format!("overlay: #{pr} lands before {ppr} only when {ppr} can land right after it, and it cannot now: {why}; once it can, re-run this landing"));
     }
@@ -130,6 +131,13 @@ pub(super) fn agreed(
         // gate: none
         _ => fail("overlay", format!("asking the human whether #{pr} lands before {ppr}: {}", last(&r))),
     }
+}
+
+/// Why THEM cannot land on MAIN right after the public head, whatever its checks say: its protected files wait on the
+/// human, or HEAD does not hold MAIN. None when neither does.
+// gate: none
+fn held(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<String>> {
+    Ok(protected(t, them, head, main)?.or_else(|| behind(t, head, main)))
 }
 
 /// Why THEM (its PR flags) cannot merge on its protected files, None when none changed or the human approved: the
@@ -172,6 +180,17 @@ fn protected(t: &Trees, them: [&str; 4], head: &str, main: &str) -> Gate<Option<
             last(&r)
         )),
     })
+}
+
+/// Why HEAD's checks cannot stand for a landing on MAIN, None when HEAD holds MAIN. Forgejo runs a PR's checks on its
+/// head alone, not merged with its base, so green checks on a head behind main prove nothing about the tree that lands.
+/// Why: public #7589 landed on #877's checks from seven hours before; merged with private main, #877 went red on five
+/// checks and could not follow, so private main stayed red for three hours and every private PR with it (ar-13057).
+// gate: none
+fn behind(t: &Trees, head: &str, main: &str) -> Option<String> {
+    let rows = t.path("priv");
+    let holds = git_ok(&["-C", &rows, "merge-base", "--is-ancestor", main, head]);
+    (!holds).then(|| format!("its head {} does not hold private main {}, so its checks do not show it lands on main; merge private main into it, push, and wait for its checks", cut(head), cut(main)))
 }
 
 /// Whether THEM's checks on HEAD are green, the queue doc ones excused when EXCUSE; a read that fails is the refusal.

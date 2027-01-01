@@ -40,13 +40,10 @@ fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
     intake::file(
         &v.p,
         &v.log,
-        "scratch",
-        text,
-        &brief(),
-        None,
-        None,
-        Lane::Agent,
-        w,
+        &intake::Intake {
+            details: &brief(),
+            ..scratch_add(text, Lane::Agent, w)
+        },
         None,
     )
     .unwrap()
