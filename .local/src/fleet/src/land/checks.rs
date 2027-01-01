@@ -108,7 +108,8 @@ fn rolls_args(pr: &Pr) -> Option<Vec<String>> {
 }
 
 /// LIST, the answer to [`rolls_args`], shows PR N with a check pending and none red. A PR it does not hold, or one with
-/// no check yet, is not.
+/// no check yet, is not. A red `pr_ci` gives no say on the PR (PR_CI_NO_VERDICT, the review status) does not end the wait
+/// while a check that counts runs; the PR's own read still sees it once none does.
 fn pending_in(list: &[u8], n: &str) -> bool {
     let Some(list) = json::parse(&String::from_utf8_lossy(list)) else {
         return false;
@@ -435,6 +436,15 @@ mod tests {
             assert!(!said(n), "#{n}");
         }
         assert!(!pending_in(b"", "7"));
+    }
+
+    #[test]
+    fn a_red_with_no_say_on_the_pr_does_not_end_the_wait_and_alone_is_left_to_the_prs_own_read() {
+        let muted = r#"{"name":"drop","workflowName":"Drop closed gates","status":"COMPLETED","conclusion":"FAILURE"}"#;
+        let list = |more: &str| format!(r#"[{{"number":7,"statusCheckRollup":[{muted}{more}]}}]"#);
+        let running = r#",{"name":"a","workflowName":"w","status":"IN_PROGRESS","conclusion":""}"#;
+        assert!(pending_in(list(running).as_bytes(), "7"));
+        assert!(!pending_in(list("").as_bytes(), "7"));
     }
 
     #[test]
