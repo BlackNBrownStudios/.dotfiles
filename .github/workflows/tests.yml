@@ -746,7 +746,8 @@ jobs:
         env:
           SKIP: ${{ matrix.part == 'tests' && 'CLIPPY=0' || matrix.part == 'lint' && 'RUST_TESTS=0' || '' }}
           PER_CRATE: ${{ github.event_name != 'pull_request' && matrix.part != 'tests' && 'CLIPPY_PER_CRATE=1' || '' }}
-        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"} ${PER_CRATE:+"$PER_CRATE"}
+          MAC: ${{ matrix.part != 'tests' && 'MAC_CHECK=1' || '' }}  # the macOS type check (tests/rust.sh, ar-13239)
+        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"} ${PER_CRATE:+"$PER_CRATE"} ${MAC:+"$MAC"}
       # The pre-push hook's cases that build a crate need the toolchain the fast image lacks. About 30 s.
       - name: Pre-push hook cases that need the toolchain
         if: matrix.part != 'tests'
@@ -760,12 +761,17 @@ jobs:
           packages=$(tests/rust.sh --packages .local/src/agent-web "${crates[@]}")
           tests/docker.sh --run env GATE_PACKAGES="$packages" \
             node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
+      # The next step's pinned archive: Forgejo is asked only on a miss (a moved pin, an evicted entry) (ar-13227).
+      - name: Tilecast archive
+        if: matrix.part != 'lint'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tests/.tilecast
+          key: tilecast-${{ hashFiles('tests/agent-web/tilecast.rev') }}
       # /widget.json's document (hub_core::widget_doc) checked against the Tilecast format's schema
-      # at the commit the script pins, with that repo's own checker. About 10 s.
+      # at the commit tests/agent-web/tilecast.rev pins, with that repo's own checker. About 10 s.
       - name: Tilecast schema
         if: matrix.part != 'lint'
-        env:
-          TILECAST_READ_TOKEN: ${{ secrets.TILECAST_READ_TOKEN }}
         run: |
           mapfile -t crates <"$RUNNER_TEMP/crates"
           packages=$(tests/rust.sh --packages .local/src/hub-core "${crates[@]}")

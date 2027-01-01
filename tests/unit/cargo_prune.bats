@@ -49,6 +49,20 @@ setup() {
   [ -e "$R/.cargo-ci/registry/cache/serde-1.0.0.crate" ] || fail "removed the .crate file"
 }
 
+@test "a --target build's artifacts of ours go too, and its third-party ones stay (ar-13239)" {
+  local mac="$R/.local/src/hub-tui/target/aarch64-apple-darwin/debug" f
+  mkdir -p "${mac%/*}"
+  cp -r "$t" "$mac"
+  run "$SUBJECT" "$R"
+  assert_success
+  for f in deps/libhub_core-$h.rmeta .fingerprint/hub-core-$h build/hub-core-$h incremental; do
+    [ ! -e "$mac/$f" ] || fail "kept $f"
+  done
+  for f in deps/libserde-$h.rlib .fingerprint/serde-$h; do
+    [ -e "$mac/$f" ] || fail "removed $f"
+  done
+}
+
 @test "a tree with no crate is an error, not an empty prune" {
   rm -rf "$R/.local/src"/*
   run "$SUBJECT" "$R"
