@@ -823,7 +823,7 @@ fn ci_runs(conf: &Conf, shas: &[&str]) -> Result<HashMap<String, String>, String
 
 /// Pages of the artifact list `ci_runs` reads at most, 100 artifacts each (newest first; a sha whose artifact is older
 /// reads as no run, which the gate refuses with its remedy, never as a pass). Only tests.yml uploads the name `fleet-bin`.
-const ARTIFACT_PAGES: u32 = 3;
+const ARTIFACT_PAGES: u32 = 3; // mechanism: pages of GitHub's artifact list, 100 a page, newest first
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
 /// main, with each private caller of a `.local/bin` command the tree adds or deletes that the pair lacks (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
