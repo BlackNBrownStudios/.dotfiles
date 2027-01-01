@@ -41,7 +41,7 @@ fn guarded(
 /// held marks, the exits, the adopt, the judge, the headroom and the snapshots; its steps line at the end.
 pub(super) fn run(mut pass: Pass, rest: &[&str]) -> i32 {
     // The judge a pass runs never waits on a running one (the bash's `local JUDGE_NOWAIT=1`).
-    std::env::set_var("JUDGE_NOWAIT", "1");
+    fleet_base::exported::set("JUDGE_NOWAIT", "1");
     guarded(
         &mut pass,
         |pass| run_pass(pass, rest),

@@ -22,6 +22,8 @@ pub struct Pass {
     pub reap_item: HashMap<String, Value>,
     /// REAP_HOST: each host's host-lost answer, read once a reap (host_lost).
     pub reap_host: HashMap<String, String>,
+    /// The Claude sessions each worker runs, or the exit that could not tell, read once a reap (host_claudes).
+    pub reap_claudes: HashMap<String, Result<Vec<String>, i32>>,
     /// $REAP_BY: AGENT_QUEUE_BY for the moves a reap makes (reap_move).
     pub reap_by: String,
     /// GATE_ST and GATE_WHY: each gate tag's state and why, read once a pass (load_gates).
@@ -180,16 +182,13 @@ pub fn load_gates(pass: &mut Pass) -> Result<i32, String> {
     Ok(0)
 }
 
-/// GATES_FAILED in this process's env, as the bash exported it: the store walk and suggest children, the stalled read
+/// GATES_FAILED exported (fleet_base::exported), as the bash exported it: the store walk and suggest children, the stalled read
 /// and take-approved read it there, so a failed gates read keeps every board row from starting. Empty clears it.
 pub(super) fn export_gates_failed(why: &str) {
-    // SAFETY: the pass runs on one thread when it loads the gates; no scoped read is live.
-    unsafe {
-        if why.is_empty() {
-            std::env::remove_var("GATES_FAILED");
-        } else {
-            std::env::set_var("GATES_FAILED", why);
-        }
+    if why.is_empty() {
+        fleet_base::exported::unset("GATES_FAILED");
+    } else {
+        fleet_base::exported::set("GATES_FAILED", why);
     }
 }
 

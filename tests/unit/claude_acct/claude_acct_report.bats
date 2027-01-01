@@ -24,6 +24,8 @@ load 'common'
   week main 30 84
   mkdir -p "$SANDBOX/tf"
   rm -f "$XDG_CACHE_HOME/claude-acct/alt.json"
+  # a session another machine runs counts, from the fleet state document
+  echo '{"generated_epoch":9999999999,"silent":[],"sessions":[{"host":"b","account":"main","harness":"claude","activity":"busy","idle_min":0,"model":"opus"}]}' > "$FLEET_STATE_FILE"
   run "$ACCT" textfile "$SANDBOX/tf"
   assert_success
   run cat "$SANDBOX/tf/claude_acct.prom"
@@ -32,6 +34,7 @@ load 'common'
   assert_line 'claude_account_week_gone_percent{account="main",kind="claude"} 50'
   assert_line 'claude_account_room{account="main",kind="claude"} 1'
   refute_line --partial 'over_pace'
+  assert_line 'claude_account_working_cost{account="main",kind="claude"} 1'
   refute_line --partial 'five_hour'
   assert_line 'claude_account_read_ok{account="alt",kind="claude"} 0'
   refute_line --partial 'week_used_percent{account="alt",kind="claude"}'
@@ -39,6 +42,12 @@ load 'common'
   refute_line --regexp '(burn|sustain|on_pace).*account="alt"'
   assert_line --regexp '^claude_account_sustain_points_per_hour\{account="main",kind="claude"\} 0\.833'
   [ -z "$(find "$SANDBOX/tf" -name '.claude_acct*')" ]
+  # negative control: with no document the count is short, so no working cost is published
+  rm "$FLEET_STATE_FILE"
+  run "$ACCT" textfile "$SANDBOX/tf"
+  assert_output --partial 'no working cost published: no state document at'
+  run cat "$SANDBOX/tf/claude_acct.prom"
+  refute_line --partial 'working_cost'
 }
 
 @test "room: the emptier account under pace wins; main prints empty, alt its dir" {
