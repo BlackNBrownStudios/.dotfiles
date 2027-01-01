@@ -183,7 +183,7 @@ fn run_jobs(pr: &Pr, run: &str) -> Result<String, String> {
 }
 
 /// The failed or timed-out jobs of a run (`gh run view --json jobs -q .jobs`) that got past checkout, joined by
-/// ", ". A job whose first step that did not succeed is the checkout never ran the code, so it
+/// ", ". A job `stopped_at_checkout` (the checkout or its retry) never ran the code, so it
 /// is no red of it; a failed job with no steps read stays one. Beside such a job, a cancelled `fast tier (` shard
 /// counts too when the stalled job is a `fast tier (` shard: in a queue run tests.yml's `fail-fast` cut it there, so whether its code is red is unknown.
 fn code_red_jobs(jobs: &str) -> Result<String, String> {
@@ -208,7 +208,9 @@ fn code_red_jobs(jobs: &str) -> Result<String, String> {
         .join(", "))
 }
 
-/// Whether the first step of JOB that neither succeeded nor was skipped is a checkout.
+/// Whether the first step of JOB that neither succeeded nor was skipped is a checkout, or the workflows' second try
+/// at one ("Check out again after a stalled checkout"; the first try is continue-on-error, so it reads success).
+/// A retry red for another cause (a ref that is gone) reads as a stall too: the cap of one more enqueue per head holds it.
 fn stopped_at_checkout(job: &Value) -> bool {
     job.at("steps")
         .items()
@@ -217,7 +219,10 @@ fn stopped_at_checkout(job: &Value) -> bool {
         .and_then(|s| s.at("name").as_str())
         .is_some_and(|n| {
             let n = n.to_ascii_lowercase();
-            n.starts_with("run actions/checkout") || n == "checkout" || n.starts_with("checkout ")
+            n.starts_with("run actions/checkout")
+                || n == "checkout"
+                || n.starts_with("checkout ")
+                || n.starts_with("check out again after ")
         })
 }
 
@@ -293,6 +298,34 @@ mod tests {
     fn reds(jobs: &[&String]) -> String {
         let list: Vec<&str> = jobs.iter().map(|j| j.as_str()).collect();
         code_red_jobs(&format!("[{}]", list.join(","))).unwrap()
+    }
+
+    /// Run 53107612711 (#8060): the first checkout is continue-on-error, so it reads success, and the retry is the red.
+    #[test]
+    fn a_stall_in_the_retry_checkout_is_stopped_at_checkout_ar_13385() {
+        let after_checkout = |name: &str, step: &str| {
+            format!(
+                r#"{{"name":"{name}","conclusion":"failure","steps":[{{"name":"Run actions/checkout@v4","conclusion":"success"}},{{"name":"{step}","conclusion":"failure"}},{{"name":"Upload JUnit","conclusion":"success"}}]}}"#
+            )
+        };
+        let stopped = |step: &str| {
+            super::stopped_at_checkout(
+                &fleet_base::json::parse(&after_checkout("lint", step)).unwrap(),
+            )
+        };
+        let retry = "Check out again after a stalled checkout";
+        assert!(stopped(retry));
+        // skill-lint.yml's name for the same retry.
+        assert!(stopped("Check out again after a failed checkout"));
+        // Negative controls: a PR's own bad submodule pin fails the first, and the code the second.
+        assert!(!stopped("Check out the muxpoon submodule for the ui tier"));
+        assert!(!stopped("Fast tier shard"));
+
+        let stall = after_checkout("fast tier (unit 1/9)", retry);
+        assert_eq!(reds(&[&stall]), "");
+        // The shard cut beside it still counts, as beside a first-checkout stall.
+        let cut = job("fast tier (unit 5/9)", "cancelled", "Fast tier shard");
+        assert_eq!(reds(&[&stall, &cut]), "fast tier (unit 5/9)");
     }
 
     #[test]
