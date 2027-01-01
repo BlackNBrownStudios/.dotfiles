@@ -37,7 +37,7 @@ pub struct Waits {
 }
 
 /// The row's wait: `live` is live_wait over its processes, `watched` a pgrep loop on a gate in its
-/// transcript (watched_gate), `held` a tail --pid or gh listen under its claude (self_wait).
+/// transcript (watched_gate), `held` a tail --pid or an event_wait under its claude (self_wait).
 ///
 /// plan_mode alone is only a mode: an idle session in it with no plan written is not waiting on
 /// anyone (2026-11-06 hub/dotfiles:1 read NEEDS for an unsent draft). An approval is open only
@@ -58,7 +58,7 @@ pub struct Waits {
 ///
 /// A shell waiting on itself is hung whatever the transcript's open job says: its command line
 /// may read as a gate. A live gate or test process found above outranks it. An event wait (a tail
-/// --pid or a gh event listen on another process) only names a shell the transcript could not
+/// --pid on another process, or waits.rs event_wait) only names a shell the transcript could not
 /// class: a gate's keeps its own; an ended loop hides none.
 pub fn row_waits(
     r: &WaitRow,
