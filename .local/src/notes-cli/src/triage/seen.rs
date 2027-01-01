@@ -391,6 +391,36 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    /// epic-verify-never-improvement, 2026-12-31: agent-queue sent reapepics' verify story row to
+    /// the outbox, the gate refused it and triage kept it in improvements.md; 5 of 34 came back
+    /// within hours of a cleanup, their verify items done. Dropped before the model, it reaches
+    /// no improvements.md and no board. Dry, so the drop writes nothing.
+    #[test]
+    fn a_verify_story_row_is_dropped_before_the_model_and_other_lines_go_on() {
+        let l = |from: &str, text: &str| Line {
+            from: from.into(),
+            raw: format!("- [ ] {text}"),
+            text: text.into(),
+            ..Default::default()
+        };
+        let lines = vec![
+            l("outbox", "#agent #from/fleet-dispatch #p:scratch check(epics): verify sc-7 the menu opens #high #of/sc-7 #needs/lease #owner/agent"),
+            l("scratch", "#agent #from/fleet-dispatch check(epics): verify sc-8 the lobby loads #high #of/sc-8 #owner/agent"),
+            // another session's check(epics) line, not a verify: the model judges it
+            l("scratch", "#agent #from/ab12cd34 check(epics): a nicer summary line for each epic #owner/agent"),
+            // a person's own words are theirs
+            l("scratch", "check(epics): verify sc-9 the pause menu #of/sc-9"),
+        ];
+        let mut p = Pass {
+            dry: true,
+            ..Default::default()
+        };
+        let (ok, rest) = p.drop_item_lines(lines.clone());
+        assert!(ok);
+        assert_eq!(p.dropped, 2);
+        assert_eq!(rest, lines[2..].to_vec());
+    }
+
     #[test]
     fn validate_refs_reads_the_item_line_then_the_brief_then_the_text() {
         assert_eq!(

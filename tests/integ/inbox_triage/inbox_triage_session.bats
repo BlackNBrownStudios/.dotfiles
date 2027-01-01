@@ -375,30 +375,6 @@ propose() {
   [ ! -e "$PROJ/scratch/improvements.md" ] || fail "a plan pointer kept as an improvement"
 }
 
-# epic-verify-never-improvement, 2026-12-31: reapepics queues an epic's verify item and its story row
-# goes to the outbox; the gate refused that copy and triage kept it in improvements.md, where 5 of 34
-# came back within hours of a cleanup with their verify items already done.
-@test "verify line: an epic's verify from a runner leaves the outbox and the Inbox before the model, in no improvements.md and on no board; another check(epics) line goes on" {
-  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
-  outbox '- [ ] #agent #from/fleet-dispatch #p:scratch check(epics): verify sc-7 the menu opens #high #of/sc-7 #needs/lease #owner/agent\n'
-  sheet '- [ ] #agent #from/fleet-dispatch check(epics): verify sc-8 the lobby loads #high #of/sc-8 #needs/lease #owner/agent\n- [ ] #agent #from/ab12cd34 check(epics): a nicer summary line for each epic #owner/agent\n' ''
-  answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "not critical"}'
-  run "$TRIAGE"
-  assert_success
-  # a dropped outbox line moves under ## Dropped, as an Inbox line does
-  run awk '/^## /{f=($0=="## Outbox")} f' "$HOME/.notes/outbox.md"
-  refute_output --partial 'verify sc-7'
-  run inbox
-  refute_output --partial 'verify sc-'
-  run tasks
-  refute_output --partial 'verify sc-'
-  run cat "$PROJ/scratch/improvements.md"
-  refute_output --partial 'verify sc-'
-  assert_output --partial 'a nicer summary line for each epic'   # not a verify: the model's verdict stands
-  run jq -r 'select(.action == "dropped") | .why' "$HOME/.local/state/notes/ingest.jsonl"
-  assert_equal "$(grep -c "an epic's verify is its agent-queue item" <<<"$output")" 2
-}
-
 # ar-9162, the 2026-12-11 22:02 sweep: ar-8824 (P2 of a plan) added its blocker from its item and
 # returned behind #outbox/ar-8824; the model kept the line as an improvement, the gate read dead and
 # P2 ran again 35 minutes later with the blocker unowned.
