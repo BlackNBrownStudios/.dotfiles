@@ -327,6 +327,13 @@ fn entered(pr: &Pr, base: &str, poll: u64) -> (i32, String) {
 /// How `jump`'s line starts once it put the PR first, which the landing reads to mark the item (run/main.rs).
 pub(super) const FIRST: &str = "merge: queued first (urgent): #";
 
+/// A step of `jump` the landing marks the item by: LINE on stdout, which shows live and is not kept, and on stderr, which
+/// the landing reads.
+fn mark(line: String) {
+    eprintln!("{line}");
+    emit(line);
+}
+
 /// The PR put at the front of BASE's queue, pinned to HEAD: an urgent item's enqueue. Its queue run tests it like any
 /// other. One queued behind others is taken out first, since GitHub moves no entry; one at the front already stays, so
 /// a re-run restarts no build. One GitHub will not let go keeps its place, and `entered` reads where it stands. False
@@ -356,7 +363,7 @@ fn jump(pr: &Pr, base: &str, head: &str) -> bool {
             emit(format!("merge: #{n} could not be moved to the front of {base}'s merge queue ({}), so it keeps its place", lastline(&out)));
             return true;
         }
-        emit(format!(
+        mark(format!(
             "{TOOK}{n} out of {base}'s merge queue, to put it back first"
         ));
     }
@@ -373,7 +380,7 @@ fn jump(pr: &Pr, base: &str, head: &str) -> bool {
         "enqueuePullRequest(input: {{pullRequestId: $id, jump: true, expectedHeadOid: \"{head}\"}})"
     );
     match mutate(pr, &e.id, &first) {
-        Ok(_) => emit(format!("{FIRST}{n} into {base}")),
+        Ok(_) => mark(format!("{FIRST}{n} into {base}")),
         Err(out) => return refused(out),
     }
     true

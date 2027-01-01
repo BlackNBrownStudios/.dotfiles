@@ -89,7 +89,8 @@ fn a_move_to_the_front_marks_the_item_first_or_its_dequeue_ours_when_it_was_not_
     let put = format!("{took}merge: queued first (urgent): #42 into main\n");
     for (rc, out, set) in [(6, put.as_str(), "queued_first"), (1, took, "dequeued")] {
         let s = Script::new();
-        s.on(PR_MERGE, rc, out, "").ok("agent-queue set", "");
+        // stdout shows live and comes back empty, so the marks are read off stderr
+        s.on(PR_MERGE, rc, "", out).ok("agent-queue set", "");
         prioritized(&s, QUEUE, "urgent").merge_op();
         assert_eq!(s.count("agent-queue set"), 1);
         assert_eq!(s.count(&format!("agent-queue set ship {set}={HEAD}")), 1);

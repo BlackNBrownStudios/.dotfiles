@@ -462,7 +462,7 @@ impl Land {
     /// What a move to the front leaves on the item: `queued_first: <head>` once it is there, or, for a PR taken out
     /// and not put back, that the removal was ours.
     fn mark_first(&self, r: &crate::kept::Ran) {
-        let said = |start: &str| r.out.lines().any(|l| l.starts_with(start));
+        let said = |start: &str| r.err.lines().any(|l| l.starts_with(start));
         if said(FIRST) && !self.c.item.is_empty() {
             let at = format!("queued_first={}", self.c.head);
             if let Err(why) = self.c.aq_do(&["set", &self.c.item, &at]) {
