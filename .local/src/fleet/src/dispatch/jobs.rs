@@ -261,7 +261,7 @@ fn run_output(dir: &Path, runner: &str, r: &Run) -> String {
 }
 
 /// A failed job of a runner whose conf sets JOB_FAIL=session files one oneshot item from it: the job's
-/// own title and task, its tags less at:, and the run's output, queued for a session
+/// own title under its slug and its task, its tags less at:, and the run's output, queued for a session
 /// (AGENT_QUEUE_START=0: the pass starts it under its gates). Reap calls it while the job item is still
 /// running, before the close, so the close's settle-after finds the -fix and hands it the items waiting
 /// --after on the job (settleafter.rs taker, ar-11973). Two guards stand in for the close that used to come
@@ -306,9 +306,9 @@ fn file_session(
         ));
         return false;
     }
-    if !add_fix(&project, &priority, &from, &fix, &tags, &task) {
+    if let Err(why) = add_fix(&project, &priority, &from, &fix, &tags, &task) {
         sys::logline(&format!(
-            "reaped job {slug}: failed, and filing its session item {fix} was refused; file it by hand"
+            "reaped job {slug}: failed, and filing its session item {fix} was refused; file it by hand: {why}"
         ));
         return false;
     }
@@ -334,8 +334,16 @@ fn still_running(slug: &str) -> bool {
     r.code == 0 && json::parse(&r.out).is_some_and(|it| key_text(&it, "state") == "running")
 }
 
-/// `agent-queue add` of a failed job's session item, queued for the pass to start; true when it took.
-fn add_fix(project: &str, priority: &str, from: &str, fix: &str, tags: &str, task: &str) -> bool {
+/// `agent-queue add` of a failed job's session item, queued for the pass to start; Err is its
+/// exit and the last line it said when the queue did not take it.
+fn add_fix(
+    project: &str,
+    priority: &str,
+    from: &str,
+    fix: &str,
+    tags: &str,
+    task: &str,
+) -> Result<(), String> {
     let mut add = vec![
         "add",
         "--repeat",
@@ -349,7 +357,13 @@ fn add_fix(project: &str, priority: &str, from: &str, fix: &str, tags: &str, tas
         add.extend(["--tags", tags]);
     }
     add.extend(["--", task]);
-    sys::queue(&add).env("AGENT_QUEUE_START", "0").run().rc == 0
+    let r = sys::call_ran(sys::queue(&add).env("AGENT_QUEUE_START", "0"));
+    if r.code == 0 {
+        return Ok(());
+    }
+    // The last line is the refusal; the ones before it can be warnings that quote the task.
+    let why = r.err.trim_end().lines().last().unwrap_or("no reason given");
+    Err(format!("exit {}: {why}", r.code))
 }
 
 /// Reset the failed state of `runner`'s unit, which a recorded session item now owns: triage files a

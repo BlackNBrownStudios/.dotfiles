@@ -1,4 +1,4 @@
-//! `stage PATH...`: the engine's `commit_paths` staging, `git add -A` of those paths, with a nested checkout kept out.
+//! The staging of a commit (`commit_paths` in `setup`): `git add -A` of its paths, with a nested checkout kept out.
 //!
 //! A git checkout under the store (a worktree, whose `.git` is a gitfile, or a clone) would be staged as a gitlink
 //! (mode 160000) whose commit no peer holds, which failed every sync after it (ar-13009). Untracked, `ls-files -o`
@@ -6,27 +6,14 @@
 //! is in the index all the same comes out of it after the add, its checkout left on disk. Nothing is kept
 //! between runs (no info/exclude line), so a path whose checkout is gone syncs again on the next add.
 
-use super::Ctx;
-
-/// Queue items and spin-down markers move while the add walks the tree, and git add aborts on one that vanished
-/// between its readdir and its stat ("unable to stat ...: No such file"): the next walk no longer sees it. A
-/// failure that repeats is real (a lock, a full disk).
-const ADD_TRIES: usize = 3; // mechanism: a bound on retries of a race that clears on the next walk
+use super::{setup::ADD_TRIES, Ctx};
 
 /// What the WARN for a nested checkout says after its path.
 const LEFT_OUT: &str = "is a nested git checkout, left out of the store";
 
-/// 0 when the paths are staged; 1 when a listing failed (a gitlink could then go in), the add failed ADD_TRIES times
-/// or a gitlink would not come out, with git's own words in sync.log.
-pub fn run(ctx: &Ctx, paths: &[&str]) -> i32 {
-    let failed = stage(ctx, paths).err();
-    if let Some(e) = &failed {
-        ctx.log(true, &format!("ERROR: staging failed: {e}"));
-    }
-    i32::from(failed.is_some())
-}
-
-fn stage(ctx: &Ctx, paths: &[&str]) -> Result<(), String> {
+/// Err, with git's own words, when a listing failed (a gitlink could then go in), the add failed ADD_TRIES times or a
+/// gitlink would not come out.
+pub(super) fn stage(ctx: &Ctx, paths: &[&str]) -> Result<(), String> {
     let mut all: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
     let untracked = ["ls-files", "-z", "-o", "--exclude-standard", "--"];
     for p in nested_checkouts(&git(ctx, &untracked, paths)?) {

@@ -9,7 +9,7 @@ How the agent store (`~/.agent`: the queue, the asks, holds, plans and the rest)
 Two remotes, both set from `store.env` on each run:
 
 - origin: the one remote a sync fetches and merges from.
-- backup: a write-only off-site copy. Nothing is fetched or merged from it. Each sync pushes it a snapshot commit of HEAD's tree, less any file over the host's size limit (100 MB, logged by path and size), on its own `snapshot` branch, built on the last snapshot so it always fast-forwards (`backup_snapshot`, `.local/src/store-sync/backup-pace.sh`). A snapshot goes up after origin holds HEAD, and also when origin is unreachable or keeps refusing the write.
+- backup: a write-only off-site copy. Nothing is fetched or merged from it. Each sync pushes it a snapshot commit of HEAD's tree, less any file over the host's size limit (100 MB, logged by path and size), on its own `snapshot` branch, built on the last snapshot so it always fast-forwards (`backup_snapshot`, `.local/src/fleet/src/store_sync/backup.rs`). A snapshot goes up after origin holds HEAD, and also when origin is unreachable or keeps refusing the write.
 
 Origin authenticates with this machine's deploy key `~/.ssh/id_agent_sync` when it has one, else the machine's own ssh identities.
 
@@ -31,7 +31,7 @@ A `--now --bg` sync commits at most once a minute per host (`agent-core store-sy
 ### Reading origin before a decision
 
 - Before an item transition (`claim`, `drop`, `return`, `move`, `requeue`, `handoff`, `start`, `reopen`, `restore`), `agent-queue` runs `store-sync fresh <slug>` outside its lock (`transition` in `.local/src/fleet/src/queue/setverbs.rs`, `fresh_item` in `lists.rs`). It fetches origin into a ref of its own. When origin changed that item since the merge base, it syncs the coordination paths, waiting at most `FRESH_LOCK_WAIT_S` (60 s) on a running sync and then skipping, so the caller goes on. Otherwise it costs one fetch.
-- With no slug, `store-sync fresh` is the whole-store read of fleet-dispatch fill and reap (`fresh_store` in `.local/src/store-sync/fresh.sh`): the fetch alone when origin is in HEAD, else a foreground sync with `--no-backup`. It exits 0 only when the fetched tip is in HEAD. Reap calls it (`stores_fresh` in `.local/src/fleet/src/dispatch/reaploop.rs`) before it settles an item a peer runs, and leaves the item for the next pass when it fails.
+- With no slug, `store-sync fresh` is the whole-store read of fleet-dispatch fill and reap (`fresh_store` in `.local/src/fleet/src/store_sync/fresh.rs`): the fetch alone when origin is in HEAD, else a foreground sync with `--no-backup`. It exits 0 only when the fetched tip is in HEAD. Reap calls it (`stores_fresh` in `.local/src/fleet/src/dispatch/reaploop.rs`) before it settles an item a peer runs, and leaves the item for the next pass when it fails.
 
 ## One sync
 
@@ -97,5 +97,5 @@ A git checkout under the store (a worktree or a clone) is never committed: no pe
 Once per machine; `restore-private-state` (private overlay) runs steps 2 and 3 on a new one.
 
 1. Give the machine a write deploy key on the store repo: `ssh-keygen -t ed25519 -N '' -C "agent-store $(hostname -s)" -f ~/.ssh/id_agent_sync`, then add the `.pub` as a write key (`forgejo-ops`; the repo and host are in `QUEUE.md`).
-2. `store-sync join` (`.local/src/store-sync/join.sh`). Stop the sessions and lanes on the machine first when it will take a fresh clone. A clone that is clean and not ahead of origin joins in place. Anything else becomes a fresh clone, the old dir kept at `~/.agent.pre-peer-<stamp>`, and the join merges the old store's own writes into the new clone, leaving out each path origin's history deleted. Never copy files back from the kept dir by hand: a copy re-adds what origin deleted. Join needs origin: backup holds only snapshots, which share no history with origin.
+2. `store-sync join` (`.local/src/fleet/src/store_sync/join.rs`). Stop the sessions and lanes on the machine first when it will take a fresh clone. A clone that is clean and not ahead of origin joins in place. Anything else becomes a fresh clone, the old dir kept at `~/.agent.pre-peer-<stamp>`, and the join merges the old store's own writes into the new clone, leaving out each path origin's history deleted. Never copy files back from the kept dir by hand: a copy re-adds what origin deleted. Join needs origin: backup holds only snapshots, which share no history with origin.
 3. `systemctl --user start store-sync.timer fleet-lease.timer`. The public repo tracks both enables as `timers.target.wants` links, so stow enables them.
